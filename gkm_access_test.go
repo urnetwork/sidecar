@@ -399,8 +399,8 @@ func TestTheWitnessStopHoldsNoRemoveOrRotation(t *testing.T) {
 }
 
 // A device that was given no key of its person's vault yet says so while another of their devices that held it stands.
-// Where no such device is left it says that instead: the key may be lost, and opening another device wouldn't help. It
-// says neither where gkm is out of reach.
+// Where no such device is left it says that instead, once a look half a minute after the first still finds none: the key
+// may be lost, and opening another device wouldn't help. It says neither where gkm is out of reach.
 func TestAVaultsMissingKeyIsNamedWhileAnotherDeviceThatHeldItStands(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -429,14 +429,21 @@ func TestAVaultsMissingKeyIsNamedWhileAnotherDeviceThatHeldItStands(t *testing.T
 		c.change(world)
 		world.stateFor()
 		client := world.flows[phone].client
-		// twice: the second answer comes with what the first kept of gkm's generations
-		for range 2 {
+		waited := time.Duration(0)
+		// the second answer comes with what the first kept of gkm's generations
+		for _, wait := range []time.Duration{0, 29 * time.Second, time.Second} {
+			world.clock.Advance(wait)
+			waited += wait
+			reason := c.reason
+			if reason == sidecar.RecordVaultWaitingKeyNoDevice && waited < 30*time.Second {
+				reason = sidecar.RecordVaultWaitingKey
+			}
 			_, current := client.CurrentRepoKey(world.ctx, world.repoId)
 			_, first := client.RepoKey(world.ctx, world.repoId, 1)
 			_, write := client.EnsureWritable(world.ctx, world.repoId)
 			for call, err := range map[string]error{"CurrentRepoKey": current, "RepoKey": first, "EnsureWritable": write} {
-				if err == nil || sidecar.RecordVaultWaitingReason(err) != c.reason {
-					t.Errorf("%s, %s: %q for %v", c.name, call, sidecar.RecordVaultWaitingReason(err), err)
+				if err == nil || sidecar.RecordVaultWaitingReason(err) != reason {
+					t.Errorf("%s, %s after %s: %q for %v", c.name, call, waited, sidecar.RecordVaultWaitingReason(err), err)
 				}
 			}
 			if !errors.Is(current, sidecar.ErrGkmUnavailable) {
