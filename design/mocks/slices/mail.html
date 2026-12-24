@@ -1,23 +1,315 @@
 <style>
-.ui-mail .sec { display: flex; justify-content: space-between; align-items: center; margin-right: 0; }
-.ui-mail .sec .go { font-size: 15px; line-height: 1.25; }
-.ui-mail .t .dot { margin-right: 7px; vertical-align: 1px; }
-.ui-mail .row.st { gap: 4px; }
-.ui-mail .row.st .t { overflow: visible; }
+/* Burner, in four steps of one round (26 s). Every screen is the app's: the Main inbox (B4), the sheet Burner shows on a
+   sign-up form as the phone's password provider (B8), and a category with its login's card (B6).
+   1. The Main inbox while mail comes in: 2 messages arrive at the top and the others make room; the person's rule picks
+      up the list mail, and the message says Unsubscribed and steps back.
+   2. A new identity for a login: the person is on a shop's sign-up form, and Burner's sheet comes up over it. A touch on
+      Make a new address, and the sheet shows the new address and a password, hidden; a touch on Fill and save, and the
+      form is filled.
+   3. It works: back in the app, on the new category, the shop's sign-in code arrives, with Copy code. Then the shop's
+      first list mail arrives there too.
+   4. Done with it: a touch on Done with this login, and the card says what it did, a line as each finishes:
+      Unsubscribed, Address burned, Login deleted. The address above says Burned. It rests and fades, and the inbox
+      comes back as the round starts with it.
+   The inbox's bar, day and messages are MailListScreen.kt's and MailRowItem.kt's; the sheet's words are ProviderWindow.kt's;
+   the category is CategoryScreen.kt's; the tab bar is slices/tee.html's. Done with this login is entry 5, part F of
+   DESIGN-THIRD-PASS.md. The address is the one mail_burner.go would make for the site.
+   Burner's icon is DESIGN-ICON.md's wheel of faces, drawn at 42 px for the bar's 30 so the faces can be told apart on the tilted plate.
+   It turns as section 5 says: one face for each message taken in and one for each unsubscribe, 6 in a round, so it
+   makes a whole turn each round and no round starts with a jump. It stays still while an address is made.
+   The form is the shop's page in a browser, so it covers the app's tab bar, as it does on the phone.
+   A touch is a soft round mark that presses, as a screen recording shows one.
+   Motion is CSS only, has no ids, and animates only opacity and transform. What a step changed goes back to its start
+   while another step covers it, so the round ends as it began.
+   It plays only while the deck's --d is 1, and from the start each time, the way slices/tee.html does it: a paused
+   animation turns --d into --ui-mail-on (none below 1, block at 1), the display of the two .ui-mail-loop parts, so
+   their children start new when they come back; until then the inbox as a round starts with it (.ui-mail-s0) and the
+   icon at rest stand in, so a plate that is still opening shows the round's first picture.
+   Where that is not supported the loops are always there, and the delays that grow with 1 - --d hold them still.
+   Without motion (prefers-reduced-motion, or the mock's ?rm=1) every animation is off: step 4 stands finished, the
+   three lines on the login's card and the address Burned, with no touch mark and the wheel at rest. */
+.ui-mail .ui-mail-s0, .ui-mail .ui-mail-s1, .ui-mail .ui-mail-s3 { position: absolute; inset: 0; padding: 0 12px; }
+.ui-mail .ui-mail-s1 { opacity: 0; }
+.ui-mail .bar { grid-template-columns: 30px 1fr 30px; }
+.ui-mail .bar b { white-space: nowrap; }
+.ui-mail .ui-mail-stat { display: flex; align-items: center; gap: 7px; margin: 1px 2px 0; font-size: 13.5px; line-height: 20px; color: #c4c4c4; white-space: nowrap; }
+.ui-mail .sec { margin-top: 12px; }
+.ui-mail .ui-mail-list { position: relative; height: 312px; border-radius: 12px 12px 0 0; overflow: hidden; }
+.ui-mail .ui-mail-row { position: absolute; left: 0; right: 0; top: 0; padding: 0 12px; transform: translateY(var(--y)); }
+.ui-mail .ui-mail-r1::before, .ui-mail .ui-mail-under::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 312px; background: #1c1c1c; border-radius: 0 0 12px 12px; }
+.ui-mail .ui-mail-msg { position: relative; display: flex; align-items: center; gap: 10px; height: 52px; }
+.ui-mail .ui-mail-msg > i { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: #101010; font-style: normal; font-size: 15px; }
+.ui-mail .ui-mail-msg > div { flex: 1; min-width: 0; }
+.ui-mail .ui-mail-msg p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; line-height: 18px; color: #d4d4d4; }
+.ui-mail .ui-mail-msg p:first-child { position: relative; display: flex; align-items: center; gap: 7px; font-size: 15px; line-height: 20px; color: #f8f8f8; }
+.ui-mail .ui-mail-msg b { flex: 1; font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+.ui-mail .ui-mail-msg span { color: #989898; font-size: 12.5px; }
+.ui-mail .ui-mail-msg u { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #ed8fff; }
+.ui-mail .ui-mail-line { position: absolute; left: 12px; right: 12px; top: 51px; height: 1px; background: rgba(255, 255, 255, 0.08); transform: translateY(var(--l, 0px)); }
+.ui-mail .ui-mail-act { position: absolute; left: 12px; right: 12px; top: 52px; height: 44px; box-sizing: border-box; padding: 5px 10px 0; border-radius: 8px; background: rgba(99, 139, 252, 0.16); font-size: 13.5px; line-height: 17px; white-space: nowrap; }
+.ui-mail .ui-mail-act p { margin: 0; display: flex; align-items: center; gap: 5px; color: #e4e4e4; }
+.ui-mail .ui-mail-act p:first-child { color: #a9bdff; font-size: 12.5px; }
+.ui-mail .ui-mail-act svg.i, .ui-mail .ui-mail-done svg.i { width: 14px; height: 14px; stroke-width: 1.8; }
+.ui-mail .ui-mail-was { opacity: 0; }
+.ui-mail .ui-mail-msg .ui-mail-done { position: absolute; right: 0; top: 0; height: 20px; display: flex; align-items: center; gap: 4px; color: #87fb67; font-size: 12.5px; }
+.ui-mail .ui-mail-back { opacity: 0.55; }
+
+.ui-mail .ui-mail-s2 { position: absolute; inset: 0; z-index: 2; overflow: hidden; }
+.ui-mail .ui-mail-page { position: absolute; inset: 0; transform: translateY(564px); }
+.ui-mail .ui-mail-web { position: absolute; inset: 0; padding: 0 12px; border-radius: 18px 18px 0 0; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5); background: #d9d4ca; color: #1c1c1c; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; letter-spacing: 0; }
+.ui-mail .ui-mail-url { display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; margin-top: 12px; border-radius: 17px; background: #c5bfb4; font-size: 13.5px; color: #2e2e2e; }
+.ui-mail .ui-mail-url svg.i { width: 13px; height: 13px; stroke-width: 2; }
+.ui-mail .ui-mail-web > b { display: block; margin-top: 17px; font: 700 21px/22px Georgia, "Times New Roman", serif; color: #24493a; }
+.ui-mail .ui-mail-web > strong { display: block; margin-top: 9px; font-size: 19px; line-height: 23px; }
+.ui-mail .ui-mail-web > span { display: block; margin: 11px 0 5px; font-size: 12.5px; line-height: 16px; color: #4d4d4d; }
+.ui-mail .ui-mail-in { position: relative; height: 40px; border-radius: 9px; background: #f3f1ec; overflow: hidden; }
+.ui-mail .ui-mail-in::after { content: ""; position: absolute; inset: 0; border-radius: 9px; box-shadow: inset 0 0 0 1.5px #b3ac9f; }
+.ui-mail .ui-mail-in.ui-mail-at::after { box-shadow: inset 0 0 0 2px #24493a; }
+.ui-mail .ui-mail-in i { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 8px; background: #dfe8ff; color: #1c1c1c; font-family: "PP Neue Montreal", "Helvetica Neue", Arial, sans-serif; font-style: normal; font-size: 13px; letter-spacing: 0; white-space: nowrap; opacity: 0; }
+.ui-mail .ui-mail-cta { display: grid; place-items: center; height: 40px; margin-top: 14px; border-radius: 9px; background: #24493a; color: #f3f1ec; font-size: 15px; font-weight: 600; }
+.ui-mail .ui-mail-web > p { margin: 14px 0 0; text-align: center; font-size: 13px; line-height: 18px; color: #4d4d4d; }
+.ui-mail .ui-mail-web > p u { color: #24493a; text-decoration: underline; }
+.ui-mail .ui-mail-dim { position: absolute; inset: 0; border-radius: 18px 18px 0 0; background: rgba(0, 0, 0, 0.5); opacity: 0; }
+.ui-mail .ui-mail-sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 380px; box-sizing: border-box; padding: 7px 14px 0; border-radius: 20px 20px 0 0; background: #1c1c1c; box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.5); transform: translateY(404px); }
+.ui-mail .ui-mail-sheet > i { display: block; width: 36px; height: 4px; margin: 0 auto 9px; border-radius: 2px; background: #4a4a4a; }
+.ui-mail .ui-mail-sheet > b { display: flex; align-items: center; gap: 7px; height: 26px; font-size: 17px; font-weight: 500; }
+.ui-mail .ui-mail-sheet > b svg { width: 30px; height: 30px; margin: -2px -3px 0 -5px; color: #ed8fff; fill: currentColor; fill-rule: evenodd; }
+.ui-mail .ui-mail-sheet > p { height: 60px; margin: 7px 0 0; font-size: 14px; line-height: 20px; color: #d4d4d4; }
+.ui-mail .ui-mail-opt { position: relative; display: flex; align-items: center; gap: 10px; height: 46px; margin-top: 11px; padding: 0 12px; border-radius: 12px; background: #2a2a2a; font-size: 15px; }
+.ui-mail .ui-mail-opt > i { flex: none; width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 2px #6e6e6e; }
+.ui-mail .ui-mail-opt .ui-mail-on { position: absolute; left: 12px; top: 13px; width: 20px; height: 20px; border-radius: 50%; background: radial-gradient(circle, #ed8fff 0 5px, #2a2a2a 5.6px 8px, #ed8fff 8.4px); }
+.ui-mail .ui-mail-opt .ui-mail-on + .ui-mail-on { left: 0; top: 0; width: auto; height: auto; right: 0; bottom: 0; border-radius: 12px; background: none; box-shadow: inset 0 0 0 1.5px #ed8fff; }
+.ui-mail .ui-mail-new { height: 103px; box-sizing: border-box; margin-top: 8px; padding: 9px 12px 0; border-radius: 12px; background: #2a2a2a; font-size: 15px; line-height: 20px; }
+.ui-mail .ui-mail-new span { display: block; font-size: 12.5px; line-height: 16px; color: #989898; }
+.ui-mail .ui-mail-new em, .ui-mail .ui-mail-addr em { display: block; font-style: normal; color: #b4b4b4; }
+.ui-mail .ui-mail-new p { display: flex; justify-content: space-between; align-items: center; margin: 8px 0 0; }
+.ui-mail .ui-mail-new p span { font-size: 15px; line-height: 20px; color: #f8f8f8; }
+.ui-mail .ui-mail-dots { flex: none; display: block; width: calc(var(--n) * 8px); height: 8px; background: radial-gradient(circle, var(--c, #b4b4b4) 2.3px, transparent 2.9px) 0 0 / 8px 8px repeat-x; }
+.ui-mail .ui-mail-sheet .btn { margin-top: 11px; }
+
+.ui-mail .ui-mail-addr { display: flex; align-items: center; gap: 10px; height: 56px; margin-top: 2px; font-size: 15px; line-height: 20px; }
+.ui-mail .ui-mail-live { flex: 1; min-width: 0; white-space: nowrap; opacity: 0.5; }
+.ui-mail .ui-mail-end { position: relative; flex: none; width: 48px; height: 20px; font-size: 14px; }
+.ui-mail .ui-mail-end span { position: absolute; right: 0; top: 0; }
+.ui-mail .ui-mail-copy, .ui-mail .ui-mail-more, .ui-mail .ui-mail-none, .ui-mail .ui-mail-had { opacity: 0; }
+.ui-mail .ui-mail-burned { color: #c4c4c4; }
+.ui-mail .ui-mail-login { padding-bottom: 0; }
+.ui-mail .ui-mail-site { display: flex; align-items: center; gap: 9px; height: 44px; font-size: 15px; }
+.ui-mail .ui-mail-site b { flex: 1; font-weight: 400; }
+.ui-mail .ui-mail-site svg.i { color: #989898; }
+.ui-mail .ui-mail-body { position: relative; height: 92px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.ui-mail .ui-mail-had { position: absolute; inset: 0; }
+.ui-mail .ui-mail-pw { display: flex; align-items: center; gap: 10px; height: 42px; font-size: 15px; }
+.ui-mail .ui-mail-pw span:first-child { flex: 1; }
+.ui-mail .ui-mail-pw .go { font-size: 14px; }
+.ui-mail .ui-mail-finish { display: grid; place-items: center; height: 40px; margin-top: 4px; border-radius: 10px; background: rgba(255, 108, 88, 0.16); color: #ff8674; font-size: 15px; font-weight: 500; }
+.ui-mail .ui-mail-did { position: absolute; left: 0; right: 0; top: calc(3px + var(--n) * 28.6667px); display: flex; align-items: center; gap: 9px; height: 28.6667px; font-size: 15.5px; }
+.ui-mail .ui-mail-did svg.i { width: 19px; height: 19px; color: #87fb67; stroke-width: 2; }
+.ui-mail .ui-mail-box { position: relative; height: 150px; }
+.ui-mail .ui-mail-offer { position: absolute; left: 0; right: 0; top: 0; }
+.ui-mail .ui-mail-none { position: absolute; left: 2px; top: 4px; margin: 0; font-size: 14px; color: #989898; }
+.ui-mail .ui-mail-box > .ui-mail-got { box-sizing: border-box; height: 92px; margin: 0; transform: translateY(58px); }
+.ui-mail .ui-mail-code { display: flex; align-items: center; justify-content: space-between; margin: 0 0 0 44px; font-size: 14px; }
+.ui-mail .ui-mail-code code { padding: 4px 9px; border-radius: 6px; background: rgba(99, 139, 252, 0.16); font-size: 15px; letter-spacing: 0.04em; }
+
+.ui-mail .ui-mail-tap { position: absolute; z-index: 3; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; background: rgba(255, 255, 255, 0.3); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.55), 0 0 12px rgba(255, 255, 255, 0.2); opacity: 0; }
+.ui-mail .ui-mail-tap1 { left: 118px; top: 455px; }
+.ui-mail .ui-mail-tap2 { left: 154px; top: 481px; }
+.ui-mail .ui-mail-tap3 { left: 154px; top: 230px; }
+
+.ui-mail .ui-mail-tabs { position: absolute; z-index: 1; left: 0; right: 0; bottom: 40px; display: grid; grid-template-columns: repeat(5, 1fr); }
+.ui-mail .ui-mail-tabs > span { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; line-height: 14px; font-weight: 700; letter-spacing: 0.02em; }
+.ui-mail .ui-mail-tabs svg { width: 30px; height: 30px; color: #989898; }
+.ui-mail .ui-mail-tabs svg.i { stroke-width: 1.5; }
+.ui-mail .ui-mail-icon { position: relative; width: 30px; height: 30px; }
+.ui-mail .ui-mail-icon svg { position: absolute; left: -11.25px; top: -16.56px; width: 52.5px; height: 52.5px; color: #ed8fff; fill: currentColor; fill-rule: evenodd; }
+.ui-mail .ui-mail-near.ui-mail-f0 { transform: translateY(-.4px) scale(1.5072); }
+.ui-mail .ui-mail-ring { opacity: 0.8; }
+.ui-mail .ui-mail-lit, .ui-mail .ui-mail-ring.ui-mail-f0 { opacity: 0; }
+.ui-mail .ui-mail-lit.ui-mail-f0 { opacity: 1; }
+
+@keyframes ui-mail-gate { 0%, 99.9% { --ui-mail-on: none; --ui-mail-off: block; } 100% { --ui-mail-on: block; --ui-mail-off: none; } }
+@keyframes ui-mail-r1{0%{transform:translateY(104px);opacity:1}2.308%{transform:translateY(104px)}4.038%,8.077%{transform:translateY(156px)}9.808%,10.769%{transform:translateY(208px)}12.308%,25.769%{transform:translateY(260px)}25.962%{transform:translateY(104px)}100%{transform:translateY(104px);opacity:1}}
+@keyframes ui-mail-r2{0%{transform:translateY(52px);opacity:1}2.308%{transform:translateY(52px)}4.038%,8.077%{transform:translateY(104px)}9.808%,10.769%{transform:translateY(156px)}12.308%,25.769%{transform:translateY(208px)}25.962%{transform:translateY(52px)}100%{transform:translateY(52px);opacity:1}}
+@keyframes ui-mail-r3{0%{transform:translateY(0px);opacity:1}2.308%{transform:translateY(0px)}4.038%,8.077%{transform:translateY(52px)}9.808%,10.769%{transform:translateY(104px)}12.308%,25.769%{transform:translateY(156px)}25.962%{transform:translateY(0px)}100%{transform:translateY(0px);opacity:1}}
+@keyframes ui-mail-r4{0%{transform:translateY(-8px);opacity:0}2.308%{transform:translateY(-8px)}2.692%{opacity:0}4.231%{transform:translateY(0px);opacity:1}8.077%{transform:translateY(0px)}9.808%,10.769%{transform:translateY(52px)}12.308%{transform:translateY(104px)}25.769%{transform:translateY(104px);opacity:1}25.962%,100%{transform:translateY(-8px);opacity:0}}
+@keyframes ui-mail-r5{0%{transform:translateY(-8px);opacity:0}8.077%{transform:translateY(-8px)}8.462%{opacity:0}10%,25.769%{transform:translateY(0px);opacity:1}25.962%,100%{transform:translateY(-8px);opacity:0}}
+@keyframes ui-mail-line{0%,10.769%{transform:translateY(0px)}12.308%,25.769%{transform:translateY(52px)}25.962%,100%{transform:translateY(0px)}}
+@keyframes ui-mail-act{0%,11.231%{opacity:0;transform:translateY(-6px)}12.692%,25.769%{opacity:1;transform:translateY(0px)}25.962%,100%{opacity:0;transform:translateY(-6px)}}
+@keyframes ui-mail-was{0%,16.154%{opacity:1}17.115%,25.769%{opacity:0}25.962%,100%{opacity:1}}
+@keyframes ui-mail-done{0%,17.115%{opacity:0}18.462%,25.769%{opacity:1}25.962%,100%{opacity:0}}
+@keyframes ui-mail-back{0%,18.462%{opacity:1}20.385%,25.769%{opacity:0.55}25.962%,100%{opacity:1}}
+@keyframes ui-mail-s1{0%,23.654%{opacity:1}23.846%,98.538%{opacity:0}99.808%,100%{opacity:1}}
+@keyframes ui-mail-page{0%,21.923%{transform:translateY(564px)}23.654%,56.731%{transform:translateY(0px)}58.462%,100%{transform:translateY(564px)}}
+@keyframes ui-mail-sheet{0%,23.846%{transform:translateY(404px)}25.385%,38.462%{transform:translateY(140px)}40%,49.808%{transform:translateY(0px)}51.346%,100%{transform:translateY(404px)}}
+@keyframes ui-mail-dim{0%,23.846%{opacity:0}25.385%,49.808%{opacity:1}51.346%,100%{opacity:0}}
+@keyframes ui-mail-on{0%,38.269%{opacity:0}38.846%,59.231%{opacity:1}59.423%,100%{opacity:0}}
+@keyframes ui-mail-new{0%,39.038%{opacity:0;transform:translateY(8px)}40.385%,59.231%{opacity:1;transform:translateY(0px)}59.423%,100%{opacity:0;transform:translateY(8px)}}
+@keyframes ui-mail-fill{0%,39.423%{opacity:0}40.769%,48.654%{opacity:1}49.115%,49.808%{opacity:0.72}50.192%,59.231%{opacity:1}59.423%,100%{opacity:0}}
+@keyframes ui-mail-put{0%,50.769%{opacity:0}51.731%,59.231%{opacity:1}59.423%,100%{opacity:0}}
+@keyframes ui-mail-s3{0%,55.962%{opacity:0}56.346%,97.308%{opacity:1}98.462%,100%{opacity:0}}
+@keyframes ui-mail-none{0%,61.154%{opacity:1}62.115%,100%{opacity:0}}
+@keyframes ui-mail-got{0%{opacity:0;transform:translateY(-8px)}61.154%{transform:translateY(-8px)}61.538%{opacity:0}63.077%{opacity:1;transform:translateY(0px)}68.846%{transform:translateY(0px)}70.577%{transform:translateY(58px)}100%{opacity:1;transform:translateY(58px)}}
+@keyframes ui-mail-offer{0%{opacity:0;transform:translateY(-8px)}68.846%{transform:translateY(-8px)}69.231%{opacity:0}70.769%,100%{opacity:1;transform:translateY(0px)}}
+@keyframes ui-mail-had{0%,76.731%{opacity:1}77.192%,77.885%{opacity:0.6}78.846%,100%{opacity:0}}
+@keyframes ui-mail-did1{0%,79.038%{opacity:0;transform:translateY(5px)}80.385%,100%{opacity:1;transform:translateY(0px)}}
+@keyframes ui-mail-did2{0%,81.731%{opacity:0;transform:translateY(5px)}83.077%,100%{opacity:1;transform:translateY(0px)}}
+@keyframes ui-mail-did3{0%,84.423%{opacity:0;transform:translateY(5px)}85.769%,100%{opacity:1;transform:translateY(0px)}}
+@keyframes ui-mail-live{0%,81.731%{opacity:1}83.269%,100%{opacity:0.5}}
+@keyframes ui-mail-copy{0%,81.731%{opacity:1}82.5%,100%{opacity:0}}
+@keyframes ui-mail-burned{0%,82.308%{opacity:0}83.462%,100%{opacity:1}}
+@keyframes ui-mail-more{0%,84.423%{opacity:1}85.577%,100%{opacity:0}}
+@keyframes ui-mail-tap1{0%,36.538%{opacity:0;transform:scale(1.35)}37%{opacity:1}37.154%,37.231%{transform:scale(1)}37.769%{transform:scale(0.8)}38.154%{opacity:1;transform:scale(0.8)}39%{opacity:0;transform:scale(1.12)}39.423%{transform:scale(1.12)}39.615%{transform:scale(1.35)}100%{opacity:0;transform:scale(1.35)}}
+@keyframes ui-mail-tap2{0%,48.077%{opacity:0;transform:scale(1.35)}48.538%{opacity:1}48.692%,48.769%{transform:scale(1)}49.308%{transform:scale(0.8)}49.692%{opacity:1;transform:scale(0.8)}50.538%{opacity:0;transform:scale(1.12)}50.962%{transform:scale(1.12)}51.154%{transform:scale(1.35)}100%{opacity:0;transform:scale(1.35)}}
+@keyframes ui-mail-tap3{0%,76.154%{opacity:0;transform:scale(1.35)}76.615%{opacity:1}76.769%,76.846%{transform:scale(1)}77.385%{transform:scale(0.8)}77.769%{opacity:1;transform:scale(0.8)}78.615%{opacity:0;transform:scale(1.12)}79.038%{transform:scale(1.12)}79.231%{transform:scale(1.35)}100%{opacity:0;transform:scale(1.35)}}
+@keyframes ui-mail-turn{0%,2.308%{transform:rotate(0deg)}5.385%,8.077%{transform:rotate(60deg)}11.154%,16.154%{transform:rotate(120deg)}19.231%,61.154%{transform:rotate(180deg)}64.231%,68.846%{transform:rotate(240deg)}71.923%,78.077%{transform:rotate(300deg)}81.154%,100%{transform:rotate(360deg)}}
+@keyframes ui-mail-level{0%,2.308%{transform:rotate(0deg)}5.385%,8.077%{transform:rotate(-60deg)}11.154%,16.154%{transform:rotate(-120deg)}19.231%,61.154%{transform:rotate(-180deg)}64.231%,68.846%{transform:rotate(-240deg)}71.923%,78.077%{transform:rotate(-300deg)}81.154%,100%{transform:rotate(-360deg)}}
+@keyframes ui-mail-n0{0%,2.308%{transform:translateY(-.4px) scale(1.5072)}5.385%,78.077%{transform:translateY(0) scale(1)}81.154%,100%{transform:translateY(-.4px) scale(1.5072)}}
+@keyframes ui-mail-l0{0%,3.637%{opacity:1}4.055%,79.406%{opacity:0}79.825%,100%{opacity:1}}
+@keyframes ui-mail-g0{0%,3.637%{opacity:0}4.055%,79.406%{opacity:0.8}79.825%,100%{opacity:0}}
+@keyframes ui-mail-n1{0%,68.846%{transform:translateY(0) scale(1)}71.923%,78.077%{transform:translateY(-.4px) scale(1.5072)}81.154%,100%{transform:translateY(0) scale(1)}}
+@keyframes ui-mail-l1{0%,70.175%{opacity:0}70.594%,79.406%{opacity:1}79.825%,100%{opacity:0}}
+@keyframes ui-mail-g1{0%,70.175%{opacity:0.8}70.594%,79.406%{opacity:0}79.825%,100%{opacity:0.8}}
+@keyframes ui-mail-n2{0%,61.154%{transform:translateY(0) scale(1)}64.231%,68.846%{transform:translateY(-.4px) scale(1.5072)}71.923%,100%{transform:translateY(0) scale(1)}}
+@keyframes ui-mail-l2{0%,62.483%{opacity:0}62.902%,70.175%{opacity:1}70.594%,100%{opacity:0}}
+@keyframes ui-mail-g2{0%,62.483%{opacity:0.8}62.902%,70.175%{opacity:0}70.594%,100%{opacity:0.8}}
+@keyframes ui-mail-n3{0%,16.154%{transform:translateY(0) scale(1)}19.231%,61.154%{transform:translateY(-.4px) scale(1.5072)}64.231%,100%{transform:translateY(0) scale(1)}}
+@keyframes ui-mail-l3{0%,17.483%{opacity:0}17.902%,62.483%{opacity:1}62.902%,100%{opacity:0}}
+@keyframes ui-mail-g3{0%,17.483%{opacity:0.8}17.902%,62.483%{opacity:0}62.902%,100%{opacity:0.8}}
+@keyframes ui-mail-n4{0%,8.077%{transform:translateY(0) scale(1)}11.154%,16.154%{transform:translateY(-.4px) scale(1.5072)}19.231%,100%{transform:translateY(0) scale(1)}}
+@keyframes ui-mail-l4{0%,9.406%{opacity:0}9.825%,17.483%{opacity:1}17.902%,100%{opacity:0}}
+@keyframes ui-mail-g4{0%,9.406%{opacity:0.8}9.825%,17.483%{opacity:0}17.902%,100%{opacity:0.8}}
+@keyframes ui-mail-n5{0%,2.308%{transform:translateY(0) scale(1)}5.385%,8.077%{transform:translateY(-.4px) scale(1.5072)}11.154%,100%{transform:translateY(0) scale(1)}}
+@keyframes ui-mail-l5{0%,3.637%{opacity:0}4.055%,9.406%{opacity:1}9.825%,100%{opacity:0}}
+@keyframes ui-mail-g5{0%,3.637%{opacity:0.8}4.055%,9.406%{opacity:0}9.825%,100%{opacity:0.8}}
+@supports (transition-behavior: allow-discrete) {
+  .ui-mail .ui-mail-gate { --ui-mail-on: none; --ui-mail-off: block; animation: ui-mail-gate 1s linear both paused; animation-delay: calc(var(--d, 1) * -1s); }
+}
+.ui-mail .ui-mail-loop { display: var(--ui-mail-on, block); }
+.ui-mail .ui-mail-rest { display: var(--ui-mail-off, none); }
+.ui-mail .ui-mail-loop * { animation-duration: 26s; animation-timing-function: cubic-bezier(.3333,0,.6667,1); animation-iteration-count: infinite; animation-fill-mode: backwards; animation-delay: calc((1 - var(--d, 1)) * 1000000s); }
+.ui-mail .ui-mail-r1 { animation-name: ui-mail-r1; }
+.ui-mail .ui-mail-r2 { animation-name: ui-mail-r2; }
+.ui-mail .ui-mail-r3 { animation-name: ui-mail-r3; }
+.ui-mail .ui-mail-r4 { animation-name: ui-mail-r4; }
+.ui-mail .ui-mail-r5 { animation-name: ui-mail-r5; }
+.ui-mail .ui-mail-line { animation-name: ui-mail-line; }
+.ui-mail .ui-mail-act { animation-name: ui-mail-act; }
+.ui-mail .ui-mail-was { animation-name: ui-mail-was; }
+.ui-mail .ui-mail-done { animation-name: ui-mail-done; }
+.ui-mail .ui-mail-back { animation-name: ui-mail-back; }
+.ui-mail .ui-mail-s1 { animation-name: ui-mail-s1; }
+.ui-mail .ui-mail-page { animation-name: ui-mail-page; }
+.ui-mail .ui-mail-sheet { animation-name: ui-mail-sheet; }
+.ui-mail .ui-mail-dim { animation-name: ui-mail-dim; }
+.ui-mail .ui-mail-on { animation-name: ui-mail-on; }
+.ui-mail .ui-mail-new { animation-name: ui-mail-new; }
+.ui-mail .ui-mail-fill { animation-name: ui-mail-fill; }
+.ui-mail .ui-mail-put { animation-name: ui-mail-put; }
+.ui-mail .ui-mail-s3 { animation-name: ui-mail-s3; }
+.ui-mail .ui-mail-none { animation-name: ui-mail-none; }
+.ui-mail .ui-mail-got { animation-name: ui-mail-got; }
+.ui-mail .ui-mail-offer { animation-name: ui-mail-offer; }
+.ui-mail .ui-mail-had { animation-name: ui-mail-had; }
+.ui-mail .ui-mail-did1 { animation-name: ui-mail-did1; }
+.ui-mail .ui-mail-did2 { animation-name: ui-mail-did2; }
+.ui-mail .ui-mail-did3 { animation-name: ui-mail-did3; }
+.ui-mail .ui-mail-live { animation-name: ui-mail-live; }
+.ui-mail .ui-mail-copy { animation-name: ui-mail-copy; }
+.ui-mail .ui-mail-burned { animation-name: ui-mail-burned; }
+.ui-mail .ui-mail-more { animation-name: ui-mail-more; }
+.ui-mail .ui-mail-tap1 { animation-name: ui-mail-tap1; }
+.ui-mail .ui-mail-tap2 { animation-name: ui-mail-tap2; }
+.ui-mail .ui-mail-tap3 { animation-name: ui-mail-tap3; }
+.ui-mail .ui-mail-icon g, .ui-mail .ui-mail-icon path { animation-duration: 26s; animation-fill-mode: none; }
+.ui-mail .ui-mail-turn { animation-name: ui-mail-turn; }
+.ui-mail .ui-mail-level { animation-name: ui-mail-level; }
+.ui-mail .ui-mail-icon .ui-mail-near { animation-timing-function: cubic-bezier(.61,0,.39,1); }
+.ui-mail .ui-mail-near.ui-mail-f0 { animation-name: ui-mail-n0; } .ui-mail .ui-mail-lit.ui-mail-f0 { animation-name: ui-mail-l0; } .ui-mail .ui-mail-ring.ui-mail-f0 { animation-name: ui-mail-g0; }
+.ui-mail .ui-mail-near.ui-mail-f1 { animation-name: ui-mail-n1; } .ui-mail .ui-mail-lit.ui-mail-f1 { animation-name: ui-mail-l1; } .ui-mail .ui-mail-ring.ui-mail-f1 { animation-name: ui-mail-g1; }
+.ui-mail .ui-mail-near.ui-mail-f2 { animation-name: ui-mail-n2; } .ui-mail .ui-mail-lit.ui-mail-f2 { animation-name: ui-mail-l2; } .ui-mail .ui-mail-ring.ui-mail-f2 { animation-name: ui-mail-g2; }
+.ui-mail .ui-mail-near.ui-mail-f3 { animation-name: ui-mail-n3; } .ui-mail .ui-mail-lit.ui-mail-f3 { animation-name: ui-mail-l3; } .ui-mail .ui-mail-ring.ui-mail-f3 { animation-name: ui-mail-g3; }
+.ui-mail .ui-mail-near.ui-mail-f4 { animation-name: ui-mail-n4; } .ui-mail .ui-mail-lit.ui-mail-f4 { animation-name: ui-mail-l4; } .ui-mail .ui-mail-ring.ui-mail-f4 { animation-name: ui-mail-g4; }
+.ui-mail .ui-mail-near.ui-mail-f5 { animation-name: ui-mail-n5; } .ui-mail .ui-mail-lit.ui-mail-f5 { animation-name: ui-mail-l5; } .ui-mail .ui-mail-ring.ui-mail-f5 { animation-name: ui-mail-g5; }
+.ui-mail:is(:root:has(.teardown.rm) *) * { --ui-mail-on: block; --ui-mail-off: none; animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .ui-mail * { --ui-mail-on: block; --ui-mail-off: none; animation: none !important; } }
 </style>
 <div class="ui ui-mail">
-  <div class="bar"><span></span><b>Burner</b><span></span></div>
-  <div class="card">
-    <div class="row st"><div class="m"><div class="t"><span class="dot"></span>Indexer online · last mail 2 min ago</div><div class="s">mail-indexer enclave</div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
-  </div>
-  <div class="sec"><span>Inboxes</span><span class="go">Add inbox</span></div>
-  <div class="card">
-    <div class="row"><div class="m"><div class="t">All inboxes</div></div><div class="e">8<svg class="i"><use href="#i-chev"/></svg></div></div>
-    <div class="row"><div class="m"><div class="t">sam@bitprecipice.ur.network</div><div class="s">Main</div></div><div class="e">5<svg class="i"><use href="#i-chev"/></svg></div></div>
-    <div class="row"><div class="m"><div class="t">admin@bitprecipice.ur.network</div><div class="s">Admin. Mail to postmaster@ and abuse@ lands here.</div></div><div class="e">1<svg class="i"><use href="#i-chev"/></svg></div></div>
-  </div>
-  <div class="sec"><span>Groups</span><span class="go">New group</span></div>
-  <div class="card">
-    <div class="row"><div class="m"><div class="t">family@bitprecipice.ur.network</div><div class="s">you, Dana, Alex</div></div><div class="e">2<svg class="i"><use href="#i-chev"/></svg></div></div>
+  <div class="ui-mail-gate">
+    <div class="ui-mail-s0 ui-mail-rest">
+        <div class="bar"><svg class="i"><use href="#i-back"/></svg><b>sam@bitprecipice.ur.network</b><svg class="i go"><use href="#i-compose"/></svg></div>
+        <div class="ui-mail-stat"><span class="dot"></span>Indexer online · Receives your mail</div>
+        <div class="sec">Today</div>
+        <div class="ui-mail-list">
+        <div class="ui-mail-row ui-mail-under" style="--y:104px"><div class="ui-mail-msg"><i style="background:#a4c4f4">M</i><div><p><b>Marta</b><span>9:37</span><u></u></p><p>Your lease</p></div></div></div>
+        <div class="ui-mail-row" style="--y:52px"><div class="ui-mail-msg"><i style="background:#f5ceff">N</i><div><p><b>Nadia</b><span>9:38</span><u></u></p><p>Dentist, Tue, Jan 12 at 9:30</p></div></div><div class="ui-mail-line"></div></div>
+        <div class="ui-mail-row" style="--y:0px"><div class="ui-mail-msg"><i style="background:#87fb67">D</i><div><p><b>Dana</b><span>9:39</span><u></u></p><p>Dinner on Saturday?</p></div></div><div class="ui-mail-line"></div></div>
+        </div>
+    </div>
+    <div class="ui-mail-loop">
+      <div class="ui-mail-s1">
+        <div class="bar"><svg class="i"><use href="#i-back"/></svg><b>sam@bitprecipice.ur.network</b><svg class="i go"><use href="#i-compose"/></svg></div>
+        <div class="ui-mail-stat"><span class="dot"></span>Indexer online · Receives your mail</div>
+        <div class="sec">Today</div>
+        <div class="ui-mail-list">
+          <div class="ui-mail-row ui-mail-r1" style="--y:260px"><div class="ui-mail-msg"><i style="background:#a4c4f4">M</i><div><p><b>Marta</b><span>9:37</span><u></u></p><p>Your lease</p></div></div></div>
+          <div class="ui-mail-row ui-mail-r2" style="--y:208px"><div class="ui-mail-msg"><i style="background:#f5ceff">N</i><div><p><b>Nadia</b><span>9:38</span><u></u></p><p>Dentist, Tue, Jan 12 at 9:30</p></div></div><div class="ui-mail-line"></div></div>
+          <div class="ui-mail-row ui-mail-r3" style="--y:156px"><div class="ui-mail-msg"><i style="background:#87fb67">D</i><div><p><b>Dana</b><span>9:39</span><u></u></p><p>Dinner on Saturday?</p></div></div><div class="ui-mail-line"></div></div>
+          <div class="ui-mail-row ui-mail-r4" style="--y:104px"><div class="ui-mail-msg"><i style="background:#e9f37d">A</i><div><p><b>Alex</b><span>9:40</span><u></u></p><p>Flight to Lisbon</p></div></div><div class="ui-mail-line"></div></div>
+          <div class="ui-mail-row ui-mail-r5" style="--y:0px"><div class="ui-mail-msg"><i class="ui-mail-back" style="background:#ffcec7">T</i><div><p><b class="ui-mail-back">Travel Offers</b><span class="ui-mail-was">9:41</span><u class="ui-mail-was"></u><span class="ui-mail-done"><svg class="i"><use href="#i-check"/></svg>Unsubscribed</span></p><p class="ui-mail-back">40% off ends tonight</p></div></div><div class="ui-mail-act"><p><svg class="i"><use href="#i-chip"/></svg>Your rule · local model</p><p>Unsubscribe from lists I never open</p></div><div class="ui-mail-line" style="--l:52px"></div></div>
+        </div>
+      </div>
+      <div class="ui-mail-s3">
+        <div class="bar"><svg class="i"><use href="#i-back"/></svg><b>shopdaily.example</b><svg class="i"><use href="#i-more"/></svg></div>
+        <div class="card ui-mail-addr"><div class="ui-mail-live">shopdaily@wren-6305<em>.bitprecipice.ur.network</em></div><div class="ui-mail-end"><span class="go ui-mail-copy">Copy</span><span class="ui-mail-burned">Burned</span></div></div>
+        <div class="card ui-mail-login">
+          <div class="ui-mail-site"><svg class="i"><use href="#i-globe"/></svg><b>shopdaily.example</b><svg class="i ui-mail-more"><use href="#i-more"/></svg></div>
+          <div class="ui-mail-body">
+            <div class="ui-mail-had"><div class="ui-mail-pw"><span>Password</span><u class="ui-mail-dots" style="--n:12"></u><span class="go">Show</span></div><div class="ui-mail-finish">Done with this login</div></div>
+            <div class="ui-mail-did ui-mail-did1" style="--n:0"><svg class="i"><use href="#i-check"/></svg>Unsubscribed</div>
+            <div class="ui-mail-did ui-mail-did2" style="--n:1"><svg class="i"><use href="#i-check"/></svg>Address burned</div>
+            <div class="ui-mail-did ui-mail-did3" style="--n:2"><svg class="i"><use href="#i-check"/></svg>Login deleted</div>
+          </div>
+        </div>
+        <div class="sec">Inbox</div>
+        <div class="ui-mail-box">
+          <p class="ui-mail-none">No mail here yet</p>
+          <div class="card ui-mail-offer"><div class="ui-mail-msg"><i style="background:#a4c4f4">S</i><div><p><b>Shop Daily</b><span>9:44</span><u></u></p><p>10% off your first order</p></div></div></div>
+          <div class="card ui-mail-got"><div class="ui-mail-msg"><i style="background:#a4c4f4">S</i><div><p><b>Shop Daily</b><span>9:43</span><u></u></p><p>Your sign-in code</p></div></div><p class="ui-mail-code"><code>529 046</code><span class="go">Copy code</span></p></div>
+        </div>
+        <i class="ui-mail-tap ui-mail-tap3"></i>
+      </div>
+      <div class="ui-mail-s2"><div class="ui-mail-page">
+        <div class="ui-mail-web">
+          <div class="ui-mail-url"><svg class="i"><use href="#i-lock"/></svg>shopdaily.example</div>
+          <b>Shop Daily</b>
+          <strong>Create your account</strong>
+          <span>Email</span>
+          <div class="ui-mail-in ui-mail-at"><i class="ui-mail-put">shopdaily@wren-6305.bitprecipice.ur.network</i></div>
+          <span>Password</span>
+          <div class="ui-mail-in"><i class="ui-mail-put"><u class="ui-mail-dots" style="--n:24;--c:#1c1c1c"></u></i></div>
+          <div class="ui-mail-cta">Create account</div>
+          <p>Already have an account? <u>Sign in</u></p>
+        </div>
+        <div class="ui-mail-dim"></div>
+        <div class="ui-mail-sheet">
+          <i></i>
+          <b><svg viewBox="-4 -4 40 40"><path fill-opacity=".8" d="M20.8638 12.3a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM22.0368 12.3a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM22.5198 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM24.7968 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM20.8638 21.9a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM22.0368 21.9a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM22.5198 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM24.7968 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM12.55 26.7a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM13.723 26.7a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM14.206 26.7a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM16.483 26.7a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM4.2362 21.9a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM5.4092 21.9a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM5.8922 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM8.1692 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM4.2362 12.3a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM5.4092 12.3a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM5.8922 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM8.1692 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0Z"/><path d="M10.8 7.1a5.2 5.2 0 1 0 10.4 0a5.2 5.2 0 1 0 -10.4 0ZM13.192 6.58a0.884 0.884 0 1 0 1.768 0a0.884 0.884 0 1 0 -1.768 0ZM17.04 6.58a0.884 0.884 0 1 0 1.768 0a0.884 0.884 0 1 0 -1.768 0ZM18.5428 8.6392A3.146 3.146 0 0 1 13.4572 8.6392A0.442 0.442 0 0 1 14.1696 8.1192A2.262 2.262 0 0 0 17.8304 8.1192A0.442 0.442 0 0 1 18.5428 8.6392Z"/></svg>Burner</b>
+          <p>Choose an address for shopdaily.example. Burner will generate and save a strong password.</p>
+          <div class="ui-mail-opt"><i></i>Make a new address<u class="ui-mail-on"></u><u class="ui-mail-on"></u></div>
+          <div class="ui-mail-new"><span>Address</span>shopdaily@wren-6305<em>.bitprecipice.ur.network</em><p><span>Password</span><u class="ui-mail-dots" style="--n:16"></u></p></div>
+          <div class="btn ui-mail-fill">Fill and save</div>
+        </div>
+        <i class="ui-mail-tap ui-mail-tap1"></i>
+        <i class="ui-mail-tap ui-mail-tap2"></i>
+      </div></div>
+    </div>
+    <div class="ui-mail-tabs">
+      <span><svg class="i"><use href="#i-globe"/></svg>Connect</span>
+      <span><i class="ui-mail-icon"><svg class="ui-mail-rest" viewBox="-4 -4 40 40"><path fill-opacity=".8" d="M20.8638 12.3a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM22.0368 12.3a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM22.5198 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM24.7968 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM20.8638 21.9a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM22.0368 21.9a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM22.5198 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM24.7968 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM12.55 26.7a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM13.723 26.7a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM14.206 26.7a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM16.483 26.7a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM4.2362 21.9a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM5.4092 21.9a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM5.8922 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM8.1692 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM4.2362 12.3a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM5.4092 12.3a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM5.8922 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM8.1692 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0Z"/><path d="M10.8 7.1a5.2 5.2 0 1 0 10.4 0a5.2 5.2 0 1 0 -10.4 0ZM13.192 6.58a0.884 0.884 0 1 0 1.768 0a0.884 0.884 0 1 0 -1.768 0ZM17.04 6.58a0.884 0.884 0 1 0 1.768 0a0.884 0.884 0 1 0 -1.768 0ZM18.5428 8.6392A3.146 3.146 0 0 1 13.4572 8.6392A0.442 0.442 0 0 1 14.1696 8.1192A2.262 2.262 0 0 0 17.8304 8.1192A0.442 0.442 0 0 1 18.5428 8.6392Z"/></svg><i class="ui-mail-loop"><svg viewBox="-20 -20 40 40"><g transform="translate(0 1.1)"><g class="ui-mail-turn"><g transform="rotate(0) translate(0 -9.6)"><g class="ui-mail-near ui-mail-f0"><g class="ui-mail-level"><g transform="rotate(0) scale(3.45)"><path class="ui-mail-ring ui-mail-f0" d="M-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM-.66 0a.66 .66 0 1 0 1.32 0a.66 .66 0 1 0 -1.32 0ZM-.52 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0ZM.14 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0Z"/><path class="ui-mail-lit ui-mail-f0" d="M-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM-.54 -.1a.17 .17 0 1 0 .34 0a.17 .17 0 1 0 -.34 0ZM.2 -.1a.17 .17 0 1 0 .34 0a.17 .17 0 1 0 -.34 0ZM.489 .296A.605 .605 0 0 1 -.489 .296A.085 .085 0 0 1 -.352 .196A.435 .435 0 0 0 .352 .196A.085 .085 0 0 1 .489 .296Z"/></g></g></g></g><g transform="rotate(60) translate(0 -9.6)"><g class="ui-mail-near ui-mail-f1"><g class="ui-mail-level"><g transform="rotate(-60) scale(3.45)"><path class="ui-mail-ring ui-mail-f1" d="M-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM-.66 0a.66 .66 0 1 0 1.32 0a.66 .66 0 1 0 -1.32 0ZM-.52 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0ZM.14 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0Z"/><path class="ui-mail-lit ui-mail-f1" d="M-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM-.18 .565H.18A.085 .085 0 0 0 .18 .395H-.18A.085 .085 0 0 0 -.18 .565ZM-.64 -.08a.27 .27 0 1 0 .54 0a.27 .27 0 1 0 -.54 0ZM.1 -.08a.27 .27 0 1 0 .54 0a.27 .27 0 1 0 -.54 0ZM-.115 -.17h.23v.13h-.23Z"/></g></g></g></g><g transform="rotate(120) translate(0 -9.6)"><g class="ui-mail-near ui-mail-f2"><g class="ui-mail-level"><g transform="rotate(-120) scale(3.45)"><path class="ui-mail-ring ui-mail-f2" d="M-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM-.66 0a.66 .66 0 1 0 1.32 0a.66 .66 0 1 0 -1.32 0ZM-.52 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0ZM.14 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0Z"/><path class="ui-mail-lit ui-mail-f2" d="M-.999 .035C-.6 0 -.2 -.16 .1 -.42C.3 -.16 .62 -.02 .999 .035A1 1 0 1 1 -.999 .035ZM-.54 .12a.17 .17 0 1 0 .34 0a.17 .17 0 1 0 -.34 0ZM.2 .12a.17 .17 0 1 0 .34 0a.17 .17 0 1 0 -.34 0ZM.325 .507A.505 .505 0 0 1 -.325 .507A.085 .085 0 0 1 -.215 .377A.335 .335 0 0 0 .215 .377A.085 .085 0 0 1 .325 .507ZM-.985 -.174C-.6 -.2 -.2 -.36 .1 -.62C.3 -.36 .62 -.22 .985 -.174A1 1 0 0 0 -.985 -.174Z"/></g></g></g></g><g transform="rotate(180) translate(0 -9.6)"><g class="ui-mail-near ui-mail-f3"><g class="ui-mail-level"><g transform="rotate(-180) scale(3.45)"><path class="ui-mail-ring ui-mail-f3" d="M-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM-.66 0a.66 .66 0 1 0 1.32 0a.66 .66 0 1 0 -1.32 0ZM-.52 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0ZM.14 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0Z"/><path class="ui-mail-lit ui-mail-f3" d="M-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM-.54 -.18a.17 .17 0 1 0 .34 0a.17 .17 0 1 0 -.34 0ZM.2 -.18a.17 .17 0 1 0 .34 0a.17 .17 0 1 0 -.34 0ZM0 .184C.139 .01 .51 .068 .673 .439C.441 .532 .139 .532 0 .37C-.139 .532 -.441 .532 -.673 .439C-.51 .068 -.139 .01 0 .184Z"/></g></g></g></g><g transform="rotate(240) translate(0 -9.6)"><g class="ui-mail-near ui-mail-f4"><g class="ui-mail-level"><g transform="rotate(-240) scale(3.45)"><path class="ui-mail-ring ui-mail-f4" d="M-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM-.66 0a.66 .66 0 1 0 1.32 0a.66 .66 0 1 0 -1.32 0ZM-.52 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0ZM.14 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0Z"/><path class="ui-mail-lit ui-mail-f4" d="M-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM-.54 -.1a.17 .17 0 1 0 .34 0a.17 .17 0 1 0 -.34 0ZM.22 -.015H.5A.085 .085 0 0 0 .5 -.185H.22A.085 .085 0 0 0 .22 -.015ZM.573 .261A.605 .605 0 0 1 -.296 .429A.085 .085 0 0 1 -.196 .292A.435 .435 0 0 0 .429 .171A.085 .085 0 0 1 .573 .261Z"/></g></g></g></g><g transform="rotate(300) translate(0 -9.6)"><g class="ui-mail-near ui-mail-f5"><g class="ui-mail-level"><g transform="rotate(-300) scale(3.45)"><path class="ui-mail-ring ui-mail-f5" d="M-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM-.66 0a.66 .66 0 1 0 1.32 0a.66 .66 0 1 0 -1.32 0ZM-.52 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0ZM.14 0a.19 .19 0 1 0 .38 0a.19 .19 0 1 0 -.38 0Z"/><path class="ui-mail-lit ui-mail-f5" d="M-.988 -.156C-.5 -.42 .5 -.42 .988 -.156A1 1 0 1 1 -.988 -.156ZM-.54 .04a.17 .17 0 1 0 .34 0a.17 .17 0 1 0 -.34 0ZM.2 .04a.17 .17 0 1 0 .34 0a.17 .17 0 1 0 -.34 0ZM.338 .435A.505 .505 0 0 1 -.338 .435A.085 .085 0 0 1 -.224 .309A.335 .335 0 0 0 .224 .309A.085 .085 0 0 1 .338 .435ZM-.934 -.358C-.5 -.62 .5 -.62 .934 -.358A1 1 0 0 0 .203 -.979A.3 .3 0 1 0 -.203 -.979A1 1 0 0 0 -.934 -.358Z"/></g></g></g></g></g></g></svg></i></i>Burner</span>
+      <span><svg viewBox="0 0 32 32" fill="currentColor"><path d="M30.074 21.742C30.097 18.498 30.075 15.216 30.027 11.971C30.016 11.269 29.74 10.617 29.242 10.121C28.739 9.62 28.11 9.363 27.406 9.325C27.222 9.315 27.078 9.282 26.942 9.148C26.834 9.042 26.793 8.934 26.789 8.785C26.772 8.089 26.536 7.486 26.038 6.991C25.552 6.508 24.911 6.246 24.227 6.231C24.072 6.227 23.937 6.189 23.824 6.078C23.74 5.997 23.689 5.891 23.691 5.774C23.702 5.104 23.449 4.478 22.973 4.006C22.5 3.537 21.863 3.282 21.198 3.282C18.255 3.283 15.31 3.303 12.367 3.325C11.733 3.33 11.134 3.586 10.687 4.035C10.241 4.484 9.989 5.078 9.968 5.71C9.963 5.864 9.919 6.001 9.809 6.113C9.712 6.211 9.613 6.249 9.478 6.251C8.859 6.259 8.297 6.488 7.859 6.929C7.418 7.373 7.198 7.929 7.173 8.55C7.167 8.701 7.144 8.819 7.034 8.931C6.951 9.016 6.864 9.049 6.747 9.05C6.134 9.055 5.597 9.26 5.163 9.699C4.738 10.127 4.51 10.7 4.508 11.301C4.502 13.959 4.523 16.625 4.547 19.283C4.553 19.857 4.781 20.396 5.188 20.8C5.594 21.205 6.137 21.434 6.709 21.451C6.844 21.455 6.968 21.498 7.066 21.594C7.145 21.672 7.191 21.768 7.19 21.879C7.189 22.438 7.407 22.962 7.804 23.356C8.199 23.748 8.723 23.964 9.279 23.976C9.406 23.979 9.519 24.01 9.612 24.101C9.693 24.18 9.719 24.258 9.72 24.368C9.721 24.914 9.917 25.407 10.306 25.793C10.694 26.178 11.203 26.378 11.747 26.384C14.139 26.411 16.582 26.392 18.973 26.349C19.493 26.339 19.97 26.139 20.338 25.77C20.705 25.401 20.905 24.92 20.926 24.402C20.931 24.274 20.964 24.166 21.055 24.073C21.124 24.003 21.212 23.96 21.311 23.96C21.818 23.96 22.289 23.766 22.647 23.406C23.002 23.049 23.2 22.568 23.207 22.065C23.209 21.954 23.242 21.852 23.321 21.772C23.383 21.708 23.459 21.673 23.548 21.675C24.04 21.682 24.502 21.495 24.849 21.145C25.195 20.795 25.38 20.33 25.383 19.84C25.394 17.671 25.383 15.482 25.351 13.314C25.344 12.846 25.16 12.411 24.828 12.08C24.492 11.747 24.073 11.576 23.604 11.55C23.481 11.543 23.385 11.521 23.295 11.432C23.223 11.362 23.195 11.289 23.193 11.19C23.181 10.726 23.024 10.324 22.692 9.994C22.368 9.672 21.94 9.498 21.485 9.487C21.381 9.485 21.291 9.459 21.216 9.385C21.16 9.331 21.126 9.261 21.127 9.183C21.135 8.736 20.966 8.319 20.649 8.004C20.333 7.692 19.909 7.522 19.465 7.522C17.504 7.522 15.54 7.535 13.578 7.55C13.155 7.553 12.756 7.724 12.458 8.023C12.16 8.322 11.993 8.719 11.979 9.14C11.975 9.243 11.946 9.334 11.872 9.409C11.808 9.474 11.742 9.499 11.652 9.5C11.239 9.506 10.865 9.659 10.573 9.953C10.279 10.249 10.132 10.62 10.115 11.033C10.111 11.134 10.096 11.212 10.023 11.287C9.968 11.344 9.909 11.366 9.831 11.367C9.423 11.37 9.065 11.507 8.775 11.799C8.492 12.085 8.34 12.467 8.339 12.868C8.334 14.64 8.349 16.417 8.365 18.189C8.368 18.572 8.521 18.93 8.792 19.2C9.063 19.47 9.425 19.623 9.806 19.634C9.896 19.637 9.979 19.666 10.044 19.73C10.096 19.781 10.127 19.845 10.127 19.919C10.126 20.292 10.272 20.641 10.536 20.904C10.799 21.166 11.149 21.31 11.519 21.317C11.604 21.319 11.679 21.34 11.741 21.401C11.795 21.454 11.813 21.505 11.813 21.579C11.814 21.942 11.945 22.271 12.204 22.528C12.463 22.785 12.802 22.919 13.165 22.923C14.759 22.94 16.388 22.928 17.982 22.899C18.329 22.893 18.647 22.759 18.892 22.513C19.136 22.267 19.27 21.947 19.284 21.601C19.287 21.516 19.309 21.444 19.37 21.382C19.416 21.335 19.475 21.307 19.541 21.307C19.879 21.307 20.193 21.178 20.431 20.937C20.668 20.699 20.8 20.379 20.805 20.043C20.806 19.97 20.828 19.902 20.88 19.848C20.922 19.806 20.972 19.782 21.032 19.783C21.36 19.788 21.668 19.663 21.899 19.43C22.13 19.197 22.253 18.887 22.255 18.56C22.263 17.114 22.256 15.655 22.234 14.209C22.23 13.897 22.107 13.607 21.885 13.387C21.662 13.164 21.382 13.05 21.069 13.033C20.987 13.029 20.924 13.014 20.863 12.955C20.815 12.908 20.797 12.859 20.795 12.793C20.787 12.484 20.683 12.216 20.461 11.996C20.245 11.781 19.96 11.665 19.656 11.658C19.587 11.657 19.528 11.639 19.477 11.59C19.44 11.554 19.417 11.507 19.418 11.455C19.423 11.158 19.311 10.879 19.099 10.67C18.889 10.461 18.606 10.348 18.31 10.348C17.002 10.348 15.693 10.357 14.385 10.367C14.103 10.369 13.838 10.483 13.639 10.682C13.44 10.882 13.329 11.146 13.319 11.427C13.317 11.495 13.297 11.556 13.248 11.606C13.206 11.649 13.161 11.666 13.101 11.667C12.826 11.671 12.577 11.773 12.382 11.969C12.186 12.166 12.088 12.413 12.077 12.689C12.074 12.756 12.064 12.808 12.015 12.858C11.978 12.896 11.94 12.911 11.888 12.911C11.615 12.913 11.377 13.005 11.183 13.199C10.992 13.393 10.891 13.65 10.893 13.921A0.402 0.402 0 0 0 11.696 13.921C11.696 13.863 11.714 13.81 11.755 13.77C11.793 13.733 11.829 13.723 11.88 13.724C12.15 13.727 12.399 13.628 12.591 13.438C12.791 13.24 12.883 13.001 12.898 12.725C12.902 12.656 12.916 12.603 12.967 12.553C13.009 12.512 13.053 12.498 13.111 12.498C13.384 12.5 13.643 12.391 13.837 12.2C14.038 12.002 14.146 11.742 14.159 11.463C14.163 11.392 14.185 11.33 14.237 11.281C14.279 11.24 14.33 11.217 14.389 11.218C15.695 11.224 17.001 11.224 18.307 11.237C18.367 11.237 18.426 11.259 18.468 11.303C18.504 11.34 18.521 11.383 18.519 11.435C18.511 11.732 18.627 12.016 18.836 12.228C19.051 12.445 19.329 12.557 19.633 12.567C19.702 12.57 19.765 12.592 19.815 12.643C19.861 12.691 19.875 12.736 19.875 12.801C19.877 13.108 19.99 13.387 20.206 13.606C20.427 13.831 20.702 13.942 21.014 13.962C21.097 13.968 21.163 13.987 21.223 14.048C21.27 14.097 21.293 14.153 21.293 14.221C21.288 15.662 21.293 17.109 21.271 18.55C21.27 18.619 21.249 18.682 21.198 18.731C21.156 18.772 21.109 18.79 21.05 18.788C20.722 18.779 20.408 18.908 20.175 19.138C19.936 19.374 19.807 19.689 19.799 20.023C19.797 20.098 19.769 20.169 19.715 20.222C19.668 20.268 19.614 20.289 19.548 20.288C19.21 20.285 18.889 20.418 18.649 20.655C18.401 20.899 18.272 21.212 18.255 21.557C18.25 21.643 18.222 21.719 18.16 21.78C18.105 21.834 18.045 21.857 17.968 21.857C16.389 21.87 14.758 21.877 13.18 21.834C13.102 21.832 13.033 21.811 12.977 21.753C12.927 21.701 12.913 21.65 12.914 21.579C12.922 21.219 12.779 20.876 12.527 20.62C12.266 20.356 11.923 20.216 11.554 20.204C11.466 20.201 11.39 20.175 11.328 20.111C11.277 20.059 11.253 19.998 11.254 19.926C11.259 19.552 11.11 19.197 10.849 18.932C10.581 18.66 10.225 18.51 9.845 18.495C9.754 18.491 9.668 18.456 9.603 18.39C9.547 18.333 9.518 18.264 9.518 18.183C9.52 16.416 9.517 14.641 9.544 12.874C9.545 12.792 9.573 12.713 9.633 12.655C9.69 12.6 9.744 12.585 9.82 12.586C10.225 12.59 10.599 12.441 10.887 12.156C11.186 11.861 11.324 11.502 11.347 11.087C11.353 10.984 11.374 10.904 11.45 10.829C11.514 10.767 11.579 10.747 11.666 10.748C12.076 10.75 12.465 10.586 12.756 10.299C13.056 10.003 13.22 9.614 13.239 9.194C13.244 9.088 13.278 8.996 13.355 8.921C13.418 8.86 13.495 8.826 13.583 8.826C15.542 8.836 17.502 8.835 19.46 8.855C19.551 8.856 19.638 8.888 19.702 8.954C19.757 9.01 19.781 9.074 19.779 9.152C19.767 9.598 19.94 10.024 20.254 10.342C20.576 10.668 20.993 10.835 21.449 10.851C21.554 10.855 21.648 10.889 21.722 10.965C21.792 11.036 21.812 11.104 21.812 11.202C21.815 11.662 21.985 12.081 22.309 12.41C22.64 12.746 23.053 12.914 23.52 12.944C23.646 12.952 23.744 12.98 23.834 13.073C23.905 13.145 23.939 13.23 23.939 13.331C23.932 15.494 23.939 17.663 23.907 19.825C23.906 19.929 23.873 20.024 23.798 20.097C23.734 20.158 23.663 20.185 23.576 20.182C23.083 20.169 22.612 20.362 22.262 20.707C21.904 21.061 21.71 21.534 21.698 22.035C21.695 22.147 21.654 22.254 21.572 22.333C21.501 22.402 21.421 22.434 21.322 22.433C20.815 22.427 20.334 22.626 19.973 22.982C19.601 23.349 19.409 23.817 19.382 24.336C19.375 24.465 19.334 24.579 19.24 24.67C19.157 24.75 19.067 24.785 18.953 24.786C16.583 24.805 14.136 24.816 11.77 24.751C11.653 24.748 11.55 24.716 11.466 24.63C11.39 24.551 11.37 24.475 11.372 24.369C11.383 23.829 11.169 23.313 10.79 22.93C10.398 22.533 9.885 22.324 9.33 22.306C9.199 22.301 9.085 22.263 8.992 22.167C8.916 22.089 8.879 21.998 8.881 21.889C8.888 21.329 8.665 20.795 8.273 20.397C7.872 19.99 7.337 19.764 6.768 19.742C6.63 19.737 6.501 19.684 6.405 19.585C6.321 19.499 6.277 19.395 6.277 19.275C6.28 16.624 6.275 13.961 6.316 11.312C6.317 11.187 6.36 11.07 6.45 10.982C6.535 10.9 6.616 10.877 6.731 10.878C7.338 10.886 7.898 10.662 8.331 10.235C8.779 9.791 8.986 9.253 9.021 8.63C9.03 8.476 9.06 8.356 9.175 8.244C9.271 8.151 9.368 8.12 9.499 8.121C10.113 8.125 10.697 7.879 11.134 7.449C11.584 7.005 11.83 6.421 11.858 5.791C11.866 5.632 11.917 5.494 12.032 5.381C12.127 5.29 12.243 5.239 12.375 5.24C15.313 5.255 18.253 5.253 21.191 5.283C21.326 5.284 21.457 5.333 21.553 5.431C21.635 5.515 21.672 5.611 21.668 5.728C21.65 6.398 21.91 7.037 22.38 7.512C22.864 8.002 23.49 8.253 24.173 8.277C24.33 8.282 24.472 8.333 24.583 8.447C24.688 8.554 24.718 8.657 24.719 8.802C24.722 9.492 24.978 10.122 25.463 10.614C25.96 11.119 26.58 11.37 27.28 11.415C27.468 11.427 27.616 11.47 27.751 11.609C27.857 11.718 27.909 11.845 27.909 11.996C27.898 15.232 27.915 18.482 27.861 21.717A1.107 1.107 0 0 0 30.074 21.742Z"/></svg>Bot</span>
+      <span><svg class="i"><use href="#i-chat"/></svg>Support</span>
+      <span><svg class="i"><use href="#i-user"/></svg>Account</span>
+    </div>
   </div>
 </div>

@@ -1,6 +1,6 @@
 # Design addendum: changes for the third pass
 
-This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)'s entries. **None of it governs the current build or the second pass, with one exception:** entry 3's opening check runs before launch (CO-186). Entries follow that file's rules ("How to read an entry", "Folding an entry in"), with the test gate "third pass". IDs continue the same series after DESIGN-MCP.md's: CO-180 follows its CO-179, and DESIGN-COMPUTE.md §52 follows its §51.
+This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)'s entries. **None of it governs the current build or the second pass, with two exceptions:** entry 3's opening check runs before launch (CO-186), and entry 6's tiers, their page and their setting are in version 1 (CO-196 to CO-198). Entries follow that file's rules ("How to read an entry", "Folding an entry in"), with the test gate "third pass". IDs continue the same series after DESIGN-MCP.md's: CO-180 follows its CO-179, and DESIGN-COMPUTE.md §52 follows its §51.
 
 ## Entries
 
@@ -9,8 +9,9 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 | 1 | [jj beside git, and one packed store per repo](#1-jj-beside-git-and-one-packed-store-per-repo-co-180) | CO-180, CO-181 | 2026-12-22 | DESIGN-COMPUTE.md: a new §52, and edits to §2.4, §7.5, §11.5, §13, §15.1, §34.8, §36.7 and §39.5; DESIGN.md §11.11 and §22.9; the `sidecar-git` skill |
 | 2 | [The bundled tools under many agents](#2-the-bundled-tools-under-many-agents-co-182) | CO-182, CO-183 | 2026-12-22 | DESIGN-COMPUTE.md: a new §53, and edits to §7.5, §12.4, §13.4, §21.6, §22.4, §23.4, §25.8, §34.8, §34.17, §35.15 and Appendix K; DESIGN.md §5.9 and §16.7 |
 | 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) |
-| 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-193 | 2026-12-24 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §11.10, §13.7, §16, §18.4, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) |
-| 5 | [ur.io: "Post-AI Privacy", and real screens on the products stack](#5-urio-post-ai-privacy-and-real-screens-on-the-products-stack-ui-112) | UI-112 to UI-115 | 2026-12-24 | DESIGN-UI.md: ur.io's privacy page, the products page's stack, and BR2; INTEGRATION.md. The slices: [ui-products-slices.html](design/mocks/ui-products-slices.html). For the implementer: [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md) |
+| 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-195 | 2026-12-24 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §5.5, §7.7, §7.9, §11.10, §13.7, §13.8, §16, §18.4, §18.5, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) |
+| 5 | [ur.io: "Post-AI Privacy", and real screens on the products stack](#5-urio-post-ai-privacy-and-real-screens-on-the-products-stack-ui-112) | UI-112 to UI-148 | 2026-12-24 | DESIGN-UI.md: ur.io's privacy page, the products page's stack, B18, B25, BR2 and T1; DESIGN.md §15.9 (mail rules); INTEGRATION.md. The slices: [ui-products-slices.html](design/mocks/ui-products-slices.html). For the implementer: [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md) |
+| 6 | [Private model tiers](#6-private-model-tiers-co-196) | CO-196 to CO-201 | 2026-12-24 | DESIGN-COMPUTE.md: a new §56, and edits to §2.8, §4.3, §4.3.1, §5.4, §6.4, §7.12, §11.7, §11.10, §16.4, §23.5 and §47.6; DESIGN-UI.md T1, T3, T4, T49, T62 and a new T73; INTEGRATION.md. **All but §56.7 is in version 1.** For the implementer: [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md) |
 
 ## 1. jj beside git, and one packed store per repo (CO-180)
 
@@ -880,17 +881,21 @@ SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1). The othe
 
 > CO-193: "the go app ur bridge needs to include filesystem notify for evs filesystem change events" (2026-12-24)
 
-**Status.** Drafted 2026-12-24, and amended the same day for CO-193 (§55.5.1). No code is changed. CO-188 decides that every app builds and runs, and CO-190 that the app sets itself up through a bridge. CO-191 decides Q-WASM-1, and CO-192 decides Q-WASM-2 to Q-WASM-6. Q-WASM-7 to Q-WASM-11 are technical and open, each with a recommended answer. The implementer's note is [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md).
+> CO-194: "For the wasm bridge, i really want a device+side remote that connects to a new device+sidecar per wasm process, so that we can allocated and clean up one device+sidecar per wasm process cleanly. the device+sidecar remote should use a local in memory pipe for communication between the wasm sandbox and the outer process" (2026-12-24)
+
+> CO-195, on Q-WASM-13, may a Team member who isn't an admin approve a Go app: "Yes, within their access (Recommended)" (2026-12-24)
+
+**Status.** Drafted 2026-12-24, and amended the same day for CO-193 (§55.5.1) and CO-194 (§55.5, which it replaces). No code is changed. CO-188 decides that every app builds and runs, and CO-190 that the app sets itself up through a bridge. CO-191 decides Q-WASM-1, and CO-192 decides Q-WASM-2 to Q-WASM-6. CO-194 decides that each process has a device and sidecar of its own. CO-195 decides Q-WASM-13. Q-WASM-7 to Q-WASM-12 and Q-WASM-14 are technical and open, each with a recommended answer. The implementer's note is [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md).
 
 ### Summary
 
-**A person writes Go in any app, builds it there, and runs the result on any of their devices.** The result is one `.wasm` file, a **Go app**. It reaches sidecar through a bridge, so its own `main()` can publish a name at the TLS edge and keep its data in EVS. It holds no key, and it can do only what the person approved for that file.
+**A person writes Go in any app, builds it there, and runs the result on any of their devices.** The result is one `.wasm` file, a **Go app**. Each time it runs, the app makes it **a new device and a new sidecar**, and joins them to it by a pipe in memory. Its own `main()` publishes a name at the TLS edge and keeps its data in EVS through them. When it ends, both are closed and nothing is left. The Go app holds no key, and its sidecar holds keys only to what the person approved for that file.
 
 | Part | What | Recommended |
 |---|---|---|
 | A | **The toolchain**: Go's own compiler and linker, copied under our import path, in every app | Yes |
 | B | **Running**: wazero on desktops, the web engine on phones and ur.io | Yes |
-| C | **The bridge**: a Go package, `ur`, for most of what the running sidecar does | Yes |
+| C | **The bridge**: a Go package, `ur`, with small remotes for the process's own device and sidecar | Decided (CO-194) |
 | D | **Its own identity**: permissions held by the file, asked for as it needs them | Decided (CO-191) |
 
 The name is the owner's choice (Q-WASM-2). "Program" already means a set of agent instructions (§29).
@@ -932,7 +937,22 @@ wazero compiles only for the systems in its own list, which has neither `ios` no
 - When publishing was refused, `ListenTls` returned an error and the app ended.
 - **The file listed what it could use:** EVS, TLS and streams. The `ur` package also offered mail, which the app never called, and mail was not in the list. Go's linker drops what isn't used.
 
-**Following a folder** (CO-193), in the same prototype, with a stand-in for EVS:
+**A device and sidecar for each process** (CO-194), in a second prototype on the test Mac. wazero ran the Go app of §55.5. Outside, each process had its own stand-in for a device and sidecar, joined to it by a pipe in memory:
+
+| Tried | Result |
+|---|---|
+| 100 processes at once, each writing and reading its own note over HTTP, 2,000 requests in all | 1.8 s. None wrong, and none saw another's note |
+| Stopping all 100 | 2 ms. No device, sidecar or goroutine left |
+| Stopping an app in an endless loop | 46 ms, its device and sidecar closed too |
+| An app refused permission to publish | its `main()` ended, and its device and sidecar with it |
+| 32 MB in and 32 MB out through the app's HTTP | 2.4 s, each byte crossing the pipe twice |
+| Size of the Go app | 9.9 MB, where the same kind of app with Go's `net/http` alone is 9.2 MB |
+| **The same with the SDK's own `DeviceRemote` linked in** | **61.7 MB, or 13.7 MB compressed**: it brings the whole network engine. Built for the browser's wasm target, since `connect` doesn't build for `wasip1` |
+| 40 real SDK devices in one process, none connected | 0.1 MB and 6 or 7 goroutines each, under 1 ms to make, no goroutine left after closing |
+
+A connected device and a real sidecar weren't measured. They are step 2's first numbers (§55.14).
+
+**Following a folder** (CO-193), in the first prototype, with a stand-in for EVS:
 
 - The app followed one folder, kept its files in memory and served them over HTTP at the same time.
 - Waiting for two seconds took 0.8 ms of CPU.
@@ -946,7 +966,10 @@ wazero compiles only for the systems in its own list, which has neither `ios` no
 - **Phones listen only while the app is open; ur.io's pages and the extension never listen** (DESIGN §18.4, "Listen: mail, sockets, TLS"; D-SDK-40).
 - **EVS already tells a device when a followed folder changes** (`EvsRepo.Subscribe`, `evs_subscribe.go:329`; DESIGN §11.10): up to 16 folders a subscription, lost hints made up, each change raised once and in order. It names the folder that was touched, not the file, and forgets its place when the process ends.
 - **Agents on a person's device have no way to run code** (R-HARN-4, IC-36).
-- **Embedding sidecar in the app itself doesn't build.** `connect` fails to compile for `wasip1`, which has no sockets. It would also give each Go app a device identity and keys of its own, and the page Worker's sidecar alone is about 58 MB unstripped.
+- **Embedding sidecar in the app itself doesn't build.** `connect` fails to compile for `wasip1`, which has no sockets, and the page Worker's sidecar alone is about 58 MB unstripped.
+- **Remotes are how our apps already work.** `DeviceRemote` drives a `DeviceLocal` in another process over any connection its dialer returns (`device_rpc_transport.go:74`, in sdk). It keeps changes until the device answers. `NewSidecarRemote` does the same for a sidecar, over the daemon's control socket (`sidecar_remote.go:73`, on sdk's `sidecar` branch).
+- **Many devices in one process** already run in our proxy service, as `HostedIncompatible` devices, which share the network's settings and nothing else.
+- **A sidecar that lasts minutes** is what a cloud agent has: a child or keyed client marked ephemeral, admitted by a Delegation with fixed tags, its state in memory, and removed at once when it closes (DESIGN §7.7, §7.9).
 
 ### To become DESIGN-COMPUTE.md §55
 
@@ -958,9 +981,11 @@ wazero compiles only for the systems in its own list, which has neither `ios` no
 | R-WASM-2 | One file runs on all of them, unchanged | CO-188 |
 | R-WASM-3 | A Go app sets itself up: it publishes, dials and opens its data from its own `main()` | CO-190 |
 | R-WASM-4 | It acts as itself, with only what the person approved for that file, and holds no key | CO-191 |
+| R-WASM-9 | Each process has a device and a sidecar of its own, made when it starts and gone when it ends, however it ends | CO-194 |
+| R-WASM-10 | The Go app and its device and sidecar speak over a pipe in memory: no socket, port, file or address | CO-194 |
 | R-WASM-5 | An API written on a phone answers at the TLS edge and keeps its data in EVS | CO-189 |
 | R-WASM-6 | No VPN component carries any of this | CO-188 |
-| R-WASM-7 | URnetwork's servers learn nothing new: no source, file, permission list or Go app's name, beyond a host it publishes | I-2 |
+| R-WASM-7 | URnetwork's servers learn nothing new: no source, file, permission list or Go app's name, beyond a host it publishes. They do see that a short-lived device of this device's came and went, as they do for a cloud agent | I-2 |
 | R-WASM-8 | A Go app can follow a folder of EVS: it is told which files were created, written or removed, while it runs and from where it left off | CO-193 |
 
 #### 55.2 A Go app
@@ -970,6 +995,7 @@ source      a folder of an EVS repo: Go files and a go.mod; plain text, always o
 file        one .wasm, GOOS=wasip1 GOARCH=wasm, kept beside its source with the toolchain's version
 identity    the SHA-256 of the file; permissions belong to it (55.6)
 starts      by the person's tap, `ur go run`, or "Keep running on" a device (55.7)
+has         a device and a sidecar of its own while it runs (55.5)
 ends        when main returns, the person stops it, its permissions are withdrawn, or its device's app closes
 output      what it prints, kept as a log on the device; files it writes; whatever it publishes
 ```
@@ -1009,9 +1035,23 @@ same file   one source and one toolchain version give one file on every app
 - **On ur.io,** it never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, and speaks to the page Worker over a `MessagePort`. The key origin's own policy (DESIGN §18.8) doesn't change.
 - **Limits,** all settings: 512 MB of memory, one hour without output or a request before it is asked about, and stopped at once by the person. An app with a watch open isn't asked about: a quiet folder is not an idle app. A Go app that never yields is ended by ending its engine.
 
-#### 55.5 Part C: the bridge
+#### 55.5 Part C: the bridge, a device and sidecar for each process (CO-194)
 
-The `ur` package mirrors sidecar's Go API, so ordinary Go code works on it:
+```text
+  the sandbox                          the app, outside it
+  +---------------------------+        +------------------------------------------+
+  | the Go app                |        |  made for this process, used by no other |
+  |   ur: a device remote   --|--pipe--|->  a new DeviceLocal                     |
+  |       a sidecar remote  --|--------|->  a new Sidecar, its state in memory    |
+  +---------------------------+        +------------------------------------------+
+                                          closed together when the process ends
+```
+
+- **One owner, one close.** Whatever a Go app opened, a listener, a stream, a watch, an address, belongs to its own device and sidecar. Closing those two ends all of it, so nothing has to be tracked call by call.
+- **The network keeps it apart, not only our checks.** The process's sidecar is its own member of the policy and holds keys only for the folders its file was given. A mistake in the bridge can't reach the person's mail, since no key for it is there.
+- **It is a device like any other.** It has its own address, so `ur.Listen`, `ur.Dial` and Go's own `net` work as they do on any device.
+
+The `ur` package mirrors the sidecar's Go API, so ordinary Go code works on it:
 
 ```go
 func main() {
@@ -1025,24 +1065,54 @@ func main() {
 }
 ```
 
+**From start to end**
+
+| When | What happens |
+|---|---|
+| **Start** | The app makes the device and the sidecar, in memory, with nothing on disk and no network call. The Go app starts at once |
+| **First use of the network or EVS** | The sidecar joins the network as a short-lived child of this device: admitted by the file's own Delegation (55.6), with its tag. Calls made before that wait, as a remote's do today (Q-WASM-12) |
+| **Running** | Every call goes over the pipe to this process's sidecar, which signs, decrypts and asks the person as a cloud agent's does |
+| **End, however it comes** | The app outside does it, and the Go app has no part in it: it closes the pipe, then the sidecar (listeners, streams, watches), tells api the client is finished so that it is removed now, erases the keys, and closes the device |
+| **The app itself is killed** | The connection drops, so its names stop at once. api removes the client within 36 minutes, as it does any ephemeral one (DESIGN §7.7) |
+
+**The pipe**
+
 ```text
-call        a request carries an id, a name and bytes, and returns at once; the goroutine waits
-answer      the host calls back with the id; the runtime runs every goroutine until all wait, then returns
-            control; so no engine needs shared memory, threads or a blocking call
-idle        the test found this point with runtime/metrics; ours is a hook in the runtime we ship, which also
-            tells the host when the next timer is due, so time.Sleep and deadlines work
-imports     one import module for each area (ur.tls, ur.evs, ur.mail …), so the file's own import list says
-            which areas it can use, and nothing else can be called
-errors      sidecar's own, by code: refused, waiting for approval, not found, over a limit, offline
-version     the bridge has a version; an older file keeps running, and a newer one says which app it needs
+carries     streams, each a net.Conn at both ends: one for each remote, one for each connection a listener takes
+frames      [stream, length, bytes]; an empty frame ends a stream
+inside      two imports, read and write, and one call in, "n bytes are waiting"; no engine needs shared memory,
+            threads or a blocking call
+idle        on that call the runtime runs every goroutine until all wait, then returns control; ours is a hook in
+            the runtime we ship, which also tells the host when the next timer is due, so time.Sleep and deadlines work
+never waits what the app writes is queued outside, up to a limit for each stream, past which that goroutine waits;
+            the app's one thread is never held by a slow reader
+desktops    memory of the same process
+phones      the web view's messages; the system runs a web view in a process of its own, so the bytes cross by its
+            own channel, still with no socket or file
+ur.io       a MessagePort
 ```
 
-| Kind | What | Built from |
+**The remotes**
+
+- **Small ones, made from the same protocol.** The SDK's `DeviceRemote` can't be linked in: it takes 61.7 MB with it. The protocol's messages move to a package that links no engine, the SDK and `ur` both use it, and `ur`'s two remotes are generated from it, so they can't drift.
+- **The file still says what it can use.** Each area opens its stream through its own import (`ur.evs open`, `ur.mail open`), and Go's linker drops what isn't called. An app that never sends mail has no `ur.mail` in its list, and the host opens no stream that isn't listed.
+- **Errors** are the sidecar's own, by code: refused, waiting for approval, not found, over a limit, offline.
+- **Versions.** The protocol has one. An older file keeps running, and a newer one says which app it needs.
+
+| Kind | What | Served by |
 |---|---|---|
-| **Calls** | EVS, mail, calendars, search, web fetch, the record, DNS, agents, enclaves, models | the root package's tool handlers, with their tiers and checks, since phones link those and not `mcp/`; an area only `mcp/` has moves its handler to the root first; the Go package is generated from the list |
-| **Streams** | `ListenTls`, `Listen`, `Dial`, a model's tokens, `Watch` (55.5.1) | new; each wraps a sidecar call that exists |
-| **Go's own `net`** | `http.Get`, `net.Dial`, through the bridge, so modules that use them work | a patch to the library we ship; public addresses go as §22 fetches, a network's own as `Dial` |
-| **Never** | keys, secrets and stand-ins' values; approving; members, devices and policy; other Go apps; the daemon's control calls | absent from the package and refused by the host |
+| **Calls** | EVS, mail, calendars, search, web fetch, the record, DNS, agents, enclaves, models | the root package's tool handlers, with their tiers and checks, run on the process's own sidecar. Phones link those and not `mcp/`, so an area only `mcp/` has moves its handler to the root first |
+| **Streams** | `ListenTls`, `Listen`, `Dial`, a model's tokens, `Watch` (55.5.1) | the same calls a sidecar has today |
+| **Go's own `net`** | `http.Get`, `net.Dial`, so modules that use them work | a patch to the library we ship, on the process's own device: public addresses leave through a provider, as any device's do |
+| **Never** | keys, secrets and stand-ins' values; approving; members, devices and policy; the person's own device and sidecar; other Go apps; the daemon's control calls | absent from the protocol, and the process's sidecar has no right to them |
+
+**What stays with the host device**
+
+- **The TLS key and certificate.** A name's certificate belongs to the device, as now (owner decision 40), and the host's sidecar signs each handshake for the process's. Otherwise every start would order a new certificate, and Let's Encrypt gives five a week for one set of names.
+- **What is slow to fetch and safe to share:** the network's settings and the cache of ciphertext, which is checked by its hash.
+- **The network's store on Community,** when this device holds it. The process's sidecar reaches it in memory, by the same rules as any other device.
+
+**Limits,** all settings: 8 MB for a process's device and 8 MB for its sidecar, beside the Go app's own memory. At most 4 processes on a phone or a page and 64 on a desktop. Past that, `ur go run` says which are running.
 
 ##### 55.5.1 Following a folder (CO-193)
 
@@ -1081,7 +1151,7 @@ its own     the app's own writes on this device aren't sent to it, unless it ask
             writes can't set itself off (Q-WASM-10)
 permission  reading the folder; Watch asks for it like any first use, and ends with an error once it is withdrawn;
             names written by others carry their taint, as a listing's do (§7.8)
-limits      16 watches an app; the host keeps one subscription for each folder, however many apps follow it
+limits      16 watches an app, each a subscription of its own sidecar, so they end when it does
 bridge      one call, answered when something has changed: no new mechanism, and no work while it waits
 ```
 
@@ -1095,10 +1165,13 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 
 - **Asked for when needed.** Before the first run the app shows the areas in the file's import list, "Publishes web addresses. Reads and writes files in EVS." The first use of a thing asks for that thing, `api.<net>.ur.network` or one EVS folder, for reading or for both. The call waits for the answer.
 - **Held by the file.** A permission names the file's hash. A rebuilt file asks again, on one card that shows what changed in the source, and keeps what the person ticks.
-- **Kept in the person's vault,** so their other devices know them. A publish is each device's own grant (DESIGN §13.9), so "Keep running on" asks for that device's on the same card.
-- **Its acts are recorded** with the Go app's name and hash, beside the device's.
+- **A Delegation carries them** (DESIGN §7.9). Approving a file signs one, with a tag of its own, and the grants and shares name that tag. Each process's sidecar is admitted by it, so starting and stopping a Go app changes no policy and no key. It lasts 90 days at most, and the person's device renews it while the app is in use. Withdrawing a permission ends it, and every process with it.
+- **Kept in the person's vault,** so their other devices can start the same file. A publish is still approved for each device (DESIGN §13.9), so "Keep running on" asks for that device's on the same card.
+- **In Team networks** only owners and admins sign Delegations today. A member may now sign one for their own Go app, for a tag of their own that can be given only what they could share themselves. An admin can switch it off (CO-195).
+- **Its acts are recorded** under its own sidecar, with the Go app's name and hash and the device it ran on.
+- **Shown under its device.** Running Go apps are a line on the device they run on, in Bridge and in the member's devices, never devices of their own in the list (Q-WASM-14).
 - **Serving strangers.** While it publishes to anyone outside the network, it counts as a tainted run (§7.8): it reads and writes its own folder and answers its visitors, and each outward act or spend waits for the person.
-- **Built by an agent,** a Go app the agent runs has no more than that run's own permissions, taint included, until the person approves the file for themselves.
+- **Built by an agent,** a Go app the agent runs has no more than that run's own permissions, taint included, by a Delegation that lasts as long as the run, until the person approves the file for themselves.
 - **Spending.** Models, search and enclaves draw on the person's balance only under a daily budget the person sets, zero until then.
 
 #### 55.7 The API on a phone, step by step (CO-189)
@@ -1107,12 +1180,12 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 |---|---|---|
 | 1 | The person writes `main.go` in the app's editor (§39.13), alone or with an agent | the editor |
 | 2 | Build: the hidden web view compiles it, about a second on the simulator, and shows errors by line | new |
-| 3 | Run: the card lists TLS and EVS | new |
+| 3 | Run: the card lists TLS and EVS. The app makes the process its device and sidecar | new |
 | 4 | `main()` calls `ur.ListenTls("tls/443/api")`; the phone asks "Publish `api.<net>.ur.network`? Who may open it?", signed-in members by default | `ListenTls`, grants |
-| 5 | A visitor connects. The edge sees the host name and passes the bytes on; TLS ends on the phone | yes |
-| 6 | The sidecar checks sign-in and hands the connection to the Go app, whose own `http.Serve` reads it | the bridge is new |
-| 7 | The handler calls `ur.ReadFile`; the sidecar decrypts and answers. EVS's servers see ciphertext | the bridge is new |
-| 8 | The person taps **Keep running on**, picks their desktop or an enclave, and approves its publish. The same file starts there and publishes the same name | new |
+| 5 | The process's sidecar joins the network and listens. A visitor connects. The edge sees the host name and passes the bytes on; TLS ends on the phone | the joining is a cloud agent's |
+| 6 | That sidecar checks sign-in and hands the connection to the Go app, whose own `http.Serve` reads it | the bridge is new |
+| 7 | The handler calls `ur.ReadFile`; its sidecar decrypts and answers. EVS's servers see ciphertext | the bridge is new |
+| 8 | The person taps **Keep running on**, picks their desktop or an enclave, and approves its publish. The same file starts there, with a device and sidecar of its own, and publishes the same name | new |
 | 9 | The phone's app closes. The edge sends visitors to the device still listening (DESIGN §9.6) | yes |
 
 - **Without step 8 the API stops when the app closes.** iOS suspends it, and visitors get a failed connection. The app says so on the publish card.
@@ -1122,6 +1195,7 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 #### 55.8 Limits a person meets
 
 - One thread. Goroutines work, but don't run at once.
+- Offline, a Go app starts and computes, but its sidecar can't join, so calls answer `offline`. On Community, where this device holds the store, files still work.
 - No cgo, no subprocesses, no window of its own. A Go app's screen is a page it publishes (Q-WASM-6).
 - **EVS keeps files; it isn't a database.** Each write is one signed push, made on the version it read. When two devices change one file, the later write is refused and the app reads again. It suits notes and settings, not many small writes a second.
 - On ur.io, `ListenTls` returns an error that says a page can't serve, and names the person's devices that can.
@@ -1136,7 +1210,11 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 
 | Alternative | Why not |
 |---|---|
-| A wasm program that embeds sidecar | It doesn't build for `wasip1`; each app would need a device identity and keys of its own; about 58 MB each |
+| A wasm program that embeds sidecar | It doesn't build for `wasip1`; about 58 MB each; and its keys would be inside the sandbox |
+| One sidecar, the person's, serving every Go app (this entry's first draft) | CO-194. Every handle has to be tracked and freed for each app, and only our checks stand between a Go app and everything the person's sidecar can open |
+| The SDK's `DeviceRemote` as it is | 61.7 MB in every Go app |
+| A pool of devices and sidecars, handed from one process to the next | Something of the last process could reach the next. Making one takes under a millisecond |
+| A local socket between the two | CO-194. It needs a port or a file that other programs can find, and a web view's policy allows no connection |
 | wazero on phones too | Interpreted there: 36 s for work the web engine does in 0.6 s |
 | The compiler as native code inside the phone app | Fast, but both tools keep global state and exit the process, so a second build needs a new process, which iOS doesn't allow. The web view gives a clean start each time |
 | Building only on a desktop or enclave | CO-188: every app builds |
@@ -1152,17 +1230,22 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 | D-WASM-1 | The toolchain is Go's own compiler and linker, copied by script from the pinned release with the wasm backend alone |
 | D-WASM-2 | Every app builds and runs (**decided**, CO-188) |
 | D-WASM-3 | One target, `wasip1`: wazero runs it on desktops and in enclaves, the web engine on phones and ur.io |
-| D-WASM-4 | The bridge is event-driven, needs no shared memory, and has one import module for each area |
-| D-WASM-5 | Calls use the root package's tool handlers and checks, never `mcp/`, which the sdk may not link; streams are written by hand |
+| D-WASM-4 | The bridge is a pipe in memory, event-driven, with no shared memory. Each area opens its stream through its own import (**the pipe is decided**, CO-194) |
+| D-WASM-5 | Calls use the root package's tool handlers and checks, on the process's own sidecar, never `mcp/`, which the sdk may not link |
 | D-WASM-6 | A Go app acts as itself; permissions belong to the file's hash (**decided**, CO-191) |
 | D-WASM-7 | It runs apart from every key: its own web view on phones, an opaque-origin frame on ur.io |
 | D-WASM-8 | No VPN component links or loads any of it (**decided**, CO-188) |
 | D-WASM-9 | Agents may build and run Go apps on a person's device, with no permission beyond their run's own (**decided**, CO-192) |
 | D-WASM-10 | The first version has "Keep running on", and has no sharing and no screens of a Go app's own (**decided**, CO-192) |
 | D-WASM-11 | The bridge has `Watch` for EVS folders in the first version (**decided**, CO-193). It names files and what happened to them, merges by path, and resumes from a version |
+| D-WASM-12 | Each process has a new device and a new sidecar, which no other process uses. The app outside closes both when the process ends, however it ends (**decided**, CO-194) |
+| D-WASM-13 | An approved file has a Delegation and a tag, and each process's sidecar is an ephemeral child admitted by it, so a start or a stop changes no policy and no key |
+| D-WASM-14 | `ur`'s remotes are generated from the protocol the SDK's use, and link no network engine |
+| D-WASM-15 | The host's sidecar keeps the TLS key and signs handshakes for the process's |
 
 #### 55.12 Questions
 
+- **Decided by CO-194:** one device and one sidecar for each process, and a pipe in memory between them and the sandbox.
 - **Q-WASM-1. As whom does a Go app act?** *Options:* (a) itself, with what the person gave it; (b) the person. *Answer:* (a). *Decider:* owner, decided 2026-12-24 (CO-191).
 - **Q-WASM-2. What are they called, and what are the commands?** `ur run` already runs a task on a harness's model (CF-23), and "program" is taken (§29). *Options:* (a) "Go apps", with `ur go build` and `ur go run`; (b) the owner's `ur-go-build` and `ur-run`, renaming today's `ur run`. *Answer:* (a). *Decider:* owner, decided 2026-12-24 (CO-192).
 - **Q-WASM-3. May agents build and run Go apps on a person's device?** *Options:* (a) yes, in the same sandbox, with no permission beyond the run's own; (b) people only; (c) agents build, and a person taps Run. *Answer:* (a). It gives agents on a device a way to compute without a shell. It changes IC-36's "starts a process", since a desktop build starts our compiler. *Decider:* owner, decided 2026-12-24 (CO-192). It adds to CO-6, which gave agents on a device only the tools bundled with sidecar: the compiler and the sandbox are now among them, and there is still no shell.
@@ -1174,6 +1257,9 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 - **Q-WASM-9. Is the desktop compiler inside `ur`, or a file beside it?** *Recommended:* beside it, in the same signed release. It adds 21 MB, and most commands never use it.
 - **Q-WASM-10. Is an app told of its own writes?** *Options:* (a) no, unless it asks; (b) yes, marked as its own. *Recommended:* (a). A handler that writes to the folder it follows would otherwise run for ever, each turn a signed push. The same app's writes on another device are always sent.
 - **Q-WASM-11. Who remembers where an app left off?** *Options:* (a) the app, by keeping `ev.Version` and passing `Since`; (b) the host, for each file's hash. *Recommended:* (a). Only the app knows when it has finished with a change, and a rebuilt file has a new hash.
+- **Q-WASM-12. When does a process's sidecar join the network?** *Options:* (a) at its first call that needs it; (b) as it starts. *Recommended:* (a). A Go app that only computes then makes no device on the servers and works offline. The first call takes longer, by a sign-up and an admission.
+- **Q-WASM-13. May a Team member who isn't an admin approve a Go app?** **Decided (CO-195):** yes, for a tag of the member's own that can be given only what the member could share themselves, and an admin can switch it off for the team.
+- **Q-WASM-14. Do running Go apps show as devices?** *Options:* (a) as a line under the device they run on; (b) each as a device. *Recommended:* (a). They come and go by the minute, and they don't count toward a plan's devices.
 
 #### 55.13 Risks
 
@@ -1184,13 +1270,15 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 | Go moves its internal packages | The copy follows `cmd/dist`'s list, which Go keeps working for its own build. A release that breaks the script keeps the last toolchain |
 | A security fix in Go | The toolchain follows the release's pinned Go, and files built with a version that has a known hole say so, with Rebuild |
 | A hostile visitor takes over a Go app | It reaches its own folder and nothing else; outward acts wait for the person (55.6) |
+| Many processes use up a phone's memory | The limits in 55.5, and step 2 measures a connected device and a real sidecar before they are fixed |
+| Each process that joins adds an entry to the network's authorization log | Only those that use the network join (Q-WASM-12). An agent's runs reuse nothing, so step 2 measures 200 agents starting Go apps against the log's limits |
 | Two devices write one file | The second write is refused, never merged silently (55.8) |
 | Two apps set each other off through a shared folder | Changes merge by path, and each write counts against EVS's own push limits. The record has every write under the app's name (55.6), so the person can see the loop and stop either app |
 
 #### 55.14 Order
 
 1. **Prove it on real phones:** the toolchain and one bridge call in a web view inside our apps, on an older iPhone and a mid-range Android. Ask App Review.
-2. **The bridge against a real sidecar on a desktop:** `ListenTls`, EVS with `Watch`, permissions and the record.
+2. **The bridge on a desktop:** the pipe, the two remotes, and a real device and sidecar for each process, first measured connected, for time to join and memory. Then `ListenTls`, EVS with `Watch`, permissions and the record.
 3. **The driver and modules,** then the toolchain in every app.
 4. **Phones and ur.io.**
 5. **"Keep running on",** and WASM-1.
@@ -1211,9 +1299,10 @@ Written against the text as it stands on 2026-12-24, and checked again at the fo
 9. **DESIGN §18.10.** The `ios_extension` leg's "never" row gains the toolchain, wazero and the bridge; and `sidecar.wasm` links none of them.
 10. **DESIGN §13.7.** An app listener's connections may be handed to a Go app. **DESIGN §11.10.** Go apps join MCP sessions and `SidecarRepoChangeListener` as receivers of change events, through a layer that names the files (§55.5.1).
 11. **DESIGN §16.** A caller kind for Go apps, beside the confirmed person, MCP and hooks (`identity_act.go:52`).
-12. **DESIGN §4; `dependencies.yml`; `NOTICE`.** The Go toolchain (BSD-3-Clause) and wazero (Apache-2.0).
-13. **DESIGN-UI.** The build screen, the permissions card, the Go app's page with its log, and "Keep running on".
-14. **INTEGRATION.md.** The tests below.
+12. **DESIGN §5.5, Agents.** An agent or program of its own reach needs its own sidecar "under its own OS user, container or VM": add "or a wasm sandbox (DESIGN-COMPUTE §55.5)". **DESIGN §7.7, §7.9.** A Go app's sidecar as an ephemeral child, its Delegation and tag, and who may sign one (Q-WASM-13). **DESIGN §13.8.** The host's sidecar signs handshakes for its Go apps. **DESIGN §18.5.** A sidecar and a device made for a process, and the protocol's messages in a package without the engine.
+13. **DESIGN §4; `dependencies.yml`; `NOTICE`.** The Go toolchain (BSD-3-Clause) and wazero (Apache-2.0).
+14. **DESIGN-UI.** The build screen, the permissions card, the Go app's page with its log, and "Keep running on".
+15. **INTEGRATION.md.** The tests below.
 
 ### Tests
 
@@ -1236,12 +1325,16 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 | **WASM-13. A module that lies** | P0 | A module whose bytes don't match its checksum is refused, and nothing it holds runs |
 | **WASM-14. An agent's Go app** | P0 | On a device, an agent builds and runs a Go app. It gets nothing the agent's run lacks, a tainted run's app is tainted, and no process but our compiler starts |
 | **WASM-15. Told what changed** | P0 | A Go app on one device follows a folder that another device writes to. It gets each created, written and removed file by name, in time to serve the new content within 5 s, and nothing from a folder beside it. Stopped and started again with `Since`, it gets what it missed and nothing twice. 10,000 writes at once leave it with every file's last content. It isn't told of its own writes, and a withdrawn permission ends the watch with an error |
+| **WASM-16. One device and sidecar each, and nothing left** | P0 | 50 Go apps run at once on a desktop, each with its own address and sidecar. They end in five ways: `main` returns, the person stops them, an endless loop is ended, a permission is withdrawn, the engine crashes. Each time that process's device and sidecar are closed, its names stop answering, api no longer lists its client, and no goroutine, stream, key or file of it is left. The others don't notice. When the app itself is killed, api has removed all of them within 36 minutes |
+| **WASM-17. Apart by keys, not only by checks** | P0 | With the bridge's own checks switched off in a test build, a Go app still can't read a folder it wasn't given, the person's mail, or another Go app's folder, since its sidecar holds no key for them and the policy refuses it |
+| **WASM-18. A pipe, and nothing else** | P1 | While Go apps run on each app, no port, socket or file joins them to the outside. A visitor who stops reading holds up that stream alone |
 
 ### Research
 
 - Go 1.27.5's source: `cmd/dist/buildtool.go` for the copy and its list. Go's release notes for 1.27 mention wasm only for its experimental SIMD packages.
 - wazero v1.12.0's README and source. The WASI post on Go's blog (2023-09-13), for `wasip1` having no full sockets.
 - Apple's App Review Guidelines, 2.5.2 and 4.7, and Google Play's Device and Network Abuse policy, read 2026-12-24. How they apply to wasm is our reading.
+- Let's Encrypt's rate limits, read 2026-12-24.
 - The code at 54e4cb6b7, and at 8441617e6 for §55.5.1 (`evs_subscribe.go`, `evs_payload.go:352`, `evs_list.go`). No papers were used, so nothing is filed in factury.
 
 ## 5. ur.io: "Post-AI Privacy", and real screens on the products stack (UI-112)
@@ -1256,13 +1349,86 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 
 > UI-115: "on the private models i prefer we should the harness and the bot is active icon with some text streaming on the harness. i'd like that screen to be more alive" (2026-12-24), on seeing the model picker on L4
 
-**Status.** Drafted 2026-12-24. The new slices are drawn in [ui-products-slices.html](design/mocks/ui-products-slices.html). L4 is being redrawn as UI-115 asks, and the mockup shows the model picker there until it is done. No site code is changed. The questions are open, each with a recommended answer. The implementer's note is [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md).
+> UI-116: "in the model example, show the lease path using the email inbox evs path, showing that the model can read from your mail inboxes directly (instead of docs/... which is too contrived)" (2026-12-24), on seeing Bot read `docs/lease.md`
+
+> UI-117: "also on model show a query that asks for all upcoming events in my inbox and to create calendar events for them" (2026-12-24)
+
+> UI-118: "move the models layer to right under l9. add the real animated burner icon to the l7 and show activity on that screen like mail coming in and local ai rules unsubscribing. move the burner right under the model in the stack" (2026-12-24). L9 was then the connect canvas, and L7 mail
+
+> UI-119: ""your files encrypted" should say your data stays private to you but accessible to all your devices and models" (2026-12-24)
+
+> UI-120: "Remove "sealed and named" from the stack" (2026-12-24), read as the whole private enclaves layer, which had that title
+
+> UI-121: ""your name your key" this should say launch apps directly from your devices that everyone can use" (2026-12-24)
+
+> UI-122: ""quickly use your data" should focus on search speed and fully encrypted" (2026-12-24), read as the storage layer, whose slice is a search
+
+> UI-123: ""open to the metal" should be 100% open source" (2026-12-24)
+
+> UI-124: "The products page title should be "Post-AI Privacy"" (2026-12-24)
+
+> UI-125: "Remove "Your name, your key" and "Get more from your ai" from the product stacks" (2026-12-24), read as the whole TLS edge and connected harnesses layers, as UI-120 was. UI-121's sentence goes with the first
+
+> UI-126: ""100% Open Source and Encrypted" Mention we use full post quantum encryption and the keys held by the user for all data." (2026-12-24)
+
+> UI-127: ""Your own private network" mention enclaves, remote harnesses, tls endpoints, and show all of them in the app screen. the app screen should be tapping around all the endpoints and resources on the network, and creating a new enclave with one tap" (2026-12-24)
+
+> UI-128: ""Watch it assemble" should be "Trustless model based on encryption"" (2026-12-24)
+
+> UI-129: ""quickly use your data" should show searching for the context around a file also, like words in an email, and then opening the file. it should show the preview and editor open up" (2026-12-24)
+
+> UI-130: ""100% open source and encrypted" should also have an "audited" and "made in the usa" seal on the slice" (2026-12-24)
+
+> UI-131: "the burner slice should show creating a new identity for a login, and unsubscribing/deleting the login when done" (2026-12-24)
+
+> UI-132: "in the stack the privacy line should be at the very bottom, fully arround each device" (2026-12-24)
+
+> UI-133: "the "your own private network" shows privacy device islands connected securely" (2026-12-24)
+
+> UI-134: "the stack call outs should read left to right so the top slice should be the top left, then top right, then left, then right, etc" (2026-12-24)
+
+> UI-135: ""Every option in daylight" should be "fully auditable and safe" netowrk that end to end encrypts and anonymizes your device data anywhere in the world" (2026-12-24), the last of three wordings sent within minutes
+
+> UI-136: ""routing is a choice" should be "flexible routing options for beginners, pros, and teams"", then ""Flexible routing options ..." should just be "Flexible routing options"" (2026-12-24)
+
+> UI-137: "the "100% open source and encrypted" slice should show the major repo names and lines of code on each, as github would, and show them changing and growing" (2026-12-24)
+
+> UI-138: ""your own private network" should be "your own private cloud"" (2026-12-24)
+
+> UI-139: "Remove "made in the usa" from the 100% slice" (2026-12-24)
+
+> UI-140: ""fully auditable and safe" should mention the default security rules that stop behavior that would cause problems" (2026-12-24)
+
+> UI-141: "accessible to all your devices, models, and connected harnesses." (2026-12-24)
+
+> UI-142: "When an email is deleted, sends to that email bounce immediately." (2026-12-24), then "Yes, publish it (Recommended)" on Q-UI-132
+
+> UI-143, on whose mail may find files (Q-UI-127): "All mail except spam", then "all mail except spam and deleted mail", then "deleted mail can match but goes to the bottom of the list under a fold" (2026-12-24)
+
+> UI-144, the other answers, asked one at a time (2026-12-24): Q-UI-130 "More exact (Recommended)"; Q-UI-122 "The ones you choose (Recommended)"; Q-UI-125 "Everything you store (Recommended)"; Q-UI-121 "Yes, by itself (Recommended)"; Q-UI-129 "Trash for 30 days (Recommended)"; Q-UI-124 "Names at each letter (Recommended)"; Q-UI-126 "Yes, after the first (Recommended)"; Q-UI-133 "\"Changed just now by you\" (Recommended)"; Q-UI-123 "Wait for a checked holder (Recommended)", changed the same hour by CO-196 (entry 6)
+
+> UI-145: ""private models verified" should also mention local models included that can fully run app sandboxes" (2026-12-24)
+
+> UI-146: ""quickly use your data" should mention files are contextually linked to conversations" (2026-12-24)
+
+> UI-147: ""your own private cloud" should also show egress links from each privacy seal to an egress target (can use country color dots or other devices as the egress target)" (2026-12-24)
+
+> UI-148: ""your own private cloud" please show some devices exiting from other devices on the network" (2026-12-24)
+
+**Status.** Drafted 2026-12-24. The new stack is [ui-products-slices.html](design/mocks/ui-products-slices.html). No site code is changed. The owner has answered the questions put to them; Q-UI-112, 116, 117, 120 and 131 stand on their recommended answers. The implementer's note is [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md).
 
 ### Summary
 
-1. **ur.io/privacy opens with "Post-AI Privacy".** The policy under it doesn't change, and the page still says it is the privacy policy.
-2. **Seven slices of the stack show a real app screen** in place of an abstract drawing. The top three already do, and the SDK stays as it is.
-3. **The screens are drawn with the app's own words**, and a check fails when the app changes and the site doesn't.
+1. **ur.io/privacy and ur.io/products both open with "Post-AI Privacy".** The policy doesn't change, and its page still says it is the privacy policy.
+2. **The stack has a new order and eight layers.** The models come right under the app's own layers, then mail, storage, the SDK and routing. The private enclaves, TLS edge and connected harnesses layers are gone (UI-118, UI-120, UI-125).
+3. **Four slices show a real app screen** in place of an abstract drawing: the models, mail, storage and routing. The open source slice lists our public repositories with their real line counts. All five move. The top three already show the app.
+4. **The callouts read left to right**, row by row, and the privacy line is at the foot of the stack, round each device.
+5. **The screens use the app's own words**, and a check fails when the app changes and the site doesn't.
+6. **Burner gets a new kind of rule**, which the mail slice shows: a model on the person's device unsubscribes them from lists they never open (part C).
+7. **Bridge shows the whole network,** harnesses, TLS names and enclaves on each device's row, and makes a new enclave in one tap (part D).
+8. **A file is found by words in an email about it** (part E).
+9. **"Done with this login" in Burner** unsubscribes, burns the address and deletes the login in one tap (part F).
+10. **Mail to a deleted address bounces at once,** even with every device off (part G).
 
 ### What we have today
 
@@ -1282,77 +1448,410 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 - **Only this document.** The terms and the vulnerability policy keep "Legal" and their own titles.
 - **The policy's source doesn't change** (`ur.io/docs/legal/privacy.md`), so no new "Last modified" date is needed. The heading is page copy, not policy.
 
-### Part B. A real screen on each slice (UI-113)
+### Part B. The stack: its order, and a real screen on each slice (UI-113, UI-118 to UI-148)
 
-| Slice | The screen on it | What the visitor sees |
-|---|---|---|
-| L11 Top of stack, L10 Connect drawer | unchanged | the app's own option dialogs and drawer (UI-114) |
-| L9 Connect canvas | unchanged | the app's connect screen |
-| **L8 TLS edge** | BR2, a device in Bridge | home-server, with its public name and "the key stays on this device" |
-| **L7 Mail** | B1, Burner's home | addresses at the person's own name, received by their own indexer |
-| **L6 EVS storage** | T46, Which file? | the person's own files, and the device each is on |
-| **L5 Private enclaves** | B11, the indexer's status | their mail enclave running, with its provider named |
-| **L4 TEE inference models** | T1, Bot mid-run, moving (UI-115) | a private model answering, word by word, "in a TEE", with the Bot icon turning |
-| **L3 Connected harnesses** | Attached sessions | work running in Codex and Claude Code on two machines |
-| L2 Foundation (the SDK) | unchanged, the exception | |
-| **L1 IP routing** | BR1, Bridge by device | the same devices and addresses that slide out around the plate |
+| | Slice | The screen on it | What the visitor sees |
+|---|---|---|---|
+| L8, L7 | Top of stack, Connect drawer | unchanged, with new words (UI-135, UI-136) | the app's own option dialogs and drawer (UI-114) |
+| L6 | Connect canvas | unchanged | the app's connect screen |
+| **L5** | **TEE inference models** | T1, Bot mid-run, **moving** | a private model reading the lease in the person's own inbox, `ur://mail/sam@bitprecipice.ur.network`, and answering word by word; then finding the events in that inbox and adding them to the calendar (UI-115 to UI-117) |
+| **L4** | **Mail** | B4, B8 and B6: Burner's Main inbox, the sheet on a sign-up form, a login's card, **moving** | mail arriving and the person's rule leaving a list; a new address and password made for a shop; its code arriving; then "Done with this login" (UI-118, UI-131). The Burner wheel turns for each |
+| **L3** | **EVS storage** | T46, T43 and T44: Which file?, a file's card, the editor, **moving** | files found by name as it is typed, then one found by words in an email about it; its preview opens, then the editor (UI-122, UI-129) |
+| **L2** | **Open source** | our eight main public repositories, as GitHub lists them, **moving** (UI-137) | each one's name, language and lines of code; its latest commits landing, `+744 −163`, its count turning over, and the total with it; and the "Audited" seal (UI-130) |
+| **L1** | **IP routing** | BR1, Bridge by device, **moving** | a finger going through the network: the laptop's harnesses, home-server's TLS name, the enclave; then a new enclave made with one tap (UI-127) |
+
+- **The callouts read left to right** (UI-134): L8 on the left, L7 on the right, L6 on the left, and so on in rows of two, with the privacy line last. A card stays within its row, as near its own layer as the row lets it. A tablet lays the same list out in rows of two, and a phone in one column.
+- **The privacy line** is a dashed ring at the foot of the stack, round this device and everything in it, where it was half way up. Every other device has the same ring (UI-132). With L1 open, the devices stand as islands, each in its own ring, joined by sealed links with a padlock on each (UI-133). From each ring one more link leaves, for that device's exit. The desktop, the home server and the enclave leave to a dot in a country's color, the color the app gives it, labeled "Exit Canada" (UI-147). The phone leaves through the desktop, and the laptop through the home server, by a white arrow to that device (UI-148). Both are in the design: a person's own desktop or server can run as an exit (DESIGN §17.9, COMPUTE §30.8).
+- **L8's callout** is now "Fully auditable and safe", in place of "Every option, in daylight": "A network that encrypts your device’s data end to end across it, and hides who you are from the sites you visit, anywhere in the world. Security rules, on by default, stop what causes problems: bulk mail, torrents and connections to known malware. All of it is open for anyone to audit." (UI-135, UI-140, Q-UI-130). The rules are the connect engine's, on by default since before this entry, on the sender's device and again at the provider: mail on port 25 never leaves and other mail is capped at 60 connections an hour, BitTorrent is dropped, and so is anything to an address on public malware and botnet lists. They read addresses, ports and the first bytes, and decrypt nothing.
+- **L5's callout** keeps its title, "Private models, verified", and says "Private models run in sealed hardware from verified sellers that compete on price. Local models are included, free, and fully run the app’s sandboxes on your own device." (UI-145). The sandboxes are the agents' own workspace and tools (COMPUTE §7.5) and Go apps (entry 4). A phone's browser and the extension run no local model yet, so the sentence says the app.
+- **L7's callout** is now "Flexible routing options", in place of "Routing is a choice": "Tap Connect and it picks the best route for you. Or choose the provider, the mode, a fixed IP, strong anonymization and post-quantum encryption yourself. A team shares one network, with its own rules." The sentence keeps the owner's beginners, pros and teams (UI-136).
+- **The page's title** is "Post-AI Privacy" (UI-124). It replaces "Privacy Super App" on `ui-parity/site-products`, and "Transparent all the way down" on the live page. The sentence under it stays.
+- **Three layers leave the stack:** private enclaves, the TLS edge and connected harnesses (UI-120, UI-125). The sealed lines between plates ran to them, so all three lines go. An enclave is still one of the person's devices around L1, and mail's callout still names the mail and search enclave. The harnesses stay on /cli. Bridge isn't shown on this page any more, except as L1's screen.
+- **Storage's callout** is now "Quickly use your data": "Search all of it in an instant. Files are linked to the conversations about them, so you can find one by what was said. All of it is fully encrypted: private to you, and accessible to all your devices, and the models and harnesses you choose." (UI-119, UI-122, UI-141, UI-144, UI-146). The links are COMPUTE §39.8's, from sessions, and part E's, from mail. Its plate says "fully encrypted" in place of "ciphertext only". The speed is a promise the design already makes (COMPUTE §39.21 and §32), so the page gives no number until one is measured.
+- **The SDK's callout** is now "100% open source and encrypted", in place of "Open to the metal": "Every layer runs on the same open-source SDK, free for anyone to read, audit or embed. Everything you store has full post-quantum encryption, and only you hold the keys." What a person stores is always sealed with ML-KEM-768 and X25519 together, to keys their devices hold (DESIGN §2, "Algorithms"; §10.5). Its plate says "open source" in place of "open core", which means the opposite: a product that is only partly open (UI-123, UI-126).
+- **The connect canvas's callout** is now "Trustless model based on encryption", in place of "Watch it assemble": "You don’t have to trust us. By default, the app seals your traffic to the providers that carry it, so our servers can’t read it. Every dot is a real provider: pale while testing, green when added, coral when rejected." (UI-128). The sentence says who needn't be trusted, us, since a provider still sees which sites it connects to. "By default" stays: with Post Quantum Encryption switched off, and always in the browser extension and the web app, our servers can read destinations and packets.
+- **The open source slice** (UI-137). `server`, `sidecar`, `connect`, `sdk`, `android`, `windows`, `apple` and `linux`: 8,542,121 lines on 2026-12-24. The counts are of each repository's `main`: source with its tests and comments, and without generated code, other people's code, test data and files over 1 MB. The motion replays each one's last three commits that grew it, with their real additions and deletions, and ends on today's count. `tools/repo_lines.py` counts and draws it. The plate says "open source" and `github.com/urnetwork`.
+- **The seal** (UI-130, UI-139). "Audited" says by whom, what and when round its edge, "Cure53 · Connect protocol · November 2026", and the callout links to /audit: the owner's rule is that "audited" is only said with its scope (Q-OB-29). The audit covered the connect protocol, data plane, session encryption and peer identity. It didn't cover Burner, Bot or storage's encryption, so the seal stays on this plate. There is no "Made in the USA" seal.
+- **Routing's callout** is now "Your own private cloud" (UI-138), and says "Your devices, enclaves, remote harnesses and TLS endpoints, working as one. Each one is a private island with its own address, and every link between them is encrypted." (UI-127, UI-133).
+- **The phone's own tab bar** at the top of the stack takes the approved Bot and Burner icons.
 
 **The rules**
 
 1. **A screen that exists.** Each slice is a screen of the app, in a state the app can be in, with the app's own words. The site invents no screen.
 2. **One sample network on every slice**, so the slices agree with each other and with the devices around L1: `bitprecipice`, 100.72.0.0/16; this phone .2, laptop .3, desktop .4, home-server .5, and build-box, an enclave, .6.
 3. **Few rows, drawn 1.2 times the app's size.** A selected plate is tilted and shown at about two thirds of its size. On a phone's page it is about 270 px wide, where only the larger words can be read, so the callout has to stand without the screen.
-4. **A notice the screen shows stays on it.** L5 carries its provider's disclosure as the app words it. A slice may show part of a screen, but never crops one to lose a warning.
+4. **A notice the screen shows stays on it.** A slice may show part of a screen, but never crops one to lose a warning.
 5. **Prices come from the live catalog**, none hardcoded (COMPUTE §48.12). A model that leaves the catalog leaves the slice.
 6. **The callout beside the plate carries the meaning.** The screen is hidden from screen readers, as the drawing it replaces is.
 7. **The plate's front row stays**: its number, name and short note, and the small chips above them.
-8. **L4 moves, and only L4.** The answer arrives word by word, rests, and starts again, about every 12 seconds, and the Bot icon turns as DESIGN-ICON.md has it while the bot works. It moves only while it is the selected slice and on screen, with nothing but opacity and transforms changing. With reduced motion it shows the finished answer, still.
+8. **All five move.** Each moves only while it is the selected slice and on screen, with nothing but opacity and transforms changing, and rests before it starts again. The Bot and Burner icons turn as DESIGN-ICON.md has them, for the work the slice shows. With reduced motion each shows its end, finished and still.
+   - **Open source:** a commit lands about once a second, in a different repository each time.
+   - **Models:** two scenes in one session. A question about the lease, then "Add all upcoming events in my inbox to my calendar", whose events come in one by one. The calendar card names who approved it, since a run that has read mail can't write to a calendar unasked (COMPUTE §23.9).
+   - **Mail:** four messages arrive, newest on top, the same four the models slice reads. Then a list message arrives, and the person's rule unsubscribes them. Then the person signs up at a shop with a new address, gets its code, and is done with it: unsubscribed, address burned, login deleted. Each turns the wheel by one face.
+   - **Storage:** a word is typed, the list answers at each letter, and only the matching files are left by the last (Q-UI-124). Then words from an email are typed, and the file they were about is found, saying why. Its card opens as a preview, the preview as the editor, and a line is added and saved.
+   - **Routing:** Bridge's list, three of its devices opened in turn, then New enclave tapped once and the new enclave starting, then running.
 
 **Keeping them true.** The slices are drawn as page markup, like the three app layers, not as pictures of the app. They stay sharp when tilted, translate with the site and follow the live prices. Their words are read at build time from the app's own strings, by name, so a changed string changes the slice, and a removed one fails the build (Q-UI-116).
 
 **The files.** Each screen is one file in [design/mocks/slices](design/mocks/slices), drawn with `kit.css` there. `design/mocks/tools/build_products_slices.py` puts them on the stack.
 
+### Part C. Rules in Burner (UI-118)
+
+**What's new.** The owner asked for "local ai rules unsubscribing" on the mail slice. The app can't do that yet. A model on the device already sorts spam (UI-12), but every unsubscribe waits for the person's tap in Block Wizard (DESIGN §15.9.2). A slice shows only what the app does (rule 1), so the feature is designed here.
+
+| Part | Design |
+|---|---|
+| **Where** | Mail tools (B18), a line "Rules". The first: "Unsubscribe from lists I never open". Off until the person turns it on |
+| **Before it starts** | It shows the lists it would leave today, and the person agrees or takes some out. That is the standing approval |
+| **Who decides** | A model on the person's device, never a remote one. It can only say no: the fixed limits below come first |
+| **Limits** | List mail alone, with an unsubscribe that passes §15.9.2's checks. At least 4 messages in 60 days, none opened. Never a person, a receipt, a sign-in code, a category's address or a group's inbox. At most 10 a day |
+| **What it does** | Sends the one unsubscribe Block Wizard would, the same way. It doesn't block the sender |
+| **What the person sees** | "Unsubscribed" on the message, with the rule's name. Every one is in the history (B25), with Subscribe again where the list allows it, and "Keep this list", which the rule then respects |
+| **Agents** | None can add, change or run a rule, as none can use Block Wizard (D-BW-14) |
+
+### Part D. Bridge shows the whole network, and makes an enclave in one tap (UI-127)
+
+**What's new.** Today Bridge's list (BR1) names each device, its address and how many endpoints it has. Harnesses are on another screen (T2), and a new enclave is a form there (T3): name, machine, seller, then Create and approve. The owner wants all of it on one screen, and the enclave in one tap.
+
+| Part | Design |
+|---|---|
+| **Each row in Bridge** | The device's name and address, then what is on it: "Codex, Claude Code", "photos.bitprecipice.ur.network", "Enclave". The most used first, and "2 more" where there isn't room |
+| **A device's page (BR2)** | A new group, Harnesses, over its public names: each with its state, opening it in Bot |
+| **New enclave** | A control under the list. Under its name: the machine, the seller with its pill (entry 6), and the price per hour |
+| **The first time** | It opens T3, as today, with the seller's disclosure to read and accept. No holder is chosen for the person (CO-116) |
+| **After that** | One tap makes another like the last one: the same machine, seller and terms. The tap is the approval (kind 19), confirmed as every approval is on that device. The name is the next free one, `build-box-2` |
+| **When one tap isn't enough** | It opens T3 again if the price went up, the disclosure changed, the seller has no such machine, or the balance wouldn't last the day |
+| **What the person sees** | The new row at once, Starting, then Running with its address. Stop is on its page |
+| **Agents** | None can use it. A tool that creates an enclave still asks (kind 19) |
+
+An import already works this way: a one-time notice, then one tap that shows its cost (CO-101, Q-IMP-1).
+
+### Part E. Finding a file by words in an email (UI-129)
+
+**What's new.** A file is already found by what was said about it in the person's sessions with agents (COMPUTE §39.11). Mail isn't one of the sources. The owner wants it to be: a person remembers what a friend wrote, not the file's name.
+
+| Part | Design |
+|---|---|
+| **What links an email to a file** | The file was attached and saved, the email holds its `ur://` link, or it names a file the person has. The links are kept as a session's are (§39.8) |
+| **How it is found** | The words are looked up in the mail index, which already covers subjects and text, then each email's links give its files. They join the one ranked list of §39.11, under names and the person's own sessions |
+| **Why it matched** | One line, as the others: Dana wrote "the hotel by the river" on Dec 14. A tap on the line opens the email |
+| **Where it runs** | On the person's devices, over their own mail alone. A device that doesn't hold the mail says so, as any search does |
+| **Whose mail** (UI-143) | All mail but spam. A match from someone the person has never written to is kept, but it ranks under every other match, so a stranger can't lift a file up the list by writing to them |
+| **Deleted mail** (UI-143) | It can match until Trash is emptied. Its files come last, under a fold: "2 more from deleted mail", closed until tapped. A file that also matches another way stays in the list above |
+| **Agents** | `find` leaves mail out unless its run may read mail. A result from mail gives the run the `private` mark, as a link into the mailbox does today (§39.12, §7.8) |
+
+### Part F. Done with a login (UI-131)
+
+**What's new.** Burner already makes a new address and a strong password for a site (B8). Burning the address is there too, but it leaves the login's card, "marked burned", and sends no unsubscribe. The owner wants one step that ends all of it.
+
+| Part | Design |
+|---|---|
+| **Where** | The login's card in its category (B6): "Done with this login" |
+| **What it does** | Unsubscribes from the site's lists, by the rules of DESIGN §15.9.2, then burns the address, then deletes the login: its password, passkey and one-time code |
+| **One rule of §15.9.2 is lifted** | A list needn't have mailed three times first. That floor keeps us from telling a stranger that an address is live. Here the person gave the address to this site, and it is burned next. It holds only for lists signed by the login's own site, and every other gate stands: not spam, DMARC passed, one signed List-Unsubscribe. Mail from anyone else gets no unsubscribe, and the burn stops it |
+| **What the person sees** | A line for each as it finishes: Unsubscribed, Address burned, Login deleted. If the unsubscribe can't be sent, it says why, and the address is burned anyway, so the mail stops |
+| **An address other logins use** | It stays. The site's login is deleted and its lists are left. It says which logins still use the address |
+| **What it can't do** | Delete the account at the site. It says so once, "Your account at Shop Daily is still there", with Open to go and delete it first |
+| **Undo** | For 30 days the login is in Trash, and Put back restores it. A burned address never comes back |
+| **The approval** | The tap, confirmed on the device. No agent can do it |
+
+### Part G. A deleted address bounces at once (UI-142)
+
+**Today.** Burning an address marks its label in the network's signed mail settings. Every device that receives mail learns it in seconds and answers the sender "550 5.1.1", no such user, so the sender's own server bounces the message. That holds while a device is online. With none, nobody answers: our edge can't read who the mail is for, since TLS ends on the person's device, and the sender's server tries again for days.
+
+| Part | Design |
+|---|---|
+| **The record** | Burning a Burner address also publishes a null MX at its own label, `<label>.<net>.<root> MX 0 .` (RFC 7505): this name takes no mail. A sender's server reads it before it connects, and bounces at once, whether or not any device is on |
+| **How soon** | Devices that are online refuse within seconds, as now. Senders elsewhere see the record once the old answer leaves their cache, by the TTL of the wildcard MX |
+| **Who writes it** | The person's device signs the change and our DNS publishes it, as it does a zone that turns mail off (DESIGN §12, §15.9.1) |
+| **What it tells us** | That this random label existed and takes no mail. Not the site it was for, whose it was within the network, or who wrote to it. Anyone who knows the label can already learn as much by writing to it. It can't be found by walking the zone (§12.6) |
+| **How long** | For good, as the label is never issued again. It is one small record, outside the plan's DNS quota, and burns are published at a pace the servers set |
+| **Which deletions** | Every one: Burn, "Done with this login", deleting a category, and a rotated address when its 30 days end or at "Stops now". Pause doesn't, since it can be undone |
+| **Inboxes and aliases** | An address such as sam@bitprecipice.ur.network shares its domain with every other, so DNS can't refuse it alone. Devices answer 550 within seconds of its deletion. With none online, it bounces when the next one is. A network with an indexer always has one |
+| **On the screen** | The confirmation says "Mail to this address will bounce from now on. You can't undo this." |
+
+It amends owner decision 32 in one point, that burning touches no DNS.
+
 ### Alternatives considered
 
 - **Pictures of the real app on the plates.** They can't go wrong by hand, but they blur when tilted, need one for each language and plate size, and freeze prices.
-- **Storage (ST3) for L6.** It is real, but it shows settings: where the store is and how much it holds. It shows no file, and fills under half the plate. It is kept at `design/mocks/slices/alternatives/evs-storage.html`.
-- **The model picker (T4) for L4.** It shows a free local model and the sealed models' prices, which the callout talks about, but it is a list. The owner chose the harness at work (UI-115). It is kept at `design/mocks/slices/alternatives/tee-picker.html`.
-- **The harness list (T2) for L3.** It doesn't name Codex or Claude Code, which the callout does.
+- **Storage's settings (ST3) for the storage slice.** It is real, but it shows settings: where the store is and how much it holds. It shows no file, and fills under half the plate. It is kept at `design/mocks/slices/alternatives/evs-storage.html`.
+- **The model picker (T4) for the models.** It shows a free local model and the sealed models' prices, which the callout talks about, but it is a list. The owner chose the harness at work (UI-115). It is kept at `design/mocks/slices/alternatives/tee-picker.html`.
+- **Burner's home (B1) for mail.** It shows addresses, but nothing happens on it. It is kept at `design/mocks/slices/alternatives/mail-home.html`.
+- **The enclave, TLS edge and harness slices.** Drawn, then taken off with their layers. They are kept in `design/mocks/slices/alternatives/`: `encl-indexer.html`, `tls-bridge.html` and `harn-attached.html`.
 - **Moving the policy to another address** and making /privacy a marketing page. The stores and the apps link to /privacy as the policy.
 
 ### Decisions proposed
 
-- **D-UI-S1.** /privacy's heading is "Post-AI Privacy", and the page keeps "Privacy Policy" in its badge, its document heading and its browser title.
-- **D-UI-S2.** Each of the seven slices shows the screen in Part B's table, by its eight rules. L11, L10, L9 and L2 don't change.
+- **D-UI-S1.** The headings of /privacy and /products are "Post-AI Privacy", and /privacy keeps "Privacy Policy" in its badge, its document heading and its browser title.
+- **D-UI-S2.** The stack has Part B's eight layers in its order, and each of the five slices shows what its table says, by its eight rules. The app's own three layers keep their drawings.
 - **D-UI-S3.** The slices are markup whose words come from the app's strings, never recorded pictures.
+- **D-UI-S4.** Burner gains rules a person sets once and a model on their device carries out, the first being to unsubscribe from lists they never open, by part C.
+- **D-UI-S5.** Bridge lists what is on every device, harnesses, TLS names and enclaves among them, and makes another enclave on known terms in one tap, by part D.
+- **D-UI-S6.** A search for files reads the words of the person's mail too, and finds the files each email is about, by part E.
+- **D-UI-S7.** A login has one way to end it, "Done with this login": unsubscribe, burn, delete, by part F.
+- **D-UI-S8.** The callouts read left to right in rows of two, and the privacy line is drawn at the foot of the stack, round each device.
+- **D-UI-S10.** Burning an address publishes a null MX at its label, so mail to it bounces with every device off (**decided**, UI-142).
+- **D-UI-S9.** The open source slice shows only numbers counted from our public repositories, counted again each time the site is built.
 
 ### Questions
 
-- **Q-UI-112. Is "Post-AI Privacy" translated?** *Recommended:* yes, in all six languages, as the home page's "Privacy Rebuilt" is. The policy under it stays in English.
-- **Q-UI-113. L3's sentence says harnesses "reach every model through ur's gateway", which its screen doesn't show. Change the sentence?** *Options:* (a) "Send work to Codex, Claude Code and other harnesses from any of your devices, and give them every model through ur's gateway."; (b) keep today's. *Recommended:* (a). It says first what the visitor is looking at. *Decider:* owner, since the sentence is site copy.
-- **Q-UI-114. L5's screen says its provider "could expose all of it", beside the title "Sealed, and named". Keep the warning on the slice?** *Options:* (a) keep it; (b) show a part of the screen without it. *Recommended:* (a). The app shows it to every person who starts one, and a page about privacy should show no less. *Decider:* owner.
-- **Q-UI-115. Which provider does L5 name?** The mockup says Hippius. *Recommended:* one that has qualified on the day the page ships, read from the same list the app reads.
-- **Q-UI-116. How do the slices stay equal to the app?** *Recommended:* words from the app's strings at build time, as above, and a person's look at the seven slices when a listed screen changes.
+- **Q-UI-112. Is "Post-AI Privacy" translated?** *Recommended:* yes, in all six languages, as the home page's "Privacy Rebuilt" is, and from one string, so both pages always say the same. The policy stays in English.
+- **Q-UI-113** (the harnesses' sentence), **Q-UI-114** (the provider's warning on the enclave slice), **Q-UI-115** (which provider it names) **and Q-UI-118** ("the key stays on this device", on the TLS edge) went with their slices (UI-120, UI-125).
+- **Q-UI-116. How do the slices stay equal to the app?** *Recommended:* words from the app's strings at build time, as above, and a person's look at the four slices when a listed screen changes.
 - **Q-UI-117. Whose network is `bitprecipice`?** The mockup prints addresses at it: `sam@`, `admin@` and `family@bitprecipice.ur.network`. *Recommended:* before the page ships, reserve the name for URnetwork, or use one that is. No visitor's mail may reach a stranger.
-- **Q-UI-118. L8 says "the key stays on this device" while the phone looks at home-server. Change it?** *Recommended:* yes, in the app too: "the key stays on home-server". Elsewhere "this device" means the one in your hand.
+- **Q-UI-119. What does the line under an answer say for a model at Chutes?** **Settled by entry 6 (CO-198):** its pill, "Privacy light". A tap names Chutes, the holder and what the device checked.
+- **Q-UI-120. What does a run's card show for a mail read?** The models slice shows the inbox's address in EVS, `ur://mail/<address>`, then the sender and subject. Today `mail_read` takes a message's id, which means nothing to a person. *Recommended:* draw the card as the slice has it, in the apps, the console and ur.io. The address family already exists (`mcp/resources_mail.go`).
+- **Q-UI-121. May a rule unsubscribe without a tap each time?** **Decided (UI-144):** yes, within part C's limits. The person's rule is the approval, it touches lists only, and each one can be undone from the history. It amends D-BW-7. The mail slice can't ship before the app has it.
+- **Q-UI-122. How does storage's sentence end?** **Decided (UI-144):** "private to you, and accessible to all your devices, and the models and harnesses you choose." A model used at its maker reads what it is given, and so does a harness that runs on one, so "all" wasn't true of "private to you".
+- **Q-UI-123. Which provider does the models slice show?** **Decided (CO-196, entry 6):** Chutes, in version 1, with the pill "Privacy light". Entry 6 gives models and providers their tiers, and lets Chutes read mail once the page of the tiers was accepted. The slice ships with that page.
+- **Q-UI-124. When does a file search run?** **Decided (UI-144):** names at each letter; contents, and words in mail, when the typing stops or Search is pressed. Names are held in an index on the device, and COMPUTE §39.21 asks for a find in under 10 ms on a desktop and 150 ms on a phone. The built app waits for Search (`BotFiles.kt:57`), so the slice waits for the app.
+- **Q-UI-125. Whose keys, for what?** **Decided (UI-144):** "Everything you store has full post-quantum encryption, and only you hold the keys." Browsing traffic is opened by the provider that carries it.
+- **Q-UI-126. May one tap create an enclave, which costs money each hour?** **Decided (UI-144):** yes, after the first, on the same terms, with the seller, holder and price beside the button, by part D. It never picks a seller the person hasn't accepted. The slice can't ship before the app has it.
+- **Q-UI-127. Whose mail may find files?** **Decided (UI-143):** all mail but spam. Deleted mail can match, at the bottom of the list, under a fold. People the person has written to was recommended, so that a stranger couldn't move a file up the list; part E now answers that by ranking.
+- **Q-UI-128** ("Made in the USA") **is closed:** the owner removed the seal (UI-139).
+- **Q-UI-129. Does "Done with this login" delete the login at once?** **Decided (UI-144):** it goes to Trash for 30 days, as mail does, since the account at the site may still exist and need its password. Its address is gone at once (UI-142).
+- **Q-UI-130. What does L8 say about encryption and anonymity?** **Decided (UI-144):** "A network that encrypts your device’s data end to end across it, and hides who you are from the sites you visit, anywhere in the world." Our encryption ends at the provider, and a site a person signs in to still knows them.
+- **Q-UI-131. When are the line counts taken?** *Options:* (a) at each build of the site, by the script, from the public repositories; (b) live from GitHub, which gives no line count. *Recommended:* (a). If the count fails, the build keeps the last one.
+- **Q-UI-132. How does mail to a burned address bounce at once when no device is online?** **Decided (UI-142):** a public record at the address's own label says it takes no mail, by part G.
+- **Q-UI-133. What does a file changed under a minute ago say?** **Decided (UI-144):** "Changed just now by you", in every app and on the slice, in place of Android's "0 min. ago".
 
 ### Changes to the current text
 
 1. **DESIGN-UI.md, ur.io.** A new item, "Privacy page", with Part A's table.
-2. **DESIGN-UI.md, "The products page's stack".** The seven decks' pictures become the screens in Part B, by its rules, and `ui-products-slices.html` joins `ui-products-stack.html` as the reference. L3's sentence, if Q-UI-113 is (a).
-3. **DESIGN-UI.md, BR2.** The public name's line, if Q-UI-118 is yes.
-4. **The core, for T43 and T46.** L6's cards say "Changed 3 hr. ago by Codex on laptop", as DESIGN-UI.md has it. Today the core names no writer for a file on a disk, and sends a device's id for one in a repo. It should send the names before the slice ships.
-5. **INTEGRATION.md.** The tests below.
+2. **DESIGN-UI.md, "The products page's stack".** The page's title, and the stack's order and eight layers, from Part B. The decks' pictures become its screens, by its rules, and `ui-products-slices.html` joins `ui-products-stack.html` as the reference.
+3. **DESIGN-UI.md, T1.** The badge under an answer, if Q-UI-119 is yes (`bot_run_badge_provider` in the apps), and the card for a mail read (Q-UI-120; COMPUTE §23.11). **B6.** Part F. **BR1, BR2, T3.** Part D. **T43, T46, and COMPUTE §39.8, §39.11 and §39.12.** Part E. **T46.** Names searched at each letter, if Q-UI-124 is (a).
+4. **Mail rules (part C).** DESIGN §15.9 and §15.9.2: a rule's standing approval beside the confirmed unsubscribe. DESIGN-UI.md B18: Rules. B25: what each rule did. **Done with a login (part F).** §15.9.2's gate 2 and D-BW-7: no three-message floor for lists signed by the login's own site. **A deleted address (part G).** DESIGN §3's F10, steps 5 and 6; §12.7's records and quota; §15.9's Burn and Rotation; D-MAIL-7; owner decision 32's row; §2.8's DNS row, which already lists null MX; S10 in §22.
+5. **The core, for T43 and T46.** The storage slice's cards say "Changed 3 hr. ago by Codex on laptop", as DESIGN-UI.md has it. Today the core names no writer for a file on a disk, and sends a device's id for one in a repo. It should send the names before the slice ships.
+6. **INTEGRATION.md.** The tests below.
 
 ### Tests
 
 | Test | Priority | It holds when |
 |---|---|---|
 | **SITE-8. The privacy page is still the policy** | P1 | In each of the six languages, /privacy has the heading "Post-AI Privacy" or its translation, once, with "Privacy Policy" in its badge and browser title, and "Products Privacy Policy" heading the document. The policy's text is byte-identical to its source. The terms and the vulnerability policy are unchanged |
-| **SITE-9. Real screens on the stack** | P1 | Each of the seven slices, selected, shows its screen with nothing cut off, at 390, 1024 and 1440 px and in Arabic. Every word on it is an app string or sample data. A string removed from the app fails the build, and a price changed in the catalog changes on the slice. L5 shows its provider's disclosure whole. L4 moves only while selected and on screen, and is still with reduced motion |
+| **SITE-9. Real screens on the stack** | P1 | The page's heading is "Post-AI Privacy" or its translation, once. The stack has its eight layers in Part B's order. Read left to right, row by row, the callouts run from L8 to L1, then the privacy line, whose ring is under L1 and round every device. Each of the five slices, selected, shows its screen with nothing cut off, at 390, 1024 and 1440 px and in Arabic. Every word on an app screen is an app string or sample data. A string removed from the app fails the build, and a price changed in the catalog changes on the slice. They move only while selected and on screen, and are still with reduced motion |
+| **SITE-10. True line counts** | P1 | Every number on the open source slice comes from the script: a second count at the same commits gives the same. Only public repositories appear. Each commit shown is in the repository, with those additions and deletions |
+| **MAIL-RULE-1. A rule unsubscribes** | P0 | With the rule on, a signed list the person hasn't opened in 60 days is unsubscribed from once, in the way Block Wizard does it, and the history says which rule did it. A person's mail, a receipt, a sign-in code, an unsigned list and a list the person opened are left alone. No text of the mail leaves the device for the decision. With the rule off, or from an agent, nothing is sent |
+| **BR-ENC-1. An enclave in one tap** | P0 | After one enclave made through T3, New enclave makes the next with one tap and the device's own confirmation, on the same machine, seller and price, which stood beside the button. A higher price, a changed disclosure, a missing machine or a low balance opens T3, and nothing is made. The first time always opens T3. An agent can't use it |
+| **FILE-MAIL-1. A file found by an email** | P1 | Words from an email find the file attached to it, linked in it or named in it, with the line that says who wrote them and when. The same words from a stranger or in spam find nothing. An agent whose run may not read mail gets no such result, and one that may is marked `private`. Nothing leaves the device |
+| **LOGIN-DONE-1. Done with a login** | P0 | One tap and the device's confirmation unsubscribe from the site's own signed lists, even one that has mailed once, and from no other sender's, burn the address and put the login in Trash, in that order, each shown. A failed unsubscribe doesn't stop the burn. An address that another login uses is kept. Put back restores the login for 30 days. An agent can't do it |
+| **BOUNCE-1. A deleted address bounces at once** | P0 | A Burner address is deleted in each of part G's ways. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site |
+| **FILE-MAIL-2. Deleted mail and strangers** | P1 | Spam finds nothing. A file matched only by deleted mail is under the fold, closed, and gone once Trash is emptied. A stranger's email that quotes a file's name and the searched words never ranks above another match |
 
 ### Research
 
 - Google Play's User Data policy, read 2026-12-24, on labelling a privacy policy. California's law also asks for a clear link with the word "privacy"; its exact wording was confirmed only from a secondary source.
-- The app's screens on `origin/ui-parity/android-next`, whose recorded pictures the slices were drawn from. Burner and Storage have none, so L7 follows the code and [ui-app.html](design/mocks/ui-app.html).
+- The app's screens on `origin/ui-parity/android-next`, whose recorded pictures the slices were drawn from. Burner and Storage have none, so mail follows the code and [ui-app.html](design/mocks/ui-app.html).
 - No papers were used.
+
+## 6. Private model tiers (CO-196)
+
+### The owner's words
+
+> CO-196, after choosing to wait for a checked holder on Q-UI-123: "Let's move forward with chutes for the version 1 and work on creating appropriate private model tiers" (2026-12-24)
+
+> CO-197, first answers (2026-12-24): names "Plain names (Recommended)"; mail at Chutes "Ask once (Recommended)"; models without a TEE "Keep one prompt"; timing "Names and prompt in v1 (Recommended)". **CO-198 replaces the first three.**
+
+> CO-198: "I want to have a enterprise privacy and privacy light tiers. privacy light is for models that don't meet the full tee/attestioan enterprise tier today, like chutes and cathedral. I want to tag each model and provider with their tier pill. i want one place to disclose the tiers, and then we don't need to ask anymore. there should be a setting that allows what tiers can be used, by default all are selected, but a user can turn off everything except the tier they want" (2026-12-24)
+
+> CO-199, asked one at a time (2026-12-24): Q-PMT-1, models with no TEE, "A third pill: "Not private" (Recommended)"; Q-PMT-2, the bar for the top tier, "Full attestation + named holder (Recommended)"; Q-PMT-3, where the tiers are disclosed, "Shown once, then in Settings (Recommended)"
+
+> CO-200: "the local models are enterprise privacy" (2026-12-24)
+
+> CO-201, Q-PMT-4, whether web search joins the page: "Yes, on the same page (Recommended)", and then "web search should be tagged with privacy tier just like any other provider" (2026-12-24)
+
+**Status.** Drafted 2026-12-24, and rewritten the same day for CO-198. No code is changed. The owner's questions are decided. Two technical ones are open, each with a recommended answer. The implementer's note is [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md).
+
+### Summary
+
+**Three pills. Every model and every provider wears one, web search's included:**
+
+| Pill | What it means | Who has it in version 1 |
+|---|---|---|
+| **Enterprise privacy** | It runs on your own device. Or your device checked all the code that can read your work, and a named company answers for the machine | Local models. An enclave in your own Google Cloud, on Intel TDX |
+| **Privacy light** | It runs in protected hardware, but part of that isn't proven: the provider's own code, or who owns the machine | Chutes; Partner P once its gate passes; Cathedral, Hippius and Lium; an enclave in your own cloud on AMD |
+| **Not private** | The provider reads what you send | engy, SayGM; your own ChatGPT, Grok or Google AI plan; models in attached harnesses; web search by Parallel |
+
+- **One place explains them:** a page shown once, before a person's first use of anything off their device, then kept in Settings › Models. Its Continue is the permission. Nothing asks about a model or a provider again.
+- **One setting:** a switch for each pill on that page. All start on. A person can leave on only the one they want.
+- **It replaces** the prompt before a model without a TEE, the one before a run is sent to an attached harness, each enclave provider's own, web search's, and the network setting that kept mail from Chutes.
+- **Version 1 has all of it.** Remote models that earn "Enterprise privacy" follow in the third pass.
+
+### What we have today
+
+- **Two facts decide privacy, each in its own words.** The label says whose code reads a request: `A1`, `A2`, `AP` or `none` (COMPUTE §4.3). The holder says who has the machine: a custodian, or anonymous (§4.3.1). A person sees "In a TEE at Chutes · AP · anonymous holder".
+- **The stricter rule falls on the more private provider.** A run that has read mail may not use Chutes unless an admin sets `anonymous_private` (`infer_tee_placement.go:155` on `sidecar`). engy, with no TEE, may read the same mail after one prompt (CO-34, D-INFER-6).
+- **Prompts are for each provider.** `inference:engy`, `inference:saygm`, each `harness:` and each `enclave:` id ask at their first use (§2.8).
+- **Nobody we launch with has shown who holds its machines** (§4.4, K-104).
+
+### The design, for §56
+
+#### 56.1 Requirements
+
+| Id | Requirement | From |
+|---|---|---|
+| R-PMT-1 | Every model and every provider shows exactly one pill, everywhere it is shown | CO-198 |
+| R-PMT-2 | "Enterprise privacy" takes a check by the person's own device, never a provider's claim | CO-199 |
+| R-PMT-3 | One page discloses the tiers. After it, no model or provider asks | CO-198, CO-199 |
+| R-PMT-4 | Nothing leaves the device for a model or provider before that page was shown and accepted | CO-199 |
+| R-PMT-5 | A tier that is off is never used, by any run, on any device of the person's | CO-198 |
+
+#### 56.2 Which pill
+
+```text
+pill(model or enclave):
+  runs on a device of the person's                      -> Enterprise privacy
+  every piece of code that reads plaintext is measured
+    and pinned (A1), and custody evidence names the
+    holder, both checked now by this device             -> Enterprise privacy   (today's A2)
+  listed in the signed policy as "light"                -> Privacy light
+  otherwise                                             -> Not private
+```
+
+- **The signed policy says the most a provider may have.** The device can lower that by its own checks and never raise it. So a server can't promote a provider, and a claimed holder counts for nothing until its evidence passes.
+- **A failed check still refuses the call,** as today. A pill never excuses it.
+- **Privacy light is a list the policy keeps,** since what each lacks differs. To be on it a provider needs isolation in hardware, and its gate passed.
+- **Cathedral** is on it by the owner's word. It has no TEE label: its machines are protected from outside, but Cathedral and URnetwork can run commands inside (CO-143). The page says so by name.
+- **A provider's pill** is the best its models or machines can have today. Where they differ, each model's own pill rules.
+- **The labels `A1`, `A2`, `AP` and `none` and the holder stay** in the detail behind a tap, in the record, and in `--json`.
+
+#### 56.3 Where the pills show
+
+| Place | How |
+|---|---|
+| The picker (T4) | On every row. The groups are Enterprise privacy, Privacy light, Not private, in that order |
+| Under an answer (T1) | "Qwen4 35B A3B · Privacy light", the tier that run had. A tap names Chutes, the holder and what was checked |
+| Create remote harness (T3), an enclave's card, Bridge's enclaves | Beside the seller |
+| Plans, and attached harnesses | "Not private" |
+| Web search: each search's card, and its settings | Beside the provider: "Parallel · Not private" (CO-201) |
+| `ur models`, `ur enclave ls` | A tier column |
+| ur.io's price list and products page | On each model and seller |
+
+The words are always in the pill, so its color is never the only sign. Enterprise privacy is green, Privacy light has a pale outline, Not private a grey one.
+
+#### 56.4 The page: "Model privacy" (T73)
+
+> **Who can read your work**
+>
+> **Enterprise privacy** · on
+> Runs on your own device, or on a machine your device has fully checked, held by a company we name. Nobody else can read your work, short of that company breaking into its own machine.
+> *Local models · Your own Google Cloud*
+>
+> **Privacy light** · on
+> Runs in protected hardware, but we can't prove everything. Chutes' own code isn't checked, and we don't know who owns its machines. Cathedral and URnetwork can run commands inside Cathedral's machines.
+> *Chutes · Cathedral*
+>
+> **Not private** · on
+> The provider reads what you send.
+> *engy · SayGM · your ChatGPT, Grok and Google AI plans · your connected harnesses · web search by Parallel*
+>
+> A model reads what you ask it to work on. That can include your mail, calendar and files.
+>
+> **Continue**
+
+- **When it shows.** Once, before the first use of a model or an enclave that isn't on the person's own device. Local models never bring it up. Turning a switch off there works at once.
+- **Continue is the permission,** for every tier left on, and for mail, calendars, files and connected services alike. It is kept once in the person's vault, as `compute.disclosures` is, so no other device of theirs asks.
+- **The companies are named and live,** from the signed policy, in the six languages. Each opens its full disclosure, which stays as §2.8 has it.
+- **The same page** is in Settings › Models, at `ur models tiers`, and on ur.io as a page with the switches left out, all from one text.
+- **Where nobody can see it,** the run waits with "Needs you", or a command without a terminal answers `disclosure_required`, once. An enclave's runs use their sponsor's answer, and tagged sidecars the network's.
+- **What comes later doesn't ask.** A new provider joins its tier with a "New" mark on the page. A provider that drops to a lower pill shows it at once, and stops being used if that tier is off. Only if we weaken what a pill itself means is the page shown again.
+
+#### 56.5 The setting
+
+```json
+"models": { "tiers": ["enterprise", "light", "not_private"] }
+```
+
+- **For a person,** in their `models` key, on all their devices. At least one stays on. Only they can write it, as the rest of that key.
+- **For a network,** in its `compute` block. An admin's choice limits every member, who can only narrow it. A switch an admin turned off is greyed, with who set it.
+- **What off does.** The tier's models leave the picker's list, under "2 tiers are off". No run, child, schedule, program, mentor, reviewer or alternate uses one. An enclave of that tier can't be made, and one that already exists is marked and gets no new work until the person decides.
+- **A run whose model's tier goes off** stops before its next call and asks for another model. It never moves to another tier by itself.
+- **Not private off** is today's "TEE only", all of it: no plan, and nothing handed to a connected harness (§47.6). `tee_only` is read as that, and the switch replaces it.
+- **Web search follows its provider's pill.** With "Not private" off there is none, until a search provider earns a higher one, and an agent that needs it is told why. Reading a page (§22) is not a provider's search and goes on.
+- **Enterprise privacy alone** leaves local models, and enclaves in the person's own Google Cloud, until part C.
+
+#### 56.6 What it replaces
+
+| Today | Now |
+|---|---|
+| `inference:engy`, `inference:saygm` ask at first use (CO-34) | The page |
+| `harness:<name>` asks before the first run sent there (CO-52) | The page |
+| `enclave:<slug>` asks before the first enclave there | The page. Creating one is still approved, since it costs money, with its pill on the card |
+| `anonymous_private`, off by default (CO-116) | Gone: Privacy light on means its models may read mail. A network that wants mail on Enterprise alone turns the tier off |
+| `search:parallel` asks before the first search (CO-31) | The page (CO-201) |
+| "TEE only" | "Not private" off, which now stops web search too |
+
+**What still asks,** since it isn't about who reads a model's input: connecting an account or a plan, which is the sign-in itself; anything sent, published or bought; publishing listeners; writing to support; importing someone else's skills.
+
+**The EEA and the UK.** A network billed there still can't use a machine whose holder isn't named until counsel answers, unless its Owner allows it (`anonymous_eu`, CO-116). There, Privacy light's switch shows why Chutes is off.
+
+**Passwords and keys** never go to any model: it sees a stand-in (§37).
+
+#### 56.7 Remote models for "Enterprise privacy" (third pass)
+
+| Source | What it takes | Order |
+|---|---|---|
+| **Chutes and Partner P** | Their serving code measured and published, and hosts in data centers that sign for them | First. The ask to sellers is after launch (CO-116, Q-TEE-5) |
+| **The person's own cloud** | An open model on a confidential GPU machine in their own account, made by the cloud wizard | Second. GPU enclaves are planned for later (§6.5) |
+| **A data center we rent from** | Its signed ownership evidence, and our own measured image | If neither works |
+
+### Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| Four names with a prompt before mail (this entry's first draft) | CO-198 |
+| Models without a TEE under "Privacy light" | CO-199. Chutes would share a pill with providers that read everything |
+| "Enterprise privacy" for full attestation alone | CO-199. Businesses must name who processes their data, and an unknown owner can't be named |
+| The page in Settings alone | CO-199. App Store guideline 5.1.2(i) asks for disclosure and permission before personal data goes to a third party, third-party AI included |
+| "Not private" off at first | CO-198: all start on |
+
+### Decisions
+
+- **D-PMT-1 (decided, CO-198 to CO-200).** Three pills: Enterprise privacy, Privacy light, Not private. Local models have the first.
+- **D-PMT-2 (decided, CO-199).** Enterprise privacy off the person's devices takes full attestation and a named holder, checked by the device.
+- **D-PMT-3 (decided, CO-198, CO-199).** One page, shown once, is the only disclosure that asks about models and their providers. It amends CO-31, CO-34, CO-52, D-TEE-3, D-INFER-6 and Q-TEE-7's default.
+- **D-PMT-4 (decided, CO-198).** A switch for each tier, all on at first, for a person and for a network.
+- **D-PMT-5 (decided, CO-196, CO-197).** Version 1 has Chutes, the pills, the page and the setting.
+- **D-PMT-6.** A run never changes tier by itself.
+- **D-PMT-7 (decided, CO-201).** A search provider wears a pill, is on the page, and follows the switches, as any other provider.
+
+### Questions
+
+- **Q-PMT-4. Does web search join the page?** **Decided (CO-201):** yes. Parallel is named under "Not private", wears the pill, and its own prompt goes.
+- **Q-PMT-5. What does a person see who has already accepted a provider's own prompt?** *Recommended:* the page, once. What they accepted was narrower.
+- **Q-PMT-6. May "Enterprise privacy" models move between named holders during a run?** *Recommended:* yes, within the tier, each named under its answer.
+
+### Risks
+
+| Risk | Answer |
+|---|---|
+| "Privacy light" is read as "private enough" for anything | The page says what isn't proven, by provider, and one switch turns it off |
+| "Enterprise privacy" on a laptop's own model is read as a certificate | The page says why it has the pill: it runs on your own device. We claim no certification |
+| Nobody asks before mail goes to a "Not private" model | The page says a model may read mail, the pill is on the model as it is picked, and a person or an admin can turn the tier off. The owner chose this (CO-198) |
+| A provider's tier is wrong | The policy that lists it is signed, and the device's own checks can only lower it |
+
+### Changes to the current text
+
+1. **DESIGN-COMPUTE.md, a new §56,** from the design above.
+2. **§2.8:** what asks, the page as one disclosure, and its row in the list of ids. **§4.3, §4.3.1, D-TEE-2, D-TEE-3, Q-TEE-7:** the pills beside the labels and holders. **§5.4:** each provider's highest tier in the signed policy. **§6.4, D-INFER-6:** the one check. **§7.12, §47.6:** attached harnesses. **§21.6:** web search's pill, and its own prompt gone. **§11.7, §11.10:** enclaves. **§16.4:** `tiers`, and `anonymous_private` and `tee_only` retired. **§23.5:** mail.
+3. **DESIGN-UI.md:** T73, the page, new. T1, T3, T4, T49, T62, Plans and Bridge's enclaves: the pills and the switches.
+4. **ur.io:** the pills on the price list and the products page, and the page of the tiers.
+
+### Tests
+
+They gate version 1.
+
+| Test | Priority | It holds when |
+|---|---|---|
+| **PMT-1. One pill, from our own checks** | P0 | Every model, plan, attached model, enclave provider and search provider has one pill on every surface listed. A provider that claims a named holder or measured code without valid evidence never shows Enterprise privacy. A server that raises a tier outside the signed policy is refused |
+| **PMT-2. Shown once, before anything leaves** | P0 | On a new account no byte reaches any remote model or enclave provider before Continue. After it, first uses of Chutes, engy, a connected harness, web search and Cathedral, with mail and without, ask nothing about who reads it, on any device. A local model never shows the page |
+| **PMT-3. Off means off** | P0 | For each set of switches, no run, child, schedule, program, mentor, reviewer, alternate, enclave or web search uses a tier that is off. A change reaches the person's other devices, and stops a run before its next call |
+| **PMT-4. The admin's limit** | P0 | A member can't turn on what the network turned off. A network billed in the EEA or the UK uses no unnamed holder without its Owner's word |
+| **PMT-5. Old settings carry over** | P1 | `tee_only` becomes Not private off. A network that set `anonymous_private` to false keeps mail from unnamed holders until an admin has seen the new switches |
+
+### Research
+
+- Apple's App Review Guidelines, 5.1.2(i), read 2026-12-24: "You must clearly disclose where personal data will be shared with third parties, including with third-party AI, and obtain explicit permission before doing so."
+- The code on `origin/sidecar`: `infer_tee_placement.go`, `acl_compute_block.go`, `models_gate.go`, `infer_check_marks.go`.
+- COMPUTE §2.8, §4.3 to §4.4, §16.4 and §47.6. No papers were used.
