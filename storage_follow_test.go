@@ -127,10 +127,16 @@ type storageFollowTestWorld struct {
 
 func newStorageFollowTestWorld(t *testing.T) *storageFollowTestWorld {
 	t.Helper()
+	return newStorageFollowTestWorldAt(t, nil)
+}
+
+// The same world, its device on clock; nil for the machine's own.
+func newStorageFollowTestWorldAt(t *testing.T, clock Clock) *storageFollowTestWorld {
+	t.Helper()
 	left := &storageFollowTestStore{name: "left"}
 	holder := newStorageCurrentRemoteTestHolder(t, left)
 	world := &storageFollowTestWorld{
-		device: newStorageCurrentRemoteTestDevice(t, holder, nil), holder: holder, left: left,
+		device: newStorageCurrentRemoteTestDevice(t, holder, clock), holder: holder, left: left,
 		hosted: &storageFollowTestStore{name: "hosted"}, marks: []string{SocketStoreAppModeNetwork},
 	}
 	world.device.setStorageRemoteDial(func(checked *StorageHolder) StorageHolderDial {
@@ -467,23 +473,13 @@ func TestStorageFollowKeepsTheHoldersMoveUntilItIsDone(t *testing.T) {
 	world.left.stateLock.Unlock()
 	world.listen(SocketStoreAppModeMoved)
 	// a holder that was away is redialed a second on while somebody waits
-	poll := time.NewTicker(50 * time.Millisecond)
-	defer poll.Stop()
-	deadline := time.After(testSocketAwaitTimeout)
-	for {
+	awaitTestState(t, "the move's end", func() bool {
 		held, err := list()
-		if err == nil && len(held) == 1 && held[0].State == SidecarMigrationDone {
-			break
-		}
 		if len(held) != 1 {
 			t.Fatalf("the move is not listed at its end: %+v, %v", held, err)
 		}
-		select {
-		case <-poll.C:
-		case <-deadline:
-			t.Fatalf("the move's end: %+v, %v", held, err)
-		}
-	}
+		return err == nil && held[0].State == SidecarMigrationDone
+	})
 	if _, followed := device.storeFollowed(); followed {
 		t.Fatal("the store is followed after its move ended")
 	}
@@ -560,7 +556,8 @@ func TestStorageFollowListsTheMoveThatEndedUnderIt(t *testing.T) {
 // A holder that stays away says no more of the move: it is over, and shown so, once the hosted store holds each repo of the
 // log, but not in the moment in which the holder that ended it stops one listener and starts the other.
 func TestStorageFollowReadsTheEndFromTheHostedStore(t *testing.T) {
-	world := newStorageFollowTestWorld(t)
+	clock := newTestSocketClock()
+	world := newStorageFollowTestWorldAt(t, clock)
 	device := world.device
 	network := newTestConfigNet(t)
 	device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
@@ -583,7 +580,7 @@ func TestStorageFollowReadsTheEndFromTheHostedStore(t *testing.T) {
 	if !follows || wait != least {
 		t.Fatalf("a holder that is away for a moment: asked again in %s, %t", wait, follows)
 	}
-	<-time.After(wait)
+	clock.advance(wait)
 	if _, follows := device.followStoreMove(t.Context(), least, time.Minute); follows {
 		t.Fatal("a holder that stays away is asked on, with every repo in the hosted store")
 	}
