@@ -142,8 +142,8 @@ func TestSessionClaimRenewalAndTakeover(t *testing.T) {
 		t.Fatal("a lease restored a run without a local registry")
 	}
 	successor.release()
-	if free, err := first.available(ctx, runId); err != nil || !free {
-		t.Fatal("an orderly close did not release its own version")
+	if free, isAway, err := first.available(ctx, runId, successor.claim.Holder); err != nil || !free || isAway {
+		t.Fatalf("an orderly close did not release its own version: %t, %t, %v", free, isAway, err)
 	}
 }
 
@@ -243,6 +243,32 @@ func TestSessionClaimRegisteredReopenAndWake(t *testing.T) {
 	}
 }
 
+// What a claim that is free says of the device that wrote the run.
+func TestSessionWriterAway(t *testing.T) {
+	writerId, deviceId, otherId := NewId(), NewId(), NewId()
+	for _, c := range []struct {
+		name     string
+		claim    *sessionClaim
+		deviceId Id
+		want     bool
+	}{
+		{"never claimed", nil, deviceId, false},
+		{"given up by its writer", &sessionClaim{Holder: writerId, Released: true}, deviceId, false},
+		{"lapsed in its writer's name", &sessionClaim{Holder: writerId}, deviceId, true},
+		{"went on with elsewhere", &sessionClaim{Holder: otherId, Released: true}, deviceId, true},
+		{"taken elsewhere, and lapsed there", &sessionClaim{Holder: otherId}, deviceId, true},
+		{"taken here before, and lapsed", &sessionClaim{Holder: deviceId}, deviceId, true},
+		{"this device wrote it", &sessionClaim{Holder: writerId}, writerId, false},
+	} {
+		if got := sessionWriterAway(c.claim, writerId, c.deviceId); got != c.want {
+			t.Errorf("%s: %t", c.name, got)
+		}
+	}
+	if sessionWriterAway(&sessionClaim{Holder: otherId}, Id{}, deviceId) {
+		t.Error("a run that names no writer")
+	}
+}
+
 // Neither an out-of-date renewal nor a delayed release may write over a
 // new version. A loss of proof resets the observer's elapsed interval.
 func TestSessionClaimStaleWritesAndInterruptedObservation(t *testing.T) {
@@ -256,14 +282,14 @@ func TestSessionClaimStaleWritesAndInterruptedObservation(t *testing.T) {
 	defer old.release()
 	old.cancel()
 	<-old.done
-	if free, err := second.available(ctx, runId); err != nil || free {
+	if free, isAway, err := second.available(ctx, runId, old.claim.Holder); err != nil || free || isAway {
 		t.Fatal("did not observe first claim")
 	}
 	clock := second.clock.(*harnessTestClock)
 	clock.Advance(89 * time.Second)
 	vault, _ := second.open()
 	vault.admitted = func(bool) bool { return false }
-	if _, err := second.available(ctx, runId); !errors.Is(err, ErrSessionClaimUnavailable) {
+	if _, _, err := second.available(ctx, runId, old.claim.Holder); !errors.Is(err, ErrSessionClaimUnavailable) {
 		t.Fatal("read across loss of authority")
 	}
 	vault.admitted = func(bool) bool { return true }
@@ -272,6 +298,10 @@ func TestSessionClaimStaleWritesAndInterruptedObservation(t *testing.T) {
 		t.Fatal("an interruption did not reset the wait", err)
 	}
 	clock.Advance(90 * time.Second)
+	// free by its term alone: nobody knows what its last holder did
+	if free, isAway, err := second.available(ctx, runId, old.claim.Holder); err != nil || !free || !isAway {
+		t.Fatalf("a holder that went silent: %t, %t, %v", free, isAway, err)
+	}
 	current, err := second.acquire(ctx, runId)
 	if err != nil {
 		t.Fatal(err)

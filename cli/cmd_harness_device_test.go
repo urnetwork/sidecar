@@ -5,7 +5,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,6 +23,9 @@ type testUrDeviceReview struct {
 	decline bool
 	// a confirmed operation's refusal, nil for the plain one
 	refusal error
+	// how often the terminal was ready to ask for the person's password, and whether it is now
+	terminals atomic.Int32
+	terminal  atomic.Bool
 }
 
 // Keep the daemon method, selector and confirmation state independent.
@@ -40,6 +45,9 @@ func (self *testUrDeviceReview) serve(ctx context.Context, call *sidecar.DaemonC
 	review := self.review
 	target := review.Target
 	if call.Confirmed {
+		if !self.terminal.Load() {
+			return nil, errors.New("nothing on the terminal could ask for the password")
+		}
 		self.actions.Add(1)
 		if self.refusal != nil {
 			return nil, self.refusal
@@ -83,6 +91,16 @@ func testUrHarnessDevice(t *testing.T, decline bool) (*testUrDeviceReview, *test
 			}
 		}
 	})
+	unlockOnTerminal := urHarnessUnlockOnTerminal
+	t.Cleanup(func() { urHarnessUnlockOnTerminal = unlockOnTerminal })
+	urHarnessUnlockOnTerminal = func(_ context.Context, pid int) func() {
+		if pid != os.Getpid() {
+			t.Errorf("the terminal asks for process %d", pid)
+		}
+		host.terminals.Add(1)
+		host.terminal.Store(true)
+		return func() { host.terminal.Store(false) }
+	}
 	return host, daemon
 }
 
@@ -116,7 +134,8 @@ func TestUrHarnessDeviceSaysWhyNoLink(t *testing.T) {
 		sidecar.RemoteHarnessDeniedByPolicy:          "access rules keep your devices apart",
 		sidecar.HarnessLinkUnlockUnsupported:         "can't ask for this computer's unlock",
 		sidecar.HarnessLinkUnlockChanged:             "changed while you were asked",
-		sidecar.HarnessLinkUnlockPrefix + "declined": "was not unlocked",
+		sidecar.HarnessLinkUnlockPrefix + "declined": "you did not unlock",
+		sidecar.HarnessLinkUnlockPrefix + "later":    "was not unlocked",
 	} {
 		host, d := testUrHarnessDevice(t, true)
 		host.refusal = &sidecar.HarnessLinkRefusal{Reason: reason}
@@ -146,6 +165,9 @@ func TestUrHarnessDeviceContinuation(t *testing.T) {
 		args := []string{"ur", "harness", "continue", host.review.Plan.RunId.String(), "--device=desk", "--network=example"}
 		if code := cli.main(t.Context(), args); (code != urExitOk) != sample.fail || host.reads.Load() != 1 || host.actions.Load() != sample.actions {
 			t.Fatalf("%+v exit %d reads %d actions %d %s", sample, code, host.reads.Load(), host.actions.Load(), stderr.String())
+		}
+		if host.terminals.Load() != sample.actions || host.terminal.Load() {
+			t.Errorf("%+v: %d askings on the terminal, open still: %t", sample, host.terminals.Load(), host.terminal.Load())
 		}
 		for _, text := range []string{"taint", "private mark", "1 untrusted", host.review.Target.Device.String(), host.review.Target.Caller.String(), host.review.Plan.NodeId.String()} {
 			if !strings.Contains(tty.written.String(), text) {

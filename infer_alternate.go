@@ -56,7 +56,7 @@ func inferAlternateRefusal(call *InferCall, key *HarnessModelsKeyRead, settings 
 // Read current policy and the confirmed model choices together.
 func (self *inferRouter) alternateSelection(ctx context.Context, primary *InferCatalogResolution, route *inferAlternate) *InferCatalogResolution {
 	checker, ok := self.checker.(*inferSourceChecker)
-	if !ok || primary == nil || primary.Entry == nil || !primary.Entry.remote() || primary.Entry.Kind == InferCatalogKindPlan || route == nil {
+	if !ok || primary == nil || primary.Entry == nil || !primary.Entry.remote() || primary.Entry.Kind.personal() || route == nil {
 		return nil
 	}
 	facts := checker.read(ctx, true)
@@ -66,7 +66,7 @@ func (self *inferRouter) alternateSelection(ctx context.Context, primary *InferC
 // Check the grant, limits, assurance, egress and disclosure of this exact entry.
 func (self *inferSourceChecker) alternateSelection(ctx context.Context, catalog *InferCatalog, facts *inferCheckFacts, primary *InferCatalogResolution, route *inferAlternate) *InferCatalogResolution {
 	call, err := inferAlternateCall(catalog, primary.Name, route.name)
-	if err != nil || primary.Entry.Kind == InferCatalogKindPlan || call.Entry.Label != primary.Entry.Label || call.Entry.HarnessStrength != primary.Entry.HarnessStrength ||
+	if err != nil || primary.Entry.Kind.personal() || call.Entry.Label != primary.Entry.Label || call.Entry.HarnessStrength != primary.Entry.HarnessStrength ||
 		call.Entry.ContextWindow < primary.Entry.ContextWindow || call.Entry.MaxOutput < primary.Entry.MaxOutput ||
 		primary.Entry.Tools && !call.Entry.Tools || primary.Entry.StructuredOutput && !call.Entry.StructuredOutput {
 		return nil
@@ -86,7 +86,7 @@ func (self *inferSourceChecker) alternateSelection(ctx context.Context, catalog 
 // attempt so removing one takes effect even while the primary is in flight.
 func (self *inferRouter) nextAlternate(ctx context.Context, primary *InferCatalogResolution, tried []string) *InferCatalogResolution {
 	checker, ok := self.checker.(*inferSourceChecker)
-	if !ok || primary == nil || primary.Entry == nil || !primary.Entry.remote() || primary.Entry.Kind == InferCatalogKindPlan {
+	if !ok || primary == nil || primary.Entry == nil || !primary.Entry.remote() || primary.Entry.Kind.personal() {
 		return nil
 	}
 	facts := checker.read(ctx, true)
@@ -116,7 +116,7 @@ func (self *inferRouter) refusedPrimary(ctx context.Context, name string) *Infer
 		return nil
 	}
 	primary, err := self.baseForModel(ctx, name).Resolve(name, "")
-	if err != nil || !primary.Entry.remote() || primary.Entry.Kind == InferCatalogKindPlan {
+	if err != nil || !primary.Entry.remote() || primary.Entry.Kind.personal() {
 		return nil
 	}
 	call := &InferCall{Entry: primary.Entry, Name: primary.Name, Effort: primary.Effort}

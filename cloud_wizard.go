@@ -193,6 +193,9 @@ func (self *CloudWizard) Clouds() []*CloudOffer {
 		}
 		slices.Sort(shapes)
 		_, signIn := adapter.(CloudSignInAdapter)
+		if named, ok := adapter.(CloudSignInNamed); ok {
+			signIn = signIn && named.SignsIn()
+		}
 		current := &CloudOffer{Cloud: cloud, Kinds: slices.Clone(offer.Kinds), KindRegions: offer.KindRegions, Shapes: shapes,
 			MachineTypes: maps.Clone(offer.ShapeMachineTypes), SignIn: signIn}
 		current.OrderEnclaveShapes()
@@ -1081,6 +1084,28 @@ func (self *CloudWizard) SignInEnd(ctx context.Context, signInId Id, answer stri
 	}
 	self.clearCloudRefusals()
 	return credential, nil
+}
+
+// Lets go of the open sign-in signInId, which its person left: what its adapter holds goes at once. None is not an
+// error, since one may lapse or end meanwhile.
+func (self *CloudWizard) SignInLeave(signInId Id) {
+	start := func() *CloudSignInStart {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		start := self.signIns[signInId]
+		delete(self.signIns, signInId)
+		return start
+	}()
+	if start == nil {
+		return
+	}
+	adapter, _, err := self.adapter(start.Cloud)
+	if err != nil {
+		return
+	}
+	if leaver, ok := adapter.(CloudSignInLeaver); ok {
+		leaver.LeaveSignIn(start)
+	}
 }
 
 // The places the open sign-in signInId lets a stack go, for the person to pick one before SignInEnd (DESIGN-UI CL2:

@@ -46,9 +46,10 @@ type ComputeProviderSettings struct {
 	EnvironmentKinds map[string]ComputeDeploymentKind
 	// The envs each provider's adapter is enabled in, by slug. A provider the map does not name, or names with no env,
 	// is enabled nowhere: every Bittensor provider by default, until its gate passes and a release enables it (§4.7,
-	// compute-plan-adapters-before-commitment). The reference provider may name only envs of the development, CI and
-	// staging kinds; by default it is enabled in local alone. Enabled is not serving: an adapter serves only while its
-	// compute_provider row reads gated too.
+	// compute-plan-adapters-before-commitment). Cathedral is enabled in main, which sells its rooms as offered (§11.3,
+	// CO-143, owner decision 1211). The reference provider may name only envs of the development, CI and staging kinds;
+	// by default it is enabled in local alone. Enabled is not serving: an adapter serves only while its
+	// compute_provider row reads gated too, and a room starts only under a signed policy that pins its host and image.
 	ProviderEnvironments map[ComputeProviderId][]string
 	// Each provider's payment setup, by slug, as read at its gate (D-PROV-4) from compute_gamma.yml (§10.5): gamma's
 	// triples, and the prepaid accounts an operator tops up by hand (QD-1637), which GammaTreasuryConfig.Payments
@@ -92,6 +93,7 @@ func DefaultComputeProviderSettings() *ComputeProviderSettings {
 			"canary": ComputeDeploymentStaging,
 		},
 		ProviderEnvironments: map[ComputeProviderId][]string{
+			ComputeProviderIdCathedral: {"main"},
 			ComputeProviderIdReference: {"local"},
 		},
 		Payments:                    map[ComputeProviderId]*ComputeProviderPayment{},

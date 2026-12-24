@@ -65,9 +65,10 @@ func (self *Sidecar) reportPlanSwitches(ctx context.Context, end *PlanEnd, devic
 // capability, container socket handler or native-host relay.
 func DaemonPlanMethods() []*DaemonMethod {
 	methods := []*DaemonMethod{}
+	attempts := newDaemonConnectionAttempts()
 	for _, name := range []string{DaemonMethodPlanList, DaemonMethodPlanMachines, DaemonMethodPlanSetup, DaemonMethodPlanSandbox, DaemonMethodPlanConnect, DaemonMethodPlanReplace, DaemonMethodPlanDisconnect, DaemonMethodPlanWait, DaemonMethodPlanConfirm} {
 		methods = append(methods, &DaemonMethod{Name: name, Network: true, Confirm: name != DaemonMethodPlanList, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-			answer, err := daemonPlanAction(ctx, name, call)
+			answer, err := daemonPlanAction(ctx, name, call, attempts)
 			return answer, PlanControlError(err)
 		}})
 	}
@@ -75,7 +76,7 @@ func DaemonPlanMethods() []*DaemonMethod {
 }
 
 // Stop the sign-in and destroy its verifier as soon as the caller leaves.
-func daemonPlanAction(ctx context.Context, method string, call *DaemonCall) (any, error) {
+func daemonPlanAction(ctx context.Context, method string, call *DaemonCall, attempts *daemonConnectionAttempts) (any, error) {
 	var args DaemonPlanParams
 	if call == nil || call.Sidecar == nil || decodeDaemonSocketParams(call, &args) != nil {
 		return nil, ErrPlanSigninRefused
@@ -83,16 +84,33 @@ func daemonPlanAction(ctx context.Context, method string, call *DaemonCall) (any
 	if method == DaemonMethodPlanList {
 		return call.Sidecar.PlanViews(ctx)
 	}
-	if call.Confirmed && args.Id == PlanIdGoogle && method == DaemonMethodPlanMachines {
+	if daemonConnectionOrigin(call) != SidecarActConfirmed {
+		// a person's alone: a session that acts as an agent and a container's never count as confirmed
+		return nil, ErrPlanSigninRefused
+	}
+	if args.ExpectedMemberId != nil {
+		store, err := call.Sidecar.PlanStore()
+		if err != nil {
+			return nil, err
+		}
+		me, _, err := store.member(false)
+		if err != nil {
+			return nil, err
+		}
+		if me.MemberId == nil || *me.MemberId != *args.ExpectedMemberId {
+			return nil, ErrSidecarOtherMember
+		}
+	}
+	if args.Id == PlanIdGoogle && method == DaemonMethodPlanMachines {
 		if args.Code != "" || args.Host != "" || args.SandboxEnabled != nil {
 			return nil, ErrPlanSigninRefused
 		}
 		return call.Sidecar.GooglePlanMachines(ctx, SidecarActConfirmed)
 	}
-	if call.Confirmed && args.Id == PlanIdGoogle {
+	if args.Id == PlanIdGoogle {
 		return call.Sidecar.GooglePlanControl(ctx, SidecarActConfirmed, method, &args)
 	}
-	if !call.Confirmed || !planLoginIdKnown(args.Id) || args.Code != "" || args.Host != "" || args.SandboxEnabled != nil {
+	if !planLoginIdKnown(args.Id) || args.Code != "" || args.Host != "" || args.SandboxEnabled != nil {
 		return nil, ErrPlanSigninRefused
 	}
 	switch method {
@@ -115,18 +133,25 @@ func daemonPlanAction(ctx context.Context, method string, call *DaemonCall) (any
 		if call.Notify == nil {
 			return nil, ErrPlanSigninRefused
 		}
-		session, cancel := context.WithCancel(ctx)
-		defer cancel()
-		go func() {
-			select {
-			case <-call.SessionDone:
-				cancel()
-			case <-session.Done():
-			}
-		}()
+		callerCtx, end := daemonConnectionCallerContext(ctx, call)
+		defer end()
+		session, cancel := context.WithCancelCause(callerCtx)
+		defer cancel(nil)
+		// its page stands open from its first notice on, and another one's ends it
+		leave := func() {}
+		defer func() { leave() }()
 		signin := &PlanSigninArgs{Origin: SidecarActConfirmed, PlanId: args.Id, Locale: args.Locale, NoticeAccepted: args.NoticeAccepted}
-		return struct{}{}, call.Sidecar.PresentPlanSignin(session, signin, method == DaemonMethodPlanReplace, func(page *PlanPresentation) (string, error) {
+		err := call.Sidecar.PresentPlanSignin(session, signin, method == DaemonMethodPlanReplace, func(page *PlanPresentation) (string, error) {
 			if page.Standing == "" {
+				replaced, left := attempts.open(call.Sidecar)
+				leave = left
+				go func() {
+					select {
+					case <-replaced:
+						cancel(ErrConnectReplaced)
+					case <-session.Done():
+					}
+				}()
 				return "", call.Notify(DaemonNotifyPlanSignin, page)
 			}
 			plans, err := sidecarComputeComponent[sidecarPlans](call.Sidecar, planComponentName)
@@ -135,6 +160,10 @@ func daemonPlanAction(ctx context.Context, method string, call *DaemonCall) (any
 			}
 			return plans.askPlanAccount(session, page, call.Notify)
 		})
+		if err != nil && context.Cause(session) == ErrConnectReplaced {
+			err = ErrConnectReplaced
+		}
+		return struct{}{}, err
 	}
 	return nil, ErrPlanSigninRefused
 }

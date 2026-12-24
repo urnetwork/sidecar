@@ -209,6 +209,7 @@ This document refers to it rather than repeating it.
   TIER-1 to TIER-30 and CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25 also gate version 0.
   IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass.
   JJ-1 to JJ-12, MANY-1 to MANY-12, MANY-14 and LONG-1 to LONG-4 gate the third pass.
+  SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
   WASM-1 to WASM-14 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
@@ -929,9 +930,11 @@ alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)); the tests
 **Other owner items that touch testing:**
 
 - Counsel reads the broker's refused regions (QD-1439) alongside, holding no exit.
-- There is no `RELEASE-KEY.pub`, and none is to be made: the apps' release keys sign `ur`'s releases and the compute
-  policy ([owner decision 1149](DESIGN.md#od-1149), [owner decision 1199](DESIGN.md#od-1199); DESIGN-COMPUTE.md §5.4).
-  Neither is built yet (2026-12-24), and M11's exit waits on that instead of on a key ceremony.
+- `RELEASE-KEY.pub` holds the public Ed25519 key that `install.sh` pins, one of the two that sign `ur`'s releases ([owner
+  decision 1149](DESIGN.md#od-1149)). The compute policy takes the same two keys ([owner decision
+  1199](DESIGN.md#od-1199); DESIGN-COMPUTE.md §5.4), so there is no key ceremony. The builder may sign it too, with
+  keys of its own ([owner decision 1217](DESIGN.md#od-1217); not built yet). M11's exit waits for the first policy to
+  be signed and published (2026-12-24: none is).
 - `server/controller/gamma_chain.go` exists only on server's `main`. The owner has yet to say whether it comes to
   `sidecar` by a merge or is rebuilt for GAMMA's tracks.
 - The owner's disclosure review covers QD-1440's generic wording of `connect:custom`.
@@ -1066,6 +1069,11 @@ The third pass (DESIGN-THIRD-PASS.md, folded on 2026-12-23) adds JJ-1 to JJ-12, 
 LONG-1 to LONG-4. Unlike the rest of this section they are the module's own Go tests, run by the shards and not by the
 `stack` runner, so 10.7's leg-runs and hours do not count them. Each entry names the functions that hold it. MANY-13
 (200 agents for 10 minutes) has no test, so it has no entry here.
+
+Its entry 3 adds SKO-1, SKO-4 and SKO-5 in the same way, for the opening check of the skills we ship. They run on
+recorded sessions and scripted models. The check itself, on real models, costs money and is no test here: a skill that
+misses its goal is fixed and holds no release (DESIGN-COMPUTE §54.4). SKO-2, SKO-3 and SKO-6 to SKO-9 wait with the
+rest of that entry.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
 
@@ -2111,6 +2119,9 @@ parentheses.
 | [LONG-2](#long-2) | Text costs its own size | P1 | third pass, on M11 | package tests |
 | [LONG-3](#long-3) | Older text comes a page at a time | P0 | third pass, on M11 | package tests |
 | [LONG-4](#long-4) | Erased text leaves every copy | P0 | third pass, on M11 | package tests |
+| [SKO-1](#sko-1) | An opening is text that arrived | P0 | before launch, on M13a | package tests |
+| [SKO-4](#sko-4) | A description decides whether its skill is opened | P1 | before launch, on M13a | package tests |
+| [SKO-5](#sko-5) | The judging half stays unseen | P1 | before launch, on M13a | package tests |
 | [GITH-1](#gith-1) | One repository | P0 | third pass, on M13a | package tests |
 | [GITH-2](#gith-2) | The second one asks | P0 | third pass, on M13a | package tests |
 | [GITH-3](#gith-3) | Nothing before the yes | P0 | third pass, on M13a | package tests |
@@ -2378,6 +2389,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-181 | `ur git` keeps a repo's history once on a device, for every worktree | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12) |
 | CO-182 | The bundled tools do shared work once, and wait at a limit | [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12) |
 | CO-183 | 200 agents on one desktop, and one run may use them all | [MANY-14](#many-14) |
+| CO-184 | A skill measured by whether a model opens it | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
+| CO-186 | The opening check on our own skills, before launch | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
 | CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
 | CO-191 | Agents use GitHub and other git hosts with the person's own SSH key, on a phone too | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-8](#gith-8), [GITH-9](#gith-9), [GITH-10](#gith-10), [GITH-17](#gith-17) |
@@ -3001,8 +3014,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a retrying MTA | [HOME-9](#home-9), [MAILDNS-16](#maildns-16) |
 | a scripted editor | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7) |
 | a scripted host-metrics source | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24) |
-| a stand-in GitHub release | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-8](#upd-8), [UPD-11](#upd-11), [UPD-13](#upd-13) |
-| a stand-in for ur.io | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-11](#upd-11), [UPD-13](#upd-13) |
+| a stand-in for GitHub | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-11](#upd-11), [UPD-13](#upd-13) |
 | a stand-in price list | [TEE-8](#tee-8) |
 | a static check over the release's texts | [IREV-12](#irev-12) |
 | a test catalog | [IMP-22](#imp-22) |
@@ -3263,6 +3275,7 @@ itself (10.1).
 | Git history and jj on a device | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-5](#jj-5), [JJ-8](#jj-8), [JJ-11](#jj-11) |
 | Many agents at once | [MANY-3](#many-3), [MANY-4](#many-4), [MANY-7](#many-7), [MANY-10](#many-10), [MANY-14](#many-14) |
 | Long threads | [LONG-1](#long-1), [LONG-3](#long-3), [LONG-4](#long-4) |
+| Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | Git on outside hosts | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-9](#gith-9), [GITH-17](#gith-17), [GITH-18](#gith-18) |
 | Go apps | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-4](#wasm-4), [WASM-6](#wasm-6), [WASM-8](#wasm-8), [WASM-14](#wasm-14) |
 
@@ -3290,7 +3303,8 @@ features a test needs, P0 before P1 before P2:
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
 | 8 | The second pass, after version 0 (DESIGN-COMPUTE §4.3.1, §6.6.1, §31.14.1, §34 to §47, §49 and §50, and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW, then entry 20's FL, then entry 21's TEE, then entry 22's HIMP, then entry 24's IREV, then entry 25's CACHE, then entry 26's DEC, then entry 27's MERGE, then entry 28's SCOPE, then entry 29's ATTACH, then entry 30's NOTICE | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10). Then TEE: **P0** [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11); **P1** [TEE-9](#tee-9), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14). Then HIMP: **P0** [HIMP-1](#himp-1), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14); **P1** [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11); **P2** [HIMP-13](#himp-13); IREV: **P0** [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8); **P1** [IREV-5](#irev-5), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11); **P2** [IREV-12](#irev-12); CACHE: **P1** [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15); **P2** [CACHE-16](#cache-16). Then DEC: **P0** [DEC-1](#dec-1), [DEC-2](#dec-2), [DEC-4](#dec-4), [DEC-5](#dec-5), [DEC-6](#dec-6), [DEC-7](#dec-7), [DEC-9](#dec-9), [DEC-10](#dec-10), [DEC-12](#dec-12), [DEC-13](#dec-13), [DEC-14](#dec-14); **P1** [DEC-3](#dec-3), [DEC-8](#dec-8), [DEC-11](#dec-11), [DEC-15](#dec-15), [DEC-16](#dec-16). Then MERGE: **P0** [MERGE-1](#merge-1), [MERGE-2](#merge-2), [MERGE-3](#merge-3), [MERGE-5](#merge-5), [MERGE-6](#merge-6), [MERGE-7](#merge-7), [MERGE-8](#merge-8), [MERGE-9](#merge-9), [MERGE-11](#merge-11), [MERGE-12](#merge-12), [MERGE-13](#merge-13), [MERGE-14](#merge-14), [MERGE-15](#merge-15), [MERGE-16](#merge-16); **P1** [MERGE-4](#merge-4), [MERGE-10](#merge-10), [MERGE-17](#merge-17); SCOPE: **P0** [SCOPE-1](#scope-1), [SCOPE-2](#scope-2), [SCOPE-3](#scope-3), [SCOPE-4](#scope-4), [SCOPE-7](#scope-7), [SCOPE-8](#scope-8), [SCOPE-9](#scope-9), [SCOPE-11](#scope-11), [SCOPE-12](#scope-12), [SCOPE-14](#scope-14); **P1** [SCOPE-5](#scope-5), [SCOPE-6](#scope-6), [SCOPE-10](#scope-10), [SCOPE-13](#scope-13), [SCOPE-15](#scope-15); ATTACH: **P0** [ATTACH-1](#attach-1), [ATTACH-3](#attach-3), [ATTACH-5](#attach-5), [ATTACH-6](#attach-6), [ATTACH-7](#attach-7), [ATTACH-8](#attach-8), [ATTACH-10](#attach-10), [ATTACH-12](#attach-12), [ATTACH-13](#attach-13), [ATTACH-14](#attach-14), [ATTACH-16](#attach-16); **P1** [ATTACH-2](#attach-2), [ATTACH-4](#attach-4), [ATTACH-9](#attach-9), [ATTACH-11](#attach-11), [ATTACH-15](#attach-15), [ATTACH-17](#attach-17); NOTICE: **P0** [NOTICE-2](#notice-2), [NOTICE-3](#notice-3), [NOTICE-4](#notice-4), [NOTICE-5](#notice-5), [NOTICE-6](#notice-6), [NOTICE-7](#notice-7), [NOTICE-8](#notice-8), [NOTICE-9](#notice-9), [NOTICE-10](#notice-10), [NOTICE-12](#notice-12), [NOTICE-13](#notice-13); **P1** [NOTICE-1](#notice-1), [NOTICE-11](#notice-11), [NOTICE-14](#notice-14) |
 | 9 | The third pass (DESIGN-COMPUTE §52, §53, §7.6, §24.5): the store and stock jj, then many agents and long sessions | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-5](#jj-5), [JJ-6](#jj-6), [JJ-7](#jj-7), [JJ-8](#jj-8), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12), [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12), [MANY-14](#many-14), [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
-| 10 | Go apps (DESIGN-COMPUTE §58), part of this release | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7), [WASM-8](#wasm-8), [WASM-9](#wasm-9), [WASM-10](#wasm-10), [WASM-11](#wasm-11), [WASM-12](#wasm-12), [WASM-13](#wasm-13), [WASM-14](#wasm-14) |
+| 10 | The skills' opening check (DESIGN-COMPUTE §54), before launch; it waits on no other wave | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
+| 11 | Go apps (DESIGN-COMPUTE §58), part of this release | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7), [WASM-8](#wasm-8), [WASM-9](#wasm-9), [WASM-10](#wasm-10), [WASM-11](#wasm-11), [WASM-12](#wasm-12), [WASM-13](#wasm-13), [WASM-14](#wasm-14) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -3321,6 +3335,8 @@ and fewer once the first runs measure real times.
   version 0 nor a milestone's exit waits on them. The milestone each names after "second pass" is the part it builds
   on, and wave 8 orders them.
 - JJ-1 to JJ-12, MANY-1 to MANY-12, MANY-14 and LONG-1 to LONG-4 gate the third pass alone.
+- SKO-1, SKO-4 and SKO-5 gate the skills' opening check alone. It runs before launch, but its rates hold no release
+  (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 212.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
 - WASM-1 to WASM-14 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. None of them is written yet (2026-12-24).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
@@ -3430,10 +3446,9 @@ missing seam is asked for, as section 7 says.
     None of these is built. Every test above but FIND-3, FIND-4 and BOT-13 also waits on its product, so these
     pieces can wait for their entry's build.
 16. **For UPD-1 to UPD-13** (in 10.10 since entry 17's fold; 11.3.37; [UPDATES-E2E-HANDOFF.md](UPDATES-E2E-HANDOFF.md)):
-    **a stand-in for ur.io** serving a test release's signed `latest.json`, sums, signatures and key statements, able
-    to replay, expire, withhold, break and send without end; **a stand-in GitHub release**; **the test release keys**
-    (pairs 1 to 3, RSA-4096 and ML-DSA-87, and the key statements between them); **Linux containers** as INST's, one
-    per install and package kind; a container clock set apart from the api's; and a Mac and a Windows computer for
+    **a stand-in for GitHub** serving test releases of `ur`, each with its signed `ur-release.json`, sums, signatures
+    and archives, able to replay, expire, withhold, break and send without end; **the test release keys** (Ed25519 and
+    ML-DSA-87, today's and a spare of each); **Linux containers** as INST's, one per install and package kind; a container clock set apart from the api's; and a Mac and a Windows computer for
     [UPD-6](#upd-6). None is built.
 17. **For the tests added after assessment** (11.4; INTEGRATION-SECOND-PASS.md §4 and the two E2E handoffs):
     - **FakeStores grown to the three compute tiers**: Pro's subscription group, upgrades and proration, store billing
@@ -3466,7 +3481,7 @@ also dropped CTEST-M13-07's Playwright suite.
 | 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner decided (CO-137). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, CACHE-9 and CACHE-13 to CACHE-16, added the same day, DEC-1 to DEC-16, and MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
-| 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
+| 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16, as DESIGN §20.4 has it. |
 | 5 | `ur search` was the encrypted search in DESIGN §16.10 and the web search in DESIGN-COMPUTE §15.1. Which? | "ur web-search" | `ur search` stays the search over one's own data, and `ur web-search` searches the web, as QD-1382 had it. DESIGN-COMPUTE.md says so since 2026-12-02. |
 | 6 | Where do the tests live? | Not asked. Decision 3 settles it | `server/sidecare2e`. No new repository. |
 | 7 | Which live legs hold up version 0? | "Only what ships"; and for ChatGPT and Grok login, on 2026-12-03, "turn on both, ignore approval at the moment" | 10.7's third gate. The two logins ship on without their companies' approval, so neither live leg holds the release. |
@@ -4804,6 +4819,10 @@ read it.
 
 **Holds**
 
+- The proof is the one of [owner decision 1214](DESIGN.md#od-1214), which isn't built yet (2026-12-24). It is made on a computer, on a
+  phone and in a browser, each alone, with nothing downloaded first.
+- To a server without CHUNKING, a phone and a browser refuse a body above their limit of about 100 KB with the plain
+  sentence of DESIGN.md §14.5, before MAIL.
 - No record leaves the edge before its proof verifies, no server without authentication is used unless Dana allowed
   that domain, and no message goes out without TLS.
 - The composer's prediction matches each outcome, per domain. A message too large for one domain is refused for that
@@ -6094,7 +6113,8 @@ A person moves between Community, Pro and Team, adds seats, meets the limits, an
 - The first three seats cost one. A seat added mid-cycle is approved first, then charged for the rest of the period.
 - After a downgrade standing names are suspended after 14 days and return at renewal, without a case against the
   network.
-- Only active people take a seat, and a read-only person is free.
+- Every person takes a seat, whether active or not, and a read-only person is free. Who joins while every seat is taken
+  waits, and gets the first seat that is bought or freed.
 
 **Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once.
 
@@ -17376,18 +17396,18 @@ compute-6), §2.8; Q-OVR-15.
 
 ##### UPD-1. A script install updates itself after one yes
 
-*P0 · M6 · stack (Linux containers) · from CO-105, CO-77, D821*
+*P0 · M6 · stack (Linux containers) · from CO-105, CO-77, D1149*
 
-On a Linux computer where install.sh installed `ur`, the daily check finds a newer promoted release; `ur update` shows
+On a Linux computer where install.sh installed `ur`, the daily check finds a newer release; `ur update` shows
 one preview and asks once, runs each root step through `sudo`, and moves the link in one rename; harnesses, units and
 the daemon carry on with the new release.
 
 **Who:** dana (a Debian container with install.sh's `ur` 0.4.2, its daemon's systemd user unit, Claude Code set up,
-and a sudoers entry that asks her password), a stand-in for ur.io serving a test release's signed `latest.json` and
-sums for 0.4.3, a stand-in GitHub release with its archives, and the test release keys.
+and a sudoers entry that asks her password), a stand-in for GitHub serving the signed test release 0.4.3 with its
+archives, and the test release keys.
 
-1. The daemon's daily check, at its drawn minute, reads `latest.json` and the signed sums; `ur status` reads "ur 0.4.3
-   is out (this is 0.4.2): ur update", and the console's hint line says so once when `ur` opens.
+1. The daemon's daily check, at its drawn minute, reads `ur-release.json` and the signed sums; `ur status` reads
+   "ur 0.4.3 is out (this is 0.4.2): ur update", and the console's hint line says so once when `ur` opens.
 2. Dana runs `ur update`: the preview names 0.4.2 to 0.4.3, "script install", "signed by both release keys", each
    `sudo` step as it will run, and the daemon's restart at its next idle minute; she answers y and types her password.
 3. The archive is copied into `/usr/local/lib/ur/.incoming/`, checked again there, unpacked into
@@ -17407,7 +17427,7 @@ sums for 0.4.3, a stand-in GitHub release with its archives, and the test releas
 minute, and their `ur status` says when.
 
 *Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api, connect; outside: Linux containers, a stand-in
-for ur.io, a stand-in GitHub release, the test release keys.
+for GitHub, the test release keys.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd1`. *Builds on* DESIGN-COMPUTE §45.6, §45.8 (D-UPD-6, D-UPD-8, D-UPD-9);
 DESIGN §4.10.
@@ -17416,16 +17436,16 @@ DESIGN §4.10.
 
 ##### UPD-2. Both signatures, or nothing
 
-*P0 · M6 · stack (Linux containers) · from CO-105, D821*
+*P0 · M6 · stack (Linux containers) · from CO-105, D1149*
 
 `ur update` uses a release only when both release keys' signatures over the sums verify under the keys built into it
 and the file it needs is listed there; any failure changes nothing and names what failed.
 
-**Who:** dana (install.sh's `ur` 0.4.2), the stand-ins for ur.io and GitHub, and test releases each broken one way.
+**Who:** dana (install.sh's `ur` 0.4.2), the stand-in for GitHub, and test releases each broken one way.
 
-1. One at a time, the stand-in serves sums missing the ML-DSA-87 signature; sums whose RSA signature another key made;
-   an ML-DSA-87 signature under another context; signed sums whose line for `latest.json` doesn't match the file
-   served; an archive whose SHA-256 isn't the one listed; and an attacker's key in place of the published
+1. One at a time, the stand-in serves sums missing the ML-DSA-87 signature; sums whose Ed25519 signature another key
+   made; an ML-DSA-87 signature under another context; signed sums whose line for `ur-release.json` doesn't match the
+   file served; an archive whose SHA-256 isn't the one listed; and an attacker's key in place of the published
    `release-key.pub`.
 2. Dana runs `ur update` after each.
 
@@ -17438,8 +17458,8 @@ and the file it needs is listed there; any failure changes nothing and names wha
 **Also:** The sums verify, but the cached archive is changed between the first check and the copy: the copy in
 `.incoming` fails its second check, and nothing is unpacked.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release, the test release keys.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub, the test
+release keys.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd2`. *Builds on* DESIGN-COMPUTE §45.7, §45.8 (D-UPD-2, D-UPD-8); IC-41.
 
@@ -17452,26 +17472,27 @@ GitHub release, the test release keys.
 `ur update` never installs a release below the one running and refuses a statement older than one it has seen; a
 statement past its signed expiry still moves `ur` forward, and `ur` says it can't confirm it's current.
 
-**Who:** dana (install.sh's `ur` 0.4.3), sam on the same computer, the stand-in for ur.io, and a test clock.
+**Who:** dana (install.sh's `ur` 0.4.3), sam on the same computer, the stand-in for GitHub, and a test clock.
 
-1. The stand-in serves 0.4.5's statement, then replays 0.4.4's, both signed: the second is refused, "ur.io sent an
-   older release statement than one already seen".
+1. The stand-in serves 0.4.5's statement, then replays 0.4.4's, both signed: the second is refused, "GitHub sent
+   an older release statement than one already seen". So is 0.4.5's own, signed earlier.
 2. It serves 0.4.2's statement to sam, whose `ur` runs 0.4.3: nothing is offered.
-3. The clock passes 0.4.5's `expires` with no newer statement: `ur status` reads "The newest release statement ur can
-   find expired on …", and `ur update` still installs 0.4.5 over 0.4.3, after the same preview.
+3. The clock passes 0.4.5's `expires` with no newer statement: `ur status` reads "The newest signed release of
+   ur is too old to rely on (it was good until …)", and `ur update` still installs 0.4.5 over 0.4.3, after the same
+   preview.
 4. Dana's computer clock is set 90 days back: the statement is still named expired, judged by the api's time, and
    `ur status` says the clock is behind; set 5 days ahead of the api's time, a fresh statement isn't called expired,
-   and the clock is named instead; set earlier than the statement's `signed` time, `ur` says the clock is wrong.
+  and the clock is named instead; set earlier than the statement's `signed` time, `ur` says the clock is wrong.
 
 **Holds**
 
 - The floor survives a restart and a reboot, in the person's update state.
 - No statement ever moves `ur` backward, whatever the clock says.
 
-**Also:** The holders promote 0.4.5 again with a fresh `expires`: the warning clears.
+**Also:** 0.4.6 is released: the warning clears. The stand-in answers 404: `ur` says that no release is published yet.
 
-*Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api; outside: Linux containers, a stand-in for ur.io,
-a test clock.
+*Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api; outside: Linux containers, a stand-in for
+GitHub, a test clock.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd3`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-3, D-UPD-4).
 
@@ -17489,7 +17510,7 @@ that kills `ur update` between steps.
 
 1. `ur update` to 0.4.3: the self-test fails, the link is renamed back to 0.4.2 at once, and `ur` says so; 0.4.3's
    folder is removed.
-2. 0.4.4 is promoted; the update is killed after the copy, then after the unpack: each time `/usr/local/bin/ur` still
+2. 0.4.4 is released; the update is killed after the copy, then after the unpack: each time `/usr/local/bin/ur` still
    runs 0.4.2, and the next `ur update` names what it cleans first, then finishes.
 3. Dana runs `ur update --rollback` and answers y: the link names 0.4.2 again, and `ur update` then offers 0.4.4
    again.
@@ -17501,8 +17522,7 @@ that kills `ur update` between steps.
 
 **Also:** The disk fills during the unpack: the new folder is removed, and nothing in use changes.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd4`. *Builds on* DESIGN-COMPUTE §45.6, §45.8 (D-UPD-6, D-UPD-8).
 
@@ -17517,11 +17537,10 @@ copies it into `/var/cache/ur/`, checks it there again, and runs the package man
 file a package owns.
 
 **Who:** four containers, Debian with the `.deb`, Fedora with the `.rpm`, a Fedora-like one with `rpm` and no `dnf`,
-and Arch with the `.pkg.tar.zst`, each with `ur` 0.4.2 and a person who may use `sudo`; the stand-ins for ur.io and
-GitHub.
+and Arch with the `.pkg.tar.zst`, each with `ur` 0.4.2 and a person who may use `sudo`; the stand-in for GitHub.
 
 1. In each, the person runs `ur update`: the preview names the package and the command as it will run,
-   `sudo apt-get install /var/cache/ur/ur_0.4.3_amd64.deb`, `sudo dnf install …`, `sudo rpm -U …` or
+  `sudo apt-get install /var/cache/ur/ur_0.4.3_amd64.deb`, `sudo dnf install …`, `sudo rpm -U …` or
    `sudo pacman -U …`; they answer y.
 2. Afterward the package database names 0.4.3, and the cached package is gone.
 
@@ -17533,8 +17552,7 @@ GitHub.
 
 **Also:** A `ur` package of another vendor owns `/usr/bin/ur`: named, "not URnetwork's", and left alone.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd5`. *Builds on* DESIGN-COMPUTE §45.9 (D-UPD-10).
 
@@ -17561,7 +17579,7 @@ folder.
 
 **Also:** `ur update --check` in each exits 2, a newer release being out.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd6`. *Builds on* DESIGN-COMPUTE §45.5 (D-UPD-1).
 
@@ -17569,26 +17587,25 @@ folder.
 
 ##### UPD-7. When the release keys change
 
-*P1 · M6 · stack (Linux containers) · from CO-105, D821*
+*P1 · M6 · stack (Linux containers) · from CO-105, D1149*
 
-A `ur` built with key pair n trusts a newer pair only through key statements, each signed by both keys of the pair
-before it and of the new pair, read in order; a broken statement stops the update.
+Every `ur` is built with today's two release keys and a spare of each kind. It takes a release that one key of each
+kind signed, and none that a key it wasn't built with signed.
 
-**Who:** dana (install.sh's `ur` 0.4.2, built with test pair 1), the stand-in for ur.io serving key statements 2 and
-3, and 0.4.5's sums signed by pair 3.
+**Who:** dana (install.sh's `ur` 0.4.2, built with the test keys and their spares), and the stand-in for GitHub serving
+releases signed by different keys.
 
-1. `ur update` reads statement 2, then 3, each verified under the pair before it, then 0.4.5's sums under pair 3, and
-   updates; 0.4.5 is built with pair 3.
-2. Statement 3 is served with one of its four signatures broken: the update stops, naming it.
-3. Statement 2 is withheld: pair 3's sums are refused, "signed by release keys this ur can't reach from its own".
+1. 0.4.3 is signed by the spare Ed25519 key and today's ML-DSA-87 key: `ur update` takes it.
+2. 0.4.4 is signed by both spares: `ur update` takes it.
+3. 0.4.5 is signed by one of today's keys and a new key of the other kind: it is refused, naming the signature.
 
 **Holds**
 
-- No sums signed only by a pair `ur` reached no other way are ever used.
+- No release signed by one kind of key alone, or by a key `ur` wasn't built with, is ever used.
 
-**Also:** After the update, the new `ur` refuses sums pair 1 signs.
+**Also:** install.sh, whose one pinned key isn't the spare, refuses 0.4.3.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, the test
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub, the test
 release keys.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd7`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-5).
@@ -17602,8 +17619,8 @@ release keys.
 The daily check is one GET of a public file at a random minute, with no cookie, query, id or version; downloads name
 only their file; nothing about updates is reported anywhere.
 
-**Who:** dana and sam on one computer with three instances between them, the stand-ins for ur.io and GitHub recording
-every request, and a test clock over 30 days.
+**Who:** dana and sam on one computer with three instances between them, the stand-in for GitHub recording every
+request, and a test clock over 30 days.
 
 1. Over 30 days the daemons check: each person once a day, at a minute that differs from day to day, one of dana's two
    daemons checking for both.
@@ -17611,18 +17628,18 @@ every request, and a test clock over 30 days.
 
 **Holds**
 
-- Each request is a GET of `latest.json`, the sums or the archive, with User-Agent `ur`, no cookie, no query string
-  and no header naming a version, account, token, sidecar or device.
+- Each request is a GET of `ur-release.json`, the sums, a signature or the archive, with User-Agent `ur`, no cookie,
+  no query string and no header naming a version, account, token, sidecar or device.
 - URnetwork's services receive nothing about a check or an update.
 
 **Also:** `HTTPS_PROXY` is set: the checks go through it. An exit of the network is on for model calls: the checks
 don't use it.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api, connect; outside: Linux containers, a stand-in for ur.io, a
-stand-in GitHub release, a test clock.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api, connect; outside: Linux containers, a stand-in for GitHub, a
+test clock.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd8`. *Builds on* DESIGN-COMPUTE §45.10, §45.11 (D-UPD-11, D-UPD-12); DESIGN
-§2.8's ext-11, ext-17.
+§2.8's ext-17.
 
 <a id="upd-9"></a>
 
@@ -17633,7 +17650,7 @@ stand-in GitHub release, a test clock.
 `ur update --daily off` stops a person's daily checks, `/etc/ur/update.json` stops everyone's and wins, and
 `ur update` still checks when a person runs it.
 
-**Who:** dana and sam on one computer, the stand-in for ur.io recording requests, and a test clock.
+**Who:** dana and sam on one computer, the stand-in for GitHub recording requests, and a test clock.
 
 1. Dana runs `ur update --daily off`: her daemons make no request for 7 days, while sam's check daily.
 2. An administrator writes `/etc/ur/update.json` with `{"daily": "off"}`: sam's checks stop too, and sam's
@@ -17646,7 +17663,7 @@ stand-in GitHub release, a test clock.
 
 **Also:** Dana turns her checks on again with the administrator's file gone: the next check comes within the day.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a test
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub, a test
 clock.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd9`. *Builds on* DESIGN-COMPUTE §45.10 (D-UPD-11).
@@ -17690,7 +17707,7 @@ install.sh puts each release in its own folder with the links and names the dail
 `install-daemon` and the native host's manifests write the stable path; after updates and the oldest folder's removal,
 every entry still works.
 
-**Who:** dana on a fresh Debian container, Claude Code and Codex installed, and the stand-ins for ur.io and GitHub.
+**Who:** dana on a fresh Debian container, Claude Code and Codex installed, and the stand-in for GitHub.
 
 1. Dana runs install.sh: `/usr/local/lib/ur/0.4.2/` and the three links are in place, and its last lines read "Next:
    ur setup" and "ur checks for updates once a day: ur update --daily off turns that off".
@@ -17706,7 +17723,7 @@ every entry still works.
 made again.
 
 *Uses* sdk: `GetState`; CLI: `ur update`, `ur setup`, `ur install`; services: api, evs; outside: Linux containers,
-recorded harnesses, a stand-in for ur.io, a stand-in GitHub release.
+recorded harnesses, a stand-in for GitHub.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd11`. *Builds on* DESIGN-COMPUTE §45.6, §45.13 (D-UPD-7, D-UPD-14); DESIGN
 §4.10, §5.8, §16.7.
@@ -17724,7 +17741,7 @@ person's update state, and keeps `/etc/ur/update.json`.
 **Who:** dana (install.sh's `ur` with 0.4.2 and 0.4.3 kept, a Codex entry naming `/usr/local/lib/ur/0.4.2/ur`, and a
 cut-off update's `.incoming`), an administrator's `/etc/ur/update.json`, and a test clock.
 
-1. The clock passes 8 days with the stand-in for ur.io unreachable: `ur doctor`'s Updates check fails, "the last good
+1. The clock passes 8 days with the stand-in for GitHub unreachable: `ur doctor`'s Updates check fails, "the last good
    check was 8 days ago", naming `ur update --check`.
 2. `ur doctor` lists the Codex entry and the cut-off update: after one approval it writes Codex's entry again with the
    stable path, and it prints the `sudo` commands that clean `.incoming`, running none.
@@ -17749,15 +17766,15 @@ a pseudo-terminal, recorded harnesses, a test clock.
 *P0 · M6 · stack (Linux containers) · from CO-105*
 
 What `ur update` reads before verifying has fixed caps, and each archive or package stops at the size the signed
-`latest.json` lists, so a server that sends without end fills no disk and holds no check open; install.sh caps its
+`ur-release.json` lists, so a server that sends without end fills no disk and holds no check open; install.sh caps its
 downloads the same way.
 
-**Who:** dana (install.sh's `ur` 0.4.2), the stand-ins for ur.io and GitHub, set to send without end, and a fresh
-Debian container for install.sh.
+**Who:** dana (install.sh's `ur` 0.4.2), the stand-in for GitHub, set to send without end, and a fresh Debian
+container for install.sh.
 
-1. The stand-in for ur.io sends a `latest.json` that never ends: the check stops at 64 KiB and fails, naming the file
-   and its limit; so do the sums at 1 MiB, a signature at 16 KiB and a key statement at 64 KiB.
-2. With a valid statement listing 0.4.3's archive and its size, the stand-in GitHub release sends the archive with
+1. The stand-in sends a `ur-release.json` that never ends: the check stops at 64 KiB and fails, naming the file and
+   its limit; so do the sums at 1 MiB and a signature file at 16 KiB.
+2. With a valid statement listing 0.4.3's archive and its size, the stand-in sends the archive with
    bytes after it, then without end: each download stops as it passes the listed size, and the part kept is removed.
 3. In the fresh container, install.sh meets the same endless archive: it stops past the listed size and refuses.
 
@@ -17768,8 +17785,7 @@ Debian container for install.sh.
 
 **Also:** An archive shorter than its listed size fails its SHA-256 check and is removed.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd13`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-17), §45.8, §45.9, §45.13.
 
@@ -23024,6 +23040,38 @@ model that caches by itself.
 
 *In* session_page_test.go: `TestSessionPageErasedTextLeavesEveryCopy`, `TestSessionCopyKeepsWithinItsBound`.
 
+#### SKO. Whether models open the skills we ship (before launch)
+
+<a id="sko-1"></a>
+
+##### SKO-1. An opening is text that arrived
+
+*P0 · before launch, on M13a · package tests · from CO-184, R-SKO-1, D-SKO-1; §54.2*
+
+**It holds when** — On records that each recorded release of Claude Code, Codex and sidecar's Harness wrote itself, a read that gave the model the skill's text counts. A failed read, a part of the text, a list with its path, another skill's text and one a person pasted don't. A run that broke, or whose record is missing or cut, is "not known" and never "not opened". The messages of sidecar's MCP server show an opening, and never that there was none. No skill of the release is taken for another. A run in which most of our tools' answers were errors is "not known" too.
+
+*In* skill_opening_test.go: `TestSko1RecordedOpenings`, `TestSko1CutRecords`, `TestSko1McpMessages`, `TestSko1Traps`, `TestSkillTextsAreToldApart`. *In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestToolErrorsMakeARunNotKnown`.
+
+<a id="sko-4"></a>
+
+##### SKO-4. A description decides whether its skill is opened
+
+*P1 · before launch, on M13a · package tests · from CO-184, CO-186, R-SKO-3; §54.4*
+
+**It holds when** — On a scripted model that opens a skill for a goal and ignores a list of features, a description that lists features misses the check's goal, and its rewrite in goals meets it. One that claims too much misses it by its near misses. A skill with no known run is "not known". Every made-up answer fits the form the release announces for its tool, and the check starts neither with one that doesn't nor where an opening goes unseen. It ends after three runs whose tools mostly failed. A description with angle brackets is found in the prompt. The stand-in for `ur` allows our own tools alone, and its commands print the same answers.
+
+*In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestSko4DescriptionDecides`, `TestToolAnswersFitTheirForms`, `TestCheckRefusesUnfitAnswers`, `TestCheckRefusesUnseenOpenings`, `TestCheckStopsWhenToolsFail`, `TestMeterReadsTheListing`, `TestStandInAllowsOurToolsAlone`, `TestStandInCommandsAnswer`.
+
+<a id="sko-5"></a>
+
+##### SKO-5. The judging half stays unseen
+
+*P1 · before launch, on M13a · package tests · from CO-186, R-SKO-3; §54.4; owner decision 1137*
+
+**It holds when** — A mark in each request shows where its words go. What whoever rewrites a description is given holds the rewriting half and nothing of the judging half. Nor does the judging report, or anything the check prints, also when a judging file is broken.
+
+*In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestSko5WriterSeesOneHalf`.
+
 #### GITH. Git on outside hosts, with the person's own SSH key
 
 *From DESIGN-COMPUTE.md §57. The host is our own: an SSH server in Go in front of stock git's `upload-pack` and `receive-pack`. No real host and no real person's key is used. The P0 entries also gate the first build that shows the feature. The functions named are package `sidecar`'s own Go tests, joined on 2026-12-24.*
@@ -24533,29 +24581,29 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 
 | Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
 |---|---|---|---|---|---|
-| [UPD-1](#upd-1) A script install updates itself after one yes | P0 | waits: product | `ur update` (one preview, one yes), install.sh's layout, the daemon's idle restart | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-2](#upd-2) Both signatures, or nothing | P0 | waits: product | `ur update`'s two signature checks and the second hash check | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-3](#upd-3) No older release, and a withheld one noticed | P0 | waits: product | `ur update` with older, expired and clock-skewed statements | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-4](#upd-4) A bad release goes back, and a cut-off update leaves `ur` working | P0 | waits: product | `ur update`'s self-test, `--rollback`, cleanup after a cut-off update | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-5](#upd-5) A package install updates through its own manager | P0 | waits: product | `ur update` through apt, dnf, rpm and pacman | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-6](#upd-6) Each other install's own way, named | P1 | waits: product | `ur update` naming a snap, Homebrew, a cloud image, a source build, macOS and Windows | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-7](#upd-7) When the release keys change | P1 | waits: product | `ur update`'s key statements, read in order | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-8](#upd-8) A check names no one | P0 | waits: product | the daily check (one GET a day, `HTTPS_PROXY`) | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-9](#upd-9) Turning the checks off | P1 | waits: product | `ur update --daily off`, `/etc/ur/update.json` | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-10](#upd-10) Only the person updates `ur`, never root or an agent | P0 | waits: product | `ur update` refused to agents and to `sudo`; `--yes` from cron | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-11](#upd-11) install.sh's layout, and harnesses on the stable path | P1 | waits: product | install.sh's layout and last lines; `ur setup`; harness entries on the stable path | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-1](#upd-1) A script install updates itself after one yes | P0 | waits: product | `ur update` (one preview, one yes), install.sh's layout, the daemon's idle restart | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-2](#upd-2) Both signatures, or nothing | P0 | waits: product | `ur update`'s two signature checks and the second hash check | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-3](#upd-3) No older release, and a withheld one noticed | P0 | waits: product | `ur update` with older, expired and clock-skewed statements | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-4](#upd-4) A bad release goes back, and a cut-off update leaves `ur` working | P0 | waits: product | `ur update`'s self-test, `--rollback`, cleanup after a cut-off update | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-5](#upd-5) A package install updates through its own manager | P0 | waits: product | `ur update` through apt, dnf, rpm and pacman | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-6](#upd-6) Each other install's own way, named | P1 | waits: product | `ur update` naming a snap, Homebrew, a cloud image, a source build, macOS and Windows | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-7](#upd-7) When the release keys change | P1 | waits: product | `ur update`'s spare keys, one of each kind | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-8](#upd-8) A check names no one | P0 | waits: product | the daily check (one GET a day, `HTTPS_PROXY`) | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-9](#upd-9) Turning the checks off | P1 | waits: product | `ur update --daily off`, `/etc/ur/update.json` | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-10](#upd-10) Only the person updates `ur`, never root or an agent | P0 | waits: product | `ur update` refused to agents and to `sudo`; `--yes` from cron | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-11](#upd-11) install.sh's layout, and harnesses on the stable path | P1 | waits: product | install.sh's layout and last lines; `ur setup`; harness entries on the stable path | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
 | [UPD-12](#upd-12) `ur doctor` and the uninstall script know the layout | P1 | waits: product | `ur doctor`'s Updates check, the uninstall script (entry 8) | World, native `ur`, pty, recorded harnesses | entry 17's layout and entry 8's `ur doctor` and uninstall script (second pass); harness: Linux containers |
-| [UPD-13](#upd-13) Every download stops at a size it can't pass | P0 | waits: product | every download's cap, install.sh's too | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-13](#upd-13) Every download stops at a size it can't pass | P0 | waits: product | every download's cap, install.sh's too | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
 
 - UPD-1: `TestE2eUserUpd1`, to write. Needs a Debian container with install.sh's layout and a sudoers entry; the stand-ins; recorded harnesses.
 - UPD-2: `TestE2eUserUpd2`, to write. Needs release fixtures broken one way each; a process that swaps the cached file.
-- UPD-3: `TestE2eUserUpd3`, to write. Needs the stand-in for ur.io; a container clock set apart from the api's.
+- UPD-3: `TestE2eUserUpd3`, to write. Needs the stand-in for GitHub; a container clock set apart from the api's.
 - UPD-4: `TestE2eUserUpd4`, to write. Needs a release whose binary exits at start; a harness that kills `ur update` between steps; a disk that fills.
 - UPD-5: `TestE2eUserUpd5`, to write. Needs four Linux containers, one per package kind; a watch on `/usr/bin/`.
 - UPD-6: `TestE2eUserUpd6`, to write. Needs containers laid out as each; a Mac and a Windows computer.
-- UPD-7: `TestE2eUserUpd7`, to write. Needs the test release keys, pairs 1 to 3, and their statements.
+- UPD-7: `TestE2eUserUpd7`, to write. Needs the test release keys, today's and a spare of each kind.
 - UPD-8: `TestE2eUserUpd8`, to write. Needs the stand-ins recording every request; the stack's clock over 30 days.
-- UPD-9: `TestE2eUserUpd9`, to write. Needs the stand-in for ur.io recording requests.
+- UPD-9: `TestE2eUserUpd9`, to write. Needs the stand-in for GitHub recording requests.
 - UPD-10: `TestE2eUserUpd10`, to write. Needs a pseudo-terminal; recorded harnesses; two sudoers setups.
 - UPD-11: `TestE2eUserUpd11`, to write. Needs a fresh Debian container; Claude Code and Codex.
 - UPD-12: `TestE2eUserUpd12`, to write. Needs the same containers; the stack's clock.

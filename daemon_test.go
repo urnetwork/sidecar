@@ -52,6 +52,8 @@ func startTestDaemon(t *testing.T, edit func(settings *DaemonSettings)) *testDae
 		Ingest:         cheapKeychainSettings().Ingest,
 		Version:        testDaemonVersion,
 		Log:            NewNoopLogger(),
+		// a handler that keeps its params fails in every test here
+		EndedParamsFill: 0xff,
 	}
 	if edit != nil {
 		edit(settings)

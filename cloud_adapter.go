@@ -140,6 +140,34 @@ type CloudProjectLister interface {
 	SignInProjects(ctx context.Context, start *CloudSignInStart, redirectUrl string) ([]*CloudProject, error)
 }
 
+// An adapter that lets go of a sign-in nobody ends: what it holds for start, its loopback's port and its token, goes at
+// once instead of at its lapse. One that was ended, or lapsed, has nothing left to let go of.
+type CloudSignInLeaver interface {
+	LeaveSignIn(start *CloudSignInStart)
+}
+
+// An adapter whose sign-in needs a client that the release names: where it names none, the offer says that nobody can
+// sign in, and no page shows a button that is always refused.
+type CloudSignInNamed interface {
+	SignsIn() bool
+}
+
+type cloudSignInWaitKey struct{}
+
+// ctx under which an adapter that waits for its loopback's redirect waits as wait says: under the context it answers,
+// calling the function it answers once the wait is over. A daemon ends the wait with its caller, and only the wait.
+func withCloudSignInWait(ctx context.Context, wait func(ctx context.Context) (context.Context, func())) context.Context {
+	return context.WithValue(ctx, cloudSignInWaitKey{}, wait)
+}
+
+// The wait ctx carries (withCloudSignInWait), else ctx itself.
+func cloudSignInWait(ctx context.Context) (context.Context, func()) {
+	if wait, _ := ctx.Value(cloudSignInWaitKey{}).(func(ctx context.Context) (context.Context, func())); wait != nil {
+		return wait(ctx)
+	}
+	return ctx, func() {}
+}
+
 // An adapter's setup sign-in (§11.3's row): GCP's sign-in by §25.5's flow, AWS's quick-create link. Begin answers
 // what the person opens; End takes what came back and keeps this device's credential (cloud_credential.go).
 type CloudSignInAdapter interface {

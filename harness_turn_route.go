@@ -48,7 +48,7 @@ func (self *harnessTurnRoute) open(ctx context.Context, selection *InferCatalogR
 // The second TEE instance receives its own hold and independent router admission.
 func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *InferCatalogResolution, hold *harnessRunBudgetHold, hedge bool, target *inferTeeHedge) (*harnessTurnAttempt, error) {
 	call := *self.request
-	call.gatewayPlan = nil
+	call.gatewayPlan, call.gatewayKey = nil, nil
 	call.turnCharge = &inferTurnCharge{}
 	if self.primary.Name != selection.Name {
 		call.alternate = &inferAlternate{name: selection.Name, once: selection.Name == self.once}
@@ -310,7 +310,7 @@ func (self *harnessTurnRoute) race(ctx context.Context, first *harnessTurnAttemp
 // Keep the ordinary path for local engines and injected routers. The native
 // remote path routes this one turn without changing the agent's next model.
 func (self *harnessAgent) turnRoute(ctx context.Context, request *InferRequest, primary *InferCatalogResolution) *harnessTurnRoute {
-	if !primary.Entry.remote() || primary.Entry.Kind == InferCatalogKindPlan {
+	if !primary.Entry.remote() || primary.Entry.Kind.personal() {
 		return nil
 	}
 	router := self.harness.turnRouter()

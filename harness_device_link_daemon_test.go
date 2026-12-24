@@ -44,6 +44,8 @@ type testDaemonLinkWorld struct {
 	record  *testLinkRecord
 	name    string
 	dials   *atomic.Int32
+	// asked for at the daemon's own desk instead of person
+	desk atomic.Bool
 }
 
 func newTestDaemonLinkWorld(t *testing.T) *testDaemonLinkWorld {
@@ -57,7 +59,13 @@ func newTestDaemonLinkWorld(t *testing.T) *testDaemonLinkWorld {
 	requireTestDaemonMemberScope(t, core, net.member)
 	world.started = startTestDaemon(t, nil)
 	source := harnessDaemonSourceOver(world.started.daemon.Sidecars)
-	source.askLink, source.linkRecord = func() harnessLinkAsk { return world.person.ask }, world.record.writer
+	source.linkRecord = world.record.writer
+	source.askLink = func() harnessLinkAsk {
+		if world.desk.Load() {
+			return world.started.daemon.deviceLinkAsk()
+		}
+		return world.person.ask
+	}
 	for _, method := range harnessDaemonMethods(source) {
 		if err := world.started.daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
@@ -422,5 +430,70 @@ func TestHarnessLinkRefusalText(t *testing.T) {
 	}
 	if data, err := json.Marshal(&HarnessRemoteParams{Operation: "list"}); err != nil || strings.Contains(string(data), "member") {
 		t.Errorf("params that name no member: %s, %v", data, err)
+	}
+}
+
+// The unlock is the daemon's own, which names what it is for and the device. None set, none given and an asking whose
+// app closed are no link, each with its reason.
+func TestDaemonLinkTakesTheComputersUnlock(t *testing.T) {
+	world := newTestDaemonLinkWorld(t)
+	world.desk.Store(true)
+	client := dialTestDaemon(t, world.started, DaemonModeControl)
+	_, err := world.call(t, client, "manage", "", nil)
+	requireTestLinkRefusal(t, err, HarnessLinkUnlockUnsupported)
+
+	unlock := &testPersonUnlock{prompts: make(chan *testPersonPrompt, 1)}
+	world.started.daemon.SetPersonUnlock(unlock)
+	open := func(ctx context.Context, client *DaemonClient) chan error {
+		params := testJoinParams(t, world.name, "", "manage", nil)
+		params.Network = world.net.networkId.String()
+		done := make(chan error, 1)
+		go func() { done <- client.Call(ctx, HarnessDaemonMethodRemote, params, true, nil) }()
+		return done
+	}
+	declined := open(t.Context(), client)
+	prompt := <-unlock.prompts
+	// the fixture's config names no device, so its short id is the name
+	want := PersonUnlockPrompt{Purpose: PersonUnlockDeviceLink, Device: strings.TrimPrefix(world.name, "device:")[:8]}
+	if prompt.PersonUnlockPrompt != want || !strings.Contains(prompt.Words(), "open and control agent sessions on \""+want.Device+"\"") {
+		t.Errorf("the prompt %+v says %q", prompt.PersonUnlockPrompt, prompt.Words())
+	}
+	prompt.answer <- &PersonUnlockRefusal{Reason: PersonUnlockDeclined}
+	requireTestLinkRefusal(t, <-declined, HarnessLinkUnlockPrefix+string(PersonUnlockDeclined))
+
+	closing := dialTestDaemon(t, world.started, DaemonModeControl)
+	ctx, closeApp := context.WithCancel(t.Context())
+	ended := open(ctx, closing)
+	<-unlock.prompts
+	closeApp()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Errorf("a closed app: %v", err)
+	}
+	if count := world.dials.Load(); count != 0 {
+		t.Fatalf("%d links without an unlock", count)
+	}
+
+	// the closed app's prompt goes from the screen first
+	var opened chan error
+	for attempt := range 200 {
+		opened = open(t.Context(), client)
+		select {
+		case prompt := <-unlock.prompts:
+			prompt.answer <- nil
+		case err := <-opened:
+			if link, ok := HarnessLinkRefusalIn(err.Error()); !ok || link.Reason != HarnessLinkUnlockPrefix+string(PersonUnlockStillOpen) || attempt == 199 {
+				t.Fatalf("after a closed app: %v", err)
+			}
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		break
+	}
+	if err := <-opened; err != nil {
+		t.Fatalf("unlocked: %v", err)
+	}
+	world.manage(t, client)
+	if count := len(unlock.prompts); count != 0 {
+		t.Errorf("one connection asked again")
 	}
 }
