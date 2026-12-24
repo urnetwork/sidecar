@@ -214,6 +214,8 @@ type harnessDeliveryReviewer struct {
 	tree     string
 	// What the person asked, while a later item's own words stand in the task.
 	request string
+	// The prompt's own delivery is behind it: what a later item changes from here on has no other review.
+	judged bool
 	// The files the last judged delivery changed, by name, for the attempt after a fail.
 	changed []string
 }

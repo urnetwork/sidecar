@@ -56,7 +56,7 @@ type harnessEnclaveFiles struct {
 func (self *Harness) agentWorkspace(ctx context.Context) (*harnessWorkspace, error) {
 	args := self.workspaceArgs()
 	if self.profile() == HarnessProfileLocal {
-		return newHarnessWorkspace(args)
+		return self.watchedWorkspace(newHarnessWorkspace(args))
 	}
 	role, ok := self.container.(*enclaveHarnessRole)
 	if !ok || role == nil {

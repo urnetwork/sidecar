@@ -279,6 +279,21 @@ func (self *HarnessRunCard) addOffers(scope *agentWorkIntent) {
 	}
 }
 
+// The later items that no step stands for, such as an extra the agent noted as an offer. A stopped run names those it
+// left once, among what it left.
+func (self *HarnessRunCard) unplanned() []HarnessCardLater {
+	items := []HarnessCardLater{}
+	for _, item := range self.Later {
+		planned := slices.ContainsFunc(self.Steps, func(step HarnessCardStep) bool {
+			return strings.EqualFold(step.Title, item.Text) || step.Id == item.Text
+		})
+		if !planned && !slices.Contains(self.Left, item.Text) {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
 // A read can be pinned to a known run. Only an explicit confirmation
 // with its displayed revision records the person's first-pass review.
 func (self *Harness) RunCardAction(ctx context.Context, agent HarnessAgent, params *HarnessDeadlineParams) (*HarnessRunCard, error) {
@@ -409,6 +424,23 @@ func (self *HarnessRunCard) Lines() []string {
 			}
 			if later && step.State == AgentWorkFailed {
 				title += " · tried, not kept"
+			}
+			lines = append(lines, title)
+		}
+		if !later {
+			continue
+		}
+		for _, item := range self.unplanned() {
+			if !shown {
+				lines = append(lines, "Later")
+				shown = true
+			}
+			title := HarnessSanitizeLine(item.Text)
+			if item.Kind == agentWorkIntentOffer {
+				title += " · offered"
+			}
+			if strings.TrimSpace(item.Why) != "" {
+				title += " · " + HarnessSanitizeLine(item.Why)
 			}
 			lines = append(lines, title)
 		}

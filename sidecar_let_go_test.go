@@ -16,7 +16,7 @@ import (
 func TestClosedSidecarIsLetGo(t *testing.T) {
 	var closed weak.Pointer[Sidecar]
 	// a test of its own, so its cleanups, which hold the instance, are gone as it ends
-	t.Run("closed", func(t *testing.T) {
+	if !t.Run("closed", func(t *testing.T) {
 		instance, enrollment := newTestEnrolledInstance(t)
 		// a host's log may hold the Sidecar, and each part's store leads to it
 		log := &testSidecarHoldingLog{Logger: instance.log}
@@ -49,10 +49,12 @@ func TestClosedSidecarIsLetGo(t *testing.T) {
 			t.Fatal(err)
 		}
 		closed = weak.Make(sidecar)
-	})
+	}) {
+		return
+	}
 	runtime.GC()
 	runtime.GC()
-	if !t.Failed() && closed.Value() != nil {
+	if closed.Value() != nil {
 		t.Error("a closed Sidecar stays for the rest of the process")
 	}
 }

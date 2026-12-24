@@ -3461,7 +3461,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           requires pairing again (§7.9's handoff, QD-1682). The island starts empty except for the write
           queue's git pushes and file changes, which become its first content: each general repo the queue writes is
           made there under its name and a new id, for the store left still holds the old id with its group, keys and
-          history; each branch with a push waiting comes first, whole, out of the mount that kept it, as an import
+          history; a queued change keeps its repo's name, for a device that was off as the store left reads no head that
+          names it; each branch with a push waiting comes first, whole, out of the mount that kept it, as an import
           brings a repository in, and the file changes are applied in the order made. Should the two stores come
           together again they meet as two repos of one name. A change of the list of what the device listens on ends,
           for it writes its own again on its island. What an island cannot take stays on the device: a
@@ -3633,7 +3634,9 @@ copy      per repo, the source's committed history in version order through the 
 verify    the destination checks every object as a re-seed does, statements by signature, chain and version (a
           merge's by chain and the rules no right excuses alone, unjudged, as the boundary row says), segments
           by content id and slots by the version naming them, and the engine compares each with the source repo's
-          object list (11.12's list route) by SHA-256; only once every object of a repo verifies does the
+          object list (11.12's list route) by SHA-256, passing over a segment or map part that no version
+          names, an upload whose push the source refused and its collection has yet to take (11.13's orphans
+          row), which is no part of the history; only once every object of a repo verifies does the
           destination activate it and the source move it to moved and free it (11.12's Migration); a mismatch stops
           that repo, naming the object, and leaves the source untouched; nothing a person skipped is freed
 resume    each migration's state, its id and each repo's phase and cursor, lives in the source store's migrate/

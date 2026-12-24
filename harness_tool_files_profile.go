@@ -14,5 +14,5 @@ func harnessProfileFileTool(_ *Harness, tool HarnessTool) HarnessTool { return t
 
 // A desktop, phone or page uses only its own workspace.
 func (self *Harness) agentWorkspace(context.Context) (*harnessWorkspace, error) {
-	return newHarnessWorkspace(self.workspaceArgs())
+	return self.watchedWorkspace(newHarnessWorkspace(self.workspaceArgs()))
 }
