@@ -96,21 +96,6 @@ type StorageStateRecord struct {
 	HostedLogStopped bool `json:"hosted_log_stopped,omitempty"`
 }
 
-// A network store that moved up from this device to the hosted store.
-type storageStateMovedUp struct {
-	Store storageStateStoreRef `json:"store"`
-	// When this device's clients took the hosted store, Unix milliseconds.
-	TimeMs int64 `json:"time_ms"`
-}
-
-// A copy, nil for none.
-func (self *storageStateMovedUp) clone() *storageStateMovedUp {
-	if self == nil {
-		return nil
-	}
-	return &storageStateMovedUp{Store: *self.Store.clone(), TimeMs: self.TimeMs}
-}
-
 // A holder's device name. It stands apart from the store refs, which are compared by their names: a name learned or
 // changed is no other store.
 type storageStateHolderName struct {
@@ -451,4 +436,19 @@ func (self *Sidecar) storageSettings() *SidecarStorageSettings {
 		return self.settings.Storage
 	}
 	return DefaultSidecarStorageSettings()
+}
+
+// A network store that moved up from this device to the hosted store.
+type storageStateMovedUp struct {
+	Store storageStateStoreRef `json:"store"`
+	// When this device's clients took the hosted store, Unix milliseconds.
+	TimeMs int64 `json:"time_ms"`
+}
+
+// A copy, nil for none.
+func (self *storageStateMovedUp) clone() *storageStateMovedUp {
+	if self == nil {
+		return nil
+	}
+	return &storageStateMovedUp{Store: *self.Store.clone(), TimeMs: self.TimeMs}
 }
