@@ -107,6 +107,30 @@ func startTestUrDaemonWith(t *testing.T, directory string, processes sidecar.Pro
 	return started
 }
 
+// A daemon that hosts a test's Sidecars and never runs, so it answers no call. Closed at the test's end.
+func newTestUrHostingDaemon(t *testing.T) *sidecar.Daemon {
+	t.Helper()
+	directory := shortTestDirectory(t)
+	settings := sidecar.DefaultSidecarSettings()
+	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
+		Instance:       "test",
+		StateDirectory: directory,
+		SocketPath:     filepath.Join(directory, "s"),
+		Local:          settings.LocalSettings,
+		Ingest:         settings.Ingest,
+		Version:        sidecar.Version,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		daemon.Close()
+		// Run gives it back, and this daemon never ran
+		daemon.ReleaseLock()
+	})
+	return daemon
+}
+
 // A terminal that answers the lines a test gives it, recording what ur wrote to it.
 type testTty struct {
 	stateLock sync.Mutex
@@ -163,6 +187,8 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	cli.settings.SpawnRetryInterval = time.Millisecond
 	cli.settings.MailReceivingWait = 0
 	cli.settings.MailReceivingInterval = time.Millisecond
+	// one read: a test whose daemon reads a log waits for it itself
+	cli.settings.LoginStandingTimeout = 0
 	// no test reads the embedded host table or dials a host it names
 	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error { return errors.New("no service urls in this test") }
 	cli.hostList = func() (*sidecar.SidecarHostList, error) { return nil, errors.New("no host table in this test") }

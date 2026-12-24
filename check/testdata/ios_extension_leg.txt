@@ -273,6 +273,7 @@ identity_extension.go
 identity_first_device.go
 identity_host_stores_other.go
 identity_keys.go
+identity_member_invite_extension.go
 identity_pending.go
 identity_readonly.go
 identity_recover.go
