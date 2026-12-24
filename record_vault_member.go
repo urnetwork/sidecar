@@ -12,6 +12,8 @@
 //	            another adds it
 //	otherwise   nothing: a tagged, ephemeral, paired, read_only, suspended or parked sidecar files neither
 //
+// On a phone it waits while an autofill reads (Sidecar.awaitFiling).
+//
 // It looks again at each entry of the network's log. After a failure, and while the vault's key is not here yet, it
 // also does so after RetryDelay, doubling to RetryDelayMax.
 
@@ -43,6 +45,8 @@ type recordVaultMember struct {
 	wake      chan struct{}
 	// Waits until the network's follower stands on config, before which no statement is filed.
 	standing func(ctx context.Context) error
+	// Waits until this device may file statements of its own accord, before each look. nil waits for nothing.
+	filing func(ctx context.Context) error
 
 	// The vault whose admin this device was or is, zero for none, and whether the store was read for it. The one run
 	// alone reads and sets them.
@@ -116,6 +120,11 @@ func (self *recordVaultMember) run(ctx context.Context) {
 	defer remove()
 	var delay time.Duration
 	for ctx.Err() == nil {
+		if self.filing != nil {
+			if err := self.filing(ctx); err != nil {
+				return
+			}
+		}
 		err := self.tend(ctx)
 		if ctx.Err() != nil {
 			return
