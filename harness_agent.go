@@ -1398,7 +1398,10 @@ func (self *harnessAgent) closeAgent() bool {
 // which nobody would take up again.
 func (self *harnessAgent) closeOutcome(stopping bool) harnessCloseOutcome {
 	if self.harness.leftNetwork() {
-		return harnessRunGone
+		if self.harness.workspaceErased(self.workspace) {
+			return harnessRunGone
+		}
+		return harnessRunCut
 	}
 	if !self.lease.live() {
 		return harnessRunStays

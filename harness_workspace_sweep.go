@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // What a start removes of the workspaces earlier processes left (harness_workspace_folder.go; DESIGN-COMPUTE §7.5; owner
-// decisions 1168, 1169): the folder of every run that is over, once the runs still open have taken theirs back.
+// decisions 1168, 1169, 1177): the folder of every run that is over, once the runs still open have taken theirs back. What
+// isn't saved in one is never the sweep's to take: such a folder stays until the person says otherwise.
 
 package sidecar
 
@@ -15,35 +16,62 @@ import (
 	"strings"
 )
 
+// What a sweep may do with a folder.
+type harnessFolderFate int
+
+const (
+	// Somebody else's, or nobody's that can be told.
+	harnessFolderNotOurs harnessFolderFate = iota
+	// It goes unless an open run names it or something in it isn't saved.
+	harnessFolderMayBeOpen
+	// No run goes on in it here: it goes unless something in it isn't saved.
+	harnessFolderOver
+	// It goes whatever is in it: the person had the network erased from this device, or its removal had begun.
+	harnessFolderErased
+)
+
 // What a sweep takes.
 type harnessFolderSweep struct {
 	// The directory looked at, and whose folders in it.
 	parent string
 	owners *harnessWorkspaceOwners
-	// Whether the device left the Harness's network, so that every folder of it goes.
+	// Whether the device left the Harness's network, so that none of its runs goes on here.
 	left bool
+	// Whether to finish with what was erased, and look at nothing else.
+	erasedOnly bool
 	// The folders that open runs name, or why not all can be told.
 	named func() (map[string]bool, error)
 	// Whether what is in a folder isn't saved, so that it is kept.
 	unsaved func(ctx context.Context, hostPath string) bool
 }
 
-// Whether a folder with that mark is this sweep's to look at, and whether it goes whatever is in it.
-func (self *harnessFolderSweep) takes(mark *harnessFolderMark) (bool, bool) {
-	if mark.Instance == "" || mark.Instance != self.owners.owner.Instance || mark.Network == "" {
-		return false, false
+// What may be done with a folder of that mark.
+func (self *harnessFolderSweep) fate(mark *harnessFolderMark) harnessFolderFate {
+	owner := &self.owners.owner
+	switch {
+	case mark.Instance == "" || mark.Instance != owner.Instance && !self.owners.former[mark.Instance]:
+		return harnessFolderNotOurs
+	case mark.Going || self.owners.erased[mark.Device]:
+		return harnessFolderErased
+	case mark.Network == "" || self.erasedOnly:
+		return harnessFolderNotOurs
+	case mark.Network == owner.Network && !self.left:
+		return harnessFolderMayBeOpen
+	case mark.Network != owner.Network && self.owners.networks[mark.Network]:
+		// that network's own Harness looks after it
+		return harnessFolderNotOurs
 	}
-	if !self.owners.networks[mark.Network] {
-		return true, true
-	}
-	return mark.Network == self.owners.owner.Network, self.left
+	return harnessFolderOver
 }
 
 // Removes each folder that no open run names, nobody works in and holds nothing unsaved: how many went. One that can't
 // be told or removed waits for the next start.
 func (self *harnessFolderSweep) run(ctx context.Context) (int, error) {
 	// each folder is held to the registry again once its lock is (take), so this only spares the locks
-	open, _ := self.named()
+	open := map[string]bool{}
+	if !self.left && !self.erasedOnly {
+		open, _ = self.named()
+	}
 	entries, err := os.ReadDir(self.parent)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -60,7 +88,7 @@ func (self *harnessFolderSweep) run(ctx context.Context) (int, error) {
 	errs := []error{}
 	for _, entry := range entries {
 		name, isLock := strings.CutSuffix(entry.Name(), harnessWorkspaceLockSuffix)
-		if !isLock || !harnessWorkspaceFolderName(name) || open[name] && !self.left {
+		if !isLock || !harnessWorkspaceFolderName(name) || open[name] {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -84,11 +112,11 @@ func (self *harnessFolderSweep) take(ctx context.Context, parent *os.Root, name 
 	if lock.read() != nil {
 		return false, lock.release()
 	}
-	ours, whole := self.takes(&lock.mark)
-	if !ours || lock.mark.Kept && !whole {
+	fate := self.fate(&lock.mark)
+	if fate == harnessFolderNotOurs || lock.mark.Kept && fate != harnessFolderErased {
 		return false, lock.release()
 	}
-	if !whole {
+	if fate == harnessFolderMayBeOpen {
 		if open, err := self.named(); err != nil || open[name] {
 			return false, errors.Join(err, lock.release())
 		}
@@ -101,11 +129,16 @@ func (self *harnessFolderSweep) take(ctx context.Context, parent *os.Root, name 
 		// a stop between the two removals left the lock file alone
 		return false, lock.remove()
 	}
-	if !whole && self.unsaved(ctx, filepath.Join(self.parent, name)) {
-		if ctx.Err() != nil {
-			return false, lock.release()
+	if fate != harnessFolderErased {
+		if self.unsaved(ctx, filepath.Join(self.parent, name)) {
+			if ctx.Err() != nil {
+				return false, lock.release()
+			}
+			return false, errors.Join(lock.keep(), lock.release())
 		}
-		return false, errors.Join(lock.keep(), lock.release())
+		if err := lock.goes(); err != nil {
+			return false, errors.Join(err, lock.release())
+		}
 	}
 	if err := parent.RemoveAll(name); err != nil {
 		return false, errors.Join(err, lock.release())
@@ -114,9 +147,13 @@ func (self *harnessFolderSweep) take(ctx context.Context, parent *os.Root, name 
 }
 
 // Removes what no open run needs of the workspaces an earlier process left, and the outside repositories' stores that
-// stood for them alone. On a device that left the network every folder of it goes. Nothing while an app hasn't said
-// where its workspaces are.
+// stood for them alone. Nothing while an app hasn't said where its workspaces are.
 func (self *Harness) sweepWorkspaces(ctx context.Context) {
+	self.sweepWorkspacesOf(ctx, false)
+}
+
+// See sweepWorkspaces; with erasedOnly it finishes with what the person had erased here, and looks at nothing else.
+func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {
 	registry, ok := self.openRuns.(harnessWorkspaceRegistry)
 	if !ok || self.owners == nil || self.profile() != HarnessProfileLocal || harnessLegHosted() && self.appHost() == nil {
 		return
@@ -125,7 +162,7 @@ func (self *Harness) sweepWorkspaces(ctx context.Context) {
 	if owners == nil {
 		return
 	}
-	sweep := &harnessFolderSweep{parent: self.workspaceArgs().parent(), owners: owners, left: self.leftNetwork(),
+	sweep := &harnessFolderSweep{parent: self.workspaceArgs().parent(), owners: owners, left: self.leftNetwork(), erasedOnly: erasedOnly,
 		named: registry.workspaceNames, unsaved: self.workspaceUnsaved}
 	count, err := sweep.run(ctx)
 	if err != nil && ctx.Err() == nil {
@@ -135,6 +172,15 @@ func (self *Harness) sweepWorkspaces(ctx context.Context) {
 	if leaver, ok := self.network.(harnessGitStoreLeaver); ok && 0 < count {
 		leaver.leaveGitHostStores(ctx)
 	}
+}
+
+// Whether the person had the network of a workspace erased from this device, so that it goes with what isn't saved.
+func (self *Harness) workspaceErased(workspace *harnessWorkspace) bool {
+	if self.owners == nil {
+		return false
+	}
+	owners := self.owners()
+	return owners != nil && owners.erased[workspace.lock.owner().Device]
 }
 
 // Whether a repository in a workspace holds work that stands nowhere else, by its own files alone: what the last fetch

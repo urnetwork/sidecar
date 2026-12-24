@@ -33,6 +33,9 @@ func takeHarnessWorkspace(args *harnessWorkspaceArgs, name string) (*harnessWork
 // Nothing stands from a page before this one.
 func (self *Harness) sweepWorkspaces(ctx context.Context) {}
 
+// See sweepWorkspaces.
+func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {}
+
 // One name for all, so that a run's record says it had a workspace.
 func (self *harnessMemoryWorkspace) folderName() string {
 	return "memory"
@@ -51,9 +54,12 @@ func (self *harnessMemoryWorkspace) closeWorkspace(remove bool) error {
 }
 
 // The browser has no on-disk worktrees.
-func (self *harnessAgent) closeThreadWorkspace() error {
+func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) error {
 	return self.workspace.Remove()
 }
+
+// Nothing of a workspace stays that could be erased later.
+func (self *Harness) workspaceErased(workspace *harnessWorkspace) bool { return false }
 
 // The browser has no bundled repository to connect.
 func (self *harnessAgent) threadScanEvs() ThreadScanEvs { return nil }

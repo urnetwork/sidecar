@@ -30,24 +30,28 @@ const (
 	harnessWorkspacePrefix        = "ur-harness-"
 	harnessWorkspaceNameByteCount = 8
 	harnessWorkspaceLockSuffix    = ".lock"
-	// What is left of the hash an owner is named by.
-	harnessWorkspaceOwnerByteCount = 16
 )
 
-// Whose a workspace's folder is, as its lock file says it: neither can be read back to what it names.
+// Whose a workspace's folder is, as its lock file says it: none can be read back to what it names (state_workspaces.go).
 type harnessWorkspaceOwner struct {
 	// This installation: one user may have several on a computer.
 	Instance string `json:"instance,omitempty"`
 	// The network, of this installation.
 	Network string `json:"network,omitempty"`
+	// The device this installation was in the network: a later enrollment there is another.
+	Device string `json:"device,omitempty"`
 }
 
 // The owners an installation has now.
 type harnessWorkspaceOwners struct {
 	// The Harness's own, its Network "" once the device signed out of it.
 	owner harnessWorkspaceOwner
-	// Every network enrolled in the installation.
+	// Every network enrolled in the installation, or that the person may still take a start over back to.
 	networks map[string]bool
+	// The installations this one was before its keys were lost.
+	former map[string]bool
+	// The devices whose folders the person had erased here, saved or not.
+	erased map[string]bool
 }
 
 // Whether name is what a workspace's folder is called: no path, and none of the other directories that begin the same.

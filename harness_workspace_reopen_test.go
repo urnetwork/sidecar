@@ -22,20 +22,27 @@ type testHarnessStarts struct {
 	parent   string
 	owners   *harnessWorkspaceOwners
 	left     bool
+	// Where it is set, the installation says both.
+	device *Sidecar
 }
 
 func newTestHarnessStarts(t *testing.T) *testHarnessStarts {
 	store := newTestAgentsStore()
-	owner := harnessWorkspaceOwner{Instance: "installation", Network: "network"}
+	owner := harnessWorkspaceOwner{Instance: "installation", Network: "network", Device: "device"}
 	return &testHarnessStarts{
 		t: t, openRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}, parent: t.TempDir(),
-		owners: &harnessWorkspaceOwners{owner: owner, networks: map[string]bool{owner.Network: true, "another network": true}},
+		owners: &harnessWorkspaceOwners{owner: owner, networks: map[string]bool{owner.Network: true, "another network": true},
+			former: map[string]bool{"installation before": true}, erased: map[string]bool{}},
 	}
 }
 
 func (self *testHarnessStarts) args() *HarnessArgs {
-	return &HarnessArgs{OpenRuns: self.openRuns, WorkspaceParent: self.parent, Left: func() bool { return self.left },
+	args := &HarnessArgs{OpenRuns: self.openRuns, WorkspaceParent: self.parent, Left: func() bool { return self.left },
 		WorkspaceOwners: func() *harnessWorkspaceOwners { return self.owners }}
+	if self.device != nil {
+		args.Left, args.WorkspaceOwners = self.device.leftNetwork, self.device.workspaceOwners
+	}
+	return args
 }
 
 // Goes on over world's Harness as the first start.
@@ -116,6 +123,29 @@ func (self *testHarnessStarts) leftover(owner harnessWorkspaceOwner) string {
 		self.t.Fatal(err)
 	}
 	return filepath.Base(hostPath)
+}
+
+// A leftover holding a repository with a commit that stands nowhere else.
+func (self *testHarnessStarts) unsaved(owner harnessWorkspaceOwner) string {
+	self.t.Helper()
+	name, remote := self.leftover(owner), self.t.TempDir()
+	work := filepath.Join(self.parent, name, "work")
+	gitStock(self.t, remote, "init", "-q", "--bare", ".")
+	gitStock(self.t, self.parent, "clone", "-q", remote, work)
+	gitStock(self.t, work, "-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", "Only here")
+	return name
+}
+
+// The commit of an unsaved leftover is still there.
+func (self *testHarnessStarts) holdsItsCommit(name string) {
+	self.t.Helper()
+	if !self.stands(name) || !self.stands(name+harnessWorkspaceLockSuffix) {
+		self.t.Errorf("%s went with what wasn't saved in it", name)
+		return
+	}
+	if subject := gitStock(self.t, filepath.Join(self.parent, name, "work"), "log", "-1", "--format=%s"); strings.TrimSpace(subject) != "Only here" {
+		self.t.Errorf("the unsaved commit in %s: %q", name, subject)
+	}
 }
 
 // The app is killed with a commit that isn't pushed. The session comes back in its folder, hears so, and pushes that
@@ -286,7 +316,8 @@ func (self *testHarnessStoreNetwork) leaveGitHostStores(ctx context.Context) {
 // The next start removes what sessions that are over left, and the outside repository's store with it. What it can't
 // prove to be that stays: a folder with unsaved work, one an open session names, one another process holds, a link,
 // another installation's and another network's, one whose lock file doesn't read, and what isn't a workspace at all.
-// Once the device left the network every folder of that network goes.
+// Unsaved work of a network nobody here is in any more stays too, and of the installation before its keys were lost.
+// Once the device left the network the open session's goes as well, and nothing unsaved.
 func TestHarnessLeftoverWorkspaces(t *testing.T) {
 	starts := newTestHarnessStarts(t)
 	starts.first(newHarnessTestWorld(t, nil, nil, starts.args()))
@@ -314,16 +345,22 @@ func TestHarnessLeftoverWorkspaces(t *testing.T) {
 	}
 	starts.world.harness.network = &testHarnessStoreNetwork{client: &EvsClient{args: &EvsClientArgs{GitDirectory: stores, Git: device.settings}, settings: &EvsSettings{}}}
 
-	// a repository with a commit its remote doesn't have
-	unsavedIn := func(owner harnessWorkspaceOwner) string {
-		name := starts.leftover(owner)
-		work := filepath.Join(starts.parent, name, "work")
-		gitStock(t, starts.parent, "clone", "-q", device.hosted(), work)
-		gitStock(t, work, "-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", "Only here")
-		return name
+	nowhere := harnessWorkspaceOwner{Instance: owner.Instance, Network: "a network that is gone", Device: "a device that is gone"}
+	before := harnessWorkspaceOwner{Instance: "installation before", Network: "network before", Device: "device before"}
+	unsaved := []string{starts.unsaved(owner), starts.unsaved(nowhere), starts.unsaved(before)}
+	saves := []string{starts.leftover(nowhere), starts.leftover(before)}
+	// a removal that was cut short, whose repository no longer reads
+	cut, lock, err := makeHarnessFolder(starts.parent, before)
+	if err != nil {
+		t.Fatal(err)
 	}
-	unsaved := unsavedIn(owner)
-	signedOut := unsavedIn(harnessWorkspaceOwner{Instance: owner.Instance, Network: "a network signed out of"})
+	if err := os.MkdirAll(filepath.Join(cut, "work", ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(lock.goes(), lock.release()); err != nil {
+		t.Fatal(err)
+	}
+	saves = append(saves, filepath.Base(cut))
 	empty := starts.leftover(owner)
 	locks := starts.leftover(owner)
 	if err := os.Remove(filepath.Join(starts.parent, locks)); err != nil {
@@ -363,7 +400,7 @@ func TestHarnessLeftoverWorkspaces(t *testing.T) {
 
 	// the open run's nodes don't read back here, so it isn't reopened and stays registered
 	harness, _, _ := starts.next()
-	for _, name := range []string{saved, empty, locks, signedOut} {
+	for _, name := range append(saves, saved, empty, locks) {
 		if starts.stands(name) || starts.stands(name+harnessWorkspaceLockSuffix) {
 			t.Errorf("the leftover %s stayed", name)
 		}
@@ -371,13 +408,13 @@ func TestHarnessLeftoverWorkspaces(t *testing.T) {
 	if objects() != 0 {
 		t.Error("the store stayed after its last worktree")
 	}
-	for _, name := range slices.Concat(others, []string{unsaved, open}) {
+	for _, name := range append(slices.Clone(others), open) {
 		if !starts.stands(name) || !starts.stands(name+harnessWorkspaceLockSuffix) {
 			t.Errorf("%s went", name)
 		}
 	}
-	if subject := gitStock(t, filepath.Join(starts.parent, unsaved, "work"), "log", "-1", "--format=%s"); strings.TrimSpace(subject) != "Only here" {
-		t.Errorf("the unsaved commit: %q", subject)
+	for _, name := range unsaved {
+		starts.holdsItsCommit(name)
 	}
 
 	// a record that doesn't read may name any folder, so none goes
@@ -402,7 +439,10 @@ func TestHarnessLeftoverWorkspaces(t *testing.T) {
 
 	starts.left = true
 	harness.sweepWorkspaces(context.Background())
-	for _, name := range []string{unsaved, open, late} {
+	for _, name := range unsaved {
+		starts.holdsItsCommit(name)
+	}
+	for _, name := range []string{open, late} {
 		if starts.stands(name) || starts.stands(name+harnessWorkspaceLockSuffix) {
 			t.Errorf("%s stayed on a device that left the network", name)
 		}
@@ -455,32 +495,4 @@ func (self *testHarnessErasedReader) Nodes(ctx context.Context, runId Id) ([]*Ha
 		return nil, errHarnessRunErased
 	}
 	return nil, errors.New("not held here")
-}
-
-// The names in a lock file tell an installation's networks apart and say none of them, and a network signed out of is
-// no longer among them.
-func TestSidecarWorkspaceOwners(t *testing.T) {
-	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
-	if err := instance.Unlock(nil); err != nil {
-		t.Fatal(err)
-	}
-	otherNetworkId := NewId()
-	enrollTestNetwork(t, instance, testNetworkId)
-	enrollTestNetwork(t, instance, otherNetworkId)
-	device := &Sidecar{instance: instance, networkId: &testNetworkId}
-	owners := device.workspaceOwners()
-	other := (&Sidecar{instance: instance, networkId: &otherNetworkId}).workspaceOwners()
-	if owners == nil || other == nil || len(owners.networks) != 2 || owners.owner.Instance != other.owner.Instance || owners.owner.Network == other.owner.Network {
-		t.Fatalf("the owners: %+v and %+v", owners, other)
-	}
-	if !owners.networks[owners.owner.Network] || !owners.networks[other.owner.Network] || strings.Contains(owners.owner.Network, testNetworkId.String()) {
-		t.Errorf("the owners' networks: %+v", owners)
-	}
-	device.networkId = nil
-	if err := instance.forgetNetwork(testNetworkId); err != nil {
-		t.Fatal(err)
-	}
-	if signedOut := device.workspaceOwners(); signedOut.owner.Network != "" || signedOut.networks[owners.owner.Network] || !signedOut.networks[other.owner.Network] {
-		t.Errorf("after the sign-out: %+v", signedOut)
-	}
 }

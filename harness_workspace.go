@@ -169,12 +169,15 @@ func (self *harnessWorkspace) closeWorkspace(remove bool) error {
 	if self.container != nil {
 		return self.container.Close()
 	}
-	err := self.root.Close()
 	if !remove {
-		return errors.Join(err, self.lock.release())
+		return errors.Join(self.root.Close(), self.lock.release())
 	}
-	if err := errors.Join(err, os.RemoveAll(self.hostPath)); err != nil {
-		// what is left is no open run's, so the next start's sweep takes it
+	if !self.empty() {
+		// a mark that isn't written leaves half a folder standing where the removal is cut short, and nothing else
+		_ = self.lock.goes()
+	}
+	if err := errors.Join(self.root.Close(), os.RemoveAll(self.hostPath)); err != nil {
+		// the next start's sweep takes what is left
 		return errors.Join(err, self.lock.release())
 	}
 	return self.lock.remove()

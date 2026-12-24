@@ -20,8 +20,11 @@ const (
 	// The Harness stops, or this device no longer holds the run's claim. The run stays registered for the next start,
 	// and its workspace as it is.
 	harnessRunStays
-	// The device left the network, so nothing of the run stays here, and there is nowhere to save it.
+	// The person had the network erased from this device, so nothing of the run stays here, saved or not.
 	harnessRunGone
+	// The device is no longer in the network, by nobody's word here: nothing can be saved, so what isn't saved stays
+	// (owner decision 1177).
+	harnessRunCut
 )
 
 // Shared storage outlives each individual agent using it.
@@ -32,8 +35,9 @@ type harnessWorkspaceRef struct {
 	workspace *harnessWorkspace
 	owners    int
 	// Whether the run of an owner that closed stays registered, so the workspace does too.
-	stays  bool
-	finish func() error
+	stays bool
+	// Saves the work and removes the workspace, or keeps it, as the final owner's run comes to that end.
+	finish func(outcome harnessCloseOutcome) error
 }
 
 // Retain only a live workspace.
@@ -53,7 +57,7 @@ func (self *harnessWorkspaceRef) release() error {
 }
 
 // Lets go of the workspace as an owner's run comes to outcome. The final owner removes it, leaves it for the run's
-// next start, or saves its work first.
+// next start, or saves its work first, or keeps what can't be saved.
 func (self *harnessWorkspaceRef) leave(outcome harnessCloseOutcome) error {
 	self.stateLock.Lock()
 	self.owners -= 1
@@ -68,10 +72,10 @@ func (self *harnessWorkspaceRef) leave(outcome harnessCloseOutcome) error {
 	switch {
 	case outcome == harnessRunGone:
 		return self.workspace.Remove()
-	case stays:
+	case stays && outcome != harnessRunCut:
 		return self.workspace.closeWorkspace(false)
 	case finish != nil:
-		return finish()
+		return finish(outcome)
 	}
 	return self.workspace.Remove()
 }

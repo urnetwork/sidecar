@@ -8,12 +8,15 @@
 //	lock    <name>.lock beside it, locked before the folder is made and until the workspace is closed. The kernel lets
 //	        go of it when the process dies, so a lock that can be taken says that nobody works in the folder. A process
 //	        id would say less: another process gets it later
-//	owner   whose open runs the folder stands among: the lock file names the installation and the network, each by a
-//	        hash. A folder of another installation or another user on this computer is left alone, and so is one whose
-//	        lock file doesn't read. Another network's own Harness looks after its folders
+//	owner   whose open runs the folder stands among: the lock file names the installation, the network and the device in
+//	        it, each by a hash (state_workspaces.go). A folder of another installation or another user on this computer is
+//	        left alone, and so is one whose lock file doesn't read. Another network's own Harness looks after its folders
 //	kept    a folder whose work couldn't be saved (thread_workspace.go), or that holds unsaved work as its run is gone,
-//	        says so in the lock file and stays. Only on a device that left the network every folder of it goes, with or
-//	        without unsaved work: nothing of a network stays where it was signed out or removed
+//	        says so in the lock file and stays, whatever happened to the network: removed from it by another device, keys
+//	        lost, started over, an account that ended (owner decision 1177)
+//	going   only an act the person confirmed on this device takes unsaved work with it: a sign-out or an erasure here,
+//	        which stands in the installation's state before the first folder goes, and Delete of one folder. A folder that
+//	        is to go says so in its lock file before anything of it is removed, so a start after a kill finishes with it
 //	order   a folder's lock is held before the registry is read for the last time, so a run registered and killed
 //	        meanwhile is seen. A registry with a record that doesn't read takes nothing
 //	links   neither the folder nor its lock file may be a link, and what is removed is removed without following one
@@ -45,6 +48,7 @@ var errHarnessFolderHeld = errors.New("the workspace folder is in use")
 type harnessFolderMark struct {
 	Format int  `json:"format"`
 	Kept   bool `json:"kept,omitempty"`
+	Going  bool `json:"going,omitempty"`
 	harnessWorkspaceOwner
 }
 
@@ -95,6 +99,23 @@ func (self *harnessFolderLock) keep() error {
 	}
 	self.mark.Kept = true
 	return self.write()
+}
+
+// Marks the folder as one that goes whatever is in it: its removal has begun. Nil where there is no lock.
+func (self *harnessFolderLock) goes() error {
+	if self == nil {
+		return nil
+	}
+	self.mark.Going = true
+	return self.write()
+}
+
+// Whose the folder is, the zero value where there is no lock.
+func (self *harnessFolderLock) owner() harnessWorkspaceOwner {
+	if self == nil {
+		return harnessWorkspaceOwner{}
+	}
+	return self.mark.harnessWorkspaceOwner
 }
 
 // Lets go of the lock, the file staying for whoever takes the folder next.
