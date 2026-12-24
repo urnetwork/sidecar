@@ -14,6 +14,10 @@
 // pin included. A file that does not decode keeps nothing, and the first follow reads from api with no floor but what
 // it can check.
 //
+// Beside the entries it holds the whole keys their signers signed with, which the rows name by hash (§6.9's keys row;
+// D-TEAM-44): a restart judges those entries again, maybe with its store away, and the statements that admitted the
+// signers may lie below them.
+//
 // The file names the authorization features the release that wrote it implemented (§16.6). A restart whose restored log
 // holds a base turning on one it did not, a faulty build's, re-derives: the log is rebuilt from the newest base it keeps,
 // every kept entry after it judged again under this release's rules, and nothing acts on it until the network's next
@@ -68,6 +72,7 @@ type configClientDocument struct {
 	Pin           *sidecarConfigPinReply    `json:"pin,omitempty"`
 	Entries       [][]byte                  `json:"entries"`
 	Rows          [][]byte                  `json:"rows,omitempty"`
+	SigningKeys   [][]byte                  `json:"signing_keys,omitempty"`
 	VerifiedHeads []*configClientHeadRecord `json:"verified_heads,omitempty"`
 	// the authorization features the release that wrote the file implemented (§16.6's update row)
 	AuthFeatures uint32 `json:"auth_features,omitempty"`
@@ -174,6 +179,7 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 	document.kept = log.kept[first:]
 	// Retained encodes even a log with no entries as an empty list.
 	document.Entries = [][]byte{}
+	document.SigningKeys = state.keptSignerKeys(document.kept)
 	// the heads of the bases this log still stands on
 	named := map[[sha256.Size]byte]bool{}
 	for _, base := range []*configBase{state.base, state.previousBase} {
@@ -217,6 +223,38 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 		return err
 	}
 	return writer.Commit()
+}
+
+// The whole key of each sidecar that signed one of kept's entries, once each, of those this log's store has in memory:
+// the entries were judged by them. No source is asked.
+func (self *ConfigState) keptSignerKeys(kept []*configKeptEntry) [][]byte {
+	if self.signingKeys == nil {
+		return nil
+	}
+	signingKeys := [][]byte{}
+	named := map[Id]bool{}
+	for _, entry := range kept {
+		if entry.entry.GetKind() != bridge.AuthEntryKindStatement && entry.entry.GetKind() != bridge.AuthEntryKindBase {
+			continue
+		}
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(entry.entry.GetBody(), signed); err != nil {
+			continue
+		}
+		signerId, err := IdFromBytes(signed.GetSignerId())
+		if err != nil || named[signerId] {
+			continue
+		}
+		named[signerId] = true
+		row := self.sidecars[signerId]
+		if row == nil || len(row.GetIdentityKeySha256()) != bridge.SigningKeyHashSize {
+			continue
+		}
+		if publicKey := self.signingKeys.inMemory([bridge.SigningKeyHashSize]byte(row.GetIdentityKeySha256())); publicKey != nil {
+			signingKeys = append(signingKeys, publicKey)
+		}
+	}
+	return signingKeys
 }
 
 // Whether store's authlog/ file is of the log genesisChain starts, by the Genesis it names before anything else of
@@ -341,6 +379,18 @@ func (self *ConfigClient) restoreFromStore() error {
 			}
 		}
 		self.rememberHead(record.ConfigHeadSha256, record.ConfigVersion, facts, record.RecoveryKnown)
+	}
+	for i := range int(source.signingKeys.size / configProjectionSpanByteCount) {
+		span, err := source.span(source.signingKeys, i)
+		if err != nil {
+			return fmt.Errorf("%w: %w", errConfigClientDocument, err)
+		}
+		publicKey, err := source.valueBytes(span)
+		if err != nil {
+			return err
+		}
+		// bytes of no key are refused, and one no row names verifies nothing
+		_, _ = self.logSettings.SigningKeys.Keep(publicKey)
 	}
 	count := int(source.entries.size / configProjectionSpanByteCount)
 	if count == 0 {

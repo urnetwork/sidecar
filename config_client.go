@@ -490,7 +490,8 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
 	}
 	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
-	// then api where the projection reader is api. authlog/ seals none: a restart finds them again the same way
+	// then the projection reader's own look-up, api's or the holder's of a Community network's log. authlog/ keeps the
+	// signers' of the entries it keeps, so a restart judges those with no look-up; it finds the others the same way
 	if logSettings.SigningKeys == nil {
 		copied := *logSettings
 		var api SigningKeyFetcher

@@ -1456,7 +1456,11 @@ keys       rows and pins hold a signing key's hash (§6.9), and the whole key, 1
            that named it, and by hash at keys/<hex hash> in the config repo, which the admitting device writes with
            the statement; a reader that meets a signer it has no key for reads that file, or asks api's
            GET /sidecar/signing-key/<hex hash>, which answers the bytes of an admitted key, and refuses bytes whose
-           hash differs; readers keep the keys they have used (owner decision 821; D-TEAM-44)
+           hash differs; readers keep the keys they have used (owner decision 821; D-TEAM-44). On a Community network
+           the holder of the log answers that route from its own log (routes, 11.13.1's caller rows). Where the
+           source of an admitted signer's key does not answer, the entry gets no verdict: the reader stops before it
+           and reads it again, since the readers that hold the key judge it. authlog/ keeps the keys its entries
+           were signed with, so a restart judges those with no look-up, its store away or not
 retain     A_k for every k from api's retention point (below) on, and each base's (n, A_n) for 30 days, 40 B
            each; the previous and current bases' rows; the ring, the first 16 B of the id of each statement
            that took effect among the last 4,096 entries (64 KiB at most; ids); every sidecar, phones, page
@@ -1585,8 +1589,8 @@ discover   api keeps no row of a Community network's stores (owner decision 816'
            network's own clients read it; it is routing metadata, never policy or the membership graph, and a
            device acts on an entry only once its admission there and the store's signed designation verify
            (join), or once the person has compared the pairing number with that entry's device (pair)
-routes     a holder answers 7.9's log routes, GET and POST /network/config/projection and POST
-           /network/config/delta, on its evs/store socket beside evs's and gkm's (§10.5, §11.13.1), with api's
+routes     a holder answers 7.9's log routes, GET and POST /network/config/projection, POST
+           /network/config/delta and GET /sidecar/signing-key/<hex hash>, on its evs/store socket beside evs's and gkm's (§10.5, §11.13.1), with api's
            bodies and codes; its caller is the socket's peer sidecar, judged against the store's config, not a
            token: an admitted one reaches every route its rights allow, and any other client of the network,
            whose dial names this holder (§9.4's plain evs/store), only the log's routes and its own member's
