@@ -25,6 +25,10 @@ func (self *GkmGroupClient) RecoveryWrapMigration(ctx context.Context, repoId Id
 
 // Returns the confirmed delivery's identity for the migration journal, under the same view used to pick the binding.
 func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id, memberId Id, migrationId Id, completed string) (GkmMigrationDelivery, string, error) {
+	waits := func(reason string) (GkmMigrationDelivery, string, error) {
+		self.noteMigrationWait(repoId, "a recovery wrap", reason)
+		return GkmMigrationWaits, "", nil
+	}
 	manager := self.manager(repoId)
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()
@@ -57,16 +61,19 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 		return 0, "", err
 	}
 	selfRow := state.SidecarRow(self.args.SidecarId)
-	if !gkmRowStanding(selfRow) || form != nil && form.groupId != pins.groupId {
-		return GkmMigrationWaits, "", nil
+	if !gkmRowStanding(selfRow) {
+		return waits("this device does not stand in the store's log")
+	}
+	if form != nil && form.groupId != pins.groupId {
+		return waits("the form is another group's than this device's keys")
 	}
 	if form != nil && form.moved != nil && migrationId != (Id{}) && form.moved.MigrationId != migrationId {
-		return GkmMigrationWaits, "", nil
+		return waits("the form is another move's")
 	}
 	moved := form != nil && form.moved != nil && form.signerId == self.args.SidecarId
 	ownMember := bytes.Equal(selfRow.GetMemberId(), memberId.Bytes())
 	if !moved && !ownMember && (form == nil || form.moved != nil) {
-		return GkmMigrationWaits, "", nil
+		return waits("the member is another's and this device moved nothing")
 	}
 	var recoveryKey *GkmRecoveryKey
 	switch {
@@ -76,7 +83,7 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 		recoveryKey, err = self.args.RecoveryKey(memberId)
 	}
 	if errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrConfigSealGenerationMissing) {
-		return GkmMigrationWaits, "", nil
+		return waits("the member's recovery key cannot be read yet")
 	}
 	if err != nil {
 		return 0, "", err
@@ -84,13 +91,13 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	member := state.Member(memberId)
 	if recoveryKey == nil || len(recoveryKey.XwingPublicKey) != gkmXWingPublicKeyByteCount ||
 		len(recoveryKey.BindingKeySha256) != gkmDigestByteCount || !bytes.Equal(recoveryKey.BindingKeySha256, member.GetRecoveryKeySha256()) {
-		return GkmMigrationWaits, "", nil
+		return waits("the recovery key is not the member's current binding")
 	}
 	// Recovery reads prefer the newest winning wrap for the group's wire prefix. A prior binding sharing that prefix
 	// could mask a correct wrap of the moved floor. KeyHolders confirmed the first binding row is effective.
 	bindings := member.GetBindings()
 	if len(bindings) == 0 {
-		return GkmMigrationWaits, "", nil
+		return waits("the member has no binding")
 	}
 	bindingAt := bindings[0].GetAt()
 	digest := recoveryKey.BindingKeySha256
@@ -101,7 +108,7 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 			continue
 		}
 		if !bytes.Equal(other, digest) {
-			return GkmMigrationWaits, "", nil
+			return waits("another binding shares the key's prefix")
 		}
 		reusedDigest = true
 	}
@@ -110,26 +117,26 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 		return 0, "", err
 	}
 	if !current {
-		return GkmMigrationWaits, "", nil
+		return waits("the store's newest form is another")
 	}
 	if moved && reusedDigest {
 		// The public recovery encryption key can change while the Ed25519 digest stays the same. A later
 		// generation may still serve ciphertext to the earlier encryption key under this prefix.
 		if rotate.GetGeneration() > form.generation {
-			return GkmMigrationWaits, "", nil
+			return waits("the group was turned past the form under a binding filed twice")
 		}
 		isNewest, err := self.migrationRecoveryFloorIsNewest(ctx, repoId, form)
 		if err != nil {
 			return 0, "", err
 		}
 		if !isNewest {
-			return GkmMigrationWaits, "", nil
+			return waits("the form's generation is not the newest under a binding filed twice")
 		}
 	}
 	if moved {
 		top, err = self.heldGeneration(repoId, form.generation)
 		if errors.Is(err, ErrGkmKeyMissing) {
-			return GkmMigrationWaits, "", nil
+			return waits("this device lacks the form's generation")
 		}
 		if err != nil {
 			return 0, "", err
@@ -140,7 +147,7 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	} else {
 		if err := manager.takeGenerationsInFlow(ctx, state); err != nil {
 			if errors.Is(err, ErrGkmWait) || errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrGkmAuthAhead) {
-				return GkmMigrationWaits, "", nil
+				return waits("the newer generations cannot be read yet")
 			}
 			return 0, "", err
 		}
@@ -154,11 +161,11 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 			return 0, "", err
 		}
 		if len(later) != 0 {
-			return GkmMigrationWaits, "", nil
+			return waits("the store has a newer generation")
 		}
 	}
 	if top.key == nil || top.poisoned {
-		return GkmMigrationWaits, "", nil
+		return waits("this device lacks the key")
 	}
 	key := top.key
 	args := &GkmRecoveryArgs{
@@ -173,7 +180,7 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 			return 0, "", err
 		}
 		if !settled {
-			return GkmMigrationWaits, "", nil
+			return waits("the moved wrap is not settled")
 		}
 		return GkmMigrationDelivered, receipt, nil
 	}
@@ -192,7 +199,7 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 		return 0, "", err
 	}
 	if !ownMember {
-		return GkmMigrationWaits, "", nil
+		return waits("the binding is another member's")
 	}
 	sealed, err := self.migrationRecoveryDraft(draftName, key, args)
 	if err != nil {
@@ -203,7 +210,7 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 		return 0, "", err
 	}
 	if !accepted {
-		return GkmMigrationWaits, "", nil
+		return waits("the store did not take the wrap")
 	}
 	return GkmMigrationDelivered, receipt, nil
 }
