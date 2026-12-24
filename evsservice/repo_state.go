@@ -229,8 +229,7 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 	}
 }
 
-// What a return is told to wait while the frees delete the history it left, whatever keeps them from their end: a hold
-// stops them too, and the answer does not say so.
+// What a return is told to wait while the frees delete the history it left. No hold keeps them from their end (held.go).
 const evsReturnRetryAfter = time.Minute
 
 // A move back up's decision (QD-1559; place.go): a moved tombstone under another migration turns arriving under

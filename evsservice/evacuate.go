@@ -73,6 +73,7 @@ const (
 	evacuateOutcomeDuplicate = "duplicate"
 	evacuateOutcomeDead      = "dead"
 	evacuateOutcomeShredded  = "shredded"
+	evacuateOutcomeSetAside  = "set_aside"
 	evacuateOutcomeWaiting   = "waiting"
 )
 
@@ -107,8 +108,7 @@ type EvacuatorSettings struct {
 	// it grew. Must be positive.
 	RunMinuteCount int
 	// Minute directories one run reads and leaves waiting at most, before it stops looking further: a day's
-	// worth. Past it the run alarms, since evacuation is then stuck behind what it cannot settle. One that waits
-	// only for a hold does not count.
+	// worth. Past it the run alarms, since evacuation is then stuck behind what it cannot settle.
 	RunWaitingMinuteCount int
 	// The most kept records' bytes one run spools before it stops taking minutes: 1 GiB of local disk.
 	SpoolByteCount int64
@@ -207,6 +207,7 @@ type EvacuationResult struct {
 	DuplicateCount int
 	DeadCount      int
 	ShreddedCount  int
+	SetAsideCount  int
 	WaitingCount   int
 	// Fences raised for pending records.
 	FenceCount int
@@ -392,8 +393,6 @@ type evacuateMinute struct {
 	batches []*evacuateBatch
 	// why its batches stay this run, empty when nothing holds them
 	waiting string
-	// something other than a hold keeps them
-	stuck bool
 	// the repos whose kept records must be in a container before its batches go
 	moveRepoIds map[sidecar.Id]bool
 	// the repos whose records were dropped as an unheld shred's, reread before its batches go
@@ -484,7 +483,7 @@ func (self *Evacuator) Run(ctx context.Context, clusterId string) (*EvacuationRe
 		for outcome, count := range map[string]int{
 			evacuateOutcomeKept: run.result.KeptCount, evacuateOutcomeDuplicate: run.result.DuplicateCount,
 			evacuateOutcomeDead: run.result.DeadCount, evacuateOutcomeShredded: run.result.ShreddedCount,
-			evacuateOutcomeWaiting: run.result.WaitingCount,
+			evacuateOutcomeSetAside: run.result.SetAsideCount, evacuateOutcomeWaiting: run.result.WaitingCount,
 		} {
 			self.recordsCounter.Add(float64(count), clusterId, outcome)
 		}
@@ -589,15 +588,11 @@ func (self *evacuateRun) takeMinutes() error {
 		}
 		self.minutes = append(self.minutes, current)
 		self.result.MinuteCount += 1
-		spooledByteCount := self.spool.byteCount
 		self.resolveMinute(current)
-		switch {
-		case current.waiting == "":
+		if current.waiting == "" {
 			settledCount += 1
-		case current.stuck:
+		} else {
 			waitingCount += 1
-		default:
-			self.leaveSpooled(spooledByteCount)
 		}
 		current = nil
 		switch {
@@ -655,28 +650,9 @@ func (self *evacuateRun) takeMinutes() error {
 
 // Leaves the minute's batches where they are this run, for why.
 func (self *evacuateMinute) wait(why string) {
-	self.waitUnderHold(why)
-	self.stuck = true
-}
-
-// wait for a hold's sake: the minute counts toward no bound of what evacuation cannot settle, since a hold is meant to
-// keep it, and the minutes after it must still be looked at.
-func (self *evacuateMinute) waitUnderHold(why string) {
 	if self.waiting == "" {
 		self.waiting = why
 	}
-}
-
-// Takes back what the run spooled past spooledByteCount, a minute's that a hold keeps: its records stay readable in
-// their batches as long as it stands, and moved again by each run they would fill the spool before the minutes after it.
-func (self *evacuateRun) leaveSpooled(spooledByteCount int64) {
-	for _, repo := range self.repos {
-		for 0 < len(repo.kept) && spooledByteCount <= repo.kept[len(repo.kept)-1].spoolOffset {
-			repo.keptByteCount -= int64(repo.kept[len(repo.kept)-1].spoolByteCount)
-			repo.kept = repo.kept[:len(repo.kept)-1]
-		}
-	}
-	self.spool.byteCount = spooledByteCount
 }
 
 // Reads each batch of the minute whole and resolves its records. Anything it cannot settle leaves the minute

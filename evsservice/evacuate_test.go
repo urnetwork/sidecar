@@ -478,6 +478,12 @@ func (self *evacuateFixture) putMigratedRepo(repoId sidecar.Id, state protocol.E
 		object.MovedGkmFloor = 1
 		object.MigrationGroupForms = bytes.Repeat([]byte{4}, sidecar.GkmWholeFormsInventoryByteCount)
 	}
+	self.replaceRepo(repoId, object)
+}
+
+// repo/ of repoId as object, whatever stands there.
+func (self *evacuateFixture) replaceRepo(repoId sidecar.Id, object *protocol.EvsRepoObject) {
+	self.t.Helper()
 	objectBytes, err := sidecar.MarshalEvsRepoObject(object)
 	if err != nil {
 		self.t.Fatal(err)
@@ -541,32 +547,56 @@ func TestEvacuationDropsAMovedReposRecordsOnceItsFreesHaveBegun(t *testing.T) {
 	}
 }
 
-// Under a hold a repo's committed records are moved, whether it only moved away or its removal had begun, as long as
-// their ref's head tells that they committed. Where the removal had deleted the head before the hold came, and where it
-// had ended, nothing tells it any more: nothing is fenced, dropped or moved, and the minute stands.
-func TestEvacuationUnderAHoldKeepsWhatARemovalHadBegunOn(t *testing.T) {
+// repo/ of the fixture's repo rewritten to a shred's state under the deletion testId("deletion").
+func (self *evacuateFixture) putShredRepo(state protocol.EvsRepoState) {
+	self.t.Helper()
+	self.replaceRepo(self.check.repoId, &protocol.EvsRepoObject{
+		RepoId: self.check.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: state, StateMs: self.clock.Now().UnixMilli(), Format: 1,
+		NetworkId: self.check.networkId.Bytes(), DeletionId: testId("deletion").Bytes(),
+	})
+}
+
+// The bodies of what the holds' folder of the repo's removal keeps, by name in it.
+func (self *evacuateFixture) heldBodies(repoId sidecar.Id, removalId sidecar.Id) map[string][]byte {
+	self.t.Helper()
+	return heldBodies(self.t, self.host.Blobs, repoId, removalId)
+}
+
+// A committed record of a held repo is moved while the repo's history stands whole. Once a removal has taken the history
+// or may have, nothing tells what committed: the record goes to the hold's folder with the bytes its batch held, nothing
+// is fenced or taken for dead, and the batch, which holds other repos' records too, waits for no hold. A moved repo
+// whose removal has not begun waits for that alone.
+func TestEvacuationSetsAsideWhatAHoldKeepsOfARemovedRepo(t *testing.T) {
+	const (
+		moves = iota
+		setsAside
+		waits
+	)
 	for _, row := range []struct {
 		name     string
 		state    protocol.EvsRepoState
 		frees    protocol.EvsMovedFrees
 		headGone bool
-		waits    bool
+		want     int
 	}{
-		{name: "moved", state: protocol.EvsRepoState_EVS_REPO_MOVED},
-		{name: "moved, frees begun", state: protocol.EvsRepoState_EVS_REPO_MOVED, frees: protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN},
-		{name: "moved, head gone, frees not read as begun yet", state: protocol.EvsRepoState_EVS_REPO_MOVED, headGone: true, waits: true},
-		{name: "moved, head gone", state: protocol.EvsRepoState_EVS_REPO_MOVED, frees: protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN, headGone: true, waits: true},
-		{name: "moved, frees done", state: protocol.EvsRepoState_EVS_REPO_MOVED, frees: protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE, headGone: true, waits: true},
-		{name: "shredding, head gone", state: protocol.EvsRepoState_EVS_REPO_SHREDDING, headGone: true, waits: true},
+		{name: "moved", state: protocol.EvsRepoState_EVS_REPO_MOVED, want: waits},
+		{name: "moved, removal begun", state: protocol.EvsRepoState_EVS_REPO_MOVED, frees: protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN, want: setsAside},
+		{name: "moved, removal begun, head gone", state: protocol.EvsRepoState_EVS_REPO_MOVED, frees: protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN, headGone: true, want: setsAside},
+		{name: "moved, removal done", state: protocol.EvsRepoState_EVS_REPO_MOVED, frees: protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE, headGone: true, want: setsAside},
+		{name: "shredding", state: protocol.EvsRepoState_EVS_REPO_SHREDDING, want: moves},
+		{name: "shredding, head gone", state: protocol.EvsRepoState_EVS_REPO_SHREDDING, headGone: true, want: setsAside},
+		{name: "shredded", state: protocol.EvsRepoState_EVS_REPO_SHREDDED, headGone: true, want: setsAside},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			fixture := newEvacuateFixture(t, nil)
 			place, recordBytes := fixture.commit("a")
 			headKey := HeadKey(fixture.check.repoId, fixture.check.refId)
-			if row.state == protocol.EvsRepoState_EVS_REPO_SHREDDING {
-				fixture.putRepo(protocol.RepoKind_REPO_KIND_GENERAL, row.state)
-			} else {
+			removalId := testId("deletion")
+			if row.state == protocol.EvsRepoState_EVS_REPO_MOVED {
+				removalId = testId("migration")
 				fixture.putMigratedRepo(fixture.check.repoId, row.state, row.frees)
+			} else {
+				fixture.putShredRepo(row.state)
 			}
 			if row.headGone {
 				if err := fixture.cluster.Delete(fixture.ctx, headKey); err != nil {
@@ -575,36 +605,63 @@ func TestEvacuationUnderAHoldKeepsWhatARemovalHadBegunOn(t *testing.T) {
 			}
 			fixture.age()
 			fixture.placeNetworkHold()
-			// twice, since a fence the first run raised would answer the second
-			for range 2 {
-				result := fixture.mustRun()
-				if row.waits {
-					if result.WaitingCount != 1 || result.FenceCount != 0 || result.DeadCount != 0 || result.ShreddedCount != 0 || result.BatchDeletedCount != 0 {
-						t.Fatalf("result %+v", result)
-					}
-					if _, err := fixture.cluster.Head(fixture.ctx, headKey); !errors.Is(err, sidecar.ErrBlobNotFound) {
-						t.Fatalf("a head in the place of the one that went: %v", err)
-					}
-				} else if len(fixture.keys("meta-1", batchKeyPrefix)) != 0 || result.WaitingCount != 0 {
-					t.Fatalf("result %+v", result)
-				}
-				fixture.clock.Advance(time.Hour)
+
+			result := fixture.mustRun()
+			if result.FenceCount != 0 || result.DeadCount != 0 || result.ShreddedCount != 0 ||
+				(result.KeptCount == 1) != (row.want == moves) || (result.SetAsideCount == 1) != (row.want == setsAside) ||
+				(result.WaitingCount == 1) != (row.want == waits) || result.HasBatches != (row.want == waits) {
+				t.Fatalf("result %+v", result)
 			}
-			if !row.waits {
+			if _, err := fixture.cluster.Head(fixture.ctx, headKey); row.headGone != errors.Is(err, sidecar.ErrBlobNotFound) {
+				t.Fatalf("the ref's head: %v", err)
+			}
+			held := fixture.heldBodies(fixture.check.repoId, removalId)
+			switch row.want {
+			case moves:
 				fixture.requireRecord(place, recordBytes)
+			case setsAside:
+				if got := held["record/"+placeKey(place)]; len(held) != 1 || !bytes.Equal(got, recordBytes) {
+					t.Fatalf("set aside %d objects, the record %d of %d bytes", len(held), len(got), len(recordBytes))
+				}
+				held = nil
+			}
+			if len(held) != 0 {
+				t.Fatalf("set aside %v", held)
 			}
 		})
 	}
 }
 
-// Minutes that wait for a hold alone don't end a run at its bound of waiting minutes, nor fill its spool: the minute
-// after them is settled, however many they are. A minute that waits for anything else does.
-func TestEvacuationLooksPastTheMinutesAHoldKeeps(t *testing.T) {
+// A run that dies between the copy into the hold's folder and the batch's delete is run again over the same record.
+func TestEvacuationSetsARecordAsideTwiceAlike(t *testing.T) {
+	fixture := newEvacuateFixture(t, nil)
+	place, recordBytes := fixture.commit("a")
+	fixture.putShredRepo(protocol.EvsRepoState_EVS_REPO_SHREDDED)
+	fixture.age()
+	fixture.placeNetworkHold()
+	segmentCluster, err := fixture.host.Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := heldFolder(fixture.check.repoId, testId("deletion")) + "record/" + placeKey(place)
+	if err := setAsideBytes(fixture.ctx, fixture.clock, segmentCluster, key, recordBytes, nil); err != nil {
+		t.Fatal(err)
+	}
+	if result := fixture.mustRun(); result.SetAsideCount != 1 || result.WaitingCount != 0 || result.HasBatches {
+		t.Fatalf("result %+v", result)
+	}
+	if held := fixture.heldBodies(fixture.check.repoId, testId("deletion")); len(held) != 1 {
+		t.Fatalf("%d objects set aside", len(held))
+	}
+}
+
+// Minutes that hold a held, removed repo's records are settled like any others, however many they are, so none of them
+// stops a run at its bound of waiting minutes. One that waits does.
+func TestEvacuationWaitsForNoHold(t *testing.T) {
 	for _, held := range []bool{true, false} {
 		t.Run(fmt.Sprintf("held %t", held), func(t *testing.T) {
 			fixture := newEvacuateFixture(t, nil)
 			fixture.settings.RunWaitingMinuteCount = 1
-			fixture.settings.SpoolByteCount = 1
 			movedId := testId("moved repo")
 			for i := range 3 {
 				fixture.commit(fmt.Sprintf("minute %d", i))
@@ -615,8 +672,8 @@ func TestEvacuationLooksPastTheMinutesAHoldKeeps(t *testing.T) {
 				fixture.putBatch(1, fixture.unposted(pending))
 				fixture.clock.Advance(time.Minute)
 			}
-			batches := fixture.keys("meta-1", batchKeyPrefix)
 			place, recordBytes := fixture.commit("last")
+			batches := fixture.keys("meta-1", batchKeyPrefix)
 			frees := protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED
 			if held {
 				frees = protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE
@@ -629,13 +686,16 @@ func TestEvacuationLooksPastTheMinutesAHoldKeeps(t *testing.T) {
 			result := fixture.mustRun()
 			left := fixture.keys("meta-1", batchKeyPrefix)
 			if !held {
-				if result.MinuteCount != 1 || result.MinuteWaitingCount != 1 || len(left) != len(batches)+1 {
+				if result.MinuteCount != 1 || result.MinuteWaitingCount != 1 || !slices.Equal(left, batches) {
 					t.Fatalf("result %+v", result)
 				}
 				return
 			}
-			if result.MinuteWaitingCount != 3 || result.MinuteDeletedCount != 1 || !slices.Equal(left, batches) {
-				t.Fatalf("result %+v, batches %v, want %v", result, left, batches)
+			if result.MinuteWaitingCount != 0 || result.MinuteDeletedCount != 4 || result.SetAsideCount != 3 || len(left) != 0 {
+				t.Fatalf("result %+v, batches %v", result, left)
+			}
+			if held := fixture.heldBodies(movedId, testId("migration")); len(held) != 3 {
+				t.Fatalf("%d records set aside", len(held))
 			}
 			fixture.requireRecord(place, recordBytes)
 		})

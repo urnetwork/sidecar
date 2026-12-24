@@ -25,17 +25,19 @@
 //	         7 the final pass rewrites repo/ as the shredded tombstone, kept with place/ for the network's life
 //	stale    repo/ under another deletion, or in a state the pass does not take: the run ends, deleting nothing
 //	moved    a migration's frees (§11.12's Migration): repo/ moved under the migration the job names in its deletion's
-//	         place runs phases 1 to 6 as shredding does, a hold stopping them alike, and never phase 7: moved stays
-//	         the store's tombstone, and the final pass ends EvsShredFreed. The keys live on in the destination's slots
-//	         (move.go queues the job at the completion, and the reconciler's walk until the frees are done and nothing
-//	         of the repo is left).
+//	         place runs phases 1 to 6 as shredding does, and never phase 7: moved stays the store's tombstone, and the
+//	         final pass ends EvsShredFreed. A hold doesn't stop them: step 5 copies what it covers into the hold's folder
+//	         before it deletes it (held.go; decision 1284), read at each delete as step 4's hold is. The keys live on in
+//	         the destination's slots (move.go queues the job at the completion, and the reconciler's walk until the frees
+//	         are done and nothing of the repo is left).
 //	         A moved repo can turn arriving again until step 5, so repo/ is read again right before each delete, gkm's
 //	         too, and the run ends stale where it no longer shows the move. The store takes no delete later than
 //	         evsRemovalDeleteWait after that read, and the arrival waits longer than that (place.go).
 //	         Step 5 takes the history apart, a repo's heads, log pages and index among it, so it begins with repo/'s
 //	         moved_frees begun, on which no arrival is taken, and the final pass ends with done: a repo that comes back
-//	         finds all of the history or none. A hold that stops step 5 keeps the arrival waiting as long as it stands,
-//	         unless the first pass had already deleted everything
+//	         finds all of the history or none, and waits for no hold
+//	held     a final pass of a removal that has ended, or whose repo has come back, deletes the hold's folder once no hold
+//	         covers the repo, and else queues itself for the hold's end
 //
 // Every step is idempotent: a delete of a key already gone is no error, and a rerun after a crash at any step does
 // the steps again. The 20 s and 10 min waits are fixed by §11.8's windows and §19.6's request deadline, so they are
@@ -48,7 +50,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -178,7 +179,8 @@ const (
 	EvsShredWaiting
 	// The start found the deletion restored in the projection: nothing deleted, nothing queued.
 	EvsShredRestored
-	// Stopped at step 4 under a hold, keys gone, ciphertext kept. Queued again at the hold's end.
+	// Stopped at step 4 under a hold, keys gone, ciphertext kept. Queued again at the hold's end. A moved repo's frees
+	// don't stop there.
 	EvsShredHeld
 	// The first pass's steps 2 to 5 done, the final pass queued for 10 min on.
 	EvsShredFirstPassDone
@@ -271,6 +273,8 @@ type evsShredRun struct {
 	heldUntil time.Time
 	// repo/ said begun before step 5's first delete of a moved repo, and must at each of them
 	freesBegun bool
+	// a moved repo's step 5: the folder that what a hold covers goes to
+	heldFolder string
 }
 
 // A hold step 5's read at a DELETE found (owner decision 629): the step stops there, the rest of the ciphertext kept.
@@ -279,8 +283,53 @@ var errShredHeld = errors.New("evs shred: a hold covers the repo at a DELETE of 
 // A read of repo/ at a delete no longer showed the move the frees run under: the run ends stale, the rest kept.
 var errShredReturned = errors.New("evs shred: the moved repo is arriving again")
 
-// The run: the start where repo/ is deleted, then the pass's steps while repo/ shows shredding under the deletion.
+// The run: the removal, then, in a final pass that has not to run again, what a hold kept of it.
 func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
+	outcome, err := self.remove(ctx)
+	if err != nil || !self.final || outcome == EvsShredWaiting || outcome == EvsShredHeld {
+		return outcome, err
+	}
+	return outcome, self.endHeldFolder(ctx)
+}
+
+// Deletes the folder of what a hold kept of this removal once no hold covers the repo, and else queues this pass for
+// when to look again. Whatever became of the repo since, the folder is this removal's alone.
+func (self *evsShredRun) endHeldFolder(ctx context.Context) error {
+	read, err := self.repos.ReadFresh(ctx, self.cluster, self.repoId)
+	if err != nil {
+		return err
+	}
+	networkId, err := sidecar.IdFromBytes(read.Object.GetNetworkId())
+	if err != nil {
+		// whether a hold covers it cannot be told, so what stands stays
+		return nil
+	}
+	segmentCluster, err := self.blobs.SegmentCluster()
+	if err != nil {
+		return err
+	}
+	folder := heldFolder(self.repoId, self.deletionId)
+	infos, _, err := segmentCluster.List(ctx, folder, "", 1)
+	if err != nil || len(infos) == 0 {
+		return err
+	}
+	cover, err := self.holds.Covering(ctx, networkId, self.repoId)
+	if err != nil {
+		return err
+	}
+	if cover.Covered() {
+		return self.queue(ctx, true, self.lookAgainAt(cover))
+	}
+	self.holdCover, self.holdNetworkId, self.heldFolder = cover, networkId, ""
+	err = self.deletePrefix(ctx, segmentCluster, folder)
+	if errors.Is(err, errShredHeld) {
+		return self.queue(ctx, true, self.heldUntil)
+	}
+	return err
+}
+
+// The start where repo/ is deleted, then the pass's steps while repo/ shows shredding under the deletion.
+func (self *evsShredRun) remove(ctx context.Context) (EvsShredOutcome, error) {
 	object, err := self.reread(ctx)
 	if err != nil || object == nil {
 		return EvsShredStale, err
@@ -300,6 +349,10 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 		return EvsShredShredded, nil
 	case protocol.EvsRepoState_EVS_REPO_SHREDDING:
 	case protocol.EvsRepoState_EVS_REPO_MOVED:
+		if self.final && object.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE {
+			// queued for what a hold kept
+			return EvsShredFreed, nil
+		}
 		moved = true
 		ctx = sidecar.WithEvsRemovalCheck(ctx, self.movedStill)
 	default:
@@ -325,20 +378,7 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 	if err != nil {
 		return 0, err
 	}
-	if held && moved {
-		// with nothing left for the hold to keep but the forms, which the final pass has just deleted, the frees go on
-		// to their end, and the repo may come back
-		left, err := evsRepoLeft(ctx, self.blobs, self.cluster, self.repoId, func(info *sidecar.BlobInfo) bool {
-			return self.final || !strings.HasPrefix(info.Key, evsGkmFormPrefix(self.repoId))
-		})
-		if err != nil {
-			return 0, err
-		}
-		if !left {
-			return self.endPass(ctx, moved)
-		}
-	}
-	if held {
+	if held && (!moved || self.holdCover == nil) {
 		self.log.Infof("[evs] repo %s: shred stopped under a hold, keys gone, ciphertext kept", sidecar.EvsKeyId(self.repoId))
 		return EvsShredHeld, self.queue(ctx, self.final, until)
 	}
@@ -347,6 +387,7 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 			return EvsShredStale, err
 		}
 		self.freesBegun = true
+		self.heldFolder = heldFolder(self.repoId, self.deletionId)
 	}
 	// step 5, each DELETE on step 4's read held to its bound
 	if ok, err := self.step(ctx, "families", func() error { return self.deleteFamilies(ctx) }); !ok {
@@ -486,8 +527,8 @@ func (self *evsShredRun) start(ctx context.Context, object *protocol.EvsRepoObje
 }
 
 // Whether a hold covers the repo, and when to look again: the hold's end, or ShredHoldRecheckInterval on. A repo/
-// naming no network reads as held (plan-EVSB-repo-network), and a hold read that fails is the caller's error. A cover
-// that keeps nothing stays with the run, for step 5's reads at each DELETE.
+// naming no network reads as held (plan-EVSB-repo-network), with no cover to go on by, and a hold read that fails is the
+// caller's error. A read cover stays with the run, for step 5's reads at each DELETE.
 func (self *evsShredRun) held(ctx context.Context, object *protocol.EvsRepoObject) (bool, time.Time, error) {
 	networkId, err := sidecar.IdFromBytes(object.GetNetworkId())
 	if err != nil {
@@ -497,8 +538,8 @@ func (self *evsShredRun) held(ctx context.Context, object *protocol.EvsRepoObjec
 	if err != nil {
 		return false, time.Time{}, err
 	}
+	self.holdCover, self.holdNetworkId = cover, networkId
 	if !cover.Covered() {
-		self.holdCover, self.holdNetworkId = cover, networkId
 		return false, time.Time{}, nil
 	}
 	return true, self.lookAgainAt(cover), nil
@@ -514,23 +555,24 @@ func (self *evsShredRun) lookAgainAt(cover *sidecar.HoldCover) time.Time {
 	return recheck
 }
 
-// Step 4's read held to its bound at a step 5 DELETE (owner decision 629): its cover while the read is younger than
-// the bound, else hold/ read again; errShredHeld, heldUntil set, when a hold now covers the repo, and a read that
-// fails or comes back past the bound is the caller's error. Before step 4 nothing is read: keys go under a hold too.
-func (self *evsShredRun) holdsAtDelete(ctx context.Context) error {
+// Step 4's read held to its bound at a step 5 DELETE (owner decision 629): whether a hold covers the repo, by its cover
+// while the read is younger than the bound, else by hold/ read again. Where one does and the removal has no folder for
+// what it keeps, errShredHeld, heldUntil set. A read that fails or comes back past the bound is the caller's error.
+// Before step 4 nothing is read: keys go under a hold too.
+func (self *evsShredRun) holdsAtDelete(ctx context.Context) (bool, error) {
 	if self.holdCover == nil {
-		return nil
+		return false, nil
 	}
 	cover, err := self.holds.CoveringAtDelete(ctx, self.holdCover, self.holdNetworkId, self.repoId)
 	if err != nil {
-		return err
-	}
-	if cover.Covered() {
-		self.heldUntil = self.lookAgainAt(cover)
-		return errShredHeld
+		return false, err
 	}
 	self.holdCover = cover
-	return nil
+	if cover.Covered() && self.heldFolder == "" {
+		self.heldUntil = self.lookAgainAt(cover)
+		return true, errShredHeld
+	}
+	return cover.Covered(), nil
 }
 
 // Step 5's families under <prefix><repo>/, on the repo's cluster and on the segment cluster: what deleteFamilies deletes
@@ -592,7 +634,8 @@ func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 		return err
 	}
 	if self.host.Redis != nil {
-		if err := self.holdsAtDelete(ctx); err != nil {
+		// copies of what the clusters hold, so a hold's folder takes none
+		if _, err := self.holdsAtDelete(ctx); err != nil {
 			return err
 		}
 		// one hash tag a call (§11.10's slots row)
@@ -641,14 +684,25 @@ func (self *evsShredRun) deletePrefix(ctx context.Context, cluster sidecar.BlobC
 }
 
 // Deletes key, P0 of kind shred on a metadata cluster; a key already gone is no error. After step 4 it issues only on
-// a hold/ read held to its bound (holdsAtDelete), and a moved repo's only on a read of repo/ made for it (movedStill).
+// a hold/ read held to its bound (holdsAtDelete), what a hold covers of a moved repo once its copy stands in the hold's
+// folder, and a moved repo's only on a read of repo/ made for it (movedStill).
 func (self *evsShredRun) deleteKey(ctx context.Context, cluster sidecar.BlobCluster, key string) error {
 	price, err := self.priceTable.Price(WriteOperation{Kind: WriteOperationDelete, Count: 1})
 	if err != nil {
 		return err
 	}
-	if err := self.holdsAtDelete(ctx); err != nil {
+	held, err := self.holdsAtDelete(ctx)
+	if err != nil {
 		return err
+	}
+	if held {
+		segmentCluster, err := self.blobs.SegmentCluster()
+		if err != nil {
+			return err
+		}
+		if err := setAsideObject(ctx, self.clock, segmentCluster, self.heldFolder, self.repoId, cluster, key); err != nil {
+			return err
+		}
 	}
 	ctx, err = sidecar.EvsRemovalDeleteContext(ctx)
 	if err != nil {

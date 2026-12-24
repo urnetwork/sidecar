@@ -965,11 +965,11 @@ evs-18:
   ttl: 20 min after its last write; after a site loss api re-creates live ones from its tombstones (§19.10)
   owner: §7.8
 evs-19:
-  service: api writes; evs, gkm and taskworker read
-  store: hold/<network_id>/<case_id>/_ (the first metadata cluster)
-  sees: preservation holds mirrored from abuse_legal_hold (network, kind, scope, case id, place_time and expiry), as unsigned UTF-8 JSON (§21.9), a scope being the network or 1 to 16 repo ids, each covering that repo's objects on every cluster and its gkm group (owner decision 527)
-  why: the server's TTL sweeps, retention, GC and gkm's reconciler skip held networks' in-scope objects, and evacuation moves their batch records, a shredding repo's included, into packs and parcels that nothing deletes while the hold stands; user-initiated shredding (--now, the 7-day timer, slot erasure) always proceeds, and the versionless purge keeps in-scope content that existed at placement while purging content created since (owner decision 133); a drop is no user-initiated shredding, and holds keep its deletions waiting, silently (owner decision 184; §21.9)
-  ttl: "its kind's deadline: 90 d, renewable once, or 1 year for a §2258A report (api-14)"
+  service: api writes hold/; evs, gkm and taskworker read it; taskworker writes held/
+  store: hold/<network_id>/<case_id>/_ (the first metadata cluster); held/<repo>/<removal>/<name> (segment cluster)
+  sees: preservation holds mirrored from abuse_legal_hold (network, kind, scope, case id, place_time and expiry), as unsigned UTF-8 JSON (§21.9), a scope being the network or 1 to 16 repo ids, each covering that repo's objects on every cluster and its gkm group (owner decision 527); and in held/, byte for byte and under the same names, the ciphertext a hold covers of a repo whose copy here is removed, with the repo's id and the migration's or deletion's, never a key
+  why: the server's TTL sweeps, retention, GC and gkm's reconciler skip held networks' in-scope objects, and evacuation moves their batch records, a shredding repo's included, into packs and parcels that nothing deletes while the hold stands; user-initiated shredding (--now, the 7-day timer, slot erasure) always proceeds, and the versionless purge keeps in-scope content that existed at placement while purging content created since (owner decision 133); a drop is no user-initiated shredding, and holds keep its deletions waiting, silently (owner decision 184; §21.9); a moved repo's removal waits for no hold, so that the repo can come back, and copies what one covers into held/ (§11.12)
+  ttl: "its kind's deadline: 90 d, renewable once, or 1 year for a §2258A report (api-14); held/ until no hold covers the repo"
   owner: §21.9
 evs-20:
   withdrawn: no upload markers; evs MACs a receipt the client returns with its push (evs-4; §11.13)

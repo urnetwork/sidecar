@@ -3,14 +3,15 @@
 //
 //	repo/      read first, cached at most 5 s, with the holds covering it: an unheld repo in shredding or shredded
 //	           loses its records here with nothing else read; a repo this run cannot judge (no repo/, a keying
-//	           repo, a format past this instance's, a place/ naming another cluster, a shredded repo under a hold)
-//	           keeps its records in their batch. A moved repo loses its records as a shredding one does once its
-//	           frees have begun to delete its history: before that a repo that moves back up goes on with the
-//	           versions its heads name, so the records wait for the frees, and under a hold, which stops the frees,
-//	           they are moved. Where the removal of a repo's history had begun when a hold came, a record whose ref
-//	           has no head any more may have committed, and stays in its batch as long as the hold stands. hold/ is
-//	           read last and held to its bound as it returns (HoldCache.CoveringRepoAtDelete; owner decision 629), since the same read is each delete's recheck
-//	           as it issues: a read that came back past the bound is unread, and the minute waits
+//	           repo, a format past this instance's, a place/ naming another cluster) keeps its records in their
+//	           batch. A moved repo loses its records as a shredding one does once its frees have begun to delete its
+//	           history: before that a repo that moves back up goes on with the versions its heads name, so the
+//	           records wait for the frees. Where a hold covers a repo whose removal has taken its history or may
+//	           have, a moved one with its frees begun, a shredded one, or a shredding one's record whose ref has no
+//	           head any more, the record goes to the hold's folder as it stands (held.go): nothing tells whether it
+//	           committed, and its batch waits for no hold. hold/ is read last and held to its bound as it returns
+//	           (HoldCache.CoveringRepoAtDelete; owner decision 629), since the same read is each delete's recheck as it
+//	           issues: a read that came back past the bound is unread, and the minute waits
 //	committed  at this record's place: kept, to be moved. A part follows its seal: it is kept when the committed
 //	           seal's record names its place. At another place, a second copy of its push: dropped, nothing else
 //	           deleted
@@ -58,7 +59,7 @@ var (
 	// A delete a hold covering the repo keeps from issuing: nothing was deleted.
 	errEvacuateHeld = errors.New("evs evacuation: a hold keeps the object")
 	// A record under a hold whose ref's head the repo's removal had deleted before the hold came: whether it committed
-	// cannot be told any more, so it is neither moved nor dropped.
+	// cannot be told any more, so it is neither moved nor dropped but set aside.
 	errEvacuateHeadRemoved = errors.New("evs evacuation: the ref's head went before the hold")
 )
 
@@ -70,6 +71,8 @@ const (
 	evacuateRepoMove evacuateRepoAction = iota + 1
 	// An unheld repo in shredding or shredded, or moved with its frees begun: its records are dropped.
 	evacuateRepoDrop
+	// A held repo whose removal has taken its history: its records go to the hold's folder.
+	evacuateRepoSetAside
 	// The run cannot judge it: its records stay in their batches.
 	evacuateRepoWait
 )
@@ -79,11 +82,12 @@ type evacuateRepoState struct {
 	action evacuateRepoAction
 	// a hold covers the repo, or may: nothing of it is deleted
 	held bool
-	// a hold keeps a repo whose removal has begun or may have: a head may be gone whose versions committed
+	// a hold keeps a repo that is being shredded: a head may be gone whose versions committed
 	removing bool
-	// for evacuateRepoWait: why, and whether a hold alone is what it waits for
-	why      string
-	holdOnly bool
+	// for evacuateRepoSetAside, or where removing: the hold's folder
+	heldFolder string
+	// why, for evacuateRepoWait and evacuateRepoSetAside
+	why string
 }
 
 // A repo's part of one run.
@@ -180,30 +184,46 @@ func (self *evacuateRun) repoState(repoId sidecar.Id) (*evacuateRepoState, error
 	if !read.FormatWithin(evacuator.evsSettings.InstanceFormat) {
 		return &evacuateRepoState{action: evacuateRepoWait, held: held, why: "repo/ format"}, nil
 	}
-	switch state := read.Object.GetState(); {
+	state := read.Object.GetState()
+	folder := ""
+	if held {
+		if removalId, ok := evsRepoRemovalId(read.Object); ok {
+			folder = heldFolder(repoId, removalId)
+		}
+	}
+	switch {
 	case evacuateStateMoves(state, held):
-		return &evacuateRepoState{action: evacuateRepoMove, held: held, removing: state == protocol.EvsRepoState_EVS_REPO_SHREDDING}, nil
-	case state == protocol.EvsRepoState_EVS_REPO_MOVED:
-		frees := read.Object.GetMovedFrees()
+		return &evacuateRepoState{action: evacuateRepoMove, held: held, removing: state == protocol.EvsRepoState_EVS_REPO_SHREDDING, heldFolder: folder}, nil
+	case state == protocol.EvsRepoState_EVS_REPO_MOVED && read.Object.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED:
+		// the frees are queued as the move completes, and no hold keeps them from beginning
+		return &evacuateRepoState{action: evacuateRepoWait, held: held, why: "moved repo not freed yet"}, nil
+	case state == protocol.EvsRepoState_EVS_REPO_MOVED, state == protocol.EvsRepoState_EVS_REPO_SHREDDING, state == protocol.EvsRepoState_EVS_REPO_SHREDDED:
 		switch {
-		case held && frees == protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE:
-			// placed after the frees: nothing tells what of the records committed, and the hold keeps what stands
-			return &evacuateRepoState{action: evacuateRepoWait, held: true, why: "moved repo held", holdOnly: true}, nil
-		case held:
-			// begun may be younger than this read of repo/, so a head that is gone counts as removed either way
-			return &evacuateRepoState{action: evacuateRepoMove, held: true, removing: true}, nil
-		case frees == protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED:
-			return &evacuateRepoState{action: evacuateRepoWait, why: "moved repo not freed yet"}, nil
+		case !held:
+			return &evacuateRepoState{action: evacuateRepoDrop}, nil
+		case folder != "":
+			return &evacuateRepoState{action: evacuateRepoSetAside, held: true, heldFolder: folder, why: "removed repo held"}, nil
 		}
-		return &evacuateRepoState{action: evacuateRepoDrop}, nil
-	case state == protocol.EvsRepoState_EVS_REPO_SHREDDING, state == protocol.EvsRepoState_EVS_REPO_SHREDDED:
-		if held {
-			// a shredded repo under a hold: no write may issue for it, and the hold keeps what stands
-			return &evacuateRepoState{action: evacuateRepoWait, held: true, why: "shredded repo held", holdOnly: true}, nil
-		}
-		return &evacuateRepoState{action: evacuateRepoDrop}, nil
+		return &evacuateRepoState{action: evacuateRepoWait, held: true, why: "removed repo held, its removal unnamed"}, nil
 	}
 	return &evacuateRepoState{action: evacuateRepoWait, held: held, why: "repo/ state"}, nil
+}
+
+// Copies a record a hold keeps into the hold's folder, as it stands in its batch: "", or why it stays, with the error.
+func (self *evacuateRun) setAsideRecord(folder string, place *protocol.EvsPlace, recordBytes []byte) (string, error) {
+	if folder == "" {
+		return "removed repo held, its removal unnamed", nil
+	}
+	segmentCluster, err := self.evacuator.blobs.SegmentCluster()
+	if err != nil {
+		return "set aside", err
+	}
+	key := folder + heldRecordKeyPart + placeKey(place)
+	if err := setAsideBytes(self.ctx, self.evacuator.clock, segmentCluster, key, recordBytes, nil); err != nil {
+		return "set aside", err
+	}
+	self.result.SetAsideCount += 1
+	return "", nil
 }
 
 // The skip row for a write that creates or fences: the repo's state must still move.
@@ -294,10 +314,6 @@ func (self *evacuateRun) resolveRecord(minute *evacuateMinute, place *protocol.E
 			self.fail(err)
 		}
 	}
-	waitUnderHold := func(why string) {
-		self.result.WaitingCount += 1
-		minute.waitUnderHold(why)
-	}
 	state, err := self.repoState(record.RepoId)
 	if err != nil {
 		wait(state.why, err)
@@ -306,11 +322,12 @@ func (self *evacuateRun) resolveRecord(minute *evacuateMinute, place *protocol.E
 	switch state.action {
 	case evacuateRepoWait:
 		self.alarm("evacuate_repo_waits", sidecar.EvsKeyId(record.RepoId), "a record of batch minute %d on cluster %s stays: %s", minute.minute, self.clusterId, state.why)
-		if state.holdOnly {
-			waitUnderHold(state.why)
-			return
-		}
 		wait(state.why, nil)
+		return
+	case evacuateRepoSetAside:
+		if why, err := self.setAsideRecord(state.heldFolder, place, recordBytes); why != "" {
+			wait(why, err)
+		}
 		return
 	case evacuateRepoDrop:
 		self.result.ShreddedCount += 1
@@ -326,8 +343,9 @@ func (self *evacuateRun) resolveRecord(minute *evacuateMinute, place *protocol.E
 
 	resolution, why, err := self.resolve(minute, record, state.removing)
 	if errors.Is(err, errEvacuateHeadRemoved) {
-		self.alarm("evacuate_repo_waits", sidecar.EvsKeyId(record.RepoId), "a record of batch minute %d on cluster %s stays: %s", minute.minute, self.clusterId, why)
-		waitUnderHold(why)
+		if why, err := self.setAsideRecord(state.heldFolder, place, recordBytes); why != "" {
+			wait(why, err)
+		}
 		return
 	}
 	if err != nil || resolution == nil {
