@@ -15420,7 +15420,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           makes one of, a tag, and a branch an import refuses; a full disk, or a git command cut off, is no
           refusal, and the branch is tried again until it comes, while the other repos' changes go on. A repo the person
           deletes on the island before all of it came is not made again: what had not come stays. It goes to the store left should that take the
-          device back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,
+          device back. Until then storage.status counts it (left, apart from queued, which on an island counts what is
+          still on its way there), `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
           they are, the branches as a git bundle, the entries as the record's export writes them: the person's own
           act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it

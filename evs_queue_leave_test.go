@@ -103,9 +103,10 @@ func evsQueueTestNoneGone(Id) bool {
 	return false
 }
 
-// A repo the person deleted on the island while its changes still came is made there no second time, and what
+// The storage status counts each change where it is: on its way onto the island, or left over, which is what `ur storage
+// left` lists. A repo the person deleted on the island while its changes still came is made there no second time, and what
 // had not come is left over, under the name it had.
-func TestEvsQueueMakesNoRepoTheMemberDeletedAgain(t *testing.T) {
+func TestEvsQueueCountsWhatIsOnItsWayApartFromWhatStays(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	left, own := writer.holder.genesis, [32]byte{3}
 	writer.holder.goAway()
@@ -114,6 +115,11 @@ func TestEvsQueueMakesNoRepoTheMemberDeletedAgain(t *testing.T) {
 	counted := func(when string, going int, stays int) {
 		t.Helper()
 		client := writer.test.client
+		state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+		client.fillQueueStatus(state)
+		if state.Queued != going || state.Left != stays {
+			t.Errorf("%s the status counts %d on their way and %d left, not %d and %d", when, state.Queued, state.Left, going, stays)
+		}
 		if records, _, err := client.writeQueue().leftBehind(own); err != nil || len(records) != stays {
 			t.Errorf("%s %d changes are listed, not %d, %v", when, len(records), stays, err)
 		}

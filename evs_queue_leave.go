@@ -96,6 +96,45 @@ func (self *evsQueueLeft) carries(record *evsQueueRecord) bool {
 	})
 }
 
+// Counts the changes on their way onto the island as left, the note, says them, which the storage status tells apart from
+// those that stay. The caller holds the queue's lock.
+func (self *evsQueue) countGoingWithLock(store SidecarStore, left *evsQueueLeft) error {
+	going := map[Id]bool{}
+	if left != nil && 0 < len(left.Repos) {
+		records, err := self.waitingWithLock(store, left.carries)
+		if err != nil {
+			return err
+		}
+		for _, record := range records {
+			going[record.QueueId] = true
+		}
+	}
+	self.going = going
+	self.goingCount.Store(int64(len(going)))
+	return nil
+}
+
+// Keeps left, the note, and counts what is on its way anew.
+func (self *evsQueue) writeLeft(store SidecarStore, left *evsQueueLeft) error {
+	err := func() error {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		return self.writeLeftWithLock(store, left)
+	}()
+	if err == nil {
+		self.changed()
+	}
+	return err
+}
+
+// writeLeft under the queue's lock.
+func (self *evsQueue) writeLeftWithLock(store SidecarStore, left *evsQueueLeft) error {
+	if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
+		return err
+	}
+	return self.countGoingWithLock(store, left)
+}
+
 // Whether record waits for the store with genesis.
 func evsQueueWaitsFor(record *evsQueueRecord, genesis [sha256.Size]byte) bool {
 	return record.State == EvsQueueWaiting && record.Source != nil && record.Source.GenesisSha256 == genesis
@@ -207,7 +246,7 @@ func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]
 		}
 		left.Repos = append(left.Repos, &evsQueueLeftRepo{RepoId: record.RepoId, Name: name, IslandRepoId: NewEvsRepoId()})
 	}
-	return evsCacheWriteJson(store, evsQueueLeftName, left)
+	return self.writeLeftWithLock(store, left)
 }
 
 // Applies the changes noted to the island in use, the store with genesis, and answers whether none is left to apply.
@@ -228,7 +267,12 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, g
 	}
 	if left.GenesisSha256 == genesis {
 		// this device is at that store again, where its changes are delivered as they are
-		return true, store.Remove(evsQueueLeftName)
+		if err := store.Remove(evsQueueLeftName); err != nil {
+			return true, err
+		}
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		return true, self.countGoingWithLock(store, nil)
 	}
 	errs := []error{}
 	for _, repo := range slices.Clone(left.Repos) {
@@ -239,7 +283,7 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, g
 			}
 		}
 		left.Repos = slices.DeleteFunc(left.Repos, func(each *evsQueueLeftRepo) bool { return each == repo })
-		if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
+		if err := self.writeLeft(store, left); err != nil {
 			return false, err
 		}
 	}
@@ -257,7 +301,7 @@ func (self *evsQueue) takeLeftRepo(ctx context.Context, store SidecarStore, left
 			return err
 		}
 		repo.Made = true
-		if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
+		if err := self.writeLeft(store, left); err != nil {
 			return err
 		}
 	}
@@ -266,7 +310,7 @@ func (self *evsQueue) takeLeftRepo(ctx context.Context, store SidecarStore, left
 			return err
 		}
 		repo.GitDone = true
-		if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
+		if err := self.writeLeft(store, left); err != nil {
 			return err
 		}
 	}
