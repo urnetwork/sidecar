@@ -76,6 +76,7 @@ func (self *Sidecar) Enrollment() SidecarEnrollment {
 	return enrollment
 }
 
+// Names the member the sidecar is bound to, and nobody for the zero id.
 func (self *SidecarEnrollment) setMember(memberId Id) {
 	if memberId != (Id{}) {
 		self.MemberId = memberId.String()
