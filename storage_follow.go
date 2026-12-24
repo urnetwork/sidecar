@@ -552,7 +552,7 @@ func (self *Sidecar) noteFollowedMigrations(store StorageStoreRef, held []*Sidec
 	if done != nil {
 		self.endStoreFollowed(store, done)
 	} else if changed {
-		self.StorageChanged()
+		self.storageFollowMoved()
 	}
 	return held
 }
@@ -597,7 +597,13 @@ func (self *Sidecar) endStoreFollowed(store StorageStoreRef, done *SidecarMigrat
 	follow.behind, follow.landed = map[string]bool{}, map[Id]bool{}
 	follow.stateLock.Unlock()
 	self.storeTracker().closeStoresLeft()
-	self.StorageChanged()
+	self.storageFollowMoved()
+}
+
+// The followed move stands elsewhere, or is over: raises the storage event at which a bar is read again. The state that the
+// event carries counts this device's own migrations, so none of its fields says that the holder's moved.
+func (self *Sidecar) storageFollowMoved() {
+	self.storageJobEnded()
 }
 
 // The move this device followed, as its holder said that it ended, while this process runs; false for none.

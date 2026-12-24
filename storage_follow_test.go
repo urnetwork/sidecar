@@ -778,6 +778,50 @@ func TestStorageFollowReadsTheEndFromTheHostedStore(t *testing.T) {
 	}
 }
 
+// The bar of a followed move is read again at a storage event, which each step the holder reports raises, and the end, though
+// no field of this device's own state moves with it. A list that says the same raises none.
+func TestStorageFollowRaisesAnEventAsItsMoveGoesOn(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	store, _ := device.storeFollowed()
+	hosted := StorageStoreRef{Mode: StorageModeHosted}
+	move := &SidecarMigration{
+		MigrationId: NewId(), Whole: true, Source: store, Destination: &hosted, State: SidecarMigrationRunning,
+		Repos: []*SidecarMigrationRepo{{RepoId: NewId()}},
+	}
+	device.noteHeldMigrations([]*SidecarMigration{move}, nil)
+	device.StorageChanged()
+	raised := make(chan struct{}, 8)
+	device.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventStorage {
+			raised <- struct{}{}
+		}
+	})
+	raises := func(what string) {
+		t.Helper()
+		select {
+		case <-raised:
+		case <-time.After(testSocketAwaitTimeout):
+			t.Fatalf("%s raised no event", what)
+		}
+		for 0 < len(raised) {
+			<-raised
+		}
+	}
+	device.noteHeldMigrations([]*SidecarMigration{move.clone()}, nil)
+	if len(raised) != 0 {
+		t.Fatal("a list that says the same raised an event")
+	}
+	step := move.clone()
+	step.Repos[0].Step = SidecarMigrationStepVerified
+	device.noteHeldMigrations([]*SidecarMigration{step}, nil)
+	raises("a repo's step")
+	done := step.clone()
+	done.State = SidecarMigrationDone
+	device.noteHeldMigrations([]*SidecarMigration{done}, nil)
+	raises("the end")
+}
+
 // A holder that takes the ask for its migrations and never answers it is as silent as one that is off: the hosted store is
 // asked in time of its own whether it holds each repo.
 func TestStorageFollowReadsTheEndThoughItsHolderHangs(t *testing.T) {
