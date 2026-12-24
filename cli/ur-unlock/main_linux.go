@@ -53,7 +53,7 @@ const (
 	// The most characters of a site, an account or a device's name that a prompt shows.
 	textMaxCount = 80
 	// The most of what a request does, which holds two names at most.
-	actMaxCount = 260
+	actMaxCount = 400
 
 	polkitName      = "org.freedesktop.PolicyKit1"
 	polkitPath      = "/org/freedesktop/PolicyKit1/Authority"
@@ -100,6 +100,8 @@ var actions = map[string]string{
 
 	"approve_lasting":         "network.ur.unlock.approve-lasting",
 	"approve_lasting_outside": "network.ur.unlock.approve-lasting-outside",
+	"approve_key":             "network.ur.unlock.approve-key",
+	"approve_key_outside":     "network.ur.unlock.approve-key-outside",
 
 	purposeFirstPass:    "network.ur.unlock.first-pass",
 	purposeRecoveryCode: "network.ur.unlock.recovery-code",
@@ -107,7 +109,7 @@ var actions = map[string]string{
 
 // The purposes that are a request's.
 var requestPurposes = map[string]bool{
-	"approve": true, "approve_outside": true, "approve_lasting": true, "approve_lasting_outside": true, "mail_receive": true,
+	"approve": true, "approve_outside": true, "approve_lasting": true, "approve_lasting_outside": true, "approve_key": true, "approve_key_outside": true, "mail_receive": true,
 }
 
 // polkit's answer (CheckAuthorization).

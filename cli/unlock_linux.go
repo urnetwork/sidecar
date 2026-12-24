@@ -85,7 +85,7 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 	case sidecar.PersonUnlockDeviceLink:
 		name, detail = prompt.Device, prompt.DeviceShortId
 	case sidecar.PersonUnlockApprove, sidecar.PersonUnlockApproveOutside, sidecar.PersonUnlockApproveLasting, sidecar.PersonUnlockApproveLastingOutside,
-		sidecar.PersonUnlockMailReceive:
+		sidecar.PersonUnlockApproveKey, sidecar.PersonUnlockApproveKeyOutside, sidecar.PersonUnlockMailReceive:
 		name, detail = prompt.Act, prompt.Code+" "+prompt.Agent
 	case sidecar.PersonUnlockFirstPass:
 		name, detail = "", ""

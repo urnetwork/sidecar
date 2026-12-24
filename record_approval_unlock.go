@@ -89,8 +89,10 @@ type ApprovalUnlockAsk struct {
 	// The addresses' domain of the one request that lasts, a computer's receiving of its person's mail (owner decision
 	// 1152); empty for every other.
 	MailDomain string
-	// Its yes lasts, so that a key held here signs it after the unlock (record_approval_key.go).
-	Key bool
+	// The unlock alone doesn't approve it, and a key held here signs it after the unlock (record_approval_key.go): its
+	// yes lasts, which is Lasts, or this network doesn't take the unlock for it.
+	Key   bool
+	Lasts bool
 
 	waiting *RecordPendingApproval
 }
@@ -204,19 +206,25 @@ func (self *ApprovalApprover) UnlockAsk(ctx context.Context, approvalId Id) (*Ap
 
 // waiting as an unlock would approve it, or why it can't.
 func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPendingApproval, identity *SidecarIdentity, own *AclSidecar) (*ApprovalUnlockAsk, error) {
-	key := false
+	key, lasts := false, false
 	if err := self.unlockTakes(waiting, identity, own); err != nil {
 		if key = self.host == ApprovalHostAppRemote && self.keyTakes(waiting, identity, own) == nil; !key {
 			return nil, err
 		}
+		_, lasts = StandingApprovalKindOf(waiting.Request.Action.Action)
 	}
 	render, calendar, err := self.approvable(ctx, waiting.Request)
 	if err != nil {
 		return nil, err
 	}
 	render.Flagged = waiting.Flagged
+	if render.Kind == SidecarActionDeliveryReview &&
+		self.ForHost(ApprovalHostAppRemote).deliveryBinding(waiting, render, identity, own, ApprovalChannelUnlock) == "" {
+		// a review whose time is over, or whose stored request is not the one it shows, has no card to approve either
+		return nil, ErrApprovalUnshown
+	}
 	act, domain := "", ""
-	if !key {
+	if !lasts {
 		act, domain, err = self.unlockAct(waiting.Request, identity.SidecarId)
 	} else if act = approvalKeyAct(waiting.Request.Action.Action); act == "" {
 		err = ErrApprovalUnshown
@@ -237,6 +245,7 @@ func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPend
 		Outside:    render.Tainted || render.Flagged,
 		MailDomain: domain,
 		Key:        key,
+		Lasts:      lasts,
 		waiting:    waiting,
 	}, nil
 }
@@ -252,7 +261,7 @@ func (self *ApprovalApprover) unlockStill(ctx context.Context, asked *ApprovalUn
 		return nil, err
 	}
 	if now.Review != asked.Review || now.Code != asked.Code || now.Act != asked.Act || now.AgentId != asked.AgentId ||
-		now.Outside != asked.Outside || now.MailDomain != asked.MailDomain || now.Key != asked.Key {
+		now.Outside != asked.Outside || now.MailDomain != asked.MailDomain || now.Key != asked.Key || now.Lasts != asked.Lasts {
 		return nil, ErrApprovalUnlockChanged
 	}
 	return now, nil

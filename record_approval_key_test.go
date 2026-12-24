@@ -11,11 +11,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -99,6 +101,11 @@ func testKeyRepository(t *testing.T, reason GitHostAskReason) *StoredCanonicalAc
 	return testKeyAction(t, action, err)
 }
 
+// An admin turns this network's approvals by a computer's unlock off (evidenceUnlock).
+func testUnlockOff(world *testKeyWorld) {
+	world.states.documentRefuses = true
+}
+
 // The unlock and the key of world's computer at desk, for one request as the app shows it.
 func (self *testKeyWorld) asking(desk *PersonUnlockDesk, presence PresenceProvider) *approvalsUnlockAsking {
 	return &approvalsUnlockAsking{
@@ -137,7 +144,7 @@ func TestAKeyHereApprovesWhatIsListedAndTakenBack(t *testing.T) {
 			`share the program "Morning digest" with anyone who has a URnetwork account at https://xn--bcher-kva.example/abcd2345`},
 		{schedule, StandingApprovalProgramSchedule,
 			`let the program "Morning digest" run by itself on Laptop, "weekly mon,tue,wed,thu,fri 07:00", for up to $2.00 a run and $40.00 a month, ` +
-				`where it may send mail, write to calendars and use connected services without asking`},
+				`where it may send mail, write to calendars, use connected services and send requests to websites without asking`},
 		{testKeyRepository(t, GitHostAskFirst), StandingApprovalRepository, "let all your agents read the git repository code.example/acme/app"},
 		{testKeyRepository(t, GitHostAskCloud), StandingApprovalRepository, "let agents on your cloud computers read the git repository code.example/acme/app"},
 	} {
@@ -148,11 +155,11 @@ func TestAKeyHereApprovesWhatIsListedAndTakenBack(t *testing.T) {
 		request := world.put(world.hostId, test.action, "a synthetic request")
 		item := world.listed(world.remote, request.ApprovalId())
 		if item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE || !slices.Equal(item.Decisions, []string{SidecarDecisionApprove, SidecarDecisionDeny}) ||
-			item.Review == "" || item.Code == "" || item.UnlockRefused != "" || item.Instead != nil {
+			item.Review == "" || item.Code == "" || item.UnlockRefused != ApprovalsUnlockNotSingle || item.Instead != nil {
 			t.Fatalf("%s: listed as %+v", test.act, item)
 		}
 		asked, err := world.remote.UnlockAsk(t.Context(), request.ApprovalId())
-		if err != nil || !asked.Key || asked.Act != test.act || asked.Review != item.Review || asked.Code != item.Code {
+		if err != nil || !asked.Key || !asked.Lasts || asked.Act != test.act || asked.Review != item.Review || asked.Code != item.Code {
 			t.Fatalf("the prompt says %+v, %v, want %q", asked, err, test.act)
 		}
 
@@ -173,7 +180,7 @@ func TestAKeyHereApprovesWhatIsListedAndTakenBack(t *testing.T) {
 			t.Fatalf("%s: %d decisions and %d signatures before a person said anything", test.act, world.decisionCount(), world.key.assertCountNow())
 		}
 
-		if err := world.remote.ApproveKeyed(t.Context(), asked, check); err != nil {
+		if err := world.remote.ApproveKeyed(t.Context(), asked, nil, check); err != nil {
 			t.Fatalf("%s: %v", test.act, err)
 		}
 		if world.decisionCount() != 1 || world.key.assertCountNow() != 1 {
@@ -191,9 +198,9 @@ func TestAKeyHereApprovesWhatIsListedAndTakenBack(t *testing.T) {
 	}
 }
 
-// What a key here doesn't approve, and what the app's list says of it: everything else that lasts, a computer without the
-// key, a policy that takes none and a request that names no count or an earlier try. An act that is over once it ran stays
-// the unlock's.
+// What a key here doesn't approve, and what the app's list says of it: everything else that lasts, as long as a session or
+// the mail receiver too, a computer without the key, a policy that takes none or wants more people. An act that is over
+// once it ran stays the unlock's where the policy takes it.
 func TestAKeyHereApprovesNothingElse(t *testing.T) {
 	listen := func(world *testKeyWorld) *StoredCanonicalAction {
 		return testMailListenAction(t, world.hostId, func(action *protocol.CanonicalAction) { action.GrantDst = []string{"sock:tls/443/blog"} })
@@ -226,6 +233,17 @@ func TestAKeyHereApprovesNothingElse(t *testing.T) {
 			world.states.rule.evidence = []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalChannelUnlock}
 		}},
 		{name: "a policy nobody read", action: repository, reason: ApprovalsUnlockNotSingle, edit: func(world *testKeyWorld) { world.statesErr = errors.New("no policy reads") }},
+		{name: "a repository for one session where the unlock is off", reason: ApprovalsUnlockPolicy, edit: testUnlockOff,
+			action: func(world *testKeyWorld) *StoredCanonicalAction { return testKeyRepository(t, GitHostAskAgain) }},
+		{name: "this computer's mail where the unlock is off", reason: ApprovalsUnlockPolicy, edit: testUnlockOff,
+			action: func(world *testKeyWorld) *StoredCanonicalAction { return testMailListenAction(t, world.hostId, nil) }},
+		{name: "one act that two people approve", reason: ApprovalsUnlockPolicy, edit: func(world *testKeyWorld) { testUnlockOff(world); world.states.rule.count = 2 },
+			action: func(world *testKeyWorld) *StoredCanonicalAction { return testApproverDnsSet(t, "192.0.2.7") }},
+		{name: "one act that an admin approves", reason: ApprovalsUnlockPolicy, edit: func(world *testKeyWorld) { testUnlockOff(world); world.states.rule.adminNeeded = true },
+			action: func(world *testKeyWorld) *StoredCanonicalAction { return testApproverDnsSet(t, "192.0.2.7") }},
+		{name: "one act where the policy takes neither", reason: ApprovalsUnlockPolicy, edit: func(world *testKeyWorld) {
+			world.states.rule.evidence = []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE}
+		}, action: func(world *testKeyWorld) *StoredCanonicalAction { return testApproverDnsSet(t, "192.0.2.7") }},
 		{name: "somebody else is asked", action: repository, reason: ApprovalsUnlockNotOwn,
 			request: func(request *protocol.ApprovalRequest) { request.Approvers = [][]byte{NewId().Bytes()} }},
 	} {
@@ -248,7 +266,7 @@ func TestAKeyHereApprovesNothingElse(t *testing.T) {
 				t.Errorf("%s: %+v, %v", test.name, asked, err)
 			}
 			check := func(message []byte) (*bridge.WebAuthnEvidence, error) { return nil, errors.New("asked") }
-			if err := world.remote.ApproveKeyed(t.Context(), asked, check); !errors.Is(err, ErrSidecarApprovalDecision) {
+			if err := world.remote.ApproveKeyed(t.Context(), asked, nil, check); !errors.Is(err, ErrSidecarApprovalDecision) {
 				t.Errorf("%s by a key: %v", test.name, err)
 			}
 		} else if err == nil {
@@ -311,7 +329,7 @@ func TestAKeyIsAskedRightAfterTheUnlockAndNeverWithoutIt(t *testing.T) {
 		self, shown := start(t, nil)
 		words := shown.Words()
 		if shown.Purpose != PersonUnlockApproveLasting || !strings.Contains(words, "let all your agents read the git repository code.example/acme/app") ||
-			!strings.Contains(words, "(request "+shown.Code+")") || !strings.Contains(words, "This lasts until you take it back in the app") {
+			!strings.Contains(words, "(request "+shown.Code+")") || !strings.Contains(words, "Your key approves this, and it lasts until you take it back in the app") {
 			t.Errorf("the prompt: %s", words)
 		}
 		shown.answer <- nil
@@ -358,6 +376,102 @@ func TestAKeyIsAskedRightAfterTheUnlockAndNeverWithoutIt(t *testing.T) {
 		shown.answer <- nil
 		end(t, self, PersonUnlockEnded, 0)
 	})
+}
+
+// Where an admin turned the unlock off, or left it out of the proofs, the key approves one act (owner decision 1288): the
+// list says that it is the key and why, and so does the prompt, which comes before the key as for every other. Where the
+// policy takes the unlock, no key is asked.
+func TestAKeyApprovesOneActWhereTheUnlockIsOff(t *testing.T) {
+	for name, test := range map[string]struct {
+		edit    func(world *testKeyWorld)
+		tainted bool
+		purpose PersonUnlockPurpose
+	}{
+		"turned off": {edit: testUnlockOff, purpose: PersonUnlockApproveKey},
+		"left out": {purpose: PersonUnlockApproveKeyOutside, tainted: true, edit: func(world *testKeyWorld) {
+			world.states.rule.evidence = []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE}
+		}},
+	} {
+		world := newTestKeyWorld(t)
+		request := world.putEdited(world.hostId, testApproverDnsSet(t, "192.0.2.7"), func(request *protocol.ApprovalRequest) { request.Tainted = test.tainted })
+		if item := world.listed(world.remote, request.ApprovalId()); item.Channel != ApprovalChannelUnlock || item.UnlockRefused != "" {
+			t.Fatalf("%s: with the unlock on it is listed as %+v", name, item)
+		}
+		test.edit(world)
+		item := world.listed(world.remote, request.ApprovalId())
+		if item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE || !slices.Contains(item.Decisions, SidecarDecisionApprove) ||
+			item.Review == "" || item.Code == "" || item.UnlockRefused != ApprovalsUnlockPolicy || item.Instead != nil {
+			t.Fatalf("%s: listed as %+v", name, item)
+		}
+		unlock, answers := &testPersonUnlock{prompts: make(chan *testPersonPrompt, 16)}, make(chan testApprovalsUnlockAnswer, 1)
+		asking, params := world.asking(NewPersonUnlockDesk(unlock, nil, nil), world.key), world.paramsOf(request.ApprovalId())
+		go func() {
+			reply, err := asking.approve(t.Context(), params)
+			answers <- testApprovalsUnlockAnswer{reply: reply, err: err}
+		}()
+		select {
+		case shown := <-unlock.prompts:
+			words := shown.Words()
+			if shown.Purpose != test.purpose || !strings.Contains(words, "(request "+item.Code+")") ||
+				!strings.Contains(words, "Your key approves this: your network takes no approval by this computer's unlock alone") ||
+				strings.Contains(words, "lasts") || test.tainted != strings.Contains(words, "The agent had read content from outside") {
+				t.Errorf("%s: the prompt: %s", name, words)
+			}
+			if world.key.assertCountNow() != 0 || world.decisionCount() != 0 {
+				t.Fatalf("%s: the key was asked beside the unlock", name)
+			}
+			shown.answer <- nil
+		case answer := <-answers:
+			t.Fatalf("%s: no prompt: %+v, %v", name, answer.reply, answer.err)
+		}
+		if answer := <-answers; answer.err != nil || !answer.reply.Approved || world.decisionCount() != 1 || world.key.assertCountNow() != 1 {
+			t.Fatalf("%s: %+v, %v with %d decisions and %d signatures", name, answer.reply, answer.err, world.decisionCount(), world.key.assertCountNow())
+		}
+		decision, err := ParseStoredApprovalDecision(world.log.decisions[0])
+		if err != nil || decision.Decision.GetChannel() != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE) {
+			t.Errorf("%s: the decision %+v, %v", name, decision, err)
+		}
+	}
+}
+
+// The prompt's words read as the whole list of what a schedule may do outside this computer without a question, so each
+// field of its scope has some, and a field nobody wrote words for fails here.
+func TestTheWordsNameAllThatAScheduleReaches(t *testing.T) {
+	scope := reflect.TypeFor[ProgramStandingScope]()
+	said := map[string]string{}
+	for i := range scope.NumField() {
+		standing := testStandingApproval()
+		standing.Scope = ProgramStandingScope{}
+		field := reflect.ValueOf(&standing.Scope).Elem().Field(i)
+		if field.Kind() != reflect.Slice {
+			t.Fatalf("%s is no list: write its words and its case here", scope.Field(i).Name)
+		}
+		field.Set(reflect.MakeSlice(field.Type(), 1, 1))
+		may := approvalKeyReach(standing)
+		if len(may) != 1 {
+			t.Errorf("a schedule with %s alone reaches %q", scope.Field(i).Name, may)
+			continue
+		}
+		said[scope.Field(i).Name] = may[0]
+	}
+	if said["MailRecipients"] != said["MailDomains"] || said["FetchHosts"] == said["Connections"] || said["GitRepositories"] == said["FinishThreads"] {
+		t.Errorf("the words %q", said)
+	}
+	bare := testStandingApproval()
+	bare.Scope = ProgramStandingScope{}
+	if may := approvalKeyReach(bare); len(may) != 0 {
+		t.Errorf("a schedule that reaches nothing: %q", may)
+	}
+	bare.Agents[0].Model = "anthropickey-model-a"
+	if may := approvalKeyReach(bare); !slices.Equal(may, []string{"spend from your own provider keys"}) {
+		t.Errorf("a schedule on the person's own provider key: %q", may)
+	}
+	fetching := testStandingApproval()
+	fetching.Scope = ProgramStandingScope{FetchHosts: []string{"status.example.com"}}
+	action, err := NewProgramScheduleAction(fetching, nil)
+	if act := approvalKeyAct(testKeyAction(t, action, err).Action); !strings.HasSuffix(act, ", where it may send requests to websites without asking") {
+		t.Errorf("the prompt says %q", act)
+	}
 }
 
 // A key whose own prompt shows the words is the only prompt, and it shows them.
@@ -407,8 +521,13 @@ func TestAKeyApprovesNoWordsThatAPromptWouldCut(t *testing.T) {
 		t.Errorf("the Linux prompt shows another count of characters than %d", approvalKeyActMaxCount)
 	}
 	standing := testStandingApproval()
-	standing.Schedule.Name, standing.Schedule.RunnerName = strings.Repeat("a long name ", 20), strings.Repeat("another one ", 20)
+	standing.Schedule.Name, standing.Schedule.RunnerName = strings.Repeat("a long name ", 20)+"end", strings.Repeat("another one ", 20)+"end"
+	standing.Scope.GitRepositories = []string{"code.example/acme/app"}
+	standing.Agents[0].Model = "anthropickey-model-a"
 	action, err := NewProgramScheduleAction(standing, nil)
+	if count := utf8.RuneCountInString(approvalKeyWords(testKeyAction(t, action, err).Action)); count <= approvalKeyActMaxCount {
+		t.Fatalf("%d characters, which a prompt shows whole", count)
+	}
 	testKeyAction(t, action, err)
 	if act := approvalKeyAct(action.Action); act != "" {
 		t.Fatalf("%d characters: %s", len(act), act)

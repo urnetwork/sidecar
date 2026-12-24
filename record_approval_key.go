@@ -1,18 +1,24 @@
 //go:build !ios_extension
 
 // What a person approves in a desktop app with a presence key held on this computer (§16.6, D-SDK-9; owner decisions 1272,
-// 1277): a request of this computer's own whose yes lasts, which its unlock never approves (approval_unlock.go). The
-// decision is channel presence's, as the key's countersignature makes it, and no gate reads it otherwise than one that ur's
-// terminal or a phone made.
+// 1277, 1288): a request of this computer's own that its unlock alone doesn't approve (approval_unlock.go). The decision is
+// channel presence's, as the key's countersignature makes it, and no gate reads it otherwise than one that ur's terminal or
+// a phone made.
 //
-//	what      an action that is listed on every device with a way to take it back (StandingApprovalKindOf), for one use,
-//	          where the governing rule takes presence, and only where a key that this device registered for its member is
-//	          held here now. Everything else that lasts is another device's: templates, access, shares with a network
-//	order     the computer's unlock first, whose prompt says what is approved and the code the app shows, then the key,
-//	          whose own prompt says neither on Windows and Linux. Both belong to one call for one request
-//	          (approvals_unlock.go), and nothing is kept between them that another call could use. The app never asks for
-//	          the key itself, and its word alone approves nothing (ApprovalApprover.Decide). Where the key's own prompt
-//	          shows the words (PresenceWordsProvider), it is the only one
+//	what      only where the governing rule takes presence, a key that this device registered for its member is held here
+//	          now, and the request asks for one use:
+//	            lasting   an action that is listed on every device with a way to take it back (StandingApprovalKindOf)
+//	            single    an act that is over once it ran and that the unlock would approve, where the network's policy
+//	                      takes no unlock for it: an admin turned it off (evidenceUnlock) or left it out of the proofs
+//	          Everything else is another device's: templates, access, shares with a network, a repository for one session,
+//	          the computer's own mail listen, a rule that wants more people
+//	order     the computer's unlock first, whose prompt says what is approved, the code the app shows and that it is the
+//	          key that approves it, then the key, whose own prompt says none of it on Windows and Linux. Both belong to one
+//	          call for one request (approvals_unlock.go), and nothing is kept between them that another call could use.
+//	          The app never asks for the key itself, and its word alone approves nothing (ApprovalApprover.Decide). Where
+//	          the key's own prompt shows the words (PresenceWordsProvider), it is the only one
+//	said      the app's list gives the request channel presence and why the unlock doesn't approve it (UnlockRefused), so
+//	          that nobody takes the key for the unlock that an admin turned off
 //	sign      the request is read again before the key signs and again before the decision is filed: a prompt may stand
 //	          for minutes
 //
@@ -54,7 +60,8 @@ func (self *ApprovalApprover) keyTakes(waiting *RecordPendingApproval, identity 
 	if recordIdOf(request.Request.GetRequesterSidecarId()) != identity.SidecarId || !approvalRequestNames(request, own.MemberId) {
 		return ErrApprovalUnlockNotOwn
 	}
-	if _, ok := StandingApprovalKindOf(request.Action.Action); !ok || request.Request.GetEarlier() != nil {
+	_, lasts := StandingApprovalKindOf(request.Action.Action)
+	if !lasts && !approvalKeySingle(request.Action, identity.SidecarId) || request.Request.GetEarlier() != nil {
 		return ErrApprovalKeyNotListed
 	}
 	if uses, named := request.Uses(); !named || uses != 1 {
@@ -77,12 +84,36 @@ func (self *ApprovalApprover) keyTakes(waiting *RecordPendingApproval, identity 
 	if !slices.Contains(rule.Evidence(), protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE) {
 		return ErrApprovalUnlockPolicy
 	}
+	if lasts {
+		return nil
+	}
+	if 1 < rule.ApproverCount() || !rule.AdminClauseMet([]Id{own.MemberId}) {
+		return ErrApprovalUnlockPolicy
+	}
+	if spendUnlockEvidence(states, request.Action, rule) {
+		// no way around the unlock where the unlock approves
+		return ErrApprovalTakesUnlock
+	}
 	return nil
 }
 
+// Whether action is over once it ran, and one that this computer's unlock approves where the policy takes it. What lasts
+// as long as a session, a run or the mail receiver isn't.
+func approvalKeySingle(action *StoredCanonicalAction, requester Id) bool {
+	if approvalUnlockTakes(action, requester) != nil {
+		return false
+	}
+	switch SidecarActionKind(action.Action.GetKind()) {
+	case SidecarActionListen, SidecarActionGitRepositoryUse:
+		return false
+	}
+	return true
+}
+
 // Signs and files the approval that the unlock and then the key stand for, on what asked says and nothing else. The caller
-// has the person's unlock for asked, just now, or check's own prompt shows its words. check asks the key once.
-func (self *ApprovalApprover) ApproveKeyed(ctx context.Context, asked *ApprovalUnlockAsk, check SidecarPresenceCheck) error {
+// has the person's unlock for asked, just now, or check's own prompt shows its words. check asks the key once. selected is
+// ApproveUnlocked's.
+func (self *ApprovalApprover) ApproveKeyed(ctx context.Context, asked *ApprovalUnlockAsk, selected []uint32, check SidecarPresenceCheck) error {
 	if asked == nil || asked.waiting == nil || !asked.Key || check == nil {
 		return ErrSidecarApprovalDecision
 	}
@@ -99,8 +130,12 @@ func (self *ApprovalApprover) ApproveKeyed(ctx context.Context, asked *ApprovalU
 	if err != nil {
 		return err
 	}
+	selected, err = approvalDecisionSelected(now.waiting.Request, &SidecarRequestDecision{Decision: SidecarDecisionApprove, Selected: selected})
+	if err != nil {
+		return err
+	}
 	body, err := approvalDecisionBody(now.waiting.Request, pin, own.MemberId, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE,
-		protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, uses, nil)
+		protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, uses, selected)
 	if err != nil {
 		return err
 	}
@@ -132,7 +167,7 @@ func (self *ApprovalApprover) ApproveKeyed(ctx context.Context, asked *ApprovalU
 
 // The longest words of a lasting act, in characters: what the Linux prompt shows (cli/ur-unlock's actMaxCount), which cuts
 // longer ones at their end.
-const approvalKeyActMaxCount = 260
+const approvalKeyActMaxCount = 400
 
 // What action lets happen from now on and to what, for the prompt: from the action's own fields, as approvalUnlockAct
 // builds the words of an act that is over once it ran. Empty for an action whose words nobody wrote, or whose words a
@@ -178,21 +213,7 @@ func approvalKeyWords(action *protocol.CanonicalAction) string {
 		if template := standing.Template; template != nil {
 			act += ", with the template " + name(template.Id) + " in the repository " + name(template.Repository)
 		}
-		may := []string{}
-		for _, reach := range []struct {
-			count int
-			words string
-		}{
-			{len(standing.Scope.MailRecipients) + len(standing.Scope.MailDomains), "send mail"},
-			{len(standing.Scope.Calendars), "write to calendars"},
-			{len(standing.Scope.Connections), "use connected services"},
-			{len(standing.Scope.FinishThreads), "finish work in repositories"},
-		} {
-			if 0 < reach.count {
-				may = append(may, reach.words)
-			}
-		}
-		if len(may) != 0 {
+		if may := approvalKeyReach(standing); len(may) != 0 {
 			last := may[len(may)-1]
 			if 1 < len(may) {
 				last = strings.Join(may[:len(may)-1], ", ") + " and " + last
@@ -217,4 +238,30 @@ func approvalKeyWords(action *protocol.CanonicalAction) string {
 		}
 	}
 	return ""
+}
+
+// Everything that standing lets its program do outside this computer without a question, a few words for each: the whole
+// list, since the prompt's words read as one. TestTheWordsNameAllThatAScheduleReaches holds it to every field.
+func approvalKeyReach(standing *ProgramStandingApproval) []string {
+	scope, may := &standing.Scope, []string{}
+	for _, reach := range []struct {
+		count int
+		words string
+	}{
+		{len(scope.MailRecipients) + len(scope.MailDomains), "send mail"},
+		{len(scope.Calendars), "write to calendars"},
+		{len(scope.Connections), "use connected services"},
+		{len(scope.FetchHosts), "send requests to websites"},
+		{len(scope.GitRepositories), "read outside git repositories"},
+		{len(scope.FinishThreads), "finish work in repositories"},
+	} {
+		if 0 < reach.count {
+			may = append(may, reach.words)
+		}
+	}
+	if slices.ContainsFunc(standing.Agents, func(agent *ProgramStandingAgent) bool { return programKeyModel(agent.Model) }) {
+		// beside the budget, which the network's money alone counts against
+		may = append(may, "spend from your own provider keys")
+	}
+	return may
 }

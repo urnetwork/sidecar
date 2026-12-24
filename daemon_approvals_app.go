@@ -77,14 +77,16 @@ type DaemonApprovalsAppItem struct {
 	Page *ApprovalPage `json:"page,omitempty"`
 	// Why this device shows it refused; empty for none.
 	Refused string `json:"refused,omitempty"`
-	// device where the app may sign it, unlock where approvals.unlock approves it; empty where the app signs none.
+	// device where the app may sign it, unlock where approvals.unlock approves it, presence where approvals.unlock does with
+	// a key held here after the unlock; empty where the app signs none.
 	Channel string `json:"channel,omitempty"`
-	// On channel unlock, what approvals.unlock takes back, and the code that its prompt shows too, for the person to
-	// compare.
+	// On channels unlock and presence, what approvals.unlock takes back, and the code that its prompt shows too, for the
+	// person to compare.
 	Review string `json:"review,omitempty"`
 	Code   string `json:"code,omitempty"`
-	// For this computer's own request that no unlock approves: why not, for the page to say before anybody tries, and what
-	// approves it instead, device (another device of the person's) and presence (a key of theirs).
+	// For this computer's own request that its unlock doesn't approve: why not, for the page to say before anybody tries.
+	// On channel presence the page says with it that the person's key approves this one, not the unlock. On no channel
+	// instead says what does: device (another device of the person's) and presence (a key of theirs).
 	UnlockRefused PersonUnlockReason `json:"unlock_refused,omitempty"`
 	Instead       []string           `json:"instead,omitempty"`
 	// What the app may answer: approve and deny, deny alone, or none.

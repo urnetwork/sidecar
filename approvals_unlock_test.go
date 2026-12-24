@@ -31,7 +31,7 @@ func testAppUnlock(ctx context.Context, core *Sidecar, approver *testUnlockAppro
 	answers := make(chan testApprovalsUnlockAnswer, 1)
 	params := &DaemonApprovalsUnlockParams{ApprovalId: approver.asked.ApprovalId, Review: approver.asked.Review}
 	go func() {
-		reply, err := core.approveWithUnlock(ctx, approver, desk, params)
+		reply, err := core.approveWithUnlock(ctx, approver, desk, nil, params)
 		answers <- testApprovalsUnlockAnswer{reply: reply, err: err}
 	}()
 	return answers

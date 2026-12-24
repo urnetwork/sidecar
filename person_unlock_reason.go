@@ -106,9 +106,6 @@ func approvalsUnlockReason(err error) (PersonUnlockReason, bool) {
 		return ApprovalsUnlockNotOwn, true
 	case errors.Is(err, ErrApprovalUnlockLasting):
 		return ApprovalsUnlockNotSingle, true
-	case errors.Is(err, ErrPresenceNoKey), errors.Is(err, ErrPresenceUnavailable):
-		// a key that was held when the request was read
-		return PersonUnlockChanged, true
 	case errors.Is(err, ErrApprovalUnlockPolicy):
 		return ApprovalsUnlockPolicy, true
 	case errors.Is(err, ErrApprovalUnshown), errors.Is(err, ErrApprovalDetailSealed), errors.Is(err, ErrApprovalListenName),

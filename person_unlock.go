@@ -52,6 +52,10 @@ const (
 	// and the same for an agent that had read content from outside.
 	PersonUnlockApproveLasting        PersonUnlockPurpose = "approve_lasting"
 	PersonUnlockApproveLastingOutside PersonUnlockPurpose = "approve_lasting_outside"
+	// One act that a key held here then signs, since the network's policy takes no unlock for it (owner decision 1288), and
+	// the same for an agent that had read content from outside.
+	PersonUnlockApproveKey        PersonUnlockPurpose = "approve_key"
+	PersonUnlockApproveKeyOutside PersonUnlockPurpose = "approve_key_outside"
 	// The one request that lasts: this computer receives its person's mail until they turn it off (owner decision 1152).
 	PersonUnlockMailReceive PersonUnlockPurpose = "mail_receive"
 	// The first pass over all of ur's keys on this computer (owner decision 1178).
@@ -85,7 +89,8 @@ type PersonUnlockPrompt struct {
 // Whether the prompt is for a request, which takes Act and Code.
 func (self *PersonUnlockPrompt) request() bool {
 	switch self.Purpose {
-	case PersonUnlockApprove, PersonUnlockApproveOutside, PersonUnlockApproveLasting, PersonUnlockApproveLastingOutside, PersonUnlockMailReceive:
+	case PersonUnlockApprove, PersonUnlockApproveOutside, PersonUnlockApproveLasting, PersonUnlockApproveLastingOutside,
+		PersonUnlockApproveKey, PersonUnlockApproveKeyOutside, PersonUnlockMailReceive:
 		return true
 	}
 	return false
@@ -140,9 +145,13 @@ func (self *PersonUnlockPrompt) Words() string {
 		case PersonUnlockApproveOutside:
 			return "approve: " + request + ". The agent had read content from outside"
 		case PersonUnlockApproveLasting:
-			return "approve: " + request + ". This lasts until you take it back in the app"
+			return "approve: " + request + ". Your key approves this, and it lasts until you take it back in the app"
 		case PersonUnlockApproveLastingOutside:
-			return "approve: " + request + ". This lasts until you take it back in the app. The agent had read content from outside"
+			return "approve: " + request + ". Your key approves this, and it lasts until you take it back in the app. The agent had read content from outside"
+		case PersonUnlockApproveKey:
+			return "approve: " + request + ". Your key approves this: your network takes no approval by this computer's unlock alone"
+		case PersonUnlockApproveKeyOutside:
+			return "approve: " + request + ". Your key approves this: your network takes no approval by this computer's unlock alone. The agent had read content from outside"
 		}
 		return "approve: " + request
 	}

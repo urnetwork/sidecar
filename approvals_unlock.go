@@ -12,7 +12,8 @@
 //	          are made here: what is done and to what, which agent asks, and the code the app shows
 //	then      once the person unlocked, it is all read and compared once more, and signed over the stored bytes
 //	          (ApproveUnlocked). One unlock is one approval of one request: nothing is kept that a later call could use
-//	a key     a request whose yes lasts, where a key held here approves it (record_approval_key.go; owner decision 1272):
+//	a key     a request whose yes lasts, or one act where the network's policy takes no unlock, and a key held here
+//	          approves it (record_approval_key.go; owner decisions 1272, 1277, 1288):
 //	          in the same call the key is asked for right after the unlock, and never without it (ApproveKeyed). A key
 //	          whose own prompt shows the words is asked alone. Both are prompts of the one desk
 //	an end    a page that closes, a lock, a sign-out and the Sidecar's end take the prompt back
@@ -23,6 +24,7 @@ package sidecar
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -35,7 +37,7 @@ const approvalsUnlockNameTimeout = 2 * time.Second
 type DaemonApprovalsUnlockClient interface {
 	UnlockAsk(ctx context.Context, approvalId Id) (*ApprovalUnlockAsk, error)
 	ApproveUnlocked(ctx context.Context, asked *ApprovalUnlockAsk, selected []uint32) error
-	ApproveKeyed(ctx context.Context, asked *ApprovalUnlockAsk, check SidecarPresenceCheck) error
+	ApproveKeyed(ctx context.Context, asked *ApprovalUnlockAsk, selected []uint32, check SidecarPresenceCheck) error
 }
 
 var _ DaemonApprovalsUnlockClient = (*ApprovalApprover)(nil)
@@ -152,7 +154,7 @@ func (self *approvalsUnlockAsking) unlocked(ctx context.Context, params *DaemonA
 		// an empty list stays one, which is refused and never read as every event
 		selected = append([]uint32{}, *params.Selected...)
 	}
-	if asked.Key && (self.key == nil || selected != nil) {
+	if asked.Key && self.key == nil {
 		return ErrApprovalsUnlockInvalid
 	}
 	prompt := self.prompt(ctx, asked)
@@ -166,7 +168,7 @@ func (self *approvalsUnlockAsking) unlocked(ctx context.Context, params *DaemonA
 		}
 	}
 	if asked.Key {
-		err = self.approver.ApproveKeyed(ctx, asked, self.keyCheck(ctx, prompt))
+		err = self.approver.ApproveKeyed(ctx, asked, selected, self.keyCheck(ctx, prompt))
 	} else {
 		err = self.approver.ApproveUnlocked(ctx, asked, selected)
 	}
@@ -185,6 +187,10 @@ func (self *approvalsUnlockAsking) keyCheck(ctx context.Context, prompt *PersonU
 		var evidence *bridge.WebAuthnEvidence
 		if err := self.desk.askBy(ctx, prompt, personUnlockFunc(func(ctx context.Context, prompt *PersonUnlockPrompt) (err error) {
 			evidence, err = self.key.assert(ctx, message, prompt.Words())
+			if errors.Is(err, ErrPresenceNoKey) || errors.Is(err, ErrPresenceUnavailable) {
+				// the key was held when the request was read
+				return &PersonUnlockRefusal{Reason: PersonUnlockChanged}
+			}
 			return err
 		})); err != nil {
 			return nil, err
@@ -202,10 +208,14 @@ func (self *approvalsUnlockAsking) prompt(ctx context.Context, asked *ApprovalUn
 	switch {
 	case asked.MailDomain != "":
 		prompt.Purpose = PersonUnlockMailReceive
-	case asked.Key && asked.Outside:
+	case asked.Lasts && asked.Outside:
 		prompt.Purpose = PersonUnlockApproveLastingOutside
-	case asked.Key:
+	case asked.Lasts:
 		prompt.Purpose = PersonUnlockApproveLasting
+	case asked.Key && asked.Outside:
+		prompt.Purpose = PersonUnlockApproveKeyOutside
+	case asked.Key:
+		prompt.Purpose = PersonUnlockApproveKey
 	case asked.Outside:
 		prompt.Purpose = PersonUnlockApproveOutside
 	}

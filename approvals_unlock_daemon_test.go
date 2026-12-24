@@ -46,7 +46,7 @@ func (self *testUnlockApprover) UnlockAsk(ctx context.Context, approvalId Id) (*
 }
 
 // No request of this approver's is a key's; record_approval_key_test.go has the approver's own.
-func (self *testUnlockApprover) ApproveKeyed(ctx context.Context, asked *ApprovalUnlockAsk, check SidecarPresenceCheck) error {
+func (self *testUnlockApprover) ApproveKeyed(ctx context.Context, asked *ApprovalUnlockAsk, selected []uint32, check SidecarPresenceCheck) error {
 	return ErrApprovalKeyNone
 }
 

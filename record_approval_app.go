@@ -13,10 +13,11 @@
 //	  app remote  a desktop app in remote mode, over its daemon's app methods (daemon_approvals_app.go): other sidecars'
 //	              requests by device, after the app's confirmation; the daemon's own by unlock, which ur daemon asks
 //	              the person at the computer for itself, one act at a time and never on the app's word (owner
-//	              decision 1151; record_approval_unlock.go). One whose yes lasts, is listed on every device and can be
-//	              taken back takes presence where a key is held here, which the core asks for after the unlock (owner
-//	              decisions 1272, 1277; record_approval_key.go). Any other it lists for the person to withdraw, or to
-//	              approve on another device (D-SDK-9)
+//	              decision 1151; record_approval_unlock.go). Two kinds take presence where a key is held here, which the
+//	              core asks for after the unlock (record_approval_key.go): one whose yes lasts, is listed on every
+//	              device and can be taken back (owner decisions 1272, 1277), and one act where the network's policy
+//	              takes no unlock (owner decision 1288). Any other it lists for the person to withdraw, or to approve
+//	              on another device (D-SDK-9)
 //	  nothing     a page Worker, quick burner, tagged, ephemeral or cloud sidecar: no host of it signs, as the
 //	              approver's standing refuses every device that is not approval-capable (D-MCP-14)
 //	templates   an app's Decide carries no uses (§18.5), and a template's approval takes 2 or more (D-MCP-11): the

@@ -75,7 +75,10 @@ func startTestRecoveryDaemon(t *testing.T, core *Sidecar, edit func(settings *Da
 			t.Fatal(err)
 		}
 	}
-	if err := started.daemon.AddSidecar(core.currentIdentity().NetworkId, core); err != nil {
+	// as every device a daemon hosts: without its network it keeps no runs, and the guard takes each caller for an agent's
+	networkId := core.currentIdentity().NetworkId
+	core.networkId = &networkId
+	if err := started.daemon.AddSidecar(networkId, core); err != nil {
 		t.Fatal(err)
 	}
 	return started

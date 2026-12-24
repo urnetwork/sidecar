@@ -140,12 +140,14 @@ type SidecarRequestItem struct {
 	// The channel this device signs it on: device, or for its own request presence or unlock; unspecified where it signs
 	// none.
 	Channel protocol.ApprovalChannel
-	// Where Channel is unlock, what an unlock approves (ApprovalUnlockAsk): the review the app gives back, and the code
-	// the person finds in the prompt. Empty for every other.
+	// Where Channel is unlock, or presence for this computer's own in a desktop app, what the unlock's prompt approves
+	// (ApprovalUnlockAsk): the review the app gives back, and the code the person finds in the prompt. Empty for every other.
 	Review string
 	Code   string
-	// For this computer's own request that its app can only withdraw: why the computer's unlock approves it not, said before
-	// anybody tries, and what the network's rule takes in its place, device and presence. Empty for every other.
+	// For this computer's own request that the computer's unlock doesn't approve in its app: why not, said before anybody
+	// tries. Where a key held here approves it (Channel presence) that is all, for the app to say that it is the key which
+	// does; where nothing here does, Instead is what the network's rule takes in its place, device and presence. Empty for
+	// every other.
 	UnlockRefused PersonUnlockReason
 	Instead       []string
 	// approve and deny where this device may answer, empty where it may not.
@@ -540,8 +542,14 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 				item.Channel, item.Decisions = protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED, []string{SidecarDecisionDeny}
 			}
 		}
-		if self.host == ApprovalHostAppRemote && item.Channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED && render.RequesterSidecarId == identity.SidecarId {
-			item.UnlockRefused, item.Instead = self.unlockRefused(ctx, waiting, identity, own)
+		if self.host == ApprovalHostAppRemote && render.RequesterSidecarId == identity.SidecarId {
+			switch {
+			case item.Channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED:
+				item.UnlockRefused, item.Instead = self.unlockRefused(ctx, waiting, identity, own)
+			case self.asksKey(item.Channel):
+				// for the app to say that it is the key that approves this, and why the unlock doesn't
+				item.UnlockRefused, _ = approvalsUnlockReason(self.unlockTakes(waiting, identity, own))
+			}
 		}
 		if render.Kind == SidecarActionDeliveryReview && approvalHostApp(self.host) && item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED {
 			if counts[item.ApprovalId] == 1 && detailErr == nil && nameErr == nil && len(item.Decisions) != 0 {
@@ -614,7 +622,8 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 		// this computer's own request, which its person withdraws with no unlock
 		switch {
 		case decision.Decision == SidecarDecisionDeny && decision.Selected == nil:
-			return self.Cancel(ctx, approvalId, origin)
+			// in the log it was shown from, as a decision is filed
+			return self.cancelIn(ctx, approvalId, []Id{waiting.LogId})
 		case asks:
 			// also where a key does: no caller brings its signature here
 			return ErrApprovalTakesUnlock
@@ -766,11 +775,17 @@ func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin 
 	if _, _, _, err := self.standing(); err != nil {
 		return err
 	}
-	storedSigned, err := self.sidecar.signApprovalCancel(approvalId)
+	logIds, err := self.log.approvalLogs()
 	if err != nil {
 		return err
 	}
-	logIds, err := self.log.approvalLogs()
+	return self.cancelIn(ctx, approvalId, logIds)
+}
+
+// Signs the cancel of approvalId and files it in the first of logIds that holds its request. The caller has judged who
+// asks and this device's standing.
+func (self *ApprovalApprover) cancelIn(ctx context.Context, approvalId Id, logIds []Id) error {
+	storedSigned, err := self.sidecar.signApprovalCancel(approvalId)
 	if err != nil {
 		return err
 	}
