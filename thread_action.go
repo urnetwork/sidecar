@@ -18,6 +18,7 @@ import (
 var (
 	ErrThreadReviewChanged = errors.New("the thread changed, review it again")
 	ErrThreadNeedsOwner    = errors.New("open this thread in the view that owns it")
+	ErrThreadSessionBusy   = errors.New("the harness that holds this work is still finishing other work in its repository")
 	ErrThreadNoSession     = errors.New("open a harness with sidecar on the device that holds this work")
 )
 

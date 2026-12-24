@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -94,13 +95,42 @@ func (self *threadAttachedTask) preview(ctx context.Context, practice string, se
 	return step, nil
 }
 
+// Reserves the repository's session, and waits up to SessionReleaseWait for a Finish that holds it. A run's row closes on
+// its evidence while the run still checks the merge, so the person's next Finish in the repository often comes before the
+// session is free.
+func (self *threadAttachedRunner) reserve(ctx context.Context, target attachedFinishTarget) (*attachedFinishReservation, error) {
+	var expired chan struct{}
+	for {
+		reservation, err := self.host.reserveFinish(ctx, target)
+		var busy *attachedFinishBusy
+		if !errors.As(err, &busy) {
+			return reservation, err
+		}
+		if expired == nil {
+			expired = make(chan struct{})
+			stop := self.clock.AfterFunc(self.settings.SessionReleaseWait, func() { close(expired) })
+			defer stop()
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-expired:
+			return nil, ErrThreadSessionBusy
+		case <-busy.ended:
+		}
+	}
+}
+
 // Repeated inspection refreshes the same reservation without starting work.
 func (self *threadAttachedRunner) Inspect(ctx context.Context, version *ThreadVersion, practice string) (*ThreadFinishStep, error) {
 	target, err := threadAttachedTarget(version)
 	if err != nil {
 		return nil, err
 	}
-	reservation, err := self.host.reserveFinish(ctx, target)
+	reservation, err := self.reserve(ctx, target)
+	if errors.Is(err, ErrThreadSessionBusy) {
+		return nil, err
+	}
 	if err != nil || reservation == nil {
 		return nil, ErrThreadNoSession
 	}

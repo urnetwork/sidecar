@@ -433,10 +433,15 @@ type ThreadSettings struct {
 	FolderDepth int
 	// How often an added folder is scanned while the device is in use: 15 minutes (§36.8's when).
 	FolderInterval time.Duration
+	// How soon the added folders' registrations are read again where the device's store was closed to them: 1 minute.
+	FolderRetry time.Duration
 	// How long a state in an added folder must stand unchanged before it is filed: an hour (§36.8's when).
 	FolderStable time.Duration
 	// How long an attached session idles before its folder is scanned: an hour (§36.8's sessions).
 	SessionIdle time.Duration
+	// How long a Finish's sheet waits for the run that holds the repository's session to give it back, before the sheet
+	// says that the session is still at other work: 5 seconds.
+	SessionReleaseWait time.Duration
 	// Bound on pending session notifications while the scanner is busy reading a repository.
 	SessionQueueCount int
 	// The prose check's openings, lowercased: a sentence of the last paragraph put to the person, ending with a
@@ -501,6 +506,8 @@ func DefaultThreadSettings() *ThreadSettings {
 		FolderInterval:      15 * time.Minute,
 		FolderStable:        time.Hour,
 		SessionIdle:         time.Hour,
+		SessionReleaseWait:  5 * time.Second,
+		FolderRetry:         time.Minute,
 		SessionQueueCount:   128,
 		ProseOpenings: []string{
 			"should i", "shall i", "want me to", "do you want", "would you like", "do you want me to",

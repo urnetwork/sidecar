@@ -63,8 +63,11 @@ type ThreadMonitor struct {
 	folders    map[string]map[string]threadFolderFinding
 	sessions   map[string]*threadSessionPending
 	nextFolder time.Time
-	drops      *threadDrops
-	reminders  *threadReminders
+	// when the registered folders are read again, zero once they were
+	nextLoad  time.Time
+	loadError bool
+	drops     *threadDrops
+	reminders *threadReminders
 }
 
 // One request handed to the scanner with the caller's cancellation.
@@ -121,9 +124,7 @@ func (self *ThreadMonitor) run() {
 	if ok {
 		asks = owner.redactionChanges()
 	}
-	if err := self.loadFolders(); err != nil {
-		self.log.Warningf("[harness]registered work folders could not be read")
-	}
+	self.restoreFolders()
 	var digest time.Time
 	var scheduled <-chan struct{}
 	if self.reminders != nil {
@@ -138,6 +139,9 @@ func (self *ThreadMonitor) run() {
 	}
 	for {
 		next := self.nextFolder
+		if !self.nextLoad.IsZero() && (next.IsZero() || self.nextLoad.Before(next)) {
+			next = self.nextLoad
+		}
 		if !digest.IsZero() && (next.IsZero() || digest.Before(next)) {
 			next = digest
 		}
@@ -205,6 +209,9 @@ func (self *ThreadMonitor) run() {
 			request.result <- err
 		case <-wake:
 			ctx, cancel := context.WithTimeout(self.ctx, self.store.Settings().EndCheckTimeout)
+			if !self.nextLoad.IsZero() && !self.clock.Now().Before(self.nextLoad) {
+				self.restoreFolders()
+			}
 			// a drop made on another device waits in the vault, and nothing here fires for it
 			swept := !self.nextFolder.IsZero() && !self.clock.Now().Before(self.nextFolder)
 			if self.drops != nil && (swept || !cleanup.IsZero() && !self.clock.Now().Before(cleanup)) {
