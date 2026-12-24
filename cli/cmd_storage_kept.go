@@ -72,7 +72,7 @@ func (self *urDaemonNetwork) deleteKeptStorage(ctx context.Context, networkId si
 	if err != nil {
 		return err
 	}
-	return waiting.DeleteKeptStorage(ctx, networkId, sidecar.SidecarActConfirmed, waiting.HarnessAncestor(ctx, peerPid))
+	return waiting.DeleteKeptStorage(ctx, networkId, sidecar.SidecarActConfirmed, self.eraseUnderHarness(ctx, peerPid))
 }
 
 // ur storage kept, and ur storage kept delete <network_id> after the person's yes on /dev/tty.
