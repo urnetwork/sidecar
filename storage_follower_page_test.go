@@ -40,8 +40,13 @@ func (self *storageFollowerTestPages) serve(edit func(*ConfigProjection), trunca
 	self.edit, self.truncate = edit, truncate
 }
 
-// A second request must never overlap scratch from the earlier page, including a multi-page start.
+// A second request for the log must never overlap scratch from the earlier page, including a multi-page start. The device
+// asks how its store stands at times of its own, beside a page it still reads, and this holder says nothing of that.
 func (self *storageFollowerTestPages) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if request.URL.Path == StorageStatusRoute {
+		http.Error(writer, "status", http.StatusBadRequest)
+		return
+	}
 	self.checkReleased()
 	after, err := strconv.ParseUint(request.URL.Query().Get("after"), 10, 64)
 	if err != nil {
