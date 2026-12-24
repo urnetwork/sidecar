@@ -1,6 +1,6 @@
 # The Bot and Burner icons: a spiral that turns, and a wheel of faces
 
-The owner approved both drawings on 2026-12-23. [design/icons/index.html](design/icons/index.html) is the approved drawing: open it in a browser to see both icons at rest and busy. Two things below are newer than that page, and the owner hasn't seen them yet: the [tiny drawing](#1-three-drawings-by-size) for plain screens, and [what counts as busy](#5-when-they-move). These icons replace the flame and the robot, and this document wins wherever DESIGN-UI.md's mockups still show those. No app code has changed. [ICON-HANDOFF.md](ICON-HANDOFF.md) says what to build, in order.
+The owner approved both drawings on 2026-12-23, then decided the two questions that were left: the [tiny drawing](#1-three-drawings-by-size) for plain screens is in, and [Burner turns while mail moves](#5-when-they-move). [design/icons/index.html](design/icons/index.html) is the approved drawing: open it in a browser to see both icons at rest and busy. They replace the flame and the robot, and the mockups of [the apps](design/mocks/ui-app.html) and [ur.io](design/mocks/ui-site.html) show them in place. No app code has changed. [ICON-HANDOFF.md](ICON-HANDOFF.md) says what to build, in order.
 
 ![Both icons at rest and busy, in a tab bar in both themes, and the three drawings by size](design/icons/overview.png)
 
@@ -18,7 +18,7 @@ The owner approved both drawings on 2026-12-23. [design/icons/index.html](design
 | ICON-R2 | It winds into depth: each turn is M times smaller than the one before, and the line narrows by the same M, smoothly | ICON-1 |
 | ICON-R3 | While Bot is busy, the spiral turns and fades out at its visual edges | ICON-1 |
 | ICON-R4 | Burner's icon is a wheel of faces, with the active face highlighted | ICON-1 |
-| ICON-R5 | While Burner runs in the background, the wheel turns | ICON-1 |
+| ICON-R5 | While Burner runs in the background, which means while mail moves, the wheel turns | ICON-1, Q-ICON-1 |
 | ICON-R6 | Movement always means that work is happening now | DESIGN-UI.md:539, Q-UI-89 |
 | ICON-R7 | Every state has a word, and reduced motion is honored | DESIGN-UI.md:300, Q-UI-104 |
 | ICON-R8 | Every tab has an icon and a title, one tint, and marks of at least 3:1 contrast | Q-UI-18, mmm/DESIGNSTYLE.md |
@@ -131,7 +131,7 @@ An icon turns while work is happening, never just because something is switched 
 | Bot | an agent is Working, as DESIGN-UI.md's busy table defines it, on any of the person's devices | Waiting, Idle, Offline and Needs you |
 | Burner | this device takes in a message, sends one, or unsubscribes from a sender | being the device that receives mail, a message waiting to go out, an unsubscribe waiting to be tried again, and anything its own screen already shows, such as making an address |
 
-Bot's icon reads the same state as the dots on Bot's own screens, so the two can't disagree. An agent outside sidecar's Harness counts too, while its status says working and is under 15 minutes old.
+Bot's icon reads the same state as the dots on Bot's own screens, so the two can't disagree. An agent of another harness, such as Claude Code, counts too, while its status says working and is under 15 minutes old. So does a run sent to one, while that run works (Q-UI-100).
 
 **One answer for five apps.** The sdk works it out once: `SidecarShellTab` gains `Working`, beside its badge. It stays true for at least a second, so short work still shows. One arriving message turns the wheel by one face.
 
@@ -195,23 +195,23 @@ The SVGs are fitted curves that stay within 0.05 units of the exact formula. Fil
 
 ## What this changes in other documents
 
-Nothing below is edited yet. These changes go in with the code.
+The mockups have the new icons already. The rest change with the code.
 
 | Document | Change |
 |---|---|
 | DESIGN-UI.md:539, and Q-UI-89 at :1162 | "Only the busy dot moves" becomes "Only the busy dot and the Bot and Burner tab icons move". The rule that movement means work stays |
 | DESIGN-UI.md, Tabs (:335) | Name the two icons and point here |
-| design/mocks/ui-app.html and ui-site.html | They still show the flame and the robot |
+| design/mocks/ui-app.html and ui-site.html | **Done 2026-12-23.** Bot turns wherever a screen shows an agent at work: T5, T6, T8 and T32 answered in the app, and ur.io's Bot page and web app. Burner rests throughout, because no screen shows mail moving. "Burn address" keeps its flame, which means burning there |
 | mmm/DESIGNSTYLE.md, Navigation (:160) | Two tab icons may move while they work. These two have no filled drawing |
 
 ## Questions
 
-The first two are open. The rest follow from the approved mock or from rules we already have.
+The owner decided the first two on 2026-12-23. The rest follow from the approved mock or from rules we already have.
 
-| Id | Question | Recommendation |
+| Id | Question | Answer |
 |---|---|---|
-| Q-ICON-1 | What does "running in the background" mean for Burner? | **While mail moves without the person:** a message coming in, one going out, or an unsubscribe, which Block Wizard already calls "in the background" (B24). If it meant "switched on to receive mail", the wheel would never stop on a device that receives mail, and would say nothing. **For the owner to confirm** |
-| Q-ICON-2 | A third, tiny drawing for plain screens? | **Yes.** At 20 px on a 1x screen the small drawing's faces can't be made out. **For the owner to look at**, at the foot of the first picture |
+| Q-ICON-1 | What does "running in the background" mean for Burner? | **Decided 2026-12-23, as recommended:** "While mail moves (Recommended)". That's a message coming in, one going out, or an unsubscribe, which Block Wizard already calls "in the background" (B24). If it meant "switched on to receive mail", the wheel would never stop on a device that receives mail, and would say nothing |
+| Q-ICON-2 | A third, tiny drawing for plain screens? | **Decided 2026-12-23, as recommended:** "Yes, use it (Recommended)". At 20 px on a 1x screen the small drawing's faces can't be made out. It's at the foot of the first picture |
 | Q-ICON-3 | What makes Bot turn? | **Any agent Working, on any device.** The icon then always agrees with the dots inside the tab |
 | Q-ICON-4 | A filled drawing for the selected tab? | **No.** Both are already solid shapes, and the tint shows selection |
 | Q-ICON-5 | What about iOS versions that don't play the image? | **They stay still.** Moving them there would take a tenth of a processor for as long as Bot works |
@@ -220,6 +220,5 @@ The first two are open. The rest follow from the approved mock or from rules we 
 
 ## Next
 
-1. The owner answers Q-ICON-1 and Q-ICON-2. Neither holds up the still icons or Bot.
-2. The implementer follows [ICON-HANDOFF.md](ICON-HANDOFF.md).
-3. The mockups take the new icons the next time they change, or sooner if the owner asks.
+1. The implementer follows [ICON-HANDOFF.md](ICON-HANDOFF.md). Nothing waits on the owner.
+2. The other documents change with the code.

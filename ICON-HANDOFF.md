@@ -1,21 +1,22 @@
 # Handoff to the implementation developer: the Bot and Burner icons
 
-*2026-12-23. For whoever builds the five tabs in the apps, and their shared shell in the sdk. The design is [DESIGN-ICON.md](DESIGN-ICON.md). No app code has changed. Line numbers are from each repo's `origin/ui-parity/base` that day: sdk 54ca2dc37, apple 5341791e, android b7792efa4, mmm 1adefab1c, linux b776ecd6, windows d94e231a. Those branches move daily, so search for the names.*
+*2026-12-23. For whoever builds the five tabs in the apps, and their shared shell in the sdk. The design is [DESIGN-ICON.md](DESIGN-ICON.md). No app code has changed. Line numbers are from each repo's `origin/ui-parity/base` that day: sdk d3593b444, apple 5341791e, android b7792efa4, mmm 1adefab1c, linux b776ecd6, windows d94e231a. Those branches move daily, so search for the names.*
 
 ## In short
 
-Bot becomes a spiral of the connector. It turns, and fades at its edges, while an agent works. Burner becomes a wheel of faces, and the next face comes to the top while mail moves in the background.
+Bot becomes a spiral of the connector. It turns, and fades at its edges, while an agent works. Burner becomes a wheel of faces, and the next face comes to the top while mail moves in the background. The owner approved both, and no question is open.
 
 | Step | What | Waits for |
 |---|---|---|
 | 1 | The new still icons replace the flame and the robot in all five apps | nothing. **Start now** |
-| 2 | The sdk says when Bot works and when Burner works | nothing for Bot. For Burner, the owner's answer to Q-ICON-1. Build the recommended rule now, in one function, so it's easy to change |
+| 2 | The sdk says when Bot works and when Burner works | nothing. The owner decided Burner's rule (Q-ICON-1) |
 | 3 | The icons move | step 2 |
 
 ## Read first
 
 1. Open [design/icons/index.html](design/icons/index.html) in a browser and switch both icons on. That page is the reference for shape and motion.
 2. DESIGN-ICON.md sections 1 (sizes), 5 (when they move) and 6 (each platform). Read 2 and 3 when you draw the motion.
+3. The mockups show both icons in place: [the apps](design/mocks/ui-app.html) and [ur.io](design/mocks/ui-site.html). Bot turns on the screens where an agent works, such as T5.
 
 ## Step 1. The still icons
 
@@ -34,11 +35,12 @@ Everywhere, choose the drawing by real pixels: `bot-tiny.svg` and `burner-tiny.s
 | What | Where |
 |---|---|
 | `Working bool`, as `json:"working"`, on each tab | `SidecarShellTab`, sidecar_shell_view_controller.go:34 |
-| Set it beside the badges when the tabs are built | `snapshot`, :499 |
-| A `working` change beside `unread`, `areas`, `bar` and `sync` | `sidecarShellChanged`, :196, and `followOwner`, :411 |
-| Bot: true while any program's `busy` is `working`. `Programs().Subscribe("", …)` gives every program's status and its changes | sidecar_shell_owner.go:26, sidecar_programs.go:635 |
-| Bot, for agents outside sidecar's Harness: the attached list's `working` state, while its status is under 15 minutes old | sidecar_attached_rows.go, on the feature branches |
-| Burner, a message coming in: the revision of `ImapHints()` rises. The badges already follow it, so copy that | sidecar_badges.go:142 |
+| Set it beside the badges when the tabs are built | `snapshot`, :512 |
+| A `working` change beside `unread`, `areas`, `bar` and `sync` | `sidecarShellChanged`, :200, and `followOwner`, :424 |
+| Bot: true while any program's `busy` is `working`. `Programs().Subscribe("", …)` gives every program's status and its changes | sidecar_shell_owner.go:26, sidecar_programs.go:654 |
+| Bot, an agent of another harness, such as Claude Code: the state its harness last wrote is `working`. After 15 quiet minutes it reads `offline`, so there's nothing more to check | `SidecarAgentStateWorking`, sidecar_agents_feed.go:21 |
+| Bot, a run sent to a session that's open in another harness: its state is `working` | `SidecarAttachedWorking`, sidecar_attached_rows.go:22 |
+| Burner, a message coming in: the revision of `ImapHints()` rises. The badges already follow it, so copy that | sidecar_badges.go:169 |
 | Burner, a message going out: the outbox's `sending` stage, not `on_way` | sidecar_mail_outbox.go:46 and 296 |
 | Burner, an unsubscribe: nothing tells of one today. Count those running around the effect's `Run` | sidecar/mail_unsubscribe.go:671 |
 | Hold each answer for at least a second. The time is a setting, like the shell's others | |
@@ -75,13 +77,14 @@ let loop = UIImage.animatedImage(with: frames, duration: 4)!.withRenderingMode(.
 - **Scale `bot-busy.png` once** to the pixels you need, then turn that copy.
 - **On iPhone, don't set new pictures from the app.** At 15 a second it took 9 to 14% of a processor.
 - **On iOS 17.2, setting the image on `UITabBarItem` is no way around.** It plays only until SwiftUI next updates the tabs, as at a badge change.
+- **On the web, let CSS pick the drawing,** with a `resolution` media query, as the mockups do. A window moved to another screen fires no `resize`.
 - **On the web, don't save `working`.** shellStore.js:52 and 70 pass tab ids only, and :52 keeps them for the next visit.
 - **Early access shows these icons too,** above an explainer. They never move there.
 - **Say it in words.** The tab's accessible name gains the busy dot's word. Every app but the web has it translated already, as `program_status_working` or `bot_agent_status_working`.
 
 ## Done when
 
-- [ ] No app draws the flame or the robot.
+- [ ] No app draws the flame for Burner or the robot for Bot.
 - [ ] Nothing is clipped, and the faces can be told apart, at 1x, 1.25x, 1.5x, 2x and 3x, in both themes.
 - [ ] Bot turns while an agent works, here or on another device, and comes to rest with its open end at the lower right. It stays still for Waiting, Idle, Offline and Needs you.
 - [ ] One arriving message brings the next face to the top. Switching on mail alone moves nothing.
