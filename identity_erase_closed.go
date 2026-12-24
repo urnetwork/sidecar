@@ -32,10 +32,6 @@ func EraseSidecarState(ctx context.Context, args *SidecarInstanceArgs, workspace
 	if owner, ok := instance.recordedOwner(deletedNetworkId); ok && !owner.isPersonOf(signIn) {
 		return ErrSidecarOtherMember
 	}
-	// storage an earlier sign-out left goes with the account too
-	if err := instance.leaveStores(deletedNetworkId, false, false); err != nil {
-		return err
-	}
 	if err := instance.markNetworkErase(deletedNetworkId, true); err != nil {
 		return err
 	}

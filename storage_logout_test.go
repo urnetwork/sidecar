@@ -430,12 +430,83 @@ func TestKeptStorageGoesOnlyByThePersonsAct(t *testing.T) {
 	}
 }
 
+// Stops at one write of sidecar.json, which never comes, as a kill before it does.
+type testStateWriteCutBackend struct {
+	*osStoreBackend
+	// the writes that still go through
+	writes int
+}
+
+type testStateWriteCutFile struct {
+	SidecarStoreBackendFile
+	backend *testStateWriteCutBackend
+}
+
+func (self *testStateWriteCutBackend) CreateTemp() (SidecarStoreBackendFile, error) {
+	file, err := self.osStoreBackend.CreateTemp()
+	if err != nil {
+		return nil, err
+	}
+	return &testStateWriteCutFile{SidecarStoreBackendFile: file, backend: self}, nil
+}
+
+func (self *testStateWriteCutFile) Rename(path string) error {
+	if path == stateJsonPath {
+		if self.backend.writes <= 0 {
+			return ErrSidecarStoreFailed
+		}
+		self.backend.writes -= 1
+	}
+	return self.SidecarStoreBackendFile.Rename(path)
+}
+
+// An erase of the account whose storage a sign-out had left stops before any one of its writes. The next start then
+// lists that storage as before or has taken it: it never stands here with nothing that names it.
+func TestAnEraseCutShortNeverHidesKeptStorage(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		for writes := 0; ; writes += 1 {
+			cut := &testStateWriteCutBackend{writes: 1 << 20}
+			world := newTestNetworkEraseWorldOn(t, func(backend *osStoreBackend) SidecarStoreBackend {
+				cut.osStoreBackend = backend
+				return cut
+			})
+			world.installAuthority(t, nil)
+			setTestLogoutStorage(t, &SidecarLogoutStorage{State: SidecarLogoutStorageUnknown})
+			if err := world.sidecar.LogoutWith(t.Context(), testLogoutKeeps); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if closed {
+				world.reopen(t, nil).Close()
+				err = EraseSidecarState(t.Context(), &SidecarInstanceArgs{Backend: &testStateWriteCutBackend{osStoreBackend: cut.osStoreBackend, writes: writes},
+					KeyStore: newFakeKeyStore(), Settings: cheapKeychainSettings()}, t.TempDir(), world.networkId, SidecarSignIn{}, SidecarActConfirmed)
+			} else {
+				cut.writes = writes
+				err = world.sidecar.EraseDeletedNetwork(t.Context(), world.networkId, SidecarActConfirmed, false)
+			}
+			if err != nil && !errors.Is(err, ErrSidecarStoreFailed) {
+				t.Fatal(err)
+			}
+			kept := world.reopen(t, nil).KeptStorage()
+			if stands := world.exists(t, world.own[1]); stands != (len(kept) == 1) {
+				t.Fatalf("closed %t, stopped after %d writes: the storage stands %t, and the next start keeps %+v", closed, writes, stands, kept)
+			}
+			if err == nil {
+				if writes == 0 || len(kept) != 0 {
+					t.Fatalf("closed %t: done after %d writes, keeping %+v", closed, writes, kept)
+				}
+				break
+			}
+		}
+	}
+}
+
 // Stores on a file system of the host's own, as a browser's: a start of the instance can't reach them, and the first
 // Sidecar there removes the ones that were going. It touches none that is kept, none of a network this device is still
-// in, and none that nothing was said of.
+// in or waits to join again, and none that nothing was said of.
 func TestTheHostsOwnStoresGoWithTheNextSidecar(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
-	going, kept, other := NewId(), NewId(), NewId()
+	going, kept, other, waiting := NewId(), NewId(), NewId(), NewId()
 	directory := t.TempDir()
 	disk, err := NewStorageOsFs(directory)
 	if err != nil {
@@ -450,7 +521,7 @@ func TestTheHostsOwnStoresGoWithTheNextSidecar(t *testing.T) {
 		return names
 	}
 	want := []string{}
-	for _, networkId := range []Id{going, kept, other, testNetworkId} {
+	for _, networkId := range []Id{going, kept, other, waiting, testNetworkId} {
 		name := StorageStoreDirectoryName(networkId, nil)
 		if err := os.MkdirAll(filepath.Join(directory, name, "seg"), 0o700); err != nil {
 			t.Fatal(err)
@@ -460,13 +531,21 @@ func TestTheHostsOwnStoresGoWithTheNextSidecar(t *testing.T) {
 		}
 	}
 	slices.Sort(want)
-	for _, networkId := range []Id{going, kept, testNetworkId} {
-		if err := instance.leaveStores(networkId, networkId == kept, true); err != nil {
+	func() {
+		instance.operationLock.Lock()
+		defer instance.operationLock.Unlock()
+		if err := instance.editDocumentWithLock(func(document *sidecarStateDocument) error {
+			for _, networkId := range []Id{going, kept, waiting, testNetworkId} {
+				document.leaveStores(networkId, networkId == kept, true, instance.now())
+			}
+			document.RetainedNetworks = append(document.RetainedNetworks, sidecarRetainedNetwork{NetworkId: waiting, OldSidecarId: NewId()})
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
-	}
+	}()
 	instance.resumeLeftStores(nil)
-	if names := stores(); len(names) != 4 {
+	if names := stores(); len(names) != 5 {
 		t.Fatalf("the instance's own start left %v", names)
 	}
 	sidecar := newTestStorageSidecar(t, instance, NewId())

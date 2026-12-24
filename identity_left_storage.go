@@ -2,7 +2,7 @@
 
 // Storage that doesn't go with its network's erase (identity_erase.go; owner decision 1187). Under the instance's own
 // directory a network's stores go with everything else of it, by the same mark and the same finish at the next start.
-// Two kinds don't, and sidecar.json names each before that mark:
+// Two kinds don't, and the write that sets the mark names each:
 //
 //	kept       nobody could read who uses them, and the person signed out all the same: they stay, whatever else goes.
 //	           The next sign-in to that network here finds them, and only the person deletes them, by an act of its own
@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 )
 
 // No storage is kept here for the network named, or this device is in that network again.
@@ -98,28 +99,15 @@ func (self *Sidecar) DeleteKeptStorage(ctx context.Context, networkId Id, origin
 	return self.instance.removeLeftStoresWithLock(left, self.storesElsewhere())
 }
 
-// Names networkId's stores as ones that stay, or that are elsewhere, over what an earlier sign-out said; neither takes
-// that back.
-func (self *SidecarInstance) leaveStores(networkId Id, keep bool, elsewhere bool) error {
-	self.operationLock.Lock()
-	defer self.operationLock.Unlock()
-	document := self.currentDocument()
-	if document == nil {
-		return ErrSidecarStoreFailed
+// Says what becomes of networkId's stores, over what an earlier sign-out said: they stay (keep), they are on a file system
+// of the host's own (elsewhere), or, with neither, they go with everything else.
+func (self *sidecarStateDocument) leaveStores(networkId Id, keep bool, elsewhere bool, now time.Time) {
+	self.dropLeftStores(networkId)
+	if keep || elsewhere {
+		self.LeftStores = append(self.LeftStores, sidecarLeftStores{
+			NetworkId: networkId, Kept: keep, Elsewhere: elsewhere, LeftAtMillis: now.UnixMilli(),
+		})
 	}
-	names := networkId != (Id{}) && (keep || elsewhere)
-	if !names && document.leftStoresIndex(networkId) < 0 {
-		return nil
-	}
-	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		document.dropLeftStores(networkId)
-		if names {
-			document.LeftStores = append(document.LeftStores, sidecarLeftStores{
-				NetworkId: networkId, Kept: keep, Elsewhere: elsewhere, LeftAtMillis: self.now().UnixMilli(),
-			})
-		}
-		return nil
-	})
 }
 
 // Whether networkId's stores stay through its erase.
@@ -151,7 +139,8 @@ func (self *SidecarInstance) removeLeftStoresWithLock(left sidecarLeftStores, el
 }
 
 // Goes on, as the instance opens or a host brings its own file system, with each removal a kill or a failure cut short. A
-// network this device is still in keeps its stores: its sign-out never got as far as the mark.
+// network this device is in keeps its stores, and so does one that waits for its new device after a start over: a note on
+// either is from before.
 func (self *SidecarInstance) resumeLeftStores(elsewhere func(networkId Id) error) {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
@@ -160,7 +149,7 @@ func (self *SidecarInstance) resumeLeftStores(elsewhere func(networkId Id) error
 		return
 	}
 	for _, left := range slices.Clone(document.LeftStores) {
-		if document.recordsNetwork(left.NetworkId) {
+		if document.recordsNetwork(left.NetworkId) || document.awaitsNewDevice(left.NetworkId) && !document.erasesNetwork(left.NetworkId) {
 			continue
 		}
 		if err := self.removeLeftStoresWithLock(left, elsewhere); err != nil {

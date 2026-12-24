@@ -10,9 +10,10 @@
 //	         it from its own token's refusal (SidecarReasonNetworkDeleted), shows it, and erases only when the person
 //	         says so there: whoever got into the account and deleted it must not reach the copies on every device
 //	mark     first, in one write of sidecar.json, the network's record goes and erasing_networks names it, with the device
-//	         this instance was in it. From there no start opens the network again, and each start of the instance goes on
-//	         with what is left. An enrollment that was cut off before its record left keys and no device: it is marked
-//	         without one, and it has no sessions' folders, which only a recorded device makes
+//	         this instance was in it, and left_stores says which of its stores don't go with it (identity_left_storage.go).
+//	         From there no start opens the network again, and each start of the instance goes on with what is left. An
+//	         enrollment that was cut off before its record left keys and no device: it is marked without one, and it has no
+//	         sessions' folders, which only a recorded device makes
 //	stop     the network's generation, the store this device serves and its open sessions end, and nothing of them writes
 //	         again. The sessions' folders go here, what isn't saved in them included: workspaces.json says first that the
 //	         person had this device's erased (state_workspaces.go; owner decision 1177)
@@ -77,10 +78,7 @@ func (self *Sidecar) BeginNetworkErase(ctx context.Context, deletedNetworkId Id,
 	if networkId == nil {
 		// storage an earlier sign-out left goes with the account too
 		storesElsewhere := self.storesElsewhere()
-		if err := self.instance.leaveStores(deletedNetworkId, false, storesElsewhere != nil); err != nil {
-			return err
-		}
-		if err := self.instance.markNetworkErase(deletedNetworkId, false); err != nil {
+		if err := self.instance.markNetworkEraseLeaving(deletedNetworkId, false, false, storesElsewhere != nil); err != nil {
 			return err
 		}
 		if storesElsewhere != nil {
@@ -97,12 +95,8 @@ func (self *Sidecar) BeginNetworkErase(ctx context.Context, deletedNetworkId Id,
 // comes before the mark.
 func (self *Sidecar) endNetwork(ctx context.Context, networkId Id, keepStores bool) error {
 	identity := self.Identity()
-	// what doesn't go with the mark is said before it, since from the mark on the next start finishes and asks nobody
 	storesElsewhere := self.storesElsewhere()
-	if err := self.instance.leaveStores(networkId, keepStores, storesElsewhere != nil); err != nil {
-		return err
-	}
-	if err := self.instance.markNetworkErase(networkId, true); err != nil {
+	if err := self.instance.markNetworkEraseLeaving(networkId, true, keepStores, storesElsewhere != nil); err != nil {
 		return err
 	}
 	// before a session ends, since one that ends with no such word keeps what isn't saved in its folder
@@ -162,19 +156,26 @@ func (self *Sidecar) awaitRunLoop(ctx context.Context, number uint64) bool {
 }
 
 // Drops networkId's record and marks it for erasing, in one write. held is false from a Sidecar that is in no network:
-// a network with a record is then another Sidecar's, and stays.
+// a network with a record is then another Sidecar's, and stays. Its stores go too, one that a sign-out kept included.
 func (self *SidecarInstance) markNetworkErase(networkId Id, held bool) error {
+	return self.markNetworkEraseLeaving(networkId, held, false, false)
+}
+
+// markNetworkErase for a network whose stores stay (keep) or are on a file system of the host's own (elsewhere). The same
+// write says so: from the mark on the next start finishes and asks nobody, and before it nothing is taken back.
+func (self *SidecarInstance) markNetworkEraseLeaving(networkId Id, held bool, keep bool, elsewhere bool) error {
 	if networkId == (Id{}) {
 		return ErrSidecarEraseOtherNetwork
 	}
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		if document.erasesNetwork(networkId) {
-			return nil
-		}
 		if !held && document.recordsNetwork(networkId) {
 			return ErrSidecarEraseOtherNetwork
+		}
+		document.leaveStores(networkId, keep, elsewhere, self.now())
+		if document.erasesNetwork(networkId) {
+			return nil
 		}
 		erasing := sidecarErasingNetwork{NetworkId: networkId}
 		if i := document.retainedNetworkIndex(networkId); 0 <= i {
@@ -194,8 +195,7 @@ func (self *SidecarInstance) markNetworkErase(networkId Id, held bool) error {
 }
 
 // Erases what this instance still holds of networkId, which BeginNetworkErase or BeginLogout marked, and takes the mark
-// back. Nothing
-// to do for a network with no mark. ErrSidecarErasePending, wrapping what failed, while something is left.
+// back. Nothing to do for a network with no mark. ErrSidecarErasePending, wrapping what failed, while something is left.
 func (self *SidecarInstance) FinishNetworkErase(networkId Id) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
