@@ -88,8 +88,9 @@ type GitHostSetupView struct {
 	Keys         []*GitHostKeyView        `json:"keys"`
 	Hosts        []*GitHostView           `json:"hosts"`
 	Repositories []*GitHostRepositoryView `json:"repositories"`
-	// How many entries this version can't read.
-	UnreadCount int `json:"unread_count,omitempty"`
+	// How many entries this version can't read, and the keys among them, which the person can still remove.
+	UnreadCount  int  `json:"unread_count,omitempty"`
+	UnreadKeyIds []Id `json:"unread_key_ids,omitempty"`
 }
 
 // Where a host the person named stands.
@@ -237,7 +238,7 @@ func (self *GitHostSetup) View(ctx context.Context) (*GitHostSetupView, error) {
 	if err != nil {
 		return nil, err
 	}
-	view := &GitHostSetupView{Person: list.Person, UnreadCount: list.Unread, Keys: []*GitHostKeyView{}, Hosts: []*GitHostView{}, Repositories: []*GitHostRepositoryView{}}
+	view := &GitHostSetupView{Person: list.Person, UnreadCount: list.Unread, UnreadKeyIds: list.UnreadKeyIds, Keys: []*GitHostKeyView{}, Hosts: []*GitHostView{}, Repositories: []*GitHostRepositoryView{}}
 	if _, err := self.member(gitHostActChange); err == nil {
 		view.CanChange = true
 	} else if !errors.Is(err, ErrGitHostDevice) {
@@ -263,7 +264,9 @@ func (self *GitHostSetup) View(ctx context.Context) (*GitHostSetupView, error) {
 	for _, entry := range list.Keys {
 		key, err := self.keyView(entry)
 		if err != nil {
-			return nil, err
+			view.UnreadCount += 1
+			view.UnreadKeyIds = append(view.UnreadKeyIds, entry.KeyId)
+			continue
 		}
 		keys[entry.KeyId] = key
 		view.Keys = append(view.Keys, key)

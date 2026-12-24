@@ -436,8 +436,9 @@ type GitHostSetupList struct {
 	Repositories []*GitHostRepository
 	Hosts        []*GitHostConfirmed
 	Keys         []*GitHostKeyEntry
-	// The rows and keys this build can't read: what they are about is refused here.
-	Unread int
+	// The rows and keys this build can't read: what they are about is refused here. UnreadKeyIds are the keys among them.
+	Unread       int
+	UnreadKeyIds []Id
 }
 
 // Reads everything the person set up.
@@ -451,9 +452,10 @@ func (self *GitHostSetup) List(ctx context.Context) (*GitHostSetupList, error) {
 		return nil, err
 	}
 	list := &GitHostSetupList{}
-	if list.Keys, list.Unread, err = self.keys(ctx, memberId, repoIds); err != nil {
+	if list.Keys, list.UnreadKeyIds, err = self.keys(ctx, memberId, repoIds); err != nil {
 		return nil, err
 	}
+	list.Unread = len(list.UnreadKeyIds)
 	mainRepoId, err := self.main(ctx, memberId)
 	if err != nil || mainRepoId == (Id{}) {
 		return list, err
