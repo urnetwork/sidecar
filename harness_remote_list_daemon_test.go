@@ -219,7 +219,7 @@ func TestDaemonListsDevicesToAPersonOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := world.list(t, client, "", true)
-	requireTestDaemonRefusal(t, err, ErrHarnessPersonOnly)
+	requireTestDaemonRefusal(t, err, ErrDaemonMethodPersonOnly)
 	if list != nil {
 		t.Errorf("an agent got %+v", list)
 	}
@@ -279,8 +279,11 @@ func TestDaemonListingSaysThatANetworkLostItsKeys(t *testing.T) {
 		ProcessStartMillis: own.Identity.StartMillis}); err != nil {
 		t.Fatal(err)
 	}
+	// what needs the person's yes is refused before its handler, a read by the handler itself
+	refusals := map[string]error{"a list": ErrDaemonMethodPersonOnly, "a link": ErrDaemonMethodPersonOnly,
+		"ur harness ls": ErrHarnessPersonOnly, "a device's rows": ErrHarnessPersonOnly}
 	for name, call := range calls {
-		t.Run(name+" by an agent", func(t *testing.T) { requireTestDaemonRefusal(t, call(), ErrHarnessPersonOnly) })
+		t.Run(name+" by an agent", func(t *testing.T) { requireTestDaemonRefusal(t, call(), refusals[name]) })
 	}
 	if world.opened != 0 {
 		t.Errorf("%d links were opened", world.opened)
