@@ -733,19 +733,20 @@ Support (§28) adds the directive's one disclosed exception, by CO-46: the suppo
 | `approvals:auto` | automatic approvals of tainted runs' actions (§27) | the first automatic approval, once per network (CO-33, CO-40) | each automatic approval's note, the approval history, the Approvals settings |
 | `support:urnetwork` | the support conversation with URnetwork's support, read in full by its platform and by the subprocessors it names, which the person's agents join (§28) | the first message the person or one of their agents sends, once per network (CO-33, CO-45); for the network's tagged sidecars, an Owner's or Admin's for the network | the support conversation's composer, each kind-27 card, the bot tab's support cards, the support settings |
 
-The following drafts use the version in each heading. Chutes advances to version 3 for the per-conversation disclosure (QD-1921). Search's is §21.6's (CO-31), the listeners' §26.6's, automatic approvals' §27.11's, and support's §28.13's. Each fact comes from §2.3, §2.6, §4.4, §4.5, §6.6, §11, §14.6 or §24.11; an enclave provider's text is checked again against its gate's findings before it ships (§4.7), and G-PROV-any re-reads every text against its provider each 90 days. The three Bittensor providers' texts share one form, each filled with its provider's line, and the two clouds' texts share a second, each filled with its cloud's lines. The six harnesses' texts share a form of their own, `harness:<binary>`, each filled with its harness's lines (§7.12); it says, as the owner decided, that a run uses the person's own plan, whose terms apply and are the person's to follow (Q-HARN-17).
+The following drafts use the version in each heading. Chutes advances to version 3 for the per-conversation disclosure (QD-1921). The lines on who holds a network's storage were corrected on 2026-12-24, since Pro without a compute plan keeps its own (CO-125; §48.11): on this device, the enclaves, connected services and listeners. They keep version 1, because nothing is released and nobody has acknowledged one. Search's is §21.6's (CO-31), the listeners' §26.6's, automatic approvals' §27.11's, and support's §28.13's. Each fact comes from §2.3, §2.6, §4.4, §4.5, §6.6, §11, §14.6 or §24.11; an enclave provider's text is checked again against its gate's findings before it ships (§4.7), and G-PROV-any re-reads every text against its provider each 90 days. The three Bittensor providers' texts share one form, each filled with its provider's line, and the two clouds' texts share a second, each filled with its cloud's lines. The six harnesses' texts share a form of their own, `harness:<binary>`, each filled with its harness's lines (§7.12); it says, as the owner decided, that a run uses the person's own plan, whose terms apply and are the person's to follow (Q-HARN-17).
 
 ```text
 inference:local · version 1 · asks nothing
 Summary: On this device: the model runs here, and no server takes part in a call.
 
 Could be exposed
-- Your conversation's history, kept in EVS so your devices can continue it. On Pro and Team URnetwork's
-  storage holds it encrypted, and sees its sizes and when it is written and read, so it can tell when
-  this device is in a conversation and roughly how much is said, never what. On Community it stays on
-  your own devices, and URnetwork's relays see only the sizes and times of what passes between them;
-  where your network's indexer enclave holds your storage, its provider's host sees what URnetwork's
-  storage would.
+- Your conversation's history, kept in EVS so your devices can continue it. On a compute plan or Team
+  URnetwork's storage holds it encrypted, and sees its sizes and when it is written and read, so it can
+  tell when this device is in a conversation and roughly how much is said, never what. Otherwise it
+  stays on your own devices, and URnetwork's relays see only the sizes and times of what passes between
+  them; where your network's indexer enclave holds your storage, its provider's host sees what
+  URnetwork's storage would. If your compute plan or Team ends, what URnetwork's storage already holds
+  stays there, encrypted, until it is moved or deleted.
 - What the agent's tools send out: a web search, which has its own disclosure, a page fetch or a
   calendar call.
 - URnetwork's api, which serves the model file, sees the download and the address it came from, but no account.
@@ -969,13 +970,13 @@ Could be exposed
   then runs no agents and admits no login. If it was set up over SSH, your device cannot check what
   the setup installed and relies on the word of the Owner or Admin whose device did, whom your mail
   settings name. In a Team it starts taking mail a day after every member is told.
-- On Community, if it is your network's store indexer, your network's storage lives on <provider>'s
-  volume beside it, not on your own devices: encrypted, so <provider> and the machine's holder see its
-  sizes and timing, never its contents; your devices catch a volume rolled back, and a volume neither
-  moved nor kept once the enclave stops is lost, and your storage with it. It then receives your
-  network's mail. Otherwise it reads and writes your storage through the device that holds it, keeping
-  an encrypted copy of what it reads, and of its writes while that device is away, on its own disk,
-  where they end with it, and on Community takes no mail.
+- Without a compute plan or Team your network keeps its own storage. If this is its store indexer,
+  that storage lives on <provider>'s volume beside it, not on your own devices: encrypted, so
+  <provider> and the machine's holder see its sizes and timing, never its contents; your devices catch
+  a volume rolled back, and a volume neither moved nor kept once the enclave stops is lost, and your
+  storage with it. It then receives your network's mail. If it isn't, it reads and writes your storage
+  through the device that holds it, keeping an encrypted copy of what it reads, and of its writes
+  while that device is away, on its own disk, where they end with it, and takes no mail.
 - Services that listen in it on every interface are listed to every device of your network, which
   can connect to them unless its policy narrows that; its agents' own services stay in your view
   until you map one.
@@ -1033,13 +1034,13 @@ Could be exposed
   then runs no agents and admits no login. If it was set up over SSH, your device cannot check what
   the setup installed and relies on the word of the Owner or Admin whose device did, whom your mail
   settings name. In a Team it starts taking mail a day after every member is told.
-- On Community, if it is your network's store indexer, your network's storage lives on a disk in your
-  own <account> beside it, not on your own devices: encrypted, so <cloud> and the machine's holder see
-  its sizes and timing, never its contents, and your devices catch a disk rolled back. The disk
-  outlives the machine, and deleting it without moving your storage first loses your storage. It then
-  receives your network's mail. Otherwise it reads and writes your storage through the device that
-  holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on
-  its own disk, where they end with it, and on Community takes no mail.
+- Without a compute plan or Team your network keeps its own storage. If this is its store indexer,
+  that storage lives on a disk in your own <account> beside it, not on your own devices: encrypted, so
+  <cloud> and the machine's holder see its sizes and timing, never its contents, and your devices
+  catch a disk rolled back. The disk outlives the machine, and deleting it without moving your storage
+  first loses your storage. It then receives your network's mail. If it isn't, it reads and writes
+  your storage through the device that holds it, keeping an encrypted copy of what it reads, and of
+  its writes while that device is away, on its own disk, where they end with it, and takes no mail.
 - Services that listen in it on every interface are listed to every device of your network, which
   can connect to them unless its policy narrows that; its agents' own services stay in your view
   until you map one.
@@ -9467,11 +9468,12 @@ Could be exposed
   harness that calls its own provider.
 - The connection's tokens, to anyone using one of your devices unlocked, and to a lost device until
   you replace the connection. All your approved devices and your agents’ enclaves can open the tokens.
-- On Pro and Team URnetwork's storage holds the connection encrypted, and sees when it is written: for
-  Microsoft, at each refresh, and for a service you added yourself, at each refresh too. On Community
-  it stays on your own devices, and URnetwork's relays see only the size and time of what passes
-  between them; where your network's indexer enclave holds your storage, its provider's host sees what
-  URnetwork's storage would.
+- On a compute plan or Team URnetwork's storage holds the connection encrypted, and sees when it is
+  written: for Microsoft, at each refresh, and for a service you added yourself, at each refresh too.
+  Otherwise it stays on your own devices, and URnetwork's relays see only the size and time of what
+  passes between them; where your network's indexer enclave holds your storage, its provider's host sees
+  what URnetwork's storage would. If your compute plan or Team ends, what URnetwork's storage already
+  holds stays there, encrypted, until it is moved or deleted.
 - <revocation>
 
 Private
@@ -9815,11 +9817,12 @@ Could be exposed
 - If an Owner or Admin also acknowledges this for the network, its servers, CI runners and enclaves
   list their services too and, where the network has no policy, can connect to every listed service.
 - A program names itself, so a name in the list is that program's word.
-- On Pro and Team URnetwork's storage holds each list encrypted, and sees its size and when it
-  changes: when your devices' services start and stop, never which. On Community each list stays on
-  your network's own devices, and URnetwork's relays see only the size and time of what passes
-  between them; where your network's indexer enclave holds your storage, its provider's host sees what
-  URnetwork's storage would.
+- On a compute plan or Team URnetwork's storage holds each list encrypted, and sees its size and when it
+  changes: when your devices' services start and stop, never which. Otherwise each list stays on your
+  network's own devices, and URnetwork's relays see only the size and time of what passes between them;
+  where your network's indexer enclave holds your storage, its provider's host sees what URnetwork's
+  storage would. If your compute plan or Team ends, what URnetwork's storage already holds stays there,
+  encrypted, until it is moved or deleted.
 
 Private
 - Services that listen only on this device itself (127.0.0.1 or ::1), and sidecar's own mail and git
