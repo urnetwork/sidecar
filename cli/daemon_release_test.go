@@ -1,6 +1,6 @@
 // The release a daemon leaves in its instance's state, and the spelling of releases (daemon_release.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -52,7 +52,7 @@ func TestDaemonReleaseRefusesAnOlderUr(t *testing.T) {
 func TestDaemonReleaseRecord(t *testing.T) {
 	directory := t.TempDir()
 	take := func(version string, allowOlder bool) error {
-		return takeUrDaemonRelease(directory, "default", version, false, true, allowOlder)
+		return takeUrDaemonRelease(directory, "default", version, false, false, true, allowOlder)
 	}
 	if err := take("2026.12.2+101", false); err != nil {
 		t.Fatal(err)

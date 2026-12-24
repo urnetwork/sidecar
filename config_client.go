@@ -101,6 +101,8 @@ type ConfigProjection struct {
 	// Only the private follower read uses sealed scratch in place of Entries and Rows.
 	// Public projection readers continue to return independent byte slices.
 	index configProjectionIndex
+	// Whether index held an entry when finish closed it.
+	finishedEntries bool
 }
 
 // A fully framed, immutable local page. The follower holds the page through
@@ -117,6 +119,7 @@ type configProjectionIndex interface {
 // accompanies any read or application error.
 func (self *ConfigProjection) finish(err error) error {
 	if self != nil && self.index != nil {
+		self.finishedEntries = self.index.EntryCount() != 0
 		closeErr := self.index.Close()
 		self.index = nil
 		self.SignedGenesis = nil
@@ -133,6 +136,19 @@ func (self *ConfigProjection) entryCount() int {
 		return self.index.EntryCount()
 	}
 	return len(self.Entries)
+}
+
+// Whether the page says that the log ends at pin, once its entries, if any, are applied: it names pin as its tip, or it
+// holds no entry and names none, as api's page and a store's do where nothing is newer. A page that held entries and
+// names no tip says nothing of where the log ends, and neither does one that says More. finish may have closed it.
+func (self *ConfigProjection) endsAt(pin *bridge.AuthPin) bool {
+	if self.More {
+		return false
+	}
+	if self.Tip == nil {
+		return self.entryCount() == 0 && !self.finishedEntries
+	}
+	return proto.Equal(self.Tip, pin)
 }
 
 // A single verbatim object in an allocation the applying log may keep.
@@ -583,13 +599,12 @@ func (self *ConfigClient) ReadUnconfirmedState(ctx context.Context) (*ConfigStat
 	return nil, err
 }
 
-// Notes the end of a rows-only follow, whose last page was last. A page with nothing past the log's pin names no tip, by api
-// as by a store: nothing is newer, so the log ends at the pin.
+// Notes the end of a rows-only follow, whose last page was last.
 func (self *ConfigClient) noteUnconfirmedTip(last *ConfigProjection) {
 	log := self.unconfirmed.Load()
 	var state *ConfigState
-	if log != nil && !last.More && self.WithheldSince().IsZero() && self.Fork() == nil {
-		if reached := log.State(); last.Tip == nil && last.entryCount() == 0 || proto.Equal(last.Tip, reached.Pin()) {
+	if log != nil && self.WithheldSince().IsZero() && self.Fork() == nil {
+		if reached := log.State(); last.endsAt(reached.Pin()) {
 			state = reached
 		}
 	}
@@ -891,11 +906,11 @@ func (self *ConfigClient) uncover() {
 }
 
 // Mints the coverage at the end of a confirmed follow whose last page said no More: on the confirmed log, held by no
-// fork, not withheld, at exactly the tip that page claims, which reaches every position any page advertised, a hint
-// read before it named and the floor. Anything else ends it.
+// fork, not withheld, at exactly where that page ends the log (endsAt), which reaches every position any page
+// advertised, a hint read before it named and the floor. Anything else ends it.
 func (self *ConfigClient) cover(last *ConfigProjection) {
 	log := self.configLog.Load()
-	if last == nil || last.More || log == nil || log.rowsOnly || self.Fork() != nil {
+	if last == nil || log == nil || log.rowsOnly || self.Fork() != nil {
 		self.uncover()
 		return
 	}
@@ -903,7 +918,7 @@ func (self *ConfigClient) cover(last *ConfigProjection) {
 	pin := state.Pin()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if !self.withheldSince.IsZero() || pin.GetVersion() == 0 || !proto.Equal(last.Tip, pin) ||
+	if !self.withheldSince.IsZero() || pin.GetVersion() == 0 || !last.endsAt(pin) ||
 		pin.GetVersion() < max(self.advertised, self.readHinted, self.floor.GetVersion()) {
 		self.coverage = configClientCoverage{}
 		return

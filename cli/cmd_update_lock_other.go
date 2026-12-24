@@ -2,7 +2,7 @@
 
 // No update lock on a system with neither flock nor LockFileEx: every check refuses, since two could lower the floor.
 
-package main
+package cli
 
 import (
 	"errors"

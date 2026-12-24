@@ -1,6 +1,6 @@
 // Exercises byte framing and typed draft intents without a native terminal or session.
 
-package main
+package cli
 
 import (
 	"slices"

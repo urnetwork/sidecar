@@ -1,7 +1,7 @@
 // ur burner password against a fake daemon (burner_password_cmd.go; owner decision 1102): the value reaches the
 // terminal alone, one login is asked for, a refusal shows its reason, and with no terminal nothing is asked.
 
-package main
+package cli
 
 import (
 	"context"

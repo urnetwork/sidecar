@@ -26,8 +26,9 @@
 //     (TlsFront.FenceChargeBinds), and the result says the endpoint's charges are to end. The caller, who holds the
 //     network's credential, which this device's client token is not, makes POST /oauth/endpoint-charges-end for each
 //     of the publication's server names and its port, calling again until it answers, and then TlsChargesEnded; only
-//     then is Off effective (QD-1868). Until then the publication keeps saying so, and the same SetSignIn asked again
-//     answers the same.
+//     then is Off effective (QD-1868). Until then the publication keeps saying so, here and in the network's sign-in
+//     state (TlsSignInEndpoint.ChargesPending), and the same SetSignIn asked again answers the same. Paying turned on
+//     again leaves nothing to end.
 //
 // Nothing here logs a name, a grant or an address (I-7, I-13). Safe for concurrent use.
 
@@ -158,7 +159,7 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		copied := *publish.result
-		return &TlsRefileResult{Publish: &copied, Port: port, ChargesToEnd: publish.chargesToEnd}
+		return &TlsRefileResult{Publish: &copied, Port: port, ChargesToEnd: copied.ChargesToEnd}
 	}()
 	current := result.Publish
 	if current.AppMode != TlsPublishAppModeHttp || len(current.GrantId) == 0 {
@@ -265,9 +266,10 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		publish.result.VisitorPays = aclVisitorPaysWord(visitorPays)
 		publish.result.OpenRoutes = settings.OpenRoutes
 		publish.result.Expires = time.UnixMilli(stored.Action.GetExpiresMillis()).UTC()
-		publish.chargesToEnd = publish.chargesToEnd || off
+		// turned on again, visitors pay as they agreed, and nothing is left to end
+		publish.result.ChargesToEnd = (publish.result.ChargesToEnd || off) && !tlsRefileVisitorsPay(visitorPays)
 		copied := *publish.result
-		return &TlsRefileResult{Publish: &copied, Port: port, ChargesToEnd: publish.chargesToEnd}, nil
+		return &TlsRefileResult{Publish: &copied, Port: port, ChargesToEnd: copied.ChargesToEnd}, nil
 	}()
 	if err != nil {
 		return nil, err
@@ -305,7 +307,7 @@ func (self *tlsPublisher) chargesEnded(host string, port int, grantId []byte) er
 		return ErrTlsPublishAbsent
 	}
 	if bytes.Equal(publish.result.GrantId, grantId) {
-		publish.chargesToEnd = false
+		publish.result.ChargesToEnd = false
 	}
 	return nil
 }

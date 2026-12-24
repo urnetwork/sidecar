@@ -1,6 +1,6 @@
 // ur mail address (cmd_mail_address.go), and what ur mail says where no ur runs, against a fake mailbox.
 
-package main
+package cli
 
 import (
 	"context"

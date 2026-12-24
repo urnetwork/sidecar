@@ -848,6 +848,14 @@ func (self *harnessActStep) settleOpen(ctx context.Context, id Id, isDone bool) 
 	}
 }
 
+// Nothing is asked any more in this step's run about the child whose run is childRunId, since the run heard all that the child did. An
+// agent that went on from the session, as a fork does while this one works, heard none of it and goes on asking.
+func (self *harnessActStep) settleChild(ctx context.Context, childRunId Id) {
+	for _, recordId := range self.run.openActs.settle(childRunId) {
+		self.close(ctx, &harnessActMark{Act: recordId, State: harnessActSettled})
+	}
+}
+
 // The agent whose run's record names this child, nil for a root agent and where that one is closed.
 func (self *harnessAgent) openRoot() *harnessAgent {
 	if self.rootId == (Id{}) {
@@ -913,7 +921,7 @@ func (self *harnessAgent) nameRemoteChild(ctx context.Context, runId Id, deviceI
 		began: time.UnixMilli(mark.Millis), evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT})
 	return func(isHeard bool) {
 		if isHeard {
-			step.settleOpen(context.WithoutCancel(ctx), runId, false)
+			step.settleChild(context.WithoutCancel(ctx), runId)
 			return
 		}
 		root.run.openActs.unlink(runId)
@@ -930,7 +938,7 @@ func (self *Harness) actsClosed(child *harnessAgent) {
 	acts := child.run.openActs.atClose()
 	if len(acts) == 0 {
 		step := &harnessActStep{run: root.run, agent: root}
-		step.settleOpen(context.WithoutCancel(root.lifeCtx), child.run.runId, false)
+		step.settleChild(context.WithoutCancel(root.lifeCtx), child.run.runId)
 		return
 	}
 	step := &harnessActStep{run: root.run, agent: root}
@@ -944,14 +952,16 @@ func (self *Harness) actsClosed(child *harnessAgent) {
 }
 
 // Asks the record of a child that isn't here what it left open, and its session's claim whether it may do more. A child whose record is
-// erased stays one act that isn't known.
+// erased stays one act that isn't known, and one that can't be read may have done anything.
 func (self *Harness) readChildActs(ctx context.Context, run *HarnessRun, child *harnessOpenAct, isSent func(runId Id) bool) {
-	if self.runReader == nil {
-		return
-	}
 	// both first: a child that is closed, and a device that gave the session up, have written all of it
 	known := &harnessChildActs{isHere: self.hasRun(child.id)}
 	known.mayDoMore = known.isHere || self.sessionAvailable().mayAct(ctx, child.id, child.deviceId)
+	if self.runReader == nil {
+		known.isUnread = true
+		run.openActs.takeChild(child.id, known)
+		return
+	}
 	known.isUnread = !isSent(child.id)
 	nodes, err := self.runReader.Nodes(ctx, child.id)
 	if err == nil {

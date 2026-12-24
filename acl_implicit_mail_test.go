@@ -1,7 +1,7 @@
 //go:build !sidecar_http && !ios_extension
 
-// What §8.5's implicit document gives a person's mail, the policy of every network that saved none, and what Team's
-// starting document does: a member's device holds no standing listen on smtp/25/mx and may ask for it, an admin
+// What the default policies' mail rules give a person's mail (acl_mail_rules.go), in a network that saved no document
+// and by Team's starting document: a member's device holds no standing listen on smtp/25/mx and may ask for it, an admin
 // approving, for good (§15.5; owner decision 1152).
 
 package sidecar
@@ -16,14 +16,16 @@ import (
 
 func TestAclDefaultPoliciesLetADeviceAskToReceiveMail(t *testing.T) {
 	personal := newAclCompileWorld("implicit mail")
+	personal.authFeatures = AuthFeatureMailRules
 	phone := personal.device("phone", personal.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER))
-	team := newAclTeamWorld(t, string(AclTeamStartDocument()))
+	team := newAclTeamWorld(t, string(AclTeamStartDocumentFor(AuthFeatureMailRules)))
+	team.world.authFeatures = AuthFeatureMailRules
 	for _, c := range []struct {
 		name   string
 		state  *AclState
 		device Id
 	}{
-		{name: "the implicit document", state: personal.state(t), device: phone},
+		{name: "a network with no document", state: personal.state(t), device: phone},
 		{name: "Team's starting document", state: team.world.state(t), device: team.danaFirst},
 	} {
 		if c.state.MayListen(AclSidecarSubject(c.device), AclSocketName{PublicName: aclMailReceiverName}, aclTestNow).Allowed {

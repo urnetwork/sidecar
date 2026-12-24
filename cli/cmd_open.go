@@ -1,6 +1,6 @@
 // Open a file from a terminal. A model invoking ur uses the card-only
 // Harness command. Only a person's controlling terminal can run an editor.
-package main
+package cli
 
 import (
 	"context"

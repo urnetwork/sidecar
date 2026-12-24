@@ -52,6 +52,11 @@ type Sidecar struct {
 	// Raised for each change the run loop must look at that the instance's state does not show: an
 	// enrollment, a generation's end, a component added or removed, a close.
 	wakes *MonitorValue[uint64]
+	// Raised when this device asks to be let in, for the generation that sends the join again
+	// (identity_member_invite.go).
+	memberAsks *MonitorValue[uint64]
+	// Holds one while a join is read, sent and kept, so the page's look and the generation send none twice.
+	memberAskTurn chan struct{}
 	// What the run loop's last pass acted on (WaitSettled).
 	passes *MonitorValue[sidecarPass]
 	// The number of the generation running, 0 when none: what a caller waits on for a generation to have
@@ -119,6 +124,8 @@ type Sidecar struct {
 	// Forwarding's setup for the app's VPN component, which a host installs (bridge_setup_forward.go). Held as any, as
 	// search is: the forwarding leg sets up nothing.
 	forwardingSetup atomic.Value
+	// The enclaves in the person's own cloud that only this process can still finish (sidecar_unfinished_enclaves.go).
+	unfinishedEnclaves sidecarUnfinishedEnclaves
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value

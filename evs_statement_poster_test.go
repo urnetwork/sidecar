@@ -122,7 +122,7 @@ func TestAnAgentsConfirmedCallFilesAsNoPersons(t *testing.T) {
 	runs.under = false
 	for mode, want := range map[string]SidecarActOrigin{DaemonModeMcp: SidecarActMcp, DaemonModeHook: SidecarActHook} {
 		call := &DaemonCall{daemon: daemon, Hello: &DaemonHello{Mode: mode, PeerPid: 4242}, Confirmed: true}
-		if got := call.statementOrigin(t.Context(), "id.create"); got != want {
+		if got := call.statementOrigin(t.Context(), "evs.status"); got != want {
 			t.Errorf("mode %s files as %d", mode, got)
 		}
 	}
@@ -157,6 +157,8 @@ func TestAPersonsYesEndsWithItsCall(t *testing.T) {
 // one whose person refuses.
 func TestStatementPosterAsksForThePerson(t *testing.T) {
 	sidecar, authority, api := newActTestSidecar(t)
+	// a log with no presence key asks for none
+	addTestPresenceKey(t, authority)
 	authority.covered[bridge.SignedType_SIGNED_REPO_DELETE] = true
 	refused := errors.New("the person said no")
 	asked := 0

@@ -144,7 +144,7 @@ func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs,
 				return nil, err
 			}
 			complete := map[Id]bool{}
-			for _, erasure := range erasures {
+			for _, erasure := range evsErasuresJudged(erasures) {
 				if id, ended, applies := erasure.completionState(); applies {
 					complete[id] = ended
 				}
@@ -503,7 +503,8 @@ func (self *mailEraseJournal) read(name string) (*mailEraseJournaled, bool) {
 }
 
 // Runs each journaled erasure again under its id: one whose first ERASE committed is dropped from the journal, and
-// one whose messages are gone began nothing. The first that fails, or does not end done, ends the pass.
+// one whose messages are gone began nothing. The first that fails, or that holds up the next (MailErasure.holdsUp), ends
+// the pass; one whose month does not read is passed over, its error returned once the others are done.
 func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseIndex) ([]*MailErasure, error) {
 	pending, err := self.journal.pending()
 	if err != nil || len(pending) == 0 {
@@ -514,6 +515,7 @@ func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseInd
 		return nil, err
 	}
 	resumed := []*MailErasure{}
+	var unread error
 	for _, journaled := range pending {
 		began := slices.ContainsFunc(committed, func(erasure *EvsErasure) bool { return erasure.ErasureId == journaled.ErasureId })
 		fresh := []Id{}
@@ -539,9 +541,13 @@ func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseInd
 		if erasure != nil {
 			resumed = append(resumed, erasure)
 		}
-		if err != nil || erasure == nil || erasure.State != MailErasureDone {
+		if err != nil && mailTrashMonthUnread(err) {
+			unread = errors.Join(unread, err)
+			continue
+		}
+		if err != nil || erasure == nil || erasure.holdsUp() {
 			return resumed, err
 		}
 	}
-	return resumed, nil
+	return resumed, unread
 }

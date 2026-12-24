@@ -28,7 +28,7 @@
 // the model. With --json, stdout holds the events alone and the view's own lines go to stderr; such a view answers no
 // dialog, which the person answers in another view or the app.
 
-package main
+package cli
 
 import (
 	"bufio"
@@ -611,8 +611,10 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		return urHarnessContinue, err
 	}
 	if input.question == (sidecar.Id{}) && self.renderer != nil && self.renderer.Dialog() != nil {
+		dialog := self.renderer.Dialog()
 		answer := self.renderer.Answer(ctx, line, self.acker)
 		if answer != nil && answer.Response != nil {
+			self.confirmSettings(ctx, dialog, answer.Response)
 			params := &sidecar.HarnessRespondUiParams{Network: self.network, Agent: agentId, Response: answer.Response}
 			return urHarnessContinue, self.call(ctx, sidecar.HarnessDaemonMethodRespondUi, params, nil)
 		}

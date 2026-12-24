@@ -214,9 +214,11 @@ type harnessAgent struct {
 
 	// Only the owning turn changes the pending summary. Close joins its
 	// last worker after canceling the agent lifetime and settling the turn.
-	ahead     *harnessAheadSummary
-	summaries sync.WaitGroup
-	jobs      harnessJobs
+	ahead *harnessAheadSummary
+	// why the last summary was lost, where it may have been paid: none is asked for again until the person says so
+	lostSummary *InferError
+	summaries   sync.WaitGroup
+	jobs        harnessJobs
 
 	stateLock sync.Mutex
 	model     string
@@ -1289,6 +1291,9 @@ func (self *harnessAgent) endRun() {
 		var outcome error
 		if stopped == HarnessStopCheckFailed && failed != nil {
 			outcome = self.run.schedule.failedDelivery(self, failed)
+		} else if stopped == HarnessStopLostCall {
+			// nobody came within the pause limit
+			outcome = ErrProgramSchedulePausedTimeout
 		} else if stopped != HarnessStopEnded {
 			outcome = ErrProgramScheduledStopped
 		}
@@ -1501,6 +1506,13 @@ func (self *harnessAgent) stopWork(person bool) {
 	if err := self.harness.approvals.WithdrawRun(*runId, *agentId, person); err != nil {
 		self.harness.log.Warningf("[harness]what a stopped agent asks for was not all taken back: %v", err)
 	}
+}
+
+// Whether the agent was stopped since its last prompt.
+func (self *harnessAgent) wasStopped() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stopped
 }
 
 // Whether a person stopped the agent, itself or with one that launched it.
@@ -1735,8 +1747,9 @@ func (self *harnessAgent) closeAgent() bool {
 	close(done)
 	self.releaseWorkStatus()
 	outcome := self.closeOutcome(stopping)
-	if err := self.workspaceRef.leave(outcome); err != nil {
-		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
+	left := self.workspaceRef.leave(outcome)
+	if left != nil {
+		self.harness.log.Warningf("[harness]a workspace did not remove: %v", left)
 	}
 	self.subscribers.close()
 	func() {
@@ -1752,6 +1765,10 @@ func (self *harnessAgent) closeAgent() bool {
 	if outcome != harnessRunStays {
 		self.harness.actsClosed(self)
 		self.harness.openRunClosed(self)
+	}
+	if left != nil && outcome == harnessRunEnds {
+		// the device tries by itself to save what the folder holds (harness_kept.go), and passes over an open run's folder
+		self.harness.kept.wake(self.harness)
 	}
 	// before the lease, so a reopen elsewhere in this process never meets it half freed
 	self.forgetRun()

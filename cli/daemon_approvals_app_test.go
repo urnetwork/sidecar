@@ -2,7 +2,7 @@
 // call's network, the decision a Confirm method on it, neither relayed by ur native-host, and every method of the
 // daemon registered once, so they register beside ur approve's and the devices methods on one daemon.
 
-package main
+package cli
 
 import (
 	"slices"

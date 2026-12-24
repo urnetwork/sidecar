@@ -1,7 +1,7 @@
 // ur mail indexer grant and revoke (§11.10). The person controls their own
 // mailbox. Preview and confirmation both refuse callers under a harness.
 
-package main
+package cli
 
 import (
 	"context"

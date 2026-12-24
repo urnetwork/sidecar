@@ -1,7 +1,7 @@
 // ur release fetch (cmd_release_fetch.go), what a build copies a release from: it writes only what ur update's check
 // and ur release verify both pass, and leaves nothing on any refusal.
 
-package main
+package cli
 
 import (
 	"context"

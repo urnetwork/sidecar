@@ -5,7 +5,7 @@
 // and its 64 bytes, and comes in as its 64 bytes. presence_fido.go speaks CTAP2 over them. A host whose hidraw nodes
 // the daemon's user cannot open, as most need a udev rule for, finds no key, and every prompt refuses.
 
-package main
+package cli
 
 import (
 	"context"

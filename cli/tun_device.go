@@ -85,7 +85,7 @@
 //
 // A urTun is safe for concurrent use.
 
-package main
+package cli
 
 import (
 	"context"

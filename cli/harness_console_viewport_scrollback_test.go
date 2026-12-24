@@ -1,6 +1,6 @@
 // Checks paging the viewport's bounded stream through decoded Console gestures.
 
-package main
+package cli
 
 import (
 	"strings"

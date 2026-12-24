@@ -1,4 +1,4 @@
-package main
+package cli
 
 // `ur status`'s settings lines (status_settings.go; owner decisions 302, 305): every Team network names record_cost as
 // its Sidecar honors it, on, off or not known, and record_required when set, a personal network nothing; and while a

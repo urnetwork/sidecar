@@ -16,7 +16,7 @@
 // checks and labels. No release ships roots yet (QD-137), so a statement that verifies labels asserted, and attested
 // once a release pins its root, with no second registration. A Secure Enclave key carries none and labels asserted.
 
-package main
+package cli
 
 import (
 	"crypto/sha256"

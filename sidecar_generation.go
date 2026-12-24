@@ -104,7 +104,9 @@ type sidecarGeneration struct {
 	leg          sidecarLegGeneration
 	// closed once the start's post of pending statements has returned (identity_pending.go)
 	pendingDone chan struct{}
-	core        sidecarCoreSync
+	// closed once the generation sends this device's join no more (identity_member_invite.go)
+	memberAskDone chan struct{}
+	core          sidecarCoreSync
 }
 
 // connect's AuthorizationClosed for this generation's client: a close for unavailability is ignored, and anything
@@ -266,6 +268,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	}
 	// made before the generation is published, so whoever reads the generation can wait on its repost below
 	generation.pendingDone = make(chan struct{})
+	generation.memberAskDone = make(chan struct{})
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -295,6 +298,10 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 			self.log.Infof("[identity]pending statements stay pending: %s", err)
 		}
 		testHookBarrier("sidecar.generation.repost.after", repostKey)
+	}()
+	go func() {
+		defer close(generation.memberAskDone)
+		self.followMemberAsk(generationCtx)
 	}()
 	if self.log.V(1).Enabled() {
 		self.log.Infof("[sidecar]generation %d started", generationNumber)
@@ -353,6 +360,9 @@ func (self *Sidecar) stopGeneration() {
 	}
 	if generation.pendingDone != nil {
 		<-generation.pendingDone
+	}
+	if generation.memberAskDone != nil {
+		<-generation.memberAskDone
 	}
 	if generation.leg != nil {
 		generation.leg.closeAndWait()

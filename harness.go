@@ -841,6 +841,20 @@ func (self *Harness) Active() bool {
 	return false
 }
 
+// Whether an agent works on a turn now. An open run that waits for its person doesn't.
+func (self *Harness) Working() bool {
+	agents := func() []HarnessAgent {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		agents := make([]HarnessAgent, 0, len(self.agents))
+		for _, agent := range self.agents {
+			agents = append(agents, agent)
+		}
+		return agents
+	}()
+	return slices.ContainsFunc(agents, func(agent HarnessAgent) bool { return agent.Running() })
+}
+
 // The agent of id, or false.
 func (self *Harness) Agent(id Id) (HarnessAgent, bool) {
 	self.stateLock.Lock()

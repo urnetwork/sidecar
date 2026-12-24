@@ -308,6 +308,7 @@ func (self *mailEraseIndexTestWorld) format2Eraser(sidecarId Id, journal Sidecar
 	store := &mailEraseIndexTestStore{mailEraseTestStore: self.eraseStore, world: self, signer: sidecarId}
 	eraser := newMailEraser(self.repoId, store, self.repo, &MailEraserArgs{
 		SidecarId: sidecarId, Authority: self.authority, Purge: self.purge, Clock: self.clock, Journal: journal, Settings: settings,
+		ServerTime: self.serverTime, HostedStorage: self.hostedStorage,
 		Progress: func(erasure *SidecarErasure) { self.events = append(self.events, erasure) },
 	})
 	index := &mailEraseIndexTestEraser{world: self, store: store}
@@ -437,11 +438,6 @@ func TestMailShredTrashFormat2IsOneCutABatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	func() {
-		world.eraseStore.eraseLock.Lock()
-		defer world.eraseStore.eraseLock.Unlock()
-		world.eraseStore.pushTimes[MailFlagPath(world.month, 0)] = world.clock.Now()
-	}()
 	world.clock.now = world.clock.now.Add(31 * 24 * time.Hour)
 	eraser, index := world.format2Eraser(NewId(), world.journal, nil)
 	shred, err := eraser.ShredTrash(ctx)
@@ -464,11 +460,6 @@ func TestMailShredTrashFormat2IsOneCutABatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	func() {
-		batched.eraseStore.eraseLock.Lock()
-		defer batched.eraseStore.eraseLock.Unlock()
-		batched.eraseStore.pushTimes[MailFlagPath(batched.month, 0)] = batched.clock.Now()
-	}()
 	batched.clock.now = batched.clock.now.Add(31 * 24 * time.Hour)
 	settings := DefaultMailEraseSettings()
 	settings.ShredBatchMessageCount = 2
@@ -581,6 +572,42 @@ func TestMailEraseFormat2UnprovenNeverSaysComplete(t *testing.T) {
 	}
 	if len(world.eraseStore.openableVersions(MailIndexPath(world.month, 0))) != 1 {
 		t.Error("the segment's replaced chain kept a key")
+	}
+}
+
+// An erasure that is not proven holds up no other: a shred of two batches goes on past the first, a resume takes up
+// both, and both end once the index's files read.
+func TestMailShredTrashFormat2GoesOnBesideAnErasureThatIsNotProven(t *testing.T) {
+	world := newMailEraseIndexTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("One", "Two", "Kept")
+	world.trash(true, ids[:2]...)
+	world.holdIndexFile()
+	world.unproven = true
+	world.clock.now = world.clock.now.Add(31 * 24 * time.Hour)
+	settings := DefaultMailEraseSettings()
+	settings.ShredBatchMessageCount = 1
+	eraser, _ := world.format2Eraser(NewId(), world.journal, settings)
+	shred, err := eraser.ShredTrash(ctx)
+	if err != nil || len(shred.Erasures) != 2 || !slices.Equal(world.rowIds(), ids[2:]) || world.completeCount() != 0 {
+		t.Fatalf("shred: %+v, %v, %d rows, %d complete", shred, err, len(world.rowIds()), world.completeCount())
+	}
+	left := func(erasures []*MailErasure) bool {
+		return !slices.ContainsFunc(erasures, func(erasure *MailErasure) bool {
+			return erasure.State != MailErasureRewriting || !erasure.Unproven || !erasure.NextTry.IsZero()
+		})
+	}
+	if !left(shred.Erasures) {
+		t.Fatalf("the erasures: %+v and %+v", shred.Erasures[0], shred.Erasures[1])
+	}
+	resumed, err := eraser.Resume(ctx)
+	if err != nil || len(resumed) != 2 || !left(resumed) {
+		t.Fatalf("the resume: %+v, %v", resumed, err)
+	}
+	world.unproven = false
+	resumed, err = eraser.Resume(ctx)
+	if err != nil || len(resumed) != 2 || resumed[0].State != MailErasureDone || resumed[1].State != MailErasureDone || world.completeCount() != 2 {
+		t.Fatalf("the resume once the index reads: %+v, %v, %d complete", resumed, err, world.completeCount())
 	}
 }
 

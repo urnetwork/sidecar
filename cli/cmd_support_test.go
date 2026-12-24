@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"archive/zip"
@@ -109,7 +109,7 @@ func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
 	const firstOnlyRef = "02020202020202020202020202020202"
 	first, second := sidecar.Id{0x42}, sidecar.Id{0x43}
 	// Host the actual enrolled Sidecars without serving a daemon socket.
-	daemon := &sidecar.Daemon{}
+	daemon := newTestUrHostingDaemon(t)
 	var secondSidecar *sidecar.Sidecar
 	for _, held := range []struct {
 		network sidecar.Id

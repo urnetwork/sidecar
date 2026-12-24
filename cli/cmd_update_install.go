@@ -15,7 +15,7 @@
 //
 // The finds read files and run the package tools' queries, as the person; nothing is written.
 
-package main
+package cli
 
 import (
 	"context"

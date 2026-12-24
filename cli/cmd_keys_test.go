@@ -2,7 +2,7 @@
 // client's, a request unless a remove is due; it prints the generation and the cause, never a key; a repo id that
 // does not parse reaches no daemon; and a refusal is shown as the client gave it.
 
-package main
+package cli
 
 import (
 	"context"

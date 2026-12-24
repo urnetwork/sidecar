@@ -11,7 +11,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -84,6 +86,83 @@ func TestImportsMoveUnderTheCopy(t *testing.T) {
 	for _, importPath := range []string{"cmd/go/internal/work", "internal/testenv"} {
 		if _, err := rewriteImports("x.go", []byte("package x\n\nimport \""+importPath+"\"\n"), isCopied); err == nil {
 			t.Errorf("%s was taken", importPath)
+		}
+	}
+}
+
+var infernoHolder = regexp.MustCompile(`(?:Portions |Revisions )?Copyright (?:© )?([0-9][0-9, -]*) (.*?)\.?(?: All rights reserved\.)?$`)
+
+// inferno.txt names every holder that the release's own files with that license name, with all of the years.
+func TestInfernoLicenseNamesEveryHolder(t *testing.T) {
+	goRoot, err := selectedGoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	years := func(text string, addTo map[string]map[int]bool) {
+		for line := range strings.Lines(text) {
+			// some files have two spaces before the last sentence
+			line = strings.Join(strings.Fields(strings.TrimLeft(strings.TrimSpace(line), "/*")), " ")
+			found := infernoHolder.FindStringSubmatch(line)
+			if found == nil {
+				continue
+			}
+			if addTo[found[2]] == nil {
+				addTo[found[2]] = map[int]bool{}
+			}
+			for span := range strings.SplitSeq(found[1], ",") {
+				first, last, isSpan := strings.Cut(strings.TrimSpace(span), "-")
+				if !isSpan {
+					last = first
+				}
+				from, fromErr := strconv.Atoi(first)
+				to, toErr := strconv.Atoi(last)
+				if fromErr != nil || toErr != nil {
+					t.Fatalf("years in %q", line)
+				}
+				for year := from; year <= to; year += 1 {
+					addTo[found[2]][year] = true
+				}
+			}
+		}
+	}
+	named, wanted, fileCount := map[string]map[int]bool{}, map[string]map[int]bool{}, 0
+	years(infernoLicense, named)
+	// what the toolchain has of the release: not the back ends of other processors, which the copy leaves out
+	for _, folder := range []string{"cmd/compile", "cmd/link", "cmd/internal/obj", "runtime", "internal"} {
+		if err := filepath.WalkDir(filepath.Join(goRoot, "src", filepath.FromSlash(folder)), func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				if entry.Name() == "testdata" || entry.Name() == "riscv" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			head := string(content[:min(len(content), 6000)])
+			if !strings.Contains(head, "Lucent Technologies") && !strings.Contains(head, "Vita Nuova") {
+				return nil
+			}
+			fileCount += 1
+			head, _, _ = strings.Cut(head, "Permission is hereby granted")
+			years(head, wanted)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fileCount < 50 || len(wanted) < 5 {
+		t.Fatalf("%d files name %d holders", fileCount, len(wanted))
+	}
+	for holder, holderYears := range wanted {
+		for year := range holderYears {
+			if !named[holder][year] {
+				t.Errorf("inferno.txt lacks %s for %d", holder, year)
+			}
 		}
 	}
 }

@@ -1,5 +1,5 @@
 // The production bridge filer, address book and per-forward grant checks for one enrolled network.
-package main
+package cli
 
 import (
 	"context"
