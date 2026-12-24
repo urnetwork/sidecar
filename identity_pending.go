@@ -623,17 +623,22 @@ func (self *Sidecar) renewQueuedRevocation(pending *sidecarPendingStatement) (*s
 
 // EvsClientArgs.QueueFirst (the write queue's first step, evs_queue_deliver.go): the pending removals and statements
 // posted again, as PostPendingStatements posts them, then an error while a revocation this device signed is still
-// pending, so no queued write reaches the holder ahead of it (§7.10).
+// pending, so no queued write reaches the holder ahead of it (§7.10). A replaced client's removal is no revocation: it
+// is left to the retry loop, so no write waits for an api that takes its time over it.
 func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
-	postErr := self.PostPendingStatements(ctx)
+	pendings, postErr := self.pendingStatements()
+	if postErr == nil {
+		self.repostPendingRemoves(ctx, self.pendingRemoves)
+		postErr = self.postPendingRuns(ctx, pendings)
+	}
 	removes, err := self.pendingRemoves()
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(removes, func(remove *sidecarPendingRemove) bool { return remove.replacedByJwt == "" }) {
+	if len(removes) != 0 {
 		return fmt.Errorf("%w: a revocation's client removal is still pending", ErrSidecarActPending)
 	}
-	pendings, err := self.pendingStatements()
+	pendings, err = self.pendingStatements()
 	if err != nil {
 		return err
 	}
@@ -700,7 +705,13 @@ func (self *Sidecar) PostPendingStatements(ctx context.Context) error {
 // kill left (identity_remove_api.go); one api leaves unanswered goes to the retry loop, and no error of a removal's is
 // answered here.
 func (self *Sidecar) postPendingStatements(ctx context.Context, pendings []*sidecarPendingStatement) error {
-	self.repostPendingRemoves(ctx)
+	self.repostPendingRemoves(ctx, self.pendingRemoves)
+	self.repostPendingRemoves(ctx, self.pendingReplacedRemoves)
+	return self.postPendingRuns(ctx, pendings)
+}
+
+// Posts pendings, each act's in its order. Answers the first error that left one pending.
+func (self *Sidecar) postPendingRuns(ctx context.Context, pendings []*sidecarPendingStatement) error {
 	var firstErr error
 	for _, run := range sidecarPendingRuns(pendings) {
 		for _, pending := range run {

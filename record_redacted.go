@@ -499,6 +499,22 @@ func (self *RecordReader) redactionsOwed(logId Id) []*recordRedactedOwed {
 	return list
 }
 
+// The redactions' erasures of logId, whoever began them, that are not complete as this reader last read their ERASEs: the
+// keys they name are gone, and the search index may still list what they took.
+func (self *RecordReader) redactionsOpen(logId Id) []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ids := []Id{}
+	if log := self.logs[logId]; log != nil {
+		for id, open := range log.redactionErasures {
+			if open {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
 // When the entry stood for every reader: its writer's time, and no later than evs's for its push, so that a device whose
 // clock runs ahead holds up nobody who waits from then on.
 func (self *RecordReadEntry) sinceMillis() int64 {
