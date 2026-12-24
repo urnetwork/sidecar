@@ -347,6 +347,7 @@ func configSequencerUnavailable(tip *bridge.AuthPin, err error) error {
 
 // The refusal of a request the log's rules reject: err itself when it already
 // carries a status, a limit or a quota; 409 config_tip_moved for a moved tip;
+// 503 where a signer's key was not to be had, which refuses nothing;
 // 403 feature_unsupported for a base's unknown feature, with no tip before
 // the first entry; else 403 config_refused.
 func configSequencerRefused(tip *bridge.AuthPin, err error) error {
@@ -358,6 +359,10 @@ func configSequencerRefused(tip *bridge.AuthPin, err error) error {
 	}
 	if errors.Is(err, ErrConfigTipMoved) {
 		return &ConfigSequencerError{Status: http.StatusConflict, Code: "config_tip_moved", Tip: tip, Err: err}
+	}
+	if errors.Is(err, ErrConfigSignerKeyWaits) {
+		// nothing is known of the statement yet: its sender tries again
+		return configSequencerUnavailable(tip, err)
 	}
 	if errors.Is(err, ErrAuthFeatureUnsupported) {
 		if tip.GetVersion() == 0 {
