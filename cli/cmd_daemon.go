@@ -784,6 +784,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// a person's rooms on Cathedral, once the signed policy pins one; no_enclave_provider until then (DESIGN-COMPUTE
 	// §11.7's "The device's source")
 	settings.Enclave.Client.Provision = sidecar.EnclaveBrokerProvision
+	// a daemon its service manager keeps running may keep an enclave (DESIGN-COMPUTE §11.7)
+	settings.Enclave.AlwaysOn, _ = options.Bool("--unit")
 	// an indexer's key is the signed-in person's to make, in their own ur or app (cmd_enclave_key.go)
 	enclaveKeys := sidecar.NewEnclaveKeyRelay(settings.Clock, nil)
 	settings.Enclave.Client.IndexerKeys = enclaveKeys

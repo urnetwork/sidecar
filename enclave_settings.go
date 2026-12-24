@@ -91,6 +91,13 @@ type EnclaveSettings struct {
 	IndexerReviewTryCount int
 	// §11.7, §11.13: new machines the keeper takes alone in a week, the next one paging a person. 2.
 	KeeperNewMachineMaxPerWeek int
+	// §11.7: whether this process is a daemon its service manager keeps running, so the device may keep an enclave: `ur
+	// daemon` from the unit `ur install-daemon` installed says so. False, the default, for a daemon somebody's command
+	// started and for an app.
+	AlwaysOn bool `json:"-"`
+	// §11.7: how long a keeper's review waits for what the enclave costs and has reserved, which it then leaves out. 10
+	// seconds.
+	KeeperSpendingTimeout time.Duration
 	// §11.6, step 9: how often the device asks a joining incarnation whether its role is ready, and how long each ask
 	// may take. 5 seconds and 30 seconds; the role not ready by joining's timeout fails.
 	ReadinessPollInterval time.Duration
@@ -203,6 +210,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		IndexerReseatMaxWait:        10 * time.Minute,
 		IndexerReviewTryCount:       3,
 		KeeperNewMachineMaxPerWeek:  2,
+		KeeperSpendingTimeout:       10 * time.Second,
 		ReadinessPollInterval:       5 * time.Second,
 		ReadinessPollTimeout:        30 * time.Second,
 		EvidencePollTimeout:         25 * time.Second,

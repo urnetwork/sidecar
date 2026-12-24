@@ -32,7 +32,7 @@ func (self *testEnclaveKeeperChoice) ObserveEnclaveKeeper(ctx context.Context, n
 }
 
 // The host never adjusts this commitment as a side effect of changing settings.
-func (self *testEnclaveKeeperChoice) EnclaveCommitment(networkId Id, enclaveId Id) (int64, bool) {
+func (self *testEnclaveKeeperChoice) EnclaveCommitment(_ context.Context, networkId Id, enclaveId Id) (int64, bool) {
 	return self.amount, self.file.EnclaveId == enclaveId && networkId == self.net.log.State().NetworkId()
 }
 
