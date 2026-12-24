@@ -45,6 +45,11 @@ func (self *testUnlockApprover) UnlockAsk(ctx context.Context, approvalId Id) (*
 	return &asked, nil
 }
 
+// No request of this approver's is a key's; record_approval_key_test.go has the approver's own.
+func (self *testUnlockApprover) ApproveKeyed(ctx context.Context, asked *ApprovalUnlockAsk, check SidecarPresenceCheck) error {
+	return ErrApprovalKeyNone
+}
+
 func (self *testUnlockApprover) ApproveUnlocked(ctx context.Context, asked *ApprovalUnlockAsk, selected []uint32) error {
 	if self.approving != nil {
 		// what ends the call here has ended it by the time the approval is signed
@@ -81,7 +86,7 @@ type testApprovalsUnlockWorld struct {
 	instance *SidecarInstance
 	agentId  Id
 	method   *DaemonMethod
-	desk     *personUnlockDesk
+	desk     *PersonUnlockDesk
 
 	stateLock sync.Mutex
 	replaced  bool
@@ -389,7 +394,7 @@ func TestApprovalsUnlockPromptsByWhatIsAsked(t *testing.T) {
 		{edit: func(world *testApprovalsUnlockWorld) {
 			world.approver.asked.Act, world.approver.asked.MailDomain = "receive mail sent to addresses at acme.example", "acme.example"
 			world.approver.asked.Outside = true
-		}, purpose: PersonUnlockMailReceive, words: `This lasts until you turn it off with "ur mail disable"`},
+		}, purpose: PersonUnlockMailReceive, words: `This lasts until you stop receiving mail on this computer, in the app or with "ur mail disable"`},
 		{edit: func(world *testApprovalsUnlockWorld) { world.approver.asked.AgentId = Id{0xab, 0xcd, 0xef, 0x01, 0x02} }, purpose: PersonUnlockApprove, words: `for the agent "abcdef01" on this computer`},
 		{edit: func(world *testApprovalsUnlockWorld) { world.approver.asked.AgentId = Id{} }, purpose: PersonUnlockApprove, words: "asked for on this computer"},
 	} {

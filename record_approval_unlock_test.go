@@ -687,7 +687,7 @@ func TestUnlockActSaysWhatIsDone(t *testing.T) {
 		"ur was asked to approve: send mail to dana@example.com, for the agent \"le?ad\" on this computer (request 7F3KQM). The agent had read content from outside. ": func(prompt *PersonUnlockPrompt) {
 			prompt.Purpose, prompt.Agent = PersonUnlockApproveOutside, "le\"ad"
 		},
-		"ur was asked to let this computer receive mail sent to addresses at acme.example, for the agent \"lead\" on this computer (request 7F3KQM). This lasts until you turn it off with \"ur mail disable\". ": func(prompt *PersonUnlockPrompt) {
+		"ur was asked to let this computer receive mail sent to addresses at acme.example, for the agent \"lead\" on this computer (request 7F3KQM). This lasts until you stop receiving mail on this computer, in the app or with \"ur mail disable\". ": func(prompt *PersonUnlockPrompt) {
 			prompt.Purpose, prompt.Act = PersonUnlockMailReceive, "receive mail sent to addresses at acme.example"
 		},
 	} {

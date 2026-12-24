@@ -83,6 +83,10 @@ type DaemonApprovalsAppItem struct {
 	// compare.
 	Review string `json:"review,omitempty"`
 	Code   string `json:"code,omitempty"`
+	// For this computer's own request that no unlock approves: why not, for the page to say before anybody tries, and what
+	// approves it instead, device (another device of the person's) and presence (a key of theirs).
+	UnlockRefused PersonUnlockReason `json:"unlock_refused,omitempty"`
+	Instead       []string           `json:"instead,omitempty"`
 	// What the app may answer: approve and deny, deny alone, or none.
 	Decisions []string `json:"decisions"`
 	// A calendar write's cards, one per event with its switch, every string escaped (§23.9); nil for every other kind.
@@ -142,9 +146,18 @@ func daemonApprovalsAppId(id Id) *Id {
 	return &id
 }
 
-// The request methods a remote-mode app calls, each on its call's network's Sidecar as the remote-mode row decides. The
-// daemon's composition registers them with RegisterMethod.
+// The request methods of a computer that holds no presence key (DaemonApprovalsAppMethodsWith).
 func DaemonApprovalsAppMethods() []*DaemonMethod {
+	return DaemonApprovalsAppMethodsWith(nil)
+}
+
+// The request methods a remote-mode app calls, each on its call's network's Sidecar as the remote-mode row decides. The
+// daemon's composition registers them with RegisterMethod. presence answers the computer's key at each call, for the list
+// to say what it approves after the unlock (approvals.unlock); nil, and nil from it, for none.
+func DaemonApprovalsAppMethodsWith(presence func() PresenceProvider) []*DaemonMethod {
+	if presence == nil {
+		presence = func() PresenceProvider { return nil }
+	}
 	return []*DaemonMethod{
 		{
 			Name:    DaemonMethodApprovalsAppRequests,
@@ -158,7 +171,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				items, err := approver.ForHost(ApprovalHostAppRemote).Pending(ctx)
+				items, err := approver.ForHost(ApprovalHostAppRemote).WithPresence(presence()).Pending(ctx)
 				if err != nil {
 					return nil, err
 				}
@@ -172,6 +185,9 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						Decisions: item.Decisions,
 						Review:    item.Review,
 						Code:      item.Code,
+
+						UnlockRefused: item.UnlockRefused,
+						Instead:       item.Instead,
 					}
 					if !item.RaisedAt.IsZero() {
 						replyItem.RaisedMillis = item.RaisedAt.UnixMilli()
@@ -226,9 +242,9 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 				if params.Selected != nil {
 					decision.Selected = append([]uint32{}, *params.Selected...)
 				}
-				// Confirm let only a confirmed control call here; no presence check: the remote-mode row signs no
-				// request on presence
-				err = approver.ForHost(ApprovalHostAppRemote).Decide(ctx, params.ApprovalId, decision, SidecarActConfirmed, nil)
+				// Confirm let only a confirmed control call here; no presence check: this method signs no request on
+				// presence, and approvals.unlock alone asks a key
+				err = approver.ForHost(ApprovalHostAppRemote).WithPresence(presence()).Decide(ctx, params.ApprovalId, decision, SidecarActConfirmed, nil)
 				if err != nil {
 					return nil, err
 				}

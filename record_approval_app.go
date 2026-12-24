@@ -13,8 +13,10 @@
 //	  app remote  a desktop app in remote mode, over its daemon's app methods (daemon_approvals_app.go): other sidecars'
 //	              requests by device, after the app's confirmation; the daemon's own by unlock, which ur daemon asks
 //	              the person at the computer for itself, one act at a time and never on the app's word (owner
-//	              decision 1151; record_approval_unlock.go). One that no unlock approves it lists for the person to
-//	              withdraw, or to approve on another device (D-SDK-9)
+//	              decision 1151; record_approval_unlock.go). One whose yes lasts, is listed on every device and can be
+//	              taken back takes presence where a key is held here, which the core asks for after the unlock (owner
+//	              decisions 1272, 1277; record_approval_key.go). Any other it lists for the person to withdraw, or to
+//	              approve on another device (D-SDK-9)
 //	  nothing     a page Worker, quick burner, tagged, ephemeral or cloud sidecar: no host of it signs, as the
 //	              approver's standing refuses every device that is not approval-capable (D-MCP-14)
 //	templates   an app's Decide carries no uses (§18.5), and a template's approval takes 2 or more (D-MCP-11): the
@@ -128,7 +130,8 @@ func approvalHostApp(host ApprovalHost) bool {
 
 // The channel this device signs waiting on, and what it may answer: the host table's (approverChannel), and for this
 // computer's own request the computer's unlock, in a desktop app and in ur's terminal where its person has no presence
-// key on this device. What an unlock can't approve either the person may still withdraw.
+// key on this device. In a desktop app a key held here approves some of what the unlock can't (keyTakes), and what neither
+// approves the person may still withdraw.
 func (self *ApprovalApprover) channel(waiting *RecordPendingApproval, identity *SidecarIdentity, own *AclSidecar) (protocol.ApprovalChannel, []string) {
 	channel, decisions := approverChannel(self.host, waiting.Request, identity, own)
 	if recordIdOf(waiting.Request.Request.GetRequesterSidecarId()) != identity.SidecarId || !approvalRequestNames(waiting.Request, own.MemberId) {
@@ -149,7 +152,16 @@ func (self *ApprovalApprover) channel(waiting *RecordPendingApproval, identity *
 	if self.host == ApprovalHostDaemon {
 		return channel, decisions
 	}
+	if self.keyTakes(waiting, identity, own) == nil {
+		return protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, []string{SidecarDecisionApprove, SidecarDecisionDeny}
+	}
 	return protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED, []string{SidecarDecisionDeny}
+}
+
+// Whether channel is a desktop app's for its computer's own request that a key held here approves, after the unlock
+// (record_approval_key.go).
+func (self *ApprovalApprover) asksKey(channel protocol.ApprovalChannel) bool {
+	return self.host == ApprovalHostAppRemote && channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE
 }
 
 // Whether own's member has a presence key that is registered on this device and live.

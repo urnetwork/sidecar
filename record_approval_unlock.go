@@ -89,6 +89,8 @@ type ApprovalUnlockAsk struct {
 	// The addresses' domain of the one request that lasts, a computer's receiving of its person's mail (owner decision
 	// 1152); empty for every other.
 	MailDomain string
+	// Its yes lasts, so that a key held here signs it after the unlock (record_approval_key.go).
+	Key bool
 
 	waiting *RecordPendingApproval
 }
@@ -153,6 +155,39 @@ func (self *ApprovalApprover) unlockTakes(waiting *RecordPendingApproval, identi
 	return approvalUnlockAdmitted(states, request.Action, identity.SidecarId, own.MemberId, self.sidecar.clock.Now())
 }
 
+// Why no unlock approves waiting, this computer's own request, and the channels that the rule which governs it takes in
+// the unlock's place, by their names: another device of the person's, or a presence key.
+func (self *ApprovalApprover) unlockRefused(ctx context.Context, waiting *RecordPendingApproval, identity *SidecarIdentity, own *AclSidecar) (PersonUnlockReason, []string) {
+	_, err := self.unlockAsk(ctx, waiting, identity, own)
+	reason, ok := approvalsUnlockReason(err)
+	switch {
+	case err == nil:
+		// an id that two entries have: nobody can say which of them the person means
+		reason = ApprovalsUnlockUnshown
+	case !ok:
+		reason = ApprovalsUnlockPolicyUnread
+	}
+	if reason == ApprovalsUnlockNotOwn || self.unlockStates == nil {
+		// it asks somebody else, or no rule reads
+		return reason, nil
+	}
+	states, err := self.unlockStates()
+	if err != nil {
+		return reason, nil
+	}
+	rule, err := states.Govern(waiting.Request.Action, identity.SidecarId, self.sidecar.clock.Now())
+	if err != nil {
+		return reason, nil
+	}
+	instead := []string{}
+	for _, channel := range []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE} {
+		if slices.Contains(rule.Evidence(), channel) {
+			instead = append(instead, approvalChannelName(channel))
+		}
+	}
+	return reason, instead
+}
+
 // The one waiting request of approvalId as an unlock would approve it: see the file header. ErrSidecarApprovalUnknown
 // where none waits, and the reason where an unlock can't approve it or this device can't show it whole.
 func (self *ApprovalApprover) UnlockAsk(ctx context.Context, approvalId Id) (*ApprovalUnlockAsk, error) {
@@ -169,15 +204,23 @@ func (self *ApprovalApprover) UnlockAsk(ctx context.Context, approvalId Id) (*Ap
 
 // waiting as an unlock would approve it, or why it can't.
 func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPendingApproval, identity *SidecarIdentity, own *AclSidecar) (*ApprovalUnlockAsk, error) {
+	key := false
 	if err := self.unlockTakes(waiting, identity, own); err != nil {
-		return nil, err
+		if key = self.host == ApprovalHostAppRemote && self.keyTakes(waiting, identity, own) == nil; !key {
+			return nil, err
+		}
 	}
 	render, calendar, err := self.approvable(ctx, waiting.Request)
 	if err != nil {
 		return nil, err
 	}
 	render.Flagged = waiting.Flagged
-	act, domain, err := self.unlockAct(waiting.Request, identity.SidecarId)
+	act, domain := "", ""
+	if !key {
+		act, domain, err = self.unlockAct(waiting.Request, identity.SidecarId)
+	} else if act = approvalKeyAct(waiting.Request.Action.Action); act == "" {
+		err = ErrApprovalUnshown
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -193,27 +236,38 @@ func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPend
 		AgentId:    render.AgentId,
 		Outside:    render.Tainted || render.Flagged,
 		MailDomain: domain,
+		Key:        key,
 		waiting:    waiting,
 	}, nil
+}
+
+// asked as this device holds it now, or why it is not what was asked any more.
+func (self *ApprovalApprover) unlockStill(ctx context.Context, asked *ApprovalUnlockAsk) (*ApprovalUnlockAsk, error) {
+	now, err := self.UnlockAsk(ctx, asked.ApprovalId)
+	switch {
+	case errors.Is(err, ErrApprovalUnshown) || errors.Is(err, ErrApprovalCalendarLinkChanged) || errors.Is(err, ErrApprovalListenName):
+		// it showed whole when it was asked
+		return nil, fmt.Errorf("%w: %w", ErrApprovalUnlockChanged, err)
+	case err != nil:
+		return nil, err
+	}
+	if now.Review != asked.Review || now.Code != asked.Code || now.Act != asked.Act || now.AgentId != asked.AgentId ||
+		now.Outside != asked.Outside || now.MailDomain != asked.MailDomain || now.Key != asked.Key {
+		return nil, ErrApprovalUnlockChanged
+	}
+	return now, nil
 }
 
 // Signs and files the approval that an unlock stands for, on what asked says and nothing else: the person's one yes, just
 // now, to a prompt that said what asked holds. selected is as SidecarRequestDecision has it.
 func (self *ApprovalApprover) ApproveUnlocked(ctx context.Context, asked *ApprovalUnlockAsk, selected []uint32) error {
-	if asked == nil || asked.waiting == nil {
+	if asked == nil || asked.waiting == nil || asked.Key {
+		// what a key signs, no unlock approves
 		return ErrSidecarApprovalDecision
 	}
-	now, err := self.UnlockAsk(ctx, asked.ApprovalId)
-	switch {
-	case errors.Is(err, ErrApprovalUnshown) || errors.Is(err, ErrApprovalCalendarLinkChanged) || errors.Is(err, ErrApprovalListenName):
-		// it showed whole when it was asked
-		return fmt.Errorf("%w: %w", ErrApprovalUnlockChanged, err)
-	case err != nil:
+	now, err := self.unlockStill(ctx, asked)
+	if err != nil {
 		return err
-	}
-	if now.Review != asked.Review || now.Code != asked.Code || now.Act != asked.Act || now.AgentId != asked.AgentId ||
-		now.Outside != asked.Outside || now.MailDomain != asked.MailDomain {
-		return ErrApprovalUnlockChanged
 	}
 	authority, _, own, err := self.standing()
 	if err != nil {

@@ -98,12 +98,17 @@ var actions = map[string]string{
 	"approve_outside": "network.ur.unlock.approve-outside",
 	"mail_receive":    "network.ur.unlock.mail-receive",
 
+	"approve_lasting":         "network.ur.unlock.approve-lasting",
+	"approve_lasting_outside": "network.ur.unlock.approve-lasting-outside",
+
 	purposeFirstPass:    "network.ur.unlock.first-pass",
 	purposeRecoveryCode: "network.ur.unlock.recovery-code",
 }
 
 // The purposes that are a request's.
-var requestPurposes = map[string]bool{"approve": true, "approve_outside": true, "mail_receive": true}
+var requestPurposes = map[string]bool{
+	"approve": true, "approve_outside": true, "approve_lasting": true, "approve_lasting_outside": true, "mail_receive": true,
+}
 
 // polkit's answer (CheckAuthorization).
 type polkitResult struct {

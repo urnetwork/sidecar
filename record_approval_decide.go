@@ -144,6 +144,10 @@ type SidecarRequestItem struct {
 	// the person finds in the prompt. Empty for every other.
 	Review string
 	Code   string
+	// For this computer's own request that its app can only withdraw: why the computer's unlock approves it not, said before
+	// anybody tries, and what the network's rule takes in its place, device and presence. Empty for every other.
+	UnlockRefused PersonUnlockReason
+	Instead       []string
 	// approve and deny where this device may answer, empty where it may not.
 	Decisions []string
 	// A calendar write's cards, one per event with its switch, and the link as this device read it (§23.9); nil for
@@ -227,6 +231,9 @@ type ApprovalApprover struct {
 	// a mail receiver's socket
 	unlockStates approvalUnlockStates
 	unlockDomain approvalUnlockDomain
+	// whether a presence key that this device registered for its member is held on it now, nil for a host that asks no key
+	// for its app (WithPresence, record_approval_key.go)
+	keyHeld func() bool
 }
 
 // The reason this device's check journaled for an approval's ask: §27.6's number, false where it journaled none, so the
@@ -526,12 +533,15 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 			// what it could not show or check it may only refuse
 			item.Decisions = []string{SidecarDecisionDeny}
 		}
-		if item.Channel == ApprovalChannelUnlock {
+		if item.Channel == ApprovalChannelUnlock || self.asksKey(item.Channel) && render.RequesterSidecarId == identity.SidecarId {
 			if asked, err := self.unlockAsk(ctx, waiting, identity, own); err == nil && counts[item.ApprovalId] == 1 {
 				item.Review, item.Code = asked.Review, asked.Code
 			} else {
 				item.Channel, item.Decisions = protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED, []string{SidecarDecisionDeny}
 			}
+		}
+		if self.host == ApprovalHostAppRemote && item.Channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED && render.RequesterSidecarId == identity.SidecarId {
+			item.UnlockRefused, item.Instead = self.unlockRefused(ctx, waiting, identity, own)
 		}
 		if render.Kind == SidecarActionDeliveryReview && approvalHostApp(self.host) && item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED {
 			if counts[item.ApprovalId] == 1 && detailErr == nil && nameErr == nil && len(item.Decisions) != 0 {
@@ -599,12 +609,14 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 		return ErrApprovalNotShown
 	}
 	channel, decisions := self.channel(waiting, identity, own)
-	if channel == ApprovalChannelUnlock || (channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED && 0 < len(decisions)) {
+	asks := channel == ApprovalChannelUnlock || self.asksKey(channel)
+	if asks || (channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED && 0 < len(decisions)) {
 		// this computer's own request, which its person withdraws with no unlock
 		switch {
 		case decision.Decision == SidecarDecisionDeny && decision.Selected == nil:
 			return self.Cancel(ctx, approvalId, origin)
-		case channel == ApprovalChannelUnlock:
+		case asks:
+			// also where a key does: no caller brings its signature here
 			return ErrApprovalTakesUnlock
 		}
 	}

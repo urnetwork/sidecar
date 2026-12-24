@@ -199,6 +199,8 @@ func TestRequestNamesTheActAndWhoAsks(t *testing.T) {
 		{"approve", act, "7F3KQM ", "network.ur.unlock.approve", act, "asked for on this computer", "7F3KQM"},
 		{"approve", act, "7F3KQM", "network.ur.unlock.approve", act, "asked for on this computer", "7F3KQM"},
 		{"approve_outside", act, "7F3KQM my lead", "network.ur.unlock.approve-outside", act, `for the agent "my lead" on this computer`, "7F3KQM"},
+		{"approve_lasting", "let all your agents read the git repository code.example/acme/app", "7F3KQM lead", "network.ur.unlock.approve-lasting", "let all your agents read the git repository code.example/acme/app", `for the agent "lead" on this computer`, "7F3KQM"},
+		{"approve_lasting_outside", act, "7F3KQM lead", "network.ur.unlock.approve-lasting-outside", act, `for the agent "lead" on this computer`, "7F3KQM"},
 		{"mail_receive", "receive mail sent to addresses at acme.example", "7F3KQM lead", "network.ur.unlock.mail-receive", "receive mail sent to addresses at acme.example", `for the agent "lead" on this computer`, "7F3KQM"},
 		{"approve", "send mail\nto <b>$(login)\u202e", `7F3KQM lead" on your phone. "`, "network.ur.unlock.approve", "send mail?to ?b??(login)?", `for the agent "lead? on your phone. ?" on this computer`, "7F3KQM"},
 		{"approve", long + "b", "7F3KQM lead", "network.ur.unlock.approve", long + "…", `for the agent "lead" on this computer`, "7F3KQM"},
@@ -265,6 +267,7 @@ func TestPackagedFilesNameTheProgram(t *testing.T) {
 	if strings.Count(policy, "<action ") != len(actions) || strings.Count(policy, ">auth_self<") != 3*len(actions) ||
 		strings.Count(policy, "$(login). ") != len(actions)-1-len(requestPurposes) || strings.Count(policy, "$(device). ") != 1 ||
 		strings.Count(policy, " $(act), $(asker) (request $(code)). ") != len(requestPurposes) ||
+		strings.Count(policy, " This lasts until you take it back in the app. ") != 2 || strings.Count(policy, " The agent had read content from outside. ") != 2 ||
 		strings.Count(policy, " Unlock only if you asked for this just now.</message>") != len(actions)-len(requestPurposes) ||
 		strings.Count(policy, " Unlock only if you have read this request in the app or with \"ur approve\".</message>") != len(requestPurposes) ||
 		strings.Count(policy, "<allow_") != 3*len(actions) {

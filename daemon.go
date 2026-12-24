@@ -157,7 +157,7 @@ type Daemon struct {
 	// for none
 	personUnlock PersonUnlock
 	// its prompts, one at a time for every method that asks; made on first use
-	unlockDesk *personUnlockDesk
+	unlockDesk *PersonUnlockDesk
 }
 
 // Takes the instance's lock and listens on its socket or pipe. ErrDaemonRunning when another daemon holds the lock.
