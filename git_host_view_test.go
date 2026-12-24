@@ -92,6 +92,43 @@ func TestGitHostViewJoins(t *testing.T) {
 	}
 }
 
+// A person who set no name is offered one to save, on a device that can save it, until they have theirs.
+func TestGitHostViewSuggestsAName(t *testing.T) {
+	world, member, _, phone, _ := newTestGitHostViews(t)
+	suggested := gitPersonOf(NetworkLabelRow{Root: "users.example", Label: "a7q2m9x4k1", Alias: "ada", LegacyName: "adas-place"})
+	if *suggested != (GitPerson{Name: "adas-place", Email: "git@ada.users.example"}) {
+		t.Fatalf("%+v", suggested)
+	}
+	if person := gitPersonOf(NetworkLabelRow{Root: "users.example", Label: "a7q2m9x4k1"}); *person != (GitPerson{Name: "a7q2m9x4k1", Email: "git@a7q2m9x4k1.users.example"}) {
+		t.Errorf("a network with its label alone: %+v", person)
+	}
+	if person := gitPersonOf(NetworkLabelRow{Root: "users.example", LegacyName: "adas-place"}); person != nil {
+		t.Errorf("a network without a label: %+v", person)
+	}
+	suggest := func(ctx context.Context) *GitPerson { return suggested }
+	page := newTestGitHostSetupDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true, platform: DeviceSealPlatformPage})
+	phone.setup.suggest, page.setup.suggest = suggest, suggest
+	if view := phone.view(t); view.Suggested == nil || *view.Suggested != *suggested || view.Person != nil {
+		t.Errorf("%+v", view)
+	}
+	if view := page.view(t); view.Suggested != nil {
+		t.Errorf("on a page that can't save it: %+v", view.Suggested)
+	}
+	if err := phone.setup.SetPerson(t.Context(), true, phone.view(t).Suggested); err != nil {
+		t.Fatal(err)
+	}
+	if view := phone.view(t); view.Suggested != nil || *view.Person != *suggested {
+		t.Errorf("after they saved it: %+v", view)
+	}
+	phone.setup.suggest = func(ctx context.Context) *GitPerson { return &GitPerson{Name: "two\nlines", Email: "git@ada.users.example"} }
+	if err := phone.setup.changeRow(t.Context(), gitHostPersonFileName, func(memberId Id, content []byte) (any, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if view := phone.view(t); view.Person != nil || view.Suggested != nil {
+		t.Errorf("a name that couldn't be saved is offered: %+v", view.Suggested)
+	}
+}
+
 // One key that doesn't read hides nothing else, and the person can remove it.
 func TestGitHostViewUnreadKey(t *testing.T) {
 	world, _, _, phone, laptop := newTestGitHostViews(t)

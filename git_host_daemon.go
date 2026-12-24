@@ -1,7 +1,7 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The daemon's git host methods (git_host_daemon_methods.go) as ur git-host and a desktop app call them: their names,
-// params and reply, on every compute leg, so the sdk names them where the daemon isn't built.
+// params and reply, on every compute leg and in ur.io's page, so the sdk has one form of them where no daemon is built.
 
 package sidecar
 
