@@ -212,9 +212,12 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	return view.run(ctx, client)
 }
 
-// Says on stderr, as the view ends, that notes of the run aren't in the person's memory (decision 1189). The exit code
-// says nothing of it.
+// Says on stderr, as the view ends, that notes of the run aren't in the person's memory (decision 1189), where no terminal
+// showed the renderer's note of it. The exit code says nothing of it.
 func (self *urHarnessView) tellNotesNotStored() {
+	if self.renderer != nil && self.cli.stdoutIsTerminal() {
+		return
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.notesNotStored != nil {

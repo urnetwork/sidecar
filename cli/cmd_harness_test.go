@@ -247,7 +247,7 @@ func TestUrHarnessJsonPassesEventsRaw(t *testing.T) {
 }
 
 // A view that ends says on stderr which notes of the run aren't in the person's memory, by the last prompt's end alone,
-// and its exit code stays as it is (decision 1189).
+// and its exit code stays as it is. A person at a terminal reads it once, in the renderer's note (decision 1189).
 func TestUrHarnessSaysWhichNotesArentStored(t *testing.T) {
 	for _, c := range []struct {
 		ends []string
@@ -257,11 +257,22 @@ func TestUrHarnessSaysWhichNotesArentStored(t *testing.T) {
 		{ends: []string{`"notesNotStored":{"id":"a_later_id","count":1}`}, want: "ur: 1 note from this run isn't saved to your memory: your memory couldn't be reached"},
 		{ends: []string{`"notesNotStored":{"id":"memory_not_read","count":2}`, `"check":"none"`}},
 	} {
-		for _, args := range [][]string{{"ur", "harness", "--json"}, {"ur", "harness", "--plain"}} {
+		for _, view := range []struct {
+			args       []string
+			isTerminal bool
+			isShown    bool
+		}{
+			{args: []string{"ur", "harness", "--json"}},
+			{args: []string{"ur", "harness", "--json"}, isTerminal: true},
+			{args: []string{"ur", "harness", "--plain"}},
+			{args: []string{"ur", "harness", "--plain"}, isTerminal: true, isShown: true},
+		} {
 			fake := newTestUrHarnessDaemon()
 			daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
 			cli, _, stderr := newTestUrCli(daemon.socketPath)
-			cli.stdout = newSyncBuffer()
+			stdout := newSyncBuffer()
+			cli.stdout = stdout
+			cli.stdoutIsTerminal = func() bool { return view.isTerminal }
 			cli.stdin = strings.NewReader("hello there\n")
 			raws := []string{}
 			for i, end := range c.ends {
@@ -270,12 +281,19 @@ func TestUrHarnessSaysWhichNotesArentStored(t *testing.T) {
 			raws = append(raws, fmt.Sprintf(`{"type":"agent_settled","agent":%q,"seq":%d,"aborted":false,"stopReason":"ended"}`, fake.agent.Agent, len(raws)+1))
 			fake.queue(uint64(len(raws)), false, raws...)
 			fake.queue(uint64(len(raws)), true)
-			if code := cli.main(context.Background(), args); code != urExitOk {
-				t.Fatalf("%v: exit %d: %s", args, code, stderr.String())
+			if code := cli.main(context.Background(), view.args); code != urExitOk {
+				t.Fatalf("%v: exit %d: %s", view.args, code, stderr.String())
+			}
+			want := c.want
+			if view.isShown {
+				want = ""
+				if count := strings.Count(stdout.String(), "saved to your memory"); count != 1 {
+					t.Errorf("a terminal showed it %d times: %s", count, stdout.String())
+				}
 			}
 			lines := slices.DeleteFunc(strings.Split(stderr.String(), "\n"), func(line string) bool { return !strings.Contains(line, "your memory") })
-			if got := strings.Join(lines, "|"); got != c.want {
-				t.Errorf("%v after %v: %q", args, c.ends, got)
+			if got := strings.Join(lines, "|"); got != want {
+				t.Errorf("%v, terminal %t, after %v: %q", view.args, view.isTerminal, c.ends, got)
 			}
 		}
 	}
