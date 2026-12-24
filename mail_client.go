@@ -297,6 +297,9 @@ type MailClientStatus struct {
 	MailIndexerKnown bool
 	// §15.6's prompt while mail is on and no mail indexer stands; empty once one does, or where that cannot be told.
 	Prompt string
+	// What the network's rules want before this device's person can have an address (mail_rules.go), nil for nothing.
+	// Each device tells it of its own person, so a paired device's receiver never does.
+	Rules *MailRulesStatus `json:"-"`
 }
 
 // What NewMailClient builds on.
@@ -1122,7 +1125,8 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 		}
 		create.MailboxRepoId = mailboxId
 	}
-	return config.CreateAddress(ctx, create)
+	lookup, err := config.CreateAddress(ctx, create)
+	return lookup, self.rulesRefusal(err)
 }
 
 // Deletes an alias (`ur id rm`, mail_alias_delete), an outward action as its creation is.
@@ -1183,12 +1187,13 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 	if err != nil {
 		return nil, err
 	}
-	return config.CreateAddress(ctx, &MailCreateAddressArgs{
+	lookup, err := config.CreateAddress(ctx, &MailCreateAddressArgs{
 		LocalPart:     args.Agent,
 		Kind:          protocol.MailAddressKind_MAIL_ADDRESS_AGENT,
 		MailboxRepoId: mailboxId,
 		Action:        args.Action,
 	})
+	return lookup, self.rulesRefusal(err)
 }
 
 // A group's creation on a device paired with the Community receiver (the file header's remote row), which a paired
@@ -1215,7 +1220,8 @@ func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupAr
 	if err != nil {
 		return nil, err
 	}
-	return repos.CreateGroup(ctx, config, args)
+	repo, err := repos.CreateGroup(ctx, config, args)
+	return repo, self.rulesRefusal(err)
 }
 
 // A member joined to a group (`ur id group-add`, the only way in, §16.11): the mailcfg record and the RepoGrant.
@@ -1321,10 +1327,15 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 		if err != nil {
 			return nil, err
 		}
-		// the receiver's word on the network's mail, its own receiver and sender among it
-		return remote.status(ctx)
+		// the receiver's word on the network's mail, its own receiver and sender among it; the rules are this person's
+		status, err := remote.status(ctx)
+		if err != nil {
+			return nil, err
+		}
+		status.Rules = self.rulesStatus()
+		return status, nil
 	}
-	status := &MailClientStatus{}
+	status := &MailClientStatus{Rules: self.rulesStatus()}
 	binding := func() *MailBinding {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
