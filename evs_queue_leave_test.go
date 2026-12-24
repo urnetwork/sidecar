@@ -34,7 +34,7 @@ func TestEvsQueueGoesOntoTheIslandOfALeftDevice(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	own := StorageEndpoint{Url: "https://evs.example", Transport: &evsTestTransport{handler: writer.server}}
+	own := StorageEndpoint{Url: "https://evs.example", Transport: &evsTestTransport{handler: writer.server}, PeerAuthenticated: true}
 	if err := client.SetStoreEndpoint(own); err != nil {
 		t.Fatal(err)
 	}
