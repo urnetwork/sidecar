@@ -7471,3 +7471,15 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Once the end of the request has been on the screen. Until then Approve stays dimmed.
     - It is a rule of the apps alone, in DESIGN-UI.md. Not built (2026-12-23).
+
+1156. **Does the rule that Approve waits for the end of a long request (owner decision 1155) hold for other buttons too?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, for every button that decides for the person: Approve, Yes, Allow, “Send anyway” and “Use the recommended answer”. Each waits until the end of what it decides on has been on the screen once. Deny, No and “Don't send” always work.
+    - It is a rule of the apps alone, in DESIGN-UI.md. Not built (2026-12-24).
+
+1157. **May git reach a host whose SSH isn't on port 443, such as a self-hosted one on port 22?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, for a git host the person listed. Only git's SSH may use the port the person typed, and only over the device's own connection, after the page has told the person that the host sees this device's address. Every exit and all other traffic keep the port rule. Loopback, private and link-local addresses stay refused.
+    - It extends owner decision 1146.
+    - Cost: the git host learns the device's own address, which an exit would have hidden.
+    - Not built (2026-12-24).
