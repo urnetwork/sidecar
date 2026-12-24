@@ -129,6 +129,45 @@ func TestUrProgramTemplateConsole(t *testing.T) {
 	}
 }
 
+// While nobody provides an enclave the templates are listed, and Enter asks neither for a repository nor for a preview.
+func TestUrProgramTemplateConsoleNotYet(t *testing.T) {
+	var asked atomic.Int32
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []string{sidecar.DaemonMethodEnclaveProvider, sidecar.DaemonMethodProgramTemplatePreview} {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: method, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				if method != sidecar.DaemonMethodEnclaveProvider || string(call.Params) != `{"network":"net"}` {
+					t.Error(method, string(call.Params))
+					return nil, sidecar.ErrProgramInvalid
+				}
+				asked.Add(1)
+				return &sidecar.EnclaveProviderAnswer{None: true}, nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, _, _ := newTestUrCli(started.socketPath)
+	view := &urHarnessView{cli: cli, network: "net", person: true}
+	size := urHarnessConsoleSize{columns: 90, rows: 15}
+	for _, repository := range []string{"", "acme/api"} {
+		gallery, err := openUrTemplateConsole(view, repository)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if list := strings.Join(gallery.layout(size).rows, "\n"); !strings.Contains(list, "› Guardrails") {
+			t.Fatal("the templates are not listed", list)
+		}
+		gallery.receive(t.Context(), view, &urHarnessConsoleInputEvent{key: urHarnessKeyEnter})
+		text := strings.Join(gallery.layout(size).rows, "\n")
+		if !strings.Contains(text, urNotYet) || gallery.repositoryInput || gallery.preview != nil || gallery.ask {
+			t.Fatal("reviewed without a provider", text)
+		}
+	}
+	if asked.Load() != 2 {
+		t.Fatal("asked", asked.Load())
+	}
+}
+
 // A repository is never inferred from a prompt, and an unowned input is refused.
 func TestUrProgramTemplateConsoleRefusal(t *testing.T) {
 	view := &urHarnessView{}
