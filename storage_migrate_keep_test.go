@@ -27,7 +27,7 @@ func (self *storageRemovalTestSteps) Keep(_ context.Context, _ StorageStoreRef, 
 // A removal the nas keeps the store of, which holder holds.
 func newStorageRemovalTest(holder Id, keeper Id) *SidecarMigration {
 	return &SidecarMigration{
-		MigrationId: testConfigId("removal"), Reason: SidecarMigrationStoreRemoved, State: SidecarMigrationPending,
+		MigrationId: testConfigId("removal"), Whole: true, Reason: SidecarMigrationStoreRemoved, State: SidecarMigrationPending,
 		Source:       StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder, Name: "laptop"},
 		Destinations: []StorageStoreRef{{Mode: StorageModeIsland, HolderId: &keeper, Name: "nas"}},
 		Destination:  &StorageStoreRef{Mode: StorageModeNetwork, HolderId: &keeper},
