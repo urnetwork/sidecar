@@ -19976,7 +19976,9 @@ later      the request, in the person's approvals, is all that a proposal is mad
            looks through those still open, before their not_after, at each of its keeper's looks (43.7), and takes up
            one that no proposal of this process holds: it waits for the card as before, or after a yes delivers what
            the host doesn't have yet, the push and the draft each read at the host first. So a yes given while the
-           device was off, a crash or a lost connection between the two delivers once. Where the host or the store is
+           device was off, a crash or a lost connection between the two delivers once. One whose branch the import
+           pushed past meanwhile waits for the yes too, and the yes does what `tap` says: it opens nothing and the
+           branch as it stands gets a card, unless a later card has asked about it. Where the host or the store is
            out of reach the pause between two looks at that one doubles, up to `PullRetryMaxWait` (1 h)
 proof      the device proves the import, still that version and installed, as it takes the approved work up and right
            before each thing it does: the yes it spends, the push, the draft, and the row it files. Each proof looks

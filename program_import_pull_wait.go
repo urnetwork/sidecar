@@ -7,7 +7,8 @@
 //	          a stop and the next start, since nothing of the enclave takes part in a delivery. An update or a removal
 //	          ends it, whatever its person answers then
 //	one       one of an import waits at a time. A push to its branch meanwhile makes the card one of older work: a yes to
-//	          it opens nothing, and the branch as it stands by then is put to the person
+//	          it opens nothing, and the branch as it stands by then is put to the person, also where the process that
+//	          saw the push is over
 //	lost      the request is in this device's approval ledger, so one whose wait ended with the process, or whose delivery
 //	          met a host, a store or a connection out of reach, is taken up again by the keeper's pass until its
 //	          not_after. What was sent before is read back from the host and never sent again
@@ -38,6 +39,19 @@ type programImportPushed struct {
 	tip       EvsGitOid
 }
 
+// A branch whose every push is the import's own and that stands at tip now, not where it was looked for.
+type programImportBranchMovedError struct {
+	tip EvsGitOid
+}
+
+// See error.
+func (self *programImportBranchMovedError) Error() string {
+	return "the import's branch stands at " + self.tip.String() + " now"
+}
+
+// Nothing is done with work the branch has moved past.
+func (self *programImportBranchMovedError) Unwrap() error { return errProgramPullParked }
+
 // When a request that was taken up before is tried again.
 type programImportPullTry struct {
 	count uint
@@ -54,6 +68,11 @@ func (self *programImportLiveRegistry) pullWithLock(programId Id, entryId Id) *p
 
 // Takes the import's one place for draft, false where another proposal of the same installation has it.
 func (self *programImportLiveRegistry) takePull(draft *programImportDraft) bool {
+	return self.takeOlderPull(draft, nil)
+}
+
+// takePull for a draft whose branch the import pushed to since, newer, which is nil for nothing.
+func (self *programImportLiveRegistry) takeOlderPull(draft *programImportDraft, newer *programImportPushed) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.pullWithLock(draft.execution.ProgramId, draft.execution.EntryId) != nil {
@@ -62,7 +81,7 @@ func (self *programImportLiveRegistry) takePull(draft *programImportDraft) bool 
 	if self.programIdPulls == nil {
 		self.programIdPulls = map[Id]*programImportWaitingPull{}
 	}
-	self.programIdPulls[draft.execution.ProgramId] = &programImportWaitingPull{draft: draft}
+	self.programIdPulls[draft.execution.ProgramId] = &programImportWaitingPull{draft: draft, newer: newer}
 	return true
 }
 
@@ -195,6 +214,22 @@ func (self *programImportOwner) askedPull(gate *ApprovalGate, entryId Id, store 
 	})
 }
 
+// Whether request is the last this device put to its person of the branch it proposes: an older one has nothing left to
+// say of what the import pushed since.
+func (self *programImportOwner) newestPull(gate *ApprovalGate, request *StoredApprovalRequest) bool {
+	proposal := importPullAsked(request)
+	if proposal == nil {
+		return false
+	}
+	// newest first
+	requests := gate.Inbox().requestsOf(SidecarActionServiceWrite)
+	at := slices.IndexFunc(requests, func(other *StoredApprovalRequest) bool {
+		asked := importPullAsked(other)
+		return asked != nil && asked.ImportEntry == proposal.ImportEntry && asked.Store == proposal.Store && asked.Branch == proposal.Branch
+	})
+	return 0 <= at && requests[at].ApprovalId() == request.ApprovalId()
+}
+
 // Takes up again each pull request that was asked for by an import installed here, that its person may still approve or
 // has approved, and that this process does not see to: the one before it ended, or a delivery failed on its way. One
 // that can't be taken up now waits longer each time. resume takes up one, as resumePull does.
@@ -278,6 +313,9 @@ func (self *programImportRuntime) resume(ctx context.Context, repo programImport
 		return err
 	}
 	branch, connection, models, err := self.pushedBranch(ctx, repo, pushed)
+	if moved := (*programImportBranchMovedError)(nil); errors.As(err, &moved) {
+		return self.resumeOlder(ctx, repo, pushed, request, moved.tip)
+	}
 	if err != nil {
 		return err
 	}
@@ -310,6 +348,48 @@ func (self *programImportRuntime) resume(ctx context.Context, repo programImport
 		return nil
 	}
 	go draft.awaitTap(self.owner.member.ctx, self.owner.deliverImportPull)
+	return nil
+}
+
+// resume for a request whose branch the import has pushed past, to tip: the yes to it is waited for as awaitTap waits
+// where this process saw that push, and puts the branch as it stands then to the person. The run that pushed tip is not
+// known any more, so what they are asked names the run of this request.
+func (self *programImportRuntime) resumeOlder(ctx context.Context, repo programImportRepository, pushed *programImportPushed, request *StoredApprovalRequest, tip EvsGitOid) error {
+	gate, err := self.owner.member.ApprovalGate()
+	if err != nil {
+		return err
+	}
+	if gate == nil {
+		return errProgramPullParked
+	}
+	if status, err := gate.Inbox().Status(request.ApprovalId()); err != nil || status.State == ApprovalStatusUncertain {
+		// a delivery of the older work began, and what became of it is its host's to say
+		return errProgramPullParked
+	}
+	if !self.owner.newestPull(gate, request) {
+		// the person was asked about the branch since
+		return nil
+	}
+	newer := *pushed
+	newer.tip = tip
+	branch, connection, _, err := self.pushedBranch(ctx, repo, &newer)
+	if err != nil {
+		return err
+	}
+	defer branch.close()
+	if self.owner.askedPull(gate, pushed.execution.EntryId, branch.Repository, pushed.branch, tip) {
+		// a head they were asked about before
+		return nil
+	}
+	if connection == (Id{}) || branch.Title == "" || branch.Body == "" {
+		// no pull request can be asked for now
+		return errProgramPullParked
+	}
+	draft := &programImportDraft{runtime: self, repo: repo, repoId: pushed.repoId, store: branch.Repository, execution: pushed.execution,
+		branch: pushed.branch, tip: pushed.tip, request: request}
+	if self.owner.live.takeOlderPull(draft, &newer) {
+		go draft.awaitTap(self.owner.member.ctx, self.owner.deliverImportPull)
+	}
 	return nil
 }
 
