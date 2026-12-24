@@ -8287,7 +8287,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: No. What a hold keeps moves aside into a folder of its own, `held/`, which no route serves and which doesn’t count toward the person’s storage. So the repo comes back to its usual place and waits no longer than for any removal.
     - It takes the place of the waiting in 1279, and moving storage home isn’t switched on before it is built. Whoever hands out held data has to look in that folder too, and no older server process may run beside the new ones.
     - Open: counsel hasn’t yet confirmed that a copy is as good as the original in its place. That too comes before moving home is switched on.
-    - One part takes effect with the release and doesn’t wait for moving home: the last batch records of a held repo that was deleted for good go into `held/` too. Until now they kept a whole batch, with other repos’ records in it, until the hold’s end.
+    - The last batch records of a held repo that was deleted for good are to go into `held/` too. That part waits for counsel as well (1293).
     - Written, not joined yet (2026-12-24).
 
 1285. **May more of our own sign-out and delete tests run on the computer where this work is done?**
@@ -8297,7 +8297,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1286. **How much of a Team’s access control is in the apps in the first release?**
     - Statement: the owner’s own, 2026-12-24. Asked whether editing the access rules and roles that a Team makes itself may come later than the rest: “Everything now”.
     - Answer: All of it, in every app: joining from an invite, seeing roles, seats and billing, changing a person’s built-in role with a second admin’s signature where one is needed, editing the access rules, and roles that a Team makes itself. The release waits for all of it.
-    - It carries out 909 and 911.
+    - It carries out 909 and 911. Management rights for such roles are in the first release too (1290).
     - Not built yet (2026-12-24).
 
 1287. **May a network’s log be handed over when it no longer has its first base?**
@@ -8315,3 +8315,40 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: No. A Team pays exactly the price shown, as with UR Pro, and the page doesn’t say “tax included”. It says “Charged now” and the amount.
     - By the lead: tax that is owed comes out of that price. Adding it can be turned on later.
     - It confirms 1242.
+
+1290. **Do the roles that a Team makes itself also give management rights in the first release?**
+    - Statement: the owner’s own, 2026-12-24: “Include them now”.
+    - Answer: Yes. An admin can give such a role chosen management rights. Nobody may use them to get more rights than they have.
+    - The release waits for it, and for a separate reading of every place where a right is checked.
+    - It carries out 909 and 911, and changes DESIGN-UI.md’s D-UI-66.
+    - Not built yet, and its form in the signed records isn’t settled (2026-12-24).
+
+1291. **May a person tune a model on another computer of theirs?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: Yes, from ur.io and every app, as DESIGN-COMPUTE.md §55.16 has it, and only after the way there has been read.
+    - Written, not compiled yet (2026-12-24).
+
+1292. **How does a store’s move go on when the old device is lost halfway?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: The page offers “Continue without <old device>?”, in the order of steps and with the words of §7.9 and DESIGN-UI.md’s D-UI-158. The wait for the other devices has an end of its own, and the person can say not to wait for the rest.
+    - It belongs to the moves of a whole store and isn’t part of the first release. Not built yet (2026-12-24).
+
+1293. **Does the copying of held batch records start with the release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No. It is the part of 1284 that doesn’t depend on moving home. A batch that holds records of a held repo that was deleted for good goes on waiting for the hold’s end until counsel has answered.
+    - The code of 1284 doesn’t wait yet, and isn’t joined (2026-12-24).
+
+1294. **For which acts of a Go app does ur.io ask for a passkey?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: For exactly two: publishing its address, and setting its daily budget.
+    - Go apps are in no app yet (2026-12-24).
+
+1295. **How do the model files in config reach the hosts?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: The config that brings them is deployed on its own, before a release. The updater deletes a `.tmp` file that an earlier run left behind. About 6 GB on every host is accepted for now.
+    - It adds to 1280. The deleting is to follow (2026-12-24).
+
+1296. **May an admin allow a device to receive a Team’s mail with that computer’s own unlock?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No. A Team’s receiver takes the mail of every member, so an Owner or Admin allows it on another device or with a presence key. The unlock may allow a computer to receive its person’s own mail (1151, 1152).
+    - In the Team’s starting policy. Written, not tested in the joined code yet (2026-12-24).
