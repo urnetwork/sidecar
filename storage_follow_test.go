@@ -393,6 +393,52 @@ func TestStorageFollowReadsWhatMovedDownBeforeAtItsHolder(t *testing.T) {
 	}
 }
 
+// A store left for the hosted one a second time, the first time's following cut short by a move down: what had moved then is
+// at its holder again, a repo and its keys, and is read there until its turn.
+func TestStorageFollowBeginsAnewWhenItsStoreMovesUpAgain(t *testing.T) {
+	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+	world := newStorageFollowTestWorld(t)
+	device, repoId, groupId := world.device, NewId(), NewId()
+	path := "/evs/v1/repos/" + evsUrlId(repoId)
+	yes, no := true, false
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleAdmin}})
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, groupId, &yes, &yes)
+	world.left.gkm = storageFollowTestGkm("left", repoId, groupId, &yes, &yes)
+	answers := func(step string, want string) {
+		t.Helper()
+		if _, answer, err := world.call(t, http.MethodGet, path+"/refs", ""); err != nil || answer != want {
+			t.Fatalf("%s the repo is read at %q, %v", step, answer, err)
+		}
+		generations, err := world.keys.Generations(t.Context(), repoId, groupId, 0)
+		if err != nil || len(generations.GetGenerations()) != 1 || string(generations.GetGenerations()[0].GetBody()) != want {
+			t.Fatalf("%s its keys are %v, %v", step, generations, err)
+		}
+	}
+	world.hosted.set(path, served)
+	answers("after its first move up", "hosted")
+
+	// the plan ends in the middle of the move and what had moved goes down again, then she takes the plan once more
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	holderId := world.holder.holderId
+	if ref, err := device.CompleteStoreJoin(world.holder.genesis); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
+		t.Fatalf("the move down: %+v, %v", ref, err)
+	}
+	if _, followed := device.storeFollowed(); followed {
+		t.Fatal("the store in use is followed too")
+	}
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	world.left.set(path, served)
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, groupId, &no, &no)
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierPro})
+	if ref, err := device.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); err != nil || ref.Mode != StorageModeHosted {
+		t.Fatalf("the second move up: %+v, %v", ref, err)
+	}
+	if _, followed := device.storeFollowed(); !followed {
+		t.Fatal("the store left the second time is not followed")
+	}
+	answers("before its second move up", "left")
+}
+
 // What a repo that moved does not have is not there, whether its old holder is off or came back from an older copy.
 func TestStorageFollowAsksNoHolderForWhatAMovedRepoLacks(t *testing.T) {
 	world := newStorageFollowTestWorld(t)

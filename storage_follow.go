@@ -402,6 +402,18 @@ func (self *storageFollow) followWithLock(store StorageStoreRef) {
 	}
 }
 
+// This device left the store for the hosted one just now. Where it followed the same store before, and that store moved down
+// and up again since, what the hosted store held then says nothing of what it holds now; the holder's last list stays, which
+// may be of this move already. Called with the tracker's stateLock held, so it takes none but its own.
+func (self *storageFollow) beginAgain() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.behind, self.landed = map[string]bool{}, map[Id]bool{}
+	self.retry, self.silentSince = 0, time.Time{}
+}
+
+var _ storageStoreFollower = (*storageFollow)(nil)
+
 // Whether the old holder answered for key last.
 func (self *storageFollow) asksFirst(store StorageStoreRef, key string) bool {
 	self.stateLock.Lock()
