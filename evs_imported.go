@@ -508,6 +508,12 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, mi
 // Where the pin store keeps what it settled, a file a repo.
 const evsImportDirectory = "imports/"
 
+// The ERASEs a device keeps of a repo, and those an import predates (evs_erase_kept.go), a file each under the repo's id.
+const (
+	evsHeldErasureDirectory = "erasures/"
+	evsDueErasureDirectory  = "erasures-due/"
+)
+
 // The repo's imports as this device settled them, oldest first.
 func (self *EvsPinStore) Imports(repoId Id) ([]*EvsImportTaken, error) {
 	if err := self.load(); err != nil {

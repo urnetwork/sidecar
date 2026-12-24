@@ -74,3 +74,27 @@ func TestEvsImportSendsTheErasuresItPredatesAgain(t *testing.T) {
 		t.Errorf("%d erasures still wait: %v", len(due), err)
 	}
 }
+
+// A shred leaves nothing of the repo's erasures on the device, those that wait after an import included.
+func TestEvsErasuresKeptGoWithTheRepo(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	client := check.device(t, newEvsTestStore(t)).client
+	pins := client.pins
+	for version := uint64(1); version <= 2; version += 1 {
+		if err := pins.holdErasures(world.repoId, []*EvsErasure{{Version: version, ErasureId: evsTestId("erasure"), Complete: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := dueEvsErasures(client, world.repoId, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := pins.Forget(world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	for _, directory := range []string{evsHeldErasureDirectory, evsDueErasureDirectory} {
+		if held, err := pins.erasures(directory, world.repoId); err != nil || len(held) != 0 {
+			t.Errorf("%s holds %d erasures of a repo that is gone: %v", directory, len(held), err)
+		}
+	}
+}

@@ -29,11 +29,6 @@ import (
 	"strings"
 )
 
-const (
-	evsHeldErasureDirectory = "erasures/"
-	evsDueErasureDirectory  = "erasures-due/"
-)
-
 // One held ERASE, as its file has it.
 type evsHeldErasure struct {
 	Version    uint64              `json:"version"`

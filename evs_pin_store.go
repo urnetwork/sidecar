@@ -995,6 +995,9 @@ func (self *EvsPinStore) Forget(repoId Id) error {
 	if err := self.load(); err != nil {
 		return err
 	}
+	if err := self.forgetErasures(repoId); err != nil {
+		return err
+	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	if err := self.store.Remove(evsPinDirectory + repoId.String()); err != nil {
@@ -1018,6 +1021,26 @@ func (self *EvsPinStore) Forget(repoId Id) error {
 			delete(self.refChains, key)
 		}
 	}
+	return nil
+}
+
+// Drops the ERASEs kept of a repo (evs_erase_kept.go).
+func (self *EvsPinStore) forgetErasures(repoId Id) error {
+	self.erasureLock.Lock()
+	defer self.erasureLock.Unlock()
+	for _, directory := range []string{evsHeldErasureDirectory, evsDueErasureDirectory} {
+		entries, err := self.store.List(directory + repoId.String() + "/")
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := self.store.Remove(entry.Name); err != nil {
+				return err
+			}
+		}
+	}
+	delete(self.repoIdHeldErasures, repoId)
+	delete(self.repoIdDueErasures, repoId)
 	return nil
 }
 
