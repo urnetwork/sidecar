@@ -242,6 +242,9 @@ func (self *GitRepository) followedBranches() ([]string, error) {
 // Reads every branch named (nil: those the worktree follows) from evs into the store, from where the last fetch of
 // each stopped: see the file header.
 func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFetchResult, error) {
+	if gitHostRemote(self.state.Remote) {
+		return self.fetchHost(ctx, branches)
+	}
 	evsArgs, repo, err := self.connected()
 	if err != nil {
 		return nil, err

@@ -59,6 +59,8 @@ type indexFileVersion struct {
 type indexListing struct {
 	head  *indexRefHead
 	files []*indexFileVersion
+	// Settings paths whose newest version is a removal: only an admin's ends the settings below it.
+	removedSettings []string
 }
 
 // One file a push writes.
@@ -115,9 +117,10 @@ type indexRefStore interface {
 	// Every file under the ref's index roots and its erasure set at refVersion, its newest version each, with the
 	// head as of that version; 0 lists the head.
 	List(ctx context.Context, refVersion uint64) (*indexListing, error)
-	// One path's versions at refVersion, newest first: the history <root>/settings keeps, or a versionless path's
-	// one readable version.
-	History(ctx context.Context, path string, refVersion uint64) ([]*indexFileVersion, error)
+	// The settings that count at refVersion: the newest version of a root's settings path that isAdmin passes and take
+	// accepts, take being asked of an admin's versions alone. An admin's removal ends the settings.
+	Settings(ctx context.Context, path string, refVersion uint64, isAdmin func(file *indexFileVersion) bool,
+		take func(file *indexFileVersion) (bool, error)) (*indexSettingsFound, error)
 	// The plaintext of one version, checked against its content_sha256 before it is returned; errIndexCollected, or
 	// an error wrapping it, for a version the ref no longer keeps.
 	Read(ctx context.Context, file *indexFileVersion) ([]byte, error)

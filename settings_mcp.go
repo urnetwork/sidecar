@@ -110,6 +110,13 @@ type SidecarIngestSettings struct {
 	TranscriptSkipByteCount int
 	// `ur hook` passes its stdin to the daemon and exits 0 within this: 300 ms.
 	HookExitTimeout time.Duration
+	// A hook is answered once its taint and path holds are durable, and its entry follows, unless the answer needs it or
+	// the Team requires the record (DESIGN-COMPUTE §53.10's Q-MANY-5, decided 2026-12-23: on). Off, every answer waits
+	// for its entry too.
+	HookAnswersFirst bool
+	// The entries that may follow their hooks' answers at once, past which a hook waits for its own: 256, a reading,
+	// which bounds the payloads held.
+	HookFollowCount int
 	// How long the daemon's presence prompt may wait for the person, and ur hook on a PermissionRequest it answers by
 	// one, past which the hook gives no decision and the call returns pending: 60 s (plan-MCP-presence-hook-timing).
 	PresencePromptTimeout time.Duration
@@ -387,6 +394,8 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		SpoolCursorRecordCount: 64,
 		TranscriptTailInterval: 30 * time.Second,
 		HookExitTimeout:        300 * time.Millisecond,
+		HookAnswersFirst:       true,
+		HookFollowCount:        256,
 		PresencePromptTimeout:  60 * time.Second,
 		HookPathTimeout:        10 * time.Second,
 		HookLapseTimeout:       60 * time.Second,

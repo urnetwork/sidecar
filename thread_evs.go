@@ -73,7 +73,8 @@ func (self *threadScan) evsSnapshot(connect ThreadScanEvs) (*ThreadRemoteSnapsho
 	if json.Unmarshal(content, &state) != nil || state.Version != gitRepositoryStateVersion {
 		return nil, ErrGitNoRepository
 	}
-	if state.Remote == "" {
+	if state.Remote == "" || gitHostRemote(state.Remote) {
+		// a scan dials no outside host: what the last fetch and push left says what the host has
 		return nil, nil
 	}
 	remote, err := ParseGitRemoteUrl(state.Remote)

@@ -255,10 +255,12 @@ func TestHostTokenReSealedAndInstalled(t *testing.T) {
 	}
 }
 
-// A host logout of this generation's token ends it Unenrolled, session_revoked as session_ended and any other as
-// parent_lost, identity kept; a released logout of an older generation's token is dropped.
+// A host logout of this generation's token ends it Unenrolled, session_revoked as session_ended, network_deleted as
+// itself and any other as parent_lost, identity kept; a released logout of an older generation's token is dropped.
 func TestHostLogoutEndsOnlyItsGeneration(t *testing.T) {
-	for _, cause := range []string{"session_revoked", ""} {
+	for cause, want := range map[string]SidecarStateReason{
+		"session_revoked": SidecarReasonSessionEnded, "network_deleted": SidecarReasonNetworkDeleted, "": SidecarReasonParentLost,
+	} {
 		source := newTestTokenSource(true)
 		sidecar, enrollment := newTokenSourceTestSidecar(t, source)
 		source.loggedOut(testClientTokenOf(enrollment.networkId, NewId()), cause)
@@ -266,10 +268,6 @@ func TestHostLogoutEndsOnlyItsGeneration(t *testing.T) {
 			t.Fatalf("another client's logout moved the sidecar to %s", status.State)
 		}
 		source.loggedOut(enrollment.byJwt, cause)
-		want := SidecarReasonParentLost
-		if cause == "session_revoked" {
-			want = SidecarReasonSessionEnded
-		}
 		awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool {
 			return status.State == SidecarStateUnenrolled && status.Reason == want
 		})

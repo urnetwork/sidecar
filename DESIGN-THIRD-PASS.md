@@ -1039,7 +1039,7 @@ workkey-qwen3-8-27b                   models.example sees it · On your "work" k
 ```
 
 - **Never by itself.** Nothing on a key is a default, a recommended row, an alternate (§6.3's `alternates`), a hedge or an automatic mentor, and no measured tag is lent to it. A person may pick one as their default or as a mentor, by its row, as any model.
-- **An agent may choose it** for a child only where the person picked that key's model for the run, or listed it in `allow` for agents, as for any paid model.
+- **An agent may choose it** for a child only where the person picked that key's model for the run, or listed it in `allow` for agents, as for any paid model. The entry in `allow` has to name the key, as `anthropickey-*` does. A plain `*` lets agents take no key's model.
 - **Greyed, with the reason:** the key was refused, its limit is reached, this device waits for a copy, TEE only is on, or the Team doesn't allow it.
 
 #### 56.6 Prices, the limit and what was used
@@ -1047,8 +1047,9 @@ workkey-qwen3-8-27b                   models.example sees it · On your "work" k
 - **Prices** come from the provider's list where it has them (xAI, OpenRouter), else from the release's table, else from the person. Fresh input, cache read, cache write and output are apart, with a second set above a prompt length where the provider has one. "Price unknown" is its own state and never 0. A person may enter 0 for a server that costs them nothing.
 - **The limit is one amount a calendar month (UTC)** for each key. Connecting asks for it, with $20 filled in, and "No limit" is a choice the person has to make.
 - **Before a call** the device holds its worst case: the request's bytes as input tokens, at the dearest input price, and the output it asks for. If that doesn't fit, the call isn't sent. **After it**, the provider's reported cost where it gives one (OpenRouter), else its token counts at the price. A call that ends with no counts settles at its worst case and is shown as "not reported".
+- **A cost that couldn't be written** when its call ended counts at the call's worst case until the next write settles it. The key's page and `ur provider-key` say how much of the month's figure that is.
 - **A model with an unknown price can't be held to a limit.** With a limit set, it is refused until the person enters its price. With no limit it runs, and only its tokens are counted.
-- **Several devices.** Each counts its own calls durably, and shares its total with the person's others in a small file of its own beside the key, about once a minute while it spends and rolled up by month. It is never in the key's record: a write a minute would rewrite the sealed key each time. Devices that work at the same moment can pass the limit by what they spend in between, and the screen says so beside the field: "Set a limit at {provider} too. That one is exact."
+- **Several devices.** Each counts its own calls durably, and shares its total with the person's others in a small file of its own beside the key, about once a minute while it spends and rolled up by month. The file also names the programs on that device that may spend from the key (56.10). It is never in the key's record: a write a minute would rewrite the sealed key each time. Devices that work at the same moment can pass the limit by what they spend in between, and the screen says so beside the field: "Set a limit at {provider} too. That one is exact."
 - **The run's own cap** (§7.4) counts a key's calls, since the person set it in money. The agent, device and network budgets of the compute balance don't.
 - **What was used** is under the key: this month, all time, by model, in tokens and "about $x". It is read from the person's own record. It is never in the compute balance's spend, never on a statement and never sent to URnetwork.
 
@@ -1064,7 +1065,7 @@ workkey-qwen3-8-27b                   models.example sees it · On your "work" k
 | The model isn't open to this key (403, 404) | `model_unavailable`, naming it | asks for another model |
 | A region the provider doesn't serve (403 with that code) | `key_region` | says so, and offers another exit. It never changes the exit itself |
 
-Nothing is called and nothing is charged until the person answers. Where nobody is attached the run stops with the reason and tells them. "Wait until the month ends" is not offered: the person can start the run again.
+Nothing is called and nothing is charged until the person answers. The question's purpose is `provider_key`, with three answers: the person changed it and the run goes on, a local model, or a paid model. The last asks a second time, with each model's price. Where nobody is attached the run stops with the reason and tells them. "Wait until the month ends" is not offered: the person can start the run again.
 
 #### 56.8 The calls
 
@@ -1121,7 +1122,12 @@ The text stands before a key is checked, not only before it is saved, since the 
 #### 56.10 Programs, other harnesses, tuning
 
 - **A program or schedule** uses a key only where the person picked that model for that program, as for a plan. An imported one that names a key's model asks. The schedule's card adds: "Nobody is watching these runs. They spend from your Anthropic key." **An unattended run needs a limit on the key and a known price,** which is stricter than a plan, because this costs money.
-- **Other harnesses, through the gateway** (the owner: "Yes, off at first"): one switch for each key, harness and computer, as for a plan. The words are different, because no provider forbids it: "Claude Code on this computer can then spend from your Anthropic key, up to its limit. URnetwork keeps a full, encrypted copy of these calls in your own vault." Two things speak for care, and neither for refusing: the harness spends money without showing it, so the switch needs a limit on the key; and any program running as the person on that computer can use the harness's token, so the limit is what bounds the loss. A harness that has its own setting for a key can keep using that, and then sidecar sees none of it.
+- **Other harnesses, through the gateway** (the owner: "Yes, off at first"): one switch for each key, harness and computer, as for a plan. The words are different, because no provider forbids it: "Claude Code on this computer can then spend from your Anthropic key, up to its limit. URnetwork keeps a full, encrypted copy of these calls in your own vault. Turning this off here stops it at once, but not a call that is already under way." Two things speak for care, and neither for refusing: the harness spends money without showing it, so the switch needs a limit on the key; and any program running as the person on that computer can use the harness's token, so the limit is what bounds the loss. A harness that has its own setting for a key can keep using that, and then sidecar sees none of it.
+  - *Which programs:* only Claude Code and Codex have a switch, and neither has one in a container or an enclave. A model without a price is refused there, as in an unattended run.
+  - *What it is bound to:* the key's record and the address its calls go to. A key that was removed and added again, or whose address changed under the same name, starts at off. A key replaced by another of the same provider keeps its switches.
+  - *When it is asked:* for each request, and once more when the exit is open.
+  - *What a program learns:* one that is off hears the same words for a key that is there and for one that isn't. One that is on sees the names of the key's models and whether they can be used now, never the key's name, limit or price.
+  - *On the person's other devices:* they see which programs are on, from the small file each device writes beside the key (56.6). That file allows nothing, and what a removed device wrote there about its programs counts for nothing.
 - **Tuning** (§55) uses a key's models as catalog rows, with their prices and limit. The tuning's own spending cap and the key's limit both hold, and the lower one wins.
 
 #### 56.11 Each surface
@@ -1146,7 +1152,7 @@ The text stands before a key is checked, not only before it is saved, since the 
 | The exit | the provider's host name, times and sizes |
 | URnetwork's servers | of the key, the sealed record's size and times. Of the calls, nothing |
 | Other members, admins, tagged sidecars | nothing |
-| The person's agents | that a model with that name exists. Never the key, its limit, or how to change either |
+| The person's agents | that a model with that name exists, and at most "This model can't be used now.", never why. Never the key, its price or limit, or how to change any of them |
 
 #### 56.13 Alternatives considered
 

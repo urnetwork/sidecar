@@ -169,14 +169,16 @@ func (self *indexHeldStore) List(ctx context.Context, refVersion uint64) (*index
 	return self.base.listing, nil
 }
 
-// See indexRefStore.
-func (self *indexHeldStore) History(ctx context.Context, path string, refVersion uint64) ([]*indexFileVersion, error) {
+// See indexRefStore: the one version the device holds.
+func (self *indexHeldStore) Settings(ctx context.Context, path string, refVersion uint64, isAdmin func(file *indexFileVersion) bool,
+	take func(file *indexFileVersion) (bool, error)) (*indexSettingsFound, error) {
+	versions := []*indexFileVersion{}
 	for _, file := range self.base.listing.files {
 		if file.path == path {
-			return []*indexFileVersion{file}, nil
+			versions = append(versions, file)
 		}
 	}
-	return nil, nil
+	return indexSettingsAmong(versions, isAdmin, take)
 }
 
 // See indexRefStore.
