@@ -350,6 +350,12 @@ func (self *SshExecTool) harnessResult(ctx context.Context, outcome *SidecarOutc
 
 // The released reply as the run reads it.
 func (self *SshExecTool) toolResult(call *HarnessCall, reply *SshExecResult) (*HarnessToolResult, error) {
+	if reply.Truncated || reply.TimedOut {
+		// either stream can end inside a value the person hid
+		cut := *reply
+		cut.Stdout, cut.Stderr = call.run.checkedStart(reply.Stdout), call.run.checkedStart(reply.Stderr)
+		reply = &cut
+	}
 	raw, err := json.Marshal(reply)
 	if err != nil {
 		return nil, err

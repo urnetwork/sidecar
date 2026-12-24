@@ -82,7 +82,7 @@ type searchEngineScan struct {
 func (self *searchEngineScan) page(ctx context.Context, stream *searchEngineStream, limit int) (*searchScanResult, error) {
 	repo, ref := self.scope.repo, self.scope.ref
 	return searchNoIndexScan(ctx, &searchScanArgs{
-		query: stream.query, filters: stream.filters, normalizer: stream.normalizer, settings: stream.engine.results,
+		query: stream.query, filters: stream.filters, normalizer: stream.normalizer, settings: stream.engine.results, redactions: stream.engine.args.Redactions,
 		source: self.view.Source, after: self.position, hitCount: limit, repoId: repo.RepoId, registry: searchRegistryOf(repo.Kind),
 		admit: func(document *SearchScanDocument) bool {
 			return document != nil && document.RefId == ref.RefId && document.Version != 0 && self.since <= indexEntrySeconds(document.TimeMs) &&
@@ -106,6 +106,7 @@ type searchScanArgs struct {
 	filters    *searchRowFilters
 	normalizer *indexNormalizer
 	settings   *SearchResultSettings
+	redactions func() *RedactionList
 	source     SearchScanSource
 	repoId     Id
 	registry   *IndexFieldRegistry
@@ -142,7 +143,7 @@ func searchNoIndexScan(ctx context.Context, args *searchScanArgs) (*searchScanRe
 		hitCount = args.settings.ConfirmPageHitCount
 	}
 	result := &searchScanResult{position: args.after, indexOff: true, done: true}
-	confirmer := &searchConfirmer{query: args.query, filters: args.filters, normalizer: args.normalizer, settings: args.settings, repoId: args.repoId, registry: args.registry}
+	confirmer := &searchConfirmer{query: args.query, filters: args.filters, normalizer: args.normalizer, settings: args.settings, repoId: args.repoId, registry: args.registry, redactions: args.redactions}
 	err := args.source.SearchScan(ctx, args.after, func(position uint64, document *SearchScanDocument) (bool, error) {
 		if err := ctx.Err(); err != nil {
 			return false, err

@@ -158,6 +158,11 @@ type ThreadRepositoryReader interface {
 	ThreadRepository(ctx context.Context, repository string) (defaultBranch string, remote *ThreadRemoteSnapshot, err error)
 }
 
+// ThreadScanArgs.Words over store, for the findings of runId.
+func threadScanWords(store HarnessThreads, runId *Id) func(text string, maxCharCount int) string {
+	return func(text string, maxCharCount int) string { return store.Words(runId, text, maxCharCount) }
+}
+
 // The same repository settings apply at a run's end and to the daemon's scanner.
 func threadRepositoryReader(store HarnessThreads) ThreadRepositoryReader {
 	reader, _ := store.(ThreadRepositoryReader)
@@ -179,6 +184,9 @@ type ThreadScanArgs struct {
 	// Tips of threads filed before whose branch may be gone: how each stands now (ThreadScanResult.Tips).
 	Tips     []EvsGitOid
 	Settings *ThreadSettings
+	// Cuts a pull request's title, a stash's message and the like for a finding, as HarnessThreads.Words does; nil only
+	// cuts them.
+	Words func(text string, maxCharCount int) string
 }
 
 // How a tip stands now.
@@ -246,6 +254,7 @@ type threadCommit struct {
 // One repository's scan.
 type threadScan struct {
 	ctx        context.Context
+	words      func(text string, maxCharCount int) string
 	settings   *ThreadSettings
 	scan       *ThreadScanSettings
 	fileSystem *threadGitFileSystem
@@ -270,8 +279,12 @@ func ThreadScanRepository(ctx context.Context, args *ThreadScanArgs) (*ThreadSca
 		return threadScanUnreadable(args.Path, args.Path, err, settings), nil
 	}
 	defer fileSystem.Close()
+	words := args.Words
+	if words == nil {
+		words = threadTextCut
+	}
 	self := &threadScan{
-		ctx: ctx, settings: settings, scan: settings.Scan, fileSystem: fileSystem,
+		ctx: ctx, words: words, settings: settings, scan: settings.Scan, fileSystem: fileSystem,
 		objects: newGitObjectStore(fileSystem, settings.Scan.Git), refs: newGitRefs(fileSystem, settings.Scan.Git),
 		commits: map[EvsGitOid]*threadCommit{}, patchIds: map[EvsGitOid][]byte{},
 	}
@@ -469,7 +482,7 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 				}
 				tip := pull.Tip
 				pulls[pull.Branch] = &Thread{Kind: ThreadKindWork, What: ThreadWhatPullRequest, State: ThreadStateOpen, WaitsOn: waits,
-					Title: threadTextCut(title, self.settings.TitleMaxCharCount), Next: threadTextCut(next, self.settings.NextMaxCharCount),
+					Title: self.words(title, self.settings.TitleMaxCharCount), Next: self.words(next, self.settings.NextMaxCharCount),
 					Where: ThreadWhere{Repository: repository, Branch: pull.Branch, PullRequest: pull.Id, Oid: &tip}, ActivityMillis: pull.ActivityMillis}
 			}
 		}
@@ -543,7 +556,7 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 		oid := stash.oid
 		result.Findings = append(result.Findings, &Thread{
 			Kind: ThreadKindWork, What: ThreadWhatStash, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson,
-			Title: threadTextCut("stash: "+stash.message, self.settings.TitleMaxCharCount),
+			Title: self.words("stash: "+stash.message, self.settings.TitleMaxCharCount),
 			Next:  "apply or drop the stash",
 			Where: ThreadWhere{Repository: repository, Oid: &oid, Message: threadTextCut(stash.message, self.settings.WhereMaxCharCount)},
 
@@ -1053,8 +1066,8 @@ func (self *threadScan) branchFinding(repository string, name string, tip EvsGit
 		}
 		return &Thread{
 			Kind: ThreadKindWork, What: what, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson,
-			Title: threadTextCut(title, self.settings.TitleMaxCharCount),
-			Next:  threadTextCut(next, self.settings.NextMaxCharCount),
+			Title: self.words(title, self.settings.TitleMaxCharCount),
+			Next:  self.words(next, self.settings.NextMaxCharCount),
 			Where: ThreadWhere{Repository: repository, Branch: name, Oid: &tipCopy, Count: uint32(count)},
 
 			ActivityMillis: self.committedMillis(tip),

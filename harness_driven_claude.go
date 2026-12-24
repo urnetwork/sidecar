@@ -358,7 +358,7 @@ func (self *harnessClaudeLink) finished(event *harnessClaudeEvent) {
 		if said == "" {
 			said = event.Subtype
 		}
-		ended <- fmt.Errorf("the harness's turn failed: %s", harnessDrivenCut(harnessDrivenLine(said), harnessDrivenQuestionCharCount))
+		ended <- fmt.Errorf("the harness's turn failed: %s", harnessDrivenCut(harnessDrivenLine(turn.agent.run.checkedText(said)), harnessDrivenQuestionCharCount))
 		return
 	}
 	if !self.shown {
@@ -393,9 +393,9 @@ func (self *harnessClaudeLink) asked(event *harnessClaudeEvent) {
 		// sidecar's own tools ask the person themselves, at the socket they act through
 		go self.log(decide(true, request.Input, ""))
 	case request.ToolName == "AskUserQuestion":
-		turn.ask(self.questions(id, request.Input, decide))
+		turn.ask(self.questions(id, request.Input, turn.agent.run.checkedText, decide))
 	default:
-		turn.ask(newHarnessDrivenPermission(id, harnessClaudeAct(request), func(allowed bool, why string) error {
+		turn.ask(newHarnessDrivenPermission(id, harnessClaudeAct(request), turn.agent.run.checkedText, func(allowed bool, why string) error {
 			return decide(allowed, request.Input, why)
 		}))
 	}
@@ -457,7 +457,7 @@ func harnessClaudeAct(request *harnessClaudeRequest) *harnessDrivenAct {
 }
 
 // The prompt for its AskUserQuestion, answered by the call's own input with the answers in it.
-func (self *harnessClaudeLink) questions(id string, input json.RawMessage, decide func(allowed bool, input any, why string) error) *harnessDrivenAsk {
+func (self *harnessClaudeLink) questions(id string, input json.RawMessage, check func(text string) string, decide func(allowed bool, input any, why string) error) *harnessDrivenAsk {
 	call := struct {
 		Questions []struct {
 			Question    string `json:"question"`
@@ -487,7 +487,7 @@ func (self *harnessClaudeLink) questions(id string, input json.RawMessage, decid
 		// its answers go by their questions' words, so two of the same can't both be answered
 		asked = nil
 	}
-	return newHarnessDrivenQuestions(id, asked, func(answers [][]string, why string) error {
+	return newHarnessDrivenQuestions(id, asked, check, func(answers [][]string, why string) error {
 		if answers == nil {
 			return decide(false, nil, why)
 		}
