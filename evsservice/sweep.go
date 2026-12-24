@@ -64,6 +64,9 @@ const (
 // A sweep that must be tried again: a key held, a store that did not answer, a clock unsure. Nothing was decided on it.
 var ErrSweepRetry = errors.New("evs sweep: try again later")
 
+// The retry owed to an unsure clock alone. A held store waits for its clock instead of failing the run (local_jobs.go).
+var errSweepClockUnsure = fmt.Errorf("%w: the clock unsure", ErrSweepRetry)
+
 // Settings a sweep cannot work with.
 var ErrSweepSettings = errors.New("evs sweep settings invalid")
 
@@ -383,7 +386,7 @@ func (self *Sweep) sweepCandidates(ctx context.Context, cluster sidecar.BlobClus
 				continue
 			}
 			if !self.clockSure() {
-				return fmt.Errorf("%w: the clock unsure", ErrSweepRetry)
+				return errSweepClockUnsure
 			}
 			cover, err := self.holds.Covering(ctx, networkId, target.RepoId)
 			if err != nil {
@@ -582,8 +585,11 @@ func (self *Sweep) pass(ctx context.Context, clusterId string, repoId sidecar.Id
 	if err != nil {
 		return result, err
 	}
-	if !cluster.SettlePassed() || !segmentCluster.SettlePassed() || !self.clockSure() {
-		return result, fmt.Errorf("%w: a build that has not passed the settle cases, or the clock unsure", ErrSweepRetry)
+	if !cluster.SettlePassed() || !segmentCluster.SettlePassed() {
+		return result, fmt.Errorf("%w: a build that has not passed the settle cases", ErrSweepRetry)
+	}
+	if !self.clockSure() {
+		return result, errSweepClockUnsure
 	}
 	repoRead, err := self.repos.Read(ctx, cluster, repoId)
 	if err != nil {

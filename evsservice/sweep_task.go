@@ -11,8 +11,9 @@
 // Every run is once-keyed by what it covers, so a start asked twice, or a scan rerun after a crash, queues each repo's
 // pass once while it is pending. A pass that cannot finish (ErrSweepRetry, a store that did not answer) returns its
 // error and reruns on server/task's backoff, and a rerun deletes nothing twice: what an earlier run deleted is absent,
-// and every DELETE names the LastModified its HEAD read. A hold that still covers the repo, or another hold, keeps what
-// it keeps, since each DELETE rereads hold/.
+// and every DELETE names the LastModified its HEAD read. A held store's pass that finds the clock unsure is queued again
+// instead, no failure of its own (local_jobs.go). A hold that still covers the repo, or another hold, keeps what it
+// keeps, since each DELETE rereads hold/.
 //
 // The side that ends each condition queues its start (owner decision 206; QD-635): server's AbuseHoldPass
 // (ABUSE-M5-14) a hold's end, for each hold it ends and before it deletes the hold/ object, carrying the hold's
