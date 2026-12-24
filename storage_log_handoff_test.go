@@ -404,6 +404,33 @@ func TestLogHandoffBackToAStoreThatGaveItsLogAway(t *testing.T) {
 	}
 }
 
+// A log that comes back, and goes over again, at the tip it left with, no holder having appended between: each time the
+// store that asked has it and the other names it.
+func TestLogHandoffBackAndForthWithNoEntryBetween(t *testing.T) {
+	world := newLogHandoffWorld(t)
+	ctx, id, ownerId := t.Context(), world.world.NetworkId(), world.world.OwnerSidecarId()
+	for turn := range 4 {
+		from, to, holderId, args := world.source, world.destination, world.takerId, world.args()
+		if turn%2 == 1 {
+			from, to, holderId = world.destination, world.source, ownerId
+			args.Source = world.clientOf(world.destination, world.takerId, ownerId, world.world.OwnerIdentityPublicKey())
+		}
+		world.startedTo = holderId
+		if _, err := to.TakeOverLog(ctx, id, args); err != nil {
+			t.Fatalf("turn %d: %v", turn, err)
+		}
+		if !world.appends(to) || world.appends(from) {
+			t.Fatalf("turn %d, appends: the store that has the log %t, the other %t", turn, world.appends(to), world.appends(from))
+		}
+		if moved, err := from.HandedOff(ctx, id); err != nil || moved == nil || moved.HolderId != holderId {
+			t.Fatalf("turn %d, where the log went: %+v %v", turn, moved, err)
+		}
+		if moved, err := to.HandedOff(ctx, id); err != nil || moved != nil {
+			t.Fatalf("turn %d, the store that has the log names a holder: %+v %v", turn, moved, err)
+		}
+	}
+}
+
 // The old holder stops for the device its person moves the store to, and for nobody else.
 func TestLogHandoffStopsForTheMovesDeviceAlone(t *testing.T) {
 	world := newLogHandoffWorld(t)

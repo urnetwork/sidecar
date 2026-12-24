@@ -1004,7 +1004,10 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 			return ErrConfigAdoptDisagrees
 		}
 	}
-	if !checkpoint.restoring() && equalConfigAdoptionPin(checkpoint.Committed, tip) && equalConfigAdoptionPin(have, tip) {
+	// written already, and marked where its holder has yet to stop: a log that comes back at the tip it left with is
+	// not
+	if !checkpoint.restoring() && equalConfigAdoptionPin(checkpoint.Committed, tip) && equalConfigAdoptionPin(have, tip) &&
+		(mode != configAdoptArriving || checkpoint.Arriving != nil) {
 		return nil
 	}
 	if restore && !run.descended {
