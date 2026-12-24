@@ -136,7 +136,7 @@ func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, sav
 		return err
 	}
 	if defaults != nil {
-		return ErrHarnessConfigNoVault
+		return store.noVault()
 	}
 	if !scope.owns(place) {
 		return ErrHarnessConfigUnavailable

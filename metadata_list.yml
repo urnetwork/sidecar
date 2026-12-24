@@ -1,4 +1,4 @@
-# metadata_list.yml v89; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v91; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -406,6 +406,12 @@
 # v89, updated 2026-12-19 for mail policy hosts and check history (QD-2239 and QD-2243).
 # The existing dns-1 row covers policy MX names and withdrawal time, and up to 30 days of check results.
 # The admin event rules and the separate 90-day duties for departed domains stay in force.
+# v90, updated 2026-12-23 for the spend view's window, 30 days in place of 7 (DESIGN-COMPUTE.md §9.13). What compute-3
+# holds, and for how long, is unchanged.
+# v91, updated 2026-12-23 for mail in the browser (owner decision 1150). ext-3's resolvers also learn that ur.io's page
+# asks. Not built yet. ext-3 also says what a receiver's questions about a message carry, which is as before. mx-1: the mail
+# edge is to ask no resolver about a sender. Built, not joined yet.
+# The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -415,12 +421,13 @@
 # evs-24, gkm-10, api-7's {acl_}e); no backup of key slots or wraps (owner decision 90); no off-site copy
 # (owner decision 94); the metadata tier grows by whole clusters, never pools, each repo placed on one at
 # its creation (owner decision 145; evs-25).
-# Community (owner decision 816): a Community network's EVS repos, control repos included, and gkm's objects
-# live only in its local stores, on its own devices (and sealed in a phone's iCloud or Google backup where
-# its switch is on, or on its indexer enclave's disk in the person's own cloud; owner decision 817), which
+# Community (owner decision 816), and Pro without a compute plan (CO-125; the gates don't treat it so yet,
+# 2026-12-24): a Community network's EVS repos, control repos included, and gkm's objects live only in its
+# local stores, on its own devices (and sealed in a phone's iCloud or Google backup where its switch is on,
+# or on its indexer enclave's disk in the person's own cloud; owner decision 817), which
 # no URnetwork service holds or reads, so the evs-* and gkm-* rows, and api-7's log, rows and
 # network_acl_head, hold nothing of it outside a downgrade's or lapse's grace (§20.7), when they hold its
-# hosted copies until taskworker deletes them, and an upgrade's adoption, after which it is a Pro or Team
+# hosted copies until taskworker deletes them, and an upgrade's adoption, after which it is a hosted
 # network; api keeps no row of its stores, and no mail_network row naming its mail receiver, the sockets service
 # showing only their live listeners (sock-1); the edges' routing and key state, mail_host_key's receiver_sidecar_id
 # and {mxr_}'s receiver ids, stays, refreshed from live registrations and no record of who holds the store (mx-3;
@@ -1005,7 +1012,7 @@ smtp-7:
 mx-1:
   service: mxedge (router)
   store: memory; Redis {mxc_<HMAC_k(prefix)>} and {vhk}mx:<yyyymmdd>, the fleet's daily key k
-  sees: sender IP and port (PROXY v1), the destination interface, pre-TLS EHLO or HELO name, forward-confirmed PTR, STARTTLS, SNI (the network's mail host, an alias's or scope's, or a custom MX host, which names the network), the ClientHello (held up to 30 s for a wake), IP-listing categories from the local feed mirror, timing, size, result; cap state per sender /64 or /32, its /48 and /24 aggregates and network; any plaintext MAIL, RCPT, DATA or BDAT before STARTTLS, refused; MailIngress and its format version, which carries sender IP, EHLO, PTR and listings to the receiver sealed; the sidecar subprotocol's framing of each stream with the receiver, its Envelope, Chunk, Error and Stream* fields (ids, codes, offsets, windows, retry times and versions), in which StreamOpen.target holds only the <net>:<name> socket or service target the edge already routes by and early_data only bytes of the connection it already carries
+  sees: sender IP and port (PROXY v1), the destination interface, pre-TLS EHLO or HELO name, forward-confirmed PTR (which goes away, since the mail edge on URnetwork's hosts is to ask no resolver about a sender; built, not joined yet, 2026-12-24), STARTTLS, SNI (the network's mail host, an alias's or scope's, or a custom MX host, which names the network), the ClientHello (held up to 30 s for a wake), IP-listing categories from the local feed mirror, timing, size, result; cap state per sender /64 or /32, its /48 and /24 aggregates and network; any plaintext MAIL, RCPT, DATA or BDAT before STARTTLS, refused; MailIngress and its format version, which carries sender IP, EHLO, PTR and listings to the receiver sealed; the sidecar subprotocol's framing of each stream with the receiver, its Envelope, Chunk, Error and Stream* fields (ids, codes, offsets, windows, retry times and versions), in which StreamOpen.target holds only the <net>:<name> socket or service target the edge already routes by and early_data only bytes of the connection it already carries
   why: route by SNI without terminating TLS (X6); banner rejects, caps and the 451 rule (owner decisions 33, 111)
   ttl: connection memory, caps in memory; after a closed handshake a keyed hash of the sender's /24 or /48 for 1 h under k, the fleet-shared daily key {vhk}mx:<yyyymmdd>, lookups trying yesterday's too, storing no address; k 25 h, outside the rdb bundles (D-OPS-16), under a key of mxedge's own so tls-3's rows and {mxc_} keys never join
   owner: §15.4
@@ -1063,7 +1070,7 @@ ext-2:
 ext-3:
   service: DoH resolvers
   store: external
-  sees: domains, MX, TLSA, DKIM selectors and MTA-STS names sidecars look up; under mail.strict, the MX, TLSA, DS and DNSKEY lookups, asked with EDNS0's DO bit, by which a receiver validates its custom MX hosts' chain to the root (§15.5; owner decision 269); receivers' reception-time lookups for each message, at most 64 (SPF, DKIM and ARC keys, DMARC, the sender's forward-confirmed PTR; D-MAIL-14, §15.5), and any re-check a reader shows apart; the device IP
+  sees: domains, MX, TLSA, DKIM selectors and MTA-STS names sidecars look up; under mail.strict, the MX, TLSA, DS and DNSKEY lookups, asked with EDNS0's DO bit, by which a receiver validates its custom MX hosts' chain to the root (§15.5; owner decision 269); receivers' reception-time lookups for each message, at most 64 (SPF, DKIM and ARC keys, DMARC, the sender's forward-confirmed PTR; D-MAIL-14, §15.5), whose questions carry the sending server's address (as its reverse name, and in SPF names that use macros), the domains the message names (From, the envelope's, DKIM's d= and s=, ARC's), the names those records point to and, where a sender's SPF record uses the macro %{l} or %{s}, the sender's mailbox name; any re-check a reader shows apart; the device IP; from ur.io's page, which asks the same resolvers as the apps, by name, also that ur.io's page asks (owner decision 1150; not built, 2026-12-23)
   why: reception-time evidence for §15.5's labels (D-MAIL-14), independent MX checks (TL3), the zone watch (§14.4, D-TRUST-9), every 6 h and only of the network's own mail names, never a burner label, and a sender's check of a custom domain's selectors (§14.6, §15.9.1)
   ttl: the provider's
   owner: §14.4
@@ -1178,7 +1185,7 @@ compute-3:
   service: compute (the broker) and taskworker (compute_settle, compute_rollup_day); api (the charges, statement and spend routes)
   store: compute_charge (daily partitions), compute_charge_lot, compute_charge_day, compute_charge_total, compute_charge_pruned, compute_account and compute_abuse_hold (MG-C1); Redis {cmp_<network_id>}:a (an operator's hold's projection)
   sees: "per charge: kind, subject ids, the member it counts to, model or shape (served id, and the declared id when different), units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), and what of a direct call's amount ran past its budget reservation and the limiting budget's category and period when known, times; daily and monthly totals, a day's by sidecar, member, agent, model or shape, provider and enclave; lifetime totals by kind, member, model or shape, provider and enclave, with no day, sidecar or agent; per kind, the sums of day rows dropped past 400 days; and the network's first charge day (§9.13); per network, its account: the settled balance, its state (§9.9), the floor settlement may reach, the indexer enclave's reserve (§9.9) and any override of its search cap (§9.11); per network, an operator's suspension of its compute (DESIGN-COMPUTE §17.2): its reason class, when it was placed and resumed, and the staff members' opaque reviewer ids; the broker's projection of it, the version and class alone"
-  why: statements, the spend view's totals and last 7 UTC days, refunds and the balance the states read (DESIGN-COMPUTE §9.4, §9.9, §9.13)
+  why: statements, the spend view's totals and last 30 UTC days, refunds and the balance the states read (DESIGN-COMPUTE §9.4, §9.9, §9.13)
   ttl: "as compute-1; the account for the network's life, and a deleted network's closed account with its lifetime totals and pruned sums until its last day row goes. Keep the first charge day with the account. A live hold preserves these rows and the days. With no open operation or unbooked settlement, compute_rollup_day prunes the account, totals and sums in the same transaction as the last day, at most 400 days and a day after deletion (QD-1700)"
   owner: DESIGN-COMPUTE §14.6 (§9.4, §9.13)
 compute-4:

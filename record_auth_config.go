@@ -256,6 +256,17 @@ func (self *configRecordAuth) Vault(memberId Id) (Id, bool) {
 	return id, ok
 }
 
+// Whether the sidecar makes memberId's vault (recordVaultCreator), for a person who asks why there is none yet.
+func (self *configRecordAuth) VaultCreator(sidecarId Id, memberId Id) bool {
+	return recordVaultCreator(self.acl, sidecarId, memberId)
+}
+
+// Whether the sidecar makes memberId's vault: a consented device of the member's that signs for a person (§16.6's
+// config_signer), so neither read_only nor suspended.
+func recordVaultCreator(acl *AclState, sidecarId Id, memberId Id) bool {
+	return acl.ConsentedFor(sidecarId, memberId) && acl.ApprovalCapable(sidecarId)
+}
+
 // The audit reader set that requires a second receipt in the team log.
 func (self *configRecordAuth) AuditReaders(repoId Id, at time.Time) []Id {
 	return self.acl.AuditReaders(repoId, at)

@@ -82,7 +82,7 @@ func (self *SidecarConfigFollower) bindRecord(config *ConfigClient) (func(), err
 	if err := record.bindMemberReplica(config, evs, self.recordClientActive(config)); err != nil {
 		return nil, err
 	}
-	removeRecord, err := self.attachRecord(record)
+	removeRecord, err := self.attachRecord(record, config, evs)
 	if err != nil || removeRecord == nil {
 		return nil, err
 	}

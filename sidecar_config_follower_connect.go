@@ -86,7 +86,17 @@ func (self *MemberReplica) installRecovery(group *GkmGroupClient) {
 	self.removeRecovery = self.running.InstallNetworkRecovery(group)
 }
 
-// Runs the enrolled device’s record writer and resumes pending erasures with its client generation.
-func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord) (func(), error) {
-	return self.sidecar.AddComponent(NewRecordComponent(record))
+// Runs the enrolled device’s record writer, resumes pending erasures and keeps the member's vault made with its client
+// generation.
+func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *ConfigClient, evs *EvsClient) (func(), error) {
+	vault, err := newRecordVaultMember(record, config, evs, func(ctx context.Context) error {
+		_, err := self.WaitStanding(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	component := NewRecordComponent(record).(*recordComponent)
+	component.vault = vault
+	return self.sidecar.AddComponent(component)
 }

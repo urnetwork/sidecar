@@ -40,3 +40,50 @@ func TestTeePlacementExcludedPlace(t *testing.T) {
 		}
 	}
 }
+
+// §4.3.1. A custodian's country is asked about in the codes of today: SU may be Russia, so it is excluded as RU is. An
+// old code none of whose countries is excluded passes, and the place's name is asked about whatever the code.
+func TestTeePlacementExcludedPlaceUnderAnOldCode(t *testing.T) {
+	for _, c := range []struct {
+		country  string
+		place    string
+		excluded bool
+	}{
+		{country: "RU", place: "a data center", excluded: true},
+		{country: "SU", place: "a data center", excluded: true},
+		{country: "YU", place: "a data center"},
+		{country: "CS", place: "a data center"},
+		{country: "DD", place: "a data center"},
+		{country: "UK", place: "a data center"},
+		{country: "DD", place: "Crimea", excluded: true},
+	} {
+		reason := (&inferTeeCustody{country: c.country, place: c.place}).refusal()
+		if (reason != "") != c.excluded {
+			t.Errorf("a custodian in %s, %s: %q", c.country, c.place, reason)
+		}
+	}
+}
+
+// §4.3.1. EZ and UN name no country, so nobody can say that a paid host recorded under one is outside the excluded
+// places. It is refused where no residency rule stands, and an excluded place is still named first. A custodian without
+// a country never gets this far as one: its evidence isn't taken.
+func TestTeePlacementUnknownCountry(t *testing.T) {
+	for _, country := range []string{"EZ", "UN"} {
+		if !computeResidencyCountry(country) {
+			t.Fatalf("%s is no longer taken as a code", country)
+		}
+		custody := &inferTeeCustody{country: country, place: "a data center"}
+		for _, reason := range []string{custody.refusal(), (inferTeePlacement{}).refusal(custody)} {
+			if reason != "the host's country isn't known" {
+				t.Errorf("a custodian in %s: %q", country, reason)
+			}
+		}
+		custody.place = "Crimea"
+		if reason := custody.refusal(); !strings.Contains(reason, "sanctions") {
+			t.Errorf("a custodian in %s, Crimea: %q", country, reason)
+		}
+	}
+	if computeResidencyCountry("") {
+		t.Error("evidence without a country is taken")
+	}
+}

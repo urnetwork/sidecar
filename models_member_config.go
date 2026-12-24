@@ -270,6 +270,8 @@ func (self *MemberHarnessConfigRead) Key(path ...string) (json.RawMessage, bool)
 type MemberHarnessConfig struct {
 	args     *MemberHarnessConfigArgs
 	settings *ModelsKeySettings
+	// whether a write may turn automatic approvals on, whatever key it is for: never in a browser (safety_modes_js.go)
+	turnsApprovalsOn bool
 
 	stateLock sync.Mutex
 	// the pushes whose versions were alarmed on, each once
@@ -285,7 +287,9 @@ func NewMemberHarnessConfig(args *MemberHarnessConfigArgs) (*MemberHarnessConfig
 	if settings == nil {
 		settings = DefaultModelsKeySettings()
 	}
-	return &MemberHarnessConfig{args: args, settings: settings, alarmedPushIds: map[Id]bool{}}, nil
+	return &MemberHarnessConfig{
+		args: args, settings: settings, turnsApprovalsOn: safetyApprovalTurnsAutoOn, alarmedPushIds: map[Id]bool{},
+	}, nil
 }
 
 // Where this sidecar reads: the authority, this sidecar and its member, and the vault's id and calls; a read of the
@@ -346,6 +350,23 @@ func (self *MemberHarnessConfig) neverHeldVault(ctx context.Context) (bool, erro
 	}
 	_, held := authority.Vault(memberId)
 	return !held, nil
+}
+
+// ErrHarnessConfigNoVault, naming why the member's vault isn't made yet too, where the state shows that it isn't.
+func (self *MemberHarnessConfig) noVault() error {
+	sidecarId, err := self.args.Self()
+	if err != nil {
+		return ErrHarnessConfigNoVault
+	}
+	authority, err := self.args.Authority()
+	if err != nil {
+		return ErrHarnessConfigNoVault
+	}
+	state, ok := authority.(*memberHarnessConfigStateAuthority)
+	if !ok {
+		return ErrHarnessConfigNoVault
+	}
+	return recordVaultWaiting(state.auth, sidecarId, ErrHarnessConfigNoVault)
 }
 
 // The file as this sidecar reads it now: see the file header. An error reads nothing: no state, no evs client, or a
@@ -487,7 +508,7 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 		return nil, err
 	}
 	if defaults != nil {
-		return nil, ErrHarnessConfigNoVault
+		return nil, self.noVault()
 	}
 	return self.updateAt(ctx, place, args.saving, change, nil)
 }
@@ -545,6 +566,16 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		if read.data != nil && bytes.Equal(data, read.data) {
 			return read, nil
 		}
+		written := &MemberHarnessConfigRead{
+			Source:          MemberHarnessConfigSourceFile,
+			VaultId:         place.vaultId,
+			WriterSidecarId: place.sidecarId,
+			data:            data,
+			object:          object,
+		}
+		if path == MemberHarnessConfigPath && !self.turnsApprovalsOn && safetyApprovalTurnedOn(read, written) {
+			return nil, errSafetyApprovalTurnsOnElsewhere
+		}
 		if gate.waits(read) {
 			if err := gate.confirm(ctx, place.vaultId); err != nil {
 				return nil, err
@@ -566,13 +597,6 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		}
 		if err != nil {
 			return nil, err
-		}
-		written := &MemberHarnessConfigRead{
-			Source:          MemberHarnessConfigSourceFile,
-			VaultId:         place.vaultId,
-			WriterSidecarId: place.sidecarId,
-			data:            data,
-			object:          object,
 		}
 		if result != nil && 0 < len(result.PathVersions) {
 			written.Version, written.base = result.PathVersions[0], result.PathVersions[0]

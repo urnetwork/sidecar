@@ -241,7 +241,7 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 	}
 
 	_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil, mode,
-		safetyApprovalModeChange(mode, safetyApprovalTurnsAutoOn))
+		safetyApprovalModeChange(mode, store.turnsApprovalsOn))
 	return err
 }
 
@@ -354,12 +354,41 @@ func safetyApprovalModeChange(mode string, turnsAutoOn bool) MemberHarnessConfig
 			return nil, nil
 		}
 		if mode == safetyApprovalModeAuto && !turnsAutoOn {
-			return nil, fmt.Errorf("%w: a browser turns no automatic approvals on", ErrHarnessConfigRefused)
+			return nil, errSafetyApprovalTurnsOnElsewhere
 		}
 		return []*MemberHarnessConfigEdit{{
 			Path: []string{harnessApprovalsKey}, Value: json.RawMessage(`{"mode":"` + mode + `"}`),
 		}}, nil
 	}
+}
+
+// Refuses a browser the act that turns automatic approvals on.
+var errSafetyApprovalTurnsOnElsewhere = fmt.Errorf("%w: a browser turns no automatic approvals on", ErrHarnessConfigRefused)
+
+// Whether a write of the member's config turns automatic approvals on, whatever key it was for: the mode becomes auto,
+// which a config without the key has too, or their disclosure is acknowledged, without which auto decides nothing.
+func safetyApprovalTurnedOn(before *MemberHarnessConfigRead, after *MemberHarnessConfigRead) bool {
+	// a mode that does not read decides nothing
+	if mode, err := safetyApprovalMode(after); err == nil && mode == safetyApprovalModeAuto {
+		if previous, err := safetyApprovalMode(before); err != nil || previous != safetyApprovalModeAuto {
+			return true
+		}
+	}
+	acknowledged := func(config *MemberHarnessConfigRead) uint32 {
+		ack := readComputeDisclosureAcks(config)
+		if ack.Gap != "" {
+			return 0
+		}
+		return ack.Versions[safetyApprovalDisclosureId]
+	}
+	version := acknowledged(after)
+	return version != 0 && version != acknowledged(before)
+}
+
+// Whether the person may acknowledge the disclosure of id on this device. A browser leaves the one of automatic
+// approvals to an app or ur, since acknowledging it turns them on.
+func AcknowledgesDisclosureHere(id string) bool {
+	return safetyApprovalTurnsAutoOn || id != safetyApprovalDisclosureId
 }
 
 // Checks the same binding across local signing. Vault reads and network sends take place outside enrollLock.

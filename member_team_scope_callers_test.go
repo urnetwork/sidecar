@@ -30,8 +30,8 @@ func requireTestDaemonMemberScope(t *testing.T, core *Sidecar, memberId Id) {
 	}
 }
 
-// Another device's agents are neither listed, managed nor opened without a member replica, over the daemon's own
-// methods too.
+// Another device's agents are neither listed, managed nor opened without a member replica. The daemon's own methods do
+// so for the person alone, who unlocks the computer for a link (harness_device_link_daemon_test.go).
 func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 	core, devices, name, count, _ := testHarnessRemoteControl(t)
 	member, device := core.MemberReplica().follower.VerifiedState().SidecarRow(devices.local.device), strings.TrimPrefix(name, "device:")
@@ -40,7 +40,7 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 		t.Fatal("the fixture has no member")
 	}
 	target, err := core.harnessDeviceTarget(t.Context(), core.CaptureMemberTeamScope, device)
-	if err != nil || !core.deviceManagementAllowed(t.Context(), target) {
+	if err != nil || !core.deviceManagementAllowed(t.Context(), core.CaptureMemberTeamScope, target) {
 		t.Fatalf("the device with a member replica: %v", err)
 	}
 	if list, err := core.RemoteHarnessListForMember(t.Context(), memberId); err != nil || len(list.Harnesses) != 1 {
@@ -57,7 +57,7 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 	if _, err := core.harnessDeviceTarget(t.Context(), core.CaptureMemberTeamScope, device); !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Errorf("a device chosen to manage: %v", err)
 	}
-	if core.deviceManagementAllowed(t.Context(), target) {
+	if core.deviceManagementAllowed(t.Context(), core.CaptureMemberTeamScope, target) {
 		t.Error("a device's management is allowed")
 	}
 	control := core.NewHarnessRemoteControl(t.Context())
@@ -65,11 +65,8 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 	if view, err := control.Call(t.Context(), &HarnessRemoteParams{Operation: "manage", Harness: name}); view != nil || err == nil {
 		t.Errorf("an agent opened on another device: %v", err)
 	}
-	remote := newHarnessDaemonRemote(func(context.Context, *DaemonCall) bool { return true }, nil, nil)
-	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: *core.NetworkId(), SessionDone: make(chan struct{}),
-		Hello: &DaemonHello{PeerPid: 12, Mode: DaemonModeControl}}
-	if remote.rememberDevice(t.Context(), call, &HarnessRemoteParams{Operation: HarnessDeviceSelect, Body: []byte(`{"selector":"` + device + `"}`)}, &target) {
-		t.Error("the daemon held a decision about another device")
+	if list, err := core.RemoteHarnessSnapshot(t.Context(), "", true); list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Errorf("the devices' agents, live: %v", err)
 	}
 	if count.Load() != 0 {
 		t.Errorf("%d dials", count.Load())
@@ -187,7 +184,7 @@ func TestMemberTeamScopeRefusesInProcessReviewsWithoutAReplica(t *testing.T) {
 // Only the daemon's own reads name the forms that work without a member replica.
 func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 	want := map[string][]string{
-		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "harness_remote_daemon.go", "member_review_daemon.go", "member_team_scope.go"},
+		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "member_review_daemon.go", "member_team_scope.go"},
 		"memberTeamFollower":           {"member_team_scope.go"},
 		"safetyApprovalSourceHere":     {"member_review_daemon.go", "safety_modes.go", "safety_modes_review.go"},
 	}
