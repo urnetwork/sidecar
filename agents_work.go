@@ -15,7 +15,6 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -180,7 +179,7 @@ func ValidateAgentWorkPlan(plan *AgentWorkPlan, settings *AgentWorkSettings) (*A
 // User-supplied ids are bounded labels used as step references in compact status.
 const agentWorkIdPattern = `^[A-Za-z0-9._:/-]+$`
 
-var agentWorkIdRegexp = regexp.MustCompile(agentWorkIdPattern)
+var agentWorkIdRegexp = &lazyRegexp{expression: agentWorkIdPattern}
 
 // Whether the label fits the grammar and length used in tool schemas.
 func agentWorkIdValid(id string, settings *AgentWorkSettings) bool {

@@ -45,7 +45,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -83,7 +82,7 @@ const (
 
 // The interface names nft takes in a rule as this file writes them: letters, digits and . _ -, which need no escape
 // inside its quotes.
-var enclaveFirewallInterfaceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+var enclaveFirewallInterfaceName = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._-]*$`}
 
 var (
 	// A plan the firewall cannot render: no tun, an interface name nft cannot take as written, a mark of 0, or a

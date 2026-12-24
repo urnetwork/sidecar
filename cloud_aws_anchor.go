@@ -19,14 +19,14 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 )
 
 // A trust anchor's ARN: its region, its account and its id.
-var cloudAwsTrustAnchorArnPattern = regexp.MustCompile(
-	`^arn:aws:rolesanywhere:([a-z]{2}(?:-[a-z]+)+-[0-9]):([0-9]{12}):trust-anchor/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
+var cloudAwsTrustAnchorArnPattern = &lazyRegexp{
+	expression: `^arn:aws:rolesanywhere:([a-z]{2}(?:-[a-z]+)+-[0-9]):([0-9]{12}):trust-anchor/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`,
+}
 
 // A trust anchor as Roles Anywhere answers it: its ARN, whether it is enabled, and the SHA-256 of its one certificate.
 type cloudAwsTrustAnchor struct {
