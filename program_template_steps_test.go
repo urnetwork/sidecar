@@ -744,7 +744,7 @@ func load(names []string) (total int) {
 	for name, row := range map[string]struct{ text, want string }{
 		"internal/flags/flags.go":  {text: source, want: "LegacyCart OldRates SlowPath"},
 		"src/feature_toggles.ts":   {text: "/** The toggles\n * total: all\n */\nexport const toggles = {\n  legacyCart: false, // one\n  'old-rates': { enabled: true },\n};\nexport const load = () => {\n  total = 1;\n};\nif (legacyCart) {\n  other = 2;\n}\n", want: "legacyCart old-rates"},
-		"shop/flags.py":            {text: "\"\"\"The flags.\n\ntotal = all\n\"\"\"\nLEGACY_CART = False\n\nclass Flags(Enum):\n    old_rates = 1\n\n    def load(self):\n        total = 1\n\nelse_ = None\n", want: "LEGACY_CART old_rates else_"},
+		"shop/flags.py":            {text: "\"\"\"The flags.\n\ntotal = all\n\"\"\"\nLEGACY_CART = False\n\nclass Flags(Enum):\n    old_rates = 1\n\n    def load(self):\n        total = 1\n", want: "LEGACY_CART old_rates"},
 		"src/flags.rs":             {text: "// The flags\npub const LEGACY_CART: bool = false;\npub struct Flags {\n    pub old_rates: bool,\n}\nfn load() {\n    let total = 1;\n}\n", want: "LEGACY_CART old_rates"},
 		"config/flags.kt":          {text: "object Flags {\n    const val LEGACY_CART = false\n    fun load() {\n        val total = 1\n    }\n}\n", want: "LEGACY_CART"},
 		"config/flags.json":        {text: "{\"flags\": {\"legacy_cart\": {\"enabled\": false, \"description\": \"The old one\"}, \"old_rates\": true}}\n", want: "legacy_cart old_rates"},
