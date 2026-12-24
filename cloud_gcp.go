@@ -1162,6 +1162,47 @@ func (self *CloudGcpAdapter) FindStack(ctx context.Context, stackId Id) (*CloudS
 	return self.resourcesOf(stack), nil
 }
 
+// What Google says of the stack's VM in the project of the person's sign-in, which every call here goes out under: the
+// one labelled with the stack, else the one of its name, whose missing label the facts then show.
+func (self *CloudGcpAdapter) StackFacts(ctx context.Context, stackId Id, claimed *CloudStackResources) (*CloudStackFacts, error) {
+	setup, _ := self.setupFor(stackId, false)
+	if setup == nil {
+		return nil, cloudRefusal(CloudCodeSignIn, "sign in to Google Cloud on this device to see the server")
+	}
+	token, err := self.setupToken(setup)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(token)
+	instance, err := self.api.findInstance(ctx, token, setup.project, stackId)
+	isLabelled := instance != nil
+	if err == nil && instance == nil {
+		instance, err = self.api.namedInstance(ctx, token, setup.project, stackId)
+	}
+	if err != nil || instance == nil {
+		return nil, cloudGcpEngineError(err)
+	}
+	stack, err := self.stackOfInstance(stackId, setup, instance)
+	if err != nil {
+		return nil, err
+	}
+	facts := &CloudStackFacts{Account: stack.Project, Region: stack.Region, Zone: stack.Zone, Name: instance.Name,
+		MachineType: cloudGcpLastSegment(instance.MachineType)}
+	if !instance.Created.IsZero() {
+		facts.CreatedMillis = instance.Created.UnixMilli()
+	}
+	if facts.State, err = cloudGcpVmState(instance.Status); err != nil {
+		return nil, cloudGcpEngineError(err)
+	}
+	if facts.DataDiskGiB, err = self.api.diskGiB(ctx, token, stack); err != nil {
+		return nil, cloudGcpEngineError(err)
+	}
+	if isLabelled {
+		facts.Label, facts.resources = cloudGcpStackLabel+"="+stack.label(), self.resourcesOf(stack)
+	}
+	return facts, nil
+}
+
 // The stack whose VM instance is, in setup's project, its region the zone's.
 func (self *CloudGcpAdapter) stackOfInstance(stackId Id, setup *cloudGcpSetup, instance *cloudGcpInstance) (*cloudGcpStack, error) {
 	zone := cloudGcpLastSegment(instance.Zone)
@@ -1479,6 +1520,10 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 		}
 		read.Project = scope.account
 	}
+	claimed := start.scope != nil && start.scope.claimed
+	if claimed && read.Project == "" {
+		read.Project = start.scope.claimedAccount
+	}
 	if !cloudGcpIsProjectId(read.Project) {
 		return nil, cloudRefusal(CloudCodeInvalid, "no Google Cloud project was picked")
 	}
@@ -1501,7 +1546,10 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	setup := &cloudGcpSetup{token: setupToken, project: read.Project, projectNumber: number}
 	stackId := start.StackId()
 	credential := &CloudCredential{Cloud: CloudGcp, Account: read.Project}
-	if stackId != (Id{}) {
+	if claimed {
+		// the sign-in alone tells and deletes: no identity of this device goes into a stack nobody has checked
+		credential.StackId = stackId
+	} else if stackId != (Id{}) {
 		if credential, err = self.joinStack(ctx, stackId, setup, token, start, existingResource); err != nil {
 			return nil, err
 		}
