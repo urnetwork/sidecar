@@ -30,7 +30,20 @@ type testIsland struct {
 
 func newTestIsland(t *testing.T, ctx context.Context, net *sidecartest.Net, networkId sidecar.Id, name string) *testIsland {
 	t.Helper()
-	island := &testIsland{t: t, ctx: ctx, net: net, networkId: networkId, directory: t.TempDir()}
+	directory := t.TempDir()
+	disk, err := sidecar.NewStorageOsFs(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	island := newTestIslandOn(t, ctx, net, networkId, name, disk)
+	island.directory = directory
+	return island
+}
+
+// The same with its storage on disk.
+func newTestIslandOn(t *testing.T, ctx context.Context, net *sidecartest.Net, networkId sidecar.Id, name string, disk sidecar.StorageFs) *testIsland {
+	t.Helper()
+	island := &testIsland{t: t, ctx: ctx, net: net, networkId: networkId}
 	// a device that starts a network keeps its state on a disk
 	state, err := sidecar.NewSidecarOsBackend(t.TempDir())
 	if err != nil {
@@ -41,10 +54,6 @@ func newTestIsland(t *testing.T, ctx context.Context, net *sidecartest.Net, netw
 		Settings: func() *sidecar.SidecarSettings {
 			settings := sidecar.DefaultSidecarSettings()
 			sidecar.ApplyAppHostStorageSettings(settings.Storage)
-			disk, err := sidecar.NewStorageOsFs(island.directory)
-			if err != nil {
-				t.Error(err)
-			}
 			settings.Connect.StorageFs = disk
 			settings.Connect.StorageEngines = New(settings.Storage)
 			return settings
