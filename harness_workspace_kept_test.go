@@ -19,13 +19,31 @@ import (
 // A Harness of a device that is in two networks, over the state of its own installation.
 func newTestHarnessDeviceStarts(t *testing.T) (*testHarnessStarts, *SidecarInstance) {
 	t.Helper()
-	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	backend, _ := newTestOsBackend(t)
+	instance := newInstanceOn(t, backend, newFakeKeyStore())
 	if err := instance.Unlock(nil); err != nil {
 		t.Fatal(err)
 	}
 	enrollTestNetwork(t, instance, testNetworkId)
 	enrollTestNetwork(t, instance, otherTestNetworkId)
-	return newTestHarnessStartsOn(t, instance, testNetworkId), instance
+	starts := newTestHarnessStartsOn(t, instance, testNetworkId)
+	starts.within(instance)
+	return starts, instance
+}
+
+// Leaves the folders in instance's own state, where its Harness and an erase of it look.
+func (self *testHarnessStarts) within(instance *SidecarInstance) {
+	self.t.Helper()
+	self.parent = instance.workspaceDirectory()
+	if err := os.MkdirAll(self.parent, 0o700); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// The device this installation was in owner's network before, which no record names any more.
+func testEarlierDevice(owner harnessWorkspaceOwner) harnessWorkspaceOwner {
+	owner.Device = workspaceOwnerName(NewId(), NewId())
+	return owner
 }
 
 func newTestHarnessStartsOn(t *testing.T, instance *SidecarInstance, networkId Id) *testHarnessStarts {
@@ -73,8 +91,8 @@ func TestHarnessRemovedDeviceKeepsUnsavedWork(t *testing.T) {
 	}
 }
 
-// The keys of one network are lost and the person starts over there. While they may take that back, its folders are as
-// they were; after it, what isn't saved in them stays.
+// The keys of one network are lost and the person starts over there. While they may take that back, before the new device's
+// login and after it, its folders are as they were; once the start over stands, what isn't saved in them stays.
 func TestHarnessStartOverKeepsUnsavedWork(t *testing.T) {
 	instance, backend, keyStore := enrolledInstance(t)
 	enrollTestNetwork(t, instance, otherTestNetworkId)
@@ -97,15 +115,26 @@ func TestHarnessStartOverKeepsUnsavedWork(t *testing.T) {
 		t.Error("a folder went that comes back with the network")
 	}
 
-	if _, err := reopened.createKeychain(testNetworkId); err != nil {
-		t.Fatal(err)
-	}
-	record := SidecarNetworkRecord{NetworkId: testNetworkId, ClientId: NewId(), SidecarId: NewId(), ConnectInstanceId: NewId(), Generation: 1}
-	if err := reopened.commitNetworkRecord(record, false, func() error { return nil }); err != nil {
-		t.Fatal(err)
-	}
+	enrollTestNetwork(t, reopened, testNetworkId)
 	if now := (&Sidecar{instance: reopened, networkId: &testNetworkId, log: NewNoopLogger()}).workspaceOwners().owner; now.Network != owner.Network || now.Device == owner.Device {
 		t.Fatalf("the new device is %+v, the lost one was %+v", now, owner)
+	}
+	starts.nextIn(reopened, testNetworkId)
+	if starts.holdsItsCommit(unsaved); !starts.stands(saved) {
+		t.Error("a folder went that comes back with the old device")
+	}
+
+	// somebody let the new device in
+	stand := func() error {
+		reopened.operationLock.Lock()
+		defer reopened.operationLock.Unlock()
+		return reopened.editDocumentWithLock(func(document *sidecarStateDocument) error {
+			document.dropRetained(testNetworkId)
+			return nil
+		})
+	}
+	if err := stand(); err != nil {
+		t.Fatal(err)
 	}
 	starts.nextIn(reopened, testNetworkId)
 	if starts.holdsItsCommit(unsaved); starts.stands(saved) {
@@ -113,55 +142,93 @@ func TestHarnessStartOverKeepsUnsavedWork(t *testing.T) {
 	}
 }
 
-// Makes a lost installation a new one, as its start over will once it is built (D-CORE-15).
-func testNewInstallation(t *testing.T, instance *SidecarInstance) {
-	t.Helper()
-	instance.operationLock.Lock()
-	defer instance.operationLock.Unlock()
-	instance.forgetWrap(unlockWrapPath)
-	instanceId := NewId()
-	for _, step := range []func() error{
-		func() error { return instance.removeTreeWithLock(networkTreeName + "/") },
-		func() error { return instance.backend.Remove(unlockWrapPath) },
-		instance.keepFormerWorkspacesWithLock,
-		func() error {
-			return instance.editDocumentWithLock(func(document *sidecarStateDocument) error {
-				document.InstanceId, document.MachineIdHash = instanceId, stateMachineIdHash(instanceId, instance.machineId)
-				document.NetworkRecords = []SidecarNetworkRecord{}
-				return nil
-			})
-		},
-	} {
-		if err := step(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	instance.state.Set(SidecarInstanceLocked)
-}
-
-// The whole installation's keys are lost and the person confirms it as a new device: what its agents hadn't saved is
-// still told to be theirs, and stays.
-func TestHarnessNewDeviceKeepsUnsavedWork(t *testing.T) {
+// The unlock key of every network is lost, and the person starts over in one of them. The installation is the same one as
+// before, so what its agents hadn't saved is still told to be theirs, and stays, for the network that waits too.
+func TestHarnessLostUnlockKeyKeepsUnsavedWork(t *testing.T) {
 	instance, backend, keyStore := enrolledInstance(t)
+	enrollTestNetwork(t, instance, otherTestNetworkId)
 	starts := newTestHarnessStartsOn(t, instance, testNetworkId)
 	owner := starts.device.workspaceOwners().owner
 	unsaved, saved := starts.unsaved(owner), starts.leftover(owner)
+	other := (&Sidecar{instance: instance, networkId: &otherTestNetworkId, log: NewNoopLogger()}).workspaceOwners().owner
+	theirs := starts.unsaved(other)
 	instance.Close()
 	keyStore.lose()
 	reopened := newInstanceOn(t, backend, keyStore)
 	requireError(t, reopened.Unlock(nil), ErrSidecarKeystoreLost)
-	testNewInstallation(t, reopened)
-	if err := reopened.Unlock(nil); err != nil {
+	if err := reopened.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); err != nil {
 		t.Fatal(err)
 	}
-	enrollTestNetwork(t, reopened, otherTestNetworkId)
-	owners := (&Sidecar{instance: reopened, networkId: &otherTestNetworkId, log: NewNoopLogger()}).workspaceOwners()
-	if owners.owner.Instance == owner.Instance || !owners.former[owner.Instance] {
+	enrollTestNetwork(t, reopened, testNetworkId)
+	owners := (&Sidecar{instance: reopened, networkId: &testNetworkId, log: NewNoopLogger()}).workspaceOwners()
+	if owners.owner.Instance != owner.Instance || owners.owner.Device == owner.Device || !owners.kept[owner.Device] {
 		t.Fatalf("the installation is %+v, and was %+v", owners, owner)
 	}
-	starts.nextIn(reopened, otherTestNetworkId)
-	if starts.holdsItsCommit(unsaved); starts.stands(saved) {
-		t.Error("a folder with nothing unsaved stayed")
+	starts.nextIn(reopened, testNetworkId)
+	starts.holdsItsCommit(theirs)
+	if starts.holdsItsCommit(unsaved); !starts.stands(saved) {
+		t.Error("a folder went that comes back with the old device")
+	}
+}
+
+// A network that was started over goes from this device, by a sign-out or because its account was deleted: the folders of the
+// old device whose files were kept go with it, saved or not, as the new device's do. Another network's stay.
+func TestHarnessGoneNetworkTakesTheOldDevicesFolders(t *testing.T) {
+	for name, forget := range map[string]func(instance *SidecarInstance) error{
+		"signed out": func(instance *SidecarInstance) error { return instance.forgetNetwork(testNetworkId) },
+		"erased": func(instance *SidecarInstance) error {
+			if err := instance.markNetworkErase(testNetworkId, true); err != nil {
+				return err
+			}
+			return instance.FinishNetworkErase(testNetworkId)
+		},
+	} {
+		t.Log(name)
+		func() {
+			instance, backend, keyStore := enrolledInstance(t)
+			enrollTestNetwork(t, instance, otherTestNetworkId)
+			starts := newTestHarnessStartsOn(t, instance, testNetworkId)
+			former := starts.unsaved(starts.device.workspaceOwners().owner)
+			theirs := starts.unsaved((&Sidecar{instance: instance, networkId: &otherTestNetworkId, log: NewNoopLogger()}).workspaceOwners().owner)
+			instance.Close()
+			if err := backend.Remove(keychainWrapPath(testNetworkId)); err != nil {
+				t.Fatal(err)
+			}
+			reopened := newInstanceOn(t, backend, keyStore)
+			if err := reopened.Unlock(nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := reopened.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); err != nil {
+				t.Fatal(err)
+			}
+			enrollTestNetwork(t, reopened, testNetworkId)
+			current := starts.unsaved((&Sidecar{instance: reopened, networkId: &testNetworkId, log: NewNoopLogger()}).workspaceOwners().owner)
+			// the page and ur erase say both before the person confirms
+			if work, err := (&harnessUnsavedReading{parent: starts.parent}).read(t.Context(), reopened, testNetworkId); err != nil || *work != (SidecarUnsavedWork{SessionCount: 2}) {
+				t.Errorf("unsaved before it goes: %+v, %v", work, err)
+			}
+			if err := forget(reopened); err != nil {
+				t.Fatal(err)
+			}
+			starts.nextIn(reopened, otherTestNetworkId)
+			if starts.stands(former) || starts.stands(current) {
+				t.Errorf("the old device's folder stands: %t, the new one's: %t", starts.stands(former), starts.stands(current))
+			}
+			starts.holdsItsCommit(theirs)
+		}()
+	}
+}
+
+// Fails where a sweep of this installation would take a folder that old left in the network, or look past it as somebody
+// else's. instanceId is the installation as it was when that device worked here.
+func requireWorkspaceKept(t *testing.T, instance *SidecarInstance, instanceId Id, old SidecarNetworkRecord) {
+	t.Helper()
+	name := func(id Id) string { return workspaceOwnerName(instanceId, id) }
+	mark := &harnessFolderMark{harnessWorkspaceOwner: harnessWorkspaceOwner{Instance: name(Id{}), Network: name(old.NetworkId), Device: name(old.SidecarId)}}
+	owners := (&Sidecar{instance: instance, networkId: &old.NetworkId, log: NewNoopLogger()}).workspaceOwners()
+	fate := (&harnessFolderSweep{owners: owners}).fate(mark)
+	if owners.owner.Instance != mark.Instance || fate != harnessFolderMayBeOpen && !owners.kept[mark.Device] || fate == harnessFolderErased {
+		t.Errorf("a folder of the old device has the fate %d for %+v", fate, owners)
 	}
 }
 
@@ -234,13 +301,15 @@ func TestHarnessSignOutTakesEveryFolder(t *testing.T) {
 }
 
 // The control: nothing cuts the sign-out short. The open session closes, and its folder goes with the commit it hadn't
-// pushed; a later enrollment in the same network has nothing of it, and loses none of its own.
+// pushed, and so does the one that an earlier device of this installation left there. A later enrollment in the same
+// network has nothing of them, and loses none of its own.
 func TestHarnessSignOutTakesAnOpenSession(t *testing.T) {
 	starts, instance := newTestHarnessDeviceStarts(t)
 	device := newTestHarnessGitDevice(t, newTestHarnessGitRepository(t), starts.args())
 	starts.first(device.world)
 	device.commitNote("Goes.\n", "Add the note")
 	folder := starts.registered()[device.agent.Run().Id()]
+	earlier := starts.unsaved(testEarlierDevice(starts.device.workspaceOwners().owner))
 	if err := instance.eraseWorkspaces(testNetworkId); err != nil {
 		t.Fatal(err)
 	}
@@ -258,6 +327,9 @@ func TestHarnessSignOutTakesAnOpenSession(t *testing.T) {
 	unsaved := starts.unsaved(owner)
 	starts.nextIn(instance, testNetworkId)
 	starts.holdsItsCommit(unsaved)
+	if starts.stands(earlier) || starts.stands(earlier+harnessWorkspaceLockSuffix) {
+		t.Error("the folder of an earlier device in the network stayed after the sign-out")
+	}
 }
 
 // A sign-out that api refuses, as one with no connection is, leaves the device in the network: the next start finds the
@@ -310,7 +382,7 @@ func TestSidecarWorkspaceOwners(t *testing.T) {
 	if err := writeBackendFile(instance.backend, stateWorkspacesPath, []byte("{")); err != nil {
 		t.Fatal(err)
 	}
-	if unread := device.workspaceOwners(); len(unread.erased) != 0 || len(unread.former) != 0 {
+	if unread := device.workspaceOwners(); len(unread.erased) != 0 {
 		t.Errorf("over a file that doesn't read: %+v", unread)
 	}
 	if err := instance.forgetNetwork(otherTestNetworkId); err != nil {
@@ -417,6 +489,56 @@ func TestHarnessWorkspaceUnsaved(t *testing.T) {
 			testGitShell(t, before, linked, "commit", "-q", "--allow-empty", "-m", "Tagged")
 			testGitShell(t, "", linked, "tag", "mine")
 			testGitShell(t, "", dir, "worktree", "remove", "--force", linked)
+		}},
+		{"the same once stock git packed the clone's refs", true, func(root string) {
+			dir, linked := clone(root, "app"), filepath.Join(root, "linked")
+			testGitShell(t, "", dir, "worktree", "add", "-q", "--detach", linked)
+			testGitShell(t, before, linked, "commit", "-q", "--allow-empty", "-m", "Tagged")
+			testGitShell(t, "", linked, "tag", "mine")
+			testGitShell(t, "", dir, "worktree", "remove", "--force", linked)
+			testGitShell(t, "", dir, "pack-refs", "--all")
+		}},
+		{"what the remote has that only a prefetch brought", false, func(root string) {
+			from, dir := remote(), filepath.Join(root, "app")
+			testGitShell(t, "", root, "clone", "-q", from, dir)
+			commit(from, "Newer")
+			testGitShell(t, "", dir, "fetch", "-q", "--refmap=", "origin", "+refs/heads/*:refs/prefetch/remotes/origin/*")
+		}},
+		{"a note", true, func(root string) { testGitShell(t, "", clone(root, "app"), "notes", "add", "-m", "Only here") }},
+		{"a commit that a ref of another name holds", true, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Set aside")
+			testGitShell(t, "", dir, "update-ref", "refs/aside/one", "HEAD")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
+		{"one whose ref only begins like the stash", true, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Set aside")
+			testGitShell(t, "", dir, "update-ref", "refs/stash-old", "HEAD")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
+		{"one whose ref only begins like those of a store", true, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Set aside")
+			testGitShell(t, "", dir, "update-ref", "refs/ur/aside", "HEAD")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
+		{"one that jj keeps of a change it dropped", false, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			commit(dir, "Dropped")
+			testGitShell(t, "", dir, "update-ref", "refs/jj/keep/one", "HEAD")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
+		{"one that a store keeps for another worktree", false, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			commit(dir, "Another's")
+			testGitShell(t, "", dir, "update-ref", "refs/ur/worktrees/other/one", "HEAD")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
 		{"the same after the clone stands on a branch again", true, func(root string) {
 			dir := clone(root, "app")

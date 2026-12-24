@@ -91,6 +91,7 @@ func TestRecordRetentionBasePathsWorkingSet(t *testing.T) {
 	}
 	last := log.ordered[len(log.ordered)-1]
 	last.State, last.Body = RecordEntryErased, nil
+	log.erasedEntryIds[last.EntryId] = true
 	last.Copies = []*RecordEntryCopy{{StreamSidecarId: Id{2}, Path: "a"}}
 	var paths recordRetentionBasePaths
 	growth := evsHeapGrowthWhile(t, func() { paths = reader.retentionBasePaths(logId, nil) })

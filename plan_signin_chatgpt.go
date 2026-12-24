@@ -32,7 +32,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -49,7 +48,7 @@ const (
 )
 
 // A private-use URI scheme (RFC 8252 section 7.1, RFC 3986 section 3.1) with a dot, as reverse domain names are.
-var planAppSchemePattern = regexp.MustCompile(`^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+$`)
+var planAppSchemePattern = &lazyRegexp{expression: `^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+$`}
 
 // One ChatGPT sign-in: see the file header.
 type PlanSigninBrowser struct {

@@ -1973,6 +1973,29 @@ func (self *Posture) applyDeltasWithLock(log *PostureLog) (PostureDecision, erro
 }
 
 // SetFork's work.
+func (self *Posture) dropStateWithLock(from uint64) (PostureDecision, error) {
+	operation := self.newOperation()
+	next := operation.next
+	switch {
+	case next.stored == postureStoredLegacy:
+		return self.refuseWithLock(nil, ErrPostureLegacy)
+	case next.stored != postureStoredEnforcing || (next.statePinN() < from && next.base.entry.GetN() < from):
+		return self.refuseWithLock(nil, nil)
+	}
+	operation.next = &postureHeld{
+		stored:              postureStoredPending,
+		networkId:           next.networkId,
+		anchor:              next.anchor,
+		sidecarId:           next.sidecarId,
+		identityKeySha256:   next.identityKeySha256,
+		documentSeenAt:      next.documentSeenAt,
+		shareCerts:          next.shareCerts,
+		fork:                next.fork,
+		overlayFullThroughN: next.overlayFullThroughN,
+	}
+	return operation.finish(nil)
+}
+
 func (self *Posture) setForkWithLock(fork bool) (PostureDecision, error) {
 	operation := self.newOperation()
 	if operation.next.stored == postureStoredLegacy {

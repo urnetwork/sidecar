@@ -676,7 +676,8 @@ func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, ge
 	}
 	if client.args.HeldKey != nil {
 		if held := client.args.HeldKey(self.repoId, generation.Rotate.GetGeneration()); held != nil {
-			if opened, err := OpenEvsRepoKey(generation, held.repoKey); err == nil {
+			// another log can state the same C_g, under a pin of its own
+			if opened, err := OpenEvsRepoKey(generation, held.repoKey); err == nil && opened.groupId == held.groupId && proto.Equal(opened.auth, held.auth) {
 				return opened, refusedDeliveries, nil
 			}
 		}

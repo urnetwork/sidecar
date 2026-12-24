@@ -87,7 +87,7 @@ func TestComputeNeededDismissalPerAction(t *testing.T) {
 // Team's seats are kept through the client and the daemon's relay, and a plan the server gave
 // no price for stays without one.
 func TestComputePlanSeatsAndMissingPriceTravel(t *testing.T) {
-	team := `{"plan":"team","name":"Team","month_nano_usd":11,"included_seats":4,"seat_month_nano_usd":7}`
+	team := `{"plan":"team","name":"Team","month_nano_usd":11,"included_seats":4,"seat_month_nano_usd":7,"seat_year_nano_usd":56,"transfer_tib_nano_usd":3}`
 	body := func(team string) string {
 		return `{"plans":[{"plan":"community","name":"Community","month_nano_usd":0},{"plan":"network_pro","name":"Pro"},{"plan":"mini"},{"plan":"pro"},{"plan":"ultra"},` + team + `],"network_plan":"team","paygo":{"state":"off"},"price_list":{}}`
 	}
@@ -110,7 +110,7 @@ func TestComputePlanSeatsAndMissingPriceTravel(t *testing.T) {
 			t.Errorf("plan %d: %s, %v", index, data, err)
 		}
 	}
-	for _, field := range []string{"included_seats", "seat_month_nano_usd"} {
+	for _, field := range []string{"included_seats", "seat_month_nano_usd", "seat_year_nano_usd", "transfer_tib_nano_usd"} {
 		if _, err := read(body(`{"plan":"team","` + field + `":-1}`)); err == nil {
 			t.Errorf("took a negative %s", field)
 		}

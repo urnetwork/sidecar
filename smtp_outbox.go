@@ -311,7 +311,7 @@ func smtpOutcomesEnded(outcomes []*SmtpDomainOutcome, domainCount int) bool {
 	}
 	for _, outcome := range outcomes {
 		switch outcome.Outcome {
-		case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed:
+		case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed, SmtpOutcomeCancelled:
 		default:
 			return false
 		}
@@ -539,7 +539,7 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 		pass.Left += 1
 		return nil
 	}
-	if err := self.leaveTooLarge(ctx, message, result, records); err != nil {
+	if err := self.leaveTooLarge(ctx, message, result, records); err != nil && !errors.Is(err, ErrSmtpMailboxNotTaken) {
 		return err
 	}
 	pass.Sent += 1

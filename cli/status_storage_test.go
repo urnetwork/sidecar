@@ -17,6 +17,7 @@ func TestUrStatusStorageLine(t *testing.T) {
 		"storage:    hosted":                                       {Mode: "hosted"},
 		"storage:    island on this device (desk)":                 {Mode: "island", Holder: "desk", HolderThis: true},
 		"storage:    network on indexer, full, 12 changes waiting": {Mode: "network", Holder: "indexer", HolderId: &indexerId, Full: true, Queued: 12},
+		"storage:    network on indexer\n            Your storage is moving. Try again in a moment.": {Mode: "network", Holder: "indexer", HolderId: &indexerId, Switching: true},
 	} {
 		if got := urStatusStorageLine(state); got != want {
 			t.Errorf("got %q, want %q", got, want)

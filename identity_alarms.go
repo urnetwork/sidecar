@@ -89,6 +89,14 @@ type sidecarAlarmWindow struct {
 	Closed        bool  `json:"closed,omitempty"`
 }
 
+// The proof an admission item came with, verified against the invite each time it counts.
+type sidecarMemberJoinProof struct {
+	InviteId Id     `json:"invite_id"`
+	Mac      []byte `json:"mac"`
+	// the log held the member once, so a member it holds no longer was removed
+	MemberStood bool `json:"member_stood,omitempty"`
+}
+
 // One open item a person answers.
 type sidecarApprovalRecord struct {
 	ItemId    Id     `json:"item_id"`
@@ -106,6 +114,8 @@ type sidecarApprovalRecord struct {
 	IdentityPublicKey []byte                 `json:"identity_public_key,omitempty"`
 	Capabilities      uint32                 `json:"capabilities,omitempty"`
 	Browser           *BrowserAdmissionTerms `json:"browser,omitempty"`
+	// the proof of the invite an invited person's first device joins by
+	Join *sidecarMemberJoinProof `json:"join,omitempty"`
 	// an admission proposal's, from the verified state at each read (openApprovals), never kept: the signatures that
 	// count so far, and whether this device's member's is one
 	signatureCount int
@@ -172,7 +182,9 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 			self.log.Warningf("[keys]keychain.wrap's recovery copy was not brought to the current binding: %s", err)
 		}
 	}
+	self.wakeForAdmittedStartOver(authority)
 	remove := authority.AddEntryCallback(func(entry *SidecarAuthorityEntry) {
+		self.wakeForAdmittedStartOver(authority)
 		self.applyRecoverySealEntry(authority, entry)
 		self.applyAlarmEntry(authority, entry)
 		self.applyRevokeEntry(authority, entry)
@@ -189,6 +201,22 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 		self.alarms.removeCallback = remove
 	}()
 	self.notifySidecarEntryListeners(nil)
+}
+
+// Has the run loop drop what this network's start overs kept, once authority names the device in place admitted.
+func (self *Sidecar) wakeForAdmittedStartOver(authority SidecarAuthority) {
+	networkId := self.enrolledNetworkId()
+	if self.instance == nil || networkId == nil {
+		return
+	}
+	if _, kept := self.instance.retainedStartOverNetwork(*networkId); kept && self.letInBy(authority) {
+		self.wake()
+	}
+}
+
+// Whether authority's log shows this device admitted by an act of the network's, and not only by having started that log.
+func (self *Sidecar) letInBy(authority SidecarAuthority) bool {
+	return self.admittedBy(authority) && !foundedAlone(authority, self.currentIdentity().SidecarId)
 }
 
 // The record as persisted, or a fresh one.

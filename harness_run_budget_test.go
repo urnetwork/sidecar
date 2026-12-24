@@ -307,10 +307,16 @@ func TestHarnessRunBudgetHoldOutcomes(t *testing.T) {
 		budgets.room(runId, capNanoUsd) != capNanoUsd || budgets.holds() != 0 {
 		t.Fatalf("a refusal before the stream took room: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
 	}
+	world.router.script(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventError, Error: &InferError{
+		Code: InferErrorTeeUnverified, Model: harnessTestModel, Message: "the answer does not open", taken: true}}}})
+	if stop, _ := harnessRunBudgetPrompt(t, agent, log, "no answer that opens"); stop != HarnessStopError ||
+		budgets.room(runId, capNanoUsd) != capNanoUsd-harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
+		t.Fatalf("a call the broker took: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
+	}
 	world.router.script(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventText, Text: "par"},
 		{Kind: InferEventError, Error: &InferError{Code: InferErrorModelRefused, Model: harnessTestModel, Message: "cut off"}}}})
 	if stop, _ := harnessRunBudgetPrompt(t, agent, log, "failed midway"); stop != HarnessStopError ||
-		budgets.room(runId, capNanoUsd) != capNanoUsd-harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
+		budgets.room(runId, capNanoUsd) != capNanoUsd-2*harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
 		t.Fatalf("a call whose charge never arrived: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
 	}
 

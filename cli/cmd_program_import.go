@@ -53,22 +53,31 @@ func urProgramImportMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	return sidecar.ProgramImportDaemonMethods(network.daemon)
 }
 
+// The models --model names, by agent.
+func urProgramModelChoices(options docopt.Opts) (map[string]string, error) {
+	models := map[string]string{}
+	for _, raw := range urOptionStrings(options, "--model") {
+		agent, model, ok := strings.Cut(raw, "=")
+		if !ok || strings.TrimSpace(agent) == "" || strings.TrimSpace(model) == "" {
+			return nil, fmt.Errorf("%w: --model takes <agent>=<model>", sidecar.ErrProgramImportModelChoice)
+		}
+		if _, repeated := models[agent]; repeated {
+			return nil, fmt.Errorf("%w: agent %s's model is given twice", sidecar.ErrProgramImportModelChoice, sidecar.HarnessSanitizeLine(agent))
+		}
+		models[agent] = model
+	}
+	return models, nil
+}
+
 // ur program import: the review, the sheet, the model choices and the question on /dev/tty, and the import.
 func runUrProgramImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	file := urOptionString(options, "<file>")
 	if file == "" {
 		return fmt.Errorf("ur program import needs a file")
 	}
-	models := map[string]string{}
-	for _, raw := range urOptionStrings(options, "--model") {
-		agent, model, ok := strings.Cut(raw, "=")
-		if !ok || strings.TrimSpace(agent) == "" || strings.TrimSpace(model) == "" {
-			return fmt.Errorf("%w: --model takes <agent>=<model>", sidecar.ErrProgramImportModelChoice)
-		}
-		if _, repeated := models[agent]; repeated {
-			return fmt.Errorf("%w: agent %s's model is given twice", sidecar.ErrProgramImportModelChoice, sidecar.HarnessSanitizeLine(agent))
-		}
-		models[agent] = model
+	models, err := urProgramModelChoices(options)
+	if err != nil {
+		return err
 	}
 	path := file
 	if !filepath.IsAbs(path) {
@@ -191,7 +200,7 @@ func urProgramImportSheetText(sheet *sidecar.ProgramImportReview) string {
 		model := sidecar.HarnessSanitizeLine(agent.Model)
 		switch {
 		case agent.PlanChoice:
-			model += " (choose this personal plan model or another model for this agent)"
+			model += " (choose this personal model or another model for this agent)"
 		case agent.ModelRefused:
 			model += " (refused here: pick another)"
 		case agent.Check != "":

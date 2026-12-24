@@ -163,6 +163,10 @@ func TestHarnessManagementThreadOverSsh(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
+	// at work, so that what comes is queued and starts no run
+	world.agent.stateLock.Lock()
+	world.agent.running = true
+	world.agent.stateLock.Unlock()
 	id := registration.AgentId
 	if _, err := session.ManageAgent(ctx, id, HarnessRpcSteer, "review the patch"); err != nil {
 		t.Fatal(err)
@@ -170,9 +174,6 @@ func TestHarnessManagementThreadOverSsh(t *testing.T) {
 	if _, err := session.ManageAgent(ctx, id, HarnessRpcFollowUp, "then check"); err != nil {
 		t.Fatal(err)
 	}
-	world.agent.stateLock.Lock()
-	world.agent.running = true
-	world.agent.stateLock.Unlock()
 	if _, err := session.ManageAgent(ctx, id, HarnessRpcPrompt, "busy"); !errors.Is(err, ErrHarnessRpcRefused) {
 		t.Fatalf("busy prompt: %v", err)
 	}
@@ -248,6 +249,8 @@ func TestHarnessManagementThreadOrdering(t *testing.T) {
 	for _, order := range []string{"command", "watch", "changed", "revoked", "reconnected", "stale run", "missing"} {
 		world := newTestSshDevices(t)
 		cards, source, target, registration := testHarnessManagementHost(t, world, false)
+		// at work, so that what comes is queued and starts no run
+		world.agent.running = true
 		approved := true
 		link := &sshDeviceLink{
 			grant:    &sshDeviceGrant{source: AclSidecarSubject(world.local.device), target: world.server.local.device, local: world.server.local},

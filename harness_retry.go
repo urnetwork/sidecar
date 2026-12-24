@@ -13,6 +13,9 @@
 //   - disclosure_required: an attached run raises the disclosure request (§6.4's "the run the person is attached to
 //     raises the request"), waits for the person's acknowledgment and calls again, a "Not now" taking it to the failure
 //     choice; an unattached run stops, its stop reason naming the disclosure (§2.8).
+//   - a call that may have been paid (InferError.MaybeCharged) is never made again by itself, whatever its code: it goes
+//     straight to the failure choice, where Retry is the person's yes. A lost summary counts as such a call. An answer
+//     that the context is too long says that nothing ran, and what follows it is another, shorter call.
 //   - anything else, and a retry or a held wait that ran out, goes to the failure choice (harness_failure.go).
 
 package sidecar
@@ -80,7 +83,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			if ctx.Err() != nil {
 				return nil, self.aborted()
 			}
-			return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: fatal.Error()}
+			return nil, &harnessRunEnd{stopReason: harnessSessionStop(fatal), errorMessage: fatal.Error()}
 		}
 		if failure == nil {
 			if 0 < retries {
@@ -103,6 +106,10 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			reselected = true
 			keepModel = true
 			continue
+		case failure.taken && failure.Code != InferErrorContextLength:
+			if 0 < retries {
+				self.emit(NewHarnessAutoRetryEndEvent(false, retries, failure.Error()))
+			}
 		case harnessRetryable(failure.Code) && retries < self.harness.settings.RetryCount:
 			retries += 1
 			now := self.harness.clock.Now()
@@ -120,6 +127,8 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 				continue
 			} else if ctx.Err() != nil {
 				return nil, self.aborted()
+			} else if lost := inferMaybeChargedOf(err); lost != nil {
+				failure = lost
 			}
 		case failure.Code == InferErrorInsufficientQuota && failure.Reason == InferQuotaReasonHeld && failure.HeldBy == InferHeldNetworkCalls:
 			now := self.harness.clock.Now()
@@ -167,6 +176,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			return nil, end
 		}
 		if again {
+			self.lostSummary = nil
 			retries = 0
 			heldRetries = 0
 			heldCallsSince = time.Time{}

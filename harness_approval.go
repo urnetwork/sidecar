@@ -51,10 +51,13 @@ type HarnessApprovals interface {
 	Status(approvalId Id) (*ApprovalStatus, error)
 	// What an approver's device shows of the request: the daemon-built action, never the agent's words as the action.
 	Render(approvalId Id) (*ApprovalRender, error)
-	// Takes back what an agent of a run still asks for, or one request, so that no later decision can be spent on it.
+	// Takes back what an agent of a run still asks for, or one request of it, so that no later decision can be spent on it.
 	// person where a person's own act did it: its approvers then hear of it (record_approval_withdraw.go).
 	WithdrawRun(runId Id, agentId Id, person bool) error
-	Withdraw(approvalId Id, person bool) error
+	Withdraw(runId Id, agentId Id, approvalId Id, person bool) error
+	// Signs, as this device of the person's, the cancels of what another device of theirs asked for. Nothing is filed
+	// until the function it answers is called. See ApprovalApprover.CancelAsked.
+	CancelAsked(ctx context.Context, asked *ApprovalAsked, origin SidecarActOrigin) (func(ctx context.Context) error, error)
 }
 
 // SAFE's record of an automatic decision (§27.9's auto_verdict): why the device's check let the action go ahead, and
@@ -163,10 +166,15 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	if err != nil {
 		return nil, err
 	}
-	if loopCall != nil {
-		action.mayReserve = loopCall.mayReserve
-	} else if call, ok := HarnessCallFromContext(ctx); ok && call.run == self {
-		action.mayReserve = call.mayReserve
+	call := loopCall
+	if inner, ok := HarnessCallFromContext(ctx); call == nil && ok && inner.run == self {
+		call = inner
+	}
+	payloadSha256 := request.Action.PayloadSha256()
+	step := self.actStep(action, payloadSha256[:], call)
+	action.mayReserve = func(approvalId Id) bool {
+		// the mark comes last, right before the effect
+		return (call == nil || call.mayReserve(approvalId)) && step.begin(ctx, approvalId)
 	}
 	action.readerTarget = self.readerTarget(request.Action.Action)
 	action.Detail = request.Detail
@@ -209,7 +217,17 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	defer func() { resumeWork() }()
 	for {
 		resumeWork()
+		if err := self.callStopped(ctx); err != nil {
+			// it asks for nothing more
+			return nil, err
+		}
+		if !self.lease.admitsAction(ctx) {
+			return nil, ErrSessionActionWaits
+		}
+		action.earlier = step.look(ctx)
+		action.asksPerson = step.asksPerson
 		err := self.gate.Authorize(ctx, action, nil)
+		step.end(ctx, action.Outcome)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
 			if err == nil {
@@ -228,6 +246,10 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		if !slices.Contains(announcedIds, approvalId) {
 			announcedIds = append(announcedIds, approvalId)
 			self.emitPending(approvalId)
+		}
+		if err := self.callStopped(ctx); err != nil {
+			self.withdrawStopped(approvalId)
+			return nil, err
 		}
 		status, err := self.approvals.Status(approvalId)
 		if err != nil {
@@ -267,17 +289,55 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 				wait.Deadline = owner.clock.Now().Add(owner.settings.ParkedCallTimeout)
 			}
 			if err := owner.Wait(ctx, wait, changed, func() error { return ErrHarnessApprovalRefused }); err != nil {
+				self.withdrawStopped(approvalId)
 				return nil, err
 			}
 			now, err := self.approvals.Status(approvalId)
 			if err != nil {
 				return nil, err
 			}
+			if now.State == ApprovalStatusCancelled {
+				// taken back, by the call's own agent or an approver: the gate would ask for the same action anew
+				if err := self.callStopped(ctx); err != nil {
+					return nil, err
+				}
+				self.emitResolved(approvalId)
+				return nil, fmt.Errorf("%w: %w: approval %s", ErrHarnessApprovalRefused, ErrApprovalCancelled, approvalId)
+			}
 			moved = harnessApprovalMoved(status, now)
 			presentedWith = now
 		}
 		// the gate may be able to spend the approval and run the effect now
 		setWaiting(false)
+	}
+}
+
+// Why a call asks for nothing more: its context ended, or its agent was stopped. A call's context can end a moment after
+// the stop, which by then took back what the call asked for and so woke it (runJobCall).
+func (self *HarnessRun) callStopped(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if self.harness != nil {
+		if agent, ok := self.harness.agentOf(self.agentId); ok && agent.run.Id() == self.runId && agent.isStopping() {
+			return context.Canceled
+		}
+	}
+	return nil
+}
+
+// Takes back what a call asked for while its agent's stop went through: the stop only took back what it found.
+func (self *HarnessRun) withdrawStopped(approvalId Id) {
+	runId, agentId := self.commandOrigin()
+	if self.harness == nil || runId == nil || agentId == nil {
+		return
+	}
+	agent, ok := self.harness.agentOf(self.agentId)
+	if !ok || agent.run.Id() != self.runId || !agent.wasStopped() {
+		return
+	}
+	if err := self.approvals.Withdraw(*runId, *agentId, approvalId, agent.wasStoppedByPerson()); err != nil {
+		self.harness.log.Warningf("[harness]what a stopped agent asked for last was not taken back: %v", err)
 	}
 }
 
@@ -352,6 +412,7 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 			pending.Text = render.Text()
 			pending.Page = render.Page()
 			pending.Tainted = render.Tainted
+			pending.Earlier = render.Earlier
 		}
 	}
 	self.emit(self.agentId, NewHarnessApprovalPendingEvent(pending))
@@ -388,6 +449,8 @@ func (self *HarnessRun) emitResolved(approvalId Id) {
 // The installed §16.6 gate's inbox and ledger, as a Harness run waits on them.
 type harnessGateApprovals struct {
 	gate *ApprovalGate
+	// this device's approver, for what another device asked; nil where there is none
+	approver func() (*ApprovalApprover, error)
 }
 
 // The approvals of the gate installed on sidecar, or an error where none is.
@@ -396,7 +459,7 @@ func newHarnessGateApprovals(sidecar *Sidecar) (HarnessApprovals, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &harnessGateApprovals{gate: gate}, nil
+	return &harnessGateApprovals{gate: gate, approver: sidecar.ApprovalApprover}, nil
 }
 
 // The inbox's update callbacks.
@@ -415,8 +478,20 @@ func (self *harnessGateApprovals) WithdrawRun(runId Id, agentId Id, person bool)
 }
 
 // See HarnessApprovals.
-func (self *harnessGateApprovals) Withdraw(approvalId Id, person bool) error {
-	return self.gate.Inbox().Withdraw(approvalId, person)
+func (self *harnessGateApprovals) Withdraw(runId Id, agentId Id, approvalId Id, person bool) error {
+	return self.gate.Inbox().Withdraw(runId, agentId, approvalId, person)
+}
+
+// See HarnessApprovals.
+func (self *harnessGateApprovals) CancelAsked(ctx context.Context, asked *ApprovalAsked, origin SidecarActOrigin) (func(ctx context.Context) error, error) {
+	if self.approver == nil {
+		return nil, ErrSidecarApprovalNotEligible
+	}
+	approver, err := self.approver()
+	if err != nil {
+		return nil, err
+	}
+	return approver.CancelAsked(ctx, asked, origin)
 }
 
 // The ledger's request for the approval, rendered as an approver's device shows it.

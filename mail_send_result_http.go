@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 // No check on this leg.
@@ -18,6 +19,29 @@ func (self *MailClient) checkSend(ctx context.Context, args *MailSendArgs) (*Smt
 // No send's result on this leg.
 func (self *MailClient) sendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
 	return nil, fmt.Errorf("%w: a page Worker sends no mail", ErrMailSendUnavailable)
+}
+
+// Nothing sends on this leg.
+func (self *MailClient) outsideSender(ctx context.Context) (MailOutsideSender, error) {
+	return MailOutsideSenderUnknown, fmt.Errorf("%w: a page Worker sends no mail", ErrMailSendUnavailable)
+}
+
+// Nothing waits on this leg.
+func (self *MailClient) waitingSends(ctx context.Context) ([]*MailWaitingSend, error) {
+	return nil, nil
+}
+
+// Nothing waits on this leg.
+func (self *MailClient) cancelSend(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
+	return nil, fmt.Errorf("%w: a page Worker sends no mail", ErrMailSendUnavailable)
+}
+
+// Nothing receives on this leg, and nothing asks to.
+func (self *MailClient) stopComponentReceiver() {
+}
+
+func (self *MailClient) unansweredAskTimeout() time.Duration {
+	return 0
 }
 
 // The page Worker has no Harness observing sent copies.

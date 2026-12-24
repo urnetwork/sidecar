@@ -58,9 +58,15 @@ type RecordDisplayEntry struct {
 	Skewed         bool
 	CopyCount      int
 	Body           []byte
+	// What this device knows of the writer's right (record_unchecked.go): an unchecked row is shown named so.
+	Right RecordEntryRight
+	// The device whose ERASE hides the row's text, zero for any other row (record_hidden.go).
+	HiddenBy Id
 }
 
-// Display rows with the same bounds, order and snapshot as EntriesPage. It
+// Display rows with the same bounds, order and snapshot as EntriesPage, and
+// among them the entries EntriesPage leaves out because their writer's right
+// was not judged, each row's Right saying so. It
 // omits the signed envelope, salt, wrapper, copy records and blob handles.
 func (self enrolledRecordPages) DisplayPage(ctx context.Context, logId Id, from int, limit int) ([]*RecordDisplayEntry, int, error) {
 	return self.reader.displayPage(ctx, logId, from, limit)
@@ -68,7 +74,7 @@ func (self enrolledRecordPages) DisplayPage(ctx context.Context, logId Id, from 
 
 // A page of display rows of logId, with EntriesPage's bounds and snapshot and a detached copy of each valid body.
 func (self *RecordReader) displayPage(ctx context.Context, logId Id, from int, limit int) ([]*RecordDisplayEntry, int, error) {
-	return recordReaderPage(ctx, self, logId, from, limit, func(entry *RecordReadEntry) *RecordDisplayEntry {
+	return recordReaderPage(ctx, self, logId, from, limit, (*recordReadLog).shownWithLock, func(entry *RecordReadEntry) *RecordDisplayEntry {
 		row := recordDisplayFields(entry)
 		if !entry.BodyInvalid {
 			row.Body = bytes.Clone(entry.Body)
@@ -87,6 +93,6 @@ func recordDisplayFields(entry *RecordReadEntry) *RecordDisplayEntry {
 	return &RecordDisplayEntry{
 		EntryId: entry.EntryId, Header: entry.Header, State: entry.State,
 		Flagged: entry.Flagged, BodyInvalid: entry.BodyInvalid, PushTimeMillis: entry.PushTimeMillis,
-		Skewed: entry.Skewed, CopyCount: len(entry.Copies),
+		Skewed: entry.Skewed, CopyCount: len(entry.Copies), Right: entry.Right, HiddenBy: entry.HiddenBy,
 	}
 }

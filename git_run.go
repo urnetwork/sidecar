@@ -185,8 +185,12 @@ func GitRun(ctx context.Context, args *GitRunArgs) *GitResult {
 	held.opened = func(repository *GitRepository) { opened = append(opened, repository) }
 	err := run(ctx, &held, settings, rest, out)
 	for _, repository := range opened {
-		if !gitRunReads[command] {
+		// a command a full disk stopped has said so, and what comes here would only meet the same disk
+		if !gitRunReads[command] && !gitDiskFull(err) {
 			if settleErr := repository.settle(ctx); settleErr != nil {
+				if gitDiskFull(settleErr) {
+					settleErr = ErrGitDiskFull
+				}
 				// the history stays whole in the worktree, and the next command that writes moves it
 				out.err("warning: this worktree's history was not moved to the device's store: " + strings.TrimPrefix(settleErr.Error(), "git: "))
 			}

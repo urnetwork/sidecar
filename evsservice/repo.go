@@ -334,7 +334,8 @@ func (self *EvsEngine) answerTransition(request *EvsRequest, err error) bool {
 
 // Queues the shred a transition left due: a deleted repo's start 7 d 10 min after its RepoDelete's entry, a shredding
 // repo's run at once, each once-keyed by repo and deletion so a retry queues nothing twice. A queue that does not
-// answer is logged: the reconciler's walk queues every deleted and shredding repo again (reconcile.go).
+// answer is logged: the reconciler's walk queues every deleted and shredding repo again, and a moved one while an
+// object of it is left (reconcile.go).
 func (self *EvsEngine) queueShred(ctx context.Context, repoId sidecar.Id, object *protocol.EvsRepoObject) {
 	request, ok := evsShredRequest(repoId, object, self.clock.Now())
 	if !ok {
