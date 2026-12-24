@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -42,6 +43,14 @@ func newTestMemberVaultWorld(t *testing.T) (*testMemberVaultWorld, *sidecar.Side
 // newTestMemberVaultWorld, whose first device opens its replica with open, as the host it stands for does.
 func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context.Context) (*sidecar.MemberReplica, error)) (*testMemberVaultWorld, *sidecar.Sidecar) {
 	t.Helper()
+	world, first := newTestMemberVaultNetwork(t)
+	world.openBy(first, open)
+	return world, first
+}
+
+// The network, and its first device, whose replica isn't open yet.
+func newTestMemberVaultNetwork(t *testing.T) (*testMemberVaultWorld, *sidecar.Sidecar) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
@@ -63,9 +72,7 @@ func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context
 	if err := instance.Restart(); err != nil {
 		t.Fatal(err)
 	}
-	first = instance.Sidecar(world.networkId)
-	world.openBy(first, open)
-	return world, first
+	return world, instance.Sidecar(world.networkId)
 }
 
 // A device with a store of its own, enrolled in the network and not admitted yet.
@@ -201,11 +208,15 @@ func (self *testMemberVaultWorld) code(words string) *sidecar.RecoveryCode {
 func (self *testMemberVaultWorld) vaults(running *sidecar.Sidecar) map[sidecar.Id][]sidecar.Id {
 	self.t.Helper()
 	vaults := map[sidecar.Id][]sidecar.Id{}
-	config := running.MemberReplica().Config()
-	if config == nil {
+	follower := running.ConfigFollower()
+	if follower == nil {
 		return vaults
 	}
-	acl, err := config.State().Acl()
+	state := follower.VerifiedState()
+	if state == nil {
+		return vaults
+	}
+	acl, err := state.Acl()
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -246,6 +257,36 @@ func (self *testMemberVaultWorld) awaitVault(devices ...*sidecar.Sidecar) sideca
 			}
 		}
 		return true, ""
+	})
+	return vaultId
+}
+
+// The vault running's member has from their devices, which make it as they stand, once running administers it and it
+// takes writes. A test that made one itself would race them: a member's vault is the one filed first.
+func testUrMemberVault(t *testing.T, ctx context.Context, net *sidecartest.Net, engines *enginenet.Engines, running *sidecar.Sidecar) sidecar.Id {
+	t.Helper()
+	row := running.ConfigFollower().VerifiedState().Sidecar(running.Identity().SidecarId)
+	if row == nil {
+		t.Fatal("the network has not admitted the device")
+	}
+	world := &testMemberVaultWorld{t: t, ctx: ctx, net: net, engines: engines, networkId: *running.NetworkId(), memberId: row.MemberId}
+	vaultId := world.awaitVault(running)
+	evs, err := urDaemonEvsClient(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.during("the vault takes writes", func() error {
+		for {
+			active, err := evs.Repo(vaultId).Activated(ctx)
+			if active || ctx.Err() != nil {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return errors.Join(ctx.Err(), err)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
 	})
 	return vaultId
 }

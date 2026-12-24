@@ -551,6 +551,11 @@ func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
 	if err := self.client.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_DELETE, deletion); err != nil {
 		return fmt.Errorf("evs: RepoDelete: %w", err)
 	}
+	return self.takeDeletion(ctx, now)
+}
+
+// Has evs take the RepoDelete the log holds of the repo, which it does once however often it is asked.
+func (self *EvsRepo) takeDeletion(ctx context.Context, now bool) error {
 	path := "/evs/v1/repos/" + evsUrlId(self.repoId)
 	if now {
 		path += "?now=1"
@@ -612,6 +617,15 @@ func (self *EvsRepo) Shred(ctx context.Context) error {
 // Whether evs ever took the repo as active, which its first key makes it and its first write needs: false for one it still
 // keys and for one it never placed. A site that was lost and is seeded again answers false for a time, too.
 func (self *EvsRepo) Activated(ctx context.Context) (bool, error) {
+	repo, err := self.object(ctx)
+	if repo == nil || err != nil {
+		return false, err
+	}
+	return repo.GetState() != protocol.EvsRepoState_EVS_REPO_KEYING, nil
+}
+
+// repo/ as evs answers it while it keys the repo or has it active, nil for one it never placed.
+func (self *EvsRepo) object(ctx context.Context) (*protocol.EvsRepoObject, error) {
 	repo := &protocol.EvsRepoObject{}
 	err := self.client.http.callMessage(ctx, &evsCall{
 		route:  "GET /evs/v1/repos/{repo_id}",
@@ -622,39 +636,43 @@ func (self *EvsRepo) Activated(ctx context.Context) (bool, error) {
 		retry:  true,
 	}, repo)
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	switch repo.GetState() {
-	case protocol.EvsRepoState_EVS_REPO_STATE_UNSPECIFIED:
-		return false, fmt.Errorf("%w: a repo of no state", ErrEvsReplyInvalid)
-	case protocol.EvsRepoState_EVS_REPO_KEYING:
-		return false, nil
+	if repo.GetState() == protocol.EvsRepoState_EVS_REPO_STATE_UNSPECIFIED {
+		return nil, fmt.Errorf("%w: a repo of no state", ErrEvsReplyInvalid)
 	}
-	return true, nil
+	return repo, nil
 }
 
 // One lifecycle route, which answers 200 with no body. STATEMENT_MISSING and GROUP_NOT_READY go again after
-// ReadRetryWait, ReadRetryCount times, since the projection reaches evs within §8.9's 5 s and KF1's group within its
-// own run; a 429 or 503 that refuses nothing goes again after its retry_after_ms.
+// ReadRetryWait for ExchangeScopeWaitTimeout from the first, since the projection reaches evs within §8.9's 5 s and
+// KF1's group within its own run; a 429 or 503 that refuses nothing goes again after its retry_after_ms.
 func (self *EvsRepo) callLifecycle(ctx context.Context, call *evsCall) error {
 	call.retry = true
-	var err error
-	for attempt := 0; attempt <= self.client.settings.ReadRetryCount; attempt += 1 {
-		err = self.client.http.callMessage(ctx, call, nil)
+	wait := self.client.settings.ReadRetryWait
+	var waitEnd time.Time
+	for {
+		err := self.client.http.callMessage(ctx, call, nil)
 		if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) &&
 			!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY) {
+			return err
+		}
+		now := self.client.clock.Now()
+		if waitEnd.IsZero() {
+			waitEnd = now.Add(self.client.settings.ExchangeScopeWaitTimeout)
+		}
+		if wait <= 0 || waitEnd.Before(now.Add(wait)) {
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-self.client.clock.After(self.client.settings.ReadRetryWait):
+		case <-self.client.clock.After(wait):
 		}
 	}
-	return err
 }
 
 // The directory of per-sidecar inventory slots.
