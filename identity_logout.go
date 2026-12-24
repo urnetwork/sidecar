@@ -105,6 +105,9 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
+	// the sessions still open end as erased, and every folder of this device goes at once, one kept for its unsaved work
+	// included: this Sidecar may run on for days before a next start would take them. Cut short, the next start does
+	self.endErasedSessions(ctx)
 	if err := self.instance.forgetNetwork(*networkId); err != nil {
 		return err
 	}
@@ -131,7 +134,8 @@ func (self *Sidecar) clientLive() bool {
 		return true
 	}
 	switch self.lifecycle.reason {
-	case SidecarReasonRefused, SidecarReasonExpired, SidecarReasonSessionEnded, SidecarReasonParentLost:
+	case SidecarReasonRefused, SidecarReasonExpired, SidecarReasonSessionEnded, SidecarReasonParentLost,
+		SidecarReasonNetworkDeleted:
 		return false
 	}
 	return true
@@ -146,13 +150,19 @@ type sidecarLogoutDirectoryBackend interface {
 // Wipes network networkId from this instance: its open keychain closed, net/<network_id>/ removed (the whole directory
 // where the backend can, else every file in it), and its sidecar.json record dropped, so a later enrollment there is a
 // first one (§5.9). The folders its agents worked in go too (state_workspaces.go), which only an act the person confirmed
-// here may do. Only Logout calls this, after api has removed the client.
+// here may do. Only Logout calls this, after api has removed the client; the erase of a deleted account's network
+// (identity_erase.go) has no client to remove and calls forgetNetworkWithLock.
 func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	if err := self.stateError(); err != nil {
 		return err
 	}
+	return self.forgetNetworkWithLock(networkId)
+}
+
+// See forgetNetwork. An erase of a deleted account's network goes on with it at a start too, before anything is unlocked.
+func (self *SidecarInstance) forgetNetworkWithLock(networkId Id) error {
 	if err := self.eraseWorkspacesWithLock(networkId); err != nil {
 		return err
 	}

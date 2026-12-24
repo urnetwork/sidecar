@@ -285,6 +285,8 @@ func urDoctorIdentity(status *urStatusReply) []urDoctorFinding {
 	}
 	for _, network := range status.Networks {
 		switch {
+		case network.Reason == string(sidecar.SidecarReasonNetworkDeleted):
+			findings = append(findings, urDoctorFailure("This network's account was deleted. Run ur erase to erase what this computer keeps of it."))
 		case network.Reason == "keystore_lost" || network.Reason == "parent_lost" || network.State == "unenrolled":
 			findings = append(findings, urDoctorFailure("This network needs enrollment. Run ur setup."))
 		case network.State == "locked" || network.Reason == "locked" || status.State == "locked":
