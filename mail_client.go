@@ -316,6 +316,12 @@ type MailClient struct {
 	views        map[Id]*MailView
 	// the messages agents have just read (mail_read_kept.go)
 	keptReads *mailKeptReads
+	// The drafts that this run attached a file to (mail_draft_file.go), nil for none.
+	draftAttached map[Id]bool
+	// held by the one read of a message as it was sent, or of a picture of one, that runs on this device (mail_sent.go)
+	sentTurn chan struct{}
+	// the loads of messages' pictures from the web, the oldest first (mail_sent_web.go)
+	sentLoads []mailSentLoading
 	// the search join of each mailbox's view, built at first use and made again when its view is (mail_search.go)
 	searchJoins map[Id]*MailSearchJoin
 	// the mailbox's store as IMAP sees it, by mailbox, built at first use over the binding (mail_imap_store.go)
@@ -389,6 +395,7 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		imapHints:  NewMonitorValue(uint64(0)),
 		views:      map[Id]*MailView{},
 		keptReads:  newMailKeptReads(settings.AgentRead, args.Clock),
+		sentTurn:   make(chan struct{}, 1),
 		imapStores: map[Id]*MailImapStore{},
 		vaults:     map[Id]*MailVault{},
 		changed:    make(chan struct{}),
@@ -475,6 +482,7 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		self.views = map[Id]*MailView{}
 		self.keptReads.close()
 		self.keptReads = newMailKeptReads(self.settings.AgentRead, self.clock)
+		self.endSentLoadsWithLock()
 		self.searchJoins = nil
 		self.imapStores = map[Id]*MailImapStore{}
 		self.vaults = map[Id]*MailVault{}
@@ -489,6 +497,14 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		// so a restart reconciles a reserved send with no caller alive
 		self.registerOutboxLookup(copied.Gate)
 	}
+}
+
+// Ends every load of pictures: they are of the mail this device had.
+func (self *MailClient) endSentLoadsWithLock() {
+	for _, load := range self.sentLoads {
+		load.end()
+	}
+	self.sentLoads = nil
 }
 
 // Wakes whoever waits on a change.
@@ -1233,6 +1249,7 @@ func (self *MailClient) closeParts() {
 		self.repos = nil
 		self.views = map[Id]*MailView{}
 		self.keptReads.close()
+		self.endSentLoadsWithLock()
 		self.searchJoins = nil
 		self.imapStores = map[Id]*MailImapStore{}
 		self.vaults = map[Id]*MailVault{}

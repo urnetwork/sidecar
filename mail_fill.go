@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"golang.org/x/net/idna"
@@ -25,6 +27,12 @@ type MailFillQuery struct {
 	RpId   string `json:"rp_id,omitempty"`
 	App    bool   `json:"app,omitempty"`
 	Max    int    `json:"max"`
+	// Only logins that hold a one-time code, for a form that asks for nothing else.
+	WithCode bool `json:"with_code,omitempty"`
+	// What the person typed: a login matches when its title, username or a site it is listed with holds every word.
+	Query string `json:"query,omitempty"`
+	// Where an earlier answer to the same question stopped (MailFillLogins.Cursor). Empty starts over.
+	Cursor string `json:"cursor,omitempty"`
 }
 
 // One live login the person may choose. The native-app chooser gets
@@ -40,10 +48,12 @@ type MailFillLogin struct {
 	CredentialId string   `json:"credential_id,omitempty"`
 }
 
-// More means that the result or scan stopped at a configured bound.
+// One page of matches, by title within the page. More means that it stopped at a bound, and Cursor asks for what
+// follows. A page can hold no login and still have more after it: the bound can be the scan's.
 type MailFillLogins struct {
 	Logins []*MailFillLogin `json:"logins"`
 	More   bool             `json:"more"`
+	Cursor string           `json:"cursor,omitempty"`
 }
 
 // A selected credential is checked against this exact origin again.
@@ -95,8 +105,14 @@ func mailFillOrigin(value string, stored bool) string {
 
 // Reject broad or ambiguous searches before opening the local or paired vault.
 func (self *MailFillQuery) valid(settings *MailVaultSettings) bool {
-	if self == nil || settings == nil || self.Max <= 0 || self.Max > settings.FillMaxCount {
+	if self == nil || settings == nil || self.Max <= 0 || self.Max > settings.FillMaxCount || len(self.Query) > settings.FillQueryMaxByteCount ||
+		!utf8.ValidString(self.Query) || self.WithCode && self.RpId != "" {
 		return false
+	}
+	if self.Cursor != "" {
+		if _, ok := parseMailVaultEntryName(self.Cursor); !ok {
+			return false
+		}
 	}
 	switch {
 	case self.App:
@@ -125,6 +141,49 @@ func mailFillSites(entry *protocol.VaultEntry, origin string, limit int) []strin
 	return sites
 }
 
+// The words a person typed, for mailFillMatches.
+func mailFillWords(query string) []string {
+	return strings.Fields(strings.ToLower(query))
+}
+
+// Whether each word is in the title, the username or a host of sites, in any case. No words match everything. Another
+// site of the login's is never searched, so a query cannot probe for one.
+func mailFillMatches(words []string, entry *protocol.VaultEntry, sites []string) bool {
+	if len(words) == 0 {
+		return true
+	}
+	texts := []string{strings.ToLower(entry.GetTitle()), strings.ToLower(entry.GetUsername())}
+	for _, site := range sites {
+		host := strings.TrimPrefix(site, "https://")
+		texts = append(texts, host)
+		if name, err := idna.Display.ToUnicode(host); err == nil && name != host {
+			texts = append(texts, name)
+		}
+	}
+	for _, word := range words {
+		if !slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, word) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// Where a scan goes on after cursor: ids is in the vault's order, by shard and then name, and the entry the cursor
+// names may be gone since.
+func mailFillAfter(ids []Id, cursor string) []Id {
+	if cursor == "" {
+		return ids
+	}
+	at, found := slices.BinarySearchFunc(ids, cursor, func(id Id, cursor string) int {
+		name := mailBinaryName(id[:])
+		return cmp.Or(cmp.Compare(MailShard(name), MailShard(cursor)), cmp.Compare(name, cursor))
+	})
+	if found {
+		at += 1
+	}
+	return ids[at:]
+}
+
 // Read one entry at a time under the mailbox owner's current consent and
 // erasures. An incomplete scan never describes the result as exhaustive.
 func (self *MailVault) fillLogins(ctx context.Context, query *MailFillQuery) (*MailFillLogins, error) {
@@ -143,13 +202,20 @@ func (self *MailVault) fillLogins(ctx context.Context, query *MailFillQuery) (*M
 		return nil, err
 	}
 	origin := mailFillOrigin(query.Origin, false)
+	words := mailFillWords(query.Query)
+	ids = mailFillAfter(ids, query.Cursor)
 	answer := &MailFillLogins{Logins: []*MailFillLogin{}}
+	// a page that stops before ids[i] goes on after ids[i-1]
+	stop := func(i int) {
+		answer.More = true
+		answer.Cursor = mailBinaryName(ids[i-1][:])
+	}
 	for i, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if i >= self.settings.FillScanMaxCount {
-			answer.More = true
+			stop(i)
 			break
 		}
 		if _, ok := erased[MailVaultPath(id)]; ok {
@@ -174,11 +240,11 @@ func (self *MailVault) fillLogins(ctx context.Context, query *MailFillQuery) (*M
 		} else {
 			sites = mailFillSites(entry, origin, self.settings.FillSiteMaxCount)
 		}
-		if len(sites) == 0 {
+		if len(sites) == 0 || query.WithCode && len(entry.GetTotp().GetSecret()) == 0 || !mailFillMatches(words, entry, sites) {
 			continue
 		}
 		if len(answer.Logins) >= query.Max {
-			answer.More = true
+			stop(i)
 			break
 		}
 		login := &MailFillLogin{
@@ -192,6 +258,9 @@ func (self *MailVault) fillLogins(ctx context.Context, query *MailFillQuery) (*M
 		}
 		answer.Logins = append(answer.Logins, login)
 	}
+	slices.SortStableFunc(answer.Logins, func(a *MailFillLogin, b *MailFillLogin) int {
+		return cmp.Or(cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)), cmp.Compare(a.Username, b.Username))
+	})
 	if err := self.consented(); err != nil {
 		return nil, err
 	}
@@ -270,8 +339,14 @@ func (self *MailClient) FillLogins(ctx context.Context, query *MailFillQuery) (*
 		if err := remote.fillRequest(ctx, MailRemoteCallFillLogins, query, result); err != nil {
 			return nil, err
 		}
-		if result.Logins == nil || len(result.Logins) > query.Max {
+		if result.Logins == nil || len(result.Logins) > query.Max || result.More != (result.Cursor != "") {
 			return nil, ErrMailRemoteRefused
+		}
+		if result.More {
+			// a cursor that does not move on would list the same page for ever
+			if _, ok := parseMailVaultEntryName(result.Cursor); !ok || result.Cursor == query.Cursor {
+				return nil, ErrMailRemoteRefused
+			}
 		}
 		for _, login := range result.Logins {
 			if login == nil || login.EntryId == (Id{}) || len(login.Urls) == 0 || len(login.Urls) > self.settings.Vault.FillSiteMaxCount {

@@ -47,6 +47,14 @@ const (
 	MailTrustMember MailTrust = "member"
 )
 
+// The trust a mail receiver gave: one this device does not know is outside mail's.
+func (self MailTrust) received() MailTrust {
+	if self == MailTrustMember {
+		return MailTrustMember
+	}
+	return MailTrustUntrusted
+}
+
 // The header fields Read returns, in this order, each as often as the message carries it.
 var mailReadHeaderNames = []string{
 	"From", "Sender", "Reply-To", "To", "Cc", "Subject", "Date", "Message-ID", "In-Reply-To", "References",
