@@ -54,7 +54,7 @@ func TestHarnessConfigNamesARemovedDevice(t *testing.T) {
 	setModels := func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return []*MemberHarnessConfigEdit{{Path: []string{"models"}, Value: []byte(`{"tee_only":true}`)}}, nil
 	}
-	written, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, setModels, nil)
+	written, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, nil, setModels, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestHarnessConfigNamesARemovedDevice(t *testing.T) {
 		t.Error("the laptop's approvals came through")
 	}
 	// the same change again writes nothing
-	if again, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, setModels, nil); err != nil || again.Version != read.Version {
+	if again, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, nil, setModels, nil); err != nil || again.Version != read.Version {
 		t.Errorf("the same change again: %+v, %v", again, err)
 	}
 }
@@ -101,7 +101,7 @@ func TestHarnessMemoryNamesARemovedDevice(t *testing.T) {
 	store := &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
 		project: func(text []byte) ([]byte, int, error) { return text, 0, nil },
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
+			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, nil, change, nil)
 		},
 	}
 	read := func() (*MemberHarnessConfigRead, *HarnessMemory) {

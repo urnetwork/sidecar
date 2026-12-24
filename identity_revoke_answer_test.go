@@ -59,7 +59,7 @@ func (self *testRevokeAnswerWorld) restarted() *deviceRevokeAnswers {
 	answers := self.sidecar.revokeAnswers()
 	answers.write = func(ctx context.Context, files *deviceRevokeFiles) *DeviceRevokeKept {
 		kept := &DeviceRevokeKept{Memory: files.memory == nil}
-		_, err := self.member.store.updateFileAt(ctx, self.place, MemberHarnessConfigPath, files.config.change(&kept.SetAgain), nil)
+		_, err := self.member.store.updateFileAt(ctx, self.place, MemberHarnessConfigPath, nil, files.config.change(&kept.SetAgain), nil)
 		kept.Config = err == nil
 		return kept
 	}

@@ -47,7 +47,7 @@ func TestMemberCarryKeepsNoWiderSetting(t *testing.T) {
 		t.Fatal("nothing to ask the person")
 	}
 	setAgain := []string{}
-	written, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, carry.change(&setAgain), nil)
+	written, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, nil, carry.change(&setAgain), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestMemberCarryMeasuresByTheDefault(t *testing.T) {
 		t.Fatal("nothing to ask the person")
 	}
 	setAgain := []string{}
-	written, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, carry.change(&setAgain), nil)
+	written, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, nil, carry.change(&setAgain), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,12 +107,12 @@ func TestMemberCarryAsksAndWritesOnlyWhatIsOpen(t *testing.T) {
 	world, place, carry := testMemberCarry(t, MemberHarnessConfigPath, "", ask)
 	setAgain := []string{}
 	world.authority.consented[world.laptop] = true
-	if _, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, carry.change(&setAgain), nil); !errors.Is(err, errMemberFileCarryEarly) {
+	if _, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, nil, carry.change(&setAgain), nil); !errors.Is(err, errMemberFileCarryEarly) {
 		t.Errorf("before the removal: %v", err)
 	}
 	world.authority.consented[world.laptop] = false
 	world.vault.put(world.phone, []byte(`{"version":1,"approvals":{"mode":"auto"}}`))
-	read, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, carry.change(&setAgain), nil)
+	read, err := world.store.updateFileAt(t.Context(), place, MemberHarnessConfigPath, nil, carry.change(&setAgain), nil)
 	if err != nil || len(setAgain) != 0 {
 		t.Fatalf("over a later write: %v, %v", setAgain, err)
 	}
@@ -136,7 +136,7 @@ func TestMemberCarryKeepsTheNotes(t *testing.T) {
 	store := &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
 		project: func(text []byte) ([]byte, int, error) { return text, 0, nil },
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
+			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, nil, change, nil)
 		},
 	}
 	if err := store.carry(t.Context(), carry); err != nil {

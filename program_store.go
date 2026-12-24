@@ -271,7 +271,7 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 		if slices.ContainsFunc(history.loose, func(entry *programHistoryEntry) bool {
 			return entry.version != nil && entry.version.Program.Id == program.Id
 		}) {
-			return nil, fmt.Errorf("%w: the program already has a version", ErrProgramVersionConflict)
+			return nil, nil, fmt.Errorf("%w: the program already has a version", ErrProgramVersionConflict)
 		}
 		if syncErr != nil || !complete {
 			return nil, nil, errors.Join(fmt.Errorf("%w: the program history is incomplete", ErrProgramVaultUnavailable), syncErr)
