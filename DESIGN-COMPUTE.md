@@ -17361,9 +17361,10 @@ open      from Enter or a tap to an editable view: p95 under 300 ms for a 1 MiB 
 lost      edits lost: zero; every save, merge, conflict and draft is counted, and the bench's crossing edits
           check that both sides survive
 counted   Coverage counts each run's finds, by tier and whether a link served, and its opens, saves, merges,
-          conflicts, drafts and exports, never a path or a word; the harness bench (§31.4) adds find tasks: a
-          person's description against a seeded history, a renamed file, a file made a moment ago, an ignored
-          one, and crossing edits, per model for `find` and per release for the rest
+          conflicts, drafts and exports, never a path or a word; `ur find` run in an agent's own shell is not
+          counted, for telling whose run it is reads every kept run file, which no find waits for; the harness
+          bench (§31.4) adds find tasks: a person's description against a seeded history, a renamed file, a file
+          made a moment ago, an ignored one, and crossing edits, per model for `find` and per release for the rest
 ```
 
 ### 39.22 Who sees what
