@@ -5,7 +5,9 @@
 // save takes the person's presence key once (owner decision 1179), since whoever runs the page could save it otherwise:
 //
 //	asked     over the vault, the save and its exact content, once the value it replaces was read and found to be the
-//	          editor's; a save that changes nothing, erases, switches off or lowers asks nothing
+//	          editor's; a save that changes nothing, erases what is remembered, switches memory off or lowers a default
+//	          asks nothing. Another text always asks, also an empty one: the instructions and a remembered text can hold
+//	          limits that the person set for their agents, and without them an agent does more
 //	once      a save that lost a race to another write is applied again with the same content, under the same approval
 //	bound     the ceremony ends with the owner the save writes through, and the write's own checks follow it: the
 //	          identity, the config pin and the follower, before and after the signature and at each send
