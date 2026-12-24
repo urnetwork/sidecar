@@ -418,7 +418,10 @@ func (self *HarnessInstallPlan) recorded(write func() error) error {
 		}
 		return err
 	}
-	return record.finish(self.template.gateway != nil)
+	if err := record.finish(self.template.gateway != nil); err != nil {
+		return fmt.Errorf("the install is done, and its record is still there: %w", err)
+	}
+	return nil
 }
 
 // Ends the record of an install that stands. A grant that an earlier one made stays named where this one has no gateway.

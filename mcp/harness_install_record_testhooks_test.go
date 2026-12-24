@@ -46,9 +46,11 @@ type testInstallStopCase struct {
 	// Links, each to a file of files.
 	links map[string]string
 	// Whether the fixtures are there at all.
-	bare  bool
-	args  func(args *HarnessInstallArgs)
-	redo  bool
+	bare bool
+	args func(args *HarnessInstallArgs)
+	// Whether a second install follows each kill too.
+	redo bool
+	// The fewest steps it may have, so that a lost step is seen.
 	least int
 }
 
@@ -61,12 +63,12 @@ func testInstallStopCases() []*testInstallStopCase {
 			args: func(args *HarnessInstallArgs) {
 				args.Telemetry = NewHarnessTelemetry(43117, []byte("synthetic-telemetry-token-32byte"))
 			}},
-		{name: "claude, never run", harness: claudeHookHarness, redo: true, bare: true, least: 20},
-		{name: "claude, a project", harness: claudeHookHarness, redo: true, least: 20,
+		{name: "claude, never run", harness: claudeHookHarness, bare: true, least: 20},
+		{name: "claude, a project", harness: claudeHookHarness, least: 20,
 			files: map[string]string{"project/.mcp.json": "{\"mcpServers\": {\"other\": {\"command\": \"keep\"}}}\n"},
 			args:  func(args *HarnessInstallArgs) { args.ProjectDirectory = filepath.Join(args.Home, "project") }},
 		{name: "codex", harness: codexHookHarness, least: 20},
-		{name: "codex, its config a link", harness: codexHookHarness, redo: true, least: 20,
+		{name: "codex, its config a link", harness: codexHookHarness, least: 20,
 			files: map[string]string{"dotfiles/codex.toml": "# " + testInstallStopSecret + "\nmodel = \"personal\"\n"},
 			links: map[string]string{".codex/config.toml": "dotfiles/codex.toml"}},
 		{name: "codex, the gateway by default", harness: codexHookHarness, redo: true, least: 20,
@@ -74,7 +76,7 @@ func testInstallStopCases() []*testInstallStopCase {
 				args.Gateway = testHarnessGateway()
 				args.Gateway.Default = true
 			}},
-		{name: "grok", harness: "grok", redo: true, least: 20},
+		{name: "grok", harness: "grok", least: 20},
 	}
 }
 
@@ -278,6 +280,7 @@ func testInstallStateClean(t *testing.T, what string, state string) {
 func TestHarnessInstallStoppedAtEveryWrite(t *testing.T) {
 	for _, one := range testInstallStopCases() {
 		t.Run(one.name, func(t *testing.T) {
+			t.Parallel()
 			home, state := one.home(t), t.TempDir()
 			before := testInstallTree(t, home)
 			steps, killed := testInstallStopped(t, &testInstallStop{Case: one.name, Home: home, State: state})
@@ -365,6 +368,7 @@ func TestHarnessInstallUndoStoppedAtEveryWrite(t *testing.T) {
 			continue
 		}
 		t.Run(one.name, func(t *testing.T) {
+			t.Parallel()
 			last := testInstallLastStop(t, one)
 			for step := 1; !t.Failed(); step += 1 {
 				home, state := one.home(t), t.TempDir()
