@@ -134,6 +134,7 @@ type DaemonEventErasure struct {
 	State       string `json:"state"`
 	ObjectsLeft int64  `json:"objects_left,omitempty"`
 	BytesLeft   int64  `json:"bytes_left,omitempty"`
+	UnreachedMs int64  `json:"unreached_ms,omitempty"`
 	NextTryMs   int64  `json:"next_try_ms,omitempty"`
 	FinishMs    int64  `json:"finish_ms,omitempty"`
 }
@@ -204,6 +205,7 @@ func newDaemonEvent(networkId *Id, originSidecarId *Id, event *SidecarEvent) *Da
 			State:       erasure.State,
 			ObjectsLeft: erasure.ObjectsLeft,
 			BytesLeft:   erasure.BytesLeft,
+			UnreachedMs: millisOf(erasure.Unreached),
 			NextTryMs:   millisOf(erasure.NextTry),
 			FinishMs:    millisOf(erasure.Finish),
 		}

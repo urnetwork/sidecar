@@ -12,6 +12,16 @@
 //	stretch   a portion that ends inside a path's walk says in its note from which version down to which every key is gone.
 //	          After a restart the walk reads down to the first of them and goes on below the last
 //	open      only the last portion says complete, so the erasure reads rewriting until every version's key is gone
+//	end       a walk takes the versions that stood when it began and none written later, so a writer who never stops
+//	          doesn't keep it going. Where the act after it meets a newer version (a 409), the same call walks again, for
+//	          at most a portion of what was written since it began (evsEraseEnd). The next call takes the rest
+//	name      what a person confirmed is bound to its path by the path's name. A login's and a message's ends in an id
+//	          drawn for it alone, and an erased one takes no new entry (mail_vault.go's erased row, FS-13), so what stands
+//	          there after a restart is a late version of the same one and has to go. An i/ segment, an index file and a
+//	          card, whose names are used again, are taken by what they hold when judged, at the version judged
+//	short     a history that ends above the first version leaves a part no erasure can name. Once an erasure has begun,
+//	          every key the walk came to goes all the same, nothing says complete, and its state gives the time of the
+//	          try (SidecarErasure.Unreached)
 //	trust     a stretch counts for the erasure whose ERASE says it, as its complete does, and for every erasure of the
 //	          device that signed it. It names each end by version and push, and one the history doesn't show is walked
 //	          as if it weren't there
@@ -29,6 +39,43 @@ import (
 	"maps"
 	"slices"
 )
+
+// Others wrote a path faster than its erasure took what they wrote.
+var ErrEvsEraseOutrun = errors.New("evs: written on while it was erased: what stood when the erasure began is gone, the next try takes the rest")
+
+// Where one call's erasure of paths ends, kept over the call's walks: see the file header's end row. Not safe for
+// concurrent use.
+type evsEraseEnd struct {
+	// Each path's newest version as its first walk found it.
+	newestVersions map[string]uint64
+	// The keys taken of versions written since.
+	sinceKeyCount int
+}
+
+// Notes path's newest version, where no walk of the call did yet.
+func (self *evsEraseEnd) note(path string, newest uint64) {
+	if self == nil {
+		return
+	}
+	if _, ok := self.newestVersions[path]; !ok {
+		if self.newestVersions == nil {
+			self.newestVersions = map[string]uint64{}
+		}
+		self.newestVersions[path] = newest
+	}
+}
+
+// Counts keyCount keys of path's version, ErrEvsEraseOutrun where those written since come to more than most.
+func (self *evsEraseEnd) take(path string, version uint64, keyCount int, most int) error {
+	if self == nil || version <= self.newestVersions[path] {
+		return nil
+	}
+	if most < self.sinceKeyCount+keyCount {
+		return ErrEvsEraseOutrun
+	}
+	self.sinceKeyCount += keyCount
+	return nil
+}
 
 // Versions of one path, one below the other, whose every key ERASEs destroyed.
 type evsErasedStretch struct {
@@ -162,6 +209,8 @@ type evsEraseWalk struct {
 	writes func(ctx context.Context, first *EvsHistory) (*evsEraseWrites, error)
 	// Refuses a version whose keys no ERASE of slot keys destroys. Nil refuses none.
 	check func(version *EvsHistoryVersion) error
+	// Where the call's erasure ends, nil for a call of one walk.
+	end *evsEraseEnd
 
 	page  *EvsHistory
 	index int
@@ -246,6 +295,7 @@ func (self *evsEraseWalk) begin(ctx context.Context) error {
 	self.page, self.headVersion, self.isLong = page, page.HeadVersion, page.More()
 	if 0 < len(page.Versions) {
 		self.newest = page.Versions[0]
+		self.end.note(self.path, self.newest.Version)
 	}
 	self.noteStanding()
 	if !self.isLong {
@@ -348,6 +398,9 @@ type evsErasePortions struct {
 	kept map[EvsErasedKey]bool
 	// what the portions sent named
 	sentKeyCount int
+	// a walk ended above its path's first version, and older goes on with what it came to
+	isPartial   bool
+	isUnreached bool
 }
 
 // Adds the keys of version, which walk gave last, and says whether it had any that aren't gone or gathered yet. A full
@@ -364,6 +417,9 @@ func (self *evsErasePortions) add(walk *evsEraseWalk, version *EvsHistoryVersion
 		if !self.kept[key] && !self.erased[key] && !self.named[key] && !slices.ContainsFunc(keys, func(added *EvsErasedKey) bool { return *added == key }) {
 			keys = append(keys, &key)
 		}
+	}
+	if err := walk.end.take(walk.path, version.Version, len(keys), max(self.keyCount, 1)); err != nil {
+		return false, err
 	}
 	// only for a version that brings a key, so the last portion always has one to say complete with
 	if 0 < len(self.keys) && 0 < len(keys) && (self.keyCount < len(self.keys)+len(keys) || max(self.versionCount, 1) <= self.walkedCount) {
@@ -405,38 +461,55 @@ func (self *evsErasePortions) flush(walk *evsEraseWalk) error {
 
 // Destroys the keys only versions below the standing one of each walk's path name, all but the last portion's, and
 // answers those that are left: the standing versions' first, then at most a portion of older ones (the file header's
-// older row).
+// older row). A walk that ends short fails it once what it came to is destroyed, or, where isPartial, ends that path's
+// part and sets isUnreached.
 func (self *evsErasePortions) older(ctx context.Context, walks []*evsEraseWalk) ([]*EvsErasedKey, error) {
 	left := []*EvsErasedKey{}
 	self.kept = map[EvsErasedKey]bool{}
 	for _, walk := range walks {
-		for {
-			version, err := walk.next(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if version == nil {
-				break
-			}
-			if walk.above == nil && !version.Removed {
-				for _, slotId := range version.SlotIds {
-					key := EvsErasedKey{SlotId: slotId, KeyIndex: evsChainSlotKeyIndex}
-					if !self.kept[key] {
-						self.kept[key] = true
-						left = append(left, &key)
-					}
+		err := self.olderOf(ctx, walk, &left)
+		switch {
+		case err == nil:
+		case !errors.Is(err, ErrEvsSlotKeysIncomplete):
+			return nil, err
+		case self.isPartial:
+			self.isUnreached = true
+		default:
+			if 0 < len(self.keys) {
+				if flushErr := self.flush(walk); flushErr != nil {
+					return nil, flushErr
 				}
-				continue
 			}
-			if _, err := self.add(walk, version); err != nil {
-				return nil, err
-			}
-		}
-		if err := walk.accounts(true); err != nil {
 			return nil, err
 		}
 	}
 	return append(left, self.keys...), nil
+}
+
+// older's walk of one path, the standing version's keys added to left.
+func (self *evsErasePortions) olderOf(ctx context.Context, walk *evsEraseWalk, left *[]*EvsErasedKey) error {
+	for {
+		version, err := walk.next(ctx)
+		if err != nil {
+			return err
+		}
+		if version == nil {
+			return walk.accounts(true)
+		}
+		if walk.above == nil && !version.Removed {
+			for _, slotId := range version.SlotIds {
+				key := EvsErasedKey{SlotId: slotId, KeyIndex: evsChainSlotKeyIndex}
+				if !self.kept[key] {
+					self.kept[key] = true
+					*left = append(*left, &key)
+				}
+			}
+			continue
+		}
+		if _, err := self.add(walk, version); err != nil {
+			return err
+		}
+	}
 }
 
 // What EraseOlderVersions erases.
@@ -450,6 +523,10 @@ type EvsEraseOlderArgs struct {
 
 	// the ref's own writes of a path, which a long walk of it is held to, nil for none (evs_index_retained.go)
 	writes func(ctx context.Context, path string, first *EvsHistory) (*evsEraseWrites, error)
+	// where the caller's erasure ends, nil for a call of its own
+	end *evsEraseEnd
+	// go on where a path's oldest versions can't be read, which the caller judges again before anything says complete
+	isPartial bool
 }
 
 // What is left after EraseOlderVersions.
@@ -460,6 +537,9 @@ type EvsEraseOlderResult struct {
 	Keys []*EvsErasedKey
 	// How many keys the ERASEs it sent named, 0 where no path had more than one portion of older ones.
 	ErasedKeyCount int
+
+	// a path's oldest versions couldn't be read, so Keys lacks theirs
+	isUnreached bool
 }
 
 // Destroys what an erasure names of paths' older versions before it rewrites or removes the paths: see the file header's
@@ -474,6 +554,7 @@ func (self *EvsRepo) EraseOlderVersions(ctx context.Context, args *EvsEraseOlder
 	walks := []*evsEraseWalk{}
 	for _, path := range args.Paths {
 		walk := self.eraseWalk(args.RefName, path, stretches)
+		walk.end = args.end
 		if args.writes != nil {
 			walk.writes = func(ctx context.Context, first *EvsHistory) (*evsEraseWrites, error) {
 				return args.writes(ctx, path, first)
@@ -482,7 +563,7 @@ func (self *EvsRepo) EraseOlderVersions(ctx context.Context, args *EvsEraseOlder
 		walks = append(walks, walk)
 	}
 	portions := &evsErasePortions{
-		keyCount: settings.ErasePortionKeyCount, versionCount: settings.HistoryVersionCount,
+		keyCount: settings.ErasePortionKeyCount, versionCount: settings.HistoryVersionCount, isPartial: args.isPartial,
 		send: func(keys []*EvsErasedKey, stretch *evsErasedStretch) error {
 			testHookBarrier("evs.erase.portion.before", evsUrlId(self.repoId))
 			_, err := self.Erase(ctx, &EvsEraseArgs{ErasureId: args.ErasureId, Keys: keys, Note: args.Note, stretch: stretch})
@@ -494,7 +575,7 @@ func (self *EvsRepo) EraseOlderVersions(ctx context.Context, args *EvsEraseOlder
 	if err != nil {
 		return nil, err
 	}
-	return &EvsEraseOlderResult{Keys: keys, ErasedKeyCount: portions.sentKeyCount}, nil
+	return &EvsEraseOlderResult{Keys: keys, ErasedKeyCount: portions.sentKeyCount, isUnreached: portions.isUnreached}, nil
 }
 
 // A walk of path's versions on refName, passing over what stretches gives, nil for nothing.

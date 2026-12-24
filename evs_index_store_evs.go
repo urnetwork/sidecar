@@ -496,10 +496,10 @@ func (self *indexEvsStore) Erase(ctx context.Context, erase *indexErasePush) err
 
 // See indexEraseStore. A path of more versions than one page is held to the signed writes too, since Retained leaves such
 // a path once it is decided.
-func (self *indexEvsStore) KeysOf(ctx context.Context, erasureId Id, paths []string) ([]*EvsErasedKey, int, error) {
+func (self *indexEvsStore) KeysOf(ctx context.Context, erasureId Id, paths []string, end *evsEraseEnd) (*EvsEraseOlderResult, error) {
 	var signed map[string]map[uint64]bool
 	left, err := self.repo.EraseOlderVersions(ctx, &EvsEraseOlderArgs{
-		ErasureId: erasureId, RefName: self.refName, Paths: paths,
+		ErasureId: erasureId, RefName: self.refName, Paths: paths, end: end, isPartial: true,
 		writes: func(ctx context.Context, path string, first *EvsHistory) (*evsEraseWrites, error) {
 			if signed == nil {
 				head, err := self.repo.readHeadAlone(ctx, first.RefId, true)
@@ -514,32 +514,33 @@ func (self *indexEvsStore) KeysOf(ctx context.Context, erasureId Id, paths []str
 		},
 	})
 	if err != nil {
-		return nil, 0, indexEraseRefusalOfEvs(err)
+		return nil, indexEraseRefusalOfEvs(err)
 	}
-	return left.Keys, left.ErasedKeyCount, nil
+	return left, nil
 }
 
 // See indexEraseStore. Each path's history includes its newest removal, where it no longer stands.
-func (self *indexEvsStore) Retained(ctx context.Context, args *indexRetainedArgs) (bool, error) {
+func (self *indexEvsStore) Retained(ctx context.Context, args *indexRetainedArgs) (bool, bool, error) {
 	refId, err := self.refId(ctx)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	head, err := self.repo.readHeadAlone(ctx, refId, true)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if args.headVersion != 0 && args.headVersion != head.Version {
-		return false, indexEvsMoved(args.headVersion, head.Version)
+		return false, false, indexEvsMoved(args.headVersion, head.Version)
 	}
 	signed, err := self.retainedFileWrites(ctx, head)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	row, err := self.repo.repoRow()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
+	unreached := false
 	complete := self.repo.client.format2Reader() != nil && evsRepoSlotKeyed(row) && head.Head.GetBase() == nil
 	// the committed ERASEs, read once a path shows a version beside its newest
 	var erasures []*EvsErasure
@@ -592,14 +593,14 @@ func (self *indexEvsStore) Retained(ctx context.Context, args *indexRetainedArgs
 		for {
 			version, err := walk.next(ctx)
 			if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsOverlayBase) || errors.Is(err, ErrEvsSlotKeysIncomplete) {
-				complete = false
+				complete, unreached = false, unreached || errors.Is(err, ErrEvsSlotKeysIncomplete)
 				break
 			}
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			if walk.headVersion != head.Version {
-				return false, indexEvsMoved(head.Version, walk.headVersion)
+				return false, false, indexEvsMoved(head.Version, walk.headVersion)
 			}
 			if version == nil {
 				complete = complete && writes.whole()
@@ -617,7 +618,7 @@ func (self *indexEvsStore) Retained(ctx context.Context, args *indexRetainedArgs
 				continue
 			}
 			if erased, err := keyErased(version); err != nil {
-				return false, err
+				return false, false, err
 			} else if erased {
 				continue
 			}
@@ -631,7 +632,7 @@ func (self *indexEvsStore) Retained(ctx context.Context, args *indexRetainedArgs
 				replacedMs:      replacer.Time.UnixMilli(),
 			})
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			if decided && walk.isLong {
 				// KeysOf walks it to its first version, held to the signed writes, before anything says complete
@@ -640,7 +641,7 @@ func (self *indexEvsStore) Retained(ctx context.Context, args *indexRetainedArgs
 			}
 		}
 	}
-	return complete, nil
+	return complete, unreached, nil
 }
 
 // See indexEraseStore.

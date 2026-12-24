@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testEraseVersionCount = 1100
@@ -194,15 +195,125 @@ func TestMailVaultDeleteStaysOpenWhereItsHistoryEndsShort(t *testing.T) {
 	path := MailVaultPath(entryId)
 	testEraseWriteVersions(t, store, path, testEraseVersionCount)
 	store.withheldBelow = 100
-	if err := device.vault.DeleteVaultEntry(ctx, entryId); !errors.Is(err, ErrEvsSlotKeysIncomplete) {
-		t.Fatalf("the delete of a history that ends short: %v", err)
+	states := []*SidecarErasure{}
+	device.vault.progress = func(erasure *SidecarErasure) { states = append(states, erasure) }
+	stays := func(err error) {
+		t.Helper()
+		lastTry := device.clock.now
+		if !errors.Is(err, ErrMailVaultPartLeft) || !errors.Is(err, ErrEvsSlotKeysIncomplete) || !strings.Contains(err.Error(), "last tried "+lastTry.UTC().Format("2006-01-02 15:04 UTC")) {
+			t.Fatalf("the delete of a history that ends short: %v", err)
+		}
+		if standing := states[len(states)-1]; standing.State != SidecarErasureRewriting || !standing.Unreached.Equal(lastTry) {
+			t.Fatalf("its state: %+v, the try at %s", standing, lastTry)
+		}
+		if store.file(path) == nil || slices.ContainsFunc(store.committedErasures(), func(erasure *EvsErasure) bool { return erasure.Complete }) {
+			t.Fatal("a deletion that didn't reach the first version was said complete")
+		}
 	}
-	if store.file(path) == nil || slices.ContainsFunc(store.committedErasures(), func(erasure *EvsErasure) bool { return erasure.Complete }) {
-		t.Fatal("a deletion that didn't reach the first version was said complete")
+	stays(device.vault.DeleteVaultEntry(ctx, entryId))
+	// what evs shows is gone, the last page the walk read and the portion it was in with it
+	openable := store.openableVersions(path)
+	if len(openable) == 0 || 256 <= len(openable) {
+		t.Fatalf("%d versions open after the delete", len(openable))
+	}
+	// the ingestor's passes go on with it, once by what stands and then by what is open
+	for range 2 {
+		device.clock.now = device.clock.now.Add(time.Hour)
+		stays(device.vault.ResumeOpenDeletions(ctx))
 	}
 	store.withheldBelow = 0
-	if err := device.vault.ResumeVaultDeletions(ctx); err != nil || len(store.openableVersions(path)) != 0 || store.file(path) != nil {
+	if err := device.vault.ResumeOpenDeletions(ctx); err != nil || len(store.openableVersions(path)) != 0 || store.file(path) != nil {
 		t.Fatalf("the resume with the history whole: %v, %d open", err, len(store.openableVersions(path)))
+	}
+	if standing := states[len(states)-1]; standing.State != SidecarErasureDone || !standing.Unreached.IsZero() {
+		t.Fatalf("the state at the end: %+v", standing)
+	}
+	count := len(states)
+	if err := device.vault.ResumeOpenDeletions(ctx); err != nil || len(states) != count {
+		t.Fatalf("a pass with nothing open: %v, %d more states", err, len(states)-count)
+	}
+}
+
+// A deletion ends while somebody writes the entry faster than its portions go: it takes every version that stood when it
+// began, says so of them, and leaves the later ones to the next try, which does the same.
+func TestMailVaultDeleteEndsUnderAWriterWhoNeverStops(t *testing.T) {
+	ctx := t.Context()
+	store := newMailVaultTestStore()
+	device := newMailVaultTestDevice(t, store, testMailVaultDeviceId, nil)
+	entry, err := device.vault.PutVaultEntry(ctx, testMailVaultEntry("shop@otter-4821.acme.root.example", "a password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryId, _ := IdFromBytes(entry.GetEntryId())
+	path := MailVaultPath(entryId)
+	testEraseWriteVersions(t, store, path, testEraseVersionCount)
+	store.beforeErase = func(args *EvsEraseArgs) error {
+		testEraseWriteVersions(t, store, path, 300)
+		return nil
+	}
+	var beforeRemove func()
+	beforeRemove = func() {
+		testEraseWriteVersions(t, store, path, 1)
+		store.beforeRemove = beforeRemove
+	}
+	store.beforeRemove = beforeRemove
+	for try, call := range []func() error{
+		func() error { return device.vault.DeleteVaultEntry(ctx, entryId) },
+		func() error { return device.vault.ResumeOpenDeletions(ctx) },
+	} {
+		standing, before := store.file(path).version, len(store.committedErasures())
+		openCount := len(store.openableVersions(path))
+		if err := call(); !errors.Is(err, ErrEvsEraseOutrun) {
+			t.Fatalf("try %d: %v", try+1, err)
+		}
+		erasures := store.committedErasures()[before:]
+		if most := (openCount + 255) / 256; len(erasures) != most || !erasures[len(erasures)-1].Complete {
+			t.Fatalf("try %d sent %d ERASEs for %d versions, the last saying complete %t", try+1, len(erasures), openCount, erasures[len(erasures)-1].Complete)
+		}
+		if openable := store.openableVersions(path); len(openable) == 0 || slices.Min(openable) <= standing {
+			t.Fatalf("try %d left version %d open, %d stood when it began", try+1, slices.Min(openable), standing)
+		}
+	}
+	store.beforeErase, store.beforeRemove = nil, nil
+	if err := device.vault.ResumeOpenDeletions(ctx); err != nil || len(store.openableVersions(path)) != 0 || store.file(path) != nil {
+		t.Fatalf("the try once the writer stopped: %v, %d open", err, len(store.openableVersions(path)))
+	}
+}
+
+// Going on after a restart needs no second confirmation and takes only the entry the person confirmed: a login made
+// again for the same address, by the same person, has an id of its own and stays, and nothing takes the deleted id.
+func TestMailVaultResumeTakesOnlyTheConfirmedEntry(t *testing.T) {
+	ctx := t.Context()
+	store := newMailVaultTestStore()
+	device := newMailVaultTestDevice(t, store, testMailVaultDeviceId, nil)
+	const address = "shop@otter-4821.acme.root.example"
+	entry, err := device.vault.PutVaultEntry(ctx, testMailVaultEntry(address, "a password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryId, _ := IdFromBytes(entry.GetEntryId())
+	testEraseWriteVersions(t, store, MailVaultPath(entryId), testEraseVersionCount)
+	lost := testEraseLoseAfter(store, 1)
+	if err := device.vault.DeleteVaultEntry(ctx, entryId); !errors.Is(err, lost) {
+		t.Fatalf("the delete that lost its second ERASE: %v", err)
+	}
+	store.beforeErase = nil
+	restarted := newMailVaultTestDevice(t, store, testMailVaultDeviceId, nil)
+	again, err := restarted.vault.PutVaultEntry(ctx, testMailVaultEntry(address, "another password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := testMailVaultEntry(address, "a third password")
+	taken.EntryId = entryId.Bytes()
+	if _, err := restarted.vault.PutVaultEntry(ctx, taken); !errors.Is(err, ErrMailVaultEntryDeleted) {
+		t.Fatalf("an entry under the deleted id: %v", err)
+	}
+	if err := restarted.vault.ResumeOpenDeletions(ctx); err != nil || len(store.openableVersions(MailVaultPath(entryId))) != 0 || store.file(MailVaultPath(entryId)) != nil {
+		t.Fatalf("the resume: %v", err)
+	}
+	entries, err := restarted.vault.VaultEntries(ctx)
+	if err != nil || len(entries) != 1 || !bytes.Equal(entries[0].GetEntryId(), again.GetEntryId()) || entries[0].GetPassword() != "another password" {
+		t.Fatalf("the entries after the resume: %v, %v", entries, err)
 	}
 }
 
@@ -215,11 +326,7 @@ func TestMailEraseTakesMessagesOfManyVersions(t *testing.T) {
 	path := MailMessagePath(month, bodyId)
 	testEraseWriteVersions(t, world.eraseStore.mailVaultTestStore, path, testEraseVersionCount)
 	deposit := world.depositMessage(testMailIngestMessage("A deposit written over", "body"))
-	for range 600 {
-		slotId := NewId()
-		world.eraseStore.holdSlot(slotId)
-		deposit.olderSlotIds = append(deposit.olderSlotIds, slotId)
-	}
+	world.writeDepositAgain(deposit, 600)
 	lost := testEraseLoseAfter(world.eraseStore.mailVaultTestStore, 3)
 	erasure, err := world.eraser().Erase(ctx, month, []Id{bodyId, deposit.id})
 	if !errors.Is(err, lost) || erasure == nil || erasure.State != MailErasureRewriting {
@@ -247,6 +354,137 @@ func TestMailEraseTakesMessagesOfManyVersions(t *testing.T) {
 	testErasePortionsOf(t, world.eraseStore.committedErasures(), 256)
 	if again, err := world.eraser().Resume(ctx); err != nil || len(again) != 0 {
 		t.Fatalf("a second resume: %+v, %v", again, err)
+	}
+}
+
+// A depositor who never stops writing a deposit, and somebody who never stops writing the message, don't keep its erasure
+// going: each call takes what stood when it began and ends, and the next takes the message's versions written since.
+func TestMailEraseEndsUnderWritersWhoNeverStop(t *testing.T) {
+	ctx := t.Context()
+	world := newMailEraseTestWorld(t)
+	month := world.month
+	deposit := world.depositMessage(testMailIngestMessage("A deposit written over", "body"))
+	path := MailMessagePath(month, deposit.id)
+	store := world.eraseStore.mailVaultTestStore
+	testEraseWriteVersions(t, store, path, testEraseVersionCount)
+	world.writeDepositAgain(deposit, 600)
+	standingSlotIds := append(slices.Clone(deposit.olderSlotIds), deposit.slotId)
+	store.beforeErase = func(args *EvsEraseArgs) error {
+		world.writeDepositAgain(deposit, 300)
+		testEraseWriteVersions(t, store, path, 300)
+		return nil
+	}
+	standing := store.file(path).version
+	// the first ERASE names both, so its walks are taken up again, no version of theirs twice
+	erasure, err := world.eraser().Erase(ctx, month, []Id{deposit.id})
+	if err != nil || len(store.committedErasures()) > 1+(testEraseVersionCount+601+2*300+255)/256 {
+		t.Fatalf("the erasure: %+v, %d ERASEs, %v", erasure, len(store.committedErasures()), err)
+	}
+	for index, slotId := range standingSlotIds {
+		if world.eraseStore.slotHeld(slotId) {
+			t.Fatalf("version %d of the deposit, which stood when the erasure began, is open", index+1)
+		}
+	}
+	if openable := store.openableVersions(path); len(openable) == 0 || slices.Min(openable) <= standing {
+		t.Fatalf("version %d of the message is open, %d stood when the erasure began", slices.Min(openable), standing)
+	}
+	// each later call the same
+	standing = store.file(path).version
+	openCount, before := len(store.openableVersions(path)), len(store.committedErasures())
+	resumed, err := world.eraser().Resume(ctx)
+	if err != nil || len(resumed) != 1 || resumed[0].ErasureId != erasure.ErasureId || len(store.committedErasures())-before != (openCount+255)/256 {
+		t.Fatalf("the resume: %+v, %d ERASEs for %d versions, %v", resumed, len(store.committedErasures())-before, openCount, err)
+	}
+	if openable := store.openableVersions(path); slices.Min(openable) <= standing {
+		t.Fatalf("version %d of the message is open, %d stood when the resume began", slices.Min(openable), standing)
+	}
+	store.beforeErase = nil
+	resumed, err = world.eraser().Resume(ctx)
+	if err != nil || len(resumed) != 1 || resumed[0].State != MailErasureDone || len(store.openableVersions(path)) != 0 {
+		t.Fatalf("the resume once the writers stopped: %+v, %d open, %v", resumed, len(store.openableVersions(path)), err)
+	}
+}
+
+// A message whose oldest versions evs doesn't show is never said erased: what evs shows is gone, the erasure's state says
+// a part is left and when it was tried last, and another message's erasure ends beside it. Once evs shows them it ends.
+func TestMailEraseSaysWhichPartIsLeft(t *testing.T) {
+	ctx := t.Context()
+	world := newMailEraseTestWorld(t)
+	ids := world.ingestMessages("Short", "Whole")
+	path := MailMessagePath(world.month, ids[0])
+	store := world.eraseStore.mailVaultTestStore
+	testEraseWriteVersions(t, store, path, testEraseVersionCount)
+	store.withheldPath, store.withheldBelow = path, 100
+	erasure, err := world.eraser().Erase(ctx, world.month, ids[:1])
+	if err != nil || erasure.State != MailErasureRewriting || !erasure.Unreached.Equal(world.clock.now) {
+		t.Fatalf("the erasure of a history that ends short: %+v, %v", erasure, err)
+	}
+	openable := store.openableVersions(path)
+	if len(openable) == 0 || 256 <= len(openable) {
+		t.Fatalf("%d versions open", len(openable))
+	}
+	if slices.ContainsFunc(store.committedErasures(), func(row *EvsErasure) bool { return row.Complete }) {
+		t.Fatal("an ERASE said complete with versions left")
+	}
+	// its row is gone from the index all the same
+	if rowIds := world.rowIds(); slices.Contains(rowIds, ids[0]) || !slices.Contains(rowIds, ids[1]) {
+		t.Fatalf("the rows left: %v", rowIds)
+	}
+	// another message's erasure, begun by a device that dies after its first ERASE
+	lost := testEraseLoseAfter(store, 1)
+	other, err := world.eraser().Erase(ctx, world.month, ids[1:])
+	if !errors.Is(err, lost) || other == nil {
+		t.Fatalf("the other erasure: %+v, %v", other, err)
+	}
+	store.beforeErase = nil
+	world.clock.now = world.clock.now.Add(time.Hour)
+	resumed, err := world.eraser().Resume(ctx)
+	if err != nil || len(resumed) != 2 || resumed[0].ErasureId != erasure.ErasureId || resumed[1].ErasureId != other.ErasureId {
+		t.Fatalf("the resume: %+v, %v", resumed, err)
+	}
+	if resumed[0].State != MailErasureRewriting || !resumed[0].Unreached.Equal(world.clock.now) || resumed[1].State != MailErasureDone || !resumed[1].Unreached.IsZero() {
+		t.Fatalf("the resume left %+v and %+v", resumed[0], resumed[1])
+	}
+	if raised := world.events[len(world.events)-2]; raised.ErasureId != erasure.ErasureId || raised.State != SidecarErasureRewriting || !raised.Unreached.Equal(world.clock.now) {
+		t.Fatalf("the event of the one with a part left: %+v", raised)
+	}
+	store.withheldPath, store.withheldBelow = "", 0
+	resumed, err = world.eraser().Resume(ctx)
+	if err != nil || len(resumed) != 1 || resumed[0].State != MailErasureDone || !resumed[0].Unreached.IsZero() || len(store.openableVersions(path)) != 0 {
+		t.Fatalf("the resume with the history whole: %+v, %d open, %v", resumed, len(store.openableVersions(path)), err)
+	}
+}
+
+// An i/ segment whose oldest versions evs doesn't show keeps its rows, so no later try takes the erasure for ended, while
+// its older versions evs does show go.
+func TestMailEraseLeavesASegmentWhoseHistoryEndsShort(t *testing.T) {
+	ctx := t.Context()
+	world := newMailEraseTestWorld(t)
+	ids := world.ingestMessages("Erase", "Keep")
+	path := MailIndexPath(world.month, 0)
+	content, _, err := world.eraseStore.Read(ctx, path, mailIndexSegmentReadMaxByteCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := world.eraseStore.mailVaultTestStore
+	testEraseWriteVersions(t, store, path, testEraseVersionCount-1)
+	if _, err := store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content, IfVersion: store.file(path).version}}); err != nil {
+		t.Fatal(err)
+	}
+	store.withheldPath, store.withheldBelow = path, 100
+	standing := store.file(path).version
+	erasure, err := world.eraser().Erase(ctx, world.month, ids[:1])
+	if err != nil || erasure.State != MailErasureRewriting || erasure.SegmentsLeft != 1 || !erasure.Unreached.Equal(world.clock.now) {
+		t.Fatalf("the erasure: %+v, %v", erasure, err)
+	}
+	openable := store.openableVersions(path)
+	if len(world.eraseStore.closedPaths) != 0 || len(openable) < 2 || 257 < len(openable) || !slices.Contains(openable, standing) {
+		t.Fatalf("%d CLOSUREs, %d versions of the segment open", len(world.eraseStore.closedPaths), len(openable))
+	}
+	store.withheldPath, store.withheldBelow = "", 0
+	resumed, err := world.eraser().Resume(ctx)
+	if err != nil || len(resumed) != 1 || resumed[0].State != MailErasureDone || resumed[0].SegmentsLeft != 0 || slices.Contains(world.rowIds(), ids[0]) {
+		t.Fatalf("the resume with the history whole: %+v, %v", resumed, err)
 	}
 }
 

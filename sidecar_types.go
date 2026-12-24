@@ -797,6 +797,9 @@ type SidecarErasure struct {
 	ObjectsLeft int64
 	// Their closure bytes.
 	BytesLeft int64
+	// The last try that couldn't read a path's oldest versions: what it came to is destroyed, and a part is left no
+	// erasure can name until evs shows it. Zero where the last try read every path down to its first version.
+	Unreached time.Time
 	// The last 429's retry_after_ms. Zero when none waits.
 	NextTry time.Time
 	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit.

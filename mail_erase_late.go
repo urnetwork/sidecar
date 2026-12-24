@@ -86,8 +86,9 @@ type mailLateWalk struct {
 }
 
 // The walks of messages' m/ paths where bodies, and of their deposits where deposits, that name a key no ERASE
-// destroyed, each at its first such version, in the messages' order. Nothing is destroyed.
-func (self *MailEraser) lateWalks(ctx context.Context, erasureId Id, messages []mailErasedMessage, committed *mailEraseCommitted, bodies bool, deposits bool) ([]*mailLateWalk, error) {
+// destroyed, each at its first such version, in the messages' order. Nothing is destroyed. True where one ended above its
+// path's oldest versions with every key it came to gone.
+func (self *MailEraser) lateWalks(ctx context.Context, erasureId Id, messages []mailErasedMessage, committed *mailEraseCommitted, bodies bool, deposits bool) ([]*mailLateWalk, bool, error) {
 	stretches := func(ctx context.Context) ([]*evsErasedStretch, error) {
 		return evsErasedStretchesOf(committed.erasures, erasureId, self.sidecarId), nil
 	}
@@ -95,10 +96,11 @@ func (self *MailEraser) lateWalks(ctx context.Context, erasureId Id, messages []
 	if deposits {
 		var err error
 		if depositWalks, err = self.depositWalks(ctx, mailErasedMessageIds(messages), stretches); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	late := []*mailLateWalk{}
+	unreached := false
 	for index, message := range messages {
 		walks := []*mailLateWalk{}
 		if bodies {
@@ -113,8 +115,12 @@ func (self *MailEraser) lateWalks(ctx context.Context, erasureId Id, messages []
 				if !each.isDeposit && errors.Is(err, ErrEvsPathAbsent) {
 					break
 				}
+				if errors.Is(err, ErrEvsSlotKeysIncomplete) {
+					unreached = true
+					break
+				}
 				if err != nil {
-					return nil, err
+					return nil, false, err
 				}
 				if version == nil {
 					break
@@ -132,13 +138,13 @@ func (self *MailEraser) lateWalks(ctx context.Context, erasureId Id, messages []
 			}
 		}
 	}
-	return late, nil
+	return late, unreached, nil
 }
 
 // Destroys what walks come to, a portion an ERASE, each naming the messages whose keys it takes. Where ends, the last
-// says complete. The keys of a body count as gone only where an ERASE the ref shows named them. A deposit's may be gone
+// says complete, unless a walk ended above its path's oldest versions, which it answers. The keys of a body count as gone only where an ERASE the ref shows named them. A deposit's may be gone
 // without one, as a CONSUME's slot delete takes them.
-func (self *MailEraser) eraseWalks(ctx context.Context, erasureId Id, messages []mailErasedMessage, walks []*mailLateWalk, committed *mailEraseCommitted, ends bool) error {
+func (self *MailEraser) eraseWalks(ctx context.Context, erasureId Id, messages []mailErasedMessage, walks []*mailLateWalk, committed *mailEraseCommitted, ends bool) (bool, error) {
 	named := []mailErasedMessage{}
 	bodyKeys := map[EvsErasedKey]bool{}
 	hasDeposits := false
@@ -175,11 +181,12 @@ func (self *MailEraser) eraseWalks(ctx context.Context, erasureId Id, messages [
 	}
 	portions := newMailErasePortions(self.store, func(keys []*EvsErasedKey, stretch *evsErasedStretch) error { return send(keys, stretch, false) })
 	portions.erased = committed.keys
+	unreached := false
 	for _, each := range walks {
 		for version := each.version; version != nil; {
 			added, err := portions.add(each.walk, version)
 			if err != nil {
-				return err
+				return unreached, err
 			}
 			if added {
 				if message := messages[each.index]; !slices.Contains(named, message) {
@@ -190,30 +197,48 @@ func (self *MailEraser) eraseWalks(ctx context.Context, erasureId Id, messages [
 					bodyKeys[EvsErasedKey{SlotId: slotId, KeyIndex: mailVaultSlotKeyIndex}] = !each.isDeposit
 				}
 			}
-			if version, err = each.walk.next(ctx); err != nil {
-				return err
+			version, err = each.walk.next(ctx)
+			if errors.Is(err, ErrEvsSlotKeysIncomplete) {
+				// what it came to goes with the rest
+				unreached = true
+				break
+			}
+			if err != nil {
+				return unreached, err
 			}
 		}
 	}
 	if len(portions.keys) == 0 {
 		// another admin's ERASE took the rest meanwhile
-		return nil
+		return unreached, nil
 	}
-	return send(portions.keys, walks[len(walks)-1].walk.stretch(), ends)
+	return unreached, send(portions.keys, walks[len(walks)-1].walk.stretch(), ends && !unreached)
+}
+
+// What one look over an erasure's messages found, and left.
+type mailEraseLate struct {
+	// The messages, with the versions the index is told.
+	messages []mailErasedMessage
+	// An ERASE says the erasure complete.
+	isComplete bool
+	// Something was destroyed, so what is derived from it is looked at again.
+	isLate bool
+	// A path's oldest versions couldn't be read, so nothing may say complete.
+	isUnreached bool
 }
 
 // Reconciles every authenticated m/ history against the keys already destroyed, and those of the messages' deposits too
 // where deposits, for an erasure whose ERASEs may have left some. A body that appeared after inventory reopens the erasure,
 // even if its deposit-only ERASE said complete. The original note survives any interruption before the new ERASEs.
-// Afterwards their notes carry the actual version for the index rewrite and the ordinary parts recovery. It gives the
-// messages with those versions, whether an ERASE says the erasure complete, and whether it destroyed anything.
-func (self *MailEraser) eraseLate(ctx context.Context, erasureId Id, messages []mailErasedMessage, committed *mailEraseCommitted, index *mailEraseIndex, complete bool, deposits bool) ([]mailErasedMessage, bool, bool, error) {
-	walks, err := self.lateWalks(ctx, erasureId, messages, committed, true, deposits)
+// Afterwards their notes carry the actual version for the index rewrite and the ordinary parts recovery. An erasure that
+// read complete stays so where evs stopped showing a path's oldest versions and nothing it shows is late.
+func (self *MailEraser) eraseLate(ctx context.Context, erasureId Id, messages []mailErasedMessage, committed *mailEraseCommitted, index *mailEraseIndex, complete bool, deposits bool) (*mailEraseLate, error) {
+	walks, unreached, err := self.lateWalks(ctx, erasureId, messages, committed, true, deposits)
 	if err != nil {
-		return nil, false, false, err
+		return nil, err
 	}
 	if len(walks) == 0 {
-		return messages, complete, false, nil
+		return &mailEraseLate{messages: messages, isComplete: complete, isUnreached: unreached && !complete}, nil
 	}
 	messages = slices.Clone(messages)
 	if index != nil {
@@ -233,11 +258,11 @@ func (self *MailEraser) eraseLate(ctx context.Context, erasureId Id, messages []
 			}
 			path := MailMessagePath(message.Month, message.MessageId)
 			if message.Version, message.ChunkCount, err = self.documentOf(ctx, index, path, version, depositByteCount); err != nil {
-				return nil, false, false, err
+				return nil, err
 			}
 		}
 		if _, err := self.cut(ctx, index, erasureId, messages); err != nil {
-			return nil, false, false, err
+			return nil, err
 		}
 	}
 	ends := false
@@ -246,18 +271,22 @@ func (self *MailEraser) eraseLate(ctx context.Context, erasureId Id, messages []
 		// erasure. That format has no completion-only ERASE.
 		segments, err := self.segmentsListing(ctx, messages)
 		if err != nil {
-			return nil, false, false, err
+			return nil, err
 		}
 		orphans, err := self.orphansOf(ctx, erasureId, committed.keys)
 		if err != nil {
-			return nil, false, false, err
+			return nil, err
 		}
-		ends = len(segments) == 0 && len(orphans) == 0
+		ends = !unreached && len(segments) == 0 && len(orphans) == 0
 	}
-	if err := self.eraseWalks(ctx, erasureId, messages, walks, committed, ends); err != nil {
-		return nil, false, false, err
+	isShort, err := self.eraseWalks(ctx, erasureId, messages, walks, committed, ends)
+	if err != nil {
+		return nil, err
 	}
-	return messages, ends && mailErasureComplete(committed.erasures, erasureId), true, nil
+	unreached = unreached || isShort
+	return &mailEraseLate{
+		messages: messages, isComplete: ends && !unreached && mailErasureComplete(committed.erasures, erasureId), isLate: true, isUnreached: unreached,
+	}, nil
 }
 
 // An admin's ingest loop is woken by either ref and also runs at startup and on its timer.

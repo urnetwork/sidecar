@@ -40,8 +40,9 @@ type mailVaultTestStore struct {
 	// the most keys an ERASE of a portion takes, and the most versions a page of History lists
 	portionKeyCount int
 	pageCount       int
-	// evs reads nothing below this version, 0 for none
+	// evs reads nothing below this version, 0 for none, of withheldPath, or of every path where that is empty
 	withheldBelow uint64
+	withheldPath  string
 
 	vaultLock   sync.Mutex
 	versions    map[string][]*mailVaultTestVersion
@@ -138,7 +139,7 @@ func (self *mailVaultTestStore) History(ctx context.Context, path string, args *
 		self.pageCount += 1
 	}()
 	history, err := testMailHistoryPage(path, versions, args)
-	if err == nil && self.withheldBelow != 0 && history.Versions[len(history.Versions)-1].Version <= self.withheldBelow {
+	if err == nil && self.withheldBelow != 0 && (self.withheldPath == "" || self.withheldPath == path) && history.Versions[len(history.Versions)-1].Version <= self.withheldBelow {
 		history.Whole, history.BelowUnknown, history.next = false, true, nil
 	}
 	return history, err

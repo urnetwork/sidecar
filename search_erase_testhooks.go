@@ -508,9 +508,9 @@ func (self *searchTestEraseStore) Read(ctx context.Context, file *indexFileVersi
 }
 
 // See indexEraseStore: every slot any version of each path named, each once; none in a general world.
-func (self *searchTestEraseStore) KeysOf(ctx context.Context, erasureId Id, paths []string) ([]*EvsErasedKey, int, error) {
+func (self *searchTestEraseStore) KeysOf(ctx context.Context, erasureId Id, paths []string, end *evsEraseEnd) (*EvsEraseOlderResult, error) {
 	if !self.erasure.settings.SlotKeyed {
-		return []*EvsErasedKey{}, 0, nil
+		return &EvsEraseOlderResult{}, nil
 	}
 	history := self.erasure.history()
 	keys := []*EvsErasedKey{}
@@ -523,11 +523,11 @@ func (self *searchTestEraseStore) KeysOf(ctx context.Context, erasureId Id, path
 			}
 		}
 	}
-	return keys, 0, nil
+	return &EvsEraseOlderResult{Keys: keys}, nil
 }
 
 // See indexEraseStore: every version beside each standing one, removed paths' included, served while held.
-func (self *searchTestEraseStore) Retained(ctx context.Context, args *indexRetainedArgs) (bool, error) {
+func (self *searchTestEraseStore) Retained(ctx context.Context, args *indexRetainedArgs) (bool, bool, error) {
 	history := self.erasure.history()
 	retained := []*indexRetainedVersion{}
 	func() {
@@ -554,10 +554,10 @@ func (self *searchTestEraseStore) Retained(ctx context.Context, args *indexRetai
 	})
 	for _, version := range retained {
 		if _, err := args.take(version); err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // See indexEraseStore.
@@ -798,13 +798,13 @@ func (self *SearchTestErasure) ForgeClosure(ctx context.Context, signer Id, eras
 	base := head.head.version
 	ref.stateLock.Unlock()
 	store := self.store(signer)
-	keys, _, err := store.KeysOf(ctx, erasureId, paths)
+	left, err := store.KeysOf(ctx, erasureId, paths, nil)
 	if err != nil {
 		return err
 	}
 	_, err = store.Closure(ctx, &indexClosurePush{
 		pushId: NewId(), erasureId: erasureId, baseVersion: base, signedTimeMs: self.world.clock.Now().UnixMilli(),
-		files: files, erased: keys,
+		files: files, erased: left.Keys,
 	})
 	return err
 }

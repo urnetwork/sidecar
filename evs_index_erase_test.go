@@ -89,10 +89,12 @@ type testEraseEvs struct {
 	reportCollected bool
 	// Retained answers incomplete.
 	retainedIncomplete bool
-	closureSlots       map[testErasePathVersion]Id
-	destroyed          map[Id]bool
-	closures           []*testEraseClosure
-	erases             []*testEraseErase
+	// evs doesn't show a path's oldest versions.
+	unreached    bool
+	closureSlots map[testErasePathVersion]Id
+	destroyed    map[Id]bool
+	closures     []*testEraseClosure
+	erases       []*testEraseErase
 	// The eraser's allowance a UTC day at the limit, 0 below it, and its pacing turn.
 	allowance     int64
 	allowanceDay  int64
@@ -228,12 +230,12 @@ func (self *testEraseEvs) versions() map[string][]*testEraseVersion {
 }
 
 // See indexEraseStore: every slot any version of each path named.
-func (self *testEraseStore) KeysOf(ctx context.Context, erasureId Id, paths []string) ([]*EvsErasedKey, int, error) {
+func (self *testEraseStore) KeysOf(ctx context.Context, erasureId Id, paths []string, end *evsEraseEnd) (*EvsEraseOlderResult, error) {
 	self.evs.stateLock.Lock()
-	slotKeyed := self.evs.slotKeyed
+	slotKeyed, unreached := self.evs.slotKeyed, self.evs.unreached
 	self.evs.stateLock.Unlock()
 	if !slotKeyed {
-		return nil, 0, nil
+		return &EvsEraseOlderResult{}, nil
 	}
 	versions := self.evs.versions()
 	keys := []*EvsErasedKey{}
@@ -246,16 +248,16 @@ func (self *testEraseStore) KeysOf(ctx context.Context, erasureId Id, paths []st
 			}
 		}
 	}
-	return keys, 0, nil
+	return &EvsEraseOlderResult{Keys: keys, isUnreached: unreached}, nil
 }
 
 // See indexEraseStore.
-func (self *testEraseStore) Retained(ctx context.Context, args *indexRetainedArgs) (bool, error) {
+func (self *testEraseStore) Retained(ctx context.Context, args *indexRetainedArgs) (bool, bool, error) {
 	self.evs.stateLock.Lock()
 	hold, reportCollected, incomplete := self.evs.hold, self.evs.reportCollected, self.evs.retainedIncomplete
 	self.evs.stateLock.Unlock()
 	if !hold && !reportCollected {
-		return !incomplete, nil
+		return !incomplete, false, nil
 	}
 	for _, versions := range self.evs.versions() {
 		for _, version := range versions {
@@ -266,11 +268,11 @@ func (self *testEraseStore) Retained(ctx context.Context, args *indexRetainedArg
 			if _, err := args.take(&indexRetainedVersion{
 				file: &file, readable: hold, replacedVersion: version.endedAt, replacedMs: version.endedMs,
 			}); err != nil {
-				return false, err
+				return false, false, err
 			}
 		}
 	}
-	return !incomplete, nil
+	return !incomplete, false, nil
 }
 
 // See indexEraseStore.
@@ -987,6 +989,22 @@ func TestIndexRewriteTakesAnUnreadableRecentVersion(t *testing.T) {
 	testCut(t, lateEraser, "erasure", &IndexCutDocument{Key: testIndexId("unheld", 0), Version: 1})
 	if result := late.rewrite(t, lateEraser, "erasure", true); result.FileCount != 0 {
 		t.Fatalf("a version replaced past StagedRetention rewrote %d files", result.FileCount)
+	}
+}
+
+// Where evs doesn't show an index file's oldest versions, the file is rewritten without the listed document all the same,
+// nothing says complete, and the state gives the time of the try until evs shows them.
+func TestIndexRewriteSaysWhichPartIsLeft(t *testing.T) {
+	world := testEraseWorldWithCopies(t)
+	world.evs.unreached = true
+	eraser := world.eraser(t, nil)
+	testCut(t, eraser, "erasure", &IndexCutDocument{Key: testIndexId("d", 0), Version: 1})
+	result := world.rewrite(t, eraser, "erasure", true)
+	if result.Completed || !result.Unproven || result.FileCount == 0 || result.Erasure.State != SidecarErasureRewriting || !result.Erasure.Unreached.Equal((&testIndexWorldClock{world: world.testHeadWorld}).Now()) {
+		t.Fatalf("a rewrite with a part left: %+v, %+v", result, result.Erasure)
+	}
+	if slices.ContainsFunc(world.evs.erases, func(erase *testEraseErase) bool { return erase.erased.complete }) {
+		t.Fatal("a rewrite with a part left said complete")
 	}
 }
 

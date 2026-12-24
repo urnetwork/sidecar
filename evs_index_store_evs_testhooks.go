@@ -29,7 +29,7 @@ type SearchTestEvsRetained struct {
 func SearchTestEvsRetainedVersions(ctx context.Context, repo *EvsRepo, refName []byte) ([]*SearchTestEvsRetained, bool, error) {
 	store := newIndexEvsStore(repo, refName, false)
 	versions := []*SearchTestEvsRetained{}
-	complete, err := store.Retained(ctx, &indexRetainedArgs{take: func(version *indexRetainedVersion) (bool, error) {
+	complete, _, err := store.Retained(ctx, &indexRetainedArgs{take: func(version *indexRetainedVersion) (bool, error) {
 		listed := &SearchTestEvsRetained{
 			Path: version.file.path, Version: version.file.version, CommitVersion: version.file.commitVersion,
 			Readable: version.readable,

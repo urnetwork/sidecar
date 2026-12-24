@@ -243,31 +243,59 @@ func (self *mailEraseTestWorld) slotIngestor() *MailIngestor {
 	return newMailIngestor(self.repoId, self.repo, self.eraseStore, args)
 }
 
-// The signed fields of standing deposits, independent of whether the body opens.
+// The signed fields of standing deposits, independent of whether the body opens, each walk begun on the versions that
+// stand then.
 func (self *mailIngestTestRepo) depositWalks(ctx context.Context, depositorId Id, messageIds []Id, stretches func(ctx context.Context) ([]*evsErasedStretch, error)) ([]*mailDepositWalk, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
+	deposits := func() []*mailIngestTestDeposit {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Clone(self.standing[depositorId])
+	}()
 	walks := []*mailDepositWalk{}
-	for _, deposit := range self.standing[depositorId] {
+	for _, deposit := range deposits {
 		if !slices.Contains(messageIds, deposit.id) {
 			continue
 		}
-		versions := []*EvsHistoryVersion{}
-		for index, slotId := range append(slices.Clone(deposit.olderSlotIds), deposit.slotId) {
-			versions = append(versions, &EvsHistoryVersion{
-				Version: uint64(index) + 1, Created: index == 0, State: "kept", SlotIds: []Id{slotId},
-				paddedSize: EvsPadme(uint64(len(deposit.plaintext))),
-			})
-		}
-		slices.Reverse(versions)
-		walks = append(walks, &mailDepositWalk{messageId: deposit.id, walk: &evsEraseWalk{
+		walk := &evsEraseWalk{
 			path: string(deposit.id[:]), pageVersionCount: 256, stretches: stretches,
 			read: func(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
-				return testMailHistoryPage("", versions, args)
+				return testMailHistoryPage("", self.versionsOf(deposit), args)
 			},
-		}})
+		}
+		if err := walk.begin(ctx); err != nil {
+			return nil, err
+		}
+		walks = append(walks, &mailDepositWalk{messageId: deposit.id, walk: walk})
 	}
 	return walks, nil
+}
+
+// A deposit's versions, newest first.
+func (self *mailIngestTestRepo) versionsOf(deposit *mailIngestTestDeposit) []*EvsHistoryVersion {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	versions := []*EvsHistoryVersion{}
+	for index, slotId := range append(slices.Clone(deposit.olderSlotIds), deposit.slotId) {
+		versions = append(versions, &EvsHistoryVersion{
+			Version: uint64(index) + 1, Created: index == 0, State: "kept", SlotIds: []Id{slotId},
+			paddedSize: EvsPadme(uint64(len(deposit.plaintext))),
+		})
+	}
+	slices.Reverse(versions)
+	return versions
+}
+
+// Its depositor writes a deposit again, count times, each under a slot of its own.
+func (self *mailEraseTestWorld) writeDepositAgain(deposit *mailIngestTestDeposit, count int) {
+	for range count {
+		slotId := NewId()
+		self.eraseStore.holdSlot(slotId)
+		func() {
+			self.repo.stateLock.Lock()
+			defer self.repo.stateLock.Unlock()
+			deposit.olderSlotIds, deposit.slotId = append(deposit.olderSlotIds, deposit.slotId), slotId
+		}()
+	}
 }
 
 // The slot keys of every version of path, as an eraser with nothing destroyed yet finds them.

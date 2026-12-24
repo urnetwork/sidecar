@@ -23,6 +23,9 @@
 //	         shows it complete, and stays rewriting where evs does not take it. A format-1 mailbox has no completion
 //	         ERASE, COMPLETION being format 2's flag (QD-1137), so there such an erasure reads done on this device
 //	         alone once its pass left nothing, its deposits' inventory taken again first (settleFormat1)
+//	left     where evs doesn't show a message's or a segment's oldest versions, what it shows goes and nothing says
+//	         complete: the erasure stays rewriting, its state gives the time of the try (MailErasure.Unreached), each
+//	         Resume tries again, and it holds up no other erasure
 //	wait     a part evs refuses 429, past the eraser's closure rate, its turn or its day's allowance, stops the
 //	         erasure there with the time to try again (retry_after_ms) and §11.13's estimate of its end: the rows
 //	         still listed stay openable to key holders until their part commits, and the bodies are gone already
@@ -194,6 +197,9 @@ type MailErasure struct {
 	IndexObjectsLeft int64
 	IndexBytesLeft   int64
 	Unproven         bool
+	// The last try that couldn't read the oldest versions of a message, a segment or an index file: a part is left that
+	// evs doesn't show, and no ERASE says complete. Zero where this call read all of them.
+	Unreached time.Time
 	// When evs takes the next part, from the 429's retry_after_ms. Zero unless waiting.
 	NextTry time.Time
 	// §11.13's bound on its end at the allowance's floor. Zero unless waiting.
@@ -204,7 +210,7 @@ type MailErasure struct {
 func (self *MailErasure) Event() *SidecarErasure {
 	return &SidecarErasure{
 		ErasureId: self.ErasureId, State: self.State, ObjectsLeft: int64(self.SegmentsLeft) + self.IndexObjectsLeft,
-		BytesLeft: self.BytesLeft + self.IndexBytesLeft, NextTry: self.NextTry, Finish: self.Finish,
+		BytesLeft: self.BytesLeft + self.IndexBytesLeft, Unreached: self.Unreached, NextTry: self.NextTry, Finish: self.Finish,
 	}
 }
 
@@ -572,7 +578,7 @@ func (self *MailEraser) beginAttempt(ctx context.Context, erasureId Id, month Ma
 		// the bodies are gone from evs; this device's copies go at its next Refresh or restart
 		self.log.Warningf("[mail]erase %s: the local purge failed: %v", self.repoId, err)
 	}
-	messages, complete, _, err = self.eraseLate(ctx, erasureId, messages, committed, index, complete, short)
+	late, err := self.eraseLate(ctx, erasureId, messages, committed, index, complete, short)
 	if self.waits(erasure, err) {
 		self.report(erasure)
 		return erasure, nil
@@ -580,11 +586,14 @@ func (self *MailEraser) beginAttempt(ctx context.Context, erasureId Id, month Ma
 	if err != nil {
 		return erasure, err
 	}
-	if complete {
+	if late.isComplete {
 		self.report(erasure)
 		return erasure, nil
 	}
-	err = self.parts(ctx, erasure, messages, index, IndexResumeEraser, nil)
+	if late.isUnreached {
+		self.noteUnreached(erasure)
+	}
+	err = self.parts(ctx, erasure, late.messages, index, IndexResumeEraser, nil)
 	self.report(erasure)
 	return erasure, err
 }
@@ -600,6 +609,11 @@ func (self *MailEraser) waits(erasure *MailErasure, err error) bool {
 		erasure.State = MailErasureRewriting
 	}
 	return refused
+}
+
+// Notes that this call couldn't read a path's oldest versions, so the erasure doesn't end with it.
+func (self *MailEraser) noteUnreached(erasure *MailErasure) {
+	erasure.State, erasure.Unreached = MailErasureRewriting, self.clock.Now()
 }
 
 // The CLOSUREs of the erasure whose replaced chain's keys aren't all among erasedKeys: no ERASE followed them.
@@ -633,16 +647,16 @@ func (self *MailEraser) parts(ctx context.Context, erasure *MailErasure, message
 		erasure.State = MailErasureRewriting
 		return err
 	}
-	mayComplete := true
+	mayComplete := erasure.Unreached.IsZero()
 	// whether the index's rewrite was asked to end the erasure, a completion ERASE included
 	indexEnds := false
 	if index != nil && mailErasureDocumented(messages) {
-		indexEnds = len(segments) == 0 && len(orphans) == 0
+		indexEnds = mayComplete && len(segments) == 0 && len(orphans) == 0
 		ended, err := self.indexParts(ctx, index, erasure, messages, segments, role, indexEnds)
 		if err != nil || ended {
 			return err
 		}
-		mayComplete = !erasure.Unproven
+		mayComplete = mayComplete && !erasure.Unproven && erasure.Unreached.IsZero()
 	}
 	// a CLOSURE no ERASE followed: its replaced chain's keys still stand
 	for index, closure := range orphans {
@@ -683,17 +697,24 @@ func (self *MailEraser) settleFormat1(ctx context.Context, erasure *MailErasure,
 		erasure.State = MailErasureRewriting
 		return err
 	}
-	walks, err := self.lateWalks(ctx, erasure.ErasureId, messages, committed, false, true)
+	walks, unreached, err := self.lateWalks(ctx, erasure.ErasureId, messages, committed, false, true)
 	if err != nil {
 		erasure.State = MailErasureRewriting
 		return err
 	}
 	if 0 < len(walks) {
-		if err := self.eraseWalks(ctx, erasure.ErasureId, messages, walks, committed, true); self.waits(erasure, err) {
+		isShort, err := self.eraseWalks(ctx, erasure.ErasureId, messages, walks, committed, !unreached)
+		if self.waits(erasure, err) {
 			return nil
-		} else if err != nil {
+		}
+		if err != nil {
 			return err
 		}
+		unreached = unreached || isShort
+	}
+	if unreached {
+		self.noteUnreached(erasure)
+		return nil
 	}
 	erasure.State = MailErasureDone
 	return nil
@@ -758,7 +779,7 @@ func mailErasureComplete(erasures []*EvsErasure, erasureId Id) bool {
 
 // Finishes every erasure of the repo no ERASE completed: see the file header's resume row. Each erasure it took up is
 // returned with where it stands; the first that waits or fails ends the call, since the next would meet the same
-// allowance. In a format-2 mailbox an erasure this device journaled and did not begin runs first, and an erasure
+// allowance, but one with a part left that evs doesn't show holds up none. In a format-2 mailbox an erasure this device journaled and did not begin runs first, and an erasure
 // another device began is taken up by the index's role rule (mail_erase_index.go), one not yet this device's left
 // rewriting with the time it becomes so.
 func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
@@ -787,9 +808,10 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 		return resumed, err
 	}
 	type standing struct {
-		complete bool
-		late     bool
-		messages []mailErasedMessage
+		complete  bool
+		late      bool
+		unreached bool
+		messages  []mailErasedMessage
 		// the keys its ERASEs destroyed
 		erasedKeys map[EvsErasedKey]bool
 		// the device whose ERASE began it
@@ -828,14 +850,21 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 			continue
 		}
 		erasure := &MailErasure{ErasureId: erasureId, MessageIds: mailErasedMessageIds(state.messages)}
-		state.messages, state.complete, state.late, err = self.eraseLate(ctx, erasureId, state.messages, committed, index, state.complete, !state.complete)
+		late, err := self.eraseLate(ctx, erasureId, state.messages, committed, index, state.complete, !state.complete)
 		if self.waits(erasure, err) {
 			self.report(erasure)
 			return append(resumed, erasure), nil
 		}
+		if err != nil && !state.complete {
+			// taken up, and not over
+			erasure.State = MailErasureRewriting
+			self.report(erasure)
+			return append(resumed, erasure), err
+		}
 		if err != nil {
 			return resumed, err
 		}
+		state.messages, state.complete, state.late, state.unreached = late.messages, late.isComplete, late.isLate, late.isUnreached
 	}
 	for _, erasureId := range order {
 		state := byId[erasureId]
@@ -850,9 +879,12 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 			self.report(erasure)
 			continue
 		}
+		if state.unreached {
+			self.noteUnreached(erasure)
+		}
 		err = self.parts(ctx, erasure, state.messages, index, self.resumeRole(state.eraserId), state.erasedKeys)
 		self.report(erasure)
-		if err != nil || erasure.State != MailErasureDone {
+		if err != nil || erasure.State != MailErasureDone && (erasure.Unreached.IsZero() || erasure.State == MailErasureWaiting) {
 			return resumed, err
 		}
 	}

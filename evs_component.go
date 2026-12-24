@@ -38,8 +38,11 @@
 package sidecar
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -554,4 +557,34 @@ func (self *EvsComponent) runPrefixRepair(ctx context.Context) {
 		}
 		self.client.passPrefixRepair(ctx)
 	}
+}
+
+// One erasure that isn't done, in its repo.
+type SidecarStandingErasure struct {
+	RepoId  Id
+	Erasure *SidecarErasure
+}
+
+// The erasures of the network's repos that this process ran or tried and that aren't done, as their last try left them,
+// by repo and erasure id: none after a restart until the first try.
+func (self *Sidecar) StandingErasures() []*SidecarStandingErasure {
+	client := self.EvsClient()
+	if client == nil {
+		return nil
+	}
+	standing := []*SidecarStandingErasure{}
+	func() {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		for repoId, erasures := range client.standingErasures {
+			for _, erasure := range erasures {
+				copied := *erasure
+				standing = append(standing, &SidecarStandingErasure{RepoId: repoId, Erasure: &copied})
+			}
+		}
+	}()
+	slices.SortFunc(standing, func(a *SidecarStandingErasure, b *SidecarStandingErasure) int {
+		return cmp.Or(bytes.Compare(a.RepoId[:], b.RepoId[:]), bytes.Compare(a.Erasure.ErasureId[:], b.Erasure.ErasureId[:]))
+	})
+	return standing
 }
