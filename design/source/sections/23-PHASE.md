@@ -371,7 +371,7 @@ No released version contains the sidecar core, so repairs to it come with this r
 
 **What the first release waits for, as the lead took it on 2026-12-24.** Beside what stands above:
 - models on the device (owner decision 1249), and the question before Quit while a cloud enclave is being made (owner decision 1260);
-- the same question at every way of signing out (owner decision 1250), and another person's storage kept from whoever is signed in (owner decision 1255);
+- the same question at every way of signing out (owner decision 1250), on a computer too (owner decision 1276), and another person's storage kept from whoever is signed in (owner decision 1255);
 - a failed scheduled run (owner decision 1256), and mail turned on again only by an Owner or an Admin (owner decision 1257);
 - keys from another log refused until the merge is built (owner decisions 1259, 1263), and storage charged for the reserve's 30 days alone (owner decision 1261);
 - the line that asks for an update (owner decision 1264), and a private vault whose making was cut off (owner decision 1267);
