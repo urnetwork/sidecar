@@ -112,6 +112,11 @@ type computeTeePostgresOperations struct {
 	settings *model.ComputeLedgerSettings
 }
 
+// The digest a network's request is claimed under.
+func (self computeTeeRequest) digest() [sha256.Size]byte {
+	return sha256.Sum256(append(self.networkId[:], self.requestId[:]...))
+}
+
 // The same primary and ledger settings for hold, recovery and settlement.
 func newComputeTeeOperations(engine *ComputeEngine, db operator.Db, install *ComputeTeeInstallation) *computeTeePostgresOperations {
 	settings := install.Ledger
@@ -158,7 +163,7 @@ func (self *computeTeePostgresOperations) consumeAndHold(ctx context.Context, pi
 	}
 	terms := pick.terms
 	r := terms.request
-	digest := sha256.Sum256(append(r.networkId[:], r.requestId[:]...))
+	digest := r.digest()
 	lookupId := sidecar.NewId()
 	var grant computeTeeGrant
 	err = model.ComputeTeeClaim(ctx, self.db, row.NonceDigest, row.AdmissionDigest, digest, lookupId, self.now,
@@ -243,6 +248,19 @@ func (self *computeTeePostgresOperations) record(ctx context.Context, op compute
 		return false, err
 	}
 	return model.ComputeTeeDecide(ctx, self.db, op.opKey, operation, decision, outcome.release)
+}
+
+// The released row keeps a digest of the request and its own key, which no request has.
+func (self *computeTeePostgresOperations) reopen(ctx context.Context, op computeTeeOperation, outcome computeTeeOutcome) error {
+	if !outcome.release {
+		return errComputeTeePending
+	}
+	decision, err := outcome.encode()
+	if err != nil {
+		return err
+	}
+	request := op.grant.pick.terms.request.digest()
+	return model.ComputeTeeReopen(ctx, self.db, op.opKey, decision, request, sha256.Sum256(append(request[:], op.opKey[:]...)))
 }
 
 // Confirm the durable decision before replaying a release.

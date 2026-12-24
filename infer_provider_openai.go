@@ -204,6 +204,9 @@ type inferOpenAiJsonSchema struct {
 // What the stream carries beyond its deltas: the usage block, asked for though engy sends it unasked.
 type inferOpenAiStreamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
+	// The usage so far on every chunk, which Chutes' serving engines take (vLLM's and SGLang's own option): the running
+	// token count a stream without sequence numbers is checked by. False sends none.
+	ContinuousUsageStats bool `json:"continuous_usage_stats,omitempty"`
 }
 
 // engy's routing object (§4.4: "calls carry provider.zdr").
