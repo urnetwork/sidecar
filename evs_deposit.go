@@ -8,7 +8,8 @@
 //	          verifies, it covers holders_shrunk_at and every holder expiry the depositor knows, now is before its
 //	          drop_not_after_ms, and it is not below the depositor's pin for the repo, which it raises; else ErrGkmWait,
 //	          and the depositor waits for a newer rotation: it asks again after DropKeyWait, at most DropKeyWaitCount
-//	          times, before the caller gets ErrGkmWait. A depositor holds no path, manifest or fek key
+//	          times, before the caller gets ErrGkmWait. The record's writer waits for none (record_evs.go). A
+//	          depositor holds no path, manifest or fek key
 //	seal      one random object key per deposit, which a slot the deposit push introduces holds HPKE-XWing to the drop
 //	          key (EvsWrapDepositKey); K_dep from it seals the record headers, the entry's sealed fields and the push's
 //	          metadata in manifest's place (EVS-FORMAT.md's deposits); the body goes under the object key, one
@@ -348,14 +349,21 @@ func (self *EvsRepo) depositBody(ctx context.Context, args *EvsDepositArgs, body
 	}
 }
 
+// The newest drop key the depositor rule takes and that has not lapsed, asked once: ErrGkmWait while a newer rotation is
+// still to come.
+func (self *EvsRepo) newestDropKey(ctx context.Context) (*GkmDropKey, error) {
+	dropKey, err := self.client.args.Gkm.DropKey(ctx, self.repoId)
+	if err == nil && !self.client.clock.Now().Before(dropKey.NotAfter) {
+		return nil, fmt.Errorf("%w: the drop key lapsed", ErrGkmWait)
+	}
+	return dropKey, err
+}
+
 // The newest drop key the depositor rule takes and that has not lapsed, asked again after DropKeyWait while gkm
 // answers ErrGkmWait, at most DropKeyWaitCount times (see the file header's drop key row).
 func (self *EvsRepo) waitDropKey(ctx context.Context) (*GkmDropKey, error) {
 	for waits := 0; ; waits += 1 {
-		dropKey, err := self.client.args.Gkm.DropKey(ctx, self.repoId)
-		if err == nil && !self.client.clock.Now().Before(dropKey.NotAfter) {
-			err = fmt.Errorf("%w: the drop key lapsed", ErrGkmWait)
-		}
+		dropKey, err := self.newestDropKey(ctx)
 		if err == nil || !errors.Is(err, ErrGkmWait) || self.client.settings.DropKeyWaitCount <= waits {
 			return dropKey, err
 		}
