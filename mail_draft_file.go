@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // The files a person attaches to a message they are writing (DESIGN-UI.md B12), kept with its draft (mail_draft.go) and
 // sent with it (mail_send.go):
