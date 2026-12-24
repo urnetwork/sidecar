@@ -168,8 +168,8 @@ func TestStoreRemovalReturnedToPendingIsGivenUp(t *testing.T) {
 	if waits.namedAgain(ConfigIndexer{At: 7}) || !waits.namedAgain(ConfigIndexer{At: 8}) {
 		t.Fatalf("a removal that named its device at 7 keeps %d", waits.StoreNamedAt)
 	}
-	if err := engine.giveUpRemoval(migration.MigrationId); err != nil {
-		t.Fatal(err)
+	if running, err := engine.giveUpRemoval(migration.MigrationId); err != nil || running {
+		t.Fatalf("a removal that waits is given up, running %t, %v", running, err)
 	}
 	moves, err := engine.Get(migration.MigrationId)
 	if err != nil || moves.State != SidecarMigrationPending || moves.removesStore() || moves.Reason != SidecarMigrationStoreMoved ||
@@ -248,14 +248,16 @@ func TestStoreRemovalKeepsTheNonceOfItsNaming(t *testing.T) {
 
 // A pass over the removals recorded on the device that keeps the store: one whose start named the device itself stands,
 // whether or not a stop left the place unrecorded. Once a person names the device, one that began goes on as an ordinary
-// move, and one that no one started goes, the ordinary move of the store in its place.
+// move, and one that no one started goes, the ordinary move of the store in its place. One that runs by then stands until
+// its own last step reads the log, with no second move beside it.
 func TestStoreRemovalStandsUnderItsOwnNamingAlone(t *testing.T) {
 	for _, c := range []struct {
-		name          string
-		begun, person bool
+		name                   string
+		begun, person, running bool
 	}{
 		{name: "its own naming", begun: true},
 		{name: "a person's once it began", begun: true, person: true},
+		{name: "a person's while it runs", begun: true, person: true, running: true},
 		{name: "a person's before anyone started it", person: true},
 	} {
 		func() {
@@ -284,6 +286,13 @@ func TestStoreRemovalStandsUnderItsOwnNamingAlone(t *testing.T) {
 			if err := engine.save(migration); err != nil {
 				t.Fatal(err)
 			}
+			if c.running {
+				release, err := engine.claimRun(migration.MigrationId)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			}
 			standing, err := device.sidecar.proposeStoreTake(t.Context(), engine, device.sidecar.currentIdentity(), held, true, net.log.State())
 			if err != nil || standing == nil {
 				t.Fatalf("what stands is %+v, %v", standing, err)
@@ -292,7 +301,7 @@ func TestStoreRemovalStandsUnderItsOwnNamingAlone(t *testing.T) {
 			if err != nil || len(recorded) != 1 {
 				t.Fatalf("%d moves are recorded, %v", len(recorded), err)
 			}
-			if recorded[0].removesStore() == c.person || (recorded[0].MigrationId == migration.MigrationId) != c.begun {
+			if recorded[0].removesStore() != (!c.person || c.running) || (recorded[0].MigrationId == migration.MigrationId) != c.begun {
 				t.Errorf("recorded is %+v", recorded[0])
 			}
 		}()

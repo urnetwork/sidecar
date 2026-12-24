@@ -226,8 +226,11 @@ func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identi
 		indexer, named := state.StoreIndexer()
 		here := named && indexer.SidecarId == identity.SidecarId
 		if here && migration.namedAgain(indexer) {
-			if err := engine.giveUpRemoval(migration.MigrationId); err != nil {
+			if running, err := engine.giveUpRemoval(migration.MigrationId); err != nil {
 				return nil, err
+			} else if running {
+				// the run itself gives it up at its last step, and no second move of the store stands beside it
+				standing = migration
 			}
 			continue
 		}
@@ -247,7 +250,7 @@ func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identi
 		if leaves := storageRemovalNamed(self.storageRemovalLeaves(state, identity.SidecarId), migration.Leaves); !slices.EqualFunc(leaves, migration.Leaves, func(a *SidecarMigrationLeave, b *SidecarMigrationLeave) bool {
 			return *a == *b
 		}) {
-			if err := engine.refreshRemoval(migration.MigrationId, leaves); err != nil {
+			if _, err := engine.refreshRemoval(migration.MigrationId, leaves); err != nil {
 				return nil, err
 			}
 		}
@@ -256,7 +259,7 @@ func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identi
 }
 
 // Has a pending removal name the devices it leaves now, for the person who has not started it.
-func (self *StorageMigrationEngine) refreshRemoval(migrationId Id, leaves []*SidecarMigrationLeave) error {
+func (self *StorageMigrationEngine) refreshRemoval(migrationId Id, leaves []*SidecarMigrationLeave) (bool, error) {
 	return self.changeRemoval(migrationId, func(migration *SidecarMigration) bool {
 		migration.Leaves = leaves
 		return migration.State == SidecarMigrationPending
@@ -264,7 +267,7 @@ func (self *StorageMigrationEngine) refreshRemoval(migrationId Id, leaves []*Sid
 }
 
 // Has a started removal given up go on as an ordinary move to this device; one that moves nothing has ended.
-func (self *StorageMigrationEngine) giveUpRemoval(migrationId Id) error {
+func (self *StorageMigrationEngine) giveUpRemoval(migrationId Id) (bool, error) {
 	return self.changeRemoval(migrationId, func(migration *SidecarMigration) bool {
 		if migration.removesStoreHere() {
 			migration.State, migration.Error = SidecarMigrationDone, ""
@@ -274,19 +277,19 @@ func (self *StorageMigrationEngine) giveUpRemoval(migrationId Id) error {
 	})
 }
 
-// Saves what change makes of a removal no run has claimed, where it says so.
-func (self *StorageMigrationEngine) changeRemoval(migrationId Id, change func(migration *SidecarMigration) bool) error {
+// Saves what change makes of a removal no run has claimed, where it says so, and answers whether one has.
+func (self *StorageMigrationEngine) changeRemoval(migrationId Id, change func(migration *SidecarMigration) bool) (bool, error) {
 	release, err := self.claimRun(migrationId)
 	if err != nil {
 		// it runs now, and its own last step reads the log
-		return nil
+		return true, nil
 	}
 	defer release()
 	migration, err := self.Get(migrationId)
 	if err != nil || !migration.removesStore() || migration.State == SidecarMigrationDone || !change(migration) {
-		return err
+		return false, err
 	}
-	return self.save(migration)
+	return false, self.save(migration)
 }
 
 // This device's follower, its client caught up with the log's holder, and the state it verified there.
