@@ -415,6 +415,12 @@ type SidecarIdentityRecord struct {
 	// A page of the sidecar's stored bindings, newest first, at most 64 a page
 	// (plan-CORE-client-to-sidecar-lookup); empty from a client_id lookup.
 	Bindings [][]byte
+	// The name the device gave itself, untrusted text; empty for none, from a client_id lookup, and for a device of
+	// another network, whose answer leaves it out.
+	DeviceName string
+	// Whether every client bound to the sidecar is gone, as a holder's reaps ask (§7.9's tick row): false from an api
+	// that does not say it, for a sidecar with no binding and from a client_id lookup.
+	ClientsGone bool
 }
 
 // GET /sidecar/identity's answer, for both lookups.
@@ -426,6 +432,8 @@ type sidecarIdentityReply struct {
 	Status            string   `json:"status"`
 	Binding           []byte   `json:"binding"`
 	Bindings          [][]byte `json:"bindings"`
+	DeviceName        string   `json:"device_name,omitempty"`
+	ClientsGone       bool     `json:"clients_gone,omitempty"`
 }
 
 // GET /sidecar/identity/<sidecar_id> (§5.15): a sidecar of the caller's own network, or of one
@@ -534,6 +542,8 @@ func sidecarIdentityRecordOf(route string, sidecarId Id, reply *sidecarIdentityR
 		Status:            reply.Status,
 		Binding:           reply.Binding,
 		Bindings:          reply.Bindings,
+		DeviceName:        reply.DeviceName,
+		ClientsGone:       reply.ClientsGone,
 	}, nil
 }
 

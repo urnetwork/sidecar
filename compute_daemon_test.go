@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -224,10 +225,10 @@ func TestDaemonComputeStorageWarningNeedsPersonalControl(t *testing.T) {
 	}
 }
 
-// One request line of method in mode, its params, confirmed as asked.
+// One request line of method in mode from the test's own process, its params, confirmed as asked.
 func (self *testComputeDaemonWorld) call(t *testing.T, mode string, method string, params any, confirmed bool) *daemonRpcResponse {
 	t.Helper()
-	return self.callFromPeer(t, mode, 0, method, params, confirmed)
+	return self.callFromPeer(t, mode, os.Getpid(), method, params, confirmed)
 }
 
 // Send a call with the peer PID that the daemon obtained from the socket.

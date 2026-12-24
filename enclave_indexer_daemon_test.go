@@ -172,6 +172,11 @@ func TestEnclaveIndexerBootHealth(t *testing.T) {
 	require(false, false)
 	world.running.storage.limits.limits = &QuotaLimits{Tier: storageTierCommunity}
 	require(false, false)
+	// Pro without a compute plan keeps its own storage as Community does, and this guest holds no store of it
+	world.running.storage.limits.limits = &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}
+	require(false, false)
+	world.running.storage.limits.limits = &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: -1}}
+	require(true, true)
 	world.running.storage.limits.limits = &QuotaLimits{Tier: "pro"}
 	require(true, true)
 	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{

@@ -154,6 +154,65 @@ func TestProgramImportTreeDigest(t *testing.T) {
 	}
 }
 
+// §43.5. Two names clash when Unicode's full case folding (golang.org/x/text/cases) makes them one, as a volume that
+// ignores case reads them. The core's other folds each give another answer to some line here: git_path.go's drops
+// marks, attest_policy_production_deny.go's joins the full-width letters with the plain ones, and strings.ToLower and
+// EqualFold leave ß apart from ss.
+func TestProgramImportTreeNamesThatClash(t *testing.T) {
+	settings := DefaultProgramSettings()
+	for _, names := range []struct {
+		first   string
+		second  string
+		clashes bool
+	}{
+		{first: "I", second: "i", clashes: true},
+		// Turkish: the dotted capital folds to i and a dot above, and the dotless i to itself
+		{first: "\u0130", second: "i"},
+		{first: "\u0130", second: "I"},
+		{first: "\u0130", second: "i\u0307", clashes: true},
+		{first: "\u0131", second: "i"},
+		{first: "\u0131", second: "I"},
+		// sharp s, small and capital, and the long s
+		{first: "stra\u00dfe", second: "strasse", clashes: true},
+		{first: "stra\u00dfe", second: "STRASSE", clashes: true},
+		{first: "stra\u1e9ee", second: "stra\u00dfe", clashes: true},
+		{first: "\u017f", second: "S", clashes: true},
+		{first: "stra\u00dfe", second: "strase"},
+		// marks, in a letter of its own and combining where there is none
+		{first: "\u00c9", second: "\u00e9", clashes: true},
+		{first: "\u00e9", second: "e"},
+		{first: "X\u0302", second: "x\u0302", clashes: true},
+		{first: "x\u0302", second: "x"},
+		{first: "x\u0302", second: "x\u0301"},
+		// full-width letters fold among themselves only
+		{first: "\uff21", second: "\uff41", clashes: true},
+		{first: "\uff21", second: "A"},
+		{first: "\uff41", second: "a"},
+		// one letter against two, and a letter with two small forms
+		{first: "\ufb01", second: "FI", clashes: true},
+		{first: "\u03a3", second: "\u03c2", clashes: true},
+		{first: "\u03c3", second: "\u03c2", clashes: true},
+	} {
+		for _, members := range [][]string{
+			{names.first + ".md", names.second + ".md"},
+			{names.second + ".md", names.first + ".md"},
+			{names.first + "/a", names.second + "/b"},
+		} {
+			tree, err := settings.readImportTree(testImportZip(t, members, 0644), "")
+			if names.clashes && !errors.Is(err, ErrProgramImportTree) {
+				t.Errorf("%+q are both taken: %v", members, err)
+			}
+			if !names.clashes && (err != nil || len(tree) != 2) {
+				t.Errorf("%+q are refused: %v", members, err)
+			}
+		}
+	}
+	// a name written with a mark of its own where a letter has it is refused before any comparison
+	if _, err := settings.readImportTree(testImportZip(t, []string{"e\u0301.md"}, 0644), ""); !errors.Is(err, ErrProgramImportTree) {
+		t.Errorf("a decomposed name is taken: %v", err)
+	}
+}
+
 // Depot aliases, unsafe members, path traversal and compressed and expanded limits all fail closed.
 func TestProgramImportTreeRefusals(t *testing.T) {
 	settings := DefaultProgramSettings()

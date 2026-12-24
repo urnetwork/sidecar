@@ -459,7 +459,7 @@ type EnclaveView struct {
 	Role            EnclaveRole            `protobuf:"varint,9,opt,name=role,proto3,enum=urnetwork.sidecar.EnclaveRole" json:"role,omitempty"`
 	BootstrapSha256 []byte                 `protobuf:"bytes,10,opt,name=bootstrap_sha256,json=bootstrapSha256,proto3" json:"bootstrap_sha256,omitempty"` // the newest incarnation's
 	Unreachable     bool                   `protobuf:"varint,11,opt,name=unreachable,proto3" json:"unreachable,omitempty"`                               // silent to the orchestrator for 5 minutes (§11.11's Lost), still running
-	Failure         string                 `protobuf:"bytes,12,opt,name=failure,proto3" json:"failure,omitempty"`                                        // a failed incarnation's reason code, for its card
+	Failure         string                 `protobuf:"bytes,12,opt,name=failure,proto3" json:"failure,omitempty"`                                        // why it ended unasked: lost (its machine), balance (it ran out)
 	SetupHost       string                 `protobuf:"bytes,13,opt,name=setup_host,json=setupHost,proto3" json:"setup_host,omitempty"`                   // setup over SSH: the address CreateVm reported (§4.6), while it is set up
 	SetupPort       uint32                 `protobuf:"varint,14,opt,name=setup_port,json=setupPort,proto3" json:"setup_port,omitempty"`
 	CreatedMs       int64                  `protobuf:"varint,15,opt,name=created_ms,json=createdMs,proto3" json:"created_ms,omitempty"`

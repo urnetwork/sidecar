@@ -80,7 +80,7 @@ func (self *HumanInput) bash(ctx context.Context, host HumanEnclaveHost, enclave
 		return nil, ErrHumanInputEnclave
 	}
 	if len(found) > 0 && self == nil {
-		return nil, ErrHumanInputUnavailable
+		return nil, ErrHumanInputNotHere
 	}
 	session, err := host.Begin(ctx, request, enclave)
 	if err != nil || session == nil {

@@ -234,6 +234,31 @@ ur id rm <name> [--network=<net>]
   record, its repo's admin, adds or removes anyone.
 - `ls` names an address whose creator's grant is gone as one no receiver takes, since a record outlives no grant.
 
+## ur memory (DESIGN-COMPUTE §31.12)
+
+```
+ur memory ls [--older] [--json] [--network=<net>]
+                                               what your agents wrote down for the next ones, newest first
+ur memory delete <note> [--network=<net>]      deletes one, asked on /dev/tty
+ur memory clear [--network=<net>]              deletes every one, asked on /dev/tty
+ur memory (on | off) [--network=<net>]         whether agents may write new ones
+```
+
+- The Memory page's own daemon method answers it, to the person alone. A note written since the list was read makes a
+  change refuse. `ur memory note` stays an agent's own command.
+- Where a removed device wrote much, `ur` may not have read the notes from before it. `ls` then ends with "Older notes
+  weren't read yet: ur memory ls --older shows them.", and `--older` reads on until it finds them. No agent is given
+  them, and `delete` and `clear` don't reach them.
+
+## ur account
+
+```
+ur account                                     the ur.io pages for what only ur.io does
+```
+
+- `ur account` prints addresses and opens nothing: profile, sessions, API keys, the sites that charge you, and deleting
+  the account. The server takes these only from a person's own sign-in, which `ur` never holds.
+
 ## ur mail (§15.6, §15.15)
 
 ```text
@@ -243,6 +268,30 @@ ur mail status [--network=<net>]    the network's mail status, this device's rec
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
+ur mail address add <name> [--json] [--network=<net>]
+                                    <name>@<net>.<root>, with mail turned on first where it is off
+ur mail address ls [--json] [--network=<net>]
+ur mail address rm <name> [--network=<net>]
+                                    removes an address, asked on /dev/tty
+ur mail ls [<place>] [--folder=<folder>] [--limit=<n>] [--cursor=<cursor>] [--json] [--network=<net>]
+                                    a folder's messages, newest first: of every address and category, or of one
+ur mail unread [--json] [--network=<net>]
+                                    the unread messages of each address and category
+ur mail read <message> [--json] [--network=<net>]
+                                    one message, by the id ls and search name
+ur mail save <message> [<file>]... [--into=<folder>] [--network=<net>]
+                                    the files it carries, or those named, into a folder
+ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]
+                                    recent mail, or all of it
+ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
+             [--file=<path>] [--network=<net>]
+ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]
+ur mail delete <message>... [--undo] [--network=<net>]
+                                    into Trash, or out of it
+ur mail block <message> [--unsubscribe] [--network=<net>]
+                                    refuses mail from the sender of one message
+ur mail blocked [--json] [--network=<net>]
+ur mail unblock <sender> [--network=<net>]
 ```
 
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
@@ -252,12 +301,48 @@ ur mail place [--network=<net>]     where this device's mail is on a Community n
 - The sender line says whether this device sends the member's internet mail (§14), and where it does not, why: a gate
   it does not pass, such as being no prover host or mail enabled on another device alone, or the error its
   composition answered. A daemon from before the line prints none.
+- The `internet:` line, only while the network can't mail the internet, says from when it can (§21.7, §14.7): a network
+  7 days old, its mail on for 24 hours, and an account with a verified email address or phone number or a payment. The
+  time is the api's; an older api gives none, and the line then states the rule. A send that is refused for this prints
+  the same line. Mail inside the network always goes out.
 - `recipients rm` asks on /dev/tty first, never through MCP: mail from `<alias>` to `<recipient>` then waits on a
   person again. The design names the command and no arguments, so the pair is this file's.
 - `place` prints one line: this device's own store; the receiver it is paired with, read through it, or offline since
   a time while it is away; or a receiver it is not paired with, with `ur pair add` or a store indexer to read the
   mail. The receiver shows as a short sidecar id, since the CLI has no api session to resolve its name. The design
   names no command for it (D-MAIL-19 asks only that the place be shown), so the command is this file's.
+- `address` is `ur id`'s create, ls and rm where a person looks for them. `add` prints the address alone on stdout, and on
+  stderr what mail from outside still waits for. An address that waits for an approval is not printed.
+- Where no `ur` runs, a mail command starts one and says so; where none starts, it says that no mail arrives and that
+  senders try again later.
+- `ur mail --help` shows examples. Any command can have them (`urCommand.examples`).
+- The commands for messages are this file's too (owner decision 1148: a person who has only `ur` can do what the apps
+  do). They call the daemon methods a desktop app calls, so what a person may read, send or block is decided there.
+- `<place>` with an @ is one address; any other is a category, by the label `ur burner ls` shows. `--folder` takes
+  inbox, sent, spam, trash, archive or all.
+- What a message says is its sender's. No control, escape sequence or bidi override of it reaches the terminal, in
+  `--json` too, where they stand as `\u` escapes. `read` prints what `ur` itself says above the first empty line and the
+  message's text below it.
+- `read` at a terminal marks the message read, as opening it in an app does. Into a pipe or with `--json` it doesn't.
+- The daemon refuses the messages' commands to an agent. `read` alone then asks the agent's own tool, which gives what its
+  rules allow.
+- `save` prints the path of each file it wrote. A `<file>` is its name, or its number in the message. It writes over
+  nothing: a name that is taken gets a number, as in `lease (2).pdf`. Only the person may read a saved file, `ur` opens
+  none, and it says which can run code or is another kind of file than its name says.
+- `save` marks each file as one from the internet, as the apps do, so that Windows and macOS warn before it opens. Where
+  the disk keeps no such mark, the file stays and `ur` says so.
+- `search` is `ur search` held to mail. It withholds sign-in mail by the person's own switch, as `ur search` does.
+- `send` and `reply` take the text from `--file`, or from stdin, typed or piped. They ask on /dev/tty, naming everybody
+  who gets it. Mail to an address outside the network waits for an approval; `ur` waits with it, the message goes out
+  once it is given, and Ctrl-C takes it back. A recipient that got nothing makes the command exit 1. A message to the
+  internet that no computer has sent yet is shown as not sent.
+- `reply` goes to the message's Reply-To, else to its sender, from the address it arrived at, quotes it and names it and
+  the messages before it (In-Reply-To, References), so that the answer lands in the same conversation. Where the
+  Reply-To isn't the sender's own address, the question names both first: "The sender is X, but asks for answers at Y."
+  Mail to a category can't be answered: an answer from another address would tell its sender who the person is.
+- `delete` asks nothing, since `--undo` takes it back, but like every change it needs a terminal.
+- `block` asks on /dev/tty. If the card of the sender changes before the answer, nobody is blocked. The apps' review of
+  many senders at once has no command.
 
 ## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
 
@@ -281,6 +366,18 @@ ur uninstall <harness> --gateway        take out only the local gateway's settin
   (QD-1658).
 - `--project` goes with the plain form alone; docopt refuses it beside `--gateway`. `ur --instance=<i> uninstall`
   takes the instance as `ur install` does.
+- An install that stopped before its end, killed or on a full disk, is put back first. `ur install` writes what each
+  file was before it writes any of them, under `<state>/harness/installs`, 0600 in a 0700 folder, and deletes that once
+  its seal is on disk. `ur uninstall` lists the files, asks `Put this back?`, and makes each as it was, with its mode; a
+  link stays a link. A file changed since stays, and is named. The grant that a stopped `--gateway` install made is
+  revoked; until ur can be reached it stays named. The daemon's unit goes in after the files. With nothing else
+  installed that is all; otherwise the removal goes on.
+- A second `ur install` lists the same and asks `Put this back, then go on with the install?`, whichever harness it is
+  for. Without a terminal it stops, with `--yes` too, and names `ur uninstall <harness> --yes`, which puts it back.
+  Below an agent's program neither command does (decision 1171). `ur doctor` names the files, never what they hold.
+- A record that does not read stops both commands for its own harness and project alone. They name the file and say to
+  update ur, where a newer one wrote it, or to check the files and delete it. Of a project whose folder is gone only
+  the record goes.
 - This release removes a Codex user install whole, one whose first write ur recorded. Another harness, a project
   install, an install made before ur recorded its first writes, and an install that holds the gateway (the refusal
   names `ur uninstall <harness> --gateway` to run first) are refused by name with nothing written, until the
@@ -406,6 +503,26 @@ ur support report <code> [--network=<net>]
 - `report <code>` names a code as `component.code` (`support.message_given_up`); the sidecar fills the rest from the
   registry and this device's support log, which must hold the code: severity, occurrences in FB's buckets, the day it
   first did, and ur's version, OS and architecture, never text.
+
+## ur repo (§11.11, "A new repository")
+
+A person's own git repositories in URnetwork, by name (owner decision 1176). The apps' Storage page has the same two.
+
+```text
+ur repo create <name> [--team] [--json] [--network=<net>]
+                                        makes one, and prints its address, the line that clones it and the two that
+                                        send a repository the person has already
+ur repo ls [--json] [--network=<net>]   each by name: its address, what holds of it and when it was made
+```
+
+- Typing `create` is the person's yes, so it asks nothing. An agent's program is refused.
+- The same name again finishes a repository whose making was cut short, and says `finished`; it never makes a second.
+  A name that is taken is refused with the address of the repository that has it.
+- `--team` shows it in the team's directory, where teammates can ask for access. It gives nobody access.
+- `ls` says which one isn't finished and on which device it is being made, which ones this device can only read or
+  can't open, and which the team sees. One without a name shows its id.
+- The address and the folder name to clone into are the daemon's. An address holds the repository's id, never its
+  name.
 
 ## ur jj (DESIGN-COMPUTE.md §52.3)
 

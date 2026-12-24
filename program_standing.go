@@ -274,6 +274,8 @@ type ProgramStanding struct {
 	program    ProgramSettings
 	actions    ProgramActionSettings
 	budgets    BudgetSettings
+	// ProgramStore's
+	saver *Sidecar
 	// kind 29's Lookup's registration on its Sidecar, nil for none
 	unregister func()
 }
@@ -356,6 +358,7 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 		return sidecar.ProgramReviewers(ctx, program, entryId)
 	}
 	standing.schedules.app = sidecar
+	standing.saver = sidecar
 	standing.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramSchedule, standing.Lookup)
 	return standing, nil
 }
@@ -375,6 +378,7 @@ func (self *ProgramStanding) open() (*SidecarRecord, *ProgramStore, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	store.saver = self.saver
 	return record, store, nil
 }
 
@@ -382,14 +386,6 @@ func (self *ProgramStanding) open() (*SidecarRecord, *ProgramStore, error) {
 func (self *ProgramStanding) logReadFailure(approvalId Id, err error) error {
 	self.supportLog.Event(SupportLogCodeProgramsStandingReadFailed, SupportLogFieldRequest(approvalId.Bytes()))
 	return err
-}
-
-// Kind 29's title: the daemon's words around the person's name for the program.
-func programStandingTitle(approval *ProgramStandingApproval) string {
-	if approval.Schedule.Name == "" {
-		return "Schedule a program"
-	}
-	return "Schedule program " + approval.Schedule.Name
 }
 
 // Kind 29's action at version 5 (QD-1675): tool program.schedule, its target the program's id, its title and lines
@@ -427,10 +423,6 @@ func NewProgramShareAction(share *ProgramShareApproval, settings *ProgramActionS
 	if err != nil {
 		return nil, err
 	}
-	title := "Share a program"
-	if share.Name != "" {
-		title = "Share program " + share.Name
-	}
 	digest := sha256.Sum256(body)
 	return NewCanonicalAction(&protocol.CanonicalAction{
 		Kind:    uint32(SidecarActionProgramShare),
@@ -438,7 +430,7 @@ func NewProgramShareAction(share *ProgramShareApproval, settings *ProgramActionS
 		DeviceAction: &protocol.DeviceActionFields{
 			Tool:       ProgramShareTool,
 			Target:     share.ProgramId.String(),
-			Title:      title,
+			Title:      programShareTitle(share),
 			Lines:      share.Lines(),
 			Body:       body,
 			BodySha256: digest[:],
@@ -526,6 +518,12 @@ func programStandingScopeOf(scope *ProgramStandingScope, settings *ProgramAction
 	written.MailRecipients = programStandingSortedSet(written.MailRecipients)
 	written.MailDomains = programStandingSortedSet(written.MailDomains)
 	written.FetchHosts = programStandingSortedSet(written.FetchHosts)
+	for _, name := range scope.GitRepositories {
+		if err := programActionGitRepository(name); err != nil {
+			return written, err
+		}
+	}
+	written.GitRepositories = programStandingSortedSet(scope.GitRepositories)
 	for _, calendar := range scope.Calendars {
 		if calendar == nil {
 			return written, fmt.Errorf("%w: an empty calendar", ErrProgramActionInvalid)
@@ -852,9 +850,10 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 	refs, err := func() ([]*RecordEntryRef, error) {
 		record.programWriteLock.Lock()
 		defer record.programWriteLock.Unlock()
-		vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+		auth, device := record.writer.auth(), record.writer.sidecarId
+		vaultId, ok := recordProgramVault(auth, device)
 		if !ok {
-			return nil, self.logReadFailure(approvalId, ErrProgramVaultUnavailable)
+			return nil, self.logReadFailure(approvalId, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable))
 		}
 		catalog, err := programScheduleVersions(ctx, record, vaultId)
 		if err != nil {
@@ -1075,9 +1074,10 @@ func (self *ProgramStanding) lookup(ctx context.Context, canonical []byte, effec
 	if err != nil {
 		return nil, err
 	}
-	vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+	auth, device := record.writer.auth(), record.writer.sidecarId
+	vaultId, ok := recordProgramVault(auth, device)
 	if !ok {
-		return nil, ErrProgramVaultUnavailable
+		return nil, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
 	}
 	catalog, err := programScheduleVersions(ctx, record, vaultId)
 	if err != nil {
@@ -1388,14 +1388,7 @@ func ProgramStandingWidens(approved *ProgramStandingApproval, proposed *ProgramS
 	}
 	for _, agent := range proposed.Agents {
 		if !slices.ContainsFunc(approved.Agents, func(held *ProgramStandingAgent) bool { return *held == *agent }) {
-			line := fmt.Sprintf("agent %s with model %s, label %s", agent.Name, agent.Model, agent.Label)
-			if agent.DisclosureId != "" {
-				line += fmt.Sprintf(", acknowledging disclosure %s version %d", agent.DisclosureId, agent.DisclosureVersion)
-			}
-			if review := agent.Reviewer.line(); review != "" {
-				line += ". " + review
-			}
-			widens = append(widens, line)
+			widens = append(widens, agent.widening())
 		}
 	}
 	for _, tool := range proposed.Tools {
@@ -1433,6 +1426,11 @@ func ProgramStandingWidens(approved *ProgramStandingApproval, proposed *ProgramS
 	for _, host := range proposed.Scope.FetchHosts {
 		if !approved.CoversFetchHost(host) {
 			widens = append(widens, "fetch from "+host)
+		}
+	}
+	for _, name := range proposed.Scope.GitRepositories {
+		if !approved.CoversGitRepository(name) {
+			widens = append(widens, "git repository "+name)
 		}
 	}
 	if approved.RunBudget.Amount < proposed.RunBudget.Amount {

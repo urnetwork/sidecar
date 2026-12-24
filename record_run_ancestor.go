@@ -12,6 +12,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 // Every run file that reads, for the binder's index; a file that does not read is passed over, and reads tainted by
@@ -76,6 +77,48 @@ func taintAncestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable
 	})
 }
 
+// TaintAncestorRuns for a caller whose ancestors were read before, though its process has ended since: whoever holds
+// them by their start times taints no other process's runs.
+func (self *Sidecar) taintProcessRuns(ctx context.Context, processes []runProcess) error {
+	runs, err := self.Runs()
+	if err != nil {
+		return err
+	}
+	return processRunsOn(ctx, runs, processes, func(runId Id) error {
+		return runs.Taint(ctx, runId, RunTaintUntrustedData)
+	})
+}
+
+// MarkAncestorRuns for the same.
+func (self *Sidecar) markProcessRuns(ctx context.Context, processes []runProcess, mark string) error {
+	runs, err := self.Runs()
+	if err != nil {
+		return err
+	}
+	return processRunsOn(ctx, runs, processes, func(runId Id) error {
+		return runs.Mark(ctx, runId, mark)
+	})
+}
+
+// Whether a run is known whose harness is one of processes, whether one of those is tainted, and whether one carries the
+// limited_use mark: what a push from below it says of itself. All three where the runs do not read.
+func (self *Sidecar) processRunsProvenance(ctx context.Context, processes []runProcess) (known bool, tainted bool, limitedUse bool) {
+	runs, err := self.Runs()
+	if err != nil {
+		return true, true, true
+	}
+	runIds, err := runs.processRuns(ctx, processes)
+	if err != nil {
+		return true, true, true
+	}
+	for _, runId := range runIds {
+		marks, err := runs.Marks(runId)
+		tainted = tainted || runs.Tainted(runId)
+		limitedUse = limitedUse || err != nil || slices.Contains(marks, RunMarkLimitedUse)
+	}
+	return 0 < len(runIds), tainted, limitedUse
+}
+
 // Applies apply to every run of runs whose harness process is an ancestor of pid in table, joining what fails;
 // ErrProcessUnknown where pid does not read, and ErrProcessAncestryUntold where the programs above it do not.
 func ancestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int, apply func(runId Id) error) error {
@@ -84,12 +127,22 @@ func ancestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable, ing
 		// a run may be above what reads, and the caller is given nothing that had to taint it
 		return err
 	}
+	return processRunsOn(ctx, runs, ancestorRunProcesses(ancestors), apply)
+}
+
+// The ancestors a run file can name, by pid and start time.
+func ancestorRunProcesses(ancestors []*ProcessInfo) []runProcess {
 	processes := []runProcess{}
 	for _, ancestor := range ancestors {
 		if ancestor.Identity.Known() {
 			processes = append(processes, runProcess{processId: ancestor.Identity.Pid, startMillis: ancestor.Identity.StartMillis})
 		}
 	}
+	return processes
+}
+
+// Applies apply to every run of runs whose harness is one of processes, joining what fails.
+func processRunsOn(ctx context.Context, runs *RunStore, processes []runProcess, apply func(runId Id) error) error {
 	runIds, err := runs.processRuns(ctx, processes)
 	if err != nil {
 		return err

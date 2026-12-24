@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // ServiceHost.Authenticator: how an engine learns who a bearer token names, without importing
 // server/session. The error, Principal and Authenticator are operator-core's (owner decision 251).

@@ -22,11 +22,12 @@
 //	program_schedule_review {program, schedule}: kind 29's sheet (ProgramStanding.Review), held here by a review id
 //	program_schedule        {review}: files kind 29 (ProgramStanding.File); until a person approves it on an
 //	                        approval-capable device the answer is pending with the approval's id and the review stays held
-//	program_share_review    {program, history?, goal?}: kind 28's sheet (ProgramShares.Review), the devices that will
+//	program_share_review    {program, history?, goal?, audience?}: kind 28's sheet (ProgramShares.Review), the devices that will
 //	                        serve it named as the page knows them (below)
 //	program_share           {review}: files kind 28 (ProgramShares.Share), pending until a person approves it, then
 //	                        the frozen .agentx in the member's vault and the link
 //	program_unshare         {share}: revokes one share (ProgramShares.Unshare)
+//	program_share_narrow    {share}: shares it with the network's members alone from now on (ProgramShares.Narrow)
 //	program_unshare_all     {program}: revokes every share of the program (ProgramShares.UnshareAll)
 //	program_status          {program?}: the program's v1 status object (ProgramList.Status), or with no program every
 //	                        program's (ProgramList.Statuses): the JSON the sdk's Programs().Status and ur daemon's
@@ -109,6 +110,7 @@ const (
 	ProgramPageOpShare          = "program_share"
 	ProgramPageOpUnshare        = "program_unshare"
 	ProgramPageOpUnshareAll     = "program_unshare_all"
+	ProgramPageOpShareNarrow    = "program_share_narrow"
 	ProgramPageOpStatus         = "program_status"
 	ProgramPageOpSubscribe      = "program_subscribe"
 	ProgramPageOpUnsubscribe    = "program_unsubscribe"
@@ -204,6 +206,7 @@ type ProgramPageSharer interface {
 	Share(ctx context.Context, reviewId string, confirmed bool) (*ProgramShareResult, error)
 	Unshare(ctx context.Context, shareId string, confirmed bool) (*ProgramUnshareResult, error)
 	UnshareAll(ctx context.Context, programId Id, confirmed bool) (*ProgramUnshareResult, error)
+	Narrow(ctx context.Context, shareId string, confirmed bool) (*ProgramShareNarrowResult, error)
 }
 
 // The member's devices in the current store as the page sees them, and the page Worker's own id.
@@ -379,7 +382,7 @@ func ProgramPageOperation(op string) bool {
 	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpFavorite,
 		ProgramPageOpExportReview, ProgramPageOpExport, ProgramPageOpImportReview, ProgramPageOpImport,
 		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
-		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll,
+		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll, ProgramPageOpShareNarrow,
 		ProgramPageOpStatus, ProgramPageOpSubscribe, ProgramPageOpUnsubscribe:
 		return true
 	}
@@ -401,10 +404,11 @@ var programPageFields = map[string][]string{
 	ProgramPageOpTrust:          {"program", "version"},
 	ProgramPageOpScheduleReview: {"program", "schedule"},
 	ProgramPageOpSchedule:       {"review"},
-	ProgramPageOpShareReview:    {"program", "history", "goal"},
+	ProgramPageOpShareReview:    {"program", "history", "goal", "audience"},
 	ProgramPageOpShare:          {"review"},
 	ProgramPageOpUnshare:        {"share"},
 	ProgramPageOpUnshareAll:     {"program"},
+	ProgramPageOpShareNarrow:    {"share"},
 	ProgramPageOpStatus:         {"program"},
 	ProgramPageOpSubscribe:      {"subscription", "program"},
 	ProgramPageOpUnsubscribe:    {"subscription"},
@@ -426,6 +430,7 @@ type programPageRequest struct {
 	Version   string                      `json:"version,omitempty"`
 	Schedule  *ProgramPageScheduleRequest `json:"schedule,omitempty"`
 	Goal      string                      `json:"goal,omitempty"`
+	Audience  string                      `json:"audience,omitempty"`
 	Share     string                      `json:"share,omitempty"`
 	// The page's own id for a status subscription.
 	Subscription string `json:"subscription,omitempty"`
@@ -723,6 +728,10 @@ func programPageRefusal(err error) *programPageReply {
 		{err: ErrProgramShareScope, code: programPageCodeRefused, reason: "share_scope"},
 		{err: errAgentxRefused, code: programPageCodeRefused, reason: ProgramPageReasonAgentxRefused},
 		{err: ErrProgramPageClosed, code: programPageCodeUnavailable},
+		{err: ErrRecordVaultNotReady, code: programPageCodeUnavailable, reason: RecordVaultWaitingNotReady},
+		{err: ErrRecordVaultOtherDevice, code: programPageCodeUnavailable, reason: RecordVaultWaitingOtherDevice},
+		{err: ErrRecordVaultKeyWaiting, code: programPageCodeUnavailable, reason: RecordVaultWaitingKey},
+		{err: ErrRecordVaultKeyNoDevice, code: programPageCodeUnavailable, reason: RecordVaultWaitingKeyNoDevice},
 		{err: ErrProgramVaultUnavailable, code: programPageCodeUnavailable},
 		{err: ErrMemberTeamScopeRefused, code: programPageCodeUnavailable},
 		{err: ErrComputeComponentUnavailable, code: programPageCodeUnavailable},
@@ -855,7 +864,7 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			return nil, err
 		}
 		// never ur daemon's review: the sheet's servers are the devices known to run one, never this page
-		return shares.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: request.Goal, History: request.History}, true)
+		return shares.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: request.Goal, History: request.History, Audience: request.Audience}, true)
 	case ProgramPageOpShare:
 		if request.Review == "" {
 			return nil, fmt.Errorf("%w: review is required", errProgramPageRequest)
@@ -884,6 +893,15 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			return nil, err
 		}
 		return shares.UnshareAll(ctx, id, true)
+	case ProgramPageOpShareNarrow:
+		if request.Share == "" {
+			return nil, fmt.Errorf("%w: share is required", errProgramPageRequest)
+		}
+		shares, err := self.sharer()
+		if err != nil {
+			return nil, err
+		}
+		return shares.Narrow(ctx, request.Share, true)
 	case ProgramPageOpStatus:
 		return self.status(ctx, request)
 	case ProgramPageOpSubscribe:

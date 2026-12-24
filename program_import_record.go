@@ -121,6 +121,6 @@ func (self *ProgramStore) saveNewImport(ctx context.Context, state *ProgramImpor
 	}
 	// Check the complete member vault, the write journal and absence of
 	// a predecessor. Its receipt is local until the stream is pushed.
-	_, err = self.putProgramVersion(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+	_, err = self.putProgramVersion(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
 	return err
 }

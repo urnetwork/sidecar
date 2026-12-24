@@ -98,7 +98,7 @@ func (self *FakeSmtpGate) SetCommunityLimits(limits *sidecar.QuotaLimits) {
 		self.communityLimits = nil
 		return
 	}
-	self.communityLimits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: limits.Enforced}
+	self.communityLimits = cloneSmtpGateLimits(limits)
 }
 
 // How many loads of the network a miss has asked for.
@@ -183,5 +183,12 @@ func (self *FakeSmtpGate) CommunityLimits() (*sidecar.QuotaLimits, bool) {
 	if self.communityLimits == nil {
 		return nil, false
 	}
-	return &sidecar.QuotaLimits{Tier: self.communityLimits.Tier, Limits: maps.Clone(self.communityLimits.Limits), Enforced: self.communityLimits.Enforced}, true
+	return cloneSmtpGateLimits(self.communityLimits), true
+}
+
+// A caller's own copy.
+func cloneSmtpGateLimits(limits *sidecar.QuotaLimits) *sidecar.QuotaLimits {
+	return &sidecar.QuotaLimits{
+		Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: limits.Enforced, StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule,
+	}
 }

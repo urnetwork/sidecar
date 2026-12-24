@@ -80,7 +80,9 @@ type urDaemonClientsArgs struct {
 	// naming its instance. Empty writes hooks that refuse every push.
 	HookCommand     []string
 	HookEnvironment []string
-	Log             sidecar.Logger
+	// The daemon's presence prompt for a hosted Sidecar, nil where it can ask nobody (Daemon.PresencePrompt).
+	Presence func(running *sidecar.Sidecar) sidecar.SidecarPresenceCheck
+	Log      sidecar.Logger
 }
 
 // The hook command and environment ur daemon gives its mounts: executable git-hook, under instance.
@@ -313,8 +315,9 @@ func retireUrNetworkClientsForJoin(running *sidecar.Sidecar) {
 	clients.stateLock.Lock()
 	evs, api, removeEvs := clients.evs, clients.api, clients.removeEvs
 	clients.stateLock.Unlock()
-	sidecar.RetireStorageClientEndpoints(evs, api)
+	writes := sidecar.RetireStorageClientEndpoints(evs, api)
 	clients.storeLock.Unlock()
+	running.AwaitRetiredStorageWrites(writes)
 	if removeEvs != nil {
 		removeEvs()
 	}
@@ -637,6 +640,27 @@ func (self *urNetworkClients) groupHead(groupId sidecar.Id) (*protocol.GroupHead
 	return group.GroupHead(groupId)
 }
 
+// Files the statements of the network's repos as the apps do, for whoever asks: a call files as it was made, so an
+// agent's program files none (sidecar.DaemonStatementOrigin).
+func (self *urNetworkClients) statementPoster() sidecar.EvsFileStatementFunction {
+	return self.running.StatementPoster(&sidecar.StatementPosterArgs{
+		Config: func() *sidecar.ConfigClient {
+			follower := self.running.ConfigFollower()
+			if follower == nil {
+				return nil
+			}
+			return follower.Client()
+		},
+		Origin: sidecar.DaemonStatementOrigin,
+		Presence: func() sidecar.SidecarPresenceCheck {
+			if self.args == nil || self.args.Presence == nil {
+				return nil
+			}
+			return self.args.Presence(self.running)
+		},
+	})
+}
+
 // The network's EvsClient, built at the first call over the key client gkmHook gives, judging statements at
 // the follower's newest verified state (verifiedConfig), with its evs component on the Sidecar's generations and, where
 // the daemon gave a state directory and found a git, its local git tier. errUrNoKeyClient with the hook unset.
@@ -663,7 +687,7 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	args, err := self.running.EvsClientArgs(gkm, self.verifiedConfig, nil)
+	args, err := self.running.EvsClientArgs(gkm, self.verifiedConfig, self.statementPoster())
 	if err != nil {
 		return nil, err
 	}

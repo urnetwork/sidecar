@@ -197,6 +197,9 @@ type EvsClient struct {
 	epochs    *evsClientEpochs
 	// each repo's newest push time that a read verified (evs_push_time.go)
 	repoIdPushTimes map[Id]time.Time
+	// how far each index settings path was walked, an *indexSettingsWalks on the legs with an index
+	// (evs_index_settings_walk.go), nil until the first read
+	indexSettings any
 	// the receipt gate, nil for the default that refuses (evs_read.go)
 	preDecryptHook EvsPreDecryptFunction
 	// One private installer, including its last admitted call during retirement.

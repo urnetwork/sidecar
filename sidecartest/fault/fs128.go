@@ -4,7 +4,7 @@
 // T14) on T2, the desktop case: two devices of one Community network, each holding its own island, a real storage
 // service over sidecartest's FakeFs whose log the device reaches in process through its store handle
 // (sidecar.NewStorageInProcessStoreHandle, the island's handle.Log(), no token), and whose evs and gkm are the local
-// engines a daemon builds over the service's host (fs128Engines, as cli's urStorageEngines builds them), each call
+// engines a daemon builds over the service's host (fs128Engines, as storageengines builds them), each call
 // judged by the island's own authenticator over the island's own log (storage_auth.go):
 //
 //   - each island's first use posts its own Genesis and base 1 to its own service, and each log holds its own Genesis,
@@ -99,8 +99,8 @@ type fs128Revocations interface {
 	Check(ctx context.Context, principal *sidecar.Principal) error
 }
 
-// An island's evs and gkm, built over the host its service filled as a daemon builds a held store's (cli's
-// urStorageEngines): evsservice.NewLocalEvs on the local defaults with a local store's own routes,
+// An island's evs and gkm, built over the host its service filled as every device builds a held store's
+// (storageengines): evsservice.NewLocalEvs on the local defaults with a local store's own routes,
 // gkmservice.ShredGroup as its group shredding and dropverify.Verify as its format 2 drop verifier, and
 // gkmservice.NewLocalGkm over evs's verified gate cache, the store's authenticator the revocation reader of both. On a
 // schedule's clock, the Net's fake one, which moves only at a step's Advance, the gate neither polls nor backs off

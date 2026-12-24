@@ -33,7 +33,7 @@ func (self *testSkillTty) chooseSkill(ctx context.Context, cli *urCli, network s
 func TestUrImportSkillsConsole(t *testing.T) {
 	ctx := t.Context()
 	var imports, acknowledged, opens atomic.Int32
-	var changed, empty atomic.Bool
+	var changed, empty, unprovided atomic.Bool
 	skill := sidecar.ProgramFeaturedSkill{
 		Name: "superpowers", Category: "Engineering", Summary: "Review a change", Detail: "Synthetic description.\x1b[2J",
 		Repo: "obra/superpowers", Commit: strings.Repeat("a", 40), TreeSha256: strings.Repeat("00", 32), Harness: "claude",
@@ -61,6 +61,9 @@ func TestUrImportSkillsConsole(t *testing.T) {
 					}
 					other := skill
 					other.Name = "spec-kit"
+					if unprovided.Load() {
+						return []sidecar.ProgramImportCard{{Skill: skill}, {Skill: other}}, nil
+					}
 					return []sidecar.ProgramImportCard{{Skill: skill, PricePerHour: price}, {Skill: other, PricePerHour: price}}, nil
 				case sidecar.DaemonMethodComputeDisclosureList:
 					if call.Confirmed {
@@ -212,6 +215,18 @@ func TestUrImportSkillsConsole(t *testing.T) {
 		t.Fatal(imports.Load(), menu.message)
 	}
 	testFeaturedInstallRequest(t, started.socketPath, skill, &imports)
+	unprovided.Store(true)
+	var err error
+	if menu, err = openUrSkillConsole(ctx, view); err != nil {
+		t.Fatal(err)
+	}
+	if text := draw(); !strings.Contains(text, "superpowers · Engineering · Review a change") || strings.Contains(text, "/hour") {
+		t.Fatal("a price without a provider", text)
+	}
+	key(urHarnessKeyEnter, "")
+	if !strings.Contains(draw(), "This isn't available yet.") || menu.review != nil || imports.Load() != 2 {
+		t.Fatal("reviewed without a provider", draw())
+	}
 	empty.Store(true)
 	reopen()
 	if !strings.Contains(draw(), "no featured skills") || imports.Load() != 2 {

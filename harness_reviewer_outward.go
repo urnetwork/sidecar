@@ -104,7 +104,7 @@ func (self *harnessAgent) reviewPreview(request *HarnessAuthorizeRequest) (strin
 		plan := &mailSendPlan{fromAddress: parsed.Action.GetAlias(), recipients: parsed.Action.GetRecipients()}
 		check, err := mailSendAction(draft, plan, DefaultMailSendSettings())
 		if err != nil || !slices.Equal(check.Action.GetBodySha256(), parsed.Action.GetBodySha256()) ||
-			len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.Uses > 1 ||
+			len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.ReplySubject != "" || len(draft.References) != 0 || len(draft.Files) != 0 || draft.Uses > 1 ||
 			draft.From != plan.fromAddress || !slices.Equal(draft.To, plan.recipients) {
 			return "", ErrHarnessReviewBlocked
 		}

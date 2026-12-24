@@ -162,8 +162,18 @@ Stage: v1 (M6, M10)
 Stage: Later
 - **Deferred:** Scheduled, encrypted backups of a Community network's local stores to a folder the person picks, such as an external disk or a synced cloud-drive folder. This is the "Scheduled encrypted backup" option that owner decision 816 did not take (§11.13.1).
 - **Why:** The owner chose to say plainly where Community's data lives and to offer an export the person runs, with no automatic backups (owner decision 816's ninth answer).
-- **Launch instead:** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and the migration wizard restores it. Pro and Team keep hosted copies (§11.13.1).
+- **Launch instead:** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and the migration wizard is to restore it, which isn't built yet. Compute plans and Team keep hosted copies (§11.13.1).
 - **Lost:** If a Community store's holder is lost, only what its last export and other devices' caches hold survives.
 - **Dark in code:** Nothing is built. The export's sealed copy and manifest are what a schedule would write.
 - **Held:** Nothing: no task or track waits on it.
 - **To bring back:** An owner decision, then a schedule and a retention for exports, incremental by the store's objects, and a setting on the storage screen.
+
+### evs-export-withheld-logins: A mailbox's export past deleted logins
+Stage: Later
+- **Deferred:** An export of a mailbox that goes on where evs withholds a version that may have been a saved login, leaving out only what can't be told from one and counting it (§11.12, §15.8).
+- **Why:** A login that was moved out of `vault/` or copied is found by the file id and git oid in the version's sealed fields. evs withholds them with a dropped version that stood in its entry, so neither way below finds a copy, and a password written to a plain file can't be taken back.
+- **Launch instead:** The export stops before it writes anything, says why, and names what still works: Burner, the exports of other repos, and `ur storage export`, which copies sealed objects.
+- **Lost:** A mailbox with saved logins, and with the dropped history of a small file written since the first of them, has no plain export.
+- **Dark in code:** Nothing: `checkExportLogins` (evs_export_logins.go) is the stop.
+- **Held:** Nothing: no task or track waits on it.
+- **To bring back:** A way to tell copies. Leaving the withheld version out and counting it alone writes a moved login and every copy as mail. Reading the DROP's own signed list of paths as well finds the names one file went through once a drop follows renames, which it does not yet; it finds no copy, and no move made as a removal and a new file, which is how `ur` writes one today. A copy could be told if each signed change carried a digest of the content under a key of the repo, which evs would go on serving once it withholds the entry: a change of the format, and none for versions already written. Until then an export could count, for the person to look at, every file it can't clear.

@@ -523,6 +523,10 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	if state == nil {
 		return nil, ErrConfigWriterNotWriter
 	}
+	// before a kept plan too: a base over a state that a newer entry may have changed is signed by nobody
+	if fork := self.args.Client.Fork(); fork != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, fork)
+	}
 	if err := CheckConfigHeadWriter(state, self.args.SidecarId); err != nil {
 		if previous != nil {
 			// the head it pushed stands on the ref, and the next writer publishes what of it readers take
@@ -594,7 +598,7 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 			// publish catches up and plans again, as after api's 409
 			return fmt.Errorf("%w: the log moved past %d while the base was planned", ErrConfigTipMoved, state.n)
 		}
-		if fork := log.Fork(); fork != nil {
+		if fork := self.args.Client.Fork(); fork != nil {
 			return fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, fork)
 		}
 		// the ledger at the fold, which can stop it below a body this writer could not open
@@ -981,12 +985,14 @@ func (self *ConfigWriter) PendingHead() (uint64, time.Time) {
 	return self.pendingVersion, self.pendingSince
 }
 
+const configProjectionPublishRoute = "POST /network/config/projection"
+
 // POST /network/config/projection (§7.9's base row): a config writer's base with its rows, base 1's genesis and the
 // pushes that walk to its head. Answers the entry's (n, A_n): a new entry, or for a retry of a base api holds, that
 // entry. An ordinary 409 is ErrConfigTipMoved and a 403 is ErrConfigRefused. A moved Store's 409
 // remains a *SidecarApiError, so the writer does not retry it as a moved tip.
 func (self *SidecarApi) PostConfigProjection(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
-	route := "POST /network/config/projection"
+	route := configProjectionPublishRoute
 	if base == nil || len(base.SignedHeader) == 0 || len(base.Rows) == 0 {
 		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
 	}

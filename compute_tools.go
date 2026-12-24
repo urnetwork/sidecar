@@ -29,7 +29,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,8 +37,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The tools' descriptions, which the model reads: fixed by the build.
@@ -69,9 +66,6 @@ var (
 )
 
 var (
-	// compute_spend asked on a device that is not its person's consented one (Q-BAL-11).
-	ErrComputeSpendNotConsentedDevice = errors.New("compute_spend answers only on your person's own device: an untagged device of " +
-		"theirs, not an enclave, a CI runner, a server or a device a Delegation admitted")
 	// compute_budget_raise's arguments do not read.
 	errComputeBudgetRaiseToolArguments = errors.New("compute_budget_raise takes period (day, month or run), amount_usd above 0 to the " +
 		"cent, and optionally reason")
@@ -138,136 +132,6 @@ func (self *Sidecar) computeSpendOwner() *Sidecar {
 	return self
 }
 
-// One verified permission projection and the installed credential that owns it.
-type computeSpendPermission struct {
-	owner    *Sidecar
-	api      *SidecarApi
-	identity *SidecarIdentity
-	epoch    uint64
-
-	authority *ConfigAuthority
-	revision  uint64
-	state     *ConfigState
-	follower  *SidecarConfigFollower
-}
-
-// Captures the credential and the installed verified consent before client lookup.
-func (self *Sidecar) captureComputeSpendPermission() (*computeSpendPermission, error) {
-	if self == nil {
-		return nil, ErrComputeSpendNotConsentedDevice
-	}
-	identity, api := self.currentIdentity(), self.computeApi()
-	if identity == nil || api == nil {
-		return nil, ErrComputeSpendNotConsentedDevice
-	}
-	_, epoch := api.currentBearer()
-	self.authorities.stateLock.Lock()
-	authority, _ := self.authorities.authority.(*ConfigAuthority)
-	revision := self.authorities.changes
-	self.authorities.stateLock.Unlock()
-	if authority == nil || authority.client == nil {
-		return nil, ErrComputeSpendNotConsentedDevice
-	}
-	// Keep the managed slot even after Closed. The authority can outlive that state change
-	// during teardown. An owner with no managed follower can explicitly install a verified client.
-	follower, _ := self.configFollower.Load().(*SidecarConfigFollower)
-	state, _, ok := self.computeConfigHead()
-	if !ok || state == nil || state.NetworkId() != identity.NetworkId ||
-		!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
-		return nil, ErrComputeSpendNotConsentedDevice
-	}
-	row := state.SidecarRow(identity.SidecarId)
-	member, memberDevice := configRowMember(row)
-	if !memberDevice {
-		return nil, ErrComputeSpendNotConsentedDevice
-	}
-	acl, err := state.Acl()
-	if err != nil || !computeConsentedDeviceRow(row, acl.ConsentedFor(identity.SidecarId, member)) {
-		return nil, ErrComputeSpendNotConsentedDevice
-	}
-	permission := &computeSpendPermission{
-		owner: self, api: api, identity: identity, epoch: epoch,
-		authority: authority, revision: revision, state: state, follower: follower,
-	}
-	_, currentEpoch := api.currentBearer()
-	if !permission.current(self, api, self.currentIdentity(), currentEpoch, false) {
-		return nil, ErrComputeSpendNotConsentedDevice
-	}
-	return permission, nil
-}
-
-// Compares published state only. Checking the cached head and compiling its ACL happen before this check.
-func (self *computeSpendPermission) current(core *Sidecar, api *SidecarApi, identity *SidecarIdentity, epoch uint64, nonblocking bool) bool {
-	if self.owner != core || self.api != api || self.epoch != epoch || !computeSpendIdentityMatches(self.identity, identity) {
-		return false
-	}
-	client := self.authority.client
-	if client.ctx == nil || client.ctx.Err() != nil || client.State() != self.state {
-		return false
-	}
-	if nonblocking {
-		if !tryComputeSpendForkFree(client) {
-			return false
-		}
-	} else if client.Fork() != nil {
-		return false
-	}
-	if !lockComputeSpendState(&core.authorities.stateLock, nonblocking) {
-		return false
-	}
-	defer core.authorities.stateLock.Unlock()
-	if core.authorities.authority != self.authority || core.authorities.changes != self.revision {
-		return false
-	}
-	follower, _ := core.configFollower.Load().(*SidecarConfigFollower)
-	if follower != self.follower {
-		return false
-	}
-	if follower != nil {
-		// refuseGenesis marks its fork before delivering the alarm and before withdrawing Standing.
-		if !lockComputeSpendState(&follower.stateLock, nonblocking) {
-			return false
-		}
-		defer follower.stateLock.Unlock()
-		if follower.genesisRefused || follower.client != client || follower.ctx == nil || follower.ctx.Err() != nil ||
-			!lockComputeSpendState(&follower.state.stateLock, nonblocking) {
-			return false
-		}
-		defer follower.state.stateLock.Unlock()
-		if follower.state.value != SidecarConfigFollowerStanding {
-			return false
-		}
-	}
-	return client.State() == self.state && client.ctx.Err() == nil
-}
-
-// Tries once for a nonblocking check and waits for ordinary state reads.
-func lockComputeSpendState(lock *sync.Mutex, nonblocking bool) bool {
-	if nonblocking {
-		return lock.TryLock()
-	}
-	lock.Lock()
-	return true
-}
-
-// The same held forks and re-derivations as ConfigClient.Fork, with no wait in final admission.
-func tryComputeSpendForkFree(client *ConfigClient) bool {
-	for _, log := range []*ConfigLog{client.configLog.Load(), client.unconfirmed.Load()} {
-		if log == nil {
-			continue
-		}
-		if !log.stateLock.TryLock() {
-			return false
-		}
-		forked := log.fork != nil || log.rederive != nil
-		log.stateLock.Unlock()
-		if forked {
-			return false
-		}
-	}
-	return client.startFork.Load() == nil
-}
-
 // Whether this sidecar is its person's consented device (§9.10, Q-BAL-11; the route's ConsentedDevice): admitted
 // untagged under its member, neither an enclave incarnation, ephemeral nor Delegation-admitted, and consented for that
 // member in its newest verified config. false, with the reason, where no verified config is held yet.
@@ -285,18 +149,6 @@ func (self *Sidecar) ComputeConsentedDevice() (bool, error) {
 		return false, err
 	}
 	return computeConsentedDeviceRow(config.SidecarRow(identity.SidecarId), acl.Consented(identity.SidecarId)), nil
-}
-
-// Whether row is its person's consented device, consented what the config's ACL says of it: admitted, live and
-// unparked, under a member, untagged, neither an enclave incarnation, ephemeral nor Delegation-admitted, as the
-// routes' ComputeApiCaller.ConsentedDevice holds the caller (handler/compute_caller.go).
-func computeConsentedDeviceRow(row *bridge.SidecarRow, consented bool) bool {
-	if row == nil || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 || len(row.GetMemberId()) == 0 || 0 < len(row.GetTagIds()) ||
-		row.GetEphemeral() || 0 < len(row.GetDelegationId()) ||
-		row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE) != 0 {
-		return false
-	}
-	return consented
 }
 
 // CACL's view of agentId's budget on this Sidecar, nil until it registers.

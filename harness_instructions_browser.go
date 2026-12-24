@@ -1,7 +1,7 @@
 //go:build js && !ios_extension && !sidecar_http
 
-// The browser Harness reads standing instructions through the verified member
-// replica the page Worker opened for the signed-in identity.
+// The browser Harness reads and saves standing instructions through the verified
+// member replica the page Worker opened for the signed-in identity.
 
 package sidecar
 
@@ -95,7 +95,15 @@ func (self *Sidecar) harnessInstructionsReadBinding(ctx context.Context) (*harne
 	}, nil
 }
 
-// Browser replicas read memory. Only a native member device signs its edits.
-func (self *Sidecar) writeHarnessMemory(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-	return nil, ErrHarnessConfigRefused
+// Whoever runs ur.io's page could save what every agent follows, so the person's presence key confirms it.
+const harnessSavesInBrowser = true
+
+// Takes the open replica as the owner of one save: the approvals settings' scope, whose identity, config pin, follower
+// and authority are the read's, checked again before and after each signature and at each send.
+func (self *Sidecar) harnessInstructionsOwner() (*harnessInstructionsOwner, error) {
+	scope, err := self.safetyApprovalScope()
+	if err != nil {
+		return nil, err
+	}
+	return &harnessInstructionsOwner{scope: scope, check: self.checkSafetyApprovalScope}, nil
 }

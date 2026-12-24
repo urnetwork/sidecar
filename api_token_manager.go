@@ -8,11 +8,11 @@
 //
 // A confirmed rejection, a 401 or a 200 whose error object holds a code other than restore_required, ends the
 // generation, never the sidecar: the owner moves to Unenrolled with identity, keys and admission kept, as §18.5 maps
-// it, session_revoked to session_ended, a child's to parent_lost (plan-CORE-parent-lost-signal), else refused, and a
-// token whose exp passed with no refresh to expired. Only a verified SidecarRevoke means Revoked, which is not this
-// file's to decide. restore_required, after a Postgres restore, is no rejection: the owner re-posts the newest
-// binding and each component's registrations, and the manager refreshes again (§19.10). Network errors and anything
-// else retry after the schedule's jitter.
+// it, session_revoked to session_ended, network_deleted to its own, a child's to parent_lost
+// (plan-CORE-parent-lost-signal), else refused, and a token whose exp passed with no refresh to expired. Only a
+// verified SidecarRevoke means Revoked, which is not this file's to decide. restore_required, after a Postgres
+// restore, is no rejection: the owner re-posts the newest binding and each component's registrations, and the manager
+// refreshes again (§19.10). Network errors and anything else retry after the schedule's jitter.
 //
 // A refresh request is level-triggered, a counter in a MonitorValue, so one made while a refresh is in flight is
 // honored when it returns rather than dropped with an edge nobody was waiting on. Every wait is on the sidecar's
@@ -312,6 +312,8 @@ func (self *sidecarTokenManager) refusedReason(apiErr *SidecarApiError) SidecarS
 	switch {
 	case apiErr.Code == SidecarApiCodeSessionRevoked:
 		return SidecarReasonSessionEnded
+	case apiErr.Code == SidecarApiCodeNetworkDeleted:
+		return SidecarReasonNetworkDeleted
 	case self.args.Child:
 		return SidecarReasonParentLost
 	}

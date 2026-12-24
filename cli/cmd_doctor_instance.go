@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -285,6 +286,8 @@ func urDoctorIdentity(status *urStatusReply) []urDoctorFinding {
 	}
 	for _, network := range status.Networks {
 		switch {
+		case network.Reason == string(sidecar.SidecarReasonNetworkDeleted):
+			findings = append(findings, urDoctorFailure("This network's account was deleted. Run ur erase to erase what this computer keeps of it."))
 		case network.Reason == "keystore_lost" || network.Reason == "parent_lost" || network.State == "unenrolled":
 			findings = append(findings, urDoctorFailure("This network needs enrollment. Run ur setup."))
 		case network.State == "locked" || network.Reason == "locked" || status.State == "locked":
@@ -292,6 +295,14 @@ func urDoctorIdentity(status *urStatusReply) []urDoctorFinding {
 		case network.SidecarId == nil:
 			findings = append(findings, urDoctorFailure("Sign in with ur login."))
 		}
+	}
+	policyIgnored := []string{}
+	for _, network := range status.Networks {
+		policyIgnored = append(policyIgnored, network.PolicyIgnored...)
+	}
+	if slices.Sort(policyIgnored); 0 < len(policyIgnored) {
+		findings = append(findings, urDoctorNote("This ur ignores parts of the list of trusted compute providers that it can't read: "+
+			strings.Join(slices.Compact(policyIgnored), ", ")+". What they offer isn't available here. Run ur update."))
 	}
 	for _, store := range status.CredentialStores {
 		findings = append(findings, urDoctorFailure("Update the "+store+" holding a readable network credential."))

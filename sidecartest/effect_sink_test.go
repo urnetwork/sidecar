@@ -31,6 +31,10 @@ func (self *sinkTestLog) FileRequest(request *sidecar.StoredApprovalRequest) (*s
 	return &sidecar.RecordEntryRef{LogId: sidecar.NewId(), EntryId: sidecar.NewId()}, nil
 }
 
+func (self *sinkTestLog) FileWithdrawal(request *sidecar.StoredApprovalRequest, storedSigned []byte) (*sidecar.RecordEntryRef, error) {
+	return &sidecar.RecordEntryRef{LogId: sidecar.NewId(), EntryId: sidecar.NewId()}, nil
+}
+
 func (self *sinkTestLog) Decision(ctx context.Context, approvalId sidecar.Id) (*sidecar.StoredApprovalDecision, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

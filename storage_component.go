@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The Sidecar's storage component (§5.4's Storage paragraph, Start and Stop; D-CORE-21's device half; owner decision
 // 816): added on every host (QD-1887), it learns the network's limits and so the device's storage mode, and where the
@@ -384,10 +384,18 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		Clock:            self.sidecar.clock,
 		Limits:           self.sidecar,
 		verifyPairedJoin: self.sidecar.verifyStoragePairedJoin,
+		HolderId: func() Id {
+			identity := self.sidecar.currentIdentity()
+			if identity == nil {
+				return Id{}
+			}
+			return identity.SidecarId
+		},
 		NetworkStore: func(state *ConfigState) bool {
 			return network
 		},
-		Log: self.sidecar.log,
+		ClientsGone: self.sidecar.sidecarClientsGone,
+		Log:         self.sidecar.log,
 	})
 	if err != nil {
 		return err

@@ -23,7 +23,8 @@
 //	          leave one network mailcfg, the first to land, and the other's member's scope's own, which is harmless
 //	admins    ERASE and CLOSURE pushes take repo:<id>:admin (§11.8, §11.12), so each consented device of the owner
 //	          that is not read_only files RepoAdmin{add} for itself once it holds the repo's key (§8.8), and any of
-//	          them erases whether or not the device that created the mailbox survives. A read_only device, a parked
+//	          them erases whether or not the device that created the mailbox survives. It does so once in the
+//	          mailbox's life (repo_admin_filed.go), so one whose RepoAdmin was removed stays out. A read_only device, a parked
 //	          one, an EvsShare subject, the audit reader and a deposit-only sidecar file nothing, and never erase
 //	mail key  the network mail key is the admin mailbox's drop key (§15.8; D-KEYS-17): its repo is the mailbox the
 //	          admin@ record names, which §14.8 seals reports to
@@ -85,9 +86,15 @@ type MailReposArgs struct {
 	Gkm GkmClient
 	// This sidecar.
 	SidecarId Id
+	// The mail component's sealed directory, for the mailbox this device filed itself as an admin of
+	// (repo_admin_filed.go). Nil remembers it for the process alone.
+	Store SidecarStore
 	// Nil logs nothing.
 	Log Logger
 }
+
+// The file of the mail component's store that names the mailbox this device was or is an admin of.
+const mailboxAdminFileName = "mailbox-admin"
 
 // The repos mail lives in. See the file header. Safe for concurrent use.
 type MailRepos struct {
@@ -97,6 +104,7 @@ type MailRepos struct {
 	mailIndexerTag func(*AclState) (Id, bool)
 	gkm            GkmClient
 	sidecarId      Id
+	admin          *repoAdminFiled
 	log            Logger
 
 	// held for one creation at a time, across its calls; never taken with stateLock held
@@ -108,7 +116,7 @@ type MailRepos struct {
 	createdMailboxIds     map[Id]Id
 	createdMailConfig     *Id
 	createdScopeConfigIds map[Id]Id
-	// repos this process filed its own RepoAdmin for, which the state may not show yet
+	// mailboxes this device was or is an admin of, by the rows, the store or this process's own RepoAdmin
 	adminFiledRepoIds map[Id]bool
 }
 
@@ -126,6 +134,10 @@ func newMailRepos(evs mailReposEvs, args *MailReposArgs) *MailRepos {
 	if log == nil {
 		log = NewNoopLogger()
 	}
+	var admin *repoAdminFiled
+	if args.Store != nil {
+		admin = &repoAdminFiled{store: args.Store, name: mailboxAdminFileName, sidecarId: args.SidecarId}
+	}
 	return &MailRepos{
 		evs:                   evs,
 		state:                 args.State,
@@ -133,6 +145,7 @@ func newMailRepos(evs mailReposEvs, args *MailReposArgs) *MailRepos {
 		mailIndexerTag:        args.MailIndexerTag,
 		gkm:                   args.Gkm,
 		sidecarId:             args.SidecarId,
+		admin:                 admin,
 		log:                   log,
 		createToken:           make(chan struct{}, 1),
 		createdMailboxIds:     map[Id]Id{},
@@ -302,6 +315,21 @@ func (self *MailRepos) holdsKey(ctx context.Context, repoId Id) (bool, error) {
 		return false, err
 	}
 	return key != nil, nil
+}
+
+// Nil where this device holds a key of the repo. ErrMailConfigUnseated only where gkm answered that it was given none:
+// a gkm that can't be reached says nothing of the key, and answers its own error.
+func (self *MailRepos) keyStands(ctx context.Context, repoId Id) error {
+	if self.gkm == nil {
+		return ErrMailConfigUnseated
+	}
+	key, err := self.gkm.CurrentRepoKey(ctx, repoId)
+	switch {
+	case errors.Is(err, ErrGkmKeyMissing) || err == nil && key == nil:
+		return ErrMailConfigUnseated
+	default:
+		return err
+	}
 }
 
 // Whether this device created repo: its sidecar signed the earliest standing admin row, its own.
@@ -501,9 +529,9 @@ func (self *MailRepos) EnsureScopeMailConfig(ctx context.Context, memberId Id) (
 }
 
 // Files RepoAdmin{add} for this device in a member's mailbox once it is seated (§8.8, §15.7), so erasure never
-// waits on the device that created it. It answers whether a statement was filed: none for a device that is already
+// waits on the device that created it. It answers whether a statement was filed: none for a device that is or once was
 // an admin, holds no key of the repo yet, is no consented device of the owner or is read_only, and none for a repo
-// that is no mailbox.
+// that is no mailbox. A device whose RepoAdmin was removed stays out until another admin adds it.
 func (self *MailRepos) EnsureRepoAdmin(ctx context.Context, repoId Id) (bool, error) {
 	state, err := self.verifiedState()
 	if err != nil {
@@ -521,12 +549,6 @@ func (self *MailRepos) EnsureRepoAdmin(ctx context.Context, repoId Id) (bool, er
 	if err != nil || !self.consentedWriter(state, ownerMemberId) {
 		return false, nil
 	}
-	for _, admin := range repo.GetAdmins() {
-		// a removed row of this device's, which the rows keep a while (QD-743), makes it no admin
-		if adminId, err := IdFromBytes(admin.GetSidecarId()); err == nil && adminId == self.sidecarId && AclRepoAdminStands(admin) {
-			return false, nil
-		}
-	}
 	filed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -534,6 +556,19 @@ func (self *MailRepos) EnsureRepoAdmin(ctx context.Context, repoId Id) (bool, er
 	}()
 	if filed {
 		return false, nil
+	}
+	if self.admin != nil {
+		mailboxId, err := self.admin.read()
+		if err != nil {
+			return false, err
+		}
+		if mailboxId == repoId {
+			self.noteAdmin(repoId)
+			return false, nil
+		}
+	}
+	if repoAdminNamed(repo, self.sidecarId) {
+		return false, self.keepAdmin(repoId)
 	}
 	keyed, err := self.holdsKey(ctx, repoId)
 	if err != nil || !keyed {
@@ -546,10 +581,24 @@ func (self *MailRepos) EnsureRepoAdmin(ctx context.Context, repoId Id) (bool, er
 	if err := self.fileStatement(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, admin); err != nil {
 		return false, fmt.Errorf("mail repos: RepoAdmin: %w", err)
 	}
+	return true, self.keepAdmin(repoId)
+}
+
+// Keeps repoId as the mailbox this device is or was an admin of.
+func (self *MailRepos) keepAdmin(repoId Id) error {
+	if self.admin != nil {
+		if err := self.admin.keep(repoId); err != nil {
+			return fmt.Errorf("mail repos: the mailbox's admin: %w", err)
+		}
+	}
+	self.noteAdmin(repoId)
+	return nil
+}
+
+func (self *MailRepos) noteAdmin(repoId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.adminFiledRepoIds[repoId] = true
-	return true, nil
 }
 
 // The repo whose drop key is the network mail key (§15.8; D-KEYS-17): the mailbox the admin@ record of config's

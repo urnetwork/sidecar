@@ -47,6 +47,12 @@ type DaemonMailOnApprovalSendParams struct {
 	Bcc     []string `json:"bcc,omitempty"`
 	Subject string   `json:"subject,omitempty"`
 	Text    string   `json:"text,omitempty"`
+	// A reply's thread, and the files attached to the draft draft_id, as mail.send's (DaemonMailDraftParams).
+	InReplyTo    string           `json:"in_reply_to,omitempty"`
+	References   []string         `json:"references,omitempty"`
+	ReplySubject string           `json:"reply_subject,omitempty"`
+	DraftId      *Id              `json:"draft_id,omitempty"`
+	Files        []*MailDraftFile `json:"files,omitempty"`
 }
 
 // mail.on_approval.address's params.

@@ -27,6 +27,12 @@ func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {}
 // Browser enrollment is through the owner's signed-in handoff.
 func (self *MemberReplica) installRecovery(group *GkmGroupClient) {}
 
+// This leg links no bootstrap (sidecar_config_bootstrap.go), so nothing here starts a network.
+const sidecarBootstraps = false
+
+// Nor does it say where a device stands that waits to be let in (identity_waiting.go).
+func (self *Sidecar) tellWaiting() {}
+
 // Browser children read the signed genesis their network serves. Only the native
 // standalone owner's follower can publish a candidate when the log is empty.
 func (self *SidecarConfigFollower) trustFirstOwnerGenesis(_ context.Context, source *storageFirstUse, served []byte, readErr error) error {
@@ -37,6 +43,6 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(_ context.Context, sou
 }
 
 // HTTP members only read the record. The bound receipt and erasure readers share the follower’s authority.
-func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord) (func(), error) {
+func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *ConfigClient, evs *EvsClient) (func(), error) {
 	return nil, nil
 }

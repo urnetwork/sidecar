@@ -478,7 +478,7 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 		pending := staged.items
 		for sendCount := 0; 0 < len(pending); sendCount += 1 {
 			if client.settings.RotateStageSendCount <= sendCount {
-				return fmt.Errorf("%w: gkm gave no answer for %d deliveries", ErrGkmUnavailable, len(pending))
+				return fmt.Errorf("%w: a batch of %d deliveries %w", ErrGkmUnavailable, len(pending), errAnswerLost)
 			}
 			var reply *protocol.GkmWrapBatchReply
 			var err error
@@ -748,9 +748,13 @@ const (
 
 // The deliverer's row of the late delivery: nil, with no error, when this device may not hand the newest generation
 // on: it holds none with its key, or it poisoned it, or it is not standing, is read_only, or is neither a holder nor
-// covered at its state. ErrGkmAuthAhead while its state is below gen/<g>'s pin (R2).
+// covered at its state, or while a fork stops the log behind its state. ErrGkmAuthAhead while its state is below
+// gen/<g>'s pin (R2).
 func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 	client := self.client
+	if client.authForked() {
+		return nil, nil
+	}
 	state, err := client.currentState()
 	if err != nil {
 		return nil, err
@@ -940,7 +944,7 @@ func (self *gkmGroupManager) deliverLateOnceInFlow(ctx context.Context, late *gk
 			return 0, &GkmError{Status: int(result.GetStatus())}
 		}
 	}
-	return 0, fmt.Errorf("%w: gkm gave no answer for a late delivery", ErrGkmUnavailable)
+	return 0, fmt.Errorf("%w: a late delivery %w", ErrGkmUnavailable, errAnswerLost)
 }
 
 // §10.6's late wraps at a sync, the KeyDelivery resync's answer (KEYS-M2-20): what the asks this device's lost

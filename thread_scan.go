@@ -155,8 +155,11 @@ type ThreadScanArgs struct {
 	// The person's default branch for it (Settings › Agents), "" for the remote's HEAD, then main, then master.
 	DefaultBranch string
 	// Tips of threads filed before whose branch may be gone: how each stands now (ThreadScanResult.Tips).
-	Tips     []EvsGitOid
-	Settings *ThreadSettings
+	Tips []EvsGitOid
+	// For a repository whose folder is about to go: when that folder was made, in unix seconds, 0 where that isn't known.
+	// It asks for ThreadScanResult.AloneCount.
+	AloneSince *int64
+	Settings   *ThreadSettings
 }
 
 // How a tip stands now.
@@ -196,6 +199,10 @@ type ThreadScanResult struct {
 	Worktrees map[string]bool
 	// How each of ThreadScanArgs.Tips stands.
 	Tips map[EvsGitOid]ThreadTipState
+	// How many commits go with the repository's folder (ThreadScanArgs.AloneSince; threadScan.alone). Findings leaves
+	// some of them out: a repository without a remote has nothing to push, a branch with a history of its own is no
+	// thread, and a tag names what stands on no branch. What is merged into another branch counts by that one.
+	AloneCount int
 	// The repository could not be read: Findings holds one unreadable thread and nothing closes on this scan.
 	Unverified error
 }
@@ -223,6 +230,15 @@ type threadScan struct {
 	visited  int
 }
 
+// A scan of the repository in fileSystem that has read nothing.
+func newThreadScan(ctx context.Context, settings *ThreadSettings, fileSystem *threadGitFileSystem) *threadScan {
+	return &threadScan{
+		ctx: ctx, settings: settings, scan: settings.Scan, fileSystem: fileSystem,
+		objects: newGitObjectStore(fileSystem, settings.Scan.Git), refs: newGitRefs(fileSystem, settings.Scan.Git),
+		commits: map[EvsGitOid]*threadCommit{}, patchIds: map[EvsGitOid][]byte{},
+	}
+}
+
 // Scans the repository whose worktree is at args.Path. An error is returned only for a context ended or a path that
 // holds no repository; anything else the scan cannot read comes back as Unverified with its thread.
 func ThreadScanRepository(ctx context.Context, args *ThreadScanArgs) (*ThreadScanResult, error) {
@@ -239,11 +255,8 @@ func ThreadScanRepository(ctx context.Context, args *ThreadScanArgs) (*ThreadSca
 		return threadScanUnreadable(args.Path, args.Path, err, settings), nil
 	}
 	defer fileSystem.Close()
-	self := &threadScan{
-		ctx: ctx, settings: settings, scan: settings.Scan, fileSystem: fileSystem,
-		objects: newGitObjectStore(fileSystem, settings.Scan.Git), refs: newGitRefs(fileSystem, settings.Scan.Git),
-		jj: jj, commits: map[EvsGitOid]*threadCommit{}, patchIds: map[EvsGitOid][]byte{},
-	}
+	self := newThreadScan(ctx, settings, fileSystem)
+	self.jj = jj
 	repository := fileSystem.commonPath
 	if filepath.Base(repository) == ".git" {
 		repository = filepath.Dir(repository)
@@ -373,6 +386,7 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 	if err != nil {
 		return nil, err
 	}
+	own := slices.Clone(branches)
 	for _, branch := range branches {
 		result.Branches[strings.TrimPrefix(branch.Name, GitBranchPrefix)] = branch.Oid
 	}
@@ -497,6 +511,18 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 			finding.Where.AtRisk = worktree.atRisk
 		}
 		result.Findings = append(result.Findings, finding)
+	}
+
+	if args.AloneSince != nil {
+		alone := []EvsGitOid{}
+		for _, branch := range own {
+			if result.Merged[strings.TrimPrefix(branch.Name, GitBranchPrefix)] == nil {
+				alone = append(alone, branch.Oid)
+			}
+		}
+		if result.AloneCount, err = self.alone(alone, tags, remoteTips, hasRemote, *args.AloneSince); err != nil {
+			return nil, err
+		}
 	}
 
 	// the stashes

@@ -10,8 +10,8 @@
 //	          them (To, Cc, Bcc; a submission's envelope order); the From in its one form as from_alias; body_sha256,
 //	          for a draft SHA-256 over the subject, a CRLF and the text as the draft gives them (a subject holds no line
 //	          break, so its first CRLF ends it), for a submission SHA-256 over the message's bytes as submitted; and a
-//	          preview of the subject and text within MailSendSettings.PreviewMaxByteCount, which an approver renders as
-//	          untrusted text. The same draft or the same submitted bytes build the same action, so a send made again
+//	          preview of the message within MailSendSettings.PreviewMaxByteCount (mail_send_preview.go), which an approver
+//	          renders as untrusted text. The same draft or the same submitted bytes build the same action, so a send made again
 //	          after `ur approve <id>` meets its decision, and one that changes anything is another action
 //	gate      the run and agent a decision binds, the agent's words and a decision in hand, from the send's
 //	          MailConfigActionArgs; a submission and a host's call carry none, which is no run and so untainted
@@ -40,21 +40,19 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// The mark a preview cut at its bound ends with, so an approver knows more follows.
-const mailSendPreviewCutMark = "…"
 
 // Runs a planned send through the gate (see the file header), answering its delivery once the gate passes it.
 func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, content *mailSendContent, actionArgs MailConfigActionArgs, replan func(context.Context) (*mailSendPlan, error)) (*MailSendResult, error) {
@@ -136,11 +134,15 @@ func mailSendAction(args *MailSendArgs, plan *mailSendPlan, settings *MailSendSe
 	io.WriteString(bodyHash, args.Subject)
 	io.WriteString(bodyHash, "\r\n")
 	io.WriteString(bodyHash, args.Text)
+	bodySha256 := bodyHash.Sum(nil)
+	if args.InReplyTo != "" || 0 < len(args.References) || 0 < len(args.Files) {
+		bodySha256 = mailSendPartsDigest(args)
+	}
 	return NewCanonicalAction(&protocol.CanonicalAction{
 		Kind:       uint32(SidecarActionMail),
 		Recipients: slices.Clone(plan.recipients),
-		BodySha256: bodyHash.Sum(nil),
-		Preview:    mailSendPreview(args, settings.PreviewMaxByteCount),
+		BodySha256: bodySha256,
+		Preview:    mailSendPreviewOf(args).preview(settings.PreviewMaxByteCount),
 		Alias:      plan.fromAddress,
 	})
 }
@@ -168,33 +170,63 @@ func (self *MailClient) mailSubmitAction(message BlobSource, plan *mailSendPlan)
 		Kind:       uint32(SidecarActionMail),
 		Recipients: slices.Clone(plan.recipients),
 		BodySha256: bodySha256,
-		Preview:    mailSendPreview(&MailSendArgs{Subject: parsed.Subject, Text: parsed.Text}, self.sendSettings().PreviewMaxByteCount),
+		Preview:    mailSendPreviewOfSubmitted(parsed, plan.fromAddress).preview(self.sendSettings().PreviewMaxByteCount),
 		Alias:      plan.fromAddress,
 	})
 }
 
-// What an approver sees of the message: its subject, a blank line and its text, cut at a rune within maxByteCount
-// bytes and then ending with mailSendPreviewCutMark where the mark fits.
-func mailSendPreview(args *MailSendArgs, maxByteCount int) string {
-	preview := "Subject: " + args.Subject + "\n\n" + args.Text
-	if len(preview) <= maxByteCount {
-		return preview
+// What the action over a message with files or a reply's thread hashes. Its first byte, which no text of UTF-8 has, sets
+// it apart from every message without them, and one with files alone from one of a thread; each value's length goes before
+// it, and the references' count before them.
+func mailSendPartsDigest(args *MailSendArgs) []byte {
+	sum := sha256.New()
+	put := func(value []byte) {
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(value)))
+		sum.Write(size[:])
+		sum.Write(value)
 	}
-	mark := mailSendPreviewCutMark
-	if maxByteCount < len(mark) {
-		mark = ""
+	number := func(value int64) { put(binary.BigEndian.AppendUint64(nil, uint64(value))) }
+	threaded := args.InReplyTo != "" || 0 < len(args.References)
+	if threaded {
+		sum.Write([]byte{0xfe})
+	} else {
+		sum.Write([]byte{0xff})
 	}
-	cut := maxByteCount - len(mark)
-	for 0 < cut && !utf8.RuneStart(preview[cut]) {
-		cut -= 1
+	put([]byte(args.Subject))
+	put([]byte(args.Text))
+	if threaded {
+		put([]byte(args.InReplyTo))
+		number(int64(len(args.References)))
+		for _, messageId := range args.References {
+			put([]byte(messageId))
+		}
 	}
-	return preview[:cut] + mark
+	for _, file := range args.Files {
+		put([]byte(file.Name))
+		put([]byte(file.Type))
+		number(file.ByteCount)
+		put(file.Sha256)
+	}
+	return sum.Sum(nil)
 }
 
 // A copy of args whose lists are its own, so the effect sends the draft the action was built over.
 func mailSendCopyArgs(args *MailSendArgs) *MailSendArgs {
 	copied := *args
 	copied.To, copied.Cc, copied.Bcc = slices.Clone(args.To), slices.Clone(args.Cc), slices.Clone(args.Bcc)
+	copied.References = slices.Clone(args.References)
+	copied.Files = nil
+	for _, file := range args.Files {
+		if file == nil {
+			// refused wherever it goes
+			copied.Files = append(copied.Files, nil)
+			continue
+		}
+		own := *file
+		own.Sha256 = bytes.Clone(file.Sha256)
+		copied.Files = append(copied.Files, &own)
+	}
 	return &copied
 }
 

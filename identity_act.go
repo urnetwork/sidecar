@@ -129,6 +129,8 @@ type sidecarActStatement struct {
 	notAfterMs int64
 	// set on §7.10's stale revocations, which each post and retry re-checks (identity_act_stale.go)
 	stale *sidecarStaleRevocation
+	// whether a device stopped at a fork signs it (signedAtFork)
+	atFork bool
 }
 
 // One act. Construct with Sidecar.newAct.
@@ -200,9 +202,9 @@ func (self *sidecarAct) AddSealed(signedType bridge.SignedType, statement proto.
 	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] {
 		return ErrSidecarActMode
 	}
-	// a reader held at a feature its release lacks signs only what takes rights away (DESIGN-COMPUTE §16.6's hold)
-	if hold := sidecarAuthorityHold(self.authority); hold != nil && !authFeatureHoldSignedTypes[signedType] {
-		return fmt.Errorf("a held sidecar signs no %s until it is updated: %w", signedType, hold)
+	atFork := self.signedAtFork(signedType, statement)
+	if err := self.checkStop(signedType, atFork); err != nil {
+		return err
 	}
 	headerField := statement.ProtoReflect().Descriptor().Fields().ByNumber(1)
 	if headerField == nil || headerField.Kind() != protoreflect.MessageKind ||
@@ -236,6 +238,7 @@ func (self *sidecarAct) AddSealed(signedType bridge.SignedType, statement proto.
 		purpose:    purpose,
 		body:       body,
 		notAfterMs: notAfterMs,
+		atFork:     atFork,
 	})
 	self.countersigned = nil
 	self.evidence = nil
@@ -428,9 +431,10 @@ func (self *sidecarAct) Countersign(evidence *bridge.WebAuthnEvidence) error {
 // anything alone. check is asked once over the act's countersigned bytes, PresenceActBytes(this sidecar, 1, the
 // statement's leaf), before anything is signed; key resolves the evidence's key_id to the presence key the caller
 // takes, nil for none, and the countersignature must verify under that row (VerifyPresenceCountersignature) before the
-// identity key signs. A check that fails or is refused, or evidence that names no key the caller takes or does not
-// verify, signs nothing: ErrSidecarActPresence. The act is the statement's own and goes through no runner: the caller
-// files the Signed where its kind goes (record_approval_decide.go), and §7.9's presence row covers no approval.
+// identity key signs (presenceCountersignature). A check that fails or is refused, or evidence that names no key the
+// caller takes or does not verify, signs nothing: ErrSidecarActPresence. The act is the statement's own and goes
+// through no runner: the caller files the Signed where its kind goes (record_approval_decide.go), and §7.9's presence
+// row covers no approval.
 func (self *Sidecar) signPresenceCountersigned(
 	purpose string,
 	signedType bridge.SignedType,
@@ -438,6 +442,27 @@ func (self *Sidecar) signPresenceCountersigned(
 	check SidecarPresenceCheck,
 	key func(keyId []byte) *bridge.KeyRow,
 ) (*bridge.Signed, error) {
+	countersignature, err := self.presenceCountersignature(purpose, signedType, body, check, key)
+	if err != nil {
+		return nil, err
+	}
+	signed, err := self.signIdentityStatement(purpose, signedType, body, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	signed.Webauthn = countersignature
+	return signed, nil
+}
+
+// signPresenceCountersigned's first half, which signs nothing by the identity key: check asked once, and its evidence
+// verified as the countersignature of body's act of one. A local check that files nothing ends here (harness_save.go).
+func (self *Sidecar) presenceCountersignature(
+	purpose string,
+	signedType bridge.SignedType,
+	body []byte,
+	check SidecarPresenceCheck,
+	key func(keyId []byte) *bridge.KeyRow,
+) (*bridge.WebAuthnEvidence, error) {
 	identity := self.Identity()
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
@@ -464,7 +489,6 @@ func (self *Sidecar) signPresenceCountersigned(
 	countersignature.ActSize = 1
 	countersignature.ActIndex = 0
 	countersignature.ActPath = nil
-	// checked before the identity key signs, so evidence that does not verify signs nothing
 	countersigned := &bridge.Signed{
 		Body:     body,
 		SignerId: identity.SidecarId.Bytes(),
@@ -474,12 +498,7 @@ func (self *Sidecar) signPresenceCountersigned(
 	if err := VerifyPresenceCountersignature(countersigned, purpose, row); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 	}
-	signed, err := self.signIdentityStatement(purpose, signedType, body, nil, true)
-	if err != nil {
-		return nil, err
-	}
-	signed.Webauthn = countersignature
-	return signed, nil
+	return countersignature, nil
 }
 
 // Runs the act: the presence check where the log requires one, check being called with the countersigned bytes unless
@@ -521,6 +540,9 @@ func (self *sidecarAct) Hold(ctx context.Context, check SidecarPresenceCheck) (*
 func (self *sidecarHeldAct) File(ctx context.Context) ([]*bridge.AuthPin, error) {
 	if self == nil || self.filed {
 		return nil, ErrSidecarActState
+	}
+	if err := self.act.checkStops(); err != nil {
+		return nil, err
 	}
 	self.filed = true
 	return self.act.file(ctx, self.signedStatements)
@@ -564,6 +586,9 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 		if err := self.Countersign(evidence); err != nil {
 			return nil, err
 		}
+	}
+	if err := self.checkStops(); err != nil {
+		return nil, err
 	}
 	self.ran = true
 

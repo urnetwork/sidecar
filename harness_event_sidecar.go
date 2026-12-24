@@ -38,6 +38,8 @@ const (
 	HarnessEventJobUpdate        HarnessEventType = "job_update"
 	HarnessEventJobEnd           HarnessEventType = "job_end"
 	HarnessEventLoop             HarnessEventType = "loop"
+	// a provider chosen for always that is used this once: the person didn't confirm the change of their settings
+	HarnessEventProviderOnce HarnessEventType = "provider_once"
 )
 
 // The work update's agent is in the event envelope. A nil Work clears the goal.
@@ -98,7 +100,7 @@ func (self *HarnessEvent) WithholdWork() *HarnessEvent {
 		}
 		event.fields.set("withheld", true)
 		return event
-	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventSkeleton, HarnessEventPlanCut:
+	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventSkeleton, HarnessEventPlanCut, HarnessEventProviderOnce:
 		event := newHarnessEventOf(self.Type, "withheld", true)
 		event.Agent = self.Agent
 		event.Seq = self.Seq
@@ -201,6 +203,8 @@ type HarnessApprovalPending struct {
 	Kind string
 	// The canonical action's text, as an approver's device renders it (ApprovalRender.Text).
 	Text string
+	// The same as an app draws it (ApprovalRender.Page); nil where the request did not render.
+	Page *ApprovalPage
 	// The channels a decision may come by: device, presence, and harness where the run may take it.
 	Evidence []string
 	// Filed in a tainted run (TS1).
@@ -213,8 +217,12 @@ func NewHarnessApprovalPendingEvent(pending *HarnessApprovalPending) *HarnessEve
 	if evidence == nil {
 		evidence = []string{}
 	}
-	return newHarnessEventOf(HarnessEventApprovalPending, "approvalId", pending.ApprovalId.String(),
+	event := newHarnessEventOf(HarnessEventApprovalPending, "approvalId", pending.ApprovalId.String(),
 		"kind", pending.Kind, "text", pending.Text, "evidence", evidence, "tainted", pending.Tainted)
+	if pending.Page != nil {
+		event.fields.set("page", pending.Page)
+	}
+	return event
 }
 
 // An automatic decision's verdict (§27.9): why the device's check let the action go ahead, and its score, each left

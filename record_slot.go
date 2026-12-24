@@ -336,6 +336,13 @@ type recordCounterDocument struct {
 
 // Records the committed path counter and the durable chain that accounts for the files through it.
 func (self *recordWriter) writeCounter(logId Id, counter uint64) error {
+	return retryStaleSidecarStore(context.Background(), self.store, func() error { return self.writeCounterOnce(logId, counter) })
+}
+
+// writeCounter in a batch begun before it reads the head, which may name an entry whose sync is still to come: the
+// counter's follows it in the network's log, so the counter is never durable without it.
+func (self *recordWriter) writeCounterOnce(logId Id, counter uint64) error {
+	batch := NewSidecarStoreBatch(self.store)
 	head, err := self.chain.Head(logId)
 	if err != nil {
 		return err
@@ -352,7 +359,8 @@ func (self *recordWriter) writeCounter(logId Id, counter uint64) error {
 	if err != nil {
 		return err
 	}
-	if err := self.chain.writeFile(recordCounterName(logId), content); err != nil {
+	batch.Put(self.store, recordCounterName(logId), content)
+	if err := batch.Commit(); err != nil {
 		return fmt.Errorf("record: counter: %w", err)
 	}
 	return nil
@@ -480,11 +488,7 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		queue := self.queueWithLock(logId)
-		seqs := make([]uint64, 0, len(queue.waitingSeqEntries))
-		for seq := range queue.waitingSeqEntries {
-			seqs = append(seqs, seq)
-		}
-		slices.Sort(seqs)
+		seqs := queue.durableSeqsWithLock()
 		taken := []*RecordSealedEntry{}
 		takenIngested := []*recordIngestedEntry{}
 		if deposit {

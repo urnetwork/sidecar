@@ -67,7 +67,7 @@ func TestUrBridgeDevicesPrints(t *testing.T) {
 	}
 
 	daemon := &testUrBridgeDaemon{}
-	offCli, offStdout, offStderr := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodBridgeDiscovery, false, func(int) (any, error) {
+	offCli, offStdout, offStderr := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodBridgeDiscovery, true, func(int) (any, error) {
 		return &sidecar.DaemonBridgeDevicesReply{}, nil
 	}))
 	if code := offCli.main(t.Context(), []string{"ur", "bridge", "discovery", "off"}); code != urExitOk {

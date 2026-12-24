@@ -521,7 +521,9 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 		"models.set":            regexp.MustCompile(`"models\.set"`),
 	}
 	allowed := map[string][]string{
-		"infer_daemon.go":               {"InferSetModels", "DaemonMethodModelsSet", "models.set"},
+		"infer_daemon.go": {"InferSetModels", "DaemonMethodModelsSet", "models.set"},
+		// its row, which refuses it to an agent's shell and calls nothing
+		"daemon_method_rules.go":        {"models.set"},
 		"infer_models.go":               {"SetModelsKey"},
 		"cli/cmd_harness_cache.go":      {"DaemonMethodModelsSet"},
 		"cli/harness_console_picker.go": {"DaemonMethodModelsSet"},
@@ -572,7 +574,7 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 			arm, _, ended := strings.Cut(always, "default:")
 			if !ok || !ended || !strings.Contains(arm, "router.sidecar.rememberAlternate(ctx, model, name)") ||
 				len(calls["rememberAlternate"].FindAll(source, -1)) != 1 || len(calls["SetModelsKey"].FindAll(source, -1)) != 1 ||
-				!strings.Contains(text, "self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}") ||
+				!strings.Contains(text, "self.SetModelsKey(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving)") ||
 				!strings.Contains(text, "&InferModelsChange{Alternates: map[string][]string{model: {name}}}") ||
 				strings.Contains(text, "Egress") {
 				t.Fatal("the confirmed alternate provider edit acquired a second writer or a different authority")

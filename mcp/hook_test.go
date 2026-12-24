@@ -56,6 +56,8 @@ func (self *hookTestEnv) newServer() *McpServer {
 	settings := NewMcpServerSettings(sidecar.DefaultSidecarSettings(), sidecar.Version)
 	settings.Clock = self.clock
 	settings.Processes = self.table
+	// a test reads the entry as soon as the hook answers, unless it is of what follows the answer (hook_follow_test.go)
+	settings.Ingest.HookAnswersFirst = false
 	server := NewMcpServer(self.daemon, settings)
 	server.Binder().SetConfigCheck(func(ctx context.Context, harness string, cwd string) (bool, error) {
 		return false, nil

@@ -248,6 +248,10 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	if err := self.checkAdmin(); err != nil {
 		return nil, err
 	}
+	// what an import brings reads as from outside the network, whoever ran it, and its commits carry no limited_use mark
+	if _, limitedUse := evsRunsProvenance(ctx); limitedUse {
+		return nil, fmt.Errorf("%w: this session read data whose use is limited, and an import can't say so. Ask the person to run it in their own terminal", ErrEvsImportRefused)
+	}
 	if self.record == nil {
 		if err := self.begin(ctx, args, sourceRef, target); err != nil {
 			return nil, err

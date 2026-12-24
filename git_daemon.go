@@ -14,10 +14,14 @@
 //	network    a remote's <net> resolved to the daemon's hosted network, through that network's evs client; a command
 //	           no remote names (a commit with no remote, the counts) takes §5.8's network: params' network, else the
 //	           working directory's .ur, else the only network hosted
+//	guard      a harness run's command reaches the remotes its evs tools may (evs_content_guard.go), and no other
 //	taint      a fetch that meets an untrusted push taints, fsynced, each run of the network whose harness process is
 //	           an ancestor of the caller (Sidecar.TaintAncestorRuns, by the peer pid the system reports, never one the
 //	           caller writes) before the worktree's first byte, and marks the worktree, so a later command on it taints
 //	           the caller's ancestors first; a caller whose process cannot be read gets no untrusted content
+//	init       a new repository is the person's to make: `init ur://<net>` in their own shell makes one named like the
+//	           folder (git_repositories.go), and is refused below a harness process, to an agent's call and to a caller
+//	           whose process can't be read. A folder that is a repository already makes none
 //	commits    this sidecar's client as committer (owner decision 81), the session's agent's label as its name, else
 //	           "ur"; a push's provenance tainted where a harness process is the caller's ancestor or the caller cannot
 //	           be read, its agent the session's
@@ -36,6 +40,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,6 +77,34 @@ type DaemonGitNetwork interface {
 }
 
 var _ DaemonGitNetwork = (*Sidecar)(nil)
+
+// A hosted network where a person makes a repository from their shell: *Sidecar, or a test's.
+type daemonGitRepositoryMaker interface {
+	makeGitRepository(ctx context.Context, name string) (*GitRepositoryView, error)
+}
+
+var _ daemonGitRepositoryMaker = (*Sidecar)(nil)
+
+// Makes the repository of init in worktree, named like its folder. What refuses it is a sentence for the terminal.
+func gitDaemonInitNew(ctx context.Context, maker daemonGitRepositoryMaker, worktree string, fileSystem GitFileSystem) (Id, error) {
+	if _, err := fileSystem.Lstat(".git"); err == nil {
+		return Id{}, errors.New("this folder is a git repository already. Make one with `ur repo create <name>`, and add its address here as the remote")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Id{}, err
+	}
+	made, err := maker.makeGitRepository(ctx, filepath.Base(worktree))
+	if err == nil {
+		return made.RepoId, nil
+	}
+	refusal := GitRepositoryRefusalOf(err)
+	if refusal == nil {
+		return Id{}, err
+	}
+	if made != nil && made.Address != "" && !made.Unfinished {
+		return Id{}, fmt.Errorf("%s Its address: %s", refusal.Message, made.Address)
+	}
+	return Id{}, errors.New(refusal.Message)
+}
 
 // What git.run and git.status act through. A nil Network takes the call's own network; a nil FileSystem takes
 // NewGitOsFileSystem; a nil Settings takes DefaultGitSettings.
@@ -332,6 +365,9 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			if client == nil {
 				return nil, ErrGitNotConnected
 			}
+			if err := call.admitRepo(ctx, client.Repo(remote.RepoId)); err != nil {
+				return nil, err
+			}
 			return &GitEvsArgs{Evs: client, Directory: opened.mainDirectory, Taint: func(ctx context.Context) error {
 				if err := taint(ctx, held); err != nil {
 					return err
@@ -353,6 +389,17 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			}
 			// a push from under a harness, or from a caller the daemon cannot name, carries a tainted run's bit
 			runArgs.RunTainted = pid <= 0 || network.HarnessAncestor(ctx, pid)
+			if maker, ok := network.(daemonGitRepositoryMaker); ok && !runArgs.RunTainted && call.Agent == nil && call.Hello.Agent == "" && !call.Hello.fromContainer {
+				runArgs.CreateRepo = func(ctx context.Context, name string) (Id, error) {
+					if call.UnderHarness(ctx) {
+						return Id{}, ErrDaemonMethodPersonOnly
+					}
+					// the command in the person's own shell is their yes (§11.11, "A new repository")
+					ctx, end := withStatementCall(ctx, SidecarActConfirmed)
+					defer end()
+					return gitDaemonInitNew(ctx, maker, worktree, fileSystem)
+				}
+			}
 		}
 		if call.Agent != nil {
 			runArgs.AgentId = call.Agent.Id

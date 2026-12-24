@@ -248,6 +248,9 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if method.Confirm && !confirmed {
 		return answer(DaemonRpcConfirmationRequired, "this call needs a person's confirmation on /dev/tty or in an app")
 	}
+	if !request.UrQuiet {
+		self.useKeychains(hello)
+	}
 	call := &DaemonCall{daemon: self, Hello: hello, Params: request.Params, Confirmed: confirmed, SessionDone: session.done, Notify: session.notify}
 	if method.allNetworks != nil && method.allNetworks(request.Params) {
 		if hello.Mode != DaemonModeControl {
@@ -273,13 +276,27 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	}
 	call.Agent = agent
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
-		return method.Handler(withDaemonPeer(ctx, hello), call)
+		ctx, err := self.ruledContext(withDaemonPeer(ctx, hello), method, call)
+		if err != nil {
+			return nil, err
+		}
+		ctx, end := withStatementCall(ctx, call.statementOrigin(ctx, method.Name))
+		defer end()
+		return method.Handler(ctx, call)
 	})
 	if timedOut {
 		return answer(DaemonRpcTimeout, "the call timed out")
 	}
 	if err != nil {
-		return answer(DaemonRpcFailed, err.Error())
+		response := answer(daemonFailureCode(err), err.Error())
+		if response != nil {
+			failure := err
+			if call.Sidecar != nil {
+				failure = call.Sidecar.StorageFailure(err)
+			}
+			response.Error.Data = newDaemonRpcErrorData(failure)
+		}
+		return response
 	}
 	if err := checkDaemonReplyTo(result, self.settings.Local.ReplyMaxDepth); err != nil {
 		self.log.Errorf("[daemon]method %s answered a secret, which no reply carries", request.Method)
@@ -300,4 +317,27 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return nil
 	}
 	return &daemonRpcResponse{JsonRpc: "2.0", Id: id, Result: encoded}
+}
+
+// A handler's refusal with the code an app tells it by.
+type daemonRefusal struct {
+	code int
+	err  error
+}
+
+func (self *daemonRefusal) Error() string {
+	return self.err.Error()
+}
+
+func (self *daemonRefusal) Unwrap() error {
+	return self.err
+}
+
+// The code a handler's error answers: its own, or DaemonRpcFailed.
+func daemonFailureCode(err error) int {
+	var refusal *daemonRefusal
+	if errors.As(err, &refusal) {
+		return refusal.code
+	}
+	return DaemonRpcFailed
 }

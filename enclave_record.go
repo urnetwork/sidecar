@@ -147,3 +147,21 @@ func (self *EnclaveRecorder) Running(ctx context.Context, target EnclaveLifecycl
 	body.Event, body.Attestation = enclaveRecordRunning, attestation
 	return self.write(ctx, body, nil)
 }
+
+// The enclave entries of the vault's log in order, and whether the reader holds the whole log. A stream still waiting on
+// a pin could hold another stop, so entries of a part tell nothing about a cause.
+func (self *RecordReader) enclaveRecords(vaultId Id) ([]*RecordReadEntry, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[vaultId]
+	if log == nil || !log.complete {
+		return nil, false
+	}
+	entries := []*RecordReadEntry{}
+	for _, entry := range log.ordered {
+		if entry.matchesKind([]RecordKind{RecordKindEnclave}) {
+			entries = append(entries, entry.clone())
+		}
+	}
+	return entries, true
+}
