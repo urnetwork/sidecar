@@ -499,7 +499,8 @@ func (self *MailEraser) inventory(ctx context.Context, path string, deposits []*
 // as does one whose versions name no slot. The first ERASE destroys every message's body as it stands, or none. The result says
 // where the erasure stands: done, or waiting with the time to call Resume, and an error after the first ERASE
 // leaves the erasure for Resume. In a format-2 mailbox the erasure's CUT comes first, an erasure this device journaled
-// and did not begin runs before this one, and an error once the CUT is sent leaves the erasure journaled for Resume.
+// and did not begin runs before this one, unless its month does not read (mailTrashMonthUnread), and an error once the
+// CUT is sent leaves the erasure journaled for Resume.
 func (self *MailEraser) Erase(ctx context.Context, month MailYearMonth, messageIds []Id) (*MailErasure, error) {
 	self.eraseLock.Lock()
 	defer self.eraseLock.Unlock()
@@ -514,8 +515,9 @@ func (self *MailEraser) Erase(ctx context.Context, month MailYearMonth, messageI
 		return nil, err
 	}
 	if index != nil {
-		// an erasure a kill left between its CUT and its first ERASE takes its messages under its own id
-		if _, err := self.resumeJournaled(ctx, index); err != nil {
+		// an erasure a kill left between its CUT and its first ERASE takes its messages under its own id. One whose month
+		// does not read stays journaled for Resume, which tells its error, and holds up no other
+		if _, err := self.resumeJournaled(ctx, index); err != nil && !mailTrashMonthUnread(err) {
 			return nil, err
 		}
 	}

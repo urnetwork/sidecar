@@ -611,6 +611,49 @@ func TestMailShredTrashFormat2GoesOnBesideAnErasureThatIsNotProven(t *testing.T)
 	}
 }
 
+// An erasure that a kill left in the journal, whose month does not read since, holds up no other month's: the shred
+// erases what is due there, and the journaled one keeps its entry until its month reads.
+func TestMailShredTrashFormat2GoesOnBesideAJournaledMonthThatDoesNotRead(t *testing.T) {
+	world := newMailEraseIndexTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("Trashed", "Kept")
+	earlier := testMailTrashEarlierMonth(t, world.mailEraseTestWorld)
+	left := NewId()
+	leftPath, segmentPath := MailMessagePath(earlier, left), MailIndexPath(earlier, 0)
+	versions, err := world.eraseStore.Write(ctx, []*mailStoreWrite{
+		{Path: leftPath, Content: testMailIngestMessage("Left", "body")}, {Path: segmentPath, Content: []byte{0x0a, 0x7f, 1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eraser, _ := world.format2Eraser(NewId(), world.journal, nil)
+	if err := eraser.journal.begin(NewId(), earlier, []Id{left}); err != nil {
+		t.Fatal(err)
+	}
+	world.trash(true, ids[0])
+	world.clock.now = world.clock.now.Add(31 * 24 * time.Hour)
+	shred, err := eraser.ShredTrash(ctx)
+	if err != nil || !slices.Equal(testMailTrashShredded(shred), ids[:1]) || !slices.Equal(world.rowIds(), ids[1:]) {
+		t.Fatalf("shred: %+v, %v, %d rows", shred, err, len(world.rowIds()))
+	}
+	if resumed, err := eraser.Resume(ctx); !errors.Is(err, ErrMailSegmentInvalid) || len(resumed) != 0 {
+		t.Fatalf("the resume tells the month that does not read: %+v, %v", resumed, err)
+	}
+	if pending, err := eraser.journal.pending(); err != nil || len(pending) != 1 || len(world.eraseStore.openableVersions(leftPath)) == 0 {
+		t.Fatalf("the journaled erasure: %+v, %v", pending, err)
+	}
+	if _, err := world.eraseStore.Write(ctx, []*mailStoreWrite{{Path: segmentPath, Content: []byte{}, IfVersion: versions[1]}}); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := eraser.Resume(ctx)
+	if err != nil || len(resumed) != 1 || resumed[0].State != MailErasureDone || len(world.eraseStore.openableVersions(leftPath)) != 0 {
+		t.Fatalf("the resume once the month reads: %+v, %v", resumed, err)
+	}
+	if pending, err := eraser.journal.pending(); err != nil || len(pending) != 0 {
+		t.Errorf("the journal keeps %+v, %v", pending, err)
+	}
+}
+
 // An erasure with no i/ segment left ends with the index's rewrite, whose last ERASE completes it: here a message
 // whose row an earlier part already took out while the index waited.
 func TestMailEraseFormat2EndsWithTheIndexWhereNoSegmentIsLeft(t *testing.T) {
