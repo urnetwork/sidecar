@@ -293,6 +293,8 @@ type aclSidecarState struct {
 	readOnly   bool
 	// capability bit 5 on an untagged, non-ephemeral admission: AclSubjectClassPaired
 	paired   bool
+	// a paired row of a device that was a member device before (configFormerMemberDevice), whose signatures of then stand
+	former   bool
 	memberId Id
 	// the one standing vault the agents' incarnation may use inside its signed interval (QD-1987)
 	agentsVaultId Id
@@ -1110,6 +1112,7 @@ func (self *AclState) newSidecarState(sidecarId Id, facts *AclSidecar, listedAto
 	}
 	sidecar.paired = !sidecar.tagged && !sidecar.ephemeral && facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)
 	if sidecar.paired {
+		sidecar.former = configFormerMemberDevice(row)
 		// no config writer whatever its member's role, and once a store indexer stands no admission (retire)
 		sidecar.configWriter = false
 		sidecar.valid = !self.storeIndexerStands
