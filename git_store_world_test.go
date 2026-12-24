@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -579,4 +580,155 @@ func gitWorldRealPath(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return real
+}
+
+// A worktree's file system on a disk with room for a number of writes more, a file made being one of them.
+type gitFullDiskFileSystem struct {
+	sidecar.GitFileSystem
+	writeCount int
+}
+
+// The full disk's answer once the room is used up, naming the path as a system does.
+func (self *gitFullDiskFileSystem) take(name string) error {
+	if self.writeCount == 0 {
+		return &fs.PathError{Op: "write", Path: "/a/path/of/this/host/" + name, Err: syscall.ENOSPC}
+	}
+	self.writeCount -= 1
+	return nil
+}
+
+// See sidecar.GitFileSystem.
+func (self *gitFullDiskFileSystem) Create(name string, perm fs.FileMode, exclusive bool) (sidecar.GitFile, error) {
+	if err := self.take(name); err != nil {
+		return nil, err
+	}
+	file, err := self.GitFileSystem.Create(name, perm, exclusive)
+	if err != nil {
+		return nil, err
+	}
+	return &gitFullDiskFile{GitFile: file, disk: self, name: name}, nil
+}
+
+// A file of a gitFullDiskFileSystem.
+type gitFullDiskFile struct {
+	sidecar.GitFile
+	disk *gitFullDiskFileSystem
+	name string
+}
+
+// See io.Writer.
+func (self *gitFullDiskFile) Write(p []byte) (int, error) {
+	if err := self.disk.take(self.name); err != nil {
+		return 0, err
+	}
+	return self.GitFile.Write(p)
+}
+
+// A clone or a fetch a full disk stops at any of its worktree's writes says so in one sentence that names no path. A
+// clone leaves its directory empty. A fetch says that nothing was added only while no branch of origin's has moved, and
+// the same command stands whole once there is room.
+func TestFullDiskIsSaidPlainly(t *testing.T) {
+	const fullDisk = "fatal: the disk is full: nothing was added; free some space and run the command again\n"
+	world, writer, bundled := newGitWorld(t)
+	dir := writer.Clone()
+	push := func(content string) {
+		t.Helper()
+		for _, branch := range []string{"main", "other"} {
+			writer.Commit(dir, content+" for "+branch, map[string]*string{branch + ".txt": evsgit.Text(content + "\n")})
+			if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/"+branch); !ok {
+				t.Fatalf("the push: %s", out)
+			}
+		}
+	}
+	push("one")
+
+	stoppedCount := 0
+	for writeCount := 0; ; writeCount += 1 + writeCount/8 {
+		run := newGitStoreRun(t, bundled)
+		run.fileSystem = &gitFullDiskFileSystem{GitFileSystem: run.fileSystem, writeCount: writeCount}
+		result := run.try("clone", gitWorldUrl(world))
+		if result.ExitCode == 0 {
+			break
+		}
+		stoppedCount += 1
+		if result.ExitCode != 128 || !strings.HasSuffix(result.Stderr, "...\n"+fullDisk) {
+			t.Fatalf("a clone with room for %d writes: %d: %s", writeCount, result.ExitCode, result.Stderr)
+		}
+		if entries, err := os.ReadDir(run.dir); err != nil || len(entries) != 0 {
+			t.Fatalf("a clone with room for %d writes left %v: %v", writeCount, entries, err)
+		}
+	}
+	cloneCount := stoppedCount
+	if cloneCount < 10 {
+		t.Fatalf("%d clones stopped, too few to say anything", cloneCount)
+	}
+
+	fetching := newGitStoreRun(t, bundled)
+	fetching.run("clone", gitWorldUrl(world))
+	fetching.run("fetch", "origin", "main", "other")
+	disk := &gitFullDiskFileSystem{GitFileSystem: fetching.fileSystem}
+	fetching.fileSystem = disk
+	tips := func() string {
+		t.Helper()
+		return gitStock(t, fetching.dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/origin")
+	}
+	stoppedCount, partCount := 0, 0
+	for round := 0; ; round += 1 {
+		push(fmt.Sprintf("round %d", round))
+		before := tips()
+		disk.writeCount = round
+		result := fetching.try("fetch", "origin", "main", "other")
+		disk.writeCount = 1 << 20
+		if result.ExitCode == 0 {
+			break
+		}
+		stoppedCount += 1
+		moved := tips() != before
+		if moved {
+			partCount += 1
+		}
+		if result.ExitCode != 128 || moved == (result.Stderr == fullDisk) {
+			t.Fatalf("a fetch with room for %d writes, a branch moved %t: %d: %s", round, moved, result.ExitCode, result.Stderr)
+		}
+		fetching.run("fetch", "origin", "main", "other")
+		for _, branch := range []string{"main", "other"} {
+			want := strings.TrimSpace(writer.MustGit(dir, "rev-parse", "refs/remotes/origin/"+branch))
+			if got := strings.TrimSpace(gitStock(t, fetching.dir, "rev-parse", "refs/remotes/origin/"+branch)); got != want {
+				t.Fatalf("origin/%s reads %s after round %d, and %s was pushed", branch, got, round, want)
+			}
+		}
+	}
+	if stoppedCount < 4 || partCount == 0 {
+		t.Fatalf("%d fetches stopped, %d with a branch moved, too few to say anything", stoppedCount, partCount)
+	}
+	gitStock(t, fetching.dir, "fsck", "--full", "--strict", "--no-dangling")
+
+	// a push stands where only the move of its history to the store meets the full disk, which one line says
+	const notMoved = "warning: this worktree's history was not moved to the device's store: "
+	warnedCount := 0
+	fetching.run("merge", "origin/main")
+	for writeCount := 0; ; writeCount += 1 {
+		fetching.write("mine.txt", fmt.Sprintf("mine %d\n", writeCount))
+		fetching.run("add", "mine.txt")
+		fetching.run("commit", "-m", "mine")
+		disk.writeCount = writeCount
+		result := fetching.try("push")
+		disk.writeCount = 1 << 20
+		warned := strings.Contains(result.Stderr, notMoved)
+		if result.ExitCode == 0 && !warned {
+			break
+		}
+		if warned {
+			warnedCount += 1
+			if result.ExitCode != 0 || !strings.HasSuffix(result.Stderr, notMoved+"the disk is full\n") {
+				t.Fatalf("a push with room for %d writes: %d: %s", writeCount, result.ExitCode, result.Stderr)
+			}
+		}
+		fetching.run("push")
+	}
+	if warnedCount == 0 {
+		t.Fatal("no push met the full disk after it stood")
+	}
+	gitStock(t, fetching.dir, "fsck", "--full", "--strict", "--no-dangling")
+	t.Logf("%d clones and %d fetches stopped, %d with a branch moved, %d pushes warned", cloneCount, stoppedCount, partCount, warnedCount)
 }
