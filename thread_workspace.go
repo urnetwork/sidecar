@@ -111,7 +111,7 @@ func (self *harnessAgent) closeThreadWorkspace() error {
 		}
 	}
 	if held != nil {
-		return errors.Join(fmt.Errorf("work retained locally: %w", held), self.workspace.closeWorkspace(false))
+		return errors.Join(fmt.Errorf("work retained locally: %w", held), self.workspace.keep())
 	}
 	return self.workspace.Remove()
 }

@@ -22,3 +22,7 @@ func (self *EvsClient) gitHostStoreDirectory(url string) string {
 // Nothing: see gitDirectory.
 func (self *EvsClient) runGitStores(ctx context.Context) {
 }
+
+// Nothing: see gitDirectory.
+func (self *EvsClient) leaveGitHostStores(ctx context.Context) {
+}

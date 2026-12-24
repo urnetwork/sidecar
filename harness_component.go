@@ -15,6 +15,8 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -364,13 +366,14 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		OpenRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(harnessComponentName, harnessComponentName)
 		}},
-		RunReader:     &harnessSidecarRunReader{sidecar: sidecar},
-		Left:          sidecar.leftNetwork,
-		Untaken:       sources.Untaken,
-		SkillSettings: sidecar.settings.Skill,
-		Programs:      sources.Programs,
-		Threads:       newHarnessSidecarThreads(sidecar, settings.Threads),
-		ThreadRunner:  sources.ThreadRunner,
+		RunReader:       &harnessSidecarRunReader{sidecar: sidecar},
+		Left:            sidecar.leftNetwork,
+		WorkspaceOwners: sidecar.workspaceOwners,
+		Untaken:         sources.Untaken,
+		SkillSettings:   sidecar.settings.Skill,
+		Programs:        sources.Programs,
+		Threads:         newHarnessSidecarThreads(sidecar, settings.Threads),
+		ThreadRunner:    sources.ThreadRunner,
 
 		QuestionSafetyInputs: sidecar.SafetyInputs,
 		// the person's list, where it applies, for the live check before every model call (scrub_sidecar.go)
@@ -408,6 +411,30 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 // was not.
 func (self *Sidecar) leftNetwork() bool {
 	return self.enrolledNetworkId() == nil || self.lifecycleState() == SidecarStateRevoked
+}
+
+// This installation and its networks as a workspace folder's lock file names them, nil while the installation isn't read.
+func (self *Sidecar) workspaceOwners() *harnessWorkspaceOwners {
+	if self.instance == nil {
+		return nil
+	}
+	document := self.instance.currentDocument()
+	if document == nil || document.InstanceId == (Id{}) {
+		return nil
+	}
+	name := func(networkId Id) string {
+		sum := sha256.Sum256(slices.Concat([]byte("ur workspace owner v1"), document.InstanceId[:], networkId[:]))
+		return hex.EncodeToString(sum[:harnessWorkspaceOwnerByteCount])
+	}
+	owners := &harnessWorkspaceOwners{owner: harnessWorkspaceOwner{Instance: name(Id{})}, networks: map[string]bool{}}
+	for _, record := range document.NetworkRecords {
+		owners.networks[name(record.NetworkId)] = true
+	}
+	if networkId := self.enrolledNetworkId(); networkId != nil {
+		owners.owner.Network = name(*networkId)
+		owners.networks[owners.owner.Network] = true
+	}
+	return owners
 }
 
 // Look up only the constructed component. Calling Harness would register

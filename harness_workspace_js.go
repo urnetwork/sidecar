@@ -7,6 +7,11 @@
 
 package sidecar
 
+import (
+	"context"
+	"io/fs"
+)
+
 // The workspace on this leg: memory.
 type harnessWorkspace = harnessMemoryWorkspace
 
@@ -18,6 +23,26 @@ func harnessLegWorkspaceByteCount(settings *HarnessSettings) int64 {
 // A fresh workspace in memory, under args' cap; the parent directory is unread, since the browser has none.
 func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) {
 	return newHarnessMemoryWorkspace(args), nil
+}
+
+// A workspace a run left is gone with the page it was in.
+func takeHarnessWorkspace(args *harnessWorkspaceArgs, name string) (*harnessWorkspace, error) {
+	return nil, fs.ErrNotExist
+}
+
+// Nothing stands from a page before this one.
+func (self *Harness) sweepWorkspaces(ctx context.Context) {}
+
+// One name for all, so that a run's record says it had a workspace.
+func (self *harnessMemoryWorkspace) folderName() string {
+	return "memory"
+}
+
+// Whether nothing stands in it but its root.
+func (self *harnessMemoryWorkspace) empty() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.entries) <= 1
 }
 
 // The workspace is memory, so it is gone whichever way it is left.

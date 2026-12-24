@@ -287,6 +287,9 @@ type HarnessArgs struct {
 	// Whether the device left the network, signed out or removed from it, so that nothing of a run stays here; nil for
 	// never.
 	Left func() bool
+	// Whose folders this Harness's workspaces are and whose it looks after (harness_workspace_folder.go); nil for
+	// nobody's, which no start removes.
+	WorkspaceOwners func() *harnessWorkspaceOwners
 	// SKILL's delivery of a reopened agent's untaken messages; nil leaves them waiting in its inbox.
 	Untaken HarnessUntaken
 	// What records a new session's prompt program (PROG's ProgramSession, program_session.go). Nil draws no program for
@@ -518,6 +521,7 @@ type Harness struct {
 	reviewSettings func(context.Context) (*harnessReviewSettings, error)
 	openRuns       HarnessOpenRuns
 	left           func() bool
+	owners         func() *harnessWorkspaceOwners
 	runReader      HarnessRunReader
 	untaken        HarnessUntaken
 	programs       HarnessPrograms
@@ -612,6 +616,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		network:         args.Network,
 		openRuns:        args.OpenRuns,
 		left:            args.Left,
+		owners:          args.WorkspaceOwners,
 		runReader:       args.RunReader,
 		untaken:         args.Untaken,
 		programs:        args.Programs,
@@ -836,6 +841,11 @@ func (self *Harness) stopping() bool {
 	return self.closed
 }
 
+// Whether the device left the network this Harness is of.
+func (self *Harness) leftNetwork() bool {
+	return self.left != nil && self.left()
+}
+
 // Closes every agent, the support listener and the subscribers. A stop is no close by anyone, so each run that was open
 // stays registered with its workspace, for the next start to take up (harness_reopen.go).
 func (self *Harness) Close() {
@@ -863,6 +873,9 @@ func (self *Harness) Close() {
 	for _, agent := range agents {
 		agent.Close()
 		agent.waitWorkClosed()
+	}
+	if self.leftNetwork() {
+		self.sweepWorkspaces(context.Background())
 	}
 	self.tokens.close()
 	self.subscribers.close()

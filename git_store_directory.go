@@ -119,6 +119,20 @@ func (self *EvsClient) sweepGitStores(ctx context.Context) {
 	}
 }
 
+// Empties each outside repository's store whose last worktree is gone, as removed workspaces leave them. The stores'
+// first look and each upkeep do the same.
+func (self *EvsClient) leaveGitHostStores(ctx context.Context) {
+	entries, err := os.ReadDir(self.args.GitDirectory)
+	if self.args.GitDirectory == "" || err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if ctx.Err() == nil && gitHostStoreEntry(entry) {
+			leaveGitHostStore(ctx, filepath.Join(self.args.GitDirectory, entry.Name()), self.gitSettings())
+		}
+	}
+}
+
 // Whether an entry of the network's stores is an outside repository's.
 func gitHostStoreEntry(entry fs.DirEntry) bool {
 	return entry.IsDir() && strings.HasPrefix(entry.Name(), gitHostStorePrefix) && strings.HasSuffix(entry.Name(), evsLocalBareRepoExtension)

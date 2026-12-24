@@ -196,8 +196,10 @@ type harnessAgent struct {
 	run               *HarnessRun
 	workspace         *harnessWorkspace
 	workspaceRef      *harnessWorkspaceRef
-	branches          []harnessChildBranch
-	lastBranches      []harnessChildReport
+	// What a reopened agent hears of its workspace before its next model call (harness_workspace_reopen.go), "" once said.
+	workspaceNote string
+	branches      []harnessChildBranch
+	lastBranches  []harnessChildReport
 	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
 	threadCheck harnessThreadCheck
 	toolSet     *harnessToolSet
@@ -1395,7 +1397,7 @@ func (self *harnessAgent) closeAgent() bool {
 // somebody ends a run. A stop leaves it to the next start, but for one that a schedule or a candidate of a step runs,
 // which nobody would take up again.
 func (self *harnessAgent) closeOutcome(stopping bool) harnessCloseOutcome {
-	if self.harness.left != nil && self.harness.left() {
+	if self.harness.leftNetwork() {
 		return harnessRunGone
 	}
 	if !self.lease.live() {

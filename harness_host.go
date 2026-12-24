@@ -92,12 +92,12 @@ func (self *Harness) inForeground() bool {
 func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	host := self.appHost()
 	if host == nil {
-		return &harnessWorkspaceArgs{Clock: self.clock, Parent: self.workspaceParent, CapByteCount: self.workspaceCap,
+		return &harnessWorkspaceArgs{Clock: self.clock, Parent: self.workspaceParent, CapByteCount: self.workspaceCap, Owner: self.workspaceOwner(),
 			RecountInterval: self.settings.WorkspaceRecountInterval,
 			volume:          harnessVolumeObserver{rate: &self.workspaceRate, parent: self.workspaceParent, clock: self.clock}}
 	}
 	args := &harnessWorkspaceArgs{Clock: self.clock, Parent: host.WorkspaceDirectory(), CapByteCount: harnessLegWorkspaceByteCount(self.settings),
-		RecountInterval: self.settings.WorkspaceRecountInterval}
+		RecountInterval: self.settings.WorkspaceRecountInterval, Owner: self.workspaceOwner()}
 	if args.Parent == "" {
 		args.Parent = self.workspaceParent
 	}
@@ -106,6 +106,18 @@ func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	}
 	args.volume = harnessVolumeObserver{rate: &self.workspaceRate, parent: args.Parent, clock: self.clock}
 	return args
+}
+
+// Whose the workspaces made now are, the zero value for nobody's.
+func (self *Harness) workspaceOwner() harnessWorkspaceOwner {
+	if self.owners == nil {
+		return harnessWorkspaceOwner{}
+	}
+	owners := self.owners()
+	if owners == nil {
+		return harnessWorkspaceOwner{}
+	}
+	return owners.owner
 }
 
 // Tells the Harness the app's foreground state changed: back in the foreground, each agent paused at an item boundary

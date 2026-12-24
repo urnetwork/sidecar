@@ -45,8 +45,8 @@ func newTestHarnessGitRepository(t *testing.T) *evsTestWriter {
 }
 
 // A Harness with the git tool and the file tools it ships with, and one agent. The tool is the registered one but for
-// its way to evs, which a Sidecar's network gives it.
-func newTestHarnessGitDevice(t *testing.T, writer *evsTestWriter) *testHarnessGitDevice {
+// its way to evs, which a Sidecar's network gives it. Args, nil for none, are the Harness's others.
+func newTestHarnessGitDevice(t *testing.T, writer *evsTestWriter, args *HarnessArgs) *testHarnessGitDevice {
 	t.Helper()
 	git := *harnessToolSpecs[HarnessToolGit]
 	git.New = func(harness *Harness) (HarnessTool, error) {
@@ -65,7 +65,7 @@ func newTestHarnessGitDevice(t *testing.T, writer *evsTestWriter) *testHarnessGi
 	}
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
 		HarnessToolGit: &git, "read": harnessToolSpecs["read"], "write": harnessToolSpecs["write"],
-	}, nil)
+	}, args)
 	agent := world.agent(t, &HarnessAgentSpec{Name: "coder"})
 	return &testHarnessGitDevice{t: t, writer: writer, world: world, agent: agent, log: harnessCollect(t, agent)}
 }
@@ -130,7 +130,7 @@ func (self *testHarnessGitDevice) commitNote(content string, message string) {
 // on top of the earlier one.
 func (self *testHarnessGitDevice) clonedElsewhere(content string, message string) {
 	self.t.Helper()
-	other := newTestHarnessGitDevice(self.t, self.writer.otherDevice(self.t, "second device"))
+	other := newTestHarnessGitDevice(self.t, self.writer.otherDevice(self.t, "second device"), nil)
 	events := other.prompt("What does the note say?",
 		testHarnessGitCall(self.t, "clone", "clone", other.remote(), "copy"),
 		[3]string{"note", "read", `{"path":"copy/note.txt"}`},
@@ -148,7 +148,7 @@ func (self *testHarnessGitDevice) clonedElsewhere(content string, message string
 
 // The first device's model clones, commits and pushes, and a second device's clone has the commit.
 func TestHarnessModelClonesCommitsAndPushes(t *testing.T) {
-	device := newTestHarnessGitDevice(t, newTestHarnessGitRepository(t))
+	device := newTestHarnessGitDevice(t, newTestHarnessGitRepository(t), nil)
 	device.commitNote("Written by the agent.\n", "Add the note")
 	events := device.prompt("Push it.", testHarnessGitCall(t, "push", "-C", "work", "push"))
 	device.answered(events, "push", "  main -> main\n")
@@ -195,7 +195,7 @@ func (self *testHarnessPushCut) RoundTrip(request *http.Request) (*http.Response
 
 // Stops the run in the middle of its push, continues it with the same push, and holds that evs has the commit once.
 func testHarnessPushStoppedAndContinued(t *testing.T, committed bool) {
-	device := newTestHarnessGitDevice(t, newTestHarnessGitRepository(t))
+	device := newTestHarnessGitDevice(t, newTestHarnessGitRepository(t), nil)
 	device.commitNote("Kept over a stop.\n", "Add the note")
 
 	client := device.writer.test.client
