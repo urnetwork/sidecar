@@ -511,6 +511,19 @@ func (self *Harness) childClosed(child *harnessAgent) {
 	parent.emit(NewHarnessAgentExitedEvent(child.link(), stopReason))
 }
 
+// The open agents that ancestor launched, at any depth.
+func (self *Harness) launchedBy(ancestor *harnessAgent) []*harnessAgent {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var launched []*harnessAgent
+	for _, agent := range self.agents {
+		if agent.launchedBy(ancestor) {
+			launched = append(launched, agent)
+		}
+	}
+	return launched
+}
+
 // Whether ancestor launched agent, at any depth.
 func (self *harnessAgent) launchedBy(ancestor *harnessAgent) bool {
 	for parent := self.parent; parent != nil; parent = parent.parent {

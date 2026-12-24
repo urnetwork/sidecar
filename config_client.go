@@ -348,6 +348,8 @@ type ConfigClient struct {
 	verifiedHeads map[[sha256.Size]byte]*configVerifiedHead
 	// Signed RecoveryVetoes this device holds off the log (HoldVeto), newest last
 	heldVetoes [][]byte
+	// the records this device's writer left out of the heads it pushed (config_records_in_force.go), oldest first
+	leftOut []*ConfigLeftOutRecord
 	// where a reader that started at a base began, which entry callbacks fire after
 	startBase uint64
 	// while joining, a channel closed once the keychain next takes a generation of the config repo (watchConfigKey),
@@ -834,6 +836,23 @@ func (self *ConfigClient) cover(last *ConfigProjection) {
 // Whether the newest confirmed follow's terminal page covered exactly this log at exactly this state. Under stateLock.
 func (self *ConfigClient) coveredWithLock(log *ConfigLog, state *ConfigState) bool {
 	return log != nil && state != nil && self.coverage.log == log && self.coverage.state == state
+}
+
+// The state this client holds where the newest follow covered it, so that what it does not hold does not stand in the
+// network's log either: nil while no follow covers it, while api withholds or names a newer position, and past a fork.
+// Safe for concurrent use.
+func (self *ConfigClient) CoveredState() *ConfigState {
+	log := self.configLog.Load()
+	if log == nil || log.rowsOnly || self.Fork() != nil {
+		return nil
+	}
+	state := log.State()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.withheldSince.IsZero() || !self.coveredWithLock(log, state) || state.n < max(self.hinted, self.floor.GetVersion()) {
+		return nil
+	}
+	return state
 }
 
 // Records, before a page applies, what it says lies past this device: a failed read, a page that says More and a tip

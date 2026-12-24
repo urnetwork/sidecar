@@ -777,6 +777,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			return identity.SidecarId, nil
 		},
 		Authority: self.authority,
+		Covered:   self.coveredAuthority,
 		Vault: func(repoId Id) MemberHarnessConfigVault {
 			client := sidecar.EvsClient()
 			if client == nil {
@@ -811,6 +812,25 @@ func (self *sidecarModels) authority() (MemberHarnessConfigAuthority, error) {
 		return nil, fmt.Errorf("%w: no config follower", ErrHarnessConfigUnavailable)
 	}
 	return NewMemberHarnessConfigAuthority(authority.client.State())
+}
+
+// The store's judgments at a state that covers the network's whole log: the standing one where the last follow covered
+// it, else after one follow now. An error where this device can't tell whether its state is the newest.
+func (self *sidecarModels) coveredAuthority(ctx context.Context) (MemberHarnessConfigAuthority, error) {
+	authority, ok := self.sidecar.authority().(*ConfigAuthority)
+	if !ok {
+		return nil, fmt.Errorf("%w: no config follower", ErrHarnessConfigUnavailable)
+	}
+	state := authority.client.CoveredState()
+	if state == nil {
+		if err := authority.CatchUp(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnavailable, err)
+		}
+		if state = authority.client.CoveredState(); state == nil {
+			return nil, fmt.Errorf("%w: the network's newest state isn't known", ErrHarnessConfigUnavailable)
+		}
+	}
+	return NewMemberHarnessConfigAuthority(state)
 }
 
 // The Sidecar's models component.

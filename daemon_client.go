@@ -48,6 +48,12 @@ const (
 	DaemonRpcTimeout = -32003
 	// §5.8's FAILED_PRECONDITION: a network-scoped call with no network to act on, whose message names the networks.
 	DaemonRpcFailedPrecondition = -32004
+	// A handler's refusals that an app tells apart, by the code and never by the message's words: the caller or this
+	// device may not have it, this device has no such thing, and it waits for another of the person's devices. The
+	// numbers between are mcp's.
+	DaemonRpcNotAllowed   = -32020
+	DaemonRpcNotAvailable = -32021
+	DaemonRpcWaiting      = -32022
 )
 
 // The socket or pipe is another user's, so nothing was sent to it.
@@ -84,6 +90,10 @@ type daemonRpcResponse struct {
 	Id      json.RawMessage `json:"id"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *DaemonRpcError `json:"error,omitempty"`
+
+	// The whole line with its end, in the daemon alone, where it holds a secret a person unlocked
+	// (daemonUnlockedReply): written as it is and then cleared.
+	unlocked []byte
 }
 
 // A JSON-RPC 2.0 error object, which DaemonClient.Call returns as its error.
@@ -253,6 +263,9 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 		if string(response.Id) != string(id) {
 			return errors.New("daemon rpc: not this call's answer")
 		}
+		// it may hold a secret the person unlocked (mail_secret_wire.go), and what the caller keeps is a copy
+		clear(line)
+		defer clear(response.Result)
 		break
 	}
 	if response.Error != nil {

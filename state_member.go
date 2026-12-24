@@ -20,9 +20,9 @@ func SidecarStateMember(args *SidecarInstanceArgs, networkId Id) (Id, error) {
 		return Id{}, errInvalidSettings
 	}
 	reading := *args
-	reading.Backend = &sidecarReadBackend{args.Backend}
+	reading.Backend = &sidecarReadBackend{SidecarStoreBackend: args.Backend}
 	if args.KeyStore != nil {
-		reading.KeyStore = &sidecarReadKeyStore{args.KeyStore}
+		reading.KeyStore = &sidecarReadKeyStore{SidecarKeyStore: args.KeyStore}
 	}
 	instance, err := NewSidecarInstance(context.Background(), &reading)
 	if err != nil {
@@ -71,14 +71,17 @@ type sidecarReadBackend struct {
 	SidecarStoreBackend
 }
 
+// Refuses a new file, which every write begins with.
 func (self *sidecarReadBackend) CreateTemp() (SidecarStoreBackendFile, error) {
 	return nil, errSidecarReadOnly
 }
 
+// Refuses: a sync only follows a write.
 func (self *sidecarReadBackend) SyncDirectory(path string) error {
 	return errSidecarReadOnly
 }
 
+// Refuses to remove a file.
 func (self *sidecarReadBackend) Remove(path string) error {
 	return errSidecarReadOnly
 }
@@ -88,6 +91,7 @@ func (self *sidecarReadBackend) RemoveTemp() error {
 	return nil
 }
 
+// Refuses to open a log for writing.
 func (self *sidecarReadBackend) OpenAppend(path string) (SidecarStoreBackendAppendFile, bool, error) {
 	return nil, false, errSidecarReadOnly
 }
@@ -97,10 +101,12 @@ type sidecarReadKeyStore struct {
 	SidecarKeyStore
 }
 
+// Fails, as a store that takes no item does.
 func (self *sidecarReadKeyStore) PutSecret(name string, value []byte) SidecarKeyStoreStatus {
 	return SidecarKeyStoreFailed
 }
 
+// Fails, and leaves the item.
 func (self *sidecarReadKeyStore) DeleteSecret(name string) SidecarKeyStoreStatus {
 	return SidecarKeyStoreFailed
 }

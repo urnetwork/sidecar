@@ -104,6 +104,46 @@ func TestProgramScheduleSheetDrift(t *testing.T) {
 	}
 }
 
+// ur.io's page files a schedule for another of the member's devices, never for itself or a read-only browser, and never
+// for the cheaper time. Its sheet does not offer the page as a candidate.
+func TestProgramScheduleSheetOfPage(t *testing.T) {
+	w, _, draft, page := newTestScheduleSheet(t)
+	desktop := &bridge.SidecarRow{SidecarId: sidecar.NewId().Bytes(), MemberId: w.records.memberId.Bytes()}
+	browser := &bridge.SidecarRow{SidecarId: sidecar.NewId().Bytes(), MemberId: w.records.memberId.Bytes(),
+		Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)}
+	rows := []*bridge.SidecarRow{page, desktop, browser}
+	sheet := sidecar.NewProgramSchedules(w.standing, w.records.clock, func() (*sidecar.ProgramPageDevices, error) {
+		return &sidecar.ProgramPageDevices{SidecarId: w.device.sidecarId, Devices: &sidecar.ProgramCommunityDevices{
+			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: rows,
+		}}, nil
+	}, nil)
+	desktopId, _ := sidecar.IdFromBytes(desktop.SidecarId)
+	browserId, _ := sidecar.IdFromBytes(browser.SidecarId)
+	for _, runner := range []sidecar.Id{w.device.sidecarId, browserId} {
+		draft.Runner = runner.String()
+		if review, err := sheet.ReviewForPage(t.Context(), w.program.Id, draft); err == nil || err.Error() != sidecar.ProgramPageReasonPageRunsNoSchedule {
+			t.Fatalf("a schedule run by a page: %+v, %v", review, err)
+		}
+	}
+	draft.Runner = desktopId.String()
+	draft.CheapestBy = true
+	if review, err := sheet.ReviewForPage(t.Context(), w.program.Id, draft); !errors.Is(err, sidecar.ErrProgramStandingInvalid) {
+		t.Fatalf("a page's cheaper time: %+v, %v", review, err)
+	}
+	draft.CheapestBy = false
+	review, err := sheet.ReviewForPage(t.Context(), w.program.Id, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(review.Runners) != 0 || len(review.Candidates) != 1 || review.Candidates[0].SidecarId != desktopId || review.Approval.Schedule.RunnerSidecarId != desktopId {
+		t.Fatalf("the page's sheet: %+v", review)
+	}
+	filed, err := sheet.Schedule(t.Context(), review.ReviewId)
+	if err != nil || filed.State != sidecar.ProgramPageStatePending || len(w.gate.presented) != 1 {
+		t.Fatalf("the page's filing: %+v, %v", filed, err)
+	}
+}
+
 // An off version preserves history and disarms the runner. The earlier
 // preview must not resurrect the prior schedule.
 func TestProgramScheduleOffAndReplacement(t *testing.T) {

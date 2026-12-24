@@ -33,8 +33,9 @@ type SidecarEnrollment struct {
 	Enrolled       bool   `json:"enrolled"`
 	ParentClientId string `json:"parent_client_id"`
 	Generation     int64  `json:"generation"`
-	// Whose sidecar this is: the member its own client token names (SidecarTokenMemberId), for a team is one network
-	// of several people. Empty while that cannot be read, and from an older core: then it is known to be nobody's.
+	// Whose sidecar this is: the member its own client token names (SidecarTokenMemberId), or sidecar.json while the
+	// keychain does not open, for a team is one network of several people. While a start over waits for its new device,
+	// not enrolled, the person who confirmed it. Empty where nothing names one, and from an older core.
 	MemberId string `json:"member_id"`
 }
 
@@ -45,8 +46,10 @@ func (self *Sidecar) Enrollment() SidecarEnrollment {
 	if self.instance == nil || networkId == nil {
 		return enrollment
 	}
+	owner, _ := self.instance.recordedOwner(*networkId)
 	row, ok := self.networkRecordOf(*networkId)
 	if !ok {
+		enrollment.setMember(owner.memberId)
 		return enrollment
 	}
 	enrollment.Enrolled = true
@@ -54,9 +57,11 @@ func (self *Sidecar) Enrollment() SidecarEnrollment {
 		enrollment.ParentClientId = row.ParentClientId.String()
 	}
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
-	if memberId, ok, err := sidecarBoundMemberId(secrets, *networkId); err == nil && ok {
-		enrollment.MemberId = memberId.String()
+	memberId, _, err := sidecarBoundMemberId(secrets, *networkId)
+	if err != nil {
+		memberId = owner.memberId
 	}
+	enrollment.setMember(memberId)
 	enrollment.Generation = row.Generation
 	if row.Generation == 0 {
 		// An older file left the generation in the keychain. Read it only if it belongs to this row's client.
@@ -69,6 +74,13 @@ func (self *Sidecar) Enrollment() SidecarEnrollment {
 		}
 	}
 	return enrollment
+}
+
+// Names the member the sidecar is bound to, and nobody for the zero id.
+func (self *SidecarEnrollment) setMember(memberId Id) {
+	if memberId != (Id{}) {
+		self.MemberId = memberId.String()
+	}
 }
 
 // Enrolls this sidecar as a child of its host's device client, credential.MintChild minting it. Called by Enroll.
@@ -115,8 +127,8 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	if enrollErr != nil && !errors.Is(enrollErr, ErrSidecarEnrolled) {
 		return enrollErr
 	}
-	if knownNetworkId != nil && !startingOver && credential.MemberId != (Id{}) {
-		if err := self.checkContinues(*knownNetworkId, credential.MemberId, true, false); err != nil {
+	if knownNetworkId != nil && credential.MemberId != (Id{}) {
+		if err := self.checkContinues(*knownNetworkId, credential.MemberId, false); err != nil {
 			return err
 		}
 	}
@@ -216,7 +228,7 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 		return abandon(ErrSidecarStartOverPending)
 	}
 
-	if previous != nil {
+	if previous != nil || startingOver {
 		if err := self.checkSameMember(networkId, result.ByClientJwt, source.operation); err != nil {
 			return abandon(err)
 		}

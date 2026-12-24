@@ -34,104 +34,111 @@ func requireEnc6BoundaryLoopback(t *testing.T) {
 
 // This deliberately starts at the Owner-signed admission, before Store selection or migration. The VM is an
 // in-process fake cloud resource. No attestation verdict is asserted, and the test has no provider-delete handoff.
-func TestEnc6NativeConfidentialStoreCandidateAdmissionRefusesPersistentDisk(t *testing.T) {
-	for _, cloud := range []string{"gcp", "aws"} {
-		func(t *testing.T) {
-			requireEnc6BoundaryLoopback(t)
+func TestEnc6NativeConfidentialStoreCandidateAdmissionRefusesPersistentDiskOnGcp(t *testing.T) {
+	testEnc6CandidateAdmissionRefusesPersistentDisk(t, "gcp")
+}
 
-			world := newConfigFollowWorld(t, 1, nil)
-			network := world.networks[0]
-			owner := network.Owner()
-			genesis := world.genesis(network)
-			enclaveId := network.Id(cloud + " persistent enclave")
-			enclaveTag := "enclave-" + hex.EncodeToString(enclaveId.Bytes())
-			policy := `{"tagOwners":{"tag:enclave":["autogroup:admin"],"tag:` + enclaveTag + `":["autogroup:admin"]}}`
-			plan, _ := network.SaveAclPolicy([]byte(policy), nil)
-			var tags []sidecar.Id
-			acl, err := network.State().Acl()
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range []string{"enclave", enclaveTag} {
-				tag, ok := sidecartest.AclTagAtom(plan, name)
-				if !ok || !acl.CanApplyTag(owner.SidecarId, tag) {
-					t.Fatalf("signed policy did not authorize the Owner to apply tag:%s", name)
-				}
-				tags = append(tags, tag)
-			}
+// The same on aws. One test a cloud: a process holds one Net at a time.
+func TestEnc6NativeConfidentialStoreCandidateAdmissionRefusesPersistentDiskOnAws(t *testing.T) {
+	testEnc6CandidateAdmissionRefusesPersistentDisk(t, "aws")
+}
 
-			// The current, ordinary designated Store is a calibration, not an admitted confidential incarnation.
-			holder := network.Device("original Store", owner.MemberId)
-			anchor := network.AdmitDevice(owner, holder, 0).Pin
-			designated := publishCommunityStoreForFollower(t, network, holder)
-			reader := world.host(network, communityStoreEnrollAnchor(genesis, anchor))
-			client := world.standing(reader, network)
-			requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
+// One cloud's candidate, in a network of its own.
+func testEnc6CandidateAdmissionRefusesPersistentDisk(t *testing.T, cloud string) {
+	t.Helper()
+	requireEnc6BoundaryLoopback(t)
 
-			spec := &computeservice.ComputeVmSpec{
-				EnclaveId: enclaveId, Incarnation: 2, ShapeId: cloud + "-snp", ImageVersion: "synthetic-replacement",
-			}
-			wantVM := &computeservice.ComputeVm{VmId: cloud + "-replacement", State: computeservice.ComputeVmRunning}
-			fake := computetest.NewFakeScriptedEnclaveProvider(computetest.FakeScriptedEnclaveProviderArgs{
-				Scripts: []computetest.FakeEnclaveVmScript{{
-					Match: computetest.FakeEnclaveVmMatch{
-						EnclaveId: enclaveId, Incarnation: spec.Incarnation, ShapeId: spec.ShapeId, ImageVersion: spec.ImageVersion,
-					},
-					Vm: wantVM,
-					Steps: []computetest.FakeEnclaveVmStep{{
-						Operation: computetest.FakeEnclaveStatus, Vm: wantVM,
-					}},
-				}},
-			})
-			provider := computeservice.NewReferenceProvider(fake)
-			vm, err := provider.CreateVm(world.ctx, spec)
-			if err != nil || vm == nil || vm.VmId != wantVM.VmId {
-				t.Fatalf("create fake cloud replacement: %+v, %v", vm, err)
-			}
-			status, err := provider.VmStatus(world.ctx, vm.VmId)
-			if err != nil || status == nil || status.State != computeservice.ComputeVmRunning {
-				t.Fatalf("start fake cloud replacement: %+v, %v", status, err)
-			}
-
-			// A network indexer enclave is tagged and not a member device. Bit 3 applies to an agents' enclave.
-			replacement := network.Device(vm.VmId, sidecar.Id{})
-			expires := network.Clock().Now().Add(time.Hour).UnixMilli()
-			const persistentDisk = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK)
-			admit := network.Admission(replacement, tags, false, expires, persistentDisk)
-			signed := network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
-			before := proto.Clone(client.Pin()).(*bridge.AuthPin)
-			network.MustRefuse(signed, sidecar.ErrConfigRule) // API 403, unchanged tip, refusal by independent tail and rows readers.
-			client = world.standing(reader, network)
-			verdict := client.Log().Check(signed, network.Clock().Now().UnixMilli())
-			if verdict.Accepted() || !errors.Is(verdict.Refusal, sidecar.ErrConfigRule) ||
-				!strings.Contains(verdict.Refusal.Error(), "unknown capability bits 0x10") {
-				t.Fatalf("independent client's capability verdict: %v", verdict.Refusal)
-			}
-			if !proto.Equal(client.Pin(), before) || client.State().SidecarRow(replacement.SidecarId) != nil {
-				t.Fatal("the refused confidential replacement reached the client's signed admission state")
-			}
-			requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
-			calls := fake.Calls()
-			if len(calls) != 2 || calls[0].Operation != computetest.FakeEnclaveCreate || calls[1].Operation != computetest.FakeEnclaveStatus {
-				t.Fatalf("unexpected cloud provider operations in the admission check: %+v", calls)
-			}
-			t.Logf("%s signed replacement at config pin %d: API 403 and independent %v, original Store unchanged, fake cloud calls create/status only", cloud, before.GetVersion(), verdict.Refusal)
-
-			// Control the same identity, tags, Owner and expiry by admitting it only as an ordinary tagged device.
-			// Do not designate this control or use stripping the required bit as a confidential-Store fallback.
-			ordinary := network.Admission(replacement, tags, false, expires, 0)
-			landed := network.MustLand(network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, ordinary))
-			client = world.standing(reader, network)
-			state := client.State()
-			row := state.SidecarRow(replacement.SidecarId)
-			if row == nil || row.GetAdmittedAt() != landed.Pin.GetVersion() || row.GetCapabilities() != 0 ||
-				!state.IdentityKeyMatches(replacement.SidecarId, replacement.PublicKey()) {
-				t.Fatalf("ordinary tagged admission control did not land with the exact identity: %+v", row)
-			}
-			requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
-			t.Logf("%s ordinary tagged admission control landed at pin %d", cloud, landed.Pin.GetVersion())
-		}(t)
+	world := newConfigFollowWorld(t, 1, nil)
+	network := world.networks[0]
+	owner := network.Owner()
+	genesis := world.genesis(network)
+	enclaveId := network.Id(cloud + " persistent enclave")
+	enclaveTag := "enclave-" + hex.EncodeToString(enclaveId.Bytes())
+	policy := `{"tagOwners":{"tag:enclave":["autogroup:admin"],"tag:` + enclaveTag + `":["autogroup:admin"]}}`
+	plan, _ := network.SaveAclPolicy([]byte(policy), nil)
+	var tags []sidecar.Id
+	acl, err := network.State().Acl()
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, name := range []string{"enclave", enclaveTag} {
+		tag, ok := sidecartest.AclTagAtom(plan, name)
+		if !ok || !acl.CanApplyTag(owner.SidecarId, tag) {
+			t.Fatalf("signed policy did not authorize the Owner to apply tag:%s", name)
+		}
+		tags = append(tags, tag)
+	}
+
+	// The current, ordinary designated Store is a calibration, not an admitted confidential incarnation.
+	holder := network.Device("original Store", owner.MemberId)
+	anchor := network.AdmitDevice(owner, holder, 0).Pin
+	designated := publishCommunityStoreForFollower(t, network, holder)
+	reader := world.host(network, communityStoreEnrollAnchor(genesis, anchor))
+	client := world.standing(reader, network)
+	requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
+
+	spec := &computeservice.ComputeVmSpec{
+		EnclaveId: enclaveId, Incarnation: 2, ShapeId: cloud + "-snp", ImageVersion: "synthetic-replacement",
+	}
+	wantVM := &computeservice.ComputeVm{VmId: cloud + "-replacement", State: computeservice.ComputeVmRunning}
+	fake := computetest.NewFakeScriptedEnclaveProvider(computetest.FakeScriptedEnclaveProviderArgs{
+		Scripts: []computetest.FakeEnclaveVmScript{{
+			Match: computetest.FakeEnclaveVmMatch{
+				EnclaveId: enclaveId, Incarnation: spec.Incarnation, ShapeId: spec.ShapeId, ImageVersion: spec.ImageVersion,
+			},
+			Vm: wantVM,
+			Steps: []computetest.FakeEnclaveVmStep{{
+				Operation: computetest.FakeEnclaveStatus, Vm: wantVM,
+			}},
+		}},
+	})
+	provider := computeservice.NewReferenceProvider(fake)
+	vm, err := provider.CreateVm(world.ctx, spec)
+	if err != nil || vm == nil || vm.VmId != wantVM.VmId {
+		t.Fatalf("create fake cloud replacement: %+v, %v", vm, err)
+	}
+	status, err := provider.VmStatus(world.ctx, vm.VmId)
+	if err != nil || status == nil || status.State != computeservice.ComputeVmRunning {
+		t.Fatalf("start fake cloud replacement: %+v, %v", status, err)
+	}
+
+	// A network indexer enclave is tagged and not a member device. Bit 3 applies to an agents' enclave.
+	replacement := network.Device(vm.VmId, sidecar.Id{})
+	expires := network.Clock().Now().Add(time.Hour).UnixMilli()
+	const persistentDisk = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK)
+	admit := network.Admission(replacement, tags, false, expires, persistentDisk)
+	signed := network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+	before := proto.Clone(client.Pin()).(*bridge.AuthPin)
+	network.MustRefuse(signed, sidecar.ErrConfigRule) // API 403, unchanged tip, refusal by independent tail and rows readers.
+	client = world.standing(reader, network)
+	verdict := client.Log().Check(signed, network.Clock().Now().UnixMilli())
+	if verdict.Accepted() || !errors.Is(verdict.Refusal, sidecar.ErrConfigRule) ||
+		!strings.Contains(verdict.Refusal.Error(), "bit 4 on an admission that is neither bit 3's nor under tag:enclave-<id>") {
+		t.Fatalf("independent client's capability verdict: %v", verdict.Refusal)
+	}
+	if !proto.Equal(client.Pin(), before) || client.State().SidecarRow(replacement.SidecarId) != nil {
+		t.Fatal("the refused confidential replacement reached the client's signed admission state")
+	}
+	requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
+	calls := fake.Calls()
+	if len(calls) != 2 || calls[0].Operation != computetest.FakeEnclaveCreate || calls[1].Operation != computetest.FakeEnclaveStatus {
+		t.Fatalf("unexpected cloud provider operations in the admission check: %+v", calls)
+	}
+	t.Logf("%s signed replacement at config pin %d: API 403 and independent %v, original Store unchanged, fake cloud calls create/status only", cloud, before.GetVersion(), verdict.Refusal)
+
+	// Control the same identity, tags, Owner and expiry by admitting it only as an ordinary tagged device.
+	// Do not designate this control or use stripping the required bit as a confidential-Store fallback.
+	ordinary := network.Admission(replacement, tags, false, expires, 0)
+	landed := network.MustLand(network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, ordinary))
+	client = world.standing(reader, network)
+	state := client.State()
+	row := state.SidecarRow(replacement.SidecarId)
+	if row == nil || row.GetAdmittedAt() != landed.Pin.GetVersion() || row.GetCapabilities() != 0 ||
+		!state.IdentityKeyMatches(replacement.SidecarId, replacement.PublicKey()) {
+		t.Fatalf("ordinary tagged admission control did not land with the exact identity: %+v", row)
+	}
+	requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
+	t.Logf("%s ordinary tagged admission control landed at pin %d", cloud, landed.Pin.GetVersion())
 }
 
 // D-TEAM-35 designates the new holder and drops the old Store flag at move start, not completion. This is a

@@ -1,7 +1,7 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || (wasm && sidecar_page))
 
-// A run's session a page at a time for the in-process app (session_page.go), bound to the network and the device that
-// asked, as a session search is (session_search_native.go).
+// A run's session a page at a time (session_page.go) for a view in the same process, an app's or ur.io's page Worker's,
+// bound to the network and the device that asked, as a session search is (session_search_native.go).
 
 package sidecar
 

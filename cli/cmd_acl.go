@@ -58,7 +58,8 @@ func init() {
 type urAclTarget interface {
 	testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte) (*sidecar.AclPolicyTestReport, error)
 	planAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, members map[string]sidecar.Id) (*sidecar.AclSavePlan, error)
-	saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error)
+	// Answers the saved base's pin and the records the save left out of the head.
+	saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, []*sidecar.ConfigLeftOutRecord, error)
 	aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error)
 }
 
@@ -102,12 +103,18 @@ func (self *urDaemonNetwork) planAclPolicy(ctx context.Context, hello *sidecar.D
 }
 
 // A confirmed control call.
-func (self *urDaemonNetwork) saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error) {
+func (self *urDaemonNetwork) saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, []*sidecar.ConfigLeftOutRecord, error) {
 	running, err := self.aclNetwork(hello)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return running.SaveAclPolicyWithSubjects(ctx, source, digest, sidecar.SidecarActConfirmed, self.aclSubjects(members))
+	var pin *bridge.AuthPin
+	leftOut, err := running.ConfigSaveLeftOut(func() error {
+		var err error
+		pin, err = running.SaveAclPolicyWithSubjects(ctx, source, digest, sidecar.SidecarActConfirmed, self.aclSubjects(members))
+		return err
+	})
+	return pin, leftOut, err
 }
 
 func (self *urDaemonNetwork) aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error) {
@@ -192,6 +199,8 @@ type urAclPlanReply struct {
 	Resolutions  []*urAclResolution   `json:"resolutions,omitempty"`
 	RulesAdded   []string             `json:"rules_added,omitempty"`
 	RulesRemoved []string             `json:"rules_removed,omitempty"`
+	// what a changed programs.share does to the programs already shared
+	ProgramsShare string `json:"programs_share,omitempty"`
 }
 
 // Ids as text.
@@ -226,12 +235,15 @@ func urAclPlanReplyOf(plan *sidecar.AclSavePlan) *urAclPlanReply {
 		reply.Resolutions = append(reply.Resolutions, row)
 	}
 	reply.RulesAdded, reply.RulesRemoved = urAclIds(preview.RulesAdded), urAclIds(preview.RulesRemoved)
+	reply.ProgramsShare = preview.ProgramsShare
 	return reply
 }
 
 // The saved base's position.
 type urAclPushReply struct {
 	N uint64 `json:"n"`
+	// The records a save left out of the head, signed by a device that may not sign them; empty for none.
+	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
 // One head of the change audit.
@@ -240,6 +252,8 @@ type urAclLogEntry struct {
 	N             uint64 `json:"n"`
 	TimeMs        int64  `json:"time_ms"`
 	Signer        string `json:"signer"`
+	// The records of heads pushed before it that this device's writer left out.
+	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
 type urAclLogReply struct {
@@ -307,11 +321,11 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil || len(digest) != 32 {
 					return nil, errors.New("no preview digest")
 				}
-				pin, err := acl.saveAclPolicy(ctx, call.Hello, []byte(params.Source), [32]byte(digest), params.Members)
+				pin, leftOut, err := acl.saveAclPolicy(ctx, call.Hello, []byte(params.Source), [32]byte(digest), params.Members)
 				if err != nil {
 					return nil, err
 				}
-				return &urAclPushReply{N: pin.GetVersion()}, nil
+				return &urAclPushReply{N: pin.GetVersion(), LeftOut: leftOut}, nil
 			},
 		},
 		{
@@ -323,7 +337,7 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				reply := &urAclLogReply{Entries: []*urAclLogEntry{}}
 				for _, entry := range entries {
-					reply.Entries = append(reply.Entries, &urAclLogEntry{ConfigVersion: entry.ConfigVersion, N: entry.N, TimeMs: entry.TimeMs, Signer: entry.SignerSidecarId.String()})
+					reply.Entries = append(reply.Entries, &urAclLogEntry{ConfigVersion: entry.ConfigVersion, N: entry.N, TimeMs: entry.TimeMs, Signer: entry.SignerSidecarId.String(), LeftOut: entry.LeftOut})
 				}
 				return reply, nil
 			},
@@ -470,6 +484,9 @@ func (self *urCli) printAclPlan(reply *urAclPlanReply) {
 		}
 	}
 	self.printf("%d rules added, %d removed\n", len(reply.RulesAdded), len(reply.RulesRemoved))
+	if reply.ProgramsShare != "" {
+		self.printf("programs.share: %s\n", reply.ProgramsShare)
+	}
 }
 
 // ur acl push: a person on a terminal, a config writer's preview, a yes, then the save of exactly that preview.
@@ -532,6 +549,7 @@ func runUrAclPush(ctx context.Context, cli *urCli, path string) error {
 	if err := cli.callDaemon(ctx, urMethodAclPush, params, true, reply); err != nil {
 		return err
 	}
+	cli.printConfigLeftOut(reply.LeftOut)
 	cli.printf("the policy is saved, in force from the base at %d\n", reply.N)
 	return nil
 }
@@ -625,6 +643,11 @@ func runUrAclLog(ctx context.Context, cli *urCli) error {
 	for _, entry := range reply.Entries {
 		cli.printf("config version %d  base %d  signer %s  %s\n", entry.ConfigVersion, entry.N, entry.Signer,
 			time.UnixMilli(entry.TimeMs).UTC().Format(time.RFC3339))
+		for _, record := range entry.LeftOut {
+			if record != nil {
+				cli.printf("  %s\n", urConfigLeftOutLine(record))
+			}
+		}
 	}
 	return nil
 }

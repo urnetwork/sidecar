@@ -121,6 +121,11 @@ func (self *RecordApprovals) FileRequest(request *StoredApprovalRequest) (*Recor
 	if request == nil {
 		return nil, fmt.Errorf("%w: no request", ErrRecordDraftInvalid)
 	}
+	return self.fileOwn(request, RecordKindApproval, request.Bytes)
+}
+
+// Files what this device says of its own request, the request itself or its withdrawal, by the request's route.
+func (self *RecordApprovals) fileOwn(request *StoredApprovalRequest, kind RecordKind, stored []byte) (*RecordEntryRef, error) {
 	auth := self.writer.auth()
 	teamRecordId, _ := recordTeamLogs(auth)
 	authorId, ok := auth.Member(self.writer.sidecarId)
@@ -140,10 +145,10 @@ func (self *RecordApprovals) FileRequest(request *StoredApprovalRequest) (*Recor
 		}
 	}
 	draft := &RecordDraft{
-		Kind:       RecordKindApproval,
+		Kind:       kind,
 		Source:     RecordSourceObserved,
 		ActionId:   bytes.Clone(request.Request.GetActionId()),
-		StoredBody: request.Bytes,
+		StoredBody: stored,
 		TeamOnly:   teamOnly,
 	}
 	if runId := request.Request.GetRunId(); len(runId) != 0 {
@@ -165,7 +170,11 @@ func (self *RecordApprovals) FileRequest(request *StoredApprovalRequest) (*Recor
 	// has none here
 	if holder := self.notices.Load(); holder != nil && !ref.Spooled && !teamOnly {
 		if route, err := self.route(); err == nil && !route.deposit && route.logId == ref.LogId {
-			holder.noter.noteRequest(ref, request)
+			if kind == RecordKindApproval {
+				holder.noter.noteRequest(ref, request)
+			} else {
+				holder.noter.noteAnswer(ref, request.ApprovalId(), kind)
+			}
 		}
 	}
 	return ref, nil
