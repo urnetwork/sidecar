@@ -18,7 +18,7 @@
 // refuses until it lands. The add prints the ssh host key a client pins; the http front's port and the fingerprint
 // of a self-signed certificate are printed by the listener that serves them (EVS1-M2-37's).
 
-package main
+package cli
 
 import (
 	"bufio"

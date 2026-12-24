@@ -24,7 +24,7 @@
 // refusal repeats it (I-13). The line read is zeroed once it parses and the secret once the get ends; the parse's
 // copy of the text is a string, which nothing can zero.
 
-package main
+package cli
 
 import (
 	"bufio"

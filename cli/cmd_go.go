@@ -19,7 +19,7 @@
 // runs in this process and starts that one program, so it reads no more of the disk than its caller may; only downloads
 // of modules go through the daemon, by the network's way out (cmd_go_modules.go).
 
-package main
+package cli
 
 import (
 	"context"

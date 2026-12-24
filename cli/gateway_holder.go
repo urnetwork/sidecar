@@ -5,7 +5,7 @@
 // (gateway_holder_linux.go); macOS's lsof names this user's own processes (gateway_holder_darwin.go); another system
 // names none. What is read here is the device's own and goes only to `ur status`.
 
-package main
+package cli
 
 import (
 	"bufio"

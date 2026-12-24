@@ -18,7 +18,7 @@
 // will run. dnf and pacman take -y and --noconfirm: the person answered ur's one question, and with --yes from cron
 // there is no terminal for a second.
 
-package main
+package cli
 
 import (
 	"context"

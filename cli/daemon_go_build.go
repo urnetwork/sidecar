@@ -2,18 +2,26 @@
 // in ur the compiler beside it, as for ur go build, and in an app that runs this daemon in its own process the app's own
 // one, which runs inside that process (goappbuilder's desktop.go and folder.go; owner decisions 1227, 1258).
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
+	"path/filepath"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/goappbuilder"
 )
 
-// The folder of the toolchain that an app ships for its daemon, "" in ur.
-var urGoAppsFolder = func() string { return "" }
+// The folder of the toolchain that an app ships for its daemon, "" in ur and where the app names no folder: it lies beside
+// the running program then. A test names its own.
+var urGoAppsFolder = func() string {
+	directory := urHelperDirectory()
+	if directory == "" {
+		return ""
+	}
+	return filepath.Join(directory, "go-apps")
+}
 
 // The builder for host's Go apps until ctx ends, nil where this ur or app came without the compiler. It reads the
 // library's manifest and nothing else before the first build.

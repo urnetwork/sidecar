@@ -17,7 +17,7 @@
 // An interrupt reaches the harness from its terminal as it reaches ur; ur waits for the harness, and once its own
 // context ends it waits GatewaySettings.RunnerStopWait and then kills it.
 
-package main
+package cli
 
 import (
 	"context"

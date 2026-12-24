@@ -1,5 +1,5 @@
 // One selection, one preview and one approval. Each install remains independently recoverable.
-package main
+package cli
 
 import (
 	"context"

@@ -11,7 +11,7 @@
 // They call the daemon methods a desktop app calls (mail_send_daemon.go), so what may be stopped or taken back is
 // decided there.
 
-package main
+package cli
 
 import (
 	"context"

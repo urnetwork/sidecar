@@ -9,7 +9,7 @@
 // order, is the reply's JSON. Base64 keeps a chunk's size exact whatever the reply holds, where JSON's escaping could
 // grow it sixfold.
 
-package main
+package cli
 
 import (
 	"encoding/base64"

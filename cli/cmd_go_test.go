@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur go (cmd_go.go) over a stand-in compiler, and its module downloads (cmd_go_modules.go) through a test daemon whose
 // session leads to a stand-in proxy: goapp's own tests hold the build itself.

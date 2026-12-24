@@ -1,7 +1,7 @@
 // ur mail disable, waiting and cancel (§15.5, §14.5; owner decisions 1148, 1152): what each says before it asks, that a
 // no changes nothing, and what it says when the daemon can't do it.
 
-package main
+package cli
 
 import (
 	"context"

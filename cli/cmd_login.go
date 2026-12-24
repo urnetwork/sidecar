@@ -9,7 +9,7 @@
 // further device is told how it gets in, with the safety number to compare (cmd_status_standing.go). With --invite the
 // person joins a Team by its link, and the device asks to be let in (cmd_login_invite.go).
 
-package main
+package cli
 
 import (
 	"context"

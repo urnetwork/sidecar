@@ -2,7 +2,7 @@
 
 // No terminal on a system ur is not released for: every pass and confirmation is refused, never read elsewhere.
 
-package main
+package cli
 
 import (
 	"os"
