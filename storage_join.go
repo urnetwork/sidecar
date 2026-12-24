@@ -294,6 +294,8 @@ type storageJoin struct {
 	transition   *storageJoinTransition
 	// this device going over to an island of its own, nil for none (storage_leave.go)
 	leaving *storageLeaving
+	// the Genesis of the store in use whose log, read at the island it became, says the store left this device
+	takenBack []byte
 	// when the move the tier asks for was last looked for (offerTierMove), zero for not under this tier
 	tierMoveOfferedAt time.Time
 	rebinding         atomic.Bool
@@ -909,6 +911,9 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 			_ = self.RetryStoreHolder(retryCtx)
 			cancel()
 		}
+		if wait, asked := self.askStoreTakenBack(ctx, settings, device); asked {
+			return min(wait, interval)
+		}
 		join.resetRetry()
 		return interval
 	}
@@ -978,7 +983,11 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 	service, network := component.service, component.network
 	component.stateLock.Unlock()
 	if service == nil || !network || service.ctx.Err() != nil {
-		join.closeNetworkListener()
+		if join.networkListener != nil {
+			join.closeNetworkListener()
+			// a store that became this device's island lists itself as one now that the network's listing ended
+			component.followerStanding()
+		}
 		return nil
 	}
 

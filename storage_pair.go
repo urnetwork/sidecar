@@ -293,6 +293,9 @@ type islandPairingDeps struct {
 	admission func(peerId Id) islandPairingAdmission
 	// the standing bit-5 admissions of this island
 	admitted func() []PairedPeer
+	// whether the store left devices when it became this island, which find what it says of them by its listing; nil for
+	// none
+	left func() bool
 	// signs this island's SidecarAdmit{bit 5} of the peer, held, after the presence check where a key is live
 	hold func(ctx context.Context, peerId Id, peerKey []byte, origin SidecarActOrigin, check SidecarPresenceCheck) (islandPairingHeld, error)
 	// signs this island's SidecarRevoke{unpaired} of the peer after the required presence check
@@ -522,6 +525,9 @@ func (self *islandPairingEngine) listenWanted() bool {
 	self.stateLock.Unlock()
 	if !wanted && self.deps.admitted != nil {
 		wanted = 0 < len(self.deps.admitted())
+	}
+	if !wanted && self.deps.left != nil {
+		wanted = self.deps.left()
 	}
 	return wanted
 }
@@ -1778,6 +1784,7 @@ func (self *Sidecar) islandPairings() *islandPairingEngine {
 		retired:      func() bool { return self.StorageMode() == StorageModeNetwork },
 		admission:    self.islandPairingAdmission,
 		admitted:     self.islandPairingAdmitted,
+		left:         self.islandPairingLeft,
 		hold:         self.holdIslandPairingAdmit,
 		signRevoke:   self.signIslandPairingRevoke,
 		verifyRevoke: self.verifyIslandPairingRevoke,
@@ -2143,6 +2150,24 @@ func (self *Sidecar) islandPairingAdmitted() []PairedPeer {
 		peers = append(peers, PairedPeer{SidecarId: sidecarId, IdentityKeySha256: [bridge.SigningKeyHashSize]byte(keySha256)})
 	}
 	return peers
+}
+
+// Whether this island's verified log holds a device it left when the network's store became it, neither paired nor
+// admitted since (storage_leave.go).
+func (self *Sidecar) islandPairingLeft() bool {
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return false
+	}
+	if _, designated := state.StoreIndexer(); designated {
+		return false
+	}
+	for _, row := range state.sidecars {
+		if configLeftMemberDevice(row) {
+			return true
+		}
+	}
+	return false
 }
 
 // §5.8's storage.pairings: this island's pairings and the candidates. A plain read that signs and moves nothing.
