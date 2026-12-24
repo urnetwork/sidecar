@@ -1,6 +1,6 @@
 // A hosted member opens a signed vault note through the record binding and its verified EVS stream.
 
-package main
+package cli
 
 import (
 	"errors"

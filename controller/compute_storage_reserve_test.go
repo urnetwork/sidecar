@@ -248,15 +248,15 @@ func TestComputeStorageSampleRecorderKnowsAWholeSample(t *testing.T) {
 	}
 
 	whole := &computeStorageSampleRecorder{sampler: &testStorageReserveSampler{samples: samples}, sampled: map[operator.Id]bool{}}
-	if _, err := computeStorageChargeRun(context.Background(), settings, whole, now, write); err != nil || !whole.readEverything() || len(whole.sampled) != 3 {
+	if _, err := computeStorageChargeRun(context.Background(), settings, whole, now, testNoneSuspended, write); err != nil || !whole.readEverything() || len(whole.sampled) != 3 {
 		t.Errorf("a whole sample: %v, %+v", err, whole)
 	}
 	failing := &computeStorageSampleRecorder{sampler: &testStorageReserveSampler{samples: samples, failAt: 3}, sampled: map[operator.Id]bool{}}
-	if _, err := computeStorageChargeRun(context.Background(), settings, failing, now, write); err == nil || failing.readEverything() {
+	if _, err := computeStorageChargeRun(context.Background(), settings, failing, now, testNoneSuspended, write); err == nil || failing.readEverything() {
 		t.Errorf("a failed page: %v, %+v", err, failing)
 	}
 	disordered := &computeStorageSampleRecorder{sampler: &testStorageReserveSampler{samples: []*ComputeStorageSample{samples[1], samples[0]}}, sampled: map[operator.Id]bool{}}
-	if _, err := computeStorageChargeRun(context.Background(), settings, disordered, now, write); err == nil || disordered.readEverything() {
+	if _, err := computeStorageChargeRun(context.Background(), settings, disordered, now, testNoneSuspended, write); err == nil || disordered.readEverything() {
 		t.Errorf("out of order: %v, %+v", err, disordered)
 	}
 }

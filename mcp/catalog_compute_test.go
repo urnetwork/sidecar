@@ -246,7 +246,7 @@ func TestComputeMcpDesignHasNoProgramTool(t *testing.T) {
 		t.Errorf("the daemon's catalog holds %v", findings)
 	}
 	planted := []string{
-		"programs", "program_list", "program_show", "program_run", "program_stop", "program_favorite", "program_export",
+		"programs", "program_list", "program_show", "program_run", "program_stop", "program_keep", "program_favorite", "program_export",
 		"agentx_import", "program_trust", "program_share", "program_unshare", "program_schedule", "program_unschedule",
 		"program_manifest", "program_history", "program_propose",
 	}

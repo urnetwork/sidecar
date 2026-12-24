@@ -2,7 +2,9 @@
 // while it is on (§5.8).
 //
 //	ur mail enable [--network=<net>]   turns mail on: mailcfg, this device's member's mailbox and its RepoAdmin, then
-//	                                   POST /mail/enable, which turns on the network's mail records (§12)
+//	                                   POST /mail/enable, which turns on the network's mail records (§12). Where
+//	                                   another device began that and never finished, asks on /dev/tty whether this one
+//	                                   starts again in its place
 //	ur mail status [--network=<net>]   the network's mail status, this device's receiver and sender, each with why it
 //	                                   does not run where it does not, and §15.6's prompt for a desktop, NAS or VPS
 //	                                   indexer while none stands
@@ -24,12 +26,13 @@
 // design names the commands' flags nowhere: --network is this file's, as cli/UI.md records (plan-CORE-cli-ui-missing).
 // Nothing here prints an address or an alias but to the person's own terminal, and nothing logs one (I-13).
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,7 +53,7 @@ func init() {
 		usage: "  ur mail enable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
 			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]\n" +
-			urMailAddressUsage + "\n" + urMailMessagesUsage,
+			urMailWaitingUsage + "\n" + urMailAddressUsage + "\n" + urMailMessagesUsage,
 		examples: urMailExamples,
 		summary:  "make a mail address, read, search, write and delete mail, block a sender, and check the network's records, status and credential",
 		run:      runUrMail,
@@ -59,10 +62,21 @@ func init() {
 	urStatusSections = append(urStatusSections, printUrStatusMail)
 }
 
-// Another device filed the repo of the network's mail settings and never gave it a key, which that device alone can do.
-var errUrMailBegunElsewhere = errors.New("another of the network's devices began to turn mail on and didn't finish: turn mail on again on that device")
+var (
+	// Another device began the network's mail and left it with no key: that device goes on with it, or a person has this
+	// one start again (turnOnUrMail).
+	errUrMailBegunElsewhere = errors.New("another of the network's devices began to turn mail on and didn't finish: turn mail on again on that device, or run ur mail enable in a terminal here")
+	// The same, where this device may not start again.
+	errUrMailBegunNotHere = errors.New("another of the network's devices began to turn mail on and didn't finish: turn mail on again on that device, or on one of an owner or admin")
+	// Another device has the mail's key, and this one waits for it.
+	errUrMailNoKey = errors.New("this device waits for the key of the network's mail, which another of the network's devices gives it: turn one on, then try again")
+	// What the person said yes to isn't there any more: that device finished it, or another one began again.
+	errUrMailChanged = errors.New("what the other device left has changed, so nothing was done: run ur mail enable again")
+	// The person said no.
+	errUrMailStaysOff = errors.New("mail stays off")
+)
 
-// ur mail --help's examples. <id> is what ls and search show first on each line.
+// ur mail --help's examples. <id> is what ls, search and waiting show first on each line.
 const urMailExamples = "  ur mail address add bo                          make the address bo, and turn mail on\n" +
 	"  ur mail ls                                      the newest messages, each with its id\n" +
 	"  ur mail read <id>                               one message\n" +
@@ -72,12 +86,16 @@ const urMailExamples = "  ur mail address add bo                          make t
 	"  ur mail reply <id> --file=answer.txt            answer one with the text of a file\n" +
 	"  ur mail block <id>                              refuse mail from this message's sender\n" +
 	"  ur mail delete <id>                             put a message in Trash; --undo takes it out\n" +
+	"  ur mail waiting                                 your mail that has not gone out yet, each with its id\n" +
+	"  ur mail cancel <id>                             take one of them back\n" +
 	"  ur mail address rm bo                           remove the address bo\n" +
+	"  ur mail disable                                 receive no more mail on this computer\n" +
 	"  ur mail status                                  whether mail arrives and goes out, and why not"
 
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailClient interface {
 	Enable(ctx context.Context) (*sidecar.MailEnabled, error)
+	EnableOver(ctx context.Context, repoId sidecar.Id, origin sidecar.SidecarActOrigin) (*sidecar.MailEnabled, error)
 	Status(ctx context.Context) (*sidecar.MailClientStatus, error)
 	Aliases(ctx context.Context) ([]*sidecar.MailAddressLookup, error)
 	CreateAlias(ctx context.Context, args *sidecar.MailAliasCreateArgs) (*sidecar.MailAddressLookup, error)
@@ -106,6 +124,13 @@ func (self *urDaemonNetwork) mailClient(network string) (urMailClient, error) {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
 	return startUrMailClient(running)
+}
+
+// mail.enable's params. Over is the repo another device left unfinished that the person said to replace, as mail.status
+// names it.
+type urMailEnableParams struct {
+	Network string      `json:"network,omitempty"`
+	Over    *sidecar.Id `json:"over,omitempty"`
 }
 
 // mail.enable's reply.
@@ -139,6 +164,67 @@ type urMailStatusReply struct {
 	MailIndexer      bool                 `json:"mail_indexer"`
 	MailIndexerKnown bool                 `json:"mail_indexer_known"`
 	Prompt           string               `json:"prompt,omitempty"`
+	// What another device began of turning mail on and never finished, nil for nothing.
+	Unfinished *urMailUnfinishedReply `json:"unfinished,omitempty"`
+	// Where the trash isn't emptied as promised, nil where it is.
+	Trash *urMailTrashReply `json:"trash,omitempty"`
+}
+
+// mail.status's part of the trash (sidecar.MailTrashStatus).
+type urMailTrashReply struct {
+	// a sidecar.MailTrashLeft* value, "" where every message due is erased but those of UnerasedCount
+	Left string `json:"left,omitempty"`
+	// since when, 0 where Left is ""
+	SinceTimeMillis int64 `json:"since_time_ms,omitempty"`
+	// the deleted messages that could not be erased whole
+	UnerasedCount int `json:"unerased_count,omitempty"`
+}
+
+// The trash's lines of ur mail status, with what the person can do.
+func (self *urMailTrashReply) words() []string {
+	words := []string{}
+	if self.Left != "" {
+		line := "not emptied since " + urMailTime(uint64(max(self.SinceTimeMillis, 0))) + ": "
+		switch self.Left {
+		case sidecar.MailTrashLeftClock:
+			line += "this device's clock is ahead. Set it right, and the trash is emptied within minutes"
+		case sidecar.MailTrashLeftOffline:
+			line += "this device hasn't reached URnetwork. Connect it to the internet"
+		case sidecar.MailTrashLeftBusy:
+			line += "an erasure waits for its turn. It goes on by itself"
+		case sidecar.MailTrashLeftQueued:
+			line += "a change waits on this device for the network's storage. Turn on the device that holds the storage"
+		case sidecar.MailTrashLeftUnreadable:
+			line += "a part of the mailbox can't be read on this device. Update ur on it"
+		default:
+			line += "an error, which the log names. It is tried again every few minutes"
+		}
+		words = append(words, line)
+	}
+	switch {
+	case self.UnerasedCount == 1:
+		words = append(words, "1 deleted message couldn't be erased completely. It is tried again every day")
+	case 1 < self.UnerasedCount:
+		words = append(words, strconv.Itoa(self.UnerasedCount)+" deleted messages couldn't be erased completely. They are tried again every day")
+	}
+	return words
+}
+
+// mail.status's part of what another device left (sidecar.MailUnfinished).
+type urMailUnfinishedReply struct {
+	RepoId sidecar.Id `json:"repo_id"`
+	// the name of the device that began it, "" where none is known
+	Device string `json:"device,omitempty"`
+	// whether this device may start again in its place
+	MayReplace bool `json:"may_replace,omitempty"`
+}
+
+// The device that began it, as a sentence starts with it.
+func (self *urMailUnfinishedReply) device() string {
+	if self.Device == "" {
+		return "Another of the network's devices"
+	}
+	return sidecar.HarnessSanitizeLine(self.Device)
 }
 
 // mail.status's sender part (sidecar.MailClientSenderStatus): whether this device's sender runs, and why not where it
@@ -222,6 +308,15 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		reply.Spent = status.Network.Spent
 		reply.DirectMx = status.Network.DirectMx
 	}
+	if unfinished := status.Unfinished; unfinished != nil {
+		reply.Unfinished = &urMailUnfinishedReply{RepoId: unfinished.RepoId, Device: unfinished.Device, MayReplace: unfinished.MayReplace}
+	}
+	if trash := status.Trash; trash != nil {
+		reply.Trash = &urMailTrashReply{Left: trash.Left, UnerasedCount: trash.UnerasedCount}
+		if !trash.SinceTime.IsZero() {
+			reply.Trash.SinceTimeMillis = trash.SinceTime.UnixMilli()
+		}
+	}
 	return reply
 }
 
@@ -276,7 +371,7 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			Name:    urMethodMailEnable,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urNetworkParams{}
+				params := &urMailEnableParams{}
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
@@ -284,10 +379,13 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				enabled, err := client.Enable(ctx)
-				if errors.Is(err, sidecar.ErrMailConfigUnseated) {
-					return nil, errUrMailBegunElsewhere
+				var enabled *sidecar.MailEnabled
+				if params.Over != nil {
+					enabled, err = client.EnableOver(ctx, *params.Over, sidecar.SidecarActConfirmed)
+				} else {
+					enabled, err = client.Enable(ctx)
 				}
+				// as the core says it, which an app reads too; turnOnUrMail has the words
 				if err != nil {
 					return nil, err
 				}
@@ -312,6 +410,49 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return urMailStatusReplyOf(status), nil
 			},
 		},
+	}
+}
+
+// Turns the network's mail on. Where another device began that and never finished, a person at the terminal is asked
+// whether this one starts again in its place, for each repo that was left; with ask false, or no terminal, nobody is, and
+// the error says what to do.
+func turnOnUrMail(ctx context.Context, cli *urCli, network string, ask bool) error {
+	params := &urMailEnableParams{Network: network}
+	for {
+		err := cli.callDaemon(ctx, urMethodMailEnable, params, true, &urMailEnableReply{})
+		switch {
+		case err == nil:
+			return nil
+		case strings.Contains(err.Error(), sidecar.ErrMailBegunElsewhere.Error()):
+		case strings.Contains(err.Error(), sidecar.ErrMailConfigUnseated.Error()):
+			return errUrMailNoKey
+		case strings.Contains(err.Error(), sidecar.ErrMailNotUnfinished.Error()):
+			return errUrMailChanged
+		default:
+			return err
+		}
+		status := &urMailStatusReply{}
+		if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: network}, false, status); err != nil || status.Unfinished == nil {
+			return errUrMailBegunElsewhere
+		}
+		unfinished := status.Unfinished
+		if !unfinished.MayReplace {
+			return errUrMailBegunNotHere
+		}
+		if !ask {
+			return errUrMailBegunElsewhere
+		}
+		confirmed, err := confirmOnTty(cli, unfinished.device()+" began to turn mail on and didn't finish. No mail was kept there. Start again on this device?")
+		if errors.Is(err, errUrNoTty) {
+			return errUrMailBegunElsewhere
+		}
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			return errUrMailStaysOff
+		}
+		params.Over = &unfinished.RepoId
 	}
 }
 
@@ -342,8 +483,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	case options["records"] == true:
 		return runUrMailRecords(ctx, cli, options)
 	case options["enable"] == true:
-		reply := &urMailEnableReply{}
-		if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, true, reply); err != nil {
+		if err := turnOnUrMail(ctx, cli, network, true); err != nil {
 			return err
 		}
 		cli.printf("mail is on for the network; the daemon stays up while it is\n")
@@ -357,6 +497,12 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			cli.printf("%s\n", line)
 		}
 		return nil
+	case options["disable"] == true:
+		return runUrMailDisable(ctx, cli, options)
+	case options["waiting"] == true:
+		return runUrMailWaiting(ctx, cli, options)
+	case options["cancel"] == true:
+		return runUrMailCancel(ctx, cli, options)
 	case options["credential"] == true:
 		return runUrMailCredential(ctx, cli, network)
 	case options["recipients"] == true && options["rm"] == true:
@@ -366,7 +512,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, enable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, waiting, cancel, enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
 }
 
 // urApproveWhere's words for the approval that the receiver waits for, "" for none.
@@ -405,6 +551,13 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		line += " (" + strings.Join(notes, ", ") + ")"
 	}
 	lines = append(lines, line)
+	if unfinished := reply.Unfinished; unfinished != nil {
+		goesOn := "turn mail on again there"
+		if unfinished.MayReplace {
+			goesOn += ", or start again here: ur mail enable"
+		}
+		lines = append(lines, "unfinished: "+unfinished.device()+" began to turn mail on and didn't finish; "+goesOn)
+	}
 	receiver := "not receiving"
 	switch {
 	case reply.ApprovalId != nil:
@@ -433,6 +586,11 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 	}
 	if words := urMailInternetWords(reply.Internet); words != "" {
 		lines = append(lines, "internet:   "+words)
+	}
+	if reply.Trash != nil {
+		for _, words := range reply.Trash.words() {
+			lines = append(lines, "trash:      "+words)
+		}
 	}
 	if reply.Prompt != "" {
 		lines = append(lines, "note:       "+reply.Prompt)

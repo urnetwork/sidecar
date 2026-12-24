@@ -2,7 +2,7 @@
 // no socket, so the daemon binds the gateway's port itself at its start (DESIGN-COMPUTE §8.4's "where the OS offers
 // it").
 
-package main
+package cli
 
 import (
 	"net"

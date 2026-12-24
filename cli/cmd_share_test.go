@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur share (SOCK-M5-15) against an in-process daemon whose share methods a test stands in for: add hashes the file here,
 // sends the token and secret it drew and prints a link that carries them, its count and expiry read as QD-241 says;

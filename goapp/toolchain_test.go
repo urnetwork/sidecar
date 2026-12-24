@@ -129,6 +129,9 @@ func runFile(t *testing.T, file []byte, directory string) (string, string, int) 
 	if err := command.Run(); err != nil && !errors.As(err, new(*exec.ExitError)) {
 		t.Fatal(err)
 	}
+	if code := command.ProcessState.ExitCode(); code == -1 {
+		t.Errorf("node itself ended: %s", command.ProcessState)
+	}
 	return stdout.String(), stderr.String(), command.ProcessState.ExitCode()
 }
 

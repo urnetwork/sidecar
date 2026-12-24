@@ -2,7 +2,7 @@
 // startup" uses it (the Windows app's Common/StartupRegistration.h): Task Manager's Startup apps page can switch one off
 // without removing it, with an odd first byte in its own record.
 
-package main
+package cli
 
 import (
 	"errors"

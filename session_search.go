@@ -294,20 +294,21 @@ func sessionSearchCandidates(ctx context.Context, reader *RecordReader, scope se
 		incomplete.HistoryUnavailable = true
 		return snapshot
 	}
-	if len(log.ordered) > settings.SearchEntryCount {
+	entries := log.shownWithLock()
+	if len(entries) > settings.SearchEntryCount {
 		// Older entries may govern retention. A prefix or suffix alone cannot prove policy.
 		incomplete.HistoryUnavailable = true
 		incomplete.StoppedEarly = true
 		return snapshot
 	}
 	runs := map[Id]*sessionSearchRun{}
-	for index, entry := range log.ordered {
+	for index, entry := range entries {
 		if ctx.Err() != nil {
 			incomplete.StoppedEarly = true
 			return snapshot
 		}
 		kind := entry.Kind()
-		if kind == RecordKindRetention && entry.Body != nil {
+		if kind == RecordKindRetention && entry.Body != nil && entry.Right == RecordEntryRightJudged {
 			if len(snapshot.retention) >= settings.SearchRetentionEntryCount || *remaining < len(entry.Body) {
 				incomplete.HistoryUnavailable = true
 				incomplete.StoppedEarly = true
@@ -475,14 +476,14 @@ func (self sessionSearchSnapshot) readRun(ctx context.Context, reader *RecordRea
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		entry := lease.log.ordered[index]
+		entry := lease.log.shownWithLock()[index]
 		if entry.State == RecordEntryForked || entry.State == RecordEntryLost {
 			missing = true
 			continue
 		}
 		copied := &RecordReadEntry{
 			EntryId: entry.EntryId, Header: entry.Header, State: entry.State,
-			Flagged: entry.Flagged, BodyInvalid: entry.BodyInvalid,
+			Flagged: entry.Flagged, BodyInvalid: entry.BodyInvalid, Right: entry.Right,
 		}
 		if entry.State == RecordEntryLive && !entry.BodyInvalid && !entry.BodyGeneric &&
 			entry.Kind() != RecordKindModelCall && retention.allows(entry) {

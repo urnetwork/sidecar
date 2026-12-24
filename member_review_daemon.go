@@ -32,6 +32,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -46,6 +47,13 @@ type MemberReviewDaemonArgs struct {
 }
 
 const defaultMemberReviewSessionCount = 32
+
+const (
+	// How long a person's one act waits for a member scope that says busy, and between two looks. Locks are held for an
+	// instant, and an app that hears busy could only have the person tap again.
+	memberReviewScopeBusyWait  = 2 * time.Second
+	memberReviewScopeBusyPause = 20 * time.Millisecond
+)
 
 // One session's open reviews, the longest unused first.
 type memberReviewSession struct {
@@ -140,12 +148,22 @@ func (self *memberReviewDaemon) opening(ctx context.Context, call *DaemonCall) (
 	return params, scope, nil
 }
 
-// The daemon's member scope, where params name exactly its network, device, generation and member.
+// The daemon's member scope, where params name exactly its network, device, generation and member. Busy is no answer about
+// the member, so it looks again for memberReviewScopeBusyWait; what lasts is refused at once.
 func memberReviewScopeOf(ctx context.Context, call *DaemonCall, params *MemberReviewScope) (*MemberTeamScope, error) {
 	if params.Network != call.NetworkId.String() || params.SidecarId == (Id{}) || params.Generation <= 0 || params.MemberId == (Id{}) {
 		return nil, ErrMemberTeamScopeRefused
 	}
 	scope, err := call.Sidecar.captureDaemonMemberTeamScope(ctx, params.MemberId)
+	clock := call.Sidecar.settings.ClockOrReal()
+	for end := clock.Now().Add(memberReviewScopeBusyWait); errors.Is(err, ErrMemberTeamScopeBusy) && clock.Now().Before(end); {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-clock.After(memberReviewScopeBusyPause):
+		}
+		scope, err = call.Sidecar.captureDaemonMemberTeamScope(ctx, params.MemberId)
+	}
 	if err != nil {
 		return nil, err
 	}

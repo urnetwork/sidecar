@@ -3,7 +3,7 @@
 // The receiving Harness belongs to the running enclave daemon, outside
 // the agents' container. Only the private container socket gets this
 // in-process dispatcher.
-package main
+package cli
 
 import (
 	"context"

@@ -107,7 +107,7 @@ func (self *harnessFolderSweep) run(ctx context.Context) (int, error) {
 func (self *harnessFolderSweep) take(ctx context.Context, parent *os.Root, name string) (bool, error) {
 	lock, err := lockHarnessFolder(parent, name)
 	if err != nil {
-		return false, nil
+		return false, self.missed(parent, name, err)
 	}
 	if lock.read() != nil {
 		return false, lock.release()
@@ -141,6 +141,25 @@ func (self *harnessFolderSweep) take(ctx context.Context, parent *os.Root, name 
 		}
 	}
 	return removeHarnessFolder(parent, name, lock)
+}
+
+// What it means for the sweep that the lock of the folder of that name wasn't to be had: err where the folder was to go
+// whatever is in it, so that nobody is told it went; nil where it is gone or stays for somebody else.
+func (self *harnessFolderSweep) missed(parent *os.Root, name string, err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	mark, readErr := readHarnessFolderMark(parent, name)
+	switch {
+	case errors.Is(readErr, fs.ErrNotExist):
+		return nil
+	case readErr == nil && self.fate(mark) == harnessFolderErased:
+		return err
+	case readErr != nil && self.erasedOnly && !errors.Is(err, errHarnessFolderHeld):
+		// whose it is can't be told. One that is held and doesn't read is a session's at work, on Windows
+		return err
+	}
+	return nil
 }
 
 // Removes a folder whose lock file says that it goes, and that file, its lock held: whether the folder went.

@@ -33,7 +33,7 @@
 // file's methods over the call's Sidecar's DirectoryClient. A socket's name token needs the network's K_sock ring,
 // which this surface does not reach yet, so `ur directory request sock:<name>` refuses, filing nothing.
 
-package main
+package cli
 
 import (
 	"context"

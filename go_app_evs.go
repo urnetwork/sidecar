@@ -18,7 +18,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -102,7 +101,8 @@ func (self *goAppRun) evsPlace(args *goAppEvsArgs, write bool, isList bool) (*go
 			return nil, err
 		}
 	}
-	if place.path == "" && !isList {
+	// a file is named, and never by its folder alone
+	if !isList && (place.path == "" || strings.Trim(args.Path, "/.") == "") {
 		return nil, errGoAppPath
 	}
 	name := "/" + asked
@@ -275,26 +275,11 @@ func goAppEvsWriteCall(ctx context.Context, run *goAppRun, request *goAppRequest
 		}
 	}
 	write := &EvsWriteArgs{Path: place.path, Remove: remove, AgentId: run.writeAgentId(), Tainted: run.harness.Tainted(), LimitedUse: run.harness.LimitedUse()}
-	if !remove {
-		write.Content, write.Size = bytes.NewReader(request.content), int64(len(request.content))
-	}
 	if !goAppEvsBase(write, args.Version) {
 		return nil, nil, newGoAppError(GoAppCodeInvalid, "that is no version of a file", nil)
 	}
 	version := ""
-	result, err := repo.Write(ctx, write)
-	if errors.Is(err, ErrEvsGitRef) && write.IfBaseVersion != nil && !write.LimitedUse {
-		// a folder kept as a git repository: one commit
-		atTip := &EvsWriteAtTipArgs{Path: place.path, BaseVersion: *write.IfBaseVersion, Remove: remove,
-			Message: path.Base(place.path) + ", by the Go app " + run.name, AgentLabel: run.name, AgentId: write.AgentId, Tainted: write.Tainted}
-		if !remove {
-			atTip.Content = bytes.NewReader(request.content)
-		}
-		var committed *EvsWriteAtTipResult
-		if committed, err = repo.WriteAtTip(ctx, atTip); err == nil {
-			result = &EvsWriteResult{PathVersion: committed.PathVersion}
-		}
-	}
+	result, err := writeGoAppEvsFile(ctx, repo, write, request.content, path.Base(place.path)+", by the Go app "+run.name, run.name)
 	if err == nil {
 		version = goAppEvsWritten(result)
 		if result.Queued != nil && !write.Tainted {

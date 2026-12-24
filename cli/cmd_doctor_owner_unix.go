@@ -1,7 +1,7 @@
 //go:build unix
 
 // File ownership comes from the directory entry, never a pathname supplied by another user.
-package main
+package cli
 
 import (
 	"os"

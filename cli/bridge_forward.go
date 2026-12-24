@@ -12,7 +12,7 @@
 // and what the network's config gives, the filer, the ledger's rules and the grants' state, through urBridgeConfigOf.
 // A network without a standing config follower cannot file or open a forward.
 
-package main
+package cli
 
 import (
 	"bytes"

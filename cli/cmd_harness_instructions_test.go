@@ -1,7 +1,7 @@
 // The standing-instructions command's dispatch, terminal confirmation and
 // temporary edit file, over a daemon standing in for the vault methods.
 
-package main
+package cli
 
 import (
 	"bytes"

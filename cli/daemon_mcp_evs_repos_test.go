@@ -1,6 +1,6 @@
 // evs_repos over the stdio relay and the production MCP catalog, hosted on an admitted Sidecar with its own EVS client
 // (§16.5's evs_repos row, owner decision 819 (c), QD-1758).
-package main
+package cli
 
 import (
 	"encoding/json"

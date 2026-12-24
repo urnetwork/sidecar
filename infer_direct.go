@@ -301,7 +301,8 @@ func (self *InferDirectPath) Infer(ctx context.Context, call *InferCall, emit In
 	for attempt := 0; ; attempt += 1 {
 		result, err := self.attempt(ctx, call, plan, attempt, emit)
 		if err == nil {
-			return self.finish(ctx, call, plan, result, emit, startedAt)
+			// the provider answered, so whatever is wrong with the answer, it may be charged
+			return inferMaybeCharged(self.finish(ctx, call, plan, result, emit, startedAt))
 		}
 		if result != nil {
 			// an authorized attempt holds the network's balance until it settles, whatever came of it
@@ -736,6 +737,10 @@ func inferDirectBrokerError(call *InferCall, err error, now time.Time) *InferErr
 		return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: refusal.Reason, RetryAtMs: retryAtMs,
 			Message: "the broker refused the hold: " + refusal.Reason}
 	case "held":
+		if refusal.Reason == InferHeldNetworkCalls {
+			return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: InferQuotaReasonHeld, HeldBy: InferHeldNetworkCalls,
+				RetryAtMs: retryAtMs, Message: "Another call has to end first."}
+		}
 		return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: InferQuotaReasonHeld, RetryAtMs: retryAtMs,
 			Message: "open holds stand in the way"}
 	case "model_refused":

@@ -116,8 +116,21 @@ func SidecarStateDirectory(instance string) (string, error) {
 	if !isSidecarInstanceName(instance) {
 		return "", errInvalidInstanceName
 	}
-	return sidecarStateDirectoryFor(instance, runtime.GOOS, os.Getenv, os.UserHomeDir)
+	return sidecarStateDirectoryFor(instance, runtime.GOOS, stateEnvironment, os.UserHomeDir)
 }
+
+// os.Getenv, with a Flatpak's name only in its sandbox: a shell that a Flatpak started outside of it may carry the name.
+func stateEnvironment(name string) string {
+	if name == flatpakIdEnvironmentName {
+		if _, err := os.Stat("/.flatpak-info"); err != nil {
+			return ""
+		}
+	}
+	return os.Getenv(name)
+}
+
+// The application's name in a Flatpak's sandbox.
+const flatpakIdEnvironmentName = "FLATPAK_ID"
 
 // The rule itself, so each platform's row is testable anywhere. getEnvironment and getHome are os's.
 func sidecarStateDirectoryFor(instance string, goos string, getEnvironment func(string) string,
@@ -142,6 +155,10 @@ func sidecarStateDirectoryFor(instance string, goos string, getEnvironment func(
 		home, err := getHome()
 		if err != nil {
 			return "", err
+		}
+		// Flatpak before 1.13 names no state folder, and anything else that the sandbox writes below home is gone at its end
+		if id := getEnvironment(flatpakIdEnvironmentName); id != "" && filepath.IsLocal(id) {
+			home = filepath.Join(home, ".var", "app", id)
 		}
 		base = filepath.Join(home, ".local", "state")
 	}

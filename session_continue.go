@@ -31,6 +31,9 @@
 //	record    the new run's stage-2 context entry names continues_run_id and continues_entry_id, the old run and the
 //	          session_entry of the node it continues (RECORD.md section 4.3 as Appendix D amends it), so an erasure
 //	          finds the continuation
+//	checked   it starts at a node whose writer's right was judged (record_unchecked.go), and over none that is unchecked;
+//	          vouched ones may lie below it. Any other is refused, naming the last node a fork could start at: the start
+//	          never moves by itself, and the person can still read and copy the text (owner decision 1125)
 //	enclave   the person's confirmation binds an enclave and its incarnation to this plan (session_continue_enclave.go)
 //	store     a run is read from this device's vault in the network's current store, and continues or forks only where
 //	          that store is read (D-CTXH-5, D-HARN-17): on Community the network store or this device's island, so a run
@@ -489,6 +492,34 @@ func (self *SessionContinue) walk(ctx context.Context, view *SessionRunView, sta
 	return path, cut, ctx.Err()
 }
 
+// Whether the path may be continued: its start judged, with no unchecked node above it, items read through a same_as
+// node included. The refusal names the node, its writer and the newest node of the path a fork can start at.
+func sessionContinueJudged(path []*sessionContinueNode) error {
+	judged := func(node *sessionContinueNode) bool {
+		return node.read.Right == RecordEntryRightJudged && node.itemNode.Right == RecordEntryRightJudged
+	}
+	refusedIndex := slices.IndexFunc(path, func(node *sessionContinueNode) bool {
+		return node.read.Right == RecordEntryRightUnchecked || node.itemNode.Right == RecordEntryRightUnchecked
+	})
+	if refusedIndex < 0 {
+		if refusedIndex = len(path) - 1; judged(path[refusedIndex]) {
+			return nil
+		}
+	}
+	refused := path[refusedIndex].read
+	refusedId, _ := refused.NodeId()
+	last := "no node before it was"
+	for i := refusedIndex - 1; 0 <= i; i -= 1 {
+		if judged(path[i]) {
+			lastId, _ := path[i].read.NodeId()
+			last = fmt.Sprintf("the last one checked before it is node %s of run %s, where a fork can start", lastId, path[i].runId)
+			break
+		}
+	}
+	return fmt.Errorf("%w: %w: node %s is from %s, which was removed before this device had checked it; %s",
+		ErrSessionContinueRefused, ErrSessionRunUnchecked, refusedId, refused.WriterSidecarId, last)
+}
+
 // Each path node's entry: its item with its parts put back, a part not held as its marker; its trust read and taken
 // out of the entry, which the renderer stamps again from the node; its parent the node before it on the path, none at
 // the top.
@@ -645,24 +676,26 @@ func (self *SessionContinue) liveness(ctx context.Context, plan *SessionContinue
 	return state, isAway, err
 }
 
-// What a child of the run left open, nil for one that is open here and says so itself.
-func (self *SessionContinue) childActs(ctx context.Context, child *harnessOpenAct, open func(runId Id) (*SessionRunView, error)) *harnessChildActs {
+// What a child of the run left open. One that is open here says so itself, and nothing says what it did to a run that goes on.
+func (self *SessionContinue) childActs(ctx context.Context, child *harnessOpenAct, isSent func(runId Id) bool,
+	open func(runId Id) (*SessionRunView, error)) *harnessChildActs {
 	if self.harness != nil && self.harness.hasRun(child.id) {
-		return nil
+		return &harnessChildActs{isHere: true, mayDoMore: true}
 	}
 	// the claim first: a device that gave the session up has written all of it
 	known := &harnessChildActs{mayDoMore: self.available.mayAct(ctx, child.id, child.deviceId)}
+	known.isUnread = !isSent(child.id)
 	view, err := open(child.id)
 	if err != nil {
-		known.mayDoMore = true
+		known.isUnread = known.isUnread || !harnessRecordGone(err)
 		return known
 	}
-	openActs, isHeld := sessionOpenActs(view)
+	openActs, left, isHeld := sessionOpenActs(view, child)
 	switch {
 	case isHeld && openActs.isMarked:
-		known.acts, known.isRead = openActs.all(), true
-	case !isHeld && !sessionRunErased(view):
-		known.mayDoMore = true
+		known.acts, known.isRead = left, true
+	case !isHeld && !sessionRunPartGone(view):
+		known.isUnread = true
 	}
 	return known
 }
@@ -691,7 +724,7 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		if view, ok := views[runId]; ok {
 			return view, nil
 		}
-		view, err := self.reader.Open(ctx, vaultId, runId)
+		view, err := self.reader.openShown(ctx, vaultId, runId, nil)
 		if err != nil {
 			return nil, sessionContinueReadError(err)
 		}
@@ -729,6 +762,9 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 	if len(path) == 0 {
 		return nil, fmt.Errorf("%w: the node's item is not held", ErrSessionContinueUnheld)
 	}
+	if err := sessionContinueJudged(path); err != nil {
+		return nil, err
+	}
 	if err := sessionContinueEntries(path); err != nil {
 		return nil, err
 	}
@@ -750,7 +786,7 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		body := node.read.Body
 		if program := body.GetProgramId(); len(program) != 0 {
 			id, err := IdFromBytes(program)
-			if err != nil || id == (Id{}) || node.read.Source != RecordSourceObserved ||
+			if err != nil || id == (Id{}) || node.read.Source != RecordSourceObserved || node.read.Right != RecordEntryRightJudged ||
 				len(body.GetSameAs()) != 0 || !nativeProgramRunRoot(spec.RunId, body) {
 				return nil, ErrSessionContinueRefused
 			}
@@ -794,7 +830,11 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 			plan.PreviousModelHere = err == nil
 		}
 	}
-	work.acts = sessionTreeOpenActs(view, func(child *harnessOpenAct) *harnessChildActs { return self.childActs(ctx, child, open) })
+	isSent := func(runId Id) bool { return true }
+	if self.harness != nil {
+		isSent = self.harness.sending(ctx)
+	}
+	work.acts = sessionTreeOpenActs(view, func(child *harnessOpenAct) *harnessChildActs { return self.childActs(ctx, child, isSent, open) })
 	if act != SessionContinueActContinue && self.available.mayAct(ctx, plan.RunId, plan.WriterSidecarId) {
 		// the agent of a fork, or of a clone, knows as little of what that device did since
 		work.acts = append(work.acts, &harnessOpenAct{id: NewId(), deviceId: plan.WriterSidecarId,

@@ -451,7 +451,8 @@ func TestMailReposEnsureMailboxKeepsOnePerMember(t *testing.T) {
 
 // Each consented device of the owner that is not read_only files RepoAdmin{add} for itself once it holds the
 // mailbox's key, so it erases after the creating device is gone (§15.7); a device not yet seated, a read_only
-// Worker, a parked device, a tagged sidecar and another member's device file nothing.
+// Worker, a parked device, a tagged sidecar, a cloud computer, a device of one session and another member's device file
+// nothing.
 func TestMailReposEachOwnerDeviceFilesItsOwnRepoAdmin(t *testing.T) {
 	world := newMailReposTestWorld(t)
 	ownerId := world.fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
@@ -464,6 +465,11 @@ func TestMailReposEachOwnerDeviceFilesItsOwnRepoAdmin(t *testing.T) {
 	parked := world.fixture.device(ownerId, NewId().Bytes())
 	world.fixture.view.parked[parked] = true
 	agent := world.fixture.agent(ownerId)
+	// a cloud computer admitted without a tag, an enclave's incarnation in the person's own name
+	cloud := world.fixture.device(ownerId, phone.Bytes())
+	world.fixture.admission(cloud).Row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+	session := world.fixture.device(ownerId, phone.Bytes())
+	world.fixture.admission(session).Ephemeral = true
 	otherPhone := world.fixture.invitedDevice(otherId)
 	world.rebuild()
 	ctx := context.Background()
@@ -482,10 +488,10 @@ func TestMailReposEachOwnerDeviceFilesItsOwnRepoAdmin(t *testing.T) {
 	if filed, err := desktopRepos.EnsureRepoAdmin(ctx, mailboxId); err != nil || filed {
 		t.Fatalf("an unseated device: %t, %v", filed, err)
 	}
-	for _, sidecarId := range []Id{desktop, worker, parked, agent, otherPhone} {
+	for _, sidecarId := range []Id{desktop, worker, parked, agent, cloud, session, otherPhone} {
 		world.setKeyed(sidecarId, mailboxId, true)
 	}
-	for _, sidecarId := range []Id{worker, parked, agent, otherPhone} {
+	for _, sidecarId := range []Id{worker, parked, agent, cloud, session, otherPhone} {
 		if filed, err := world.repos(sidecarId).EnsureRepoAdmin(ctx, mailboxId); err != nil || filed {
 			t.Fatalf("a device that never administers the mailbox: %t, %v", filed, err)
 		}

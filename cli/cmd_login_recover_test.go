@@ -2,7 +2,7 @@
 // a daemon with no client logs in first, and one with no ur-cli says how to enroll; each phase prints what it waits on;
 // a stop exits non-zero; a recovered device is offered a new code; and recovery.recover is a Confirm method.
 
-package main
+package cli
 
 import (
 	"context"
@@ -79,7 +79,7 @@ func TestLoginRecoverReadsTheCodeFromTheTerminalAlone(t *testing.T) {
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, _ := newTestUrCli(daemon.socketPath)
 	loginCount := 0
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		loginCount += 1
 		return "", nil, errors.New("no login in this test")
 	}
@@ -130,7 +130,7 @@ func TestLoginRecoverLogsInFirstWhenUnenrolled(t *testing.T) {
 		t.Fatal("a code was read with no client to recover")
 	}
 	dropped := false
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		return "ur-authkey-synthetic", func() { dropped = true }, nil
 	}
 	if code := cli.main(context.Background(), []string{"ur", "login", "--recover"}); code != urExitOk {
