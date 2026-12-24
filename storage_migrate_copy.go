@@ -206,7 +206,12 @@ func (self *storageMigrationRun) move(ctx context.Context, client *EvsClient, re
 
 // POST .../move on client's store under migrationId, for a move that keeps its source's log.
 func storageMigrateMove(ctx context.Context, client *EvsClient, migrationId Id, repoId Id, to protocol.EvsRepoState, movedTo protocol.EvsStoreMode) error {
-	call := &evsCall{
+	return client.Repo(repoId).callLifecycle(ctx, storageMigrateMoveCall(migrationId, repoId, to, movedTo))
+}
+
+// storageMigrateMove's call, for one try.
+func storageMigrateMoveCall(migrationId Id, repoId Id, to protocol.EvsRepoState, movedTo protocol.EvsStoreMode) *evsCall {
+	return &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/move",
 		method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(repoId) + "/move",
@@ -214,5 +219,4 @@ func storageMigrateMove(ctx context.Context, client *EvsClient, migrationId Id, 
 		role:   evsScopeAdmin,
 		body:   &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: to, MovedTo: movedTo},
 	}
-	return client.Repo(repoId).callLifecycle(ctx, call)
 }

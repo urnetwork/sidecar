@@ -127,7 +127,7 @@ func (self *programHistoryScan) text(ctx context.Context, value string, removed 
 			removed["personal"] += extra
 			self.remaining -= extra
 		}
-		plain := redactMarkerPattern.ReplaceAllString(clean, "[removed]")
+		plain := redactMarkerPattern().ReplaceAllString(clean, "[removed]")
 		plain = strings.ReplaceAll(plain, "[REDACTED]", "[removed]")
 		if strings.Contains(plain, "[REDACTED") {
 			return "", errProgramExportUnavailable

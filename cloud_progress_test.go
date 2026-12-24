@@ -72,6 +72,85 @@ func TestCloudCreateProgressSurvivesRestart(t *testing.T) {
 	}
 }
 
+// The fake cloud, holding each create and delete once it is asked for until the test lets it go on.
+type testCloudHeldAdapter struct {
+	*testCloudAdapter
+	creating chan struct{}
+	deleting chan struct{}
+	goOn     chan struct{}
+}
+
+// Holds, then makes the stack.
+func (self *testCloudHeldAdapter) CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
+	self.creating <- struct{}{}
+	<-self.goOn
+	return self.testCloudAdapter.CreateStack(ctx, args)
+}
+
+// Holds, then deletes the stack.
+func (self *testCloudHeldAdapter) Delete(ctx context.Context, stack *CloudStackResources) error {
+	self.deleting <- struct{}{}
+	<-self.goOn
+	return self.testCloudAdapter.Delete(ctx, stack)
+}
+
+// A delete confirmed while the stack's create asks the cloud for its VM is refused and leaves the record, which then
+// names the VM, so a delete once the create stopped takes both. While that delete runs, neither a create nor a second
+// delete of the stack begins.
+func TestCloudDeleteWaitsForTheStacksCreate(t *testing.T) {
+	world := newTestCloudWizardWorld(t)
+	held := &testCloudHeldAdapter{
+		testCloudAdapter: world.adapter, creating: make(chan struct{}), deleting: make(chan struct{}), goOn: make(chan struct{}),
+	}
+	world.rebuild(t, held)
+	stackId := NewId()
+	params := testCloudCreateParams()
+	params.NewStackId = &stackId
+	stopped := make(chan struct{})
+	launch := func(run func(context.Context)) bool {
+		go func() {
+			defer close(stopped)
+			run(t.Context())
+		}()
+		return true
+	}
+	if created, err := world.wizard.create(t.Context(), params, launch); err != nil || !created.Running {
+		t.Fatalf("the create: %+v, %v", created, err)
+	}
+	<-held.creating
+	refused := world.wizard.Delete(t.Context(), stackId, false)
+	held.goOn <- struct{}{}
+	<-stopped
+	if CloudErrorCode(refused) != CloudCodeConflict || world.adapter.count("delete") != 0 {
+		t.Fatalf("a delete while the VM was being made: %v", refused)
+	}
+	status, err := world.wizard.Status(t.Context(), stackId)
+	if err != nil || status.Pending != "admission" || status.Record.Resources == nil || len(world.adapter.stacks) != 1 {
+		t.Fatalf("the create after a refused delete: %+v, %v", status, err)
+	}
+
+	deleted := make(chan error, 1)
+	go func() {
+		deleted <- world.wizard.Delete(t.Context(), stackId, false)
+	}()
+	<-held.deleting
+	_, created := world.wizard.Create(t.Context(), &CloudCreateParams{StackId: &stackId})
+	again := world.wizard.Delete(t.Context(), stackId, false)
+	held.goOn <- struct{}{}
+	if err := <-deleted; err != nil {
+		t.Fatalf("the delete once the create stopped: %v", err)
+	}
+	if CloudErrorCode(created) != CloudCodeConflict || CloudErrorCode(again) != CloudCodeConflict {
+		t.Fatalf("while the stack was being deleted: a create %v, a delete %v", created, again)
+	}
+	if len(world.adapter.stacks) != 0 || world.record(t, stackId) != nil {
+		t.Fatalf("left after the delete: %d stacks", len(world.adapter.stacks))
+	}
+	if err := world.wizard.Delete(t.Context(), stackId, false); CloudErrorCode(err) != CloudCodeUnknownStack {
+		t.Fatalf("a delete of the deleted stack: %v", err)
+	}
+}
+
 // Neither a malformed request nor a refused launch mints an invite. A transport failure never sends raw text
 // through a status read.
 func TestCloudCreateProgressRefusesBadRequests(t *testing.T) {

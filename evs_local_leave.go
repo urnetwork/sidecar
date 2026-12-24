@@ -9,6 +9,8 @@
 //	         nothing to bring
 //	stays    a branch the import refuses for good (ErrEvsImportRefused, a step past a push's bounds, git's own
 //	         refusal): the pushes of its repo wait on, and are written out for the person (storage_left.go)
+//	later    a full disk, and a git command its time bound or the system ended, say nothing of the branch, nor does a
+//	         mount its record names that this start has not opened: the next pass goes on from there
 //	end      once every branch is there, each push ends committed, its journal entry and its pin gone first, so no
 //	         later start sends it anywhere. One that a stop cut off before it was accepted changed nothing, and goes
 
@@ -26,6 +28,16 @@ import (
 // cannot go.
 func (self *EvsMounts) carryGit(ctx context.Context, islandRepoId Id, records []*evsQueueRecord) error {
 	from, ok := self.Get(records[0].RepoId)
+	if !ok {
+		recorded, err := self.client.repoMounted(records[0].RepoId)
+		if err != nil {
+			return err
+		}
+		if recorded {
+			// not opened yet, or Load failed at this start: its commits are there
+			return errEvsQueuePending
+		}
+	}
 	if !ok || from.receiver == nil {
 		return fmt.Errorf("%w: no mount holds its commits", errEvsQueueGitStays)
 	}
@@ -81,7 +93,7 @@ func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch [
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsImportStepBound) || errors.Is(err, ErrEvsGitFailed) {
+	if errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsImportStepBound) || evsGitRefused(err) {
 		// what the import had begun goes, and what it brought stays as the branch it is
 		if _, abandonErr := to.Import(ctx, &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch, Abandon: true}); abandonErr != nil &&
 			!errors.Is(abandonErr, ErrEvsImportRefused) {

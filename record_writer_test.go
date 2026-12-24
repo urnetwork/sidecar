@@ -335,8 +335,10 @@ type testRecordDevice struct {
 
 	stateLock sync.Mutex
 	locked    bool
-	gaps      []string
-	alarms    []*sidecar.RecordAlarm
+	// whether the store locks for the one signature of body, nil for never
+	locks  func(body []byte) bool
+	gaps   []string
+	alarms []*sidecar.RecordAlarm
 }
 
 func (self *testRecordWorld) device(consented bool) *testRecordDevice {
@@ -387,7 +389,7 @@ func (self *testRecordWorld) device(consented bool) *testRecordDevice {
 // Sidecar.Sign with this device's key, or ErrSidecarStoreLocked while it is locked.
 func (self *testRecordDevice) sign(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
 	self.stateLock.Lock()
-	locked := self.locked
+	locked := self.locked || self.locks != nil && self.locks(body)
 	self.stateLock.Unlock()
 	if locked {
 		return nil, fmt.Errorf("sign: %w", sidecar.ErrSidecarStoreLocked)

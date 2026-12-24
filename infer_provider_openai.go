@@ -42,6 +42,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The route every OpenAI-compatible direct provider is called on, its method and path: the API's identifiers, which the
@@ -77,7 +78,9 @@ var inferOpenAiToolChoiceWords = []string{"auto", "none", "required"}
 var inferOpenAiMediaTypePattern = regexp.MustCompile(`^[a-z]+/[a-z0-9.+-]+$`)
 
 // A routing key's form, InferCacheSaltRoutingKey's hex.
-var inferOpenAiRoutingKeyPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var inferOpenAiRoutingKeyPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{64}$`)
+})
 
 // The bounds an OpenAI-shaped half reads a provider's answer within.
 type InferProviderOpenAiSettings struct {
@@ -252,7 +255,7 @@ func inferOpenAiBodyOf(args *InferProviderRequestArgs) (*inferOpenAiBody, error)
 		// account (§6.6)
 		return nil, newInferError(InferErrorEngineFailed, "the path gave no cache salt line")
 	}
-	if args.CacheRoutingKey != "" && !inferOpenAiRoutingKeyPattern.MatchString(args.CacheRoutingKey) {
+	if args.CacheRoutingKey != "" && !inferOpenAiRoutingKeyPattern().MatchString(args.CacheRoutingKey) {
 		// the key is the run's derived hex (InferCacheSaltRoutingKey), never a caller's own words
 		return nil, newInferError(InferErrorEngineFailed, "the path gave a cache routing key of another form")
 	}

@@ -91,9 +91,9 @@ func (self *harnessAgent) durationKey(step AgentWorkStep) harnessDurationKey {
 	switch {
 	case step.Agent != nil:
 		kind = "child"
-	case harnessCheckStep.MatchString(step.Title):
+	case harnessCheckStep().MatchString(step.Title):
 		kind = "check"
-	case harnessInvestigation.MatchString(step.Title):
+	case harnessInvestigation().MatchString(step.Title):
 		kind = "investigate"
 	case len(step.Makes) == 0:
 		kind = "read"
@@ -102,7 +102,9 @@ func (self *harnessAgent) durationKey(step AgentWorkStep) harnessDurationKey {
 }
 
 // The original test list and any required integrated checks stay in pass one.
-var harnessCheckStep = regexp.MustCompile(`(?i)\b(test|tests|check|checks|verify|verification|validate|validation|lint|assert|audit|review|smoke)\b`)
+var harnessCheckStep = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\b(test|tests|check|checks|verify|verification|validate|validation|lint|assert|audit|review|smoke)\b`)
+})
 
 // Reopening a journal cannot double count a step already measured here.
 func (self *harnessDurationHistory) add(id string, sample harnessDurationSample, count int) {
@@ -389,7 +391,7 @@ func (self *harnessAgent) skeletonLate(reading HarnessDeadline, remaining *Agent
 
 // The skeleton and the checks stay in the first pass at every cut.
 func (self *AgentWorkStep) kept() bool {
-	return self.Skeleton || harnessCheckStep.MatchString(self.Title)
+	return self.Skeleton || harnessCheckStep().MatchString(self.Title)
 }
 
 // A local card reads the latest fit and the complete order of the cuts.

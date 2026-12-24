@@ -305,7 +305,7 @@ func (self *harnessAgent) openMerged(ctx context.Context, copied *harnessLaterCo
 	if self.delivery.checkout == nil {
 		return self.openMergedFiles(ctx, copied)
 	}
-	if !harnessCheckoutTemporary.MatchString(copied.directory) {
+	if !harnessCheckoutTemporary().MatchString(copied.directory) {
 		return false, errHarnessCheckout
 	}
 	if err := self.openCheckout(ctx); err != nil {

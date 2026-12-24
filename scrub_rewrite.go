@@ -12,7 +12,9 @@
 //	          kept: they only ever narrowed the scan
 //	rewrites  each entry that holds the value, in any form §37.5 decodes, by a kind-63 replacement (record_redacted.go):
 //	          its text with the marker, its hashes taken again (scrub_record.go). A session's part goes whole, its
-//	          pieces and the nodes that name it together, and a node that repeats a rewritten one after it
+//	          pieces together (record_redacted.go's parts row) and the nodes that name it after them, and a node that
+//	          repeats a rewritten one after it. Of a part with a piece that never comes, its body dropped or its writer
+//	          stopped before it, each piece that holds the value goes by itself, as a part of one piece
 //	reasoning a provider's encrypted reasoning cannot be matched, so it goes from every entry of a run at or after the
 //	          first that held the value
 //	erases    once a replacement landed and reads back, the old body's key, under the erasure id the replacement names,
@@ -360,6 +362,9 @@ func (self *scrubRewrite) run(ctx context.Context, list *RedactionList, values m
 	}); err != nil {
 		return pass.result, err
 	}
+	if err := pass.gather(looks); err != nil {
+		return pass.result, err
+	}
 	self.placed = map[string]map[Id]bool{}
 	for id, places := range pass.result.places {
 		self.placed[id] = maps.Clone(places)
@@ -587,9 +592,11 @@ func (self *scrubRewritePass) standing(part *protocol.SessionPart) *protocol.Ses
 
 // The pieces read that are of one writer's one part, each index's entries, by the first piece's place.
 type scrubRewritePart struct {
-	sha256  [sha256.Size]byte
-	count   int
-	entries map[int][]Id
+	writerId Id
+	runId    Id
+	sha256   [sha256.Size]byte
+	count    int
+	entries  map[int][]Id
 }
 
 // The parts in pieces, by who wrote them, in which run.
@@ -608,7 +615,7 @@ func (self *scrubRewritePass) partsOf(takes func(piece *scrubRewritePiece) bool)
 		row := self.rows[entryId]
 		at := key{writerId: row.writerId, runId: row.runId, sha256: piece.partSha256, count: piece.count}
 		if parts[at] == nil {
-			parts[at] = &scrubRewritePart{sha256: piece.partSha256, count: piece.count, entries: map[int][]Id{}}
+			parts[at] = &scrubRewritePart{writerId: row.writerId, runId: row.runId, sha256: piece.partSha256, count: piece.count, entries: map[int][]Id{}}
 		}
 		parts[at].entries[piece.index] = append(parts[at].entries[piece.index], entryId)
 	}
@@ -630,8 +637,65 @@ func (self *scrubRewritePart) first() Id {
 	return first
 }
 
-// The part's bytes as its pieces hold them now, nil where a piece is not held or they are not the part's.
-func (self *scrubRewritePass) content(part *scrubRewritePart) ([]byte, error) {
+// Whether no piece of the part was read at one of its places.
+func (self *scrubRewritePart) lacks() bool {
+	return len(self.entries) < self.count
+}
+
+// Reads the pieces of every part this pass read some pieces of alone, looked aside: those an earlier scan read, or that
+// stand before what this one reads.
+func (self *scrubRewritePass) gather(looked map[Id]bool) error {
+	type source struct {
+		writerId Id
+		runId    Id
+	}
+	lacking := map[source]bool{}
+	for _, part := range self.partsOf(func(piece *scrubRewritePiece) bool { return 1 < piece.count }) {
+		if part.lacks() {
+			lacking[source{writerId: part.writerId, runId: part.runId}] = true
+		}
+	}
+	wants := map[Id]bool{}
+	for rootId, row := range self.rows {
+		if row.kind == RecordKindSessionBlob && !looked[rootId] && lacking[source{writerId: row.writerId, runId: row.runId}] {
+			wants[rootId] = true
+		}
+	}
+	return self.record.reader.visitBodies(self.ctx, self.vault, self.list.Settings().RewriteBodyCount, wants, func(entryId Id, body []byte) error {
+		self.look(self.rows[entryId], body)
+		return nil
+	})
+}
+
+// Whether a piece the part lacks may still come: a body of its run's pieces is not here yet, or its writer may be about to
+// push the next.
+func (self *scrubRewritePass) awaits(part *scrubRewritePart) bool {
+	for rootId, row := range self.rows {
+		if row.kind == RecordKindSessionBlob && self.pieces[rootId] == nil && row.writerId == part.writerId && row.runId == part.runId &&
+			(row.state == RecordEntryWithheld || row.state == RecordEntryDeferred) {
+			return true
+		}
+	}
+	if part.entries[part.count-1] != nil {
+		// the last was written after every other
+		return false
+	}
+	last := slices.Max(slices.Collect(maps.Keys(part.entries)))
+	writer := self.record.writer
+	untilMillis := writer.clock.Now().Add(-self.list.Settings().RewriteTakeoverTimeout).UnixMilli()
+	return slices.ContainsFunc(part.entries[last], func(id Id) bool {
+		return self.record.reader.partMayGrow(writer.auth(), self.vault, id, untilMillis)
+	})
+}
+
+// The part's bytes as its pieces hold them now, or nil: whether it may be whole at a later pass, which this one then leaves
+// unsettled, or never is.
+func (self *scrubRewritePass) content(part *scrubRewritePart) ([]byte, bool, error) {
+	if part.lacks() {
+		waits := self.awaits(part)
+		self.result.unsettled = self.result.unsettled || waits
+		return nil, waits, nil
+	}
 	wants := map[Id]bool{}
 	for _, ids := range part.entries {
 		wants[ids[0]] = true
@@ -644,27 +708,29 @@ func (self *scrubRewritePass) content(part *scrubRewritePart) ([]byte, error) {
 		}
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(seen) != part.count {
-		return nil, nil
+		// one went while this pass read: the next finds what is left
+		self.result.unsettled = true
+		return nil, true, nil
 	}
 	content := bytes.Join(held, nil)
 	if sha256.Sum256(content) != part.sha256 {
-		return nil, nil
+		return nil, false, nil
 	}
-	return content, nil
+	return content, false, nil
 }
 
 // Looks through each part of more than one piece whole, since a value can stand across the cut between two.
 func (self *scrubRewritePass) assembled() error {
 	for _, part := range self.partsOf(func(piece *scrubRewritePiece) bool { return 1 < piece.count }) {
-		content, err := self.content(part)
+		content, _, err := self.content(part)
 		if err != nil {
 			return err
 		}
 		if content == nil {
-			self.result.unsettled = true
+			// each piece was looked through by itself
 			continue
 		}
 		hits := map[string]int{}
@@ -680,7 +746,8 @@ func (self *scrubRewritePass) assembled() error {
 	return nil
 }
 
-// Rewrites every part a value was found in, all its pieces together, and answers what each became by its old hash.
+// Rewrites every part a value was found in, all its pieces together, and answers what each became by its old hash; and of
+// a part that is never whole, each piece a value was found in by itself.
 func (self *scrubRewritePass) rewriteParts() (map[[sha256.Size]byte]*protocol.SessionPart, error) {
 	structured := map[Id]bool{}
 	for _, node := range self.nodes {
@@ -699,13 +766,16 @@ func (self *scrubRewritePass) rewriteParts() (map[[sha256.Size]byte]*protocol.Se
 		if !slices.ContainsFunc(entries, func(id Id) bool { return self.targets[id] }) {
 			continue
 		}
-		content, err := self.content(part)
+		content, waits, err := self.content(part)
 		if err != nil {
 			return nil, err
 		}
 		if content == nil {
-			// a piece not held yet: the next pass finds the whole
-			self.result.unsettled = true
+			if !waits {
+				if err := self.rewritePieces(entries); err != nil {
+					return nil, err
+				}
+			}
 			continue
 		}
 		history := scrubHistory{RedactionList: self.list}
@@ -741,12 +811,57 @@ func (self *scrubRewritePass) rewriteParts() (map[[sha256.Size]byte]*protocol.Se
 				jobs = append(jobs, &scrubRewriteJob{row: self.rows[id], body: body})
 			}
 		}
-		if err := self.commit(jobs); err != nil {
+		// one unit, however many pieces a batch takes: a part stands replaced once all of them were written together
+		if err := self.replace(jobs, nil); err != nil {
 			return nil, err
 		}
 		moved[part.sha256] = &protocol.SessionPart{Sha256: sum[:], Size: uint64(len(clean))}
 	}
 	return moved, nil
+}
+
+// Rewrites those of entryIds, pieces of a part that is never whole, that a value was found in: each becomes a part of one
+// piece, since nothing can take the hash of the whole again. A node that names it shows no part, as before.
+func (self *scrubRewritePass) rewritePieces(entryIds []Id) error {
+	wants := map[Id]bool{}
+	for _, id := range entryIds {
+		if self.targets[id] {
+			wants[id] = true
+		}
+	}
+	jobs := []*scrubRewriteJob{}
+	if err := self.record.reader.visitBodies(self.ctx, self.vault, self.list.Settings().RewriteBodyCount, wants, func(entryId Id, body []byte) error {
+		piece := &protocol.SessionBlobBody{}
+		if body == nil || proto.Unmarshal(body, piece) != nil {
+			// it went while this pass read
+			self.result.unsettled = true
+			return nil
+		}
+		clean, count, err := scrubHistory{RedactionList: self.list}.projectHistory(piece.GetContent())
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			// it cannot hold its markers: counted, never passed over
+			for value, places := range self.result.places {
+				if places[entryId] {
+					self.result.left[value][entryId] = true
+				}
+			}
+			return nil
+		}
+		clean = clean[:harnessCutAtRune(string(clean), min(len(clean), DefaultRecordBodySettings().BlobByteCount))]
+		sum := sha256.Sum256(clean)
+		alone, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.SessionBlobBody{PartSha256: sum[:], Count: 1, Content: clean})
+		if err != nil {
+			return err
+		}
+		jobs = append(jobs, &scrubRewriteJob{row: self.rows[entryId], body: alone})
+		return nil
+	}); err != nil {
+		return err
+	}
+	return self.commit(jobs)
 }
 
 // Rewrites the targets takes names that no earlier step did: parts are a node's moved parts by pointer, and hashes the

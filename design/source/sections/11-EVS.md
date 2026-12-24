@@ -1992,7 +1992,7 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             that needs no such object asks for no gate
 ```
 
-**Binding (owner decisions 84, 130; D-TRUST-8).** Listeners bind all interfaces unless `--listen` narrows them (cli/UI.md:11). Plain http with Basic auth, which git needs before 2.46 (https://github.com/git/git/blob/v2.46.0/Documentation/RelNotes/2.46.0.txt), answers only on 127.0.0.1 and ::1; beyond loopback the mount serves only ssh, whose host key `ur mount` prints, or https with the device's §13 certificate, else a self-signed one whose fingerprint it prints (§15.10). HTTP checks Host; an ssh key maps to the sidecar or an isolated agent (§5.5). The http front, on loopback and off, takes Basic with username `ur` and a per-mount secret, 32 random bytes `ur mount add` draws and keeps in the sealed store (§5.9), compared in constant time, else 401; `git-credential-ur` (§4.10, §7.17), which `ur mount add` and `ur mount share` set as the clone's `credential.<url>.helper`, dials the daemon's control socket, whose peer-uid check (§5.8) is the real authentication, and prints the username and secret for a host and port the daemon serves, nothing for any other. The secret never enters a remote URL, an environment variable, MCP output or a log, and grants only what the daemon grants its OS user, as §15.10's credential does (owner decision 47); no service token is involved, so I-7 takes no exception.
+**Binding (owner decisions 84, 130; D-TRUST-8).** Listeners bind all interfaces unless `--listen` narrows them (cli/UI.md:11). Plain http with Basic auth, which git needs before 2.46 (https://github.com/git/git/blob/v2.46.0/Documentation/RelNotes/2.46.0.txt), answers only on 127.0.0.1 and ::1; beyond loopback the mount serves only ssh, whose host key `ur mount` prints, or https with the device's §13 certificate, else a self-signed one whose fingerprint it prints (§15.10). Off loopback both take post-quantum key exchange alone (D-TRUST-14): ssh ML-KEM-768 with X25519, https TLS 1.3 on X25519MLKEM768. A git whose TLS library lacks it, macOS's own among them, fails at the https handshake; `ur mount` says so and names ssh. HTTP checks Host; an ssh key maps to the sidecar or an isolated agent (§5.5). The http front, on loopback and off, takes Basic with username `ur` and a per-mount secret, 32 random bytes `ur mount add` draws and keeps in the sealed store (§5.9), compared in constant time, else 401; `git-credential-ur` (§4.10, §7.17), which `ur mount add` and `ur mount share` set as the clone's `credential.<url>.helper`, dials the daemon's control socket, whose peer-uid check (§5.8) is the real authentication, and prints the username and secret for a host and port the daemon serves, nothing for any other. The secret never enters a remote URL, an environment variable, MCP output or a log, and grants only what the daemon grants its OS user, as §15.10's credential does (owner decision 47); no service token is involved, so I-7 takes no exception.
 
 **Git over ssh (owner decisions 84, 130; D-TRUST-8):**
 
@@ -3232,10 +3232,11 @@ upkeep    `ur`'s daemon keeps the mirrors its designations ask for, a sync at on
           a change its lease brings and at least every 20 min, and a hash check after the first sync and every 5 days;
           a personal network's one designation, network scope, covers its owner's repos too (§7.9). The device that
           holds the network's store keeps no mirror of it, so its designation covers nothing (11.11's cache row). A
-          mirror no designation asks for any longer is synced no more: it goes once evs answers a later head of each
-          ref it holds, or the same one with the same chain, so the last copy of what evs lost or replaced stays, and
-          at once when the device reads the repo no longer or its deletion passed the restore window (5.9's delete
-          row), but never while the repo is mounted there, which reads the same objects, and then once it is not
+          mirror no designation asks for any longer is synced no more: it goes once evs answers, of each ref it
+          holds, the same head with the same chain or a later one whose history goes on from its own, each statement
+          between them read and verified, so the last copy of what evs lost or replaced stays, and at once when the
+          device reads the repo no longer or its deletion passed the restore window (5.9's delete row), but never
+          while the repo is mounted there, which reads the same objects, and then once it is not
           mounted any more; while the device is suspended or
           parked, cannot open the designation, or the state holds the repo no longer, nothing is deleted
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
@@ -3472,11 +3473,13 @@ move      moving store to another indexer, or removing the store indexer, moves 
           together again they meet as two repos of one name. A change of the list of what the device listens on ends,
           for it writes its own again on its island. What an island cannot take stays on the device: a
           deposit and a record entry, each bound to the store left, a change of a mailbox or another repo the network
-          makes one of, a tag, and a branch an import refuses. It goes to the store left should that take the device
-          back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,
+          makes one of, a tag, and a branch an import refuses; a full disk, or a git command cut off, is no
+          refusal, and the branch is tried again until it comes. It goes to the store left should that take the
+          device back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
           they are, the branches as a git bundle, the entries as the record's export writes them: the person's own
-          act, for text leaves the sealed store. A merge of
+          act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
+          with why, and the command says how many there are. A merge of
           other content into the store left that had not ended goes into the new island, and is asked about again
 ```
 
@@ -3840,9 +3843,11 @@ between   a device takes the hosted store with the first repo that moved, and th
           move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
           and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
           the old holder over evs/store as before, with no token on it (I-7). The holder reads and writes it until
-          its cut, and its moved answer sends the call back to the hosted store. A new repo is placed in the hosted
-          store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
-          is not there
+          its cut, and its moved answer sends the call back to the hosted store. The hosted evs says where a key
+          group's repo is, before each of the group's calls until it serves the repo: the hosted gkm refuses the
+          group of a repo it does not hold with the 403 of any other refusal, and answers for an arriving one from
+          the keys that came so far. A new repo is placed in the hosted store. While the old holder is away such a
+          call says so, for a repo the log names, and never that the repo is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
@@ -3901,8 +3906,12 @@ again     a store that moved down and whose plan comes back moves up whole again
           stop is not. The stop ends with the run's write even where the other store appended nothing
 unclaimed where no device took the log, an Owner's device that still uses the hosted store hands api the tip it
           verified, so the log goes on. It stops the config repo first, under an id every Owner's device derives from
-          that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It is due
-          once the device saw the plan name another store, or api refuse an entry with local_store
+          that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It keeps
+          that tip in its storage.state until the repo is open again, and opens it first at the next try, since the
+          log can have gone on meanwhile. Another Owner's device that saw the log stop opens what a device that never
+          came back left stopped, under the id of an entry below its own tip: api sequences none past it before it
+          has answered. It is due once the device saw the plan name another store, or api refuse an entry with
+          local_store
 local Pro a Pro network with no compute plan moves down the same way while its Pro is paid (QD-1933). api takes entries
           up to the stop, so a log that moved past the tip read is read and verified again; from the stop its log is
           its own store's as Community's is, whatever Pro does. The move ends the plan-change window (20.7). api keeps

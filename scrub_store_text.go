@@ -174,7 +174,7 @@ func (self *scrubStoreMatcher) findWindow(text []byte) []scrubStoreMatch {
 	if len(candidates) == 0 {
 		return nil
 	}
-	markers := redactMarkerPattern.FindAllIndex(text, -1)
+	markers := redactMarkerPattern().FindAllIndex(text, -1)
 	matches := []scrubStoreMatch{}
 	for _, candidate := range candidates {
 		if slices.ContainsFunc(markers, func(marker []int) bool { return marker[0] < candidate.end && candidate.start < marker[1] }) {

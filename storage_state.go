@@ -18,6 +18,8 @@ import (
 	"io"
 	"slices"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The directory, its class, and the file.
@@ -94,6 +96,28 @@ type StorageStateRecord struct {
 	// The hosted log this device's clients still use was seen to stop with the plan, so a plan that comes back needs an
 	// Owner's device to hand it back to api (storage_log_handback.go).
 	HostedLogStopped bool `json:"hosted_log_stopped,omitempty"`
+	// The tip of the hosted log under which this device stopped the config repo to hand the log back, from before that
+	// stop until the repo was opened again (storage_log_handback.go).
+	HostedLogClaim *storageStatePin `json:"hosted_log_claim,omitempty"`
+	// The first entry of the hosted log under which another device may have stopped the config repo and never opened it:
+	// the tip this device had verified as it saw the log stopped, and past each entry it has asked for since.
+	HostedLogClaimsFrom uint64 `json:"hosted_log_claims_from,omitempty"`
+}
+
+// An entry of a network's log, by its number and its chain's link.
+type storageStatePin struct {
+	Version uint64 `json:"version"`
+	Chain   []byte `json:"chain"`
+}
+
+// pin as storage.state keeps it.
+func newStorageStatePin(pin *bridge.AuthPin) *storageStatePin {
+	return &storageStatePin{Version: pin.GetVersion(), Chain: bytes.Clone(pin.GetChain())}
+}
+
+// The entry as the log names it.
+func (self *storageStatePin) pin() *bridge.AuthPin {
+	return &bridge.AuthPin{Version: self.Version, Chain: bytes.Clone(self.Chain)}
 }
 
 // A holder's device name. It stands apart from the store refs, which are compared by their names: a name learned or
@@ -218,6 +242,9 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	record.StoreFollowed = self.StoreFollowed.clone()
 	record.StoreMovedUp = self.StoreMovedUp.clone()
 	record.StoreRestored = self.StoreRestored.clone()
+	if self.HostedLogClaim != nil {
+		record.HostedLogClaim = newStorageStatePin(self.HostedLogClaim.pin())
+	}
 	record.StoresBeside = nil
 	for _, genesisSha256 := range self.StoresBeside {
 		record.StoresBeside = append(record.StoresBeside, bytes.Clone(genesisSha256))

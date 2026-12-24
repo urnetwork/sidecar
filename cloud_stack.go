@@ -87,6 +87,10 @@ type CloudStackRecord struct {
 	Store    bool     `json:"store,omitempty"`
 	// The resources' names, once the create step found or made them.
 	Resources *CloudStackResources `json:"resources,omitempty"`
+	// Where a create under way makes the stack (a GCP project), written before its first resource is made: what a create
+	// that stopped left is found, finished and deleted there. Absent before that, once Resources names the account, and
+	// on a cloud whose adapter picks none (CloudAccountAdapter).
+	Account string `json:"account,omitempty"`
 	// The last step done.
 	Step string `json:"step"`
 	// The device that began create, which alone resumes it (QD-1669).
@@ -164,6 +168,8 @@ func (self *CloudStackRecord) check(stackId Id, settings *CloudSettings) error {
 		return fmt.Errorf("%w: an unknown step", ErrCloudStackUnreadable)
 	case self.Resources != nil && self.Resources.StackId != stackId:
 		return fmt.Errorf("%w: another stack's resources", ErrCloudStackUnreadable)
+	case self.Account != "" && (self.Resources != nil || self.Cloud == CloudGcp && !cloudGcpIsProjectId(self.Account)):
+		return fmt.Errorf("%w: no account a create is under way in", ErrCloudStackUnreadable)
 	case settings.StackDeviceMaxCount < len(self.Devices):
 		return fmt.Errorf("%w: past %d devices", ErrCloudStackUnreadable, settings.StackDeviceMaxCount)
 	case self.Name != "" && self.Kind != CloudKindAgentsEnclave:
