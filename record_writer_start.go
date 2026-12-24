@@ -44,6 +44,7 @@ func (self *SidecarRecord) PrepareDirectWrites(ctx context.Context) error {
 	var errs []error
 	for _, logId := range slices.Compact(logIds) {
 		if err := writer.prepareLog(ctx, logId); err != nil {
+			writer.noteHold(ctx, RecordHoldPush, logId, err)
 			errs = append(errs, err)
 		}
 	}
@@ -328,6 +329,7 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 		Clock:    self.settings.ClockOrReal(),
 		Settings: self.settings.Record,
 		Log:      self.log,
+		holds:    &self.recordHolds,
 	}
 	args.AgentSubkeys = self.settings.AgentSubkeys
 	if recordSidecarAgentSigner != nil && self.settings.AgentSubkeys != nil && self.settings.AgentSubkeys.SignRecordEntries {

@@ -88,6 +88,8 @@ type Sidecar struct {
 	headCheckStatuses sidecarHeadCheckStatuses
 	// The search index's share Status shows, as the last ReadIndexShare left it (sidecar_status_index.go).
 	indexShares sidecarIndexShares
+	// What keeps the record's entries back, as its writer notes it (record_hold.go).
+	recordHolds recordHolds
 	// The storage component's device half: its status sources, coalesced events, cached limits and storage.state
 	// (storage_status.go, storage_limits.go, storage_state.go).
 	storage sidecarStorageDevice
@@ -917,6 +919,8 @@ type SidecarStatus struct {
 	// The search index's share of the network's storage, shown apart from content (D-QUOTA-10), as this device last
 	// read it from its repos' index status (Sidecar.ReadIndexShare). nil: none read yet.
 	IndexShare *SidecarIndexShare
+	// What has kept this device's record entries from evs for HoldNoticeAfter or longer, the oldest first.
+	RecordHolds []RecordHold
 }
 
 // The search index's files across the repos one read covered (D-QUOTA-10; §11.14's status row). They count toward the
