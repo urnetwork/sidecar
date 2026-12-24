@@ -94,7 +94,7 @@ func testDeviceActionRequest(t *testing.T, stored *StoredCanonicalAction) *Store
 	actionId := ApprovalActionId(approvalId, stored.Bytes)
 	payloadSha256 := ApprovalPayloadSha256(stored.Bytes)
 	summary := "Schedule program Morning digest"
-	if stored.Action.GetKind() == uint32(SidecarActionThreadsFinish) {
+	if uint32(SidecarActionThreadsFinish) <= stored.Action.GetKind() {
 		summary = stored.Action.GetDeviceAction().GetTitle()
 	}
 	request, err := ParseStoredApprovalRequest(testRecordStored(t, &protocol.ApprovalRequest{

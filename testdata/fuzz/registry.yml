@@ -538,8 +538,9 @@ rows:
       - {name: FuzzNetworkLogSegment, package: "."}
 
   - id: git-host
-    spec: "DESIGN-THIRD-PASS.md entry 6, §57 (CO-191): FuzzGitHostAddress, the address of a repository on an outside git host total and bounded on any bytes, refusing without a panic, and none read as another repository than the one it names"
+    spec: "DESIGN-THIRD-PASS.md entry 6, §57 (CO-191): FuzzGitHostAddress and FuzzGitHostRefs, the address of a repository on an outside git host and that host's own list of refs, each reader total and bounded on any bytes, refusing without a panic, and no address read as another repository than the one it names"
     owner: GIT-M13-02
     milestone: M16
     targets:
       - {name: FuzzGitHostAddress, package: "."}
+      - {name: FuzzGitHostRefs, package: "."}

@@ -1,7 +1,7 @@
 // DESIGN-COMPUTE.md §16.3's outward actions, kinds 19 to 26 appended to §5.4's list, and 27, support_send, beside them
 // (approval_compute_support.go), then 28 and 29, a program's, and 30, mail_unsubscribe, a person's confirmed one-click
-// unsubscribe (QD-1753; mail_unsubscribe.go), which takes version 5's fields 3, 5 and 44 (D-CACL-2, D-CACL-5;
-// CACL-M11-04), each through Sidecar.Authorize, each at CanonicalAction version 5 alone, which an approver, spender or
+// unsubscribe (QD-1753; mail_unsubscribe.go), which takes version 5's fields 3, 5 and 44, and 33 and 34, an agent's
+// work with an outside git host (CO-191; approval_git_host.go) (D-CACL-2, D-CACL-5; CACL-M11-04), each through Sidecar.Authorize, each at CanonicalAction version 5 alone, which an approver, spender or
 // gate that does not know the version refuses whole. record.proto's SidecarActionKind holds the same values, which
 // record_kind_test.go checks, and sidecarGateKinds lists each, so every kind reaches the gate.
 //
@@ -101,11 +101,15 @@ const (
 	SidecarActionDeliveryReview SidecarActionKind = 31
 	// A person's approval of a Finish plan or a standing grant for one repository (§36.12, QD-1923).
 	SidecarActionThreadsFinish SidecarActionKind = 32
+	// An agent's use of a repository on an outside git host (CO-191; approval_git_host.go).
+	SidecarActionGitRepositoryUse SidecarActionKind = 33
+	// A push to an outside git host (CO-191).
+	SidecarActionGitPush SidecarActionKind = 34
 )
 
 // Whether kind is one of §16.3's, which CanonicalAction version 5 alone holds.
 func approvalComputeKind(kind SidecarActionKind) bool {
-	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionThreadsFinish
+	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionGitPush
 }
 
 // CanonicalAction's field numbers version 5 names (§16.3), beside the rules file's.
@@ -281,6 +285,16 @@ var approvalComputeKindRows = []*CanonicalActionKindFields{
 	},
 	{
 		Kind:     SidecarActionThreadsFinish,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
+	{
+		Kind:     SidecarActionGitRepositoryUse,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
+	{
+		Kind:     SidecarActionGitPush,
 		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
 		Versions: []uint32{canonicalActionVersionCompute},
 	},

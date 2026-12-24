@@ -12,6 +12,8 @@
 package sidecar
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path"
@@ -47,6 +49,8 @@ type GitHostRefUpdate struct {
 	// The commits the ref gets, the newest first and at most the settings' count of them, with their number.
 	Commits     []GitHostCommit `json:"commits,omitempty"`
 	CommitCount int             `json:"commit_count,omitempty"`
+	// Where the count is larger, the SHA-256 over the oids of the commits it doesn't list, so the approval is of them too.
+	RestSha256 string `json:"rest_sha256,omitempty"`
 	// The commits the ref no longer has afterwards, at least so many where ReplacedMore is set.
 	ReplacedCount int  `json:"replaced_count,omitempty"`
 	ReplacedMore  bool `json:"replaced_more,omitempty"`
@@ -63,6 +67,9 @@ type GitHostPush struct {
 	RunsMore int      `json:"runs_more,omitempty"`
 	// The other outside repositories the session has read, in order.
 	AlsoRead []string `json:"also_read,omitempty"`
+	// How often the session has had an answer to exactly this push before: each push has its own, also after one that
+	// was cut off.
+	Attempt int `json:"attempt,omitempty"`
 }
 
 // Whether a changed file tells a host what to run.
@@ -141,7 +148,8 @@ func (self *GitHostPush) check(settings *GitHostSettings) error {
 		if update.CommitCount < len(update.Commits) || settings.PushCommitCount < len(update.Commits) || update.ReplacedCount < 0 ||
 			len(update.Commits) < min(update.CommitCount, settings.PushCommitCount) ||
 			newOid == nil && (0 < update.CommitCount || 0 < update.ReplacedCount) || oldOid == nil && 0 < update.ReplacedCount ||
-			update.ReplacedMore && update.ReplacedCount == 0 {
+			update.ReplacedMore && update.ReplacedCount == 0 ||
+			(len(update.Commits) < update.CommitCount) != (update.RestSha256 != "") || update.RestSha256 != "" && !gitHostSha256Valid(update.RestSha256) {
 			return refused("a ref's changes")
 		}
 		for _, commit := range update.Commits {
@@ -162,7 +170,16 @@ func (self *GitHostPush) check(settings *GitHostSettings) error {
 	if !gitHostAlsoReadHolds(self.AlsoRead, self.Repository, settings) {
 		return refused("the repositories the session read")
 	}
+	if self.Attempt < 0 || settings.PushAttemptCount <= self.Attempt {
+		return refused("the number of its attempts")
+	}
 	return nil
+}
+
+// Whether text is a SHA-256 in lowercase hex.
+func gitHostSha256Valid(text string) bool {
+	digest, err := hex.DecodeString(text)
+	return err == nil && len(digest) == sha256.Size && hex.EncodeToString(digest) == text
 }
 
 // Whether names are other repositories than repository, each once and in order.
@@ -260,6 +277,9 @@ func (self *GitHostPush) Lines() []string {
 			runs += " and " + gitHostCount(self.RunsMore, "more file")
 		}
 		lines = append(lines, "Changes what the host runs: "+runs)
+	}
+	if 0 < self.Attempt {
+		lines = append(lines, "This session has asked for this same push before")
 	}
 	return append(lines, gitHostAlsoReadLines(self.AlsoRead)...)
 }
