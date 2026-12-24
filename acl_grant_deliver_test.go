@@ -254,3 +254,29 @@ func TestPollTakesTheApprovalAnActivationEmbeds(t *testing.T) {
 		t.Errorf("the effect ran %d times", world.effect.runCount)
 	}
 }
+
+// A requester that reads its member's vault finds no admin's decision there, which is in the team record. It takes the
+// approval from the activation its network's log holds.
+func TestPollTakesAnActivationWhileItsOwnLogHoldsNoDecision(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	activations := testActivations{}
+	world.args.Activations = activations
+	stored := world.mailAction("someone@example.com")
+	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+	if err := world.inbox.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := world.status(request.ApprovalId()); got != ApprovalStatusPending {
+		t.Fatalf("before the activation: %s", got)
+	}
+	activations[request.ApprovalId()] = [][]byte{world.approve(request)}
+	if err := world.inbox.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := world.status(request.ApprovalId()); got != ApprovalStatusApproved {
+		t.Fatalf("after the activation: %s", got)
+	}
+	if err := world.gate.Authorize(t.Context(), world.action(stored), nil); err != nil || world.effect.runCount != 1 {
+		t.Errorf("the next call: %v, the effect ran %d times", err, world.effect.runCount)
+	}
+}

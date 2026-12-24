@@ -987,7 +987,11 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 	decisions, err := self.logDecisions(ctx, approvalId)
 	switch {
 	case err == nil:
-		return self.receiveDecisions(ctx, approvalId, decisions)
+		if err := self.receiveDecisions(ctx, approvalId, decisions); err != nil || self.settled(approvalId) {
+			return err
+		}
+		// the approvers still asked may answer where this device does not read
+		return self.pollActivation(ctx, approvalId)
 	case errors.Is(err, ErrRecordApprovalCancelled):
 		changed := func() bool {
 			self.stateLock.Lock()
@@ -1002,11 +1006,11 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 			self.notify(approvalId)
 		}
 		return nil
-	case errors.Is(err, ErrRecordApprovalUndeliverable):
-		// a requested grant's approval arrives in the network's log (acl_grant_deliver.go)
+	case errors.Is(err, ErrRecordApprovalUndeliverable), errors.Is(err, ErrRecordApprovalPending):
+		// a requested grant's approval arrives in the network's log (acl_grant_deliver.go), also where the vault holds
+		// the request and an admin answers it in the team record
 		return self.pollActivation(ctx, approvalId)
-	case errors.Is(err, ErrRecordApprovalPending),
-		errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
+	case errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
 		return nil
 	}
 	return err
@@ -1348,7 +1352,7 @@ func (self *ApprovalRouter) newRequest(action *SidecarAction, stored *StoredCano
 }
 
 // Files request in the approval family's log and notes that it took it. A refusal leaves it pending, filed again at
-// the next retry: in a network with no team record, a request whose approver is not the author stays pending, failing
+// the next retry: in a network with no team record, a request that asks another than the author stays pending, failing
 // closed (RECORD-M3-07).
 func (self *ApprovalRouter) fileToLog(request *StoredApprovalRequest) {
 	approvalId := request.ApprovalId()
