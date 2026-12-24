@@ -158,6 +158,7 @@ func (self *CloudWizard) endForStop(ctx context.Context, record *CloudStackRecor
 
 // Ends the enclave's standing incarnations under the person's confirmed act, a revocation on its way included.
 func (self *CloudWizard) end(ctx context.Context, record *CloudStackRecord) error {
+	self.recordEnclaveStop(ctx, record)
 	if err := self.retire(ctx, record, Id{}); err != nil && !errors.Is(err, ErrSidecarActPending) {
 		return err
 	}
@@ -308,6 +309,7 @@ func (self *cloudCreateRun) restartVm(ctx context.Context, record *CloudStackRec
 			record.Prior.BootSidecarId = sidecarId
 		}
 	}
+	wizard.recordEnclaveStop(ctx, record)
 	if err := wizard.retire(ctx, record, Id{}); err != nil {
 		return err
 	}

@@ -5207,7 +5207,7 @@ An enclave that does not hold the store reaches it as any device that does not h
 
 **Observed loss (QD-2229).** At the verified loss-revocation step, the installed provisioning host rechecks the same target and its live authority. Use the keeper’s verified provider observation and the existing kind 57 recorder. The sponsor’s device signs the observed loss for the exact enclave, agents role, provider, incarnation and predecessor sidecar. A recording failure must never delay protective revocation. Reopening under §24.7 requires the verified record.
 
-The enclave writes, into its sponsor's vault and, in a Team, the team record's reach entries: `enclave` entries for create, each incarnation's `AttestationResult`, start, stop, egress changes and removal; SSH sessions as reach receipts (§12.7); its Harness runs as runs (§7.7).
+The enclave writes, into its sponsor's vault and, in a Team, the team record's reach entries: `enclave` entries for create, each incarnation's `AttestationResult`, start, stop, egress changes and removal; SSH sessions as reach receipts (§12.7); its Harness runs as runs (§7.7). No broker takes part in an own-cloud agents' enclave (11.7), so the device whose wizard runs its steps writes that each incarnation runs, with the attestation it verified, and the person's stop of it, by Stop, Delete or a restart. A stop goes on where its entry cannot be made.
 
 *Answers folded elsewhere that also amend this section:* QD-1243 (§5.8).
 
