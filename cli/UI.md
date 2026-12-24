@@ -234,6 +234,18 @@ ur id rm <name> [--network=<net>]
   record, its repo's admin, adds or removes anyone.
 - `ls` names an address whose creator's grant is gone as one no receiver takes, since a record outlives no grant.
 
+## ur memory (DESIGN-COMPUTE §31.12)
+
+```
+ur memory ls [--json] [--network=<net>]        what your agents wrote down for the next ones, newest first
+ur memory delete <note> [--network=<net>]      deletes one, asked on /dev/tty
+ur memory clear [--network=<net>]              deletes every one, asked on /dev/tty
+ur memory (on | off) [--network=<net>]         whether agents may write new ones
+```
+
+- The Memory page's own daemon method answers it, to the person alone. A note written since the list was read makes a
+  change refuse. `ur memory note` stays an agent's own command.
+
 ## ur account
 
 ```
