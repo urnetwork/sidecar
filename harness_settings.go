@@ -241,6 +241,10 @@ type HarnessSettings struct {
 	// A confirmation, disclosure or connection request waits up to 24 hours.
 	// An approval with its own not_after uses that deadline instead.
 	ParkedCallTimeout time.Duration
+	// How long a run nobody watches waits for the person after a call that may have been paid, before it ends: 7 days, as
+	// an outward action whose review failed (K-139). A scheduled run waits no longer than its own pause limit, and a run in
+	// an enclave, which costs while it waits, no longer than ParkedCallTimeout.
+	LostCallTimeout time.Duration
 	// The most calls one agent holds parked at once: 64. A call past it holds its agent on approval_pending, as with
 	// ParkCalls off, so a runaway loop of parked calls cannot grow without bound.
 	ParkedCallCount int
@@ -535,6 +539,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		LongWaitThreshold:       2 * time.Minute,
 		ParkCalls:               true,
 		ParkedCallTimeout:       24 * time.Hour,
+		LostCallTimeout:         7 * 24 * time.Hour,
 		ParkedCallCount:         64,
 		ParkedResultByteCount:   50 * 1024,
 

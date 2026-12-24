@@ -47,6 +47,8 @@ type HarnessUiFacts struct {
 	// why its call failed, and for a quota which one
 	Code   InferErrorCode `json:"code,omitempty"`
 	Reason string         `json:"reason,omitempty"`
+	// the try that failed may have been charged, so only the person's Retry makes the call again
+	MaybeCharged bool `json:"maybe_charged,omitempty"`
 	// who may add credit, where the person may not
 	Buyer string `json:"buyer,omitempty"`
 	// what the company of a provider key said: its words, never ours, and for this person's screen alone
