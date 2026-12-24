@@ -15654,7 +15654,10 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
 drawn     by the frame's loader, node by node with text alone, no markup and no style element, so the key
           origin's Content-Security-Policy stays as it is; its words in ur.io's six languages
 page      learns that a dialog is open, waits for its confirmation, or waits in another tab, and nothing of the
-          call, its agent, its fields or its destination; it can ask for, answer or decline none of it
+          call, its agent, its fields or its destination; it can ask for, answer or decline none of it; while
+          one is open or waits for its confirmation the page shows no modal dialog of its own, which would
+          stand above the frame and keep the person from it: the file editor (39.15) steps aside with the text as
+          it is and comes back after
 value     goes from the frame to its own Worker's Sidecar and nowhere else: never over the channel between the
           network's tabs, and never to a Worker that takes the network over; a tab that does not hold the
           network says that one waits in the other
