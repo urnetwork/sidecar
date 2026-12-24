@@ -11,10 +11,24 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Where this device can't answer an approval, an app names one that can: both lists say of each device whether its
-// approvals count (§16.6), beside its name, and what a revocation shows says the name too. Without the config's head
-// there is no name, and still a list.
-func TestMemberDevicesSayWhichCanApprove(t *testing.T) {
+// What a list says of one device.
+type testDeviceListed struct {
+	name       string
+	canApprove bool
+}
+
+// A core on a member's phone, and what a list says of each of the member's devices: one that is suspended, and one
+// with no name.
+type testNamedDevices struct {
+	core      *Sidecar
+	net       *testEnclaveNet
+	client    *ConfigClient
+	workshop  testConfigDevice
+	idListeds map[Id]testDeviceListed
+}
+
+func newTestNamedDevices(t *testing.T) *testNamedDevices {
+	t.Helper()
 	core, net := newTestRemoteHarnessRoster(t)
 	workshop := net.admitRemoteHarnessDevice("workshop")
 	suspended := net.admitRemoteHarnessDevice("suspended")
@@ -32,18 +46,27 @@ func TestMemberDevicesSayWhichCanApprove(t *testing.T) {
 	core.lifecycle.state = SidecarStateOffline
 	core.stateLock.Unlock()
 	testMemberDeviceCover(client)
+	return &testNamedDevices{core: core, net: net, client: client, workshop: workshop, idListeds: map[Id]testDeviceListed{
+		net.sponsorDevice.sidecarId: {name: "phone", canApprove: true},
+		workshop.sidecarId:          {name: "workshop", canApprove: true},
+		suspended.sidecarId:         {name: "old-laptop"},
+		unnamed.sidecarId:           {canApprove: true},
+	}}
+}
 
-	type listed struct {
-		name       string
-		canApprove bool
-	}
-	check := func(when string, devices []MemberDevice, want map[Id]listed) {
+// Where this device can't answer an approval, an app names one that can: both lists say of each device whether its
+// approvals count (§16.6), beside its name, and what a revocation shows says the name too. Without the config's head
+// there is no name, and still a list. The daemon's list says the same (daemon_devices_approve_test.go).
+func TestMemberDevicesSayWhichCanApprove(t *testing.T) {
+	world := newTestNamedDevices(t)
+	core, net, want := world.core, world.net, world.idListeds
+	check := func(when string, devices []MemberDevice, want map[Id]testDeviceListed) {
 		t.Helper()
 		if len(devices) != len(want) {
 			t.Fatalf("%s: %+v", when, devices)
 		}
 		for _, device := range devices {
-			if got := (listed{name: device.Name, canApprove: device.CanApprove}); got != want[device.SidecarId] {
+			if got := (testDeviceListed{name: device.Name, canApprove: device.CanApprove}); got != want[device.SidecarId] {
 				t.Errorf("%s: %s is %+v, want %+v", when, device.SidecarId, got, want[device.SidecarId])
 			}
 		}
@@ -65,26 +88,11 @@ func TestMemberDevicesSayWhichCanApprove(t *testing.T) {
 		return devices, inventory.Devices()
 	}
 
-	want := map[Id]listed{
-		net.sponsorDevice.sidecarId: {name: "phone", canApprove: true},
-		workshop.sidecarId:          {name: "workshop", canApprove: true},
-		suspended.sidecarId:         {name: "old-laptop"},
-		unnamed.sidecarId:           {canApprove: true},
-	}
 	devices, inventory := read()
 	check("devices", devices, want)
 	check("inventory", inventory, want)
-	for _, reply := range daemonDevicesOf(devices) {
-		if got := (listed{name: reply.Name, canApprove: reply.CanApprove}); got != want[reply.SidecarId] {
-			t.Errorf("the reply's %s is %+v", reply.SidecarId, got)
-		}
-	}
-
-	// `ur devices revoke workshop` finds it by that name, and what the person confirms says it
-	if target, err := daemonDevicesTarget(core, "workshop"); err != nil || target != workshop.sidecarId {
-		t.Errorf("the device named workshop is %s, %v", target, err)
-	}
-	plan, err := core.PreviewDeviceRevoke(t.Context(), workshop.sidecarId, DeviceRevokeLost, time.Time{}, 0)
+	// what the person confirms says the name
+	plan, err := core.PreviewDeviceRevoke(t.Context(), world.workshop.sidecarId, DeviceRevokeLost, time.Time{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +100,7 @@ func TestMemberDevicesSayWhichCanApprove(t *testing.T) {
 		t.Errorf("the plan revokes %q", plan.Name)
 	}
 
-	client.localHead.Store(nil)
+	world.client.localHead.Store(nil)
 	for id, row := range want {
 		row.name = ""
 		want[id] = row

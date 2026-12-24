@@ -58,7 +58,7 @@ func (self *gatewayRunBinder) index(ctx context.Context, network sidecar.Gateway
 func (self *gatewayRunBinder) HarnessProcess(ctx context.Context, network sidecar.GatewayRunNetwork, pid int) (*sidecar.GatewayHarnessProcess, error) {
 	ingest := self.binder.server.settings.Ingest
 	ancestors, err := sidecar.ProcessAncestors(self.binder.server.processes, pid, ingest.AncestorDepthCount)
-	if err != nil {
+	if err != nil || !sidecar.DaemonPeerStands(ctx, ancestors[0].Identity) {
 		return nil, nil
 	}
 	harness := sidecar.HarnessProcessOf(ancestors, ingest.ShellNames)

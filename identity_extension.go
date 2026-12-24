@@ -43,7 +43,7 @@ func (self *Sidecar) checkBrowserAdmissionDependency(ctx context.Context, depend
 }
 
 // The forwarding delegation cannot retain or replace a device's identity store.
-func (self *SidecarInstance) confirmNewNetworkDevice(networkId Id, check func() error) (Id, error) {
+func (self *SidecarInstance) confirmNewNetworkDevice(networkId Id, signIn SidecarSignIn, check func() error) (Id, error) {
 	return Id{}, ErrSidecarStartOverStore
 }
 

@@ -351,6 +351,9 @@ func (self *FakeApi) mintClientToken(client *fakeApiClient) string {
 	ownerId := self.core.ownerUserIds[minted.networkId]
 	memberId := self.core.teamMemberIds[minted.networkId]
 	self.stateLock.Unlock()
+	if minted.userId != (sidecar.Id{}) {
+		ownerId, memberId = minted.userId, minted.memberId
+	}
 	if ownerId != (sidecar.Id{}) {
 		claims["user_id"] = ownerId.String()
 	}
@@ -812,6 +815,8 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 			forwardOnly:    forwardOnly,
 			sourceClientId: client.clientId,
 			createTime:     now,
+			userId:         client.userId,
+			memberId:       client.memberId,
 		}
 		if forwardKey != nil {
 			func() {

@@ -122,8 +122,8 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	idle := self.local.settings.SessionIdleTimeout
-	if idle <= 0 || conn.SetDeadline(sshTransportDeadline(idle)) != nil {
+	idle, interval := self.local.settings.SessionIdleTimeout, self.local.settings.CommandRecheckInterval
+	if idle <= 0 || interval <= 0 || conn.SetDeadline(sshTransportDeadline(idle)) != nil {
 		return ErrSshDeviceKeyRefused
 	}
 	var grant *sshDeviceGrant
@@ -155,7 +155,9 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 				if err != nil {
 					return nil, ErrSshDeviceKeyRefused
 				}
-				if acl.HasDocument() && acl.requestedHarnessGrant(candidate.source, AclSidecarSubject(candidate.target), time.UnixMilli(at), nil) == nil {
+				now := time.UnixMilli(at)
+				if acl.HasDocument() && !self.enclave.permits(candidate, acl, now) &&
+					acl.requestedHarnessGrant(candidate.source, AclSidecarSubject(candidate.target), now, nil) == nil {
 					candidate.login = "agent"
 				}
 				if err := self.checkFlow(ctx, conn, candidate); err != nil || state != sshKeyConfigState(self.local.registry.client) {
@@ -206,6 +208,7 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 	}()
 	link := &sshDeviceLink{exchange: append([]byte(nil), server.SessionID()...), channel: channel, conn: conn, stop: stop, idle: idle, grant: grant}
 	defer link.Close()
+	link.recheck(self.clock, interval, func() bool { return self.checkFlow(ctx, conn, grant) == nil })
 	return self.serveRequests(ctx, link, grant, server.SessionID(), requests)
 }
 
@@ -317,7 +320,7 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 	}
 	// QD-2019 pairs one opening and one close by this exchange,
 	// independent of simultaneous logins by the same peer.
-	action := sha256.Sum256(append([]byte("urnetwork-sidecar-v1/device-attach\x00"), exchange...))
+	action := sshDeviceAttachAction(exchange)
 	opened := self.clock.Now().UnixMilli()
 	if err := self.receipt(grant, action, opened, 0, link); err != nil {
 		request.Reply(false, nil)
@@ -348,16 +351,27 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 // Log opening before dispatch and closure with separate direction counts.
 // Neither command text nor a workspace path belongs in the receipt.
 func (self *SshDeviceEndpoint) receipt(grant *sshDeviceGrant, action [sha256.Size]byte, opened int64, closed int64, link *sshDeviceLink) error {
+	return appendSshDeviceReceipt(self.writer, grant, action, opened, closed, link.read.Load(), link.written.Load())
+}
+
+// The action of one link in a record. The exchange names the link at both ends, so two devices that each write it say
+// the same action.
+func sshDeviceAttachAction(exchange []byte) [sha256.Size]byte {
+	return sha256.Sum256(append([]byte("urnetwork-sidecar-v1/device-attach\x00"), exchange...))
+}
+
+// One link's opening, closed 0, or its close, in the record of the end that writes it.
+func appendSshDeviceReceipt(writer RecordWriter, grant *sshDeviceGrant, action [sha256.Size]byte, opened int64, closed int64, clientByteCount uint64, serverByteCount uint64) error {
 	user := grant.login
 	if user == "" {
 		user = "agent"
 	}
-	_, err := self.writer.Append(&RecordDraft{
+	_, err := writer.Append(&RecordDraft{
 		Kind: RecordKindReach, ActionId: action[:], Source: RecordSourceObserved, NoSession: true,
 		Body: &protocol.ReachReceipt{
 			Kind: uint32(RecordReachKindSsh), Owner: grant.target.Bytes(), Peers: [][]byte{grant.source.Id.Bytes()},
 			SshUser: user, OpenedMillis: opened, ClosedMillis: closed,
-			ClientByteCount: link.read.Load(), ServerByteCount: link.written.Load(),
+			ClientByteCount: clientByteCount, ServerByteCount: serverByteCount,
 		},
 	})
 	return err

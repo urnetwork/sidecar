@@ -360,6 +360,8 @@ type EvsMirrorStore struct {
 	writeLock sync.Mutex
 	// A full sync or mount can need objects before a verified ref is recorded.
 	keepContents bool
+	// A full sync's store, which may not have recorded its first ref yet.
+	full bool
 	// Explicit mirror removals invalidate the cache's earlier custody decisions.
 	cacheRevision uint64
 }

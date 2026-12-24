@@ -1091,6 +1091,7 @@ The build raised its questions in a ledger (`.stack/decisions/LEDGER.json`, outs
     - Cost: the page Worker's open and its single-database layout change, and a root key per network; a browser eviction still clears every network at once.
     - Not taken: (2) a second, instance-wide Web Lock around every edit of the instance document, which needs a hook in the core and holds a lock another network's tab may wait on; (3) one Worker per browser for every network, which needs multi-network Workers before M4 and makes every tab wait on one Worker.
     - Raised by the build (SDK-M4-04; the build's ledger, QD-645).
+    - Amended 2026-12-23: one database and one Web Lock per person of a network, in place of per network (§18.8). A team is one network of several people, so the second of two members in one browser profile opened the first one's mail, agents and drafts. The owner was not asked this one by itself. It is taken under their word of that day, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
 
 218. **A bridge rule filed under a multi-use decision carries the decisions' template beside its own use's action, as `BridgeApproval.template_action` (option 1, the recommendation).**
     - Question: §16.6 lets one multi-use decision activate up to its uses `bridge_expose` rules, each under the rule id §17.8 derives from its use's effect_key, so a reader needs both the template every decision's payload_sha256 hashes and the use's own action, but `BridgeApproval` carried one action, and the two agree only when uses is 1.
@@ -1444,6 +1445,7 @@ The design-records track for §4 folded the answers below on 2026-11-16, each ci
     - Cost: only promoted releases install through `install.sh`; a fresh install cannot tell an older signed pair from the newest, so ur.io could roll a new install back to an older signed release, which §4.10 states.
     - Not taken: (2) stopping each release until the holders upload a signature, which also holds the apps' releases; (3) signing in the run with an online key on the build host, neither offline nor two-person.
     - Raised by the build (plan-REPO; the build's ledger, QD-017).
+    - Amended by owner decision 1149 (2026-12-23): signed releases are published on the sidecar repository, and `ur update` looks there.
 
 265. **A copy of the `ur` command sketch, cli/UI.md, goes to `sidecar/design/UI.md`, and its spellings replace the build's own (the recommendation, accepted with the build's owner items in bulk on 2026-11-06).**
     - Question: DESIGN.md cites cli/UI.md for `ur`'s commands, and the file sits at `urnetwork/cli/UI.md`, outside every git repository, on no path the build can read.
@@ -5668,6 +5670,7 @@ The owner stated a decision on 2026-12-01, unasked, in the conversation of owner
     - Cost: mmm's 301 for recurd.dev and the apex's redirect name the new target; mmm moves the page, the hosts list and the release tree, and `install.sh` and `ur-promote.zsh` name the new tree. The record log's origin changes before any record is signed under the old one, so nothing migrates.
     - Not taken: ur.io/recurd, and DESIGN-UI.md's ur.io/bot, for recurd.dev; ur.io for the root; ur.io/sidecar/, which the owner corrected to ur.io/app/; keeping ur.io/recurd/, which would mean a migration once records are signed under it; for the signed-out page, "Install page first" and "Two pages".
     - Raised by the owner (2026-12-01), unasked, the first statement; the second answers the fold's question, the third corrects it, and the fourth answers its second question. It amends owner decision 15's ur.io/recurd and its target for recurd.dev, 223's page, DESIGN-UI.md's ur.io/bot of 2026-11-27, and RECORD.md's log origin.
+    - Its release tree on ur.io is amended by owner decision 1149 (2026-12-23).
 
 ## The owner's answers of 2026-12-03 on the NSA's advisory: double signatures, and what else rests on a 256-bit curve
 
@@ -7245,6 +7248,14 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Not taken: one confirmed call that names a device, which would sign without the person's presence over what is signed.
     - Raised by: the desktop apps' daemon calls, 2026-12-23.
 
+1102. **May a desktop app show a saved login's password, and make a new one?**
+    - Statement: asked “In the desktop apps, may Burner show and copy a login's password and make new ones? On phones the app holds the vault itself. On desktops `ur` holds it, so each password would have to pass from `ur` to the app over their private connection on the same computer, which the design doesn't allow today.”, the owner answered “Yes, with an unlock each time (Recommended)”: “`ur` hands over one password at a time, only for the login the person opened, and only after they confirm with the computer's own unlock (Windows Hello, Touch ID or their password). The app never stores or logs it. Another program running as the same person still can't ask without that unlock.” Asked next “On Linux, may the desktop packages install a very small helper that runs as administrator (root), only to show the system's unlock prompt before a password is shown? Without it, Linux doesn't let `ur` say in that prompt which site and account the password is for. The helper only answers yes or no and never sees a password. macOS and Windows don't need one.”, the owner answered “Yes, add the helper (Recommended)”.
+    - Answer: Yes. `ur` asks for the unlock and checks it, in a prompt that names the site and the account, and answers the one password, one-time code or notes in the call that waits. The app cannot claim an unlock, list, search or batch. A lock, a sign-out, a closed app, a second asking or 2 minutes end it. Agents, containers and harness processes are refused before any prompt. A new password is made by the core as on a phone and saved the same way, and the old one is not shown for it. `mail.vault.ls`, `get` and `put` and `mail.codes` stop answering a login's password, notes and code, which any program of the person's could read there by setting the confirmed flag. Where a system cannot ask, the app says why and nothing is shown. §15.8 has each system's unlock and what this does not defend. Amends D-CORE-9.
+    - Cost: a prompt for each password, code or note on a desktop. On Linux a program that runs as root, in the deb, rpm and Arch packages; the tarball, the AppImage and the flatpak show no password. A program that already controls the person's session can still trick them into unlocking, or read what the app shows.
+    - Not taken: an unlock that lasts some minutes, which any program of the person's could use meanwhile; the app asking for the unlock and telling `ur`, which `ur` cannot check; on Linux a prompt that names no login.
+    - Carried further by the build and not asked of the owner, for them to see: a login's notes, which hold old passwords, and its passkey, made and used, take the same unlock (2026-12-23). A passkey's signature tells the site that the person was verified, which nobody had checked there before.
+    - Raised by: the desktop apps' Burner, 2026-12-23.
+
 1120. **Where does an app open the view controller of a sidecar screen?**
     - Statement: on 2026-12-22 the owner said “Also use common go view controllers in the sdk for all views. All complex view controllers should be in go”, and “All view perfomrance testing can be done in the sdk against the view controllers”. On 2026-12-23, asked whether a sidecar screen's controller may open from the Sidecar object instead of from `ViewControllerManager`, as the connect repo's CODESTYLE.md said, the owner answered “Yes, from the Sidecar (Recommended)”.
     - Answer: From the Sidecar, as in `sidecar.OpenMemoryViewController`. `ViewControllerManager` belongs to a device, and the desktop apps and ur.io have a Sidecar and no device. A controller that also shows without a Sidecar opens from the Api. The logic of every sidecar screen is in these controllers, one for all the apps, and each has its performance tests beside it in package sdk. CODESTYLE.md says so since 2026-12-23. With entry 1096, which says where they run on ur.io.
@@ -7279,3 +7290,138 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Cost: a device the person does not know stays in the list, without access.
     - Not taken: a Refuse button that only hides the request.
     - Raised by: the phone apps' Team screens, 2026-12-23.
+
+1125. **How does a device judge a record entry whose pin is older than the states it holds?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Question: an entry's right to be in a log is judged at an earlier position of the config log: its push's pin or, in an ingester's stream, the position its policy_version names. A device holds the states from its retention point on (§7.9), so a new device, and one that starts again, can't look an older position up.
+    - Answer: every check that needs no old state stays: the signature under the writer's own key, the signer being the writer, the right log, the writer's chain, a statement on a chain that reaches the verified head, and no compromise revocation that reaches the entry's position. The right at that position is read from the rows of the state held now. Where the rows say no, the entry is refused with its alarm, as today. Where they say yes and the writer still holds the right, it is shown as any other. Where they say yes and the right has ended since, or where they can't say, the entry still counts as judged in full, for starting things too, on any one of three grounds. (a) A standing device took it in: it lies in another device's stream as an ingested deposit, that device stands today, and no compromise reaches the position at which it took the entry in. The reader learns that it was a deposit from that device's own signed bytes, never from the depositor's. (b) This device judged it before: the entry lies at or below the writer's last judged {seq, leaf}, which the device keeps sealed and apart from the last one it read. (c) A standing device gives its word: when a device ends, another device of the member that judged its entries while it held the state writes that writer's last judged {seq, leaf} into its own `membership` entry, and the entries up to that leaf count as judged while the writer of the word stands. With none of the three, the entry is shown marked “not checked”: mostly those of a phone that no standing device had read before it was removed. A marked entry may stop, cancel or hide something. It never starts, allows or answers anything, and deletes nothing for good. A redaction at such a pin is refused. A compromise with a position beats each ground. A deposit at such a pin is taken if the rows say yes and its depositor holds the right today. Otherwise it stands, unconsumed. It extends entries 706 and 712 to the record, within entry 722's limit: what no right excuses is refused at any pin.
+    - Conditions: (1) a marked ERASE, CUT, CLOSURE or cancel hides and removes nothing from storage, neither at once nor in a BASE this device writes later; what it hides is counted and named, and a person can show it again. (2) The mark must stay rare: how many entries bear it is measured on a new device, and the apps show it once for a device or a run, not on every line. Paired devices play no part, since they hold no right on any repo and write nothing into a vault (D-ACL-29). (3) Ground (b) rests on this device's own record, sealed and bound to the network, the member and the log; one that is missing or doesn't open means not judged. (4) Before anything uses the rows, at least 200 generated logs show that they agree with the old states or are stricter. No sync is silent: the entries shown, not checked and refused are counted for each writer. A merged vault's mark, a new optional field of the entry, comes when that merge is wired in.
+    - The word of ground (c): a new optional field of MembershipBody (RECORD.md 6.4). A device writes it only from its own judgment, never from another's word and never over a marked entry. Where the leaf is not on that writer's chain, or two standing devices contradict each other, the word counts for nothing and an alarm names both. For devices replaced earlier it is written once for each device and network, and not by a device that is itself only days old.
+    - Cost: accepted, inside a suspension lifted later, inside an older deletion of the vault that a later one replaced, and while a sponsor was changed away and back, the rows read as they did around it. A wrong yes there helps nobody, because the right today is needed as well. Also accepted: a standing device in an attacker's hands, with the key of a device already removed, can vouch for false entries of the removed one until it is revoked as compromised from a position before its word (§2.10).
+    - Decided the same day under the same standing answer, for sessions: continuing or forking a run from a marked entry is refused. So is doing it from a “vouched” entry: one that this device can't judge itself, while a judged entry of the same writer lies above it on its unforked chain. Who wrote a vouched entry is certain and only the right at that moment isn't, so it is shown like any other, and starts and allows nothing. The refusal names the last judged entry, and the apps and `ur` then offer to start from that one, as a press of its own. No run ever starts from an earlier entry than the one the person chose without saying so. Where there is no judged entry, the refusal says so. The person can always read and copy the text (DESIGN-COMPUTE.md §24.7). Not built (2026-12-23): it comes once a device judges entries as this decision says.
+    - Decided the same day under the same standing answer, for erasures: an ERASE counts in full on any one of three grounds: this device could judge it at its pin, this device had judged it earlier, or its signer is an admin of that repo today. What any other ERASE does depends on the repo, as below.
+      - For a device removed as compromised (“Lost or stolen”) the three grounds don't hold. At any pin, its ERASE counts only where this device had judged it before that removal reached this device, and where its pin is also before the revocation's `since_n`. The first is read from this device's own sealed record of the ERASEs it judged, and a record that is missing, doesn't open or can't tell means not judged. A signer picks its own pin, so a thief could otherwise sign an ERASE today and date it before the loss. The device's other ERASEs are listed for review, as one line for that device, also on a device set up anew. A CLOSURE by such a device never counts, since it rewrites another writer's card and not taking it is the safe side. An erasure entry that the device wrote in a record log only hides the text and is listed, and nothing is deleted by it. What evs has already destroyed stays gone. Other record entries stay as entry 706 has them.
+      - In a record log it only hides. The entries it names stay stored and are listed as “erased by” that device, “not checked”. They are deleted for good only once the person says “Keep them erased”. The page “Review and keep” asks it with that device's other notes, “Show them again” is the other answer, and neither is chosen ahead (DESIGN-UI.md's D-UI-102). Until the person answers, no device carries the erasure on, and the search index writes no BASE over the documents it names and goes on with all others.
+      - For saved passwords and mail it destroys, hides and refuses nothing. It is listed for review with “Delete them” and “Keep them”, neither chosen ahead. “Delete them” signs a new ERASE.
+    - Why, for erasures: found on 2026-12-23 by reading the code, with a test still to come. Where a device no longer keeps the state at an ERASE's pin, it takes the ERASE on its signature alone and never asks whether the signer was an admin (`takeUnjudged` in evs_verify.go). So the key of any removed device is enough, an agent's too, for a pin from before its removal and if the server accepts the push. Devices in good standing then carry the erasure on for real: the record's late pass (`eraseLateCopies` in record_erase.go) and the mail's (`eraseLateBodies` in mail_erase_late.go). The rule isn't built either.
+    - Changed the same day: the first form had the rows alone, which would have marked every entry of a phone the person has replaced and of an agent that has ended.
+    - Not built (2026-12-23). Until then the code refuses such an entry in a stream, with an alarm, and does not show it. A deposit at such a pin is refused and also consumed, so it is lost once its depositor prunes it. The deposit's part is built first.
+    - Not taken: refusing them, as the code does today, which hides a person's own older entries from their new device; and keeping every state back to the oldest pin in use, which no fold bounds (entry 706).
+    - Raised by the build (the tp-log track), 2026-12-23.
+
+1126. **Who lets a Team member's first device in?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Only the device that wrote the invite, because only it can check the invite's proof (§7.5's join MAC). If that device is lost, the person is invited again. Someone who comes through an identity provider gets an invite to their verified address from the admin who admits them. A person with no confirmed device and no recovery key left can't have a new device confirmed: they are removed and invited again, and their old vault and mailbox can't be opened any more.
+    - Reason: a first device admitted without the proof never counts as the person's own (§8.5), so they would have no vault or mailbox of their own; and a server that names a stranger's device as the newcomer's would be believed.
+    - Cost: the inviting device has to be at hand. The server needs a new route that hands the proof over.
+    - Not built (2026-12-23). Until then nothing signs a new member in, and an admin's device could still admit a first device without the proof.
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
+
+1127. **How many changes of a Team's admins can wait at once?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: One in our apps and `ur`. It can be withdrawn, ends by itself after 3 days, and a newer one replaces it; our core signs only the newest. The apps never ask for the approval of more admins than all but one.
+    - Reason: two open changes can contradict each other, and a threshold of all admins locks the Team out as soon as one is lost.
+    - Cost: another build can still sign an older change until it ends. A withdrawal that every reader honors needs a format change. With two admins one signature is enough, so a thief with one admin's device can act first; a third admin or a recovery key is the remedy.
+    - Not built (2026-12-23). Nothing outside tests signs a change of the admins yet.
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
+
+1128. **Who confirms a public name's routes and invited accounts?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Whoever may change the access policy, an Owner, an Admin or a Network admin. An IT admin no longer can. It changes QD-1508 and QD-1711, which let any device that writes the network's config do it.
+    - Reason: routes and invites open a service to people outside the network, which is a change of who may reach what (§7.5's roles table).
+    - Built in the core on 2026-12-23, as the device's own check: other devices don't check the signer's role yet (§8.8).
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
+
+1136. **May people connect their own provider API keys?**
+    - Statement: asked whether people may connect their own provider API key, for example Anthropic's, OpenAI's or that of a provider of open models, for tuning runs only, the owner chose “Yes, for agents too” (2026-12-23). Asked the same day whether other agent programs, such as Claude Code or Codex, may use such a key through the gateway, they chose “Yes, off at first”.
+    - Answer: Yes. Tuning runs may use such a key, and so may the person's own agents. Another agent program may use it through the gateway once the person turns that on, with one switch for each program and computer. That the key must have a monthly limit for it is the design's rule, not the owner's words.
+    - It changes Q-GW-4 (DESIGN-COMPUTE.md §8.12), which kept a person's own API keys out,. A Google AI plan still never goes through the gateway: this answer is about API keys.
+    - Cost: a run on such a key doesn't go through the compute balance, so URnetwork earns nothing on it.
+    - Not built (2026-12-23). Its design is entry 5 of DESIGN-THIRD-PASS.md (CO-190), to become DESIGN-COMPUTE.md §56. Limits, Teams, enclaves and which other providers count are that entry's proposals, not the owner's words.
+
+1137. **Where do the bench's tasks live?**
+    - Statement: the owner first chose “New private GitHub repo”, then asked “won't the bench need to be bundled into the sdk tho to run on user devices?” and decided: “if so the repo needs to be public. I prefer we just keep them at sidecar/bench” (2026-12-23). The same day: “if they are bundled into the app they have to be public since the app requires reprodicible open source”.
+    - Answer: In this repository under `bench/`, in the open: every task that measures a model, a setting or a skill, with its fixtures, keys and checkers. The held-out tasks and the requests of the skills' opening check are among them. There is no private repository for them.
+    - It changes: DESIGN-COMPUTE.md §18.1, which kept them private so that no model trains on them, with §31.4, §31.14.1, §31.15, §40.6 and §40.12; and DESIGN-THIRD-PASS.md's 54.4.
+    - What stays: nothing is tuned on the held-out tasks, in `bench/check/`. Whoever rewrites a skill's description doesn't read `bench/openings/judge/`, a model included.
+    - Cost: tasks in the open can be trained on, so a good result on them alone proves little. A report names its tasks' version and date. A tuned setting is also tried on tasks written after it was made, and those then join `bench/check/`. How many comes from a simulation on made-up runs, not from the owner: 12 new tasks at first, one of each kind, together with the 36 of `bench/check/`, in 3 rounds. If that can't tell, 24 more at a time, up to 84 new ones (DESIGN-THIRD-PASS.md 55.8).
+    - In the repository so far (2026-12-23): the opening requests. The tasks to tune on and the held-out ones are still to be written.
+
+1138. **Does the web app send a person on a computer to the desktop app?**
+    - Statement: “when on mac, the user can still use the web app. the app should suggest to install the desktop app, but allow the user to use the web app if they don't want the desktop. there should be a "remember my choice" to stop asking about using the desktop app and accep tthe previous choice” (2026-12-23). Asked whether Windows and Linux do the same, the owner chose “Yes, all three”.
+    - Answer: It suggests the desktop app on Mac, Windows and Linux, and can still be used there. “Remember my choice” ends the question, and the last answer holds from then on.
+    - It adds to UI-7, by which a computer gets the web app and a phone the apps. Phones are unchanged.
+    - Not built (2026-12-23). DESIGN-UI.md holds the page and its words.
+
+1139. **Does the raw log export mask sign-in secrets too?**
+    - Statement: asked whether sign-in tokens and codes should be masked in “Export all logs (raw)” as well, the owner chose “Mask only sign-in secrets” (2026-12-23).
+    - Answer: Yes, those alone. The raw export and the export of selected logs mask tokens, codes and keys. Addresses, ports and client ids stay as they were logged, and the README in the export says so.
+    - Reason: the normal export and log uploads already mask them. Whoever got a raw export could sign in as that person while a code or token in it was still valid, and nothing told the person.
+    - Not in a release yet (2026-12-23).
+
+1140. **How long does the server keep what people send through the form on ur.io's Services page?**
+    - Statement: the owner chose “Delete after 12 months” (2026-12-23).
+    - Answer: 12 months. A daily job then deletes the entry: the name, email address, company and message. The page says so.
+    - Reason: nothing deleted them, not even when a person deleted their URnetwork account, since the entries aren't linked to accounts.
+    - The copy that goes to URnetwork's Slack is entry 1141's.
+    - Not deployed (2026-12-23). Nothing is deleted before the server with the job runs.
+
+1141. **What about the copies of those requests in Slack?**
+    - Statement: each request from the Services form (entry 1140) is also posted to a channel of URnetwork's Slack, where the server can't delete it. Asked whether they set that channel to delete its messages after 12 months, the owner chose “Yes, I'll set it” (2026-12-23).
+    - Answer: The owner sets it in Slack, before the new Services page goes live. Nobody else can see or change the setting.
+    - Not known to be set yet (2026-12-23).
+
+1142. **Which device has a session, and may it go on without a network?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: A session on the person's own device starts and goes on while the network's store doesn't answer. Only silence counts as offline: any answer that doesn't confirm the claim stops the turn. What would act outside waits for the claim, except an act that the person approves on this device after the network went. A session is held while it works and given up after one idle minute, so that another device can take it.
+    - It carries out R-HARN-13 and amends QD-2094. DESIGN-COMPUTE.md §7.10 holds the rules.
+    - Reason: today a session ends 30 to 90 seconds after the network goes, and none starts without it. One left open on a laptop can't be continued on the phone.
+    - Cost: a network that lets nothing through looks the same as no network. So a revoked device whose connection is blocked can go on with a model on the device, with nothing going outward by itself.
+    - Not built (2026-12-23).
+    - Raised by the build (the tp-session track), 2026-12-23.
+
+1143. **What does ur.io's privacy page say about the Services form?**
+    - Statement: shown the whole text of a new section, “Services requests”, the owner chose “Yes, add it as written” (2026-12-23). Shown a corrected last sentence the same day, on how long backups keep the keyed hash of an address block, they chose “Yes, use the new sentence”.
+    - Answer: The section goes in word for word, with the corrected last sentence. Its text is in ur.io/docs/legal/privacy.md, in mmm, and isn't repeated here. A change to it needs the owner again.
+    - It goes live together with the deletion after 12 months (entry 1140), once the owner has set the Slack channel (entry 1141).
+    - No lawyer has read it (2026-12-23). Not live yet.
+
+1144. **In a team, may people open the Bot sessions of their own other devices?**
+    - Statement: asked whether people in a team may, for example, read and continue on the phone what runs on their computer, the owner chose “Yes, admins can turn it off” (2026-12-23). Asked the same day whether that also covers sessions on the cloud computers a person runs their agents on, they chose “Yes, same rule and switch”.
+    - Answer: Yes, for a person's own approved devices and their own cloud computers alone, never a colleague's. A rule in the team's access policy allows it, and admins can remove it. DESIGN-COMPUTE.md §7.10 has the rule's form, which is the build's design.
+    - It amends QD-1417 and QD-2006, by which any access policy switched the person's own devices off, and no admin could switch them on again.
+    - Cost: a team whose policy is older than the rule stays off until an admin adds it.
+    - Not built (2026-12-23).
+
+1145. **In a team, who may let the team pay for data at other people's sites?**
+    - Statement: asked which people in a team may agree that the team pays for the data of a site that asks its visitors to pay, the owner chose “Everyone, team can turn it off” (2026-12-23).
+    - Answer: Every role may. One switch for the team, which an Owner, Admin or Billing admin sets, turns it off for all. Turning it off also ends the permissions already given.
+    - It amends owner decisions 812 and 813, which don't say who may agree in a team.
+    - The switch is not built (2026-12-23). Until then every role may, and nobody can turn it off.
+
+1146. **May agents on a phone clone from and push to GitHub and other git hosts, and whose name does git use?**
+    - Statement: “Is it possible for the mobile appharness to clone a git repo, make a commit, and push using the bundled tools? also can we prompt the user to set git@\<you>.ur.network and \<your network name> as the default git credentials, and have a settings section to edit the git credentials and other tool credentials?” Asked then whether agents on a phone should also reach GitHub and other git hosts: “The user should be able to add their ssh keys as the access to github and others. I want to avoid access tokens” (2026-12-23).
+    - Answer: Yes, over SSH, with keys the person adds, and never with an access token. The app asks the person once for git's name and address, with the network's name and `git@<you>.ur.network` filled in. A section of the settings edits these and the other tools' sign-ins.
+    - It amends Q-GIT-2 (QD-1305), which kept the local Harness to repositories stored in URnetwork.
+    - Cost: a key on a git host usually opens everything its owner can reach there, so the design has to hold an agent to the repositories the person allows.
+    - Not built (2026-12-23). Until then the app's git reaches repositories stored in URnetwork alone.
+
+1147. **One SSH key for all of a person's devices, or one for each device?**
+    - Statement: asked about the SSH key that opens git hosts outside URnetwork (owner decision 1146), the owner chose “One key for all devices” (2026-12-23).
+    - Answer: One key, sealed to each of the person's devices, so they add it at a host once.
+    - Cost: a lost device had the key, and only the git host can end that. The person then makes a new key and removes the old one at each host. One key for each device would confine the loss to that device.
+    - Not built (2026-12-23).
+
+1148. **What does a person need to start and to use the product?**
+    - Statement: told that Burner, Bot and Storage can't be set up from our apps alone, the owner wrote: “we need to fix this so that the product is fully usable from any app - android, ios, mmm/ur.io /app, windows, linux, ur cli” (2026-12-23).
+    - Answer: Any one of these. The first setup works from each, ur.io in the browser included, and nobody is sent to another app for it.
+    - Reading (the lead's, not the owner's words): on the free Community plan the network's storage lives on its own devices (owner decision 816), so a phone and a browser hold it too, and that is part of the same release. It amends owner decision 816's answer 17, which put the apps' part at M8 and the browser's at M13a.
+    - Cost: a phone's or a browser's store is there only while the app or the page is open, and a browser may clear its own.
+    - Not built (2026-12-23). Today only a computer where the person ran `ur login` can start a network.
+
+1149. **Where do `ur`'s releases and updates live?**
+    - Statement: “We need to add the sidecar/cli/ur to the build/all/run.sh and publish signed updates to the sidecar repo in factury/release . THe `ur update` should check the releases on the sidecar repo” (2026-12-23).
+    - Answer: `ur` is built in the full build with the apps. factury/release publishes its signed releases on the sidecar repository, and `ur update` looks for them there.
+    - It amends owner decisions 264 and 820, by which the signed sums and the pointer to the newest release are on ur.io.
+    - Open: which keys sign them, the two offline keys of owner decisions 821 and 822 or the keys that sign the apps' updates. The owner is being asked.
+    - Not built (2026-12-23), except that the full build on this release's branch already makes `ur`. Until its design is written, §§4.10 and 4.12 and DESIGN-COMPUTE.md §45 describe the way it was.

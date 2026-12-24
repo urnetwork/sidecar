@@ -10,9 +10,9 @@ asm = pathlib.Path(__file__).parent
 common = runpy.run_path(str(asm / 'common.py'))
 front = runpy.run_path(str(asm / 'data_front10.py'))
 base = pathlib.Path(sys.argv[1])
-MAXD = 1124
+MAXD = 1149
 # The build's folds start at 901. The owner's release-key amendment occupies 822.
-RESERVED = set(range(823, 901)) | set(range(1102, 1120))
+RESERVED = set(range(823, 901)) | set(range(1103, 1120)) | set(range(1129, 1136))
 MAXSPAN = 10
 summary = []
 NUM = r'\d{1,4}(?!\d)(?:\s*[-–]\s*\d{1,4}(?!\d))?(?![.]\d)(?!:\d)(?!-\d)'
