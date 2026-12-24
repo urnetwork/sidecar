@@ -619,9 +619,9 @@ func TestProgramSharePageSaysWhoMaySignIn(t *testing.T) {
 		network  string
 		want     string
 	}{
-		{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, "studio", "Members only. The account must belong to <bdi>studio</bdi>."},
-		{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, "", "Members only. The account must belong to the network that shared this."},
-		{protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, "studio", ""},
+		{audience: protocol.AclAudience_ACL_AUDIENCE_MEMBERS, network: "studio", want: "Members only. The account must belong to <bdi>studio</bdi>."},
+		{audience: protocol.AclAudience_ACL_AUDIENCE_MEMBERS, network: "", want: "Members only. The account must belong to the network that shared this."},
+		{audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, network: "studio", want: ""},
 	} {
 		var page strings.Builder
 		if err := programSharePageTemplate.ExecuteTemplate(&page, "public", programSharePublicViewOf(share, test.audience, preview, test.network)); err != nil {

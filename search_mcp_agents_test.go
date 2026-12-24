@@ -32,11 +32,26 @@ type testMcpSearchWorld struct {
 	fold func(hits []SearchHit)
 }
 
+// An index source that says how far the index covers its ref, as the member's own does: the first proof asks for it.
+type testCoveredSyncSource struct {
+	*testSyncSource
+}
+
+// The member's own judgement of the held heads.
+func (self *testCoveredSyncSource) inRefCoverage(manifest *SearchManifest, rows []*SearchManifestCoverage) uint64 {
+	return (&memberIndexSource{}).inRefCoverage(manifest, rows)
+}
+
 // The world, its vault's index holding documents. The engine lists its repos from the test's scope; from the fold on
 // its scope is the member's own source, whose identity, network and engine the delivery checks.
 func newTestMcpSearchWorld(t *testing.T, documents ...*indexPendingDocument) *testMcpSearchWorld {
 	t.Helper()
-	engine := newTestEngineWorld(t, nil, documents...)
+	engine := newTestEngineWorld(t, nil)
+	engine.cover(t)
+	if 0 < len(documents) {
+		engine.sync.head.push(t, evsTestId("writer"), documents...)
+		engine.sync.round(t)
+	}
 	engine.scope.repos[0].Kind = protocol.RepoKind_REPO_KIND_VAULT
 	source, _, _ := newTestMemberRepos(t)
 	running := source.host.running
@@ -61,6 +76,19 @@ func newTestMcpSearchWorld(t *testing.T, documents ...*indexPendingDocument) *te
 	}
 	world.env = &SearchToolEnv{Session: NewId(), Admit: func(Id, string) bool { return true }}
 	return world
+}
+
+// From the next round on the index says how far it covers its ref.
+func (self *testEngineWorld) cover(t *testing.T) {
+	t.Helper()
+	world := self.sync
+	world.sync.stateLock.Lock()
+	args := *world.sync.refs[[2]Id{world.repoId, world.refId}].args
+	world.sync.stateLock.Unlock()
+	args.source = &testCoveredSyncSource{testSyncSource: world.source}
+	if err := world.sync.Follow(&args); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // One search_agents call for task, and its answer as it is sent.
@@ -169,7 +197,7 @@ func TestSearchMcpAgentsRefusesAHitWithoutProof(t *testing.T) {
 	}
 	world := newTestMcpSearchWorld(t, testMcpAgentsDocuments(t, 3)...)
 	world.fold = func(hits []SearchHit) {
-		hits[0].Signer, hits[1].Signer, hits[2].Signer = hits[0].Signer, hits[0].Signer, evsTestId("dana laptop")
+		hits[1].Signer, hits[2].Signer = hits[0].Signer, evsTestId("dana laptop")
 	}
 	if result, data := world.agents(t, "limiter"); len(result.Groups) != 2 || !world.answered(result, data) {
 		t.Fatalf("two agents' proven hits were refused: %d groups", len(result.Groups))
@@ -177,24 +205,34 @@ func TestSearchMcpAgentsRefusesAHitWithoutProof(t *testing.T) {
 }
 
 // Text other people's agents wrote stands in the groups beside the ids: what reads as a token there refuses the answer,
-// and so does a proven id written a second time.
+// and so does a proven id written a second time. In JSON written inside a text the quotes are escaped, which hides the
+// field from the check of the whole answer. The daemon's own check of each hit's plain text withholds that hit.
 func TestSearchMcpAgentsScreensTheTextOfItsGroups(t *testing.T) {
 	documents := testMcpAgentsDocuments(t, 1)
 	proven := hex.EncodeToString(documents[0].key[:])
-	for name, title := range map[string]string{
-		"a token":                    "the rate limiter, api_key = q7Zk2vX9bL4mN8pR1sT5uW3y",
-		"the proven id":              "the rate limiter, key: " + proven,
-		"the proven id in a hit":     `the rate limiter {"doc":{"type":"entry","key":"` + proven + `"}}`,
-		"the proven id in a new top": `the rate limiter","top":[{"doc":{"type":"entry","key":"` + proven + `"}}]`,
+	for name, row := range map[string]struct {
+		title string
+		plain bool
+	}{
+		"a token":                    {title: "the rate limiter, api_key = q7Zk2vX9bL4mN8pR1sT5uW3y"},
+		"the proven id":              {title: "the rate limiter, key: " + proven},
+		"the proven id in a hit":     {title: `the rate limiter {"doc":{"type":"entry","key":"` + proven + `"}}`, plain: true},
+		"the proven id in a new top": {title: `the rate limiter","top":[{"doc":{"type":"entry","key":"` + proven + `"}}]`, plain: true},
 	} {
-		claim := testAgentsDocument(t, "limiter claim", 1, "claim", evsTestId("dana laptop"), "limiter-fix", title, time.Date(2099, 6, 1, 0, 0, 0, 0, time.UTC), false)
+		claim := testAgentsDocument(t, "limiter claim", 1, "claim", evsTestId("dana laptop"), "limiter-fix", row.title, time.Date(2099, 6, 1, 0, 0, 0, 0, time.UTC), false)
 		world := newTestMcpSearchWorld(t, documents[0], claim)
+		if row.plain {
+			world.env.Secret = NewSecretMatcher(nil, nil).Matches
+		}
 		result, data := world.agents(t, "limiter")
 		if len(result.Groups) != 2 || !bytes.Contains(data, []byte(proven)) {
 			t.Fatalf("%s: %d groups", name, len(result.Groups))
 		}
 		if world.answered(result, data) {
 			t.Errorf("%s in a claim's text went out", name)
+		}
+		if escaped, _ := json.Marshal(row.title); row.plain && bytes.Contains(data, bytes.Trim(escaped, `"`)) {
+			t.Errorf("%s: the claim's text was not withheld", name)
 		}
 	}
 	claim := testAgentsDocument(t, "limiter claim", 1, "claim", evsTestId("dana laptop"), "limiter-fix", "the rate limiter middleware", time.Date(2099, 6, 1, 0, 0, 0, 0, time.UTC), false)

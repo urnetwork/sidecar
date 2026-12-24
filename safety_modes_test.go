@@ -335,6 +335,41 @@ func (self *testSafetyApprovalWorld) offerPolicy(t *testing.T, policyVersion int
 	}
 }
 
+// A browser sets ask, and never auto, whichever of the two is stored. An app sets both.
+func TestSafetyApprovalModeChangeInABrowserOnlyAsks(t *testing.T) {
+	stored := func(raw string) *MemberHarnessConfigRead {
+		if raw == "" {
+			return &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing}
+		}
+		object, err := parseHarnessJsonObject([]byte(raw), 0, len(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceFile, data: []byte(raw), object: object}
+	}
+	ask, auto := `{"approvals":{"mode":"ask"}}`, `{"approvals":{"mode":"auto"}}`
+	for _, test := range []struct {
+		stored  string
+		mode    string
+		autoOn  bool
+		edits   int
+		refused bool
+	}{
+		{ask, safetyApprovalModeAuto, false, 0, true},
+		{ask, safetyApprovalModeAuto, true, 1, false},
+		{ask, safetyApprovalModeAsk, false, 0, false},
+		{auto, safetyApprovalModeAsk, false, 1, false},
+		// a config without the key has the default, auto
+		{"", safetyApprovalModeAsk, false, 1, false},
+		{"", safetyApprovalModeAuto, false, 0, false},
+	} {
+		edits, err := safetyApprovalModeChange(test.mode, test.autoOn)(stored(test.stored))
+		if len(edits) != test.edits || errors.Is(err, ErrHarnessConfigRefused) != test.refused || (err != nil) != test.refused {
+			t.Errorf("%s from %q, auto on %t: %d edits, %v", test.mode, test.stored, test.autoOn, len(edits), err)
+		}
+	}
+}
+
 // TestSafetyApprovalSettingsStoredModes keeps the default distinct from malformed or older settings.
 func TestSafetyApprovalSettingsStoredModes(t *testing.T) {
 	cases := []struct {

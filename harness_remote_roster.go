@@ -459,3 +459,60 @@ func (self RemoteHarnessTarget) currentScope() bool {
 	}
 	return self.scope != nil && self.scope.Current()
 }
+
+// Accept the canonical id spelling and no extra origin or authority fields.
+func harnessWatchId(value string) (Id, bool) {
+	id, err := ParseId(value)
+	return id, err == nil && id != (Id{}) && id.String() == value
+}
+
+// Bind a displayed name to a network, both enrolled devices and their
+// common member. Only current signed state can establish these facts.
+type HarnessDeviceTarget struct {
+	Network Id     `json:"network"`
+	Member  Id     `json:"member"`
+	Caller  Id     `json:"caller"`
+	Device  Id     `json:"device"`
+	Name    string `json:"name"`
+}
+
+// Recompute both sides of a management link at the exact authenticated
+// endpoint. A name in the caller's plan cannot redirect a receiver.
+func (self *Sidecar) currentHarnessDevice(ctx context.Context, capture memberTeamScopeCapture, caller, device Id) (HarnessDeviceTarget, error) {
+	var none HarnessDeviceTarget
+	identity := self.currentIdentity()
+	state, err := self.verifiedConfigState()
+	if caller == (Id{}) || device == (Id{}) || caller == device || identity == nil ||
+		identity.SidecarId != caller && identity.SidecarId != device || err != nil || state.NetworkId() != identity.NetworkId {
+		return none, ErrRemoteHarnessUnavailable
+	}
+	member, own := configRowMember(state.SidecarRow(caller))
+	to, other := configRowMember(state.SidecarRow(device))
+	if !own || !other || to != member || member == (Id{}) {
+		return none, ErrRemoteHarnessUnavailable
+	}
+	scope, err := capture(ctx, member)
+	if err != nil || scope.state != state || scope.owner.identity.SidecarId != identity.SidecarId {
+		return none, ErrRemoteHarnessUnavailable
+	}
+	names, err := self.computeConfigSidecarNames(ctx)
+	if err != nil || !scope.Current() || ctx.Err() != nil {
+		return none, ErrRemoteHarnessUnavailable
+	}
+	return HarnessDeviceTarget{Network: identity.NetworkId, Member: member, Caller: caller, Device: device, Name: names[device]}, nil
+}
+
+// Why the target of name is not in list: the setting that keeps the member's devices apart, for one that is theirs. What
+// is not theirs has no more of an answer than what does not exist.
+func (self *Sidecar) harnessAbsence(ctx context.Context, capture memberTeamScopeCapture, list *RemoteHarnessList, name string) error {
+	identity := self.currentIdentity()
+	device, ok := strings.CutPrefix(name, "device:")
+	deviceId, valid := harnessWatchId(device)
+	if list.DevicesDeniedBy == "" || identity == nil || !ok || !valid {
+		return ErrRemoteHarnessUnavailable
+	}
+	if _, err := self.currentHarnessDevice(ctx, capture, identity.SidecarId, deviceId); err != nil {
+		return ErrRemoteHarnessUnavailable
+	}
+	return &HarnessLinkRefusal{Reason: list.DevicesDeniedBy}
+}
