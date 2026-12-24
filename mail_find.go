@@ -120,9 +120,9 @@ func (self *MailClient) findHere(ctx context.Context, args *MailFindArgs) (*Mail
 	for {
 		page, progress, done, err := stream.Next()
 		if err != nil {
-			if len(result.Hits) != 0 && ctx.Err() != nil {
-				result.Limited = true
-				return result, nil
+			if found := mailFindMatches(result); len(found.Hits) != 0 && ctx.Err() != nil {
+				found.Limited = true
+				return found, nil
 			}
 			return nil, err
 		}

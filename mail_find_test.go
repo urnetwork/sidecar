@@ -111,6 +111,29 @@ func TestMailFindBounds(t *testing.T) {
 	}
 }
 
+// A search that is cut at its time answers with what stands so far, and without what the engine had ruled out by then.
+func TestMailFindAtItsTime(t *testing.T) {
+	pair := newMailRemoteTestPair(t)
+	settings := *DefaultMailFindSettings()
+	settings.Timeout = 50 * time.Millisecond
+	pair.receiver.client.settings.Find = &settings
+	hit := func(id Id, state SearchHitState) SearchHit {
+		return SearchHit{Repo: pair.mailboxId, Path: MailMessagePath(pair.message.Month, id), DocKind: int(IndexDocMail), State: state}
+	}
+	stands, gone := NewId(), NewId()
+	engine := &mailSearchTestEngine{endless: true, pages: [][]SearchHit{{hit(stands, SearchPossible), hit(gone, SearchPossible)}, {hit(gone, SearchUnmatched)}}}
+	pair.bindSearch(engine)
+	result, err := pair.receiver.client.Find(t.Context(), &MailFindArgs{Text: "a"})
+	if err != nil || !result.Limited || len(result.Hits) != 1 || result.Hits[0].Id != MailMessageRefText(pair.message.Month, stands) {
+		t.Errorf("it found %+v: %v", result, err)
+	}
+	// nothing but what was ruled out is no answer
+	pair.bindSearch(&mailSearchTestEngine{endless: true, pages: [][]SearchHit{{hit(gone, SearchUnmatched)}}})
+	if result, err := pair.receiver.client.Find(t.Context(), &MailFindArgs{Text: "a"}); err == nil {
+		t.Errorf("it found %+v", result)
+	}
+}
+
 // While the receiver is away, a search looks through what this device kept, and says so.
 func TestMailFindOverWhatWasKept(t *testing.T) {
 	pair := newMailRemoteTestPair(t)
