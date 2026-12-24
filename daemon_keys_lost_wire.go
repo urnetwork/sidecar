@@ -12,8 +12,8 @@ const (
 	DaemonMethodKeychainRecover = "keychain.recover"
 	// Retires this computer's lost device in the network, so that its member can enroll the computer as a new one.
 	DaemonMethodKeychainStartOver = "keychain.start_over"
-	// Takes a start over back while nobody let the new device in: the old one returns with its keys and files, and what
-	// this computer stored in the network since then goes with the new one.
+	// Takes a start over back while nobody else counts on the device in place: a kept one returns with its keys and files.
+	// The one in place is kept in turn where it has a storage of its own, and comes back by the same call.
 	DaemonMethodKeychainTakeBack = "keychain.start_over.take_back"
 )
 
@@ -47,17 +47,21 @@ type DaemonKeychainStartOverReply struct {
 	OldSidecarId Id `json:"old_sidecar_id"`
 }
 
-// keychain.start_over.take_back's params: the old device's recovery code or the pass its keychain had, exactly one of
-// them. The newest of the network's old devices that it opens comes back. The refusals are the core's own errors:
-// ErrSidecarStartOverNothingKept where nothing is kept, ErrSidecarStartOverAdmitted once the new device was let in,
-// ErrSidecarStartOverUnchecked while the network's log or the new device's storage can't be read, ErrSidecarStartOverStored
-// (data.reason take_back_stored) where that storage holds anything, ErrSidecarStartOverMachines while the new device has
+// keychain.start_over.take_back's params: the old device's recovery code or the pass its keychain had, at most one of them.
+// The kept device named comes back, or the newest that the code or the pass opens. Neither is needed for a named one that
+// status says opens. The refusals are the core's own errors, four of them with a data.reason
+// (SidecarTakeBackRefusalReason): ErrSidecarStartOverNothingKept where nothing is kept, ErrSidecarStartOverAdmitted once
+// another device let the one in place in, ErrSidecarStartOverShared while others use its storage,
+// ErrSidecarStartOverUnchecked while the network's log can't be read, ErrSidecarStartOverMachines while it has
 // cloud computers or servers that nothing could stop afterwards, ErrSidecarStartOverRevoked for a revoked old device,
+// ErrSidecarStartOverNeedsSecret where the one named needs its code or its pass and neither came,
 // ErrRecoveryCopyKey and ErrSidecarPassRefused for a wrong code and pass, ErrSidecarPassLimited after too many of them, and
 // ErrRecoveryCopyAbsent and ErrSidecarStartOverNoPass where the old device had none.
 type DaemonKeychainTakeBackParams struct {
 	// ExpectedMemberId is required here: only the person whose device it was takes it back.
 	DaemonRecoveryScope
+	// One of status's kept_devices, nil for the newest that opens.
+	OldSidecarId *Id `json:"old_sidecar_id,omitempty"`
 	// In clear on the owner-only socket, as unlock's pass is.
 	Words []byte `json:"words,omitempty"`
 	Pass  []byte `json:"pass,omitempty"`
@@ -71,13 +75,15 @@ type DaemonKeychainTakeBackReply struct {
 	State     string `json:"state"`
 }
 
-// An old device of a network that a start over kept, in status. A page offers to take the start over back while there is
-// one.
+// A device of a network that is kept beside the one in place, in status. A page offers to go back while there is one.
 type DaemonKeptDevice struct {
 	SidecarId Id `json:"sidecar_id"`
-	// When its person started over.
+	// When it left its place.
 	RetainedAtMillis int64 `json:"retained_at_ms"`
-	// What brings it back.
+	// What brings it back: the recovery code, the pass it had, or the person's confirmation alone.
 	CodeOpens bool `json:"code_opens,omitempty"`
 	PassOpens bool `json:"pass_opens,omitempty"`
+	Opens     bool `json:"opens,omitempty"`
+	// Its keys were never lost: its person set it aside as they went back to an older one.
+	SetAside bool `json:"set_aside,omitempty"`
 }

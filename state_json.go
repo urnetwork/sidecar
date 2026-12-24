@@ -274,6 +274,13 @@ func (self *sidecarStateDocument) lostDevices(networkId Id) []sidecarRetainedNet
 	})
 }
 
+// Whether a device that its person set aside in networkId has its storage at placeId's place.
+func (self *sidecarStateDocument) setsAsideAt(networkId Id, placeId Id) bool {
+	return slices.ContainsFunc(self.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
+		return retained.NetworkId == networkId && retained.SetAside && retained.Record.StorePlaceId == placeId
+	})
+}
+
 // The record of the device in place in networkId.
 func (self *sidecarStateDocument) networkRecord(networkId Id) (SidecarNetworkRecord, bool) {
 	i := slices.IndexFunc(self.NetworkRecords, func(record SidecarNetworkRecord) bool { return record.NetworkId == networkId })

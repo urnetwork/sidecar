@@ -5,32 +5,43 @@
 // what opens the old device's keys, its recovery code or the pass it had, and opens them before anything moves, so a
 // wrong one changes nothing but its count of tries (§5.4).
 //
-// Only a new device that nobody let in may go for it. While one is in place the network's log is read to its tip first:
-// where it names that device admitted the start over stands, and where it can't be read the act waits. On Community a new
-// device starts a log of its own and is in it from the first entry, which says nothing until another device is in it too.
-// And a log that only the old device held admitted nobody since.
+// The device in place leaves for it, so nobody else may count on that one. The network's log is read to its tip first: where
+// another device let it in the start over stands, and where the log can't be read the act waits. On Community a new device
+// starts a log of its own and is in it from the first entry, which says nothing until another device or person is in it
+// too: from then on they use its storage, so it stays in place while they do. And a log that only the old device held
+// admitted nobody since. A cloud computer that the device in place made would go on running, and costing money, where
+// nothing lists it or can stop it, so the act waits until it has none, and no server in its log either.
 //
-// The log of a device that started its own goes with it, and so do its keys: those of its storage, and those it keeps for
-// the cloud. So the act is refused while that storage holds anything that a person, an agent or a sender put there since
-// (owner decision 1245). A cloud computer that the device made would go on running, and costing money, where no device of
-// the person's lists it or can stop it, so the act waits until it has none, and no server in its log either. Then:
+// A device with a log of its own has its keys and may have stored things, so it is kept as the old one was, with its
+// storage and its client, and the person can go back to it the same way (owner decision 1245). Nothing of the two is
+// merged. No code or pass is asked for it, since its keys are not lost: the person's confirmed act on an open instance
+// brings it back. Then:
+//
+//	1. This Sidecar closes, with all that runs on the device in place.
+//	2. sidecar.json names the old record again, with the old keychain.wrap under the U in use beside it, and a receipt of
+//	   the other one. Before that nothing has changed.
+//	3. The other one's files go beside the kept ones, the old files go to the live place and their receipt goes
+//	   (finishStartOverReturnWithLock).
+//
+// A new device in a log that isn't its own can do nothing there until somebody lets it in, so it has nothing to keep:
 //
 //	1. sidecar.json drops the new device's record: the network waits for its new device, as before the login.
-//	2. Its generation stops, its storage is asked once more, since mail can come in until then, and api removes its
-//	   client. Where something came in, or api doesn't answer, 1 is undone and nothing has changed. Else this Sidecar
-//	   closes, for its parts, the network's config log above all, are the new device's.
+//	2. Its generation stops, and api removes its client, so nobody lets it in later. Where api doesn't answer, 1 is undone
+//	   and nothing has changed. Else this Sidecar closes, for its parts, the network's config log above all, are the new
+//	   device's.
 //	3. sidecar.json names the old record again, with the old keychain.wrap under the U in use beside it.
 //	4. The old files go to the live place and the receipt goes (finishStartOverReturnWithLock).
 //
-// A process that stops before 3 leaves the start over as it was, to take back or to log in from. One that stops after it
-// leaves a return that the next start finishes by itself. With several start overs the newest whose keys open comes back.
-// The ones after it keep their files, for a yes there may have been a mistake too, and those go with the old device's own
-// admission.
+// A process that stops before the old record stands leaves the start over as it was, to take back or to log in from. One
+// that stops after it leaves a return that the next start finishes by itself. With several start overs the newest whose
+// keys open comes back, or the one the person names. The ones after it keep their files, for a yes there may have been a
+// mistake too, and those go with the old device's own admission, but for the ones that have a storage of their own.
 
 package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -38,22 +49,30 @@ import (
 	"strings"
 )
 
-// What opens an old device's keys: its member's recovery code, or the pass its keychain had. Exactly one is set.
+// Which kept device comes back, and what opens its keys: its member's recovery code, or the pass its keychain had. At most
+// one of the two is set, and neither only for a named device that needs none (SidecarKeptDevice.Opens).
 type SidecarKeptDeviceSecret struct {
+	// Zero for the newest that the code or the pass opens.
+	OldSidecarId  Id
 	RecoveryWords string
 	Passphrase    []byte
 }
 
-// An old device that a start over of this network keeps here and that its member can bring back.
+// A device of this network that is kept here beside the one in place, and that its member can bring back.
 type SidecarKeptDevice struct {
-	OldSidecarId     Id
+	OldSidecarId Id
+	// When it left its place.
 	RetainedAtMillis int64
-	// What opens it: the member's recovery code, and the pass its keychain had. One of the two at least.
+	// What opens it: the member's recovery code, the pass its keychain had, or nothing beyond this open instance. One of
+	// them at least.
 	CodeOpens bool
 	PassOpens bool
+	Opens     bool
+	// Its keys were not lost: its person set it aside as they went back to an older one.
+	SetAside bool
 }
 
-// The old devices that a start over of networkId keeps and a code or a pass can open, the newest first.
+// The devices of networkId that are kept here and can be opened, the newest first.
 func (self *SidecarInstance) KeptDevices(networkId Id) []SidecarKeptDevice {
 	if _, ok := self.retainedStartOverNetwork(networkId); !ok {
 		// nothing is read where nothing was started over
@@ -71,7 +90,7 @@ func (self *SidecarInstance) KeptDevices(networkId Id) []SidecarKeptDevice {
 	}
 	var kept []SidecarKeptDevice
 	for _, retained := range slices.Backward(document.RetainedNetworks) {
-		if retained.NetworkId != networkId || retained.Returning {
+		if retained.NetworkId != networkId || !retained.rests() {
 			continue
 		}
 		wrap, err := self.readRetainedWrap(retained)
@@ -87,8 +106,10 @@ func (self *SidecarInstance) KeptDevices(networkId Id) []SidecarKeptDevice {
 			RetainedAtMillis: retained.RetainedAtMillis,
 			CodeOpens:        len(wrap.recovery) != 0,
 			PassOpens:        slices.ContainsFunc(passWraps, wrap.isUnder),
+			Opens:            retained.SetAside && self.holdsKeysOf(wrap),
+			SetAside:         retained.SetAside,
 		}
-		if device.CodeOpens || device.PassOpens {
+		if device.CodeOpens || device.PassOpens || device.Opens {
 			kept = append(kept, device)
 		}
 	}
@@ -100,17 +121,32 @@ func (self *keychainWrap) isUnder(unlock *unlockWrap) bool {
 	return slices.ContainsFunc(self.roots, func(root keychainRoot) bool { return unlock.holds(root.unlockGeneration) })
 }
 
-// KeptDevices of this Sidecar's network, for a status and before the act: none once the start over stands.
+// KeptDevices of this Sidecar's network, for a status and before the act. Once the start over stands, only those that
+// don't go with the new device's admission.
 func (self *Sidecar) KeptDevices() []SidecarKeptDevice {
 	networkId := self.enrolledNetworkId()
 	if self.instance == nil || networkId == nil {
 		return nil
 	}
+	kept := self.instance.KeptDevices(*networkId)
 	identity, authority := self.currentIdentity(), self.authority()
 	if identity != nil && authority != nil && self.startOverStands(authority, identity.SidecarId) {
-		return nil
+		kept = slices.DeleteFunc(kept, func(device SidecarKeptDevice) bool {
+			return self.instance.goesWithAdmission(*networkId, device.OldSidecarId)
+		})
 	}
-	return self.instance.KeptDevices(*networkId)
+	return kept
+}
+
+// Whether what is kept of oldSidecarId goes once the device in place in networkId is admitted.
+func (self *SidecarInstance) goesWithAdmission(networkId Id, oldSidecarId Id) bool {
+	document := self.currentDocument()
+	if document == nil {
+		return false
+	}
+	record, recorded := document.networkRecord(networkId)
+	i := document.retainedDeviceIndex(networkId, oldSidecarId)
+	return recorded && 0 <= i && document.RetainedNetworks[i].goesWithAdmission(record)
 }
 
 // Whether authority's log holds sidecarId, the device in place, as part of the network. A device alone in a log that it
@@ -129,72 +165,15 @@ func (self *Sidecar) logWentWithKeptDevice(networkId Id) bool {
 	return mode == StorageModeNetwork && holderId != nil && document != nil && 0 <= document.retainedDeviceIndex(networkId, *holderId)
 }
 
-// Whether the storage of record's device, a new one that nobody let in, holds anything that a person, an agent or a sender
-// put there since the start over: files, mail, an address, saved logins, sessions, notes. What the device makes by itself
-// as it is set up is nothing. An error where that can't be told, never false. It is asked while the device runs, under the
-// instance's operation lock, which it doesn't take, and once its generation has stopped. The storage component sets it. nil
-// on a leg without one.
-var sidecarStartOverStored func(ctx context.Context, sidecar *Sidecar, record SidecarNetworkRecord) (stored bool, err error)
-
-// Whether the new device that a start over put in place has stored anything since, so that taking the start over back would
-// lose it: for a page, before it asks for a code or a pass. false while no new device is in place.
-// ErrSidecarStartOverUnchecked where it can't be told, and ErrSidecarStartOverNothingKept where nothing was started over.
-func (self *Sidecar) StartOverStored(ctx context.Context) (bool, error) {
-	networkId := self.enrolledNetworkId()
-	if self.instance == nil || networkId == nil {
-		return false, ErrSidecarStartOverNothingKept
-	}
-	retained, kept := self.instance.retainedStartOverNetwork(*networkId)
-	if !kept {
-		return false, ErrSidecarStartOverNothingKept
-	}
-	record, recorded := self.networkRecordOf(*networkId)
-	if !recorded || record.SidecarId == retained.OldSidecarId {
-		return false, nil
-	}
-	return self.replacementStored(ctx, record)
-}
-
-// StartOverStored of the device of record.
-func (self *Sidecar) replacementStored(ctx context.Context, record SidecarNetworkRecord) (bool, error) {
-	if sidecarStartOverStored == nil {
-		return self.unreadReplacementStored(record)
-	}
-	stored, err := sidecarStartOverStored(ctx, self, record)
-	if err != nil {
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
-		self.log.Infof("[identity]what a new device stored could not be read: %s", err)
-		return false, ErrSidecarStartOverUnchecked
-	}
-	return stored, nil
-}
-
-// StartOverStored where no storage can be asked: a device that is in no log has none. Of any other nobody here can tell.
-func (self *Sidecar) unreadReplacementStored(record SidecarNetworkRecord) (bool, error) {
-	if authority := self.authority(); authority != nil && authority.Pin() != nil && authority.Admission(record.SidecarId) == nil {
-		return false, nil
-	}
-	return false, ErrSidecarStartOverUnchecked
-}
-
-func (self *Sidecar) requireNothingStored(ctx context.Context, record SidecarNetworkRecord) error {
-	stored, err := self.replacementStored(ctx, record)
-	if err == nil && stored {
-		err = ErrSidecarStartOverStored
-	}
-	return err
-}
-
-// Takes back this network's newest start over that secret opens, for the person whose old device it is: signIn is the
-// host's own. The host must supply the person's app or terminal confirmation and refuse a caller with a harness ancestor.
-// The old device comes back as it was, and the new one is gone. ErrSidecarStartOverAdmitted once the new one was let in,
-// ErrSidecarStartOverStored where it has stored anything, ErrSidecarStartOverMachines while it has cloud computers or
-// servers.
+// Takes back this network's start over that secret names, or the newest it opens, for the person whose old device it is:
+// signIn is the host's own. The host must supply the person's app or terminal confirmation and refuse a caller with a
+// harness ancestor. The old device comes back as it was. The one in place is kept beside it where it has a log of its own,
+// and is gone where it has none. ErrSidecarStartOverAdmitted once another device let the one in place in,
+// ErrSidecarStartOverShared while others use the storage of its own, ErrSidecarStartOverMachines while it has cloud
+// computers or servers.
 //
-// Once the new device is out, this Sidecar is closed, whatever the answer (Closed): the host opens another one for the
-// network, as at a restart.
+// Once the device in place has stopped, this Sidecar is closed, whatever the answer (Closed): the host opens another one for
+// the network, as at a restart.
 func (self *Sidecar) TakeBackStartOver(ctx context.Context, secret *SidecarKeptDeviceSecret, signIn SidecarSignIn,
 	origin SidecarActOrigin, harnessAncestor bool) (*SidecarStartOverResult, error) {
 	if origin != SidecarActConfirmed || harnessAncestor {
@@ -230,22 +209,28 @@ func (self *Sidecar) takeBackStartOver(ctx context.Context, secret *SidecarKeptD
 	}
 	defer kept.opened.close()
 
+	taken := &SidecarStartOverResult{NetworkId: *networkId, OldSidecarId: kept.record.SidecarId}
 	if replacement != nil {
-		if err := self.requireTakeBackAllowed(ctx, *replacement, kept.record.SidecarId); err != nil {
+		authority := self.authority()
+		if err := self.requireTakeBackAllowed(authority, *replacement, kept.record.SidecarId); err != nil {
 			return nil, err
 		}
-		// as it stands now: the place of its storage can have been written since it was read
-		replacement, err = self.instance.dropReplacement(*networkId, replacement.SidecarId, func(record SidecarNetworkRecord) error {
-			if err := self.checkStartOverContext(ctx); err != nil {
-				return err
+		if self.hasOwnLog(authority, replacement.SidecarId) || replacement.StorePlaceId != (Id{}) {
+			if err := self.setAsideFor(ctx, authority, *replacement, kept, signIn); err != nil {
+				return nil, err
 			}
-			return self.requireNothingStored(ctx, record)
+			self.log.Infof("[identity]a kept device came back, and the one in its place is kept")
+			return taken, nil
+		}
+		// as it stands now: the place of its storage can have been written since it was read
+		replacement, err = self.instance.dropReplacement(*networkId, replacement.SidecarId, func() error {
+			return self.checkStartOverContext(ctx)
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
-	if err := self.removeReplacementClient(ctx, *networkId, replacement); err != nil {
+	if err := self.removeReplacementClient(ctx, *networkId); err != nil {
 		if replacement != nil {
 			if err := self.instance.restoreReplacement(*replacement); err != nil {
 				self.log.Warningf("[identity]the new device's record was not put back")
@@ -255,11 +240,33 @@ func (self *Sidecar) takeBackStartOver(ctx context.Context, secret *SidecarKeptD
 	}
 	self.Close()
 	// the new device's client is gone, so only an instance that closes stops the act here
-	if err := self.instance.returnKeptDevice(kept, self.instance.ctx.Err); err != nil {
+	if err := self.instance.returnKeptDevice(kept, nil, self.instance.ctx.Err); err != nil {
 		return nil, err
 	}
 	self.log.Infof("[identity]a start over was taken back")
-	return &SidecarStartOverResult{NetworkId: *networkId, OldSidecarId: kept.record.SidecarId}, nil
+	return taken, nil
+}
+
+// Closes this Sidecar, whose device leaves its place, and puts kept in that place with the device kept beside it. authority
+// is the device's own log, which only this device writes, so what it says once nothing runs any more stands. A failure up
+// to the write of sidecar.json leaves the device in place.
+func (self *Sidecar) setAsideFor(ctx context.Context, authority SidecarAuthority, leaving SidecarNetworkRecord,
+	kept *sidecarOpenedDevice, signIn SidecarSignIn) error {
+	testHookBarrier("identity.take_back.close.before", leaving.NetworkId.String())
+	if err := self.CloseAndWait(ctx); err != nil {
+		return err
+	}
+	if err := self.requireTakeBackAllowed(authority, leaving, kept.record.SidecarId); err != nil {
+		return err
+	}
+	// what the device still had to write goes into its own files
+	self.instance.foldDocuments(func(networkId Id) bool { return networkId == leaving.NetworkId })
+	return self.instance.returnKeptDevice(kept, &sidecarLeavingDevice{sidecarId: leaving.SidecarId, memberId: signIn.MemberId}, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return self.instance.ctx.Err()
+	})
 }
 
 // The record of the new device that a start over of networkId put in place, nil while none is. The log is read to its
@@ -293,48 +300,43 @@ func (self *Sidecar) unadmittedReplacement(ctx context.Context, networkId Id) (*
 			}
 		}
 	}
-	if err := self.requireTakeBackAllowed(ctx, record, Id{}); err != nil {
+	if err := self.requireTakeBackAllowed(self.authority(), record, Id{}); err != nil {
 		return nil, err
 	}
 	return &record, nil
 }
 
-// nil if the verified state doesn't name the device of replacement admitted, now or before a revocation, nor oldSidecarId
-// revoked, or if there is no log left to name them, and if the new device has stored nothing and has no machine that would
-// be left alone. Where nobody can say whether there is any the act stops too. oldSidecarId is zero while it is not known
-// yet.
-func (self *Sidecar) requireTakeBackAllowed(ctx context.Context, replacement SidecarNetworkRecord, oldSidecarId Id) error {
+// nil if the device of replacement may leave its place: authority, the network's log, names it admitted by no other device,
+// now or before a revocation, and nobody else who uses a storage of its own, nor oldSidecarId revoked, or there is no log
+// left to name them; and the device has no machine that would be left alone. Where nobody can say whether there is any the
+// act stops too. oldSidecarId is zero while it is not known yet.
+func (self *Sidecar) requireTakeBackAllowed(authority SidecarAuthority, replacement SidecarNetworkRecord, oldSidecarId Id) error {
 	networkId, newSidecarId := replacement.NetworkId, replacement.SidecarId
 	if self.lifecycleState() == SidecarStateRevoked {
 		return ErrSidecarRevoked
 	}
-	authority := self.authority()
 	if authority == nil {
 		if !self.logWentWithKeptDevice(networkId) {
 			return ErrSidecarStartOverUnchecked
 		}
-		if err := self.requireNothingStored(ctx, replacement); err != nil {
-			return err
-		}
 		return self.requireNoCloudComputers(networkId)
 	}
-	if self.startOverStands(authority, newSidecarId) {
+	// in a log of its own the device is from the first entry, and nobody let it in
+	ownLog := self.hasOwnLog(authority, newSidecarId)
+	if !ownLog && self.startOverStands(authority, newSidecarId) {
 		return ErrSidecarStartOverAdmitted
 	}
 	if old := authority.Admission(oldSidecarId); old != nil && old.Row.GetRevokedAt() != 0 {
 		return ErrSidecarStartOverRevoked
 	}
-	// before the machines, which a person would remove in vain
-	if err := self.requireNothingStored(ctx, replacement); err != nil {
-		return err
-	}
 	// the network's own log, which another device started, stays with the machines in it
-	if foundedAlone(authority, newSidecarId) {
-		reader, ok := authority.(interface {
-			hasTaggedDevices() (tagged bool, read bool)
-		})
+	if ownLog {
+		reader, ok := authority.(sidecarOwnLogReader)
 		if !ok {
 			return ErrSidecarStartOverUnchecked
+		}
+		if reader.usedByOthers(newSidecarId) {
+			return ErrSidecarStartOverShared
 		}
 		tagged, read := reader.hasTaggedDevices()
 		if !read {
@@ -345,6 +347,63 @@ func (self *Sidecar) requireTakeBackAllowed(ctx context.Context, replacement Sid
 		}
 	}
 	return self.requireNoCloudComputers(networkId)
+}
+
+// Why no kept device can come back now, as far as this device knows without asking anybody: for a page, before it asks for
+// a code or a pass. nil where nothing stands in the way or nothing is kept.
+func (self *Sidecar) TakeBackRefusal() error {
+	networkId := self.enrolledNetworkId()
+	if networkId == nil || len(self.KeptDevices()) == 0 {
+		return nil
+	}
+	record, recorded := self.networkRecordOf(*networkId)
+	if !recorded {
+		// it waits for its login
+		return nil
+	}
+	return self.requireTakeBackAllowed(self.authority(), record, Id{})
+}
+
+// What an authority says of a log that the device in place started itself.
+type sidecarOwnLogReader interface {
+	founded(sidecarId Id) bool
+	usedByOthers(sidecarId Id) bool
+	hasTaggedDevices() (tagged bool, read bool)
+}
+
+// Whether sidecarId started the log that authority reads, on a storage that isn't the service's: that log and the storage
+// under it are the device's own, whoever else uses them by now.
+func (self *Sidecar) hasOwnLog(authority SidecarAuthority, sidecarId Id) bool {
+	if authority == nil || self.StorageMode() == StorageModeHosted {
+		return false
+	}
+	reader, ok := authority.(sidecarOwnLogReader)
+	return ok && reader.founded(sidecarId) || foundedAlone(authority, sidecarId)
+}
+
+// Whether sidecarId started the log, whoever is in it by now.
+func (self *ConfigAuthority) founded(sidecarId Id) bool {
+	return self.client.State().founded(sidecarId)
+}
+
+// ConfigState.usedByOthers of the log as this authority has read it.
+func (self *ConfigAuthority) usedByOthers(sidecarId Id) bool {
+	return self.client.State().usedByOthers(sidecarId)
+}
+
+// Whether another device of a person's stands in the log, or another person than sidecarId's is in it, with a device or
+// without one. One that was revoked uses nothing any more, and neither does a program of the device's own.
+func (self *ConfigState) usedByOthers(sidecarId Id) bool {
+	if self == nil {
+		return false
+	}
+	for otherId, row := range self.sidecars {
+		if _, untagged := configRowMember(row); otherId != sidecarId && untagged && !row.GetEphemeral() && row.GetRevokedAt() == 0 {
+			return true
+		}
+	}
+	ownMemberId, _ := configRowMember(self.SidecarRow(sidecarId))
+	return slices.ContainsFunc(self.MemberIds(), func(memberId Id) bool { return memberId != ownMemberId })
 }
 
 // Refuses while the device in place keeps the credential of a cloud computer: the app lists what it has one for, and stops
@@ -380,18 +439,12 @@ func (self *ConfigState) hasTaggedDevices() (tagged bool, read bool) {
 }
 
 // Stops what runs of a new device whose record is out, and removes the client that its files here name, one an
-// interrupted login left included. nil too where there is none, and where api answers that it holds none. replacement is
-// the record that was out, nil for none: what came in for it until it stopped refuses the act here, before its client goes.
-func (self *Sidecar) removeReplacementClient(ctx context.Context, networkId Id, replacement *SidecarNetworkRecord) error {
+// interrupted login left included. nil too where there is none, and where api answers that it holds none.
+func (self *Sidecar) removeReplacementClient(ctx context.Context, networkId Id) error {
 	self.wake()
 	self.closeRecordPinSession()
 	if err := self.awaitGenerationStopped(ctx); err != nil {
 		return err
-	}
-	if replacement != nil {
-		if err := self.requireNothingStored(ctx, *replacement); err != nil {
-			return err
-		}
 	}
 	self.leaveForStartOver()
 	byJwt, err := loadSidecarByJwt(self.instance.secrets(networkId, sidecarCoreSecretsNamespace))
@@ -423,11 +476,12 @@ type sidecarOpenedDevice struct {
 	opened *keychain
 }
 
-// Opens the newest old device kept for networkId that secret opens and whose person signIn is. It moves and writes
-// nothing but the count of tries. Another person's folder answers as a wrong code or pass does.
+// Opens the device kept for networkId that secret names, or the newest it opens, whose person signIn is. It moves and
+// writes nothing but the count of tries. Another person's folder answers as a wrong code or pass does.
 func (self *SidecarInstance) openKeptDevice(networkId Id, secret *SidecarKeptDeviceSecret, signIn SidecarSignIn) (*sidecarOpenedDevice, error) {
-	if secret == nil || (secret.RecoveryWords == "") == (len(secret.Passphrase) == 0) {
-		return nil, errors.New("taking a start over back needs a recovery code or a pass")
+	bare := secret != nil && secret.RecoveryWords == "" && len(secret.Passphrase) == 0
+	if secret == nil || bare && secret.OldSidecarId == (Id{}) || secret.RecoveryWords != "" && len(secret.Passphrase) != 0 {
+		return nil, errors.New("taking a start over back needs a recovery code or a pass, or the device that needs neither")
 	}
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
@@ -437,7 +491,7 @@ func (self *SidecarInstance) openKeptDevice(networkId Id, secret *SidecarKeptDev
 	var devices []sidecarRetainedNetwork
 	otherMember := false
 	for _, retained := range slices.Backward(self.currentDocument().RetainedNetworks) {
-		if retained.NetworkId != networkId || retained.Returning {
+		if retained.NetworkId != networkId || !retained.rests() || secret.OldSidecarId != (Id{}) && retained.OldSidecarId != secret.OldSidecarId {
 			continue
 		}
 		if signIn.MemberId == (Id{}) || retained.MemberId != (Id{}) && retained.MemberId != signIn.MemberId {
@@ -452,10 +506,41 @@ func (self *SidecarInstance) openKeptDevice(networkId Id, secret *SidecarKeptDev
 		}
 		return nil, ErrSidecarStartOverNothingKept
 	}
+	if bare {
+		return self.openSetAsideDeviceWithLock(devices[0], signIn)
+	}
 	if secret.RecoveryWords != "" {
 		return self.openKeptDeviceByCodeWithLock(devices, secret.RecoveryWords, signIn)
 	}
 	return self.openKeptDeviceByPassWithLock(devices, secret.Passphrase, signIn)
+}
+
+// openKeptDevice for a device that its person set aside, whose keys are under the U in use.
+func (self *SidecarInstance) openSetAsideDeviceWithLock(retained sidecarRetainedNetwork, signIn SidecarSignIn) (*sidecarOpenedDevice, error) {
+	if err := self.stateError(); err != nil {
+		return nil, err
+	}
+	wrap, err := self.readRetainedWrap(retained)
+	if err != nil {
+		return nil, err
+	}
+	if !retained.SetAside || !self.holdsKeysOf(wrap) {
+		return nil, ErrSidecarStartOverNeedsSecret
+	}
+	roots, err := self.openRoots(wrap)
+	if err != nil {
+		return nil, err
+	}
+	opened := newKeychain(self.retainedReader(retained), wrap.networkId, roots, wrap.roots[0].generation)
+	device, err := keptDevice(opened, wrap, retained)
+	if err == nil && !device.isPersonOf(retained, signIn) {
+		err = ErrSidecarOtherMember
+	}
+	if err != nil {
+		opened.close()
+		return nil, err
+	}
+	return device, nil
 }
 
 // openKeptDevice with the member's recovery code, which opens the roots in a wrap's recovery copy.
@@ -633,8 +718,8 @@ func (self *SidecarInstance) lostPassWrapsWithLock() ([]*unlockWrap, error) {
 }
 
 // Takes out the record of a new device that nobody let in, which leaves its network waiting for its new device, and answers
-// that record. check is asked of it until the write commits.
-func (self *SidecarInstance) dropReplacement(networkId Id, sidecarId Id, check func(record SidecarNetworkRecord) error) (*SidecarNetworkRecord, error) {
+// that record. check is asked until the write commits.
+func (self *SidecarInstance) dropReplacement(networkId Id, sidecarId Id, check func() error) (*SidecarNetworkRecord, error) {
 	var dropped *SidecarNetworkRecord
 	err := self.withNetworkRecordChange(networkId, func() error {
 		if err := self.stateError(); err != nil {
@@ -651,7 +736,7 @@ func (self *SidecarInstance) dropReplacement(networkId Id, sidecarId Id, check f
 		record := next.NetworkRecords[j]
 		next.NetworkRecords = slices.Delete(next.NetworkRecords, j, j+1)
 		next.RetainedNetworks[i].ReplacementCommitted = false
-		if err := self.writeStartOverDocumentWithLock(next, func() error { return check(record) }); err != nil {
+		if err := self.writeStartOverDocumentWithLock(next, check); err != nil {
 			return err
 		}
 		dropped = &record
@@ -674,19 +759,37 @@ func (self *SidecarInstance) restoreReplacement(record SidecarNetworkRecord) err
 	})
 }
 
-// Steps 3 and 4 of the header. Once sidecar.json names the old device again the act is done, and what is left of it is
-// finished here, or where that fails, by whatever reads the network next.
-func (self *SidecarInstance) returnKeptDevice(kept *sidecarOpenedDevice, check func() error) error {
+// The device in place that its person sets aside for an older one.
+type sidecarLeavingDevice struct {
+	sidecarId Id
+	// whose it is, where its record names nobody
+	memberId Id
+}
+
+// Puts kept in its network's place, with leaving's device kept beside it, nil where the network waits for its device. Once
+// sidecar.json names the old device again the act is done, and what is left of it is finished here, or where that fails,
+// by whatever reads the network next.
+func (self *SidecarInstance) returnKeptDevice(kept *sidecarOpenedDevice, leaving *sidecarLeavingDevice, check func() error) error {
 	networkId := kept.record.NetworkId
 	return self.withNetworkRecordChange(networkId, func() error {
 		if err := self.openForReturnWithLock(); err != nil {
 			return err
 		}
+		if leaving != nil {
+			// its files are read from where they go without what this process still has of them
+			opened, err := self.keychainWithLock(networkId)
+			if err != nil {
+				return err
+			}
+			if err := opened.log.checkpoint(); err != nil {
+				return err
+			}
+		}
 		next := self.currentDocument().clone()
 		i := next.retainedDeviceIndex(networkId, kept.record.SidecarId)
-		if i < 0 || slices.ContainsFunc(next.NetworkRecords, func(record SidecarNetworkRecord) bool {
-			return record.NetworkId == networkId && record.SidecarId != kept.record.SidecarId
-		}) {
+		inPlace, recorded := next.networkRecord(networkId)
+		if i < 0 || leaving == nil && recorded && inPlace.SidecarId != kept.record.SidecarId ||
+			leaving != nil && (!recorded || inPlace.SidecarId != leaving.sidecarId || 0 <= next.retainedDeviceIndex(networkId, leaving.sidecarId)) {
 			return ErrSidecarStartOverNothingKept
 		}
 		wrap, err := self.rewrappedWithLock(kept.wrap, kept.opened.generationRoots)
@@ -701,7 +804,19 @@ func (self *SidecarInstance) returnKeptDevice(kept *sidecarOpenedDevice, check f
 		}
 		returning := &next.RetainedNetworks[i]
 		returning.ReplacementCommitted, returning.Returning, returning.Wrap = false, true, wrap.encode()
-		returning.Record = kept.record
+		returning.SetAside, returning.Record = false, kept.record
+		if leaving != nil {
+			next.RetainedNetworks = append(next.RetainedNetworks, sidecarRetainedNetwork{
+				NetworkId:            networkId,
+				OldSidecarId:         inPlace.SidecarId,
+				RetainedAtMillis:     self.now().UnixMilli(),
+				ReplacementCommitted: true,
+				MemberId:             cmp.Or(inPlace.MemberId, leaving.memberId),
+				Record:               inPlace,
+				SetAside:             true,
+				Leaving:              true,
+			})
+		}
 		next.NetworkRecords = append(slices.DeleteFunc(next.NetworkRecords, func(record SidecarNetworkRecord) bool {
 			return record.NetworkId == networkId
 		}), kept.record)

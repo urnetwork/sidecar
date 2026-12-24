@@ -108,7 +108,7 @@ func (self *SidecarInstance) KeptStorage() []SidecarKeptStorage {
 		placeIds := []Id{record.StorePlaceId}
 		for _, retained := range slices.Backward(document.RetainedNetworks) {
 			// two old devices may have gone on in one storage: it is the newer one's
-			if retained.NetworkId != record.NetworkId || retained.OldSidecarId == record.SidecarId || slices.Contains(placeIds, retained.Record.StorePlaceId) {
+			if retained.NetworkId != record.NetworkId || retained.OldSidecarId == record.SidecarId || retained.Removing || slices.Contains(placeIds, retained.Record.StorePlaceId) {
 				continue
 			}
 			placeIds = append(placeIds, retained.Record.StorePlaceId)

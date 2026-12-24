@@ -125,7 +125,7 @@ func (self *ConfigAuthority) foundedAlone(sidecarId Id) bool {
 
 // ConfigAuthority.foundedAlone at this state, false for none.
 func (self *ConfigState) foundedAlone(sidecarId Id) bool {
-	if self == nil || !bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes()) {
+	if !self.founded(sidecarId) {
 		return false
 	}
 	for otherId, row := range self.sidecars {
@@ -134,6 +134,11 @@ func (self *ConfigState) foundedAlone(sidecarId Id) bool {
 		}
 	}
 	return true
+}
+
+// Whether sidecarId started the log, whoever is in it by now. false for no state.
+func (self *ConfigState) founded(sidecarId Id) bool {
+	return self != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes())
 }
 
 // foundedAlone of an authority that answers it. One that does not reads no log of its own device's.

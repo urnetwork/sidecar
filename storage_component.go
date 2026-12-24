@@ -140,6 +140,7 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 	if elsewhere := component.storesElsewhere(); elsewhere != nil && sidecar.instance != nil {
 		// stores of a network that ended here, which the instance's own start can't reach (identity_left_storage.go)
 		sidecar.instance.resumeLeftStores(elsewhere)
+		sidecar.instance.resumeKeptRemovals(component.storeAtElsewhere())
 	}
 	return component
 }

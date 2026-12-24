@@ -19,7 +19,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"time"
 )
 
 // keychain.recover, keychain.start_over and keychain.start_over.take_back for this daemon's networks. reopen hosts another
@@ -95,16 +94,20 @@ func (self *Daemon) keychainTakeBack(ctx context.Context, call *DaemonCall, reop
 		clear(params.Words)
 		clear(params.Pass)
 	}()
-	if err := harnessDaemonParams(call, params); err != nil || (len(params.Words) == 0) == (len(params.Pass) == 0) {
+	if err := harnessDaemonParams(call, params); err != nil || len(params.Words) != 0 && len(params.Pass) != 0 ||
+		len(params.Words) == 0 && len(params.Pass) == 0 && params.OldSidecarId == nil {
 		// the decoder's error can quote what it read
-		return nil, errors.New("keychain.start_over.take_back takes the code's 12 words or the pass, one of the two")
+		return nil, errors.New("keychain.start_over.take_back takes the code's 12 words or the pass, one of the two, or the device that needs neither")
 	}
 	memberId, err := daemonKeysLostMember(call, &params.DaemonRecoveryScope)
 	if err != nil {
 		return nil, err
 	}
-	taken, err := call.Sidecar.TakeBackStartOver(ctx, &SidecarKeptDeviceSecret{RecoveryWords: string(params.Words), Passphrase: params.Pass},
-		SidecarSignIn{MemberId: memberId}, SidecarActConfirmed, false)
+	secret := &SidecarKeptDeviceSecret{RecoveryWords: string(params.Words), Passphrase: params.Pass}
+	if params.OldSidecarId != nil {
+		secret.OldSidecarId = *params.OldSidecarId
+	}
+	taken, err := call.Sidecar.TakeBackStartOver(ctx, secret, SidecarSignIn{MemberId: memberId}, SidecarActConfirmed, false)
 	state := ""
 	if call.Sidecar.Closed() {
 		reopened, reopenErr := reopen(call.NetworkId)
@@ -126,30 +129,14 @@ func (self *Sidecar) DaemonKeptDevices() []DaemonKeptDevice {
 	for _, device := range self.KeptDevices() {
 		kept = append(kept, DaemonKeptDevice{
 			SidecarId: device.OldSidecarId, RetainedAtMillis: device.RetainedAtMillis, CodeOpens: device.CodeOpens, PassOpens: device.PassOpens,
+			Opens: device.Opens, SetAside: device.SetAside,
 		})
 	}
 	return kept
 }
 
-// How long a status waits to learn what a new device stored.
-const daemonTakeBackStatusTimeout = 2 * time.Second
-
-// What a status says of taking the start over back: DaemonTakeBackStored where the new device has stored things that would
-// be lost, DaemonTakeBackUnchecked where that can't be told, and "" where nothing stands in the way or nothing is kept.
-func (self *Sidecar) DaemonTakeBackState(ctx context.Context) string {
-	if len(self.KeptDevices()) == 0 {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(ctx, daemonTakeBackStatusTimeout)
-	defer cancel()
-	stored, err := self.StartOverStored(ctx)
-	switch {
-	case errors.Is(err, ErrSidecarStartOverNothingKept):
-		return ""
-	case err != nil:
-		return DaemonTakeBackUnchecked
-	case stored:
-		return DaemonTakeBackStored
-	}
-	return ""
+// Why none of the kept devices can come back now, by SidecarTakeBackRefusalReason's ids, "" where nothing stands in the way or
+// nothing is kept.
+func (self *Sidecar) DaemonTakeBackState() string {
+	return SidecarTakeBackRefusalReason(self.TakeBackRefusal())
 }

@@ -47,13 +47,7 @@ func init() {
 		if storage == nil {
 			return nil
 		}
-		stores, ok := storage.fs.(StorageFsStores)
-		if _, confined := storage.fs.(storageIndexerVolume); !ok || confined {
-			return nil
-		}
-		return func(networkId Id, placeId Id) error {
-			return stores.RemoveStorageRoot(storePlaceName(networkId, placeId))
-		}
+		return storage.storeAtElsewhere()
 	}
 	sidecarStoresElsewhere = func(sidecar *Sidecar) func(networkId Id, inUse []Id) error {
 		storage := sidecar.storageComponent()
@@ -173,6 +167,17 @@ func (self *storageComponent) heldStoreNames(networkId Id) ([]string, error) {
 		}
 	}
 	return networkStoreNamesOf(names, networkId, nil), nil
+}
+
+// storesElsewhere for the one store at a place.
+func (self *storageComponent) storeAtElsewhere() func(networkId Id, placeId Id) error {
+	stores, ok := self.fs.(StorageFsStores)
+	if _, confined := self.fs.(storageIndexerVolume); !ok || confined {
+		return nil
+	}
+	return func(networkId Id, placeId Id) error {
+		return stores.RemoveStorageRoot(storePlaceName(networkId, placeId))
+	}
 }
 
 // Removes every store of a network from the host's own file system, nil where they are under the instance's directory, or

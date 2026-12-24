@@ -9,6 +9,8 @@
 //	           doesn't read: no one could ever let the new device in. It starts a storage of its own beside the old
 //	           one, which it neither serves nor writes, and which KeptStorage lists until the person deletes it
 //
+// A device that came back at a take-back goes on in its own storage, and the one its person set aside for it keeps its own.
+//
 // The choice is made as the store opens and written to the network's record before that, so a kill between the two asks
 // again and answers the same. A process that holds no store, as a login beside a daemon, chooses nothing.
 
@@ -40,23 +42,29 @@ func (self *storageComponent) openingPlace(ctx context.Context, networkId Id, ne
 	if document == nil || !recorded || network || record.StorePlaceId != (Id{}) {
 		return record.StorePlaceId, nil
 	}
-	oldIds := document.retainedDeviceIds(networkId)
+	oldIds, lost := document.retainedDeviceIds(networkId), document.lostDevices(networkId)
 	left := document.leftStoresIndex(networkId)
-	placeId := Id{}
+	placeId, looks := Id{}, true
 	switch {
 	case slices.Contains(oldIds, record.SidecarId):
 		return record.StorePlaceId, nil
-	case 0 < len(oldIds):
+	case 0 < len(lost):
 		// what the newest old device used last
-		placeId = document.RetainedNetworks[document.retainedDeviceIndex(networkId, oldIds[len(oldIds)-1])].Record.StorePlaceId
+		placeId = lost[len(lost)-1].Record.StorePlaceId
+	case document.setsAsideAt(networkId, record.StorePlaceId):
+		// this device came back without a storage of its own, and the one here is that of the device it was set aside for
+		looks = false
 	case 0 <= left:
 		placeId, oldIds = document.LeftStores[left].StorePlaceId, document.LeftStores[left].SidecarIds
 	default:
 		return record.StorePlaceId, nil
 	}
-	joins, err := self.canJoinStoreAt(ctx, networkId, placeId, record.SidecarId, oldIds)
-	if err != nil {
-		return Id{}, err
+	joins := false
+	if looks {
+		var err error
+		if joins, err = self.canJoinStoreAt(ctx, networkId, placeId, record.SidecarId, oldIds); err != nil {
+			return Id{}, err
+		}
 	}
 	if !joins {
 		placeId = record.SidecarId
