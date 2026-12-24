@@ -46,6 +46,17 @@ func TestProgramScheduleReasons(t *testing.T) {
 		{err: refused(ProgramRunRefusedInput, nil), reason: ProgramScheduleReasonProgram, lasts: true},
 		{err: refused(ProgramRunRefusedTools, errors.New("synthetic")), reason: ProgramScheduleReasonProgram, lasts: true},
 
+		{err: refused(ProgramRunRefusedModel, ErrScheduledKeyEnded), reason: ProgramScheduleReasonModel, lasts: true},
+		{err: ErrScheduledKeyUnbounded, reason: ProgramScheduleReasonModel, lasts: true},
+		{err: ended(HarnessStopError, &InferError{Code: InferErrorKeyRefused}), reason: ProgramScheduleReasonModel, lasts: true},
+		{err: ended(HarnessStopError, &InferError{Code: InferErrorModelUnavailable}), reason: ProgramScheduleReasonModel, lasts: true},
+		{err: ended(HarnessStopError, &InferError{Code: InferErrorKeyLimit, Reason: InferKeyLimitReasonProvider}), reason: ProgramScheduleReasonModel, lasts: true},
+
+		{err: ended(HarnessStopError, &InferError{Code: InferErrorKeyLimit, Reason: InferKeyLimitReasonProvider, RetryAtMs: 1}), reason: ProgramScheduleReasonSpendLimit},
+		{err: ended(HarnessStopError, &InferError{Code: InferErrorKeyLimit, Reason: InferKeyLimitReasonLimit, RetryAtMs: 1}), reason: ProgramScheduleReasonSpendLimit},
+		{err: ErrScheduledKeyLimit, reason: ProgramScheduleReasonSpendLimit},
+		{err: ErrScheduledModelAway, reason: ProgramScheduleReasonProvider},
+		{err: ended(HarnessStopLostCall, &InferError{Code: InferErrorEngineFailed}), reason: ProgramScheduleReasonUnanswered},
 		{err: refused(ProgramRunRefusedModel, ErrProgramScheduleRefused), reason: ProgramScheduleReasonProvider},
 		{err: refused(ProgramRunRefusedModel, &InferError{Code: InferErrorModelRefused, Reason: InferRefusedRuleConnection}), reason: ProgramScheduleReasonProvider},
 		{err: ended(HarnessStopError, &InferError{Code: InferErrorCapacity}), reason: ProgramScheduleReasonProvider},

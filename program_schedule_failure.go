@@ -37,7 +37,7 @@ const (
 	ProgramScheduleReasonProvider = "provider"
 	// The plan reached its limit, which resets.
 	ProgramScheduleReasonPlanLimit = "plan_limit"
-	// The person's own spending limits left no room.
+	// The person's own spending limits left no room, a provider key's among them.
 	ProgramScheduleReasonSpendLimit = "spend_limit"
 	// Nobody answered what the run asked within the pause limit.
 	ProgramScheduleReasonUnanswered = "unanswered"
@@ -91,8 +91,15 @@ func programScheduleReasonOf(err error) string {
 	if errors.Is(err, ErrScheduledPlanLimit) {
 		return ProgramScheduleReasonPlanLimit
 	}
-	if errors.Is(err, ErrScheduledPlanEnded) || errors.Is(err, ErrPlanNotConnected) || errors.Is(err, ErrProgramPlanChoice) {
+	if errors.Is(err, ErrScheduledPlanEnded) || errors.Is(err, ErrPlanNotConnected) || errors.Is(err, ErrProgramPlanChoice) ||
+		errors.Is(err, ErrScheduledKeyEnded) || errors.Is(err, ErrScheduledKeyUnbounded) {
 		return ProgramScheduleReasonModel
+	}
+	if errors.Is(err, ErrScheduledKeyLimit) {
+		return ProgramScheduleReasonSpendLimit
+	}
+	if errors.Is(err, ErrScheduledModelAway) {
+		return ProgramScheduleReasonProvider
 	}
 	if errors.Is(err, ErrProgramStandingNotCovered) || errors.Is(err, ErrProgramNotFound) {
 		return ProgramScheduleReasonApproval
@@ -108,6 +115,9 @@ func programScheduleReasonOf(err error) string {
 			return ProgramScheduleReasonBudget
 		case string(InferErrorPlanLimit):
 			return ProgramScheduleReasonPlanLimit
+		case HarnessStopLostCall:
+			// it asked whether to make the call again, and nobody said
+			return ProgramScheduleReasonUnanswered
 		}
 	}
 	var failure *InferError
@@ -130,11 +140,25 @@ func programScheduleReasonOf(err error) string {
 	return ProgramScheduleReasonUnfinished
 }
 
+// Whether err says only that the model can't be reached now, which the next
+// time may find changed.
+func programScheduleModelAway(err error) bool {
+	var failure *InferError
+	return errors.As(err, &failure) && programScheduleInferReason(failure) == ProgramScheduleReasonProvider
+}
+
 // The off_reason for a call to a model that was refused or failed.
 func programScheduleInferReason(failure *InferError) string {
 	switch failure.Code {
-	case InferErrorPlanNotAllowed, InferErrorHarnessModel, InferErrorServiceModel, InferErrorDisclosureRequired:
+	case InferErrorPlanNotAllowed, InferErrorHarnessModel, InferErrorServiceModel, InferErrorDisclosureRequired,
+		InferErrorKeyRefused, InferErrorKeyRegion, InferErrorModelUnavailable:
 		return ProgramScheduleReasonModel
+	case InferErrorKeyLimit:
+		if failure.Reason == InferKeyLimitReasonProvider && failure.RetryAtMs == 0 {
+			// the account there has no money left
+			return ProgramScheduleReasonModel
+		}
+		return ProgramScheduleReasonSpendLimit
 	case InferErrorModelRefused:
 		switch failure.Reason {
 		case InferRefusedRuleConnection, InferRefusedRuleSource, inferRefusedRuleSelectionChanged,
