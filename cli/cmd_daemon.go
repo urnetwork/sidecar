@@ -383,6 +383,11 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 			return 0, err
 		}
 	}
+	// a Sidecar made just now, and one whose keychain this call opened, is Locked until its run loop has passed
+	if err := target.WaitSettled(ctx); err != nil {
+		credential.Erase()
+		return 0, err
+	}
 	if err := target.Enroll(ctx, credential); err != nil {
 		if errors.Is(err, sidecar.ErrSidecarOtherMember) {
 			return 0, errUrOtherMember
@@ -424,6 +429,10 @@ func (self *urDaemonNetwork) PairChild(ctx context.Context, childJwt string) (*s
 		if err != nil {
 			return nil, err
 		}
+	}
+	// as for enroll
+	if err := target.WaitSettled(ctx); err != nil {
+		return nil, err
 	}
 	if err := target.Pair(ctx, childJwt); err != nil {
 		return nil, err
