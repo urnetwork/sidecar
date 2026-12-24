@@ -706,9 +706,9 @@ type SidecarEvent struct {
 	GroupId *Id
 	// Membership kinds: the leaf or wrapped reader; admission_alarm: the admitted sidecar;
 	// recovery_rebind: its signer; recovery_unseen: the recovered device; head_alarm: the peer, none for
-	// rollback; index alarms and history_drop: the signer; search_alarm: the indexer; evs_alarm: the signer
-	// of what failed, where one is known; record_alarm: the writer or signer, where one is known; listeners_alarm: the
-	// device the ignored file's path names.
+	// rollback, or the device that signed a base this one refused; index alarms and history_drop: the signer;
+	// search_alarm: the indexer; evs_alarm: the signer of what failed, where one is known; record_alarm: the writer or
+	// signer, where one is known; listeners_alarm: the device the ignored file's path names.
 	SidecarId *Id
 	// Index alarms, search_alarm, history_drop, directory_erasure, erasure, evs_conflict, evs_alarm, evs_gap,
 	// record_alarm (the log), listeners_alarm (the network's listeners repo).
