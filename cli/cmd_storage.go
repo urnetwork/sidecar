@@ -259,13 +259,21 @@ func urStorageWhereLines(state *sidecar.DaemonStorageState) []string {
 	}
 }
 
+// The mode, or that it isn't known: api hasn't told the plan yet.
+func urStorageModeText(state *sidecar.DaemonStorageState) string {
+	if state.Mode == "" {
+		return "not known yet"
+	}
+	return state.Mode
+}
+
 // What ur storage status prints.
 func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state == nil {
 		return []string{"the daemon answered no storage state"}
 	}
-	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
-	if state.Mode == "hosted" {
+	lines := append(urStorageWhereLines(state), "mode:       "+urStorageModeText(state))
+	if state.Mode == "hosted" || state.Mode == "" {
 		return lines
 	}
 	holder := urStorageHolderText(state)
