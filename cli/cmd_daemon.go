@@ -38,6 +38,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -225,6 +226,28 @@ func (self *urDaemonNetwork) addSidecar(networkId sidecar.Id, running *sidecar.S
 		}
 	}
 	return nil
+}
+
+// Waits, at most timeout, for each Sidecar to take up the instance as the start's unlock left it.
+func (self *urDaemonNetwork) waitSettled(ctx context.Context, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	starting := []*sidecar.Sidecar{}
+	for _, network := range self.hosted() {
+		starting = append(starting, network.Sidecar)
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.further != nil {
+			starting = append(starting, self.further)
+		}
+	}()
+	for _, running := range starting {
+		if err := running.WaitSettled(ctx); err != nil && self.log != nil {
+			self.log.Warningf("[ur]a sidecar still starts as the daemon begins to answer: %s", err)
+		}
+	}
 }
 
 // The hosted Sidecars, in network order.
@@ -674,6 +697,24 @@ func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.Mc
 	return nil
 }
 
+// Takes the instance's lock and its socket. One that a daemon still has is waited for where that daemon ends; where it
+// answers, it stays and this one ends.
+func newUrDaemon(ctx context.Context, cli *urCli, settings *sidecar.DaemonSettings) (*sidecar.Daemon, error) {
+	for {
+		daemon, err := sidecar.NewDaemon(ctx, settings)
+		if !errors.Is(err, sidecar.ErrDaemonRunning) {
+			return daemon, err
+		}
+		answers, err := cli.awaitDaemonLock(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if answers {
+			return nil, fmt.Errorf("a daemon already runs for instance %s", cli.instance)
+		}
+	}
+}
+
 // Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
 	// last, once this daemon has closed all it held: what starts the next where the app is to run in the background
@@ -687,6 +728,21 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	if err != nil {
 		return err
 	}
+	stateDirectory, err := sidecar.SidecarStateDirectory(cli.instance)
+	if err != nil {
+		return err
+	}
+	// before the sign-in's end, and after all else this daemon opened has closed: the next one opens the same state at once
+	var daemon *sidecar.Daemon
+	defer func() {
+		if daemon == nil {
+			return
+		}
+		if cli.beforeDaemonUnlock != nil {
+			cli.beforeDaemonUnlock(stateDirectory)
+		}
+		daemon.ReleaseLock()
+	}()
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	unit, _ := options.Bool("--unit")
 	appUr, _ := options.String("--app-ur")
@@ -704,10 +760,6 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 
-	stateDirectory, err := sidecar.SidecarStateDirectory(cli.instance)
-	if err != nil {
-		return err
-	}
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Instance = cli.instance
 	settings.Log = log
@@ -773,7 +825,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 
 	var localInference *urLocalInference
 	gatewayBusy := urDaemonGatewayBusy(gateway)
-	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
+	daemon, err = newUrDaemon(ctx, cli, &sidecar.DaemonSettings{
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
 		Local:          settings.LocalSettings,
@@ -787,12 +839,10 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy())
 		},
 		BeforeUnlock: func() { localInference.closePulls() },
+		HoldLock:     true,
 		Log:          log,
 	})
 	if err != nil {
-		if errors.Is(err, sidecar.ErrDaemonRunning) {
-			return fmt.Errorf("a daemon already runs for instance %s", cli.instance)
-		}
 		return err
 	}
 	if !ephemeral {
@@ -997,6 +1047,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		if err := instance.Unlock(nil); err != nil && log.V(1).Enabled() {
 			log.Infof("[ur]the keychain stays locked: %s", err)
 		}
+		// an app reads the first answer as it stands: locked or not enrolled ends its hold of this sidecar
+		network.waitSettled(ctx, cli.settings.DaemonSettleTimeout)
 	}
 	if err := daemon.RegisterMode(sidecar.DaemonModeGit, sidecar.NewDaemonGitMode(daemon, urDaemonGitService)); err != nil {
 		daemon.Close()

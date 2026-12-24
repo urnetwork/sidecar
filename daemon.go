@@ -54,6 +54,10 @@ type DaemonSettings struct {
 	// Drains host-owned work that needs the instance lock. Called after closing the daemon's sessions and
 	// before releasing the lock.
 	BeforeUnlock func()
+	// The caller gives the lock back with ReleaseLock once Run has returned and it has closed what else it opened under
+	// it, its Sidecars among them: another daemon that took the lock before would write the same state. False gives it
+	// back as Run returns.
+	HoldLock bool
 	// The version a hello must name. Empty is a development build's, and matches only another's.
 	Version string
 	// --listen: the addresses the local services bind, each an IP literal (DaemonLocalListen). Empty: every interface,
@@ -261,7 +265,7 @@ func (self *Daemon) Addr() net.Addr {
 }
 
 // Serves until ctx ends, Close, or an auto-spawned daemon's idle exit, then closes sessions, drains host-owned work
-// and releases the lock. Returns nil for an idle exit or a close.
+// and releases the lock, which HoldLock leaves to ReleaseLock. Returns nil for an idle exit or a close.
 func (self *Daemon) Run() error {
 	defer self.shutdown()
 	go self.idle()
@@ -291,7 +295,12 @@ func (self *Daemon) Close() {
 	self.listener.Close()
 }
 
-// Closes the listener and every session, drains host-owned work, and releases the lock.
+// Gives the instance's lock back, for a caller whose settings hold it past Run. Safe to call again.
+func (self *Daemon) ReleaseLock() {
+	self.lock.Close()
+}
+
+// Closes the listener and every session, drains host-owned work, and releases the lock unless its caller holds it.
 func (self *Daemon) shutdown() {
 	self.cancel()
 	self.listener.Close()
@@ -321,7 +330,9 @@ func (self *Daemon) shutdown() {
 	if self.settings.BeforeUnlock != nil {
 		self.settings.BeforeUnlock()
 	}
-	self.lock.Close()
+	if !self.settings.HoldLock {
+		self.ReleaseLock()
+	}
 }
 
 // Notes a session, false once shut down.
