@@ -49,6 +49,8 @@
 //	         holder is away answers EVS_HOLDER_OFFLINE at once
 //	shown    a list of a person's mail and a message he opens read this device's own waiting changes too
 //	         (mailShownStore): what he sent or marked while the holder is away shows at once
+//	listed   his lists and searches read as shown and never wait for the holder (mailListedStore): what this device did
+//	         not read before the holder went away answers EVS_HOLDER_OFFLINE, and the list passes it over (mail_view.go)
 //	list     a listing away from the holder is evs's from the cache (evs_list_offline.go; QD-1886): the listing this
 //	         device verified at the newest head, with its own waiting changes over it, for every reader but the two
 //	         the holder row names. A write held to what it showed meets PATH_CONFLICT at delivery
@@ -393,6 +395,8 @@ type mailEvsStore struct {
 	outbox bool
 	// A store a person's mail is shown from (mailShownStore): the file header's shown row.
 	shown bool
+	// A store a person's lists are read from (mailListedStore): the file header's listed row.
+	listed bool
 	// On one send's private copy only, seal its conflict retry before publishing the waiting change.
 	beforeQueue func(queueId Id, source evsCacheStoreRef) error
 }
@@ -430,6 +434,18 @@ func mailShownStore(store mailStore) mailStore {
 	return &shown
 }
 
+// store as a person's lists read it: mailShownStore's, whose reads never wait for a holder that is away, so a list shows
+// what this device read (mail_view.go).
+func mailListedStore(store mailStore) mailStore {
+	shown, ok := mailShownStore(store).(*mailEvsStore)
+	if !ok || shown.listed {
+		return store
+	}
+	listed := *shown
+	listed.listed = true
+	return &listed
+}
+
 // ReadHead's verified newest version, held to maxByteCount.
 func (self *mailEvsStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
 	return self.read(ctx, path, maxByteCount, false)
@@ -459,7 +475,7 @@ func (self *mailEvsStore) read(ctx context.Context, path string, maxByteCount in
 	}
 	out := &mailBoundedBuffer{maxByteCount: maxByteCount}
 	_, _, segment := parseMailIndexPath(path)
-	info, err := self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path, Fresh: fresh, NoWait: self.outbox}, out, segment)
+	info, err := self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path, Fresh: fresh, NoWait: self.outbox || self.listed}, out, segment)
 	if err != nil {
 		if errors.Is(err, ErrMailStoreTooLarge) {
 			return nil, 0, ErrMailStoreTooLarge
