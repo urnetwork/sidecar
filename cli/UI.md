@@ -237,7 +237,8 @@ ur id rm <name> [--network=<net>]
 ## ur memory (DESIGN-COMPUTE §31.12)
 
 ```
-ur memory ls [--json] [--network=<net>]        what your agents wrote down for the next ones, newest first
+ur memory ls [--older] [--json] [--network=<net>]
+                                               what your agents wrote down for the next ones, newest first
 ur memory delete <note> [--network=<net>]      deletes one, asked on /dev/tty
 ur memory clear [--network=<net>]              deletes every one, asked on /dev/tty
 ur memory (on | off) [--network=<net>]         whether agents may write new ones
@@ -245,6 +246,9 @@ ur memory (on | off) [--network=<net>]         whether agents may write new ones
 
 - The Memory page's own daemon method answers it, to the person alone. A note written since the list was read makes a
   change refuse. `ur memory note` stays an agent's own command.
+- Where a removed device wrote much, `ur` may not have read the notes from before it. `ls` then ends with "Older notes
+  weren't read yet: ur memory ls --older shows them.", and `--older` reads on until it finds them. No agent is given
+  them, and `delete` and `clear` don't reach them.
 
 ## ur account
 

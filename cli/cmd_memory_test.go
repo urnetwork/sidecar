@@ -19,6 +19,9 @@ type testUrMemory struct {
 	stateLock sync.Mutex
 	memory    sidecar.HarnessMemory
 	edits     []*sidecar.HarnessMemoryEdit
+	// what each read below a version answers, the last of them for every one after it
+	older []sidecar.HarnessMemory
+	below []uint64
 }
 
 func (self *testUrMemory) method() *sidecar.DaemonMethod {
@@ -29,6 +32,11 @@ func (self *testUrMemory) method() *sidecar.DaemonMethod {
 		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if params.Below != 0 {
+			older := self.older[min(len(self.below), len(self.older)-1)]
+			self.below = append(self.below, params.Below)
+			return &older, nil
+		}
 		if edit := params.Edit; edit != nil {
 			if edit.Vault != self.memory.Vault || edit.Version != self.memory.Version {
 				return nil, sidecar.ErrHarnessConfigRefused
@@ -101,5 +109,66 @@ func TestUrMemoryListsAndDeletes(t *testing.T) {
 	if deleted.Entry != first || deleted.Version != 4 || deleted.RemoveAll || !cleared.RemoveAll || cleared.Version != 5 || cleared.Entry != (sidecar.Id{}) ||
 		off.Disable == nil || !*off.Disable || off.RemoveAll {
 		t.Errorf("changed %+v, %+v, %+v", deleted, cleared, off)
+	}
+}
+
+// Notes that weren't read yet are named after the list and after a clear, never taken for none. --older asks below the
+// version the list named until a read finds them, and stops where one reads no further.
+func TestUrMemoryShowsOlderNotes(t *testing.T) {
+	const more = "Older notes weren't read yet"
+	note := sidecar.HarnessMemoryEntry{Id: sidecar.Id{0x61}, Kind: "success", Text: "the newest note", TimeMillis: 1794312000000}
+	old := sidecar.HarnessMemoryEntry{Id: sidecar.Id{0x62}, Kind: "preference", Text: testUrMailHostile, TimeMillis: 1794311000000}
+	store := &testUrMemory{}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(store.method()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for name, testCase := range map[string]struct {
+		olderBelow uint64
+		older      []sidecar.HarnessMemory
+		code       int
+		below      []uint64
+		shows      string
+	}{
+		"read to the end": {code: urExitOk, shows: "there are no older notes\n"},
+		"found by the third read": {
+			olderBelow: 700, older: []sidecar.HarnessMemory{{OlderBelow: 444}, {OlderBelow: 188}, {Entries: []sidecar.HarnessMemoryEntry{old}}},
+			code: urExitOk, below: []uint64{700, 700, 700}, shows: testUrMailHostileShown,
+		},
+		"none to find":       {olderBelow: 700, older: []sidecar.HarnessMemory{{OlderBelow: 444}, {}}, code: urExitOk, below: []uint64{700, 700}, shows: "there are no older notes\n"},
+		"reading no further": {olderBelow: 700, older: []sidecar.HarnessMemory{{OlderBelow: 444}}, code: urExitFailed, below: []uint64{700, 700}},
+	} {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+		store.stateLock.Lock()
+		store.memory = sidecar.HarnessMemory{Vault: sidecar.Id{0x51}, Version: 701, Entries: []sidecar.HarnessMemoryEntry{note}, OlderBelow: testCase.olderBelow}
+		store.older, store.below = testCase.older, nil
+		store.stateLock.Unlock()
+		if code := testUrRun(cli, "memory", "ls"); code != urExitOk || !strings.Contains(stdout.String(), note.Text) || strings.Contains(stdout.String(), more) != (testCase.olderBelow != 0) {
+			t.Errorf("%s: ls: exit %d, %q", name, code, stdout.String())
+		}
+		stdout.Reset()
+		if code := testUrRun(cli, "memory", "ls", "--older"); code != testCase.code || !strings.Contains(stdout.String(), testCase.shows) ||
+			strings.Contains(stdout.String(), note.Text) || strings.Contains(stdout.String(), "\x1b") || code != urExitOk && !strings.Contains(stderr.String(), "try again") {
+			t.Errorf("%s: ls --older: exit %d, %q, %q", name, code, stdout.String(), stderr.String())
+		}
+		store.stateLock.Lock()
+		below := slices.Clone(store.below)
+		store.stateLock.Unlock()
+		if !slices.Equal(below, testCase.below) {
+			t.Errorf("%s: asked below %v", name, below)
+		}
+		stdout.Reset()
+		if code := testUrRun(cli, "memory", "clear"); code != urExitOk || strings.Contains(stdout.String(), more) != (testCase.olderBelow != 0) {
+			t.Errorf("%s: clear: exit %d, %q", name, code, stdout.String())
+		}
+		stdout.Reset()
+		store.stateLock.Lock()
+		store.memory.Entries = nil
+		store.stateLock.Unlock()
+		if code := testUrRun(cli, "memory", "ls"); code != urExitOk || strings.Contains(stdout.String(), "nothing is remembered") != (testCase.olderBelow == 0) {
+			t.Errorf("%s: ls of no notes: exit %d, %q", name, code, stdout.String())
+		}
 	}
 }
