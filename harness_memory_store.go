@@ -348,7 +348,11 @@ func (self *harnessMemoryStore) append(ctx context.Context, vault Id, entries []
 			if memory.Disabled || memory.Vault != vault {
 				return ErrHarnessConfigRefused
 			}
-			memory.Entries = slices.Concat(notes, memory.Entries)
+			// a write whose answer was lost is tried again, and may be in
+			added := slices.DeleteFunc(slices.Clone(notes), func(note HarnessMemoryEntry) bool {
+				return slices.ContainsFunc(memory.Entries, func(entry HarnessMemoryEntry) bool { return entry.Id == note.Id })
+			})
+			memory.Entries = slices.Concat(added, memory.Entries)
 			memory.Entries = harnessJoinRepairs(memory.Entries, settings.MemoryRecordCount)
 			return nil
 		})

@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -414,6 +415,63 @@ func TestHarnessMemoryNoteReadsOnWithinItsTime(t *testing.T) {
 	}
 	if readCount != 2 || world.vault.writeCount != 0 {
 		t.Errorf("%d reads, %d writes", readCount, world.vault.writeCount)
+	}
+}
+
+// What a prompt's end says isn't stored (decision 1189): the id says why, and the count holds what an earlier prompt
+// left. A note whose write was lost on its way back is written once, and memory the person turned off keeps nothing.
+func TestHarnessRunSaysWhichNotesArentStored(t *testing.T) {
+	world, store, old := newTestMemoryUnderVersions(t, 600)
+	settings := DefaultHarnessSettings()
+	settings.MemoryReadTime = 0
+	agent := &harnessAgent{harness: &Harness{settings: settings}, memory: harnessMemoryPrompt{vault: world.vaultId}}
+	says := func() string {
+		event := NewHarnessAgentEndEvent(nil, false)
+		if notStored := agent.notesNotStored(); notStored != nil {
+			event.SetField(harnessNotesNotStoredMember, notStored)
+		}
+		if notStored := event.NotesNotStored(); notStored != nil {
+			return fmt.Sprint(notStored.Id, " ", notStored.Count)
+		}
+		return ""
+	}
+	if got := says(); got != "" {
+		t.Errorf("before any note: %q", got)
+	}
+	first, second := newTestMemoryNote("use the sample file"), newTestMemoryNote("metric units")
+	agent.storeMemory(t.Context(), store, []HarnessMemoryEntry{first})
+	if got := says(); got != "memory_not_read 1" {
+		t.Errorf("over versions that weren't read: %q", got)
+	}
+	write := store.write
+	lost := errors.New("the answer was lost")
+	store.write = func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
+		if _, err := write(ctx, storage, change); err != nil {
+			return nil, err
+		}
+		return nil, lost
+	}
+	settings.MemoryReadTime = time.Minute
+	agent.storeMemory(t.Context(), store, []HarnessMemoryEntry{second})
+	if got := says(); got != "memory_unavailable 2" {
+		t.Errorf("with no answer to the write: %q", got)
+	}
+	store.write = write
+	agent.storeMemory(t.Context(), store, nil)
+	if got := says(); got != "" {
+		t.Errorf("once they are stored: %q", got)
+	}
+	if ids := testMemoryIds(readTestMemory(t, store, 0)); !slices.Equal(ids, []Id{second.Id, first.Id, old.Id}) {
+		t.Errorf("the memory: %v", ids)
+	}
+
+	disabled := true
+	if _, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: world.vaultId, Disable: &disabled}, settings); err != nil {
+		t.Fatal(err)
+	}
+	agent.storeMemory(t.Context(), store, []HarnessMemoryEntry{newTestMemoryNote("short lines")})
+	if got := says(); got != "" {
+		t.Errorf("with the memory turned off: %q", got)
 	}
 }
 

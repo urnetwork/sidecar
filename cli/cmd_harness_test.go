@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -241,6 +243,41 @@ func TestUrHarnessJsonPassesEventsRaw(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "unknown run") {
 		t.Fatal("the view's own lines reached stdout under --json")
+	}
+}
+
+// A view that ends says on stderr which notes of the run aren't in the person's memory, by the last prompt's end alone,
+// and its exit code stays as it is (decision 1189).
+func TestUrHarnessSaysWhichNotesArentStored(t *testing.T) {
+	for _, c := range []struct {
+		ends []string
+		want string
+	}{
+		{ends: []string{`"notesNotStored":{"id":"memory_not_read","count":2}`}, want: "ur: 2 notes from this run aren't saved to your memory: your memory couldn't be read to its end in time"},
+		{ends: []string{`"notesNotStored":{"id":"a_later_id","count":1}`}, want: "ur: 1 note from this run isn't saved to your memory: your memory couldn't be reached"},
+		{ends: []string{`"notesNotStored":{"id":"memory_not_read","count":2}`, `"check":"none"`}},
+	} {
+		for _, args := range [][]string{{"ur", "harness", "--json"}, {"ur", "harness", "--plain"}} {
+			fake := newTestUrHarnessDaemon()
+			daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
+			cli, _, stderr := newTestUrCli(daemon.socketPath)
+			cli.stdout = newSyncBuffer()
+			cli.stdin = strings.NewReader("hello there\n")
+			raws := []string{}
+			for i, end := range c.ends {
+				raws = append(raws, fmt.Sprintf(`{"type":"agent_end","agent":%q,"seq":%d,%s}`, fake.agent.Agent, i+1, end))
+			}
+			raws = append(raws, fmt.Sprintf(`{"type":"agent_settled","agent":%q,"seq":%d,"aborted":false,"stopReason":"ended"}`, fake.agent.Agent, len(raws)+1))
+			fake.queue(uint64(len(raws)), false, raws...)
+			fake.queue(uint64(len(raws)), true)
+			if code := cli.main(context.Background(), args); code != urExitOk {
+				t.Fatalf("%v: exit %d: %s", args, code, stderr.String())
+			}
+			lines := slices.DeleteFunc(strings.Split(stderr.String(), "\n"), func(line string) bool { return !strings.Contains(line, "your memory") })
+			if got := strings.Join(lines, "|"); got != c.want {
+				t.Errorf("%v after %v: %q", args, c.ends, got)
+			}
+		}
 	}
 }
 

@@ -304,6 +304,9 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	if end.stopReason == HarnessStopEnded && len(self.memory.saved) > 0 {
 		ended.SetField("remembered", self.memory.saved)
 	}
+	if notStored := self.notesNotStored(); notStored != nil {
+		ended.SetField(harnessNotesNotStoredMember, notStored)
+	}
 	if outcome.detail != "" {
 		ended.SetField("checkDetail", outcome.detail)
 	}
