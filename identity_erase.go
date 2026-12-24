@@ -232,6 +232,7 @@ func (self *SidecarInstance) markNetworkEraseOnce(networkId Id, allow func(docum
 			// the receipts stand until the folders they name are gone, and nothing waits for a new device or comes back
 			if retained := &document.RetainedNetworks[i]; retained.NetworkId == networkId {
 				retained.ReplacementCommitted, retained.Returning, retained.Wrap = true, false, nil
+				retained.Leaving, retained.Removing = false, false
 			}
 		}
 		return nil

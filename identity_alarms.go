@@ -199,7 +199,7 @@ func (self *Sidecar) wakeForAdmittedStartOver(authority SidecarAuthority) {
 	if self.instance == nil || networkId == nil {
 		return
 	}
-	if _, kept := self.instance.retainedStartOverNetwork(*networkId); kept && self.letInBy(authority) {
+	if self.instance.keepsForAdmission(*networkId) && self.letInBy(authority) {
 		self.wake()
 	}
 }

@@ -155,10 +155,12 @@ func (self *sidecarStateDocument) setLogged(networkIds []Id) {
 // Where the trees of old devices are kept, beside the live ones.
 const startOverTreeName = "retained-net"
 
-// The receipt of a confirmed start over, written before the old device's files move and named after the person whose they
-// are. A network has one for each start over that still stands, oldest first, and only the newest may wait for its new
-// device. The tree stays until the network's log shows the device in place admitted, or the person takes the start over
-// back (identity_start_over_back.go).
+// The receipt of a device whose files are kept beside the live ones, written before they move and named after the person
+// whose they are. A network has one for each start over that still stands, oldest first, and only the newest may wait for
+// its new device. Another kind is of a device whose keys are not lost, set aside as its person went back to an older one
+// (SetAside). The tree stays until the network's log shows the device in place admitted, where the two share a storage or
+// have none (goesWithAdmission), until the person goes back to it (identity_start_over_back.go), or removes it
+// (identity_start_over_kept.go).
 type sidecarRetainedNetwork struct {
 	NetworkId            Id    `json:"network_id"`
 	OldSidecarId         Id    `json:"old_sidecar_id"`
@@ -173,6 +175,12 @@ type sidecarRetainedNetwork struct {
 	// the U in use, sealed as in its own file. From here no key is needed to finish.
 	Returning bool   `json:"returning,omitempty"`
 	Wrap      []byte `json:"wrap,omitempty"`
+	// The device had its keys as its person went back to an older one, so nothing but that person's act takes them.
+	SetAside bool `json:"set_aside,omitempty"`
+	// SetAside's files are still in the live tree, or on their way out of it, for the device that is Returning.
+	Leaving bool `json:"leaving,omitempty"`
+	// Its person had it removed. Its files go, then its storage, then this.
+	Removing bool `json:"removing,omitempty"`
 }
 
 // The retained path depends only on the network and old device ids. Store always addresses the live tree.
@@ -182,13 +190,30 @@ func (self sidecarRetainedNetwork) path() string {
 
 // Whether the receipt reads as one this format writes, apart from the others.
 func (self sidecarRetainedNetwork) valid() bool {
-	if self.NetworkId == (Id{}) || self.OldSidecarId == (Id{}) || self.Returning != (len(self.Wrap) != 0) {
+	if self.NetworkId == (Id{}) || self.OldSidecarId == (Id{}) || self.Returning != (len(self.Wrap) != 0) ||
+		self.Returning && self.Removing || self.Leaving && !self.SetAside {
+		return false
+	}
+	if self.SetAside && (!self.ReplacementCommitted || !self.Record.valid()) {
 		return false
 	}
 	if self.Record == (SidecarNetworkRecord{}) {
 		return true
 	}
 	return self.Record.valid() && self.Record.NetworkId == self.NetworkId && self.Record.SidecarId == self.OldSidecarId
+}
+
+// Whether its files are at path and stay there: nothing brings them there or away.
+func (self sidecarRetainedNetwork) rests() bool {
+	return !self.Returning && !self.Leaving && !self.Removing
+}
+
+// Whether what is kept goes once the network's log shows the device of record, the one in place, admitted: only what a
+// lost device left that had no storage of its own. A storage beside that device's stays with its keys until the person
+// decides (owner decision 1245), and so does a device they set aside.
+func (self sidecarRetainedNetwork) goesWithAdmission(record SidecarNetworkRecord) bool {
+	return self.NetworkId == record.NetworkId && self.OldSidecarId != record.SidecarId && self.rests() && !self.SetAside &&
+		self.Record.StorePlaceId == record.StorePlaceId
 }
 
 // A copy sharing nothing a later edit changes.
@@ -236,6 +261,22 @@ func (self *sidecarStateDocument) retainedDeviceIds(networkId Id) []Id {
 		}
 	}
 	return oldSidecarIds
+}
+
+// The devices that start overs of networkId replaced, oldest first, without those their person only set aside.
+func (self *sidecarStateDocument) lostDevices(networkId Id) []sidecarRetainedNetwork {
+	return slices.DeleteFunc(slices.Clone(self.RetainedNetworks), func(retained sidecarRetainedNetwork) bool {
+		return retained.NetworkId != networkId || retained.SetAside
+	})
+}
+
+// The record of the device in place in networkId.
+func (self *sidecarStateDocument) networkRecord(networkId Id) (SidecarNetworkRecord, bool) {
+	i := slices.IndexFunc(self.NetworkRecords, func(record SidecarNetworkRecord) bool { return record.NetworkId == networkId })
+	if i < 0 {
+		return SidecarNetworkRecord{}, false
+	}
+	return self.NetworkRecords[i], true
 }
 
 // The places under store/ that networkId's devices here have (storePlaceName), the device in place's first and then the old
@@ -354,6 +395,12 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 		default:
 			// the newest waits for its new device, or beside its own device's record is still moving
 			reads = newest && (!recorded || sidecarId == retained.OldSidecarId)
+		}
+		if retained.Leaving && !slices.ContainsFunc(document.RetainedNetworks, func(other sidecarRetainedNetwork) bool {
+			return other.NetworkId == retained.NetworkId && other.Returning
+		}) {
+			// it makes room for another device's files, and for nothing else
+			reads = false
 		}
 		if !reads {
 			return nil, errStateJsonFormat

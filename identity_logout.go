@@ -204,18 +204,9 @@ func (self *SidecarInstance) forgetNetworkWithLock(networkId Id) error {
 	if err := self.eraseWorkspacesWithLock(networkId); err != nil {
 		return err
 	}
-	var opened *keychain
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		opened = self.networkIdKeychains[networkId]
-		delete(self.networkIdKeychains, networkId)
-	}()
-	if opened != nil {
-		opened.close()
-	}
+	self.closeNetworkFilesWithLock(networkId)
 	// first, so a wipe that stops here still has the live keychain to go on from
-	if err := self.removeRetainedTreesWithLock(networkId); err != nil {
+	if err := self.removeRetainedTreesWithLock(func(retained sidecarRetainedNetwork) bool { return retained.NetworkId == networkId }); err != nil {
 		return err
 	}
 	if backend, ok := self.backend.(sidecarLogoutDirectoryBackend); ok {
