@@ -18,7 +18,11 @@ import (
 type inferTeeOffer struct {
 	name     string
 	provider string
-	weights  string
+	// The model's name in the catalog, without its seller or effort.
+	model   string
+	weights string
+	// The holder the signed policy names. It can rule an offer out, and never proves custody.
+	holder   string
 	label    ComputeLabel
 	custody  *inferTeeCustody
 	verified bool
@@ -82,6 +86,7 @@ func (self *inferTeeSellerChoice) equivalent(picked, candidate inferTeeOffer) bo
 	if !candidate.verified || !candidate.allowed || candidate.excluded ||
 		candidate.name == "" || candidate.provider == "" || candidate.weights == "" || candidate.weights != picked.weights ||
 		!candidate.label.Meets(ComputeLabelAp) || !candidate.label.Meets(picked.label) || candidate.label == ComputeLabelLocal ||
+		picked.holder == inferTeeCustodian && candidate.holder != inferTeeCustodian ||
 		picked.custody != nil && candidate.custody == nil || candidate.custody != nil && !self.now.Before(candidate.custody.expires) {
 		return false
 	}

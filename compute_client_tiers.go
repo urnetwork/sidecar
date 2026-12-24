@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // A person's compute actions. All use the selected network's current
 // device session and the same bounded transport as its balance.
@@ -90,7 +90,7 @@ func (self *ComputeClient) Tiers(ctx context.Context) (*ComputeTiers, error) {
 	}
 	for i, plan := range answer.Plans {
 		if plan == nil || plan.Plan != order[i] || plan.MonthNanoUsd < 0 || plan.ComputeCredits < 0 || plan.GrantNanoUsd < 0 ||
-			plan.IncludedSeats < 0 || plan.SeatMonthNanoUsd < 0 {
+			plan.IncludedSeats < 0 || plan.SeatMonthNanoUsd < 0 || plan.SeatYearNanoUsd < 0 || plan.TransferTibNanoUsd < 0 {
 			return nil, computeReplyError("GET /compute/tiers", "invalid plan or order")
 		}
 	}

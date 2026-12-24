@@ -122,6 +122,9 @@ type AclSavePlan struct {
 	Local    *AclLocalPolicy
 	Tests    *AclPolicyTestReport
 	Preview  *AclSavePreview
+	// The records of the current head this save leaves out, their signers not ones who may sign them; the preview reads
+	// the head without them, as the save does (config_records_in_force.go).
+	LeftOut []*ConfigLeftOutRecord
 	// The host can verify the current ref but has no config writer on which to commit this preview.
 	PreviewOnly bool
 	// SHA-256 over the base's ACL files, the planned policy and resolve rows, and the effective changes shown.
@@ -139,6 +142,8 @@ type AclSavePreview struct {
 	// The rules and requests rules added and removed, by id.
 	RulesAdded   []Id
 	RulesRemoved []Id
+	// What a changed programs.share does to the programs already shared (ProgramsShareChange), "" for none.
+	ProgramsShare string
 }
 
 // One repo's readers before and after.
@@ -599,9 +604,11 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 		Resolutions []AclSaveResolution
 		Added       int
 		Removed     int
+		// absent from a save that changes no programs.share, whose digest stays as it was
+		ProgramsShare string `json:",omitempty"`
 	}{
 		Readers: preview.Readers, Unseated: preview.Unseated, Resolutions: preview.Resolutions,
-		Added: len(preview.RulesAdded), Removed: len(preview.RulesRemoved),
+		Added: len(preview.RulesAdded), Removed: len(preview.RulesRemoved), ProgramsShare: preview.ProgramsShare,
 	})
 	if err != nil {
 		return [sha256.Size]byte{}, err
@@ -611,7 +618,7 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 }
 
 // The preview: readers before and after each repo, unseatable repos, resolve rows new or changed, rules added and
-// removed.
+// removed, and what a changed programs.share does.
 func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve *protocol.ConfigResolution, resolve *protocol.ConfigResolution) (*AclSavePreview, error) {
 	preview := &AclSavePreview{}
 	before, err := input.State.Acl()
@@ -622,6 +629,7 @@ func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve
 	if err != nil {
 		return nil, err
 	}
+	preview.ProgramsShare = ProgramsShareChange(ProgramsShareOfRows(before.ComputeRows()), ProgramsShareOfRows(rows.GetComputeRows()))
 	repoIds := map[Id]bool{}
 	for _, repos := range [][]*protocol.AclRepo{before.Rows().GetRepos(), rows.GetRepos()} {
 		for _, repo := range repos {
@@ -783,6 +791,10 @@ type AclLogEntry struct {
 	// The records of heads pushed since the entry before that this device's writer left out, their signers not ones who
 	// may sign them (config_records_in_force.go); nil for none, and on every other device. Sidecar.AclLog's alone.
 	LeftOut []*ConfigLeftOutRecord
+	// The statements this device could judge by the base's rows alone, where they don't agree with the log it replayed
+	// (config_records_evidence.go); nil for none, and on every device that followed the log past them. Sidecar.AclLog's
+	// alone.
+	Decided []*ConfigBaseDecided
 }
 
 // The heads the state's log keeps the bases of, oldest first: the change audit over the log's retained window.
@@ -876,7 +888,16 @@ func (self *Sidecar) aclSaveContext(ctx context.Context, allowPreviewOnly bool) 
 		(tip.Version == base.GetConfigVersion() && !bytes.Equal(tip.Chain[:], base.GetConfigHeadSha256())) {
 		return nil, nil, nil, ErrConfigHeadMismatch
 	}
-	return writer, state, tip, nil
+	// what the save starts from (ConfigWriter.plan), so a preview reads the settings in force
+	refused, err := configHeadRecordsRefused(state, tip.Head)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	inForce := *tip
+	if inForce.Head, inForce.leftOut, err = configHeadInForce(ctx, client.args.Heads, state, tip.Head, tip.Version, refused); err != nil {
+		return nil, nil, nil, err
+	}
+	return writer, state, &inForce, nil
 }
 
 // A save's plan on this device's config writer, for `ur acl push`'s preview. Reading only; any origin may ask.
@@ -904,8 +925,11 @@ func (self *Sidecar) aclPlanAtRef(ctx context.Context, source []byte, subjects *
 	encoded := binary.BigEndian.AppendUint64([]byte("urnetwork-sidecar-v1/acl-save-exact-head\x00"), tip.Version)
 	encoded = append(encoded, tip.Chain[:]...)
 	encoded = append(encoded, plan.Digest[:]...)
+	for _, record := range tip.leftOut {
+		encoded = append(append(encoded, record.Record...), record.SignerId.Bytes()...)
+	}
 	plan.Digest = sha256.Sum256(encoded)
-	plan.PreviewOnly, plan.ref = writer == nil, tip
+	plan.PreviewOnly, plan.ref, plan.LeftOut = writer == nil, tip, tip.leftOut
 	return writer, plan, nil
 }
 
@@ -1007,6 +1031,18 @@ func (self *Sidecar) AclLog() ([]AclLogEntry, error) {
 			})
 			if named || 0 < i && i < len(entries) {
 				entries[i].LeftOut = append(entries[i].LeftOut, record)
+			}
+		}
+		for _, decided := range authority.client.BaseDecided() {
+			// the base's own entry, or the one before it that first named the same head
+			i, named := slices.BinarySearchFunc(entries, decided.BaseN, func(entry AclLogEntry, n uint64) int {
+				return cmp.Compare(entry.N, n)
+			})
+			if !named && 0 < i {
+				i -= 1
+			}
+			if i < len(entries) {
+				entries[i].Decided = append(entries[i].Decided, decided)
 			}
 		}
 	}

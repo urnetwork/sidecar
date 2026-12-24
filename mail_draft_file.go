@@ -348,6 +348,25 @@ func mailSendWriteFiles(out io.Writer, boundary string, files []*MailDraftFile, 
 	return err
 }
 
+// Opens a file attached to a draft, as mailSendWriteFiles reads it.
+func (self *MailClient) draftFileOpener(draftId Id) func(file *MailDraftFile) (io.ReadCloser, error) {
+	return func(file *MailDraftFile) (io.ReadCloser, error) {
+		return self.store.Open(mailDraftFileName(draftId, file.Id))
+	}
+}
+
+// Whether every file args names is on this device with the bytes args names it by, read as the send will read it: a
+// person is not asked to approve a message that could not go.
+func (self *MailClient) checkDraftFiles(args *MailSendArgs) error {
+	if len(args.Files) == 0 {
+		return nil
+	}
+	if !self.draftSettings().filesValid(args.DraftId, args.Files) {
+		return fmt.Errorf("%w: files out of shape", ErrMailSendInvalid)
+	}
+	return mailSendWriteFiles(io.Discard, "", args.Files, self.draftFileOpener(args.DraftId))
+}
+
 // Breaks base64 into lines of 76 characters.
 type mailSendLineWriter struct {
 	out    io.Writer
@@ -380,31 +399,4 @@ func (self *mailSendLineWriter) end() error {
 	self.column = 0
 	_, err := io.WriteString(self.out, "\r\n")
 	return err
-}
-
-// The most bytes of the names an approver is shown, half of the preview.
-const mailSendPreviewFilesMaxByteCount = 1024
-
-// The preview's line for a message's files, before its text so no text can push it out: how many, how large together,
-// and their names.
-func mailSendPreviewFiles(files []*MailDraftFile) string {
-	if len(files) == 0 {
-		return ""
-	}
-	byteCount := int64(0)
-	for _, file := range files {
-		byteCount += file.ByteCount
-	}
-	line := fmt.Sprintf("Files: %d, %d bytes: ", len(files), byteCount)
-	for index, file := range files {
-		name := file.Name
-		if index != 0 {
-			name = ", " + name
-		}
-		if mailSendPreviewFilesMaxByteCount < len(line)+len(name) {
-			return line + fmt.Sprintf(" and %d more\n", len(files)-index)
-		}
-		line += name
-	}
-	return line + "\n"
 }

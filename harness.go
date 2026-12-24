@@ -41,6 +41,8 @@ var (
 	ErrHarnessJournalUnavailable = errors.New("no context journal is wired, so no call is sent")
 	// The agent is running: Prompt is refused; use Steer or FollowUp.
 	ErrHarnessAgentRunning = errors.New("the agent is running: steer or follow up instead")
+	// The agent was stopped and its run hasn't ended yet: a steer and a follow-up are refused too. An ErrHarnessAgentRunning.
+	ErrHarnessAgentStopping error = harnessAgentStopping{}
 	// The agent was closed.
 	ErrHarnessAgentClosed = errors.New("the agent is closed")
 	// The agent has had no prompt, so it has no run, and no run card.
@@ -264,8 +266,12 @@ type HarnessArgs struct {
 	Tools map[string]*HarnessToolSpec
 	// The turn hooks; nil takes every registered hook.
 	TurnHooks map[string]HarnessTurnHook
-	// Where local agents' workspaces are made: the OS temp directory on desktops, the app's cache directory on phones
-	// (HarnessHost); empty for the OS temp directory.
+	// Where the device keeps local agents' workspaces, in the instance's state: work in one that isn't saved goes only by
+	// an act of the person's (owner decisions 1169, 1177), and a system empties its temp and cache directories by itself.
+	// Empty where the instance has no directory of its own, as in a test.
+	WorkspaceState string
+	// Where workspaces are made without WorkspaceState and with no directory of an app's (HarnessHost); empty for the OS
+	// temp directory.
 	WorkspaceParent string
 	// The workspace cap; 0 takes the settings' desktop cap.
 	WorkspaceByteCount int64
@@ -486,8 +492,13 @@ type Harness struct {
 	firstPassWake func()
 	deadlineZone  *time.Location
 	durations     harnessDurationHistory
+	// A tuning's own Harness alone: the fields on trial, laid over the release's as a person's row would be
+	// (harness_trial.go). Set before its first run.
+	trialSettings *HarnessTunedSettings
 	// Shared claims are installed on every Sidecar before activation.
-	sessionClaims   *harnessSessionClaims
+	sessionClaims *harnessSessionClaims
+	// what a Harness without them is told of a session, nil for nothing (sessionAvailable)
+	available       harnessSessionAvailable
 	cacheBursts     harnessCacheBursts
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
@@ -506,6 +517,7 @@ type Harness struct {
 	foreground      HarnessForeground
 	tools           *HarnessToolRegistry
 	turnHooks       []HarnessTurnHook
+	workspaceState  string
 	workspaceParent string
 	workspaceCap    int64
 	observer        func(agentId Id, event *HarnessEvent)
@@ -533,6 +545,8 @@ type Harness struct {
 	container HarnessContainer
 	// the app's host, nil for none (harness_host.go)
 	host atomic.Pointer[harnessHostSlot]
+	// what stays of sessions whose work isn't saved (harness_kept.go)
+	kept harnessKept
 	// closed when the app first sets its host
 	hostSet  chan struct{}
 	hostOnce sync.Once
@@ -609,6 +623,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		budgetRaiser:    args.BudgetRaiser,
 		runBudgets:      args.RunBudgets,
 		foreground:      args.Foreground,
+		workspaceState:  args.WorkspaceState,
 		workspaceParent: workspaceParent,
 		workspaceCap:    workspaceCap,
 		observer:        args.Observer,
@@ -713,7 +728,7 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 // The harness alone owns delivery reviews, questions, waits and parked calls.
 func harnessOwnsRunEvent(event *HarnessEvent) bool {
 	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventReview || event.Type == HarnessEventWait ||
-		event.Type == HarnessEventHosts || event.Type == HarnessEventSkeleton || event.Type == HarnessEventPlanCut || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
+		event.Type == HarnessEventHosts || event.Type == HarnessEventSkeleton || event.Type == HarnessEventPlanCut || event.Type == HarnessEventProviderOnce || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
 		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
 }
 
@@ -874,9 +889,18 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.kept.close()
 	if self.leftNetwork() {
 		self.sweepWorkspaces(context.Background())
 	}
 	self.tokens.close()
 	self.subscribers.close()
 }
+
+type harnessAgentStopping struct{}
+
+func (harnessAgentStopping) Error() string {
+	return "the agent is stopping: send it again in a moment"
+}
+
+func (harnessAgentStopping) Unwrap() error { return ErrHarnessAgentRunning }

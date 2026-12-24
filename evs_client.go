@@ -158,6 +158,10 @@ type EvsClientArgs struct {
 	QueueChanged   func()
 	QueueFirst     func(ctx context.Context) error
 	RegisterStatus func(name string, source StorageStatusSource) func()
+	// The cache cap in force on this device now, 0 for none (Sidecar.storageCacheCap): the person's choice, else the
+	// storage settings'. The client starts at it and takes it again when it changes (evs_mirror_cache.go's cap row). Nil
+	// keeps EvsSettings.CacheByteCount.
+	CacheCap func() (int64, error)
 }
 
 // A repo CreateRepo made, as EvsClientArgs.RepoCreated takes it.
@@ -188,6 +192,8 @@ type EvsClient struct {
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache
 	hintedVersions map[evsRefKey]uint64
+	// each repo's erasures this device runs or may finish that aren't done, as last raised (state_search_delete.go)
+	standingErasures map[Id]map[Id]*SidecarErasure
 	// the notices received that a ref may have moved, under their own lock (evs_hint.go)
 	notices *evsNoticeCounts
 	// each ref's epoch state as the last verified head gave it, and the listings, alarms and waits beside it
@@ -216,6 +222,8 @@ type EvsClient struct {
 	writeHook EvsWritePlanHook
 	// what reads do once and share (evs_read_shared.go), nil where each works alone
 	sharing evsReadSharing
+	// the cap the cache starts at when it is first used (evs_mirror_cache.go), set once by NewEvsClient
+	cacheCapByteCount int64
 	// a guard every plan passes after the inbox refusal (evs_plan.go's SetWriteGuard), nil for none
 	writeGuard EvsWriteGuard
 	// whether the network is in §19.11's format2 gate, from the composition's core state (evs_format_client.go); nil
@@ -296,6 +304,16 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			Url: args.EvsUrl, Transport: args.Transport, Token: args.ServiceToken, ForgetToken: args.ForgetServiceToken,
 			PeerAuthenticated: args.PeerAuthenticated, observeStoreMove: args.observeStoreMove,
 		})
+	}
+	self.cacheCapByteCount = args.Settings.CacheByteCount
+	if args.CacheCap != nil {
+		byteCount, err := args.CacheCap()
+		if err != nil {
+			// nothing goes for a cap nobody could read, until it is read (followCacheCap)
+			self.log.Warningf("[evs]the cache's cap: %v", err)
+			byteCount = 0
+		}
+		self.cacheCapByteCount = byteCount
 	}
 	self.verifier = newEvsVerifier(self)
 	self.subscriber = newEvsSubscriber(self)

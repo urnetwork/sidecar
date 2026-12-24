@@ -34,6 +34,9 @@ type harnessDaemonRemote struct {
 	askLink func() harnessLinkAsk
 	// where this device's end of a link is written
 	linkRecord func(*Sidecar) (RecordWriter, error)
+	// the hosted network whose lost keys alone keep a call's caller from being told from an agent, nil for none and where
+	// nobody can say
+	lostNetwork func(context.Context, *DaemonCall) *Id
 }
 
 // Preserve the existing cross-network ancestry check on every request,
@@ -53,6 +56,17 @@ func (self *harnessDaemonRemote) admitted(ctx context.Context, call *DaemonCall)
 	}
 	enrolled := call.Sidecar.NetworkId()
 	return enrolled != nil && *enrolled == call.NetworkId
+}
+
+// The refusal of a call that was not admitted. While a hosted network has lost its keys nobody can tell its sessions from
+// the person's programs, so the person's own app is refused too, and reads why. A caller that a network knows as an
+// agent's does not.
+func (self *harnessDaemonRemote) notAdmitted(ctx context.Context, call *DaemonCall) error {
+	if self.lostNetwork == nil || call == nil || call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.Hello.fromContainer ||
+		self.lostNetwork(ctx, call) == nil {
+		return ErrHarnessPersonOnly
+	}
+	return &HarnessLinkRefusal{Reason: HarnessLinkUnlockKeysLost}
 }
 
 // Only the authenticated reader's session lifetime owns this table entry.
@@ -87,7 +101,7 @@ func (self *harnessDaemonRemote) control(call *DaemonCall) *HarnessRemoteControl
 // requests can cross this boundary.
 func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (any, error) {
 	if !self.admitted(ctx, call) {
-		return nil, ErrHarnessPersonOnly
+		return nil, self.notAdmitted(ctx, call)
 	}
 	params := &HarnessRemoteParams{}
 	if !harnessRemoteBody(call.Params, params) || params.Network != call.Network {

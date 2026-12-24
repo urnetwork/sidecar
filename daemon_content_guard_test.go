@@ -197,6 +197,33 @@ func TestContentGuardTaintsBeforeAnUntrustedByte(t *testing.T) {
 	}
 }
 
+// An agent's program that its harness no longer stands above, known by the mark alone, gets untrusted content where the
+// runs of any hosted network name it, and nothing where none does: then nobody can say whose run to taint.
+func TestContentGuardOnAMarkWithoutARun(t *testing.T) {
+	world := newTestContentWorld(t)
+	kinds := map[Id]protocol.RepoKind{world.repoId: protocol.RepoKind_REPO_KIND_GENERAL}
+	repo := world.reader(t, evsTestId("another device")).client.Repo(world.repoId)
+	for _, known := range []bool{false, true} {
+		first, second := &testContentRuns{under: true, unknown: true}, &testContentRuns{under: true, unknown: !known, tainted: true}
+		guard := newTestContentGuard(nil, kinds)
+		guard.sidecars = func() []daemonContentRuns { return []daemonContentRuns{first, second} }
+		guard.ancestorsOf = func(ctx context.Context, pid int) ([]runProcess, error) {
+			return []runProcess{{processId: pid, startMillis: 1}}, ErrProcessAgentUntold
+		}
+		if tainted, limitedUse := guard.runsProvenance(t.Context()); !tainted || limitedUse {
+			t.Errorf("a run known %t: its push says tainted %t, limited use %t", known, tainted, limitedUse)
+		}
+		out := &bytes.Buffer{}
+		_, err := repo.ReadHead(withEvsContentGuard(t.Context(), guard), &EvsReadArgs{Path: "src/a.go"}, out)
+		if known && (err != nil || out.Len() == 0 || second.taints != 1) {
+			t.Errorf("a run the second network knows: %d bytes, %d taints, %v", out.Len(), second.taints, err)
+		}
+		if !known && (!errors.Is(err, errDaemonContentUntold) || out.Len() != 0 || first.taints+second.taints != 0) {
+			t.Errorf("a run nobody knows: %d bytes, %d taints, %v", out.Len(), first.taints+second.taints, err)
+		}
+	}
+}
+
 // Runs are tainted and marked by the programs that stood above the caller at the first judgement, though the caller has
 // ended and its call with it, and another process's run under the same pid is left alone.
 func TestContentGuardTaintsTheRunOfACallerThatIsGone(t *testing.T) {
@@ -882,9 +909,17 @@ func TestContentGuardWhileANetworksKeysAreLost(t *testing.T) {
 
 // A daemon that hosts no network, as the one the first network is started or recovered on, knows an agent's shell by its
 // harness's program above it or by the mark that the harness gave it: every method that is the person's alone, each that
-// takes a confirmation among them, is refused to it before its handler runs, and the person in their own terminal
-// reaches each. A program of a harness that isn't listed and gives no mark passes.
+// takes a confirmation among them but those of daemonAgentConfirms, is refused to it before its handler runs, and the
+// person in their own terminal reaches each. A program of a harness that isn't listed and gives no mark passes. A network
+// that has no store keeps no runs either, and changes none of it.
 func TestContentGuardWithNoNetworkHosted(t *testing.T) {
+	for _, storeless := range []bool{false, true} {
+		testContentGuardByMarks(t, storeless)
+	}
+}
+
+func testContentGuardByMarks(t *testing.T, storeless bool) {
+	t.Helper()
 	table := &testMarkTable{testProcessTable: testProcessTable{}, marks: map[int]string{20: "", 40: "", 50: "", 70: "", 80: "CLAUDE_CODE_CHILD_SESSION"}}
 	table.add(10, 1, 100, "zsh")
 	table.add(20, 10, 200, "claude")
@@ -896,6 +931,11 @@ func TestContentGuardWithNoNetworkHosted(t *testing.T) {
 	table.add(80, 60, 800, "ur")
 	daemon := newDispatchTestDaemon(t)
 	daemon.settings.Ingest.Processes = table
+	if storeless {
+		if err := daemon.AddSidecar(NewId(), &Sidecar{}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ran := map[string]int{}
 	names := []string{}
 	for name, rule := range daemonMethodRules {
@@ -915,9 +955,18 @@ func TestContentGuardWithNoNetworkHosted(t *testing.T) {
 	}
 	for _, name := range names {
 		line := `{"jsonrpc":"2.0","id":1,"method":"` + name + `","ur_confirmed":true}`
-		for _, pid := range []int{40, 20, 80, 0, 999} {
-			if response := dispatchTestFrom(daemon, DaemonModeControl, line, pid); response.Error == nil || !strings.HasPrefix(response.Error.Message, ErrDaemonMethodPersonOnly.Error()) || ran[name] != 0 {
-				t.Fatalf("%s from process %d: %v, ran %d times", name, pid, response.Error, ran[name])
+		agents := []int{40, 20, 80, 0, 999}
+		// how often an agent's confirmed call reaches the handler, which judges it itself: never, but for daemonAgentConfirms
+		reached := 0
+		for _, pid := range agents {
+			response := dispatchTestFrom(daemon, DaemonModeControl, line, pid)
+			if daemonAgentConfirms[name] != "" {
+				reached += 1
+			} else if response.Error == nil || !strings.HasPrefix(response.Error.Message, ErrDaemonMethodPersonOnly.Error()) {
+				t.Fatalf("%s from process %d: %v", name, pid, response.Error)
+			}
+			if ran[name] != reached {
+				t.Fatalf("%s from process %d ran %d times, want %d", name, pid, ran[name], reached)
 			}
 		}
 		for _, pid := range []int{50, 70} {
@@ -925,7 +974,7 @@ func TestContentGuardWithNoNetworkHosted(t *testing.T) {
 				t.Fatalf("%s from process %d: %v", name, pid, response.Error)
 			}
 		}
-		if ran[name] != 2 {
+		if ran[name] != reached+2 {
 			t.Errorf("%s ran %d times", name, ran[name])
 		}
 	}
@@ -1058,6 +1107,42 @@ func TestAnAgentsShellConfirmsNothing(t *testing.T) {
 	for name, why := range daemonAgentConfirms {
 		if rule, ruled := DaemonMethodRuleOf(name); why == "" || !ruled || !rule.Confirms() {
 			t.Errorf("%s is no Confirm method an agent may call for a reason", name)
+		}
+	}
+}
+
+// TUNE-15. A tuning is the person's to start, to pay for, to take over, to send and to forget: a call from below an
+// agent's harness is refused although it says that it is confirmed. Reading one is open to an agent.
+func TestAnAgentsShellTunesNothing(t *testing.T) {
+	runs := &testContentRuns{}
+	daemon := newTestRuledDaemon(t, runs)
+	ran := map[string]int{}
+	acts := []string{"tune.start", "tune.stop", "tune.go", "tune.use", "tune.back", "tune.send", "tune.forget"}
+	reads := []string{"tune.models", "tune.estimate", "tune.status", "tune.file"}
+	for _, name := range slices.Concat(acts, reads) {
+		if err := daemon.RegisterMethod(&DaemonMethod{Name: name, Confirm: slices.Contains(acts, name), Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			ran[name] += 1
+			return true, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(name string, confirmed bool, pid int) *daemonRpcResponse {
+		return dispatchTestFrom(daemon, DaemonModeControl, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"ur_confirmed":%t}`, name, confirmed), pid)
+	}
+	for _, name := range acts {
+		runs.under = false
+		if response := call(name, true, 4242); response.Error != nil || ran[name] != 1 {
+			t.Errorf("a person's confirmed %s: %+v, ran %d times", name, response.Error, ran[name])
+		}
+		runs.under = true
+		if response := call(name, true, 4242); response.Error == nil || response.Error.Message != ErrDaemonMethodPersonOnly.Error() || ran[name] != 1 {
+			t.Errorf("an agent's confirmed %s: %+v, ran %d times", name, response.Error, ran[name])
+		}
+	}
+	for _, name := range reads {
+		if response := call(name, false, 4242); response.Error != nil || ran[name] != 1 {
+			t.Errorf("an agent's %s: %+v, ran %d times", name, response.Error, ran[name])
 		}
 	}
 }

@@ -32,7 +32,7 @@ const (
 
 // The format of what a daemon keeps in <state>. A release that writes there what the one before it cannot read raises it;
 // a new field of sidecar.json is such a change (state_json_test.go holds the list).
-const urDaemonStateFormat = 1
+const urDaemonStateFormat = 2
 
 // A release as ur.io and the archives name it: a binary carries a + before its code, and they a -.
 func urReleaseName(version string) string {
@@ -44,6 +44,25 @@ func urReleaseOlder(a string, b string) bool {
 	aVersion, aErr := parseUrUpdateVersion(urReleaseName(a))
 	bVersion, bErr := parseUrUpdateVersion(urReleaseName(b))
 	return aErr == nil && bErr == nil && aVersion.compare(bVersion) < 0
+}
+
+// What ur says where the URnetwork app runs the instance's daemon in its own process and is of another release: only one
+// release can use the instance's state at a time.
+func urAppOtherReleaseText(appVersion string, version string) string {
+	named := func(version string) string {
+		if version == "" {
+			return "a build from source"
+		}
+		return urReleaseName(version)
+	}
+	text := fmt.Sprintf("The URnetwork app runs ur %s on this computer, and this ur is %s. ", named(appVersion), named(version))
+	switch {
+	case urReleaseOlder(version, appVersion):
+		return text + "Update this ur: ur update"
+	case urReleaseOlder(appVersion, version):
+		return text + "Update the app, or quit it and run ur again."
+	}
+	return text + "They work together only as the same release. Quit the app and run ur again."
 }
 
 // The release that last ran an instance's daemon.

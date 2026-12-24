@@ -106,7 +106,7 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	replica := &MemberReplica{ctx: runCtx, hostCtx: ctx, cancel: cancel, running: self, identity: *identity,
-		trustFirstUse: browserSignIn || self.Paired(), pageConfigWrites: pageConfigWrites}
+		trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites}
 	if join != nil {
 		replica.presence = join.presence
 	}

@@ -44,22 +44,22 @@ func (self *Sidecar) reconcileOpen() {
 		// committed network record and receipt can make it this Sidecar's identity.
 		self.stopGeneration()
 		if self.instance.startOverPending(*networkId) {
-			self.clearLostIdentity()
-			self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled})
+			self.leaveForStartOver()
 		} else {
 			self.wake()
 		}
 		return
 	}
-	if err := self.instance.finishRetainedStartOver(*networkId); err != nil {
+	if err := self.instance.settleStartOver(*networkId); err != nil {
 		if errors.Is(err, ErrSidecarStoreLocked) {
 			self.stopGeneration()
-			self.enterLocked()
+			self.enterLockedWithInstance()
 		} else {
 			self.lockFailedKeychain(err)
 		}
 		return
 	}
+	self.dropAdmittedStartOver(*networkId)
 	runGeneration := true
 	if foreground != nil {
 		running := self.runningGeneration()
@@ -128,7 +128,7 @@ func (self *Sidecar) reconcileOpen() {
 	case errors.Is(err, ErrSidecarStoreLocked):
 		// the instance locked under us, which wakes the loop again
 		self.stopGeneration()
-		self.enterLocked()
+		self.enterLockedWithInstance()
 		return
 	default:
 		self.lockFailedKeychain(err)
@@ -262,7 +262,7 @@ func (self *Sidecar) connectIdentityFailed(err error, observedRecord *SidecarNet
 	switch {
 	case errors.Is(err, ErrSidecarStoreLocked):
 		self.stopGeneration()
-		self.enterLocked()
+		self.enterLockedWithInstance()
 	case errors.Is(err, ErrSidecarKeystoreLost):
 		self.stopGeneration()
 		self.leaveForLostNetwork(observedRecord)

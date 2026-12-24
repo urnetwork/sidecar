@@ -30,11 +30,17 @@ func TestScheduledLocalDaemonRegistration(t *testing.T) {
 	if _, err := device.FollowConfig(nil); err != nil {
 		t.Fatal(err)
 	}
+	if device.RunsProgramSchedules() {
+		t.Fatal("runs schedules that no daemon hosts")
+	}
 	remove, err := daemon.HostLocalProgramSchedules(network)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer remove()
+	if !device.RunsProgramSchedules() {
+		t.Fatal("does not say that it runs its schedules")
+	}
 	if duplicate, err := daemon.HostLocalProgramSchedules(network); err == nil || duplicate != nil {
 		t.Fatal("two schedule hosts")
 	}
@@ -48,5 +54,9 @@ func TestScheduledLocalDaemonRegistration(t *testing.T) {
 		Agent: agent.Name, Model: agent.Model, Label: agent.Label}
 	if err := device.localProgramScheduleHost().CheckModel(run.bind(t.Context()), model); !errors.Is(err, ErrProgramScheduleRefused) {
 		t.Fatal("accepted a claim without the current runner", err)
+	}
+	remove()
+	if device.RunsProgramSchedules() {
+		t.Fatal("runs schedules after its host is gone")
 	}
 }

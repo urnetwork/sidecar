@@ -46,7 +46,8 @@ type DaemonCall struct {
 	daemon *Daemon
 	// The session's hello.
 	Hello *DaemonHello
-	// The request's params, as sent.
+	// The request's params, as sent. They are cleared as the handler ends, so what keeps them takes a copy
+	// (DaemonSettings.EndedParamsFill).
 	Params json.RawMessage
 	// The network argument as sent, for a Network method.
 	Network string
@@ -219,6 +220,12 @@ func daemonCallNetwork(params json.RawMessage) string {
 	return withNetwork.Network
 }
 
+func (self *Daemon) endParams(params json.RawMessage) {
+	for i := range params {
+		params[i] = self.settings.EndedParamsFill
+	}
+}
+
 // The response to one request line of a session, or nil for a notification, which has no id and gets no answer. run
 // runs the method's handler under the request bound, which the session gives.
 func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handler func(ctx context.Context) (any, error)) (any, error, bool)) *daemonRpcResponse {
@@ -227,6 +234,13 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if err := json.Unmarshal(line, request); err != nil {
 		return &daemonRpcResponse{JsonRpc: "2.0", Id: json.RawMessage("null"), Error: &DaemonRpcError{Code: daemonRpcParseError, Message: "parse error"}}
 	}
+	// the params are a copy of the line's, and go as the line does: with the handler's end, or here where none ran
+	handled := false
+	defer func() {
+		if !handled {
+			self.endParams(request.Params)
+		}
+	}()
 	id := request.Id
 	answer := func(code int, message string) *daemonRpcResponse {
 		if id == nil {
@@ -275,8 +289,10 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return answer(daemonRpcInvalidParams, err.Error())
 	}
 	call.Agent = agent
+	handled = true
 	var sign *agentSign
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
+		defer self.endParams(call.Params)
 		peerCtx := withDaemonPeer(ctx, hello)
 		// also of a call that is refused before its handler
 		defer func() { sign = notedAgentSign(peerCtx) }()
@@ -284,13 +300,15 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		if err != nil {
 			return nil, err
 		}
+		ctx, end := withStatementCall(ctx, call.statementOrigin(ctx, method.Name))
+		defer end()
 		return method.Handler(ctx, call)
 	})
 	if timedOut {
 		return answer(DaemonRpcTimeout, "the call timed out")
 	}
 	if err != nil {
-		response := answer(DaemonRpcFailed, err.Error())
+		response := answer(daemonFailureCode(err), err.Error())
 		if response != nil {
 			failure := err
 			if call.Sidecar != nil {
@@ -322,4 +340,27 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return nil
 	}
 	return &daemonRpcResponse{JsonRpc: "2.0", Id: id, Result: encoded}
+}
+
+// A handler's refusal with the code an app tells it by.
+type daemonRefusal struct {
+	code int
+	err  error
+}
+
+func (self *daemonRefusal) Error() string {
+	return self.err.Error()
+}
+
+func (self *daemonRefusal) Unwrap() error {
+	return self.err
+}
+
+// The code a handler's error answers: its own, or DaemonRpcFailed.
+func daemonFailureCode(err error) int {
+	var refusal *daemonRefusal
+	if errors.As(err, &refusal) {
+		return refusal.code
+	}
+	return DaemonRpcFailed
 }

@@ -19,7 +19,7 @@ else
 modules := . ../cli $(patsubst %/go.mod,%,$(wildcard ../smtpproof/v*/go.mod)) ../mlsinterop
 endif
 
-.PHONY: check leaktest size page-leg-spike ios-extension-leg index-vectors proto metadata stack-test
+.PHONY: check leaktest size page-leg-spike ios-extension-leg index-vectors go-apps-toolchain go-apps-test proto metadata stack-test
 
 # Every module's tests, then again under sidecar_testhooks, then §4.7's rules in check/. -count=1
 # throughout: go test caches on what a test opens, and not on what a go list it runs reads, so a
@@ -76,6 +76,21 @@ ios-extension-leg:
 # x/text one among them, are check/'s, and go test runs the vectors under every runtime on this host.
 index-vectors:
 	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_legs -run '^(TestIndexVectorLegsCoverEveryTarget|TestIndexVectorsOnEveryLeg)$$' ./sidecartest/legs
+
+# What apps build Go apps with (DESIGN-COMPUTE §58.3, §58.10): Go's compiler and linker as one program, natively for
+# GO_APPS_NATIVE's desktops and as wasm, with the standard library, in the new folder GO_APPS_TOOLCHAIN. gotoolchain
+# holds what it made to cmd/gotoolchain/toolchain.sum. The library has ur/, the package that Go apps call sidecar with.
+GO_APPS_TOOLCHAIN ?= $(CURDIR)/build/go-apps
+GO_APPS_NATIVE ?= $(shell $(GO) env GOHOSTOS)/$(shell $(GO) env GOHOSTARCH)
+
+go-apps-toolchain:
+	$(GO) run ./cmd/gotoolchain build -native "$(GO_APPS_NATIVE)" -bridge ur -out "$(GO_APPS_TOOLCHAIN)"
+
+# goapp's tests with that toolchain: the native and the wasm compiler give the same file (WASM-3), and Go apps run,
+# wait and end as in Go (WASM-10). They need node 22, whose wasi module stands in for a web view's host, and minutes of
+# compiling, so make check leaves them out.
+go-apps-test: go-apps-toolchain
+	GO_APPS_TOOLCHAIN="$(GO_APPS_TOOLCHAIN)" $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_go_toolchain ./goapp
 
 proto:
 	$(MAKE) -C protocol GO="$(GO)"

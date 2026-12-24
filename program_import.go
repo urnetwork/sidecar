@@ -397,7 +397,7 @@ func (self *ProgramImport) Import(ctx context.Context, reviewId string, choices 
 	if err := programPlanSelections(program, nil, RecordSourceApprover, selected); err != nil {
 		return nil, err
 	}
-	ref, err := self.sources.put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, PlanModels: selected})
+	ref, err := self.sources.put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, PlanModels: selected, save: HarnessSaveProgram})
 	if err != nil {
 		return nil, err
 	}

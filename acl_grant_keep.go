@@ -53,6 +53,10 @@ import (
 // uncertain, never not_done, and the same call made again completes it.
 var ErrAclGrantUnconfirmed = errors.New("acl grant not confirmed in this device's engine")
 
+// The grant a decision on this very action activated ended before the action's own end, as a revoked one does: nobody
+// asks it again but by asking another end.
+var ErrAclGrantEnded = errors.New("acl grant ended")
+
 // The grant a use activated, which this device's engine does not hold in force yet (the file header's landed row), and
 // why its wait ended: awaitGrant's answer, so its caller can name the grant the same call made again completes on.
 // The grant_id is an opaque id (I-13). errors.Is matches ErrAclGrantUnconfirmed and the cause.

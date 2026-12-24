@@ -127,7 +127,14 @@ func ancestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable, ing
 		// a run may be above what reads, and the caller is given nothing that had to taint it
 		return err
 	}
-	return processRunsOn(ctx, runs, ancestorRunProcesses(ancestors), apply)
+	known := false
+	if err := processRunsOn(ctx, runs, ancestorRunProcesses(ancestors), func(runId Id) error {
+		known = true
+		return apply(runId)
+	}); err != nil || known {
+		return err
+	}
+	return agentRunUntold(ctx, ancestors)
 }
 
 // The ancestors a run file can name, by pid and start time.
@@ -146,9 +153,6 @@ func processRunsOn(ctx context.Context, runs *RunStore, processes []runProcess, 
 	runIds, err := runs.processRuns(ctx, processes)
 	if err != nil {
 		return err
-	}
-	if len(runIds) == 0 {
-		return agentRunUntold(ctx, ancestors)
 	}
 	errs := []error{}
 	for _, runId := range runIds {

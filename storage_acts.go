@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The person's storage acts on this device (§18.5's Storage(); owner decision 816; D-CORE-22, D-SDK-33, D-SDK-34),
 // which `ur storage` reaches through the daemon's storage methods (daemon_storage.go, daemon_storage_pair.go,
@@ -6,7 +6,8 @@
 // links no daemon file, runs the same act and answers the same refusals:
 //
 //	SetStorageCache      the cache cap of a store another device holds: bytes, none or default, at once, since a
-//	                     cache only evicts clean content; kept in storage.state over Storage.CacheByteCount
+//	                     cache only evicts clean content; kept in storage.state over Storage.CacheByteCount, and the
+//	                     running evs client's cache is held to it before the act answers (applyStorageCache)
 //	SetStorageCap        the held store's cap: bytes or none, the person's confirmed act on the store's holder alone
 //	DesignateStoreHolder the network's store indexer, an Owner's act (§7.9's store indexer): a daemon its store admits
 //	                     or the network's indexer enclave, by an IndexerSet with store (storage.designate's act)
@@ -108,7 +109,8 @@ func checkDaemonStorageChoice(choice string, byteCount int64, allowDefault bool,
 	return nil
 }
 
-// Sets this device's cache cap: choice bytes, none or default (storage.cache), kept in storage.state, at once.
+// Sets this device's cache cap: choice bytes, none or default (storage.cache), kept in storage.state, at once. An error
+// after the choice is kept says that the cache didn't make all the room yet; the same act again goes on with it.
 func (self *Sidecar) SetStorageCache(choice string, byteCount int64) error {
 	if err := checkDaemonStorageChoice(choice, byteCount, true, self.storageChoiceMaxByteCount()); err != nil {
 		return err
@@ -122,8 +124,9 @@ func (self *Sidecar) SetStorageCache(choice string, byteCount int64) error {
 	}); err != nil {
 		return err
 	}
+	err := self.applyStorageCache()
 	self.StorageChanged()
-	return nil
+	return err
 }
 
 // Sets the held store's cap: choice bytes or none (storage.cap), kept in storage.state and applied at once. A person's

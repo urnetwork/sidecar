@@ -151,6 +151,21 @@ func TestAclPushNeedsATerminalAndAWriter(t *testing.T) {
 		t.Fatalf("a yes: exit %d, saves %d", code, len(target.saved))
 	}
 
+	if strings.Contains(stdout.String(), "programs.share") {
+		t.Errorf("a save that changes no programs.share names it: %q", stdout.String())
+	}
+
+	// what a changed programs.share does to the links already out stands above the question
+	target.plan = &sidecar.AclSavePlan{Tests: plan.Tests, Preview: &sidecar.AclSavePreview{ProgramsShare: "synthetic change"}, Digest: plan.Digest}
+	stdout.Reset()
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"n"}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "acl", "push", path}); code != urExitOk || len(target.saved) != 1 ||
+		!strings.Contains(stdout.String(), "programs.share: synthetic change\n") {
+		t.Errorf("a changed programs.share: exit %d, %q", code, stdout.String())
+	}
+	target.plan = plan
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+
 	target.planErr = sidecar.ErrConfigWriterNotWriter
 	stderr.Reset()
 	if code := cli.main(context.Background(), []string{"ur", "acl", "push", path}); code != urExitFailed || len(target.saved) != 1 ||
@@ -256,8 +271,8 @@ func TestAclLogPrintsTheChangeAudit(t *testing.T) {
 	}
 }
 
-// A save that left another device's record out of the head names the record and the device to the person, beside its
-// result, and the change audit names it under the head that left it out.
+// A save that left another device's record out of the head names the record and the device to the person, with its
+// preview and beside its result, and the change audit names it under the head that left it out.
 func TestAclPushAndLogNameARecordLeftOut(t *testing.T) {
 	signerId, memberId := sidecar.NewId(), sidecar.NewId()
 	leftOut := []*sidecar.ConfigLeftOutRecord{{Record: sidecar.ConfigHeadServiceSettingsPath, ConfigVersion: 4, SignerId: signerId, MemberId: &memberId}}
@@ -265,7 +280,7 @@ func TestAclPushAndLogNameARecordLeftOut(t *testing.T) {
 	const source = `{"grants": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"]}]}`
 	target := &testUrAclTarget{
 		leftOut:  leftOut,
-		plan:     &sidecar.AclSavePlan{Tests: &sidecar.AclPolicyTestReport{}, Preview: &sidecar.AclSavePreview{}, Digest: [32]byte{1}},
+		plan:     &sidecar.AclSavePlan{Tests: &sidecar.AclPolicyTestReport{}, Preview: &sidecar.AclSavePreview{}, Digest: [32]byte{1}, LeftOut: leftOut},
 		logEntry: []sidecar.AclLogEntry{{ConfigVersion: 3, N: 17}, {ConfigVersion: 5, N: 42, LeftOut: leftOut}},
 	}
 	daemon := startTestControlDaemon(t, target, nil)
@@ -274,8 +289,8 @@ func TestAclPushAndLogNameARecordLeftOut(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "acl", "push", testUrAclPolicyFile(t, source)}); code != urExitOk || len(target.saved) != 1 {
 		t.Fatalf("exit %d, saved %d: %s", code, len(target.saved), stderr)
 	}
-	if !strings.Contains(stderr.String(), want) {
-		t.Errorf("the save's stderr: %q", stderr)
+	if strings.Count(stderr.String(), want) != 2 {
+		t.Errorf("the preview's and the save's stderr: %q", stderr)
 	}
 	stdout.Reset()
 	if code := cli.main(context.Background(), []string{"ur", "acl", "log"}); code != urExitOk {
@@ -283,6 +298,46 @@ func TestAclPushAndLogNameARecordLeftOut(t *testing.T) {
 	}
 	if _, after, found := strings.Cut(stdout.String(), "config version 5"); !found || !strings.Contains(after, want) || strings.Count(stdout.String(), want) != 1 {
 		t.Errorf("the change audit:\n%s", stdout)
+	}
+}
+
+// What this device took from a saved version alone stands under that version in the change audit, with the device and the
+// person it is about, and ur doctor points there.
+func TestAclLogAndDoctorNameWhatAVersionDecided(t *testing.T) {
+	signerId, sidecarId, memberId, baseSignerId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	target := &testUrAclTarget{logEntry: []sidecar.AclLogEntry{{ConfigVersion: 3, N: 17}, {ConfigVersion: 5, N: 42, Decided: []*sidecar.ConfigBaseDecided{
+		{SignedType: uint32(bridge.SignedType_SIGNED_SIDECAR_REVOKE), N: 21, SignerId: &signerId, SidecarId: &sidecarId, MemberId: &memberId, BaseN: 42, BaseSignerId: baseSignerId},
+		{SignedType: uint32(bridge.SignedType_SIGNED_MEMBER_REVOKE), N: 22, MemberId: &memberId, BaseN: 42, BaseSignerId: baseSignerId},
+		{SignedType: uint32(bridge.SignedType_SIGNED_SIDECAR_ADMIT), N: 23, SignerId: &signerId, SidecarId: &sidecarId, MemberId: &memberId, Took: true, BaseN: 42, BaseSignerId: baseSignerId},
+	}}}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "acl", "log"}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	version := "; this version, signed by " + baseSignerId.String() + ", "
+	_, after, _ := strings.Cut(stdout.String(), "config version 5")
+	for _, want := range []string{
+		"removing device " + sidecarId.String() + " of person " + memberId.String() + ", signed by " + signerId.String() + " at 21" + version + "says it did not take effect\n",
+		"removing person " + memberId.String() + ", signed by a recovery key at 22" + version + "says it did not take effect\n",
+		"letting in device " + sidecarId.String() + " of person " + memberId.String() + ", signed by " + signerId.String() + " at 23" + version + "counts it, ",
+	} {
+		if !strings.Contains(after, want) {
+			t.Errorf("no %q in\n%s", want, stdout)
+		}
+	}
+	doctor := &urDoctor{cli: cli}
+	notes := func() bool {
+		return slices.ContainsFunc(doctor.identity(t.Context()), func(finding urDoctorFinding) bool {
+			return finding.note && strings.Contains(finding.message, "ur acl log")
+		})
+	}
+	if !notes() {
+		t.Error("ur doctor says nothing of it")
+	}
+	target.logEntry[1].Decided = nil
+	if notes() {
+		t.Error("ur doctor points at an audit with nothing in it")
 	}
 }
 

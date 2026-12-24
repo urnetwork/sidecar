@@ -751,6 +751,8 @@ type sidecarModels struct {
 	infer    *InferSettings
 	// the store, which keeps only which versions it alarmed on across calls
 	store *MemberHarnessConfig
+	// That the vault's store was silent lately, which a start's steps share (models_member_held.go).
+	silence *storeSilence
 	// The same member's enclave settings, with a separate alarm record.
 	enclaves *EnclaveSettingsStore
 }
@@ -770,7 +772,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 	if infer == nil {
 		infer = DefaultInferSettings()
 	}
-	self := &sidecarModels{sidecar: sidecar, settings: settings, infer: infer}
+	self := &sidecarModels{sidecar: sidecar, settings: settings, infer: infer, silence: &storeSilence{}}
 	store, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{
 		Self: func() (Id, error) {
 			identity := sidecar.Identity()
@@ -780,6 +782,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			return identity.SidecarId, nil
 		},
 		Authority: self.authority,
+		Covered:   self.coveredAuthority,
 		Vault: func(repoId Id) MemberHarnessConfigVault {
 			client := sidecar.EvsClient()
 			if client == nil {
@@ -792,6 +795,40 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventRecordAlarm, RepoId: &logId, SidecarId: alarm.SidecarId, RecordAlarm: alarm.Reason})
 		},
 		Settings: settings,
+		held: &memberHarnessConfigHeld{
+			clock: clockOrReal(sidecar.clock),
+			store: func() (SidecarStore, error) {
+				return sidecar.LocalStore().Directory(sidecarModelsComponentName, sidecarModelsComponentName)
+			},
+			storeId: func() string {
+				client := sidecar.EvsClient()
+				if client == nil {
+					return ""
+				}
+				return client.storeIdentity()
+			},
+			newest: func(ctx context.Context, repoId Id) (uint64, error) {
+				client := sidecar.EvsClient()
+				if client == nil {
+					return 0, ErrHarnessConfigUnavailable
+				}
+				refId, err := client.Repo(repoId).resolveRefId(ctx, nil, nil)
+				if err != nil {
+					return 0, err
+				}
+				record, ok, err := client.pins.ReadRecord(repoId, refId, MemberHarnessConfigPath)
+				if err != nil || !ok {
+					return 0, err
+				}
+				return record.EntryVersion, nil
+			},
+			offlineAfter: settings.ConfigOfflineAfter,
+			silence:      self.silence, silenceTimeout: settings.ConfigSilenceTimeout,
+			failed: func(err error) {
+				sidecar.log.Warningf("[models]the settings were not kept for offline use: %v", err)
+			},
+		},
+		Saver: sidecar,
 	})
 	if err != nil {
 		return nil, err
@@ -814,6 +851,25 @@ func (self *sidecarModels) authority() (MemberHarnessConfigAuthority, error) {
 		return nil, fmt.Errorf("%w: no config follower", ErrHarnessConfigUnavailable)
 	}
 	return NewMemberHarnessConfigAuthority(authority.client.State())
+}
+
+// The store's judgments at a state that covers the network's whole log: the standing one where the last follow covered
+// it, else after one follow now. An error where this device can't tell whether its state is the newest.
+func (self *sidecarModels) coveredAuthority(ctx context.Context) (MemberHarnessConfigAuthority, error) {
+	authority, ok := self.sidecar.authority().(*ConfigAuthority)
+	if !ok {
+		return nil, fmt.Errorf("%w: no config follower", ErrHarnessConfigUnavailable)
+	}
+	state := authority.client.CoveredState()
+	if state == nil {
+		if err := authority.CatchUp(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnavailable, err)
+		}
+		if state = authority.client.CoveredState(); state == nil {
+			return nil, fmt.Errorf("%w: the network's newest state isn't known", ErrHarnessConfigUnavailable)
+		}
+	}
+	return NewMemberHarnessConfigAuthority(state)
 }
 
 // The Sidecar's models component.
@@ -857,6 +913,23 @@ func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, erro
 	return ReadHarnessModelsKey(ctx, models.store, models.settings, models.infer)
 }
 
+// The person's models key for a model on this device: as ModelsKey reads it, or where the store doesn't answer as this device last read it
+// (models_member_held.go). Never for a remote model.
+func (self *Sidecar) ModelsKeyOnDevice(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	if self.enclaveInferenceSponsor() != nil || self.webFetchEnclave() {
+		return self.ModelsKey(ctx)
+	}
+	models, err := self.models()
+	if err != nil {
+		return nil, err
+	}
+	config, err := models.store.ReadOnDevice(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return readHarnessModelsKey(config, models.settings, models.infer), nil
+}
+
 // The models key store holds now, as Sidecar.ModelsKey reads it.
 func ReadHarnessModelsKey(ctx context.Context, store *MemberHarnessConfig, settings *ModelsKeySettings, infer *InferSettings) (*HarnessModelsKeyRead, error) {
 	config, err := store.Read(ctx)
@@ -892,6 +965,15 @@ func SetHarnessModelsKey(ctx context.Context, store *MemberHarnessConfig, settin
 		return nil, fmt.Errorf("%w: no change", ErrModelsKeyInvalid)
 	}
 	var written *HarnessModelsKey
+	if args != nil && args.saving != nil {
+		saving := *args.saving
+		// a key that holds what the defaults hold already chooses no other model
+		saving.needed = func(config *MemberHarnessConfigRead) bool {
+			read := readHarnessModelsKey(config, settings, infer)
+			return read.Unreadable || len(harnessModelsKeyEdits(read.Key, written)) != 0
+		}
+		args = args.of(&saving)
+	}
 	_, err := store.Update(ctx, args, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return harnessModelsKeyChange(config, settings, infer, change, &written)
 	})

@@ -24,9 +24,9 @@ func (self *sshEnclaveInstance) matchesKey(registry *SshKeyRegistry, device Id, 
 	return err == nil && bytes.Equal(key.Marshal(), expected.Marshal())
 }
 
-// §16.5's implicit rule applies only to a sponsor and its agents'
-// incarnation. An explicit document needs an independently checked
-// SSH grant. Never fall back to the implicit grant in that case.
+// §16.5's implicit rule and a policy's attach rule (§7.10; owner decision
+// 1144) let a sponsor alone reach its agents' incarnation, for the Harness
+// RPC. A policy with neither needs an independently checked SSH grant.
 func (self *sshEnclaveInstance) permits(grant *sshDeviceGrant, acl *AclState, now time.Time) bool {
 	if self == nil || grant == nil || acl == nil || self.network != grant.local.network || self.incarnation == 0 ||
 		self.device != grant.target || !self.matchesKey(grant.local.registry, grant.target, grant.targetKey) {
@@ -35,10 +35,11 @@ func (self *sshEnclaveInstance) permits(grant *sshDeviceGrant, acl *AclState, no
 	return acl.allowsSponsorAttach(grant.source, AclSidecarSubject(grant.target), self.id, now)
 }
 
-// Check both principals in the current snapshot, preserving denials
-// even when the named owner and enclave tag match.
+// Whether the network lets source's person open their own sessions, and
+// the incarnation is that person's. Both principals are checked in the
+// current snapshot, denials included, even when owner and enclave tag match.
 func (self *AclState) allowsSponsorAttach(source, destination AclSubject, enclave Id, now time.Time) bool {
-	if self == nil || self.HasDocument() || destination.Kind != AclSubjectSidecar || destination.Id == (Id{}) || enclave == (Id{}) {
+	if self == nil || self.deviceHarnessDeniedBy(source, now) != "" || destination.Kind != AclSubjectSidecar || destination.Id == (Id{}) || enclave == (Id{}) {
 		return false
 	}
 	nowMs := now.UnixMilli()
@@ -54,6 +55,10 @@ func (self *AclState) allowsSponsorAttach(source, destination AclSubject, enclav
 // passed. Nothing can open a channel until this verification returns.
 func (self *sshEnclaveInstance) challenge(ctx context.Context, client ssh.Conn, conn net.Conn,
 	verifier *EnclaveVerifier, settings *SshSettings) error {
+	if self.room && settings != nil {
+		// nothing to ask for: grant.verify has held the host's key to the saved and the registered one
+		return conn.SetDeadline(sshTransportDeadline(settings.SessionIdleTimeout))
+	}
 	if verifier == nil || settings == nil || settings.EvidenceTimeout <= 0 || ctx.Err() != nil ||
 		conn.SetDeadline(sshTransportDeadline(settings.EvidenceTimeout)) != nil {
 		return ErrEnclaveEvidenceInvalid

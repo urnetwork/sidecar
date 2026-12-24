@@ -19,8 +19,8 @@
 //	lost     while a hosted network's keys are lost its runs do not read, and it judges a caller by the harnesses' programs
 //	         above it and by the marks they give what they start (agent_mark.go), so a person's git, exports and mail of
 //	         the other networks go on (HarnessAncestorOrNamed)
-//	none     a daemon that hosts no network has no runs, and the first network is started, joined or recovered on one: there
-//	         the same programs and marks judge a caller (Daemon.HarnessAncestor)
+//	none     a daemon that hosts no network, or none with a store, has no runs, and the first network is started, joined or
+//	         recovered on one: there the same programs and marks judge a caller (Daemon.HarnessAncestor)
 //
 // Which run a caller is, and whether it is one, is read once, at the first content the call opens: a call that opens
 // none pays nothing. See evs_content_guard.go for what the guard cannot stop.
@@ -30,7 +30,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -59,7 +58,8 @@ type daemonContentGuard struct {
 	networkOf func(repo *EvsRepo) harnessDesignNetwork
 	// Whether pid is an agent's while the daemon hosts no network; nil where a test judges by runs alone.
 	unhosted func(ctx context.Context, pid int) bool
-	// The programs from pid up to the top, or why they do not all read.
+	// The programs from pid up to the top, or why they do not all read. Both, with ErrProcessAgentUntold, where an agent's
+	// mark is among them and no harness's program (runUntold).
 	ancestorsOf func(ctx context.Context, pid int) ([]runProcess, error)
 	pid         int
 
@@ -90,12 +90,6 @@ var _ daemonCallGuard = (*daemonContentGuard)(nil)
 // program that gives no mark is not known there, so it is a check against misuse, and a login's secret never asks it:
 // there every caller is refused until the keys are back (owner decision 1102).
 func (self *Sidecar) HarnessAncestorOrNamed(ctx context.Context, pid int) bool {
-	if self.instance == nil {
-		// a Sidecar with no store keeps no runs: only a caller nobody can tell counts
-		ingest := self.ingestSettings()
-		_, err := toldProcessAncestors(ctx, ingest.processTable(), pid, ingest.AncestorDepthCount)
-		return err != nil
-	}
 	under, err := self.readHarnessAncestor(ctx, pid)
 	if !self.lostKeys(err) {
 		return under || err != nil
@@ -111,14 +105,6 @@ func (self *Daemon) ingestSettings() *SidecarIngestSettings {
 	return DefaultSidecarSettings().Ingest
 }
 
-// The same of a network's Sidecar.
-func (self *Sidecar) ingestSettings() *SidecarIngestSettings {
-	if self.settings != nil && self.settings.Ingest != nil {
-		return self.settings.Ingest
-	}
-	return DefaultSidecarSettings().Ingest
-}
-
 // Registers the guard with the dispatch and the git mode, and the judge of a push with the evs client.
 func init() {
 	daemonContentGuardOf = func(daemon *Daemon, hello *DaemonHello) daemonCallGuard {
@@ -126,7 +112,8 @@ func init() {
 			sidecars: func() []daemonContentRuns {
 				runs := []daemonContentRuns{}
 				for _, network := range daemon.Sidecars() {
-					if network.Sidecar != nil {
+					// one without a store keeps no runs, so it can say of nobody that they are none: it counts as not hosted
+					if network.Sidecar != nil && network.Sidecar.instance != nil {
 						runs = append(runs, network.Sidecar)
 					}
 				}
@@ -136,6 +123,9 @@ func init() {
 			ancestorsOf: func(ctx context.Context, pid int) ([]runProcess, error) {
 				ingest := daemon.ingestSettings()
 				ancestors, err := toldProcessAncestors(ctx, ingest.processTable(), pid, ingest.AncestorDepthCount)
+				if err == nil {
+					err = agentRunUntold(ctx, ancestors)
+				}
 				return ancestorRunProcesses(ancestors), err
 			},
 			networkOf: func(repo *EvsRepo) harnessDesignNetwork {
@@ -246,6 +236,20 @@ func (self *daemonContentGuard) markPrivate(ctx context.Context) error {
 	return nil
 }
 
+// Why nobody can say whose run the caller is: its ancestors don't read, or an agent's mark is among them and neither a
+// harness's program nor a run of any hosted network is. With stateLock held, after harness.
+func (self *daemonContentGuard) runUntold(ctx context.Context) error {
+	if !errors.Is(self.ancestorsErr, ErrProcessAgentUntold) {
+		return self.ancestorsErr
+	}
+	for _, runs := range self.sidecars() {
+		if known, _, _ := runs.processRunsProvenance(ctx, self.ancestors); known {
+			return nil
+		}
+	}
+	return self.ancestorsErr
+}
+
 // Applies apply to every hosted network's runs, joining what fails, in a context that outlives the call: the caller has
 // had what the taint or the mark is for, or is about to, whether or not it still waits. Refused where the caller's
 // ancestors did not read. With stateLock held, after harness.
@@ -253,10 +257,10 @@ func (self *daemonContentGuard) eachAncestorRuns(ctx context.Context, apply func
 	if self.pid <= 0 {
 		return errDaemonContentUntold
 	}
-	if self.ancestorsErr != nil {
-		return daemonContentUntold(self.ancestorsErr)
-	}
 	ctx = context.WithoutCancel(ctx)
+	if err := self.runUntold(ctx); err != nil {
+		return daemonContentUntold(err)
+	}
 	errs := []error{}
 	for _, runs := range self.sidecars() {
 		errs = append(errs, apply(ctx, runs))
@@ -291,7 +295,7 @@ func (self *daemonContentGuard) runsProvenance(ctx context.Context) (tainted boo
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.pid <= 0 || self.ancestorsErr != nil {
+	if self.pid <= 0 || self.runUntold(ctx) != nil {
 		return true, false
 	}
 	known := false

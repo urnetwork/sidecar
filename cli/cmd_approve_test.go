@@ -5,11 +5,14 @@ package main
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A daemon target that runs a Sidecar's approvals, as a test sets them.
@@ -151,5 +154,140 @@ func TestApproveCountsTheAdminsWhoSigned(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "approve", signed.String()}); code == urExitOk || len(target.decisions) != 1 {
 		t.Fatalf("one signed already: exit %d, %v", code, target.decisions)
+	}
+}
+
+// A target whose waiting devices say something of themselves.
+type testUrClaimsTarget struct {
+	testUrApprovalsTarget
+	claims map[sidecar.Id]sidecar.SidecarAdmissionClaims
+}
+
+func (self *testUrClaimsTarget) admissionClaims(ctx context.Context, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]sidecar.SidecarAdmissionClaims {
+	return self.claims
+}
+
+// approvals.list carries what a waiting device says of itself for the app that asks, and nothing for a device of which
+// nothing is known.
+func TestApprovalsListCarriesWhatAWaitingDeviceSays(t *testing.T) {
+	named, mine, unknown := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	target := &testUrClaimsTarget{
+		claims: map[sidecar.Id]sidecar.SidecarAdmissionClaims{
+			named: {DeviceName: "Studio Mac", MemberEmail: "colleague@example.invalid"},
+			mine:  {MemberMine: true},
+		},
+	}
+	for _, approvalId := range []sidecar.Id{named, mine, unknown} {
+		target.items = append(target.items, &sidecar.SidecarApprovalItem{ApprovalId: approvalId, Kind: sidecar.SidecarApprovalAdmission})
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	client, err := sidecar.DialDaemon(context.Background(), daemon.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	reply := struct {
+		Items []map[string]any `json:"items"`
+	}{}
+	if err := client.Call(context.Background(), urMethodApprovalsList, nil, false, &reply); err != nil || len(reply.Items) != 3 {
+		t.Fatalf("the list: %v %+v", err, reply)
+	}
+	for i, want := range []map[string]any{
+		{"claimed_device_name": "Studio Mac", "claimed_member_email": "colleague@example.invalid"},
+		{"claimed_member_mine": true},
+		{},
+	} {
+		said := map[string]any{}
+		for name, value := range reply.Items[i] {
+			if strings.HasPrefix(name, "claimed_") {
+				said[name] = value
+			}
+		}
+		if !maps.Equal(said, want) {
+			t.Errorf("item %d says %v, want %v", i, said, want)
+		}
+	}
+}
+
+// An invited person's first device says before it asks whom a yes also lets in, as what, and what a no ends; the address
+// prints with its control characters dropped, and goes to a control call alone.
+func TestApproveNamesTheInvitedPerson(t *testing.T) {
+	number := strings.Repeat("0123456789", 6)
+	made := time.UnixMilli(1_700_000_000_000)
+	item := func(email string, role bridge.MemberRole, admitRole bridge.MemberRole, stands bool) *sidecar.SidecarApprovalItem {
+		return &sidecar.SidecarApprovalItem{
+			ApprovalId: sidecar.NewId(), Kind: sidecar.SidecarApprovalAdmission, SafetyNumber: number, SignaturesNeeded: 1,
+			Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny},
+			Invite: &sidecar.SidecarApprovalInvite{MemberStands: stands, SidecarMemberInvite: sidecar.SidecarMemberInvite{
+				InviteId: sidecar.NewId(), Email: email, Role: role, AdmitRole: admitRole, MadeAt: made, ExpireAt: made.Add(24 * time.Hour)}},
+		}
+	}
+	member, admin := bridge.MemberRole_MEMBER_ROLE_MEMBER, bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN
+	target := &testUrApprovalsTarget{items: []*sidecar.SidecarApprovalItem{
+		item("lin@team.example", member, member, false), item("kim\x1b[2J@team.example", admin, member, false), item("ada@team.example", member, member, true),
+	}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	for i, c := range []struct {
+		argument string
+		want     string
+	}{
+		{want: "It is the first device of lin@team.example, whom you invited. Approving also lets them into the network as member."},
+		{argument: "--deny", want: "It is the first device of lin@team.example, whom you invited. Refusing ends the invite."},
+		{want: "Approving also lets them into the network as member. You invited them as network admin: that role is given afterwards."},
+		{want: "It is the first device of ada@team.example, who is in the network already. Approving lets the device in."},
+	} {
+		tty := &testTty{lines: []string{"n"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		args := []string{"ur", "approve", target.items[max(0, i-1)].ApprovalId.String()}
+		if c.argument != "" {
+			args = append(args, c.argument)
+		}
+		if code := cli.main(context.Background(), args); code != urExitOk || !strings.Contains(tty.written.String(), c.want) || strings.Contains(tty.written.String(), "\x1b") {
+			t.Errorf("exit %d, no %q in %q", code, c.want, tty.written.String())
+		}
+	}
+	if len(target.decisions) != 0 {
+		t.Fatalf("a no decided %v", target.decisions)
+	}
+
+	for mode, shown := range map[string]bool{sidecar.DaemonModeControl: true, sidecar.DaemonModeMcp: false} {
+		for _, method := range urApproveMethods(target) {
+			if method.Name != urMethodApprovalsList {
+				continue
+			}
+			reply, err := method.Handler(context.Background(), &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{Mode: mode}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if invite := reply.(*urApprovalsReply).Items[0].Invite; (invite != nil) != shown {
+				t.Errorf("in %s mode the invite is %+v", mode, invite)
+			}
+		}
+	}
+}
+
+// A device this one may let nobody in for says why, and asks nothing; it can still be refused.
+func TestApproveSaysWhyADeviceIsNotLetIn(t *testing.T) {
+	target := &testUrApprovalsTarget{items: []*sidecar.SidecarApprovalItem{{
+		ApprovalId: sidecar.NewId(), Kind: sidecar.SidecarApprovalAdmission, SafetyNumber: strings.Repeat("0123456789", 6),
+		Decisions: []string{sidecar.SidecarDecisionDeny}, Refusal: sidecar.ErrSidecarMemberNoConsent,
+	}}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	approvalId := target.items[0].ApprovalId.String()
+	if code := cli.main(context.Background(), []string{"ur", "approve", approvalId}); code == urExitOk || len(target.decisions) != 0 ||
+		!strings.Contains(stderr.String(), "remove them and invite them again. Their old vault and mailbox can't be opened again") || tty.written.String() != "" {
+		t.Fatalf("exit %d, %v, %s, asked %q", code, target.decisions, stderr.String(), tty.written.String())
+	}
+	if code := cli.main(context.Background(), []string{"ur", "approve", approvalId, "--deny"}); code != urExitOk || len(target.decisions) != 1 {
+		t.Errorf("--deny: exit %d, %v", code, target.decisions)
+	}
+	for id, text := range urApprovalRefusalTexts {
+		if text == "" || id == "" {
+			t.Errorf("%q says %q", id, text)
+		}
 	}
 }

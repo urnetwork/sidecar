@@ -96,7 +96,7 @@ func runTestUrProcess(version string, args []string) int {
 	cli.hostList = func() (*sidecar.SidecarHostList, error) { return nil, errors.New("no host table in this test") }
 	cli.hostProber = newRefusingTestHostProber()
 	update := defaultUrUpdateSettings()
-	update.StatementBaseUrl, update.ArtifactBaseUrl = "http://"+testUrClosedAddress, "http://"+testUrClosedAddress
+	update.ReleasesBaseUrl = "http://" + testUrClosedAddress
 	update.SystemConfigPath = "/nonexistent"
 	update.WatchInterval, update.RestartIdleTimeout = 50*time.Millisecond, 200*time.Millisecond
 	if executable, err := os.Executable(); err == nil && filepath.Base(filepath.Dir(executable)) == "urnetwork" {

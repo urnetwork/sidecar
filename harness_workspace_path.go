@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // What every leg's workspace holds a path to (DESIGN-COMPUTE §7.5, D-HARN-13, IC-7): the form rules, the cap's and
-// lifetime's refusals and the errors a model may read, shared by the desktop's and phone's temp directory
+// lifetime's refusals and the errors a model may read, shared by the desktop's and phone's directory
 // (harness_workspace.go) and the browser's memory (harness_workspace_memory.go), so a path one leg refuses every leg
 // refuses, by the same rule and in the same words.
 
@@ -48,8 +48,8 @@ type harnessWorkspaceOwners struct {
 	owner harnessWorkspaceOwner
 	// Every network enrolled in the installation, or that the person may still take a start over back to.
 	networks map[string]bool
-	// The installations this one was before its keys were lost.
-	former map[string]bool
+	// The devices whose files a start over keeps, and which may still come back to the sessions in their folders.
+	kept map[string]bool
 	// The devices whose folders the person had erased here, saved or not.
 	erased map[string]bool
 }
@@ -63,8 +63,7 @@ func harnessWorkspaceFolderName(name string) bool {
 // What a workspace is made with.
 type harnessWorkspaceArgs struct {
 	volume harnessVolumeObserver
-	// The directory the workspace is made in: the OS temp directory on desktops, the app's cache directory on phones;
-	// unread in the browser, whose workspace is memory.
+	// The directory the workspace is made in; unread in the browser, whose workspace is memory.
 	Parent string
 	// Whose open runs the workspace stands among; the zero value for nobody's (harness_workspace_folder.go).
 	Owner harnessWorkspaceOwner

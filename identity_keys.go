@@ -32,6 +32,10 @@ const sidecarCoreSecretsNamespace = "core"
 // The record holding the identity, its keys and the newest binding.
 const sidecarIdentityRecordName = "identity"
 
+// The core namespace's record prefix of a cloud computer's kept credential (cloud_credential.go), here for the builds
+// without the cloud's part, which only ask whether there is one.
+const cloudCredentialRecordPrefix = "cloud_credential/"
+
 // The identity record's format values: magic, version, then network, sidecar and client ids, the generation, the
 // identity seed, the ClientKey seed, and the binding with its length, integers big endian.
 const (

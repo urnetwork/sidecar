@@ -39,6 +39,8 @@ type InferModelsFilter struct {
 	Tee bool `json:"tee,omitempty"`
 	// One provider's models, and local ones; empty for every provider.
 	Provider string `json:"provider,omitempty"`
+	// With the person's own tuned settings beside the release's, which takes a read of their vault.
+	Tuned bool `json:"tuned,omitempty"`
 }
 
 // A local model's file on this device, for the list.
@@ -77,6 +79,9 @@ type InferModelsEntry struct {
 	// A subscription has no price. The timestamp lets the picker show the age of a kept list.
 	PlanName   string `json:"plan_name,omitempty"`
 	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
+	// What a person's own provider key adds (DESIGN-THIRD-PASS §56.5): whose it is, who reads, and its price, null for
+	// "price unknown".
+	Key *InferKeyModel `json:"key,omitempty"`
 	// The canonical name at the model's default effort, which a picker shows, and every canonical name it answers.
 	Name  string   `json:"name"`
 	Names []string `json:"names"`
@@ -94,6 +99,8 @@ type InferModelsEntry struct {
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// The person's own settings over them (§55.6), and why they don't count where they don't. Only where the filter asks.
+	Tuned *HarnessTunedView `json:"tuned,omitempty"`
 	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
 	Measured   bool   `json:"measured"`
 	MeasuredOn string `json:"measured_on,omitempty"`
@@ -108,6 +115,8 @@ type InferModelsEntry struct {
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// Why this device may not use it; empty when it may (§6.3).
 	Unavailable string `json:"unavailable,omitempty"`
+	// Unavailable only for want of a connection, which the app says in its own words.
+	NeedsConnection bool `json:"needs_connection,omitempty"`
 	// Its provider's disclosure (§2.8), and that disclosure's one line from the newest verified policy, empty where the
 	// policy has none.
 	DisclosureId   string `json:"disclosure_id"`
@@ -149,12 +158,10 @@ type InferModelsListing struct {
 	Search []InferModelsSearchEntry `json:"search,omitempty"`
 }
 
-// The summary line of the disclosure id in policy, its first locale's, English: empty where there is none.
+// The summary line of the disclosure id in policy, its first locale's, English: empty where there is none. A key's is this
+// build's or the policy's newer one, and needs no policy.
 func inferDisclosureLine(policy *ComputePolicy, id string) string {
-	if policy == nil {
-		return ""
-	}
-	disclosure := policy.Disclosure(id)
+	disclosure := computeDisclosureEntryOf(policy, id)
 	if disclosure == nil || len(disclosure.Locales) == 0 {
 		return ""
 	}
@@ -198,7 +205,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		listed := &InferModelsEntry{
 			HolderLine: InferCatalogHolderLine(entry.Label, entry.Remote),
 			Family:     entry.Family,
-			PlanName:   entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
+			PlanName:   entry.PlanName, ModelsAtMs: entry.ModelsAtMs, Key: entry.Key.clone(),
 			Name:            entry.Name(entry.DefaultEffort),
 			Names:           entry.Names(),
 			Alias:           entry.Alias(),
@@ -216,6 +223,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			Modalities:       slices.Clone(entry.Modalities),
 			License:          entry.License,
 			Unavailable:      entry.Unavailable,
+			NeedsConnection:  entry.NeedsConnection,
 			DisclosureId:     entry.DisclosureId(),
 			DisclosureLine:   inferDisclosureLine(policy, entry.DisclosureId()),
 			Remote:           entry.Remote,
@@ -336,6 +344,9 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	self.publishInferModelsTEE(catalog, filter, listing)
 	self.appendGooglePlanModels(ctx, filter, listing)
 	self.appendAttachedModels(ctx, filter, listing)
+	if filter != nil && filter.Tuned {
+		self.addHarnessTuned(ctx, catalog, listing)
+	}
 	if filter != nil && filter.Task != "" {
 		table, err := self.pickerTable()
 		if err != nil {
@@ -399,7 +410,7 @@ func (self *Sidecar) publishInferModelsTEE(catalog *InferCatalog, filter *InferM
 	}
 	listing.RemoteUnavailable = "no remote model is currently available"
 	for _, row := range listing.Entries {
-		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect || row.Kind == InferCatalogKindPlan) && row.Unavailable == "" {
+		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect || row.Kind.personal()) && row.Unavailable == "" {
 			listing.RemoteUnavailable = ""
 			return
 		}
@@ -733,7 +744,12 @@ func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChan
 		}
 		apply = checked
 	}
-	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, apply)
+	content, err := json.Marshal(change)
+	if err != nil {
+		return nil, err
+	}
+	saving := &harnessSaving{save: HarnessSaveModels, content: content}
+	written, err := self.SetModelsKey(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), apply)
 	if err != nil {
 		return nil, err
 	}

@@ -51,6 +51,10 @@ type HarnessApprovals interface {
 	Status(approvalId Id) (*ApprovalStatus, error)
 	// What an approver's device shows of the request: the daemon-built action, never the agent's words as the action.
 	Render(approvalId Id) (*ApprovalRender, error)
+	// Takes back what an agent of a run still asks for, or one request, so that no later decision can be spent on it.
+	// person where a person's own act did it: its approvers then hear of it (record_approval_withdraw.go).
+	WithdrawRun(runId Id, agentId Id, person bool) error
+	Withdraw(approvalId Id, person bool) error
 }
 
 // SAFE's record of an automatic decision (§27.9's auto_verdict): why the device's check let the action go ahead, and
@@ -85,6 +89,8 @@ func harnessApprovalChannelName(channel protocol.ApprovalChannel) string {
 		return "device"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
 		return "presence"
+	case ApprovalChannelUnlock:
+		return "unlock"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
 		return "harness"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO:
@@ -157,10 +163,15 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	if err != nil {
 		return nil, err
 	}
-	if loopCall != nil {
-		action.mayReserve = loopCall.mayReserve
-	} else if call, ok := HarnessCallFromContext(ctx); ok && call.run == self {
-		action.mayReserve = call.mayReserve
+	call := loopCall
+	if inner, ok := HarnessCallFromContext(ctx); call == nil && ok && inner.run == self {
+		call = inner
+	}
+	payloadSha256 := request.Action.PayloadSha256()
+	step := self.actStep(action, payloadSha256[:], call)
+	action.mayReserve = func(approvalId Id) bool {
+		// the mark comes last, right before the effect
+		return (call == nil || call.mayReserve(approvalId)) && step.begin(ctx, approvalId)
 	}
 	action.readerTarget = self.readerTarget(request.Action.Action)
 	action.Detail = request.Detail
@@ -203,7 +214,13 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	defer func() { resumeWork() }()
 	for {
 		resumeWork()
+		if !self.lease.admitsAction(ctx) {
+			return nil, ErrSessionActionWaits
+		}
+		action.earlier = step.look(ctx)
+		action.asksPerson = step.asksPerson
 		err := self.gate.Authorize(ctx, action, nil)
+		step.end(ctx, action.Outcome)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
 			if err == nil {
@@ -346,6 +363,7 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 			pending.Text = render.Text()
 			pending.Page = render.Page()
 			pending.Tainted = render.Tainted
+			pending.Earlier = render.Earlier
 		}
 	}
 	self.emit(self.agentId, NewHarnessApprovalPendingEvent(pending))
@@ -401,6 +419,16 @@ func (self *harnessGateApprovals) AddUpdateCallback(callback ApprovalUpdateFunct
 // The inbox's status of the approval.
 func (self *harnessGateApprovals) Status(approvalId Id) (*ApprovalStatus, error) {
 	return self.gate.Inbox().Status(approvalId)
+}
+
+// See HarnessApprovals.
+func (self *harnessGateApprovals) WithdrawRun(runId Id, agentId Id, person bool) error {
+	return self.gate.Inbox().WithdrawRun(runId, agentId, person)
+}
+
+// See HarnessApprovals.
+func (self *harnessGateApprovals) Withdraw(approvalId Id, person bool) error {
+	return self.gate.Inbox().Withdraw(approvalId, person)
 }
 
 // The ledger's request for the approval, rendered as an approver's device shows it.

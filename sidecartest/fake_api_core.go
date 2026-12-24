@@ -8,6 +8,8 @@
 //	POST /sidecar/bind                      Client: the bearer's own binding, under plan-CORE-binding-wire's rules
 //	GET  /sidecar/identity/<sidecar_id>     Client: a sidecar of the caller's network, with a page of its bindings
 //	GET  /sidecar/identity?client_id=<id>   Client: the sidecar a client of any generation binds
+//	POST /network/member-invite-join        Client: the join proof of the bearer's own bound sidecar
+//	                                        (fake_api_invite_join.go)
 //	GET  /auth/refresh                      Client, with the ClientKey's proof: a new token, same client and device
 //
 // Each copies server's route step for step where server has one (server/controller/sidecar_identity_controller.go,
@@ -155,6 +157,8 @@ type fakeApiCoreState struct {
 	dropEnrollMarks bool
 	// networks whose log is in a local store (SetLocalStore)
 	localStoreNetworkIds map[sidecar.Id]bool
+	// each device's newest join, by sidecar (fake_api_invite_join.go)
+	inviteJoins map[sidecar.Id]*FakeApiInviteJoin
 }
 
 // A forwarding client's source client and key.
@@ -267,6 +271,7 @@ func (self *FakeApi) addCoreRoutes() {
 	self.mux.HandleFunc("POST /sidecar/bind", self.counted("POST /sidecar/bind", self.handleBind))
 	self.mux.HandleFunc("GET /sidecar/identity/{sidecarId}", self.counted("GET /sidecar/identity/<sidecar_id>", self.handleIdentity))
 	self.mux.HandleFunc("GET /sidecar/identity", self.counted("GET /sidecar/identity", self.handleIdentityByClient))
+	self.mux.HandleFunc(fakeApiInviteJoinRoute, self.counted(fakeApiInviteJoinRoute, self.handleInviteJoin))
 	self.mux.HandleFunc("GET /auth/refresh", self.counted("GET /auth/refresh", self.handleRefresh))
 }
 
@@ -647,11 +652,17 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		adminRefused: adminRefused,
 		createTime:   now,
 	})
+	closeCode := ""
+	if authKey.ephemeral {
+		// what an ephemeral device ends itself with; no other device's answer has one
+		closeCode = "synthetic-close-" + clientId.String()
+	}
 	fakeApiWriteJson(writer, http.StatusOK, &fakeApiEnrollResult{
 		ByClientJwt:   token,
 		ClientId:      clientId,
 		ApprovalState: "pending",
 		AdminRefused:  adminRefused,
+		Close:         closeCode,
 	})
 }
 

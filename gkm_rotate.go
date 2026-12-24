@@ -467,7 +467,7 @@ func (self *gkmGroupManager) claim(ctx context.Context, groupId Id, draft *gkmRo
 		}
 		// nothing there: the same bytes go again
 	}
-	return nil, nil, fmt.Errorf("%w: the claim of generation %d got no answer", ErrGkmUnavailable, generation)
+	return nil, nil, fmt.Errorf("%w: the claim of generation %d %w", ErrGkmUnavailable, generation, errAnswerLost)
 }
 
 // 201: generation g*+1 is this device's. Its key and Signed bytes go to the keychain, the pin moves forward and the
@@ -639,11 +639,12 @@ func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state Gkm
 	return held, nil
 }
 
-// RK_g of a generation this device parsed, by its leaf_wrap where this device's engine holds that epoch, else by a
-// delivery to a ReaderKey it holds, each delivery judged at its own pin before its key is used (GkmUseDelivery). Nil
-// when nothing this device holds opens it. Every LATE delivery to this device is judged, opened or not, and those
-// its checks refuse are returned, each a poison of the generation (§10.9's poisoned row; FS-104); a STAGED one is
-// the rotation check's. One that waits, or whose pin this device no longer retains, is refused nothing.
+// RK_g of a generation this device parsed, by its leaf_wrap where this device's engine holds that epoch, else as its
+// keychain holds it elsewhere (HeldKey), else by a delivery to a ReaderKey it holds, each delivery judged at its own pin
+// before its key is used (GkmUseDelivery). Nil when nothing this device holds opens it. Every LATE delivery to this
+// device is judged, opened or not, and those its checks refuse are returned, each a poison of the generation (§10.9's
+// poisoned row; FS-104); a STAGED one is the rotation check's. One that waits, or whose pin this device no longer
+// retains, is refused nothing.
 func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, generation *GkmGeneration, deliveries []*GkmDelivery, now time.Time) (*EvsRepoKey, []*gkmRefusedDelivery, error) {
 	client := self.client
 	moved, err := client.movedFormFor(self.repoId, groupId, generation.Rotate.GetGeneration())
@@ -669,6 +670,14 @@ func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, ge
 			opened, err := OpenGkmLeafWrap(generation, kek)
 			clear(kek)
 			if err == nil {
+				return opened, refusedDeliveries, nil
+			}
+		}
+	}
+	if client.args.HeldKey != nil {
+		if held := client.args.HeldKey(self.repoId, generation.Rotate.GetGeneration()); held != nil {
+			// another log can state the same C_g, under a pin of its own
+			if opened, err := OpenEvsRepoKey(generation, held.repoKey); err == nil && opened.groupId == held.groupId && proto.Equal(opened.auth, held.auth) {
 				return opened, refusedDeliveries, nil
 			}
 		}

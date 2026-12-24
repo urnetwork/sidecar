@@ -90,7 +90,10 @@ type testEnrollApi struct {
 
 	stateLock sync.Mutex
 	// answers
-	adminRefused  bool
+	adminRefused bool
+	// the close code an ephemeral key's answer carries, and the network's name in the token
+	closeCode     string
+	networkName   string
 	removeRefusal *testApiRefusal
 	enrollRefusal *testApiRefusal
 	bindRefusal   *testApiRefusal
@@ -101,8 +104,12 @@ type testEnrollApi struct {
 	// POST /network/config/delta's next answers, "ok", "lost" or "refused", ok when they run out; and its posts
 	deltaAnswers []string
 	deltaPosts   [][]byte
+	// GET /network/config/projection's answer; nil refuses it
+	projection *sidecarConfigProjectionReply
 	// the token POST /network/enroll answers for a new client; nil for testClientTokenOf's
 	mint func(clientId Id) string
+	// GET /network/config/projection's answer to a bearer while projection is nil; nil for a 404
+	onProjection func(bearer string) (*http.Response, error)
 	// what it saw
 	paths    []string
 	bodies   [][]byte
@@ -164,12 +171,17 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		byJwt := testClientTokenOf(self.networkId, clientId)
 		if self.mint != nil {
 			byJwt = self.mint(clientId)
+		} else if self.networkName != "" {
+			now := time.Now()
+			byJwt = testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q,"network_name":%q}`,
+				NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), self.networkId, clientId, NewId(), self.networkName))
 		}
 		return testApiAnswer(http.StatusOK, map[string]any{
 			"by_client_jwt":  byJwt,
 			"client_id":      clientId,
 			"approval_state": "approved",
 			"admin_refused":  self.adminRefused,
+			"close":          self.closeCode,
 		})
 	case "/sidecar/bind":
 		if self.onBind != nil {
@@ -201,6 +213,13 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 			return nil, errors.New("the committed bind reply was lost")
 		}
 		return testApiAnswer(http.StatusOK, map[string]int64{"generation": binding.Generation})
+	case "/network/config/projection":
+		if request.Method == http.MethodGet && self.projection != nil {
+			return testApiAnswer(http.StatusOK, self.projection)
+		}
+		if self.onProjection != nil {
+			return self.onProjection(bearer)
+		}
 	case "/network/config/delta":
 		wire := &sidecarConfigDeltaWire{}
 		if err := json.Unmarshal(body, wire); err != nil {

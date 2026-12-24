@@ -107,6 +107,9 @@ type EnclaveLaunchRequest struct {
 	AccountCpuMaxCount int
 	// A keeper will restart this enclave.
 	Kept bool
+	// What the incarnation's charges are made by and the chip it starts on, written with its row. The stored attribution
+	// charges nothing without them.
+	Terms *EnclaveTerms
 	// The exact, transient bytes previously authorized by the caller.
 	// Stored records keep just the approval id, use and effect key.
 	ApprovedAction []byte
@@ -146,6 +149,8 @@ type EnclaveOrchestrator struct {
 	retention     *EnclaveStore
 	sweepCursor   *atomic.Pointer[enclaveSweepCandidate]
 	balanceCursor *atomic.Pointer[EnclaveIncarnation]
+	upkeepCursor  *atomic.Pointer[EnclaveIncarnation]
+	closedCursor  *atomic.Pointer[EnclaveIncarnation]
 	redis         sidecar.Redis
 	provider      ComputeProvider
 	firstHold     EnclaveFirstHold
@@ -169,7 +174,7 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		settings.Enclave.Tiers.Community == nil || settings.Enclave.Tiers.Pro == nil || settings.Enclave.Tiers.Team == nil ||
 		settings.Enclave.TryMaxCount <= 0 || settings.LeaseRenewInterval <= 0 ||
 		settings.LeaseLifetime <= settings.LeaseRenewInterval || settings.ProviderTimeout <= 0 ||
-		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 || settings.BalanceStopInterval <= 0 {
+		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 || settings.BalanceStopInterval <= 0 || settings.UpkeepInterval <= 0 {
 		return nil, ErrEnclaveInvalid
 	}
 	clock := args.Clock
@@ -196,8 +201,9 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 	}
 	return &EnclaveOrchestrator{
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
-		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]),
-		redis:         args.Redis, provider: args.Provider,
+		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]), upkeepCursor: new(atomic.Pointer[EnclaveIncarnation]),
+		closedCursor: new(atomic.Pointer[EnclaveIncarnation]),
+		redis:        args.Redis, provider: args.Provider,
 		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, clock: clock, settings: settings,
 	}, nil
 }
@@ -255,7 +261,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: spec.EnclaveId, Incarnation: spec.Incarnation}
 	if !ref.valid() || request.SidecarId == (sidecar.Id{}) || start != (1 < ref.Incarnation) ||
 		(!start && request.Authorization == nil) || request.AccountCpuMaxCount < 0 || request.PricePerHourNanoUsd <= 0 ||
-		request.Shape.ShapeId == "" || spec.ShapeId != request.Shape.ShapeId || request.Shape.GpuCount != 0 ||
+		request.Terms != nil && !request.Terms.valid() || request.Shape.ShapeId == "" || spec.ShapeId != request.Shape.ShapeId || request.Shape.GpuCount != 0 ||
 		request.Shape.Label != sidecar.ComputeLabelNone || len(spec.SetupSshPublicKey) != 0 ||
 		len(spec.VmToken) == 0 || bytes.IndexFunc(spec.VmToken, func(c rune) bool { return c <= ' ' || '~' < c }) >= 0 {
 		return nil, ErrEnclaveInvalid
@@ -292,7 +298,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		Ref: ref, SponsorSidecarId: request.SidecarId, ShapeId: spec.ShapeId, Provider: ComputeProviderIdCathedral,
 		Role: request.Role, Egress: egress, PricePerHourNanoUsd: request.PricePerHourNanoUsd,
 		BootstrapSha256: bootstrapSha256, Authorization: authorization, State: enclaveRequested, StateTime: now,
-		CreatedTime: now, stateSequence: 1, tryCount: 1,
+		CreatedTime: now, stateSequence: 1, tryCount: 1, terms: request.Terms,
 	}
 	if self.paused(ctx) {
 		// A transport replay can recover a committed answer. A request

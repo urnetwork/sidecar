@@ -49,7 +49,7 @@ Two roles (owner decisions 87, 197). The forwarding role is all of sidecar that 
 |---|---|---|---|---|---|
 | iOS | network extension; 18.10's budget (owner decisions 215, 216, 491) | app, while open | child | keychain group `network.ur.sidecar`; forwarding's keys in the extension's own (§5.9) | 32 MiB |
 | Android | VPN service | app, while open (owner decision 197) | child | AndroidKeyStore; `noBackupFilesDir`; forwarding's under its own alias and files (§5.9) | 16 MiB, added |
-| Desktop apps | network extension (macOS), `urnetworkd` (Linux), app service (Windows) | `ur daemon`; app in remote mode, the macOS app's included (18.10's tags; owner decision 493) | child after §5.8's pairing | §5.9 | 128 MiB; 192 MiB designated for search (§5.4) |
+| Desktop apps | network extension (macOS), `urnetworkd` (Linux), app service (Windows) | the app, while it runs (owner decisions 1226, 1227; not built yet). As built: `ur daemon`; app in remote mode, the macOS app's included (18.10's tags; owner decision 493) | child after §5.8's pairing | §5.9 | 128 MiB; 192 MiB designated for search (§5.4) |
 | CLI, cloud VM | none | `ur daemon` | top-level, §20.8 (cloud: tagged, ephemeral, by ReaderWraps) | §5.9 | 128 MiB; 192 MiB designated for search (§5.4) |
 | Extension, ur.io pages | none | Worker (18.8) | top-level, declared no-egress (§20.8) | non-extractable WebCrypto key and IndexedDB, in 18.8's key origin (quick burner: memory) | 64 MiB heap above wasm data |
 
@@ -69,6 +69,7 @@ Phones mirror `mailcfg`, `vault/` and `i/` in full and head-read `m/` (§11.13) 
 | Mail send | fg, outbox | fg, outbox | yes (§14) | outbox |
 | Socket dial | fg | fg | yes | C4 |
 | Listen: mail, sockets, TLS | fg | fg | yes | no |
+| Go apps: build and run (DESIGN-COMPUTE.md §58; not built yet) | fg | fg | yes | no; ur.io's pages build and run them, and never listen |
 | Approvals, admissions, alarms (18.5) | fg | fg | app or `ur approve` (for other sidecars); presence key | alarms only; on ur.io's pages from M13a, while a page is open, as an app (18.8; owner decision 794) |
 | Forwarding (§17): routes and forwards out / hosting | VPN, links after §22.9 / VPN, after C16 | VPN / VPN, after C16 | the app's VPN component, else `ur tun` / likewise, after C16 on an app's; `ur bridge` | no |
 
@@ -81,9 +82,20 @@ iOS suspends backgrounded apps (https://developer.apple.com/documentation/backgr
 
 A paused role runs a fill or a wake (18.7, 18.15) under that window's own grant and pauses again. A background search closes it and opens its own, without sockets and tls. After a close the instance opens again as soon as the close has answered, with no fixed wait. `SidecarAppHost` in package sdk is this lifecycle, one for Android and iOS: the app reports its shell, device, foreground, first unlock, OS windows, clock changes and low memory, and draws the host's snapshot.
 
-**The desktop apps' daemon (owner decisions 493, 1098).** Each desktop package puts a `ur` of its own release where only the package changes it, `/usr/lib/urnetwork/ur` on Linux, beside `URnetwork.exe`, or in the Mac app's bundle, and the app attaches to nothing but a daemon of that release, the hello's rule (§5.8). `SidecarDaemon` in package sdk is the app's hold on it, which the app only draws. It names by id why no daemon is attached and the one thing that helps, starts one as the person where none answers, first their own installed unit and never a second daemon, takes the app's presence key, and keeps one `Sidecar` while the daemon restarts. For that a starting daemon answers only once each Sidecar has taken up its keychain, waiting at most 10 s: until then an enrolled one shows itself locked, then as a new device. A daemon that the app started ends once idle, as any `ur` started does (§5.8). An older `ur` never runs an instance that a newer one ran, except from the same path, which the person's own rollback uses. Where the newer one wrote its state in a format that the older cannot read, the older refuses there too, says which release to install again, and changes nothing.
+**Every desktop app runs the sidecar inside itself (owner decisions 1218, 1226, 1227; not built yet, 2026-12-24).** Windows, the Linux app in all its packages (deb, rpm, Arch, AppImage, Flatpak) and both Mac apps are to link the sidecar as the phones' apps do, and start no `ur`. The owner, of Windows: "it should not launch a separate program", and then of the others: "Yes, all desktop apps". This release waits for it.
+- *Mail and the Bot* run only while the app runs.
+- *One switch in Settings (owner decision 1229).* The app's own switch for starting at the person's sign-in, on Windows "Launch URnetwork on system startup", starts it hidden in the tray or the menu bar, and closing the window hides it there. So there is no second switch, and "Keep running in the background" goes. The row says that mail arrives and the Bot works only while URnetwork runs.
+- *On a Mac (owner decision 1231)* both apps keep their sandbox. A `ur` that the person installed on the same Mac is a device of its own. The sandbox takes nothing from the Bot, whose runs have folders of their own inside the app on every device. But Claude Code and Codex can't hand their sessions to a Mac app, and the person's own git and jj can't use it. For those they install `ur`.
+- *On Linux (owner decisions 1230, 1233)* some acts need our service, which only a package or the install archive brings: the VPN, and whatever asks for the computer's password first (§15.8, §16.6). While it isn't installed, the app shows a banner that says so and opens the install wizard. An act that needs the service brings the banner to the front as a dialog. Nothing asks for a password before that: the administrator's is asked once, in the wizard, after the person presses Install, and every other prompt follows directly on the person's own press.
+- *`ur`* stays a download of its own, for the terminal and for computers without an app. Its daemon (§5.8) is unchanged.
+- *One computer, one device (owner decision 1228),* on Windows and on Linux as a package or an AppImage. The app holds the lock and serves the control socket that `ur daemon` would, so an installed `ur` talks to the app while the app runs. Where the person's own daemon of the same release already runs, the app attaches to it and starts nothing. A daemon of another release is refused, in words that say what to update. The Flatpak and both Mac apps have folders and keys of their own and are devices of their own. This was settled by reading the code and hasn't been run.
+- *Open:* which of the two paragraphs below still hold then; and whether the engine for local models stays a program of its own (DESIGN-COMPUTE.md §6.5).
 
-"Keep running in the background", in Settings and off at first, has that daemon start at the person's sign-in to the computer and stay (owner decision 1098):
+Until it is built, the code does what the next two paragraphs say. Elsewhere, where this document says that a desktop app reaches its daemon in remote mode, it describes that form too.
+
+**The desktop apps' daemon, as built (owner decisions 493, 1098; replaced by the above).** Each desktop package puts a `ur` of its own release where only the package changes it, `/usr/lib/urnetwork/ur` on Linux, beside `URnetwork.exe`, or in the Mac app's bundle, and the app attaches to nothing but a daemon of that release, the hello's rule (§5.8). `SidecarDaemon` in package sdk is the app's hold on it, which the app only draws. It names by id why no daemon is attached and the one thing that helps, starts one as the person where none answers, first their own installed unit and never a second daemon, takes the app's presence key, and keeps one `Sidecar` while the daemon restarts. For that a starting daemon answers only once each Sidecar has taken up its keychain, waiting at most 10 s: until then an enrolled one shows itself locked, then as a new device. A daemon that the app started ends once idle, as any `ur` started does (§5.8). An older `ur` never runs an instance that a newer one ran, except from the same path, which the person's own rollback uses. Where the newer one wrote its state in a format that the older cannot read, the older refuses there too, says which release to install again, and changes nothing.
+
+"Keep running in the background", as built, in Settings and off at first, has that daemon start at the person's sign-in to the computer and stay (owner decision 1098):
 
 - *What it writes.* What `ur install-daemon` writes, for the app's own `ur`: the systemd user unit, without linger, or the LaunchAgent. On Windows it is a Run value of the person's that starts `URnetwork.exe`, which starts `ur` and ends with no window. The daemon writes it, asked over the control socket (`daemon.background`, and `daemon.background.set`, a confirmed call), since the sandboxed Mac app may not.
 - *Turning it on or off* neither starts nor ends a daemon, so no work is cut. Once on, the daemon that the app started hands over to the unit when it ends by itself. Once off, the unit's daemon ends when idle.
@@ -247,7 +259,7 @@ func (self *Sidecar) SetForwardingDevice(device Device) // at each start, once t
 func (self *Sidecar) Unlock(passphrase string, callback SidecarResultCallback)       // local only; "": key-store wrap, called once the store unlocks;
                                                                                   // remote: refused, the daemon unlocks (§5.9)
 func (self *Sidecar) GetState() string       // locked|unenrolled|offline|online|revoked (State, below)
-func (self *Sidecar) GetStateReason() string // unenrolled: expired|refused|parent_lost|session_ended|keystore_lost; revoked: signed;
+func (self *Sidecar) GetStateReason() string // unenrolled: expired|refused|parent_lost|session_ended|network_deleted|keystore_lost; revoked: signed;
 	// offline: subprotocol_store_failed, valid on offline alone: a generation whose start failed on a damaged sealed
 	// file in the network's subprotocol store, which raises one refused event as it enters that state (§5.9's Failed;
 	// owner decision 616)
@@ -258,7 +270,8 @@ func (self *Sidecar) AddEventListener(listener SidecarEventListener) Sub // §5.
 	// history_drop {repo_id, drop_id, state, not_before_ms}, admissions_near_cap (admin devices, §7.10's cleanup
 	// list), mail_send {send_id} (§14.5),
 	// search_alarm {mismatch or omission, indexer, repo}, index_mismatch and index_malformed (§11.14), erasure
-	// {repo_id, SidecarErasure: fenced|rewriting|waiting|done|stalled, objects and bytes left, next try, finish}
+	// {repo_id, SidecarErasure: fenced|rewriting|waiting|done|stalled, objects and bytes left, unreached_ms, next
+	// try, finish}
 	// (§5.4, §11.12, §11.13's wait), evs_conflict {repo_id, ref_id, path}, evs_alarm {repo_id, ref_id, path,
 	// signer, reason}, evs_gap {repo_id, ref_id, verified_since_ms}, record_alarm {repo_id, sidecar_id, reason},
 	// credential_store (no path or value), ct_alarm, mail_receiver_alarm {sidecar_id, repo_id}, bridge_alarm
@@ -1093,9 +1106,11 @@ never       an indexer, receiver or coverage setting: those are inbound (GetRece
 **State (D-SDK-14).** Both backends, by client generation (§5.6):
 
 ```text
-reasons     unenrolled: expired | refused | parent_lost | session_ended | keystore_lost; revoked: signed
-confirmed 401 for generation g    -> unenrolled(session_ended if its cause is session_revoked, else
-                                     parent_lost for a child, which sidecar.json records at pairing or sdk
+reasons     unenrolled: expired | refused | parent_lost | session_ended | network_deleted | keystore_lost;
+            revoked: signed
+confirmed 401 for generation g    -> unenrolled(session_ended if its cause is session_revoked,
+                                     network_deleted if its code is network_deleted, which erases nothing (§5.6),
+                                     else parent_lost for a child, which sidecar.json records at pairing or sdk
                                      enrollment, and refused for a top-level client), only if
                                      IsAuthLogoutCurrent(g) at the transition; identity, keys, admission and
                                      pins kept
@@ -1637,6 +1652,8 @@ cost         one narrow-row write per ephemeral page per 5 min (about 33/s for 1
              never takes it in use; no poll writes network_client (§6.16)
 ```
 
+**A Go app on ur.io (DESIGN-COMPUTE.md §58.4; not built yet, 2026-12-24).** It never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, which can reach neither the key origin's storage nor its cookies, and speaks to the page Worker over a `MessagePort`. The toolchain runs in a Worker of its own and is downloaded at first use. The key origin's own policy above stays as it is.
+
 ### 18.9 Headless and cloud agents
 
 | Rung | Carrier | Needs | Gives |
@@ -1660,8 +1677,8 @@ connect.bringyour.com         443  rungs 1-2: RPC, streams, sockets, mail, bridg
 sockets.bringyour.com         443  with sockets (§9), a Community store's evs/store among them (owner decision 816)
 dns.bringyour.com             443  with records or TLSA (§12.8)
 api.certspotter.com, crt.sh   443  with tls: the CT watch (§13)
-ur.io                         443  optional: install.sh, the release key, this list, `ur update`'s check
-github.com                    443  optional: install.sh's and `ur update`'s downloads, and the host GitHub
+ur.io                         443  optional: install.sh, the release key, this list
+github.com                    443  optional: `ur update`'s check, its and install.sh's downloads, and the host GitHub
                                    sends them to
 ```
 
@@ -1694,7 +1711,8 @@ leaves      every other root file, by its !ios_extension tag, as connect-facing 
             and make check refuses each in the leg's go list -deps beyond what connect links there itself
             (§4.7's legs); without the tags the same entry points measured 1,885,888 B more, stripped
             (2026-11-10)
-never       cli/, mcp/, smtpproof, sidecarctl and every <svc>service: other modules or packages
+never       cli/, mcp/, smtpproof, sidecarctl and every <svc>service: other modules or packages; and of Go apps
+            the toolchain, wazero and the bridge (DESIGN-COMPUTE.md §58); sidecar.wasm links none of these three
 make size   from M4 the leg adds at most 7.5 MiB (7,864,320 B) of executable over today's binding, measured
             stripped as the shipped binding is (owner decision 491, amending 215's 6 MiB), and the signed iOS
             extension's ceiling rises from 50 MiB to 54 MiB (56,623,104 B) (owner decision 215); owner
@@ -1777,14 +1795,15 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 - **Long sessions (owner decision 1121).** The session thread's controller keeps a window with a bound in bytes and reads older text from the session's record in EVS a page at a time, so a session's length changes neither the memory it takes nor how soon new text shows.
 - **On a computer, ur.io suggests the desktop app (owner decision 1138).** The web app can still be used there, on Mac, Windows and Linux. “Remember my choice” ends the question, and the last answer holds from then on. Not built yet (2026-12-23). DESIGN-UI.md owns the page and its words.
 - **What an app's raw log export masks (owner decision 1139).** “Export all logs (raw)” and the export of selected logs mask sign-in secrets too: tokens, codes and keys. Addresses, ports and client ids stay as they were logged, and the README in the export says so. Not in a release yet (2026-12-23).
-- **A session without a network (owner decision 1142).** On the person's own device a session starts and goes on while the network's store doesn't answer. What would act outside waits, but for what the person approves there and then on this device. An idle session is given up, so that another device can take it. DESIGN-COMPUTE.md §7.10 holds the rules. Not in the code yet (2026-12-23).
-- **A session's folder (owner decisions 1168, 1169, 1177).** An open session keeps its folder when the app is closed or killed. A folder whose work couldn't be saved stays until it is saved, or until an act that the person confirmed on that device deletes it. DESIGN-COMPUTE.md §7.5 holds the rules. Built, not joined yet (2026-12-24), but for the list of such folders under Left open.
+- **A session without a network (owner decision 1142).** On the person's own device a session starts and goes on while the network's store doesn't answer. What would act outside waits, but for what the person approves there and then on this device. An idle session is given up, so that another device can take it. DESIGN-COMPUTE.md §7.10 holds the rules and says which parts are built.
+- **A session's folder (owner decisions 1168, 1169, 1177).** An open session keeps its folder when the app is closed or killed. A folder whose work couldn't be saved stays until it is saved, or until an act that the person confirmed on that device deletes it. DESIGN-COMPUTE.md §7.5 holds the rules. In the core (2026-12-24), but for the list of such folders under Left open.
+- **A note that couldn't be stored (owner decision 1189).** A run keeps notes in the person's memory (DESIGN-COMPUTE.md §31.12). When one couldn't be stored by the end of the run, the run's result says so, under an id of its own, and a one-shot `ur` prompt prints one line.
 - **The screens' view controllers in ur.io's page Worker (owner decision 1096).** Each complex screen has one view controller in package sdk, in Go, and every app only draws its snapshots. On ur.io a controller over the member's data runs in the page Worker, so the `sidecar_page` leg links package sdk, whose controllers read the core in the same process (`NewSidecarOfPage`). A controller whose only source is the Api under the ur.io sign-in runs in sdk.wasm, which still links no core. The page's side is five operations: `view_open`, `view_act`, `view_read`, `view_show` and `view_close`, and a pushed `view` message with what changed.
   - *Closed list.* The page names a controller and an action of a list generated from the sdk's source and a reviewed file (sdk's js/page_views.json), which the frame (`loader.js`) and the Worker both hold. Anything else is refused at the frame. A controller is on ur.io only once it is on that file. An action that changes the member's data names the version, revision or digest the person saw, or the file says why it needs none. The generated list names every field a snapshot brings the page, so a new one shows in review.
   - *Who.* Only a full member device on a protected page origin (18.8). A quick burner, a read-only browser and the extension have none. The signed admission is read again before each open, act, read and change, and another enrollment, a sign-out or a lost admission ends every open view.
   - *Where.* A view belongs to the frame that opened it, in the tab that holds the person's lock (18.8). It is never relayed, sent over the BroadcastChannel, or asked again of another holder.
   - *Secrets.* Keys, tokens and the core stay in the Worker, and nothing of them is in a snapshot. A controller clears what it revealed when its page is hidden or its view closes. WebAuthn stays in the page, with the presence operations.
-  - *Size.* The gate above does not move for them. On this leg package sdk is the sidecar's own files and the few they are written with: every other linked file carries `!sidecar_page`, and a test names a new one that joins (sdk's sidecar_page_leg_test.go). With what the controllers share and the first of them, the program is 138,159,791 B stripped (2026-12-23), about 0.5 MB more than without them. Each controller's cost is measured as it joins.
+  - *Size.* The gate above does not move for them. On this leg package sdk is the sidecar's own files and the few they are written with: every other linked file carries `!sidecar_page`, and a test names a new one that joins (sdk's sidecar_page_leg_test.go). With what the controllers share and the first of them, the program is 138,159,791 B stripped (2026-12-23), about 0.5 MB more than without them. Each controller's cost is measured as it joins. The limit for the program is 151,136,471 B, which only the owner raises. To stay under it, the build leaves out of the finished file the bytes that Go never reads, and a check stops the build if Go's layout has changed; no feature is cut (owner decision 1206; not joined yet, 2026-12-24).
 
 ### 18.11 Alternatives considered
 
@@ -1836,7 +1855,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-8 (proposed).** Adopt 18.10's gates. *Why:* 18.3's iOS headroom and 18.10's wasm sizes.
 
-**D-SDK-9 (proposed).** Apps decide approvals, admissions, alarms and recovery vetoes through `SidecarApprovals`; control mode signs `approval` only as `device` evidence for another sidecar's request, after the person confirms at the host. *Why:* I-4, I-8; owner decisions 112, 126, 127, 149. **Amended by owner decision 1151 (2026-12-23; not built):** on a computer the person may also approve one request of an agent on that same computer, with the computer's own unlock (§16.6).
+**D-SDK-9 (proposed).** Apps decide approvals, admissions, alarms and recovery vetoes through `SidecarApprovals`; control mode signs `approval` as `device` evidence for another sidecar's request, after the person confirms at the host, and as `unlock` evidence for one request of the computer's own, after `ur daemon` itself had the person unlock that computer (§16.6; owner decision 1151). *Why:* I-4, I-8; owner decisions 112, 126, 127, 149, 1151.
 
 **D-SDK-10 (proposed).** Wakes carry only a topic class and version (18.7), from M8. *Why:* owner decision 88; §2.8 ext-8.
 
@@ -1994,17 +2013,19 @@ The Android Developer override is debug-only. AN-2 supplies the SDK availability
 | See the compute balance, buy credits or a compute plan | iPhone, Mac, Windows and Linux |
 | Create or buy a Team | everywhere |
 | Use programs, templates and skills; choose a model, its providers, a mentor or a reviewer | iPhone, Mac, Windows, Linux and ur.io, which only lists programs |
-| Manage a Team, and use Bridge | iPhone, Mac, Windows, Linux and ur.io. On ur.io Bridge first shows devices, what they offer and the rules, and then adds a rule with the person's passkey (owner decision 1165) |
+| Manage a Team, and use Bridge | iPhone, Mac, Windows, Linux and ur.io. On ur.io Bridge first shows devices, what they offer and the rules, and then adds a rule with the person's passkey (owner decision 1165). The Team's page is to have a switch “Members' own keys”, one extra name in the Team's list of allowed providers (DESIGN-COMPUTE.md §16.4), so that providers added later aren't switched off with it (owner decision 1210; not built yet) |
+| Tune a model's settings (DESIGN-THIRD-PASS.md, entry 4) | computers, and a phone while its app is open; ur.io shows the settings in use and runs none (owner decision 1207; not built yet) |
+| Rent a cloud computer from URnetwork | not on a free network: it keeps its own log, so our server can't check the approval. The page says so and offers the person's own Google Cloud or AWS (owner decision 1213; not built yet) |
 | Join a Team by its invite | `ur`; on iPhone, Mac, Windows and Linux the invite opens ur.io |
 | Turn mail off for the whole network | everywhere (§15.6; owner decision 1166) |
 | Receive mail | every app and `ur`: receiving starts only once the network's rules allow it, and nothing asks the person for that (§15.5; owner decision 1152); a browser can't receive at all, and a phone on the free plan has no storage to receive into |
-| Send mail to other people's addresses | everywhere, `ur` included, until the prover's key set is made (§14.5); after that phones and ur.io, where the mail waits for a computer of the network's (owner decision 1153) |
+| Send mail to other people's addresses | everywhere, `ur` included, until the new proof is built (§14.5; owner decision 1214), which phones and browsers make themselves (owner decision 1197) and which this release waits for |
 | Read, write, search and block mail; see a login's password | `ur` |
 | Change the settings for approvals, privacy, disclosures, memory and devices | ur.io, which can't save what every agent follows either (below) |
 
 The owner's own example is `ur`: from it alone a person should be able to make an address, send and receive (owner decision 1148).
 
-Some limits stay. A phone or a browser holds storage and receives mail only while the app or the page is open (owner decisions 197, 1150), and a browser may clear what it holds. A web page can't open the computer's files by their path. An app from the Mac App Store, Flatpak or an AppImage carries no `ur` (DESIGN-UI.md), so alone it has no Burner, Bot or Storage; whether it gets a core of its own is open.
+Some limits stay. A phone or a browser holds storage and receives mail only while the app or the page is open (owner decisions 197, 1150), and a browser may clear what it holds. A web page can't open the computer's files by their path. An app from the Mac App Store, Flatpak or an AppImage carries no `ur` (DESIGN-UI.md), so alone it has no Burner, Bot or Storage until every desktop app runs the sidecar inside itself (§18.4; owner decisions 1218, 1227; not built yet).
 
 **What every agent follows, on ur.io (owner decision 1179; not in the code yet, 2026-12-24).** Today the core refuses a page that saves the person's instructions, a changed memory or the defaults for agents. Once it can take such a save, the page asks for the person's passkey, once for each save.
 - *Takes it:* the instructions, the text of something remembered, switching memory on again, and a default that raises a limit. A changed text takes it even when it is emptied, because it can hold limits the person set for their agents.

@@ -293,6 +293,10 @@ func (self *Sidecar) reviewerEdit(ctx context.Context, params *HarnessReviewerPa
 				return nil, ErrHarnessReviewUnavailable
 			}
 			view.Choice.Model = model.Name
+			if model.Entry.Kind == InferCatalogKindKey {
+				// a person's own key reviews nothing yet
+				return nil, ErrHarnessReviewUnavailable
+			}
 			if model.Entry.Kind == InferCatalogKindPlan {
 				if harness.router == nil || model.Alias || params.Template || params.Program != "" || !planLoginIdKnown(model.Entry.Provider) {
 					return nil, ErrHarnessReviewUnavailable
@@ -392,6 +396,10 @@ func (self *Sidecar) SetHarnessReviewer(ctx context.Context, params *HarnessRevi
 	if edit.View.Quote != params.Quote {
 		return ErrHarnessReviewAcknowledgment
 	}
+	accepts := ""
+	if edit.View.Disclosure != nil {
+		accepts = harnessSaveProvider(edit.View.Disclosure.Id)
+	}
 	if edit.program != nil {
 		program := edit.program.Program.clone()
 		for i := range program.Agents {
@@ -406,27 +414,33 @@ func (self *Sidecar) SetHarnessReviewer(ctx context.Context, params *HarnessRevi
 		if err != nil {
 			return err
 		}
-		_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true, Replaces: &edit.ProgramEntry})
+		_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true, Replaces: &edit.ProgramEntry,
+			save: HarnessSaveReviewer, accepts: accepts})
 		return err
 	}
-	_, err = edit.config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	choice := harnessReviewChoice{Reviewer: edit.View.Choice, Disclosure: edit.View.Disclosure}
+	if ProgramPlanModel(choice.Reviewer.Model) {
+		choice.PlanBinding = edit.Serving
+	}
+	if !choice.valid() {
+		return ErrHarnessReviewUnavailable
+	}
+	data, err := json.Marshal(choice)
+	if err != nil {
+		return err
+	}
+	content, err := json.Marshal(map[string]any{"agent": params.Agent, "choice": choice})
+	if err != nil {
+		return err
+	}
+	saving := &harnessSaving{save: HarnessSaveReviewer, accepts: accepts, content: content}
+	_, err = edit.config.Update(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if read == nil || read.VaultId != edit.Vault || read.Version != edit.Version || read.Source == MemberHarnessConfigSourceUnreadable {
 			return nil, ErrHarnessReviewAcknowledgment
 		}
 		path := []string{harnessDefaultReviewerKey}
 		if params.Agent != "" {
 			path = []string{harnessAgentReviewersKey, params.Agent}
-		}
-		choice := harnessReviewChoice{Reviewer: edit.View.Choice, Disclosure: edit.View.Disclosure}
-		if ProgramPlanModel(choice.Reviewer.Model) {
-			choice.PlanBinding = edit.Serving
-		}
-		if !choice.valid() {
-			return nil, ErrHarnessReviewUnavailable
-		}
-		data, err := json.Marshal(choice)
-		if err != nil {
-			return nil, err
 		}
 		return []*MemberHarnessConfigEdit{{Path: path, Value: data}}, nil
 	})

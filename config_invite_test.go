@@ -380,3 +380,25 @@ func TestMemberInviteConsentsTheNextUntaggedDevice(t *testing.T) {
 	}
 	net.everyReaderAgrees()
 }
+
+// A link whose own fragment the invite is may come back with the second # as %23, from an app or a system that opened
+// it: it is the same invite, and no text shows any of it.
+func TestMemberInviteInALink(t *testing.T) {
+	bearer, _ := testMemberInviteBearer(t)
+	fragment := testMemberInviteFragment(t, newTestConfigNet(t))
+	text, err := FormatMemberInvite(bearer, fragment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inLink := strings.Replace(text, memberInviteFragmentSeparator, memberInviteFragmentSeparatorInLink, 1)
+	invite, err := ParseMemberInvite(inLink, nil)
+	if err != nil || invite.Bearer() != bearer || invite.Fragment() == nil || !bytes.Equal(invite.Fragment().JoinSecret, fragment.JoinSecret) {
+		t.Fatalf("%v", err)
+	}
+	if _, err := ParseMemberInvite(inLink+memberInviteFragmentSeparatorInLink, nil); !errors.Is(err, ErrMemberInviteMalformed) {
+		t.Errorf("a second fragment: %v", err)
+	}
+	if redacted := RedactMemberInvite("opened " + inLink + " now"); redacted != "opened "+memberInvitePrefix+memberInviteRedacted+" now" {
+		t.Errorf("redacted: %s", redacted)
+	}
+}

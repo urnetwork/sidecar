@@ -123,7 +123,7 @@ func (self *harnessAgent) matchingRepair(ctx context.Context, failure string) st
 	if !ok {
 		return ""
 	}
-	memory, err := source.sidecar.HarnessMemory(ctx)
+	memory, err := source.sidecar.recallHarnessMemory(ctx)
 	if err != nil || memory.Disabled || memory.Vault != self.memory.vault {
 		return ""
 	}

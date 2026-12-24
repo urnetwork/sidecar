@@ -111,7 +111,7 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		if !sshJoinHolder(args.Link, agent, sessionId) || !agent.sessionHeld(ctx) {
 			return ErrHarnessRpcRefused
 		}
-		stop := context.AfterFunc(agent.lease.ctx, func() { args.Link.Close() })
+		stop := context.AfterFunc(agent.lease.proved(), func() { args.Link.Close() })
 		defer stop()
 	}
 	session := *args
@@ -183,7 +183,7 @@ func (self *harnessAgent) remoteSessionCommand(ctx context.Context, command *Har
 		if len(command.fields) != 0 {
 			return nil, ErrHarnessRpcRefused
 		}
-		self.Abort()
+		err = self.abortUntilStopped(ctx, command.Origin)
 	default:
 		return nil, ErrHarnessRpcRefused
 	}

@@ -236,7 +236,7 @@ func TestDoctorIndependentChecks(t *testing.T) {
 		{name: "blocked", read: func(ctx context.Context) []urDoctorFinding { <-ctx.Done(); return nil }},
 		{name: "clock", read: doctor.clock},
 		{name: "identity", read: func(context.Context) []urDoctorFinding {
-			return urDoctorIdentity(&urStatusReply{CredentialStores: []string{"extension"}, Networks: []urNetworkStatus{{State: "locked"}, {Reason: "parent_lost"}}})
+			return urDoctorIdentity(&urStatusReply{CredentialStores: []string{"extension"}, Networks: []urNetworkStatus{{State: "locked", PolicyIgnored: []string{"later_line"}}, {Reason: "parent_lost", PolicyIgnored: []string{"later_line"}}}})
 		}},
 		{name: "hosts", read: func(context.Context) []urDoctorFinding {
 			return urDoctorHostFailures(&urHostReport{Probes: []*urHostProbe{{Reached: true, Chain: urHostChainIntercepted}, {Failure: "timeout"}}})
@@ -248,7 +248,7 @@ func TestDoctorIndependentChecks(t *testing.T) {
 	if err := doctor.report(t.Context(), checks, false, true); err == nil {
 		t.Fatal("ignored failures")
 	}
-	for _, text := range []string{"timed out", "clock", "ur setup", "ur unlock", "extension", "intercepted", "Cannot reach", "fixture failure"} {
+	for _, text := range []string{"timed out", "clock", "ur setup", "ur unlock", "extension", "intercepted", "Cannot reach", "fixture failure", "can't read: later_line. What"} {
 		if !strings.Contains(output.String(), text) {
 			t.Fatalf("missing %s\n%s", text, output)
 		}
@@ -345,4 +345,49 @@ func TestDoctorCommandDryRun(t *testing.T) {
 	if !urDoctorGatewayBusy(&sidecar.GatewayServerStatus{Serving: true, Addresses: []sidecar.GatewayAddressStatus{{Serving: true}, {InUse: true}}}) {
 		t.Fatal("missed occupied second gateway address")
 	}
+}
+
+// What keeps ur from its key file is named by the path: a mode, a link, a file that doesn't open.
+func TestDoctorNamesTheKeyFileThatFails(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), urKeyStoreDirectoryName)
+	path := filepath.Join(directory, "synthetic-item")
+	testInstallFile(t, path, "synthetic", 0600)
+	chmod := func(path string, mode os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireFinding := func(name string, parts ...string) {
+		t.Helper()
+		finding := urDoctorKeyFile(directory)
+		for _, part := range parts {
+			if !finding.failure || !strings.Contains(finding.message, part) {
+				t.Errorf("%s: %q lacks %q", name, finding.message, part)
+			}
+		}
+	}
+	chmod(directory, 0700)
+	if finding := urDoctorKeyFile(directory); finding.failure {
+		t.Errorf("a key file in order: %q", finding.message)
+	}
+	chmod(directory, 0755)
+	requireFinding("a directory open to others", directory+": ", errOsKeyStoreLooseMode.Error())
+	chmod(directory, 0700)
+	chmod(path, 0640)
+	requireFinding("a file open to others", path+": ", errOsKeyStoreLooseMode.Error())
+	chmod(path, 0200)
+	if os.Geteuid() != 0 {
+		requireFinding("a file its user can't read", path+": permission denied.")
+	}
+	chmod(path, 0600)
+	link := filepath.Join(directory, "a-link")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	requireFinding("a link", link+": ", "not a regular file")
+	if err := os.RemoveAll(directory); err != nil {
+		t.Fatal(err)
+	}
+	requireFinding("no directory", directory+": ")
 }

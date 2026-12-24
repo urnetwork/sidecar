@@ -156,6 +156,16 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
+		row: "layering", item: "goapp beyond std and golang.org/x/mod (DESIGN-COMPUTE §58.3)",
+		rule:         (*repository).goAppImportFindings,
+		plantedTests: []string{"TestLayeringFailsOnGoappImportingTheRoot"},
+	},
+	{
+		row: "layering", item: "a network extension's or a Worker's leg linking what builds Go apps (DESIGN-COMPUTE §58.3; D-WASM-8)",
+		rule:         (*repository).goAppLegFindings,
+		plantedTests: []string{"TestLayeringFailsOnTheExtensionLinkingGoapp", "TestLayeringFailsOnThePageWorkerLinkingGoapp"},
+	},
+	{
 		row: "layering", item: "a parent importing its child (R-REPO-5)",
 		rule:         (*repository).parentImportFindings,
 		plantedTests: []string{"TestLayeringFailsOnAParentImportingItsChild"},
@@ -238,10 +248,10 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
-		row: "legs", item: "from M13a, the sidecar_page js leg linking a server engine's host (host_*.go) or anything else that cannot run in a page, and its closure without the full connect client (§18.10; owner decision 794)",
-		rule: (*repository).pageLegHostFindings,
+		row: "legs", item: "the sidecar_page js leg without a file of the storage service or of the engines' host (storage_*.go, host_*.go) that the apps' js leg compiles, its root linking a server engine, and its closure without the full connect client (§18.8, §18.10; owner decisions 794 and 816)",
+		rule: (*repository).pageLegStoreFindings,
 		plantedTests: []string{
-			"TestLegsFailsOnAHostFileOnThePageLeg", "TestLegsFailsOnAnEngineOnThePageLeg", "TestLegsFailsOnAPageLegWithoutConnect",
+			"TestLegsFailsOnAStoreFileOffThePageLeg", "TestLegsFailsOnAnEngineOnThePageLeg", "TestLegsFailsOnAPageLegWithoutConnect",
 		},
 	},
 	{
@@ -344,7 +354,7 @@ var failsOnRows = []failsOnRow{
 		row: "hygiene", item: "a package beside cli's or mlsinterop's own, or a file naming one, which the release's rewrite would break (§4.9)",
 		rule: (*repository).untaggedSubpackageFindings,
 		plantedTests: []string{
-			"TestHygieneFailsOnASubpackageOfCli", "TestHygieneFailsOnASubpackageOfMlsinterop",
+			"TestHygieneFailsOnASubpackageOfCli", "TestHygieneFailsOnASubpackageOfMlsinterop", "TestHygieneAllowsACommandBesideCli",
 			"TestHygieneFailsOnAnExternalTestImportingMlsinterop", "TestHygieneFailsOnAQuotedPathOfCliOutsideAnImport",
 			"TestHygieneFailsOnAnEscapedQuotedPathOfCli",
 		},

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js
+//go:build !sidecar_http
 
 // §15.5's verdicts row for DMARC as a table: a verified aligned pass passes, whichever identifier; nothing aligned
 // passing and an aligned check unfinished is temperror, and so is a failed lookup; a record with nothing aligned is

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
 package sidecar
 
@@ -161,6 +161,21 @@ func checkStorageSwitchingNamed(t *testing.T, sidecar *Sidecar, clock *testEnvel
 		if status := sidecar.StoreJoinStatus(); status.Switching != (reason != "") || (status.SwitchingWaitsFor == nil) != (waitsFor == nil) {
 			t.Fatalf("%s: the join's status is %+v", when, status)
 		}
+		if state := sidecar.StorageStatus(); state.Switching != (reason != "") || state.SwitchingWaits != (waitsFor != nil) ||
+			waitsFor != nil && (state.HolderId == nil || *state.HolderId != *waitsFor) {
+			t.Fatalf("%s: the storage's status is %+v", when, state)
+		}
+	}
+	// the event that an app hears each change by
+	states := storageCurrentRemoteTestStates(sidecar)
+	told := func(when string, switching bool, waits bool) {
+		t.Helper()
+		for {
+			state := testSocketAwait(t, states, "a storage event "+when)
+			if state.Switching == switching && state.SwitchingWaits == waits {
+				return
+			}
+		}
 	}
 	waitsAfter := sidecar.storageSwitchingWaitsAfter()
 	check("at once", StorageSwitching, nil)
@@ -172,10 +187,12 @@ func checkStorageSwitchingNamed(t *testing.T, sidecar *Sidecar, clock *testEnvel
 		t.Fatal(err)
 	}
 	check("after a minute", StorageSwitchingWaits, &holderId)
+	told("after a minute", true, true)
 	answers = true
 	check("with a holder that answers", StorageSwitching, nil)
 	answers = false
 	sidecar.storageJoin().endSwitching()
+	told("once it is over", false, false)
 	check("once it is over", "", nil)
 }
 
@@ -243,6 +260,9 @@ func TestStorageRetiredClientsWritesAreAnsweredFirst(t *testing.T) {
 		}
 		if sidecar.StoreJoinStatus().FinishingWrites {
 			t.Fatalf("%s: the join's status still waits", role)
+		}
+		if state := sidecar.StorageStatus(); state.Switching || state.FinishingWrites {
+			t.Fatalf("%s: with no change of stores the storage's status is %+v", role, state)
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -537,6 +538,50 @@ func TestCloudConnectCommand(t *testing.T) {
 	}
 	if strings.Contains(got, harnessCloudKeyPrefix) {
 		t.Error("the committed command holds a key's prefix")
+	}
+}
+
+// The hook's line at a session's start names the machine's network, for the person: by name and id, by the id alone where
+// the name holds an address, and which device was left behind where a sign-in was given up. It is a JSON object with the
+// one field Claude Code shows the user, and no other harness, event or half-read event gets one.
+func TestHookNamesTheEphemeralMachinesNetwork(t *testing.T) {
+	networkId, clientId := sidecar.NewId(), sidecar.NewId()
+	event := &HookEvent{Harness: claudeHookHarness, Kind: HookEventSessionStart}
+	message := func(network *sidecar.DaemonEphemeralNetwork) string {
+		t.Helper()
+		answer := map[string]string{}
+		if err := json.Unmarshal(HookEphemeralNetworkNotice(event, network), &answer); err != nil || len(answer) != 1 {
+			t.Fatalf("the notice of %+v: %v, %v", network, answer, err)
+		}
+		return answer["systemMessage"]
+	}
+	named := message(&sidecar.DaemonEphemeralNetwork{NetworkId: networkId, Name: `a "synthetic" net`})
+	if !strings.Contains(named, `"a \"synthetic\" net" (`+networkId.String()+`)`) || !strings.Contains(named, "end this session") {
+		t.Errorf("a named network: %q", named)
+	}
+	for _, name := range []string{"", "dana@example.com"} {
+		if text := message(&sidecar.DaemonEphemeralNetwork{NetworkId: networkId, Name: name}); !strings.Contains(text, "the network "+networkId.String()+".") || strings.Contains(text, "@") {
+			t.Errorf("the name %q: %q", name, text)
+		}
+	}
+	left := message(&sidecar.DaemonEphemeralNetwork{NetworkId: networkId, LeftClientId: &clientId})
+	if !strings.Contains(left, "not signed in") || !strings.Contains(left, clientId.String()) || !strings.Contains(left, networkId.String()) {
+		t.Errorf("a device left behind: %q", left)
+	}
+	network := &sidecar.DaemonEphemeralNetwork{NetworkId: networkId}
+	for _, other := range []*HookEvent{
+		nil,
+		{Harness: "codex", Kind: HookEventSessionStart},
+		{Harness: claudeHookHarness, Kind: HookEventStop},
+		{Harness: claudeHookHarness, Kind: HookEventSessionStart, Drifted: true},
+		{Harness: claudeHookHarness, Kind: HookEventSessionStart, Unknown: true},
+	} {
+		if notice := HookEphemeralNetworkNotice(other, network); notice != nil {
+			t.Errorf("%+v is answered %q", other, notice)
+		}
+	}
+	if notice := HookEphemeralNetworkNotice(event, nil); notice != nil {
+		t.Errorf("no network is answered %q", notice)
 	}
 }
 

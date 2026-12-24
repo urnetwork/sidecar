@@ -61,6 +61,9 @@ type EvsSettings struct {
 	PushPartReadCount int
 	// The most versions one History walks: 1,000, a page of the log's.
 	HistoryVersionCount int
+	// The most keys one ERASE names of a path whose versions' keys go in portions (evs_erase_versions.go): 256. evs reads
+	// and rewrites each slot it names before it answers, within its attempt's 25 s. Non-positive takes one.
+	ErasePortionKeyCount int
 	// Versions requested per page of a merged history's proof (§11.13.1): 128, keeping a page of double-signed
 	// statements inside MovedFoldReplyByteCount.
 	MovedFoldPageCount int
@@ -401,9 +404,9 @@ type EvsSettings struct {
 	StatusPathCount int
 
 	// The cache of a store another device holds (evs_mirror_cache.go; §11.11's cache, evict and offline rows,
-	// D-EVS-76). CacheByteCount is the cap a client's cache starts at, D-CORE-24's: SidecarStorageSettings'
-	// CacheByteCount on the leg, 2 GiB on phones and browsers and 0, none, on desktops, until the composition sets the
-	// person's choice (EvsClient.SetCacheCap).
+	// D-EVS-76). CacheByteCount is the cap of a client whose composition names none, D-CORE-24's:
+	// SidecarStorageSettings' CacheByteCount on the leg, 2 GiB on phones and browsers and 0, none, on desktops. A
+	// Sidecar's own clients take the person's choice over its Storage settings (EvsClientArgs.CacheCap).
 	CacheByteCount int64 `settings:"zero"`
 	// The cache index's pages, 256, fixed when a store's cache is first made: each a sealed file of the entries whose
 	// key hashes to it, so a change rewrites one page and memory holds one at a time.
@@ -447,6 +450,7 @@ func DefaultEvsSettings() *EvsSettings {
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
 		HistoryVersionCount:      1000,
+		ErasePortionKeyCount:     256,
 		MovedFoldPageCount:       128,
 		MovedFoldReplyByteCount:  evsMovedFoldReplyDefaultByteCount,
 		MovedVouchChainCount:     1024,

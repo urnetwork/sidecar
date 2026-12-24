@@ -10,6 +10,9 @@
 // PeerPid the hook process's. An MCP session's hello is `ur mcp` spawned by the harness itself. A forger is any
 // process a test spawns under the harness, which sends what it likes.
 //
+// A test that dials a daemon's real socket is itself the caller, with the pid and the start that the system gives. Its
+// table is NewFakeProcessTableOfThisProcess, which holds that process as it is and every other one older.
+//
 // Every value is synthetic: session ids, paths under /tmp/sidecartest, hosts under .example. Safe for concurrent use.
 
 package sidecartest
@@ -17,6 +20,7 @@ package sidecartest
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"sync"
 
 	"github.com/urnetwork/sidecar"
@@ -29,7 +33,9 @@ type FakeProcessTable struct {
 	clock           Clock
 	nextPid         int
 	lastStartMillis int64
-	pidProcesses    map[int]*sidecar.ProcessInfo
+	// this process as the system has it, unknown in a table of a clock's alone
+	own          sidecar.ProcessIdentity
+	pidProcesses map[int]*sidecar.ProcessInfo
 }
 
 // A table holding the system's first process, pid 1, on clock's time.
@@ -37,6 +43,29 @@ func NewFakeProcessTable(clock Clock) *FakeProcessTable {
 	self := &FakeProcessTable{clock: clock, nextPid: 100, pidProcesses: map[int]*sidecar.ProcessInfo{}}
 	self.SpawnPid(1, 0, "launchd")
 	return self
+}
+
+// How long before this process the first of NewFakeProcessTableOfThisProcess's others starts: room for a million spawns.
+const fakeProcessTableOwnLeadMillis = 1000 * 1000
+
+// A table for a test whose own process calls over a real socket, where a daemon keeps the pid and the start that the
+// system gives of it (sidecar.DaemonPeerStands): SpawnPid of os.Getpid() puts this process there with its real start,
+// and every other process, pid 1 first, starts before it, each later than the one before, since no process is older than
+// its parent. An error where the system tells no start of this process.
+func NewFakeProcessTableOfThisProcess() (*FakeProcessTable, error) {
+	own, err := sidecar.SystemProcessTable().Process(os.Getpid())
+	if err != nil {
+		return nil, err
+	}
+	if !own.Identity.Known() {
+		return nil, sidecar.ErrProcessUnknown
+	}
+	self := &FakeProcessTable{
+		nextPid: 100, own: own.Identity, lastStartMillis: own.Identity.StartMillis - fakeProcessTableOwnLeadMillis,
+		pidProcesses: map[int]*sidecar.ProcessInfo{},
+	}
+	self.SpawnPid(1, 0, "launchd")
+	return self, nil
 }
 
 // The process of pid, or sidecar.ErrProcessUnknown.
@@ -69,11 +98,7 @@ func (self *FakeProcessTable) Spawn(parentPid int, name string) *sidecar.Process
 func (self *FakeProcessTable) SpawnPid(pid int, parentPid int, name string) *sidecar.ProcessInfo {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	startMillis := self.clock.Now().UnixMilli()
-	if startMillis <= self.lastStartMillis {
-		startMillis = self.lastStartMillis + 1
-	}
-	self.lastStartMillis = startMillis
+	startMillis := self.startMillis(pid)
 	process := &sidecar.ProcessInfo{
 		Identity:  sidecar.ProcessIdentity{Pid: pid, StartMillis: startMillis},
 		ParentPid: parentPid,
@@ -82,6 +107,22 @@ func (self *FakeProcessTable) SpawnPid(pid int, parentPid int, name string) *sid
 	self.pidProcesses[pid] = process
 	copied := *process
 	return &copied
+}
+
+// The start of a process spawned now at pid, with stateLock held.
+func (self *FakeProcessTable) startMillis(pid int) int64 {
+	if self.own.Known() {
+		if pid == self.own.Pid {
+			return self.own.StartMillis
+		}
+		if self.own.StartMillis <= self.lastStartMillis+1 {
+			panic("more spawns than a table around the test's own process has room for")
+		}
+		self.lastStartMillis += 1
+		return self.lastStartMillis
+	}
+	self.lastStartMillis = max(self.clock.Now().UnixMilli(), self.lastStartMillis+1)
+	return self.lastStartMillis
 }
 
 // Ends pid's process. Its children keep their parent's pid, as Windows leaves them.

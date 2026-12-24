@@ -39,7 +39,7 @@ This is where building the sidecar infrastructure starts. The design is finished
     - 4 withdrawn;
     - 2 open.
   - Owner decisions 1-197 settle the cross-cutting choices ([owner decisions by number](DESIGN.md#owner-decisions-by-number)). The latest, on 2026-11-09, puts only the device's IP and port forwarding in every app's VPN component, always on and self-contained, and runs Android's sidecar only while the app is open (owner decision 197, amending owner decisions 87 and 12).
-  - The owner signed G0 on 2026-11-06 (owner decision 193), and M0-M10 build straight through on the `sidecar` branches (owner decision 194). Nothing is frozen. Each format's specification freezes at its milestone's entry review and its bytes at the exit review ([§23.8](DESIGN.md#238-review-gates)).
+  - The owner signed G0 on 2026-11-06 (owner decision 193), and M0-M10 build straight through on the `sidecar` branches (owner decision 194). Nothing is frozen. Each format's specification freezes at its milestone's entry and its bytes at its exit ([§23.8](DESIGN.md#238-review-gates)). The reviews there run alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)).
 - **What to do first.** M0, "Foundations" ([§23.4](DESIGN.md#234-milestones); [section 7](#7-m0-in-detail) lists it in full):
   - open the `sidecar` branches;
   - bootstrap the sidecar repo and wire its consumers;
@@ -267,7 +267,7 @@ At the handoff every one of these but the new minio fork was on `main`, with no 
 
 - **Merge, never rebase.** A rebase orphans pinned commits and skips the commit hook.
 - **Weekly merges in.** `main` merges into every `sidecar` branch weekly and before each gate. The order is connect, sidecar, sdk, sn, server, then warp/config/vault/xops/mmm, then build. The source-graph lock is re-pinned each time.
-- **Merges out at Gn-out.** At each milestone's exit review, every touched repo merges `sidecar` into `main` in the same order, connect's default-off changes first. This happens once the pinned set passes its checks and its migrations are additive and release-compatible.
+- **Merges out at Gn-out.** At each milestone's exit, every touched repo merges `sidecar` into `main` in the same order, connect's default-off changes first. This happens once the pinned set passes its checks and its migrations are additive and release-compatible.
 - **Builds come from `main`.** Deploys, pilots and releases build from `main`, dark behind `config/<env>/sidecar.yml` (D-OPS-10).
 - **Migrations wait.** Each migration group ([§19.7](DESIGN.md#197-postgresql-and-redis)) stays pending under the `sidecar_pending` build tag until its own Gn-out registers it, and never changes afterward (D-OPS-6; FS-54).
 - **No private mirrors.** Every `sidecar` branch uses its repo's normal remote, and the sidecar repo is public as it is (owner decisions 117, 118).
@@ -310,7 +310,7 @@ github.com/urnetwork/sidecar
 
 ## 6. Milestones, tracks and gates
 
-Each milestone is a vertical slice with an entry review, an exit review and a dark deploy ([§23.4](DESIGN.md#234-milestones)).
+Each milestone is a vertical slice with an entry review, an exit review and a dark deploy ([§23.4](DESIGN.md#234-milestones)). The two reviews run alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)).
 
 - **v0** is what personal networks get: M0-M5 and M7-M9, with app hosts at M8.
 - **v1** is M6, M10, and the Team items of M7-M9. M10 brings versionless objects and search to every network (owner decision 163).
@@ -353,7 +353,7 @@ Each milestone is a vertical slice with an entry review, an exit review and a da
 - **M10 is track A's.** About three more engineers, hired from M3's entry, build format 2, the index and the search tools beside M6 from M4's exit. That is about 9-12 engineer-months, by inference.
 - **Fallbacks.** If track B is not staffed by M2's exit, track A builds M5 before M6, and M7-M9 follow M6. If M10's engineers are not there by M4's exit, M10 follows M6. Either way, the owner is told then.
 
-**What blocks each gate** ([§23.6](DESIGN.md#236-decisions-that-block-each-milestone)). For every milestone, §23.6 lists two things: the design closures its entry review needs, and the fault schedules its exit review needs. Read your milestone's row before its Gn-in.
+**What blocks each gate** ([§23.6](DESIGN.md#236-decisions-that-block-each-milestone)). For every milestone, §23.6 lists two things: the design closures its entry needs, and the fault schedules its exit needs. Read your milestone's row before its Gn-in.
 
 **External lead times** ([§23.7](DESIGN.md#237-external-lead-times)). Start these early:
 
@@ -365,7 +365,7 @@ Each milestone is a vertical slice with an entry review, an exit review and a da
 | The zone on the edges: no new hosts | M5 | M0 | `dnsedge` runs in connect's blocks on every edge, a signer beside it on each host, and the registrar takes two edge addresses as glue (owner decisions 808, 809); TCP 53 needs lb_alt's W9 |
 | Platform names and company MX off ur.network | M5 | M2 | before the NS switch |
 | On-call and abuse readiness | M3, M5, then M6 | M2 | a two-person out-of-hours rota (owner decision 143); 24/7 review from M6 |
-| Counsel | M5 | M3 | confirms owner decision 133's condition and each hold kind |
+| Counsel | M5, holding nothing ([owner decision 1196](DESIGN.md#od-1196)) | M3 | confirms owner decision 133's condition and each hold kind |
 | DNSSEC | M7 | M5 | 30 clean days before the DS |
 | HE TCP 25 egress, reverse delegation, feedback loops | M9's entry | M0 | lead time unknown, so ask first |
 | App releases | M3, then M8 | M1 | |
@@ -392,7 +392,7 @@ Each milestone is a vertical slice with an entry review, an exit review and a da
   - `commit-msg --scan main..sidecar` is clean;
   - the owner approves the deploy and merges.
 
-No external review gates any milestone (owner decision 99).
+No review gates any milestone, external or our own (owner decision 99; [owner decision 1196](DESIGN.md#od-1196)).
 
 **How the build moves past a gate** (owner decision 194). M0-M10 build straight through in dependency order on the `sidecar` branches, with no stop at a Gn-out. Each gate's local checks run and are reported, and anything needing hardware, production or people is listed open: M2's format-1 freeze on the PM9A3 benchmark, M0's and M1's stages in production, each Gn-out's approval to merge. This changes how the milestones are executed, not what freezes when: §23.8's freeze order still decides what may reach a production store. Formats stay unfrozen meanwhile, so a later hardware miss could force rework in later milestones.
 
@@ -760,7 +760,7 @@ evs stores each repo as ciphertext on the MinIO file cluster; its stateless serv
 - **Still open:**
   - Disclosed (Q-EVS-6): a never-read path's version at first pin, and any path's after a re-pin past 4 MiB, rests on evs.
   - Removed holders can test guessed pre-epoch and branch names ([§11.5](DESIGN.md#115-x2-what-the-server-sees)); erased ciphertext waits for v1's compaction.
-  - Counsel confirms owner decision 133 before holds (M5); X13's clusters pass §22's suite and §11.13's benchmark before production storage.
+  - Counsel reads owner decision 133's condition alongside; X13's clusters pass §22's suite and §11.13's benchmark before production storage.
 
 ### 9.8 evs backend: the file clusters and the write governor
 
@@ -1011,13 +1011,13 @@ This area sets Community, Pro and Team limits and prices, enforces them, charges
 Abuse policy over names, metadata, rates and reports, never content: intake into cases, machine actions with human review and appeals, network standing, legal process and preservation holds. The kills, halts and suspensions it triggers belong to §8-§20.
 
 - **Code:** server, no package named: api's `/abuse/*` routes and §21's seven tables (MG5, migrations ≥926); taskworker's abuse worker; `hold/<network_id>/<case_id>/_` on the first metadata cluster. Config: `config/<env>/abuse.yml`, pro.yml `sidecar_abuse:`; a Web Risk key in vault ([§21.16](DESIGN.md#2116-interfaces)).
-- **Lands:** M5 v0, before any public name (holds once counsel confirms); M6 24/7 review; M7 reporters in the census; M8 trusted flaggers; M9 mail ladder, send gate, breakers; M10 held drops ([§21.18](DESIGN.md#2118-phasing)).
+- **Lands:** M5 v0, before any public name (holds once `holds_enabled` is on); M6 24/7 review; M7 reporters in the census; M8 trusted flaggers; M9 mail ladder, send gate, breakers; M10 held drops ([§21.18](DESIGN.md#2118-phasing)).
 - **Read first:** [§21.4](DESIGN.md#214-principles-and-categories) (principles, ladders); [§21.8](DESIGN.md#218-intake-triage-appeals) (signals, clocks); [§21.7](DESIGN.md#217-network-reputation-and-probation) (standing, verification); [§21.9](DESIGN.md#219-legal-process-under-end-to-end-encryption) (productions, holds); [§21.10](DESIGN.md#2110-retention-and-access) (access, restore).
 - **Build first:**
   1. M5: the seven tables and five `/abuse/*` routes; `action` staff-only, off the public API; `appeal` never by client token.
   2. M5: intake (`abuse@<root>`, `postmaster@<root>`, `<token>@rpt.bringyour.com`, the form) into `abuse_case`, joined by host or address, headers or edge `connection_id` (24 h), third-party data dropped after the join.
   3. M5: `ScreenName`, `network_abuse_state` and `network_verified` for §8's hard deny and the §12-§15 gates.
-  4. M5: the abuse-mailbox record per action and lift; holds only once counsel confirms.
+  4. M5: the abuse-mailbox record per action and lift; holds only once `holds_enabled` is on.
 - **Easy to get wrong:**
   - Act on the smallest unit (host, sending domain, label, network), never the root; machines act only on §21.8's signals, each action holding until review within 24 h, business hours in v0 (D-ABUSE-1; owner decisions 95, 134).
   - Holds never block `--now`, the 7-day timer or per-entry erasure. A covered drop commits and reads, lists and bills as finished while its deletions wait; nothing reveals the hold (D-ABUSE-8; owner decisions 133, 184).
@@ -1028,7 +1028,7 @@ Abuse policy over names, metadata, rates and reports, never content: intake into
   - M5's names: intake, the report host, the kill switch (≤5 s) and the pager.
   - M5-out: FS-39's report-intake cases, S7's SNI-less `abuse@<root>`, FS-47's §21 case, FS-48 (hold deadlines), FS-49 (weekend clocks, registrar notices paging), FS-42's M5 step (mailed kills and lifts hold) ([§23.6](DESIGN.md#236-decisions-that-block-each-milestone)).
   - M5-out once M10's Gn-out has passed: FS-92 (a sealed hold looks like none) and FS-66's, FS-69's, FS-76's, FS-78's hold cases.
-- **Still open:** counsel confirms owner decision 133's condition and both hold kinds before holds ship (due M5, start M3; [§23.7](DESIGN.md#237-external-lead-times)). No Q-ABUSE residual. Until M6, a wrong off-hours kill holds ~63 h over a weekend (owner decision 134).
+- **Still open:** counsel's reading of owner decision 133's condition and both hold kinds, alongside ([owner decision 1196](DESIGN.md#od-1196); due M5, start M3; [§23.7](DESIGN.md#237-external-lead-times)). No Q-ABUSE residual. Until M6, a wrong off-hours kill holds ~63 h over a weekend (owner decision 134).
 
 ## 10. Open items, risks and evidence gates
 
@@ -1051,7 +1051,7 @@ Two design questions are open, both the owner's, raised on 2026-11-09 in designi
 **Sign-offs that come later, by design:**
 
 - **BS1.** The owner accepts the SNI loss that M7's census measures (owner decision 34; D-MAIL-9).
-- **By M5.** Counsel confirms owner decision 133's condition and each hold kind, `preserve_2703f` and `report_2258a`.
+- **By M5, holding nothing.** Counsel reads owner decision 133's condition and each hold kind, `preserve_2703f` and `report_2258a`.
 - **Q-OPS-3's residual, left to peer review.** The Postgres-held sidecar rows: D-OPS-18's daily off-site dump, whose design closure M0's entry review needs, and §19.10's reconcile.
 - **Q-SDK-1's size spike.** It decides C17 (Q-REPO-2), which only the extension's streaming Worker would need.
 - **§10.5's residual.** Owner decision 114's read-at-once rule conflicts with reap revocation for agents a Delegation admitted.
@@ -1065,11 +1065,11 @@ Two design questions are open, both the owner's, raised on 2026-11-09 in designi
 | M2 exit | <ul><li>D-TEST-11's `nvme` run on the PM9A3 set, with its `fold` and `trash` rows</li><li>§10.6's sizes and §19.9's epoch size</li><li>The 0x0010 interop artifact</li><li>The M2 schedules</li></ul> |
 | M3 | <ul><li>The `hdd` row, before the segment cluster holds data</li><li>FS-40 on production</li><li>The `nvme` run again, on production</li><li>FS-50's drill</li><li>A sidecar-dump restore drill before the pilot</li></ul> |
 | M4 | <ul><li>`make size`'s `ios_extension` gate, at Q-SDK-7's budget</li><li>Per-target memory, before any iOS bridge link</li></ul> |
-| M5 | Counsel's answer on owner decision 133 |
+| M5 | Counsel's answer on owner decision 133, alongside |
 | M6 entry | FS-46 and §20.9's escrow benchmark on M4's dark build |
 | M8 | Forwarding's heap on an ios32 surrogate compiling a 5,000-device team's config, within Q-SDK-7's bound, before iOS forwarding (owner decision 197) |
 | BS1 | The owner's acceptance of the SNI loss |
-| M9 | <ul><li>`smtpproof/SPEC.md`</li><li>A soundness argument by two people who did not write it</li><li>An independent relation checker</li></ul> |
+| M9 | <ul><li>`smtpproof/SPEC.md`</li><li>A soundness argument by two people who did not write it, alongside ([owner decision 1195](DESIGN.md#od-1195))</li><li>An independent relation checker</li><li>Since 2026-12-24 the proof is VOLE-in-the-head ([owner decision 1214](DESIGN.md#od-1214)), which is built first. No key set is made, and the owner runs no key ceremony</li></ul> |
 
 **Re-checks that reviewers still owe** (the ledger's §8):
 
@@ -1122,7 +1122,7 @@ Implementation will find things the design got wrong or left thin. The rules for
 - **Credit expiry and products (CO-140, UI-71 to UI-85).** DESIGN-COMPUTE.md 48.7 gives the network's free balance a year from the last credit addition, with mail to Owners and Billing admins 30 and 7 days before expiry. Show the date in T7 and `ur compute status`. Promotional credits last 30 days. Storage and enclave reserves never expire. Follow DESIGN-UI.md for the products comparison. Use consistent token units and the blended input price, real local and community model names, binary context sizes, device ranges and concrete examples such as Quick research for Gemma 4 and Sales operations for Qwen. Explain what credits cover, including storage, search, enclaves and remote calls.
 - **Entry 25's core is the sixth.** [Entry 25](DESIGN-SECOND-PASS.md#25-the-prompt-cache-maximized-to-minimize-cost-co-135-co-136), the prompt cache (CO-135 to CO-137), blocks the current build in part: the owner chose "Core before the merge (Recommended)" (CO-137, Q-CACHE-16). M11 builds the byte-identical prefix contract, each compaction summary as a fork of the agent's own request, long tool output to a file, the meter's hit rate and the release test that fails a build whose head moves unplanned; M12a the usage fields, one hit rate, the miss labels, the bench's h and the 95% goal's alarms; M12b affinity, routing keys, the markers, OpenAI's developer-message head, cache-write prices and the cached-price check; and M13b the gateway's pass-through of Claude Code's markers and `defer_loading`. Its fan-out, program heads, pauses and pings wait for the second pass. CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25 gate version 0. Build it from the folded design; [PROMPT-CACHE-HANDOFF.md](PROMPT-CACHE-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) say what, in order.
 - **Entry 21's instance pin is the seventh.** [Entry 21](DESIGN-SECOND-PASS.md#21-where-tee-work-runs-verified-sellers-compete-and-the-device-shows-who-holds-the-machine-co-113)'s D-TEE-8, one instance per TEE run, was in the second pass (CO-116); the owner brought its pin forward: "Pin before the merge (Recommended)" (CO-137, Q-CACHE-18). With M12b's TEE path, a run keeps the instance its first call takes, through idle gaps, moving only on a failed check, a refusal, a changed key or a delisting, the 10-idle-minute redraw dropped, and the device fetches the kept instance's nonces as each response ends. Until entry 21 folds in, the first call picks its instance as §6.6's step 3 does today; the two-instance draw, holders and hedges stay in the second pass. CACHE-17 gates version 0; DESIGN-COMPUTE.md §50.6 and the same two handoffs cover it.
-- **The skills' opening check comes forward from the third pass.** [Entry 3](DESIGN-THIRD-PASS.md#3-skills-opened-and-helping-co-184) of DESIGN-THIRD-PASS.md (CO-184 to CO-186): the owner agreed to run it before launch (CO-186, Q-SKO-1). It measures whether a model opens our 14 skills when a person asks for what they cover, and a miss is fixed by rewording the skill's description. SKO-1, SKO-4 and SKO-5 gate the check; a skill that misses the goal holds no release. The rest of the entry waits for the third pass. [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) says what, in order.
+- **The skills' opening check comes forward from the third pass.** [Entry 3](DESIGN-THIRD-PASS.md#3-skills-opened-and-helping-co-184) of DESIGN-THIRD-PASS.md (CO-184 to CO-186): the owner agreed to run it before launch (CO-186, Q-SKO-1). It measures whether a model opens our 14 skills when a person asks for what they cover, and a miss is fixed by rewording the skill's description. SKO-1, SKO-4 and SKO-5 gate the check; a skill that misses the goal holds no release. The check is built, and [DESIGN-COMPUTE.md §54](DESIGN-COMPUTE.md#54-skills-opened-and-helping) describes it. Its runs on real models, and any new descriptions, are still to do (2026-12-24). The rest of the entry waits for the third pass. [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) says what, in order.
 - **Edit the sources, not DESIGN.md.**
   - Section text lives in `design/source/sections/NN-*.md`. The front matter, registers, glossary and appendices come from `design/source/asm/`.
   - `design/source/build.sh` rebuilds DESIGN.md and validates it. Read `design/source/asm/v7/validate_stdout.txt` afterwards.
@@ -1178,7 +1178,7 @@ Most come from [Appendix C](DESIGN.md#appendix-c-glossary), which defines 330 te
 | burner | A generated address `<name>@<blabel>.<net>.<root>` under the network's wildcard MX (§15.9) |
 | announcement | A team-directory item stating who, what and where for a run, worker or repo (§16.11) |
 | RS1-RS3, BS1 | The sidecar product's three release stages, and the burner launch (§23.4) |
-| G0, Gn-in, Gn-out | The review gates: G0 before code, then each milestone's entry and exit reviews (§23.8) |
+| G0, Gn-in, Gn-out | The review gates: G0 before code, then each milestone's entry and exit (§23.8), whose reviews hold nothing |
 | FS-n, FI-n | Fault schedules, and the invariants they check (§22.8) |
 | T1-T6, MG0-MG9 | Test tiers (§22.4); migration groups (§19.7) |
 | `preview_networks`, `sidecar_pending` | The config list that limits enrollment until stage 2 (D-TRUST-3); the build tag that keeps a migration group unregistered until its Gn-out (D-OPS-6) |
