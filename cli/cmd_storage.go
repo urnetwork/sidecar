@@ -9,6 +9,8 @@
 //	                           this device's cache of a store another device holds, at once (storage.cache)
 //	ur storage export|import|migrate
 //	                           the store's export, an export's check and the migration wizard (cmd_storage_migrate.go)
+//	ur storage restore         an export brought back with the 12 words where no other device is left
+//	                           (cmd_storage_restore.go)
 //
 // A size is a whole number of bytes with an optional unit: B, KiB, MiB, GiB, TiB (powers of 1,024) or KB, MB, GB, TB
 // (powers of 1,000), case aside, with or without a space before the unit.
@@ -38,10 +40,12 @@ func init() {
 			"  ur storage cache <size> [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]",
+			"  ur storage restore [<dir>] [--device] [--network=<name>]",
+			"  ur storage restore --start-new [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
 			"  ur storage kept [delete <network_id>]",
 		}, "\n"),
-		summary: "show where the network's content lives, cap or export the store this device holds, set this device's cache, or move the store",
+		summary: "show where the network's content lives, cap, export or restore the store this device holds, set this device's cache, or move the store",
 		run:     runUrStorage,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urStorageMethods)
@@ -55,7 +59,8 @@ func urStorageMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	daemon := devices.devicesDaemon()
 	// the migration, export and import methods beside them (storage-daemon-migrate)
-	return append(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon)...)
+	methods := append(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon)...)
+	return append(methods, sidecar.DaemonStorageRestoreMethods(daemon)...)
 }
 
 // Runs the part of ur storage its first word names.
@@ -80,6 +85,8 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrStorageCache(ctx, cli, network, urOptionString(options, "<size>"))
 	case urOptionBool(options, "export"):
 		return runUrStorageExport(ctx, cli, network, urOptionString(options, "<dir>"))
+	case urOptionBool(options, "restore"):
+		return runUrStorageRestore(ctx, cli, options)
 	case urOptionBool(options, "import"):
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
 	case urOptionBool(options, "kept"):

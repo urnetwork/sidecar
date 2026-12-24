@@ -8256,3 +8256,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: The way back waits, with the ordinary answer that the store is busy. It never says why, as 184 asks.
     - Minutes of the write batches that wait only for a hold don’t count toward the 1,440 waiting minutes that a run of the hourly evacuation passes over, so a hold on one network holds up no other’s.
     - Moving storage home is switched off today, so nobody meets this yet. Not joined yet (2026-12-24).
+
+1280. **How do large files in config reach the hosts?**
+    - Statement: the owner’s own, 2026-12-24. Asked whether warp may change for the model files (1278): “Yes, change warp (Recommended)”. Then: “warp can simply hard link between conifg versions of hte sam file”.
+    - Answer: warp’s config updater copies a large file in small pieces, and a file that didn’t change between two versions of config is a hard link to the one the host has. So an unchanged model reaches each host only once.
+    - It is written and tested on a branch of its own. Nothing of it is pushed or deployed before the owner says so.
+    - Being built (2026-12-24).

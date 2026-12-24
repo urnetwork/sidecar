@@ -399,6 +399,8 @@ func urIdWaiting(ctx context.Context, cli *urCli, reply *urIdReply) error {
 }
 
 func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	cli.waitsForMail = true
+	defer func() { cli.waitsForMail = false }()
 	params := &urIdParams{Network: urOptionString(options, "--network")}
 	switch {
 	case options["create"] == true:

@@ -30,7 +30,8 @@ type testUrMcpEvsRepoRow struct {
 func TestUrMcpEvsReposNameUrlAndRefMode(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
 	network := world.networks[0]
-	engines := enginenet.NewEngines(t, world.net, nil)
+	// a reader of the new repo waits for the gate, not for the Net's clock (testUrHostedEnginesSettings)
+	engines := enginenet.NewEngines(t, world.net, testUrHostedEnginesSettings())
 	engines.OpenNetwork(network.NetworkId())
 	running := world.host(network, nil)
 	world.standing(running, network)

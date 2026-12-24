@@ -177,6 +177,11 @@ func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPend
 		return nil, err
 	}
 	render.Flagged = waiting.Flagged
+	if render.Kind == SidecarActionDeliveryReview &&
+		self.ForHost(ApprovalHostAppRemote).deliveryBinding(waiting, render, identity, own, ApprovalChannelUnlock) == "" {
+		// a review whose time is over, or whose stored request is not the one it shows, has no card to approve either
+		return nil, ErrApprovalUnshown
+	}
 	act, domain, err := self.unlockAct(waiting.Request, identity.SidecarId)
 	if err != nil {
 		return nil, err
