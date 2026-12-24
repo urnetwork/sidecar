@@ -499,7 +499,7 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 	// a Sidecar made just now, and one whose keychain this call opened, is Locked until its run loop has passed
 	if err := target.WaitSettled(ctx); err != nil {
 		credential.Erase()
-		return 0, err
+		return nil, err
 	}
 	if err := target.Enroll(ctx, credential); err != nil {
 		if errors.Is(err, sidecar.ErrSidecarOtherMember) {

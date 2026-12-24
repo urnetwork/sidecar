@@ -74,8 +74,8 @@ func TestDaemonEnrollsIntoASidecarItJustMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: world.net.DefaultNetworkId()})
-	if generation, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, ""); err != nil || generation != 1 {
-		t.Fatalf("generation %d, %v", generation, err)
+	if reply, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, ""); err != nil || reply.Generation != 1 {
+		t.Fatalf("%+v, %v", reply, err)
 	}
 }
 
