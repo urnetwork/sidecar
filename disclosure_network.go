@@ -773,6 +773,83 @@ func (self *Sidecar) RemoveNetworkDisclosure(ctx context.Context, args *ComputeN
 	return actor.remove(ctx, args)
 }
 
+// The disclosures an Owner or Admin gives for the network, each with where its acknowledgment stands, for a device of
+// theirs that shows them and gives none itself, ur.io's page. ErrNetworkDisclosureRefused for a device of anyone else.
+func (self *Sidecar) NetworkDisclosureList(ctx context.Context, locale string) (*ComputeDisclosureList, error) {
+	registry, err := self.ComputeDisclosureRegistry()
+	if err != nil {
+		return nil, err
+	}
+	identity := self.Identity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	reads := func() error {
+		state, err := self.configState()
+		if err != nil {
+			return err
+		}
+		return networkDisclosureReader(state, identity.SidecarId)
+	}
+	if err := reads(); err != nil {
+		return nil, err
+	}
+	snapshot, err := registry.current()
+	if err != nil {
+		return nil, err
+	}
+	list, err := self.networkDisclosureListOf(ctx, registry, snapshot, locale)
+	if err != nil {
+		return nil, err
+	}
+	// the member may have lost the role while it was read
+	if err := reads(); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// Whether sidecarId is a device of an Owner or Admin at state. Unlike the acknowledgment it needs no approval-capable
+// device: nothing is signed.
+func networkDisclosureReader(state *ConfigState, sidecarId Id) error {
+	row := state.SidecarRow(sidecarId)
+	memberId, untagged := configRowMember(row)
+	if !untagged || row.GetRevokedAt() != 0 || !configAdminSignerRole(state.Member(memberId).GetRole()) {
+		return fmt.Errorf("%w: this device is of no Owner or Admin", ErrNetworkDisclosureRefused)
+	}
+	return nil
+}
+
+// The texts of snapshot that the network acknowledges, in the policy's order, each with its entry, nil where the block
+// holds none.
+func (self *Sidecar) networkDisclosureListOf(ctx context.Context, registry *ComputeDisclosureRegistry, snapshot *computeDisclosureSnapshot, locale string) (*ComputeDisclosureList, error) {
+	network, err := self.ComputeNetworkDisclosures()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := network.Entries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	entriesById := make(map[string]*ComputeNetworkDisclosure, len(entries))
+	for _, entry := range entries {
+		entriesById[entry.Id] = entry
+	}
+	list := &ComputeDisclosureList{
+		PolicyVersion: snapshot.policy.Version,
+		Locale:        computeDisclosureLocaleTag(locale, registry.Settings()),
+		Disclosures:   []*ComputeDisclosureView{},
+	}
+	for _, disclosure := range snapshot.disclosures {
+		if computeNetworkDisclosureCovers(disclosure.Id) {
+			view := NewComputeDisclosureView(disclosure, locale)
+			view.Network = entriesById[view.Id]
+			list.Disclosures = append(list.Disclosures, view)
+		}
+	}
+	return list, nil
+}
+
 // The actor of this device's act: an Owner's or Admin's approval-capable device, checked at the verified state before
 // the writer is read, so a refusal names who can; then the writer, its state and head.
 func (self *Sidecar) computeNetworkDisclosureActor(ctx context.Context) (*computeNetworkDisclosureActor, error) {
