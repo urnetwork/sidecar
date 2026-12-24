@@ -3689,6 +3689,10 @@ keys      repos keep their ids and keys: each moved repo's readers under the des
           own keys of that one repo into the migration's namespace; nothing leaves the device's sealed keychain, and
           one that still waits, as while that rotation is on its way to the store, is tried so again every 2 s for
           2 min (Migrate.KeysRetryInterval, KeysRetryTime) before the run stops paused and leaves it to the next one.
+          A member who filed the same recovery binding twice, as a recovery with her own words does, may have an
+          earlier filing's wraps at later generations, which a recovery read takes first: there the moved key's wrap
+          waits until the group's newest generation is signed at or past the filing in force, whose own wrap is
+          sealed to it and whose ladder opens the moved key.
           While the objects land and while the source frees them, both
           stores still resolve the group and serve less than a device pins, which is no rollback: such a device asks
           again with 10.14's pinned read, refused 503 by a store that does not hold the repo whole, and neither
