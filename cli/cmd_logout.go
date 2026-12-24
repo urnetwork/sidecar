@@ -199,6 +199,9 @@ func runUrLogout(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		*yes = true
 	}
 	if !flagged {
+		if !asJson {
+			sayUrUnsavedWork(ctx, cli, network)
+		}
 		confirmed, err := confirmOnTty(cli, "sign this device out, remove its client and delete its keys for the network?")
 		if err != nil {
 			return err

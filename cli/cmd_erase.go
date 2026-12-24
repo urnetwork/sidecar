@@ -207,13 +207,18 @@ func urUnsavedWorkWords(work *sidecar.SidecarUnsavedWork, err error) string {
 	return strings.Join(words, " ")
 }
 
-func runUrErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	network, _ := options.String("--network")
+// Says what a person loses of their agents' sessions, before they are asked.
+func sayUrUnsavedWork(ctx context.Context, cli *urCli, network string) {
 	work := &sidecar.SidecarUnsavedWork{}
 	err := cli.callDaemon(ctx, urMethodUnsavedWork, &urUnsavedWorkParams{Network: network}, false, work)
 	if words := urUnsavedWorkWords(work, err); words != "" {
 		cli.printf("%s\n", words)
 	}
+}
+
+func runUrErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network, _ := options.String("--network")
+	sayUrUnsavedWork(ctx, cli, network)
 	confirmed, err := confirmOnTty(cli, "erase everything this computer keeps of the deleted account's network, for good? An exported copy can't be opened afterwards.")
 	if err != nil {
 		return err
