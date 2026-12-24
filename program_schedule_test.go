@@ -5,6 +5,7 @@ package sidecar_test
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -318,6 +319,64 @@ func TestProgramScheduleRecoveryHoldsOnJournalFork(t *testing.T) {
 		}
 		if after, err := sidecar.NewRecordChainStore(world.device.store, world.device.sidecarId).Head(world.records.vaultId); err != nil || after != head {
 			t.Fatalf("changed a disputed journal: %+v, %v", after, err)
+		}
+	}
+}
+
+// The schedule's own entry stands in the vault and another entry was signed for the seq before it. Neither the recovery
+// nor a second filing takes the schedule for done, whichever of the two was read first.
+func TestProgramScheduleHoldsOnAForkReadInAnyOrder(t *testing.T) {
+	ctx := t.Context()
+	const note, schedule, other = "note", "schedule", "another note"
+	for _, order := range [][]string{
+		{schedule, note},
+		{note, schedule, other},
+		{note, other, schedule},
+		{schedule, other, note},
+		{schedule, note, other},
+		{schedule, other},
+	} {
+		world := newTestStandingWorld(t)
+		world.settings.LandTimeout = 0
+		world.open()
+		review := world.review(world.request())
+		testRecordAppend(t, world.record, testRecordNote(nil, "Before the pending schedule."))
+		filed := world.approve(review)
+		chain := sidecar.NewRecordChainStore(world.device.store, world.device.sidecarId)
+		pending, err := chain.Pending(world.records.vaultId)
+		if err != nil || len(pending) != 2 || pending[1].EntryId != filed.ScheduleEntryId {
+			t.Fatalf("the pending chain: %d, %v", len(pending), err)
+		}
+		hand := world.device.handChain()
+		if _, err := hand.env.Chain.Adopt(world.records.vaultId, sidecar.RecordChainHead{Seq: world.ref.Seq, Leaf: world.ref.Leaf}); err != nil {
+			t.Fatal(err)
+		}
+		entries := map[string]*sidecar.RecordSealedEntry{note: pending[0], schedule: pending[1], other: hand.seal("Another note at the same seq.")}
+		for index, name := range order {
+			world.device.pushHand([]uint64{uint64(index + 2)}, []*sidecar.RecordSealedEntry{entries[name]}, nil)
+		}
+		head, err := chain.Head(world.records.vaultId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcome, err := world.standing.Lookup(world.gate.spend(ctx, review.Action.Bytes), review.Action.Bytes, world.gate.effectKey)
+		if err != nil || outcome == nil {
+			t.Fatalf("read as %v, the recovery: %+v, %v", order, outcome, err)
+		}
+		if !slices.Contains(order, other) {
+			if outcome.State != sidecar.ApprovalOutcomeDone || !bytes.Equal(outcome.EffectRef, filed.ScheduleEntryId[:]) {
+				t.Errorf("read as %v, a whole chain lost the schedule: %+v", order, outcome)
+			}
+			continue
+		}
+		if outcome.State != sidecar.ApprovalOutcomeUncertain || len(outcome.EffectRef) != 0 {
+			t.Errorf("read as %v, the recovery took a schedule past a fork: %+v", order, outcome)
+		}
+		if again, err := world.standing.File(ctx, review); again != nil || !errors.Is(err, sidecar.ErrProgramStandingHistoryUnproved) {
+			t.Errorf("read as %v, the schedule was filed again: %+v, %v", order, again, err)
+		}
+		if after, err := chain.Head(world.records.vaultId); err != nil || after != head {
+			t.Errorf("read as %v, the journal changed: %+v, %v", order, after, err)
 		}
 	}
 }

@@ -131,7 +131,7 @@ func TestAuthFeatureHoldStopsWrites(t *testing.T) {
 	}
 	// it admits and approves nothing: an act signs only what takes rights away, and the approver's standing is the hold
 	authority := &ConfigAuthority{client: client}
-	if sidecarAuthorityHold(authority) != hold {
+	if sidecarAuthorityStop(authority) != hold {
 		t.Fatal("the authority answers no hold")
 	}
 	act := &sidecarAct{

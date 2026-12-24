@@ -4,14 +4,15 @@
 // within its storage cache cap and evicted least recently used, as §11.11's cache is"; D-MAIL-22; STORAGE-814.md T60):
 // each read's reply as the receiver framed it, in the mail component's sealed directory, under remote/.
 //
-//	remote/index          the entries: each one's key, kind, message, size and last access, one small JSON file
+//	remote/index          the entries: each one's key, kind, call, message, size and last access, one small JSON file
 //	                      rewritten whole at each put and drop
 //	remote/e/<key>        one reply: its JSON's u32be length, the JSON, then its body, streamed in from the receiver
 //	                      and out to the caller, never held whole (§11.15's working set)
 //
 // A key is the SHA-256 of the call's name and its request JSON, so a page, a message or a count is found by the same
 // call that fetched it and nothing in a file name shows a path, an address or a subject. A message's read is kept by
-// its <yyyymm>/<id> too, so a flags act drops just that message's reads.
+// its <yyyymm>/<id> too, so a flags act drops just that message's reads, and so does the receiver's answer that it
+// holds the message no more (an erasure).
 //
 // The cap: MailRemoteSettings.CacheByteCount, lowered to the person's storage cache cap where the host gives one
 // (CapByteCount); past it, or past CacheEntryMaxCount entries, the least recently used goes first. Every view of the
@@ -69,6 +70,8 @@ type MailRemoteCacheArgs struct {
 type mailRemoteCacheEntry struct {
 	Key  string `json:"key"`
 	Kind string `json:"kind"`
+	// The call it answers, which a search over what was kept reads by (mail_find.go); "" for one kept before it was.
+	Call string `json:"call,omitempty"`
 	// A message's <yyyymm>/<id>, for a message's reads alone.
 	Message   string `json:"message,omitempty"`
 	ByteCount int64  `json:"byte_count"`
@@ -248,6 +251,7 @@ func (self *MailRemoteCache) Put(call string, request []byte, message string, re
 	self.entries[key] = &mailRemoteCacheEntry{
 		Key:          key,
 		Kind:         kind,
+		Call:         call,
 		Message:      message,
 		ByteCount:    byteCount,
 		AccessMillis: self.clock.Now().UnixMilli(),
@@ -364,7 +368,8 @@ func (self *MailRemoteCache) DropViews() {
 	})
 }
 
-// Drops the reads of messages, each <yyyymm>/<id>, and every view: after a flags act on them.
+// Drops the reads of messages, each <yyyymm>/<id>, and every view: after a flags act on them, or once the receiver says
+// it holds them no more.
 func (self *MailRemoteCache) DropMessages(messages []string) {
 	self.drop(func(entry *mailRemoteCacheEntry) bool {
 		return entry.Kind != mailRemoteCacheKindMessage || slices.Contains(messages, entry.Message)

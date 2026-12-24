@@ -46,7 +46,7 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 	if err != nil || json.Unmarshal(data, state) != nil {
 		return
 	}
-	remote, err := ParseGitRemoteUrl(state.Remote)
+	remote, err := gitRemoteWritten(state.Remote)
 	if err != nil {
 		return
 	}
@@ -58,7 +58,7 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 	graph := newGitMergeGraph(view.objects)
 	found := false
 	for branch, tip := range candidates {
-		if branch.remote != remote.String() {
+		if branch.remote != remote {
 			continue
 		}
 		oid, err := evsGitOidDecodeHex([]byte(tip))

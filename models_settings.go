@@ -13,6 +13,8 @@
 
 package sidecar
 
+import "time"
+
 // DESIGN-COMPUTE §16.4, the person's models key: the default model, TEE-only, the models allowed and each harness's
 // tiers; and the member's harness config file that holds it beside the other compute keys (CACL-M11-01).
 type ModelsKeySettings struct {
@@ -20,13 +22,17 @@ type ModelsKeySettings struct {
 	// and writer of the file shares: a version past it reads as unreadable, defaults and a config_unreadable gap, and
 	// a write that would pass it is refused with nothing written. Must be positive.
 	ConfigMaxByteCount int
-	// The most versions of the file one read walks back past versions it takes nothing from, an enclave's or a
-	// tagged sidecar's (DESIGN-COMPUTE §16.6's reading row): 32. A read that finds no version it takes within them
-	// reads as unreadable, defaults and a gap, never an older copy. Must be positive.
+	// The most versions of the file one read passes over, a removed device's, an enclave's or a tagged sidecar's
+	// (DESIGN-COMPUTE §16.6's reading row), each a round with evs: 256. The next read goes on from there, and until one
+	// reaches the end the file is not read to its end, never an older copy. Must be positive.
 	ConfigReadVersionMaxCount int
 	// How many times one write tries, reading the file again and applying its change again each time another write
 	// landed first: 4, past which ErrHarnessConfigConflict and nothing written. Must be positive.
 	ConfigWriteAttemptCount int
+	// How long a read of the file for a start or for a model on this device waits before the store counts as silent, 3 s, and how long
+	// the steps after it then take the device's own copy without waiting again, 10 s (models_member_held.go).
+	ConfigOfflineAfter   time.Duration
+	ConfigSilenceTimeout time.Duration
 	// The most UTF-8 bytes the person's standing instructions hold (DESIGN-COMPUTE §33.7): 8 KiB, the format's own
 	// limit, which every device that reads or writes them shares. A longer text is refused, on write and on read
 	// (ErrHarnessInstructionsInvalid). Nonpositive takes the default.
@@ -57,8 +63,10 @@ type ModelsKeySettings struct {
 func DefaultModelsKeySettings() *ModelsKeySettings {
 	return &ModelsKeySettings{
 		ConfigMaxByteCount:        64 * 1024,
-		ConfigReadVersionMaxCount: 32,
+		ConfigReadVersionMaxCount: 256,
 		ConfigWriteAttemptCount:   4,
+		ConfigOfflineAfter:        3 * time.Second,
+		ConfigSilenceTimeout:      10 * time.Second,
 		InstructionsMaxByteCount:  8 * 1024,
 		AllowMaxCount:             64,
 		AllowGlobWildcardMaxCount: 4,

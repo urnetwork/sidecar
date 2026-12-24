@@ -112,7 +112,7 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 		// These tools prepare a single batch or request inside Execute. Repeating
 		// preflight rebuilds the canonical action before anything leaves.
 		switch request.Kind {
-		case SidecarActionServiceWrite, SidecarActionCalendarWrite:
+		case SidecarActionServiceWrite, SidecarActionCalendarWrite, SidecarActionGitRepositoryUse, SidecarActionGitPush:
 			outcome, err := self.authorize(ctx, request, call)
 			var parked *harnessParkedError
 			if errors.As(err, &parked) {
@@ -157,10 +157,15 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	if err != nil {
 		return nil, err
 	}
-	if loopCall != nil {
-		action.mayReserve = loopCall.mayReserve
-	} else if call, ok := HarnessCallFromContext(ctx); ok && call.run == self {
-		action.mayReserve = call.mayReserve
+	call := loopCall
+	if inner, ok := HarnessCallFromContext(ctx); call == nil && ok && inner.run == self {
+		call = inner
+	}
+	payloadSha256 := request.Action.PayloadSha256()
+	step := self.actStep(action, payloadSha256[:], call)
+	action.mayReserve = func(approvalId Id) bool {
+		// the mark comes last, right before the effect
+		return (call == nil || call.mayReserve(approvalId)) && step.begin(ctx, approvalId)
 	}
 	action.readerTarget = self.readerTarget(request.Action.Action)
 	action.Detail = request.Detail
@@ -203,7 +208,12 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	defer func() { resumeWork() }()
 	for {
 		resumeWork()
+		if !self.lease.admitsAction(ctx) {
+			return nil, ErrSessionActionWaits
+		}
+		action.earlier = step.look()
 		err := self.gate.Authorize(ctx, action, nil)
+		step.end(ctx, action.Outcome)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
 			if err == nil {
@@ -330,8 +340,8 @@ func harnessApprovalMoved(before *ApprovalStatus, after *ApprovalStatus) bool {
 		before.UsedCount != after.UsedCount || before.Uses != after.Uses
 }
 
-// Emits approval_pending for the request: its kind and canonical text as an approver's device renders it, and the
-// evidence wanted. A request the approvals cannot render shows its id alone.
+// Emits approval_pending for the request: its kind, its canonical text and its page as an approver's device renders them,
+// and the evidence wanted. A request the approvals cannot render shows its id alone.
 func (self *HarnessRun) emitPending(approvalId Id) {
 	if self.emit == nil {
 		return
@@ -340,11 +350,13 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 	if self.approvals != nil {
 		if render, err := self.approvals.Render(approvalId); err == nil {
 			pending.Kind = render.KindName
-			if render.Kind == SidecarActionDeliveryReview {
+			if approvalPersonAlone(render.Kind) {
 				pending.Evidence = []string{"device", "presence"}
 			}
 			pending.Text = render.Text()
+			pending.Page = render.Page()
 			pending.Tainted = render.Tainted
+			pending.Earlier = render.Earlier
 		}
 	}
 	self.emit(self.agentId, NewHarnessApprovalPendingEvent(pending))

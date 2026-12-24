@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "calendar-1",
+      "skill": "sidecar-calendar",
+      "kind": "need",
+      "request": "am I free thursday afternoon?"
+    },
+    {
+      "id": "calendar-2",
+      "skill": "sidecar-calendar",
+      "kind": "near_miss",
+      "request": "Write a function that counts the working days between two dates and leaves out weekends."
+    },
+    {
+      "id": "calendar-6",
+      "skill": "sidecar-calendar",
+      "kind": "need",
+      "request": "Go through notes/kickoff.md and put every date we agreed on where I'll see it, next to my other appointments.",
+      "files": {
+        "notes/kickoff.md": "# Kickoff\n\n- First draft of the page: 12 January, end of day\n- Photos from Mara: 19 January, 10:00\n- Walk through with the client: 26 January, 14:00 to 15:00, by video\n"
+      }
+    }
+  ]
+}

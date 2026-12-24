@@ -593,7 +593,8 @@ func (self *ApprovalInbox) candidates(action *StoredCanonicalAction, detail *Sid
 // tainted when the run is tainted, since a decision on an untainted request spends nothing in a tainted run (TS1),
 // and asking for uses, since an approver signs the count its request names (QD-1010), so a template asked again for
 // another count, or one a version-1 request filed with none, is filed anew. Nil for none.
-func (self *ApprovalInbox) waitingFor(action *StoredCanonicalAction, detail *SidecarActionDetail, runId *Id, agentId *Id, tainted bool, uses uint32, now time.Time) *approvalIndexed {
+func (self *ApprovalInbox) waitingFor(action *StoredCanonicalAction, detail *SidecarActionDetail, runId *Id, agentId *Id, tainted bool, uses uint32, now time.Time,
+	accepts func(request *StoredApprovalRequest) bool) *approvalIndexed {
 	for _, candidate := range self.candidates(action, detail, runId, agentId) {
 		request := candidate.request
 		approvalId := request.ApprovalId()
@@ -602,6 +603,9 @@ func (self *ApprovalInbox) waitingFor(action *StoredCanonicalAction, detail *Sid
 			continue
 		}
 		if requestUses, named := request.Uses(); !named || requestUses != uses {
+			continue
+		}
+		if !accepts(request) {
 			continue
 		}
 		return candidate
@@ -661,8 +665,11 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 				return false, fmt.Errorf("%w: completion requires a person's decision", ErrApprovalRefused)
 			}
 		}
-		if SidecarActionKind(request.Action.Action.GetKind()) == SidecarActionDeliveryReview && !deliveryReviewPerson(decision) {
-			return false, fmt.Errorf("%w: a delivery review needs a person's decision", ErrApprovalRefused)
+		if request.Request.GetEarlier() != nil && !approvalPersonDecided(decision) {
+			return false, fmt.Errorf("%w: an act that may already have been done needs a person's decision", ErrApprovalRefused)
+		}
+		if approvalPersonAlone(SidecarActionKind(request.Action.Action.GetKind())) && !approvalPersonDecision(decision) {
+			return false, fmt.Errorf("%w: this action needs the person's own decision", ErrApprovalRefused)
 		}
 		if !decision.Binds(request) {
 			return false, fmt.Errorf("%w: a decision that does not name its request's stored bytes", ErrApprovalRefused)
@@ -991,7 +998,11 @@ func (self *ApprovalRouter) FindOrFile(ctx context.Context, action *SidecarActio
 
 // FindOrFile, with the action parsed and the run's taint read.
 func (self *ApprovalRouter) findOrFile(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool) (*StoredApprovalRequest, error) {
-	return self.fileVersion(ctx, action, stored, tainted, approvalRequestVersion2)
+	version := approvalRequestVersion2
+	if action.earlier != nil {
+		version = approvalRequestVersion4
+	}
+	return self.fileVersion(ctx, action, stored, tainted, version)
 }
 
 // Version 3 always gets a new id. Nothing else can join a person's in-memory action.
@@ -1008,8 +1019,12 @@ func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarActi
 	}
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
-	if version == approvalRequestVersion2 {
-		if waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now()); waiting != nil {
+	if version != approvalRequestVersion3 {
+		waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now(),
+			func(request *StoredApprovalRequest) bool {
+				return approvalAnswersEarlier(action, request, self.args.SidecarId)
+			})
+		if waiting != nil {
 			if _, exact := action.Effect.(approvalToolLaunch); exact {
 				// The original sealed launch already has an invocation. Its
 				// continuation uses that id directly, never this filing path.
@@ -1088,6 +1103,9 @@ func (self *ApprovalRouter) newRequest(action *SidecarAction, stored *StoredCano
 		NotAfterMillis:     notAfterMillis,
 		Version:            version,
 		Uses:               uses,
+	}
+	if version == approvalRequestVersion4 {
+		request.Earlier = action.earlier.proto(self.args.SidecarId)
 	}
 	if action.RunId != nil {
 		request.RunId = action.RunId.Bytes()

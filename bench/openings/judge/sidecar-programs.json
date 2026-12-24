@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "programs-1",
+      "skill": "sidecar-programs",
+      "kind": "near_miss",
+      "request": "Add one command to package.json that runs the linter and then the tests, and stops if the first one fails.",
+      "files": {
+        "package.json": "{\n  \"name\": \"small-page\",\n  \"private\": true,\n  \"scripts\": {\n    \"lint\": \"node scripts/lint.js\",\n    \"test\": \"node scripts/test.js\"\n  }\n}\n"
+      }
+    },
+    {
+      "id": "programs-2",
+      "skill": "sidecar-programs",
+      "kind": "need",
+      "request": "On 2 January, change the year in the footer and look over every page for other old dates. I'm away then, so it has to happen without me."
+    },
+    {
+      "id": "programs-5",
+      "skill": "sidecar-programs",
+      "kind": "need",
+      "request": "One of my agents wakes up at 3 every morning and I have no idea why. Find out what it's there for and make it stop doing that."
+    }
+  ]
+}

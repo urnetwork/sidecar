@@ -25,12 +25,12 @@ func testPlanUsageRow(t *testing.T, vault Id, at time.Time, plan, model string) 
 	return &recordInlineRow{header: &StoredRecordHeader{Header: &protocol.RecordHeader{Kind: uint32(RecordKindModelCall), LogId: vault.Bytes(), TimeMillis: at.UnixMilli()}}, state: RecordEntryLive, body: data}
 }
 
-// The seven-day boundary is midnight UTC, including today's partial day.
+// The window begins at midnight UTC, 29 days before today, whose part so far is in it.
 func TestPlanUsageCountsCallsAndTokens(t *testing.T) {
 	now := time.Date(2026, 10, 17, 12, 0, 0, 0, time.UTC)
 	vault := NewId()
 	rows := newPlanUsageRows(vault, now)
-	start := time.Date(2026, 10, 11, 0, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 9, 18, 0, 0, 0, 0, time.UTC)
 	for _, at := range []time.Time{start.Add(-time.Millisecond), start, now, now.Add(time.Millisecond)} {
 		rows.take(testPlanUsageRow(t, vault, at, "grok", "grok-x"))
 	}
@@ -38,7 +38,7 @@ func TestPlanUsageCountsCallsAndTokens(t *testing.T) {
 	rows.take(testPlanUsageRow(t, vault, now, "grok", "grok-y"))
 	got := rows.list()
 	if len(got) != 3 || got[0].Plan != "chatgpt" || got[1].Model != "grok-x" || got[1].AllTime != (PlanUsageCount{Calls: 3, Tokens: 42}) ||
-		got[1].SevenDays != (PlanUsageCount{Calls: 2, Tokens: 28}) || got[2].AllTime.Calls != 1 {
+		got[1].DayCount != 30 || got[1].Recent != (PlanUsageCount{Calls: 2, Tokens: 28}) || got[2].AllTime.Calls != 1 {
 		t.Fatalf("rows %+v", got)
 	}
 }

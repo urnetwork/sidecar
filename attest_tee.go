@@ -74,6 +74,9 @@ const (
 	AttestTeeCheckChipRevoked = "chip_revoked"
 	// The chip's identity is masked, so no revocation of it could be applied.
 	AttestTeeCheckChipId = "chip_id"
+	// What says who holds the machine, and where, is there but doesn't read (§4.3.1): no country, another chip's, past its
+	// expiry. Without any the holder is anonymous.
+	AttestTeeCheckCustody = "custody"
 	// The binding scheme's check of report data and its other fields refused (§5.5), or no scheme's check was given.
 	AttestTeeCheckBinding = "binding"
 	// The legacy refusal for a build without a verifier for this kind of evidence.

@@ -119,14 +119,13 @@ func TestFileLinkIngestSeparateBudgets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := &ingestRun{runId: sidecar.NewId(), state: state, fileIds: map[string]sidecar.Id{"inside.md": sidecar.NewId()}}
-	run.saveFileIdsWithLock(store, env.ingest.settings.RestoreManifestByteCount)
+	run := &ingestRun{runId: sidecar.NewId(), state: state, fileIds: map[string]sidecar.Id{"inside.md": sidecar.NewId()}, fileIdsDirty: true}
+	limit := int64(len(core))
+	if err := run.saveWithLock(store, env.ingest.settings.RestoreManifestByteCount, limit); err != nil {
+		t.Fatal(err)
+	}
 	if len(state.FileIdsSha256) == 0 {
 		t.Fatal("missing map digest")
-	}
-	limit := int64(len(core))
-	if err := run.saveCheckpointWithLock(store, limit); err != nil {
-		t.Fatal(err)
 	}
 	var read ingestRunState
 	if found, err := readRestoreJson(store, run.runId.String(), &read, limit); !found || err != nil || read.TranscriptLine != state.TranscriptLine || len(read.FileIdsSha256) != 0 {
@@ -137,11 +136,12 @@ func TestFileLinkIngestSeparateBudgets(t *testing.T) {
 	if reopened.fileIds != nil {
 		t.Fatal("loaded a map above the read limit")
 	}
-	run.saveFileIdsWithLock(store, 1)
-	if len(state.FileIdsSha256) != 0 {
-		t.Fatal("referred to an oversized map")
+	run.fileIdsDirty = true
+	if err := run.saveWithLock(store, 1, limit); err != nil || len(state.FileIdsSha256) != 0 {
+		t.Fatalf("referred to an oversized map: %v", err)
 	}
-	if err := run.saveCheckpointWithLock(store, limit-1); !errors.Is(err, sidecar.ErrSidecarStoreFailed) {
+	run.dirty = true
+	if err := run.saveWithLock(store, 1, limit-1); !errors.Is(err, sidecar.ErrSidecarStoreFailed) || !run.dirty {
 		t.Fatal("wrote an unreadable core")
 	}
 }

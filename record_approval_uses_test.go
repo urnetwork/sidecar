@@ -242,7 +242,7 @@ func TestApproveSignsTheRequestedUses(t *testing.T) {
 	world := newTestApproverWorld(t)
 	request := world.putUses(world.requesterId, testApproverDnsTemplate(t), 3)
 	decide := func(request *StoredApprovalRequest, decision string, uses uint32) error {
-		return world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: decision, Uses: uses}, SidecarActConfirmed, nil)
+		return world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: decision, RequestSha256: request.Sha256Hex(), Uses: uses}, SidecarActConfirmed, nil)
 	}
 	for _, c := range []struct {
 		asked uint32
@@ -294,7 +294,7 @@ func TestVersionOneRequestStillApprovesOne(t *testing.T) {
 	if render.Uses != 1 || slices.ContainsFunc(render.Fields, func(field *ApprovalRenderField) bool { return field.Name == "uses" }) {
 		t.Errorf("a version-1 request's render: uses %d, fields %v", render.Uses, render.Fields)
 	}
-	if err := world.approver.Decide(t.Context(), single.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), single.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: single.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if uses := world.lastDecision().Decision.GetUses(); uses != 1 {
@@ -305,10 +305,10 @@ func TestVersionOneRequestStillApprovesOne(t *testing.T) {
 	if render := world.item(template.ApprovalId()).Render; render.Uses != 0 || !render.Template {
 		t.Errorf("a version-1 template's render: uses %d", render.Uses)
 	}
-	if err := world.approver.Decide(t.Context(), template.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalUses) {
+	if err := world.approver.Decide(t.Context(), template.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: template.Sha256Hex()}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalUses) {
 		t.Errorf("a version-1 template approved with no count: %v", err)
 	}
-	if err := world.approver.Decide(t.Context(), template.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, Uses: 5}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), template.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: template.Sha256Hex(), Uses: 5}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if uses := world.lastDecision().Decision.GetUses(); uses != 5 {
@@ -326,7 +326,7 @@ func TestAppHostApprovesATemplateAsRequested(t *testing.T) {
 		if !slices.Equal(item.Decisions, []string{SidecarDecisionApprove, SidecarDecisionDeny}) || item.Render.Uses != 3 || !item.Render.Template {
 			t.Fatalf("host %d lists %+v, uses %d", host, item.Decisions, item.Render.Uses)
 		}
-		if err := world.approver.ForHost(host).Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove},
+		if err := world.approver.ForHost(host).Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()},
 			SidecarActConfirmed, nil); err != nil {
 			t.Fatalf("host %d: %v", host, err)
 		}

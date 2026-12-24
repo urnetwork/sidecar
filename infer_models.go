@@ -108,6 +108,8 @@ type InferModelsEntry struct {
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// Why this device may not use it; empty when it may (§6.3).
 	Unavailable string `json:"unavailable,omitempty"`
+	// Unavailable only for want of a connection, which the app says in its own words.
+	NeedsConnection bool `json:"needs_connection,omitempty"`
 	// Its provider's disclosure (§2.8), and that disclosure's one line from the newest verified policy, empty where the
 	// policy has none.
 	DisclosureId   string `json:"disclosure_id"`
@@ -216,6 +218,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			Modalities:       slices.Clone(entry.Modalities),
 			License:          entry.License,
 			Unavailable:      entry.Unavailable,
+			NeedsConnection:  entry.NeedsConnection,
 			DisclosureId:     entry.DisclosureId(),
 			DisclosureLine:   inferDisclosureLine(policy, entry.DisclosureId()),
 			Remote:           entry.Remote,

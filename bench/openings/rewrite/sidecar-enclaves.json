@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "enclaves-1",
+      "skill": "sidecar-enclaves",
+      "kind": "need",
+      "request": "I found this installer on a forum and I don't trust it. Try downloads/tidy-install.sh on some machine that isn't mine and tell me what it does there.",
+      "files": {
+        "downloads/tidy-install.sh": "#!/bin/sh\nset -e\nmkdir -p \"$HOME/.tidy\"\ncp -r ./tidy \"$HOME/.tidy/app\"\necho 'export PATH=\"$HOME/.tidy/app:$PATH\"' >> \"$HOME/.profile\"\n\"$HOME/.tidy/app/first-run\"\n"
+      }
+    },
+    {
+      "id": "enclaves-5",
+      "skill": "sidecar-enclaves",
+      "kind": "need",
+      "request": "The load test in loadtest/run.sh takes about nine hours and I have to shut my laptop at five. Keep it going somewhere and show me the result tomorrow.",
+      "files": {
+        "loadtest/run.sh": "#!/bin/sh\n# 9 hours at the default rate\nfor hour in 1 2 3 4 5 6 7 8 9; do\n  node loadtest/hour.js \"$hour\" >> loadtest/result.txt\ndone\n",
+        "loadtest/hour.js": "// Builds the page's order list once a minute for an hour and prints the slowest time.\nlet slowest = 0, n = 0;\nconst timer = setInterval(() => {\n  const t = Date.now();\n  Array.from({ length: 1e5 }, (_, i) => i * 2).sort((a, b) => b - a);\n  slowest = Math.max(slowest, Date.now() - t);\n  if (++n === 60) { clearInterval(timer); console.log(`hour ${process.argv[2]}: slowest ${slowest} ms`); }\n}, 60000);\n"
+      }
+    },
+    {
+      "id": "enclaves-6",
+      "skill": "sidecar-enclaves",
+      "kind": "near_miss",
+      "request": "Write a Dockerfile for this page so it starts the same way on everybody's laptop."
+    }
+  ]
+}

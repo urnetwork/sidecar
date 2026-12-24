@@ -70,6 +70,8 @@ type gitBorrow struct {
 	taint GitFetchTaint
 	// nil until the worktree is enrolled
 	state *gitBorrowState
+	// Its id where it was enrolled before, at another directory; the zero Id for none.
+	movedFrom Id
 	// The store did not know the worktree and lacks some of its history: the next fetch replays from the first
 	// version, reading only what does not stand.
 	refill bool
@@ -152,11 +154,15 @@ func (self *GitRepository) borrowAt(place gitStorePlace, directory string, tempo
 		return err
 	}
 	directory = filepath.Clean(directory)
+	movedFrom := Id{}
 	if state != nil && state.Directory != directory {
 		// a copy, or a worktree moved: what it borrows is found the same way, under an id of its own
+		if movedFrom, err = ParseId(state.Id); err != nil {
+			return err
+		}
 		state = &gitBorrowState{Version: gitBorrowStateVersion, Id: NewId().String(), Directory: directory}
 	}
-	self.borrow = &gitBorrow{place: place, directory: directory, temporary: temporary, taint: taint, state: state}
+	self.borrow = &gitBorrow{place: place, directory: directory, temporary: temporary, taint: taint, state: state, movedFrom: movedFrom}
 	if self.objects.lent == nil {
 		if err := self.openStore(false); err != nil {
 			return err
@@ -170,7 +176,7 @@ func (self *GitRepository) borrowAt(place gitStorePlace, directory string, tempo
 
 // The worktree on fileSystem as the Harness itself reads it: nothing of it is written or fetched, and with no run to
 // taint only what its refs reach is read. storeOf answers where its remote's store is, "" for none.
-func openGitView(fileSystem GitFileSystem, settings *GitSettings, storeOf func(remote *GitRemoteUrl) string) (*GitRepository, error) {
+func openGitView(fileSystem GitFileSystem, settings *GitSettings, storeOf func(remote string) string) (*GitRepository, error) {
 	view := &GitRepository{fileSystem: fileSystem, settings: settings, state: &gitRepositoryState{Version: gitRepositoryStateVersion}}
 	view.wire(&GitWorktreeHabits{})
 	view.objects.promisor = nil
@@ -185,11 +191,7 @@ func openGitView(fileSystem GitFileSystem, settings *GitSettings, storeOf func(r
 	if err := json.Unmarshal(content, view.state); err != nil {
 		return nil, fmt.Errorf("%w: .git/ur/state does not read", ErrGitNoRepository)
 	}
-	remote, err := ParseGitRemoteUrl(view.state.Remote)
-	if err != nil {
-		return nil, err
-	}
-	storeDirectory := storeOf(remote)
+	storeDirectory := storeOf(view.state.Remote)
 	if storeDirectory == "" {
 		return nil, ErrGitStoreAway
 	}
@@ -442,7 +444,14 @@ func (self *GitRepository) enroll(ctx context.Context) error {
 	if err := self.registerPushed(ctx, pushed); err != nil {
 		return err
 	}
-	return self.writeBorrowState()
+	if err := self.writeBorrowState(); err != nil {
+		return err
+	}
+	if movedFrom := self.borrow.movedFrom; movedFrom != (Id{}) {
+		self.borrow.movedFrom = Id{}
+		return self.objects.lent.forgetMoved(movedFrom)
+	}
+	return nil
 }
 
 // Whether everything tips reach stands here, the worktree's own, borrowed or promised.

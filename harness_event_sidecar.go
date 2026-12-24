@@ -201,10 +201,14 @@ type HarnessApprovalPending struct {
 	Kind string
 	// The canonical action's text, as an approver's device renders it (ApprovalRender.Text).
 	Text string
+	// The same as an app draws it (ApprovalRender.Page); nil where the request did not render.
+	Page *ApprovalPage
 	// The channels a decision may come by: device, presence, and harness where the run may take it.
 	Evidence []string
 	// Filed in a tainted run (TS1).
 	Tainted bool
+	// An act that may already have been done, which this one may repeat; nil for none.
+	Earlier *ApprovalEarlierAct
 }
 
 // approval_pending.
@@ -213,8 +217,15 @@ func NewHarnessApprovalPendingEvent(pending *HarnessApprovalPending) *HarnessEve
 	if evidence == nil {
 		evidence = []string{}
 	}
-	return newHarnessEventOf(HarnessEventApprovalPending, "approvalId", pending.ApprovalId.String(),
+	event := newHarnessEventOf(HarnessEventApprovalPending, "approvalId", pending.ApprovalId.String(),
 		"kind", pending.Kind, "text", pending.Text, "evidence", evidence, "tainted", pending.Tainted)
+	if pending.Page != nil {
+		event.fields.set("page", pending.Page)
+	}
+	if pending.Earlier != nil {
+		event.fields.set("earlier", pending.Earlier.view())
+	}
+	return event
 }
 
 // An automatic decision's verdict (§27.9): why the device's check let the action go ahead, and its score, each left

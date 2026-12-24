@@ -93,6 +93,10 @@ type HarnessAgentSpec struct {
 	// session's first agent, which takes a new prompt program's id where the Harness records programs; a run of an
 	// imported or scheduled program names that program; a launched child takes its parent's, and no other.
 	Program *Id
+	// The outside git repositories the person chose where they started the session, by name (harness_git_host.go). Set
+	// from their own choice alone, never from a prompt, a tool's arguments or a file. A scheduled program's are in its
+	// standing approval (ProgramStandingScope.GitRepositories).
+	GitHostRepositories []string
 }
 
 // An agent's budget (§16.4), in nano-USD a day, a month and a run; 0 for none on that period. Its id is what a call's
@@ -192,8 +196,10 @@ type harnessAgent struct {
 	run               *HarnessRun
 	workspace         *harnessWorkspace
 	workspaceRef      *harnessWorkspaceRef
-	branches          []harnessChildBranch
-	lastBranches      []harnessChildReport
+	// What a reopened agent hears of its workspace before its next model call (harness_workspace_reopen.go), "" once said.
+	workspaceNote string
+	branches      []harnessChildBranch
+	lastBranches  []harnessChildReport
 	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
 	threadCheck harnessThreadCheck
 	toolSet     *harnessToolSet
@@ -261,6 +267,7 @@ type harnessAgent struct {
 	enclaveDir      string
 	// Authenticated person messages, protected by stateLock.
 	memory            harnessMemoryPrompt
+	memoryWaiting     harnessMemoryWaiting
 	planning          harnessPlanning
 	personMessages    []harnessPersonMessage
 	personBytes       int
@@ -336,7 +343,9 @@ type HarnessContinuation struct {
 	// Measured successor only, never populated by a continuation request.
 	reopen *sessionEnclaveTransfer
 	// Exact continuation use, never parsed from model or app arguments.
-	effect       []byte
+	effect []byte
+	// The outward acts of the continued run that may already have been done, whoever did them.
+	acts         []*harnessOpenAct
 	ParentRunId  Id
 	ParentNodeId string
 	Nodes        []*HarnessPiEntry
@@ -424,6 +433,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	case "", HarnessHedgeAuto, HarnessHedgeOn, HarnessHedgeOff:
 	default:
 		return nil, fmt.Errorf("%w: hedge must be auto, on or off", ErrHarnessSpecInvalid)
+	}
+	if !harnessGitHostsHold(spec) {
+		return nil, fmt.Errorf("%w: a git repository that is none", ErrHarnessSpecInvalid)
 	}
 	personal := start.programPlans
 	if start.parent != nil {
@@ -521,10 +533,15 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if scheduled != nil && start.parent == nil {
 		runId = scheduled.root
 	}
-	lease, err := self.sessionClaims.acquire(ctx, runId)
+	acquire := self.sessionClaims.acquire
+	if profile != HarnessProfileEnclave && scheduled == nil && start.remoteParent == "" && start.parent.ownSession() {
+		acquire = self.sessionClaims.acquireOwn
+	}
+	lease, err := acquire(ctx, runId)
 	if err != nil {
 		return nil, err
 	}
+	self.askSent(lease)
 	published := false
 	defer func() {
 		if !published {
@@ -546,9 +563,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
+	runArgs := &HarnessRunArgs{harness: self, lease: lease, RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
-		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead)}
+		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead), gitHosts: start.gitHosts(spec, scheduled)}
 	if continuation != nil {
 		runArgs.TaintReasons = append(runArgs.TaintReasons, continuation.TaintReasons...)
 		runArgs.Marks |= continuation.Marks
@@ -753,10 +770,12 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	if err := self.journalOpening(ctx, continuation != nil); err != nil {
 		return err
 	}
-	if continuation == nil {
-		if err := self.journalProgramProblems(ctx); err != nil {
+	if continuation != nil {
+		if err := self.carryActs(ctx, continuation.acts); err != nil {
 			return err
 		}
+	} else if err := self.journalProgramProblems(ctx); err != nil {
+		return err
 	}
 	return self.journalThreadOpening(ctx, resolution)
 }
@@ -977,6 +996,8 @@ type harnessQueued struct {
 	job      string
 	step     *harnessStepReceipt
 	wake     bool
+	// the calls whose results it brings (harness_act_mark.go)
+	resultOf []string
 	text     string
 	origin   *HarnessOrigin
 }
@@ -1299,8 +1320,8 @@ func (self *harnessAgent) currentModel() string {
 
 // Compacts the context now, while idle.
 func (self *harnessAgent) Compact(ctx context.Context, instructions string) error {
-	if self.lease != nil && !self.lease.verify(ctx) {
-		return ErrSessionClaimUnavailable
+	if err := self.lease.work(ctx); err != nil {
+		return err
 	}
 	runCtx, err := self.startRun()
 	if err != nil {
@@ -1319,6 +1340,7 @@ func (self *harnessAgent) Close() {
 // Reports whether this caller took ownership of teardown. An isolated
 // checkout already closed elsewhere is never eligible for selection.
 func (self *harnessAgent) closeAgent() bool {
+	stopping := self.harness.stopping()
 	done := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1359,7 +1381,8 @@ func (self *harnessAgent) closeAgent() bool {
 	self.workEvents.wait()
 	close(done)
 	self.releaseWorkStatus()
-	if err := self.workspaceRef.release(); err != nil {
+	outcome := self.closeOutcome(stopping)
+	if err := self.workspaceRef.leave(outcome); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}
 	self.subscribers.close()
@@ -1372,14 +1395,35 @@ func (self *harnessAgent) closeAgent() bool {
 	self.harness.viewClosed(self.id)
 	// a launched child's parent hears it exited (harness_launch.go)
 	self.harness.childClosed(self)
-	// a closed run is not reopened (harness_reopen.go)
-	if self.lease.live() {
+	// a run that is over is not reopened (harness_reopen.go)
+	if outcome != harnessRunStays {
 		self.harness.openRunClosed(self)
 	}
 	// before the lease, so a reopen elsewhere in this process never meets it half freed
 	self.forgetRun()
 	self.lease.release()
 	return true
+}
+
+// What becomes of the run as its agent closes, stopping where the Harness's own stop closes it (§20.7): only a close by
+// somebody ends a run. A stop leaves it to the next start, but for one that a schedule or a candidate of a step runs,
+// which nobody would take up again.
+func (self *harnessAgent) closeOutcome(stopping bool) harnessCloseOutcome {
+	if self.harness.leftNetwork() {
+		if self.harness.workspaceErased(self.workspace) {
+			return harnessRunGone
+		}
+		return harnessRunCut
+	}
+	if !self.lease.open() {
+		return harnessRunStays
+	}
+	taken := self.harness.openRuns != nil && self.harness.runReader != nil && self.run != nil && self.run.schedule == nil &&
+		self.spec != nil && self.spec.attemptDir == ""
+	if stopping && taken {
+		return harnessRunStays
+	}
+	return harnessRunEnds
 }
 
 // Keeps the Harness's global views alive if this agent is already closing.
@@ -1405,6 +1449,7 @@ type harnessInput struct {
 	wake      bool
 	job       string
 	step      *harnessStepReceipt
+	resultOf  []string
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin

@@ -107,6 +107,8 @@ var _ HarnessRunStore = (*RunStore)(nil)
 // What a run is built on.
 type HarnessRunArgs struct {
 	harness *Harness
+	// The claim of the run's session, which its outward actions need.
+	lease   *harnessSessionLease
 	RunId   Id
 	AgentId Id
 	// The signed registration this run spends against, when the skill holds one.
@@ -128,14 +130,19 @@ type HarnessRunArgs struct {
 	// The root run whose calls the run's share a prefix with (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8,
 	// D-CACHE-9): a launched child's root, a continuation's continued run; zero for the run's own.
 	AffinityRunId Id
+	// The outside git repositories the run starts with (harness_git_host.go), nil for none.
+	gitHosts *RunGitHostStart
 }
 
 // One agent's run.
 type HarnessRun struct {
 	readerTargets harnessReaderTargets
+	// the outward acts that may already have been done (harness_act_mark.go)
+	openActs harnessOpenActs
 	// Serialize the private and container transitions on a measured guest.
 	crossingLock sync.Mutex
 	harness      *Harness
+	lease        *harnessSessionLease
 	// Set only from the local scheduler after a durable claim.
 	schedule *programScheduledRun
 	// A resumed file can retain the restriction without authority to proceed.
@@ -169,6 +176,7 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	run := &HarnessRun{
 		harness:        args.harness,
+		lease:          args.lease,
 		runId:          args.RunId,
 		agentId:        args.AgentId,
 		billingAgentId: args.billingAgentId,
@@ -203,6 +211,11 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	if args.Marks != 0 {
 		if err := run.Mark(ctx, args.Marks); err != nil {
+			return nil, err
+		}
+	}
+	if args.gitHosts != nil {
+		if err := run.startGitHosts(ctx, args.gitHosts); err != nil {
 			return nil, err
 		}
 	}

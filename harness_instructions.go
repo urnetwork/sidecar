@@ -63,6 +63,16 @@ type harnessInstructionsReadBinding struct {
 // A missing key or vault supplies empty instructions. A vault read must still
 // belong to the same active owner and authority when it returns.
 func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
+	return self.harnessInstructions(ctx, false)
+}
+
+// The instructions for an agent that starts on this device: the ones that HarnessInstructions reads, or where the store doesn't answer
+// the ones that this device last read (models_member_held.go).
+func (self *Sidecar) harnessStartInstructions(ctx context.Context) (*HarnessInstructions, error) {
+	return self.harnessInstructions(ctx, true)
+}
+
+func (self *Sidecar) harnessInstructions(ctx context.Context, orHeld bool) (*HarnessInstructions, error) {
 	store, err := self.MemberHarnessConfig()
 	if err != nil {
 		return nil, err
@@ -75,7 +85,15 @@ func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructi
 	if defaults != nil {
 		return harnessInstructionsFromConfig(defaults, maxByteCount)
 	}
-	config, err := self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath)
+	read := func(ctx context.Context) (*MemberHarnessConfigRead, error) {
+		return self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath)
+	}
+	var config *MemberHarnessConfigRead
+	if orHeld {
+		config, err = store.readOrHeld(ctx, place, read)
+	} else {
+		config, err = read(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +103,11 @@ func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructi
 // Both standing instruction sources use the same verified owner, ACL,
 // active sidecar and member vault before and after the EVS read.
 func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
+	return self.readHarnessMemberFileBelow(ctx, store, place, path, 0)
+}
+
+// The same for the file as it stood below a version: see MemberHarnessConfig.readFileBelow.
+func (self *Sidecar) readHarnessMemberFileBelow(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, below uint64) (*MemberHarnessConfigRead, error) {
 	binding, err := self.harnessInstructionsReadBinding(ctx)
 	if err != nil {
 		return nil, err
@@ -103,7 +126,7 @@ func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHar
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
-	config, readErr := store.readFileAt(binding.ctx, place, path)
+	config, readErr := store.readFileBelow(binding.ctx, place, path, below)
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
@@ -210,7 +233,7 @@ type harnessInstructionsNetwork interface {
 
 // Reads the member's instructions through the network's existing config store.
 func (self *harnessSidecarNetwork) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
-	return self.sidecar.HarnessInstructions(ctx)
+	return self.sidecar.harnessStartInstructions(ctx)
 }
 
 // Takes one snapshot at the start of a new run. A standalone Harness with no

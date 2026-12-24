@@ -8,16 +8,21 @@
 //	mail.people          the network's members, each with its role, whether it is this device's, and the addresses
 //	                     delivering to its mailbox (MailClient.People), for a group's people (B15, B17). A plain read:
 //	                     ids, roles and addresses, which the network's every device reads in mailcfg and the config
-//	mail.vault.ls        every vault entry, each with its password and notes and never its TOTP secret, whose codes
-//	mail.vault.get       mail.codes computes; one entry by its id
+//	mail.vault.ls        every vault entry, and one by its id: whether it holds a password, notes and a one-time
+//	mail.vault.get       auth, and none of them (owner decision 1102)
 //	mail.vault.put       changes only the fields its params name, or makes an entry (MailClient.UpdateVaultEntry): a
-//	                     new TOTP secret goes in and never comes back out
+//	                     new password, notes and TOTP secret go in and never come back out
 //	mail.vault.rm        shreds an entry's every version (owner decision 61)
 //	mail.vault.used_at   an entry's Used at
-//	mail.codes           the one-time codes since a time, the vault's TOTP and mail's, newest first
+//	mail.codes           the one-time codes mail brought since a time, newest first. A login's own are no part of it
 //
-// An entry answers its passkey's public parts, never its private key; daemon_mail_passkey.go's mail.vault.passkey
-// methods make a passkey and sign with it (AN-8).
+// A login's password, its one-time code and its notes, which hold the passwords it had, leave the daemon by
+// mail.secret.reveal alone (the root's mail_secret_daemon.go): one at a time, after the computer's own unlock, which
+// ur asks for. A Confirm method is not enough for them, since any program of the same user can set its flag (owner
+// decision 47).
+//
+// An entry answers its passkey's public parts, never its private key; the root's mail_passkey_daemon.go makes a passkey
+// and signs in with it (AN-8), each after an unlock of its own.
 //
 // Beside them, the methods for its Burner inbox (UI-HANDOFF.md section 5.4's sdk-mail-read; MailClient's
 // mail_inbox.go calls, whose types are the replies):
@@ -27,6 +32,18 @@
 //	                     spam reason
 //	mail.read            one message (MailClient.ReadMessage): its text, headers, attachments as links, its label's
 //	                     stated basis and the address a reply goes out from
+//	mail.read_sent       the message as it was sent: its HTML as plain blocks, its links and its pictures' places
+//	                     (MailClient.ReadSent), never the HTML itself. It and mail.read_picture are for the person's
+//	                     screen: a caller under a harness reads mail.read's text
+//	mail.read_picture    one picture that came inside it, as the core wrote it anew (MailClient.ReadSentPicture), or
+//	                     with load one from the web (MailClient.ReadLoadedPicture)
+//	mail.load_pictures   begins to load its pictures from the web, which the person asked for
+//	                     (MailClient.LoadSentPictures), for the person's own app alone as well
+//	mail.read_file       one file of it, in parts (daemon_mail_file.go), for the person's own app alone
+//	mail.drafts          the messages the person has not sent, and mail.keep_draft and mail.drop_draft, which keep one and
+//	                     let one go (daemon_mail_draft.go), for the person's own app alone; mail.attach_file and
+//	                     mail.detach_file, its files (daemon_mail_attach.go), and
+//	                     mail.find, a search (daemon_mail_find.go), alike
 //	mail.unread          the Inbox folder's unread counts by address and burner (MailClient.Unread). A plain read
 //	mail.flags           a person's changes to messages' seen, flagged and trash flags and their spam verdict
 //	                     (MailClient.SetMessageFlags): a Confirm method for a known caller outside the hosted networks'
@@ -35,15 +52,15 @@
 //	mail.inbox_settings.set  a person's change to one inbox (MailClient.SetInboxSettings)
 //	                         Both require a confirmed control call and the mailbox owner's consented device
 //
-// mail.list and mail.read are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
+// mail.list and the mail.read methods are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
 // answer holding any first taints, fsynced, each run whose harness process is the caller's ancestor, by the peer pid
 // the system reports and never one the caller writes (§5.8's control-mode reads, §16.7's pid ancestry), as
 // control-mode search does, and a caller whose process cannot be read gets none of it.
 //
 // The vault's readers are the mailbox owner's consented devices alone (§15.8), and none of its paths is an agent's
-// (QD-673): every vault method, and mail.codes, whose TOTP codes come from vault secrets, is a Confirm method, so only
-// a control call a person confirmed in an app's UI reaches it. No ur command sends one, an MCP session and a hook
-// reach none, and ur native-host, whose allow-list holds no Confirm method, relays none (D-CORE-13: the confirmation is
+// (QD-673): every vault method and mail.codes are Confirm methods, so only a control call a person confirmed in an
+// app's UI reaches it. ur burner password alone of ur's commands sends mail.vault.ls, an MCP session and a hook reach
+// none, and ur native-host, whose allow-list holds no Confirm method, relays none (D-CORE-13: the confirmation is
 // how the daemon tells a person's call from an agent's on the same-user socket). MailVault still refuses every device
 // that is not the owner's consented one, which answers the call's refusal.
 //
@@ -54,9 +71,9 @@
 // code as the core's errors spell it, which the sdk's remote backend reads (sidecar_mail_place.go), and
 // mail.place (cmd_mail_place.go) says where the mail is.
 //
-// Params are read strictly. A reply carries ids, addresses, words, the person's own vault fields on a confirmed call,
-// and codes, never a TOTP secret, a key or a token, which the daemon's reply walk holds it to for keys and tokens. No
-// method logs an address, a password, a code or a secret, and no refusal names one.
+// Params are read strictly. A reply carries ids, addresses, words, a login's names on a confirmed call, and mail's
+// codes, never a password, notes, a TOTP secret, a key or a token, which the daemon's reply walk holds it to for keys
+// and tokens. No method logs an address, a password, a code or a secret, and no refusal names one.
 
 package main
 
@@ -64,6 +81,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"time"
 
@@ -84,6 +102,10 @@ const (
 	urMethodMailCodes            = "mail.codes"
 	urMethodMailList             = "mail.list"
 	urMethodMailRead             = "mail.read"
+	urMethodMailReadSent         = "mail.read_sent"
+	urMethodMailReadPicture      = "mail.read_picture"
+	urMethodMailLoadPictures     = "mail.load_pictures"
+	urMethodMailReadFile         = "mail.read_file"
 	urMethodMailUnread           = "mail.unread"
 	urMethodMailFlags            = "mail.flags"
 	urMethodMailInboxSettings    = "mail.inbox_settings"
@@ -103,7 +125,7 @@ type urMailAppClient interface {
 	UpdateVaultEntry(ctx context.Context, update *sidecar.MailVaultEntryUpdate) (*protocol.VaultEntry, error)
 	DeleteVaultEntry(ctx context.Context, entryId sidecar.Id) error
 	UsedAt(ctx context.Context, entryId sidecar.Id) ([]*protocol.VaultUsedAt, error)
-	OneTimeCodes(ctx context.Context, since time.Time) ([]*sidecar.MailOneTimeCode, error)
+	MailedOneTimeCodes(ctx context.Context, since time.Time) ([]*sidecar.MailOneTimeCode, error)
 }
 
 var _ urMailAppClient = (*sidecar.MailClient)(nil)
@@ -162,19 +184,18 @@ type urMailPeopleReply struct {
 	People []*urMailPerson `json:"people"`
 }
 
-// One vault entry as the vault methods answer it: its fields, its password and notes on the confirmed call, and
-// whether it holds a TOTP, never the secret.
+// One vault entry as the vault methods answer it: its names, and which secrets it holds, never one of them.
 type urMailVaultEntry struct {
-	EntryId   *sidecar.Id `json:"entry_id"`
-	Address   string      `json:"address,omitempty"`
-	Title     string      `json:"title,omitempty"`
-	Username  string      `json:"username,omitempty"`
-	Password  string      `json:"password,omitempty"`
-	Urls      []string    `json:"urls,omitempty"`
-	Notes     string      `json:"notes,omitempty"`
-	HasTotp   bool        `json:"has_totp,omitempty"`
-	CreatedMs int64       `json:"created_ms,omitempty"`
-	UpdatedMs int64       `json:"updated_ms,omitempty"`
+	EntryId     *sidecar.Id `json:"entry_id"`
+	Address     string      `json:"address,omitempty"`
+	Title       string      `json:"title,omitempty"`
+	Username    string      `json:"username,omitempty"`
+	Urls        []string    `json:"urls,omitempty"`
+	HasPassword bool        `json:"has_password,omitempty"`
+	HasNotes    bool        `json:"has_notes,omitempty"`
+	HasTotp     bool        `json:"has_totp,omitempty"`
+	CreatedMs   int64       `json:"created_ms,omitempty"`
+	UpdatedMs   int64       `json:"updated_ms,omitempty"`
 	// live or burned.
 	State string `json:"state"`
 	// The site's passkey without its private key; none where the entry holds none.
@@ -215,16 +236,14 @@ type urMailUsedAtReply struct {
 // One code of mail.codes' reply.
 type urMailCode struct {
 	Code string `json:"code"`
-	// totp or mail (sidecar.MailOneTimeCodeSource).
+	// mail (sidecar.MailOneTimeCodeSource).
 	Source  string `json:"source"`
 	Address string `json:"address,omitempty"`
-	// The vault entry of a TOTP code; the message, and its month as yyyymm, of a mail code.
-	EntryId   *sidecar.Id `json:"entry_id,omitempty"`
+	// The message, and its month as yyyymm.
 	MessageId *sidecar.Id `json:"message_id,omitempty"`
 	Month     uint32      `json:"month,omitempty"`
-	// A TOTP code's period start or a mail code's receive time, and when a TOTP code stops; 0 for none.
-	TimeMs  int64 `json:"time_ms,omitempty"`
-	UntilMs int64 `json:"until_ms,omitempty"`
+	// The message's receive time; 0 for none.
+	TimeMs int64 `json:"time_ms,omitempty"`
 }
 
 // mail.codes' reply.
@@ -373,13 +392,16 @@ func urMailAppMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if 0 < params.SinceMs {
 				since = time.UnixMilli(params.SinceMs)
 			}
-			codes, err := app.OneTimeCodes(ctx, since)
+			codes, err := app.MailedOneTimeCodes(ctx, since)
 			if err != nil {
 				return nil, err
 			}
 			reply := &urMailCodesReply{Codes: []*urMailCode{}}
 			for _, code := range codes {
-				reply.Codes = append(reply.Codes, urMailCodeOf(code))
+				// a login's own code takes an unlock (mail.secret.reveal), whatever the core answers here
+				if code.Source == sidecar.MailOneTimeCodeMail {
+					reply.Codes = append(reply.Codes, urMailCodeOf(code))
+				}
 			}
 			return reply, nil
 		}),
@@ -421,19 +443,19 @@ func urMailTotpAlgorithmOf(word string) (protocol.VaultTotpAlgorithm, bool) {
 	return protocol.VaultTotpAlgorithm_VAULT_TOTP_ALGORITHM_UNSPECIFIED, false
 }
 
-// An entry as the methods answer it: no TOTP secret, no earlier password, and no passkey's private key.
+// An entry as the methods answer it: no password, now or earlier, no notes, no TOTP secret and no passkey's private key.
 func urMailVaultEntryOf(entry *protocol.VaultEntry) *urMailVaultEntry {
 	reply := &urMailVaultEntry{
-		Address:   entry.GetAddress(),
-		Title:     entry.GetTitle(),
-		Username:  entry.GetUsername(),
-		Password:  entry.GetPassword(),
-		Urls:      append([]string{}, entry.GetUrls()...),
-		Notes:     entry.GetNotes(),
-		HasTotp:   0 < len(entry.GetTotp().GetSecret()),
-		CreatedMs: urMailMillisOf(entry.GetCreated()),
-		UpdatedMs: urMailMillisOf(entry.GetUpdated()),
-		State:     urMailVaultStateWord(entry.GetState()),
+		Address:     entry.GetAddress(),
+		Title:       entry.GetTitle(),
+		Username:    entry.GetUsername(),
+		Urls:        append([]string{}, entry.GetUrls()...),
+		HasPassword: entry.GetPassword() != "",
+		HasNotes:    entry.GetNotes() != "",
+		HasTotp:     0 < len(entry.GetTotp().GetSecret()),
+		CreatedMs:   urMailMillisOf(entry.GetCreated()),
+		UpdatedMs:   urMailMillisOf(entry.GetUpdated()),
+		State:       urMailVaultStateWord(entry.GetState()),
 	}
 	if entryId, err := sidecar.IdFromBytes(entry.GetEntryId()); err == nil {
 		reply.EntryId = &entryId
@@ -450,10 +472,6 @@ func urMailVaultEntryOf(entry *protocol.VaultEntry) *urMailVaultEntry {
 // A code as mail.codes answers it.
 func urMailCodeOf(code *sidecar.MailOneTimeCode) *urMailCode {
 	reply := &urMailCode{Code: code.Code, Source: string(code.Source), Address: code.Address}
-	if code.EntryId != (sidecar.Id{}) {
-		entryId := code.EntryId
-		reply.EntryId = &entryId
-	}
 	if code.MessageId != (sidecar.Id{}) {
 		messageId := code.MessageId
 		reply.MessageId = &messageId
@@ -461,9 +479,6 @@ func urMailCodeOf(code *sidecar.MailOneTimeCode) *urMailCode {
 	}
 	if !code.Time.IsZero() {
 		reply.TimeMs = code.Time.UnixMilli()
-	}
-	if !code.Until.IsZero() {
-		reply.UntilMs = code.Until.UnixMilli()
 	}
 	return reply
 }
@@ -509,6 +524,18 @@ func urMailMillisOf(millis uint64) int64 {
 type urMailInboxClient interface {
 	ListSelected(ctx context.Context, selection *sidecar.MailInboxSelect, args *sidecar.MailListArgs) (*sidecar.MailInboxPage, error)
 	ReadMessage(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailInboxRead, error)
+	ReadSent(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailSentMessage, error)
+	ReadSentPicture(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailSentImage, error)
+	LoadSentPictures(ctx context.Context, ref sidecar.MailMessageRef) (sidecar.Id, error)
+	ReadLoadedPicture(ctx context.Context, ref sidecar.MailMessageRef, load sidecar.Id, number int) (*sidecar.MailSentImage, error)
+	OpenFile(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailOpenedFile, error)
+	CheckMessage(ctx context.Context, ref sidecar.MailMessageRef) error
+	Drafts(ctx context.Context) ([]*sidecar.MailDraft, error)
+	KeepDraft(ctx context.Context, draft *sidecar.MailDraft) error
+	DropDraft(ctx context.Context, id sidecar.Id) error
+	Find(ctx context.Context, args *sidecar.MailFindArgs) (*sidecar.MailFindResult, error)
+	AttachDraftFile(ctx context.Context, draftId sidecar.Id, name string, source io.Reader) (*sidecar.MailDraftFile, error)
+	DetachDraftFile(ctx context.Context, draftId sidecar.Id, fileId sidecar.Id) error
 	Unread(ctx context.Context) (*sidecar.MailInboxUnread, error)
 	SetMessageFlags(ctx context.Context, refs []sidecar.MailMessageRef, flags *sidecar.MailInboxFlags) (*sidecar.MailInboxFlagsResult, error)
 }
@@ -522,6 +549,9 @@ type urMailFlagsTarget interface {
 
 // Refuses flag changes when the caller cannot be identified as outside the hosted Harness runs.
 var errUrMailFlagsPersonOnly = errors.New("changing mail flags requires a confirmed caller outside a harness")
+
+// Refuses a message as it was sent to a caller that cannot be identified as outside the hosted Harness runs.
+var errUrMailScreenPersonOnly = errors.New("a message as it was sent is for the person's own app, never under a harness")
 
 // Opens the chosen mailbox only after checking the caller against every hosted network's runs.
 func (self *urDaemonNetwork) mailFlagsClient(ctx context.Context, network string, pid int) (urMailInboxClient, error) {
@@ -596,6 +626,35 @@ type urMailReadReply struct {
 	Message *sidecar.MailInboxRead `json:"message"`
 }
 
+// mail.read_sent's reply.
+type urMailReadSentReply struct {
+	Message *sidecar.MailSentMessage `json:"message"`
+}
+
+// mail.read_picture's params: the message, and the picture by its number in mail.read_sent's reply.
+type urMailReadPictureParams struct {
+	Network string `json:"network,omitempty"`
+	Id      string `json:"id"`
+	Picture int    `json:"picture"`
+	// For one from the web, what mail.load_pictures answered.
+	Load *sidecar.Id `json:"load,omitempty"`
+}
+
+// mail.load_pictures' reply.
+type urMailLoadPicturesReply struct {
+	Load *sidecar.Id `json:"load,omitempty"`
+	// this device loads none
+	Off bool `json:"off,omitempty"`
+}
+
+// mail.read_picture's reply.
+type urMailReadPictureReply struct {
+	*sidecar.MailSentImage
+	Data []byte `json:"data,omitempty"`
+	// this device never shows it: nothing else is said
+	Refused bool `json:"refused,omitempty"`
+}
+
 // A mail read which only names its network.
 type urMailNetworkParams struct {
 	Network string `json:"network,omitempty"`
@@ -640,10 +699,21 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		}
 		return taints.taintMailCaller(ctx, network, int(call.Hello.PeerPid))
 	}
+	// the mailbox for the person's own screen: a message as it was sent and its pictures are no agent's to read, so a
+	// caller under a harness, or one nobody can name, gets none of them
+	screen := func(ctx context.Context, call *sidecar.DaemonCall, network string) (urMailInboxClient, error) {
+		person, ok := target.(urMailFlagsTarget)
+		pid := urCallPid(call)
+		if !ok || pid <= 0 {
+			return nil, errUrMailScreenPersonOnly
+		}
+		return person.mailFlagsClient(ctx, network, pid)
+	}
+	files := newUrMailFiles(sidecar.RealClock{})
 	untrusted := func(message *sidecar.MailInboxMessage) bool {
 		return message.Trust != string(sidecar.MailTrustMember)
 	}
-	return []*sidecar.DaemonMethod{
+	return append([]*sidecar.DaemonMethod{
 		{
 			Name: urMethodMailList,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -709,6 +779,106 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
+			Name: urMethodMailReadSent,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := screen(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				message, err := inbox.ReadSent(ctx, ref)
+				if err != nil {
+					return nil, err
+				}
+				return &urMailReadSentReply{Message: message}, nil
+			},
+		},
+		{
+			Name: urMethodMailReadPicture,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadPictureParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := screen(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				var image *sidecar.MailSentImage
+				if params.Load == nil {
+					image, err = inbox.ReadSentPicture(ctx, ref, params.Picture)
+				} else {
+					image, err = inbox.ReadLoadedPicture(ctx, ref, *params.Load, params.Picture)
+				}
+				if errors.Is(err, sidecar.ErrMailSentPicture) {
+					// an answer and no failure: asking again changes nothing
+					return &urMailReadPictureReply{Refused: true}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				return &urMailReadPictureReply{MailSentImage: image, Data: image.Data}, nil
+			},
+		},
+		{
+			Name: urMethodMailLoadPictures,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := screen(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				load, err := inbox.LoadSentPictures(ctx, ref)
+				if errors.Is(err, sidecar.ErrMailSentPicturesOff) {
+					return &urMailLoadPicturesReply{Off: true}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				return &urMailLoadPicturesReply{Load: &load}, nil
+			},
+		},
+		{
+			Name: urMethodMailReadFile,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadFileParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := screen(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				return files.part(ctx, urMailFileKey{network: params.Network, ref: ref, number: params.File}, params.Offset,
+					func() error { return inbox.CheckMessage(ctx, ref) },
+					func(ctx context.Context) (*sidecar.MailOpenedFile, error) {
+						return inbox.OpenFile(ctx, ref, params.File)
+					})
+			},
+		},
+		{
 			Name: urMethodMailUnread,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urMailNetworkParams{}
@@ -751,7 +921,7 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return inbox.SetMessageFlags(ctx, refs, &params.MailInboxFlags)
 			},
 		},
-	}
+	}, slices.Concat(urMailDraftMethods(screen), urMailAttachMethods(screen), urMailFindMethods(screen))...)
 }
 
 // The member's private Burner settings, both operations bound to a consented device by the core.

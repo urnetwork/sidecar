@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -248,12 +249,21 @@ func TestUninstallReleaseRefusesOrphanedWitness(t *testing.T) {
 		}
 	}
 	unchanged := testCodexAuthoritySnapshot(t, install.Home, install.StateDirectory)
+	seals := filepath.Join(install.StateDirectory, harnessSealDirectoryName)
+	before, err := os.Stat(seals)
+	if err != nil {
+		t.Fatal(err)
+	}
 	reinstall, err := PlanHarnessInstall(install)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := reinstall.Write(); !errors.Is(err, ErrHarnessConfig) {
 		t.Fatalf("overwrote orphaned witness: %v", err)
+	}
+	// the refused install's record came and went, which leaves nothing but a new date on the folder it was in
+	if err := os.Chtimes(seals, time.Time{}, before.ModTime()); err != nil {
+		t.Fatal(err)
 	}
 	unchanged()
 	if plan, err := PlanHarnessUninstall(remove); plan != nil || !errors.Is(err, ErrHarnessConfig) {
