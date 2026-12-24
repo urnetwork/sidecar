@@ -46,6 +46,9 @@ type DaemonSettings struct {
 	SocketPath string
 	// The request bound, its timeout and the idle exit.
 	Local *SidecarLocalSettings
+	// How a caller's ancestry is read while no network is hosted; each hosted network has its own. Nil:
+	// DefaultSidecarSettings().Ingest.
+	Ingest *SidecarIngestSettings
 	// The daemon was spawned by a ur that found none running, and exits when idle. A unit-run daemon sets false
 	// and never idles out (§5.8).
 	AutoSpawned bool
@@ -132,6 +135,11 @@ type Daemon struct {
 	presenceProvider PresenceProvider
 	// the acts a remote-mode app's calls hold between them (daemon_approvals.go), made on first use
 	presenceActs *daemonPresenceActs
+	// the computer's own unlock, which the daemon asks for before a login's secret leaves it (person_unlock.go); nil
+	// for none
+	personUnlock PersonUnlock
+	// its prompts, one at a time for every method that asks; made on first use
+	unlockDesk *personUnlockDesk
 }
 
 // Takes the instance's lock and listens on its socket or pipe. ErrDaemonRunning when another daemon holds the lock.
@@ -434,6 +442,8 @@ func (self *Daemon) serve(conn net.Conn) {
 		self.log.Warningf("[daemon]refused a session: %s", err)
 		return
 	}
+	// before the caller's first line is waited for, which it may send long after the process that connected has ended
+	peer := daemonPeerProcess(conn)
 	reader := bufio.NewReaderSize(conn, self.settings.Local.SessionBufferByteCount)
 	line, err := readDaemonLine(reader, self.settings.Local.HelloByteCount)
 	if err != nil {
@@ -441,7 +451,7 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	hello, code, err := parseDaemonHello(line, self.settings.Version, self.settings.Local.HelloByteCount)
 	if err == nil {
-		hello.PeerPid = int64(daemonPeerPid(conn))
+		hello.setPeer(peer)
 	}
 	answer := &daemonHelloAnswer{UrLocal: daemonLocalProtocol, Version: self.settings.Version, Error: code}
 	var handler DaemonModeHandler
@@ -560,6 +570,15 @@ func (self *Daemon) serveRpc(reader *bufio.Reader, conn net.Conn, session *daemo
 			answering = 0
 		}()
 		if response == nil {
+			continue
+		}
+		if response.unlocked != nil {
+			// past the writer and the encoder, whose buffers are kept for later replies
+			_, err := conn.Write(response.unlocked)
+			clear(response.unlocked)
+			if err != nil {
+				return
+			}
 			continue
 		}
 		encoded, err := json.Marshal(response)

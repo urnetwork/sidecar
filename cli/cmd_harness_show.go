@@ -145,7 +145,23 @@ func (self *urDaemonNetwork) harnessShowTaint(ctx context.Context, pid int) erro
 	if err != nil {
 		return err
 	}
-	return running.TaintAncestorRuns(ctx, pid)
+	return urHarnessTaintError(running.TaintAncestorRuns(ctx, pid))
+}
+
+// What ur harness show and export say where the daemon can't tell what runs them: its process has ended or is not named,
+// or a program above it does not read, so a run may be above it that nobody would taint.
+var errUrHarnessCallerUntold = errors.New("ur can't tell which program started this command, so it gives out nothing of a session: run it in a terminal window you opened yourself")
+
+// A taint's err as the two commands say it, nil for none.
+func urHarnessTaintError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, sidecar.ErrProcessUnknown) || errors.Is(err, sidecar.ErrProcessAncestryUntold):
+		return errUrHarnessCallerUntold
+	default:
+		return fmt.Errorf("the runs of the harness this command runs under could not be tainted: %w", err)
+	}
 }
 
 // The run's tree, or a call's rebuilt context, from the member's vault.

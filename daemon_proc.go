@@ -10,52 +10,28 @@
 //
 // A parent that started after its child is no parent: the child's parent exited and the system reused its pid,
 // which Windows never repairs, so the walk stops there rather than join an unrelated process. A pid the table cannot
-// read ends the walk too. Names are base names, lowercase without .exe on Windows, read only by the shell rule; a
-// start time is in Unix milliseconds, except on Linux, where it is milliseconds since boot, which tells processes
-// apart as well. None of it leaves the device or reaches a log (I-13).
+// read ends the walk too. So an ancestry may be the first part of a longer one: a rule that must not take an agent for
+// the person asks toldProcessAncestors, which says so. Names are base names, lowercase without .exe on Windows, read
+// only by the shell rule; a start time is in Unix milliseconds, except on Linux, where it is milliseconds since boot,
+// which tells processes apart as well. None of it leaves the device or reaches a log (I-13).
 
 package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
-	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// A pid that names no process the table can read.
-var ErrProcessUnknown = errors.New("no such process")
-
-// One process, as the ancestry rules tell it from another.
-type ProcessIdentity struct {
-	Pid         int   `json:"pid"`
-	StartMillis int64 `json:"start_millis"`
-}
-
-// Whether the identity names a process at all.
-func (self ProcessIdentity) Known() bool {
-	return 0 < self.Pid
-}
-
-// The identity as a key: pid and start time, which name nothing outside this device.
-func (self ProcessIdentity) String() string {
-	return fmt.Sprintf("%d@%d", self.Pid, self.StartMillis)
-}
-
-// One process's place in the tree.
-type ProcessInfo struct {
-	Identity  ProcessIdentity
-	ParentPid int
-	// The executable's base name as the system reports it: at most 15 bytes on Linux and 16 on macOS.
-	Name string
-}
-
-// What reads the process table: the system's (SystemProcessTable), or a test's. Safe for concurrent use.
-type ProcessTable interface {
-	// The process of pid, or ErrProcessUnknown.
-	Process(pid int) (*ProcessInfo, error)
-}
+var (
+	// A pid that names no process the table can read.
+	ErrProcessUnknown = errors.New("no such process")
+	// A process whose ancestry does not read up to its top, so what started it cannot be told.
+	ErrProcessAncestryUntold = errors.New("the programs that started the caller can't be read")
+)
 
 // The system's process table.
 type systemProcessTable struct{}
@@ -63,6 +39,14 @@ type systemProcessTable struct{}
 // The system's process table. On a system with no reader every lookup fails.
 func SystemProcessTable() ProcessTable {
 	return systemProcessTable{}
+}
+
+// The processes an ancestry rule reads.
+func (self *SidecarIngestSettings) processTable() ProcessTable {
+	if self.Processes != nil {
+		return self.Processes
+	}
+	return SystemProcessTable()
 }
 
 // The process of pid, from the system.
@@ -100,6 +84,56 @@ func ProcessAncestors(table ProcessTable, pid int, depthCount int) ([]*ProcessIn
 		ancestors = append(ancestors, parent)
 	}
 	return ancestors, nil
+}
+
+// How often toldProcessAncestors walks again after a parent that exited while it walked.
+const processAncestorsTryCount = 4
+
+// ProcessAncestors for a rule that holds an agent off: ErrProcessAncestryUntold in place of an ancestry that ended
+// before its top, at depthCount entries, at a cycle or at a parent that stands and does not read. Else an agent that
+// started enough programs in a row would be read as the person.
+//
+// What it cannot tell is a process whose starter exited. The system gives such a process another parent, which the walk
+// follows, and Windows leaves it the exited one's pid, where the walk ends; there a process of another account's reads
+// as an exited one does. Such a process looks like the person's own.
+//
+// ErrProcessUnknown where pid is the caller's of the call ctx carries and its process has ended, though another has the
+// pid by now (daemon_peer.go).
+func toldProcessAncestors(ctx context.Context, table ProcessTable, pid int, depthCount int) ([]*ProcessInfo, error) {
+	ancestors, err := toldProcessAncestorsOn(table, pid, depthCount, processKeepsExitedParent)
+	if err != nil {
+		return nil, err
+	}
+	if !DaemonPeerStands(ctx, ancestors[0].Identity) {
+		return nil, ErrProcessUnknown
+	}
+	return ancestors, nil
+}
+
+// toldProcessAncestors on a system that leaves a process its exited parent's pid, or one that does not.
+func toldProcessAncestorsOn(table ProcessTable, pid int, depthCount int, keepsExitedParent bool) ([]*ProcessInfo, error) {
+	for range processAncestorsTryCount {
+		ancestors, err := ProcessAncestors(table, pid, depthCount)
+		if err != nil {
+			return nil, err
+		}
+		top := ancestors[len(ancestors)-1]
+		if top.ParentPid <= 1 {
+			return ancestors, nil
+		}
+		if depthCount <= len(ancestors) || slices.ContainsFunc(ancestors, func(ancestor *ProcessInfo) bool { return ancestor.Identity.Pid == top.ParentPid }) {
+			return nil, ErrProcessAncestryUntold
+		}
+		if keepsExitedParent {
+			return ancestors, nil
+		}
+		// a parent that exited meanwhile has left its child another one
+		again, err := table.Process(top.Identity.Pid)
+		if err == nil && again.Identity == top.Identity && again.ParentPid == top.ParentPid {
+			return nil, ErrProcessAncestryUntold
+		}
+	}
+	return nil, ErrProcessAncestryUntold
 }
 
 // A process name as the shell rule compares it: lowercase, without a trailing .exe.

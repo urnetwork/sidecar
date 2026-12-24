@@ -25,9 +25,11 @@
 //	                  (ProgramRunRefusedError's text), and an enclave needs an independent confirmed person
 //
 // A person's act (favorite, stop, run, and every later task's export, import, trust, share and schedule) is refused to a
-// caller with a harness process among its ancestors unless ur confirmed it on /dev/tty (Sidecar.HarnessAncestor, the
-// closed reading where the caller cannot be named), as ur support send is (§28.8, §29.6): ErrProgramPersonAct, which
-// ur answers by asking on /dev/tty. A tagged sidecar refuses the star as ErrProgramTaggedSidecar (§29.12).
+// caller with a harness process among its ancestors (Sidecar.HarnessAncestor, the closed reading where the caller cannot
+// be named), as ur support send is (§28.8, §29.6): ErrProgramPersonAct. Its confirmation doesn't help it, since the
+// dispatch takes it off the call (Daemon.ruledContext, §16.6). It helps the person while a network that the daemon hosts
+// has lost its keys and every caller reads as a harness's: ur answers the refusal by asking on /dev/tty and calls again
+// confirmed. A tagged sidecar refuses the star as ErrProgramTaggedSidecar (§29.12).
 // NewDaemonProgramMethods builds the same methods over a list of the caller's, as the sdk's tests serve its remote
 // backend from, the saved Favorites read aside.
 
@@ -208,7 +210,10 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 }
 
 // Whether a call's process runs under a harness of any of daemon's hosted networks, the closed reading where the caller
-// cannot be named.
+// cannot be named. A network that lost its keys cannot say which sessions were its own, so while the daemon hosts one
+// every caller reads as a harness's, the person's own app too. For a login's secret that is meant (owner decision
+// 1102): a session of that network may run still, and a program's name does not tell for certain. A method that gives
+// the keys back needs another rule, or nobody could reach it.
 func programDaemonUnderHarness(daemon *Daemon) func(ctx context.Context, call *DaemonCall) bool {
 	return func(ctx context.Context, call *DaemonCall) bool {
 		if call.Hello == nil || call.Hello.PeerPid <= 0 {
@@ -221,6 +226,31 @@ func programDaemonUnderHarness(daemon *Daemon) func(ctx context.Context, call *D
 			}
 		}
 		return false
+	}
+}
+
+// The hosted network whose lost keys are all that has programDaemonUnderHarness say yes to a call, so that a refusal can
+// tell the person of it. A network whose new device is not enrolled yet counts, its old keys being given up. Nil where a
+// network knows the call's process as a harness's, where its ancestry cannot be read, and where no keys are lost. It
+// lets nobody in.
+func programDaemonLostNetwork(daemon *Daemon) func(ctx context.Context, call *DaemonCall) *Id {
+	return func(ctx context.Context, call *DaemonCall) *Id {
+		if call.Hello == nil || call.Hello.PeerPid <= 0 {
+			return nil
+		}
+		var lost *Id
+		for _, network := range daemon.Sidecars() {
+			under, err := network.Sidecar.readHarnessAncestor(ctx, int(call.Hello.PeerPid))
+			switch {
+			case under, processUntold(err):
+				return nil
+			case lost != nil:
+			case network.Sidecar.lostKeys(err):
+				networkId := network.NetworkId
+				lost = &networkId
+			}
+		}
+		return lost
 	}
 }
 
@@ -494,7 +524,8 @@ func programDaemonId(text string) (Id, error) {
 	return id, nil
 }
 
-// The person's act: from a caller under no harness process, or one ur confirmed on /dev/tty (see the file header).
+// The person's act: from a caller under no harness process, or a confirmed one, which the dispatch let no harness's
+// caller be (see the file header).
 func programPersonAct(ctx context.Context, call *DaemonCall, source *programDaemonSource) error {
 	if !call.Confirmed && source.underHarness(ctx, call) {
 		return ErrProgramPersonAct

@@ -197,6 +197,10 @@ type EvsGitRef struct {
 	PathEpoch *protocol.EvsPathEpoch
 	// ConflictBranchCount conflict branches stand: settle leaves the local ref alone.
 	SettleStopped bool
+	// Every version replay applied was pushed by one an agent's run may read untainted (GitFetchTrustOf, as it judged
+	// then), so a session serves the ref to a run and taints nothing (evs_content_guard.go). False from the first
+	// other version on, for good, and for a ref replayed before this was kept.
+	Trusted bool
 }
 
 // Why a ref's replay waits on its repo's prefix rules (DESIGN-DETAILS 8.2.7's waiting u): a closed set.
@@ -237,11 +241,12 @@ type evsGitRefRecord struct {
 	AppliedOrder   uint64           `json:"applied_order,omitempty"`
 	PathEpoch      []byte           `json:"path_epoch,omitempty"`
 	SettleStopped  bool             `json:"settle_stopped,omitempty"`
+	Trusted        bool             `json:"trusted,omitempty"`
 }
 
 // A new ref, never applied: version 0 at C_0.
 func newEvsGitRef(repoId Id, refId Id) *EvsGitRef {
-	return &EvsGitRef{RefId: refId, Chain: EvsChainStart(repoId, refId), Mode: protocol.EvsRefMode_EVS_REF_GIT}
+	return &EvsGitRef{RefId: refId, Chain: EvsChainStart(repoId, refId), Mode: protocol.EvsRefMode_EVS_REF_GIT, Trusted: true}
 }
 
 // A copy that shares nothing mutable.
@@ -273,6 +278,7 @@ func (self *EvsGitRef) record() *evsGitRefRecord {
 		Deleted: self.Deleted, LastTip: evsOidText(self.LastTip), StuckAt: self.StuckAt, Stopped: self.Stopped,
 		Tainted: self.Tainted, WaitingVersion: self.WaitingVersion, AppliedOrder: self.AppliedOrder,
 		SettleStopped: self.SettleStopped, StuckReason: string(self.StuckReason), WaitingRules: string(self.WaitingRules),
+		Trusted: self.Trusted,
 	}
 	if self.OwnerSidecarId != nil {
 		record.OwnerSidecarId = hex.EncodeToString(self.OwnerSidecarId[:])
@@ -320,7 +326,7 @@ func (self *evsGitRefRecord) ref() (*EvsGitRef, error) {
 		Version: self.Version, Chain: [32]byte(chain), TipVersion: self.TipVersion, Deleted: self.Deleted,
 		StuckAt: self.StuckAt, Stopped: self.Stopped, Tainted: self.Tainted, WaitingVersion: self.WaitingVersion,
 		AppliedOrder: self.AppliedOrder, SettleStopped: self.SettleStopped, StuckReason: SidecarEvsAlarm(self.StuckReason),
-		WaitingRules: EvsGitRuleWait(self.WaitingRules),
+		WaitingRules: EvsGitRuleWait(self.WaitingRules), Trusted: self.Trusted,
 	}
 	for _, field := range []struct {
 		text string

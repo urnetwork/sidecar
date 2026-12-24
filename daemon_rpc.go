@@ -112,6 +112,27 @@ func (self *SidecarApi) daemonSecret() {}
 // A secret no reply carries.
 func (self *keychain) daemonSecret() {}
 
+// A reply that hands one secret to the person's own app, once they unlocked for it (mail_secret_daemon.go; owner
+// decision 1102). It is no exception to the walk above, which goes over it too: the marker only has the daemon write
+// it past the buffers it keeps, and clear it.
+type daemonUnlockedReply interface {
+	// Adds the reply's JSON to line, which has room for unlockedByteCount more.
+	appendUnlocked(line []byte) []byte
+	unlockedByteCount() int
+	// Clears the secret in the reply itself.
+	clearUnlocked()
+}
+
+// The response line of an unlocked reply, in one buffer of its own.
+func daemonUnlockedLine(id json.RawMessage, reply daemonUnlockedReply) []byte {
+	const head, middle, tail = `{"jsonrpc":"2.0","id":`, `,"result":`, "}\n"
+	line := make([]byte, 0, len(head)+len(id)+len(middle)+reply.unlockedByteCount()+len(tail))
+	line = append(append(append(line, head...), id...), middle...)
+	line = append(reply.appendUnlocked(line), tail...)
+	reply.clearUnlocked()
+	return line
+}
+
 // Secret types the root does not own, so they cannot carry the method.
 var daemonSecretTypes = map[reflect.Type]bool{
 	reflect.TypeFor[ed25519.PrivateKey](): true,
@@ -252,6 +273,10 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	}
 	call.Agent = agent
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
+		ctx, err := self.ruledContext(withDaemonPeer(ctx, hello), method, call)
+		if err != nil {
+			return nil, err
+		}
 		return method.Handler(ctx, call)
 	})
 	if timedOut {
@@ -263,6 +288,13 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if err := checkDaemonReplyTo(result, self.settings.Local.ReplyMaxDepth); err != nil {
 		self.log.Errorf("[daemon]method %s answered a secret, which no reply carries", request.Method)
 		return answer(daemonRpcInternalError, "internal error")
+	}
+	if unlocked, ok := result.(daemonUnlockedReply); ok {
+		if id == nil {
+			unlocked.clearUnlocked()
+			return nil
+		}
+		return &daemonRpcResponse{JsonRpc: "2.0", Id: id, unlocked: daemonUnlockedLine(id, unlocked)}
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil {

@@ -14,6 +14,7 @@
 //	network    a remote's <net> resolved to the daemon's hosted network, through that network's evs client; a command
 //	           no remote names (a commit with no remote, the counts) takes §5.8's network: params' network, else the
 //	           working directory's .ur, else the only network hosted
+//	guard      a harness run's command reaches the remotes its evs tools may (evs_content_guard.go), and no other
 //	taint      a fetch that meets an untrusted push taints, fsynced, each run of the network whose harness process is
 //	           an ancestor of the caller (Sidecar.TaintAncestorRuns, by the peer pid the system reports, never one the
 //	           caller writes) before the worktree's first byte, and marks the worktree, so a later command on it taints
@@ -331,6 +332,9 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			client := held.EvsClient()
 			if client == nil {
 				return nil, ErrGitNotConnected
+			}
+			if err := call.admitRepo(ctx, client.Repo(remote.RepoId)); err != nil {
+				return nil, err
 			}
 			return &GitEvsArgs{Evs: client, Directory: opened.mainDirectory, Taint: func(ctx context.Context) error {
 				if err := taint(ctx, held); err != nil {
