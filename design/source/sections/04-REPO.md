@@ -15,7 +15,7 @@ This section decides where code lives and how it is built, branched, versioned, 
 | R-REPO-5 | No parent package imports a child; commits carry no AI attribution | connect/CODESTYLE.md:24-47, 80-83 |
 | R-REPO-6 | Go 1.27.5, pinned siblings, rollout classes, no cgo in sidecar packages | server/README.md:5-14; sdk/js/Makefile:69; owner decision 272 |
 | R-REPO-7 | Open source, signed releases, one calendar version; reproducible builds a goal, not a gate | sidecar/design/pitch5.html:930; build/README.md:3-7; owner decision 77 |
-| R-REPO-8 | sidecar public from 2026-11-04 as it is; every touched repo merges `sidecar` into `main` at each exit review | owner decisions 117, 118 |
+| R-REPO-8 | sidecar public from 2026-11-04 as it is; every touched repo merges `sidecar` into `main` at each milestone's exit, whose review holds nothing | owner decisions 117, 118, 1196 |
 | R-REPO-9 | Community's storage service runs evs's and gkm's own engines on every device host that holds a store, with no second storage path | owner decision 816 |
 | R-REPO-10 | The apps' cloud wizard and its GCP and AWS adapters run on the person's device, which alone holds the cloud credential | owner decision 817 |
 

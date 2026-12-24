@@ -908,17 +908,18 @@ These bound the build and the review, and they bind integration testing too:
 ## 9. Gates and owner decisions that bound the testing
 
 **The v1 scope (owner, 2026-11-26 and 27).** TEE models, encrypted enclaves and web search are in the first release.
-Their gates move onto the critical path, and none goes away:
+Their gates move onto the critical path. Since 2026-12-24 the reviews, audits and counsel's readings in them run
+alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)); the tests stay gates:
 
 - **G-SRCH-parallel.** Three parts:
   - the payment-path test (CTEST-M13-06);
-  - the external review of `searchsigner`, which should confirm QD-1453's binding of the sealed payee to network,
+  - alongside, the external review of `searchsigner`, which should confirm QD-1453's binding of the sealed payee to network,
     asset and amount;
-  - counsel's read on payee screening (DESIGN-COMPUTE §21.11).
+  - alongside, counsel's read on payee screening (DESIGN-COMPUTE §21.11).
 
-  Until it passes, the signed policy carries no search line and the Harness leaves `web_search` out of its tools, so
+  Until the payment-path test passes, the signed policy carries no search line and the Harness leaves `web_search` out of its tools, so
   no app shows search.
-- **G-PROV-hippius and its audit** (EPC-1 to EPC-9), for users' enclaves and for Burner's indexer enclave.
+- **G-PROV-hippius** (EPC-1 to EPC-9), its audit alongside, for users' enclaves and for Burner's indexer enclave.
   CTEST-M14-03 is its end-to-end evidence.
 - **A TEE provider ready at launch.** CO-32 drops any provider that does not accept gamma at launch, so TEE models
   need a provider that does, or a revision of CO-32. That decision is the owner's, and it is still open.
@@ -927,7 +928,7 @@ Their gates move onto the critical path, and none goes away:
 
 **Other owner items that touch testing:**
 
-- Counsel confirms the broker's refused regions (QD-1439) before M12's exit.
+- Counsel reads the broker's refused regions (QD-1439) alongside, holding no exit.
 - There is no `RELEASE-KEY.pub` yet, so M11's exit waits on the release-key ceremony. Owner decision 1149 has the
   apps' release keys sign `ur`'s releases instead, so that ceremony is for the compute policy's certificate alone
   (DESIGN-COMPUTE.md §5.4).

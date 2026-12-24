@@ -849,7 +849,7 @@ Readers and depositors follow §8.5's kind defaults and `audit` block, ahead of 
 A mirror is to exist once such an indexer is designated, but no program keeps one yet (2026-12-23; §11.13); a network has none by default, and `ur status` names each unmirrored log (owner decision 177). On Community every log lives only in the network's local store (owner decision 816): a mirror, kept by an indexer that does not hold that store, is its cache of the log and, with other devices' caches, exports and, for a phone's island, its OS backup, the only copy beside the holder's. The record's seam is unchanged there, since the holder's storage service is evs's own code: streams, slots, deposits, read receipts and ERASE behave as on the hosted store, and owner-bound repos keep this table's readers.
 
 ```proto
-// sidecar/protocol/record.proto; frozen at M3's entry review (D-MCP-6). Frozen means wire-stable: numbers and
+// sidecar/protocol/record.proto; frozen at M3's entry (D-MCP-6). Frozen means wire-stable: numbers and
 // meanings never change, versions add fields; every hash and signature covers stored bytes. Every field of an
 // entry is sealed: each RecordEntry is a file in its writer's stream (§11.8), and evs sees only §2.8's evs rows; a
 // CanonicalAction bound for a GrantActivate or a gate sets only what the freeze block's server row lists. The leaf
@@ -1310,7 +1310,7 @@ server     a CanonicalAction bound for a GrantActivate or a gate sets only kind,
 order      within one stream, (evs push version, position in the push), each push's entries sorted by
            (writer, seq); across a log's streams RECORD.md's verifiable log (M6) appends in batches, batch by
            batch and, within one, streams by ref_id bytes, each checkpoint entry listing its frontier and
-           leaves: no log-wide sequence and no format change, fixed with the envelope at M3's entry review
+           leaves: no log-wide sequence and no format change, fixed with the envelope at M3's entry
            (D-MCP-6)
 disclosure body_commitment opens with (salt, body), which only key holders have until erasure; a client
            disclosure packet (RECORD.md, M6) carries both; erasure makes later disclosure impossible, by design;
@@ -2582,7 +2582,7 @@ sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List
 
 **D-MCP-5 (proposed).** Ingest uses command hooks, transcript tails and hook-boundary scans through a sealed, pre-redacted spool. Hooks fail open but lapses taint the run; a Team "record required" policy may install fail-closed hooks (Claude Code `onFailure: block`, Grok Build, formerly Cursor, `failClosed`). *Why:* PLAN.md:109; an outage must not stop work, nor a removed hook reopen egress.
 
-**D-MCP-6 (proposed).** Freeze 16.8's envelope at M3's entry review, after RECORD.md's (owner decision 25), gated by §22's vectors and peer review, not external review (owner decision 99), with 16.8's freeze rules (versions, stored-byte hashing, an open kind registry, log order within a stream and across a log's streams, semantic commitments). *Why:* sealed chains, per-entry slots and salts, commitments and daemon-built requests cannot be retrofitted (REC:223).
+**D-MCP-6 (proposed).** Freeze 16.8's envelope at M3's entry, after RECORD.md's (owner decision 25), gated by §22's vectors, with its peer review alongside (owner decision 1196) and no external review (owner decision 99), and with 16.8's freeze rules (versions, stored-byte hashing, an open kind registry, log order within a stream and across a log's streams, semantic commitments). *Why:* sealed chains, per-entry slots and salts, commitments and daemon-built requests cannot be retrofitted (REC:223).
 
 **D-MCP-7 (proposed).** No URnetwork-hosted MCP serves sidecar tools; cloud agents run `ur` in their VM (owner decision 49). *Why:* the owner directive forbids server-side plaintext.
 
@@ -2660,7 +2660,7 @@ sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List
 
 ### 16.14 Open questions
 
-**Q-MCP-1.** [X20] Which record primitives does this design provide, and where is the record designed? **Decided by owner 2026-11-03 (owner decision 25):** (b), 16.8's primitives and a frozen `record.proto`; RECORD.md, an M0 deliverable reviewed before format 1 freezes (§23.8), owns record semantics, each kind's search text (16.10 holds the search surface, header fields and run cards), exports, the verifiable log, disclosure, model receipts (D-CTX-5) and cost. *Residual:* none.
+**Q-MCP-1.** [X20] Which record primitives does this design provide, and where is the record designed? **Decided by owner 2026-11-03 (owner decision 25):** (b), 16.8's primitives and a frozen `record.proto`; RECORD.md, an M0 deliverable, reviewed alongside format 1 (§23.8; owner decision 1196), owns record semantics, each kind's search text (16.10 holds the search surface, header fields and run cards), exports, the verifiable log, disclosure, model receipts (D-CTX-5) and cost. *Residual:* none.
 
 **Q-MCP-2.** Should bare `ur` speak MCP on a terminal? **Decided by owner 2026-11-03 (owner decision 57):** (b), originally help on a terminal. Amended by CO-61 to CO-63 (2026-12-04). Open the console on a terminal and speak MCP when stdin is not one. `ur --help` prints help and `ur mcp` always speaks MCP (16.4). *Residual:* none.
 
@@ -2670,7 +2670,7 @@ sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List
 
 **Q-MCP-5 (closed 2026-11-03).** By the design review, not peer review: (b), another device's identity key or a presence key signs approvals, with an SSHSIG for high risk (D-CORE-6), which owner decision 279 later dropped, and owner decision 821 put a presence key beside an identity key's signature, never alone; owner decision 75 adds harness evidence (D-MCP-9); applied in 16.6.
 
-**Q-MCP-6.** May harness evidence approve an outward action in a tainted run (I-9), when any same-uid process can produce it? **Decided by owner 2026-11-04 (owner decision 142):** (c), by default only device or presence evidence, and harness evidence where the matching `requests` rule's own `evidence` names it, never through `evidenceDefault`; untainted runs keep owner decision 75's fallback. 16.6's `harness_ok`, D-MCP-9 and I-9 state it, frozen with `record.proto` at M3's entry review. **Amended by owner 2026-11-23 (owner decision 772):** for DESIGN-COMPUTE.md's kinds 23 and 24 and the tainted cases of 25 and 26, whose action says basis taint and names no rule, channel `auto`, the requesting device's own safety classifier, decides first in the person's auto mode, the default, recorded and never presented as a person's approval, the person asked where it does not approve; every other action as before. **Amended by owner 2026-11-24 (owner decision 783):** kind 27's tainted case joins them, a run's message to URnetwork's support, one fixed recipient the person chose, with no file and no `private` mark; a message with a file or from a marked run, and an MCP session's, a harness process's or a container socket's, asks the person. *Residual:* none.
+**Q-MCP-6.** May harness evidence approve an outward action in a tainted run (I-9), when any same-uid process can produce it? **Decided by owner 2026-11-04 (owner decision 142):** (c), by default only device or presence evidence, and harness evidence where the matching `requests` rule's own `evidence` names it, never through `evidenceDefault`; untainted runs keep owner decision 75's fallback. 16.6's `harness_ok`, D-MCP-9 and I-9 state it, frozen with `record.proto` at M3's entry. **Amended by owner 2026-11-23 (owner decision 772):** for DESIGN-COMPUTE.md's kinds 23 and 24 and the tainted cases of 25 and 26, whose action says basis taint and names no rule, channel `auto`, the requesting device's own safety classifier, decides first in the person's auto mode, the default, recorded and never presented as a person's approval, the person asked where it does not approve; every other action as before. **Amended by owner 2026-11-24 (owner decision 783):** kind 27's tainted case joins them, a run's message to URnetwork's support, one fixed recipient the person chose, with no file and no `private` mark; a message with a file or from a marked run, and an MCP session's, a harness process's or a container socket's, asks the person. *Residual:* none.
 
 **Q-MCP-7.** Should a run's title and project reach the network's coordination log without the agent claiming them, so that members and their agents find who works on what? **Decided by owner 2026-11-05 (owner decision 170):** (c): in team networks runs announce by default, the harness config's `claims` defaulting to `auto` there and `off` in personal networks, members opting out per member and project; owner decision 126's boundary narrows to session contents (16.10, 16.11; I-20) (options (a), never, and (b), off by default, not taken). *Residual:* none.
 
