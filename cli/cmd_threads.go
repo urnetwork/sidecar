@@ -20,10 +20,13 @@ const urThreadsUsage = `  ur threads [--network=<net>]
   ur threads finish (<id> | --all [--repo=<dir>]) [--network=<net>]
   ur threads (drop | restore) <id> [--network=<net>]
   ur threads (add | remove) <dir> [--network=<net>]
-  ur threads folders [--network=<net>]`
+  ur threads folders [--network=<net>]
+  ur threads unsaved [--network=<net>]
+  ur threads unsaved push <id> [--repo=<dir>] [--network=<net>]
+  ur threads unsaved delete <id> [--network=<net>]`
 
 func init() {
-	registerUrCommand(&urCommand{name: "threads", usage: urThreadsUsage, summary: "review open questions and work, finish, drop or restore them", run: runUrThreads})
+	registerUrCommand(&urCommand{name: "threads", usage: urThreadsUsage, summary: "review open questions and work, finish, drop or restore them, and what isn't saved yet", run: runUrThreads})
 }
 
 // Keep every untrusted label on a single line. The daemon supplies distinct group ids and counts.
@@ -31,9 +34,12 @@ func urThreadText(text string) string {
 	return strings.Join(strings.Fields(sidecar.HarnessSanitize(text)), " ")
 }
 
-func urThreadsLines(review *sidecar.ThreadReview) []string {
+// unsaved is urKeptThreadsLine's: with it, something is left behind.
+func urThreadsLines(review *sidecar.ThreadReview, unsaved string) []string {
 	lines := []string{}
-	if review.Questions+review.Work+review.Problems == 0 {
+	if unsaved != "" {
+		lines = append(lines, unsaved)
+	} else if review.Questions+review.Work+review.Problems == 0 {
 		lines = append(lines, "Nothing left behind")
 	}
 	for _, group := range review.Groups {
@@ -68,6 +74,10 @@ func runUrThreads(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	args := &sidecar.ThreadDaemonParams{Network: network}
 	on := func(key string) bool { enabled, _ := options.Bool(key); return enabled }
 	switch {
+	case on("unsaved"):
+		id, _ := options.String("<id>")
+		directory, _ := options.String("--repo")
+		return runUrThreadsUnsaved(ctx, cli, network, on("push"), on("delete"), id, directory)
 	case on("add") || on("remove"):
 		directory, _ := options.String("<dir>")
 		if directory == "" {
@@ -118,7 +128,7 @@ func runUrThreads(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.ThreadDaemonList, args, false, review); err != nil {
 		return err
 	}
-	for _, line := range urThreadsLines(review) {
+	for _, line := range urThreadsLines(review, urKeptThreadsLine(urKeptFolders(ctx, cli, network))) {
 		cli.printf("%s\n", line)
 	}
 	return nil
