@@ -21,7 +21,6 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
@@ -197,16 +196,7 @@ func TestUrGatewayDaemonBindsHarnessSessionHeaders(t *testing.T) {
 	if err := engines.Sync(ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := urDaemonGkmClient(running)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member := network.Owner().MemberId
-	if _, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{
-		Sidecar: running, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	testUrMemberVault(t, ctx, world.net, engines, running)
 	record, err := running.Record()
 	if err != nil {
 		t.Fatal(err)

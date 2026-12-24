@@ -46,17 +46,7 @@ func hostedRecordNote(t *testing.T, format2 bool) (*testUrFollowWorld, *sidecar.
 	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
-	gkm, err := urDaemonGkmClient(running)
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner := network.Owner().MemberId
-	vault, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-		Sidecar: running, Gkm: gkm, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &owner,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	vault := testUrMemberVault(t, world.ctx, world.net, engines, running)
 	evs, err := urDaemonEvsClient(running)
 	if err != nil {
 		t.Fatal(err)
@@ -72,8 +62,11 @@ func hostedRecordNote(t *testing.T, format2 bool) (*testUrFollowWorld, *sidecar.
 	refs, err := writer.Writer().Append(&sidecar.RecordDraft{
 		Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, NoSession: true, Body: want,
 	})
-	if err != nil || len(refs) != 1 || refs[0].Spooled || refs[0].LogId != vault {
+	if err != nil || len(refs) != 1 {
 		t.Fatalf("vault capture: %v, %v", refs, err)
+	}
+	if refs[0].Spooled || refs[0].LogId != vault {
+		t.Fatalf("vault capture: %+v, not at once in the member's vault %s", refs[0], vault)
 	}
 	if err := writer.Land(world.ctx, refs); err != nil {
 		t.Fatal(err)

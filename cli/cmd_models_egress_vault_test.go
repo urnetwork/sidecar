@@ -12,25 +12,13 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
 func TestUrModelsSetEgressWritesTheMembersVault(t *testing.T) {
 	world, engines, devices := newDaemonSearchReaderWorld(t, 1, false)
 	pair := devices[0]
 	writer, reader := pair.writer, pair.reader
-	member := world.networks[0].Owner().MemberId
-	keys, err := urDaemonGkmClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vaultId, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	vaultId := testUrMemberVault(t, world.ctx, world.net, engines, writer)
 	if _, err := reader.ConfigFollower().Client().WaitFor(world.ctx, writer.ConfigFollower().Client().Pin().GetVersion()); err != nil {
 		t.Fatal(err)
 	}
