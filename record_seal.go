@@ -198,6 +198,9 @@ type RecordSealEnv struct {
 	Random io.Reader
 	// A multi-log capture stages its entries together before installing their signed chains.
 	stage func(logId Id, build func(uint64, [sha256.Size]byte) (*RecordSealedEntry, error)) (*RecordSealedEntry, error)
+	// Where an entry goes, a body from a source among them, in place of an append of its own that waits for its sync:
+	// the writer's (record_capture.go), which lets its locks go first. Nil appends and waits.
+	append func(logId Id, build func(uint64, [sha256.Size]byte) (*RecordSealedEntry, error)) (*RecordSealedEntry, error)
 }
 
 // One entry sealed, signed and journaled (RECORD.md section 5.3), which the writer pushes or deposits as it is. A
@@ -232,6 +235,9 @@ type RecordSealedEntry struct {
 	// a sealed body past 1 MiB in its own file, its journal record's or a held body's, in place of SealedBody, which is
 	// then nil (owner decision 815)
 	bodyFile *recordBodyFile
+	// the append an entry in the writer's queue is not yet durable by, under the writer's stateLock: nil once it is,
+	// and no plan takes one before (record_batch.go)
+	appending *recordChainAppend
 }
 
 // A sealed body in its own file of the record's store rather than in memory (owner decision 815): its name, and the
@@ -628,12 +634,16 @@ func RecordSeal(env *RecordSealEnv, args *RecordSealArgs) (*RecordSealedEntry, e
 		}
 	}
 
+	appendEntry := env.Chain.append
+	if env.append != nil {
+		appendEntry = env.append
+	}
 	if source != nil {
 		// once the seq is known, the sealed body goes to its journal file and the header commits to what streamed by
 		if env.stage != nil {
 			return nil, fmt.Errorf("%w: a body from a source seals into one log's journal alone", ErrRecordSealInvalid)
 		}
-		return env.Chain.append(args.LogId, func(seq uint64, prev [sha256.Size]byte) (*RecordSealedEntry, error) {
+		return appendEntry(args.LogId, func(seq uint64, prev [sha256.Size]byte) (*RecordSealedEntry, error) {
 			name := recordJournalBodyName(args.LogId, seq)
 			file, commitment, err := recordSealBody(env.Chain.store, name, source, key, salt, nonce, recordSealAad(args.LogId[:], entryId[:]))
 			if err != nil {
@@ -663,7 +673,6 @@ func RecordSeal(env *RecordSealEnv, args *RecordSealArgs) (*RecordSealedEntry, e
 	}
 	sealedBody := aead.Seal(nonce, nonce, body, recordSealAad(args.LogId[:], entryId[:]))
 
-	appendEntry := env.Chain.append
 	if env.stage != nil {
 		appendEntry = env.stage
 	}

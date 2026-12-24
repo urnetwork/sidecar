@@ -22395,7 +22395,8 @@ files     today's files are written from the log afterwards, unsynced. A checkpo
           (LogCheckpointByteCount) and at an orderly close, syncs each file once and then cuts the log
 restart   the log is replayed over the files, up to its last whole record, before any store answers. A torn tail is
           dropped. A damaged record before the tail is an error, never passed over
-failed    a sync that fails takes its batches back, and every writer waiting on them is told
+failed    a sync that fails takes its batches back, and every writer waiting on them is told. A writer whose append
+          other writers' failed syncs turn away 8 times (LogAppendRounds) is told that the store failed
 before    the model call, the hook's answer or the read that waits for a write waits for the shared sync, so IC-19
           and §16.7's write-ahead taint hold. An entry is pushed to EVS only after its sync
 growing   a store that keeps many small records in one file (EVS pins and read records, the budget ledger) appends
