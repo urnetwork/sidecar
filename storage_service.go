@@ -32,6 +32,8 @@
 //	ticks     the log's ticks are the holder's (storage_log_tick.go): the ends of recovery windows, and the ephemeral
 //	          admissions whose clients api shows gone (ClientsGone), jobs of the store's queue that each landed entry
 //	          and each opening schedule
+//	alone     a store its holder restored from an export with no other device left (storage_recover_alone.go) serves
+//	          that device alone until its log holds nobody else; one whose restore did not finish does not open
 //	second    a second store, while a migration runs, opens at StorageStoreDirectoryName(networkId, genesisSha256),
 //	          beside the current store at StorageStoreDirectoryName(networkId, nil), each with its own lock and state
 //	close     Close stops taking streams, lets each request in flight end, a push committing or failing by its head
@@ -255,9 +257,11 @@ type StorageService struct {
 	sequencer  *ConfigSequencer
 	logRoutes  *ConfigLogRoutes
 	logTicks   *StorageLogTicks
-	host       *ServiceHost
-	evs        HttpEngine
-	gkm        HttpEngine
+	// the lock-down of a store its holder restored alone (storage_recover_alone.go), nil for none
+	alone *storageAloneLock
+	host  *ServiceHost
+	evs   HttpEngine
+	gkm   HttpEngine
 
 	server   *http.Server
 	listener *storageStreamListener
@@ -352,6 +356,11 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	var err error
 	self.backend, err = OpenStorageBackend(storageFs, self.directory, self.clock, backendSettings)
+	if err != nil {
+		return err
+	}
+	// before anything reads or serves the store: a half restored one fails the open
+	self.alone, err = openStorageAloneLock(self.ctx, self.backend, self.networkId, self.clock, args.Log)
 	if err != nil {
 		return err
 	}
@@ -459,11 +468,12 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		Landed: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, entry []byte) {
 			self.hints.LogLanded(ctx, networkId, pin, state, entry)
 			self.logTicks.Landed(ctx, networkId, pin, state, entry)
+			self.alone.settle(ctx, state)
 		},
 	})
 	self.logTicks = NewStorageLogTicks(self.ctx, &StorageLogTicksArgs{
 		Sequencer: self.sequencer, NetworkId: self.networkId, Tasks: self.tasks, Clock: self.clock,
-		ClientsGone: args.ClientsGone, Log: args.Log, Settings: tuning.LogTicks,
+		ClientsGone: args.ClientsGone, Activates: self.alone.activates, Log: args.Log, Settings: tuning.LogTicks,
 	})
 	// the file header's hints: the store's tip, which no stream is open yet to hear as a hint
 	if tip, err := self.sequencer.Tip(self.ctx, self.networkId); err == nil && tip != nil {
@@ -492,6 +502,14 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		if err := args.ResumeMigrations(self.ctx, self); err != nil {
 			return fmt.Errorf("storage service: resuming migrations: %w", err)
 		}
+	}
+	if self.alone.isOn() {
+		// the entry that ended the lock-down landed and a kill kept its record
+		state, err := self.sequencer.State(self.ctx, self.networkId)
+		if err != nil {
+			return fmt.Errorf("storage service: a restored store's log: %w", err)
+		}
+		self.alone.settle(self.ctx, state)
 	}
 	self.logTicks.Start()
 	self.startServer()
@@ -591,6 +609,9 @@ func (self *StorageService) indexerCurrent() bool {
 func (self *StorageService) classify(peer *StoragePeer) (*StoragePeer, error) {
 	if !self.indexerCurrent() {
 		return nil, ErrStoragePeerRefused
+	}
+	if !self.alone.serves(peer) {
+		return nil, fmt.Errorf("%w: a restored store serves its holder alone", ErrStoragePeerRefused)
 	}
 	if peer == nil || peer.NetworkId != self.networkId {
 		return nil, fmt.Errorf("%w: another network's client", ErrStoragePeerRefused)
