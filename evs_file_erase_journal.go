@@ -17,9 +17,10 @@
 //	         record for good, listed stalled: the person looks again and erases the path again, or leaves it. Rights
 //	         given back resume nothing
 //	erased   once the erasure's ERASE committed, what is left follows from the record and that ERASE alone, and a file or
-//	         a directory at the path since holds back nothing. A try clears the search index of the erased versions,
-//	         names the ERASE's keys to evs again and says the erasure complete (fileEraseCarryOn), which every device
-//	         lists as unfinished until then. It touches nothing of what stands at the path
+//	         a directory at the path since holds back nothing. A try names the ERASE's
+//	         keys to evs again, clears the search index of the erased versions and says the erasure complete
+//	         (fileEraseCarryOn), which every device lists as unfinished until then. It touches nothing of what stands at
+//	         the path
 //	earlier  an erasure takes the path's earlier versions with it, so once it ends the records of their erasures go,
 //	         but one whose own ERASE committed, which its own try ends
 //	listed   Erasures shows a record evs lists no erasure for yet as waiting with its next try, and as stalled once

@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -545,12 +546,20 @@ func TestEvsFileEraseEndsOnlyOnceItsKeysAreGoneEndToEnd(t *testing.T) {
 	}
 	world.setAnswered(nil)
 	world.setIntercept(nil)
-	world.host.Blobs.Faults().Clear()
 
 	if _, err := v.write(path, []byte("newer")); err != nil {
 		t.Fatal(err)
 	}
+	// the first try meets the slot as it was
 	world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || next.IsZero() || world.slotKeyCount(slots[0]) == 0 {
+		t.Fatalf("its slot not rewritten yet: due %s, %v, %d keys left", next, err, world.slotKeyCount(slots[0]))
+	}
+	if erasures, err := v.repo.Erasures(world.ctx); err != nil || len(erasures) != 1 || erasures[0].State == sidecar.SidecarErasureDone {
+		t.Fatalf("with a key left the erasure is listed %v: %v", erasures, err)
+	}
+	world.host.Blobs.Faults().Clear()
+	world.clock.Advance(2 * sidecar.DefaultEvsSettings().FileEraseRetryInterval)
 	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || 0 < world.slotKeyCount(slots[0]) {
 		t.Fatalf("once its wait is over: due %s, %v, %d keys left", next, err, world.slotKeyCount(slots[0]))
 	}
@@ -626,4 +635,138 @@ func TestEvsFileEraseThatAnotherDeviceEndedReadsErasedEndToEnd(t *testing.T) {
 	if listed := w.onlyErasure(); listed.State != sidecar.SidecarErasureDone {
 		t.Fatalf("the erasure %+v", listed)
 	}
+}
+
+// Erases path and goes offline once the ERASE has committed, before the index is known to hold none of the file and the
+// erasure is said to be complete.
+func (self *epochDevice) eraseFileCutOff(path string) {
+	self.world.t.Helper()
+	offline := atomic.Bool{}
+	self.world.setAnswered(func(device *epochDevice, request *http.Request, response *http.Response) {
+		if device == self && fileEraseIsErase(request) && response.StatusCode == http.StatusOK {
+			offline.Store(true)
+		}
+	})
+	self.world.setIntercept(func(device *epochDevice, _ *http.Request) error {
+		if device == self && offline.Load() {
+			return errors.New("the device is offline")
+		}
+		return nil
+	})
+	if erased, err := self.eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureRewriting || !offline.Load() {
+		self.world.t.Fatalf("an erasure cut off after its ERASE: %+v, %v", erased, err)
+	}
+	self.world.setAnswered(nil)
+	self.world.setIntercept(nil)
+}
+
+// Every erasure device lists is done, count of them.
+func (self *epochDevice) requireErased(when string, count int) {
+	self.world.t.Helper()
+	erasures, err := self.repo.Erasures(self.world.ctx)
+	if err != nil || len(erasures) != count {
+		self.world.t.Fatalf("%s: %s lists %d erasures: %v", when, self.label, len(erasures), err)
+	}
+	for _, erasure := range erasures {
+		if erasure.State != sidecar.SidecarErasureDone {
+			self.world.t.Fatalf("%s: %s lists %+v", when, self.label, erasure)
+		}
+	}
+}
+
+// A completion names a key that its erasure's ERASE named first and no other ERASE since. Another ERASE may have named
+// every one: an older build's, which erased the file made at the path since with every key of the path's history, or this
+// erasure's own from a second device, sent while evs had yet to rewrite the slot. The erasure ends all the same.
+func TestEvsFileEraseEndsThoughItsKeysWereNamedAgainEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	w.eraseFileCutOff(path)
+	if _, err := v.write(path, []byte("newer")); err != nil {
+		t.Fatal(err)
+	}
+	older := world.format2Device("w")
+	if _, err := older.write(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := older.repo.SlotKeysOf(world.ctx, nil, []string{path})
+	if err != nil || len(keys) != 2 {
+		t.Fatalf("%d keys of the path's history: %v", len(keys), err)
+	}
+	if _, err := older.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: sidecar.NewId(), Keys: keys, Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Errorf("after an older build's erasure: due %s, %v", next, err)
+	}
+	v.requireErased("after an older build's erasure", 2)
+
+	world = newFileEraseWorld(t)
+	w, v = world.format2Device("w"), world.format2Device("v")
+	second := world.format2Device("w")
+	before := world.slotKeys()
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	slots := epochNewSlots(before, world.slotKeys())
+	sent := false
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device != w || !fileEraseIsErase(request) || sent {
+			return nil
+		}
+		sent = true
+		if _, err := world.host.Blobs.Faults().Add(&FaultPlan{
+			Op: FaultOpPut, KeyPrefix: evsservice.SlotKey(world.repoId, slots[0]), Result: FailBeforeApply, Repeat: -1,
+		}); err != nil {
+			t.Error(err)
+		}
+		if _, err := second.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+			t.Errorf("the second device's erasure, its slot not rewritten: %v", err)
+		}
+		world.host.Blobs.Faults().Clear()
+		return nil
+	})
+	if _, err := w.eraseFile(path); err != nil || !sent {
+		t.Fatalf("two devices at once: %v", err)
+	}
+	world.setIntercept(nil)
+	for _, device := range []*epochDevice{w, second} {
+		world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+		if next, err := device.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+			t.Errorf("after two devices at once: due %s, %v", next, err)
+		}
+	}
+	v.requireErased("after two devices at once", 1)
+}
+
+// A format-1 network's one ERASE says the erasure complete as it commits. Where evs could not rewrite the slot after it,
+// the person is not told that the file is erased, and the device has evs finish the slot later.
+func TestEvsFileEraseOfAFormat1NetworkEndsOnlyOnceItsKeysAreGoneEndToEnd(t *testing.T) {
+	world := newEpochWorldWithInbox(t, protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoInbox_REPO_INBOX_GROUP)
+	w := world.device("w", nil)
+	w.client.SetFormat2Source(func() bool { return false })
+	path := "team/secret.txt"
+	before := world.slotKeys()
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	slots := epochNewSlots(before, world.slotKeys())
+	if _, err := world.host.Blobs.Faults().Add(&FaultPlan{
+		Op: FaultOpPut, KeyPrefix: evsservice.SlotKey(world.repoId, slots[0]), Result: FailBeforeApply, Repeat: -1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) || world.slotKeyCount(slots[0]) == 0 {
+		t.Fatalf("an erasure whose slot was not rewritten: %v, %d keys left", err, world.slotKeyCount(slots[0]))
+	}
+	world.host.Blobs.Faults().Clear()
+	world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || 0 < world.slotKeyCount(slots[0]) {
+		t.Fatalf("once its wait is over: due %s, %v, %d keys left", next, err, world.slotKeyCount(slots[0]))
+	}
+	w.requireErased("a format-1 network", 1)
 }
