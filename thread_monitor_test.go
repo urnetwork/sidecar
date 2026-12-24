@@ -6,9 +6,11 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -392,5 +394,62 @@ func TestThreadMonitorRemoveRequiresOriginalRegistration(t *testing.T) {
 	}
 	if folders, err := m.Folders(t.Context()); err != nil || !slices.Equal(folders, []string{second}) {
 		t.Fatalf("removed another registration %v %v", folders, err)
+	}
+}
+
+// The device's own store, closed as it is before enrollment and while the keychain is locked.
+type threadTestLockedStore struct {
+	*threadTestLocalStore
+	locked atomic.Bool
+}
+
+// See threadFoldersLocal.
+func (self *threadTestLockedStore) threadFoldersStore() (SidecarStore, error) {
+	if self.locked.Load() {
+		return nil, ErrSidecarStoreLocked
+	}
+	return self.threadTestLocalStore.threadFoldersStore()
+}
+
+// A device that starts before its store opens reads the registered folders once it has, though no app asks for them.
+func TestThreadMonitorRestoresFoldersAfterUnlock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	threads, _ := newThreadTestStore(nil)
+	store := &threadTestLockedStore{threadTestLocalStore: &threadTestLocalStore{ThreadStore: threads, local: testWorkPlanReminderRegistryStore(t)}}
+	folder := filepath.Join(t.TempDir(), "work")
+	if err := (&ThreadMonitor{local: store, folders: map[string]map[string]threadFolderFinding{folder: {}}}).saveFolders(); err != nil {
+		t.Fatal(err)
+	}
+	store.locked.Store(true)
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+	monitor, err := world.harness.ThreadMonitor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// what the monitor watches, without the list's own read
+	watched := func() (folders []string, next time.Time) {
+		if err := monitor.request(ctx, func(context.Context) error {
+			folders, next = slices.Collect(maps.Keys(monitor.folders)), monitor.nextLoad
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return folders, next
+	}
+	retry := store.Settings().FolderRetry
+	if folders, next := watched(); len(folders) != 0 || !next.Equal(world.clock.Now().Add(retry)) {
+		t.Fatalf("a locked device watches %q and reads again at %v", folders, next)
+	}
+	store.locked.Store(false)
+	world.clock.Advance(retry)
+	for {
+		folders, next := watched()
+		if next.IsZero() {
+			if !slices.Equal(folders, []string{folder}) {
+				t.Fatalf("the unlocked device watches %q", folders)
+			}
+			return
+		}
 	}
 }

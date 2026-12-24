@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"time"
 )
 
 const threadFoldersFile = "thread-folders.json"
@@ -59,6 +60,22 @@ func (self *ThreadMonitor) loadFolders() error {
 	}
 	self.loaded = true
 	return nil
+}
+
+// Read the registrations, or set when to read them again. The device's store is closed to everybody before enrollment
+// and while its keychain is locked, and the monitor starts with the device, often before either: a device that read them
+// only once would leave the person's folders unwatched until an app asked for the list.
+func (self *ThreadMonitor) restoreFolders() {
+	err := self.loadFolders()
+	if err == nil {
+		self.nextLoad = time.Time{}
+		return
+	}
+	self.nextLoad = self.clock.Now().Add(self.store.Settings().FolderRetry)
+	if !errors.Is(err, ErrSidecarStoreLocked) && !self.loadError {
+		self.loadError = true
+		self.log.Warningf("[harness]registered work folders could not be read")
+	}
 }
 
 // Commit the new set before reporting success, including the empty set after the final removal.

@@ -433,6 +433,8 @@ type ThreadSettings struct {
 	FolderDepth int
 	// How often an added folder is scanned while the device is in use: 15 minutes (§36.8's when).
 	FolderInterval time.Duration
+	// How soon the added folders' registrations are read again where the device's store was closed to them: 1 minute.
+	FolderRetry time.Duration
 	// How long a state in an added folder must stand unchanged before it is filed: an hour (§36.8's when).
 	FolderStable time.Duration
 	// How long an attached session idles before its folder is scanned: an hour (§36.8's sessions).
@@ -501,6 +503,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		FolderInterval:      15 * time.Minute,
 		FolderStable:        time.Hour,
 		SessionIdle:         time.Hour,
+		FolderRetry:         time.Minute,
 		SessionQueueCount:   128,
 		ProseOpenings: []string{
 			"should i", "shall i", "want me to", "do you want", "would you like", "do you want me to",
