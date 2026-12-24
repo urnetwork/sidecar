@@ -336,7 +336,11 @@ func TestAJoiningDeviceKnowsWhenItReadTheLogToItsEnd(t *testing.T) {
 		}
 	}
 	await("the log is read", atTip)
-	readNow("a read of its own", true)
+	// nothing is new, so the page is empty and names no tip
+	readNow("a read of a log that stands still", true)
+	if !atTip(client.UnconfirmedState()) {
+		t.Fatal("a second read of a log that stands still forgot the first one's state")
+	}
 	net.admitMember(net.owner, testConfigId("a later member"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
 	await("api is known to serve less", func(state *ConfigState) bool { return state == nil })
