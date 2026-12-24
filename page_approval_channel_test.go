@@ -125,7 +125,7 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 		t.Fatalf("pending: %+v %v", view, err)
 	}
 	item := view.Items[0]
-	if item.Id != request.ApprovalId().String() || item.Channel != "device" || !strings.Contains(item.Text, "198.51.100.7") {
+	if item.Id != request.ApprovalId().String() || item.Channel != "device" || !strings.Contains(item.Text, "198.51.100.7") || item.Page == nil {
 		t.Fatalf("wrong approval card: %+v", item)
 	}
 	// the page's own request takes presence, which this page has none of: shown, decided by nothing

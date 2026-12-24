@@ -28,6 +28,7 @@ const testComputeBlockFull = `{"compute": {
   "fetch": {"enabled": true, "egress": "exits", "exit": "tag:exit"},
   "calendar": {"enabled": false, "egress": "direct"},
   "connect": {"enabled": true, "services": ["google-calendar"], "generic": false, "custom": true, "egress": "auto"},
+  "git": {"enabled": false, "egress": "direct"},
   "support": {"egress": "persons", "agents": true, "logs": false},
   "approvals": {"auto": false},
   "disclosures": {"inference:engy": "c3RhdGVtZW50"},
@@ -52,7 +53,7 @@ func TestComputeBlockParseDefaults(t *testing.T) {
 	empty := testComputeBlockParsed(t, `{"compute": {}}`)
 	if empty == nil || empty.AssuranceFloor != 0 || empty.Providers != nil || empty.EnclaveAssuranceFloor != 0 ||
 		empty.Budgets != nil || empty.EnclaveShapes != nil || empty.Search != nil || empty.Fetch != nil ||
-		empty.Calendar != nil || empty.Connect != nil || empty.Support != nil || empty.Approvals != nil ||
+		empty.Calendar != nil || empty.Connect != nil || empty.Git != nil || empty.Support != nil || empty.Approvals != nil ||
 		empty.Disclosures != nil || empty.History != nil {
 		t.Errorf("an empty block: %+v", empty)
 	}
@@ -75,6 +76,9 @@ func TestComputeBlockParseDefaults(t *testing.T) {
 	if block.Fetch.Egress != AclComputeEgressExits || block.Fetch.Exit.String() != "tag:exit" ||
 		*block.Calendar.Enabled || block.Calendar.Egress != AclComputeEgressDirect {
 		t.Errorf("fetch and calendar: %+v, %+v", block.Fetch, block.Calendar)
+	}
+	if block.Git == nil || *block.Git.Enabled || block.Git.Egress != AclComputeEgressDirect || block.Git.Exit != nil {
+		t.Errorf("git: %+v", block.Git)
 	}
 	if !slices.Equal(block.Connect.Services, []string{"google-calendar"}) || *block.Connect.Generic || !*block.Connect.Custom ||
 		block.Connect.Egress != AclComputeEgressAuto {
@@ -152,6 +156,8 @@ func TestComputeBlockUnknownKeyRefused(t *testing.T) {
 		`{"compute": {"search": {"day_max": 2.5}}}`:                                                        "not a count of searches",
 		`{"compute": {"fetch": {"egress": "direct"}}}`:                                                     "an egress this tool does not take",
 		`{"compute": {"fetch": {"egress": "exits"}}}`:                                                      "exits names its exit",
+		`{"compute": {"git": {"enabled": 1}}}`:                                                             "not true or false",
+		`{"compute": {"git": {"egress": "exits"}}}`:                                                        "exits names its exit",
 		`{"compute": {"calendar": {"exit": "tag:exit"}}}`:                                                  "exits names its exit",
 		`{"compute": {"fetch": {"egress": "exits", "exit": "group:a"}}}`:                                   "an exit that is no tag: or sidecar:",
 		`{"compute": {"support": {"egress": "some"}}}`:                                                     "an unknown support egress",

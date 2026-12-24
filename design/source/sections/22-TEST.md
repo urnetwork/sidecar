@@ -1976,10 +1976,10 @@ FS-41  §19    drives lost past parity first (readers alarm on heads naming miss
               the stated residual; a shredded repo is not resurrected; a vault is re-formed by
               its owner's devices, its group's owner marker written again by the re-seed's
               form and a form for another repo naming that group refused at it (D-KEYS-27); a
-              recovery-code-only member keeps access; a hosted network fallen to Community, once
-              in a lapse's grace and once in a chosen downgrade's, keeps its grace, its kind
-              and its end through the loss: its hosted copies and its log through api's tip
-              are re-seeded from its devices' mirrors, caches and retained runs as any
+              recovery-code-only member keeps access; a hosted network fallen to Community,
+              once in a lapse's grace and once in a chosen downgrade's, keeps its grace, its
+              kind and its end through the loss: its hosted copies and its log through api's
+              tip are re-seeded from its devices' mirrors, caches and retained runs as any
               network's, after which a lapse's mail lands within its room and a payment or an
               upgrade restores everything, while a Community network outside a grace re-seeds
               nothing, its stores untouched on its devices (owner decision 816's answer 21;
@@ -2478,10 +2478,10 @@ FS-77  §11,18 an ios32 and an Android surrogate cell and a page Worker, each ho
               an ERASE: the deleted message is in no search until all is fetched again
               (DESIGN-DETAILS.md section 7); the search stays within §18.4's budgets, all
               encrypted on disk and one 64 KiB frame decrypted at a time; the page Worker
-              keeps all within 128 MiB a person, their two ur.io tabs relaying to the Web Lock's
-              holder, and the quick burner keeps its buckets in memory only; an erasure hint
-              drops the erased document from every cached block before the next search; the
-              page Worker's conditions come from the key-origin frame, so a
+              keeps all within 128 MiB a person, their two ur.io tabs relaying to the Web
+              Lock's holder, and the quick burner keeps its buckets in memory only; an erasure
+              hint drops the erased document from every cached block before the next search;
+              the page Worker's conditions come from the key-origin frame, so a
               Chromium-on-Android tab on Wi-Fi while charging keeps all while open, while
               Safari and Firefox, which hide them, count as metered and not charging: all
               waits for "search more", and one over 25 MiB for AllowMetered; an app that has
@@ -3609,8 +3609,8 @@ FS-139 §8     gates on Community (owner decision 816): a network whose signed p
               any non-client, connect closing its clients within 90 s, and the holder and
               every member sidecar refuse it at their next config apply; a non-client is
               refused at the gate as before; 22.7's revocation suite passes with every server
-              gate so; twins: the same policy on a hosted plan refuses X's flow at the gates too, and at
-              an upgrade's adoption the gates start refusing it (FS-135)
+              gate so; twins: the same policy on a hosted plan refuses X's flow at the gates
+              too, and at an upgrade's adoption the gates start refusing it (FS-135)
 FS-140 §6,7   HeadCheck with a holder that lies (owner decision 816; a modified storage        FI-10,34    T2     M5-out
               service, T2 alone): holder H sequences statement S to desktop D and S' to phone
               P at one position n+1: at their next HeadCheck, direct and again through a third

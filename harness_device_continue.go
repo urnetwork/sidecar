@@ -175,15 +175,19 @@ func (self *Sidecar) sendDeviceContinuation(ctx context.Context, permit *harness
 		return nil, err
 	}
 	defer lease.Close()
-	lease.host.lock.Lock()
-	defer lease.host.lock.Unlock()
-	link, err := lease.currentWithLock(ctx)
-	if err != nil || !review.Target.ownsManagement(link) || !current() {
-		return nil, ErrHarnessRpcRefused
-	}
-	reply, err := link.call(ctx, cmd, HarnessRpcContinue)
-	if err != nil || reply == nil || !reply.Success || !review.Target.ownsManagement(link) || !current() {
-		return nil, ErrSessionContinueRefused
+	var reply *HarnessRpcResponse
+	err = lease.ask(ctx, lease.startTimeout(), func(ctx context.Context, link *HarnessRemoteSession) (err error) {
+		if !review.Target.ownsManagement(link) || !current() {
+			return ErrHarnessRpcRefused
+		}
+		reply, err = link.call(ctx, cmd, HarnessRpcContinue)
+		if err != nil || reply == nil || !reply.Success || !review.Target.ownsManagement(link) || !current() {
+			return ErrSessionContinueRefused
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	var result SessionContinued
 	if json.Unmarshal(reply.Data, &result) != nil || result.Plan == nil || result.Name == "" ||
