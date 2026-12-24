@@ -9,6 +9,10 @@
 //	         push names go from the mirror, read from the replaced version's own entry in the record the mirror holds
 //	         of its push, never from evs's purge list. Staged content rides inside its push's record, which the mirror
 //	         keeps whole; a replaced version whose push the mirror holds in parts keeps its segments (not built)
+//	staged   a record evs evacuated, or took by a re-seed or a store's move, carries no staged bytes: evs keeps each
+//	         staged segment at seg/, and the mirror reads and holds it there as any kind-5 upload. A push in parts'
+//	         staged segments go from its parts' records to the mirror's seg/ as the records come in, since no reader
+//	         holds a push's parts together (owner decision 815)
 //	drops    a DROP the mirror holds is kept pending in its state, a cancel it holds removing it; once a pending drop's
 //	         window passed by this device's clock, the executed drop is built by Covers over every version the mirror
 //	         holds of every ref (EvsExecutedDropOf), so what a live version names stays, and handed to the client's
@@ -128,18 +132,53 @@ func (self *evsMirrorRun) holdFormat2(ctx context.Context, head *EvsVerifiedHead
 	return nil
 }
 
-// The unstaged kind-5 segments of a replaced versionless version that no version of the replacing push names: what the
-// mirror drops of it (the file header's newest row).
+// The kind-5 segments of a replaced versionless version that no version of the replacing push names: what the mirror
+// drops of it (the file header's newest row), a staged one too, which it holds only where it lay apart from its record.
 func EvsMirrorReplacedSegmentIds(replaced *protocol.EvsEntryVersion, named map[string]bool) [][]byte {
 	ids := [][]byte{}
 	for _, locator := range replaced.GetChain() {
-		if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT) || locator.GetStaged() ||
+		if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT) ||
 			len(locator.GetId()) == 0 || named[string(locator.GetId())] {
 			continue
 		}
 		ids = append(ids, locator.GetId())
 	}
 	return ids
+}
+
+// Puts what part, 1 or later, of a push in parts stages into the mirror's seg/, from the part's record as the mirror
+// holds it: one part's record is held at a time. A segment that is none of stagedSizes', the push's staged items' ids
+// and lengths, is a record this mirror does not take.
+func (self *evsMirrorRun) holdPartStaged(stagedSizes map[string]uint64, pushId Id, part uint32) error {
+	record, err := self.heldBytes(EvsMirrorRecordKey(pushId, part))
+	if err != nil {
+		return err
+	}
+	_, tail, err := ParseEvsBatchRecordFormat2(record)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrEvsMirrorRecordInvalid, err)
+	}
+	if tail == nil {
+		return nil
+	}
+	segments, err := tail.StagedSegments()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrEvsMirrorRecordInvalid, err)
+	}
+	for _, segment := range segments {
+		staged, err := EvsStagedSegmentOf(segment, self.mirror.repoId, pushId)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrEvsMirrorRecordInvalid, err)
+		}
+		if size, ok := stagedSizes[string(staged.Id[:])]; !ok || size != uint64(len(segment)) {
+			return fmt.Errorf("%w: part %d stages a segment its push does not name", ErrEvsMirrorRecordInvalid, part)
+		}
+		if err := self.mirror.store.Put(EvsMirrorSegmentKey(staged.Id[:]), bytes.NewReader(segment)); err != nil {
+			return err
+		}
+		self.result.ObjectCount += 1
+	}
+	return nil
 }
 
 // The entry the held one-part push pushId, committed at version, wrote at tokenPath, from the records the mirror holds;

@@ -178,7 +178,12 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 	}
 	for _, object := range checked.NewObjects {
 		switch object.Kind {
-		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT:
+		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT, protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT:
+			if checked.stagedWithin(object.Id) != nil {
+				// the checked record holds its staged content
+				continue
+			}
+			// an upload, or a staged segment of a record evacuated, re-seeded or moved here before, or of a push in parts
 			key := EvsMirrorSegmentKey(object.Id)
 			found, err := self.migrationObject(ctx, head, key, uint32(object.PaddedSize))
 			if err != nil {
@@ -227,8 +232,6 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 					return fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name)
 				}
 			}
-		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT:
-			// The checked record already holds its staged content.
 		default:
 			return fmt.Errorf("%w: new object kind %d", ErrEvsFormatUnsupported, object.Kind)
 		}
