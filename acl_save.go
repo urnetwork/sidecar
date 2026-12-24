@@ -122,6 +122,9 @@ type AclSavePlan struct {
 	Preview  *AclSavePreview
 	// The host can verify the current ref but has no config writer on which to commit this preview.
 	PreviewOnly bool
+	// The ServiceSettings the save files with the document, signed as it is saved: a Team's own role's, whose record and
+	// rules stand in one head (config_team_role_admin.go); nil leaves the head's.
+	settings *protocol.ServiceSettings
 	// SHA-256 over the base's ACL files, the planned policy and resolve rows, and the effective changes shown.
 	Digest [sha256.Size]byte
 }
@@ -784,6 +787,16 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 			if next, err = next.withFileOf(path, plan.Head); err != nil {
 				return nil, err
 			}
+		}
+		if plan.settings != nil {
+			if !head.sameFile(plan.BaseHead, ConfigHeadServiceSettingsPath) {
+				return nil, fmt.Errorf("%w: its %s file changed", ErrAclSaveStale, ConfigHeadServiceSettingsPath)
+			}
+			signed, err := configSignRecord(writer.args.Sign, bridge.SignedType_SIGNED_SERVICE_SETTINGS, plan.settings)
+			if err != nil {
+				return nil, err
+			}
+			return next.WithFile(ConfigHeadServiceSettingsPath, signed)
 		}
 		return next, nil
 	}, plan.ref)

@@ -42,6 +42,15 @@ func modelEnclavePair(state *ConfigState, deviceId Id, enclaveId Id, now time.Ti
 	return err == nil && acl.ConsentedFor(deviceId, member) && acl.EvsMember(enclaveId, member, now)
 }
 
+// Whether the pair stands by the policy of this Sidecar's head, which is one of the two. A statement reaches the device
+// and the enclave at moments of their own, and either's moment before its policy is installed is no answer about the
+// pair: this waits it out (settledPolicy).
+func (self *Sidecar) settledModelEnclavePair(ctx context.Context, deviceId Id, enclaveId Id) bool {
+	state, installed, err := self.settledPolicySnapshot(ctx)
+	return err == nil && (installed.self.Id == deviceId || installed.self.Id == enclaveId) &&
+		modelEnclavePair(state, deviceId, enclaveId, self.clock.Now())
+}
+
 // The sponsor's own name for each running incarnation comes from the
 // signed settings file. A friendly sidecar alias is not an enclave name.
 func (self *Sidecar) modelEnclaveNames(ctx context.Context, state *ConfigState, deviceId Id) (map[Id]string, error) {
@@ -120,10 +129,10 @@ func (self *modelEnclaveDialer) Session(ctx context.Context, args *ServiceEgress
 	if err != nil || peer == nil || peer.Restricted || peer.Admission == nil || peer.SidecarId != self.target {
 		return nil, ErrServiceEgressUnavailable
 	}
-	current := func(host string) bool {
-		state, installed, err := self.sidecar.computePolicySnapshot()
-		return err == nil && dispatcher == self.sidecar.runningSubprotocol() &&
-			modelEnclavePair(state, installed.self.Id, self.target, self.sidecar.clock.Now()) && self.sidecar.modelRelayHost(host)
+	current := func(ctx context.Context, host string) bool {
+		identity := self.sidecar.Identity()
+		return identity != nil && self.sidecar.settledModelEnclavePair(ctx, identity.SidecarId, self.target) &&
+			dispatcher == self.sidecar.runningSubprotocol() && self.sidecar.modelRelayHost(host)
 	}
 	open := func(ctx context.Context, metadata []byte) (net.Conn, error) {
 		stream, err := dispatcher.OpenStream(ctx, clientId, &StreamOpenRequest{Target: enclaveModelTarget, Metadata: metadata})
@@ -139,7 +148,7 @@ func (self *modelEnclaveDialer) Session(ctx context.Context, args *ServiceEgress
 // The addresses live only on the enclave. An address supplied here is refused.
 type modelEnclaveSession struct {
 	choice  ModelEgress
-	current func(string) bool
+	current func(context.Context, string) bool
 	open    func(context.Context, []byte) (net.Conn, error)
 
 	stateLock sync.Mutex
@@ -154,7 +163,7 @@ func (self *modelEnclaveSession) Exit() (Id, string) { return Id{}, "" }
 
 // Verify the signed name before allowing the enclave to resolve it.
 func (self *modelEnclaveSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
-	if host == "" || ctx.Err() != nil || !self.current(host) {
+	if host == "" || ctx.Err() != nil || !self.current(ctx, host) {
 		return nil, &ModelEgressUnavailable{Choice: self.choice}
 	}
 	self.stateLock.Lock()
@@ -170,7 +179,7 @@ func (self *modelEnclaveSession) Resolve(ctx context.Context, host string) ([]ne
 // verifies the company's name and certificate, just as on other model routes.
 func (self *modelEnclaveSession) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
 	refusal := &ModelEgressUnavailable{Choice: self.choice}
-	if host == "" || port != serviceEgressHttpsPort || len(addrs) != 0 || ctx.Err() != nil || !self.current(host) {
+	if host == "" || port != serviceEgressHttpsPort || len(addrs) != 0 || ctx.Err() != nil || !self.current(ctx, host) {
 		return nil, refusal
 	}
 	if !func() bool {
@@ -192,7 +201,7 @@ func (self *modelEnclaveSession) DialPinned(ctx context.Context, host string, po
 	if err != nil {
 		return nil, refusal
 	}
-	if ctx.Err() != nil || !self.current(host) || !func() bool {
+	if ctx.Err() != nil || !self.current(ctx, host) || !func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.closed {

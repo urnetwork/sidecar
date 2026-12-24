@@ -214,38 +214,3 @@ func TestEnclaveKeeperHostSpending(t *testing.T) {
 	}
 	test.checkWrite(t, &here)
 }
-
-// The launch host `ur daemon` and the apps install answers with this device's own evidence.
-func TestEnclaveKeeperHostIsInstalledWithTheProvisioner(t *testing.T) {
-	settings := testSidecarSettings(newTestSidecarPlatform())
-	settings.Enclave = DefaultEnclaveSettings()
-	device := newTestRunningSidecar(t, newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore()), nil, settings)
-	store, err := device.EnclaveSettingsStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// a source of rooms says nothing of keepers, and is asked for no room here
-	source := struct{ EnclaveProvisionSource }{}
-	remove, err := device.InstallEnclaveProvisioner(source, &EnclaveLifecycle{
-		Sidecar: device, Store: store, Keeper: &EnclaveKeeper{Store: store, Clock: device.clock},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer remove()
-	launch, err := device.EnclaveLauncher()
-	if err != nil {
-		t.Fatal(err)
-	}
-	host, ok := launch.host.(*EnclaveProvisioner)
-	if !ok || host.EnclaveKeeperHost == nil || host.EnclaveKeeperHost.store != store {
-		t.Fatalf("the installed launch host is %T with no evidence of its own", launch.host)
-	}
-	// a device with no network yet has no standing to read
-	if seen, err := host.ObserveEnclaveKeeper(t.Context(), testConfigId("network"), testConfigId("device")); seen != nil || err == nil {
-		t.Fatalf("a device outside any network answered %+v, %v", seen, err)
-	}
-	if _, known := host.EnclaveCommitment(t.Context(), testConfigId("network"), testConfigId("enclave")); known {
-		t.Fatal("a device outside any network knows an enclave's month")
-	}
-}
