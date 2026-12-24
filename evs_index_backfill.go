@@ -269,6 +269,9 @@ func (self *IndexBackfiller) attempt(ctx context.Context, outcome *indexBackfill
 		return false, errIndexMergeNewerFormat
 	}
 	root := view.writeRoot()
+	if root.settingsUnread {
+		return false, ErrEvsIndexSettingsUnread
+	}
 	if root.off() {
 		self.clearFloors()
 		outcome.skipped = indexBackfillSkipOff
