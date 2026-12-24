@@ -20449,9 +20449,13 @@ one act      alias_create without a group, alias_delete, dns_set, dns_delete, ma
              enclave_delete, fetch_unlisted_url, tainted_send, calendar_write, service_write, support_send,
              mail_unsubscribe, delivery_review, git_push, and threads_finish for one Finish. A push says the
              worst it does: deletes, replaces commits, moves a tag, else pushes. A template, a schedule, a
-             standing Finish, an agent's use of a git repository, reach, a share, an invite, a publish, an egress change, an agent's configuration
+             standing Finish, reach, a share, an invite, a publish, an egress change, an agent's configuration
              and a budget are refused: an unlock never gives a lasting permission. A new kind is refused until
              this list names it
+one session  git_repository_use, only where the repository is on the person's list already: a session that has read
+             text from outside asks again, or a scheduled program asks for one that wasn't chosen for it. The yes
+             ends with that session or run (owner decision 1212). Putting a repository on the list, or letting it
+             onto the person's cloud computers, lasts and is refused
 exception    the listen for this device's own mail, smtp/25/mx or a scope's beneath it (owner decisions 1151,
              1152). It lasts until mail is turned off, it receives and never sends, and the prompt says which
              addresses, that it lasts and how to turn it off

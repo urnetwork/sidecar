@@ -11,8 +11,10 @@
 //	          takes channel device
 //	once      an approval of one use, alone and not one of a rule's several approvers. A denial needs no unlock and is
 //	          none of this channel's
-//	action    approvalUnlockTakes': an act that is over once it ran. What stands afterwards and lets an agent or
-//	          somebody else do more is refused: a template, a schedule, a repository's standing Finish, reach, a share,
+//	action    approvalUnlockTakes': an act that is over once it ran, or a yes that ends with the session or the run it
+//	          was given to: the use of a git repository that is on the person's list already (owner decision 1212). What
+//	          stands afterwards and lets an agent or somebody else do more is refused: a template, a schedule, a
+//	          repository's standing Finish, a repository put on the list or let onto cloud computers, reach, a share,
 //	          an invite, a budget. The one exception is a listen for this device's own mail (owner decision 1152)
 //	evidence  the governing list names unlock, or its document names no list at all. The compiled rows cannot tell a
 //	          document that names all three of the others from one that names none, and they stay as they are, since
@@ -44,9 +46,9 @@ var ErrApprovalUnlockLasting = errors.New("the computer's own unlock approves on
 // The acts an unlock approves, each over once it ran. A kind that is not here is refused, a new one too until somebody
 // judged it. Not here, for what they leave standing: publish, forward, expose, a change to what this device lets out,
 // an invite, a share, a write to what agents are configured by, an access request, mail to a server nobody can
-// authenticate, an enclave's direct egress, a raised budget, a shared program, a schedule and an agent's use of a git
-// repository, which each push to it is asked for besides. Nor a payment, which no
-// request carries yet, so that nothing says what a prompt for one would name.
+// authenticate, an enclave's direct egress, a raised budget, a shared program and a schedule. Nor an agent's use of a
+// git repository, which approvalUnlockTakes judges by why it is asked. Nor a payment, which no request carries yet, so
+// that nothing says what a prompt for one would name.
 var approvalUnlockKinds = []SidecarActionKind{
 	SidecarActionAliasCreate,
 	SidecarActionAliasDelete,
@@ -95,6 +97,14 @@ func approvalUnlockTakes(action *StoredCanonicalAction, requester Id) error {
 		plan, err := readThreadFinishAction(canonical.GetDeviceAction())
 		if err != nil || plan.Always {
 			return fmt.Errorf("%w: a repository's standing Finish", ErrApprovalUnlockLasting)
+		}
+		return nil
+	case kind == SidecarActionGitRepositoryUse:
+		// one that is on the person's list already, for the session or the run that asks: what puts one there, or lets it
+		// onto their cloud computers, lasts
+		use, err := parseGitRepositoryUse(canonical.GetDeviceAction())
+		if err != nil || !use.Reason.session() {
+			return fmt.Errorf("%w: a git repository that agents may use from then on", ErrApprovalUnlockLasting)
 		}
 		return nil
 	case kind == SidecarActionListen:

@@ -395,6 +395,17 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 			return ""
 		}
 		return approvalUnlockPush(push)
+	case SidecarActionGitRepositoryUse:
+		use, err := parseGitRepositoryUse(action.GetDeviceAction())
+		if err != nil {
+			return ""
+		}
+		switch use.Reason {
+		case GitHostAskAgain:
+			return "let one session use the git repository " + name(use.Repository)
+		case GitHostAskScheduled:
+			return "let one run of a scheduled program use the git repository " + name(use.Repository)
+		}
 	}
 	return ""
 }
