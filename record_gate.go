@@ -691,7 +691,7 @@ func (self *ApprovalInbox) freshStatus(ctx context.Context, approvalId Id) (*App
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		indexed, ok := self.approvalIdRequests[approvalId]
-		return ok && !indexed.decided && !self.logCancelledApprovalIds[approvalId]
+		return ok && (!indexed.decided || indexed.lacking) && !self.logCancelledApprovalIds[approvalId]
 	}()
 	if waiting {
 		if err := self.pollOne(ctx, approvalId); err != nil && ctx.Err() != nil {

@@ -222,6 +222,15 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 	}
 	budget, err := spendableLocalSet(decisions, input, states, self.args.spendSettings().decisionSkew(), request, standing)
 	if err != nil {
+		if existing != nil {
+			return nil, err
+		}
+		err = self.inbox.lackingRefusal(state, request, now, err)
+		if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) && tainted && !request.Request.GetTainted() {
+			// no approver still to come makes it one this run may spend, as below
+			plan.stale = true
+			return plan, nil
+		}
 		return nil, err
 	}
 	plan.notAfterMillis = budget.NotAfterMillis
