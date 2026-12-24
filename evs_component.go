@@ -438,6 +438,10 @@ func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.runTeamRepos = self.runTeamRepos
 	args.PrivateCreate = self.readyPrivateRepo
 	args.QueueChanged = self.StorageChanged
+	args.QueueRepoName = func(repoId Id) string {
+		names, _ := self.RepoNames()
+		return names[repoId]
+	}
 	args.QueueFirst = self.postQueuedRevocations
 	args.RegisterStatus = self.RegisterStorageStatusSource
 	args.CacheCap = func() (int64, error) {

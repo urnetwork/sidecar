@@ -15344,7 +15344,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           requires pairing again (§7.9's handoff, QD-1682). The island starts empty except for the write
           queue's git pushes and file changes, which become its first content: each general repo the queue writes is
           made there under its name and a new id, for the store left still holds the old id with its group, keys and
-          history; each branch with a push waiting comes first, whole, out of the mount that kept it, as an import
+          history; a queued change keeps its repo's name, for a device that was off as the store left reads no head that
+          names it; each branch with a push waiting comes first, whole, out of the mount that kept it, as an import
           brings a repository in, and the file changes are applied in the order made. Should the two stores come
           together again they meet as two repos of one name. A change of the list of what the device listens on ends,
           for it writes its own again on its island. What an island cannot take stays on the device: a

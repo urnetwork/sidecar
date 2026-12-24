@@ -180,6 +180,8 @@ type evsQueueRecord struct {
 	Kind    EvsQueueKind `json:"kind"`
 	Git     *evsQueueGit `json:"git,omitempty"`
 	RepoId  Id           `json:"repo_id"`
+	// the repo's name as the change was made, "" where none was known
+	RepoName string `json:"repo_name,omitempty"`
 	// the ref's name bytes, nil for main
 	RefName []byte `json:"ref_name,omitempty"`
 	// a file change's writes, in its push's order
@@ -1127,8 +1129,12 @@ func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord
 	return &EvsQueued{QueueId: record.QueueId, Count: int(count)}, nil
 }
 
-// The holder a record waits for: the refusal's, else the one the queue last heard, else the store's.
+// The holder a record waits for: the refusal's, else the one the queue last heard, else the store's. With it the name of
+// its repo, which that holder's store holds.
 func (self *evsQueue) noteHolderWithLock(record *evsQueueRecord, offline *EvsHolderOfflineError) {
+	if named := self.client.args.QueueRepoName; named != nil {
+		record.RepoName = named(record.RepoId)
+	}
 	switch {
 	case offline != nil && (record.Source == nil || offline.HolderId == record.Source.HolderId):
 		holderId := offline.HolderId
