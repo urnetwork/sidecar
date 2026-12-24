@@ -8011,3 +8011,133 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: shown the approved sentence and a new one, since the old one would tell people that we delete storage which we now keep, the owner chose “Yes, use the new one (Recommended)” (2026-12-24). They were told that URnetwork pays for storage that people can't move.
     - Answer: “If your compute balance can no longer pay for the storage, it becomes read-only. We keep it for as long as our apps offer no way to move it to your own devices. Once they do, we delete it no sooner than 30 days after that, or 30 days after it became read-only if that is later, and only once we have warned you by email.”
     - It takes the place of one sentence of 1198's text and follows 1203. It goes live only once the running servers do this.
+
+1237. **May the change to the raw log export go to the main branch of urnetwork/sdk?**
+    - Statement: the owner chose “Yes, push to main (Recommended)” (2026-12-24). It was for that one push alone.
+    - Answer: It went there that day. No released app has it yet, so no page and no release note calls it out before one does.
+
+1238. **Do the Mac apps start scheduled programs too?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Yes, both of them, while the app runs. The parts that the Mac build left out go in.
+    - Written and not compiled yet (2026-12-24).
+
+1239. **Does ur.io’s /app get a script policy of its own?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Yes, the one that 794 asks for: no inline script and nobody else’s script on the pages that hold the key frame. Apple’s sign-in works there without Apple’s own script.
+    - Until it stands, the pages for members stay off.
+    - Not joined yet (2026-12-24).
+
+1240. **Can `ur` make a Team?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: No. Making a Team stays an act on the web page, since it is done once and can’t be undone. `ur` prints the link and goes on by itself once the Team exists. Everything else of a Team can be done from `ur`, with `ur admin team`.
+    - `ur admin team` is being written (2026-12-24).
+
+1241. **Do the default policies carry the new mail rules?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Only as an authorization feature, `mail_rules`, that a new network turns on at its start. The implicit document goes back to the bytes that every earlier build compiled. In a network made before, everything goes on as it was until an Owner or an Admin turns the feature on, once.
+    - Reason: every device compiles each base again and stops at one that it compiles otherwise.
+    - Refused: a changed implicit document, with the networks of earlier builds made anew.
+    - Price: one more bit in the format. Every server runs this release before an app that makes networks goes out.
+    - It settles how 1223’s and 1224’s rules reach a network. Written, not joined yet (2026-12-24).
+
+1242. **Does our checkout add tax to a Team’s price?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: No. The price stays as it is, as with UR Pro. The checkout for compute does add tax.
+    - If that changes, the checkout, the change of seats and one sentence in every app change together.
+    - As the code is today (2026-12-24).
+
+1243. **Are Chutes’ models sold in this release?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: The server’s part gets built for this release: switched on by its configuration, with the payment’s settings and signer and a check of the account and its costs. Its gate stays closed until one real call by the owner has confirmed the form.
+    - engy, SayGM and Partner P stay out until each has agreed in writing.
+    - Written, not joined yet (2026-12-24).
+
+1244. **Do repairs to the core go to the main branch ahead of the release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: Replaced by 1248 the same day.
+
+1245. **What becomes of the storage when a device on the free plan lost its keys and starts over?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Where another device of the person holds the storage, the new device joins it. Where the lost device was the only one, the new device starts a storage of its own beside the old one and never writes into the old one.
+    - The old storage stays until the person takes the start over back (1175) or deletes it by a confirmed act (1177). Taking it back shows both and merges nothing by itself.
+    - For now, taking it back is refused once the new device has stored anything, since that would be lost.
+    - Written, not joined yet (2026-12-24).
+
+1246. **Is a model call that may already have been paid repeated by itself?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Never: not at the same seller, at no other, and not with the person’s own key. The person presses Retry. A run that nobody attends pauses and says why. Calls that surely cost nothing are repeated as before.
+    - It changes the Retry row of DESIGN-COMPUTE.md §7.4.
+    - Not joined yet (2026-12-24).
+
+1247. **What does a device do with a word in the policy that it doesn’t know?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: It asks for an update, keeps the last policy that it could read, and still applies removals.
+    - So the Team’s switch for approvals by a computer’s unlock (1209) needs no authorization feature: no released version reads the policy.
+    - Not joined yet (2026-12-24).
+
+1248. **Does a repair to the core need a push of its own before the release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No. No released version contains the sidecar core (checked 2026-12-24). Repairs come with the first release that does, and it waits for them.
+    - It replaces 1244.
+
+1249. **Which models does somebody have who has no computer and no provider account?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: The ones that run on the device. The list of these models is filled for this release, for phones and desktops, Gemma 4 first. The engine in the browser comes in a later version.
+    - Reason: otherwise that person would have had no model on any plan.
+    - Our store has to hold the files before the release, which is a step of the owner’s. Chutes is charged by the token counts in its answer (1243).
+    - Not finished (2026-12-24).
+
+1250. **Does every way of signing out ask the same question?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Yes, in every app: also This device on the Sessions page, and switching networks. It asks when storage or unsaved work on the device would be deleted or left there. With nothing to lose there is no question.
+    - Written in the sdk, not compiled yet (2026-12-24).
+
+1251. **Do the desktop apps ship the engine for local models as a program of its own?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: On Windows x64 and Linux, yes: `ur-engine` stands beside the app. It is confined, holds no key, starts only while a person uses a local model that they downloaded, and ends with the app. Both Mac apps, like the phones, run the model with LiteRT-LM’s framework inside the app. Windows on arm64 has no engine.
+    - The services themselves stay inside the app (1226, 1227). The owner’s words there were “it should not launch a separate program”, about the services. They were told of this program, and that a no means no local models on Windows and Linux in this release.
+    - Not joined yet (2026-12-24).
+
+1252. **How do Go apps run under the installed `ur` on a Mac?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: In the interpreter, which is slower. `ur` doesn’t take the entitlement for unsigned executable memory. The one for JIT may come later, if wazero can work with it.
+    - The Mac apps are to use the system’s web engine, which is still to be checked.
+    - Written, not joined yet (2026-12-24).
+
+1253. **Do the Linux and Windows apps carry the Go compiler and library?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: Yes, inside the app, so that nothing is downloaded at first use. ur.io downloads them at the first build, after asking.
+    - Not joined yet (2026-12-24).
+
+1254. **May the new mail proof find the DKIM lines by a keyed hash?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Yes, in place of an exact comparison. It takes about a sixth off the work for each message, and a cheater gains nothing. An honest message can be refused, with a chance of about one in a trillion for each header line. It is then proved again with a new key before anything is sent.
+    - Only once the exact form has passed everything end to end.
+    - Not built yet (2026-12-24).
+
+1255. **What does somebody see of storage that another person left on a device?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: That there is one, its size and since when, and no name. Only the person whose storage it is can delete it, after signing in on that device. This holds in every app.
+    - Not joined yet (2026-12-24).
+
+1256. **What happens after a scheduled run fails?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: It ends that time only, and the next one runs. The failed time is never tried again. The page shows the last failure, and the first of several in a row brings one notice. A reason that won’t go away by itself pauses the schedule.
+    - Not joined yet (2026-12-24).
+
+1257. **Who turns mail on again after it was turned off for the whole network?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Only an Owner or an Admin, by the same act that turned it off (1166). The first time stays as it is.
+    - Not joined yet (2026-12-24).
+
+1258. **How do the Windows and Linux apps run the Go compiler?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: As a wasm file inside the app, and start no compiler program. The installed `ur` keeps a native one beside it.
+    - If its measured speed is bad, the owner is asked before this changes.
+    - Not joined yet (2026-12-24).
+
+1259. **Whose word moves the keys when one storage’s log is merged into another?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: That of a device which the old log too allowed to form that repository’s group, or of the device itself where it runs the move.
+    - Nothing calls the merge until this is read and tested.
+    - Not built yet (2026-12-24).
