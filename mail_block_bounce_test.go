@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -92,16 +93,19 @@ func (self *testMailBlockBounceParts) vault(mailboxId Id, ownerMemberId Id, args
 	return self.records.vault(mailboxId, ownerMemberId, args)
 }
 
-// The list's server takes the reply and returns it later: the history says the list was not told, and the block holds.
-// A notice that names another message, reports a delay or comes after the reply's window changes nothing.
-func TestMailBlockBounceMarksTheReplyFailed(t *testing.T) {
+// A reply the list's server took, in the client's history, received from now on at a clock the test sets: the reply's
+// send, and the store of the records.
+func newTestMailBlockSentReply(t *testing.T) (world *mailClientTestWorld, sendId Id, records *mailVaultTestStore) {
+	t.Helper()
 	world, sends, _ := newMailSendTestWorld(t)
 	ctx, client := t.Context(), world.client
+	now := time.UnixMilli(int64(testMailIngestReceiveMillis)).UTC()
+	client.clock = &mailTestClock{now: now}
+	records = newMailVaultTestStore()
 	client.partsOverride = &testMailBlockBounceParts{mailSendTestParts: sends, records: &mailCodesTestParts{
-		mailClientTestParts: sends.mailClientTestParts, vaultStore: newMailVaultTestStore(),
+		mailClientTestParts: sends.mailClientTestParts, vaultStore: records,
 		authority: newMailVaultTestAuthority(world.device, world.member), clock: client.clock,
 	}}
-	now := client.clock.Now().Truncate(time.Millisecond)
 	sender := mailBlockSender{Kind: "list", Value: "news.example.net"}
 	record := &mailBlockDecision{
 		Batch: NewId(), Device: world.device, Inbox: testMailSendFrom, Sender: sender, Created: now.UnixMilli(), Finished: now.UnixMilli(), State: "pending",
@@ -129,11 +133,52 @@ func TestMailBlockBounceMarksTheReplyFailed(t *testing.T) {
 	if err := book.save(ctx, []*mailBlockDecision{record}, false); err != nil {
 		t.Fatal(err)
 	}
-	sendId, _, err := mailbox.ReadSendOutcomes(ctx, record.effectKey())
+	sendId, _, err = mailbox.ReadSendOutcomes(ctx, record.effectKey())
 	if err != nil || sendId == (Id{}) {
 		t.Fatalf("the reply has no send id: %v", err)
 	}
-	held := client.clock
+	return world, sendId, records
+}
+
+// A notice of the send, received at receiveTime by the world's receiver.
+func testMailBlockDepositNotice(t *testing.T, world *mailClientTestWorld, action string, sendId Id, receiveTime time.Time) *mailIngestTestDeposit {
+	t.Helper()
+	notice := testMailBlockNotice(action, "message/rfc822", MailOutboxMessageId(sendId, "acme.root.example"))
+	trailer := testMailIngestTrailer(world.ingest.receiverId, notice)
+	// a notice's reverse path is null
+	trailer.MailFrom = nil
+	trailer.Evidence.ReceiveTimeMillis = uint64(receiveTime.UnixMilli())
+	return world.ingest.repo.deposit(world.ingest.receiverId, world.ingest.receiverId, testMailIngestPlaintext(t, notice, trailer))
+}
+
+// An ingestor of the mailbox whose block steps and wait are those the client's own component gives.
+func testMailBlockIngestor(t *testing.T, world *mailClientTestWorld) *MailIngestor {
+	t.Helper()
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := world.client.ingestArgs(&mailComponentRun{ctx: t.Context()}, binding)
+	return world.ingest.ingestor(func(args *MailIngestArgs) {
+		args.blockDelivery, args.blockBounce, args.Waits = own.blockDelivery, own.blockBounce, own.Waits
+	})
+}
+
+// The history's one entry.
+func testMailBlockHistoryEntry(t *testing.T, client *MailClient) *MailBlockEntry {
+	t.Helper()
+	history, err := client.GetBlockHistory(t.Context())
+	if err != nil || len(history.Entries) != 1 || history.Count != 1 {
+		t.Fatalf("the history is %+v: %v", history, err)
+	}
+	return history.Entries[0]
+}
+
+// The list's server takes the reply and returns it later: the history says the list was not told, and the block holds.
+// A notice that names another message, reports a delay or comes after the reply's window changes nothing.
+func TestMailBlockBounceMarksTheReplyFailed(t *testing.T) {
+	world, sendId, _ := newTestMailBlockSentReply(t)
+	now := world.client.clock.Now()
 	for _, test := range []struct {
 		name   string
 		action string
@@ -146,23 +191,77 @@ func TestMailBlockBounceMarksTheReplyFailed(t *testing.T) {
 		{name: "a late one", action: "failed", sendId: sendId, after: 7 * 24 * time.Hour, state: "unsubscribe_sent"},
 		{name: "the reply's", action: "failed", sendId: sendId, state: "unsubscribe_failed"},
 	} {
-		client.clock = &mailTestClock{now: now.Add(test.after)}
-		notice := testMailBlockNotice(test.action, "message/rfc822", MailOutboxMessageId(test.sendId, "acme.root.example"))
-		trailer := testMailIngestTrailer(world.ingest.receiverId, notice)
-		// a notice's reverse path is null
-		trailer.MailFrom = nil
-		world.ingest.repo.deposit(world.ingest.receiverId, world.ingest.receiverId, testMailIngestPlaintext(t, notice, trailer))
-		pass := world.ingest.ingest(world.ingest.ingestor(func(args *MailIngestArgs) { args.blockDelivery = client.mailBlockIngest }))
+		testMailBlockDepositNotice(t, world, test.action, test.sendId, now.Add(test.after))
+		pass := world.ingest.ingest(testMailBlockIngestor(t, world))
 		if pass.Ingested != 1 || pass.Consumed != 1 {
 			t.Fatalf("%s notice was not filed: %+v", test.name, pass)
 		}
-		history, err := client.GetBlockHistory(ctx)
-		if err != nil || len(history.Entries) != 1 || history.Count != 1 || history.Entries[0].State != test.state {
-			t.Fatalf("after %s notice the history is %+v: %v", test.name, history, err)
-		}
-		if failure := history.Entries[0].Failure; (failure == "bounce") != (test.state == "unsubscribe_failed") {
-			t.Fatalf("after %s notice the failure is %q", test.name, failure)
+		entry := testMailBlockHistoryEntry(t, world.client)
+		if entry.State != test.state || (entry.Failure == "bounce") != (test.state == "unsubscribe_failed") {
+			t.Fatalf("after %s notice the history holds %+v", test.name, entry)
 		}
 	}
-	client.clock = held
+}
+
+// In a lapse's grace the store takes no write, so a list of the waiting mail leaves the history as it is: the notice
+// and the mail after it are both listed and open. The history is corrected once ingest files the notice, by when it
+// was received, however long the grace lasted.
+func TestMailBlockBounceWaitsOutTheGrace(t *testing.T) {
+	world, sendId, records := newTestMailBlockSentReply(t)
+	ctx, client := t.Context(), world.client
+	now := client.clock.Now()
+	noticeId := testMailBlockDepositNotice(t, world, "failed", sendId, now.Add(time.Hour)).id
+	laterId := world.ingest.depositMessage(testMailIngestMessage("Rehearsal", "at seven, bring the score")).id
+	grace := &MailGrace{Kind: StorageGraceKindLapse, End: now.Add(90 * 24 * time.Hour), Hosted: true}
+	client.stateLock.Lock()
+	client.binding.Grace = func() *MailGrace { return grace }
+	client.stateLock.Unlock()
+	ingestor := testMailBlockIngestor(t, world)
+	client.stateLock.Lock()
+	client.componentRun = &mailComponentRun{ctx: ctx, cancel: func() {}, ingestor: ingestor}
+	client.stateLock.Unlock()
+
+	refused := errors.New("the hosted store is read-only")
+	stores := []*mailTestStore{records.mailTestStore, world.ingest.store}
+	writeCounts := []int{}
+	for _, store := range stores {
+		store.failWrite = refused
+		writeCounts = append(writeCounts, store.writeCount)
+	}
+	page, err := client.List(ctx, &MailListArgs{Folder: MailFolderAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := map[Id]MailMessageRef{}
+	for _, entry := range page.Entries {
+		if entry.Waiting {
+			id := mailEntryId(entry.Entry)
+			waiting[id] = MailMessageRef{Month: MailYearMonthOf(entry.Entry.GetTime()), Id: id}
+		}
+	}
+	if len(waiting) != 2 || waiting[noticeId] == (MailMessageRef{}) || waiting[laterId] == (MailMessageRef{}) {
+		t.Fatalf("the list shows %v waiting, not %s and %s", waiting, noticeId, laterId)
+	}
+	read, err := client.ReadMessage(ctx, waiting[laterId])
+	if err != nil || read.Subject != "Rehearsal" || !read.Waiting {
+		t.Fatalf("the mail after the notice reads %+v: %v", read, err)
+	}
+	for index, store := range stores {
+		if store.writeCount != writeCounts[index] {
+			t.Fatalf("a list and a read of waiting mail tried %d writes", store.writeCount-writeCounts[index])
+		}
+		store.failWrite = nil
+	}
+	if entry := testMailBlockHistoryEntry(t, client); entry.State != "unsubscribe_sent" {
+		t.Fatalf("a list of waiting mail changed the history to %+v", entry)
+	}
+
+	client.clock = &mailTestClock{now: grace.End}
+	grace = nil
+	if pass := world.ingest.ingest(ingestor); pass.Ingested != 2 || pass.Consumed != 2 {
+		t.Fatalf("after the grace: %+v", pass)
+	}
+	if entry := testMailBlockHistoryEntry(t, client); entry.State != "unsubscribe_failed" || entry.Failure != "bounce" {
+		t.Fatalf("after the grace the history holds %+v", entry)
+	}
 }

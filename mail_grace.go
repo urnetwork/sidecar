@@ -17,7 +17,8 @@
 //	          write them, labels, scores and all, from this device's own read, written nowhere and consumed by no one,
 //	          which a list shows beside the mailbox's own (MailWaitingViewEntries, MailViewEntry.Waiting); at most
 //	          WaitingMaxCount, read in ingest's order, the list saying where more stand unread. The client's lists
-//	          and reads take them in (mail_grace_list.go)
+//	          and reads take them in (mail_grace_list.go). A returned unsubscribe reply among them is listed as any
+//	          other: the history is corrected when ingest files it (mail_block_bounce.go)
 //	sends     the internet recipients of a send answer internet_waits, nothing kept, queued or gated for them, and no
 //	          sent copy is kept, since the hosted outbox and sent copies take no writes (D-SMTP-24); a same-network
 //	          recipient's deposit goes as in any send, a lapse's grace taking it within its room and a chosen
@@ -157,6 +158,7 @@ func (self *MailIngestor) eachWaiting(ctx context.Context, visit func(waiting *M
 	}
 	// what the filter learned since the last pass counts here too
 	self.scorer.Refresh()
+	// prepares only, which writes nothing: a store that refuses writes stops no read
 	reader := &MailIngestor{
 		repoId: self.repoId, sidecarId: self.sidecarId, root: self.root, repo: self.repo, index: self.index,
 		scorer: self.scorer, erased: erased, authority: self.authority, operators: self.operators, args: self.args,
