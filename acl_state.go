@@ -292,7 +292,7 @@ type aclSidecarState struct {
 	ephemeral  bool
 	readOnly   bool
 	// capability bit 5 on an untagged, non-ephemeral admission: AclSubjectClassPaired
-	paired   bool
+	paired bool
 	// a paired row of a device that was a member device before (configFormerMemberDevice), whose signatures of then stand
 	former   bool
 	memberId Id
