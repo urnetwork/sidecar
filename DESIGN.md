@@ -15719,9 +15719,9 @@ over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its cli
           its store to the network's devices, stops listening as the network's store and listens on evs/store under
           the mark moved. There it answers an admitted Owner's device, judged by the log that went on, with the
           whole move of that store alone; every other route, act and hint stream is refused. A device that the
-          holder refuses, as one of no Owner's, or that hears nothing from it reads the end from the hosted store: it
-          is over once each repo of the log that this device reads stands there, or once the log no longer has the
-          old holder
+          holder refuses, as one of no Owner's, or that hears nothing from it for a HolderRetryInterval reads the end
+          from the hosted store: it is over once each repo of the log that this device reads stands there, and shown
+          Done as last listed, or once the log no longer has the old holder
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):
