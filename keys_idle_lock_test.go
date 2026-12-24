@@ -169,6 +169,27 @@ func newIdleLockSidecarWith(t *testing.T, settings *SidecarSettings) (*Sidecar, 
 	return sidecar, clock, component, platform
 }
 
+// What reads the keychain can meet the lock before the run loop hears of it. It is the idle time's then too, so an app goes on
+// at the person's next use, and theirs where they locked it.
+func TestAReadThatMeetsTheIdleLockNamesIt(t *testing.T) {
+	for _, byPerson := range []bool{false, true} {
+		sidecar, _, _, _ := newIdleLockSidecar(t)
+		ctx, cancel := context.WithTimeout(context.Background(), sidecarTestTimeout)
+		defer cancel()
+		// its run loop has ended, so the read is the only one to say it
+		if err := sidecar.CloseAndWait(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if byPerson {
+			sidecar.instance.Lock()
+		}
+		sidecar.connectIdentityFailed(ErrSidecarStoreLocked, nil)
+		if status := sidecar.Status(); status.State != SidecarStateLocked || status.IdleLocked == byPerson {
+			t.Errorf("locked by the person %t: %+v", byPerson, status)
+		}
+	}
+}
+
 func TestAUseBringsTheSidecarBackAfterTheIdleTime(t *testing.T) {
 	sidecar, clock, _, _ := newIdleLockSidecar(t)
 	identity := sidecar.Identity()

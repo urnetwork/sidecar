@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -163,7 +164,15 @@ func (self *urDaemonNetwork) eraseUnenrolled(ctx context.Context, deletedNetwork
 	if err != nil {
 		return err
 	}
-	return waiting.EraseDeletedNetwork(ctx, deletedNetworkId, sidecar.SidecarActConfirmed, waiting.HarnessAncestor(ctx, peerPid))
+	return waiting.EraseDeletedNetwork(ctx, deletedNetworkId, sidecar.SidecarActConfirmed, self.eraseUnderHarness(ctx, peerPid))
+}
+
+// Whether peerPid runs under a harness of any hosted network's runs. The Sidecar that waits for a login has no runs, and
+// would call every caller one. True too for a caller the daemon can't name.
+func (self *urDaemonNetwork) eraseUnderHarness(ctx context.Context, peerPid int) bool {
+	return peerPid <= 0 || slices.ContainsFunc(self.hosted(), func(hosted sidecar.DaemonNetwork) bool {
+		return hosted.Sidecar.HarnessAncestor(ctx, peerPid)
+	})
 }
 
 // See urEraseTarget.

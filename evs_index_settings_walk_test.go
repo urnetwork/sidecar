@@ -33,6 +33,20 @@ func newEvsIndexSettingsWorld(t *testing.T, historyCount int) *evsIndexSettingsW
 // One settings version of writer's, a removal with nil.
 func (self *evsIndexSettingsWorld) write(writer *evsTestWriter, settings *protocol.IndexSettings) {
 	self.t.Helper()
+	if settings == nil {
+		self.writeFile(writer, nil)
+		return
+	}
+	plaintext, err := indexEncodeSettings(settings)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.writeFile(writer, plaintext)
+}
+
+// One version of writer's at the settings' path, whatever it holds, a removal with nil.
+func (self *evsIndexSettingsWorld) writeFile(writer *evsTestWriter, plaintext []byte) {
+	self.t.Helper()
 	store := newIndexEvsStore(writer.repo, nil, false)
 	listing, err := store.List(self.t.Context(), 0)
 	if err != nil {
@@ -45,13 +59,9 @@ func (self *evsIndexSettingsWorld) write(writer *evsTestWriter, settings *protoc
 		}
 	}
 	push := &indexPush{pushId: NewId(), kind: indexPushIndex, baseVersion: listing.head.version, signedTimeMs: writer.test.clock.Now().UnixMilli()}
-	if settings == nil {
+	if plaintext == nil {
 		push.removals = []*indexPushRemoval{{path: self.path, version: replaces}}
 	} else {
-		plaintext, err := indexEncodeSettings(settings)
-		if err != nil {
-			self.t.Fatal(err)
-		}
 		push.files = []*indexPushFile{{path: self.path, plaintext: plaintext, replaces: replaces}}
 	}
 	if _, err := store.Commit(self.t.Context(), push); err != nil {
@@ -195,12 +205,44 @@ func TestIndexSettingsWalkJoinsAndJudgesAgain(t *testing.T) {
 		t.Fatalf("read on: %+v", root)
 	}
 	walk := world.admin.test.client.indexSettingsWalks().walkOf(indexSettingsKey{repoId: world.admin.world.repoId, refId: world.admin.world.refId, path: world.path})
-	if len(walk.spans) != 1 || walk.spans[0].newestVersion != 10 || len(walk.spans[0].notes) != 1 {
+	if len(walk.spans) != 1 || walk.spans[0].newestVersion != 10 || len(walk.spans[0].notes.writers) != 1 {
 		t.Fatalf("the walk: %+v", walk.spans)
 	}
 	isAdmin := func(*indexFileVersion) bool { return true }
 	found, err := newIndexEvsStore(world.admin.repo, nil, false).Settings(t.Context(), world.path, 0, isAdmin, func(*indexFileVersion) (bool, error) { return true, nil })
 	if err != nil || found.file == nil || found.file.version != 10 {
 		t.Fatalf("once its writer is an admin: %+v, %v", found, err)
+	}
+}
+
+// Two admin's versions that don't read as settings are alarmed at every read, not at the first alone, with a member's
+// over and between them, and the older version that does read counts.
+func TestIndexSettingsThatDontReadAreAlarmedAtEachRead(t *testing.T) {
+	world := newEvsIndexSettingsWorld(t, 4)
+	world.write(world.admin, &protocol.IndexSettings{Off: true, WindowDays: 7})
+	world.writeFile(world.admin, []byte("no settings"))
+	world.write(world.member, &protocol.IndexSettings{WindowDays: 365})
+	world.writeFile(world.admin, []byte("none here either"))
+	world.root()
+	for read := range 3 {
+		view, root := world.root()
+		malformedCount := 0
+		for _, alarm := range view.alarms {
+			if alarm.reason == indexViewAlarmMalformed {
+				malformedCount += 1
+			}
+		}
+		if malformedCount != 2 || len(view.alarms) != 3 {
+			t.Fatalf("read %d alarms %d malformed versions of %d alarms", read+2, malformedCount, len(view.alarms))
+		}
+		if !root.off() || root.settingsUnread || root.settings.GetWindowDays() != 7 {
+			t.Fatalf("read %d: the settings that count: %+v", read+2, root)
+		}
+		world.write(world.member, &protocol.IndexSettings{WindowDays: 365})
+	}
+	// settings an admin writes over them end it
+	world.write(world.admin, &protocol.IndexSettings{WindowDays: 14})
+	if view, root := world.root(); len(view.alarms) != 0 || root.off() || root.settings.GetWindowDays() != 14 {
+		t.Fatalf("an admin's new settings: %+v, %d alarms", root.settings, len(view.alarms))
 	}
 }

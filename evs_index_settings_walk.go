@@ -7,7 +7,8 @@
 //	counted    versions of a writer who is no admin are never read, only their signers and times
 //	bound      EvsSettings.HistoryVersionCount versions a read, one after another. A walk that ended there is unfinished,
 //	           which is no answer about the settings: the root is off until a later read has gone on to the end
-//	kept       how far a walk came stays in the client's memory, its writers alone and no version
+//	kept       how far a walk came stays in the client's memory, its writers alone and no version but an admin's that
+//	           didn't read as settings. Each read judges those again before it goes on, so each view alarms them
 //	judged     whether a writer passed over is an admin after all is asked at every read, for its earliest version: a
 //	           right ends with time and never starts with it (AclState.EvsAccess), so the earliest answers for the rest
 //
@@ -33,7 +34,15 @@ type indexSettingsKey struct {
 // The walks a client keeps, by path.
 type indexSettingsWalks struct {
 	stateLock sync.Mutex
-	keyWalks  map[indexSettingsKey]*evsHistoryWalk[indexSettingsWriters]
+	keyWalks  map[indexSettingsKey]*evsHistoryWalk[*indexSettingsNotes]
+}
+
+// What a walk notes of the versions it went past.
+type indexSettingsNotes struct {
+	// who wrote those that don't count
+	writers indexSettingsWriters
+	// an admin's that didn't read as settings, newest first
+	unread []*EvsHistoryVersion
 }
 
 // Who wrote the versions passed over, by signer.
@@ -61,15 +70,15 @@ func (self *EvsClient) indexSettingsWalks() *indexSettingsWalks {
 	defer self.stateLock.Unlock()
 	walks, ok := self.indexSettings.(*indexSettingsWalks)
 	if !ok {
-		walks = &indexSettingsWalks{keyWalks: map[indexSettingsKey]*evsHistoryWalk[indexSettingsWriters]{}}
+		walks = &indexSettingsWalks{keyWalks: map[indexSettingsKey]*evsHistoryWalk[*indexSettingsNotes]{}}
 		self.indexSettings = walks
 	}
 	return walks
 }
 
 // The newest version of path, committed at or below refVersion where that isn't 0, that isAdmin passes and take
-// accepts. take reads an admin's version and answers whether it reads as settings; its error ends the read, which the
-// next one repeats. ErrEvsPathAbsent where the path never stood.
+// accepts. take reads an admin's version and answers it, nil where it doesn't read as settings; its error ends the read,
+// which the next one repeats. ErrEvsPathAbsent where the path never stood.
 func (self *indexSettingsWalks) read(ctx context.Context, repo *EvsRepo, refId Id, path string, refVersion uint64,
 	isAdmin func(file *indexFileVersion) bool, take func(version *EvsHistoryVersion) (*indexFileVersion, error)) (*indexSettingsFound, error) {
 	walk := self.walkOf(indexSettingsKey{repoId: repo.repoId, refId: refId, path: path})
@@ -100,62 +109,88 @@ func (self *indexSettingsWalks) read(ctx context.Context, repo *EvsRepo, refId I
 		return &indexSettingsFound{unfinished: !head.Whole}, nil
 	}
 	for _, span := range walk.spans {
-		if span.notes.anyCounts(countsOf) {
+		if span.notes.writers.anyCounts(countsOf) {
 			// a writer passed over is an admin by now
 			walk.reset()
 			break
 		}
 	}
 	walk.start(head)
+	fileOf := func(version *EvsHistoryVersion) *indexFileVersion {
+		return &indexFileVersion{
+			path: path, version: version.Version, commitVersion: version.CommitVersion,
+			signerSidecarId: version.SignerSidecarId, signedTimeMs: version.Time.UnixMilli(),
+		}
+	}
+	judged := map[*EvsHistoryVersion]bool{}
+	// an admin's version, noted where it doesn't read as settings
+	judge := func(notes *indexSettingsNotes, version *EvsHistoryVersion) (*indexFileVersion, error) {
+		taken, err := take(version)
+		if err != nil || taken != nil {
+			return taken, err
+		}
+		judged[version] = true
+		if !slices.Contains(notes.unread, version) {
+			notes.unread = append(notes.unread, version)
+		}
+		return nil, nil
+	}
 
 	for {
 		span, version := walk.current()
+		// all above the version the walk stands at
+		for _, unread := range slices.Clone(span.notes.unread) {
+			if judged[unread] || !countsOf(fileOf(unread)) {
+				continue
+			}
+			walkedCount += 1
+			if taken, err := judge(span.notes, unread); err != nil {
+				return nil, err
+			} else if taken != nil {
+				return span.notes.writers.found(taken, true), nil
+			}
+		}
 		if version == nil {
 			if !span.isWhole {
 				// evs shows nothing more, and this isn't the path's first version: the next read starts again
 				walk.reset()
 			}
-			return span.notes.found(nil, span.isWhole), nil
+			return span.notes.writers.found(nil, span.isWhole), nil
 		}
-		file := &indexFileVersion{
-			path: path, version: version.Version, commitVersion: version.CommitVersion,
-			signerSidecarId: version.SignerSidecarId, signedTimeMs: version.Time.UnixMilli(),
-		}
+		file := fileOf(version)
 		switch {
 		case !countsOf(file):
-			span.notes.passOver(file)
+			span.notes.writers.passOver(file)
 		case version.Removed:
 			// an admin's removal ends the settings, and nothing below it counts
-			return span.notes.found(nil, true), nil
+			return span.notes.writers.found(nil, true), nil
 		case version.State != "" && version.State != "kept":
 		default:
-			taken, err := take(version)
-			if err != nil {
+			if taken, err := judge(span.notes, version); err != nil {
 				return nil, err
-			}
-			if taken != nil {
-				return span.notes.found(taken, true), nil
+			} else if taken != nil {
+				return span.notes.writers.found(taken, true), nil
 			}
 		}
 		if maxCount <= walkedCount {
-			return span.notes.found(nil, false), nil
+			return span.notes.writers.found(nil, false), nil
 		}
 		if goesOn, err := span.next(below); err != nil {
 			return nil, err
 		} else if !goesOn {
 			// the next read asks again
-			return span.notes.found(nil, false), nil
+			return span.notes.writers.found(nil, false), nil
 		}
 	}
 }
 
 // The walk kept for key, begun at its first ask.
-func (self *indexSettingsWalks) walkOf(key indexSettingsKey) *evsHistoryWalk[indexSettingsWriters] {
+func (self *indexSettingsWalks) walkOf(key indexSettingsKey) *evsHistoryWalk[*indexSettingsNotes] {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	walk := self.keyWalks[key]
 	if walk == nil {
-		walk = newEvsHistoryWalk(func() indexSettingsWriters { return indexSettingsWriters{} })
+		walk = newEvsHistoryWalk(func() *indexSettingsNotes { return &indexSettingsNotes{writers: indexSettingsWriters{}} })
 		self.keyWalks[key] = walk
 	}
 	return walk
@@ -172,14 +207,15 @@ func (self indexSettingsWriters) passOver(file *indexFileVersion) {
 }
 
 // See evsHistoryNotes.
-func (self indexSettingsWriters) joinBelow(older indexSettingsWriters) {
-	for signerId, writer := range older {
-		if newer := self[signerId]; newer != nil {
+func (self *indexSettingsNotes) joinBelow(older *indexSettingsNotes) {
+	for signerId, writer := range older.writers {
+		if newer := self.writers[signerId]; newer != nil {
 			newer.earliestTimeMs = min(newer.earliestTimeMs, writer.earliestTimeMs)
 		} else {
-			self[signerId] = writer
+			self.writers[signerId] = writer
 		}
 	}
+	self.unread = append(self.unread, older.unread...)
 }
 
 // Whether a writer's version counts by now.
