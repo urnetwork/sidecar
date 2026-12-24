@@ -5,6 +5,7 @@ package goappengine
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -50,9 +52,11 @@ type ProgramSettings struct {
 	CompileWorkerCount int
 	// how far that may let the heap of this process grow
 	CompileMemoryByteCount int64
-	// what has to be free of this computer's memory for a load and for a run beside those that are out. 0 asks nothing
-	LoadFreeByteCount int64
-	RunFreeByteCount  int64
+	// what has to be free of this computer's memory for a load that compiles the file, for one that reads what is kept, and
+	// for a run beside those that are out. 0 asks nothing
+	CompileFreeByteCount int64
+	LoadFreeByteCount    int64
+	RunFreeByteCount     int64
 	// how long the loaded program stays in memory after its last run
 	IdleTimeout time.Duration
 	// how many passes of the program's loops may go by until it can be stopped (withYields)
@@ -66,7 +70,8 @@ func DefaultProgramSettings() *ProgramSettings {
 		RunTimeout:             10 * time.Minute,
 		CompileWorkerCount:     2,
 		CompileMemoryByteCount: 500 * 1024 * 1024,
-		LoadFreeByteCount:      1000 * 1024 * 1024,
+		CompileFreeByteCount:   1000 * 1024 * 1024,
+		LoadFreeByteCount:      450 * 1024 * 1024,
 		RunFreeByteCount:       300 * 1024 * 1024,
 		IdleTimeout:            time.Minute,
 		YieldLoopCount:         100000,
@@ -100,8 +105,9 @@ type Program struct {
 type loadedProgram struct {
 	// ends the load, once nobody waits for it any more
 	cancel context.CancelFunc
-	// thousandths of the load that are done, by an estimate
-	progress atomic.Int64
+	// whether the load has to compile the file, and the thousandths of that which are done, by an estimate
+	isCompiling atomic.Bool
+	progress    atomic.Int64
 	// closed once the fields up to err are set
 	ready chan struct{}
 	host  wazero.Runtime
@@ -161,9 +167,9 @@ func (self *Program) Load(ctx context.Context, progress func(thousandths int64))
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		case <-ticker.C:
-			if thousandths := loaded.progress.Load(); readProgress < thousandths {
+			if loaded.isCompiling.Load() {
 				isTold = true
-				progress(thousandths)
+				progress(loaded.progress.Load())
 			}
 		case <-loaded.ready:
 			if loaded.err == nil && isTold {
@@ -399,10 +405,6 @@ func (self *Program) Close() {
 
 func (self *Program) load(ctx context.Context, loaded *loadedProgram) {
 	defer close(loaded.ready)
-	if !memoryIsFree(self.settings.LoadFreeByteCount) {
-		loaded.err = ErrProgramMemory
-		return
-	}
 	file, err := self.args.ReadFile()
 	if err != nil {
 		loaded.err = err
@@ -413,6 +415,16 @@ func (self *Program) load(ctx context.Context, loaded *loadedProgram) {
 		return
 	}
 	directory := self.args.Directory
+	made := madeOf(file)
+	isKept, neededByteCount := readMadeOf(directory) == made, self.settings.LoadFreeByteCount
+	if !isKept {
+		neededByteCount = self.settings.CompileFreeByteCount
+	}
+	if !memoryIsFree(neededByteCount) {
+		loaded.err = ErrProgramMemory
+		return
+	}
+	loaded.isCompiling.Store(!isKept)
 	if err := errors.Join(os.MkdirAll(directory, 0o700), os.Chmod(directory, 0o700)); err != nil {
 		loaded.err = err
 		return
@@ -424,11 +436,39 @@ func (self *Program) load(ctx context.Context, loaded *loadedProgram) {
 	defer watch.end()
 	if loaded.err = self.compile(ctx, loaded, file); loaded.err != nil && ctx.Err() == nil {
 		// what was kept can be damaged, and is made again
+		loaded.isCompiling.Store(true)
 		loaded.host.Close(context.Background())
 		loaded.cache.Close(context.Background())
 		dropCompiled(directory, time.Now().Add(time.Hour))
 		loaded.err = self.compile(ctx, loaded, file)
 	}
+	if loaded.err == nil && !isKept {
+		// without it the next load only thinks that it has to compile
+		_ = os.WriteFile(filepath.Join(directory, madeOfName), []byte(made), 0o600)
+	}
+}
+
+// The file beside the kept machine code that says what it was made of.
+const madeOfName = "made-of"
+
+// The file that the machine code is made of and the engine that makes it. That a computer got another processor meanwhile
+// isn't in it, so that load compiles without having said so.
+func madeOf(file []byte) string {
+	version := ""
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dependency := range info.Deps {
+			if dependency.Path == "github.com/tetratelabs/wazero" {
+				version = dependency.Version
+			}
+		}
+	}
+	return fmt.Sprintf("%x %s", sha256.Sum256(file), version)
+}
+
+// What the kept machine code was made of, empty where none is kept.
+func readMadeOf(directory string) string {
+	content, _ := os.ReadFile(filepath.Join(directory, madeOfName))
+	return string(content)
 }
 
 func (self *Program) compile(ctx context.Context, loaded *loadedProgram, file []byte) error {

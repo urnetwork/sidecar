@@ -50,7 +50,7 @@ func newTestProgram(t *testing.T, directory string, change func(settings *Progra
 	}
 	settings := DefaultProgramSettings()
 	settings.MaxMemoryByteCount, settings.MaxFileByteCount = 128*1024*1024, 16*1024*1024
-	settings.LoadFreeByteCount, settings.RunFreeByteCount = 0, 0
+	settings.CompileFreeByteCount, settings.LoadFreeByteCount, settings.RunFreeByteCount = 0, 0, 0
 	if change != nil {
 		change(settings)
 	}
@@ -226,7 +226,7 @@ func testKeptFiles(t *testing.T, directory string) []string {
 	t.Helper()
 	paths := []string{}
 	if err := filepath.WalkDir(directory, func(path string, entry os.DirEntry, err error) error {
-		if err == nil && entry.Type().IsRegular() {
+		if err == nil && entry.Type().IsRegular() && entry.Name() != madeOfName {
 			paths = append(paths, path)
 		}
 		return err
@@ -376,9 +376,23 @@ func TestProgramNeedsFreeMemory(t *testing.T) {
 	if _, err := freeMemory(); err != nil {
 		t.Skipf("this system isn't asked: %v", err)
 	}
-	program := sharedTestProgram(t, func(settings *ProgramSettings) { settings.LoadFreeByteCount = 1 << 50 })
+	directory := t.TempDir()
+	program, _ := newTestProgram(t, directory, func(settings *ProgramSettings) { settings.CompileFreeByteCount = 1 << 50 })
+	if err := program.Load(t.Context(), nil); !errors.Is(err, ErrProgramMemory) {
+		t.Errorf("a compile without memory: %v", err)
+	}
+	program, _ = newTestProgram(t, directory, func(settings *ProgramSettings) { settings.LoadFreeByteCount = 1 << 50 })
+	if err := program.Load(t.Context(), nil); err != nil {
+		t.Errorf("a compile was held to what a load needs: %v", err)
+	}
+	program, _ = newTestProgram(t, directory, func(settings *ProgramSettings) { settings.LoadFreeByteCount = 1 << 50 })
 	if err := program.Load(t.Context(), nil); !errors.Is(err, ErrProgramMemory) {
 		t.Errorf("a load without memory: %v", err)
+	}
+	// what is kept needs no compile, and tells of none
+	program, _ = newTestProgram(t, directory, func(settings *ProgramSettings) { settings.CompileFreeByteCount = 1 << 50 })
+	if err := program.Load(t.Context(), func(thousandths int64) { t.Errorf("a load told of a compile at %d", thousandths) }); err != nil {
+		t.Errorf("a load was held to what a compile needs: %v", err)
 	}
 	program = sharedTestProgram(t, func(settings *ProgramSettings) { settings.RunFreeByteCount = 1 << 50 })
 	if _, err := program.Run(t.Context(), &ProgramRun{Arguments: []string{"tool", "fail"}}); !errors.Is(err, ErrProgramMemory) {

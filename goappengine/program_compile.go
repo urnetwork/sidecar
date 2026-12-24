@@ -15,9 +15,6 @@ import (
 // tells nobody how far it is, so the allocations of this process since the start do, as an estimate.
 const compileAllocationFactor = 40
 
-// The thousandths of that which reading the program and its machine code comes to, where nothing is compiled.
-const readProgress = 50
-
 // The heap's own limit is the whole process's, so what sets it while a file is compiled takes turns.
 var heapLimitLock sync.Mutex
 
