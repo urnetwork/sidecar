@@ -647,6 +647,15 @@ func (self *SessionContinue) liveness(ctx context.Context, plan *SessionContinue
 	return state, isAway, err
 }
 
+// Whether another device wrote the run and may have done more than the record says: it has the session now, or never gave it up.
+func (self *SessionContinue) writerMayAct(ctx context.Context, plan *SessionContinuePlan) bool {
+	if self.available == nil {
+		return false
+	}
+	_, isAway, _ := self.available(ctx, plan.RunId, plan.WriterSidecarId)
+	return isAway
+}
+
 // Plans spec: see the file header. Nothing is started.
 func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec) (*sessionContinueWork, error) {
 	if spec == nil || spec.RunId == (Id{}) {
@@ -774,7 +783,12 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 			plan.PreviousModelHere = err == nil
 		}
 	}
-	work.acts = sessionOpenActs(view)
+	work.acts = sessionTreeOpenActs(view, open)
+	if act == SessionContinueActFork && self.writerMayAct(ctx, plan) {
+		// a fork's agent knows as little of what that device did since
+		work.acts = append(work.acts, &harnessOpenAct{id: NewId(), deviceId: plan.WriterSidecarId,
+			evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY})
+	}
 	if act == SessionContinueActContinue {
 		state, isAway, err := self.liveness(ctx, plan)
 		if isAway {

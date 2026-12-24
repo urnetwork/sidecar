@@ -99,7 +99,7 @@ func TestHarnessStoppedTurnRepeatsNoActUnasked(t *testing.T) {
 			} else {
 				calls = append(calls, [3]string{"second", testActWait, `{}`})
 			}
-			world.router.script(harnessToolsCall(calls...))
+			world.script(harnessToolsCall(calls...))
 			harnessPromptIdle(t, sender, "Send it")
 			if !c.isAlone {
 				evsTestAwait(t, "the second call runs", func() bool {
@@ -151,7 +151,7 @@ func TestHarnessEndedTurnAsksNobodyAboutARecordedAct(t *testing.T) {
 			} else {
 				calls = append(calls, &harnessScriptedCall{refuse: newInferError(InferErrorModelRefused, "no")})
 			}
-			world.router.script(calls...)
+			world.script(calls...)
 			harnessPromptIdle(t, world.keeper, "Send it")
 			world.idle()
 			world.wantSent(sent, "the turn")
@@ -173,13 +173,13 @@ func TestHarnessCallIdThatComesAgainSettlesNothing(t *testing.T) {
 	})
 	mail := [3]string{"call_0", world.tool.Name(), `{"to":"` + testActTo + `"}`}
 	world.dieAfterAct()
-	world.router.script(harnessToolsCall(mail))
+	world.script(harnessToolsCall(mail))
 	harnessPromptIdle(t, world.keeper, "Send it")
 	world.idle()
 	world.wantSent(1, "before the restart")
 	world.clock.Advance(1)
 	world.restart()
-	world.router.script(harnessToolsCall([3]string{"call_0", "look", `{}`}), harnessTextCall("Nothing new."))
+	world.script(harnessToolsCall([3]string{"call_0", "look", `{}`}), harnessTextCall("Nothing new."))
 	harnessPromptIdle(t, world.keeper, "Is there anything new?")
 	world.idle()
 	if result := world.resultOf(world.keeper, "call_0"); result != "nothing new" {

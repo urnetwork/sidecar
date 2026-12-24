@@ -140,6 +140,13 @@ func (self *testActWorld) idleOf(agent HarnessAgent) {
 	}
 }
 
+// The model's next answers. What a turn that ended early left of the last ones is gone.
+func (self *testActWorld) script(calls ...*harnessScriptedCall) {
+	self.router.stateLock.Lock()
+	defer self.router.stateLock.Unlock()
+	self.router.calls = slices.Clone(calls)
+}
+
 // The person asks for the mail to recipient, and the agent's model calls the tool once. A later answer of the model is only text.
 func (self *testActWorld) ask(recipient string) {
 	self.t.Helper()
@@ -149,7 +156,7 @@ func (self *testActWorld) ask(recipient string) {
 func (self *testActWorld) askOf(agent HarnessAgent, recipient string) {
 	self.t.Helper()
 	self.calls += 1
-	self.router.script(harnessToolsCall([3]string{fmt.Sprintf("call-%d", self.calls), self.tool.Name(), fmt.Sprintf(`{"to":%q}`, recipient)}),
+	self.script(harnessToolsCall([3]string{fmt.Sprintf("call-%d", self.calls), self.tool.Name(), fmt.Sprintf(`{"to":%q}`, recipient)}),
 		harnessTextCall("Here."))
 	harnessPromptIdle(self.t, agent, "Send it to "+recipient)
 	self.idleOf(agent)
@@ -346,7 +353,7 @@ func TestHarnessRestartDoesNoActTwiceUnasked(t *testing.T) {
 			world.wantSent(1, "nobody has decided")
 			request := world.wantAsked(protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT, c.isSame)
 
-			world.router.script(harnessTextCall("It went out."))
+			world.script(harnessTextCall("It went out."))
 			world.approve(request)
 			evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 2 })
 			world.idle()
@@ -456,7 +463,7 @@ func TestHarnessParkedActEndsWithItsLaterMessage(t *testing.T) {
 			if dies {
 				world.dieAfterAct()
 			} else {
-				world.router.script(harnessTextCall("It went out."))
+				world.script(harnessTextCall("It went out."))
 			}
 			world.approve(requests[0])
 			evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
@@ -508,7 +515,7 @@ func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 			}
 			world.ask("ada@example.test")
 			world.wantSent(0, "nobody has decided")
-			world.router.script(harnessTextCall("It went out."))
+			world.script(harnessTextCall("It went out."))
 			world.approve(waiting(1))
 			evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
 			world.idle()

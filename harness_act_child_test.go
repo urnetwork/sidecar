@@ -23,7 +23,7 @@ const (
 func (self *testActWorld) wantSettledBy(request *StoredApprovalRequest, agent HarnessAgent) {
 	self.t.Helper()
 	sent, filed := self.sent(), len(self.requests())
-	self.router.script(harnessTextCall("It went out."))
+	self.script(harnessTextCall("It went out."))
 	self.approve(request)
 	evsTestAwait(self.t, "the approved mail goes out", func() bool { return self.sent() == sent+1 })
 	self.idleOf(agent)
@@ -40,8 +40,10 @@ func (self *testActWorld) wantSettledBy(request *StoredApprovalRequest, agent Ha
 func TestHarnessRestartDoesNoActOfAChildTwiceUnasked(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		// the child's run isn't opened again, so nothing here says what its act was
+		// the child's run isn't opened again, so its record alone says what its act was
 		isLost bool
+		// nor is that left: the person has erased the child's conversation
+		isErased bool
 		// a new child is asked for the act, and not the root agent
 		byChild bool
 	}{
@@ -49,6 +51,7 @@ func TestHarnessRestartDoesNoActOfAChildTwiceUnasked(t *testing.T) {
 		{name: "a new child", byChild: true},
 		{name: "the root agent, without the child", isLost: true},
 		{name: "a new child, without the first", isLost: true, byChild: true},
+		{name: "the root agent, after the child's conversation was erased", isLost: true, isErased: true},
 	} {
 		func() {
 			t.Log(c.name)
@@ -65,6 +68,9 @@ func TestHarnessRestartDoesNoActOfAChildTwiceUnasked(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if c.isErased {
+				world.erase(child)
+			}
 			world.clock.Advance(1)
 			world.restart()
 			agent := world.keeper
@@ -73,9 +79,42 @@ func TestHarnessRestartDoesNoActOfAChildTwiceUnasked(t *testing.T) {
 			}
 			world.askOf(agent, testActTo)
 			world.wantSent(1, "nobody has decided")
-			world.wantSettledBy(world.wantAsked(testActNoResult, !c.isLost), agent)
+			world.wantSettledBy(world.wantAsked(testActNoResult, !c.isErased), agent)
 		}()
 	}
+}
+
+// Nothing is left of the conversation of an agent that is closed.
+func (self *testActWorld) erase(agent HarnessAgent) {
+	self.journal.stateLock.Lock()
+	defer self.journal.stateLock.Unlock()
+	delete(self.journal.runNodes, agent.Run().Id())
+}
+
+// A child sent two mails, and neither result came into the record. The person was asked before the second one, which says nothing of how that
+// one ended, so after a restart they are asked again.
+func TestHarnessRestartAsksAboutEachActOfAChild(t *testing.T) {
+	world := newTestActWorld(t)
+	child := world.launch("helper")
+	world.refuseResults()
+	world.askOf(child, testActTo)
+	world.setGate(nil)
+	world.clock.Advance(1)
+	world.script(harnessToolsCall([3]string{"other", world.tool.Name(), `{"to":"bob@example.test"}`}), harnessTextCall("Here."))
+	world.dieAfterAct()
+	harnessPromptIdle(t, child, "And to Bob")
+	world.idleOf(child)
+	world.approve(world.wantAsked(testActNoResult, false))
+	evsTestAwait(t, "Bob's mail goes out", func() bool { return world.sent() == 2 })
+	world.idleOf(child)
+	if err := world.registry.Remove(child.Run().Id()); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(1)
+	world.restart()
+	world.ask("bob@example.test")
+	world.wantSent(2, "nobody has decided about Bob's")
+	world.wantAsked(testActNoResult, true)
 }
 
 // A child whose act has its result in the record holds nothing up, while it is open, after a restart and once it is closed.
@@ -97,12 +136,12 @@ func TestHarnessChildsRecordedActHoldsNothingUp(t *testing.T) {
 	world.wantNobodyAsked("nothing was open")
 }
 
-// A child closes after an act that nobody knows the end of. The act stays open in the session, and is known to the byte until a restart. The
-// root agent's record only names the child: nothing there says what the act was, so nothing is left of it once the child's own is erased.
+// A child closes after an act that nobody knows the end of. The act stays open in the session, and after a restart the child's own record
+// says what it was. The root agent's record only names the child, so nothing is left of the act once the child's conversation is erased.
 func TestHarnessClosedChildLeavesItsOpenActs(t *testing.T) {
-	for _, isRestart := range []bool{false, true} {
+	for _, c := range []struct{ isRestart, isErased bool }{{}, {isRestart: true}, {isRestart: true, isErased: true}} {
 		func() {
-			t.Logf("restart %t", isRestart)
+			t.Logf("restart %t, erased %t", c.isRestart, c.isErased)
 			world := newTestActWorld(t)
 			child := world.launch("helper")
 			world.approval.effect.setAnswer(errors.New("the connection broke"))
@@ -125,14 +164,17 @@ func TestHarnessClosedChildLeavesItsOpenActs(t *testing.T) {
 				t.Fatalf("%d marks name the child, want 1", marks)
 			}
 			evidence := testActUncertain
-			if isRestart {
-				world.restart()
+			if c.isErased {
+				world.erase(child)
 				evidence = testActNoResult
+			}
+			if c.isRestart {
+				world.restart()
 			}
 			sent := world.sent()
 			world.ask(testActTo)
 			world.wantSent(sent, "nobody has decided")
-			world.wantSettledBy(world.wantAsked(evidence, !isRestart), world.keeper)
+			world.wantSettledBy(world.wantAsked(evidence, !c.isErased), world.keeper)
 		}()
 	}
 }
@@ -149,7 +191,7 @@ func TestHarnessChildOfAClosedAgentAsksOnce(t *testing.T) {
 	if len(requests) != 1 || requests[0].Request.GetEarlier() != nil {
 		t.Fatalf("%d requests, want one that names no earlier act", len(requests))
 	}
-	world.router.script(harnessTextCall("It went out."))
+	world.script(harnessTextCall("It went out."))
 	world.approve(requests[0])
 	evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
 	world.idleOf(child)

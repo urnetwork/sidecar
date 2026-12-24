@@ -400,7 +400,7 @@ func (self *harnessSessionClaims) project(ctx context.Context, sizes *SessionSiz
 
 // A continue's Switch is unavailable when the source is still held or
 // cannot be checked. Fork and clone keep their independent rules. isAway:
-// see sessionWriterAway.
+// see sessionWriterAway. It counts for a fork as well, and for one of a session that is held.
 func (self *harnessSessionClaims) available(ctx context.Context, runId Id, writerId Id) (free bool, isAway bool, err error) {
 	vault, err := self.openCurrent()
 	if err != nil {
@@ -408,7 +408,8 @@ func (self *harnessSessionClaims) available(ctx context.Context, runId Id, write
 	}
 	holder, claim, _, err := self.observeClaim(ctx, vault, runId)
 	if err != nil || holder != (Id{}) {
-		return false, false, err
+		// it isn't known to have given the session up, or it still has it
+		return false, writerId != (Id{}) && writerId != vault.device, err
 	}
 	return true, sessionWriterAway(claim, writerId, vault.device), nil
 }
