@@ -288,6 +288,13 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 			response.Body.Close()
 			return nil, err
 		}
+		if absent && response.StatusCode == http.StatusNotFound {
+			// a repo that is there answers so for what it does not have, a snapshot or an object, and no holder is asked for it
+			if served, err := self.serves(sidecar, request.Context(), repoId); err == nil && served {
+				follow.setLanded(store, repoId)
+				absent = false
+			}
+		}
 		if !absent {
 			return response, nil
 		}

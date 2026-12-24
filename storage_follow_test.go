@@ -369,6 +369,34 @@ func TestStorageFollowWritesNothingToAHolderTheRepoHasLeft(t *testing.T) {
 	}
 }
 
+// What a repo that moved does not have is not there, whether its old holder is off or came back from an older copy.
+func TestStorageFollowAsksNoHolderForWhatAMovedRepoLacks(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	network := newTestConfigNet(t)
+	repoIds := []Id{NewId(), NewId()}
+	for _, repoId := range repoIds {
+		network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: network.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+		})
+		world.serve(repoId, nil)
+	}
+	world.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	world.left.set("/evs/v1/repos/", protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	lacks := func(what string, repoId Id) {
+		t.Helper()
+		status, answer, err := world.call(t, http.MethodGet, "/evs/v1/repos/"+evsUrlId(repoId)+"/refs/0/snapshot", "")
+		if err != nil || status != http.StatusNotFound {
+			t.Fatalf("%s: %d %q, %v", what, status, answer, err)
+		}
+	}
+	lacks("a snapshot the moved repo lacks, its old holder on", repoIds[0])
+	world.listen()
+	lacks("a snapshot the moved repo lacks, its old holder off", repoIds[1])
+	if calls := world.left.took(); len(calls) != 0 {
+		t.Fatalf("the old holder was asked %v", calls)
+	}
+}
+
 // A key group is read and written where its repo is: at the old holder until the hosted evs serves the repo, whether that
 // repo is not there yet or is arriving, and at the hosted store from then on. The gkms' own answers do not tell: the hosted
 // one refuses the group of a repo it does not hold as it refuses any other, and has no form of one that is arriving.
