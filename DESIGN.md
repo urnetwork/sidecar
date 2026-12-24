@@ -14306,7 +14306,8 @@ file      a person erases one file, standing or removed, of a general repo's sha
           repo is locked or the device administers it no more, the erasure is held and shown stalled, no later right
           resuming it, until a person erases the path again; and where the removal never committed nothing is done.
           Until then only that device can list it, and erasing the path again finishes it from any admin's. A file
-          written again holds back only content that still stands: once the erasure's ERASE committed, a try rewrites
+          written again holds back only content that still stands: once the erasure's ERASE committed, a try names
+          its keys to evs again, which finishes any slot the commit left unwritten, rewrites
           the index files that hold the erased versions, leaves the new file as it is, and ends the erasure, as it
           does where a directory took the path or the new file was erased since. The
           ERASE's erasure_note, and the DROP's, the one DROP that carries one, name in sealed metadata the ref, that
