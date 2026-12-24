@@ -228,8 +228,13 @@ func urComputeTeamDescription(plan *sidecar.ComputePlan) string {
 	if 0 < plan.IncludedSeats {
 		description = fmt.Sprintf("%d seats, roles and a shared balance", plan.IncludedSeats)
 	}
-	if 0 < plan.SeatMonthNanoUsd {
-		description += fmt.Sprintf(", %s a month for each further seat", sidecar.ComputeMoneyText(plan.SeatMonthNanoUsd))
+	switch month, year := sidecar.ComputeMoneyText(plan.SeatMonthNanoUsd), sidecar.ComputeMoneyText(plan.SeatYearNanoUsd); {
+	case 0 < plan.SeatMonthNanoUsd && 0 < plan.SeatYearNanoUsd:
+		description += fmt.Sprintf(", %s a month or %s a year for each further seat", month, year)
+	case 0 < plan.SeatMonthNanoUsd:
+		description += fmt.Sprintf(", %s a month for each further seat", month)
+	case 0 < plan.SeatYearNanoUsd:
+		description += fmt.Sprintf(", %s a year for each further seat", year)
 	}
 	return description
 }
