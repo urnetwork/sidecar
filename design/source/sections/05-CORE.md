@@ -783,9 +783,12 @@ alarm    M's devices raise admission_alarm for every admission under M that none
          to it (5.9); every member device shows recovery_window while an authority statement with a
          recovery-key signature is pending, from
          §7.9's window start p, and raises recovery_unseen if it activates less than 72 h minus 10
-         min after the device applied p, or if the device first verifies a valid veto only after
+         min after the device applied p, or though the person vetoed it there, the veto never having
+         landed, or if the device first verifies a valid veto only after
          applying the activation; each device that may revoke the recovered device then offers its
-         revocation (§7.9); every admitted sidecar raises head_alarm for each of §6.4's alarms:
+         revocation (§7.9); an answer whose statement was refused, or lapsed before it landed, is no
+         answer: the device asks its person again, under a new approval id; every admitted
+         sidecar raises head_alarm for each of §6.4's alarms:
          FORK, PROOF OF WITHHOLDING, an UNVERIFIED pin, and no consistent witness (5.4)
 reads    every admitted sidecar, ephemeral ones included, reads the config repo and, in a team
            network, the directory (owner decisions 6, 171; §8.6's ceiling excepts both)
