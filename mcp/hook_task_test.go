@@ -298,6 +298,49 @@ func TestAttachedHookEndsTheTurnsTask(t *testing.T) {
 	check("a finished task", "ours", "Stop", 1)
 }
 
+// A turn's end whose session can't be read, as while the store is away, hands over no task and still ends the one that
+// ran in the turn, however the turn ended. The host here has no session to read or end it in, which the server warns of.
+func TestAttachedHookEndsTheTaskOfAnUnreadSession(t *testing.T) {
+	env := newHookTestEnv(t)
+	log := &testHookWarnings{Logger: sidecar.NewNoopLogger()}
+	env.server.log = log
+	harness := env.harness(claudeHookHarness)
+	queue := testAttachedHookRelay(env, harness, func() bool { return true })
+	pid := int64(harness.ShellChild("ur").Identity.Pid)
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Version: env.server.settings.Version, Harness: claudeHookHarness, Pid: pid, PeerPid: pid}
+	id := sidecar.NewId()
+	facts := sidecar.HarnessSessionFacts{Session: env.networkId.String() + "/" + claudeHookHarness + "/ours"}
+	if _, err := queue.Offer(facts, sidecar.HarnessSessionRequest{Id: id, WhenBusy: sidecar.HarnessWhenBusyQueue}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.Take(id); err != nil {
+		t.Fatal(err)
+	}
+	want := 0
+	for _, check := range []struct {
+		event HookEvent
+		ends  bool
+	}{
+		{event: HookEvent{Kind: HookEventStop, HarnessEvent: "Stop"}, ends: true},
+		{event: HookEvent{Kind: HookEventStop, HarnessEvent: "StopFailure", StopError: "rate_limit"}, ends: true},
+		{event: HookEvent{Kind: HookEventStop, HarnessEvent: "SubagentStop"}},
+		{event: HookEvent{Kind: HookEventUserPrompt, HarnessEvent: "UserPromptSubmit"}},
+	} {
+		event := check.event
+		event.Harness, event.SessionId = claudeHookHarness, "ours"
+		event.attached = &attachedRecordTarget{run: &ingestRun{threadAssistant: "checked"}}
+		if reply := env.server.taskAtHook(t.Context(), hello, env.networkId, mcpCallerProcess{harness: harness.Process().Identity}, &event, nil); reply != nil {
+			t.Fatalf("%s was answered %+v", event.HarnessEvent, reply)
+		}
+		if check.ends {
+			want++
+		}
+		if len(log.lines) != want {
+			t.Fatalf("%s: warned %q, want %d", event.HarnessEvent, log.lines, want)
+		}
+	}
+}
+
 // `ur hook` leaves after 300 ms, so on a busy machine it is gone while the daemon still takes its event. The task of the
 // session it spoke for is found all the same: the host is asked to end it, and warned of as above, having no session.
 func TestAttachedHookGoneBeforeItsTaskIsTold(t *testing.T) {

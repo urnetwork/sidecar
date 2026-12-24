@@ -181,3 +181,42 @@ func TestUrRedactionsNamesRuns(t *testing.T) {
 		}
 	}
 }
+
+// `ur redactions rotate` asks on the terminal, starts the new key only at a yes, and says what the old one still matches
+// (DESIGN-COMPUTE 37.6).
+func TestUrRedactionsRotate(t *testing.T) {
+	rotated := 0
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.RedactionsDaemonMethodRotate, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			if !call.Confirmed || call.Hello.Mode != sidecar.DaemonModeControl {
+				return nil, errors.New("an unconfirmed rotation")
+			}
+			rotated += 1
+			return struct{}{}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, step := range []struct {
+		answer string
+		want   int
+		says   string
+	}{
+		{answer: "no", want: 0, says: "nothing was changed\n"},
+		{answer: "yes", want: 1, says: urRedactionOldKey + "\n"},
+	} {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{step.answer}}, nil }
+		if code := cli.main(t.Context(), []string{"ur", "redactions", "rotate"}); code != urExitOk {
+			t.Fatalf("answered %s: exit %d: %s", step.answer, code, stderr)
+		}
+		if rotated != step.want || !strings.HasSuffix(stdout.String(), step.says) {
+			t.Fatalf("answered %s: %d rotations, saying %q", step.answer, rotated, stdout)
+		}
+	}
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
+	if cli.main(t.Context(), []string{"ur", "redactions", "rotate"}) == urExitOk || rotated != 1 {
+		t.Fatal("a rotation nobody was asked about")
+	}
+}

@@ -207,27 +207,60 @@ func (self *harnessAgent) takeDeviceSaves(ctx context.Context, settings *FileEdi
 	cancel()
 	entries, next := reader.EntriesOfKinds(vault, from, RecordKindChange)
 	saves := append(slices.Clone(waiting), fileDeviceSavesOf(entries, identity.SidecarId)...)
-	left := []*fileDeviceSave{}
-	for _, read := range reads {
-		repoId := Id(read.RepoId)
-		of := slices.DeleteFunc(slices.Clone(saves), func(save *fileDeviceSave) bool { return save.repoId != repoId || save.path != read.Path })
-		if len(of) == 0 {
-			continue
-		}
-		notice, err := owner.fileDeviceNotice(ctx, self.id.String(), EvsRepoIdUrl(identity, repoId)+"/"+read.Path, read, of, redactor, settings)
-		if fileEvsEditError(err) == ErrFileHostAway {
-			left = append(left, of...)
-		}
+	left := fileDeviceSavesTold(reads, saves, settings.NoticeWaitingSaveCount, func(read *protocol.FileLink, of []*fileDeviceSave) error {
+		notice, err := owner.fileDeviceNotice(ctx, self.id.String(), EvsRepoIdUrl(identity, Id(read.RepoId))+"/"+read.Path, read, of, redactor, settings)
 		if err != nil {
 			self.harness.log.Infof("[harness]a save on another device is not told: %v", err)
 		}
 		if notice != nil {
 			self.fileDeviceSaved(notice)
 		}
-	}
+		return err
+	})
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.fileDeviceSaves.from, self.fileDeviceSaves.waiting = next, left
+}
+
+// Tells each read of the saves of its file, and answers the saves that wait
+// for a store that is away, each once: an agent may have read one path at
+// two refs, or as two files. Past limit an older save of a path gives way
+// to a newer one of the same device. A notice then gives no diff, since the
+// saves no longer reach from the version read to the saved one.
+func fileDeviceSavesTold(reads []*protocol.FileLink, saves []*fileDeviceSave, limit int, tell func(read *protocol.FileLink, of []*fileDeviceSave) error) []*fileDeviceSave {
+	away := map[*fileDeviceSave]bool{}
+	for _, read := range reads {
+		repoId := Id(read.RepoId)
+		of := slices.DeleteFunc(slices.Clone(saves), func(save *fileDeviceSave) bool { return save.repoId != repoId || save.path != read.Path })
+		if len(of) != 0 && fileEvsEditError(tell(read, of)) == ErrFileHostAway {
+			for _, save := range of {
+				away[save] = true
+			}
+		}
+	}
+	left := slices.DeleteFunc(slices.Clone(saves), func(save *fileDeviceSave) bool { return !away[save] })
+	if len(left) <= limit {
+		return left
+	}
+	// the vault's streams come in any order
+	slices.SortStableFunc(left, func(a, b *fileDeviceSave) int { return a.at.Compare(b.at) })
+	type source struct {
+		repoId Id
+		path   string
+		writer Id
+	}
+	newest := map[source]*fileDeviceSave{}
+	for _, save := range left {
+		newest[source{repoId: save.repoId, path: save.path, writer: save.writer}] = save
+	}
+	past := len(left) - limit
+	return slices.DeleteFunc(left, func(save *fileDeviceSave) bool {
+		if past <= 0 || newest[source{repoId: save.repoId, path: save.path, writer: save.writer}] == save {
+			return false
+		}
+		past -= 1
+		return true
+	})
 }
 
 // Installs a notice unless the agent was or will be told of a version as

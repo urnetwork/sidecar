@@ -145,6 +145,15 @@ func (self *harnessAgent) resetDelivery() {
 	*d = harnessDelivery{passed: map[string]bool{}, outputs: map[string][sha256.Size]byte{}, notified: d.notified}
 }
 
+// The tests and the tree the run started with, and the commit its next one follows, without what a pass made of them.
+func (self *harnessDelivery) pinned() harnessDelivery {
+	kept := harnessDelivery{protected: self.protected}
+	if c := self.checkout; c != nil {
+		kept.checkout = &harnessDeadlineCheckout{original: c.original, parent: c.parent}
+	}
+	return kept
+}
+
 // Keep step counts separate from the final merged gate. A step without its own
 // independent check remains open here until the run's checks pass together.
 func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
@@ -617,56 +626,67 @@ func (self *harnessAgent) closeSlice() {
 	}
 }
 
-// Lock the complete observed slice in a stable order. New files may
-// travel together if each has a check. Replacing a prior output stays a
-// single-file change, and every checked input must still match its base.
-func (self *harnessAgent) keepLater(files map[string][]byte) error {
+// What an open item on a device changes, by name in order, with each replaced
+// file as it stands. New files may travel together if each has a check.
+// Replacing a prior output stays a single-file change, and every checked input
+// must still match its base.
+func (self *harnessAgent) laterChange(files map[string][]byte) ([]string, map[string][]byte, error) {
 	// A measured workspace is undone only while its container still serves,
 	// which a rollback cannot count on. Keep the slice separate before any
 	// mutation.
 	if self.workspace.names.enclave {
-		return errors.New("Offer this change separately. The workspace cannot undo a verified slice.")
+		return nil, nil, errors.New("Offer this change separately. The workspace cannot undo a verified slice.")
 	}
 	d, state := &self.delivery, &self.deadline
 	state.lock.Lock()
 	base := state.base
 	state.lock.Unlock()
-	names := slices.Sorted(maps.Keys(files))
 	before := map[string][]byte{}
 	changed := []string{}
-	replacing := false
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
 		held, err := harnessWorkspacePath(name)
 		if err != nil || held != name || name == "." {
-			return ErrHarnessWorkspacePath
+			return nil, nil, ErrHarnessWorkspacePath
 		}
-		lock := self.workspace.pathLock(name)
-		lock.Lock()
-		defer lock.Unlock()
 		original, _, err := self.workspace.ReadFile(name, self.workspace.CapByteCount())
 		if digest, ok := base[name]; ok {
 			if err != nil || sha256.Sum256(original) != digest {
-				return errors.New("The base has changed.")
+				return nil, nil, errors.New("The base has changed.")
 			}
 			if digest == sha256.Sum256(files[name]) {
 				continue
 			}
 			before[name] = original
-			replacing = true
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return errors.New("The destination has changed.")
+			return nil, nil, errors.New("The destination has changed.")
 		}
 		if len(d.laterStep.Makes) > 0 && !slices.Contains(d.laterStep.Makes, name) {
-			return errors.New("Offer this change separately. It changes work outside the agreed slice.")
+			return nil, nil, errors.New("Offer this change separately. It changes work outside the agreed slice.")
 		}
 		checked, err := harnessParseFile(name, files[name])
 		if !checked || err != nil {
-			return errors.New("Offer this change separately. No file check passed.")
+			return nil, nil, errors.New("Offer this change separately. No file check passed.")
 		}
 		changed = append(changed, name)
 	}
-	if len(changed) == 0 || replacing && len(changed) > 1 {
-		return errors.New("Offer this change separately. It needs a single verified slice.")
+	if len(changed) == 0 || len(before) > 0 && len(changed) > 1 {
+		return nil, nil, errors.New("Offer this change separately. It needs a single verified slice.")
+	}
+	return changed, before, nil
+}
+
+// Lock the complete observed slice in a stable order, and take it whole or not
+// at all.
+func (self *harnessAgent) keepLater(files map[string][]byte) error {
+	d := &self.delivery
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		lock := self.workspace.pathLock(name)
+		lock.Lock()
+		defer lock.Unlock()
+	}
+	changed, before, err := self.laterChange(files)
+	if err != nil {
+		return err
 	}
 	rollback := func(written []string, cause error) error {
 		failures := []error{cause}
@@ -837,13 +857,28 @@ func (self *harnessAgent) settleLater(ctx context.Context, checks harnessOutcome
 		ordinal = int(self.deadlineSnapshot(self.harness.clock.Now()).Revision) + d.laterActive
 	}
 	branch := self.passBranch(fmt.Sprintf("tried/%d", ordinal))
+	replaces := false
 	if d.checkout != nil && checks.status == "passed" {
 		if !slice || self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop" {
 			checks.status = "failed"
 			result.Detail = "Offer this change separately. It needs a single verified slice before the limit."
 		} else {
-			branch = self.passBranch(fmt.Sprintf("later/%d", ordinal))
+			replaces = self.checkoutReplaces(ctx)
 		}
+	} else if checks.status == "passed" && self.deadlineSnapshot(self.harness.clock.Now()).Phase != "stop" {
+		// an item that keepLater refuses below takes none of the reviewer's checks
+		if changed, _, err := self.laterChange(files); err == nil {
+			replaces = slices.ContainsFunc(changed, func(name string) bool { return d.first[name] })
+		}
+	}
+	if replaces && !self.reviewLater(ctx, checks) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		checks.status, result.Detail = "failed", harnessLaterReviewFailed
+	}
+	if d.checkout != nil && checks.status == "passed" {
+		branch = self.passBranch(fmt.Sprintf("later/%d", ordinal))
 	}
 	checkpoint, err := self.checkpointOutputs(ctx, branch, files)
 	if err != nil {
@@ -857,7 +892,7 @@ func (self *harnessAgent) settleLater(ctx context.Context, checks harnessOutcome
 		} else if self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop" {
 			keepErr = errors.New("The deadline has passed.")
 		} else {
-			d.replaced = self.checkoutReplaces(ctx)
+			d.replaced = replaces
 			d.checkout.parent = d.checkout.candidate
 		}
 		if keepErr == nil {

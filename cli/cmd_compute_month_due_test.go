@@ -35,3 +35,29 @@ func TestUrComputeStatusNamesAMonthDue(t *testing.T) {
 		}
 	}
 }
+
+// Status names whom a purchase is open to: this person, this network's owner with their own sign-in where the network's
+// log is on its own devices and api tells no device for the owner's, or neither.
+func TestUrComputeStatusSaysWhoMayBuy(t *testing.T) {
+	for _, c := range []struct {
+		mayBuy, ownerSignIn, salesOpen bool
+		want                           string
+	}{
+		{true, false, true, "buy        open to this person: ur compute buy <usd>\n"},
+		{false, true, true, "buy        open to this network's owner, who signs in for it: ur compute buy <usd>\n"},
+		{false, true, false, "buy        closed: "},
+		{false, false, true, "buy        not this person: "},
+	} {
+		stand := newTestUrComputeStand()
+		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{
+			State: sidecar.ComputeAccountStateActive, MayBuy: c.mayBuy, OwnerSignIn: c.ownerSignIn, SalesOpen: c.salesOpen,
+		}}
+		cli, output := testUrComputeCli(t, stand)
+		if code := cli.main(t.Context(), []string{"ur", "compute", "status"}); code != urExitOk {
+			t.Fatalf("status failed %d: %s", code, output.stderr.String())
+		}
+		if !strings.Contains(output.stdout.String(), c.want) {
+			t.Errorf("status with may_buy %t, owner_sign_in %t and sales_open %t lacks %q:\n%s", c.mayBuy, c.ownerSignIn, c.salesOpen, c.want, output.stdout.String())
+		}
+	}
+}

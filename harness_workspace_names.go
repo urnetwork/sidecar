@@ -119,6 +119,13 @@ func (self *workspaceNames) withdrawFile(name string) {
 	delete(self.ignores, name)
 }
 
+// The row at name, nil for none.
+func (self *workspaceNames) row(name string) *fileCandidate {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.paths[name]
+}
+
 // One point-in-time image. Values are never changed after publication.
 type workspaceSnapshot struct {
 	enclave  bool
