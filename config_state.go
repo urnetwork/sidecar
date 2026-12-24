@@ -565,6 +565,21 @@ func configRowMember(row *bridge.SidecarRow) (Id, bool) {
 	return memberId, err == nil
 }
 
+// The member this device is of, as the newest verified state admits it: false for a tagged sidecar, one that is revoked
+// or not admitted yet, and where no state reads.
+func (self *Sidecar) OwnMemberId() (Id, bool) {
+	identity := self.Identity()
+	state, err := self.configState()
+	if identity == nil || err != nil {
+		return Id{}, false
+	}
+	row := state.SidecarRow(identity.SidecarId)
+	if row.GetRevokedAt() != 0 {
+		return Id{}, false
+	}
+	return configRowMember(row)
+}
+
 // Whether the row is a member device: untagged, not ephemeral and no paired admission (§7.9's leaves row). A paired
 // device (capability bit 5) is admitted for reach alone (D-TEAM-41, D-TEAM-42), so it is no member device at any reader:
 // no signer, leaf, live_since, consent, approval, directory writer or remote search requester.
