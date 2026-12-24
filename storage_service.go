@@ -305,7 +305,7 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 			return nil, errors.New("storage service: no disk and no state directory")
 		}
 		var err error
-		storageFs, err = NewStorageOsFs(args.StateDirectory + "/store")
+		storageFs, err = NewStorageOsFs(args.StateDirectory + "/" + storeTreeName)
 		if err != nil {
 			return nil, err
 		}

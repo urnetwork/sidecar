@@ -453,13 +453,21 @@ func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id) e
 	if err := running.Logout(ctx); err != nil {
 		return err
 	}
+	if err := self.stopHosting(networkId); err != nil {
+		return fmt.Errorf("logged out, and no sidecar runs: %w", err)
+	}
+	return nil
+}
+
+// Stops hosting networkId, which its Sidecar holds no more, and leaves an unenrolled Sidecar where it was the last:
+// the next ur login takes it, and status has a state to show.
+func (self *urDaemonNetwork) stopHosting(networkId sidecar.Id) error {
 	if removed := self.daemon.RemoveSidecar(networkId); removed != nil && self.stop != nil {
 		self.stop(removed)
 	}
 	if len(self.hosted()) == 0 {
-		// the next ur login has an unenrolled Sidecar to take, and status a state to show
 		if _, err := self.furtherSidecar(); err != nil {
-			return fmt.Errorf("logged out, and no sidecar runs: %w", err)
+			return err
 		}
 	}
 	return nil
