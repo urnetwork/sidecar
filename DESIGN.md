@@ -21841,7 +21841,8 @@ search out    structuredContent under a declared outputSchema (D-MCP-13):
   groups      key, agent_label, agent_id, device, member, trust, stub, active, last_activity, runs, claims,
               hit_count, top
   coverage    per repo, as above; counts {confirmed, possible, near, untrusted_withheld, masked, repos, excluded}
-  status      complete, too_broad, next_cursor, tainted, trust, metered_bytes
+  status      complete, too_broad, next_cursor, tainted, trust, metered_bytes; store_away on Community while the
+              store's holder does not answer, the search having read this device's own copies (owner decision 816)
 open          evs_read(repo, path or hit), mail_read(id or hit), record_query by entry_id, run_id or hit, and a
               directory hit by directory_list or record_query, its prose only under include (16.11); a stub
               opens only by its hit_id, which lasts as long as its cursor

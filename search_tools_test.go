@@ -286,6 +286,28 @@ func TestSearchToolsBeginAnewWhereANewSearchEnded(t *testing.T) {
 	}
 }
 
+// While the store's holder does not answer, the search shows the copies this device holds and says so; its next answer
+// after the holder's return no longer does.
+func TestSearchToolsSayThatTheStoreIsAway(t *testing.T) {
+	world := newTestEngineWorld(t, nil, testEngineDocument(t, "doc", 1, 1, "notes/a.md", "harbor a"))
+	tools, err := NewSearchTools(world.engine, evsTestId("network"), testTrustReader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var away error
+	tools.storeAway = func() error { return away }
+	for _, holder := range []error{nil, &EvsHolderOfflineError{}, nil} {
+		away = holder
+		result, err := tools.Search(t.Context(), &SearchToolEnv{Session: NewId()}, &SearchToolArgs{Query: "harbor"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Hits) != 1 || result.Status.StoreAway != (holder != nil) {
+			t.Errorf("with the holder at %v: %d hits, %+v", holder, len(result.Hits), result.Status)
+		}
+	}
+}
+
 // Paged a hit at a time, a withheld search gives the same hits in the same order as an allowed one, through the same
 // cursors to the same end and counts, and no page shows the code.
 func TestSearchToolsSignInPagesKeepCountsAndCursors(t *testing.T) {

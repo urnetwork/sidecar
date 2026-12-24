@@ -11550,6 +11550,9 @@
                   },
                   "metered_bytes": {
                     "type": "integer"
+                  },
+                  "store_away": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

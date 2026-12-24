@@ -213,6 +213,7 @@ func (hosted *daemonHostedSearch) page(ctx context.Context, call *DaemonCall, re
 		}
 		leg.done = part.Status.Complete
 		result.Status.Tainted = result.Status.Tainted || part.Status.Tainted
+		result.Status.StoreAway = result.Status.StoreAway || part.Status.StoreAway
 		result.Status.Trust = string(searchTrustMin(SearchTrust(result.Status.Trust), SearchTrust(part.Status.Trust)))
 		result.Counts.UntrustedWithheld += part.Counts.UntrustedWithheld
 		result.Hits = append(result.Hits, part.Hits...)
