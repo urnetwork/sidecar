@@ -43,6 +43,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hpke"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -1232,7 +1233,7 @@ func (self *gkmGroupManager) rewrapRecoveryInFlow(ctx context.Context, state Gkm
 		if top.key == nil {
 			return fmt.Errorf("%w: no delivery of generation %d reached this device yet", ErrGkmKeyMissing, rotate.GetGeneration())
 		}
-		ciphertext, err := SealGkmRecoveryWrap(top.key, &GkmRecoveryArgs{
+		ciphertext, err := client.rewrapRecoveryOnce(self.repoId, pins.groupId, top.key, &GkmRecoveryArgs{
 			MemberId: args.MemberId, GroupId: Id(rotate.GetGroupId()), RecoveryPublicKey: args.New.XwingPublicKey, BindingKeySha256: args.New.BindingKeySha256,
 		})
 		if err != nil {
@@ -1256,6 +1257,59 @@ func (self *gkmGroupManager) rewrapRecoveryInFlow(ctx context.Context, state Gkm
 		}
 	}
 	return fmt.Errorf("%w: the group's newest generation moved under the re-wrap", ErrGkmWait)
+}
+
+// The record of the wrap that this device last sealed of a repo's newest generation to its member's binding: a version, the
+// digest of what it wraps to whom at which path, and the ciphertext.
+func gkmRewrapRecordName(repoId Id) string {
+	return gkmRepoRecordName(repoId, "rewrap")
+}
+
+// What such a record is led by, its ciphertext after it: a record with another header is of another wrap.
+func gkmRewrapRecordHeader(groupId Id, key *EvsRepoKey, args *GkmRecoveryArgs) []byte {
+	digest := sha256.New()
+	digest.Write([]byte("ur gkm recovery rewrap"))
+	digest.Write(groupId.Bytes())
+	digest.Write(binary.BigEndian.AppendUint64(nil, key.Generation()))
+	digest.Write(key.Commitment())
+	digest.Write(args.GroupId.Bytes())
+	digest.Write(args.MemberId.Bytes())
+	digest.Write(args.BindingKeySha256)
+	digest.Write(args.RecoveryPublicKey)
+	return digest.Sum([]byte{gkmRecordVersion})
+}
+
+// The wrap of key for the path in group groupId, kept before it is sent: each try sends the same bytes, and a migration of
+// this device that meets them standing there knows them for its own (sentRecoveryRewrap).
+func (self *GkmGroupClient) rewrapRecoveryOnce(repoId Id, groupId Id, key *EvsRepoKey, args *GkmRecoveryArgs) ([]byte, error) {
+	defer lockGkmRepoRecords(repoId)()
+	header := gkmRewrapRecordHeader(groupId, key, args)
+	kept, err := self.getRecord(gkmRewrapRecordName(repoId))
+	if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
+		return nil, err
+	}
+	if sealed, same := bytes.CutPrefix(kept, header); same && len(sealed) == gkmHpkeWrapByteCount {
+		return bytes.Clone(sealed), nil
+	}
+	sealed, err := SealGkmRecoveryWrap(key, args)
+	if err != nil {
+		return nil, err
+	}
+	return sealed, self.args.Secrets.Put(gkmRewrapRecordName(repoId), append(header, sealed...))
+}
+
+// Whether winner, which stands where a migration of this device would put its wrap of key, is the one this device's own
+// client of the store sent (rewrapRecoveryOnce): a repo that arrives has no wrap yet, and either may be the first.
+func (self *GkmGroupClient) sentRecoveryRewrap(repoId Id, groupId Id, key *EvsRepoKey, args *GkmRecoveryArgs, winner []byte) (bool, error) {
+	kept, err := self.getRecord(gkmRewrapRecordName(repoId))
+	if errors.Is(err, ErrGkmKeyMissing) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	sealed, same := bytes.CutPrefix(kept, gkmRewrapRecordHeader(groupId, key, args))
+	return same && len(sealed) == gkmHpkeWrapByteCount && bytes.Equal(sealed, winner), nil
 }
 
 // The rebind's rotation of one group, unless a generation claimed since the new binding landed already carries

@@ -152,7 +152,7 @@ func (self *Sidecar) ConfirmDeviceAdmission(ctx context.Context, target Id, prev
 	if err != nil {
 		return err
 	}
-	if err := self.reopenDeniedAdmission(item); err != nil {
+	if err := self.reopenAnsweredAdmission(item, target); err != nil {
 		return err
 	}
 	return self.DecideApproval(ctx, item, SidecarDecisionApprove, SidecarActConfirmed, check)

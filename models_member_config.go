@@ -317,9 +317,9 @@ type memberHarnessConfigContent struct {
 	version EvsHistoryVersion
 	// The store it was read from, zero for this device's own. Another store's is read again, so that the device's cache
 	// holds the file as the store now answering gave it.
-	store evsCacheStoreRef
-	data    []byte
-	object  *harnessJsonObject
+	store  evsCacheStoreRef
+	data   []byte
+	object *harnessJsonObject
 }
 
 // One read of a file under way for ReadKept.

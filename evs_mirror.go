@@ -499,22 +499,8 @@ func (self *evsMirrorRun) syncRef(
 		}
 		return refState, mirror.store.RaiseRef(&EvsMirrorRef{RefId: refId, Version: fromVersion, Chain: fromChain, MirroredAt: client.clock.Now()})
 	}
-	if client.MovedBoundary(mirror.repoId, refId) == nil {
-		// A fresh mirror needs the signed boundary before it judges the first statement of a moved history.
-		// Asking above the head serves its marker without sending any statements or objects.
-		reply, objects, err := client.postRead(ctx, mirror.repoId, &protocol.EvsReadRequest{
-			RefId: refId.Bytes(), PinVersion: math.MaxUint64 - 1, Fresh: true,
-		})
-		if err != nil {
-			return nil, err
-		}
-		objects.close()
-		if reply.head.GetVersion() < summary.GetVersion() {
-			return nil, ErrEvsReadStale
-		}
-		if reply.head.GetVersion() == summary.GetVersion() && !bytes.Equal(reply.head.GetChain(), headChain[:]) {
-			return nil, fmt.Errorf("%w: the source changed the chain of its listed head", ErrEvsChainBroken)
-		}
+	if err := mirror.askMovedBoundary(ctx, refId, summary); err != nil {
+		return nil, err
 	}
 	statements, err := client.readLog(ctx, mirror.repoId, refId, fromVersion+1, head.Version)
 	if err != nil {
@@ -574,6 +560,29 @@ func (self *evsMirrorRun) syncRef(
 		return nil, err
 	}
 	return refState, nil
+}
+
+// Takes the signed boundary of a moved history, where this client keeps none for the ref: a fresh mirror needs it before
+// it judges the first statement of one. Asking above the listed head serves its marker without sending any statements
+// or objects.
+func (self *EvsMirror) askMovedBoundary(ctx context.Context, refId Id, summary *protocol.EvsHeadSummary) error {
+	if self.client.MovedBoundary(self.repoId, refId) != nil {
+		return nil
+	}
+	reply, objects, err := self.client.postRead(ctx, self.repoId, &protocol.EvsReadRequest{
+		RefId: refId.Bytes(), PinVersion: math.MaxUint64 - 1, Fresh: true,
+	})
+	if err != nil {
+		return err
+	}
+	objects.close()
+	if reply.head.GetVersion() < summary.GetVersion() {
+		return ErrEvsReadStale
+	}
+	if reply.head.GetVersion() == summary.GetVersion() && !bytes.Equal(reply.head.GetChain(), summary.GetChain()) {
+		return fmt.Errorf("%w: the source changed the chain of its listed head", ErrEvsChainBroken)
+	}
+	return nil
 }
 
 // The fold's name in the mirror's sealed store, beside its families and its state.

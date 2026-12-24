@@ -109,7 +109,7 @@ func (self *agentWorkRun) itemStep(id string) *agentWorkStepState {
 func (self *harnessAgent) itemGrace(step AgentWorkStep, window time.Duration) time.Duration {
 	grace := window / 100 * time.Duration(self.harness.settings.Deadline.GracePercent)
 	if step.State == AgentWorkBlocked || step.Pass == AgentWorkLater || len(step.Makes) == 0 || step.Estimate <= 0 ||
-		harnessInvestigation.MatchString(step.Title) || self.correctedDuration(step.Estimate) > grace {
+		harnessInvestigation().MatchString(step.Title) || self.correctedDuration(step.Estimate) > grace {
 		return 0
 	}
 	return grace

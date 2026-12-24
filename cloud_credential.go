@@ -54,6 +54,8 @@ type cloudSignInScope struct {
 	region    string
 	kind      string
 	account   string
+	// Whether account is a stopped create's, whose VM may never have been made.
+	stopped bool
 }
 
 // A setup sign-in begun: the url the person opens (GCP's sign-in, AWS's quick-create link), and when it lapses. The

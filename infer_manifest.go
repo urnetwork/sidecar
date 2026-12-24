@@ -42,6 +42,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -98,7 +99,9 @@ var inferModalities = []InferModality{InferModalityText, InferModalityImage}
 var inferManifestFileNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // A SHA-256, in lowercase hex.
-var inferManifestSha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var inferManifestSha256Pattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{64}$`)
+})
 
 // A pinned engine version: LiteRT-LM's, such as v0.19.1.
 var inferManifestEngineVersionPattern = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.]+)?$`)
@@ -434,7 +437,7 @@ func (self *InferManifestFile) fault(settings *InferSettings) string {
 	if self.ByteCount <= 0 || settings.ManifestFileMaxByteCount < self.ByteCount {
 		return fmt.Sprintf("the file %s with a size outside 1 to %d bytes", self.Name, settings.ManifestFileMaxByteCount)
 	}
-	if !inferManifestSha256Pattern.MatchString(self.Sha256) {
+	if !inferManifestSha256Pattern().MatchString(self.Sha256) {
 		return "the file " + self.Name + " with no SHA-256"
 	}
 	return ""
@@ -511,7 +514,7 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 		if fileFault := file.fault(settings); fileFault != "" {
 			return fault("%s", fileFault)
 		}
-		if !inferManifestSha256Pattern.MatchString(file.IndexSha256) {
+		if !inferManifestSha256Pattern().MatchString(file.IndexSha256) {
 			return fault("the file %s with no index pin", file.Name)
 		}
 		if names[file.Name] {

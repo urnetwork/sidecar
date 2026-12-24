@@ -8,6 +8,7 @@
 //	an earlier incarnation still admitted   revoked before the next one is admitted
 //	a room that runs and is charged, whose settings the device had no time to write   its settings and record are
 //	                                        finished, so that it can be stopped
+//	a running step whose record was never made   recorded, where the member's record holds none and the room still runs
 //
 // None of these starts, admits or approves anything.
 
@@ -19,6 +20,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -90,13 +92,17 @@ func (self *EnclaveProvisioner) ownRoom(ctx context.Context, enclaveId Id) (*Enc
 
 // Finishes a launch cut off between the broker's word that the enclave runs and its settings saying so. The device had
 // checked the role itself (step 8, EnclaveStepJoined), and the broker shows that same incarnation running, which only
-// that device's report could make it, so the settings and the record say it runs. Changes nothing in any other case.
+// that device's report could make it, so the settings and the record say it runs. One whose settings say so already
+// lacks at most its record (finishRecord). Changes nothing in any other case.
 func (self *EnclaveProvisioner) finish(ctx context.Context, enclaveId Id) error {
 	read, err := self.ownRoom(ctx, enclaveId)
 	if err != nil || read == nil {
 		return err
 	}
 	last := read.File.Incarnations[len(read.File.Incarnations)-1]
+	if last.Step == EnclaveStepRunning {
+		return self.finishRecord(ctx, read)
+	}
 	if last.Step != EnclaveStepJoined {
 		return nil
 	}
@@ -118,8 +124,137 @@ func (self *EnclaveProvisioner) finish(ctx context.Context, enclaveId Id) error 
 	if _, err := self.store.Write(ctx, read, read.File); err != nil {
 		return err
 	}
+	return self.recordRunning(ctx, target, enclaveReadinessOf(bootstrap))
+}
+
+// The readiness that the device which reported an enclave of bootstrap's role had checked.
+func enclaveReadinessOf(bootstrap *protocol.EnclaveBootstrap) EnclaveReadiness {
 	indexer := bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
-	return self.recorder.Running(ctx, target, EnclaveReadiness{HarnessServing: !indexer, CardsTakenOver: !indexer, MailReceiverUp: indexer, SearchUp: indexer})
+	return EnclaveReadiness{HarnessServing: !indexer, CardsTakenOver: !indexer, MailReceiverUp: indexer, SearchUp: indexer}
+}
+
+// Writes target's running record, and remembers it, since a read of the record may not show its spooled entry yet.
+func (self *EnclaveProvisioner) recordRunning(ctx context.Context, target EnclaveLifecycleTarget, ready EnclaveReadiness) error {
+	if err := self.recorder.Running(ctx, target, ready); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.setRunningRecordWithLock(enclaveStopKey{enclaveId: target.EnclaveId, incarnation: target.Incarnation}, true)
+	return nil
+}
+
+// Remembers whether key's incarnation has its running record. The caller holds stateLock.
+func (self *EnclaveProvisioner) setRunningRecordWithLock(key enclaveStopKey, seen bool) {
+	if self.runningRecords == nil {
+		self.runningRecords = map[enclaveStopKey]bool{}
+	}
+	self.runningRecords[key] = seen
+}
+
+// Makes the running record of the newest incarnation, whose settings say that it runs, where its device ended or its
+// append failed between the two (§11.12: each transition is a record entry). The settings say nothing of the record, so
+// the member's own is read, once in this process for each incarnation, and nothing is written while an entry there does
+// not read, which may be the one. The step is saved again first, so that of two devices' passes one makes the record.
+//
+// A person's stop or removal passes here too and never waits on it: only a daemon's pass answers its error.
+func (self *EnclaveProvisioner) finishRecord(ctx context.Context, read *EnclaveSettingsRead) error {
+	last := read.File.Incarnations[len(read.File.Incarnations)-1]
+	key := enclaveStopKey{enclaveId: read.File.EnclaveId, incarnation: last.Incarnation}
+	now := self.device.clock.Now()
+	if self.stops == nil || now.Before(time.UnixMilli(last.StepMs).Add(self.store.settings.RunningRecordWait)) {
+		return nil
+	}
+	claimed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if _, held := self.runningRecords[key]; held {
+			return false
+		}
+		self.setRunningRecordWithLock(key, false)
+		return true
+	}()
+	if !claimed {
+		return nil
+	}
+	seen, err := self.recordMissing(ctx, read, now)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if seen {
+			self.setRunningRecordWithLock(key, true)
+		} else {
+			delete(self.runningRecords, key)
+		}
+	}()
+	if _, pass := ctx.Value(enclaveHousekeepKey{}).(*enclaveHousekeepProof); err != nil && !pass {
+		self.device.log.Warningf("[enclave]a missing running record was not made: %v", err)
+		return nil
+	}
+	return err
+}
+
+// finishRecord's look and its write: whether the incarnation needs no further look in this process.
+func (self *EnclaveProvisioner) recordMissing(ctx context.Context, read *EnclaveSettingsRead, now time.Time) (bool, error) {
+	last := read.File.Incarnations[len(read.File.Incarnations)-1]
+	entries, _, err := self.stops.Entries(ctx)
+	if err != nil {
+		return false, err
+	}
+	recorded, unread := enclaveRecordedRunning(entries, read.File.EnclaveId, last.Incarnation, time.UnixMilli(last.StepMs))
+	if recorded || unread {
+		return recorded, nil
+	}
+	target, bootstrap, err := enclaveKeeperTarget(read.File, self.store.settings)
+	if err != nil {
+		return false, err
+	}
+	view, err := self.client.Get(ctx, read.File.EnclaveId)
+	if err != nil {
+		return false, err
+	}
+	if !enclaveViewsNewest(read.File, view) {
+		return false, nil
+	}
+	if view.GetState() != protocol.EnclaveState_ENCLAVE_STATE_RUNNING {
+		// it ended, and an entry now would say that it runs again
+		return true, nil
+	}
+	if !enclaveHousekeepCurrent(ctx) {
+		return false, ErrSidecarGateDenied
+	}
+	last.StepMs = now.UnixMilli()
+	if _, err := self.store.Write(ctx, read, read.File); err != nil {
+		if errors.Is(err, ErrEnclaveSettingsConflict) {
+			// another device's pass makes it, or the enclave moved on: the next pass looks again
+			return false, nil
+		}
+		return false, err
+	}
+	if err := self.recorder.Running(ctx, target, enclaveReadinessOf(bootstrap)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Whether the member's record says that the incarnation runs, and whether an enclave entry written since the step was
+// saved does not read, so may say it. Any writer's counts: the device that launched it may have left the network since,
+// and nothing acts on the entry.
+func enclaveRecordedRunning(entries []*RecordReadEntry, enclaveId Id, incarnation uint64, since time.Time) (recorded bool, unread bool) {
+	for _, entry := range entries {
+		if !entry.matchesKind([]RecordKind{RecordKindEnclave}) {
+			continue
+		}
+		body := enclaveEntryBodyOf(entry)
+		if body == nil {
+			unread = unread || !time.UnixMilli(entry.Header.Header.GetTimeMillis()).Before(since)
+			continue
+		}
+		if body.GetEvent() == enclaveRecordRunning && bytes.Equal(body.GetEnclaveId(), enclaveId.Bytes()) && body.GetIncarnation() == incarnation {
+			return true, false
+		}
+	}
+	return false, unread
 }
 
 // Revokes the newest incarnation where the broker says that its room ended and it is still admitted: one stopped as it

@@ -227,6 +227,7 @@ func (self *Sidecar) enclaveIndexerDisclosure(ctx context.Context, running Id) f
 	}
 }
 
+// The enclave settings this device was made with, the defaults where it has none.
 func (self *Sidecar) enclaveNoticeSettings() *EnclaveSettings {
 	if self.settings == nil || self.settings.Enclave == nil {
 		return DefaultEnclaveSettings()

@@ -65,7 +65,7 @@ var errInferEngineFileOffPin = errors.New("engine file off its pin")
 // byte. The file is opened read only. The check and the load are two opens of one path, which only the user that runs
 // the helper can write; the helper's confinement makes its directory read only to it (INFER-M11-05).
 func inferEngineCheckFile(file *inferEngineFile) error {
-	if file == nil || file.Path == "" || !inferManifestSha256Pattern.MatchString(file.Sha256) {
+	if file == nil || file.Path == "" || !inferManifestSha256Pattern().MatchString(file.Sha256) {
 		return fmt.Errorf("%w: a file without a path or a pin", errInferEngineFileOffPin)
 	}
 	opened, err := os.Open(file.Path)

@@ -25,10 +25,52 @@ type cloudCreateProgress struct {
 	message  string
 }
 
-// Keeps no entry after a successful completion or a delete.
+// Takes stackId for the create that holds the gate, until setCreateProgress says that it runs no more or releaseCreate:
+// refused while the stack is being deleted.
+func (self *CloudWizard) claimCreate(stackId Id) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.deletes[stackId] {
+		return cloudRefusal(CloudCodeConflict, "the stack is being deleted")
+	}
+	self.creating = &stackId
+	return nil
+}
+
+// Ends the claim of the create that holds the gate.
+func (self *CloudWizard) releaseCreate() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.creating = nil
+}
+
+// Takes stackId for a delete until the answered end is called: refused while a create, restart or image update of it
+// runs, which would go on to make what the delete looked for and did not find, and while another delete does.
+func (self *CloudWizard) claimDelete(stackId Id) (func(), error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch {
+	case self.creating != nil && *self.creating == stackId:
+		return nil, cloudRefusal(CloudCodeConflict, "the stack is being made or started: delete it once that has stopped")
+	case self.deletes[stackId]:
+		return nil, cloudRefusal(CloudCodeConflict, "the stack is being deleted")
+	}
+	self.deletes[stackId] = true
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.deletes, stackId)
+	}, nil
+}
+
+// Keeps no entry after a successful completion or a delete. A create's run ends with the entry that says so, or a
+// delete asked for on that word would still be refused.
 func (self *CloudWizard) setCreateProgress(stackId Id, progress cloudCreateProgress) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if !progress.running && self.creating != nil && *self.creating == stackId {
+		self.creating = nil
+	}
 	if progress == (cloudCreateProgress{}) {
 		delete(self.creates, stackId)
 	} else {
@@ -72,17 +114,27 @@ func (self *CloudWizard) create(ctx context.Context, params *CloudCreateParams, 
 	handedOff := false
 	defer func() {
 		if !handedOff {
+			self.releaseCreate()
 			<-self.createGate
 		}
 	}()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// before the record is read, so no delete takes it away meanwhile; a stack with no id yet is no one's to delete
+	if params != nil && params.StackId != nil {
+		if err := self.claimCreate(*params.StackId); err != nil {
+			return nil, err
+		}
+	}
 	read, err := self.prepareCreate(ctx, params)
 	if err != nil {
 		return nil, err
 	}
 	stackId := read.Record.StackId
+	if err := self.claimCreate(stackId); err != nil {
+		return nil, err
+	}
 	progress, signIn := self.createProgress(stackId)
 	if launch == nil || (params.NewStackId == nil && (params.StackId == nil || progress.direct)) {
 		result, err := self.runCreate(ctx, read)

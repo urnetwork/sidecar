@@ -20,7 +20,8 @@
 //	        ErrMailRemoteSendInternet, and a template's uses ErrMailRemoteSendGated, before anything leaves.
 //	        check_send and send_result ask the receiver, uncached
 //	poll    WatchRemoteChanges asks the receiver's changes every MailRemoteSettings.PollInterval while the mail view
-//	        is open, and once at each foreground (mail_host.go), dropping the cache's views when its revision moves.
+//	        is open, and once at each foreground (mail_host.go), dropping the cache's views when its revision moves
+//	        and each kept message the receiver then says it erased or changed the flags of (settleMessages).
 //	        A closed app is woken for the receiver's mail by the receiver's paired wake, and asks once on it
 //	        (WakeRemote, mail_remote_wake.go)
 //
@@ -148,6 +149,10 @@ func (self *mailRemoteCall) readWithFreshness(ctx context.Context, call string, 
 		return nil, false, err
 	}
 	cache := self.client.remoteCache()
+	keptAs := mailRemoteKept{message: message}
+	if cache != nil {
+		keptAs.revision = cache.askedRevision()
+	}
 	reply, err := self.send(ctx, call, request)
 	if err != nil {
 		if _, offline := EvsHolderOfflineOf(err); offline && cache != nil {
@@ -155,12 +160,19 @@ func (self *mailRemoteCall) readWithFreshness(ctx context.Context, call string, 
 				return cached, false, nil
 			}
 		}
+		if message != "" && cache != nil && errors.Is(err, ErrMailViewEntryAbsent) {
+			// erased at the receiver since this device read it
+			cache.DropMessages([]string{message})
+		}
 		return nil, false, err
 	}
 	if cache == nil {
 		return reply, true, nil
 	}
-	kept, keepErr := cache.Put(call, request, message, reply)
+	if message != "" {
+		keptAs.state = mailRemoteReplyState(call, reply.Json)
+	}
+	kept, keepErr := cache.Put(call, request, keptAs, reply)
 	reply.Close()
 	if keepErr == nil {
 		return kept, true, nil
@@ -301,6 +313,38 @@ func (self *mailRemoteCall) changes(ctx context.Context) (uint64, error) {
 		return 0, err
 	}
 	return wire.Revision, nil
+}
+
+// Has the receiver compare the message reads cache does not know to stand at revision, and drops each whose message was
+// erased or whose flags changed: a kept read outlives the page that would show the change, and is searched while the
+// receiver is away (searchKept). What the receiver did not get to answer is asked again at the next ask. One that does
+// not know the call, on an earlier build, can say nothing of them, so they go.
+func (self *mailRemoteCall) settleMessages(ctx context.Context, cache *MailRemoteCache, revision uint64) {
+	unsettled := cache.unsettledMessages(revision)
+	for reads := range slices.Chunk(unsettled, self.client.remoteSettings().KeptCheckMessageCount) {
+		kept := &mailRemoteKeptRequest{Messages: []*mailRemoteKeptMessage{}}
+		messages := []string{}
+		for _, read := range reads {
+			kept.Messages = append(kept.Messages, &mailRemoteKeptMessage{Message: read.message, State: read.state})
+			messages = append(messages, read.message)
+		}
+		request, err := mailRemoteJson(kept)
+		if err != nil {
+			return
+		}
+		result := &mailRemoteKeptResult{}
+		reply, err := self.send(ctx, MailRemoteCallKept, request)
+		if err == nil {
+			err = mailRemoteReplyInto(reply, result)
+		}
+		if errors.Is(err, ErrMailClientInvalid) {
+			result.Gone, err = messages, nil
+		}
+		if err != nil {
+			return
+		}
+		cache.settleMessages(reads, result.Gone, result.Revision)
+	}
 }
 
 // A send through the receiver (MailClient.Send): see the file header's send row.
@@ -868,8 +912,8 @@ func (self *MailClient) WatchRemoteChanges(ctx context.Context, wake func()) {
 	}
 }
 
-// One ask of the receiver's changes: its revision, the cache's views dropped where it moved since the last ask. False
-// with a local place or the receiver away.
+// One ask of the receiver's changes: its revision, the cache settled with it (askRemoteChanges). False with a local place
+// or the receiver away.
 func (self *MailClient) pollRemoteChanges(ctx context.Context) (uint64, bool) {
 	revision, _, remote, err := self.askRemoteChanges(ctx)
 	if err != nil || !remote {
@@ -879,8 +923,9 @@ func (self *MailClient) pollRemoteChanges(ctx context.Context) (uint64, bool) {
 }
 
 // One ask of the receiver's changes, which the poll and the paired wake (MailClient.WakeRemote) share: its revision,
-// and whether it moved since the client's last ask, the cache's views then dropped; a client's first ask has nothing
-// to compare and reads unmoved. remote false, nothing asked, with a local place; the place's or the call's error,
+// and whether it moved since the client's last ask; a client's first ask has nothing to compare and reads unmoved. The
+// cache is settled with the revision either way: the views read at another one go, those of an earlier process among
+// them, and so does each kept message the receiver no longer holds as it was read. remote false, nothing asked, with a local place; the place's or the call's error,
 // *MailOnReceiverError or *EvsHolderOfflineError among them, as remoteFor and the call answer it.
 func (self *MailClient) askRemoteChanges(ctx context.Context) (revision uint64, moved bool, remote bool, err error) {
 	call, err := self.remoteFor(ctx)
@@ -899,10 +944,9 @@ func (self *MailClient) askRemoteChanges(ctx context.Context) (revision uint64, 
 	moved = state.revisionSeen && state.revision != revision
 	state.revision, state.revisionSeen = revision, true
 	state.stateLock.Unlock()
-	if moved {
-		if cache := self.remoteCache(); cache != nil {
-			cache.DropViews()
-		}
+	if cache := self.remoteCache(); cache != nil {
+		cache.settleViews(revision)
+		call.settleMessages(ctx, cache, revision)
 	}
 	return revision, moved, true, nil
 }

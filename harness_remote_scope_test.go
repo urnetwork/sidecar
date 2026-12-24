@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -46,7 +47,7 @@ func TestHarnessRemoteChildScope(t *testing.T) {
 
 // Removing a created file is not an operation offered by a measured container.
 func TestHarnessContainerKeepsVerifiedSlicesSeparate(t *testing.T) {
-	workspace := &harnessWorkspace{}
+	workspace := &harnessWorkspace{pathLocks: map[string]*sync.Mutex{}}
 	workspace.names.enclave = true
 	a := &harnessAgent{workspace: workspace}
 	if err := a.keepLater(map[string][]byte{"a.txt": []byte("one")}); err == nil || !strings.Contains(err.Error(), "cannot undo") {

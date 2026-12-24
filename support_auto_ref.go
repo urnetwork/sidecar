@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sync"
 )
 
 // K_auto's HKDF info, beside K_label's own.
@@ -42,7 +43,9 @@ const (
 )
 
 // A reference as the service takes it.
-var supportAgentRefPattern = regexp.MustCompile(`^a_[0-9a-f]{32}$`)
+var supportAgentRefPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^a_[0-9a-f]{32}$`)
+})
 
 // No K_auto: the config repo's key is not held, or the key given is another repo's.
 var ErrSupportAgentRefKey = errors.New("support: no key for an automatic report's sender")

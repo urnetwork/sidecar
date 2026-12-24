@@ -184,6 +184,8 @@ type testSessionHold struct {
 	selection uint64
 	status    *SessionStoreStatus
 	statusErr error
+	// closed as a status read begins that no holder answers; nil where they answer
+	unanswered chan struct{}
 	// a hosted store's limit, -1 for none, and what the network holds of it
 	limit  int64
 	stored int64
@@ -203,9 +205,14 @@ func newTestSessionHoldOn(t *testing.T, world *testRecordBodyWorld, store Sideca
 	caps, err := NewSessionCaps(&SessionCapsArgs{Record: self.record, Settings: self.settings, Clock: self.clock, Sources: &SessionCapSources{
 		StorageLimit:  func(context.Context) (int64, error) { return self.limit, nil },
 		NetworkStored: func(context.Context) (int64, bool, error) { return self.stored, true, nil },
-		StoreStatus: func(context.Context) (*SessionStoreStatus, error) {
+		StoreStatus: func(ctx context.Context) (*SessionStoreStatus, error) {
 			if self.mode == StorageModeHosted {
 				return nil, nil
+			}
+			if self.unanswered != nil {
+				close(self.unanswered)
+				<-ctx.Done()
+				return nil, ctx.Err()
 			}
 			if self.statusErr != nil {
 				return nil, self.statusErr
@@ -359,16 +366,39 @@ func TestSessionHoldIsCheckedAsTheStoreChangesUnderAnOpenTab(t *testing.T) {
 		t.Fatalf("%d bodies left after the move's check", left)
 	}
 	hold.clock.next(t, "with the plan's storage read", hold.settings.CapCheckInterval)
+}
 
-	// a store that changes while a check runs is read by the one that check arms
-	hold.mode, hold.selection = StorageModeNetwork, 3
-	hold.component.stateLock.Lock()
-	hold.component.ticking = true
-	hold.component.stateLock.Unlock()
-	hold.component.storeChanged(hold.clock, hold.settings)
-	hold.clock.next(t, "while a check runs", hold.settings.CapCheckInterval).fire()
-	hold.clock.next(t, "after that check", hold.settings.CapCheckInterval)
-	if !hold.component.caps.read() {
-		t.Fatal("the store after that check is not read")
+// She opens ur.io right after the move, while the browser still names the NAS's store: its first check asks a holder that
+// answers no more, which a request waits RequestTimeout for. As the store changes that check ends, and the next reads the
+// new store HolderCheckDelay later, so that the words an earlier tab held back leave.
+func TestSessionHoldEndsACheckOfTheStoreThatWasLeft(t *testing.T) {
+	world, store := newTestRecordBodyWorld(), testRecordStore(t)
+	closed := newTestSessionHoldOn(t, world, store)
+	closed.statusErr = errors.New("the holder starts")
+	closed.arm()
+	if left := closed.say(t, "asked"); left != 0 {
+		t.Fatalf("%d bodies left for a store nobody has read", left)
+	}
+
+	next := newTestSessionHoldOn(t, world, store)
+	next.unanswered = make(chan struct{})
+	next.arm()
+	check := next.clock.next(t, "in the next tab", next.settings.HolderCheckDelay)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		check.fire()
+	}()
+	<-next.unanswered
+	next.mode, next.selection = StorageModeHosted, 2
+	next.component.storeChanged(next.clock, next.settings)
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the check of the store that was left goes on after the change")
+	}
+	next.clock.next(t, "after the change", next.settings.HolderCheckDelay).fire()
+	if left := next.left(t); left != 1 {
+		t.Fatalf("%d bodies left once the new store is read", left)
 	}
 }

@@ -36,6 +36,7 @@ type evsForkAlarms struct {
 	raised    map[evsForkPin]map[evsForkHead]bool
 }
 
+// No fork alarmed yet.
 func newEvsForkAlarms() *evsForkAlarms {
 	return &evsForkAlarms{raised: map[evsForkPin]map[evsForkHead]bool{}}
 }

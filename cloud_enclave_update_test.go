@@ -452,30 +452,87 @@ func TestCloudEnclaveUpdateDeniedDeletesAnEarlierTrysVmUnderTheSignIn(t *testing
 	}
 }
 
-// Deleting a stack whose update is under way takes both its VMs, once neither incarnation is admitted.
+// Deleting a stack whose update is under way ends each incarnation that stands and takes both VMs and the record, in the
+// person's one act: Stop refuses such an enclave, and no list of devices shows it to revoke. So it goes while the update
+// waits for its admission, on a device that did not make the stack and so cannot go on with the update, and once the
+// first VM is given up, when the update cannot be left any more.
 func TestCloudEnclaveDeleteDuringAnUpdateTakesBothVms(t *testing.T) {
-	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
-	t.Cleanup(world.admit.sidecar.InstallAuthority(&testCloudEnclaveAdmissions{
-		testCloudEnclaveAuthority: &testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: world.admit.net},
-	}))
-	first := world.finished(t, CloudKindAgentsEnclave)
-	world.releaseImage()
-	world.adapter.signIn()
-	world.enrollNext(t, "second")
-	if updated, err := world.currentWizard().Update(t.Context(), first.StackId); err != nil || updated.Pending != "admission" {
-		t.Fatalf("the update: %+v, %v", updated, err)
-	}
-	if err := world.currentWizard().Delete(t.Context(), first.StackId, false); CloudErrorCode(err) != CloudCodeRevokeFirst {
-		t.Fatalf("the stack of an admitted enclave was deleted: %v", err)
-	}
-	world.admit.net.mustPost(world.admit.device, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
-		Header: world.admit.net.header(), SidecarId: first.SidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
-	})
-	if err := world.currentWizard().Delete(t.Context(), first.StackId, false); err != nil {
-		t.Fatal(err)
-	}
-	if world.adapter.count("delete_vm") != 1 || world.adapter.count("delete") != 1 || len(world.adapter.stacks)+len(world.adapter.nextVms) != 0 {
-		t.Fatalf("left after the delete: %d stacks, %d next VMs", len(world.adapter.stacks), len(world.adapter.nextVms))
+	for _, c := range []struct {
+		name        string
+		otherDevice bool
+		taken       bool
+	}{
+		{name: "waiting for its admission"},
+		{name: "on another device", otherDevice: true},
+		{name: "with the first VM given up", taken: true},
+	} {
+		world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+		t.Cleanup(world.admit.sidecar.InstallAuthority(&testCloudEnclaveAdmissions{
+			testCloudEnclaveAuthority: &testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: world.admit.net},
+		}))
+		first := world.finished(t, CloudKindAgentsEnclave)
+		world.releaseImage()
+		posted := len(world.posted(t))
+		world.adapter.signIn()
+		world.enrollNext(t, "second")
+		stands := []Id{*first.SidecarId}
+		if updated, err := world.currentWizard().Update(t.Context(), first.StackId); err != nil || updated.Pending != "admission" {
+			t.Fatalf("%s: the update: %+v, %v", c.name, updated, err)
+		}
+		if c.taken {
+			world.logAdmission(t, world.posted(t)[posted])
+			stands = append(stands, world.enrolled.SidecarId)
+			world.adapter.stateLock.Lock()
+			world.adapter.failOnce["move_disk"] = cloudRefusal(CloudCodeRefused, "a synthetic refusal of the move")
+			world.adapter.stateLock.Unlock()
+			cut, err := world.currentWizard().Create(t.Context(), &CloudCreateParams{StackId: &first.StackId})
+			if CloudErrorCode(err) != CloudCodeRefused || cut == nil || cut.Record.Prior == nil || !cut.Record.Prior.Taken {
+				t.Fatalf("%s: the update whose disk stayed: %+v, %v", c.name, cut, err)
+			}
+		}
+		if c.otherDevice {
+			read, err := world.stacks.Read(t.Context(), first.StackId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := cloneCloudStackRecord(read.Record)
+			record.CreatorSidecarId = NewId()
+			if _, err := world.stacks.Write(t.Context(), read, record); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := world.currentWizard().Update(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeInvalid {
+				t.Fatalf("%s: the update went on: %v", c.name, err)
+			}
+		}
+		if err := world.currentWizard().Stop(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeConflict {
+			t.Fatalf("%s: the stop: %v", c.name, err)
+		}
+		posted = len(world.posted(t))
+		if err := world.currentWizard().Delete(t.Context(), first.StackId, false); err != nil {
+			t.Fatalf("%s: the delete: %v", c.name, err)
+		}
+		revoked := []Id{}
+		for _, signed := range world.posted(t)[posted:] {
+			if bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_REVOKE {
+				continue
+			}
+			revoke := &bridge.SidecarRevoke{}
+			postedBody(t, signed, revoke)
+			sidecarId, err := IdFromBytes(revoke.GetSidecarId())
+			if err != nil {
+				t.Fatal(err)
+			}
+			revoked = append(revoked, sidecarId)
+		}
+		if len(revoked) != len(stands) || slices.ContainsFunc(stands, func(sidecarId Id) bool { return !slices.Contains(revoked, sidecarId) }) {
+			t.Fatalf("%s: revoked %v of %v", c.name, revoked, stands)
+		}
+		if world.adapter.count("delete_vm") != 1 || world.adapter.count("delete") != 1 || len(world.adapter.stacks)+len(world.adapter.nextVms) != 0 {
+			t.Fatalf("%s: left after the delete: %d stacks, %d next VMs", c.name, len(world.adapter.stacks), len(world.adapter.nextVms))
+		}
+		if _, err := world.currentWizard().Status(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeUnknownStack {
+			t.Fatalf("%s: the deleted stack's record: %v", c.name, err)
+		}
 	}
 }
 

@@ -57,6 +57,7 @@ type evsReadResume struct {
 	resumed bool
 }
 
+// The read of request before its first answer: one piece for each range, none of whose bytes came.
 func newEvsReadResume(client *EvsClient, request *protocol.EvsReadRequest, budget *BlobBudget) *evsReadResume {
 	resume := &evsReadResume{client: client, request: request, budget: budget, missing: map[string]bool{}}
 	for _, readRange := range request.GetRanges() {

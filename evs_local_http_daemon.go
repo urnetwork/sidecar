@@ -8,6 +8,9 @@
 //	where     every interface unless --listen narrows it: plaintext on loopback, TLS elsewhere on the device's
 //	          certificate for the address the client reached, never a name the client chose, so a LAN host cannot make
 //	          the daemon mint a leaf per hello
+//	tls       TLS 1.3 on X25519MLKEM768 alone, as git's ssh front takes no older exchange (owner decision 821): git
+//	          runs on whatever TLS library its system has, and one without ML-KEM, macOS's for one, ends at the
+//	          handshake. ur mount says so and names ssh
 //	pin       Fingerprint is the certificate's key, the same on every address and across a renewal, which ur mount
 //	          prints for a client's http.pinnedPubkey
 //	ends      with the daemon; a network's mounts leave with its evs client
@@ -71,7 +74,7 @@ func (self *DaemonGitHttp) Serve(running *Sidecar, mounts *EvsMounts) (*DaemonLo
 	}
 	listener, err := self.daemon.LocalListen(&DaemonLocalListenArgs{
 		Service: DaemonLocalGitHttp,
-		Tls:     &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: self.certificate},
+		Tls:     self.tlsConfig(),
 	})
 	if err != nil {
 		return nil, err
@@ -158,6 +161,15 @@ func daemonGitHttpOwnAddress(address netip.Addr) bool {
 func (self *DaemonGitHttp) find(repoId Id) (*EvsMounts, *EvsLocalRepo, bool) {
 	network, mount, ok := self.mountOf(repoId)
 	return network.mounts, mount, ok
+}
+
+// What a connection off loopback has to speak: see the file header.
+func (self *DaemonGitHttp) tlsConfig() *tls.Config {
+	return &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		GetCertificate:   self.certificate,
+	}
 }
 
 // The certificate off loopback, for the local address the client reached.

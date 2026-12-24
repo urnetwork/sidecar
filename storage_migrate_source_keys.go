@@ -122,6 +122,9 @@ func (self *storageMigrationSourceKeys) copyRepo(ctx context.Context, repoId Id)
 	if err != nil || pins == nil || pins.groupId == (Id{}) || pins.generation == 0 {
 		return err
 	}
+	if err := self.copyRewrap(repoId); err != nil {
+		return err
+	}
 	copied, err := storageMigrationHeldPins(self.scoped, repoId)
 	if err != nil {
 		return err
@@ -159,6 +162,19 @@ func (self *storageMigrationSourceKeys) copyRepo(ctx context.Context, repoId Id)
 	}
 	moved.groupId, moved.generation, moved.commitment = pins.groupId, pins.generation, bytes.Clone(pins.commitment)
 	return self.scoped.Put(gkmRepoRecordName(repoId, "pins"), moved.encode())
+}
+
+// The wrap of the repo's key that the device's own client sent to its member's binding (gkmRewrapRecordName): it may stand where
+// the migration's would go.
+func (self *storageMigrationSourceKeys) copyRewrap(repoId Id) error {
+	rewrap, err := self.held.Get(gkmRewrapRecordName(repoId))
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return self.scoped.Put(gkmRewrapRecordName(repoId), rewrap)
 }
 
 // The generations up to top that this device holds and the copy does not, in one keychain write: each is a statement

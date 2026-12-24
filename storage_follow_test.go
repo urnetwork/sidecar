@@ -33,6 +33,8 @@ type storageFollowTestStore struct {
 	stateLock sync.Mutex
 	// a repo's or group's path by what the store says of it: 0 serves it, else a refusal
 	refuses map[string]protocol.EvsRefusalCode
+	// what answers a gkm route, nil for no gkm
+	gkm http.HandlerFunc
 	// the paths that are not named are not there
 	name       string
 	calls      []string
@@ -76,6 +78,10 @@ func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *ht
 	self.calls = append(self.calls, request.Method+" "+request.URL.Path)
 	self.bodies = append(self.bodies, string(body))
 	self.headers = append(self.headers, request.Header.Clone())
+	if self.gkm != nil && strings.HasPrefix(request.URL.Path, "/gkm/") {
+		self.gkm(w, request)
+		return
+	}
 	for path, code := range self.refuses {
 		if !strings.Contains(request.URL.Path, path) {
 			continue
@@ -110,6 +116,9 @@ type storageFollowTestWorld struct {
 	left   *storageFollowTestStore
 	hosted *storageFollowTestStore
 	client *http.Client
+	// the device's gkm client, and whether the hosted evs serves a repo, with its error
+	keys   *GkmApi
+	serves map[Id]error
 
 	stateLock sync.Mutex
 	// the marks the holder listens under
@@ -150,7 +159,51 @@ func newStorageFollowTestWorld(t *testing.T) *storageFollowTestWorld {
 	}
 	followedStoreHandle(world.device, handle)
 	world.client = &http.Client{Transport: handle.evs.Transport}
+	world.serves = map[Id]error{}
+	handle.gkm.Transport.(*storageFollowTransport).serves = func(_ *Sidecar, _ context.Context, repoId Id) (bool, error) {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		err, says := world.serves[repoId]
+		return says && err == nil, err
+	}
+	keys, err := NewGkmApi(&GkmApiArgs{GkmUrl: handle.gkm.Url, Transport: handle.gkm.Transport, ServiceToken: newGkmTestTokens().serviceToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.keys = keys
 	return world
+}
+
+// What the hosted evs says of repoId from now on: that it serves it, or err.
+func (self *storageFollowTestWorld) serve(repoId Id, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.serves[repoId] = err
+}
+
+// A gkm's answers for repoId and its group as a real one gives them: name in each statement it has, 403 for a group whose
+// repo it does not hold or has no form of, 404 for such a repo, and 409 with the winner for an epoch that another made.
+func storageFollowTestGkm(name string, repoId Id, groupId Id, placed *bool, formed *bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, request *http.Request) {
+		reply := func(message proto.Message) {
+			body, _ := proto.Marshal(message)
+			w.Write(body)
+		}
+		signed := []*bridge.Signed{{Body: []byte(name)}}
+		switch rest, ofGroup := strings.CutPrefix(request.URL.Path, "/gkm/groups/"+gkmUrlId(groupId)); {
+		case ofGroup && !(*placed && *formed):
+			w.WriteHeader(http.StatusForbidden)
+		case ofGroup && request.Method == http.MethodGet:
+			reply(&protocol.GkmGenerationsReply{Generations: signed})
+		case ofGroup && strings.HasPrefix(rest, "/epochs/"):
+			w.WriteHeader(http.StatusConflict)
+			io.WriteString(w, name+"'s winner")
+		case !*placed || request.URL.Path != "/gkm/repos/"+gkmUrlId(repoId)+"/forms":
+			w.WriteHeader(http.StatusNotFound)
+		case *formed:
+			reply(&protocol.GkmFormsReply{Forms: signed})
+		}
+	}
 }
 
 // One call as an evs or gkm client makes it, and its answer.
@@ -187,11 +240,9 @@ func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
 	world := newStorageFollowTestWorld(t)
 	moved, waiting := "/evs/v1/repos/"+evsUrlId(NewId()), "/evs/v1/repos/"+evsUrlId(NewId())
-	group := "/gkm/groups/" + evsUrlId(NewId())
 	world.hosted.set(moved, served)
 	world.left.set(moved, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
 	world.left.set(waiting, served)
-	world.left.set(group, served)
 
 	// what moved is the hosted store's alone
 	if status, answer, err := world.call(t, http.MethodGet, moved+"/refs", ""); err != nil || status != http.StatusOK || answer != "hosted" {
@@ -202,8 +253,8 @@ func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 	}
 	world.hosted.took()
 
-	// what has not is the holder's, for a read, a write and a key group
-	for _, path := range []string{waiting + "/refs", waiting + "/push", group + "/state"} {
+	// what has not is the holder's, for a read and a write
+	for _, path := range []string{waiting + "/refs", waiting + "/push"} {
 		if status, answer, err := world.call(t, http.MethodPost, path, "what is sent"); err != nil || status != http.StatusOK || answer != "left" {
 			t.Fatalf("%s before its move: %d %q, %v", path, status, answer, err)
 		}
@@ -215,7 +266,7 @@ func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 		}
 	}
 	world.left.stateLock.Unlock()
-	if calls := world.hosted.took(); len(calls) != 2 {
+	if calls := world.hosted.took(); len(calls) != 1 {
 		t.Fatalf("the hosted store was asked again for what the holder answered: %v", calls)
 	}
 
@@ -265,6 +316,78 @@ func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 	}
 }
 
+// A key group is read and written where its repo is: at the old holder until the hosted evs serves the repo, whether that
+// repo is not there yet or is arriving, and at the hosted store from then on. The gkms' own answers do not tell: the hosted
+// one refuses the group of a repo it does not hold as it refuses any other, and has no form of one that is arriving.
+func TestStorageFollowSendsAKeyGroupsCallsWhereItsRepoIs(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	repoId, groupId := NewId(), NewId()
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleAdmin}})
+	yes, placed, formed := true, false, false
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, groupId, &placed, &formed)
+	world.left.gkm = storageFollowTestGkm("left", repoId, groupId, &yes, &yes)
+	answers := func(step string, want string) {
+		t.Helper()
+		generations, err := world.keys.Generations(t.Context(), repoId, groupId, 0)
+		if err != nil || len(generations.GetGenerations()) != 1 || string(generations.GetGenerations()[0].GetBody()) != want {
+			t.Fatalf("%s the group's generations are %v, %v", step, generations, err)
+		}
+		form, err := world.keys.LatestGroupForm(t.Context(), repoId)
+		if err != nil || string(form.GetBody()) != want {
+			t.Fatalf("%s the repo's form is %v, %v", step, form, err)
+		}
+		err = world.keys.CommitEpoch(t.Context(), repoId, groupId, 1, &protocol.GkmEpochRequest{})
+		if lost, ok := GkmErrorOf(err); !ok || lost.Status != http.StatusConflict || string(lost.Winner) != want+"'s winner" {
+			t.Fatalf("%s a commit that lost its epoch: %v", step, err)
+		}
+	}
+	answers("before the repo's move", "left")
+	placed = true
+	answers("while the repo arrives", "left")
+	world.left.stateLock.Lock()
+	for i, header := range world.left.headers {
+		if header.Get("Authorization") != "" || header.Get("DPoP") != "" {
+			t.Errorf("the old holder's call %d, %s: %v", i, world.left.calls[i], header)
+		}
+	}
+	world.left.stateLock.Unlock()
+	if calls := world.hosted.took(); len(calls) != 0 {
+		t.Fatalf("the hosted store was asked for the keys of a repo it does not hold: %v", calls)
+	}
+
+	// the holder goes on answering a read after it freed the repo, and is not asked any more
+	formed = true
+	world.serve(repoId, nil)
+	world.left.took()
+	answers("after the repo's move", "hosted")
+	if calls := world.left.took(); len(calls) != 0 {
+		t.Fatalf("the old holder was asked for the keys of a repo that moved: %v", calls)
+	}
+
+	// a repo made since, whose first keys are still on their way, is the hosted store's alone
+	freshId, freshGroupId := NewId(), NewId()
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: freshId, Role: GkmScopeRoleAdmin}})
+	world.hosted.gkm = storageFollowTestGkm("hosted", freshId, freshGroupId, &yes, &yes)
+	generations, err := world.keys.Generations(t.Context(), freshId, freshGroupId, 0)
+	if err != nil || len(generations.GetGenerations()) != 1 || string(generations.GetGenerations()[0].GetBody()) != "hosted" {
+		t.Fatalf("a repo made since has the generations %v, %v", generations, err)
+	}
+
+	// where evs does not say, a refusal of the hosted gkm's stands, and a repo that is not there is asked of the holder
+	deniedId := NewId()
+	world.serve(deniedId, errors.New("no right to read there"))
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: deniedId, Role: GkmScopeRoleAdmin}})
+	no := false
+	world.hosted.gkm = storageFollowTestGkm("hosted", deniedId, groupId, &no, &no)
+	world.left.gkm = storageFollowTestGkm("left", deniedId, groupId, &yes, &yes)
+	if _, err := world.keys.Generations(t.Context(), deniedId, groupId, 0); !IsGkmStatus(err, http.StatusForbidden) {
+		t.Fatalf("a group the hosted store refuses: %v", err)
+	}
+	if form, err := world.keys.LatestGroupForm(t.Context(), deniedId); err != nil || string(form.GetBody()) != "left" {
+		t.Fatalf("a repo that is not there: %v, %v", form, err)
+	}
+}
+
 func TestStorageFollowSaysThatAnUnmovedReposHolderIsAway(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	network := newTestConfigNet(t)
@@ -278,6 +401,13 @@ func TestStorageFollowSaysThatAnUnmovedReposHolderIsAway(t *testing.T) {
 	var offline *EvsHolderOfflineError
 	if !errors.As(err, &offline) || offline.HolderId != world.holder.holderId {
 		t.Fatalf("a repo whose holder is away: %v", err)
+	}
+	// its keys cannot be reached either, which seals from the keychain and is no refusal
+	no := false
+	world.hosted.gkm = storageFollowTestGkm("hosted", named, named, &no, &no)
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: named, Role: GkmScopeRoleWrite}})
+	if _, err := world.keys.Generations(t.Context(), named, named, 0); !errors.As(err, &offline) || !gkmUnreachable(t.Context(), err) {
+		t.Fatalf("a key group whose holder is away: %v", err)
 	}
 	// one the network's log does not name is not there, whoever is away
 	status, _, err := world.call(t, http.MethodGet, "/evs/v1/repos/"+evsUrlId(NewId())+"/refs", "")

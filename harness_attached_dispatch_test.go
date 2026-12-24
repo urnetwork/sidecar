@@ -395,7 +395,7 @@ func TestAttachedStartLandedUndelivered(t *testing.T) {
 		// the host's next pass
 		d.host.Next(t.Context(), d.relay, "session", "hook", false)
 		d.host.pollNewSessions(t.Context(), d.session)
-		if card := d.card(t); card.State != "stopped" || card.Stopped != "failed" || card.Result != "" {
+		if card := d.card(t); !card.finished() || card.Stopped != "failed" || card.Result != "" {
 			t.Fatalf("%s: the undelivered run reads %+v", lost, card)
 		}
 		if waiting, err := d.local.agents.outboxList(); err != nil || len(waiting) != 0 || len(d.session.tasks) != 0 || len(d.host.ended) != 0 {

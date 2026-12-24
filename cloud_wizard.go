@@ -30,7 +30,8 @@
 // No call reaches the compute balance, a reserve or gamma (D-BAL-16): the wizard holds no compute client, and the
 // person's cloud bills the stack. Delete refuses CLOUD_HOLDS_STORE while the VM's sidecar holds the network's store,
 // unless the person confirmed deleting it, and CLOUD_REVOKE_FIRST while the VM's sidecar is still admitted: the
-// device's revocation, which ends what the sidecar could reach, runs before the VM and its disk are deleted. Share
+// device's revocation, which ends what the sidecar could reach, runs before the VM and its disk are deleted. An enclave
+// that Stop refuses, as the store's holder or amid an image update, Delete revokes itself. Share
 // refuses CLOUD_NOT_SHARED: v1 shares no credential between devices (QD-1670), each device signs in itself.
 
 package sidecar
@@ -111,6 +112,10 @@ type CloudWizard struct {
 	stateLock sync.Mutex
 	// Progress between the confirmed call and status reads, never a second inventory.
 	creates map[Id]cloudCreateProgress
+	// The stack of the create that holds the gate, nil for none, and the stacks a delete runs on: never the same one
+	// (claimDelete).
+	creating *Id
+	deletes  map[Id]bool
 	// the setup sign-ins open, by id
 	signIns map[Id]*CloudSignInStart
 	// the enclave creates' verified passes, admissions and sealed settings, by stack (cloud_enclave_create.go)
@@ -151,7 +156,7 @@ func newCloudWizard(args *CloudWizardArgs, network cloudWizardNetwork) (*CloudWi
 	}
 	return &CloudWizard{
 		args: &copied, settings: settings, network: network, createGate: make(chan struct{}, 1),
-		creates: map[Id]cloudCreateProgress{}, signIns: map[Id]*CloudSignInStart{}, enclaveRuns: map[Id]*cloudEnclaveRun{},
+		creates: map[Id]cloudCreateProgress{}, deletes: map[Id]bool{}, signIns: map[Id]*CloudSignInStart{}, enclaveRuns: map[Id]*cloudEnclaveRun{},
 		enclaveDisclosure: func(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) {
 			check, err := copied.Sidecar.ComputeDisclosureCheck()
 			if err != nil {
@@ -710,7 +715,7 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 	}
 	var found *CloudStackResources
 	if err := self.try(ctx, func() error {
-		found, err = self.adapter.FindStack(ctx, record.StackId)
+		found, err = findCloudStack(ctx, self.adapter, record)
 		return err
 	}); err != nil {
 		return "", err
@@ -726,8 +731,20 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 			Cloud: record.Cloud, Kind: record.Kind, Shape: record.Shape, Region: record.Region,
 			MachineType: record.MachineType, DataDiskGiB: record.DataDiskGiB,
 		}
+		if picker, ok := self.adapter.(CloudAccountAdapter); ok {
+			// known before the cloud is asked for anything, or a create that stops half way leaves a disk that bills in an
+			// account nothing names
+			if record.Account == "" {
+				if record.Account, err = picker.CreateAccount(record.StackId); err != nil {
+					return "", err
+				}
+			}
+			if err := self.persist(ctx, record); err != nil {
+				return "", err
+			}
+		}
 		args := &CloudCreateArgs{
-			StackId: record.StackId, Plan: plan, Invite: self.invite.text, Identity: identity,
+			StackId: record.StackId, Plan: plan, Account: record.Account, Invite: self.invite.text, Identity: identity,
 			Bootstrap: bytes.Clone(record.Bootstrap), Nonce: bytes.Clone(record.Nonce),
 		}
 		if creator, ok := self.adapter.(CloudConsoleCreator); ok {
@@ -754,11 +771,19 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 		(cloudEnclaveKind(record.Kind) && found.Region != record.Region) {
 		return "", fmt.Errorf("%w: the adapter answered another stack", ErrCloud)
 	}
-	record.Resources = found
+	record.Resources, record.Account = found, ""
 	if !slices.ContainsFunc(record.Devices, func(device CloudStackDevice) bool { return device.SidecarId == selfId }) {
 		record.Devices = append(record.Devices, CloudStackDevice{SidecarId: selfId, CertificateSha256: identity.CertificateSha256})
 	}
 	return "", nil
+}
+
+// The stack as its cloud finds it, in the account its create went to where the record names one.
+func findCloudStack(ctx context.Context, adapter CloudAdapter, record *CloudStackRecord) (*CloudStackResources, error) {
+	if picker, ok := adapter.(CloudAccountAdapter); ok && record.Account != "" {
+		return picker.FindStackIn(ctx, record.StackId, record.Account)
+	}
+	return adapter.FindStack(ctx, record.StackId)
 }
 
 // Reads the serial console until its boot line, replacing a lapsed invite once where the adapter can.
@@ -1012,8 +1037,14 @@ func (self *CloudWizard) Resize(ctx context.Context, stackId Id, shape string, d
 }
 
 // Deletes the stack (the file's comment): the store's holder only on the person's confirmation, the VM's sidecar
-// revoked first, then the VM and its disk, then this device's key, CA and credential for it, then its record.
+// revoked first, then the VM and its disk, then this device's key, CA and credential for it, then its record. Refused
+// while a create, restart or image update of the stack runs here, and none begins meanwhile (claimDelete).
 func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore bool) error {
+	end, err := self.claimDelete(stackId)
+	if err != nil {
+		return err
+	}
+	defer end()
 	read, adapter, err := self.readStack(ctx, stackId)
 	if err != nil {
 		return err
@@ -1033,9 +1064,9 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 	}
 	if stands, err := self.stillStands(record); err != nil {
 		return err
-	} else if stands && holds && self.enclaveSteps(record) {
-		// Stop keeps a store's holder running and no screen of devices lists an enclave, so the person's word that the
-		// store goes too is what ends it
+	} else if stands && (holds || record.updating()) && self.enclaveSteps(record) {
+		// Stop refuses a store's holder and an enclave whose image update is under way, and no screen of devices lists an
+		// enclave, so the person's delete, with their word that a store goes too, is what ends it
 		if err := self.end(ctx, record); err != nil {
 			return err
 		}
@@ -1045,7 +1076,7 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 	resources := record.Resources
 	if resources == nil {
 		// a create that made the stack before its record kept it
-		if resources, err = adapter.FindStack(ctx, stackId); err != nil {
+		if resources, err = findCloudStack(ctx, adapter, record); err != nil {
 			return err
 		}
 	}
@@ -1062,7 +1093,7 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 			return err
 		}
 	} else if partial, ok := adapter.(CloudPartialStackDeleter); ok {
-		if err := partial.DeletePartialStack(ctx, stackId, record.Region); err != nil {
+		if err := partial.DeletePartialStack(ctx, stackId, record.Account, record.Region); err != nil {
 			return err
 		}
 	}
@@ -1127,6 +1158,9 @@ func (self *CloudWizard) signInScope(ctx context.Context, stackId Id) (*cloudSig
 		scope.account = resources.Account
 	} else if sidecarId != record.CreatorSidecarId || cloudStepIndex(CloudStepInvite) < cloudStepIndex(record.Step) {
 		return nil, nil, cloudRefusal(CloudCodeInvalid, "only the creator signs in before the stack is made")
+	} else {
+		// a create that began in an account is gone on with, or deleted, there alone
+		scope.account, scope.stopped = record.Account, record.Account != ""
 	}
 	return scope, record, nil
 }

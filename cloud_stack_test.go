@@ -83,4 +83,23 @@ func TestCloudStackRecordRefusesWhatItDoesNotKnow(t *testing.T) {
 	if _, err := parseCloudStackRecord(data, NewId(), settings); !errors.Is(err, ErrCloudStackUnreadable) {
 		t.Fatalf("another stack's record: %v", err)
 	}
+	// the account of a create under way is a project, and the resources name it once there are any
+	for _, c := range []struct {
+		account string
+		made    bool
+		reads   bool
+	}{
+		{account: "synthetic-project", reads: true},
+		{account: "synthetic-project", made: true},
+		{account: "Not a project"},
+	} {
+		record := testCloudStackRecord(stackId, testConfigId("a device"))
+		record.Account, record.Resources = c.account, nil
+		if c.made {
+			record.Resources = &CloudStackResources{StackId: stackId, Cloud: record.Cloud, Account: c.account, Region: record.Region}
+		}
+		if err := record.check(stackId, settings); (err == nil) != c.reads {
+			t.Errorf("account %q, made %t: %v", c.account, c.made, err)
+		}
+	}
 }

@@ -185,9 +185,6 @@ func TestLogoutInboxesNamesTheKeysNobodyElseHolds(t *testing.T) {
 	adminInbox := net.inbox(admin, "the admin inbox", protocol.RepoInbox_REPO_INBOX_ADMIN)
 	alone := net.inbox(admin, "a group of one", protocol.RepoInbox_REPO_INBOX_GROUP)
 	sidecar, _, _, _ := newTestMemberRemoveSidecar(t, net)
-	if sidecar.ctx == nil {
-		sidecar.ctx = t.Context()
-	}
 	handedOn := []Id{}
 	taken := false
 	sidecar.revokePlans.inboxKeyHandOn = func(ctx context.Context, repoId Id) (bool, error) {
@@ -225,15 +222,11 @@ func TestLogoutInboxesNamesTheKeysNobodyElseHolds(t *testing.T) {
 // lose their keys once it lands: the group only the removed member reads, and the admin inbox while its key has not
 // reached the cosigner. It is shown and holds nothing, and what the cosign signs is the same.
 func TestMemberProposalsNameTheInboxesTheyMayLose(t *testing.T) {
-	team := newTestConfigTeam(t)
-	adminInbox := team.inbox(team.owner, "the admin inbox", protocol.RepoInbox_REPO_INBOX_ADMIN)
-	ownGroup := team.inbox(team.adminC, "the leaving admin's own group", protocol.RepoInbox_REPO_INBOX_GROUP)
-	leaving := team.adminC.memberId
-	cosigner, _, _ := newTestMemberRoleSidecar(t, team.testConfigNet, team.adminB)
-	var keyErr error
-	cosigner.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error { return keyErr }
-	read := func() map[Id]string {
+	// what the second admin's device reads of the one change the owner proposed
+	read := func(team *testConfigTeam, keyErr error) map[Id]string {
 		t.Helper()
+		cosigner, _, _ := newTestMemberRoleSidecar(t, team.testConfigNet, team.adminB)
+		cosigner.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error { return keyErr }
 		open, err := cosigner.MemberProposals()
 		if err != nil {
 			t.Fatal(err)
@@ -249,27 +242,29 @@ func TestMemberProposalsNameTheInboxesTheyMayLose(t *testing.T) {
 		return inboxes
 	}
 
-	verdict, demotion := team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT,
-		&protocol.MemberAdmit{Header: team.header(), MemberId: leaving.Bytes(), Role: testRoleMember})
+	team := newTestConfigTeam(t)
+	adminInbox := team.inbox(team.owner, "the admin inbox", protocol.RepoInbox_REPO_INBOX_ADMIN)
+	verdict, _ := team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT,
+		&protocol.MemberAdmit{Header: team.header(), MemberId: team.adminC.memberId.Bytes(), Role: testRoleMember})
 	if verdict.Refusal != nil {
 		t.Fatal(verdict.Refusal)
 	}
-	if inboxes := read(); len(inboxes) != 0 {
+	if inboxes := read(team, nil); len(inboxes) != 0 {
 		t.Errorf("a role taken away with the key here: %v", inboxes)
 	}
-	keyErr = ErrGkmUnavailable
-	if inboxes := read(); len(inboxes) != 1 || inboxes[adminInbox] != InboxKeysWaiting {
+	if inboxes := read(team, ErrGkmUnavailable); len(inboxes) != 1 || inboxes[adminInbox] != InboxKeysWaiting {
 		t.Errorf("a role taken away before the key came: %v", inboxes)
 	}
-	if verdict := team.cosign(team.adminB, demotion); verdict.Refusal != nil {
-		t.Fatal(verdict.Refusal)
-	}
 
-	verdict, _ = team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: team.header(), MemberId: leaving.Bytes()})
+	team = newTestConfigTeam(t)
+	team.inbox(team.owner, "the admin inbox", protocol.RepoInbox_REPO_INBOX_ADMIN)
+	ownGroup := team.inbox(team.adminC, "the leaving admin's own group", protocol.RepoInbox_REPO_INBOX_GROUP)
+	verdict, _ = team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE,
+		&bridge.MemberRevoke{Header: team.header(), MemberId: team.adminC.memberId.Bytes()})
 	if verdict.Refusal != nil {
 		t.Fatal(verdict.Refusal)
 	}
-	if inboxes := read(); len(inboxes) != 1 || inboxes[ownGroup] != InboxKeysNobody {
+	if inboxes := read(team, nil); len(inboxes) != 1 || inboxes[ownGroup] != InboxKeysNobody {
 		t.Errorf("a removal of the one who reads a group's inbox alone: %v", inboxes)
 	}
 }

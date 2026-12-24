@@ -107,8 +107,8 @@ type MailViewEntry struct {
 	Flags  *MailFlags
 	// spam by the person's verdict, else by spam_score against SpamScoreThreshold.
 	Spam bool
-	// A deposit waiting in a read-only repo, a downgrade's grace's (mail_grace.go): built as ingest would write it and
-	// written nowhere yet, so it holds no flags and sits in no folder (MailWaitingViewEntries).
+	// A deposit waiting in a read-only repo, a downgrade's grace's (mail_grace.go): built as ingest would write it, its
+	// flags those ingest would set, and written nowhere yet (MailWaitingViewEntries).
 	Waiting bool
 }
 

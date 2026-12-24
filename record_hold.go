@@ -84,6 +84,7 @@ func (self *RecordHold) String() string {
 	return fmt.Sprintf("%s%s since %s: %s", self.Step.words(), of, self.Since.UTC().Format(time.RFC3339), self.Reason)
 }
 
+// What tells one hold from another: the step that waits, and the log, the zero id where the hold is not one log's.
 type recordHoldKey struct {
 	step  RecordHoldStep
 	logId Id
@@ -105,11 +106,13 @@ type recordHolds struct {
 	passSaid  bool
 }
 
-var recordHoldQuery = regexp.MustCompile(`(://[^\s"'?]*)\?[^\s"']*`)
+var recordHoldQuery = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(://[^\s"'?]*)\?[^\s"']*`)
+})
 
 // err as a hold's reason: see the file's header.
 func recordHoldReason(err error, byteCount int) string {
-	reason := strings.Join(strings.Fields(recordHoldQuery.ReplaceAllString(err.Error(), "$1")), " ")
+	reason := strings.Join(strings.Fields(recordHoldQuery().ReplaceAllString(err.Error(), "$1")), " ")
 	if len(reason) <= byteCount {
 		return reason
 	}

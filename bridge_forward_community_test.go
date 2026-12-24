@@ -303,8 +303,9 @@ func TestForwarderCommunityProTwinRefusesPagesAndFollowsApi(t *testing.T) {
 	}
 }
 
-// A store's records say its log is one the network's own devices hold only while api's last answer was its local_store
-// marker: never before api answered, on a network api serves, once api serves the log, or once it refused the client.
+// A store's records say its log is one the network's own devices hold once api marked it local_store, and go on saying so
+// whatever api answers after, a hosted log or a refusal of the client, since neither says whose log api serves then: only
+// api serving the anchored log itself ends it. Never before api answered, or on a network api serves.
 func TestAForwarderStoreIsHeldLocallyOnlyByApisMarker(t *testing.T) {
 	world := newTestForwarderWorld(t)
 	held := func(want bool, when string) {
@@ -321,14 +322,165 @@ func TestAForwarderStoreIsHeldLocallyOnlyByApisMarker(t *testing.T) {
 		mode string
 		want bool
 	}{
-		{mode: forwarderCommunityModeRefused, want: false},
+		{mode: forwarderCommunityModeRefused, want: true},
 		{mode: forwarderCommunityModeOn, want: true},
-		{mode: forwarderCommunityModeHosted, want: false},
+		{mode: forwarderCommunityModeHosted, want: true},
 	} {
 		if err := feed.setMode(answer.mode); err != nil {
 			t.Fatal(err)
 		}
 		held(answer.want, "after "+answer.mode)
+	}
+	if err := feed.anchorServed(); err != nil {
+		t.Fatal(err)
+	}
+	held(false, "once api served the anchored log")
+	if names := world.stored(forwarderCommunityModeName); len(names) != 0 {
+		t.Errorf("the store of a hosted network's log holds %v", names)
+	}
+	if err := feed.setMode(forwarderCommunityModeOn); err != nil {
+		t.Fatal(err)
+	}
+	held(true, "after a plan's end")
+
+	hosted := newTestForwarderWorld(t)
+	feed = newTestForwarderCommunity(t, hosted, hosted.api).feed
+	for _, mode := range []string{forwarderCommunityModeHosted, forwarderCommunityModeRefused} {
+		if err := feed.setMode(mode); err != nil {
+			t.Fatal(err)
+		}
+		if local, err := ForwarderStoreHeldLocally(hosted.forwardStore); err != nil || local {
+			t.Errorf("a store api never marked is held locally after %s: %t, %v", mode, local, err)
+		}
+	}
+}
+
+// api across a plan's change: its answers are answer's, which a test sets while the Forwarder is settled.
+type testForwarderChangingApi struct {
+	answer atomic.Pointer[func(ctx context.Context, after uint64) (*ConfigProjection, error)]
+}
+
+func (self *testForwarderChangingApi) set(answer func(ctx context.Context, after uint64) (*ConfigProjection, error)) {
+	self.answer.Store(&answer)
+}
+
+func (self *testForwarderChangingApi) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	return (*self.answer.Load())(ctx, after)
+}
+
+// count entries of another log of the network, from the position from, chained among themselves alone after prevChain.
+func testForwarderOtherLog(t *testing.T, networkId Id, from uint64, count int, prevChain []byte) (entries [][]byte, chain []byte) {
+	t.Helper()
+	chain = prevChain
+	for i := range count {
+		entry := &bridge.AuthEntry{
+			NetworkId: networkId.Bytes(), N: from + uint64(i), PrevChain: chain, Kind: bridge.AuthEntryKindStatement, TimeMs: 1, Body: []byte("another store's"),
+		}
+		digest, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
+		if err != nil {
+			t.Fatal(err)
+		}
+		entryBytes, err := proto.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, chain = append(entries, entryBytes), digest[:]
+	}
+	return entries, chain
+}
+
+// An island whose network upgraded keeps its device's leave to join another store while the log api serves is not the
+// island's (owner decision 816): not on an empty page past a shorter log's tip, on entries that do not chain, or on ones
+// past the retention point, which start the store again and chain among themselves. Once the sink stands on an entry api
+// served, the island's own log is the hosted one, for good and across a restart. So it is where api serves its Genesis.
+func TestAnUpgradedIslandsStoreIsHeldLocallyUntilApiServesItsLog(t *testing.T) {
+	enforcing := func() (*testForwarderCommunity, *testForwarderChangingApi) {
+		t.Helper()
+		world := newTestForwarderWorld(t)
+		api := &testForwarderChangingApi{}
+		api.set((&testForwarderLocalStoreApi{}).ReadConfigProjection)
+		community := newTestForwarderCommunity(t, world, api)
+		community.run()
+		if decision := community.forwarder.Status().Decision; decision.State != BridgeSinkEnforcing || decision.Pin.GetVersion() != world.net.n {
+			t.Fatalf("CONTROL FAILED: the island's state is not in force: %+v", decision)
+		}
+		return community, api
+	}
+	// one follow of api's answers, and whether the store is still one the network's devices hold
+	follow := func(community *testForwarderCommunity) bool {
+		t.Helper()
+		world := community.world
+		follows := community.forwarder.Status().FollowCount
+		world.advance(community.forwarder, world.settings.FollowInterval)
+		if community.forwarder.Status().FollowCount == follows {
+			t.Fatal("CONTROL FAILED: nothing followed")
+		}
+		if community.feed.Community() {
+			t.Fatal("CONTROL FAILED: the feed is still on")
+		}
+		local, err := ForwarderStoreHeldLocally(world.forwardStore)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return local
+	}
+
+	community, api := enforcing()
+	world := community.world
+	tip := world.net.n
+	api.set(func(ctx context.Context, after uint64) (*ConfigProjection, error) {
+		return &ConfigProjection{}, nil
+	})
+	if !follow(community) {
+		t.Error("an empty page of api's ended the island's tier")
+	}
+	unchained, _ := testForwarderOtherLog(t, world.net.networkId, tip+1, 2, bytes.Repeat([]byte{0x5a}, sha256.Size))
+	api.set(func(ctx context.Context, after uint64) (*ConfigProjection, error) {
+		return &ConfigProjection{Entries: unchained}, nil
+	})
+	if !follow(community) {
+		t.Error("another store's entries ended the island's tier")
+	}
+	world.net.mustPost(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	world.publish()
+	api.set(world.api.ReadConfigProjection)
+	if follow(community) {
+		t.Error("api served the island's own log on and the store still counts as its devices'")
+	}
+	community.forwarder.Close()
+	if follow(newTestForwarderCommunity(t, world, api)) {
+		t.Error("after a restart the hosted log counts as its devices'")
+	}
+
+	community, api = enforcing()
+	tip = community.world.net.n
+	past, chain := testForwarderOtherLog(t, community.world.net.networkId, tip+5, 2, bytes.Repeat([]byte{0x5a}, sha256.Size))
+	next, _ := testForwarderOtherLog(t, community.world.net.networkId, tip+7, 1, chain)
+	api.set(func(ctx context.Context, after uint64) (*ConfigProjection, error) {
+		if after < tip+6 {
+			return &ConfigProjection{Entries: past}, nil
+		}
+		return &ConfigProjection{Entries: next}, nil
+	})
+	for range 2 {
+		if !follow(community) {
+			t.Error("another store's entries past its retention point ended the island's tier")
+		}
+	}
+	if through := community.forwarder.Status().Tip.GetVersion(); through != tip+7 {
+		t.Errorf("CONTROL FAILED: the store followed to %d, not onto the other log's %d", through, tip+7)
+	}
+
+	world = newTestForwarderWorld(t)
+	api = &testForwarderChangingApi{}
+	api.set((&testForwarderLocalStoreApi{}).ReadConfigProjection)
+	community = newTestForwarderCommunity(t, world, api)
+	if local, err := ForwarderStoreHeldLocally(world.forwardStore); err != nil || !local {
+		t.Fatalf("CONTROL FAILED: the marker was not kept: %t, %v", local, err)
+	}
+	api.set(world.api.ReadConfigProjection)
+	if follow(community) {
+		t.Error("api served the anchored Genesis and the store still counts as its devices'")
 	}
 }
 

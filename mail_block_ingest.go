@@ -103,7 +103,8 @@ func (self *MailVault) blockDelivery(ctx context.Context, deposit *protocol.Mail
 	return answer, nil
 }
 
-// Applies mailbox decisions to personal deposits only, before the message is indexed.
+// Applies mailbox decisions to personal deposits only, before the message is indexed. It writes nothing: a list of
+// the mail that waits in a read-only mailbox asks it too (mail_grace.go).
 func (self *MailClient) mailBlockIngest(ctx context.Context, repo Id, deposit *protocol.MailDeposit, message BlobSource) (mailBlockDelivery, error) {
 	mailbox, err := self.mailboxId()
 	if err != nil || mailbox != repo {
@@ -112,7 +113,7 @@ func (self *MailClient) mailBlockIngest(ctx context.Context, repo Id, deposit *p
 	// Delivery notices use the null reverse path. Keep the same exemption
 	// as the SMTP session, including when the notice mentions a blocked list.
 	if len(deposit.GetMailFrom()) == 0 {
-		return mailBlockDelivery{}, self.mailBlockBounce(ctx, message)
+		return mailBlockDelivery{}, nil
 	}
 	vault, err := self.Vault()
 	if err != nil {

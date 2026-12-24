@@ -123,7 +123,7 @@ func (self *harnessAgent) deadlineGrace(reading HarnessDeadline) time.Time {
 		return time.Time{}
 	}
 	for _, step := range plan.Steps {
-		if len(step.Makes) == 0 || step.Estimate <= 0 || step.State == AgentWorkBlocked || harnessInvestigation.MatchString(step.Title) {
+		if len(step.Makes) == 0 || step.Estimate <= 0 || step.State == AgentWorkBlocked || harnessInvestigation().MatchString(step.Title) {
 			return time.Time{}
 		}
 	}

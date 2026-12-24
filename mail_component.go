@@ -927,6 +927,7 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 	root := self.networkRow().Root
 	return &MailIngestArgs{
 		blockDelivery: self.mailBlockIngest,
+		blockBounce:   self.mailBlockBounce,
 		SidecarId:     self.sidecarId,
 		Root:          root,
 		Authority: &MailIngestAclAuthority{
@@ -1009,21 +1010,6 @@ func (self *mailClientPurge) PurgeMail(ctx context.Context, repoId Id, messageId
 	self.client.invalidateSearchJoin()
 	self.client.imapHints.Update(func(revision uint64) uint64 { return revision + 1 })
 	return nil
-}
-
-// Drops the view's kept month where the mailbox's ingest wrote, so the next list reads it afresh, and raises IDLE's
-// hint.
-func (self *MailClient) invalidateMonth(repoId Id, month MailYearMonth) {
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if view := self.views[repoId]; view != nil {
-			view.InvalidateMonth(month)
-		}
-	}()
-	self.invalidateSearchJoin()
-	// a message written here is IDLE's hint (mail_imap.go)
-	self.imapHints.Update(func(revision uint64) uint64 { return revision + 1 })
 }
 
 // Whether policy grants this device the receiver's listen on smtp/25/mx at the installed state.
