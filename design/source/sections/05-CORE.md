@@ -661,7 +661,7 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 **Signing out a device that holds storage (owner decision 1187; not in the code yet, 2026-12-24).**
 - *Only this device uses it.* The storage is removed at sign-out. Before that, the page names what is lost for good and takes a separate yes. Without a terminal that yes is `ur logout --delete-storage`.
 - *Others use it.* Sign-out is refused until the storage is moved or those devices are removed. A move that isn't finished refuses too.
-- *It can't be read.* Signing out goes ahead, and the storage is left on the device, never deleted. A sign-in there to the same network finds it again.
+- *It can't be read.* Signing out goes ahead, and the storage is left on the device, never deleted. A sign-in there to the same network finds it again. In a browser, "Also remove this browser" refuses with Try again while the storage can't be read, since nothing would open it later. Signing out with that switch off leaves everything there.
 - *A sign-in that merely ended* removes nothing. An agent's shell can't sign out at all.
 
 **What the approval of a new device shows (owner decision 1190; not in the code yet, 2026-12-24).** It shows the name the device gave and the member's address, both marked as what the request says. Neither proves who is asking, so the safety number (below) stays what the person compares.

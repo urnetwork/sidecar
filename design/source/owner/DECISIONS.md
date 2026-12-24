@@ -7667,7 +7667,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: If only this device uses the storage, it is removed at sign-out. Before that, the page has named what is lost for good and the person has given a separate yes. Without a terminal that yes is `ur logout --delete-storage`.
     - If others use it, sign-out is refused until the storage is moved or those devices are removed. A move that isn't finished refuses too.
-    - Changed by the lead the same day: storage that can't be read no longer refuses the sign-out. It is left on the device and never deleted, and a sign-in there to the same network finds it again.
+    - Changed by the lead the same day: storage that can't be read no longer refuses the sign-out. It is left on the device and never deleted, and a sign-in there to the same network finds it again. In a browser it's the other way: removing the browser refuses while the storage can't be read, since nothing would open it later. Signing out without removing the browser leaves everything there.
     - A sign-in that merely ended removes nothing.
     - An agent's shell can't sign out at all.
     - Not in the code yet (2026-12-24).
@@ -7743,3 +7743,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: factury/release makes every signature a release needs: the apps' and `ur`'s (1149).
     - The lead's reading, not the owner's words: this covers the compute policy too (1199), since the same keys sign it.
     - Not built yet for `ur` and the compute policy (2026-12-24).
+
+1201. **Where does a person find their Go apps?**
+    - Statement: the owner chose “On the Programs page (Recommended)” (2026-12-24; DESIGN-UI.md's Q-UI-138).
+    - Answer: Go apps are a second group on the Programs page, with its own heading, below the programs already there.
+    - Not built yet (2026-12-24).

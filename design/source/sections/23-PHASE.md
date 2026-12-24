@@ -361,6 +361,6 @@ Each item gives (due; start).
 
 ### 23.16 Phasing
 
-Go apps (DESIGN-COMPUTE.md §58) is part of this release (owner decision 1192), and the iPhone app that carries them is submitted without asking Apple first (owner decision 1193). The entry was written with other numbers, which owner decision 1191 maps. The opening check of our own skills runs again with Claude's small model, and once with its large one, which stops at $15 (owner decision 1194).
+Go apps (DESIGN-COMPUTE.md §58) is part of this release (owner decision 1192), and the iPhone app that carries them is submitted without asking Apple first (owner decision 1193). The entry was written with other numbers, which owner decision 1191 maps. A person finds their Go apps on the Programs page (owner decision 1201). The opening check of our own skills runs again with Claude's small model, and once with its large one, which stops at $15 (owner decision 1194).
 
 23.6 is re-read at every Gn-in; work after M9 and M10, RS3 included, is 23.4's "Later"; M10's later cases are re-read at M5's, M6's, M7's and M8's Gn-in; owner decision 816's placement (D-PHASE-13), the owner's answer 17, is re-read at M2's and M5's Gn-in, and its last round's (D-PHASE-15) at M5's, M7's and M8's; owner decision 817's (R-PHASE-14, D-PHASE-14) is re-read at M8's Gn-in, with Google's verification (23.7).
