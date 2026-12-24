@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Human provider choices share the verified config writer. Only a stop or a
 // resume edits policy. A keep acknowledges the broker's question.

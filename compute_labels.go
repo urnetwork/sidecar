@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The spend view's labels on the device (DESIGN-COMPUTE §9.13, D-BAL-6, D-BAL-7; BAL-M12-17). The server answers ids
 // and typed numbers (I-13), and the device names them, as statements do:
