@@ -15,7 +15,9 @@ import (
 // A native fixture faults only at the selected start-over durability boundaries.
 type startOverTestBackend struct {
 	*osStoreBackend
-	afterMove               func()
+	afterMove func()
+	// after the move, and after each sidecar.json
+	afterStep               func()
 	beforeReplacementRename atomic.Pointer[func()]
 	failReplacementSync     atomic.Bool
 	failRemoval             atomic.Bool
@@ -28,6 +30,9 @@ func (self *startOverTestBackend) retainStartOverNetwork(livePath string, retain
 	if self.afterMove != nil {
 		self.afterMove()
 	}
+	if self.afterStep != nil {
+		self.afterStep()
+	}
 	return nil
 }
 
@@ -36,7 +41,7 @@ func (self *startOverTestBackend) CreateTemp() (SidecarStoreBackendFile, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &startOverTestFile{SidecarStoreBackendFile: file, beforeReplacementRename: self.beforeReplacementRename.Load()}, nil
+	return &startOverTestFile{SidecarStoreBackendFile: file, beforeReplacementRename: self.beforeReplacementRename.Load(), afterStep: self.afterStep}, nil
 }
 
 func (self *startOverTestBackend) removeStartOverNetwork(retainedPath string) error {
@@ -62,7 +67,18 @@ func (self *startOverTestBackend) SyncDirectory(path string) error {
 type startOverTestFile struct {
 	SidecarStoreBackendFile
 	beforeReplacementRename *func()
+	afterStep               func()
 	replacement             bool
+}
+
+func (self *startOverTestFile) Rename(path string) error {
+	if err := self.SidecarStoreBackendFile.Rename(path); err != nil {
+		return err
+	}
+	if path == stateJsonPath && self.afterStep != nil {
+		self.afterStep()
+	}
+	return nil
 }
 
 func (self *startOverTestFile) Write(data []byte) (int, error) {
@@ -111,6 +127,12 @@ const (
 
 func newStartOverTestWorld(t *testing.T) *startOverTestWorld {
 	t.Helper()
+	return newStartOverTestWorldOf(t, testClientTokenOf)
+}
+
+// A world whose auth keys enroll the clients that token makes.
+func newStartOverTestWorldOf(t *testing.T, token func(networkId Id, clientId Id) string) *startOverTestWorld {
+	t.Helper()
 	backend, err := newSidecarOsBackend(t.TempDir(), syncOsDirectory)
 	if err != nil {
 		t.Fatal(err)
@@ -120,13 +142,14 @@ func newStartOverTestWorld(t *testing.T) *startOverTestWorld {
 		keyStore: newFakeKeyStore(),
 		api:      newTestEnrollApi(t),
 	}
+	world.api.mint = func(clientId Id) string { return token(world.api.networkId, clientId) }
 	world.open(t, nil)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
 	if err := world.enroll(); err != nil {
 		t.Fatal(err)
 	}
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
-	_, err = world.sidecar.StartOverAsNewDevice(context.Background(), SidecarActConfirmed, false)
+	_, err = world.sidecar.StartOverAsNewDevice(context.Background(), world.signIn(), SidecarActConfirmed, false)
 	requireError(t, err, ErrSidecarStartOverNothingLost)
 	world.oldSidecarId = world.sidecar.Identity().SidecarId
 	world.retainedPath = (sidecarRetainedNetwork{NetworkId: world.api.networkId, OldSidecarId: world.oldSidecarId}).path()
@@ -185,7 +208,7 @@ func (self *startOverTestWorld) close(t *testing.T) {
 
 func (self *startOverTestWorld) confirm(t *testing.T) {
 	t.Helper()
-	result, err := self.sidecar.StartOverAsNewDevice(context.Background(), SidecarActConfirmed, false)
+	result, err := self.sidecar.StartOverAsNewDevice(context.Background(), self.signIn(), SidecarActConfirmed, false)
 	if err != nil || result == nil || result.NetworkId != self.api.networkId || result.OldSidecarId != self.oldSidecarId {
 		t.Fatalf("confirmation = %+v, %v", result, err)
 	}
@@ -193,6 +216,11 @@ func (self *startOverTestWorld) confirm(t *testing.T) {
 		t.Fatalf("state on return = %+v", status)
 	}
 	self.requireRetained(t)
+}
+
+// The person of the world's clients: testClientTokenOf's owner is the network's.
+func (self *startOverTestWorld) signIn() SidecarSignIn {
+	return SidecarSignIn{MemberId: self.api.networkId, ClientId: NewId()}
 }
 
 func (self *startOverTestWorld) enroll() error {
@@ -291,13 +319,13 @@ func TestStartOverRefusesWithoutChangingTheLostNetwork(t *testing.T) {
 	before := backendSnapshot(t, world.backend)
 	ctx := context.Background()
 	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
-		_, err := world.sidecar.StartOverAsNewDevice(ctx, origin, false)
+		_, err := world.sidecar.StartOverAsNewDevice(ctx, world.signIn(), origin, false)
 		requireError(t, err, ErrSidecarActMode)
 	}
-	_, err := world.sidecar.StartOverAsNewDevice(ctx, SidecarActConfirmed, true)
+	_, err := world.sidecar.StartOverAsNewDevice(ctx, world.signIn(), SidecarActConfirmed, true)
 	requireError(t, err, ErrSidecarActMode)
 	world.instance.Lock()
-	_, err = world.sidecar.StartOverAsNewDevice(ctx, SidecarActConfirmed, false)
+	_, err = world.sidecar.StartOverAsNewDevice(ctx, world.signIn(), SidecarActConfirmed, false)
 	requireError(t, err, ErrSidecarStoreLocked)
 	requireSameBackend(t, before, world.backend)
 }
@@ -307,7 +335,7 @@ func TestStartOverCanceledAfterRetainingStillReadsAsLost(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	world.backend.afterMove = cancel
-	_, err := world.sidecar.StartOverAsNewDevice(ctx, SidecarActConfirmed, false)
+	_, err := world.sidecar.StartOverAsNewDevice(ctx, world.signIn(), SidecarActConfirmed, false)
 	requireError(t, err, context.Canceled)
 	world.requireRetained(t)
 	world.close(t)
@@ -404,7 +432,7 @@ func TestStartOverCannotRedirectAnAnchorToTheCandidate(t *testing.T) {
 		if err := instance.Unlock(nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := instance.ConfirmNewNetworkDevice(testNetworkId); err != nil {
+		if err := instance.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := instance.createKeychain(testNetworkId); err != nil {

@@ -129,6 +129,10 @@ type fakeApiClient struct {
 	pageReader   bool
 	// the parent of a child client, zero for a top-level one
 	sourceClientId sidecar.Id
+	// whose client it is, which its tokens and its children's name: zero for the network's owner as SetPersonalOwner or
+	// SetTeamOwner names them
+	userId   sidecar.Id
+	memberId sidecar.Id
 	// the token's create_time, which a refresh keeps (server's RenewSessionCredential)
 	createTime time.Time
 }
@@ -338,6 +342,19 @@ func (self *FakeApi) DeviceToken(networkId sidecar.Id, clientId sidecar.Id) stri
 		deviceId:   sidecar.NewId(),
 		sessionId:  sidecar.NewId(),
 		createTime: self.clock.Now(),
+	})
+}
+
+// DeviceToken for one member of a team, whom the token and its children's name.
+func (self *FakeApi) MemberDeviceToken(networkId sidecar.Id, clientId sidecar.Id, userId sidecar.Id, memberId sidecar.Id) string {
+	return self.mintClientToken(&fakeApiClient{
+		networkId:  networkId,
+		clientId:   clientId,
+		deviceId:   sidecar.NewId(),
+		sessionId:  sidecar.NewId(),
+		createTime: self.clock.Now(),
+		userId:     userId,
+		memberId:   memberId,
 	})
 }
 
