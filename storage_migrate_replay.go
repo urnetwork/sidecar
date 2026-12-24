@@ -59,6 +59,12 @@ func storageMigrateReplay(ctx context.Context, args *StorageMergeArgs) (*Storage
 	if err != nil {
 		return nil, err
 	}
+	lfsRefId, err := args.Source.RefIdOf(ctx, EvsLfsRefName)
+	if err != nil {
+		return nil, err
+	}
+	// the source's git-lfs store where nothing in it moved past the fork
+	var lfsUnmoved *storageMigrateReplayed
 	replayed := []*storageMigrateReplayed{}
 	for _, head := range listing.Refs {
 		refId, err := IdFromBytes(head.GetRefId())
@@ -70,6 +76,9 @@ func storageMigrateReplay(ctx context.Context, args *StorageMergeArgs) (*Storage
 			since = fork.Version
 		}
 		if head.GetVersion() <= since {
+			if refId == lfsRefId && head.GetVersion() != 0 && !head.GetDeleted() {
+				lfsUnmoved = &storageMigrateReplayed{name: EvsLfsRefName, since: since, mode: head.GetRefMode()}
+			}
 			continue
 		}
 		switch {
@@ -93,6 +102,12 @@ func storageMigrateReplay(ctx context.Context, args *StorageMergeArgs) (*Storage
 			continue
 		}
 		replayed = append(replayed, &storageMigrateReplayed{name: name, since: since, mode: head.GetRefMode()})
+	}
+	if lfsUnmoved != nil && slices.ContainsFunc(replayed, func(ref *storageMigrateReplayed) bool {
+		return ref.mode == protocol.EvsRefMode_EVS_REF_GIT
+	}) {
+		// a tip past the fork may need an object both held at it, which the destination alone may have pruned since
+		replayed = append(replayed, lfsUnmoved)
 	}
 	slices.SortStableFunc(replayed, func(a, b *storageMigrateReplayed) int { return storageMergeFilesFirst(a.mode, b.mode) })
 	result := &StorageMergeResult{}

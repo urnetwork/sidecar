@@ -551,6 +551,8 @@ type EvsRefsListing struct {
 	All bool
 	// Each ref's head as evs gives it, unverified, with the push sequence its last commit raised.
 	Refs []*protocol.EvsHeadSummary
+	// The host takes back what a loss cost it (EvsRefsReseedHeader): what other devices hold may be missing here.
+	Reseeding bool
 }
 
 // Lists the repo's refs, or those moved past args.MovedAfter: see the file header's moved row.
@@ -559,11 +561,13 @@ func (self *EvsRepo) ListRefs(ctx context.Context, args *EvsListRefsArgs) (*EvsR
 	if args != nil {
 		movedAfter = args.MovedAfter
 	}
-	reply, err := self.listRefHeads(ctx, movedAfter)
+	reply, reseeding, err := self.listRefHeads(ctx, movedAfter)
 	if err != nil {
 		return nil, err
 	}
-	listing := &EvsRefsListing{Format: reply.GetFormat(), PushSequence: reply.GetPushSequence(), All: reply.GetAll(), Refs: reply.GetRefs()}
+	listing := &EvsRefsListing{
+		Format: reply.GetFormat(), PushSequence: reply.GetPushSequence(), All: reply.GetAll(), Refs: reply.GetRefs(), Reseeding: reseeding,
+	}
 	if movedAfter == nil {
 		listing.All = true
 	}
