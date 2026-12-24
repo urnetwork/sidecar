@@ -221,6 +221,10 @@ type DaemonGoAppsBackends struct {
 	// The run of the harness above the caller, nil for none that can be told. Nil refuses every build and run of an
 	// agent's.
 	AncestorRun func(ctx context.Context, call *DaemonCall) (*Id, error)
+
+	// a test's, in place of the call's Sidecar's Go apps and of the agent above the caller
+	apps  func(call *DaemonCall) (*GoApps, error)
+	agent func(ctx context.Context, call *DaemonCall) (*GoAppAgentRun, error)
 }
 
 // The methods over backends (see the file header).
@@ -230,37 +234,37 @@ func DaemonGoAppsMethods(backends *DaemonGoAppsBackends) []*DaemonMethod {
 	}
 	placings := &daemonGoAppPlacings{keyPlacings: map[string]*daemonGoAppPlacing{}}
 	return []*DaemonMethod{
-		daemonGoAppsMethod(DaemonMethodGoAppsList, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsList, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
 			list, err := apps.List(ctx)
 			return &DaemonGoAppsReply{Apps: list}, err
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsPage, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsPage, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
 			page, err := apps.Page(ctx, params.Key)
 			return &DaemonGoAppsReply{Page: page}, err
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsLog, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsLogParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsLog, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsLogParams) (*DaemonGoAppsReply, error) {
 			lines, more, err := apps.Log(ctx, params.Key, params.DeviceId, params.Search, params.BeforeSeq, params.Limit)
 			return &DaemonGoAppsReply{Lines: lines, More: more}, err
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsResolve, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsResolveParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsResolve, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsResolveParams) (*DaemonGoAppsReply, error) {
 			key, err := apps.Resolve(ctx, params.Address)
 			return &DaemonGoAppsReply{Key: key}, err
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsWatch, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsWatchParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsWatch, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsWatchParams) (*DaemonGoAppsReply, error) {
 			return apps.awaitChanges(ctx, call.SessionDone, params.Cursor)
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsNew, true, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsNewParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsNew, true, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsNewParams) (*DaemonGoAppsReply, error) {
 			key, err := apps.New(ctx, params.Name)
 			return &DaemonGoAppsReply{Key: key}, err
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsBuild, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsBuildParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsBuild, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsBuildParams) (*DaemonGoAppsReply, error) {
 			agent, err := backends.agentRun(ctx, call)
 			if err != nil {
 				return nil, err
 			}
 			return &DaemonGoAppsReply{}, apps.Build(ctx, params.Key, params.AddModules, agent)
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsBuildShow, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsBuildShow, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
 			agent, err := backends.agentRun(ctx, call)
 			if err != nil {
 				return nil, err
@@ -271,7 +275,7 @@ func DaemonGoAppsMethods(backends *DaemonGoAppsBackends) []*DaemonMethod {
 			build, err := apps.BuildForAgent(ctx, params.Key, agent)
 			return &DaemonGoAppsReply{Build: build}, err
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsBuildCancel, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsBuildCancel, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
 			agent, err := backends.agentRun(ctx, call)
 			if err != nil {
 				return nil, err
@@ -281,11 +285,11 @@ func DaemonGoAppsMethods(backends *DaemonGoAppsBackends) []*DaemonMethod {
 			}
 			return &DaemonGoAppsReply{}, apps.CancelBuildForAgent(ctx, params.Key, agent)
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsReview, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsReview, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
 			review, err := apps.Review(ctx, params.Key)
 			return &DaemonGoAppsReply{Review: review}, err
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsRun, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsRunParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsRun, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsRunParams) (*DaemonGoAppsReply, error) {
 			agent, err := backends.agentRun(ctx, call)
 			if err != nil {
 				return nil, err
@@ -298,13 +302,13 @@ func DaemonGoAppsMethods(backends *DaemonGoAppsBackends) []*DaemonMethod {
 			}
 			return &DaemonGoAppsReply{}, apps.RunForAgent(ctx, params.Key, agent)
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsAnswer, true, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsAnswerParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsAnswer, true, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsAnswerParams) (*DaemonGoAppsReply, error) {
 			if params.Answer == nil {
 				return nil, ErrDaemonGoAppsParams
 			}
 			return &DaemonGoAppsReply{}, apps.Answer(ctx, params.Key, params.QuestionKey, params.Digest, params.Answer)
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsStop, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsDeviceParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsStop, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsDeviceParams) (*DaemonGoAppsReply, error) {
 			agent, err := backends.agentRun(ctx, call)
 			if err != nil {
 				return nil, err
@@ -317,34 +321,31 @@ func DaemonGoAppsMethods(backends *DaemonGoAppsBackends) []*DaemonMethod {
 			}
 			return &DaemonGoAppsReply{}, apps.StopForAgent(ctx, params.Key, agent)
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsKeep, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsDeviceParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsKeep, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsDeviceParams) (*DaemonGoAppsReply, error) {
 			return &DaemonGoAppsReply{}, apps.Needed(ctx, params.Key, params.DeviceId)
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsWithdraw, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsWithdrawParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsWithdraw, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsWithdrawParams) (*DaemonGoAppsReply, error) {
 			return &DaemonGoAppsReply{}, apps.Withdraw(ctx, params.Key, params.PermissionKey)
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsBudget, true, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsBudgetParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsBudget, true, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsBudgetParams) (*DaemonGoAppsReply, error) {
 			return &DaemonGoAppsReply{}, apps.SetDayBudget(ctx, params.Key, params.NanoUsd)
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsPlaces, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsPlaces, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsParams) (*DaemonGoAppsReply, error) {
 			places, err := apps.Places(ctx, params.Key)
 			return &DaemonGoAppsReply{Places: places}, err
 		}),
-		daemonGoAppsMethod(DaemonMethodGoAppsRunOn, true, placings.runOn),
+		daemonGoAppsMethod(backends, DaemonMethodGoAppsRunOn, true, placings.runOn),
 	}
 }
 
 // One method over the call's network's Go apps, its params read strictly.
-func daemonGoAppsMethod[P any](name string, confirm bool, handle func(ctx context.Context, call *DaemonCall, apps *GoApps, params *P) (*DaemonGoAppsReply, error)) *DaemonMethod {
+func daemonGoAppsMethod[P any](backends *DaemonGoAppsBackends, name string, confirm bool, handle func(ctx context.Context, call *DaemonCall, apps *GoApps, params *P) (*DaemonGoAppsReply, error)) *DaemonMethod {
 	return &DaemonMethod{Name: name, Network: true, Confirm: confirm, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 		params := new(P)
 		if err := decodeDaemonSocketParams(call, params); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrDaemonGoAppsParams, err)
 		}
-		if call.Sidecar == nil {
-			return daemonGoAppsAnswer(nil, ErrGoAppUnavailable)
-		}
-		apps, err := call.Sidecar.GoApps()
+		apps, err := backends.appsOf(call)
 		if err != nil {
 			return daemonGoAppsAnswer(nil, errors.Join(ErrGoAppUnavailable, err))
 		}
@@ -352,8 +353,21 @@ func daemonGoAppsMethod[P any](name string, confirm bool, handle func(ctx contex
 	}}
 }
 
+func (self *DaemonGoAppsBackends) appsOf(call *DaemonCall) (*GoApps, error) {
+	if self.apps != nil {
+		return self.apps(call)
+	}
+	if call.Sidecar == nil {
+		return nil, ErrGoAppUnavailable
+	}
+	return call.Sidecar.GoApps()
+}
+
 // The agent that the call comes from, in its own run, and nil for the person's.
 func (self *DaemonGoAppsBackends) agentRun(ctx context.Context, call *DaemonCall) (*GoAppAgentRun, error) {
+	if self.agent != nil {
+		return self.agent(ctx, call)
+	}
 	if !call.UnderHarness(ctx) {
 		return nil, nil
 	}
