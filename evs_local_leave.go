@@ -205,7 +205,7 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 	if !ok {
 		return false, nil
 	}
-	args := []string{"bundle", "create", "--quiet", path}
+	args := []string{"bundle", "create", "--progress", path}
 	for _, record := range records {
 		name := EvsGitRefOfName(record.RefName)
 		tip, err := mount.localRef(ctx, name)
@@ -220,6 +220,7 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 		// each push deleted what it named
 		return false, nil
 	}
-	_, err := mount.Git(ctx, args...)
+	// a large repository takes as long as it takes, while git says that it moves
+	_, err := mount.git.RunWith(ctx, &EvsGitRunArgs{Dir: mount.BareDir, Args: args, SilentTimeout: mount.git.settings.GitFetchSilentMaxTimeout})
 	return err == nil, err
 }

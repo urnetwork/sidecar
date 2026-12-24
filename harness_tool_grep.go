@@ -7,8 +7,8 @@
 //
 //   - grep matches each line of each file against the pattern (Go's RE2, which reads ripgrep's common syntax; literal
 //     quotes it; ignoreCase folds case), a glob narrowing the files, context lines around each match, at most limit
-//     matches (HarnessSettings.GrepMatchCount where none is named), each line cut to GrepLineCharCount characters,
-//     the output to OutputByteCount bytes, with Pi's notices. A file larger than GrepFileByteCount, or one holding a
+//     matches (HarnessSettings.GrepMatchCount where none is named), each line cut to GrepLineCharCount characters
+//     once the live check has read it whole, the output to OutputByteCount bytes, with Pi's notices. A file larger than GrepFileByteCount, or one holding a
 //     NUL in its first GrepBinaryProbeByteCount bytes, as ripgrep skips binary files, is not searched.
 //   - find lists the paths beneath the search directory that match a glob, a pattern without a slash matching each
 //     name and one with a slash the whole relative path, ** spanning directories, at most limit of them
@@ -53,7 +53,9 @@ func init() {
 		name string
 		new  func(harness *Harness) HarnessTool
 	}{
-		{name: "grep", new: func(harness *Harness) HarnessTool { return &harnessGrepTool{settings: harness.settings} }},
+		{name: "grep", new: func(harness *Harness) HarnessTool {
+			return &harnessGrepTool{settings: harness.settings, harness: harness}
+		}},
 		{name: "find", new: func(harness *Harness) HarnessTool {
 			return &harnessFindTool{settings: harness.settings, harness: harness}
 		}},
@@ -150,6 +152,7 @@ type harnessGrepArgs struct {
 // Pi's grep, in Go.
 type harnessGrepTool struct {
 	settings *HarnessSettings
+	harness  *Harness
 }
 
 // grep.
@@ -177,8 +180,17 @@ func (self *harnessGrepTool) Tier() string {
 	return HarnessToolTierRead
 }
 
-// line cut to the settings' characters, as Pi's truncateLine does.
-func (self *harnessGrepTool) cut(line string) (string, bool) {
+// line cut to the settings' characters, as Pi's truncateLine does, after the live check has read it whole: of a value the
+// person hid the check of the finished result could not tell the part before the cut.
+func (self *harnessGrepTool) cut(ctx context.Context, line string) (string, bool) {
+	if utf8.RuneCountInString(line) <= self.settings.GrepLineCharCount {
+		return line, false
+	}
+	if run := harnessRunOf(ctx); run != nil {
+		line = run.checkedText(line)
+	} else if self.harness != nil {
+		line = self.harness.checkedText(line)
+	}
 	if utf8.RuneCountInString(line) <= self.settings.GrepLineCharCount {
 		return line, false
 	}
@@ -260,7 +272,7 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 				start, end = max(0, i-contextLines), min(len(lines)-1, i+contextLines)
 			}
 			for current := start; current <= end; current += 1 {
-				text, cut := self.cut(strings.ReplaceAll(lines[current], "\r", ""))
+				text, cut := self.cut(ctx, strings.ReplaceAll(lines[current], "\r", ""))
 				linesTruncated = linesTruncated || cut
 				if current == i {
 					outputLines = append(outputLines, fmt.Sprintf("%s:%d: %s", display, current+1, text))

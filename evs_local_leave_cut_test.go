@@ -17,9 +17,11 @@ func TestEvsQueueOfALeftDeviceBringsABranchAnImportWasCutOffOf(t *testing.T) {
 		name  string
 		fails string
 		comes bool
+		// what the status says of the repo meanwhile
+		why string
 	}{
-		{name: "a full disk", fails: "echo 'fatal: write error: No space left on device' >&2; exit 128", comes: true},
-		{name: "an ended git command", fails: "kill -9 $$", comes: true},
+		{name: "a full disk", fails: "echo 'fatal: write error: No space left on device' >&2; exit 128", comes: true, why: StorageMovingDiskFull},
+		{name: "an ended git command", fails: "kill -9 $$", comes: true, why: StorageMovingAgain},
 		{name: "git's own refusal", fails: "echo 'fatal: bad object' >&2; exit 128"},
 	} {
 		func() {
@@ -56,6 +58,12 @@ func TestEvsQueueOfALeftDeviceBringsABranchAnImportWasCutOffOf(t *testing.T) {
 				return queue.takeLeft(ctx, [32]byte{3}, evsQueueTestNoneGone, func(context.Context, *evsQueueLeftRepo) error { return nil })
 			}
 
+			says := func(repo string, why string) {
+				state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+				if client.fillQueueStatus(state); state.MovingRepo != repo || state.MovingWait != why {
+					t.Errorf("%s: the status says %q of %q, want %q of %q", c.name, state.MovingWait, state.MovingRepo, why, repo)
+				}
+			}
 			taken, err := take()
 			if _, statErr := os.Stat(partial); !os.IsNotExist(statErr) {
 				t.Errorf("%s: the pack left half written: %v", c.name, statErr)
@@ -64,17 +72,20 @@ func TestEvsQueueOfALeftDeviceBringsABranchAnImportWasCutOffOf(t *testing.T) {
 				if records, _, leftErr := queue.leftBehind([32]byte{3}); err != nil || !taken || leftErr != nil || len(records) != 1 {
 					t.Errorf("%s: taken %t, %v, and %d pushes stay, %v", c.name, taken, err, len(records), leftErr)
 				}
+				says("", "")
 				return
 			}
 			if err == nil || taken {
 				t.Errorf("%s: the queue is taken %t, %v", c.name, taken, err)
 			}
+			says("notes", c.why)
 			if records, _, err := queue.leftBehind([32]byte{3}); err != nil || len(records) != 0 {
 				t.Errorf("%s: %d pushes stay for good, %v", c.name, len(records), err)
 			}
 			if taken, err := take(); err != nil || !taken {
 				t.Fatalf("%s: the next pass has the queue taken %t, %v", c.name, taken, err)
 			}
+			says("", "")
 			if _, exported := own.export("main"); len(exported.Refs) != 1 || exported.Refs[0].Tip != tip {
 				t.Errorf("%s: main stands on the island at %+v, want %v", c.name, exported.Refs, tip)
 			}

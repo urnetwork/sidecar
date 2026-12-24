@@ -165,7 +165,9 @@ func (self *harnessDrivenTurn) resultWithLock(callId string, text string, isErro
 		self.closeWithLock()
 	}
 	delete(self.calls, callId)
-	text = harnessDrivenHead(text, self.agent.harness.settings.OutputByteCount)
+	if limit := self.agent.harness.settings.OutputByteCount; limit < len(text) {
+		text = harnessDrivenHead(self.agent.run.checkedText(text), limit)
+	}
 	durationMs := self.agent.harness.clock.Now().Sub(open.startedAt).Milliseconds()
 	self.agent.emit(NewHarnessToolExecutionEndEvent(callId, open.call.Name,
 		&HarnessToolResultPayload{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(text)}}, isError, &durationMs))

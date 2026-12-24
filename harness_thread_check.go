@@ -187,7 +187,7 @@ func (self *harnessAgent) threadsNextMessage(ctx context.Context, origin *Harnes
 			self.harness.threads.continuing(thread.Id) || !thread.Found && !self.said(thread.Title) {
 			continue
 		}
-		close := &ThreadClose{By: ThreadCloserPerson, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: threadTextCut(text, store.Settings().WhyMaxCharCount)}
+		close := &ThreadClose{By: ThreadCloserPerson, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: store.Words(thread.Source.RunId, text, store.Settings().WhyMaxCharCount)}
 		if _, err := store.Close(checkCtx, thread.Id, ThreadStateFinished, close, RecordSourceObserved); err != nil {
 			self.harness.log.Warningf("[harness]the reply could not close an open question: %v", err)
 		}
@@ -241,14 +241,14 @@ func (self *harnessAgent) threadsGather(ctx context.Context, messages []*Harness
 	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
 	for _, sentence := range gathered.prose {
 		gathered.questions = append(gathered.questions, &Thread{Kind: ThreadKindQuestion, What: ThreadWhatProse, Source: source,
-			Title: threadTextCut(sentence, settings.TitleMaxCharCount), Next: "answer in a new prompt", Found: true})
+			Title: threads.store.Words(source.RunId, sentence, settings.TitleMaxCharCount), Next: "answer in a new prompt", Found: true})
 	}
 	for _, ask := range self.threadCheck.asks {
 		if ask.Answered != "" {
 			continue
 		}
 		gathered.questions = append(gathered.questions, &Thread{Kind: ThreadKindQuestion, What: ThreadWhatAsk, Source: source,
-			Title: threadTextCut(ask.Text, settings.TitleMaxCharCount), Where: ThreadWhere{Message: threadTextCut(ask.Text, settings.WhereMaxCharCount)},
+			Title: threads.store.Words(source.RunId, ask.Text, settings.TitleMaxCharCount), Where: ThreadWhere{Message: threads.store.Words(source.RunId, ask.Text, settings.WhereMaxCharCount)},
 			Next: "answer the request", Found: true})
 	}
 	if stopped {
@@ -311,7 +311,8 @@ func (self *harnessAgent) threadsScan(ctx context.Context, repository string, kn
 			tips = append(tips, *thread.Where.Oid)
 		}
 	}
-	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Tips: tips, Settings: store.Settings(), Evs: self.threadScanEvs(), Reader: threadRepositoryReader(store)})
+	runId := self.run.Id()
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Tips: tips, Settings: store.Settings(), Evs: self.threadScanEvs(), Reader: threadRepositoryReader(store), Words: threadScanWords(store, &runId)})
 	if err != nil {
 		if !threadScanNoRepository(err) {
 			self.harness.log.Warningf("[harness]the end check's scan stopped: %v", err)
@@ -519,11 +520,11 @@ func (self *harnessAgent) threadsFileLeaving(ctx context.Context, gathered *harn
 		for at, question := range request.Questions {
 			thread := &Thread{
 				Kind: ThreadKindQuestion, What: ThreadWhatAsked, Source: source, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson,
-				Title: threadTextCut(question.Question, settings.TitleMaxCharCount), Next: "answer the question",
+				Title: threads.store.Words(source.RunId, question.Question, settings.TitleMaxCharCount), Next: "answer the question",
 				Where: ThreadWhere{Message: harnessQuestionThreadMessage(request.Id, at)},
 			}
 			if question.Recommended != nil && 0 <= *question.Recommended && *question.Recommended < len(question.Options) {
-				thread.DefaultChoice = threadTextCut(question.Options[*question.Recommended].Label, settings.DefaultMaxCharCount)
+				thread.DefaultChoice = threads.store.Words(source.RunId, question.Options[*question.Recommended].Label, settings.DefaultMaxCharCount)
 			}
 			keys[thread.Key()] = true
 			if _, err := threads.store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved}); err != nil {

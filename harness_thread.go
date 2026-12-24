@@ -58,6 +58,8 @@ type HarnessThreads interface {
 	AddListener(listener func(*ThreadVersion)) func()
 	Settings() *ThreadSettings
 	Now() time.Time
+	// text cut to maxCharCount characters after the redactor has read it whole, for a thread of runId.
+	Words(runId *Id, text string, maxCharCount int) string
 }
 
 var _ HarnessThreads = (*ThreadStore)(nil)

@@ -352,6 +352,13 @@ type EvsQueueStatus struct {
 	Text string
 }
 
+// The repo whose git pushes are on their way, or did not come over at the last pass and hold its file changes up, and why:
+// one of the StorageMoving values.
+type evsQueueLeftWait struct {
+	repo string
+	why  string
+}
+
 // One client's queue.
 type evsQueue struct {
 	client *EvsClient
@@ -360,6 +367,8 @@ type evsQueue struct {
 	// those of them on their way onto this device's own island (evs_queue_leave.go), by queue id, and how many
 	going      map[Id]bool
 	goingCount atomic.Int64
+	// the repo a left store's changes are being brought over of, nil for none (evs_queue_leave.go)
+	leftWait atomic.Pointer[evsQueueLeftWait]
 
 	lock   sync.Mutex
 	loaded bool
@@ -1801,6 +1810,9 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 		going := min(int(queue.goingCount.Load()), waiting)
 		state.Queued += going
 		state.Left += waiting - going
+		if wait := queue.leftWait.Load(); wait != nil {
+			state.MovingRepo, state.MovingWait = wait.repo, wait.why
+		}
 		return
 	}
 	state.Queued += waiting

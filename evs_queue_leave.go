@@ -66,6 +66,19 @@ type evsQueueLeftRepo struct {
 	GitDone bool `json:"git_done,omitempty"`
 }
 
+// What err, a pass's, says of the repo that waits.
+func evsQueueLeftWhy(err error) string {
+	// EvsGitExitError, which the legs without git have not
+	exit := (interface{ timedOut() bool })(nil)
+	switch {
+	case storeDiskFull(err):
+		return StorageMovingDiskFull
+	case errors.As(err, &exit) && exit.timedOut():
+		return StorageMovingSlow
+	}
+	return StorageMovingAgain
+}
+
 // What becomes of a repo's changes as the store leaves (the file header's rows).
 type evsQueueLeftFate int
 
@@ -87,6 +100,11 @@ type evsQueueGitCarrier interface {
 // would show the person where its changes are.
 func (self *evsQueueLeftRepo) islandName() string {
 	return cmp.Or(self.Name, "changes of "+self.RepoId.String()[:8])
+}
+
+// What the status calls the repo: its name in the store left, or its id there.
+func (self *evsQueueLeftRepo) called() string {
+	return cmp.Or(self.Name, self.RepoId.String())
 }
 
 // Whether record is on its way onto the island, by the note; nil notes nothing.
@@ -267,6 +285,7 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, g
 	}
 	if left.GenesisSha256 == genesis {
 		// this device is at that store again, where its changes are delivered as they are
+		self.leftWait.Store(nil)
 		if err := store.Remove(evsQueueLeftName); err != nil {
 			return true, err
 		}
@@ -275,10 +294,15 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, g
 		return true, self.countGoingWithLock(store, nil)
 	}
 	errs := []error{}
+	// the first repo whose git pushes hold its changes up, which the status names once the pass is over
+	waits := (*evsQueueLeftWait)(nil)
 	for _, repo := range slices.Clone(left.Repos) {
 		if !gone(repo.IslandRepoId) {
 			if err := self.takeLeftRepo(ctx, store, left, repo, place); err != nil {
 				errs = append(errs, err)
+				if wait := self.leftWait.Load(); waits == nil && wait != nil && wait.repo == repo.called() {
+					waits = wait
+				}
 				continue
 			}
 		}
@@ -287,6 +311,7 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, g
 			return false, err
 		}
 	}
+	self.leftWait.Store(waits)
 	if 0 < len(errs) {
 		return false, errors.Join(errs...)
 	}
@@ -307,8 +332,12 @@ func (self *evsQueue) takeLeftRepo(ctx context.Context, store SidecarStore, left
 	}
 	if !repo.GitDone {
 		if err := self.carryLeftGit(ctx, store, left.GenesisSha256, repo); err != nil {
+			if wait := self.leftWait.Load(); wait != nil && wait.repo == repo.called() {
+				self.leftWait.Store(&evsQueueLeftWait{repo: wait.repo, why: evsQueueLeftWhy(err)})
+			}
 			return err
 		}
+		self.leftWait.Store(nil)
 		repo.GitDone = true
 		if err := self.writeLeft(store, left); err != nil {
 			return err
@@ -379,6 +408,10 @@ func (self *evsQueue) carryLeftGit(ctx context.Context, store SidecarStore, gene
 	if carrier == nil {
 		// the mounts are opened after the client: the next pass finds them
 		return errEvsQueuePending
+	}
+	name := repo.called()
+	if wait := self.leftWait.Load(); wait == nil || wait.repo != name {
+		self.leftWait.Store(&evsQueueLeftWait{repo: name, why: StorageMovingNow})
 	}
 	err = carrier.carryGit(ctx, repo.IslandRepoId, records)
 	if errors.Is(err, errEvsQueueGitStays) {

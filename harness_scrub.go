@@ -6,12 +6,16 @@
 package sidecar
 
 import (
+	"context"
 	"strings"
 	"unicode/utf8"
 )
 
 // The place a model call's text is met. A format value.
 const harnessScrubPlaceModelCall = "model_call"
+
+// The place a tool's result is met before a part of it shows. A format value.
+const harnessScrubPlaceToolResult = "tool_result"
 
 // request as the model may read it (scrub_live.go): every listed value the person chose to redact and every match of
 // ur's formats replaced by its marker, each marker kept in the run's fills; the call's model noted on each value that
@@ -33,6 +37,48 @@ func (self *harnessAgent) liveCheckRequest(request *InferRequest, expected *Infe
 		return request
 	}
 	return safe
+}
+
+// text as the model, the record and the screens may read it, for a place about to show a part of it: the check of what it
+// shows reads no value in a part of one (§37.8).
+func (self *HarnessRun) checkedText(text string) string {
+	if self == nil || self.harness == nil {
+		return text
+	}
+	runId := self.runId
+	return self.harness.liveCheck.RedactText(text, &RedactWhere{RunId: &runId, Place: harnessScrubPlaceToolResult}, self.ScrubFills(), nil)
+}
+
+// The run whose tool ctx runs, nil outside one.
+func harnessRunOf(ctx context.Context) *HarnessRun {
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	return call.Run()
+}
+
+// checkedText for a command of the enclave's own container, whose run its host does not know.
+func (self *Harness) checkedText(text string) string {
+	return self.liveCheck.RedactText(text, &RedactWhere{Place: harnessScrubPlaceToolResult}, nil, nil)
+}
+
+// checkedText for a text its source cut at a limit or has not finished: the end that may be the beginning of a value goes.
+func (self *HarnessRun) checkedStart(text string) string {
+	text = self.checkedText(text)
+	if self == nil || self.harness == nil {
+		return text
+	}
+	return self.harness.liveCheck.uncut(text)
+}
+
+// checkedText for what a running command has written so far: its last line, unfinished, may be the beginning of a value.
+func (self *HarnessRun) checkedSoFar(text string) string {
+	text = self.checkedText(text)
+	if self == nil || self.harness == nil {
+		return text
+	}
+	return text[:max(len(self.harness.liveCheck.uncut(text)), strings.LastIndexAny(text, "\r\n")+1)]
 }
 
 // The lines a tool's result opens with for each marker kept back from its destination, as the person reads them

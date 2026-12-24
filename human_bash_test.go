@@ -166,8 +166,13 @@ func TestHumanBashCutOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 		if out.Truncated != cut.truncated || out.TimedOut != cut.timedOut || out.ExitCode != 124 || strings.Contains(out.Stdout, "synthetic") ||
-			!strings.HasPrefix(lines, out.Stdout) || len(out.Stdout) != len(lines)+len(half)-humanEchoEncodedByteCount*len(host.text) {
+			!strings.HasPrefix(lines, out.Stdout) || len(out.Stdout) != len(lines)+len(half)-scrubEncodedByteCount*len(host.text) {
 			t.Fatalf("a cut value was shown: %+v", out)
 		}
+	}
+	// nor does a whole value that the part which goes would halve
+	end.stdout = lines + host.text + strings.Repeat("z", scrubEncodedByteCount*len(host.text)-10)
+	if out, err = input.bash(t.Context(), end, "", request); err != nil || strings.Contains(out.Stdout, "synthetic") || !strings.HasPrefix(out.Stdout, lines) {
+		t.Fatalf("a value before the cut was shown: %+v, %v", out, err)
 	}
 }
