@@ -27,8 +27,14 @@ type ThreadWorkspaceArgs struct {
 	RunTainted bool
 }
 
-// Saves the current worktree, leaving the original branch tip untouched. A committed push whose
-// filing failed can be retried on the same branch without another commit or a force push.
+// The branch a run's unsaved work is kept on. EVS reserves ur/<canonical sidecar UUID>/... for device-owned refs. Run ids
+// keep all sixteen bytes in compact hex so they cannot be mistaken for a device's namespace.
+func threadRunBranch(runId Id) string {
+	return "ur/" + hex.EncodeToString(runId[:]) + "/open"
+}
+
+// Saves the current worktree, leaving the original branch tip untouched. A save that stopped anywhere, as in its push or
+// in its filing, can be tried again on the same branch without another commit or a force push.
 func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *ThreadWorkspaceArgs) (*ThreadFiling, error) {
 	if args == nil || args.Store == nil || args.Source.RunId == nil || args.Source.AgentId == nil || args.Committer == nil {
 		return nil, ErrThreadInvalid
@@ -39,25 +45,25 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 	if gitMergeInProgress(self.fileSystem) {
 		return nil, ErrGitSwitchMerging
 	}
-	// EVS reserves ur/<canonical sidecar UUID>/... for device-owned refs. Run ids keep all
-	// sixteen bytes in compact hex so they cannot be mistaken for a device's namespace.
-	branch := "ur/" + hex.EncodeToString(args.Source.RunId[:]) + "/open"
+	branch := threadRunBranch(*args.Source.RunId)
 	target := GitBranchPrefix + branch
 	head, err := self.refs.Head()
 	if err != nil {
 		return nil, err
 	}
 	if head.Symbolic != target {
-		if existing, err := self.refs.Read(target); err != nil {
-			return nil, err
-		} else if existing != nil {
-			return nil, ErrGitBranchExists
-		}
 		tip, err := self.refs.ResolveHead()
 		if err != nil {
 			return nil, err
 		}
-		if tip != nil {
+		existing, err := self.refs.Read(target)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil && (tip == nil || *existing != *tip) {
+			return nil, ErrGitBranchExists
+		}
+		if existing == nil && tip != nil {
 			if err := self.refs.Update(target, *tip, nil); err != nil {
 				return nil, err
 			}
@@ -190,7 +196,9 @@ func (self *harnessWorkspaceSaver) save(ctx context.Context, path string) error 
 	if scan.Unverified != nil {
 		return scan.Unverified
 	}
-	if len(scan.Findings) == 0 && scan.AloneCount == 0 {
+	// the run's own branch is there once a save has begun: it isn't over before a thread names the branch
+	_, began := scan.Branches[threadRunBranch(*self.source.RunId)]
+	if !began && len(scan.Findings) == 0 && scan.AloneCount == 0 {
 		return nil
 	}
 	for _, finding := range scan.Findings {
@@ -232,10 +240,22 @@ func (self *harnessWorkspaceSaver) save(ctx context.Context, path string) error 
 		return err
 	}
 	current := strings.TrimPrefix(head.Symbolic, GitBranchPrefix)
-	save := 0 < scan.AloneCount
+	save := began || 0 < scan.AloneCount
 	for _, finding := range scan.Findings {
 		if finding.What == ThreadWhatUnpushed && finding.Where.Branch != current {
-			return ErrThreadInvalid
+			// the branch that a save left for the run's own goes with it, and any other's commits don't
+			tip, err := repo.refs.ResolveHead()
+			if err != nil {
+				return err
+			}
+			if !began || tip == nil {
+				return ErrThreadInvalid
+			}
+			if reached, err := newGitPushSource(repo.objects).reachedBy(ctx, *finding.Where.Oid, []EvsGitOid{*tip}); err != nil {
+				return err
+			} else if !reached {
+				return ErrThreadInvalid
+			}
 		}
 		if finding.What == ThreadWhatUncommitted || finding.What == ThreadWhatUnpushed {
 			save = true
