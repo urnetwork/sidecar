@@ -160,8 +160,18 @@ func harnessRelayedDialog(request *HarnessUiRequest) *HarnessUiRequest {
 	return clean
 }
 
+// That a dialog ended, and nothing of how: its id alone, for whoever shows it still.
+func harnessRelayedDialogEnd(event *HarnessEvent) *HarnessEvent {
+	id := ""
+	if !event.Decode("id", &id) || id == "" {
+		return nil
+	}
+	return NewHarnessUiResponseEvent(&HarnessUiResponse{Id: id})
+}
+
 // Filter independently at both ends. Never accept a relayed local
-// approval, input, dialog response, link state or attestation as genuine.
+// approval, input, link state or attestation as genuine, and of a dialog's
+// answer only that there was one.
 func harnessRemoteEvent(event *HarnessEvent, status bool) *HarnessEvent {
 	if event == nil || event.Seq == 0 || event.Enclave != "" || !HarnessEventTypeRegistered(event.Type) {
 		return nil
@@ -179,8 +189,15 @@ func harnessRemoteEvent(event *HarnessEvent, status bool) *HarnessEvent {
 		return nil
 	}
 	switch event.Type {
-	case HarnessEventApprovalPending, HarnessEventApprovalResolved, HarnessEventUiResponse, HarnessEventAttachStatus, HarnessEventAttestation:
+	case HarnessEventApprovalPending, HarnessEventApprovalResolved, HarnessEventAttachStatus, HarnessEventAttestation:
 		return nil
+	case HarnessEventUiResponse:
+		clean := harnessRelayedDialogEnd(event)
+		if clean == nil {
+			return nil
+		}
+		clean.Agent, clean.Seq = event.Agent, event.Seq
+		return clean
 	case HarnessEventUiRequest:
 		request := harnessRelayedDialog(event.UiRequest())
 		if request == nil {
