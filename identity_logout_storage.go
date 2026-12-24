@@ -31,7 +31,7 @@ var (
 	// Only this device uses the store it holds, and nobody has said yes to losing it.
 	ErrSidecarLogoutStorageOwn = errors.New("this device holds the network's only storage, and signing out deletes it for good: nothing was changed")
 	// Another device or person uses the store this device holds.
-	ErrSidecarLogoutStorageShared = errors.New("other devices use the storage on this device: move the storage first, or remove the devices that are gone; nothing was changed")
+	ErrSidecarLogoutStorageShared = errors.New("others use the storage on this device, so it has to stay signed in while they do; remove the devices that are gone; nothing was changed")
 	// Who uses the store this device holds can't be read.
 	ErrSidecarLogoutStorageUnknown = errors.New("this device can't read who else uses the storage on it, so it can't sign out yet; nothing was changed")
 )

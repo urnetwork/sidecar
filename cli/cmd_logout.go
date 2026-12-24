@@ -129,7 +129,8 @@ func urLogoutSharedLines(storage *sidecar.SidecarLogoutStorage) []string {
 			lines = append(lines, fmt.Sprintf("  device %s", other.SidecarId))
 		}
 	}
-	return append(lines, "Move the storage first: ur storage migrate",
+	// no whole move runs yet (storage_migrate_whole.go), so none is offered
+	return append(lines, "While they do, this device has to stay signed in: moving the storage to another device isn't possible yet.",
 		"If a device of yours is gone, remove it: ur devices revoke <device>")
 }
 
