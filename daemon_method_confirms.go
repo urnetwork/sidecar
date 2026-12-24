@@ -107,7 +107,8 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "compute.budget.raise",
 		"git_hosts.host.check", "id.create", "mail.attach_file", "mail.detach_file", "mail.drafts",
 		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
-		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "tls.publish",
+		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "provider_key.list",
+		"provider_key.recheck", "provider_key.text", "provider_key.usage", "tls.publish",
 	},
 	daemonNeedsNoYesProof: {
 		"cloud.sign_in_begin", "cloud.sign_in_end", "compute.checkout", "unlock",
