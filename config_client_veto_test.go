@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -458,4 +459,39 @@ func (self *testConfigTurningProjection) ReadConfigProjection(ctx context.Contex
 		defer func() { self.testConfigProjection.entries = whole }()
 	}
 	return self.testConfigProjection.ReadConfigProjection(ctx, after)
+}
+
+// A follower whose device starts at a base past a recovery it vetoed has no log to stand on. It waits for the reversal
+// and says so, rather than refuse for good, and stands once the log reversed it.
+func TestAFollowerWaitsOutARefusedStart(t *testing.T) {
+	world := newTestConfigVetoWorld(t)
+	client := world.phoneClient(false)
+	world.caughtUp(client)
+	if err := client.HoldVeto(context.Background(), world.veto); err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	world.store.Remove(configClientFileName)
+	a := world.takesEffect()
+	world.net.fold(world.net.owner, a, 2)
+	world.publish()
+	world.projection.retainedFrom = world.net.n
+	client = world.phoneClient(false)
+	testConfigRollbackFollow(t, client, ErrConfigFork)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	follower := &SidecarConfigFollower{ctx: ctx, cancel: cancel, log: NewNoopLogger(), state: NewMonitorValue(SidecarConfigFollowerCatchingUp)}
+	cancel()
+	if err := follower.awaitAnchoredHead(client, &SidecarAnchor{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a refused start: %v", err)
+	}
+	if status := follower.Status(); status.State != SidecarConfigFollowerCatchingUp || !strings.Contains(status.Reason, "a recovery vetoed here") {
+		t.Errorf("the follower says %s: %s", status.State, status.Reason)
+	}
+	world.revoke(testConfigCompromise, a)
+	world.goesOn(client)
+	follower.ctx = t.Context()
+	if err := follower.awaitAnchoredHead(client, &SidecarAnchor{}); err != nil {
+		t.Fatalf("after the reversal: %v", err)
+	}
 }
