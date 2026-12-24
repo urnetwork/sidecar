@@ -61,6 +61,9 @@ type EvsSettings struct {
 	PushPartReadCount int
 	// The most versions one History walks: 1,000, a page of the log's.
 	HistoryVersionCount int
+	// The most keys one ERASE names of a path whose versions' keys go in portions (evs_erase_versions.go): 256. evs reads
+	// and rewrites each slot it names before it answers, within its attempt's 25 s. Non-positive takes one.
+	ErasePortionKeyCount int
 	// Versions requested per page of a merged history's proof (§11.13.1): 128, keeping a page of double-signed
 	// statements inside MovedFoldReplyByteCount.
 	MovedFoldPageCount int
@@ -447,6 +450,7 @@ func DefaultEvsSettings() *EvsSettings {
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
 		HistoryVersionCount:      1000,
+		ErasePortionKeyCount:     256,
 		MovedFoldPageCount:       128,
 		MovedFoldReplyByteCount:  evsMovedFoldReplyDefaultByteCount,
 		MovedVouchChainCount:     1024,

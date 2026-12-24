@@ -439,6 +439,8 @@ type MailIngestArgs struct {
 	ReachGrant func(address string, depositorId Id) *MailIngestGrant
 	// MailVault.NoteUsedAt on a consented device of the mailbox's owner, nil elsewhere.
 	UsedAt func(ctx context.Context, address string, domain string, at time.Time) error
+	// Goes on with the owner's vault deletions left open, at the start of each pass that writes. Nil for a group's inbox.
+	ResumeDeletions func(ctx context.Context) error
 	// Called with each message this device's push wrote, on the pass's goroutine.
 	Message func(message *MailMessage)
 	// Called with each alarm, on the pass's goroutine. MAIL-M7-25 raises them as mail_receiver_alarm events.
@@ -501,7 +503,10 @@ func NewMailIngestor(args *MailIngestArgs) (*MailIngestor, error) {
 	if !ok {
 		authority = &mailIngestEvsRepo{repo: args.Repo}
 	}
-	eraser, err := NewMailEraser(&MailEraserArgs{Repo: args.Repo, SidecarId: args.SidecarId, Authority: authority, Clock: args.Clock, Log: args.Log})
+	eraser, err := NewMailEraser(&MailEraserArgs{
+		Repo: args.Repo, SidecarId: args.SidecarId, Authority: authority, Progress: args.Repo.client.erasureProgress(args.Repo.RepoId()),
+		Clock: args.Clock, Log: args.Log,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -652,6 +657,12 @@ func (self *MailIngestor) Ingest(ctx context.Context) (*MailIngestPass, error) {
 	}
 	if err := self.reconcileErased(ctx); err != nil {
 		return pass, err
+	}
+	if self.args.ResumeDeletions != nil {
+		if err := self.args.ResumeDeletions(ctx); err != nil && ctx.Err() == nil {
+			// mail goes on coming in: the next pass tries again
+			self.log.Warningf("[mail]ingest %s: a deletion stays open: %v", self.repoId, err)
+		}
 	}
 	depositorIds, err := self.repo.Depositors(ctx)
 	if err != nil {

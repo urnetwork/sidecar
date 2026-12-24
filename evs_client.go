@@ -188,6 +188,8 @@ type EvsClient struct {
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache
 	hintedVersions map[evsRefKey]uint64
+	// each repo's erasures this device runs or may finish that aren't done, as last raised (state_search_delete.go)
+	standingErasures map[Id]map[Id]*SidecarErasure
 	// the notices received that a ref may have moved, under their own lock (evs_hint.go)
 	notices *evsNoticeCounts
 	// each ref's epoch state as the last verified head gave it, and the listings, alarms and waits beside it
