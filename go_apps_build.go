@@ -35,7 +35,8 @@ type GoAppFault struct {
 
 // The build that is out, or how the last one here ended.
 type GoAppBuild struct {
-	// empty when none is out
+	// Empty when none is out. GoAppPhasePrepare while the Go app's Building is false: nobody builds it, and its page made
+	// the compiler begin to get ready
 	Phase      string `json:"phase,omitempty"`
 	DoneCount  int64  `json:"done_count,omitempty"`
 	TotalCount int64  `json:"total_count,omitempty"`
@@ -378,7 +379,8 @@ func (self discardWriter) Write(content []byte) (int, error) {
 	return len(content), nil
 }
 
-// Ends a build that is out. One that is over already is as wanted.
+// Ends a build that is out, and the compiler's preparation where the Go app's page shows it. One that is over already is
+// as wanted.
 func (self *GoApps) CancelBuild(ctx context.Context, key string) error {
 	if err := goAppPersonCalls(ctx); err != nil {
 		return err
@@ -391,6 +393,7 @@ func (self *GoApps) CancelBuild(ctx context.Context, key string) error {
 	if building != nil {
 		building.cancel()
 	}
+	self.cancelPreparing(key)
 	return nil
 }
 
@@ -451,6 +454,9 @@ func (self *GoApps) buildOf(key string) *GoAppBuild {
 		*shown = building.shown
 	} else if self.host.Builder != nil {
 		_, shown.ToolsByteCount = self.host.Builder.GoAppToolchain()
+	}
+	if preparing := self.preparing; preparing != nil && preparing.keys[key] && shown.Phase == "" {
+		shown.Phase, shown.DoneCount, shown.TotalCount = preparing.shown.Phase, preparing.shown.DoneCount, preparing.shown.TotalCount
 	}
 	if limit, ok := self.host.Builder.(GoAppBuilderLimit); ok && shown.Phase == "" {
 		shown.CannotBuild = limit.GoAppCannotBuild()

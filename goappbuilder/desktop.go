@@ -1,8 +1,8 @@
 //go:build (darwin && (!ios || macos)) || (linux && !android) || windows
 
-// The builder of a desktop: the native compiler and the library are two files of the same signed release, beside the
-// program that builds, which is ur or an app that runs the sidecar in its own process (§58.3, Q-WASM-9). What the builds
-// of a network keep lies in the sidecar's own state folder,
+// The builder of a desktop. ur has the native compiler and the library as two files of the same signed release beside it
+// (§58.3, Q-WASM-9); an app that runs the sidecar in its own process starts no other program and runs the wasm compiler
+// inside itself (folder.go). What the builds of a network keep lies in the sidecar's own state folder,
 //
 //	<state>/goapps/<network_id>/compiled, modules
 //
@@ -37,7 +37,7 @@ const desktopManifestName = "manifest.json"
 
 const stateTreeName = "goapps"
 
-// The folder lacks one of the two files or both: a program that was built from source, not from a release.
+// The folder lacks the compiler or the library: a program that was built from source, not from a release.
 var ErrNoDesktopToolchain = errors.New("there is no Go compiler beside this program")
 
 // Whoever opens it closes it. Safe for concurrent use.
@@ -46,23 +46,28 @@ type DesktopToolchain struct {
 	// what Toolchain was read from
 	Manifest []byte
 	Runner   goapp.ToolRunner
-	// the library's zip; nil in a test's stand-in
+	// nil for a native compiler
+	Prepared *PreparedCompiler
+	// the library's zip, or this toolchain's part in a compiler that runs in this process; nil in a test's stand-in
 	library io.Closer
 }
 
-// Reads the library's list of files and its manifest from folder, and nothing else.
+// The native compiler and the library beside the program in folder. Reads the library's list of files and its manifest,
+// and nothing else.
 func OpenDesktopToolchain(folder string) (*DesktopToolchain, error) {
-	toolPath := filepath.Join(folder, DesktopToolName)
+	toolName := DesktopToolName
 	if runtime.GOOS == "windows" {
-		toolPath += ".exe"
+		toolName += ".exe"
 	}
-	if _, err := os.Stat(toolPath); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, ErrNoDesktopToolchain
-		}
+	toolPath, err := besideProgram(folder, "Helpers", toolName)
+	if err != nil {
 		return nil, err
 	}
-	library, err := zip.OpenReader(filepath.Join(folder, DesktopLibraryName))
+	libraryPath, err := besideProgram(folder, "Resources", DesktopLibraryName)
+	if err != nil {
+		return nil, err
+	}
+	library, err := zip.OpenReader(libraryPath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrNoDesktopToolchain
@@ -81,6 +86,23 @@ func OpenDesktopToolchain(folder string) (*DesktopToolchain, error) {
 	return &DesktopToolchain{Toolchain: toolchain, Manifest: manifest, Runner: runner, library: library}, nil
 }
 
+// The path of a release's file in the program's folder, or on a Mac in the folder of its app that such a file belongs to:
+// beside the program an app holds signed code alone.
+func besideProgram(folder string, appFolder string, name string) (string, error) {
+	paths := []string{filepath.Join(folder, name)}
+	if runtime.GOOS == "darwin" {
+		paths = append(paths, filepath.Join(filepath.Dir(folder), appFolder, name))
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); err == nil {
+			return path, nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	return "", ErrNoDesktopToolchain
+}
+
 func (self *DesktopToolchain) Close() error {
 	if self.library == nil {
 		return nil
@@ -96,7 +118,7 @@ type DesktopSettings struct {
 
 func DefaultDesktopSettings() *DesktopSettings {
 	settings := goapp.DefaultBuildSettings()
-	// each compile is a process that itself uses several threads
+	// each compile is a process that itself uses several threads, or takes a few hundred megabytes of this one
 	settings.CompileMaxCount = min(4, runtime.NumCPU())
 	return &DesktopSettings{Build: settings, CompiledMaxByteCount: 512 * 1024 * 1024}
 }
@@ -127,6 +149,7 @@ func NewDesktopGoAppBuilder(ctx context.Context, args *DesktopGoAppBuilderArgs) 
 		Settings:          settings.Build,
 		ReadManifest:      func(ctx context.Context) ([]byte, error) { return args.Toolchain.Manifest, nil },
 		Runner:            args.Toolchain.Runner,
+		Prepared:          args.Toolchain.Prepared,
 		OpenModuleSession: args.OpenModuleSession,
 		Store:             kept,
 		Cache:             kept,

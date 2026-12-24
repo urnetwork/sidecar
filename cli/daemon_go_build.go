@@ -1,5 +1,6 @@
-// The daemon's builder of Go apps (DESIGN-COMPUTE.md §58.3, Q-WASM-9; CO-193): the compiler beside ur, as for ur go build,
-// for the source that a network keeps in EVS (goappbuilder's desktop.go).
+// The daemon's builder of Go apps (DESIGN-COMPUTE.md §58.3, Q-WASM-9; CO-193), for the source that a network keeps in EVS:
+// in ur the compiler beside it, as for ur go build, and in an app that runs this daemon in its own process the app's own
+// one, which runs inside that process (goappbuilder's desktop.go and folder.go; owner decisions 1227, 1258).
 
 package main
 
@@ -11,11 +12,20 @@ import (
 	"github.com/urnetwork/sidecar/goappbuilder"
 )
 
-// The builder for host's Go apps until ctx ends, nil where this ur came without the compiler. It reads the library's
-// list of files and nothing else before the first build.
+// The folder of the toolchain that an app ships for its daemon, "" in ur.
+var urGoAppsFolder = func() string { return "" }
+
+// The builder for host's Go apps until ctx ends, nil where this ur or app came without the compiler. It reads the
+// library's manifest and nothing else before the first build.
 func newUrGoAppBuilder(ctx context.Context, host *sidecar.Sidecar, stateDirectory string) (sidecar.GoAppBuilder, error) {
-	toolchain, err := openUrGoToolchain()
-	if errors.Is(err, errUrGoNoToolchain) {
+	open := openUrGoToolchain
+	if folder := urGoAppsFolder(); folder != "" {
+		open = func() (*goappbuilder.DesktopToolchain, error) {
+			return goappbuilder.OpenDesktopToolchainFolder(folder, stateDirectory)
+		}
+	}
+	toolchain, err := open()
+	if errors.Is(err, errUrGoNoToolchain) || errors.Is(err, goappbuilder.ErrNoDesktopToolchain) {
 		return nil, nil
 	}
 	if err != nil {

@@ -63,7 +63,7 @@ type Settings struct {
 	CompileWorkerCount int
 	// a file that was compiled longer ago than this is compiled anew
 	CompiledKeepTimeout time.Duration
-	// interpret files and ask the system for no executable memory. It is many times slower
+	// interpret files, as where nothing can be compiled (canCompile)
 	Interpret bool
 	// an interpreted file that computes longer than this at once is slow, and the core hears it (GoAppEngineRun.Slow)
 	SlowTurnTimeout time.Duration
@@ -77,23 +77,23 @@ func DefaultSettings() *Settings {
 		OutputSecondByteCount: 1024 * 1024,
 		CompileWorkerCount:    max(1, runtime.NumCPU()/2),
 		CompiledKeepTimeout:   30 * 24 * time.Hour,
-		// a Mac's ur is signed with the hardened runtime and may make no memory executable: it holds the person's keys, so
-		// it gets no exception for this. wazero would ask, and what macOS does then differs. An app there has the system's
-		// web engine instead
-		Interpret:       runtime.GOOS == "darwin",
-		SlowTurnTimeout: 2 * time.Second,
+		SlowTurnTimeout:       2 * time.Second,
 	}
 }
 
 // Whether this computer lets a program compile to its own code: it may not on an unusual processor, or where the system
-// refuses executable memory.
+// refuses executable memory. Interpreting is 9 to 60 times slower (24 December 2026, on x86-64: JSON 9, sorting 18, text
+// 28, SHA-256 59), but a file starts sooner.
 var canCompile = sync.OnceValue(func() (compiles bool) {
 	defer func() {
 		if recover() != nil {
 			compiles = false
 		}
 	}()
-	if runtime.GOARCH == "amd64" && !cpu.X86.HasSSE41 {
+	// A Mac's ur is signed with the hardened runtime and may make no memory executable: it holds the person's keys, so it
+	// gets no exception for this. Nothing asks there, not even this test, since what macOS does then isn't known. The Mac
+	// apps have the system's web engine instead.
+	if runtime.GOOS == "darwin" || runtime.GOARCH == "amd64" && !cpu.X86.HasSSE41 {
 		return false
 	}
 	ctx := context.Background()
