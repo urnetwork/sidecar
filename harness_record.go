@@ -1438,6 +1438,9 @@ func (self *harnessSidecarRunReader) recordedRun(ctx context.Context, runId Id) 
 // next request's hash. A flagged run keeps its flag and its individual entries
 // keep their original payload provenance.
 func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*HarnessJournalNode, error) {
+	if 0 < len(view.Nodes) && !slices.ContainsFunc(view.Nodes, func(node *SessionReadNode) bool { return !node.State.KeyGone() }) {
+		return nil, errHarnessRunErased
+	}
 	nodes := []*HarnessJournalNode{}
 	for _, read := range view.Nodes {
 		held, ok := view.itemOf(read)

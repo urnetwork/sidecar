@@ -75,6 +75,8 @@ type testDeviceSealWorld struct {
 	stateLock  sync.Mutex
 	devices    map[Id]*testDeviceSealDevice
 	consentIds map[Id][]Id
+	// the devices that are enclaves' incarnations
+	enclaveIds []Id
 	repos      map[Id]*testDeviceSealRepo
 	writeCount int
 	// runs before each write is judged, with no lock held; nil for none
@@ -410,6 +412,12 @@ func (self *testDeviceSealDevice) consented(device Id, memberId Id) (bool, error
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
 	return slices.Contains(self.world.consentIds[memberId], device), nil
+}
+
+func (self *testDeviceSealDevice) enclave(device Id) (bool, error) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	return slices.Contains(self.world.enclaveIds, device), nil
 }
 
 func (self *testDeviceSealDevice) identityKey(device Id) ([]byte, error) {

@@ -112,7 +112,7 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 		// These tools prepare a single batch or request inside Execute. Repeating
 		// preflight rebuilds the canonical action before anything leaves.
 		switch request.Kind {
-		case SidecarActionServiceWrite, SidecarActionCalendarWrite:
+		case SidecarActionServiceWrite, SidecarActionCalendarWrite, SidecarActionGitRepositoryUse, SidecarActionGitPush:
 			outcome, err := self.authorize(ctx, request, call)
 			var parked *harnessParkedError
 			if errors.As(err, &parked) {
@@ -340,7 +340,7 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 	if self.approvals != nil {
 		if render, err := self.approvals.Render(approvalId); err == nil {
 			pending.Kind = render.KindName
-			if render.Kind == SidecarActionDeliveryReview {
+			if approvalPersonAlone(render.Kind) {
 				pending.Evidence = []string{"device", "presence"}
 			}
 			pending.Text = render.Text()

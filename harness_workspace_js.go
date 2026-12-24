@@ -7,6 +7,11 @@
 
 package sidecar
 
+import (
+	"context"
+	"io/fs"
+)
+
 // The workspace on this leg: memory.
 type harnessWorkspace = harnessMemoryWorkspace
 
@@ -20,10 +25,41 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 	return newHarnessMemoryWorkspace(args), nil
 }
 
+// A workspace a run left is gone with the page it was in.
+func takeHarnessWorkspace(args *harnessWorkspaceArgs, name string) (*harnessWorkspace, error) {
+	return nil, fs.ErrNotExist
+}
+
+// Nothing stands from a page before this one.
+func (self *Harness) sweepWorkspaces(ctx context.Context) {}
+
+// See sweepWorkspaces.
+func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {}
+
+// One name for all, so that a run's record says it had a workspace.
+func (self *harnessMemoryWorkspace) folderName() string {
+	return "memory"
+}
+
+// Whether nothing stands in it but its root.
+func (self *harnessMemoryWorkspace) empty() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.entries) <= 1
+}
+
+// The workspace is memory, so it is gone whichever way it is left.
+func (self *harnessMemoryWorkspace) closeWorkspace(remove bool) error {
+	return self.Remove()
+}
+
 // The browser has no on-disk worktrees.
-func (self *harnessAgent) closeThreadWorkspace() error {
+func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) error {
 	return self.workspace.Remove()
 }
+
+// Nothing of a workspace stays that could be erased later.
+func (self *Harness) workspaceErased(workspace *harnessWorkspace) bool { return false }
 
 // The browser has no bundled repository to connect.
 func (self *harnessAgent) threadScanEvs() ThreadScanEvs { return nil }

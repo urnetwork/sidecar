@@ -19,7 +19,9 @@
 //	forget    a worktree whose directory is gone, or holds another, stays registered StoreForgetAge from when a
 //	          command or an upkeep last found it, its tips roots as before; an agent's own workspace is forgotten at
 //	          once, but for the last worktree of a store no mount serves, so a repo used again within StoreForgetAge is
-//	          not fetched again (Q-JJ-10). A store nothing registers with is left empty
+//	          not fetched again (Q-JJ-10). A store nothing registers with is left empty. An outside repository's is
+//	          emptied at once with its last worktree (git_host_store.go). One that may have moved with an update of the
+//	          app waits too (awaited)
 //	when      a mount's store by its sync engine under the mount's upkeep lock (evs_local_sync.go), any other by the evs
 //	          client while it is connected (git_store_directory.go)
 //	drops     an executed DROP takes nothing here (DESIGN §11.11): it goes to a file-mode ref, whose content never
@@ -41,7 +43,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -716,7 +720,7 @@ func (self *GitStore) reached(ctx context.Context, result *gitStoreUpkeepResult)
 	})
 	for at, id := range gone {
 		waits := !worktrees[id].Temporary || at == 0 && !used
-		if waits && self.clock.Now().Sub(time.UnixMilli(worktrees[id].SeenMs)) < self.settings.StoreForgetAge {
+		if waits && self.seenLately(worktrees[id]) || self.awaited(worktrees[id]) {
 			continue
 		}
 		if err := self.forget(id); err != nil {
@@ -778,6 +782,44 @@ func (self *GitStore) walkWorktree(ctx context.Context, id Id, worktree *gitStor
 	}
 	worktree.SeenMs = self.clock.Now().UnixMilli()
 	return true, self.register(id, worktree, tips)
+}
+
+// Whether the store saw the worktree within StoreForgetAge.
+func (self *GitStore) seenLately(worktree *gitStoreWorktree) bool {
+	return self.clock.Now().Sub(time.UnixMilli(worktree.SeenMs)) < self.settings.StoreForgetAge
+}
+
+// Whether a workspace's worktree that isn't where it was may have moved with everything around it, as iOS moves an
+// app's files with an update: not even the directory its workspace stood in is there. Its next command registers it
+// where it stands (forgetMoved); until then it counts as long as a person's would.
+func (self *GitStore) awaited(worktree *gitStoreWorktree) bool {
+	if !worktree.Temporary || !self.seenLately(worktree) {
+		return false
+	}
+	for directory := filepath.Clean(worktree.Directory); directory != filepath.Dir(directory); directory = filepath.Dir(directory) {
+		if strings.HasPrefix(filepath.Base(directory), harnessWorkspacePrefix) {
+			_, err := os.Lstat(filepath.Dir(directory))
+			return errors.Is(err, fs.ErrNotExist)
+		}
+	}
+	return false
+}
+
+// Drops the registration a worktree had where it stood before it moved, its own command running. The one a copy was
+// taken from still stands, and keeps its own.
+func (self *GitStore) forgetMoved(id Id) error {
+	worktrees, err := self.worktrees()
+	if err != nil || worktrees[id] == nil {
+		return err
+	}
+	repository, closeRepository, err := self.openWorktree(id, worktrees[id])
+	if err != nil {
+		return err
+	}
+	if repository != nil {
+		return closeRepository()
+	}
+	return self.forget(id)
 }
 
 // The registered worktree's repository, its own objects alone, nil where its directory is gone or holds another worktree.
