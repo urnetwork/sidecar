@@ -48,7 +48,7 @@ func newHarnessAgentPromptTool(tool *harnessAgentTool) *harnessAgentPromptTool {
 	self.elsewhere = &harnessAgentsTool{
 		spec:  &AgentToolSpec{Name: tool.name, Description: tool.description, Schema: tool.schema, Tier: tool.tier},
 		tools: skill.tools, skill: skill, network: tool.harness.network, wakes: newHarnessImportWakes(tool.harness),
-		forPerson: tool.harness.personStarted, callSends: map[*HarnessCall]*AgentTaintedSend{},
+		forPerson: tool.harness.personStarted,
 	}
 	return self
 }

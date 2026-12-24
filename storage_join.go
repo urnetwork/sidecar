@@ -770,6 +770,9 @@ func (self *Sidecar) storageJoinSettings() (*SidecarStorageSettings, *SidecarSto
 		if 0 < settings.Device.JoinReadTimeout {
 			device.JoinReadTimeout = settings.Device.JoinReadTimeout
 		}
+		if 0 < settings.Device.HolderListTimeout {
+			device.HolderListTimeout = settings.Device.HolderListTimeout
+		}
 	}
 	return settings, &device
 }

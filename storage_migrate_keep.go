@@ -34,6 +34,7 @@ import (
 type StorageMigrationRemoval struct {
 	// Has the network's log name destination's holder, this device, its store indexer, once, and answers the position of
 	// that designation: namedAt again while it stands, 0 for one not named by this removal yet.
+	// errStorageRemovalGivenUp where a person named this device again since.
 	Name func(ctx context.Context, destination StorageStoreRef, namedAt uint64) (uint64, error)
 	// Leaves every other device, retires the designation and has this device's clients use the store as its island, from
 	// any point it stopped at. errStorageRemovalGivenUp where another designation than namedAt's stands.
@@ -73,12 +74,17 @@ func (self *SidecarMigration) removalArrival(destination StorageStoreRef) Storag
 	return arrival
 }
 
-// Has the log name this device before anything moves, and keeps where it did.
+// Has the log name this device before anything moves, and keeps where it did. A removal given up meanwhile goes on as the
+// move it became.
 func (self *StorageMigrationEngine) nameRemoval(ctx context.Context, migration *SidecarMigration) error {
 	if self.args.Removal == nil {
 		return errStorageMigrateWholeIncomplete
 	}
 	namedAt, err := self.args.Removal.Name(ctx, *migration.Destination, migration.StoreNamedAt)
+	if errors.Is(err, errStorageRemovalGivenUp) {
+		migration.becomeMove()
+		return self.save(migration)
+	}
 	if err != nil || namedAt == migration.StoreNamedAt {
 		return err
 	}
@@ -105,6 +111,12 @@ func (self *storageMigrationRun) keepRemoval(ctx context.Context) error {
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
 	return err
+}
+
+// Whether a person named the device this removal keeps the store at again, at that place in the log, since the removal
+// named it itself.
+func (self *SidecarMigration) namedAgain(at uint64) bool {
+	return self.removesStore() && self.StoreNamedAt != 0 && self.StoreNamedAt != at
 }
 
 // The removal given up: the network's store stays the network's at the device it came to.
