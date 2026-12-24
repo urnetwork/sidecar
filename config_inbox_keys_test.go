@@ -95,6 +95,55 @@ func TestSignMemberRevokeIsHeldForAnInboxsKeys(t *testing.T) {
 	}
 }
 
+// An Owner takes an Admin's role away before the admin inbox's key reached the Owner's device: held, with nothing signed,
+// until the key is here or the Owner read what may be lost. A role that keeps the member an admin looks for no key.
+func TestChangeMemberRoleIsHeldForTheAdminInboxsKeys(t *testing.T) {
+	net := newTestConfigNet(t)
+	admin := net.admitAdmin("demoted admin")
+	adminInbox := net.inbox(admin, "the admin inbox", protocol.RepoInbox_REPO_INBOX_ADMIN)
+	net.inbox(admin, "the admin's own group", protocol.RepoInbox_REPO_INBOX_GROUP)
+	sidecar, _, deltaApi := newTestMemberRoleSidecar(t, net, net.owner)
+	sidecar.revokePlans.settings = defaultSidecarRevokePlanSettings()
+	sidecar.revokePlans.settings.inboxKeyWait = 0
+	looks := 0
+	keyErr := ErrGkmUnavailable
+	sidecar.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error {
+		looks += 1
+		return keyErr
+	}
+	change := func(loseInboxes bool) error {
+		_, err := sidecar.ChangeMemberRole(t.Context(), &MemberRoleArgs{
+			MemberId: admin.memberId, Role: testRoleMember, Origin: SidecarActConfirmed, LoseInboxes: loseInboxes,
+		})
+		return err
+	}
+	held := &InboxKeysError{}
+	if err := change(false); !errors.As(err, &held) || len(held.Inboxes) != 1 || held.Inboxes[0].RepoId != adminInbox || held.Inboxes[0].Keys != InboxKeysWaiting {
+		t.Fatalf("a role taken away before the key came: %v", err)
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("a held change posted %d statements", len(posts))
+	}
+	if plan, err := sidecar.PlanMemberRole(t.Context(), admin.memberId, testRoleMember); err != nil || plan.Held() == nil {
+		t.Errorf("the plan does not say what holds the change: %+v, %v", plan, err)
+	}
+	if looks != 2 {
+		t.Errorf("looked for the key %d times", looks)
+	}
+	if plan, err := sidecar.PlanMemberRole(t.Context(), admin.memberId, bridge.MemberRole_MEMBER_ROLE_OWNER); err != nil || len(plan.Inboxes) != 0 || looks != 2 {
+		t.Errorf("a role that goes on reading the inbox: %+v after %d looks, %v", plan, looks, err)
+	}
+	if err := change(true); err != nil || len(deltaApi.postsSoFar()) != 1 {
+		t.Fatalf("a change by a person who read what is lost: %d statements, %v", len(deltaApi.postsSoFar()), err)
+	}
+
+	sidecar, _, deltaApi = newTestMemberRoleSidecar(t, net, net.owner)
+	sidecar.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error { return nil }
+	if err := change(false); err != nil || len(deltaApi.postsSoFar()) != 1 {
+		t.Fatalf("a change with the key here: %d statements, %v", len(deltaApi.postsSoFar()), err)
+	}
+}
+
 // The device that goes on reading an inbox waits for its key, and holds the removal once it did not come.
 func TestInboxKeysAfterWaitsForTheKeyOnItsWay(t *testing.T) {
 	net := newTestConfigNet(t)

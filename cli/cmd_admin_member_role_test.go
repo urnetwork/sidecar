@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -20,22 +22,26 @@ type testUrMemberRolesTarget struct {
 	testUrDaemonTarget
 	signatures int
 	pending    bool
+	inboxes    []*sidecar.InboxKeys
+	loses      []bool
 	changes    []sidecar.MemberRoleMove
 	proposals  []*sidecar.MemberProposal
 	cosigned   []string
 }
 
-func (self *testUrMemberRolesTarget) planMemberRole(memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
+func (self *testUrMemberRolesTarget) planMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
 	if role == bridge.MemberRole_MEMBER_ROLE_MEMBER {
 		return nil, sidecar.ErrMemberRoleSame
 	}
 	return &sidecar.MemberRolePlan{
 		MemberId: memberId, Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, NewRole: role,
 		AdminSet: role == bridge.MemberRole_MEMBER_ROLE_ADMIN, Signatures: self.signatures, AdminCount: 3, AdminThreshold: 2,
+		Inboxes: self.inboxes,
 	}, nil
 }
 
-func (self *testUrMemberRolesTarget) changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRoleChange, error) {
+func (self *testUrMemberRolesTarget) changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error) {
+	self.loses = append(self.loses, loseInboxes)
 	self.changes = append(self.changes, sidecar.MemberRoleMove{MemberId: memberId, NewRole: role})
 	switch {
 	case self.pending:
@@ -111,6 +117,26 @@ func TestAdminMembersRoleShowsThePlanThenSigns(t *testing.T) {
 	}
 	if len(target.changes) != 3 {
 		t.Errorf("a refused role was signed: %v", target.changes)
+	}
+}
+
+// A role that would lose the admin inbox's keys: the plan says so and nothing is asked or signed; with --lose-inboxes the
+// person is asked about the loss, and the daemon is told they read it.
+func TestAdminMembersRoleIsHeldForTheAdminInboxsKeys(t *testing.T) {
+	inbox := &sidecar.InboxKeys{RepoId: sidecar.NewId(), Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN, Keys: sidecar.InboxKeysWaiting}
+	target := &testUrMemberRolesTarget{signatures: 1, inboxes: []*sidecar.InboxKeys{inbox}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	words := []string{"ur", "admin", "members", "role", sidecar.NewId().String(), "auditor"}
+	if code := cli.main(t.Context(), words); code != urExitFailed || len(target.changes) != 0 || !strings.Contains(stderr.String(), "--lose-inboxes") ||
+		!strings.Contains(tty.written.String(), inbox.Notice()) || strings.Contains(tty.written.String(), "change the role") {
+		t.Fatalf("a held change: exit %d, changes %v, shown %q: %s", code, target.changes, tty.written.String(), stderr)
+	}
+	if code := cli.main(t.Context(), append(words, "--lose-inboxes")); code != urExitOk || !slices.Equal(target.loses, []bool{true}) ||
+		!strings.Contains(tty.written.String(), "lose what the admin inbox holds?") {
+		t.Fatalf("a change by a person who read what is lost: exit %d, %v: %s%s", code, target.loses, stdout, stderr)
 	}
 }
 

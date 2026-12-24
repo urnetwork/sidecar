@@ -13,7 +13,9 @@
 // A member's removal waits InboxKeyWait for the keys on their way, then is held for a waiting or a nobody row, before
 // the server is asked to deny anything, unless the person removes the member all the same having read what is lost. An
 // others row is only shown. A device signing itself out holds the keys, so it first hands them on, and its review names
-// each inbox no other device is known to hold the keys of as unhanded (identity_logout_review.go). The revocation of a person's own lost or stolen device is never held, since each minute it
+// each inbox no other device is known to hold the keys of as unhanded (identity_logout_review.go). A role that ends an
+// Owner's or Admin's reading of the admin inbox takes its keys along as a removal does, and is held the same way
+// (config_member_role.go). The revocation of a person's own lost or stolen device is never held, since each minute it
 // stands is the finder's: its plan names the rows, and confirming the plan confirms them.
 
 package sidecar
@@ -157,6 +159,20 @@ func (self *ConfigState) inboxesLosingDevices(revokedIds []Id, memberId *Id, own
 	return inboxes
 }
 
+// The admin inbox where memberId stops reading it by no longer being an Owner or Admin, as inboxesLosingDevices tells it.
+func (self *ConfigState) inboxesLosingAdmin(memberId Id, ownId Id) []*InboxKeys {
+	deviceIds := []Id{}
+	for _, sidecarId := range self.SidecarIds() {
+		row := self.sidecars[sidecarId]
+		if rowMemberId, untagged := configRowMember(row); untagged && rowMemberId == memberId && row.GetRevokedAt() == 0 {
+			deviceIds = append(deviceIds, sidecarId)
+		}
+	}
+	return slices.DeleteFunc(self.inboxesLosingDevices(deviceIds, &memberId, ownId), func(inbox *InboxKeys) bool {
+		return inbox.Inbox != protocol.RepoInbox_REPO_INBOX_ADMIN
+	})
+}
+
 // The inboxes whose keys revoking revokedIds may lose, after waiting up to timeout for those on their way here; not
 // positive looks once.
 func (self *Sidecar) inboxKeysAfter(ctx context.Context, state *ConfigState, revokedIds []Id, memberId *Id, timeout time.Duration) ([]*InboxKeys, error) {
@@ -164,6 +180,11 @@ func (self *Sidecar) inboxKeysAfter(ctx context.Context, state *ConfigState, rev
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
+	return self.inboxKeysLost(ctx, state.inboxesLosingDevices(revokedIds, memberId, identity.SidecarId), timeout)
+}
+
+// Those of inboxes whose keys may be lost, once this device looked for the key of each it goes on reading, up to timeout.
+func (self *Sidecar) inboxKeysLost(ctx context.Context, inboxes []*InboxKeys, timeout time.Duration) ([]*InboxKeys, error) {
 	keyHeld, poll := func() (func(ctx context.Context, repoId Id) error, time.Duration) {
 		self.revokePlans.stateLock.Lock()
 		defer self.revokePlans.stateLock.Unlock()
@@ -175,7 +196,6 @@ func (self *Sidecar) inboxKeysAfter(ctx context.Context, state *ConfigState, rev
 	if keyHeld == nil {
 		keyHeld = self.inboxKeyHeld
 	}
-	inboxes := state.inboxesLosingDevices(revokedIds, memberId, identity.SidecarId)
 	var ended <-chan time.Time
 	if 0 < timeout && 0 < poll {
 		ended = self.clock.After(timeout)
