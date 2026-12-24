@@ -55,7 +55,7 @@ type Pause string
 const (
 	// The person stopped it.
 	PauseStopped Pause = "stopped"
-	// ur ended while it ran.
+	// ur, or the app that runs it, ended while it ran.
 	PauseRestarted Pause = "restarted"
 	// The app that runs it was left, on a device whose system stops an app nobody looks at.
 	PauseAway      Pause = "away"

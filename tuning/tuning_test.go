@@ -574,6 +574,83 @@ func TestTuningStopsAndGoesOn(t *testing.T) {
 	}
 }
 
+// TUNE-7. What ends the program, or what the tuning runs on, isn't the person's stop: the tuning says so, starts nothing
+// more, and goes on from there once the person asks.
+func TestTuningSaysThatItsProgramEnded(t *testing.T) {
+	for name, end := range map[string]func(tuner *Tuner){
+		"closed": (*Tuner).Close,
+		"cancelled, and closed after its core": func(tuner *Tuner) {
+			tuner.Cancel()
+			tuner.Close()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var world *testWorld
+			holding, closing := true, false
+			world = newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
+				outcome := testMediumIsBetter(arm, task, number)
+				world.models.stateLock.Lock()
+				defer world.models.stateLock.Unlock()
+				outcome.hold = holding && 10 < len(world.models.played)
+				if closing {
+					// a core that closes answers no call
+					outcome.failure = &sidecar.InferError{Code: sidecar.InferErrorEngineFailed}
+				}
+				return outcome
+			})
+			world.models.held = make(chan struct{}, 100)
+			view, err := world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range DefaultSettings().ConcurrentCount {
+				<-world.models.held
+			}
+			world.models.stateLock.Lock()
+			closing = true
+			world.models.stateLock.Unlock()
+			end(world.tuner)
+			if _, err := world.tuner.Go(t.Context(), view.Id, nil); !errors.Is(err, ErrState) {
+				t.Fatalf("a closed tuner went on: %v", err)
+			}
+			world.open()
+			ended, err := world.tuner.Show(view.Id)
+			if err != nil || ended.State != StatePaused || ended.Pause != PauseRestarted || ended.Runs != 10 {
+				t.Fatalf("%+v, %v", ended, err)
+			}
+			world.models.stateLock.Lock()
+			holding, closing = false, false
+			world.models.stateLock.Unlock()
+			if _, err := world.tuner.Go(t.Context(), view.Id, nil); err != nil {
+				t.Fatal(err)
+			}
+			if done := world.stands(view.Id); done.State != StateDone || done.Runs != 288 {
+				t.Fatalf("%+v", done)
+			}
+		})
+	}
+	// a stop stays the person's, also where the program ends after it
+	world := newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
+		outcome := testMediumIsBetter(arm, task, number)
+		outcome.hold = true
+		return outcome
+	})
+	world.models.held = make(chan struct{}, 100)
+	view, err := world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-world.models.held
+	if _, err := world.tuner.Stop(t.Context(), view.Id); err != nil {
+		t.Fatal(err)
+	}
+	world.tuner.Close()
+	world.open()
+	if stopped, err := world.tuner.Show(view.Id); err != nil || stopped.Pause != PauseStopped {
+		t.Fatalf("%+v, %v", stopped, err)
+	}
+}
+
 // TUNE-8. A provider's outage isn't a failed task: the run is played again, twice at most. A plan's limit, an empty
 // balance and a refusal pause at once, and none of them moves to something else.
 func TestTuningPauses(t *testing.T) {

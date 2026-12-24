@@ -215,3 +215,43 @@ func TestServiceKeepsTheOwnNameFromAnAgent(t *testing.T) {
 		}
 	}
 }
+
+// TUNE-7. A Sidecar that closes takes its tuning with it, which says that it was ended, and no other's. Nothing of it is
+// left in a daemon that goes on without that network.
+func TestServiceReleasesASidecar(t *testing.T) {
+	hold := func(arm Arm, task string, number int) testOutcome {
+		outcome := testMediumIsBetter(arm, task, number)
+		outcome.hold = true
+		return outcome
+	}
+	world, other := newTestWorld(t, hold), newTestWorld(t, hold)
+	world.models.held, other.models.held = make(chan struct{}, 100), make(chan struct{}, 100)
+	closing, staying := &sidecar.Sidecar{}, &sidecar.Sidecar{}
+	service := NewService(&ServiceArgs{})
+	service.tuners[closing], service.tuners[staying] = world.tuner, other.tuner
+	ids := map[*testWorld]sidecar.Id{}
+	for _, each := range []*testWorld{world, other} {
+		view, err := each.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-each.models.held
+		ids[each] = view.Id
+	}
+	service.Release(closing)
+	service.Release(closing)
+	if view, err := world.tuner.Show(ids[world]); err != nil || view.State != StatePaused || view.Pause != PauseRestarted {
+		t.Fatalf("%+v, %v", view, err)
+	}
+	if view, err := other.tuner.Show(ids[other]); err != nil || view.State != StateRunning {
+		t.Fatalf("%+v, %v", view, err)
+	}
+	if len(service.tuners) != 1 || service.tuners[staying] != other.tuner {
+		t.Fatalf("%d tuners are left", len(service.tuners))
+	}
+	service.Cancel()
+	service.Close()
+	if view, err := other.tuner.Show(ids[other]); err != nil || view.Pause != PauseRestarted {
+		t.Fatalf("%+v, %v", view, err)
+	}
+}

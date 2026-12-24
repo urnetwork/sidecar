@@ -336,12 +336,18 @@ func (self *Tuner) run(ctx context.Context, kept *ledger, now *playing) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		switch {
-		case halt == nil || !now.isLeft():
-		case now.stopped && halt.pause == PauseAway:
-			halt.pause = PauseStopped
-		case !now.stopped && (halt.pause == PauseStopped || halt.pause == PauseOutage):
+		case halt == nil:
+		case now.stopped:
+			if halt.pause == PauseAway {
+				halt.pause = PauseStopped
+			}
+		case halt.pause != PauseStopped && halt.pause != PauseOutage:
+		case now.isLeft():
 			// cut off by the leaving, by the system that took the app's connections, or by the app's closing after it
 			halt.pause = PauseAway
+		case self.closed:
+			// cut off by the end of the program, which isn't the person's stop
+			halt.pause = PauseRestarted
 		}
 		kept.halt(func(record *Record) {
 			record.Result = result
@@ -649,20 +655,32 @@ func (self *Tuner) Stop(ctx context.Context, id sidecar.Id) (*View, error) {
 	return self.view(kept)
 }
 
-// Ends the tuner: the tuning that runs is stopped.
+// Stops the tuning that runs and starts none after it, without waiting for its last write. Its program ends, or the
+// Sidecar under it, so it reads as paused by that and not by the person.
+func (self *Tuner) Cancel() {
+	self.end()
+}
+
+// Cancel, then waits until all that the tuning paid for is written.
 func (self *Tuner) Close() {
+	if now := self.end(); now != nil {
+		<-now.done
+	}
+}
+
+// Ends the tuner, and answers the tuning that still has to stop, nil for none.
+func (self *Tuner) end() *playing {
 	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	self.closed = true
-	now := self.running
 	for id, stop := range self.waits {
 		stop()
 		delete(self.waits, id)
 	}
-	self.stateLock.Unlock()
-	if now != nil {
-		now.stop()
-		<-now.done
+	if self.running != nil {
+		self.running.stop()
 	}
+	return self.running
 }
 
 // Removes a tuning and its ledger from this computer. The settings in use stay in use.

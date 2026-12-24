@@ -919,7 +919,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	var localInference *urLocalInference
 	gatewayBusy := urDaemonGatewayBusy(gateway)
 	tunes := newUrTuning(stateDirectory)
-	defer tunes.Close()
+	// the networks' cores end with ctx too, and a tuning that stops first can say that ur ended it
+	defer context.AfterFunc(ctx, tunes.Cancel)()
 	daemon, err = newUrDaemon(ctx, cli, &sidecar.DaemonSettings{
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
@@ -986,6 +987,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		runningLock.Lock()
 		delete(runningSidecars, running)
 		runningLock.Unlock()
+		tunes.Release(running)
 		closeCtx, cancel := context.WithTimeout(context.Background(), cli.settings.CloseTimeout)
 		defer cancel()
 		running.CloseAndWait(closeCtx)

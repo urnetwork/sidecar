@@ -67,9 +67,28 @@ func (self *Service) Busy() bool {
 	return self.slot.taken
 }
 
+// Stops what runs without waiting for its last write (Tuner.Cancel), for a program that then closes what it runs on.
+func (self *Service) Cancel() {
+	for _, tuner := range self.all() {
+		tuner.Cancel()
+	}
+}
+
 // Stops what runs, keeping what it paid for.
 func (self *Service) Close() {
 	for _, tuner := range self.all() {
+		tuner.Close()
+	}
+}
+
+// Stops what runs on target, keeping what it paid for, and lets go of it: whoever hosts target calls this before they
+// close it, while its store still takes a write.
+func (self *Service) Release(target *sidecar.Sidecar) {
+	self.stateLock.Lock()
+	tuner := self.tuners[target]
+	delete(self.tuners, target)
+	self.stateLock.Unlock()
+	if tuner != nil {
 		tuner.Close()
 	}
 }
