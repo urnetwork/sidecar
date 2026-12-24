@@ -186,7 +186,8 @@ const (
 	HarnessTunedStaleRelease HarnessTunedStale = "release"
 	// A field in it works differently in this Harness.
 	HarnessTunedStaleHarness HarnessTunedStale = "harness"
-	// It was last changed by a device the person removed (owner decision 1135).
+	// It was last changed by a device of the person whose changes don't count now, such as one they removed (owner
+	// decision 1135).
 	HarnessTunedStaleDevice HarnessTunedStale = "device"
 	// The settings were last changed by something else whose changes don't count, such as an agent's enclave.
 	HarnessTunedStaleOther HarnessTunedStale = "other"

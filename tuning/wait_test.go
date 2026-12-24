@@ -237,3 +237,50 @@ func TestTuningWaitsForAModelThatIsAway(t *testing.T) {
 		}
 	}
 }
+
+// Who is back within the time that the runs under way have loses none of them: they end, and the tuning goes on after
+// them. Another leaving begins that time again.
+func TestTuningKeepsItsRunsOverAShortLeaving(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		var world *testWorld
+		holding := true
+		world = newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
+			outcome := testMediumIsBetter(arm, task, number)
+			world.models.stateLock.Lock()
+			defer world.models.stateLock.Unlock()
+			if holding && 20 <= len(world.models.played) {
+				outcome.hold, holding = true, false
+			}
+			return outcome
+		})
+		world.models.held, world.models.release = make(chan struct{}, 1), make(chan struct{})
+		world.tuner.settings.LeaveTimeout = time.Second
+		view, err := world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-world.models.held
+		world.tuner.Leave()
+		world.tuner.Return()
+		if again {
+			world.tuner.Leave()
+			if view = world.stands(view.Id); view.State != StatePaused || view.Pause != PauseLost || view.Tries != view.Runs+1 {
+				t.Fatalf("%+v", view)
+			}
+			continue
+		}
+		time.Sleep(3 * world.tuner.settings.LeaveTimeout / 2)
+		if view, err = world.tuner.Show(view.Id); err != nil || view.State != StateRunning {
+			t.Fatalf("cut off with the app open: %+v, %v", view, err)
+		}
+		close(world.models.release)
+		for deadline := time.Now().Add(time.Minute); view.State != StateDone; time.Sleep(10 * time.Millisecond) {
+			if view, err = world.tuner.Show(view.Id); err != nil || time.Now().After(deadline) || view.Pause == PauseLost {
+				t.Fatalf("%+v, %v", view, err)
+			}
+		}
+		if view.Runs != 288 || view.Tries != 288 {
+			t.Fatalf("a run was played twice: %+v", view)
+		}
+	}
+}
