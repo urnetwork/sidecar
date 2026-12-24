@@ -259,11 +259,58 @@ func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {
 	if daemon.Service() != nil {
 		t.Fatal("a device that does not hold the network store opened it")
 	}
-	// Pro: hosted, nothing opens
+	// Pro: hosted, nothing opens on a device that held no store before
+	unused, _, _ := enrolledInstance(t)
+	sidecar = newTestStorageSidecar(t, unused, thisId)
+	daemon = newTestStorageComponent(t, sidecar, false)
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
 	daemon.Opened(&SidecarStoreEnv{NetworkId: testNetworkId})
 	if daemon.Service() != nil {
 		t.Fatal("a Pro network opened a store")
+	}
+}
+
+// An upgrade makes the hosted store current, and what the network stored is still here (D-EVS-80): the island, or the
+// network store of the device that holds it, stays open for the device's clients, over a lock too, until a move ends.
+func TestStorageComponentKeepsTheStoreInUseOpenAfterAnUpgrade(t *testing.T) {
+	hosted := true
+	for _, network := range []bool{false, true} {
+		instance, _, _ := enrolledInstance(t)
+		thisId := NewId()
+		sidecar := newTestStorageSidecar(t, instance, thisId)
+		sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if network {
+			sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &thisId, "desk", true })
+		}
+		component := newTestStorageComponent(t, sidecar, false)
+		sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+		service := component.Service()
+		if service == nil || sidecar.CurrentStore().Err() != nil {
+			t.Fatalf("network store %t: before the upgrade the store is not open: %v", network, sidecar.CurrentStore().Err())
+		}
+
+		sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted})
+		component.limitsAnswered()
+		if current, _ := sidecar.StorageStoreRefs(); !storageRefHosted(current) {
+			t.Fatalf("network store %t: after the upgrade the storage belongs to %+v", network, current)
+		}
+		if component.Service() != service || sidecar.CurrentStore().Err() != nil {
+			t.Fatalf("network store %t: the upgrade closed the store the device uses: %v", network, sidecar.CurrentStore().Err())
+		}
+		component.Locked()
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+		if component.Service() == nil || component.network != network || sidecar.CurrentStore().Err() != nil {
+			t.Fatalf("network store %t: past a lock the store the device uses is closed: %v", network, sidecar.CurrentStore().Err())
+		}
+
+		if ref := sidecar.CompleteStoreMove(); !storageRefHosted(ref) {
+			t.Fatalf("network store %t: at the move's end the device uses %+v", network, ref)
+		}
+		component.limitsAnswered()
+		if component.Service() != nil {
+			t.Fatalf("network store %t: the store stayed open once its move ended", network)
+		}
 	}
 }
 
