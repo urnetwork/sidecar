@@ -15894,7 +15894,8 @@ team      an author can't erase a team record entry, so each team record entry t
           member's own or another's, is flagged to the team's admins, and another author's to its author too,
           naming the entry and the field, never the value; the admins redact it there, as an erasure (DESIGN
           §16.8)
-shared    shared writes keep §16.7's rule: a match the member hasn't kept is refused, as today
+shared    shared writes keep §16.7's rule: a match the member hasn't kept is refused, as today. An agent's
+          message to another member's agent or into the Team inbox is one
 admins    a Team's admins never see a member's list or values; the audit reader, where its block reads the
           vault, sees that an entry was redacted, by whom and when, as an erasure shows
 ```
