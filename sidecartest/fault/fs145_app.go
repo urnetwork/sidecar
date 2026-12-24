@@ -56,6 +56,12 @@ type Fs145App interface {
 	Close()
 }
 
+// An app whose test also reads what the steps left. Left comes after the person's last step, while the world still stands:
+// names are the stacks the steps made, by what the schedule calls them.
+type Fs145AppReader interface {
+	Left(ctx context.Context, world *sidecartest.CloudWorld, names map[string]sidecar.Id) error
+}
+
 // A plan as the app shows it.
 type Fs145AppPlan struct {
 	// what Create takes
@@ -396,8 +402,13 @@ func newFs145AppWorld(app Fs145App) (*fs145World, []*Step) {
 	})}
 }
 
-// steps as a schedule, the app closed and the world ended after them, checked as FS-145 is.
+// steps as a schedule, what they left read by an app that asks for it, the app closed and the world ended after them, checked as FS-145 is.
 func fs145AppSchedule(id string, world *fs145World, steps []*Step) *Schedule {
+	if reader, ok := world.app.(Fs145AppReader); ok {
+		steps = append(steps, fsCloudDo("person", world.fsCloudWorld, func(ctx context.Context) error {
+			return reader.Left(ctx, world.world, world.names())
+		}))
+	}
 	steps = append(steps, fsCloudDo("person", world.fsCloudWorld, func(context.Context) error {
 		world.app.Close()
 		return nil
