@@ -113,6 +113,12 @@ func (self *configRecordAuth) Member(sidecarId Id) (Id, bool) {
 	return (&configDirectoryAuth{state: self.state}).MemberOf(sidecarId)
 }
 
+// Whether the sidecar's admission stands at this view's time. Member and Sponsor go on naming whose a revoked or lapsed
+// one was, for what it signed; one that is suspended or parked may come back.
+func (self *configRecordAuth) WriterStands(sidecarId Id) bool {
+	return configAdmissionStands(self.state.SidecarRow(sidecarId), self.at.UnixMilli())
+}
+
 // A tagged sidecar's live sponsor.
 func (self *configRecordAuth) Sponsor(sidecarId Id) (Id, bool) {
 	return self.state.Sponsor(sidecarId)
