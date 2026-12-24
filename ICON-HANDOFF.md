@@ -48,7 +48,7 @@ Everywhere, choose the drawing by real pixels: `bot-tiny.svg` and `burner-tiny.s
 
 ## Step 3. The motion
 
-**iPhone.** The system draws the bar, and plays an animated image by itself. This is the code we tested in the iOS 27.2 and 18.5 simulators:
+**iPhone.** The system draws the bar, and plays an animated image by itself. This is the code we tested in the iOS 18.5, 26.0, 26.5 and 27.2 simulators:
 
 ```swift
 // One picture: a 40 pt drawing that the bar places as a 32 pt icon.
@@ -61,8 +61,10 @@ let loop = UIImage.animatedImage(with: frames, duration: 4)!.withRenderingMode(.
 ```
 
 - Bot is `bot-busy.png` turned through 360° in 4 s. Burner is six faces in 9 s, starting from the face now on top.
+- iPhone Duo's side bar plays them too. An iPad's top bar shows titles only, so nothing moves there.
 - At 30 pictures a second that's 120 for Bot, about 7 MB at 3x, and 156 different ones for Burner, about 9 MB. Repeat one picture through each hold. Make them when work first starts.
-- Go back to the still image as the loop passes a resting place: Bot's start, or one of Burner's holds. We haven't tested that change.
+- Go back to the still image as the loop passes a resting place: Bot's start, every 4 s, or one of Burner's holds. On all four versions it lands exactly there, with no blink.
+- Time that change with an exact timer, such as a `DispatchSource` timer with `.strict`, counted from when you set the loop. With `asyncAfter` it came 0.2 s late, and Bot jumped by 18°.
 
 **Everywhere else** the app draws its own icon. DESIGN-ICON.md section 6 has a starting point for each. Turn Bot's finished picture and never redraw it. Burner's `tick` and `wheelAt` in the approved page can be copied almost as they are.
 
@@ -86,5 +88,5 @@ let loop = UIImage.animatedImage(with: frames, duration: 4)!.withRenderingMode(.
 - [ ] With reduced motion on, nothing moves and the word is still read.
 - [ ] On iPhone, the app uses no more of the processor while Bot turns than while it rests.
 - [ ] The sdk's tests cover each source, the one-second hold, the daemon and the web page.
-- [ ] Tried on a real iPhone and an iPad, and on iOS 26. Tell us what you find: we tested only in simulators, and not on 26.
+- [ ] Tried on a real iPhone, and on both displays of an iPhone Duo. We tested only in simulators, and the Duo on one display.
 - [ ] The changes listed under "What this changes in other documents" are made.

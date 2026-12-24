@@ -35,7 +35,7 @@ The sizes in use:
 
 | Where | Size |
 |---|---|
-| iPhone's and iPad's tab bar, Android's bar and rail | 32 pt or dp |
+| iPhone's tab bar, Android's bar and rail | 32 pt or dp |
 | Mac's sidebar | 16 pt |
 | The sidebars on the web, Linux and Windows | 20 px |
 | Beside the agents' count in Bot's head | 16 |
@@ -151,16 +151,18 @@ The system draws the tab bar, so the app can't turn a view inside it. It can han
 
 | iOS | What an animated image in `.tabItem` does | The app's processor use |
 |---|---|---|
-| 27.2 | turns, also while selected and through a badge change | 0.2%, the same as a still icon |
-| 18.5 | the same | 0.1 to 0.2% |
+| 18.5, 26.0, 26.5 and 27.2 | turns, also while selected and through a badge change | 0.1 to 0.2%, no more than a still icon |
 | 17.2 | shows its first picture and doesn't move | 0.2% |
-| 26.0 | not tested | |
 
-The app supports iOS 16 and up. Where the image doesn't play, the person sees the faded spiral standing level, or the wheel at rest, as with reduced motion (Q-ICON-5). Not tested: a real iPhone, an iPad, and the change between the still and the moving image.
+![The moving icons in iPhone's own tab bar at three moments, and in iPhone Duo's side bar at two](design/icons/iphone.png)
 
-Don't swap pictures from the app instead. At 15 a second that took 14% of a processor on 27.2 and 9% on 17.2.
+- **Starting and stopping is clean** on the four that move. The loop starts at its first picture, nothing blinks, and a change timed for a resting place lands exactly there.
+- **iPhone Duo** puts the bar down the side and shows icons without titles. Both icons move there too, and nothing is clipped (27.2).
+- **iPad** shows titles without icons in the bar at the top, so there's nothing to move (27.2). The dots on Bot's own screens still tell.
+- **Where the image doesn't play,** the person sees the faded spiral standing level, or the wheel at rest, as with reduced motion (Q-ICON-5). The app supports iOS 16 and up.
+- **Don't swap pictures from the app instead.** At 15 a second that took 14% of a processor on 27.2 and 9% on 17.2.
 
-Where the system shows titles alone, as at the top of an iPad, there's no icon to move.
+Not tested: a real iPhone, and iPhone Duo's other display.
 
 ### The other apps
 
@@ -187,7 +189,7 @@ All are in [design/icons/](design/icons/). The drawings are white on clear, to b
 | [bot-busy.png](design/icons/bot-busy.png), [bot-tiny-busy.png](design/icons/bot-tiny-busy.png) | Bot busy, with its fade: 320 px for the 40-unit area. Turn it about its center |
 | [burner.svg](design/icons/burner.svg), [burner-tiny.svg](design/icons/burner-tiny.svg), [burner-large.svg](design/icons/burner-large.svg) | Burner at rest, 32 units |
 | [burner-faces.svg](design/icons/burner-faces.svg) | the six heads and the ring, for drawing a wheel that turns |
-| [overview.png](design/icons/overview.png) | the picture above |
+| [overview.png](design/icons/overview.png), [iphone.png](design/icons/iphone.png) | the two pictures above. The second is from the iOS 27.2 simulators |
 
 The SVGs are fitted curves that stay within 0.05 units of the exact formula. Fill Burner's with the even-odd rule, or its eyes and mouths close up.
 
@@ -209,7 +211,7 @@ The first two are open. The rest follow from the approved mock or from rules we 
 | Id | Question | Recommendation |
 |---|---|---|
 | Q-ICON-1 | What does "running in the background" mean for Burner? | **While mail moves without the person:** a message coming in, one going out, or an unsubscribe, which Block Wizard already calls "in the background" (B24). If it meant "switched on to receive mail", the wheel would never stop on a device that receives mail, and would say nothing. **For the owner to confirm** |
-| Q-ICON-2 | A third, tiny drawing for plain screens? | **Yes.** At 20 px on a 1x screen the small drawing's faces can't be made out. **For the owner to look at**, in the picture above |
+| Q-ICON-2 | A third, tiny drawing for plain screens? | **Yes.** At 20 px on a 1x screen the small drawing's faces can't be made out. **For the owner to look at**, at the foot of the first picture |
 | Q-ICON-3 | What makes Bot turn? | **Any agent Working, on any device.** The icon then always agrees with the dots inside the tab |
 | Q-ICON-4 | A filled drawing for the selected tab? | **No.** Both are already solid shapes, and the tint shows selection |
 | Q-ICON-5 | What about iOS versions that don't play the image? | **They stay still.** Moving them there would take a tenth of a processor for as long as Bot works |
