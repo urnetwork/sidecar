@@ -443,7 +443,7 @@ func (self *storageRemoteStore) noteFailed(err error) *EvsHolderOfflineError {
 // Somebody who waits for a holder that is away has it redialed soon.
 func (self *storageRemoteStore) unanswered(ctx context.Context, err error) error {
 	err = self.unansweredError(ctx, err)
-	if errors.Is(err, ErrEvsHolderOffline) && holderWaited(ctx) {
+	if errors.Is(err, ErrEvsHolderOffline) && HolderWaited(ctx) {
 		self.link.Await()
 	}
 	return err
