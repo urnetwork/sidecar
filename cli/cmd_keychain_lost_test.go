@@ -24,6 +24,9 @@ type testUrKeysLost struct {
 	stateLock sync.Mutex
 	recovered []*sidecar.DaemonKeychainRecoverParams
 	started   []*sidecar.DaemonKeychainStartOverParams
+	takenBack []*sidecar.DaemonKeychainTakeBackParams
+	// the network's state in the answer to a take back
+	backState string
 }
 
 func (self *testUrKeysLost) register(t *testing.T) func(daemon *sidecar.Daemon) {
@@ -54,6 +57,16 @@ func (self *testUrKeysLost) register(t *testing.T) func(daemon *sidecar.Daemon) 
 				defer self.stateLock.Unlock()
 				self.started = append(self.started, params)
 				return &sidecar.DaemonKeychainStartOverReply{NetworkId: sidecar.Id{0x11}, OldSidecarId: sidecar.Id{0x12}}, self.refusal
+			}},
+			{Name: sidecar.DaemonMethodKeychainTakeBack, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &sidecar.DaemonKeychainTakeBackParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				self.takenBack = append(self.takenBack, params)
+				return &sidecar.DaemonKeychainTakeBackReply{NetworkId: sidecar.Id{0x11}, SidecarId: sidecar.Id{0x12}, State: self.backState}, self.refusal
 			}},
 		} {
 			if err := daemon.RegisterMethod(method); err != nil {
@@ -225,9 +238,145 @@ func TestUrKeychainStartOverRefusals(t *testing.T) {
 	}
 }
 
-// The question's sentence against what the core does, over a real daemon: a start over, and then the lost device's own
-// recovery code. Where the core learns to take a start over back (decision 1175), this fails until the sentence is gone.
-func TestUrKeychainStartOverSaysWhetherItCanBeUndone(t *testing.T) {
+// A network that started over on this computer and waits for its new device, with what opens the old one.
+func testUrKeptNetwork(code bool, pass bool) urNetworkStatus {
+	return urNetworkStatus{NetworkId: sidecar.Id{0x11}, State: "unenrolled",
+		KeptDevices: []sidecar.DaemonKeptDevice{{SidecarId: sidecar.Id{0x12}, CodeOpens: code, PassOpens: pass}}}
+}
+
+// --undo says what is deleted before it asks for anything, takes what opens the old device, and shows neither.
+func TestUrKeychainStartOverUndoTakesTheCodeOrThePass(t *testing.T) {
+	words, pass, member := testUrRecoveryWords(t), "a pass of long ago", sidecar.Id{0x41}.String()
+	for name, testCase := range map[string]struct {
+		code, pass bool
+		lines      []string
+		byCode     bool
+	}{
+		"the code":               {code: true, lines: []string{"y", words}, byCode: true},
+		"the pass":               {pass: true, lines: []string{"y", pass}},
+		"both, and has the code": {code: true, pass: true, lines: []string{"y", "y", words}, byCode: true},
+		"both, and has the pass": {code: true, pass: true, lines: []string{"y", "n", pass}},
+	} {
+		lost := &testUrKeysLost{networks: append(testUrKeysLostNetworks("", ""), testUrKeptNetwork(testCase.code, testCase.pass))[1:], memberId: member, backState: "online"}
+		lost.networks[0].NetworkId = sidecar.Id{0x21}
+		code, stdout, stderr, shown := lost.run(t, testCase.lines, "start-over", "--undo")
+		if code != urExitOk || stdout != "the old device is back, and this computer is the same device as before\n" {
+			t.Errorf("%s: exit %d, %q, %q", name, code, stdout, stderr)
+			continue
+		}
+		for _, want := range []string{"is deleted", "the mail that arrived since", "On Community that is everything the new device holds"} {
+			if !strings.Contains(shown, want) {
+				t.Errorf("%s: the question lacks %q: %q", name, want, shown)
+			}
+		}
+		if all := stdout + stderr + shown; strings.Contains(all, strings.Fields(words)[0]+" "+strings.Fields(words)[1]) || strings.Contains(all, pass) {
+			t.Errorf("%s: the secret was shown", name)
+		}
+		if len(lost.takenBack) != 1 {
+			t.Errorf("%s: asked %d times", name, len(lost.takenBack))
+			continue
+		}
+		params := lost.takenBack[0]
+		scope := sidecar.DaemonRecoveryScope{Network: sidecar.Id{0x11}.String(), ExpectedMemberId: member}
+		if params.DaemonRecoveryScope != scope || (string(params.Words) == words) != testCase.byCode || (string(params.Pass) == pass) == testCase.byCode ||
+			len(params.Words) != 0 && len(params.Pass) != 0 {
+			t.Errorf("%s: asked for %+v", name, params.DaemonRecoveryScope)
+		}
+	}
+
+	// a no asks for no secret and deletes nothing
+	lost := &testUrKeysLost{networks: []urNetworkStatus{testUrKeptNetwork(true, true)}, memberId: member}
+	if code, stdout, _, shown := lost.run(t, []string{"n", words}, "start-over", "--undo"); code != urExitOk || stdout != "nothing changed\n" || len(lost.takenBack) != 0 || strings.Contains(shown, "12 words") {
+		t.Errorf("a no: exit %d, %q, %q, %d taken back", code, stdout, shown, len(lost.takenBack))
+	}
+	// a network that opens with the daemon's next start says so
+	if code, stdout, _, _ := lost.run(t, []string{"y", "y", words}, "start-over", "--undo"); code != urExitOk || !strings.Contains(stdout, "Restart ur to open the network.\n") {
+		t.Errorf("with no state: exit %d, %q", code, stdout)
+	}
+}
+
+// Which start over is meant, and when there is none that anything brings back: ur asks nothing then.
+func TestUrKeychainStartOverUndoNeedsOneKeptDevice(t *testing.T) {
+	second := testUrKeptNetwork(true, false)
+	second.NetworkId = sidecar.Id{0x22}
+	for name, testCase := range map[string]struct {
+		networks []urNetworkStatus
+		args     []string
+		says     error
+	}{
+		"none kept":         {networks: testUrKeysLostNetworks(sidecar.SidecarReasonKeystoreLost), says: errUrUndoNothing},
+		"another one named": {networks: []urNetworkStatus{testUrKeptNetwork(true, false)}, args: []string{"--network=" + sidecar.Id{0x33}.String()}, says: errUrUndoNothing},
+		"several":           {networks: []urNetworkStatus{testUrKeptNetwork(true, false), second}, says: errUrUndoSeveral},
+		"nothing opens it":  {networks: []urNetworkStatus{testUrKeptNetwork(false, false)}, says: errUrUndoClosed},
+	} {
+		lost := &testUrKeysLost{networks: testCase.networks, memberId: sidecar.Id{0x41}.String()}
+		code, stdout, stderr, shown := lost.run(t, []string{"y", "y"}, append([]string{"start-over", "--undo"}, testCase.args...)...)
+		if code == urExitOk || stdout != "" || shown != "" || !strings.Contains(stderr, testCase.says.Error()) || len(lost.takenBack) != 0 {
+			t.Errorf("%s: exit %d, %q, %q, %q", name, code, stdout, stderr, shown)
+		}
+	}
+	lost := &testUrKeysLost{networks: []urNetworkStatus{testUrKeptNetwork(true, false), second}, memberId: sidecar.Id{0x41}.String()}
+	code, _, stderr, _ := lost.run(t, []string{"y", testUrRecoveryWords(t)}, "start-over", "--undo", "--network="+second.NetworkId.String())
+	if code != urExitOk || len(lost.takenBack) != 1 || lost.takenBack[0].Network != second.NetworkId.String() {
+		t.Errorf("one of several by its id: exit %d, %q, %d taken back", code, stderr, len(lost.takenBack))
+	}
+}
+
+func TestUrKeychainStartOverUndoRefusals(t *testing.T) {
+	words := testUrRecoveryWords(t)
+	for refusal, says := range map[error]error{
+		sidecar.ErrSidecarStartOverNothingKept: errUrUndoNothing,
+		sidecar.ErrSidecarStartOverAdmitted:    errUrUndoAdmitted,
+		sidecar.ErrSidecarStartOverUnchecked:   errUrUndoUnchecked,
+		sidecar.ErrSidecarStartOverMachines:    errUrUndoMachines,
+		sidecar.ErrSidecarStartOverRevoked:     errUrUndoRevoked,
+		sidecar.ErrSidecarStartOverNoPass:      errUrUndoNoPass,
+		sidecar.ErrRecoveryCopyAbsent:          errUrUndoNoCode,
+		sidecar.ErrSidecarPassRefused:          errUrUndoPassWrong,
+		sidecar.ErrSidecarKeystoreLost:         errUrUndoLostAgain,
+		sidecar.ErrRecoveryCopyKey:             errUrRecoveryCodeWrong,
+		sidecar.ErrSidecarPassLimited:          errUrKeysLimited,
+		sidecar.ErrSidecarOtherMember:          errUrKeysOtherMember,
+		sidecar.ErrSidecarRestored:             errUrKeysCopied,
+	} {
+		lost := &testUrKeysLost{networks: []urNetworkStatus{testUrKeptNetwork(true, false)}, memberId: sidecar.Id{0x41}.String(), refusal: refusal}
+		code, stdout, stderr, _ := lost.run(t, []string{"y", words}, "start-over", "--undo")
+		if code == urExitOk || stdout != "" || !strings.Contains(stderr, says.Error()) {
+			t.Errorf("%v: exit %d, %q, %q", refusal, code, stdout, stderr)
+		}
+	}
+}
+
+// With several networks on the computer a bare ur login would add one more, so the next step names this one.
+func TestUrKeychainStartOverNamesTheNetworkToLogInTo(t *testing.T) {
+	named := "Now run ur login --network=" + sidecar.Id{0x11}.String() + " to"
+	for count, want := range map[int]bool{1: false, 2: true} {
+		lost := &testUrKeysLost{networks: testUrKeysLostNetworks(sidecar.SidecarReasonKeystoreLost, "")[:count], memberId: sidecar.Id{0x41}.String()}
+		code, stdout, stderr, _ := lost.run(t, []string{"y", "y"}, "start-over")
+		if code != urExitOk || strings.Contains(stdout, named) != want || !want && !strings.Contains(stdout, "Now run ur login to") {
+			t.Errorf("%d networks: exit %d, %q, %q", count, code, stdout, stderr)
+		}
+	}
+}
+
+// ur status and ur doctor name the way back while the old device is kept.
+func TestUrKeptDeviceIsNamedInStatusAndDoctor(t *testing.T) {
+	kept := testUrKeptNetwork(true, false)
+	lost := &testUrKeysLost{networks: []urNetworkStatus{kept}, memberId: sidecar.Id{0x41}.String()}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), lost.register(t))
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "status"}); !strings.Contains(stdout.String(), "ur keychain start-over --undo takes it back") {
+		t.Errorf("status: exit %d, %q, %q", code, stdout, stderr)
+	}
+	findings := urDoctorIdentity(&urStatusReply{Networks: []urNetworkStatus{kept}})
+	if len(findings) != 1 || !strings.Contains(findings[0].message, "ur login --network="+kept.NetworkId.String()) || !strings.Contains(findings[0].message, "ur keychain start-over --undo") {
+		t.Errorf("doctor: %+v", findings)
+	}
+}
+
+// What the question says against what the core does, over a real daemon: a start over, taken back with the lost device's
+// own recovery code.
+func TestUrKeychainStartOverCanBeUndone(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 4*urTestTimeout)
 	defer cancel()
 	net := sidecartest.NewNet(ctx, nil)
@@ -240,39 +389,57 @@ func TestUrKeychainStartOverSaysWhetherItCanBeUndone(t *testing.T) {
 	t.Cleanup(instance.Close)
 	networkId, memberId := sidecar.NewId(), sidecar.NewId()
 	engines.Api().SetPersonalOwner(networkId, memberId)
-	if _, err := instance.AddSidecarIn(networkId, nil); err != nil {
+	running, err := instance.AddSidecarIn(networkId, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
+	sidecarId := running.Identity().SidecarId
 	words := bindTestUrRecoveryCode(t, ctx, engines, instance.Sidecar(networkId), memberId)
 	if err := instance.RestartWithoutKeys(); err != nil {
 		t.Fatal(err)
 	}
-	methodCount := 0
+	stoppedCount := 0
 	daemon := startTestUrDaemonWith(t, shortTestDirectory(t), testCallerTable{parent: "bash"}, func(daemon *sidecar.Daemon) {
 		if err := daemon.AddSidecar(networkId, instance.Sidecar(networkId)); err != nil {
 			t.Fatal(err)
 		}
-		network := &urDaemonNetwork{instance: instance.Instance(), daemon: daemon, log: sidecar.NewNoopLogger()}
+		network := &urDaemonNetwork{instance: instance.Instance(), daemon: daemon, log: sidecar.NewNoopLogger(),
+			start: func(networkId *sidecar.Id) (*sidecar.Sidecar, error) { return instance.HostAgain(*networkId) },
+			stop: func(running *sidecar.Sidecar) {
+				stoppedCount += 1
+				running.Close()
+			},
+		}
 		if err := registerUrDaemonMethods(daemon, "test", network, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
 			t.Fatal(err)
 		}
-		methodCount = len(daemon.KeysLostMethods())
 	})
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-	tty := &testTty{lines: []string{"y", "y"}}
+	tty := &testTty{lines: []string{"y", "y", "y", words}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	if code := cli.main(ctx, []string{"ur", "keychain", "start-over"}); code != urExitOk || !strings.Contains(stdout.String(), "the old device is given up") {
 		t.Fatalf("exit %d, %q, %q", code, stdout, stderr)
 	}
-	params := &sidecar.DaemonKeychainRecoverParams{
-		DaemonRecoveryScope: sidecar.DaemonRecoveryScope{Network: networkId.String(), ExpectedMemberId: memberId.String()}, Words: []byte(words)}
-	err = cli.callDaemon(ctx, sidecar.DaemonMethodKeychainRecover, params, true, &sidecar.DaemonKeychainRecoverReply{})
-	if err != nil && !strings.Contains(err.Error(), sidecar.ErrSidecarRecoveryUnlockUnavailable.Error()) {
-		t.Fatalf("the code after a start over: %v", err)
+	if !strings.Contains(tty.written.String(), urStartOverUndoWords) {
+		t.Errorf("the question doesn't say that it can be undone: %q", tty.written.String())
 	}
-	// a third act on lost keys is another way back
-	undone, says := err == nil || methodCount != 2, strings.Contains(tty.written.String(), urStartOverFinalWords)
-	if undone == says {
-		t.Errorf("a start over can be undone: %t, and the question says it can't: %t", undone, says)
+	stdout.Reset()
+	if code := cli.main(ctx, []string{"ur", "keychain", "start-over", "--undo"}); code != urExitOk || !strings.Contains(stdout.String(), "the old device is back") {
+		t.Fatalf("exit %d, %q, %q", code, stdout, stderr)
+	}
+	hosted, ok := daemon.daemon.SidecarForNetwork(networkId)
+	if !ok || stoppedCount != 1 {
+		t.Fatalf("the network runs: %t, after %d stops", ok, stoppedCount)
+	}
+	if err := sidecartest.AwaitSidecarState(ctx, hosted, sidecar.SidecarStateOnline); err != nil {
+		t.Fatal(err)
+	}
+	if identity := hosted.Identity(); identity == nil || identity.SidecarId != sidecarId {
+		t.Error("another device came back")
+	}
+	// nothing is left to take back
+	stderr.Reset()
+	if code := cli.main(ctx, []string{"ur", "keychain", "start-over", "--undo"}); code == urExitOk || !strings.Contains(stderr.String(), errUrUndoNothing.Error()) {
+		t.Errorf("a second time: exit %d, %q", code, stderr)
 	}
 }

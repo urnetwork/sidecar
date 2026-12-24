@@ -1,10 +1,13 @@
 // ur keychain recover and ur keychain start-over: the two ways back into a network whose keys this computer lost (§5.9's
-// single-network recovery, QD-1764), over the daemon's keychain.recover and keychain.start_over, which hold the rules.
+// single-network recovery, QD-1764), over the daemon's keychain.recover, keychain.start_over and
+// keychain.start_over.take_back, which hold the rules.
 //
 //	ur keychain recover [--network=<name>]       opens the network again with its recovery code, typed on /dev/tty with
 //	                                             echo off as ur login --recover takes it
 //	ur keychain start-over [--network=<name>]    gives the lost device up, after two answers on /dev/tty, so that ur login
 //	                                             can add this computer as a new one
+//	ur keychain start-over --undo                brings the lost device back with its recovery code or the pass it had,
+//	                                             while no other device has let the new one in (owner decision 1175)
 //
 // Each acts on one network. With several lost, --network says which. Where the pass set before still opens one, ur unlock
 // takes it (cmd_keychain.go), and status, doctor and start-over's question name that way first: it loses nothing.
@@ -34,6 +37,19 @@ var (
 	errUrKeysLocked        = errors.New("this computer's key store is locked. Unlock it and run this again")
 	errUrStartOverUnsaved  = errors.New("ur couldn't save this on the disk. Restart ur, and ur status says whether the old device is given up")
 	errUrKeysCopied        = errors.New("ur's files on this computer were copied or restored, so their keys can't come back here. ur login --replace adds the computer as a new device")
+
+	// Why a start over can't be taken back, or not yet.
+	errUrUndoNothing   = errors.New("there is no start over to take back on this computer: nobody started over here, or another device has let the new one in since")
+	errUrUndoSeveral   = errors.New("this computer started over in several networks. Name one with --network, as ur status shows them")
+	errUrUndoAdmitted  = errors.New("another device has let this computer in as a new one, so starting over can't be taken back any more")
+	errUrUndoUnchecked = errors.New("ur can't check now whether another device has let this computer in, or what the new device still runs. Go online and run this again")
+	errUrUndoMachines  = errors.New("delete the cloud computers and servers this computer set up since then first, stopped ones too. Afterwards nothing could stop them, and they would go on costing money")
+	errUrUndoRevoked   = errors.New("the old device was revoked, so it can't come back")
+	errUrUndoNoPass    = errors.New("the old device had no pass. Its recovery code brings it back")
+	errUrUndoNoCode    = errors.New("the old device had no recovery code. The pass you had then brings it back")
+	errUrUndoPassWrong = errors.New("this isn't the pass you had then")
+	errUrUndoClosed    = errors.New("the old device had neither a recovery code nor a pass, so nothing brings it back")
+	errUrUndoLostAgain = errors.New("this computer lost the new device's keys too. Run ur keychain start-over, then run this again")
 )
 
 // The network to act on, --network's or the one whose keys are lost, and whose device this was in it. passOpens says that
@@ -96,10 +112,10 @@ const (
 	urStartOverWhoWords  = "If you have your recovery code, answer no and run ur keychain recover: it brings the keys back.\n" +
 		"Starting over adds this computer as a new device. Another device of yours that is in the network, or an admin of your Team, has to let it in.\n" +
 		"Is there one that can?"
-	urStartOverWords = "What only the old device held can't be read again. " + urStartOverFinalWords + " Start over?"
-	// Decision 1175 lets the code or the old pass take a start over back until another device has let the new one in.
-	// This is false from then on, and TestUrKeychainStartOverSaysWhetherItCanBeUndone fails.
-	urStartOverFinalWords = "This can't be undone."
+	urStartOverWords = "What only the old device held can't be read again.\n" + urStartOverUndoWords + "\nStart over?"
+	// Held to what the core does by TestUrKeychainStartOverCanBeUndone.
+	urStartOverUndoWords = "With your recovery code or the pass you had then, you can take this back until another device lets this one in " +
+		"(ur keychain start-over --undo). After that it can't be undone."
 
 	// What the answer no to the first question prints, whichever of the three reasons the person had for it.
 	urStartOverNoWords     = "nothing changed\n"
@@ -140,9 +156,117 @@ func runUrKeychainStartOver(ctx context.Context, cli *urCli, options docopt.Opts
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodKeychainStartOver, params, true, reply); err != nil {
 		return urKeysLostError(err)
 	}
-	cli.printf("the old device is given up. Now run ur login to add this computer as a new one. It is in once your other device or your Team's admin lets it in.\n"+
-		"Once it is in, revoke the old device, from here or from another device of yours: ur devices revoke %s\n", reply.OldSidecarId)
+	// with several networks here, ur login alone would add one more
+	login := "ur login"
+	status := &urStatusReply{}
+	if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil || 1 < len(status.Networks) {
+		login += " --network=" + reply.NetworkId.String()
+	}
+	cli.printf("the old device is given up. Now run %s to add this computer as a new one. It is in once your other device or your Team's admin lets it in.\n"+
+		"Once it is in, revoke the old device, from here or from another device of yours: ur devices revoke %s\n", login, reply.OldSidecarId)
 	return nil
+}
+
+// The network whose start over --undo takes back, --network's or the only one, and what opens its old devices.
+func urKeptDeviceScope(ctx context.Context, cli *urCli, options docopt.Opts) (scope *sidecar.DaemonRecoveryScope, code bool, pass bool, err error) {
+	name := urOptionString(options, "--network")
+	status := &urStatusReply{}
+	if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
+		return nil, false, false, err
+	}
+	kept := slices.DeleteFunc(slices.Clone(status.Networks), func(network urNetworkStatus) bool {
+		// as for a lost network, --network can name it by id alone
+		return len(network.KeptDevices) == 0 || name != "" && name != network.NetworkId.String()
+	})
+	switch {
+	case len(kept) == 0:
+		return nil, false, false, errUrUndoNothing
+	case 1 < len(kept):
+		return nil, false, false, errUrUndoSeveral
+	}
+	scope = &sidecar.DaemonRecoveryScope{Network: kept[0].NetworkId.String()}
+	for _, device := range kept[0].KeptDevices {
+		code, pass = code || device.CodeOpens, pass || device.PassOpens
+	}
+	if !code && !pass {
+		return nil, false, false, errUrUndoClosed
+	}
+	enrollment := &sidecar.SidecarEnrollment{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodSidecarEnrollment, &urNetworkParams{Network: scope.Network}, false, enrollment); err != nil {
+		return nil, false, false, err
+	}
+	if enrollment.MemberId == "" {
+		return nil, false, false, errUrKeysNoMember
+	}
+	scope.ExpectedMemberId = enrollment.MemberId
+	return scope, code, pass, nil
+}
+
+// What a person reads before the old device comes back.
+const urStartOverUndoQuestion = "This brings the old device back as it was. What this computer stored in the network since you started over is deleted, " +
+	"with the mail that arrived since. On Community that is everything the new device holds. Take it back?"
+
+func runUrKeychainStartOverUndo(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	scope, code, pass, err := urKeptDeviceScope(ctx, cli, options)
+	if err != nil {
+		return err
+	}
+	confirmed, err := confirmOnTty(cli, urStartOverUndoQuestion)
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf(urStartOverNoWords)
+		return nil
+	}
+	if code && pass {
+		if code, err = confirmOnTty(cli, "Your recovery code brings it back, and so does the pass you had then. Do you have the recovery code?"); err != nil {
+			return err
+		}
+	}
+	params := &sidecar.DaemonKeychainTakeBackParams{DaemonRecoveryScope: *scope}
+	defer func() {
+		clear(params.Words)
+		clear(params.Pass)
+	}()
+	if code {
+		params.Words, err = readRecoveryCodeFromTty(cli)
+	} else {
+		params.Pass, err = readPassFromTty(cli, "the pass you had then: ")
+	}
+	if err != nil {
+		return err
+	}
+	reply := &sidecar.DaemonKeychainTakeBackReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodKeychainTakeBack, params, true, reply); err != nil {
+		return urStartOverUndoError(err)
+	}
+	cli.printf("the old device is back, and this computer is the same device as before\n")
+	if reply.State == "" {
+		cli.printf("Restart ur to open the network.\n")
+	}
+	return nil
+}
+
+// The daemon's refusal to take a start over back, in words for the person.
+func urStartOverUndoError(err error) error {
+	for cause, says := range map[error]error{
+		sidecar.ErrSidecarStartOverNothingKept: errUrUndoNothing,
+		sidecar.ErrSidecarStartOverAdmitted:    errUrUndoAdmitted,
+		sidecar.ErrSidecarStartOverUnchecked:   errUrUndoUnchecked,
+		sidecar.ErrSidecarStartOverMachines:    errUrUndoMachines,
+		sidecar.ErrSidecarStartOverRevoked:     errUrUndoRevoked,
+		sidecar.ErrSidecarStartOverNoPass:      errUrUndoNoPass,
+		sidecar.ErrRecoveryCopyAbsent:          errUrUndoNoCode,
+		sidecar.ErrSidecarPassRefused:          errUrUndoPassWrong,
+		sidecar.ErrSidecarKeystoreLost:         errUrUndoLostAgain,
+	} {
+		if strings.Contains(err.Error(), cause.Error()) {
+			return says
+		}
+	}
+	// a wrong code, too many tries and another person's device are as they are for recover
+	return urKeysLostError(err)
 }
 
 // The daemon's refusal, in words for the person. It carries no code, only the core's fixed text:

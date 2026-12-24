@@ -34,7 +34,7 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "keychain",
 		usage: "  ur keychain pass\n  ur keychain rotate\n  ur keychain recovery-rotate [--compromise]\n  ur keychain recovery-bind\n" +
-			"  ur keychain recover [--network=<name>]\n  ur keychain start-over [--network=<name>]",
+			"  ur keychain recover [--network=<name>]\n  ur keychain start-over [--undo] [--network=<name>]",
 		summary: "change the keychain's pass, rotate its keys, replace or bind a recovery code, or get back into a network whose keys were lost",
 		run:     runUrKeychain,
 	})
@@ -117,6 +117,9 @@ func runUrKeychain(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrKeychainRecover(ctx, cli, options)
 	}
 	if startOver, _ := options.Bool("start-over"); startOver {
+		if urOptionBool(options, "--undo") {
+			return runUrKeychainStartOverUndo(ctx, cli, options)
+		}
 		return runUrKeychainStartOver(ctx, cli, options)
 	}
 	if recoveryBind, _ := options.Bool("recovery-bind"); recoveryBind {
