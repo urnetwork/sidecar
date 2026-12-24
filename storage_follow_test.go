@@ -778,6 +778,49 @@ func TestStorageFollowReadsTheEndFromTheHostedStore(t *testing.T) {
 	}
 }
 
+// A holder that takes the ask for its migrations and never answers it is as silent as one that is off: the hosted store is
+// asked in time of its own whether it holds each repo.
+func TestStorageFollowReadsTheEndThoughItsHolderHangs(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device, network := world.device, newTestConfigNet(t)
+	nas := network.device("nas", network.owner.memberId)
+	network.admitDevice(network.owner, nas, 0)
+	repoId := NewId()
+	network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: network.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+	})
+	device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	device.setIdentity(nil, &SidecarIdentity{SidecarId: network.owner.sidecarId, IdentityPublicKey: network.owner.publicKey()})
+	store, _ := device.storeFollowed()
+	store.HolderId = &nas.sidecarId
+	left := storageStateStoreRef(store)
+	if err := device.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreFollowed = &left }); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	device.storageFollow().serves = func(_ *Sidecar, ctx context.Context, asks Id) (bool, error) {
+		if asks == repoId {
+			asked += 1
+		}
+		return true, ctx.Err()
+	}
+	hangs := world.holder.fallSilent(true)
+	const least = 200 * time.Millisecond
+	wait, follows := device.followStoreMove(t.Context(), least, time.Minute)
+	if !follows || asked != 0 {
+		t.Fatalf("a holder that hangs for a moment: followed %t, the repo asked for %d times", follows, asked)
+	}
+	select {
+	case <-hangs:
+	default:
+		t.Fatal("the holder took no ask")
+	}
+	<-time.After(wait)
+	if _, follows := device.followStoreMove(t.Context(), least, time.Minute); follows || asked != 1 {
+		t.Fatalf("a holder that hangs on, with every repo in the hosted store: followed %t, the repo asked for %d times", follows, asked)
+	}
+}
+
 func TestStorageFollowIsKeptAcrossARestart(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	restarted := newTestStorageSidecar(t, world.device.instance, world.holder.peer.SidecarId)

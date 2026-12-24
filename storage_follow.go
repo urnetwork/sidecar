@@ -74,6 +74,8 @@ type storageFollow struct {
 	retry time.Duration
 	// since when it has given no answer, zero after one
 	silentSince time.Time
+	// whether the hosted evs serves this device a repo, where the move's end is read from the hosted store
+	serves func(sidecar *Sidecar, ctx context.Context, repoId Id) (bool, error)
 }
 
 // This Sidecar's, made at first use.
@@ -83,7 +85,7 @@ func (self *Sidecar) storageFollow() *storageFollow {
 	defer tracker.stateLock.Unlock()
 	follow, ok := tracker.follow.(*storageFollow)
 	if !ok {
-		follow = &storageFollow{behind: map[string]bool{}, landed: map[Id]bool{}}
+		follow = &storageFollow{behind: map[string]bool{}, landed: map[Id]bool{}, serves: (*Sidecar).hostedRepoServed}
 		tracker.follow = follow
 	}
 	return follow
@@ -651,7 +653,10 @@ func (self *Sidecar) followStoreMove(ctx context.Context, least time.Duration, m
 	}()
 	if silent {
 		// a holder that ends the move is away for a moment between its two listeners, and says itself how it ended
-		over, err := self.followedStoreLanded(askCtx, store)
+		// nor has one that takes the ask and never answers it used up the hosted store's time
+		landedCtx, cancelLanded := context.WithTimeout(ctx, least)
+		defer cancelLanded()
+		over, err := self.followedStoreLanded(landedCtx, store)
 		if err != nil && ctx.Err() == nil {
 			self.log.Infof("[storage]whether the store's move is over is not known yet: %s", err)
 		}
@@ -721,7 +726,7 @@ func (self *Sidecar) followedStoreLanded(ctx context.Context, store StorageStore
 		if follow.hasLanded(store, repoId) {
 			continue
 		}
-		serves, err := self.hostedRepoServed(ctx, repoId)
+		serves, err := follow.serves(self, ctx, repoId)
 		if err != nil || !serves {
 			return false, err
 		}
