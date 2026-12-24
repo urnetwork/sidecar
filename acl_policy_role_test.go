@@ -7,6 +7,7 @@
 //	        the block-alone tls record's and the block-alone compute record's
 //	hosted  an IT admin's device in ur daemon's shape: the plan, the save, the rule on a blocked endpoint and the
 //	        sign-in rules of a public name are refused with nothing saved, and the document's tests still run
+//	browser an owner's device that has somebody ask the person's key adds a rule only with its yes (owner decision 1165)
 
 package sidecar_test
 
@@ -228,5 +229,46 @@ func TestAnItAdminsHostedDeviceEditsNoPolicy(t *testing.T) {
 	}
 	if report, err := running.TestAclPolicy(ctx, source); err != nil || !report.Passed() {
 		t.Errorf("the document's tests: %+v, %v", report, err)
+	}
+}
+
+// A rule on a blocked endpoint, on an owner's device: where the person's own key is asked and doesn't say yes, the head
+// stays; an app, which asked the person itself, saves it.
+func TestARuleIsAddedInABrowserOnlyWithThePersonsKey(t *testing.T) {
+	world := newTestCarryFollowWorld(t)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	client := world.standing(running, network)
+	base := &sidecar.ListenersRuleBase{Version: client.State().Base().GetConfigVersion()}
+	copy(base.Chain[:], client.State().Base().GetConfigHeadSha256())
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+
+	asked := []sidecar.HarnessSave{}
+	running.SetHarnessSavePresence(func(ctx context.Context, step *sidecar.HarnessSaveStep) sidecar.SidecarPresenceCheck {
+		asked = append(asked, step.Save)
+		return nil
+	})
+	version := network.Heads().Version()
+	if err := sidecar.ListenersRulesSaveForTest(ctx, running, []byte(testAclSavePolicyA), base); err == nil {
+		t.Error("a rule was added without the person's key")
+	}
+	if len(asked) != 1 || asked[0] != sidecar.HarnessSaveAccessRule {
+		t.Errorf("asked for %v", asked)
+	}
+	if after := network.Heads().Version(); after != version {
+		t.Fatalf("the head moved from %d to %d", version, after)
+	}
+
+	running.SetHarnessSavePresence(nil)
+	other := &sidecar.ListenersRuleBase{Version: base.Version + 1, Chain: base.Chain}
+	if err := sidecar.ListenersRulesSaveForTest(ctx, running, []byte(testAclSavePolicyA), other); !errors.Is(err, sidecar.ErrListenersRuleStale) {
+		t.Errorf("on another head: %v", err)
+	}
+	if err := sidecar.ListenersRulesSaveForTest(ctx, running, []byte(testAclSavePolicyA), base); err != nil {
+		t.Fatalf("an app's add: %v", err)
+	}
+	if after := network.Heads().Version(); after <= version {
+		t.Errorf("the app's rule left the head at %d", after)
 	}
 }
