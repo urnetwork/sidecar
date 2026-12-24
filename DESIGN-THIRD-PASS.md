@@ -663,15 +663,19 @@ tuned.<model>   model      the exact model measured: its name without the effort
 | `covers` | "file work without commands", what the tasks can show |
 | `tasks` | the set's date, its SHA-256, and the number of tasks |
 | `harness` | the `ur` version and channel |
-| `model` | the model's name, pin and kind (`plan`, `tee`, `direct`, `key` or `local`); strong or weak; the hash of the release's settings; the efforts and groups that were tried; how cost was counted (`charged`, `entered`, `weights` or `time`); the revision of each field |
+| `model` | the model's name, pin and kind (`plan`, `tee`, `direct`, `key` or `local`), for a person's own key as said below; strong or weak; the hash of the release's settings; the efforts and groups that were tried; how cost was counted (`charged`, `entered`, `weights` or `time`); the revision of each field |
 | `computer` | the system, the processor type, and a size class: `small`, `medium` or `large` |
 | `days` | the dates of the first and the last run, without a time |
 | `cost` | the runs' cost together, in that counting |
 | `result` | the verdict and its reason; each effort and group with its runs, solved, cost, time and whether it was kept; both sides on the 36 tasks; the careful tasks solved on both sides; the intervals and the rounds |
 | `runs` | a line for each run: settings, task, round, solved, what the checker said, how it ended, turns, milliseconds, tokens by class, cost |
 
-- **Never in it:** the person's, network's, device's or account's name or id; a key or any part of one; the credential's label; a host, address or path; the limit the person set; a price they entered; a clock time; a run's id; a word the model wrote; an error's text. Every text field is one of our own names or a model's name from the catalog, so nothing a model wrote can ride along.
-- **Size:** about 150 KB for 300 runs, 270 KB for 528. More than 1 MB is refused.
+- **Never in it:** the person's, network's, device's or account's name or id; a key or any part of one; a key's label or address; a path; the limit the person set; a price they entered; a clock time; a run's id; a word the model wrote; an error's text. Every text field is one of our own names or a model's name, so nothing a model wrote can ride along.
+- **A result of the person's own key** can be sent like any other, whatever address the key is for (the lead, 2026-12-23).
+  - *The provider:* one of the companies the app knows, such as `anthropickey`. For any other address the file says `own_address`, never the label the person wrote. The pin stays out, since its hash is over that label too.
+  - *The model:* our list's name where the signed list has the model, with or without its maker's name before it. Any other name may be the person's own word, such as a model trained for them. The preview then shows it by itself: "This name goes with the result: acme-llama", **Send with the name** or **Leave the name out**. Until they choose, it is out, and the file says `unlisted`. A name that is an address is never offered.
+  - *The promise* on the page: "The file holds no label, address or key, and only a model name you have seen."
+- **Size:** 82 KB for 288 runs in a scripted tuning, so about 150 KB for 528. More than 1 MB is refused.
 - **The preview** is the file: the result in words, then "Everything that is sent", which opens all of it. What is sent is byte for byte what was shown.
 - **The way out** is the Support conversation, as the person's own message with this file. Every check that message has applies: the secret scan, the network's support setting, the notice, the confirmation. Nothing in tuning sends by itself, and an agent can't send one.
 - **Transcripts** aren't kept, so there is none to add. A person who wants to tell us something writes it in the message.
@@ -680,7 +684,7 @@ tuned.<model>   model      the exact model measured: its name without the effort
 
 **A sent result is a claim.** Anyone can write such a file. So it only decides what we measure next.
 
-1. **Check the file.** `sidecarctl tuning check`, over the core's `tuning.CheckClaim`, refuses an unknown schema, task set or Harness, and works out the verdict again from the `runs` lines. A file whose verdict doesn't follow from its runs is dropped.
+1. **Check the file.** `sidecarctl tuning check`, over the core's `tuning.CheckClaim`, refuses an unknown schema, task set or Harness, and works out the verdict again from the `runs` lines. A file whose verdict doesn't follow from its runs is dropped. So is one with a key's label or pin. A result that says `unlisted` is information only: nobody can repeat it, so it never becomes a setting for anybody else, and `tuning.Repeat` refuses it.
 2. **Repeat it** with our own accounts, both sides in pairs: 3 rounds on the 36 tasks of `bench/check` and on 12 new tasks.
 3. **Judge all our runs together, by the bench's own rule:** the gain's interval lies above zero, and the interval of tasks solved no lower than 3 points fewer. And of the `planted` tasks and of the `unknown` tasks, each counted by itself, no fewer are solved than with the release's settings. That is stricter than the rule for a person's own tuning (55.4), since it changes everyone's settings and nobody can undo it for them. All three counts stand in the verdict.
 4. **If that can't tell yet, add tasks before rounds:** 24 more new ones, each time in 3 rounds, up to 84 new ones or 120 tasks in all. After that the claim waits for the next release's tasks, or is dropped.
@@ -875,7 +879,7 @@ They gate the third pass. TUNE-1 to TUNE-16 run on scripted models and fakes.
 | **TUNE-12. The personal layer** | P0 | A row changes a new run's effort and switches and nothing else. A row with a pinned, limit or unknown field is ignored whole, and the run uses the release's. Of the switches, a tuning tries only those that do something for the model |
 | **TUNE-13. Whose devices** | P0 | The row holds on the person's second device, and not for another member, a tagged sidecar or a program's other user. A row that a removed device wrote or changed last doesn't count, and is shown as such (owner decision 1135) |
 | **TUNE-14. Out of date** | P0 | Another pin, another signed row or a raised field number each bring the release's settings back, said once. An unrelated release doesn't |
-| **TUNE-15. What is sent** | P0 | With canaries in the person's, device's, network's and key's names, in the model's answers and in error texts, none is in the file. What is sent is what was shown. An agent can't send it |
+| **TUNE-15. What is sent** | P0 | With canaries in the person's, device's, network's and key's names, in a key's label and address, in the model's answers and in error texts, none is in the file. A model's name that isn't in our list is in it only after the person agreed. What is sent is what was shown. An agent can't send it |
 | **TUNE-16. The commands** | P1 | A whole tuning runs in a terminal from the estimate to the sent file, each step's `--json` matching its type |
 | **TUNE-17. The file is checked** | P0 | A changed verdict, a changed run or an unknown task set is refused by `sidecarctl tuning check` |
 | **TUNE-18. A claim that fits only the public tasks** | P1 | Scripted: it gains on `bench/tuning` and `bench/check` and not on new tasks, and is refused. One that loses only on `planted`, or only on `unknown`, isn't held. One that can't be told on 48 tasks gets new tasks before rounds |
