@@ -7342,11 +7342,46 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Built in the core on 2026-12-23, as the device's own check: other devices don't check the signer's role yet (§8.8).
     - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
 
+1129. **Does an agent's search for other agents pass on document ids, as its search of the person's own data does?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes. `search_agents` has the same proof as `search` (DESIGN-COMPUTE.md's QD-2160): this device's own index proves the 32 hex digits of a hit's `doc.key`, and nothing else is let through by it.
+    - Reason: such an id is random, and about four in five read as a secret. So most answers were refused.
+    - Built; no released app has it (2026-12-24).
+
+1130. **May an app take the pass where the computer's key store can't be opened?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, on the page that says it is locked, and only where the key store was tried and couldn't open and a pass is set. `ur unlock` tries the key store first and asks for a pass only then (§5.9).
+    - The core and `ur` are built; no released app has it (2026-12-24).
+
 1131. **May somebody end the access of an application they approved?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes. A person sees the applications they approved and can end each one. In a team, Owners and Admins see and can end every member's.
     - Removing a member ends the applications they approved, and so does a role that may no longer approve any.
     - Built in the server, not joined yet (2026-12-24). No app or page shows the list yet.
+
+1132. **How is a document id proved that no signed index carries?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: By this device making the id again. A record entry's or a run card's id is a keyed hash of its place and its name, and this device holds the key (§11.14's doc_key). It compares all 16 bytes (DESIGN-COMPUTE.md's QD-2160). Whoever writes an entry can't choose them.
+    - Built; no released app has it (2026-12-24).
+
+1133. **When does `ur` say that its key is lost?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Only when the store that holds the key was reached, was open and has no such entry. In every other case it is locked. `ur` notes beside its key file which store that is, and nothing else (§5.9).
+    - Reason: on Linux, `ur` started without the desktop's session looked in its key file, found nothing, and offered a new device in place of the one the person still had.
+    - Cost: where one account uses two desktops with a keyring each, the key reads as lost in the second. A computer whose key is in neither store stays locked, and only a pass opens it.
+    - Built; no released app has it (2026-12-24).
+
+1134. **Who opens the desktop's own keyring dialog?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Only the person, by a press in the app or by `ur unlock` in a terminal. No start, timer, agent or request of its own does. `ur` never sees the keyring's password (§5.9).
+    - The core and `ur` are built; no released app has it (2026-12-24).
+
+1135. **What counts of the settings that a removed device wrote?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The setting counts at the strictest of these, until the person answers: the default, the newest version that still counts, and every version passed over that could be read. Where the reading stopped at its limit, the first use asks, and a run that nobody attends waits in Needs you. The person's answer ends the question.
+    - Reason: a removed device's versions stop counting (QD-1392). Without this, a limit that it had set would fall back to the default, and whoever holds a lost phone could write a looser one.
+    - What a removed device wrote of a person's own provider key or of a tuning's settings follows its own rule (DESIGN-COMPUTE.md §56.4, §55.6).
+    - The rule for settings is written and not joined yet. Those of §55 and §56 are in the core (2026-12-24).
 
 1136. **May people connect their own provider API keys?**
     - Statement: asked whether people may connect their own provider API key, for example Anthropic's, OpenAI's or that of a provider of open models, for tuning runs only, the owner chose “Yes, for agents too” (2026-12-23). Asked the same day whether other agent programs, such as Claude Code or Codex, may use such a key through the gateway, they chose “Yes, off at first”.
@@ -7393,7 +7428,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It carries out R-HARN-13 and amends QD-2094. DESIGN-COMPUTE.md §7.10 holds the rules.
     - Reason: today a session ends 30 to 90 seconds after the network goes, and none starts without it. One left open on a laptop can't be continued on the phone.
     - Cost: a network that lets nothing through looks the same as no network. So a revoked device whose connection is blocked can go on with a model on the device, with nothing going outward by itself.
-    - Not built (2026-12-23).
+    - Built in the core in part (2026-12-24). An act approved without a network still waits, a new agent still needs the network to start, and an idle session isn't given up yet.
     - Raised by the build (the tp-session track), 2026-12-23.
 
 1143. **What does ur.io's privacy page say about the Services form?**
@@ -7784,7 +7819,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes. Where the device can't leave the network, the apps still offer “Sign out and leave it here”. That is so when it is offline, when others use its storage, while that storage is being moved, when its keys are gone or locked, and when it was removed.
     - Its keys and its storage stay on the device, and the next sign-in there finds them.
     - It widens 1187, by which such a sign-out was refused.
-    - Not built yet (2026-12-24).
+    - The device stays one of the person's devices then, and nothing on it is deleted. DESIGN-UI.md's D-UI-151 has the words.
+    - Written for Android and its sdk, not tested and not joined yet (2026-12-24). `ur logout` has no such choice.
 
 1205. **Does buying a Team in a store end the person's compute plan?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.

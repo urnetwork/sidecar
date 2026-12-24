@@ -21,7 +21,7 @@ out_path = pathlib.Path(sys.argv[3])
 research_rel = sys.argv[4].rstrip('/')
 MAXD = 1236
 # The build's folds start at 901. The owner's release-key amendment occupies 822.
-RESERVED = set(range(823, 901)) | set(range(1103, 1120)) | {1129, 1130} | set(range(1132, 1136))
+RESERVED = set(range(823, 901)) | set(range(1103, 1120))
 VDIR = asm / 'v7'
 
 
