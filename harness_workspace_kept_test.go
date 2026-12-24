@@ -467,6 +467,49 @@ func TestHarnessWorkspaceUnsaved(t *testing.T) {
 			testGitShell(t, "", linked, "tag", "mine")
 			testGitShell(t, "", dir, "worktree", "remove", "--force", linked)
 		}},
+		{"the same once stock git packed the clone's refs", true, func(root string) {
+			dir, linked := clone(root, "app"), filepath.Join(root, "linked")
+			testGitShell(t, "", dir, "worktree", "add", "-q", "--detach", linked)
+			testGitShell(t, before, linked, "commit", "-q", "--allow-empty", "-m", "Tagged")
+			testGitShell(t, "", linked, "tag", "mine")
+			testGitShell(t, "", dir, "worktree", "remove", "--force", linked)
+			testGitShell(t, "", dir, "pack-refs", "--all")
+		}},
+		{"what the remote has that only a prefetch brought", false, func(root string) {
+			from, dir := remote(), filepath.Join(root, "app")
+			testGitShell(t, "", root, "clone", "-q", from, dir)
+			commit(from, "Newer")
+			testGitShell(t, "", dir, "fetch", "-q", "--refmap=", "origin", "+refs/heads/*:refs/prefetch/remotes/origin/*")
+		}},
+		{"a note", true, func(root string) { testGitShell(t, "", clone(root, "app"), "notes", "add", "-m", "Only here") }},
+		{"a commit that a ref of another name holds", true, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Set aside")
+			testGitShell(t, "", dir, "update-ref", "refs/aside/one", "HEAD")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
+		{"one whose ref only begins like the stash", true, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Set aside")
+			testGitShell(t, "", dir, "update-ref", "refs/stash-old", "HEAD")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
+		{"one that jj keeps of a change it dropped", false, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			commit(dir, "Dropped")
+			testGitShell(t, "", dir, "update-ref", "refs/jj/keep/one", "HEAD")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
+		{"one that a store keeps for another worktree", false, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			commit(dir, "Another's")
+			testGitShell(t, "", dir, "update-ref", "refs/ur/worktrees/other/one", "HEAD")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
 		{"the same after the clone stands on a branch again", true, func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
