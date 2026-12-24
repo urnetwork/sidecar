@@ -8220,6 +8220,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: Only when it is true of the folders on this device too. While the device keeps a folder with unsaved work, the indicator says “Unsaved work”. Where the folders can’t be read, it says so.
     - The words are “Unsaved work” and “Couldn’t check for unsaved work” (DESIGN-UI.md, T1).
+    - The desktop menu follows the same rule, and a message that a run would send and that waits for the person’s yes counts as something left (DESIGN-UI.md, D1).
     - It is a condition of the first release. Written in the core and the sdk, in no app yet. Not tested and not joined yet (2026-12-24).
 
 1274. **Do the forms of Git and sign-ins and of Unsaved work stand as built?**
@@ -8305,5 +8306,5 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1288. **What may approve in the app where an admin switched off the computer’s unlock?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
-    - Answer: A key held on this computer may approve one single act there, but only where the Team’s policy accepts keys, and with the same two prompts as `ur approve`.
+    - Answer: A key held on this computer may approve one single act there, but only where the Team’s policy accepts keys, and with the same two prompts as `ur approve`. The app says which of the two is used, the unlock or the key.
     - Not joined yet (2026-12-24).
