@@ -298,6 +298,10 @@ func (self *testSupportHost) RegisterEffectLookup(kind SidecarActionKind, lookup
 	return func() {}
 }
 
+func (self *testSupportHost) holdOpen() func() {
+	return func() {}
+}
+
 func (self *testSupportHost) supportWithdraw(ctx context.Context, approvalId Id) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

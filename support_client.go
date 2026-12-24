@@ -168,6 +168,7 @@ type supportHost interface {
 	supportRecords() (RecordWriter, error)
 	// Withdraws a kind-27 request whose message the person discarded (support_outbox_acts.go).
 	supportWithdraw(ctx context.Context, approvalId Id) error
+	holdOpen() (release func())
 }
 
 // The vault's writer for kind 30, from the Sidecar's record.
@@ -1398,6 +1399,10 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 
 // Posts a message's bundle and files, each under the message's client_ref and its place.
 func (self *SupportClient) postAttachments(owner supportWriteOwner, token string, entry string, item *supportOutboxItem) error {
+	if item.Attempts == 0 {
+		// the person watches the first try, and later ones run by themselves
+		defer self.host.holdOpen()()
+	}
 	for index := 0; index <= item.FileCount; index += 1 {
 		if index == 0 && !item.Logs {
 			continue
