@@ -12,8 +12,10 @@
 //	                    dir as a job and answers at once with the job. A repeat call while it runs answers its
 //	                    progress; the first call after it ended answers how it ended, once; any later call starts a
 //	                    new job, which resumes a killed export's directory (storage_export.go's resume)
-//	storage.import      Confirm: {dir}. Checks the network's export in dir whole, writing nothing, and answers what
-//	                    it holds
+//	storage.import      Confirm: {dir}. Checks the network's export in dir whole, writing nothing, then restores the
+//	                    store of another log it holds beside this device's own, and answers what it holds and what
+//	                    the store waits for; or {give_up}, which deletes that store again. It runs as long as the
+//	                    export is large, until its caller goes (DaemonMethod's Long); a repeat call goes on from there
 //	storage.migrate     Confirm: {migration, destination} starts a pending migration into destination (a holder's
 //	                    sidecar_id, or hosted), which may be left out where the migration offers one store; a repeat
 //	                    call resumes one a pause or a kill stopped, and approves a review the inventory asked for.
@@ -493,6 +495,7 @@ func DaemonStorageMigrateMethods(daemon *Daemon) []*DaemonMethod {
 			Name:    DaemonMethodStorageImport,
 			Network: true,
 			Confirm: true,
+			Long:    true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonStorageImportParams{}
 				if err := decodeDaemonStorageParams(call, params); err != nil {
