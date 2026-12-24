@@ -164,6 +164,8 @@ type urNetworkStatus struct {
 	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
 	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
 	Standing *urNetworkStanding `json:"standing,omitempty"`
+	// The folders of sessions kept here, which ur status asks for itself (kept.count). Nil where it didn't.
+	kept *urKeptCount
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
