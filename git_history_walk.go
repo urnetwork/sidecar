@@ -14,8 +14,9 @@
 //	          SLOP). A commit dated later than one that descends from it, by more than those, can be taken as one
 //	          side's alone though both reach it, as stock git without a commit-graph takes it
 //
-// A commit whose committer does not read has no time to order it, and is read as soon as it is met. No generation
-// number is read: a store with git's commit-graph would end "apart" exactly, and "reached" sooner.
+// A commit whose committer does not read has no time to order it, and is read as soon as it is met. A commit the
+// device's store has in its commit-graph is read there (git_commit_graph.go), its generation number not used: with it
+// "apart" would end exactly, and "reached" sooner.
 //
 // Not safe for concurrent use: a walk is one call's, and its source one command's.
 

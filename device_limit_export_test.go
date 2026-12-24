@@ -63,6 +63,12 @@ func AwaitEgressWindowsForTest(t *testing.T, egress *SidecarEgress, count int) {
 	awaitDeviceWaiters(t, egress.windows, count)
 }
 
+// Waits until count model calls wait for a window of egress.
+func AwaitEgressModelWindowsForTest(t *testing.T, egress *SidecarEgress, count int) {
+	t.Helper()
+	awaitDeviceWaiters(t, egress.modelWindows, count)
+}
+
 // Waits until count searches of client wait their turn in the device's pace.
 func AwaitWebSearchTurnsForTest(t *testing.T, client *WebSearchClient, count int) {
 	t.Helper()

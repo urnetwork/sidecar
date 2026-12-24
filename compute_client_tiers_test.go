@@ -84,6 +84,39 @@ func TestComputeNeededDismissalPerAction(t *testing.T) {
 	}
 }
 
+// Team's seats are kept through the client and the daemon's relay, and a plan the server gave
+// no price for stays without one.
+func TestComputePlanSeatsAndMissingPriceTravel(t *testing.T) {
+	team := `{"plan":"team","name":"Team","month_nano_usd":11,"included_seats":4,"seat_month_nano_usd":7}`
+	body := func(team string) string {
+		return `{"plans":[{"plan":"community","name":"Community","month_nano_usd":0},{"plan":"network_pro","name":"Pro"},{"plan":"mini"},{"plan":"pro"},{"plan":"ultra"},` + team + `],"network_plan":"team","paygo":{"state":"off"},"price_list":{}}`
+	}
+	read := func(answer string) (*ComputeTiers, error) {
+		client, _, _ := newTestRecentComputeClient(t, testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+			"GET /compute/tiers": func(request *http.Request, body []byte) (int, string) { return 200, answer },
+		}))
+		return client.Tiers(t.Context())
+	}
+	tiers, err := read(body(team))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, expected := range map[int]string{
+		0: `{"plan":"community","name":"Community","month_nano_usd":0}`,
+		1: `{"plan":"network_pro","name":"Pro"}`,
+		5: team,
+	} {
+		if data, err := json.Marshal(tiers.Plans[index]); err != nil || string(data) != expected {
+			t.Errorf("plan %d: %s, %v", index, data, err)
+		}
+	}
+	for _, field := range []string{"included_seats", "seat_month_nano_usd"} {
+		if _, err := read(body(`{"plan":"team","` + field + `":-1}`)); err == nil {
+			t.Errorf("took a negative %s", field)
+		}
+	}
+}
+
 // The client's actual wire paths, including a new catalog field kept for
 // the CLI and SDK, the storage reserve, expiry and the crypto amount.
 func TestComputePlanClientWire(t *testing.T) {
@@ -137,14 +170,15 @@ func TestComputePlanClientWire(t *testing.T) {
 // A plan that another store bills stops no payment: the client sends the checkout, and api adds that plan's paid days to
 // the new one (§48.6). A purchase past a limit comes back with the most that can be bought now.
 func TestComputePlanBesideAnotherStoreAndTheMostThatWorks(t *testing.T) {
-	answer := `{"url":"https://checkout.example/plan"}`
+	page := "https://" + testComputeCheckoutHost + "/plan"
+	answer := `{"url":"` + page + `","expire_time_ms":1795003600000}`
 	status := 200
 	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
 		"POST /compute/checkout": func(request *http.Request, body []byte) (int, string) { return status, answer },
 	})
 	client, _, _ := newTestRecentComputeClient(t, transport)
 	checkout, err := client.Subscribe(t.Context(), "pro")
-	if err != nil || checkout.Url != "https://checkout.example/plan" {
+	if err != nil || checkout.Url != page {
 		t.Fatalf("subscribe %v %v", checkout, err)
 	}
 	for _, market := range []string{"stripe", "app_store", "google_play"} {
@@ -164,10 +198,10 @@ func TestComputePlanBesideAnotherStoreAndTheMostThatWorks(t *testing.T) {
 		most int64
 		wait uint32
 	}{
-		{`{"code":"balance_cap","max_nano_usd":40000000000}`, 40_000_000_000, 0},
-		{`{"code":"daily_limit","retry_after_ms":7000}`, 0, 7000},
-		{`{"code":"daily_limit","retry_after_ms":7000,"max_nano_usd":-5}`, 0, 7000},
-		{`{"code":"daily_limit","retry_after_ms":7000,"max_nano_usd":"all"}`, 0, 7000},
+		{body: `{"code":"balance_cap","max_nano_usd":40000000000}`, most: 40_000_000_000},
+		{body: `{"code":"daily_limit","retry_after_ms":7000}`, wait: 7000},
+		{body: `{"code":"daily_limit","retry_after_ms":7000,"max_nano_usd":-5}`, wait: 7000},
+		{body: `{"code":"daily_limit","retry_after_ms":7000,"max_nano_usd":"all"}`, wait: 7000},
 	} {
 		answer = test.body
 		_, err := client.Subscribe(t.Context(), "pro")

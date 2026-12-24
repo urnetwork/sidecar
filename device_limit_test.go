@@ -335,7 +335,7 @@ func TestDeviceLimitWaitUntil(t *testing.T) {
 	}
 }
 
-// A Harness call's wait at a device limit is its run's: the wait event names K-141 and the limit as it starts and ends,
+// A Harness call's wait at a device limit is its run's: the wait event names K-143 and the limit as it starts and ends,
 // and its time is counted to the host (§34.5, R-PAR-8).
 func TestDeviceLimitWaitShown(t *testing.T) {
 	var limit *DeviceLimit
@@ -359,7 +359,7 @@ func TestDeviceLimitWaitShown(t *testing.T) {
 	waits := []*HarnessWaitRecord{}
 	collect := func(events []*HarnessEvent) {
 		for _, event := range events {
-			if wait := event.Wait(); wait != nil && wait.Row == "K-141" {
+			if wait := event.Wait(); wait != nil && wait.Row == "K-143" {
 				waits = append(waits, wait)
 			}
 		}

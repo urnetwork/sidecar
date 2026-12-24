@@ -892,6 +892,9 @@ func TestHarnessStrengthRecordsStageTwoAfterTheCompleteTransition(t *testing.T) 
 	if err := agent.testLegacyTransition(t.Context()); !errors.Is(err, errHarnessStrengthTestJournal) {
 		t.Fatalf("after the first system batch the journal answered %v", err)
 	}
+	if err := recorder.wait(t.Context(), agent.Run().Id()); err != nil {
+		t.Fatal(err)
+	}
 	if contexts, _ := world.record.ofKind(RecordKindContext); len(contexts) != 1 {
 		t.Errorf("the interrupted selection wrote %d context records, including stage one", len(contexts))
 	}
@@ -900,6 +903,9 @@ func TestHarnessStrengthRecordsStageTwoAfterTheCompleteTransition(t *testing.T) 
 		t.Fatal(err)
 	}
 	if err := agent.testLegacyTransition(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.wait(t.Context(), agent.Run().Id()); err != nil {
 		t.Fatal(err)
 	}
 	contexts, contextRefs := world.record.ofKind(RecordKindContext)

@@ -54,6 +54,10 @@ type DaemonSettings struct {
 	// Drains host-owned work that needs the instance lock. Called after closing the daemon's sessions and
 	// before releasing the lock.
 	BeforeUnlock func()
+	// The caller gives the lock back with ReleaseLock once Run has returned and it has closed what else it opened under
+	// it, its Sidecars among them: another daemon that took the lock before would write the same state. False gives it
+	// back as Run returns.
+	HoldLock bool
 	// The version a hello must name. Empty is a development build's, and matches only another's.
 	Version string
 	// --listen: the addresses the local services bind, each an IP literal (DaemonLocalListen). Empty: every interface,
@@ -74,6 +78,8 @@ type DaemonSettings struct {
 	// The member's claims setting from the harness config in the author's vault (daemon_claims.go). Nil reads none, so
 	// the team's default and `.ur` decide, as plan-MCP-harness-config-schema #3's interim reads no vault config.
 	Claims SidecarClaimsConfig
+	// The processes that call the daemon. Nil: the system's.
+	Processes ProcessTable
 	// Nil is real time.
 	Clock Clock
 	// Nil is no logging. Never stdout.
@@ -106,13 +112,19 @@ type Daemon struct {
 	cloudCreates     sync.WaitGroup
 	// the last time a session opened or a request arrived, for the idle exit
 	lastActivity time.Time
+	// the daemon ends once idle: AutoSpawned's at its start, then SetIdleExit's
+	idleExit bool
 	// raised whenever a session opens or closes or a request arrives, so the idle loop re-reads
 	activity *MonitorValue[uint64]
-	closed   bool
+	// raised by each hello of another release, which is refused (OtherVersionHello)
+	otherVersions *MonitorValue[uint64]
+	closed        bool
 	// the local services' listeners open, for ur status (daemon_local.go)
 	localListeners map[*DaemonLocalListener]bool
 	// the Sidecar of each network hosted (daemon_networks.go)
 	networkIdSidecars map[Id]*Sidecar
+	// what ends each hosted network's question whether the daemon is at work
+	removeBusyChecks map[Id]func()
 	// An explicitly provisioned native network may have a keeper.
 	enclaveKeepers map[Id]daemonEnclaveRegistration
 	// the sockets and shares the daemon holds (daemon_socket.go), made on first use
@@ -128,6 +140,11 @@ type Daemon struct {
 	presenceProvider PresenceProvider
 	// the acts a remote-mode app's calls hold between them (daemon_approvals.go), made on first use
 	presenceActs *daemonPresenceActs
+	// the computer's own unlock, which the daemon asks for before a login's secret leaves it (person_unlock.go); nil
+	// for none
+	personUnlock PersonUnlock
+	// its prompts, one at a time for every method that asks; made on first use
+	unlockDesk *personUnlockDesk
 }
 
 // Takes the instance's lock and listens on its socket or pipe. ErrDaemonRunning when another daemon holds the lock.
@@ -177,7 +194,10 @@ func newDaemonOn(ctx context.Context, settings *DaemonSettings, lock io.Closer, 
 		modes:        map[string]DaemonModeHandler{},
 		sessions:     map[net.Conn]bool{},
 		lastActivity: clock.Now(),
+		idleExit:     settings.AutoSpawned,
 		activity:     NewMonitorValue[uint64](0),
+
+		otherVersions: NewMonitorValue[uint64](0),
 	}
 }
 
@@ -249,7 +269,7 @@ func (self *Daemon) Addr() net.Addr {
 }
 
 // Serves until ctx ends, Close, or an auto-spawned daemon's idle exit, then closes sessions, drains host-owned work
-// and releases the lock. Returns nil for an idle exit or a close.
+// and releases the lock, which HoldLock leaves to ReleaseLock. Returns nil for an idle exit or a close.
 func (self *Daemon) Run() error {
 	defer self.shutdown()
 	go self.idle()
@@ -279,7 +299,12 @@ func (self *Daemon) Close() {
 	self.listener.Close()
 }
 
-// Closes the listener and every session, drains host-owned work, and releases the lock.
+// Gives the instance's lock back, for a caller whose settings hold it past Run. Safe to call again.
+func (self *Daemon) ReleaseLock() {
+	self.lock.Close()
+}
+
+// Closes the listener and every session, drains host-owned work, and releases the lock unless its caller holds it.
 func (self *Daemon) shutdown() {
 	self.cancel()
 	self.listener.Close()
@@ -309,7 +334,9 @@ func (self *Daemon) shutdown() {
 	if self.settings.BeforeUnlock != nil {
 		self.settings.BeforeUnlock()
 	}
-	self.lock.Close()
+	if !self.settings.HoldLock {
+		self.ReleaseLock()
+	}
 }
 
 // Notes a session, false once shut down.
@@ -341,6 +368,18 @@ func (self *Daemon) closeSession(conn net.Conn) {
 	self.touchActivity()
 }
 
+// Before what somebody asked for: holds off auto-lock, and opens a keychain that auto-lock closed for a session that may
+// (§5.9). One that stays shut is the request's to answer.
+func (self *Daemon) useKeychains(hello *DaemonHello) {
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Local.RequestTimeout)
+	defer cancel()
+	for _, network := range self.Sidecars() {
+		if !network.Sidecar.touchOpen() && self.mayOpenKeychains(hello) {
+			network.Sidecar.Use(ctx)
+		}
+	}
+}
+
 // Notes a request, which holds off the idle exit.
 func (self *Daemon) noteRequest() {
 	func() {
@@ -351,6 +390,13 @@ func (self *Daemon) noteRequest() {
 	self.touchActivity()
 }
 
+// Closed by the next hello of another release, which this daemon refuses: a ur of that release may have asked, outside the
+// socket, for this daemon to restart.
+func (self *Daemon) OtherVersionHello() <-chan struct{} {
+	_, changed := self.otherVersions.Get()
+	return changed
+}
+
 // Wakes the idle loop to re-read the sessions and the last activity.
 func (self *Daemon) touchActivity() {
 	self.activity.Update(func(count uint64) uint64 { return count + 1 })
@@ -358,10 +404,10 @@ func (self *Daemon) touchActivity() {
 
 // The idle exit (§5.8): an auto-spawned daemon with IdleExitTimeout set closes once no session is open and none has
 // made a request for that long, unless something keeps it busy (daemon_idle.go), which it asks again each timeout.
-// Never for a unit-run daemon.
+// Never for a unit-run daemon, unless SetIdleExit says so.
 func (self *Daemon) idle() {
 	timeout := self.settings.Local.IdleExitTimeout
-	if !self.settings.AutoSpawned || timeout <= 0 {
+	if timeout <= 0 {
 		return
 	}
 	for {
@@ -376,7 +422,7 @@ func (self *Daemon) idle() {
 				exiting := func() bool {
 					self.stateLock.Lock()
 					defer self.stateLock.Unlock()
-					if 0 < len(self.sessions) || 0 < self.cloudCreateCount || !self.lastActivity.Add(timeout).Equal(idleAt) {
+					if !self.idleExit || 0 < len(self.sessions) || 0 < self.cloudCreateCount || !self.lastActivity.Add(timeout).Equal(idleAt) {
 						return false
 					}
 					self.closed = true
@@ -420,6 +466,8 @@ func (self *Daemon) serve(conn net.Conn) {
 		self.log.Warningf("[daemon]refused a session: %s", err)
 		return
 	}
+	// before the caller's first line is waited for, which it may send long after the process that connected has ended
+	peer := daemonPeerProcess(conn)
 	reader := bufio.NewReaderSize(conn, self.settings.Local.SessionBufferByteCount)
 	line, err := readDaemonLine(reader, self.settings.Local.HelloByteCount)
 	if err != nil {
@@ -427,7 +475,7 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	hello, code, err := parseDaemonHello(line, self.settings.Version, self.settings.Local.HelloByteCount)
 	if err == nil {
-		hello.PeerPid = int64(daemonPeerPid(conn))
+		hello.setPeer(peer)
 	}
 	answer := &daemonHelloAnswer{UrLocal: daemonLocalProtocol, Version: self.settings.Version, Error: code}
 	var handler DaemonModeHandler
@@ -442,6 +490,9 @@ func (self *Daemon) serve(conn net.Conn) {
 		// the daemon's own, as control and hook are: its sockets live here
 		handler = self.Sockets().serveSession
 	}
+	if code == DaemonHelloErrorVersionSkew {
+		self.otherVersions.Update(func(count uint64) uint64 { return count + 1 })
+	}
 	encoded, _ := json.Marshal(answer)
 	if _, err := conn.Write(append(encoded, '\n')); err != nil || answer.Error != "" {
 		if answer.Error != "" && self.log.V(1).Enabled() {
@@ -451,6 +502,7 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	self.noteRequest()
 	if handler != nil {
+		self.useKeychains(hello)
 		stream := &daemonSessionStream{reader: reader, conn: conn}
 		if err := handler(self.ctx, hello, stream); err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[daemon]a %s session ended: %s", hello.Mode, err)
@@ -543,6 +595,15 @@ func (self *Daemon) serveRpc(reader *bufio.Reader, conn net.Conn, session *daemo
 			answering = 0
 		}()
 		if response == nil {
+			continue
+		}
+		if response.unlocked != nil {
+			// past the writer and the encoder, whose buffers are kept for later replies
+			_, err := conn.Write(response.unlocked)
+			clear(response.unlocked)
+			if err != nil {
+				return
+			}
 			continue
 		}
 		encoded, err := json.Marshal(response)

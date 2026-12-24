@@ -395,6 +395,51 @@ func TestEgressWindowWaits(t *testing.T) {
 	}
 }
 
+// A model call shares no kept window and closes none (§53.7): with every window of its kind in use it waits for a model
+// call to end, while a run's unused window stays kept, and past half its time it is refused.
+func TestEgressModelCallLeavesKeptWindows(t *testing.T) {
+	world := newTestEgressWorld(t)
+	egress := world.egress(func(settings *sidecar.FetchSettings) {
+		settings.EgressWindowMaxCount, settings.EgressModelWindowMaxCount = 1, 1
+	}, nil)
+	run := sidecar.NewId()
+	testKeptSession(t, egress, run).Close()
+	modelArgs := &sidecar.SidecarEgressSessionArgs{Keep: &run, Model: true}
+	model, err := egress.Session(t.Context(), modelArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func() chan error {
+		answered := make(chan error, 1)
+		go func() {
+			session, err := egress.Session(t.Context(), modelArgs)
+			if err == nil {
+				session.Close()
+			}
+			answered <- err
+		}()
+		sidecar.AwaitEgressModelWindowsForTest(t, egress, 1)
+		return answered
+	}
+	answered := ask()
+	world.clock.Advance(egress.Settings().EgressWindowOpenTimeout / 2)
+	if err := <-answered; sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeBusy {
+		t.Fatalf("a model call past its time to wait: %v", err)
+	}
+	answered = ask()
+	if opened := world.links.openedLinks(); len(opened) != 2 || opened[0].isClosed() || opened[1].isClosed() {
+		t.Fatalf("%d windows opened, the run's kept beside the model call's", len(opened))
+	}
+	model.Close()
+	if err := <-answered; err != nil {
+		t.Fatalf("a model call once another ended: %v", err)
+	}
+	testKeptSession(t, egress, run).Close()
+	if opened := world.links.openedLinks(); len(opened) != 3 || opened[0].isClosed() || !opened[1].isClosed() || !opened[2].isClosed() {
+		t.Fatalf("%d windows opened: the run's is kept through every model call, and a model call's ends with it", len(opened))
+	}
+}
+
 // Fetches of one run leave through its one kept window, whichever agent makes them; another run's leave through their
 // own, and one that is no run's through a window that ends with it.
 func TestEgressKeptWindowIsOneRunsFetches(t *testing.T) {

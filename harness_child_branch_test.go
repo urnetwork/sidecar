@@ -92,7 +92,7 @@ func TestHarnessWriterBranchBorrowsStore(t *testing.T) {
 	world, parent := harnessTestWriterParent(t)
 	child := newGitTestToolWorld(t, nil)
 	directory := filepath.Join(t.TempDir(), "store.git")
-	storeOf := func(remote *GitRemoteUrl) string { return directory }
+	storeOf := func(string) string { return directory }
 	world.run.harness, child.run.harness = &Harness{gitStoreOf: storeOf}, &Harness{gitStoreOf: storeOf}
 	clock := &gitStoreTestClock{now: time.Now()}
 	settings := DefaultGitSettings()

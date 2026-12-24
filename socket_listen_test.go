@@ -733,3 +733,21 @@ func TestSocketListenRefusesAnOpenReplayedFromBeforeARestart(t *testing.T) {
 		restarted.Close()
 	}
 }
+
+// A phone's mail receiver yields to the idle lock (SocketListenSettings.YieldsToIdleLock); any other listener is at work.
+func TestSocketListenCountsAsAtWorkUnlessItYields(t *testing.T) {
+	fixture := newTestListenFixture(t)
+	yielding := fixture.listen(t, "db/primary", &SocketListenSettings{YieldsToIdleLock: true})
+	if fixture.component.Active() {
+		t.Error("a listener that yields counts as at work")
+	}
+	working := fixture.listen(t, "db/second", nil)
+	if !fixture.component.Active() {
+		t.Error("a listener doesn't count as at work")
+	}
+	working.Close()
+	if fixture.component.Active() {
+		t.Error("it still counts after its end")
+	}
+	yielding.Close()
+}

@@ -17,8 +17,9 @@
 //
 // A delta here is equal to go-git's in what it means, not in its bytes: mlsinterop's git_oracle_test.go
 // has go-git apply these and this apply go-git's. Apply also takes the deltas under stock git's 4 B
-// minimum, because one that empties a file needs no more, and no delta here reaches stock git as a
-// delta: export writes whole objects.
+// minimum, because one that empties a file needs no more. None so short reaches stock git: export
+// writes whole objects, and a pack of a device's store has no delta of an object under 50 B
+// (git_pack_write.go).
 
 package sidecar
 

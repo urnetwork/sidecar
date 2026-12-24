@@ -135,8 +135,9 @@ func (self *testEraseStore) List(ctx context.Context, refVersion uint64) (*index
 	return self.handle.List(ctx, refVersion)
 }
 
-func (self *testEraseStore) History(ctx context.Context, path string, refVersion uint64) ([]*indexFileVersion, error) {
-	return self.handle.History(ctx, path, refVersion)
+func (self *testEraseStore) Settings(ctx context.Context, path string, refVersion uint64, isAdmin func(file *indexFileVersion) bool,
+	take func(file *indexFileVersion) (bool, error)) (*indexSettingsFound, error) {
+	return self.handle.Settings(ctx, path, refVersion, isAdmin, take)
 }
 
 func (self *testEraseStore) Commit(ctx context.Context, push *indexPush) (*indexCommitted, error) {

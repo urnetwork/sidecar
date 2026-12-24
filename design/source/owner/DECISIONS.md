@@ -1091,6 +1091,7 @@ The build raised its questions in a ledger (`.stack/decisions/LEDGER.json`, outs
     - Cost: the page Worker's open and its single-database layout change, and a root key per network; a browser eviction still clears every network at once.
     - Not taken: (2) a second, instance-wide Web Lock around every edit of the instance document, which needs a hook in the core and holds a lock another network's tab may wait on; (3) one Worker per browser for every network, which needs multi-network Workers before M4 and makes every tab wait on one Worker.
     - Raised by the build (SDK-M4-04; the build's ledger, QD-645).
+    - Amended 2026-12-23: one database and one Web Lock per person of a network, in place of per network (§18.8). A team is one network of several people, so the second of two members in one browser profile opened the first one's mail, agents and drafts. The owner was not asked this one by itself. It is taken under their word of that day, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
 
 218. **A bridge rule filed under a multi-use decision carries the decisions' template beside its own use's action, as `BridgeApproval.template_action` (option 1, the recommendation).**
     - Question: §16.6 lets one multi-use decision activate up to its uses `bridge_expose` rules, each under the rule id §17.8 derives from its use's effect_key, so a reader needs both the template every decision's payload_sha256 hashes and the use's own action, but `BridgeApproval` carried one action, and the two agree only when uses is 1.
@@ -1444,6 +1445,7 @@ The design-records track for §4 folded the answers below on 2026-11-16, each ci
     - Cost: only promoted releases install through `install.sh`; a fresh install cannot tell an older signed pair from the newest, so ur.io could roll a new install back to an older signed release, which §4.10 states.
     - Not taken: (2) stopping each release until the holders upload a signature, which also holds the apps' releases; (3) signing in the run with an online key on the build host, neither offline nor two-person.
     - Raised by the build (plan-REPO; the build's ledger, QD-017).
+    - Amended by owner decision 1149 (2026-12-23): signed releases are published on the sidecar repository, and `ur update` looks there.
 
 265. **A copy of the `ur` command sketch, cli/UI.md, goes to `sidecar/design/UI.md`, and its spellings replace the build's own (the recommendation, accepted with the build's owner items in bulk on 2026-11-06).**
     - Question: DESIGN.md cites cli/UI.md for `ur`'s commands, and the file sits at `urnetwork/cli/UI.md`, outside every git repository, on no path the build can read.
@@ -4533,6 +4535,7 @@ A fifth design-records track that ran after the fourth late fold numbered these 
     - Cost: a settings field, a setting of the receiver's and a flag, with their tests.
     - Not taken: (2) a `tls/` or `smtp/` listen always asking its rule's `maxExpiry`, with no interface change, so every approval of a listen grants the longest the rule allows, which an approver may not expect, and a short test listen asks a week; (3) keeping the design as written, 1 h by default, a network that runs receivers writing their listen as a document rule or raising its document's `expiresDefault`, so the implicit document's receivers re-ask hourly.
     - Raised by the build (the listen-approval-effect track; the build's ledger, QD-1172), and built by fix track listen-expires. It follows owner decision 74: a requested grant lasts the expiry its request asks.
+    - Amended by owner decision 1152 (2026-12-23): the mail receiver's permission lasts until mail is turned off, in place of 7 days.
 
 688. **Write implies deposit in every repo that takes deposits, beside admin implying write and write implying read, so a mailbox's consented devices, its receivers among them, deposit the mail they take without a send grant (option 1, the recommendation, 2026-11-21).**
     - Question: a receiver deposits each message into its recipient's repo through `Deposit` (§15.5, §11.12), which asks the exchange for `repo:<id>:deposit`. The exchange granted that scope only where §8 gave deposit, or to an owner-bound repo's reader that does not write (§16.8's receipts). §8.5's mailbox row gives the member's consented devices read and write, and gives deposit to readers that do not write, the member's other untagged subjects, the tagged subjects it sponsors, `tag:mail` mail indexers and, since owner decision 333, every subject the projection marks `mail_send`. In a member scope (owner decision 58), and usually in a personal network, a receiver is one of the member's consented devices, so it got deposit only where a send grant on `mail:` marked it: a document granting a receiver `listen` on `sock:smtp/25/mx` and on `mail:*` without `send` left every deposit refused, and the receiver answers each message `451 4.3.0`. §8.5's group-inbox sentence pointed the other way, an untagged receiver reaching its deposit ref through the implicit document's `autogroup:member` write on `evs:*`, while §8.4's readings had admin imply write and write imply read, and nothing imply deposit.
@@ -5668,6 +5671,7 @@ The owner stated a decision on 2026-12-01, unasked, in the conversation of owner
     - Cost: mmm's 301 for recurd.dev and the apex's redirect name the new target; mmm moves the page, the hosts list and the release tree, and `install.sh` and `ur-promote.zsh` name the new tree. The record log's origin changes before any record is signed under the old one, so nothing migrates.
     - Not taken: ur.io/recurd, and DESIGN-UI.md's ur.io/bot, for recurd.dev; ur.io for the root; ur.io/sidecar/, which the owner corrected to ur.io/app/; keeping ur.io/recurd/, which would mean a migration once records are signed under it; for the signed-out page, "Install page first" and "Two pages".
     - Raised by the owner (2026-12-01), unasked, the first statement; the second answers the fold's question, the third corrects it, and the fourth answers its second question. It amends owner decision 15's ur.io/recurd and its target for recurd.dev, 223's page, DESIGN-UI.md's ur.io/bot of 2026-11-27, and RECORD.md's log origin.
+    - Its release tree on ur.io is amended by owner decision 1149 (2026-12-23).
 
 ## The owner's answers of 2026-12-03 on the NSA's advisory: double signatures, and what else rests on a 256-bit curve
 
@@ -5709,6 +5713,7 @@ On 2026-12-04 the coordinator session relayed that the owner had made the releas
     - Cost: the release's ML-DSA signature grows from 3,309 to 4,627 bytes and its public key from 1,952 to 2,592 bytes, once a release. No release key and no code that uses one exists yet, so nothing is redone.
     - Not taken: "No, keep ML-DSA-65".
     - Raised by the owner (2026-12-04), through the coordinator session. It amends owner decision 821's answer 6.
+    - Amended by owner decision 1149 (2026-12-23): the keys that sign the apps' releases sign `ur`'s too, in place of the two offline keys.
 
 ## The build's answers of 2026-11-27 to 2026-11-30 recorded after the seventeenth fold, folded by an eighteenth fold
 
@@ -7215,3 +7220,445 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Cost: the unlocked keys stay in the phone's memory for up to 5 minutes more. A test on a real phone, before the release, confirms that a paused app sends nothing.
     - Not taken: closing at once, as Android did, after which each return began from an empty screen and waited up to 3 seconds.
     - Raised by: the phone apps' shell, 2026-12-22.
+
+1098. **Does a desktop computer's sidecar run while the URnetwork app is closed?**
+    - Statement: asked “On Windows, Linux and Mac, should the app offer a switch to keep the sidecar running in the background? As built, it keeps running after the app closes only while it has work, then stops until the app is opened again. So a scheduled program or arriving mail waits until then, unless the person has set up `ur` themselves.”, the owner answered “A switch, off at first (Recommended)”.
+    - Answer: Settings on Windows, on Linux and in the Mac app that ur.io gives out has "Keep running in the background". It is off at first. On, the app's `ur daemon` starts when the person signs in to the computer and does not end when idle, as after `ur install-daemon`. It outlives an update of the app and goes with the app's package. A unit that the person installed from their own `ur` is shown and left alone. The App Store's app, a Flatpak and an AppImage carry no `ur` that stays in place, so they do not show it. Where a person first schedules a program, the page may point to it. Amends nothing: 5.8's units stay the person's own.
+    - Cost: a process of the person's that runs whenever they are signed in, which is why it is theirs to turn on.
+    - Not taken: always on once the app is installed; and no switch, `ur install-daemon` in a terminal staying the only way.
+    - Raised by: the desktop apps' daemon, 2026-12-23.
+
+1099. **Does a send or a new address in a desktop app finish by itself once it is approved?**
+    - Statement: asked “Three things work on the phones but not in the Windows, Linux and Mac apps, because those apps reach the sidecar through the separate `ur` program and the design limits these to a device that runs the sidecar itself: finishing a send by itself once it's approved, comparing cloud regions and enclave offers, and setting up another device as the mail store. Should the desktop apps do them too?”, the owner answered “Yes, all three (Recommended)”. This entry is the first of the three.
+    - Answer: Yes, with the same choice, “Send when approved”, off at first. `ur daemon` holds the action for the app, under the rules a phone holds it under (QD-2011, QD-2025): one exact message or address in bounded memory, `ApprovalRequest` version 3, one use, no template, agent or run, and the exact action and the live gate checked at filing and again at the spend. The app sends the choice with each request, so the daemon acts on no remembered yes. The action belongs to the app's session that asked: it ends when that app closes, and at a restart, a sign-out or a lock. Its approval completes nothing that another app or a `ur` command asked for. The daemon gets no way to approve. An app or a daemon from before this keeps the second press. Amends QD-2011's and QD-2025's limit to a device that runs the sidecar in the app's own process.
+    - Cost: the daemon holds the text of a waiting message in memory until it is decided, the app closes or it expires. A person who closes the app before the approval presses Send again.
+    - Not taken: keeping a waiting send after its app closed, which would send mail whose result nobody sees, and twice if the person had pressed Send again.
+    - Raised by: the desktop apps' daemon calls, 2026-12-23.
+
+1100. **Can a desktop app compare cloud regions and enclave offers?**
+    - Statement: asked with owner decision 1099’s question, the owner answered “Yes, all three (Recommended)”. This entry is the second of the three.
+    - Answer: Yes. `ur daemon` runs on the person's own device, so its round trips are that device's, and it holds the cloud credentials the wizard uses. It makes CL5's region comparison and T67's own-cloud offers with the checks a phone makes (QD-2178, QD-2195), and only when the person asks in the app: never at startup, on a list, in the background or for an agent. A missing or stale proof still answers no rows. Amends QD-2178's and QD-2195's limit to an app that runs the sidecar in its own process.
+    - Cost: none. The cloud sees one connection to each region from this device, as it does for a phone, once the person asked.
+    - On T67: the person's own tap on Start an enclave, on Retry or on Refresh asks, and each tap compares once. A sheet that comes back after a payment or as the app starts again compares nothing, and says so with Refresh. Settled the same day as the recommended answer, under the owner's standing word to take those.
+    - Not taken: kept measurements, which would age, and measuring before the person asks.
+    - Raised by: the desktop apps' daemon calls, 2026-12-23.
+
+1101. **Can a desktop app set up another device as the mail store?**
+    - Statement: asked with owner decision 1099’s question, the owner answered “Yes, all three (Recommended)”. This entry is the third of the three.
+    - Answer: Yes. B8 offers it on a desktop as on a phone (QD-2037, QD-2039). `ur daemon` checks the Owner, the island, the pairing, the receiver's own answer, the signer's rules and the quorum, asks the receiver again at confirmation, and answers the bytes of the one designation to sign. The app's presence key signs them, and the daemon signs nothing before that evidence. An agent, a hook, MCP and a harness process are refused. Amends QD-2037's and QD-2039's limit to a device that runs the sidecar in the app's own process.
+    - Cost: none. The receiver learns no more than it does from a phone.
+    - Not taken: one confirmed call that names a device, which would sign without the person's presence over what is signed.
+    - Raised by: the desktop apps' daemon calls, 2026-12-23.
+
+1102. **May a desktop app show a saved login's password, and make a new one?**
+    - Statement: asked “In the desktop apps, may Burner show and copy a login's password and make new ones? On phones the app holds the vault itself. On desktops `ur` holds it, so each password would have to pass from `ur` to the app over their private connection on the same computer, which the design doesn't allow today.”, the owner answered “Yes, with an unlock each time (Recommended)”: “`ur` hands over one password at a time, only for the login the person opened, and only after they confirm with the computer's own unlock (Windows Hello, Touch ID or their password). The app never stores or logs it. Another program running as the same person still can't ask without that unlock.” Asked next “On Linux, may the desktop packages install a very small helper that runs as administrator (root), only to show the system's unlock prompt before a password is shown? Without it, Linux doesn't let `ur` say in that prompt which site and account the password is for. The helper only answers yes or no and never sees a password. macOS and Windows don't need one.”, the owner answered “Yes, add the helper (Recommended)”.
+    - Answer: Yes. `ur` asks for the unlock and checks it, in a prompt that names the site and the account, and answers the one password, one-time code or notes in the call that waits. The app cannot claim an unlock, list, search or batch. A lock, a sign-out, a closed app, a second asking or 2 minutes end it. Agents, containers and harness processes are refused before any prompt. A new password is made by the core as on a phone and saved the same way, and the old one is not shown for it. `mail.vault.ls`, `get` and `put` and `mail.codes` stop answering a login's password, notes and code, which any program of the person's could read there by setting the confirmed flag. Where a system cannot ask, the app says why and nothing is shown. §15.8 has each system's unlock and what this does not defend. Amends D-CORE-9.
+    - Cost: a prompt for each password, code or note on a desktop. On Linux a program that runs as root, in the deb, rpm and Arch packages; the tarball, the AppImage and the flatpak show no password. A program that already controls the person's session can still trick them into unlocking, or read what the app shows.
+    - Not taken: an unlock that lasts some minutes, which any program of the person's could use meanwhile; the app asking for the unlock and telling `ur`, which `ur` cannot check; on Linux a prompt that names no login.
+    - Carried further by the build and not asked of the owner, for them to see: a login's notes, which hold old passwords, and its passkey, made and used, take the same unlock (2026-12-23). A passkey's signature tells the site that the person was verified, which nobody had checked there before.
+    - Raised by: the desktop apps' Burner, 2026-12-23.
+
+1120. **Where does an app open the view controller of a sidecar screen?**
+    - Statement: on 2026-12-22 the owner said “Also use common go view controllers in the sdk for all views. All complex view controllers should be in go”, and “All view perfomrance testing can be done in the sdk against the view controllers”. On 2026-12-23, asked whether a sidecar screen's controller may open from the Sidecar object instead of from `ViewControllerManager`, as the connect repo's CODESTYLE.md said, the owner answered “Yes, from the Sidecar (Recommended)”.
+    - Answer: From the Sidecar, as in `sidecar.OpenMemoryViewController`. `ViewControllerManager` belongs to a device, and the desktop apps and ur.io have a Sidecar and no device. A controller that also shows without a Sidecar opens from the Api. The logic of every sidecar screen is in these controllers, one for all the apps, and each has its performance tests beside it in package sdk. CODESTYLE.md says so since 2026-12-23. With entry 1096, which says where they run on ur.io.
+    - Cost: none to a person. About 45 controllers were already written this way.
+    - Not taken: opening them from `ViewControllerManager`, which leaves the desktop apps and ur.io without these screens.
+    - Raised by: the apps' screens, 2026-12-23.
+
+1121. **How does an app show a long session?**
+    - Statement: on 2026-12-22 the owner said “Review the performance of the bot harness for long session text and make sure that it is real time. Older session text can be loaded from the session in evs, it does not need to be stored in memory”.
+    - Answer: The thread's controller holds a window of the session with a bound in bytes, and reads older text from the session's record in EVS a page at a time as the person scrolls. New text shows as it arrives, however long the session is. The memory a session takes does not grow with its text: only an index of about 22 bytes an entry does (DESIGN-COMPUTE.md §7.6).
+    - Cost: scrolling far back reads from the store, so with the holder away only what the cache has can be read.
+    - Not taken: the whole session in the app's memory, as the first Android screens held it.
+    - Raised by: the owner, 2026-12-22.
+
+1122. **What does a phone say of moving its storage, and of its backup?**
+    - Statement: asked in one question on 2026-12-23 whether five small things in Team, Bridge and Storage may differ from DESIGN-UI.md, the owner answered “Yes, all five (Recommended)”. One of them: the phone no longer says that its data is in the device's backup, because on Android that is not true today. Another was a phone's words for a move of its storage. The words were asked again the same day, since no computer can see or move what a phone stores: “This phone can't move its storage yet. It stays on this phone.” The owner answered “Yes, use that sentence (Recommended)”.
+    - Answer: Until phones can move their own storage, a phone has no Move button and says that sentence. A phone says nothing of a backup, and shows no switch for one, until its app can put the island in the system's backup and the system has confirmed it. Until then its storage screen reads “Your data lives on your devices.” Amends entry 816's answer 16 as to when a phone shows the switch and says the longer sentence. The backup itself stays the design.
+    - Cost: a person who loses a phone that holds its own storage loses that storage, unless they exported it.
+    - Not taken: sending the person to a computer, and the longer sentence on a phone whose backup leaves the storage out.
+    - Raised by: the phone apps' storage screens, 2026-12-23.
+
+1123. **Which price does an app show for a Team's seats?**
+    - Statement: one of the five things of entry 1122's first question: Team seats show the store's own price, and no buy button until the product exists in the store. The owner answered “Yes, all five (Recommended)”.
+    - Answer: The price the store gives, in the person's currency, never one written in the app. Until the store has the product the row says “Coming soon”, with no price and no button. What a seat costs, entry 922's and 929's, does not change.
+    - Cost: a Team cannot be bought in an app until its product is in that app's store. ur.io sells it.
+    - Not taken: “$10 a month” written in the app, which is wrong wherever a store's price differs.
+    - Raised by: the phone apps' Team screens, 2026-12-23.
+
+1124. **Can a person refuse a device that waits for approval?**
+    - Statement: one of the five things of entry 1122's first question: no Refuse button for a waiting device yet, because nothing behind it can refuse, and the request says so in one line. The owner answered “Yes, all five (Recommended)”.
+    - Answer: Not yet. The request has Approve alone and says that a device nobody approves gets no access. Refuse comes when the core has an act for it.
+    - Cost: a device the person does not know stays in the list, without access.
+    - Not taken: a Refuse button that only hides the request.
+    - Raised by: the phone apps' Team screens, 2026-12-23.
+
+1125. **How does a device judge a record entry whose pin is older than the states it holds?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Question: an entry's right to be in a log is judged at an earlier position of the config log: its push's pin or, in an ingester's stream, the position its policy_version names. A device holds the states from its retention point on (§7.9), so a new device, and one that starts again, can't look an older position up.
+    - Answer: every check that needs no old state stays: the signature under the writer's own key, the signer being the writer, the right log, the writer's chain, a statement on a chain that reaches the verified head, and no compromise revocation that reaches the entry's position. The right at that position is read from the rows of the state held now. Where the rows say no, the entry is refused with its alarm, as today. Where they say yes and the writer still holds the right, it is shown as any other. Where they say yes and the right has ended since, or where they can't say, the entry still counts as judged in full, for starting things too, on any one of three grounds. (a) A standing device took it in: it lies in another device's stream as an ingested deposit, that device stands today, and no compromise reaches the position at which it took the entry in. The reader learns that it was a deposit from that device's own signed bytes, never from the depositor's. (b) This device judged it before: the entry lies at or below the writer's last judged {seq, leaf}, which the device keeps sealed and apart from the last one it read. (c) A standing device gives its word: when a device ends, another device of the member that judged its entries while it held the state writes that writer's last judged {seq, leaf} into its own `membership` entry, and the entries up to that leaf count as judged while the writer of the word stands. With none of the three, the entry is shown marked “not checked”: mostly those of a phone that no standing device had read before it was removed. A marked entry may stop, cancel or hide something. It never starts, allows or answers anything, and deletes nothing for good. A redaction at such a pin is refused. A compromise with a position beats each ground. A deposit at such a pin is taken if the rows say yes and its depositor holds the right today. Otherwise it stands, unconsumed. It extends entries 706 and 712 to the record, within entry 722's limit: what no right excuses is refused at any pin.
+    - Conditions: (1) a marked ERASE, CUT, CLOSURE or cancel hides and removes nothing from storage, neither at once nor in a BASE this device writes later; what it hides is counted and named, and a person can show it again. (2) The mark must stay rare: how many entries bear it is measured on a new device, and the apps show it once for a device or a run, not on every line. Paired devices play no part, since they hold no right on any repo and write nothing into a vault (D-ACL-29). (3) Ground (b) rests on this device's own record, sealed and bound to the network, the member and the log; one that is missing or doesn't open means not judged. (4) Before anything uses the rows, at least 200 generated logs show that they agree with the old states or are stricter. No sync is silent: the entries shown, not checked and refused are counted for each writer. A merged vault's mark, a new optional field of the entry, comes when that merge is wired in.
+    - The word of ground (c): a new optional field of MembershipBody (RECORD.md 6.4). A device writes it only from its own judgment, never from another's word and never over a marked entry. Where the leaf is not on that writer's chain, or two standing devices contradict each other, the word counts for nothing and an alarm names both. For devices replaced earlier it is written once for each device and network, and not by a device that is itself only days old.
+    - Cost: accepted, inside a suspension lifted later, inside an older deletion of the vault that a later one replaced, and while a sponsor was changed away and back, the rows read as they did around it. A wrong yes there helps nobody, because the right today is needed as well. Also accepted: a standing device in an attacker's hands, with the key of a device already removed, can vouch for false entries of the removed one until it is revoked as compromised from a position before its word (§2.10).
+    - Decided the same day under the same standing answer, for sessions: continuing or forking a run from a marked entry is refused. So is doing it from a “vouched” entry: one that this device can't judge itself, while a judged entry of the same writer lies above it on its unforked chain. Who wrote a vouched entry is certain and only the right at that moment isn't, so it is shown like any other, and starts and allows nothing. The refusal names the last judged entry, and the apps and `ur` then offer to start from that one, as a press of its own. No run ever starts from an earlier entry than the one the person chose without saying so. Where there is no judged entry, the refusal says so. The person can always read and copy the text (DESIGN-COMPUTE.md §24.7). Not built (2026-12-23): it comes once a device judges entries as this decision says.
+    - Decided the same day under the same standing answer, for erasures: an ERASE counts in full on any one of three grounds: this device could judge it at its pin, this device had judged it earlier, or its signer is an admin of that repo today. What any other ERASE does depends on the repo, as below.
+      - For a device removed as compromised (“Lost or stolen”) the three grounds don't hold. At any pin, its ERASE counts only where this device had judged it before that removal reached this device, and where its pin is also before the revocation's `since_n`. The first is read from this device's own sealed record of the ERASEs it judged, and a record that is missing, doesn't open or can't tell means not judged. A signer picks its own pin, so a thief could otherwise sign an ERASE today and date it before the loss. The device's other ERASEs are listed for review, as one line for that device, also on a device set up anew. A CLOSURE by such a device never counts, since it rewrites another writer's card and not taking it is the safe side. An erasure entry that the device wrote in a record log only hides the text and is listed, and nothing is deleted by it. What evs has already destroyed stays gone. Other record entries stay as entry 706 has them.
+      - In a record log it only hides. The entries it names stay stored and are listed as “erased by” that device, “not checked”. They are deleted for good only once the person says “Keep them erased”. The page “Review and keep” asks it with that device's other notes, “Show them again” is the other answer, and neither is chosen ahead (DESIGN-UI.md's D-UI-102). Until the person answers, no device carries the erasure on, and the search index writes no BASE over the documents it names and goes on with all others.
+      - For saved passwords and mail it destroys, hides and refuses nothing. It is listed for review with “Delete them” and “Keep them”, neither chosen ahead. “Delete them” signs a new ERASE.
+    - Why, for erasures: found on 2026-12-23 by reading the code, with a test still to come. Where a device no longer keeps the state at an ERASE's pin, it takes the ERASE on its signature alone and never asks whether the signer was an admin (`takeUnjudged` in evs_verify.go). So the key of any removed device is enough, an agent's too, for a pin from before its removal and if the server accepts the push. Devices in good standing then carry the erasure on for real: the record's late pass (`eraseLateCopies` in record_erase.go) and the mail's (`eraseLateBodies` in mail_erase_late.go). The rule isn't built either.
+    - Changed the same day: the first form had the rows alone, which would have marked every entry of a phone the person has replaced and of an agent that has ended.
+    - Not built (2026-12-23). Until then the code refuses such an entry in a stream, with an alarm, and does not show it. A deposit at such a pin is refused and also consumed, so it is lost once its depositor prunes it. The deposit's part is built first.
+    - Not taken: refusing them, as the code does today, which hides a person's own older entries from their new device; and keeping every state back to the oldest pin in use, which no fold bounds (entry 706).
+    - Raised by the build (the tp-log track), 2026-12-23.
+
+1126. **Who lets a Team member's first device in?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Only the device that wrote the invite, because only it can check the invite's proof (§7.5's join MAC). If that device is lost, the person is invited again. Someone who comes through an identity provider gets an invite to their verified address from the admin who admits them. A person with no confirmed device and no recovery key left can't have a new device confirmed: they are removed and invited again, and their old vault and mailbox can't be opened any more.
+    - Reason: a first device admitted without the proof never counts as the person's own (§8.5), so they would have no vault or mailbox of their own; and a server that names a stranger's device as the newcomer's would be believed.
+    - Cost: the inviting device has to be at hand. The server needs a new route that hands the proof over.
+    - Not built (2026-12-23). Until then nothing signs a new member in, and an admin's device could still admit a first device without the proof.
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
+
+1127. **How many changes of a Team's admins can wait at once?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: One in our apps and `ur`. It can be withdrawn, ends by itself after 3 days, and a newer one replaces it; our core signs only the newest. The apps never ask for the approval of more admins than all but one.
+    - Reason: two open changes can contradict each other, and a threshold of all admins locks the Team out as soon as one is lost.
+    - Cost: another build can still sign an older change until it ends. A withdrawal that every reader honors needs a format change. With two admins one signature is enough, so a thief with one admin's device can act first; a third admin or a recovery key is the remedy.
+    - Not built (2026-12-23). Nothing outside tests signs a change of the admins yet.
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
+
+1128. **Who confirms a public name's routes and invited accounts?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Whoever may change the access policy, an Owner, an Admin or a Network admin. An IT admin no longer can. It changes QD-1508 and QD-1711, which let any device that writes the network's config do it.
+    - Reason: routes and invites open a service to people outside the network, which is a change of who may reach what (§7.5's roles table).
+    - Built in the core on 2026-12-23, as the device's own check: other devices don't check the signer's role yet (§8.8).
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
+
+1136. **May people connect their own provider API keys?**
+    - Statement: asked whether people may connect their own provider API key, for example Anthropic's, OpenAI's or that of a provider of open models, for tuning runs only, the owner chose “Yes, for agents too” (2026-12-23). Asked the same day whether other agent programs, such as Claude Code or Codex, may use such a key through the gateway, they chose “Yes, off at first”.
+    - Answer: Yes. Tuning runs may use such a key, and so may the person's own agents. Another agent program may use it through the gateway once the person turns that on, with one switch for each program and computer. That the key must have a monthly limit for it is the design's rule, not the owner's words.
+    - It changes Q-GW-4 (DESIGN-COMPUTE.md §8.12), which kept a person's own API keys out,. A Google AI plan still never goes through the gateway: this answer is about API keys.
+    - Cost: a run on such a key doesn't go through the compute balance, so URnetwork earns nothing on it.
+    - Not built (2026-12-23). Its design is entry 5 of DESIGN-THIRD-PASS.md (CO-190), to become DESIGN-COMPUTE.md §56. Limits, Teams, enclaves and which other providers count are that entry's proposals, not the owner's words.
+
+1137. **Where do the bench's tasks live?**
+    - Statement: the owner first chose “New private GitHub repo”, then asked “won't the bench need to be bundled into the sdk tho to run on user devices?” and decided: “if so the repo needs to be public. I prefer we just keep them at sidecar/bench” (2026-12-23). The same day: “if they are bundled into the app they have to be public since the app requires reprodicible open source”.
+    - Answer: In this repository under `bench/`, in the open: every task that measures a model, a setting or a skill, with its fixtures, keys and checkers. The held-out tasks and the requests of the skills' opening check are among them. There is no private repository for them.
+    - It changes: DESIGN-COMPUTE.md §18.1, which kept them private so that no model trains on them, with §31.4, §31.14.1, §31.15, §40.6 and §40.12; and DESIGN-THIRD-PASS.md's 54.4.
+    - What stays: nothing is tuned on the held-out tasks, in `bench/check/`. Whoever rewrites a skill's description doesn't read `bench/openings/judge/`, a model included.
+    - Cost: tasks in the open can be trained on, so a good result on them alone proves little. A report names its tasks' version and date. A tuned setting is also tried on tasks written after it was made, and those then join `bench/check/`. How many comes from a simulation on made-up runs, not from the owner: 12 new tasks at first, one of each kind, together with the 36 of `bench/check/`, in 3 rounds. If that can't tell, 24 more at a time, up to 84 new ones (DESIGN-THIRD-PASS.md 55.8).
+    - In the repository so far (2026-12-23): the opening requests. The tasks to tune on and the held-out ones are still to be written.
+
+1138. **Does the web app send a person on a computer to the desktop app?**
+    - Statement: “when on mac, the user can still use the web app. the app should suggest to install the desktop app, but allow the user to use the web app if they don't want the desktop. there should be a "remember my choice" to stop asking about using the desktop app and accep tthe previous choice” (2026-12-23). Asked whether Windows and Linux do the same, the owner chose “Yes, all three”.
+    - Answer: It suggests the desktop app on Mac, Windows and Linux, and can still be used there. “Remember my choice” ends the question, and the last answer holds from then on.
+    - It adds to UI-7, by which a computer gets the web app and a phone the apps. Phones are unchanged.
+    - Not built (2026-12-23). DESIGN-UI.md holds the page and its words.
+
+1139. **Does the raw log export mask sign-in secrets too?**
+    - Statement: asked whether sign-in tokens and codes should be masked in “Export all logs (raw)” as well, the owner chose “Mask only sign-in secrets” (2026-12-23).
+    - Answer: Yes, those alone. The raw export and the export of selected logs mask tokens, codes and keys. Addresses, ports and client ids stay as they were logged, and the README in the export says so.
+    - Reason: the normal export and log uploads already mask them. Whoever got a raw export could sign in as that person while a code or token in it was still valid, and nothing told the person.
+    - Not in a release yet (2026-12-23).
+
+1140. **How long does the server keep what people send through the form on ur.io's Services page?**
+    - Statement: the owner chose “Delete after 12 months” (2026-12-23).
+    - Answer: 12 months. A daily job then deletes the entry: the name, email address, company and message. The page says so.
+    - Reason: nothing deleted them, not even when a person deleted their URnetwork account, since the entries aren't linked to accounts.
+    - The copy that goes to URnetwork's Slack is entry 1141's.
+    - Not deployed (2026-12-23). Nothing is deleted before the server with the job runs.
+
+1141. **What about the copies of those requests in Slack?**
+    - Statement: each request from the Services form (entry 1140) is also posted to a channel of URnetwork's Slack, where the server can't delete it. Asked whether they set that channel to delete its messages after 12 months, the owner chose “Yes, I'll set it” (2026-12-23).
+    - Answer: The owner sets it in Slack, before the new Services page goes live. Nobody else can see or change the setting.
+    - Not known to be set yet (2026-12-23).
+
+1142. **Which device has a session, and may it go on without a network?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: A session on the person's own device starts and goes on while the network's store doesn't answer. Only silence counts as offline: any answer that doesn't confirm the claim stops the turn. What would act outside waits for the claim, except an act that the person approves on this device after the network went. A session is held while it works and given up after one idle minute, so that another device can take it.
+    - It carries out R-HARN-13 and amends QD-2094. DESIGN-COMPUTE.md §7.10 holds the rules.
+    - Reason: today a session ends 30 to 90 seconds after the network goes, and none starts without it. One left open on a laptop can't be continued on the phone.
+    - Cost: a network that lets nothing through looks the same as no network. So a revoked device whose connection is blocked can go on with a model on the device, with nothing going outward by itself.
+    - Not built (2026-12-23).
+    - Raised by the build (the tp-session track), 2026-12-23.
+
+1143. **What does ur.io's privacy page say about the Services form?**
+    - Statement: shown the whole text of a new section, “Services requests”, the owner chose “Yes, add it as written” (2026-12-23). Shown a corrected last sentence the same day, on how long backups keep the keyed hash of an address block, they chose “Yes, use the new sentence”.
+    - Answer: The section goes in word for word, with the corrected last sentence. Its text is in ur.io/docs/legal/privacy.md, in mmm, and isn't repeated here. A change to it needs the owner again.
+    - It goes live together with the deletion after 12 months (entry 1140), once the owner has set the Slack channel (entry 1141).
+    - No lawyer has read it (2026-12-23). Not live yet.
+
+1144. **In a team, may people open the Bot sessions of their own other devices?**
+    - Statement: asked whether people in a team may, for example, read and continue on the phone what runs on their computer, the owner chose “Yes, admins can turn it off” (2026-12-23). Asked the same day whether that also covers sessions on the cloud computers a person runs their agents on, they chose “Yes, same rule and switch”.
+    - Answer: Yes, for a person's own approved devices and their own cloud computers alone, never a colleague's. A rule in the team's access policy allows it, and admins can remove it. DESIGN-COMPUTE.md §7.10 has the rule's form, which is the build's design.
+    - It amends QD-1417 and QD-2006, by which any access policy switched the person's own devices off, and no admin could switch them on again.
+    - Cost: a team whose policy is older than the rule stays off until an admin adds it.
+    - Not built (2026-12-23).
+
+1145. **In a team, who may let the team pay for data at other people's sites?**
+    - Statement: asked which people in a team may agree that the team pays for the data of a site that asks its visitors to pay, the owner chose “Everyone, team can turn it off” (2026-12-23).
+    - Answer: Every role may. One switch for the team, which an Owner, Admin or Billing admin sets, turns it off for all. Turning it off also ends the permissions already given.
+    - It amends owner decisions 812 and 813, which don't say who may agree in a team.
+    - The switch is not built (2026-12-23). Until then every role may, and nobody can turn it off.
+
+1146. **May agents on a phone clone from and push to GitHub and other git hosts, and whose name does git use?**
+    - Statement: “Is it possible for the mobile appharness to clone a git repo, make a commit, and push using the bundled tools? also can we prompt the user to set git@\<you>.ur.network and \<your network name> as the default git credentials, and have a settings section to edit the git credentials and other tool credentials?” Asked then whether agents on a phone should also reach GitHub and other git hosts: “The user should be able to add their ssh keys as the access to github and others. I want to avoid access tokens” (2026-12-23).
+    - Answer: Yes, over SSH, with keys the person adds, and never with an access token. The app asks the person once for git's name and address, with the network's name and `git@<you>.ur.network` filled in. A section of the settings edits these and the other tools' sign-ins.
+    - It amends Q-GIT-2 (QD-1305), which kept the local Harness to repositories stored in URnetwork.
+    - Cost: a key on a git host usually opens everything its owner can reach there, so the design has to hold an agent to the repositories the person allows.
+    - Not built (2026-12-23). Until then the app's git reaches repositories stored in URnetwork alone.
+
+1147. **One SSH key for all of a person's devices, or one for each device?**
+    - Statement: asked about the SSH key that opens git hosts outside URnetwork (owner decision 1146), the owner chose “One key for all devices” (2026-12-23).
+    - Answer: One key, sealed to each of the person's devices, so they add it at a host once.
+    - Cost: a lost device had the key, and only the git host can end that. The person then makes a new key and removes the old one at each host. One key for each device would confine the loss to that device.
+    - Not built (2026-12-23).
+
+1148. **What does a person need to start and to use the product?**
+    - Statement: told that Burner, Bot and Storage can't be set up from our apps alone, the owner wrote: “we need to fix this so that the product is fully usable from any app - android, ios, mmm/ur.io /app, windows, linux, ur cli” (2026-12-23).
+    - Answer: Any one of these. The first setup works from each, ur.io in the browser included, and nobody is sent to another app for it.
+    - Reading (the lead's, not the owner's words): on the free Community plan the network's storage lives on its own devices (owner decision 816), so a phone and a browser hold it too, and that is part of the same release. It amends owner decision 816's answer 17, which put the apps' part at M8 and the browser's at M13a. In the same release an export can be brought back (§11.13.1), and `ur` reads and writes mail, shows a login's password, joins a Team by its invite, lists the devices that wait and stops a site's charge.
+    - Cost: a phone's or a browser's store is there only while the app or the page is open, and a browser may clear its own.
+    - Later the same day, about `ur`: “for example from the `ur` cli i should be able to create an email address, send, and receive mail from it” (2026-12-23). The lead reads it as a condition for releasing `ur`.
+    - Mail in the browser: owner decision 1150.
+    - Not built (2026-12-23). Today only a computer where the person ran `ur login` can start a network. §18.17 lists what else is still missing, app by app.
+
+1149. **Where do `ur`'s releases and updates live?**
+    - Statement: “We need to add the sidecar/cli/ur to the build/all/run.sh and publish signed updates to the sidecar repo in factury/release . THe `ur update` should check the releases on the sidecar repo” (2026-12-23). Asked which keys should sign them, the owner chose “The app releases' keys” the same day.
+    - Answer: `ur` is built in the full build with the apps. factury/release publishes its signed releases on the sidecar repository, and `ur update` looks for them there.
+    - Keys: the two with which factury/release already signs the apps' releases, an Ed25519 key kept in a file and an ML-DSA-87 key in the chip of the Mac that makes the releases. `ur update` installs only what both have signed. A person confirms each release on that Mac. The same keys sign the statement that names the cloud images.
+    - It amends owner decisions 264 and 820, by which the signed sums and the pointer to the newest release are on ur.io. It also replaces the two offline keys of 264, 821's answer 6 and 822, which were never made.
+    - Cost: one person with that Mac can release alone, where the two offline keys would have taken two people.
+    - Open: the old release key was also to certify the key that signs the compute policy (DESIGN-COMPUTE.md §5.4). The owner was asked about `ur`'s releases, so that certificate still needs an offline key, which doesn't exist yet. Whether it stays that way is a separate question.
+    - Not built (2026-12-23), except that the full build on this release's branch already makes `ur`. Until its design is written, §§4.10 and 4.12 and DESIGN-COMPUTE.md §45 describe the way it was.
+
+1150. **May ur.io/app receive a person's mail?**
+    - Statement: asked whether ur.io in the browser may receive the mail that comes to a person's own addresses, the owner chose “Yes, while the page is open” (2026-12-23).
+    - Answer: While its page is open, it receives. While it is closed and none of the network's other devices receives, senders are told to try again later, and the page says so. The key that receives the mail stays in the browser, kept apart from the page as its other keys are.
+    - It amends D-SOCK-18, by which a page dials one socket and listens for nothing.
+    - Cost: mail waits until somebody opens the page. How long a sender's server keeps trying is its own choice, from 14 hours to 5 days where we know it (§15.3), and then the sender is told that the mail wasn't delivered.
+    - Not built (2026-12-23). Sending from a browser to other people's addresses is not part of the answer (owner decision 1153).
+
+1151. **May a person approve, on their computer, what an agent on that same computer asks for?**
+    - Statement: asked whether on Windows, Linux and Mac somebody may approve such a request with the computer's own unlock (Windows Hello, Touch ID or their password), the owner chose “Yes, one request at a time” (2026-12-23).
+    - Answer: Yes, in the desktop apps and in `ur`. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission, but for the exception below. A person makes a recovery code the same way. A Team's admins can turn it off.
+    - Reading (the lead's, not the owner's words): the proof is a kind of its own, called `unlock` and not `presence`, so that a policy and the record can tell the two apart.
+    - Exception (the lead's reading, not the owner's words): the unlock may also allow receiving mail on that computer, for the person's own address. This lasts until mail is turned off (owner decision 1152). The prompt says so and says how to turn it off. It never allows sending. Reason: the owner also wants somebody with `ur` alone to receive mail (owner decision 1148).
+    - Without an unlock (the lead's reading): a computer that has none makes no recovery code. The login still goes through, with a sentence that says what to do.
+    - It amends D-SDK-9, by which a computer approved only what another device asked.
+    - Reason: somebody who has only a computer couldn't approve what their own agent asks for, such as sending a mail or pushing code.
+    - Not built (2026-12-23).
+
+1152. **How long does the permission to receive mail last?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Until mail is turned off, the device is removed or an admin takes it back.
+    - It amends owner decision 687, by which the receiver asked for 7 days and a person had to approve it again each week.
+    - Not built (2026-12-23).
+
+1153. **How does somebody with only a phone or a browser send mail to other people's addresses?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: They can't yet, and the apps say so plainly. A computer proves and sends such mail (D-SMTP-18). A prover for people without a computer comes later.
+    - Cost: a mail to an outside address stays in the outbox until a computer of the network sends it. Mail between the network's own addresses isn't affected.
+    - The words in the apps are not built (2026-12-23).
+
+1154. **What approves on an Android phone whose app didn't come from Google Play?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: A key in the phone's own key store, the Android Keystore, in place of a passkey. A phone without a screen lock gets no weaker key. Where the phone is the person's only device, the page warns them about turning the screen lock off.
+    - It amends §16.6, by which every Android build used a passkey.
+    - Not built (2026-12-23).
+
+1155. **When can a person press Approve on a long request?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Once the end of the request has been on the screen. Until then Approve stays dimmed.
+    - It is a rule of the apps alone, in DESIGN-UI.md. Not built (2026-12-23).
+
+1156. **Does the rule that Approve waits for the end of a long request (owner decision 1155) hold for other buttons too?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, for every button that decides for the person: Approve, Yes, Allow, “Send anyway” and “Use the recommended answer”. Each waits until the end of what it decides on has been on the screen once. Deny, No and “Don't send” always work.
+    - Extended by the lead on 2026-12-24: “I understand” under a notice waits too, in every app.
+    - It is a rule of the apps alone, in DESIGN-UI.md. Not built (2026-12-24).
+
+1157. **May git reach a host whose SSH isn't on port 443, such as a self-hosted one on port 22?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, for a git host the person listed. Only git's SSH may use the port the person typed, and only over the device's own connection, after the page has told the person that the host sees this device's address. Every exit and all other traffic keep the port rule. Loopback, private and link-local addresses stay refused.
+    - It extends owner decision 1146.
+    - Cost: the git host learns the device's own address, which an exit would have hidden.
+    - Not built (2026-12-24).
+
+1158. **How does somebody on the free plan go on when their only device is lost?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it. It is part of owner decision 1148.
+    - Answer: With an export and the 12 recovery words, both of them. The restored store serves the new device alone until every other device in it has been removed. The device may read and write 72 hours later, and the page says so before the person starts (as corrected by owner decision 1162; the first text had it reading at once). Before that the page shows the export's date and the devices in it.
+    - Cost: without an export the data is gone, and the app says so beforehand. §11.13.1 has the rules.
+    - Not built (2026-12-24).
+
+1159. **What does Burner's home show while mail is off in the network?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The person's saved logins stay within reach. A line at the top says that mail is off, the logins stand below it, and nothing there acts on mail. Every app shows it the same way, through the sdk's shared controller.
+    - Limit: a login can be saved only once mail was turned on in the network, since the vault that keeps logins is part of the mailbox that turning mail on makes. For a network that never had mail nothing is built, on any plan.
+    - Not built (2026-12-24).
+
+1160. **Do the events of a calendar request count from 0 or from 1?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: From 1, everywhere a person reads or types them: in the apps, in the text at the terminal, in `ur approve <id> --events` and in `ur calendar reconcile`. What only programs read still counts from 0. No `ur` has been released with the old numbers.
+
+1161. **May an approval page show sentences in English to somebody who uses another language?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: No. Every sentence that explains the request, its reasons, its warnings and what approving means, comes in the person's language. The core gives each sentence an id, and the apps hold the words. The core's English text stays on the page behind “Full text”.
+    - Nothing is released before this is done.
+    - Not built (2026-12-24).
+
+1162. **After somebody comes back with the 12 recovery words, may the device read before the 72 hours are over?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: No. It reads and writes after 72 hours. The page says when that will be before the person starts.
+    - It corrects owner decision 1158, which had the device reading at once. Owner decision 367 stands: a device that has only the recovery code opens its keys once it is admitted, and the core holds to that.
+    - Not built (2026-12-24).
+
+1163. **What does the Bot page on ur.io say about reaching a session from every device, now that Pro has no hosted storage (CO-125)?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: “with a compute plan, on a team, or once your devices are paired”.
+    - It amends owner decision 816's answer 26, which said “on Pro or once your devices are paired”.
+
+1164. **What does the app say when a message can't be sent because the computer's mail is busy for a moment?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: “Not sent yet. Try again in a moment.”
+    - Not built (2026-12-24).
+
+1165. **What can Bridge do on ur.io?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it. It is part of owner decision 1148.
+    - Answer: First it shows, and changes nothing: the network's devices, what they offer with Copy, and the rules. A public https name can be opened from there. Then “Add this rule” follows, confirmed with the person's passkey as a change to a team's access rules is.
+    - Not built (2026-12-24).
+
+1166. **Can mail be turned off for a whole network, and not only on one device?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, in this release. An admin does it, in one step, and proves it is them. An agent never can. Mail to the network's addresses is refused at once. The addresses, the saved logins and the mail already received stay, and all of it works again when mail is turned on.
+    - Not built (2026-12-24).
+
+1167. **What does somebody hear before they delete their account, and when is their hosted storage gone?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Before the deletion every app says what is lost. With hosted storage that is the mail, saved logins, sessions and files on URnetwork, deleted for good. With storage on the person's own devices it says what goes and what stays there.
+    - There is no time to take it back. The deletion of the hosted storage starts 20 minutes after the account's, when the last tokens have run out, and the keys go first.
+    - A preservation hold changes neither the day nor what the person sees. It keeps only what can't be read any more (owner decisions 133 and 184).
+    - Accounts deleted before this existed are counted first. Their storage is deleted only on the operator's word, given with the exact number.
+    - Not joined yet (2026-12-24).
+
+1168. **What happens to the folder a Bot session works in when the app is closed or killed?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: A session that is still open keeps its folder, and takes it back when it is opened again on that device. Folders left over from sessions that are over are deleted at the next start.
+    - The folder belongs to the device where it stands. A device that takes the session over starts with an empty one and says so.
+    - Not in the code yet (2026-12-24).
+
+1169. **What happens to a closed session's folder when its work could not be saved?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: It stays, with no time limit. The person finds it under “Left open”, with Push, where the work belongs on a git host outside URnetwork, and Delete. When the device is online again it saves the work by itself. It is never deleted without a word.
+    - Closing the app or stopping `ur`'s daemon in the ordinary way ends no open session.
+    - Not in the code yet (2026-12-24).
+
+1170. **When somebody deletes their account on a device, what happens to the data on that device?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: That network's data and keys are erased from the device too, only once the server has confirmed the deletion. Other networks on the device stay.
+    - The person's other devices erase nothing by themselves. They say that the account is gone, and offer “Erase from this device”.
+    - It adds to owner decision 1167. As first taken it offered an export before the deletion; owner decision 1172 took that out.
+    - Not in the code yet (2026-12-24).
+
+1171. **May a program that an agent started use the calls of `ur`'s daemon that change the person's devices, keys, mail or tunnel?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: No. Twelve more calls need the person's own yes and are refused to a program below an agent's: `logout`, `enroll`, `pair`, `id.rm`, `mail.enable`, `evs.rekey.start`, `burner.rotate`, `burner.pause`, `tun.down`, `tun.up`, `keys.rotate` and `keychain.rotate`.
+    - Pressing the button, or typing the command, is the yes. No new question appears. Servers that nobody sits at go on working.
+    - Why: an agent's shell could sign the computer out and wipe its keys, and what only that computer held would be gone.
+    - Owner decision 1173 has the one exception.
+    - Not in the code yet (2026-12-24).
+
+1172. **Does the app offer an export before it deletes an account?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: No, and the person's other devices don't either. An exported copy is sealed, and nothing opens it once the account and its keys are gone. The page says instead: “Save what you want to keep first. An exported copy stays encrypted, and nothing can open it once the account is gone.”
+    - It amends owner decision 1170. An export that a person can read, with mail, logins, files and sessions in common formats, is a task of its own for later. Then the offer comes back.
+    - Not in the code yet (2026-12-24).
+
+1173. **May an agent's program sign a machine in anywhere at all?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: In one case, the exception to owner decision 1171. `ur connect --token-file <path> --ephemeral` may sign a machine in below an agent's program where `ur`'s daemon has no network and never had one, and only as an ephemeral device. A cloud agent's machine starts that way (owner decision 49).
+    - Not in the code yet (2026-12-24).
+
+1174. **How does a device check a network's log when the old entries are gone?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: By the records in the network's config repo, which hold every entry whole. A device that starts at a base replays them from the genesis, and refuses the base if its members, roles or devices are not what they give.
+    - Limit accepted: a few kinds of statement depended on settings that are no longer kept. For those the base decides whether they took effect. Nobody gets a role by it, and an Owner sees where the base decided.
+    - The server deletes no old entries until every released app, `ur` and the local service have this check.
+    - Not in the code yet (2026-12-24).
+
+1175. **Can a person take back a start over after lost keys?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, until the network's log shows the new device admitted. Up to then the old sealed keys stay on the device, and the recovery code or the old pass brings the old device back.
+    - Once the new device is admitted, the old one can't be brought back. Deleting the account still erases the old keys.
+    - It holds in every app and for `ur`'s start over in the terminal.
+    - Built, not joined yet (2026-12-24). Until it is, nothing brings the old device back, and `ur` is to say so: “This can't be undone.”
+
+1176. **May a person make a new git repository in URnetwork from the apps and from `ur`?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes: from the Storage page of every app, with “New repository”, and from `ur`. Until now nothing could make one.
+    - It is the person's own act, as owner decision 1171 says of other calls. A program below an agent's is refused, and so is an agent, in the first version.
+    - Not in the code yet (2026-12-24).
+
+1177. **What may delete a session's folder that holds unsaved work?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Only an act that the person confirmed on that device: signing out there, “Erase from this device”, deleting the account there, or Delete under “Left open”.
+    - It stays when another device removed this one, when the keys were lost or the person started over, when the network isn't known any more, and when the account ended elsewhere.
+    - It narrows owner decisions 1168 and 1169.
+    - Built, not joined yet (2026-12-24), but for “Left open” itself.
+
+1178. **Who may set `ur`'s first pass, and which more calls of its daemon need the person's own yes?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The first pass is guarded as making a recovery code is: the person's own yes, and the computer's unlock where it has one. It never works below an agent's program.
+    - Four more calls join owner decision 1171's: `share.add`, `socket.listen`, `socket.dial` and `bridge.discovery`.
+    - Not in the code yet (2026-12-24).
+
+1179. **What does ur.io ask before it saves what every agent follows?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The person's passkey, once for each save: for their instructions, a changed memory, switching memory on again, and a default for agents that raises a limit. A changed text takes it even when it is emptied, because it can hold limits the person set.
+    - Switching memory off, erasing an entry, lowering a limit and a save that changes nothing take none.
+    - Not in the code yet (2026-12-24): until it is, the core refuses these saves from a page.
+
+1180. **How does a device that was let in, but lacks the vault's key, open the vault?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: With the person's 12 words, at once: another device, or the network's own rule, has let it in already. The 72 hours stay for a device that isn't let in yet (owner decision 1162).
+    - Not in the code yet (2026-12-24).
+
+1181. **When an Owner deletes a Team, what happens to the Team's data on the members' devices?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The device where the Owner confirmed it erases that Team's data and keys, once the server has confirmed the deletion. It extends owner decision 1170.
+    - Every other member's device erases nothing by itself. It shows “Your team was deleted” and offers “Erase from this device”.
+    - Not in the code yet (2026-12-24).
+
+1182. **What does ur.io/app show in a narrow window?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Below 760 px, which zooming to 300% or 400% reaches as well, the side menu of the app with five tabs becomes a rail of icons, 56 px wide, each with a name that screen readers say.
+    - What stands under the menu goes behind one button at the rail's foot, and the beta line folds to its tag. No page scrolls sideways at 320 px.
+    - People without Sidecar keep today's menu.
+    - Not in the code yet (2026-12-24).
+
+1183. **Does ur.io also ask before it saves a mentor, a reviewer or a program?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, with the person's passkey, once for each save: choosing or changing a mentor or a reviewer, taking a reviewer away, and saving any version of a program, be it its text, agents, models, limits, reviewer or an import.
+    - Taking a mentor away, marking a favorite, erasing a program and a save that changes nothing take none. A schedule keeps the approval it has.
+    - It extends owner decision 1179.
+    - Not in the code yet (2026-12-24): until it is, the page shows the mentor and the reviewer read-only.
+
+1184. **What does the plans or credits sheet show after a card payment page was opened in the browser?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: That payment alone, in every app, until the server knows of it, the page has expired, or the person presses “Choose another plan”.
+    - “Choose another plan” reads the plans again first, and says that the page still open counts.
+    - Why: somebody could pay, come back and buy a second plan before the server had heard of the first.
+    - Not in the code yet (2026-12-24).
+
+1185. **Does ur.io also ask before it saves which models the person's agents use?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, with the person's passkey, once for each save, under owner decision 1183's rule. A save that changes nothing takes none.
+    - Not in the code yet (2026-12-24).
+
+1186. **Does ur.io also ask before it accepts what a provider sees, for the person's later runs?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes. Accepting a provider's disclosure on ur.io takes the person's passkey, once for each acceptance. The disclosure says what that provider sees, and later runs go to it without asking.
+    - Withdrawing it takes none.
+    - One press that accepts and saves takes one passkey, whose sentence names both.
+    - “Always use this other provider” in a run counts as saving the models (owner decision 1185). Going on with a paused check of a template counts as saving a program (owner decision 1183).
+    - Not in the code yet (2026-12-24).

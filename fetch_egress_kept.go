@@ -186,7 +186,7 @@ func (self *SidecarEgress) openKeptWindow(ctx context.Context, call *DeviceCall,
 		// it opened as this session asked
 		return nil
 	}
-	place, err := self.takePlace(ctx, call)
+	place, err := self.takePlace(ctx, call, self.windows)
 	if err != nil {
 		return err
 	}

@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // Who may approve a new device, on real Sidecars whose authority is a log every reader verifies (owner decisions 110,
 // 112, 126; §5.6's signers row; DESIGN-UI TM3): an Owner's, Admin's or IT admin's device for any member outside the
 // AdminSet with one signature, never making the device its member's reader; an AdminSet member's by a proposal another
@@ -38,54 +40,66 @@ func testAdmissionItem(host *Fs98Host, sidecarId sidecar.Id) *sidecar.SidecarApp
 }
 
 // Each role that admits approves another member's device alone. The member is alarmed, and the device reads nothing of
-// the member's own until the member confirms it.
-func TestAdminApprovesAnotherMembersDevice(t *testing.T) {
-	for _, role := range []string{"owner", "admin", "it admin"} {
-		t.Run(role, func(t *testing.T) {
-			world := newTestApprovalsWorld(t)
-			admission := world.Admission()
-			owner := admission.Owner()
-			approverId := owner.MemberId
-			if role != "owner" {
-				approverId = admission.AdmitMember(owner, role, bridge.MemberRole_MEMBER_ROLE_MEMBER)
-			}
-			approver := world.AddHost(role+" laptop", approverId, owner, testInvited)
-			switch role {
-			case "admin":
-				admission.MustLand(admission.Sign(owner, bridge.SignedType_SIGNED_ADMIN_SET,
-					admission.AdminSet([]sidecar.Id{owner.MemberId}, []sidecar.Id{approverId}, 0)))
-			case "it admin":
-				admission.MustLand(admission.Sign(owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
-					Header: admission.Header(), Owners: [][]byte{owner.MemberId.Bytes()}, ItAdmins: [][]byte{approverId.Bytes()}}))
-			}
-			memberId, first := admission.ConsentedMember("m")
-			world.Settle()
+// the member's own until the member confirms it. One test a role: a process holds one Net at a time.
+func TestOwnerApprovesAnotherMembersDevice(t *testing.T) {
+	testRoleApprovesAnotherMembersDevice(t, "owner")
+}
 
-			phone := admission.Device("m phone", memberId)
-			approvalId := approver.OpenAdmission(phone, 0)
-			item := testAdmissionItem(approver, phone.SidecarId)
-			if item == nil || !slices.Equal(item.Decisions, []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}) ||
-				item.SignaturesNeeded != 1 || item.SignatureCount != 0 || len(item.SafetyNumber) != 60 {
-				t.Fatalf("the item: %+v", item)
-			}
-			before := admission.Tip().GetVersion()
-			if err := approver.Decide(approvalId, sidecar.SidecarDecisionApprove); err != nil {
-				t.Fatal(err)
-			}
-			if !admission.Admitted(phone) || admission.Tip().GetVersion() != before+1 {
-				t.Fatalf("admitted %t after %d entries", admission.Admitted(phone), admission.Tip().GetVersion()-before)
-			}
-			if admission.Consented(phone, memberId) {
-				t.Fatal("an admin's admission made the device its member's reader")
-			}
-			if testAdmissionItem(approver, phone.SidecarId) != nil {
-				t.Fatal("the decided item still waits")
-			}
-			admission.MustLand(admission.Sign(first, bridge.SignedType_SIGNED_OWNER_CONFIRM, admission.OwnerConfirm(phone)))
-			if !admission.Consented(phone, memberId) {
-				t.Fatal("the member's own confirmation did not consent it")
-			}
-		})
+// The same for an Admin.
+func TestAdminApprovesAnotherMembersDevice(t *testing.T) {
+	testRoleApprovesAnotherMembersDevice(t, "admin")
+}
+
+// The same for an IT admin.
+func TestItAdminApprovesAnotherMembersDevice(t *testing.T) {
+	testRoleApprovesAnotherMembersDevice(t, "it admin")
+}
+
+// One role's approval, in a network of its own.
+func testRoleApprovesAnotherMembersDevice(t *testing.T, role string) {
+	t.Helper()
+	world := newTestApprovalsWorld(t)
+	admission := world.Admission()
+	owner := admission.Owner()
+	approverId := owner.MemberId
+	if role != "owner" {
+		approverId = admission.AdmitMember(owner, role, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	}
+	approver := world.AddHost(role+" laptop", approverId, owner, testInvited)
+	switch role {
+	case "admin":
+		admission.MustLand(admission.Sign(owner, bridge.SignedType_SIGNED_ADMIN_SET,
+			admission.AdminSet([]sidecar.Id{owner.MemberId}, []sidecar.Id{approverId}, 0)))
+	case "it admin":
+		admission.MustLand(admission.Sign(owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+			Header: admission.Header(), Owners: [][]byte{owner.MemberId.Bytes()}, ItAdmins: [][]byte{approverId.Bytes()}}))
+	}
+	memberId, first := admission.ConsentedMember("m")
+	world.Settle()
+
+	phone := admission.Device("m phone", memberId)
+	approvalId := approver.OpenAdmission(phone, 0)
+	item := testAdmissionItem(approver, phone.SidecarId)
+	if item == nil || !slices.Equal(item.Decisions, []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}) ||
+		item.SignaturesNeeded != 1 || item.SignatureCount != 0 || len(item.SafetyNumber) != 60 {
+		t.Fatalf("%s: the item: %+v", role, item)
+	}
+	before := admission.Tip().GetVersion()
+	if err := approver.Decide(approvalId, sidecar.SidecarDecisionApprove); err != nil {
+		t.Fatalf("%s: %v", role, err)
+	}
+	if !admission.Admitted(phone) || admission.Tip().GetVersion() != before+1 {
+		t.Fatalf("%s: admitted %t after %d entries", role, admission.Admitted(phone), admission.Tip().GetVersion()-before)
+	}
+	if admission.Consented(phone, memberId) {
+		t.Fatalf("%s: an admin's admission made the device its member's reader", role)
+	}
+	if testAdmissionItem(approver, phone.SidecarId) != nil {
+		t.Fatalf("%s: the decided item still waits", role)
+	}
+	admission.MustLand(admission.Sign(first, bridge.SignedType_SIGNED_OWNER_CONFIRM, admission.OwnerConfirm(phone)))
+	if !admission.Consented(phone, memberId) {
+		t.Fatalf("%s: the member's own confirmation did not consent it", role)
 	}
 }
 

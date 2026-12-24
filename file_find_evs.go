@@ -37,15 +37,15 @@ type fileNamesStore struct {
 // Refuse mixed heads even if the two versions carry an identical manifest.
 func (self *fileNamesStore) List(ctx context.Context, version uint64) (*indexListing, error) {
 	paths := indexNewPaths(self.companion, indexRootNumber)
-	files, head, err := self.fileVersions(ctx, self.refId, []string{paths.settings(), indexErasureSetPath(self.companion), paths.namesManifest()})
+	listing, err := self.fileVersions(ctx, self.refId, []string{paths.settings(), indexErasureSetPath(self.companion), paths.namesManifest()})
 	if err != nil {
 		return nil, err
 	}
+	head := listing.head
 	if head.version != version {
 		return nil, errEvsIndexMoved
 	}
-	listing := &indexListing{head: head, files: files}
-	for _, file := range files {
+	for _, file := range listing.files {
 		if file.path != paths.namesManifest() {
 			continue
 		}
@@ -63,14 +63,14 @@ func (self *fileNamesStore) List(ctx context.Context, version uint64) (*indexLis
 			names = append(names, paths.namesShard(shard.N))
 		}
 		for batch := range slices.Chunk(names, DefaultEvsFormatSettings().ReadMaxPathCount) {
-			versions, held, err := self.fileVersions(ctx, self.refId, batch)
+			shards, err := self.fileVersions(ctx, self.refId, batch)
 			if err != nil {
 				return nil, err
 			}
-			if held.version != version || held.chain != head.chain {
+			if shards.head.version != version || shards.head.chain != head.chain {
 				return nil, errEvsIndexMoved
 			}
-			listing.files = append(listing.files, versions...)
+			listing.files = append(listing.files, shards.files...)
 		}
 	}
 	return listing, nil

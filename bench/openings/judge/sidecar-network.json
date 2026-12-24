@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "network-2",
+      "skill": "sidecar-network",
+      "kind": "need",
+      "request": "The heating at our cabin has a little settings page, 192.0.2.40, that only opens on the wifi there. I want to turn it up from my phone before we drive over."
+    },
+    {
+      "id": "network-3",
+      "skill": "sidecar-network",
+      "kind": "near_miss",
+      "request": "Why do web servers use port 443, and why does everybody's test server sit on 8080 instead?"
+    },
+    {
+      "id": "network-5",
+      "skill": "sidecar-network",
+      "kind": "need",
+      "request": "can u get the photos folder off my storage box at home? im at work all day"
+    }
+  ]
+}

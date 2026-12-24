@@ -62,7 +62,8 @@ func TestEvsJjImagePin(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := evsVersionText(evsJjNewestTestedVersion)
-	if want := "version=" + version + "\nurl=https://github.com/jj-vcs/jj/releases/download/v" + version + "/jj-v" + version + "-"; !strings.HasPrefix(string(lock), want) {
+	// TestEnclaveImageDefinitionLint holds where it comes from
+	if !strings.HasPrefix(string(lock), "version="+version+"\n") || !strings.Contains(string(lock), "/v"+version+"/jj-v"+version+"-") {
 		t.Errorf("the image pins %q, not jj %s", lock, version)
 	}
 }

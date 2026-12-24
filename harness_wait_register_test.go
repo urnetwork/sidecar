@@ -98,7 +98,7 @@ var testHarnessWaitAmendmentFiles = []struct {
 	{path: "DESIGN-SECOND-PASS.md", rowEntries: map[string]int{
 		"K-136": 20, "K-4": 21, "K-5": 21, "K-7": 21, "K-137": 21, "K-138": 21, "K-139": 24, "K-140": 25,
 	}},
-	{path: "DESIGN-THIRD-PASS.md", rowEntries: map[string]int{"K-141": 2}},
+	{path: "DESIGN-THIRD-PASS.md", rowEntries: map[string]int{"K-143": 2}},
 }
 
 // Until the decided amendments fold into Appendix K, apply their tables

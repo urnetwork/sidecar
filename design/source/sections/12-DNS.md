@@ -469,7 +469,7 @@ On app paths C14's `LocalZone` owns the same names and answers each NODATA, sinc
 | A ZSK in a KMS or HSM | no key in host memory | a round trip per random-name query, which a flood exhausts | rejected |
 | `*` CNAME to a shared edge name | one record | excludes the wildcard MX (RFC 2181 §10.1) | rejected |
 | A Community network's `*` and `@` following its live `tls/` registrations | names resolve only while served | DNS shows whether a listener is up, which 12.7 never shows | rejected (D-DNS-13) |
-| A Community network's publishes declared to api, driving `*` and `@` as grants do | grant-driven records as on Pro and Team | a server holds the network's publish rules, against owner decision 816 | rejected (D-DNS-13) |
+| A Community network's publishes declared to api, driving `*` and `@` as grants do | grant-driven records as on a hosted store | a server holds the network's publish rules, against owner decision 816 | rejected (D-DNS-13) |
 | A CNAME from each custom host into `<root>` | one record; follows 12.6's health drops | CAA discovery follows it to a target URnetwork writes (RFC 8659 §3) | weak mode only, disclosed (D-DNS-9) |
 | DNS-SD records in the public zone, or answered by the dns edges | every resolver finds them | overlay addresses and device names published; 12.7 refuses non-public addresses | rejected: devices answer them (12.9.1; owner decision 778) |
 | DNS Push (RFC 8765) from the device's resolver now | a change reaches a unicast client at once | needs a TLS server identity the client verifies under Strict Privacy, by DANE where it can (RFC 8765 §7), which a resolver for a private zone on the device lacks | Later (12.9.1) |

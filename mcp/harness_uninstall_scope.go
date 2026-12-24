@@ -280,6 +280,7 @@ func (self *HarnessInstallPlan) prepareSkillDirectory(state, home *os.Root, reco
 	if err := home.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return err
 	}
+	harnessInstallStep(path)
 	if err := home.Mkdir(dir, 0o700); errors.Is(err, os.ErrExist) {
 		// A crash or another writer may have left this name. Without a
 		// recorded identity, leave the directory with the user.
@@ -291,6 +292,7 @@ func (self *HarnessInstallPlan) prepareSkillDirectory(state, home *os.Root, reco
 	} else if err != nil {
 		return err
 	} else {
+		harnessInstallStep(path)
 		harnessSyncDirectory(home, filepath.Dir(dir))
 		if self.scope == nil {
 			identity, err := ordinarySkillDirectory(home, dir)

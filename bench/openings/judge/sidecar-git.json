@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "git-1",
+      "skill": "sidecar-git",
+      "kind": "need",
+      "request": "I work on this from two computers and keep carrying a zip file back and forth. Make both have the same branches and history, without putting the code anywhere public."
+    },
+    {
+      "id": "git-2",
+      "skill": "sidecar-git",
+      "kind": "near_miss",
+      "request": "who changed the readme last, and how?"
+    },
+    {
+      "id": "git-4",
+      "skill": "sidecar-git",
+      "kind": "need",
+      "request": "Somebody overwrote main on our private remote yesterday and my copy is just as wrong. Bring back what was there before."
+    }
+  ]
+}

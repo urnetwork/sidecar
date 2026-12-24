@@ -2,7 +2,8 @@
 // mail.check_send, mail.send_result and mail.send (mail_send_daemon.go), registered here beside ur mail's and ur id's
 // methods over a target that hosts Sidecars, each acting on its call's network. None is a Confirm method: the first two
 // read, and mail.send passes the daemon's gate, which holds a send naming an outside recipient for an I-8 approval. No
-// ur command sends them yet, and ur native-host relays none of them.
+// ur command sends them yet, and ur native-host relays none of them. Beside them, the send and the address a desktop
+// app has finish on approval (mail_on_approval_daemon.go): their starts are Confirm methods, for the app alone.
 
 package main
 
@@ -16,8 +17,12 @@ func init() {
 
 // The root's send methods on the composition's backends, over a target that hosts Sidecars.
 func urMailSendMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
-	if _, ok := target.(*urDaemonNetwork); !ok {
+	running, ok := target.(*urDaemonNetwork)
+	if !ok {
 		return nil
 	}
-	return sidecar.DaemonMailSendMethods(nil)
+	if running.daemon != nil {
+		return append(running.daemon.MailSendMethods(), running.daemon.MailOnApprovalMethods()...)
+	}
+	return append(sidecar.DaemonMailSendMethods(nil), sidecar.DaemonMailOnApprovalMethods(nil)...)
 }

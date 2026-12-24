@@ -1013,6 +1013,51 @@ func TestEgressWindowBound(t *testing.T) {
 	third.Close()
 }
 
+// Model calls have windows of their own (§53.7): the tools' calls holding every one of theirs refuse no model call, nor
+// model calls holding theirs a tool's, and each count gives back only its own.
+func TestEgressModelWindowsAreTheirOwn(t *testing.T) {
+	world := newTestEgressWorld(t)
+	egress := world.egress(func(settings *sidecar.FetchSettings) {
+		settings.EgressWindowMaxCount = 2
+		settings.EgressModelWindowMaxCount = 1
+		// a call past its count is refused at once
+		settings.DeviceLimit = &sidecar.DeviceLimitSettings{}
+	}, nil)
+	open := func(model bool) (*sidecar.SidecarEgressSession, sidecar.SidecarEgressCode) {
+		session, err := egress.Session(context.Background(), &sidecar.SidecarEgressSessionArgs{Model: model})
+		return session, sidecar.SidecarEgressCodeOf(err)
+	}
+	held := map[bool][]*sidecar.SidecarEgressSession{}
+	for _, model := range []bool{false, false, true} {
+		session, code := open(model)
+		if session == nil {
+			t.Fatalf("a session, model %t, beside %d: %s", model, len(held[false])+len(held[true]), code)
+		}
+		held[model] = append(held[model], session)
+	}
+	for _, model := range []bool{false, true} {
+		if _, code := open(model); code != sidecar.SidecarEgressCodeBusy {
+			t.Errorf("a session past its own count, model %t: %q", model, code)
+		}
+	}
+	for _, model := range []bool{false, true} {
+		held[model][0].Close()
+		if _, code := open(!model); code != sidecar.SidecarEgressCodeBusy {
+			t.Errorf("a closed session, model %t, made room for the other kind: %q", model, code)
+		}
+		session, code := open(model)
+		if session == nil {
+			t.Fatalf("a session in its own kind's place, model %t: %s", model, code)
+		}
+		held[model][0] = session
+	}
+	for _, sessions := range held {
+		for _, session := range sessions {
+			session.Close()
+		}
+	}
+}
+
 // Ask for a country and require that very country before the first lookup.
 // Real connect NAT and the fake exit exercise the public session boundary.
 func TestModelEgressCountry(t *testing.T) {

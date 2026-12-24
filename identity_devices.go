@@ -102,12 +102,13 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 	device := func(admission *AclSidecar) MemberDevice {
 		sidecarId, _ := IdFromBytes(admission.Row.GetSidecarId())
 		memberDevice := MemberDevice{
-			SidecarId: sidecarId,
-			Name:      names[sidecarId],
-			This:      sidecarId == identity.SidecarId,
-			ReadOnly:  sidecarIsPageWorker(admission.Row.GetCapabilities()),
-			Ephemeral: admission.Ephemeral,
-			State:     memberDeviceState(admission, revokes != nil && revokes.Suspended(sidecarId)),
+			SidecarId:  sidecarId,
+			Name:       names[sidecarId],
+			This:       sidecarId == identity.SidecarId,
+			ReadOnly:   sidecarIsPageWorker(admission.Row.GetCapabilities()),
+			Ephemeral:  admission.Ephemeral,
+			CanApprove: revokes != nil && revokes.ApprovalCapable(sidecarId),
+			State:      memberDeviceState(admission, revokes != nil && revokes.Suspended(sidecarId)),
 		}
 		if revokes != nil {
 			if admittedAt, ok := revokes.EntryTime(admission.Row.GetAdmittedAt()); ok {

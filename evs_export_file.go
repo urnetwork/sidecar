@@ -381,6 +381,10 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 	if err != nil {
 		return nil, nil, err
 	}
+	logins, err := newEvsExportLogins(self)
+	if err != nil {
+		return nil, nil, err
+	}
 	keys := newEvsReadKeys(self)
 	state := evsExportState{}
 	// each standing path's names by its token path's bytes, the root's none, and its kind where a row gave one
@@ -418,6 +422,7 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			names = map[string][][]byte{"": {}}
 			kinds = map[string]protocol.EvsEntryKind{}
 			ignoredNames = map[string][][]byte{}
+			logins.clear()
 			tip = nil
 			continue
 		}
@@ -488,6 +493,7 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 						delete(state, stateKey)
 					}
 				}
+				logins.remove(change.TokenPath)
 				forget(change.TokenPath)
 				continue
 			}
@@ -528,6 +534,19 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 				continue
 			}
 			if len(pathNames) == 0 || bytes.Equal(pathNames[0], []byte(evsExportSkippedDirectory)) {
+				continue
+			}
+			withheld, err := logins.take(change.TokenPath, pathNames, entry, fieldsKey)
+			if err != nil {
+				self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
+				return nil, nil, err
+			}
+			if withheld {
+				// a login that took a mail file's path leaves none of it there
+				delete(state, evsExportKey(pathNames))
+				if scan != nil {
+					scan.pass(statement, change, entry)
+				}
 				continue
 			}
 			// Keep archive names and bytes out of historical trees too, even after expiry.
@@ -609,6 +628,9 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 	exported := &EvsExportedRef{GitRef: gitRef, Tip: *tip, Versions: head.Version, Ignored: ignored}
 	if scan != nil {
 		exported.UnknownModeCount = scan.unknownModeCount
+	}
+	if logins != nil {
+		exported.LoginsLeftOut, exported.Logins = logins.seen, len(logins.standing)
 	}
 	return exported, notes, nil
 }

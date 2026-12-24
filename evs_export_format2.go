@@ -208,13 +208,11 @@ func (self *evsExportFormat2) replaced(tokenPath EvsTokenPath, commitVersion uin
 func (self *EvsRepo) exportFormat2File(ctx context.Context, writer *evsGitObjectWriter, head *EvsVerifiedHead, scan *evsExportFormat2, statement *EvsVerifiedStatement, change *EvsCheckedChange, entry *protocol.EvsEntryVersion, fieldsKey *EvsManifestKey, pathNames [][]byte, state evsExportState) (bool, string, error) {
 	epoch := max(1, statement.Statement.Push.GetPathEpoch())
 	entrySha256 := change.Change.GetEntrySha256()
-	version, drop := entry.GetVersion(), scan.dropOf(epoch, change.TokenPath, entry.GetVersion())
+	drop := scan.dropOf(epoch, change.TokenPath, entry.GetVersion())
 	if change.Elided() {
-		version, drop = change.elidedVersion(statement.Statement.Push), scan.dropOfElided(statement, change)
+		drop = scan.dropOfElided(statement, change)
 	}
-	scan.replayed = append(scan.replayed, &evsExportReplayed{commitVersion: statement.Version, version: &EvsDropReplayVersion{
-		Epoch: epoch, TokenPath: change.TokenPath, Version: version, EntrySha256: entrySha256,
-	}})
+	scan.pass(statement, change, entry)
 	tokenHex := hex.EncodeToString(change.TokenPath.Bytes())
 	dropped := func(mode uint32) (bool, string, error) {
 		oid, err := writer.write("blob", EvsExportDroppedStub(drop.dropId, entrySha256))

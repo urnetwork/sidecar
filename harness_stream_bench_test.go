@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // The text of one benchmark delta: a few tokens.
@@ -198,10 +197,7 @@ func BenchmarkHarnessStreamSlowSubscriber(b *testing.B) {
 				runtime.ReadMemStats(&after)
 				held = max(held, after.HeapAlloc-min(before.HeapAlloc, after.HeapAlloc))
 				close(gate)
-				// the end is not sent until the queue has room: a subscriber full of anything else is dropped
-				for harness.subscribers.waiting() != 0 {
-					time.Sleep(time.Millisecond)
-				}
+				// all the text waits as one, so the end has its place behind it
 				if err := harness.Emit(agentId, NewHarnessEvent(HarnessEventAgentSettled)); err != nil {
 					b.Fatal(err)
 				}
@@ -232,16 +228,4 @@ func BenchmarkHarnessStreamToolOutput(b *testing.B) {
 		}
 		b.ReportMetric(float64(len(read.events[0])), "kept-bytes")
 	}
-}
-
-// The events a subscriber's queues hold now, for the benchmarks.
-func (self *harnessSubscribers) waiting() int {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	count := 0
-	for _, subscriber := range self.idSubs {
-		waiting, _ := subscriber.queue.Waiting()
-		count += waiting
-	}
-	return count
 }

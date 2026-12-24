@@ -426,7 +426,7 @@ func TestServiceEgressDirectRefusesWhatItDoesNotTake(t *testing.T) {
 	world := newTestServiceWorld(t)
 	stack := newTestServiceDirectStack(t, world.server)
 	settings := sidecar.DefaultServiceEgressSettings()
-	settings.DirectSessionMaxCount = 1
+	settings.DirectSessionMaxCount, settings.DirectModelSessionMaxCount = 1, 1
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	network := &testEgressNetwork{known: true}
@@ -474,6 +474,18 @@ func TestServiceEgressDirectRefusesWhatItDoesNotTake(t *testing.T) {
 	}
 	if _, err := direct.Session(context.Background(), &sidecar.ServiceEgressDialArgs{Egress: sidecar.AclComputeEgressDirect}); !errors.Is(err, sidecar.ErrServiceEgressUnavailable) || sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeBusy {
 		t.Errorf("past the bound: %v", err)
+	}
+	// a model call has a place of its own, and its end makes room for no other caller's
+	model, err := direct.Session(context.Background(), &sidecar.ServiceEgressDialArgs{Egress: sidecar.AclComputeEgressDirect, Model: true})
+	if err != nil {
+		t.Fatalf("a model call beside every other session in use: %v", err)
+	}
+	if _, err := direct.Session(context.Background(), &sidecar.ServiceEgressDialArgs{Egress: sidecar.AclComputeEgressDirect, Model: true}); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeBusy {
+		t.Errorf("a model call past the model calls' bound: %v", err)
+	}
+	model.Close()
+	if _, err := direct.Session(context.Background(), &sidecar.ServiceEgressDialArgs{Egress: sidecar.AclComputeEgressDirect}); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeBusy {
+		t.Errorf("past the bound, once a model call ended: %v", err)
 	}
 	first.Close()
 	first.Close()

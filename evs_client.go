@@ -188,10 +188,15 @@ type EvsClient struct {
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache
 	hintedVersions map[evsRefKey]uint64
+	// the notices received that a ref may have moved, under their own lock (evs_hint.go)
+	notices *evsNoticeCounts
 	// each ref's epoch state as the last verified head gave it, and the listings, alarms and waits beside it
 	// (evs_epoch_read.go), under their own lock
 	refEpochs map[evsRefKey]*evsRefEpoch
 	epochs    *evsClientEpochs
+	// how far each index settings path was walked, an *indexSettingsWalks on the legs with an index
+	// (evs_index_settings_walk.go), nil until the first read
+	indexSettings any
 	// the receipt gate, nil for the default that refuses (evs_read.go)
 	preDecryptHook EvsPreDecryptFunction
 	// One private installer, including its last admitted call during retirement.
@@ -280,6 +285,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
+		notices:        newEvsNoticeCounts(),
 		gateRefusals:   map[evsRefKey]*evsGateRefusal{},
 		refEpochs:      map[evsRefKey]*evsRefEpoch{},
 		epochs:         newEvsClientEpochs(),
@@ -628,24 +634,9 @@ func (self *EvsClient) awaitFirstGeneration(ctx context.Context, repoId Id) erro
 // other, and queues the subscriptions' reads it calls for (evs_hint.go). It never blocks, as a hint's subscriber must
 // not (PROTO-M1-06).
 func (self *EvsClient) ReceiveHint(repoId Id, sequence uint64, delta []byte) {
-	changed := &protocol.EvsHeadChanged{}
-	if err := proto.Unmarshal(delta, changed); err != nil {
-		return
+	if refId, ok := self.takeHint(repoId, delta); ok {
+		self.subscriber.noteHint(repoId, sequence, refId)
 	}
-	refId, err := IdFromBytes(changed.GetRefId())
-	if err != nil {
-		return
-	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		key := evsRefKey{repoId: repoId, refId: refId}
-		if self.hintedVersions[key] < changed.GetVersion() {
-			self.hintedVersions[key] = changed.GetVersion()
-		}
-	}()
-	// the subscriptions' reads (evs_hint.go)
-	self.subscriber.noteHint(repoId, sequence, refId)
 }
 
 // The newest version a hint named for a ref, 0 when none did.

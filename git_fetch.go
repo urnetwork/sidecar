@@ -212,7 +212,11 @@ func (self *GitRepository) connected() (*GitEvsArgs, *EvsRepo, error) {
 	if self.evs == nil {
 		return nil, nil, ErrGitNotConnected
 	}
-	return self.evs, self.evs.Evs.Repo(remote.RepoId), nil
+	repo := self.evs.Evs.Repo(remote.RepoId)
+	if err := repo.checkMailboxGit(); err != nil {
+		return nil, nil, err
+	}
+	return self.evs, repo, nil
 }
 
 // The branches a bare fetch follows: each upstream's, then each remote-tracking ref's, by name.
@@ -238,6 +242,9 @@ func (self *GitRepository) followedBranches() ([]string, error) {
 // Reads every branch named (nil: those the worktree follows) from evs into the store, from where the last fetch of
 // each stopped: see the file header.
 func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFetchResult, error) {
+	if gitHostRemote(self.state.Remote) {
+		return self.fetchHost(ctx, branches)
+	}
 	evsArgs, repo, err := self.connected()
 	if err != nil {
 		return nil, err
