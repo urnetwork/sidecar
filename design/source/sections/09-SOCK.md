@@ -122,7 +122,7 @@ type SocketRegistration struct {
                                                  // at each call; refused past, more than 7 days ahead (24 h on
                                                  // probation) or absent on Community, and on any other
                                                  // namespace; kept with the lease and carried as its tickets'
-                                                 // grant_expire_time_millis; Pro and Team ignore it; outside
+                                                 // grant_expire_time_millis; a hosted network ignores it; outside
                                                  // the signed claim; 0 states none (QD-1576)
 }
 ```

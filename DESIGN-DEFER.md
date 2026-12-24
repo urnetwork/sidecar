@@ -794,7 +794,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 - **Deferred.** Scheduled, encrypted backups of a Community network's local stores to a folder the person picks, such as an external disk or a synced cloud-drive folder. This is the "Scheduled encrypted backup" option that owner decision 816 did not take (§11.13.1).
 - **Why.** The owner chose to say plainly where Community's data lives and to offer an export the person runs, with no automatic backups (owner decision 816's ninth answer).
-- **Launch instead.** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and the migration wizard is to restore it, which isn't built yet. Pro and Team keep hosted copies (§11.13.1).
+- **Launch instead.** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and the migration wizard is to restore it, which isn't built yet. Compute plans and Team keep hosted copies (§11.13.1).
 - **Lost.** If a Community store's holder is lost, only what its last export and other devices' caches hold survives.
 - **Dark in code.** Nothing is built. The export's sealed copy and manifest are what a schedule would write.
 - **Held.** Nothing: no task or track waits on it.
@@ -1022,7 +1022,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 *Later. DESIGN.md: §14.8, §14.16.*
 
-- **Deferred.** Sealing a Community network's attributed reports to its network mail key, as §14.8 does for Pro and Team (§14.8, §14.16).
+- **Deferred.** Sealing a Community network's attributed reports to its network mail key, as §14.8 does for hosted networks (§14.8, §14.16).
 - **Why.** For a Community network, gkm holds none of its deliveries and api none of its log or rows (owner decision 816). So the intake can neither find the key nor check `holders_shrunk_at`.
 - **Launch instead.** A Community network's reports keep their fields only, and `GET /smtp/reports` returns no sealed copy.
 - **Lost.** A Community network cannot read the raw ARF headers or the aggregate XML of its reports.

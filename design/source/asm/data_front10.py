@@ -3739,7 +3739,7 @@ X_ROWS[_ix] = (_x[0], _x[1], _x[2] + " The owner's plans of 2026-11-25 and 2026-
                "price: 100 GB on Pro, each paid Team seat adding Pro's caps, pooled, and Team's "
                "first three seats $10 a month or $80 a year, each further seat the same, one price in every region, "
                "bought up front on GitHub's model (@@OD:911@@, @@OD:922@@, @@OD:929@@, @@OD:930@@); Community's storage "
-                 "is local on its own devices (@@OD:816@@).") + tuple(_x[3:])
+                 "is local on its own devices (@@OD:816@@), and CO-125 made Pro's local too.") + tuple(_x[3:])
 
 # The release-key amendment is recorded after the two build folds in the summary.
 assert DECISIONS_INTRO.count(_ANCHOR) == 1, "decisions lead moved"
