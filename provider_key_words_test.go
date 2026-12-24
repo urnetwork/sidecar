@@ -64,9 +64,10 @@ func testProviderKeyWordsEverywhere(t *testing.T) string {
 		online.serve("api.anthropic.com", refusal)
 
 		// what the words' field holds, so that nothing below passes for want of words
-		want := ProviderWords(providerKeyErrorText("you sent: "+canary, []byte(testProviderKeyCanary)))
-		holds := func(what string, words ProviderWords) {
+		holds := func(what string, key string, words ProviderWords) {
 			t.Helper()
+			// cleaned of the key that the call used
+			want := ProviderWords(providerKeyErrorText("you sent: "+canary, []byte(key)))
 			if words == "" || words != want {
 				t.Errorf("%s: the person reads %q, want %q", what, words.Shown(), want.Shown())
 			}
@@ -76,26 +77,26 @@ func testProviderKeyWordsEverywhere(t *testing.T) string {
 		if !errors.As(checkErr, &answered) {
 			t.Fatalf("the check of a refused key: %v", checkErr)
 		}
-		holds("a check", answered.Text)
+		holds("a check", testProviderKeyCanaryNext, answered.Text)
 		view, err := providerKeyCheckView(nil, checkErr, entry.Source)
 		if err != nil {
 			t.Fatal(err)
 		}
-		holds("a check's view", view.ProviderText)
+		holds("a check's view", testProviderKeyCanaryNext, view.ProviderText)
 		_, savedErr := desktop.keys.CheckSaved(t.Context(), entry.RepoId)
 		_, connectErr := desktop.keys.Connect(t.Context(), testProviderKeyDraft(testProviderKeyCanaryNext, nil), true)
 		answer, ok := providerKeyAnswerOf(connectErr, entry.Source)
 		if !ok {
 			t.Fatalf("connecting a refused key: %v", connectErr)
 		}
-		holds("connecting", answer.ProviderText)
+		holds("connecting", testProviderKeyCanaryNext, answer.ProviderText)
 		failed := providerKeyInferError(checkErr, "anthropickey-claude-opus-5-5", "your Anthropic key", time.Unix(1_766_000_000, 0))
-		holds("a call's error", failed.ProviderText)
+		holds("a call's error", testProviderKeyCanaryNext, failed.ProviderText)
 		_, _, streamErr := testProviderKeyRead(t, testProviderKeyCall(ProviderKeyAnthropic, InferEffortHigh, testProviderKeyAsk()), testProviderKeyEvents(testProviderKeyQuoting(t, canary)), nil)
 		if !errors.As(streamErr, &answered) {
 			t.Fatalf("a stream that failed: %v", streamErr)
 		}
-		holds("a stream's error", answered.Text)
+		holds("a stream's error", testProviderKeyCanary, answered.Text)
 
 		for _, value := range []any{checkErr, savedErr, connectErr, streamErr, answered, *answered, failed, *failed, view, *view, answer, *answer, &ProviderKeyConnected{ProviderKeyAnswer: *answer}, answered.Text, &answered.Text} {
 			written.WriteString(testProviderKeyWritten(value))

@@ -84,6 +84,10 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		}
 	}
 	self.threadCheck = harnessThreadCheck{}
+	if !input.wake {
+		// a new prompt is new work, which a wake of the same run is not
+		self.lostSummary = nil
+	}
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
 	}
@@ -1245,9 +1249,23 @@ func (self *harnessAgent) journalAside(message *HarnessPiMessage) {
 // The response of one turn: the call, its retries, compaction and the failure choice (harness_failure.go). Answers the
 // message, or the run's end where the turn cannot go on.
 func (self *harnessAgent) respond(ctx context.Context) (*HarnessPiMessage, *harnessRunEnd) {
-	if err := self.compactIfDue(ctx); err != nil {
+	for {
+		err := self.compactIfDue(ctx)
+		if err == nil {
+			break
+		}
 		if ctx.Err() != nil {
 			return nil, self.aborted()
+		}
+		if lost := inferMaybeChargedOf(err); lost != nil {
+			again, end := self.failureChoice(ctx, lost)
+			if end != nil {
+				return nil, end
+			}
+			if again {
+				self.lostSummary = nil
+			}
+			continue
 		}
 		return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: fmt.Sprintf("compaction failed: %v", err)}
 	}

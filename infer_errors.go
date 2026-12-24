@@ -93,8 +93,9 @@ type InferError struct {
 	planWait bool
 	// The call cost nothing: its path sent nothing, or was refused unpaid. Only a provider key's path says so.
 	unspent bool
-	// The broker had taken the sealed request and did not refuse it, so the call may have been charged though no usage
-	// came. Only the TEE path says so.
+	// The broker or the provider had taken the request and did not refuse it, so the call may have been charged though no
+	// usage came. Every path that is paid by the call says so, and such a call is made again only when a person asks for
+	// it (decision 1246): MaybeCharged.
 	taken bool
 	Code  InferErrorCode `json:"code"`
 	// Why, in the router's or the path's own words.
@@ -158,6 +159,37 @@ func (self *InferError) Is(target error) bool {
 func (self *InferError) clone() *InferError {
 	clone := *self
 	return &clone
+}
+
+// Whether the call may have been paid although it failed. Nothing repeats such a call by itself, at any seller or
+// alternate or with a person's own key: the person is asked, and told that the first try may have been charged.
+func (self *InferError) MaybeCharged() bool {
+	return self != nil && self.taken
+}
+
+// Whether an answer's status is a failure inside the provider or of a gateway before it, which says nothing of whether the
+// call ran and was charged. Every other failure is a refusal: 4xx, and the two that say there is no room, 503 and 529.
+func inferStatusFailedInside(status int) bool {
+	return 500 <= status && status != 503 && status != 529
+}
+
+// err as the error of a call that may have been paid; nil for none.
+func inferMaybeCharged(err error) error {
+	if err == nil {
+		return nil
+	}
+	charged := inferErrorOf(err).clone()
+	charged.taken = true
+	return charged
+}
+
+// The error in err of a call that may have been paid, nil for any other.
+func inferMaybeChargedOf(err error) *InferError {
+	var failure *InferError
+	if errors.As(err, &failure) && failure.taken {
+		return failure
+	}
+	return nil
 }
 
 // An error of code, its message from format.
