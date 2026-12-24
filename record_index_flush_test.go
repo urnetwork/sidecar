@@ -4,7 +4,9 @@ package sidecar
 
 import (
 	"context"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -88,13 +90,7 @@ func TestSidecarStopGivesUpOnTheRecordsWaitingEntries(t *testing.T) {
 	go func() { closed <- local.CloseAndWait(ctx) }()
 	for testAwait(t, clock.armed, "the stop to stay for the push") != flushTimeout {
 	}
-	clock.Advance(flushTimeout - time.Nanosecond)
-	select {
-	case err := <-closed:
-		t.Fatalf("the stop gave the push up before its time: %v", err)
-	case <-time.After(20 * time.Millisecond):
-	}
-	clock.Advance(time.Nanosecond)
+	clock.Advance(flushTimeout)
 	if err := testAwait(t, closed, "the sidecar to close"); err != nil {
 		t.Fatal(err)
 	}
@@ -103,56 +99,105 @@ func TestSidecarStopGivesUpOnTheRecordsWaitingEntries(t *testing.T) {
 	}
 }
 
+// The stop stays for the push until the last nanosecond of FlushTimeout, and an answer that comes then still sends every
+// entry. In a bubble, whose Wait returns once nothing in it can run on, so a stop that gave the push up is over by then.
+// Wait does not count a goroutine that waits for the loop's lock as at rest, so a held callback, which the stop's send
+// calls first, stands for the push that gets no answer.
+func TestSidecarStopStaysForTheRecordsWaitingEntries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, _, _, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{})
+		awaitSidecarStatus(t, local, atStatus(SidecarStateOnline, 1))
+		world := newTestRecordIngestWorld(t, 1024)
+		record := world.record(t, newEvsTestStore(t))
+		if err := record.Ingester().Ingest(t.Context(), world.logId); err != nil {
+			t.Fatal(err)
+		}
+		setTestSidecarRecord(local, record)
+		answers := make(chan struct{})
+		answer := sync.OnceFunc(func() { close(answers) })
+		defer answer()
+		entered := make(chan struct{})
+		record.writer.heldCallbacks.Add(func() {
+			close(entered)
+			<-answers
+		})
+		closed := make(chan error, 1)
+		ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+		defer cancel()
+		go func() { closed <- local.CloseAndWait(ctx) }()
+		testAwait(t, entered, "the stop to send the entries")
+		clock.Advance(DefaultRecordIndexSettings().FlushTimeout - time.Nanosecond)
+		synctest.Wait()
+		select {
+		case err := <-closed:
+			t.Fatalf("the stop gave the push up before its time: %v", err)
+		default:
+		}
+		answer()
+		if err := testAwait(t, closed, "the sidecar to close"); err != nil {
+			t.Fatal(err)
+		}
+		world.checkPushed(t, 0)
+	})
+}
+
 // A daemon that stops pushes the index files its record owes first, in the generation it stops (15.2.9's when row).
 func TestSidecarStopPushesTheRecordIndex(t *testing.T) {
-	local, _, entered, release, built := openTestRecordIndexFlush(t, SidecarForegroundSettings{})
-	closed := make(chan error, 1)
-	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
-	defer cancel()
-	go func() { closed <- local.CloseAndWait(ctx) }()
-	if generation := testAwait(t, entered, "the stop to push the index"); generation == 0 {
-		t.Error("the index is pushed after the generation it needs ended")
-	}
-	select {
-	case err := <-closed:
-		t.Fatalf("the stop did not stay for the push: %v", err)
-	default:
-	}
-	close(release)
-	if err := testAwait(t, built, "the push to end"); err != nil {
-		t.Errorf("the push was cut off: %v", err)
-	}
-	if err := testAwait(t, closed, "the sidecar to close"); err != nil {
-		t.Fatal(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		local, _, entered, release, built := openTestRecordIndexFlush(t, SidecarForegroundSettings{})
+		closed := make(chan error, 1)
+		ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+		defer cancel()
+		go func() { closed <- local.CloseAndWait(ctx) }()
+		if generation := testAwait(t, entered, "the stop to push the index"); generation == 0 {
+			t.Error("the index is pushed after the generation it needs ended")
+		}
+		// everything has come to rest: a stop that did not stay is over
+		synctest.Wait()
+		select {
+		case err := <-closed:
+			t.Fatalf("the stop did not stay for the push: %v", err)
+		default:
+		}
+		close(release)
+		if err := testAwait(t, built, "the push to end"); err != nil {
+			t.Errorf("the push was cut off: %v", err)
+		}
+		if err := testAwait(t, closed, "the sidecar to close"); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // A push that gets no answer holds the stop for FlushTimeout and no longer, and a Close ends it at once.
 func TestSidecarStopGivesUpOnTheRecordIndex(t *testing.T) {
 	for _, closes := range []bool{false, true} {
-		local, clock, entered, _, built := openTestRecordIndexFlush(t, SidecarForegroundSettings{})
-		closed := make(chan error, 1)
-		ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
-		defer cancel()
-		go func() { closed <- local.CloseAndWait(ctx) }()
-		testAwait(t, entered, "the stop to push the index")
-		if closes {
-			local.Close()
-		} else {
-			clock.Advance(DefaultRecordIndexSettings().FlushTimeout - time.Nanosecond)
-			select {
-			case <-built:
-				t.Fatal("the push was cut off before its time")
-			default:
+		synctest.Test(t, func(t *testing.T) {
+			local, clock, entered, _, built := openTestRecordIndexFlush(t, SidecarForegroundSettings{})
+			closed := make(chan error, 1)
+			ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+			defer cancel()
+			go func() { closed <- local.CloseAndWait(ctx) }()
+			testAwait(t, entered, "the stop to push the index")
+			if closes {
+				local.Close()
+			} else {
+				clock.Advance(DefaultRecordIndexSettings().FlushTimeout - time.Nanosecond)
+				synctest.Wait()
+				select {
+				case <-built:
+					t.Fatal("the push was cut off before its time")
+				default:
+				}
+				clock.Advance(time.Nanosecond)
 			}
-			clock.Advance(time.Nanosecond)
-		}
-		if err := testAwait(t, built, "the push to be given up"); err == nil {
-			t.Error("the push was not cut off")
-		}
-		if err := testAwait(t, closed, "the sidecar to close"); err != nil {
-			t.Fatal(err)
-		}
+			if err := testAwait(t, built, "the push to be given up"); err == nil {
+				t.Error("the push was not cut off")
+			}
+			if err := testAwait(t, closed, "the sidecar to close"); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
