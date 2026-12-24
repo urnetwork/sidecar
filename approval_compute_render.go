@@ -539,13 +539,19 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 		}
 		self.deviceLines(review.pageLines(), "device_action.title", "device_action.target", "device_action.lines", "device_action.body")
 	case SidecarActionGitRepositoryUse:
-		if _, err := parseGitRepositoryUse(action.GetDeviceAction()); err != nil {
+		use, err := parseGitRepositoryUse(action.GetDeviceAction())
+		if err != nil {
 			self.withhold(ApprovalNoteRequestMismatch, "the card doesn't say what its action does")
+			return
 		}
+		self.deviceLines(use.pageLines(), "device_action.title", "device_action.target", "device_action.lines", "device_action.body")
 	case SidecarActionGitPush:
-		if _, err := parseGitPush(action.GetDeviceAction()); err != nil {
+		push, err := parseGitPush(action.GetDeviceAction())
+		if err != nil {
 			self.withhold(ApprovalNoteRequestMismatch, "the card doesn't say what its push does")
+			return
 		}
+		self.deviceLines(push.pageLines(), "device_action.title", "device_action.target", "device_action.lines", "device_action.body")
 	case SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish:
 		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
 		self.renderDeviceActionCard(disclosures)

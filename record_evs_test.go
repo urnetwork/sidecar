@@ -641,6 +641,18 @@ func TestRecordEvsStreamsKeepTheReasonOfAMissingKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// a stream of another device's, without which there is nothing to list
+	writerId := sidecar.NewId()
+	if err := world.Grant(repoId, writerId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := recordEvsWorldRow(world)
+	if _, err := world.For(writerId).Append(ctx, repoId, &sidecar.RecordStreamPush{
+		PushId: sidecar.NewEvsPushId(), WriterSidecarId: writerId, SlotId: sidecar.NewEvsSlotId(), AuthPin: world.Pin(),
+		SlotRows: []*sidecar.RecordSlotRow{{Row: first}}, Entries: []*sidecar.RecordStreamEntry{{Path: path, Entry: sidecar.BlobOf([]byte("entry"))}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	row, _, _ := recordEvsWorldRow(world)
 	_, listed := streams.Streams(ctx, repoId)
 	_, read := streams.ReadStream(ctx, repoId, deviceId, 0)
