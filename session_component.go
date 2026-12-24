@@ -37,8 +37,8 @@ type sidecarSession struct {
 	storage   *SessionStorage
 	// stops the caps' tick; nil while none runs
 	stopTick func() bool
-	// a tick runs now, which arms the next one itself
-	ticking bool
+	// ends the check of the tick that runs now, which arms the next one itself; nil while none runs
+	cancelTick context.CancelFunc
 	// the checks in a row that history still waited for once they ended
 	unreadCount int
 	// ends the store's listener; nil before the first build
@@ -76,6 +76,9 @@ func init() {
 			if component.stopTick != nil {
 				component.stopTick()
 				component.stopTick = nil
+			}
+			if component.cancelTick != nil {
+				component.cancelTick()
 			}
 			return component.removeStore
 		}()
@@ -245,19 +248,23 @@ func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettin
 		delay = min(delay, early)
 	}
 	self.stopTick = clock.AfterFunc(delay, func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 		storage := func() *SessionStorage {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			self.ticking = true
+			self.cancelTick = cancel
 			return self.storage
 		}()
-		if _, err := storage.Tick(context.Background()); err != nil {
+		_, err := storage.Tick(ctx)
+		left := ctx.Err() != nil
+		if err != nil && !left {
 			self.sidecar.log.Warningf("[session]the history caps' check: %s", err)
 		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.ticking = false
-		if self.caps.awaited() {
+		self.cancelTick = nil
+		if self.caps.awaited() && !left {
 			self.unreadCount += 1
 		} else {
 			self.unreadCount = 0
@@ -267,16 +274,25 @@ func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettin
 }
 
 // The store in use changed: what the last check read is of the store before it, so history waits, and the check that
-// lets it go again comes HolderCheckDelay from now.
+// lets it go again comes HolderCheckDelay from now. One under way ends first: it may be asking the holder of the store
+// that was left, who answers no more, for as long as a request waits.
 func (self *sidecarSession) storeChanged(clock Clock, settings *SessionSettings) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.closed || self.stopTick == nil || self.caps.read() {
+	if self.closed || self.stopTick == nil {
+		return
+	}
+	if self.cancelTick != nil {
+		// it arms the next one as it ends, and reads then whether history waits
+		self.cancelTick()
+		return
+	}
+	if !self.caps.awaited() {
 		return
 	}
 	self.unreadCount = 0
-	if self.ticking || !self.stopTick() {
-		// a tick under way arms the next one as it ends, and reads then that none has read this store
+	if !self.stopTick() {
+		// it has fired and is about to run: it reads this store
 		return
 	}
 	self.armTickWithLock(clock, settings)
