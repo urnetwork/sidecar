@@ -10,7 +10,8 @@
 //	         holder with no token on it, over evs/store as before the switch. The holder judges it by its own log and answers
 //	         what it still holds, and takes a write until the repo's cut. A repo that answers MOVED there is asked of the
 //	         hosted store again. While the holder is away such a call says so (EVS_HOLDER_OFFLINE), and not that the repo
-//	         does not exist
+//	         does not exist. The hosted store's word comes first in every call, that of a repo the holder answered for last
+//	         too: a holder that came back from an older copy of its store still takes writes to a repo that left it
 //	keys     a key group's call goes where its repo is, which the hosted evs says before each one until it serves the repo:
 //	         gkm's own answers do not tell. The hosted gkm refuses a group whose repo is not there as it refuses one of no
 //	         right (403), answers an arriving repo from the keys that came so far, and the holder's gkm names no move
@@ -57,8 +58,8 @@ func init() {
 // What this process knows of the move it followed.
 type storageFollow struct {
 	stateLock sync.Mutex
-	// the repos the old holder answered for last, asked there first, and those whose keys the hosted store was last said
-	// not to hold
+	// the repos the old holder answered for last, which the hosted store is asked for ahead of each call, and those whose
+	// keys the hosted store was last said not to hold
 	behind map[string]bool
 	// the repos the hosted store was seen to hold
 	landed map[Id]bool
@@ -260,53 +261,64 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		return self.keysRoundTrip(sidecar, store, keysRepoId, request)
 	}
 	follow := sidecar.storageFollow()
+	repoId, err := ParseId(strings.TrimPrefix(key, storageFollowedRepoPath))
+	if err != nil || follow.hasLanded(store, repoId) {
+		return self.hosted.RoundTrip(request)
+	}
+	absent := false
 	if follow.asksFirst(store, key) {
-		response, err := self.askLeft(sidecar, store, request)
+		// asked by a call of its own, which carries no body. A holder that came back from an older copy of its store takes
+		// writes to a repo that left it, and one that is off must keep nobody from a repo that moved
+		served, err := self.serves(sidecar, request.Context(), repoId)
+		if err == nil && served {
+			follow.setLanded(store, repoId)
+			follow.setBehind(store, key, false)
+			return self.hosted.RoundTrip(request)
+		}
+		// where evs does not say, its answer to the call itself does
+		absent = err == nil
+	}
+	var refused *http.Response
+	if !absent {
+		response, err := self.hosted.RoundTrip(request)
 		if err != nil {
-			closeRequestBody(request)
 			return nil, err
 		}
-		gone, err := self.gone(response)
-		if err != nil || !gone {
-			closeRequestBody(request)
-			return response, err
+		if absent, err = self.absent(response); err != nil {
+			response.Body.Close()
+			return nil, err
 		}
-		response.Body.Close()
-		follow.setBehind(store, key, false)
-	}
-	response, err := self.hosted.RoundTrip(request)
-	if err != nil {
-		return nil, err
-	}
-	absent, err := self.absent(response)
-	if err != nil {
-		response.Body.Close()
-		return nil, err
-	}
-	if !absent {
-		return response, nil
+		if !absent {
+			return response, nil
+		}
+		refused = response
 	}
 	left, err := self.askLeft(sidecar, store, request)
 	if err != nil {
 		var offline *EvsHolderOfflineError
-		repoId, idErr := ParseId(strings.TrimPrefix(key, storageFollowedRepoPath))
-		if idErr == nil && errors.As(err, &offline) && sidecar.logNamesRepo(repoId) {
-			// the repo is one of the network's, and its content is where nobody answers now
-			response.Body.Close()
-			return nil, err
+		if refused != nil && request.Context().Err() == nil && !(errors.As(err, &offline) && sidecar.logNamesRepo(repoId)) {
+			return refused, nil
 		}
-		if request.Context().Err() != nil {
-			response.Body.Close()
-			return nil, err
+		// the repo is one of the network's, and its content is where nobody answers now
+		if refused != nil {
+			refused.Body.Close()
 		}
-		return response, nil
+		closeRequestBody(request)
+		return nil, err
 	}
 	gone, err := self.gone(left)
 	if err != nil || gone {
 		left.Body.Close()
-		return response, nil
+		follow.setBehind(store, key, false)
+		if refused != nil {
+			return refused, nil
+		}
+		return self.hosted.RoundTrip(request)
 	}
-	response.Body.Close()
+	if refused != nil {
+		refused.Body.Close()
+	}
+	closeRequestBody(request)
 	follow.setBehind(store, key, true)
 	return left, nil
 }

@@ -53,6 +53,14 @@ func (self *storageFollowTestStore) set(path string, code protocol.EvsRefusalCod
 	self.refuses[path] = code
 }
 
+// Whether the store serves path.
+func (self *storageFollowTestStore) serves(path string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	code, named := self.refuses[path]
+	return named && code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+}
+
 // The calls since the last ask.
 func (self *storageFollowTestStore) took() []string {
 	self.stateLock.Lock()
@@ -160,11 +168,13 @@ func newStorageFollowTestWorld(t *testing.T) *storageFollowTestWorld {
 	followedStoreHandle(world.device, handle)
 	world.client = &http.Client{Transport: handle.evs.Transport}
 	world.serves = map[Id]error{}
-	handle.gkm.Transport.(*storageFollowTransport).serves = func(_ *Sidecar, _ context.Context, repoId Id) (bool, error) {
-		world.stateLock.Lock()
-		defer world.stateLock.Unlock()
-		err, says := world.serves[repoId]
-		return says && err == nil, err
+	for _, transport := range []http.RoundTripper{handle.evs.Transport, handle.gkm.Transport} {
+		transport.(*storageFollowTransport).serves = func(_ *Sidecar, _ context.Context, repoId Id) (bool, error) {
+			world.stateLock.Lock()
+			err, says := world.serves[repoId]
+			world.stateLock.Unlock()
+			return says && err == nil || !says && world.hosted.serves("/evs/v1/repos/"+evsUrlId(repoId)), err
+		}
 	}
 	keys, err := NewGkmApi(&GkmApiArgs{GkmUrl: handle.gkm.Url, Transport: handle.gkm.Transport, ServiceToken: newGkmTestTokens().serviceToken})
 	if err != nil {
@@ -278,7 +288,7 @@ func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 		t.Fatalf("a repo that is arriving: %q, %v", answer, err)
 	}
 
-	// once it moved the hosted store answers, and is asked first from then on
+	// once it moved the hosted store answers, and the holder is not asked any more
 	world.hosted.set(waiting, served)
 	world.left.set(waiting, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
 	world.left.took()
@@ -287,7 +297,7 @@ func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 			t.Fatalf("after its move: %q, %v", answer, err)
 		}
 	}
-	if calls := world.left.took(); len(calls) != 1 {
+	if calls := world.left.took(); len(calls) != 0 {
 		t.Fatalf("the old holder was asked %v after the repo moved", calls)
 	}
 
@@ -313,6 +323,49 @@ func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 	}
 	if status, _, err := world.call(t, http.MethodGet, fresh+"/refs", ""); err != nil || status != http.StatusNotFound {
 		t.Fatalf("a repo nobody holds: %d, %v", status, err)
+	}
+}
+
+// A repo the old holder answered for last is the hosted store's alone from the moment that one serves it: a holder that came
+// back from an older copy of its store, before the repo's cut, takes no write to it, and one that is off keeps nobody from it.
+// Where the hosted store does not answer, nothing goes to the holder on its earlier word.
+func TestStorageFollowWritesNothingToAHolderTheRepoHasLeft(t *testing.T) {
+	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+	world := newStorageFollowTestWorld(t)
+	repoId, awayId, unsaidId := NewId(), NewId(), NewId()
+	path := func(repoId Id) string { return "/evs/v1/repos/" + evsUrlId(repoId) }
+	push := func(repoId Id) (string, error) {
+		_, answer, err := world.call(t, http.MethodPost, path(repoId)+"/push", "what is written")
+		return answer, err
+	}
+	for _, id := range []Id{repoId, awayId, unsaidId} {
+		world.left.set(path(id), served)
+		if answer, err := push(id); err != nil || answer != "left" {
+			t.Fatalf("a repo that has not moved: %q, %v", answer, err)
+		}
+	}
+	world.left.took()
+
+	// the repo moved, and the holder's older copy still takes what is written to it
+	world.hosted.set(path(repoId), served)
+	if answer, err := push(repoId); err != nil || answer != "hosted" {
+		t.Fatalf("a write after the repo's move: %q, %v", answer, err)
+	}
+	// evs does not say whether it holds the repo: its answer to the write does
+	world.serve(unsaidId, errors.New("no right to read there"))
+	world.hosted.set(path(unsaidId), served)
+	if answer, err := push(unsaidId); err != nil || answer != "hosted" {
+		t.Fatalf("a write to a repo of which evs does not say where it is: %q, %v", answer, err)
+	}
+	if calls := world.left.took(); len(calls) != 0 {
+		t.Fatalf("the holder took %v of repos that left it", calls)
+	}
+
+	// the holder went off for good once it had moved the repo
+	world.hosted.set(path(awayId), served)
+	world.listen()
+	if answer, err := push(awayId); err != nil || answer != "hosted" {
+		t.Fatalf("a repo that moved, its old holder off: %q, %v", answer, err)
 	}
 }
 
