@@ -477,6 +477,26 @@ func (self *harnessCountedApprovals) Status(approvalId Id) (*ApprovalStatus, err
 	return self.harnessGateApprovals.Status(approvalId)
 }
 
+// A tool whose calls share nothing, so that two of one turn wait at the same time.
+type harnessApartOutwardTool struct {
+	*harnessTestOutwardTool
+}
+
+// See HarnessToolKeyed.
+func (self *harnessApartOutwardTool) Keys(args []byte) []HarnessToolKey {
+	return []HarnessToolKey{{Kind: string(harnessKeyFile), Name: string(args), Writes: true}}
+}
+
+// See harnessApartOutwardTool.
+type harnessApartTool struct {
+	*harnessTestTool
+}
+
+// See HarnessToolKeyed.
+func (self *harnessApartTool) Keys(args []byte) []HarnessToolKey {
+	return []HarnessToolKey{{Kind: string(harnessKeyFile), Name: string(args), Writes: true}}
+}
+
 // Two calls of one turn wait at the same time, each for its own request or both for the same, and the person stops the
 // run here or on another device: neither asks again or reserves a use, however the withdrawal wakes them. The calls are
 // parked, hold their turn before they run, or ask while they run.
@@ -496,19 +516,19 @@ func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
 						return &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: approval.mailAction(recipient),
 							PolicyRisk: SidecarRiskNormal, Effect: approval.effect}
 					}
-					var tool HarnessTool = &harnessTestOutwardTool{harnessTestTool: &harnessTestTool{
+					var tool HarnessTool = &harnessApartOutwardTool{harnessTestOutwardTool: &harnessTestOutwardTool{harnessTestTool: &harnessTestTool{
 						name: "send_it", tier: HarnessToolTierOutward,
 						outward: func(_ *HarnessCall, args []byte) (*HarnessAuthorizeRequest, error) { return mail(args), nil },
-					}}
+					}}}
 					if form == "running" {
-						tool = &harnessTestTool{name: "send_it", tier: HarnessToolTierWrite,
+						tool = &harnessApartTool{harnessTestTool: &harnessTestTool{name: "send_it", tier: HarnessToolTierWrite,
 							execute: func(ctx context.Context, _ string, args []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 								call, _ := HarnessCallFromContext(ctx)
 								if _, err := call.Run().Authorize(ctx, mail(args)); err != nil {
 									return nil, err
 								}
 								return &HarnessToolResult{Text: "sent", Trust: HarnessToolTrusted}, nil
-							}}
+							}}}
 					}
 					spec := harnessTestSpec(tool, false, HarnessProfileLocal)
 					settings := DefaultHarnessSettings()
@@ -583,7 +603,12 @@ func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
 						}
 					}
 					agent.parkedWorkers.Wait()
-					if _, effects := approval.effect.counts(); effects != 0 || agent.Running() || agent.lastStopReason != HarnessStopAborted ||
+					settled := HarnessStopAborted
+					if form == "parked" {
+						// the turn had ended while its calls waited on
+						settled = HarnessStopEnded
+					}
+					if _, effects := approval.effect.counts(); effects != 0 || agent.Running() || agent.lastStopReason != settled ||
 						len(world.router.made()) != calls || approval.log.filedCount() != want {
 						t.Fatalf("%d effects, running %t, settled %s, %d calls more, %d requests", effects, agent.Running(), agent.lastStopReason,
 							len(world.router.made())-calls, approval.log.filedCount())

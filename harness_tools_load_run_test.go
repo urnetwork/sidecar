@@ -586,9 +586,12 @@ func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 		t.Fatalf("patches %v", patches)
 	}
 	script.push("Summary.")
+	// the paused run would go on by itself after it, with the app in front
+	foreground.in.Store(false)
 	if err := agent.Compact(t.Context(), ""); err != nil {
 		t.Fatalf("the compaction before the patch: %v", err)
 	}
+	foreground.in.Store(true)
 	sent := world.check.direct.called()
 	summary := sent[len(sent)-1].Request
 	if harnessToolsLoadDeclared(summary, "report") == nil || len(summary.Messages) == 0 || summary.Messages[0].Role != InferRoleSystem {

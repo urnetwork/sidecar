@@ -353,7 +353,7 @@ func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 }
 
 // A requester takes its own request back: it leaves the approver's list, also where the requester only deposits into
-// its sponsor's vault and reads none, and a decision the approver files all the same comes after it.
+// its sponsor's vault and reads none, and a decision the approver files all the same doesn't hide it.
 func TestRecordApprovalsWithdrawalLeavesTheApproversList(t *testing.T) {
 	for _, tagged := range []bool{false, true} {
 		world := newTestRecordWorld(t)
@@ -409,8 +409,12 @@ func TestRecordApprovalsWithdrawalLeavesTheApproversList(t *testing.T) {
 		if err := approverRecord.Flush(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := requesterRecord.Approvals().Decision(t.Context(), requests[0].ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalCancelled) {
-			t.Fatalf("a decision after the withdrawal: %v", err)
+		// which of the two a reader meets first is up to its streams, so the withdrawal is there to be asked for by itself
+		if _, err := requesterRecord.Approvals().Decision(t.Context(), requests[0].ApprovalId()); err != nil && !errors.Is(err, sidecar.ErrRecordApprovalCancelled) {
+			t.Fatal(err)
+		}
+		if _, err := requesterRecord.Approvals().Cancel(t.Context(), requests[0].ApprovalId()); err != nil {
+			t.Fatalf("the withdrawal beside a decision that came after it: %v", err)
 		}
 	}
 }

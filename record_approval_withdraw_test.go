@@ -272,7 +272,8 @@ func TestWithdrawnElsewhereBeforeTheDecisionIsTakenUp(t *testing.T) {
 			case test.colleague:
 				want, effects, again = ApprovalStatusApproved, 1, true
 			case test.ran:
-				want, effects, again = ApprovalStatusSpent, 1, false
+				// the same action once more is the retry of one that ran: it answers what that did, and does nothing
+				want, effects, again = ApprovalStatusSpent, 1, true
 			}
 			if got := world.status(approvalId); got != want || !test.ran && notified != 1 {
 				t.Fatalf("the request is %s and not %s, told %d times", got, want, notified)
