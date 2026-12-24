@@ -736,3 +736,8 @@ D.update({'D-CTX-4': 'Ship urnetwork conversation and service in v1. Require G-S
               'former cap. Ingest waits.',
  'D-QUOTA-3': 'Count hosted bytes nightly and adjust by usage batches. Holders track local caps separately.'})
 Q['Q-MCP-2'] = ('Should bare `ur` speak MCP on a terminal?', 'Console on a terminal (CO-61 to CO-63), MCP otherwise. `ur --help` prints help.')
+
+# A refused device learns its own removal (DEC-2, 2026-12-23).
+assert 'D-CORE-29' not in D
+D['D-CORE-29'] = ("The refusal of a removed device's credential carries the one signed entry that removed it, which "
+                  "the device verifies itself.")
