@@ -2,7 +2,7 @@
 // their files and, where this ur came with the compiler, the builder. The daemon goes on when an app closes, so its Go
 // apps do too, and "Keep running on" can name this computer. The methods are the root's go_app_daemon.go.
 
-package main
+package cli
 
 import (
 	"context"

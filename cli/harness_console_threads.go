@@ -1,6 +1,6 @@
 // CN1 and CN9 share the signed-in review. Display text never selects a command or authorizes
 // an action. The original review and approved preview are discarded when their identities change.
-package main
+package cli
 
 import (
 	"context"

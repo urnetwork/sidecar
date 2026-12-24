@@ -1,7 +1,7 @@
 // Personal management of saved human-only inputs (§37.18). A harness
 // cannot even list choices. Read a value only after the daemon admits
 // the caller and the person chooses the account and origin on the tty.
-package main
+package cli
 
 import (
 	"context"

@@ -27,7 +27,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -43,12 +42,26 @@ type StorageFsStores interface {
 }
 
 func init() {
-	sidecarStoresElsewhere = func(sidecar *Sidecar) func(networkId Id) error {
+	sidecarStoreAtElsewhere = func(sidecar *Sidecar) func(networkId Id, placeId Id) error {
+		storage := sidecar.storageComponent()
+		if storage == nil {
+			return nil
+		}
+		return storage.storeAtElsewhere()
+	}
+	sidecarStoresElsewhere = func(sidecar *Sidecar) func(networkId Id, inUse []Id) error {
 		storage := sidecar.storageComponent()
 		if storage == nil {
 			return nil
 		}
 		return storage.storesElsewhere()
+	}
+	sidecarStorageAt = func(ctx context.Context, sidecar *Sidecar, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
+		storage := sidecar.storageComponent()
+		if storage == nil {
+			return nil, errStorageNoEngines
+		}
+		return storage.oldStorage(ctx, networkId, placeId)
 	}
 	sidecarLogoutStorage = func(ctx context.Context, sidecar *Sidecar, networkId Id) (*SidecarLogoutStorage, error) {
 		storage := sidecar.storageComponent()
@@ -87,22 +100,82 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		self.sidecar.log.Warningf("[storage]a sign-out can't list the stores here: %s", err)
 		return unknown, nil
 	}
-	if len(names) == 0 {
-		return none, nil
+	placeIds, left := []Id{{}}, false
+	if document := self.sidecar.instance.currentDocument(); document != nil {
+		left = 0 <= document.leftStoresIndex(networkId)
+		if known := document.storePlaceIds(networkId); 0 < len(known) {
+			placeIds = known
+		}
 	}
-	if len(names) != 1 || names[0] != StorageStoreDirectoryName(networkId, nil) {
-		unknown.Moving = true
-		return unknown, nil
+	held := none
+	for i, placeId := range placeIds {
+		named := slices.Index(names, storePlaceName(networkId, placeId))
+		if named < 0 {
+			continue
+		}
+		names = slices.Delete(names, named, named+1)
+		read := self.readHeldStore
+		if 0 < i {
+			read = func(ctx context.Context, networkId Id) (*SidecarLogoutStorage, error) {
+				return self.readStoreAt(ctx, networkId, placeId)
+			}
+		}
+		one, err := read(ctx, networkId)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			self.sidecar.log.Warningf("[storage]a sign-out can't read who uses the store: %s", err)
+			return unknown, nil
+		}
+		if 0 < i && one.State != SidecarLogoutStorageNone {
+			one.OlderCount = 1
+		}
+		held = held.with(one)
 	}
-	held, err := self.readHeldStore(ctx, networkId)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if err != nil {
-		self.sidecar.log.Warningf("[storage]a sign-out can't read who uses the store: %s", err)
+	if 0 < len(names) {
+		// a second store of no device here: what an earlier sign-out left, or a move's
+		unknown.Moving = !left
 		return unknown, nil
 	}
 	return held, nil
+}
+
+// Reads the store at placeId's place, which is no device's in place here (KeptStorageContents).
+func (self *storageComponent) oldStorage(ctx context.Context, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
+	_, confined := self.fs.(storageIndexerVolume)
+	if _, listed := self.fs.(StorageFsStores); confined || self.fs != nil && !listed {
+		return nil, errStorageLogoutUnread
+	}
+	names, err := self.heldStoreNames(networkId)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(names, storePlaceName(networkId, placeId)) {
+		return &SidecarLogoutStorage{State: SidecarLogoutStorageNone}, nil
+	}
+	return self.readStoreAt(ctx, networkId, placeId)
+}
+
+// Both storages as one, which go together or not at all: shared as soon as one is.
+func (self *SidecarLogoutStorage) with(other *SidecarLogoutStorage) *SidecarLogoutStorage {
+	switch {
+	case self.State == SidecarLogoutStorageNone:
+		return other
+	case other.State == SidecarLogoutStorageNone:
+		return self
+	}
+	both := *self
+	if other.State == SidecarLogoutStorageShared {
+		both.State = SidecarLogoutStorageShared
+	}
+	both.FolderCount += other.FolderCount
+	both.MailboxCount += other.MailboxCount
+	both.VaultCount += other.VaultCount
+	both.StoreByteCount += other.StoreByteCount
+	both.OlderCount += other.OlderCount
+	both.Others = slices.Concat(self.Others, other.Others)
+	return &both
 }
 
 // The directories this device keeps of networkId's stores: the current one, and a move's second one.
@@ -123,25 +196,33 @@ func (self *storageComponent) heldStoreNames(networkId Id) ([]string, error) {
 			names = append(names, entry.Name())
 		}
 	}
-	current := StorageStoreDirectoryName(networkId, nil)
-	return slices.DeleteFunc(names, func(name string) bool {
-		return name != current && !strings.HasPrefix(name, current+"-")
-	}), nil
+	return networkStoreNamesOf(names, networkId, nil), nil
 }
 
-// Removes every store of a network from the host's own file system, nil where they are under the instance's directory, or
-// on an enclave's volume.
-func (self *storageComponent) storesElsewhere() func(networkId Id) error {
+// storesElsewhere for the one store at a place.
+func (self *storageComponent) storeAtElsewhere() func(networkId Id, placeId Id) error {
 	stores, ok := self.fs.(StorageFsStores)
 	if _, confined := self.fs.(storageIndexerVolume); !ok || confined {
 		return nil
 	}
-	return func(networkId Id) error {
+	return func(networkId Id, placeId Id) error {
+		return stores.RemoveStorageRoot(storePlaceName(networkId, placeId))
+	}
+}
+
+// Removes every store of a network from the host's own file system, nil where they are under the instance's directory, or
+// on an enclave's volume.
+func (self *storageComponent) storesElsewhere() func(networkId Id, inUse []Id) error {
+	stores, ok := self.fs.(StorageFsStores)
+	if _, confined := self.fs.(storageIndexerVolume); !ok || confined {
+		return nil
+	}
+	return func(networkId Id, inUse []Id) error {
 		names, err := self.heldStoreNames(networkId)
 		if err != nil {
 			return err
 		}
-		for _, name := range names {
+		for _, name := range networkStoreNamesOf(names, networkId, inUse) {
 			if err := stores.RemoveStorageRoot(name); err != nil {
 				return err
 			}
@@ -163,13 +244,33 @@ func (self *storageComponent) readHeldStore(ctx context.Context, networkId Id) (
 		// it should be open and isn't: opening it here too would race the component for the store's lock
 		return nil, errors.Join(errStorageLogoutUnread, err)
 	}
+	return self.readStoreAt(ctx, networkId, self.storePlaceId(networkId))
+}
+
+// Reads the store at placeId's place, which no component has open, by its own log.
+func (self *storageComponent) readStoreAt(ctx context.Context, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
+	service, err := self.openStoreToRead(networkId, placeId)
+	if err != nil {
+		return nil, err
+	}
+	held, err := self.readStoreOf(ctx, networkId, service)
+	return held, errors.Join(err, service.Close())
+}
+
+// Opens the store at placeId's place for a read of its log alone: nothing serves it and no job runs. It makes the place
+// where there is none, so the caller looks first. ErrStorageHeld while anything else has it open.
+func (self *storageComponent) openStoreToRead(networkId Id, placeId Id) (*StorageService, error) {
+	if !self.holdsStores() {
+		return nil, errStorageNoEngines
+	}
 	settings := *self.sidecar.storageSettings()
 	stateDirectory := ""
 	if self.fs == nil {
 		stateDirectory = self.sidecar.storageStateDirectory()
 	}
-	service, err := OpenStorageService(&StorageServiceArgs{
+	return OpenStorageService(&StorageServiceArgs{
 		NetworkId:      networkId,
+		PlaceId:        placeId,
 		Fs:             self.fs,
 		StateDirectory: stateDirectory,
 		Engines:        self.engines,
@@ -180,11 +281,6 @@ func (self *storageComponent) readHeldStore(ctx context.Context, networkId Id) (
 		Limits:  self.sidecar,
 		Log:     self.sidecar.log,
 	})
-	if err != nil {
-		return nil, err
-	}
-	held, err := self.readStoreOf(ctx, networkId, service)
-	return held, errors.Join(err, service.Close())
 }
 
 func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, service *StorageService) (*SidecarLogoutStorage, error) {

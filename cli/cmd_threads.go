@@ -1,6 +1,6 @@
 // ur threads (§36.11, §36.12, §36.13). A successful preview grants nothing. All answers and
 // confirmation come from the controlling terminal, never from argv, stdin or the displayed words.
-package main
+package cli
 
 import (
 	"context"

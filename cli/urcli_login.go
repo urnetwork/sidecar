@@ -3,7 +3,7 @@
 // drops the token and its DPoP key at once and hands the key to the daemon over the control socket; nothing here
 // prints the key.
 
-package main
+package cli
 
 import (
 	"context"

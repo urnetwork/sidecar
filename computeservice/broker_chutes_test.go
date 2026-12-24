@@ -9,7 +9,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -287,6 +289,7 @@ func TestComputeChutesTeeAdapterServesThroughTheBroker(t *testing.T) {
 		string(invoke.body) != "\xff\x00\x01" || header.Get("Content-Type") != "application/octet-stream" ||
 		header.Get("X-Chute-Id") != "chute-test-0001" || header.Get("X-Instance-Id") != "first" ||
 		header.Get("X-E2E-Nonce") != "same" || header.Get("X-E2E-Stream") != "true" ||
+		header.Get("X-E2E-Path") != "/v1/chat/completions" || header.Get("X-E2EE-Usage-Passthrough") != "" ||
 		header.Get("Authorization") != "Bearer "+testChutesTeeApiKey {
 		t.Fatalf("the invoke went as %s %s%s with %v", invoke.method, invoke.host, invoke.path, header)
 	}
@@ -402,10 +405,18 @@ func TestComputeChutesTeeAdapterSendsNothingOffItsRoute(t *testing.T) {
 		t.Fatalf("the API received %d requests", len(received))
 	}
 
-	// once sent, an answer other than a 200 naming one invocation is a failure under the dispatch it went out under,
+	// a status that says Chutes refused the call is a refusal under no dispatch, so the broker still has both holds
+	api.setAnswer(func(writer http.ResponseWriter) { writer.WriteHeader(http.StatusTooManyRequests) })
+	var refusal *computeTeeRefusal
+	if stream, submitted, err := adapter.invoke(ctx, dispatch, w.now.Add(time.Minute), call); !errors.As(err, &refusal) ||
+		refusal.status != http.StatusTooManyRequests || stream != nil || submitted != (computeTeeDispatch{}) {
+		t.Fatalf("Chutes' refusal read %v", err)
+	}
+
+	// once sent, any other answer than a 200 naming one invocation is a failure under the dispatch it went out under,
 	// and a redirect is not followed
 	for i, answer := range []func(writer http.ResponseWriter){
-		func(writer http.ResponseWriter) { writer.WriteHeader(http.StatusTooManyRequests) },
+		func(writer http.ResponseWriter) { writer.WriteHeader(http.StatusBadGateway) },
 		func(writer http.ResponseWriter) {
 			writer.Header().Set("Location", "https://"+testChutesTeeHost+"/e2e/other")
 			writer.WriteHeader(http.StatusTemporaryRedirect)
@@ -434,12 +445,17 @@ func testChutesTeeNonceHash(nonce string) [sha256.Size]byte {
 	return sha256.Sum256([]byte(nonce))
 }
 
-// The defaults validate but for the invocation id header, which no capture confirms yet, so the adapter does not
-// build on them; each bound no adapter could serve under is refused, as is an adapter missing a dependency or a whole
-// route.
+// The defaults validate but for how a call's usage is told, which no real call confirms yet, so the adapter does not
+// build on them: it takes the counts in the stream, the invocation id header or both. Each bound no adapter could serve
+// or measure under is refused, as is an adapter missing a dependency or a whole route.
 func TestComputeChutesTeeSettingsValidate(t *testing.T) {
 	if DefaultComputeChutesTeeSettings().Validate() == nil {
-		t.Fatal("the defaults validated without a confirmed invocation id header")
+		t.Fatal("the defaults validated without a confirmed way of telling usage")
+	}
+	streamed := DefaultComputeChutesTeeSettings()
+	streamed.Usage = ComputeChutesUsageStream
+	if err := streamed.Validate(); err != nil {
+		t.Fatal(err)
 	}
 	if err := testChutesTeeSettings().Validate(); err != nil {
 		t.Fatal(err)
@@ -450,6 +466,11 @@ func TestComputeChutesTeeSettingsValidate(t *testing.T) {
 		func(settings *ComputeChutesTeeSettings) { settings.InvocationIdMaxByteCount = -1 },
 		func(settings *ComputeChutesTeeSettings) { settings.InvocationIdHeader = "Bad Header" },
 		func(settings *ComputeChutesTeeSettings) { settings.InvocationIdHeader = "" },
+		func(settings *ComputeChutesTeeSettings) { settings.Usage = "header" },
+		func(settings *ComputeChutesTeeSettings) { settings.PieceMinByteCount = 0 },
+		func(settings *ComputeChutesTeeSettings) { settings.PieceSlackByteCount = 0 },
+		func(settings *ComputeChutesTeeSettings) { settings.PieceBytesPerToken = math.NaN() },
+		func(settings *ComputeChutesTeeSettings) { settings.PieceSpareCount = 0 },
 	} {
 		settings := testChutesTeeSettings()
 		change(settings)

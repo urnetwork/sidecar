@@ -628,6 +628,7 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 	if err != nil {
 		release()
 		flights.forget(context.WithoutCancel(request.Ctx), call.nonce, caller.NetworkId, call.requestId)
+		engine.log.Warningf("[compute] a %s call was not signed, at no charge: %v", providerId, err)
 		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacitySigner, RetryAfter: settings.DirectCapacityRetryAfter})
 		return
 	}

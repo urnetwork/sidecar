@@ -40,7 +40,7 @@ func TestGammaConfigReadsChutesMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chutes := plain.Provider(ComputeProviderIdChutes); chutes.CallMaxNanoUsd != 0 || chutes.DayMaxNanoUsd != 0 || chutes.Usage != "" || chutes.InvocationIdHeader != "" {
+	if chutes := plain.Provider(ComputeProviderIdChutes); chutes.CallMaxNanoUsd != 0 || chutes.DayMaxNanoUsd != 0 || chutes.NetworkOpenMaxNanoUsd != 0 || chutes.Usage != "" || chutes.InvocationIdHeader != "" {
 		t.Fatalf("a file without them reads %+v", chutes)
 	}
 	whole, err := ParseGammaTreasuryConfig([]byte(testChutesGammaConfigText("64", "call_max_usd: 5", "day_max_usd: 500", "usage: stream", "invocation_id_header: Not a header")), nil)
@@ -48,10 +48,18 @@ func TestGammaConfigReadsChutesMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if chutes := whole.Provider(ComputeProviderIdChutes); chutes.CallMaxNanoUsd != 5_000_000_000 || chutes.DayMaxNanoUsd != 500_000_000_000 ||
+		chutes.NetworkOpenMaxNanoUsd != 25_000_000_000 ||
 		chutes.Usage != ComputeChutesUsageStream || chutes.InvocationIdHeader != "Not a header" {
 		t.Fatalf("a whole file reads %+v", chutes)
 	}
+	wider, err := ParseGammaTreasuryConfig([]byte(testChutesGammaConfigText("64", "call_max_usd: 5", "day_max_usd: 500", "network_open_percent: 20")), nil)
+	if err != nil || wider.Provider(ComputeProviderIdChutes).NetworkOpenMaxNanoUsd != 100_000_000_000 {
+		t.Fatalf("a share of 20 percent reads %+v, %v", wider, err)
+	}
 	for label, members := range map[string][]string{
+		"a share with no limits":   {"network_open_percent: 5"},
+		"a share of nothing":       {"call_max_usd: 1", "day_max_usd: 5", "network_open_percent: 0"},
+		"a share past the day":     {"call_max_usd: 1", "day_max_usd: 5", "network_open_percent: 101"},
 		"a call's limit alone":     {"call_max_usd: 5"},
 		"a day's limit alone":      {"day_max_usd: 5"},
 		"a day's under a call's":   {"call_max_usd: 6", "day_max_usd: 5"},

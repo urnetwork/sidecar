@@ -13,6 +13,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/connect"
 
@@ -218,7 +219,7 @@ func TestAclMailAdminNamesAreAnOwnersOrAdmins(t *testing.T) {
 		{name: "Team's starting document", policy: string(AclTeamStartDocumentFor(AuthFeatureMailRules))},
 		{name: "a document that names admin for dana", named: "dana@team.example", policy: `{ "grants": [
 			{ "src": ["autogroup:member"], "dst": ["mail:autogroup:self"], "allow": ["send", "listen"] },
-			{ "src": ["dana@team.example"], "dst": ["mail:admin"], "allow": ["send", "listen"] },
+			{ "src": ["user:dana@team.example"], "dst": ["mail:admin"], "allow": ["send", "listen"] },
 		] }`},
 	} {
 		world := newAclCompileWorld("admin's names")
@@ -320,7 +321,8 @@ func TestAclMailAnAddressOutlivesTheDeviceThatMadeIt(t *testing.T) {
 			view.sidecars[sidecarId].Row.RevokedAt = world.position + 1
 		}},
 		{name: "an ended one", reason: AclReasonExpired, change: func(world *aclCompileWorld, view *aclTestView, rows *protocol.AclRows, sidecarId Id, memberId Id) {
-			view.sidecars[sidecarId].Row.NotAfter = aclTestNow.UnixMilli() - 1
+			// past the clock skew a check allows
+			view.sidecars[sidecarId].Row.NotAfter = aclTestNow.Add(-time.Hour).UnixMilli()
 		}},
 		{name: "a parked one", reason: AclReasonParked, change: func(world *aclCompileWorld, view *aclTestView, rows *protocol.AclRows, sidecarId Id, memberId Id) {
 			view.parked[sidecarId] = true

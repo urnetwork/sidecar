@@ -1,7 +1,7 @@
 // ur approve: the list, a decision confirmed on /dev/tty with the safety number shown first, a no that decides
 // nothing, and the decide method a Confirm one, so nothing but a confirmed control call reaches it (D-CORE-13).
 
-package main
+package cli
 
 import (
 	"context"

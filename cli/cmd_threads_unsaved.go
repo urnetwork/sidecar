@@ -10,7 +10,7 @@
 // shown and nothing else, by its digest. Names, remotes and commits are other people's or an agent's text. The sentences
 // are the apps' own (localizations' kept_ keys).
 
-package main
+package cli
 
 import (
 	"context"

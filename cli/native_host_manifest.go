@@ -12,7 +12,7 @@
 //
 // What is written and run is planned here for every OS, so each is tested on any host, as unit.go does for units.
 
-package main
+package cli
 
 import (
 	"bytes"

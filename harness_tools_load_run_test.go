@@ -600,6 +600,9 @@ func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 	script.push("Reported.")
 	world.prompt(t, agent, "Go on.")
 	sent = world.check.direct.called()
+	if len(sent) != 3 {
+		t.Fatalf("%d calls to the model, want the paused run's first, the summary's and the prompt's, which is the paused run's next too", len(sent))
+	}
 	next := sent[len(sent)-1].Request
 	if harnessToolsLoadDeclared(next, "report") == nil || !slices.EqualFunc(summary.Tools, next.Tools, func(a *InferTool, b *InferTool) bool {
 		return a.Name == b.Name && a.Description == b.Description && bytes.Equal(a.Schema, b.Schema)

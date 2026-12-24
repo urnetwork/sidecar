@@ -7,7 +7,12 @@ package sidecar
 
 func (self *SidecarInstance) resumeNetworkErases() {}
 
-func (self *SidecarInstance) resumeLeftStores(elsewhere func(networkId Id) error) {}
+func (self *SidecarInstance) resumeLeftStores(elsewhere func(networkId Id, inUse []Id) error) {}
+
+func (self *SidecarInstance) resumeKeptRemovals(elsewhere func(networkId Id, placeId Id) error) {}
+
+// What a start over kept goes in the app, which holds it.
+func (self *SidecarInstance) keepsForAdmission(networkId Id) bool { return false }
 
 func (self *SidecarInstance) finishNetworkEraseWithLock(networkId Id) error {
 	if self.networkErasePending(networkId) {

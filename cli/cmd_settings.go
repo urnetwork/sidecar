@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur settings (owner decision 1135): what a device that was removed left open in the person's settings. A version it
 // wrote last isn't used, but a limit it set holds until the person answers. `ur settings` lists the devices and each

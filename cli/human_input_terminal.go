@@ -2,7 +2,7 @@
 // you, or by ur secrets answer. The daemon keeps the request (the root's human_input_queue.go), and this computer's own
 // presence check follows the answer. A value is read with the echo off, sent over the control socket alone, and cleared.
 
-package main
+package cli
 
 import (
 	"context"

@@ -18,7 +18,7 @@
 // 336). A link only redeems a get and approves nothing, so taking it from stdin, which an agent driving ur could
 // fill, gives no one an authority a person's terminal gives.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -41,10 +41,12 @@ import (
 
 // ur's exit codes.
 const (
-	urExitOk      = 0
-	urExitFailed  = 1
-	urExitUsage   = 2
-	urProgramName = "ur"
+	urExitOk     = 0
+	urExitFailed = 1
+	urExitUsage  = 2
+	// ur harness without a terminal: the run holds a question that only a person answers
+	urExitWaitsForPerson = 4
+	urProgramName        = "ur"
 	// argv[0] that makes this binary git's remote helper (§4.10)
 	urGitRemoteName = "git-remote-ur"
 	// argv[0] that makes it git's credential helper, which git runs for credential.helper=ur (gitcredentials(7))
@@ -89,6 +91,8 @@ type urSettings struct {
 	SpawnWaitTimeout time.Duration
 	// How often it dials again while it waits: 50 ms.
 	SpawnRetryInterval time.Duration
+	// How often a daemon that its unit runs looks whether the one that ran before it has ended: 2 s.
+	UnitRetryInterval time.Duration
 	// How long a starting daemon waits, before it answers, for its sidecars to take up the opened keychain.
 	DaemonSettleTimeout time.Duration
 	// How long ur login waits, once the device is enrolled, for the daemon to read whether the network's log names it: 15
@@ -160,6 +164,10 @@ type urSettings struct {
 	// How long ur storage restore waits for a call that answers at its end: 10 min, past the person's own unlock, the
 	// opening of a large store and the removal of the other devices, or of all that a stopped restore wrote.
 	StorageRestoreGoOnTimeout time.Duration
+	// How long ur waits until what this computer just filed or approved is in what its daemon reads, 10 s with hosted
+	// storage on a slow connection, and how long between two looks: 250 ms (approve_here.go).
+	ApprovalSeenWait     time.Duration
+	ApprovalSeenInterval time.Duration
 	// How long ur waits before it asks a second time how much unsaved work this computer keeps: 3 s, past a daemon's
 	// first look into the folders after its start (cmd_threads_unsaved.go).
 	KeptCountRetryWait time.Duration
@@ -181,6 +189,7 @@ func defaultUrSettings() *urSettings {
 	return &urSettings{
 		SpawnWaitTimeout:     20 * time.Second,
 		SpawnRetryInterval:   50 * time.Millisecond,
+		UnitRetryInterval:    2 * time.Second,
 		DaemonSettleTimeout:  10 * time.Second,
 		LoginStandingTimeout: 15 * time.Second,
 		CallTimeout:          35 * time.Second,
@@ -206,6 +215,8 @@ func defaultUrSettings() *urSettings {
 		StorageExportPollInterval: 1 * time.Second,
 		StorageRestoreStateWait:   1 * time.Minute,
 		StorageRestoreGoOnTimeout: 10 * time.Minute,
+		ApprovalSeenWait:          10 * time.Second,
+		ApprovalSeenInterval:      250 * time.Millisecond,
 		KeptCountRetryWait:        3 * time.Second,
 		// the daemon's own cap on an events wait, so the two have one default
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
@@ -288,6 +299,8 @@ type urCli struct {
 	pid int
 	// the person's jj, from their PATH, which ur jj setup and ur mount add --jj run
 	lookJj func() (string, error)
+	// The desktop app whose process runs this daemon, nil in ur itself (in_app.go).
+	inApp *urInAppDaemon
 	// what ur update reads of the computer and runs on it (cmd_update.go); nil is the system's
 	updateHost         *urUpdateHost
 	installSettings    *urInstallSettings
@@ -580,6 +593,22 @@ func (self *urCli) awaitDaemonLock(ctx context.Context) (answers bool, err error
 			return false, fmt.Errorf("the last daemon of instance %s still has what it opened: it neither answers nor ends, and ur starts none beside it, "+
 				"since both would write the same files (lock %s): %w", self.instance, filepath.Join(stateDirectory, "lock"), waitCtx.Err())
 		case <-time.After(self.settings.SpawnRetryInterval):
+		}
+	}
+}
+
+// Waits for as long as the daemon that answers now runs.
+func (self *urCli) awaitOtherDaemon(ctx context.Context, stateDirectory string, log sidecar.Logger) error {
+	log.Infof("[ur]another daemon of instance %s runs: this one starts once that has ended", self.instance)
+	for {
+		held, err := sidecar.DaemonLockHeld(stateDirectory)
+		if err != nil || !held {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(self.settings.UnitRetryInterval):
 		}
 	}
 }

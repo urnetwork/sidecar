@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -23,6 +24,17 @@ func (self *testCloudEnclaveDaemonWorld) unfinished(t *testing.T, stackId Id) (l
 	stacks, err := self.currentWizard().Stacks(t.Context())
 	if err != nil || len(stacks) != 1 || stacks[0].StackId != stackId || stacks[0].Unfinished != status.Unfinished {
 		t.Fatalf("the inventory %+v, %v beside the status %+v", stacks, err, status)
+	}
+	calls := self.adapter.count("status")
+	left := []*CloudStackStatus{}
+	if rpcErr := self.rpc.call(t, DaemonModeControl, DaemonMethodCloudStacks, &DaemonCloudStacksParams{UnfinishedOnly: true}, false, &left); rpcErr != nil {
+		t.Fatalf("cloud.stacks of the unfinished: %+v", rpcErr)
+	}
+	if (len(left) == 1) != status.Unfinished || 1 < len(left) || self.adapter.count("status") != calls {
+		t.Fatalf("%d unfinished stacks named after %d calls to the cloud, beside the status %+v", len(left), self.adapter.count("status")-calls, status)
+	}
+	if len(left) == 1 && (left[0].StackId != stackId || left[0].Vm != nil || left[0].Record.EnclaveId == nil) {
+		t.Fatalf("the unfinished stack's row: %+v", left[0])
 	}
 	loses = self.admit.sidecar.EndingLosesEnclave()
 	if self.rpc.daemon.EndingLosesEnclave() != loses {
@@ -121,5 +133,43 @@ func TestDaemonStaysForAnUnfinishedEnclave(t *testing.T) {
 	running.unfinishedEnclaves.remove(stackId)
 	if !started.daemon.ShouldIdleExit() {
 		t.Fatal("the daemon stays with nothing to lose")
+	}
+}
+
+// A stack store in which some records do not read.
+type testCloudUnreadStore struct {
+	CloudStackStore
+	unread map[Id]bool
+}
+
+func (self *testCloudUnreadStore) Read(ctx context.Context, stackId Id) (*CloudStackRead, error) {
+	if self.unread[stackId] {
+		return nil, ErrCloudStackUnreadable
+	}
+	return self.CloudStackStore.Read(ctx, stackId)
+}
+
+// A record that does not read hides no unfinished enclave beside it.
+func TestCloudUnfinishedStacksPassOverARecordThatDoesNotRead(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+	created := &CloudCreateResult{}
+	if rpcErr := world.rpc.call(t, DaemonModeControl, DaemonMethodCloudCreate, testCloudEnclaveCreateParams(CloudKindIndexerEnclave), true, created); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	unread := map[Id]bool{NewId(): true, NewId(): true}
+	world.stacks = &testCloudUnreadStore{CloudStackStore: world.stacks, unread: unread}
+	world.rebuild(t)
+	credentials := world.currentWizard().args.Credentials
+	for stackId := range unread {
+		if err := credentials.Put(&CloudCredential{StackId: stackId, Cloud: CloudGcp}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := credentials.Put(&CloudCredential{StackId: created.Record.StackId, Cloud: CloudGcp}); err != nil {
+		t.Fatal(err)
+	}
+	left, err := world.currentWizard().UnfinishedStacks(t.Context())
+	if err != nil || len(left) != 1 || left[0].StackId != created.Record.StackId {
+		t.Fatalf("the unfinished stacks beside two that do not read: %+v, %v", left, err)
 	}
 }

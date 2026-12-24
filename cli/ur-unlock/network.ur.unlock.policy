@@ -127,4 +127,14 @@
       <allow_active>auth_self</allow_active>
     </defaults>
   </action>
+
+  <action id="network.ur.unlock.network-start">
+    <description>Set up Burner, Bot and Storage on this computer</description>
+    <message>ur was asked to set up Burner, Bot and Storage for the network $(network) on this computer, as its first device. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

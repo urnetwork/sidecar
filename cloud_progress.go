@@ -123,9 +123,9 @@ func (self *CloudWizard) create(ctx context.Context, params *CloudCreateParams, 
 	return &CloudCreateResult{Record: initial, Running: true}, nil
 }
 
-// The record and VM state. Read the running mark first so a step finishing during the read may cause one more
-// poll, never a resume on an older record. A console's one-use page stays off every read reply.
-func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bool) (*CloudStackStatus, error) {
+// The record's state without the VM's, and what the vault holds of the stack, where the read did not fail. Read the
+// running mark first so a step finishing during the read may cause one more poll, never a resume on an older record.
+func (self *CloudWizard) recordStatus(ctx context.Context, stackId Id) (*CloudStackStatus, *CloudStackRead, error) {
 	progress, _ := self.createProgress(stackId)
 	status := &CloudStackStatus{
 		StackId: stackId, Running: progress.running, Pending: progress.pending,
@@ -135,33 +135,45 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 	held := self.enclaveRun(stackId) != nil
 	read, err := self.args.Stacks.Read(ctx, stackId)
 	if err != nil {
-		return status, err
-	}
-	if read.Record == nil && read.Claim != nil {
-		return self.claimStatus(stackId, read.Claim), nil
+		return status, nil, err
 	}
 	if read.Record == nil {
 		// deleted from another device: nothing of it is left to finish here
 		self.dropEnclaveRun(stackId)
-		if listing {
-			return &CloudStackStatus{StackId: stackId, Deleted: true}, nil
-		}
-		return nil, cloudRefusal(CloudCodeUnknownStack, "no such stack")
+		return status, read, nil
 	}
 	status.Record = read.Record
 	status.Unfinished = !held && !status.Running && self.enclaveUnfinished(read.Record)
 	if status.Unfinished {
 		self.dropEnclaveRun(stackId)
 	}
-	if !listing && (status.Running || status.Code != "") {
-		return status, nil
-	}
-	adapter, _, err := self.adapter(read.Record.Cloud)
+	return status, read, nil
+}
+
+// The record and VM state. A console's one-use page stays off every read reply.
+func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bool) (*CloudStackStatus, error) {
+	status, read, err := self.recordStatus(ctx, stackId)
 	if err != nil {
 		return status, err
 	}
-	if read.Record.Resources != nil {
-		status.Vm, err = adapter.Status(ctx, read.Record.Resources)
+	if read.Record == nil && read.Claim != nil {
+		return self.claimStatus(stackId, read.Claim), nil
+	}
+	if read.Record == nil {
+		if listing {
+			return &CloudStackStatus{StackId: stackId, Deleted: true}, nil
+		}
+		return nil, cloudRefusal(CloudCodeUnknownStack, "no such stack")
+	}
+	if !listing && (status.Running || status.Code != "") {
+		return status, nil
+	}
+	adapter, _, err := self.adapter(status.Record.Cloud)
+	if err != nil {
+		return status, err
+	}
+	if status.Record.Resources != nil {
+		status.Vm, err = adapter.Status(ctx, status.Record.Resources)
 	}
 	return status, err
 }
@@ -192,4 +204,25 @@ func (self *CloudWizard) Stacks(ctx context.Context) ([]*CloudStackStatus, error
 		return nil, err
 	}
 	return append(statuses, claimed...), nil
+}
+
+// The enclaves this device made that can no longer be finished (CloudStackStatus.Unfinished), from the vault's records
+// alone: no cloud is called and no sign-in is needed, so an app's first page can ask each time it opens. Their rows
+// carry no Vm. A record that does not read is left out and hides no other; Stacks shows it with its error.
+func (self *CloudWizard) UnfinishedStacks(ctx context.Context) ([]*CloudStackStatus, error) {
+	ids, err := self.args.Credentials.StackIds()
+	if err != nil {
+		return nil, err
+	}
+	statuses := []*CloudStackStatus{}
+	for _, stackId := range ids {
+		status, _, err := self.recordStatus(ctx, stackId)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil && status.Unfinished {
+			statuses = append(statuses, status)
+		}
+	}
+	return statuses, nil
 }

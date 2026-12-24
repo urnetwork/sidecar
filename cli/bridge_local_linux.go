@@ -12,7 +12,7 @@
 // The watch is a NETLINK_ROUTE socket on the link, address and route groups of both families, each message a change;
 // a resolver file that changes with no route or address is the tun's LocalPollInterval's to see.
 
-package main
+package cli
 
 import (
 	"context"

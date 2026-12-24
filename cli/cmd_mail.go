@@ -26,12 +26,13 @@
 // design names the commands' flags nowhere: --network is this file's, as cli/UI.md records (plan-CORE-cli-ui-missing).
 // Nothing here prints an address or an alias but to the person's own terminal, and nothing logs one (I-13).
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -163,8 +164,52 @@ type urMailStatusReply struct {
 	MailIndexer      bool                 `json:"mail_indexer"`
 	MailIndexerKnown bool                 `json:"mail_indexer_known"`
 	Prompt           string               `json:"prompt,omitempty"`
+	// What the network's rules want before the person here can have an address, nil for nothing.
+	Rules *sidecar.MailRulesStatus `json:"rules,omitempty"`
 	// What another device began of turning mail on and never finished, nil for nothing.
 	Unfinished *urMailUnfinishedReply `json:"unfinished,omitempty"`
+	// Where the trash isn't emptied as promised, nil where it is.
+	Trash *urMailTrashReply `json:"trash,omitempty"`
+}
+
+// mail.status's part of the trash (sidecar.MailTrashStatus).
+type urMailTrashReply struct {
+	// a sidecar.MailTrashLeft* value, "" where every message due is erased but those of UnerasedCount
+	Left string `json:"left,omitempty"`
+	// since when, 0 where Left is ""
+	SinceTimeMillis int64 `json:"since_time_ms,omitempty"`
+	// the deleted messages that could not be erased whole
+	UnerasedCount int `json:"unerased_count,omitempty"`
+}
+
+// The trash's lines of ur mail status, with what the person can do.
+func (self *urMailTrashReply) words() []string {
+	words := []string{}
+	if self.Left != "" {
+		line := "not emptied since " + urMailTime(uint64(max(self.SinceTimeMillis, 0))) + ": "
+		switch self.Left {
+		case sidecar.MailTrashLeftClock:
+			line += "this device's clock is ahead. Set it right, and the trash is emptied within minutes"
+		case sidecar.MailTrashLeftOffline:
+			line += "this device hasn't reached URnetwork. Connect it to the internet"
+		case sidecar.MailTrashLeftBusy:
+			line += "an erasure waits for its turn. It goes on by itself"
+		case sidecar.MailTrashLeftQueued:
+			line += "a change waits on this device for the network's storage. Turn on the device that holds the storage"
+		case sidecar.MailTrashLeftUnreadable:
+			line += "a part of the mailbox can't be read on this device. Update ur on it"
+		default:
+			line += "an error, which the log names. It is tried again every few minutes"
+		}
+		words = append(words, line)
+	}
+	switch {
+	case self.UnerasedCount == 1:
+		words = append(words, "1 deleted message couldn't be erased completely. It is tried again every day")
+	case 1 < self.UnerasedCount:
+		words = append(words, strconv.Itoa(self.UnerasedCount)+" deleted messages couldn't be erased completely. They are tried again every day")
+	}
+	return words
 }
 
 // mail.status's part of what another device left (sidecar.MailUnfinished).
@@ -255,6 +300,7 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		Internet:         urMailInternetReplyOf(status.Standing, time.Now()),
 		MailIndexerKnown: status.MailIndexerKnown,
 		Prompt:           status.Prompt,
+		Rules:            status.Rules,
 	}
 	if !status.Receiver.GrantEndTime.IsZero() {
 		reply.ReceiveEndTimeMillis = status.Receiver.GrantEndTime.UnixMilli()
@@ -267,6 +313,12 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 	}
 	if unfinished := status.Unfinished; unfinished != nil {
 		reply.Unfinished = &urMailUnfinishedReply{RepoId: unfinished.RepoId, Device: unfinished.Device, MayReplace: unfinished.MayReplace}
+	}
+	if trash := status.Trash; trash != nil {
+		reply.Trash = &urMailTrashReply{Left: trash.Left, UnerasedCount: trash.UnerasedCount}
+		if !trash.SinceTime.IsZero() {
+			reply.Trash.SinceTimeMillis = trash.SinceTime.UnixMilli()
+		}
 	}
 	return reply
 }
@@ -500,7 +552,7 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		notes = append(notes, "storage full: receivers defer mail")
 	}
 	if reply.Spent {
-		notes = append(notes, "spent")
+		notes = append(notes, "balance used up: mail for storage at URnetwork is put off, and senders try again for days")
 	}
 	if reply.DirectMx {
 		notes = append(notes, "direct MX")
@@ -549,10 +601,42 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 	if words := urMailInternetWords(reply.Internet); words != "" {
 		lines = append(lines, "internet:   "+words)
 	}
+	if words := urMailRulesWords(reply.Rules); words != "" {
+		lines = append(lines, "rules:      "+words)
+	}
+	if reply.Trash != nil {
+		for _, words := range reply.Trash.words() {
+			lines = append(lines, "trash:      "+words)
+		}
+	}
 	if reply.Prompt != "" {
 		lines = append(lines, "note:       "+reply.Prompt)
 	}
 	return lines
+}
+
+// Why the person here can have no address yet, and what changes it; "" where nothing is in the way.
+func urMailRulesWords(rules *sidecar.MailRulesStatus) string {
+	const older = "this network is older than mail's rules, so nobody can have an address in it yet"
+	switch {
+	case rules == nil:
+		return ""
+	case rules.On:
+		return "this network's own policy gives you no address: an Owner or Admin adds a rule for mail:autogroup:self to it"
+	case rules.ServicesLack:
+		return older + ", and URnetwork's servers can't take the rules yet: try again later"
+	case !rules.MayTurnOn && !rules.Admin:
+		return older + ": an Owner or Admin turns them on, once"
+	}
+	words := older + ": ur admin settings --feature mail_rules turns them on, once"
+	if pausing := len(rules.PausingSidecarIds); 0 < pausing {
+		more := ""
+		if rules.PausingMore {
+			more = "at least "
+		}
+		words += fmt.Sprintf("; devices that stop until they are updated: %s%d", more, pausing)
+	}
+	return words
 }
 
 // ur status's mail lines: the only or picked network's, once mail is on; nothing from a daemon that runs no mail.

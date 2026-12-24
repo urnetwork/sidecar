@@ -1,12 +1,14 @@
 // ur mail address (cmd_mail_address.go), and what ur mail says where no ur runs, against a fake mailbox.
 
-package main
+package cli
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -328,4 +330,34 @@ func TestUrMailExamplesParse(t *testing.T) {
 			t.Errorf("%q does not parse: %v", command, err)
 		}
 	}
+}
+
+// Where nothing starts ur with the computer, the person who just made an address is told what does, and no longer once
+// the unit stands.
+func TestUrMailAddressAddSaysHowMailArrivesAfterARestart(t *testing.T) {
+	home := t.TempDir()
+	client := newTestUrMailTerminalClient()
+	client.setStatus(&sidecar.MailClientStatus{Enabled: true, Receiver: sidecar.MailClientReceiverStatus{Running: true, Serving: true}})
+	cli, terminal := startTestUrMailTerminal(t, client, nil)
+	cli.unitEnv = func() (*unitEnv, error) { return &unitEnv{goos: "linux", home: home}, nil }
+	add := func(says bool) {
+		t.Helper()
+		code := cli.main(t.Context(), []string{"ur", "mail", "address", "add", "bo"})
+		if _, stderr := terminal.output(); code != urExitOk || strings.Contains(stderr, urMailRestartWords) != says {
+			t.Errorf("exit %d: %q", code, stderr)
+		}
+	}
+	add(true)
+	plan, err := unitPlanFor(&unitEnv{goos: "linux", home: home}, cli.instance, "/ur", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := systemdEnabledPath(plan.path)
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(plan.path, link); err != nil {
+		t.Fatal(err)
+	}
+	add(false)
 }

@@ -1,6 +1,6 @@
 // The production screen owner must route private input before history,
 // ordinary UI responses and the agent's prompt.
-package main
+package cli
 
 import (
 	"bytes"

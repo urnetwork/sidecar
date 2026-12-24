@@ -332,7 +332,7 @@ func TestMailEraseTakesMessagesOfManyVersions(t *testing.T) {
 	if !errors.Is(err, lost) || erasure == nil || erasure.State != MailErasureRewriting {
 		t.Fatalf("the erasure that lost its fourth ERASE: %+v, %v", erasure, err)
 	}
-	world.eraseStore.beforeErase = nil
+	world.eraseStore.mailVaultTestStore.beforeErase = nil
 	first := world.eraseStore.committedErasures()[0]
 	named, _, ok := parseMailErasureNote(first.Note)
 	if !ok || len(named) != 2 || first.Complete || 256 < len(first.Keys) || world.eraseStore.slotHeld(deposit.slotId) {

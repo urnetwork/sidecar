@@ -16,7 +16,7 @@
 // for good, so it asks first. These spellings are proposals until cli/UI.md exists (plan-CORE-cli-ui-missing). An
 // address is printed to the person's own terminal and logged nowhere (I-13).
 
-package main
+package cli
 
 import (
 	"context"

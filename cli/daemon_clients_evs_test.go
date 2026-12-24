@@ -20,7 +20,7 @@
 // Every wait is on a monitor, a channel or a follow the test asks for, bounded by a real-time guard only a broken
 // wiring reaches.
 
-package main
+package cli
 
 import (
 	"bytes"
