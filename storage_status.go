@@ -385,7 +385,8 @@ func (self *Sidecar) StorageChanged() {
 }
 
 // A storage job ended: raises the state whatever was raised before it. The record says how a job ended a moment before the
-// job is over, so whoever read the listing between the two waits for this, and no field of the state moves any more.
+// job is over, so whoever read the listing between the two waits for this, and no field of the state moves any more. The
+// moves of a job on the holder of a store that this device follows are raised so too (storage_follow.go).
 func (self *Sidecar) storageJobEnded() {
 	state := self.StorageStatus()
 	func() {
