@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // <state>/store/ holds the store this device keeps, at <network_id>/, and a second one while a migration runs, at
@@ -91,26 +92,43 @@ func (self *osStoreBackend) networkStoresByteCount(networkId Id, inUse []Id) int
 	names, _ := self.networkStoreNames(networkId, inUse)
 	byteCount := int64(0)
 	for _, name := range names {
-		byteCount += self.storeByteCount(name)
+		storeByteCount, _ := self.storeUse(name)
+		byteCount += storeByteCount
 	}
 	return byteCount
 }
 
-// See networkStoresByteCount.
-func (self *osStoreBackend) networkStoreByteCountAt(networkId Id, placeId Id) int64 {
-	return self.storeByteCount(storePlaceName(networkId, placeId))
+// See sidecarEraseBackend.
+func (self *osStoreBackend) networkStoresChangedAt(networkId Id) time.Time {
+	names, _ := self.networkStoreNames(networkId, nil)
+	changedAt := time.Time{}
+	for _, name := range names {
+		if _, storeChangedAt := self.storeUse(name); changedAt.Before(storeChangedAt) {
+			changedAt = storeChangedAt
+		}
+	}
+	return changedAt
 }
 
-func (self *osStoreBackend) storeByteCount(name string) int64 {
-	byteCount := int64(0)
+// See networkStoresByteCount.
+func (self *osStoreBackend) networkStoreByteCountAt(networkId Id, placeId Id) int64 {
+	byteCount, _ := self.storeUse(storePlaceName(networkId, placeId))
+	return byteCount
+}
+
+// What the files of the store in the directory name take, and when one was written last.
+func (self *osStoreBackend) storeUse(name string) (byteCount int64, changedAt time.Time) {
 	filepath.WalkDir(filepath.Join(self.directory, storeTreeName, name), func(_ string, file fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 		if info, err := file.Info(); err == nil && !file.IsDir() {
 			byteCount += info.Size()
+			if changedAt.Before(info.ModTime()) {
+				changedAt = info.ModTime()
+			}
 		}
 		return nil
 	})
-	return byteCount
+	return byteCount, changedAt
 }

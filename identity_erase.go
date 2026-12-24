@@ -32,6 +32,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 )
 
 // The network asked for is not the one this Sidecar holds. Nothing was erased.
@@ -51,6 +52,8 @@ type sidecarEraseBackend interface {
 	// what the files of its stores take, those that can't be read left out
 	networkStoresByteCount(networkId Id, inUse []Id) int64
 	networkStoreByteCountAt(networkId Id, placeId Id) int64
+	// when a file of its stores was written last, zero where there is none
+	networkStoresChangedAt(networkId Id) time.Time
 }
 
 // Erases everything this device keeps of its network, whose account is deleted: BeginNetworkErase, then
