@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -90,14 +91,33 @@ func TestEvsEraseNoteCarriesAStretch(t *testing.T) {
 	if len(plain) != evsErasureNoteHeaderByteCount+len(callerNote) || plain[evsErasureNoteIdByteCount] != 1 {
 		t.Fatalf("a note without a stretch: %x", plain)
 	}
-	plain[evsErasureNoteIdByteCount] = 4
-	if _, _, _, err := ParseEvsEraseNote(plain); !errors.Is(err, ErrEvsEntryRefused) {
-		t.Fatalf("an unknown flag: %v", err)
-	}
 	reversed := *stretch
 	reversed.newestVersion, reversed.oldestVersion = stretch.oldestVersion, stretch.newestVersion
 	if _, _, _, _, err := parseEvsEraseNote(evsEraseNote(erasureId, false, &reversed, nil)); !errors.Is(err, ErrEvsEntryRefused) {
 		t.Fatalf("a stretch whose oldest version is its newest: %v", err)
+	}
+}
+
+// A note with a flag of a newer version names the missing feature and the repo, whichever flags this version knows stand
+// beside it, and never reads as damage: a member who updated late is told to update, not that the repo was tampered with.
+func TestEvsEraseNoteOfANewerVersionNamesTheMissingFeature(t *testing.T) {
+	repoId := evsTestId("repo")
+	for _, flags := range []byte{4, 4 | evsErasureNoteComplete, 128 | evsErasureNoteStretch | evsErasureNoteComplete} {
+		note := EvsEraseNote(evsTestId("erasure"), false, []byte("what a newer version says"))
+		note[evsErasureNoteIdByteCount] = flags
+		unknown := flags &^ (evsErasureNoteComplete | evsErasureNoteStretch)
+		err := (&EvsErasure{}).openNote(repoId, note)
+		var newer *EvsErasureNoteNewerError
+		if !errors.As(err, &newer) || newer.RepoId != repoId || newer.Flags != unknown || errors.Is(err, ErrEvsEntryRefused) {
+			t.Fatalf("a note with flags %#x: %v", flags, err)
+		}
+		text := err.Error()
+		if !strings.Contains(text, repoId.String()) || !strings.Contains(text, fmt.Sprintf("erasure note flag 0x%02x", unknown)) || !strings.Contains(text, "update ur") {
+			t.Fatalf("a note with flags %#x says %q", flags, text)
+		}
+		if _, _, _, err := ParseEvsEraseNote(note); !errors.As(err, &newer) || strings.Contains(err.Error(), "repo") {
+			t.Fatalf("a note with flags %#x and no repo: %v", flags, err)
+		}
 	}
 }
 

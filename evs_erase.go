@@ -153,8 +153,26 @@ func evsEraseNote(erasureId Id, complete bool, stretch *evsErasedStretch, caller
 	return append(note, callerNote...)
 }
 
-// An ERASE's note opened to its parts. ErrEvsEntryRefused for one short of its id and flags, with another flag, or whose
-// stretch does not parse.
+// A flag this build doesn't know in the note of an ERASE: a newer version wrote it, and what follows the flags can't be
+// told apart here. Nothing is damaged, so it raises no alarm and is never ErrEvsEntryRefused.
+type EvsErasureNoteNewerError struct {
+	// Zero where the note was read apart from its repo.
+	RepoId Id
+	// The flags this build doesn't know.
+	Flags byte
+}
+
+// Which feature is missing, in which repo, and what helps.
+func (self *EvsErasureNoteNewerError) Error() string {
+	where := ""
+	if self.RepoId != (Id{}) {
+		where = fmt.Sprintf(" of repo %s", self.RepoId)
+	}
+	return fmt.Sprintf("evs: an erasure%s uses a feature this version doesn't have (erasure note flag 0x%02x): update ur", where, self.Flags)
+}
+
+// An ERASE's note opened to its parts. An *EvsErasureNoteNewerError for a flag this build doesn't know, ErrEvsEntryRefused
+// for one short of its id and flags, or whose stretch does not parse.
 func ParseEvsEraseNote(note []byte) (erasureId Id, complete bool, callerNote []byte, err error) {
 	erasureId, complete, _, callerNote, err = parseEvsEraseNote(note)
 	return erasureId, complete, callerNote, err
@@ -162,8 +180,11 @@ func ParseEvsEraseNote(note []byte) (erasureId Id, complete bool, callerNote []b
 
 // ParseEvsEraseNote with the note's stretch, nil for none.
 func parseEvsEraseNote(note []byte) (erasureId Id, complete bool, stretch *evsErasedStretch, callerNote []byte, err error) {
-	if len(note) < evsErasureNoteHeaderByteCount || evsErasureNoteComplete|evsErasureNoteStretch < note[evsErasureNoteIdByteCount] {
+	if len(note) < evsErasureNoteHeaderByteCount {
 		return Id{}, false, nil, nil, fmt.Errorf("%w: an ERASE's erasure note of %d bytes", ErrEvsEntryRefused, len(note))
+	}
+	if unknown := note[evsErasureNoteIdByteCount] &^ (evsErasureNoteComplete | evsErasureNoteStretch); unknown != 0 {
+		return Id{}, false, nil, nil, &EvsErasureNoteNewerError{Flags: unknown}
 	}
 	if erasureId, err = IdFromBytes(note[:evsErasureNoteIdByteCount]); err != nil {
 		return Id{}, false, nil, nil, fmt.Errorf("%w: an erasure note's id", ErrEvsEntryRefused)
@@ -370,7 +391,7 @@ func (self *EvsRepo) readErasure(ctx context.Context, head *EvsVerifiedHead, sta
 		return nil, err
 	}
 	erasure.Keys = checked.Erased
-	if erasure.ErasureId, erasure.Complete, erasure.stretch, erasure.Note, err = parseEvsEraseNote(note); err != nil {
+	if err := erasure.openNote(self.repoId, note); err != nil {
 		return nil, err
 	}
 	erasure.Completion = push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_COMPLETION) != 0
@@ -379,6 +400,17 @@ func (self *EvsRepo) readErasure(ctx context.Context, head *EvsVerifiedHead, sta
 		return nil, fmt.Errorf("%w: a completion ERASE whose note says nothing complete", ErrEvsEntryRefused)
 	}
 	return erasure, nil
+}
+
+// Reads the erasure note of an ERASE in repoId into the erasure's fields.
+func (self *EvsErasure) openNote(repoId Id, note []byte) error {
+	var err error
+	self.ErasureId, self.Complete, self.stretch, self.Note, err = parseEvsEraseNote(note)
+	var newer *EvsErasureNoteNewerError
+	if errors.As(err, &newer) {
+		newer.RepoId = repoId
+	}
+	return err
 }
 
 // A committed ERASE's or CLOSURE's push payload, checked against its statement, and the erasure note its sealed
