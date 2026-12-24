@@ -136,10 +136,14 @@ func mailSendAction(args *MailSendArgs, plan *mailSendPlan, settings *MailSendSe
 	io.WriteString(bodyHash, args.Subject)
 	io.WriteString(bodyHash, "\r\n")
 	io.WriteString(bodyHash, args.Text)
+	bodySha256 := bodyHash.Sum(nil)
+	if 0 < len(args.Files) {
+		bodySha256 = mailSendFilesDigest(args.Subject, args.Text, args.Files)
+	}
 	return NewCanonicalAction(&protocol.CanonicalAction{
 		Kind:       uint32(SidecarActionMail),
 		Recipients: slices.Clone(plan.recipients),
-		BodySha256: bodyHash.Sum(nil),
+		BodySha256: bodySha256,
 		Preview:    mailSendPreview(args, settings.PreviewMaxByteCount),
 		Alias:      plan.fromAddress,
 	})
@@ -173,10 +177,10 @@ func (self *MailClient) mailSubmitAction(message BlobSource, plan *mailSendPlan)
 	})
 }
 
-// What an approver sees of the message: its subject, a blank line and its text, cut at a rune within maxByteCount
+// What an approver sees of the message: its subject, its files' line where it has any, a blank line and its text, cut at a rune within maxByteCount
 // bytes and then ending with mailSendPreviewCutMark where the mark fits.
 func mailSendPreview(args *MailSendArgs, maxByteCount int) string {
-	preview := "Subject: " + args.Subject + "\n\n" + args.Text
+	preview := "Subject: " + args.Subject + "\n" + mailSendPreviewFiles(args.Files) + "\n" + args.Text
 	if len(preview) <= maxByteCount {
 		return preview
 	}

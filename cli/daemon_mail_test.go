@@ -14,7 +14,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -446,6 +448,70 @@ type testUrMailInboxClient struct {
 	preferences       map[string]*sidecar.MailInboxPreference
 	preferenceReads   int
 	preferenceUpdates []*sidecar.MailInboxPreferenceUpdate
+	// what CheckMessage answers: the message is gone
+	goneErr error
+	// what is kept, and what the next keep answers
+	drafts   []*sidecar.MailDraft
+	draftErr error
+	// each file attached, by its draft, its name and its bytes
+	files     map[sidecar.Id]string
+	attachErr error
+	found     []*sidecar.MailFindArgs
+}
+
+func (self *testUrMailInboxClient) Find(ctx context.Context, args *sidecar.MailFindArgs) (*sidecar.MailFindResult, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.found = append(self.found, args)
+	return &sidecar.MailFindResult{Hits: []*sidecar.MailFindHit{{Id: "202612/a", Subject: args.Text}}, Limited: true, Kept: true}, nil
+}
+
+func (self *testUrMailInboxClient) AttachDraftFile(ctx context.Context, draftId sidecar.Id, name string, source io.Reader) (*sidecar.MailDraftFile, error) {
+	if self.attachErr != nil {
+		return nil, self.attachErr
+	}
+	data, err := io.ReadAll(source)
+	if err != nil {
+		return nil, err
+	}
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	file := &sidecar.MailDraftFile{Id: sidecar.NewId(), Name: name, Type: "text/plain", ByteCount: int64(len(data))}
+	if self.files == nil {
+		self.files = map[sidecar.Id]string{}
+	}
+	self.files[file.Id] = draftId.String() + " " + name + " " + string(data)
+	return file, nil
+}
+
+func (self *testUrMailInboxClient) DetachDraftFile(ctx context.Context, draftId sidecar.Id, fileId sidecar.Id) error {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	delete(self.files, fileId)
+	return nil
+}
+
+func (self *testUrMailInboxClient) Drafts(ctx context.Context) ([]*sidecar.MailDraft, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	return slices.Clone(self.drafts), nil
+}
+
+func (self *testUrMailInboxClient) KeepDraft(ctx context.Context, draft *sidecar.MailDraft) error {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	if self.draftErr != nil {
+		return self.draftErr
+	}
+	self.drafts = append(slices.DeleteFunc(self.drafts, func(held *sidecar.MailDraft) bool { return held.Id == draft.Id }), draft)
+	return nil
+}
+
+func (self *testUrMailInboxClient) DropDraft(ctx context.Context, id sidecar.Id) error {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.drafts = slices.DeleteFunc(self.drafts, func(held *sidecar.MailDraft) bool { return held.Id == id })
+	return nil
 }
 
 func (self *testUrMailInboxClient) ListSelected(ctx context.Context, selection *sidecar.MailInboxSelect, args *sidecar.MailListArgs) (*sidecar.MailInboxPage, error) {
@@ -461,6 +527,47 @@ func (self *testUrMailInboxClient) ReadMessage(ctx context.Context, ref sidecar.
 	defer self.inboxLock.Unlock()
 	self.reads = append(self.reads, ref)
 	return self.read, nil
+}
+
+func (self *testUrMailInboxClient) ReadSent(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailSentMessage, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.reads = append(self.reads, ref)
+	return &sidecar.MailSentMessage{Html: true, Trust: sidecar.MailTrust(self.read.Trust), Blocks: []*sidecar.MailSentBlock{
+		{Kind: sidecar.MailSentBlockParagraph, Spans: []*sidecar.MailSentSpan{{Text: "a synthetic block"}}},
+	}}, nil
+}
+
+func (self *testUrMailInboxClient) ReadSentPicture(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailSentImage, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.reads = append(self.reads, ref)
+	return &sidecar.MailSentImage{Type: "image/png", Width: number, Height: 1, Trust: sidecar.MailTrust(self.read.Trust), Data: []byte("a synthetic picture")}, nil
+}
+
+// A file of 2.5 parts, its bytes telling their place.
+func (self *testUrMailInboxClient) OpenFile(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailOpenedFile, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.reads = append(self.reads, ref)
+	data := testUrMailFile()
+	return &sidecar.MailOpenedFile{
+		MailSentFile: sidecar.MailSentFile{Number: number, Name: "lease.pdf", ByteCount: int64(len(data))}, Trust: sidecar.MailTrustUntrusted, Bytes: sidecar.BlobOf(data),
+	}, nil
+}
+
+func (self *testUrMailInboxClient) CheckMessage(ctx context.Context, ref sidecar.MailMessageRef) error {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	return self.goneErr
+}
+
+func testUrMailFile() []byte {
+	data := make([]byte, 5*urMailFilePartByteCount/2)
+	for i := range data {
+		data[i] = byte(i ^ i>>8 ^ i>>16)
+	}
+	return data
 }
 
 func (self *testUrMailInboxClient) Unread(ctx context.Context) (*sidecar.MailInboxUnread, error) {
@@ -590,12 +697,27 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 		t.Fatalf("the read %+v, taints %v, reads %v", read.Message, target.taints, client.reads)
 	}
 
+	// the message as it was sent, and a picture of it, for the person's screen
+	sent, picture := &urMailReadSentReply{}, &urMailReadPictureReply{}
+	if err := control.Call(ctx, urMethodMailReadSent, map[string]any{"network": "acme", "id": outside.Id}, false, sent); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.Call(ctx, urMethodMailReadPicture, map[string]any{"network": "acme", "id": outside.Id, "picture": 7}, false, picture); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent.Message.Blocks) != 1 || sent.Message.Blocks[0].Spans[0].Text != "a synthetic block" || string(picture.Data) != "a synthetic picture" ||
+		picture.Width != 7 || picture.Type != "image/png" || len(target.taints) != 2 {
+		t.Fatalf("as sent %+v, a picture %+v, taints %v", sent.Message, picture, target.taints)
+	}
+
 	// a taint that fails answers nothing of the mail
 	target.taintErr = errors.New("the run store is away")
 	for _, call := range []struct {
 		method string
 		params map[string]any
-	}{{method: urMethodMailList}, {method: urMethodMailRead, params: map[string]any{"id": outside.Id}}} {
+	}{
+		{method: urMethodMailList}, {method: urMethodMailRead, params: map[string]any{"id": outside.Id}},
+	} {
 		raw := json.RawMessage{}
 		if err := control.Call(ctx, call.method, call.params, false, &raw); err == nil || strings.Contains(string(raw), "a synthetic") {
 			t.Errorf("%s with its taint failing answered %s, %v", call.method, raw, err)
@@ -608,7 +730,7 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 			t.Errorf("a list of %v answered", params)
 		}
 	}
-	if err := control.Call(ctx, urMethodMailRead, map[string]any{"id": "not an id"}, false, &json.RawMessage{}); err == nil || len(client.reads) != 2 {
+	if err := control.Call(ctx, urMethodMailRead, map[string]any{"id": "not an id"}, false, &json.RawMessage{}); err == nil || len(client.reads) != 4 {
 		t.Errorf("a read of no id: %v, %d reads", err, len(client.reads))
 	}
 }
@@ -640,6 +762,44 @@ func TestUrMailInboxAnswersNoOutsideMailToAnUnknownCaller(t *testing.T) {
 	}
 	if len(target.taints) != 0 {
 		t.Errorf("an unknown caller was tainted by %v", target.pids)
+	}
+}
+
+// What a person is writing, a message as it was sent, its pictures and its files are for the person's screen: a caller under a harness, or one whose
+// process the system did not report, gets none of them, and the mailbox is not read for them.
+func TestUrMailScreenIsNoAgents(t *testing.T) {
+	ref := testUrMailInboxMessage(1, sidecar.MailTrustMember).Id
+	client := &testUrMailInboxClient{}
+	target := &testUrMailInboxTarget{client: client, flagCallerErr: errUrMailFlagsPersonOnly, flagCalls: make(chan testUrMailFlagCall, 8)}
+	asked := 0
+	draftId := sidecar.NewId().String()
+	for _, method := range urMailInboxMethods(target) {
+		fields, screen := map[string]string{
+			urMethodMailReadSent: `,"id":"` + ref + `"`, urMethodMailReadPicture: `,"picture":1,"id":"` + ref + `"`, urMethodMailReadFile: `,"file":1,"id":"` + ref + `"`,
+			urMethodMailDrafts: "", urMethodMailKeepDraft: `,"draft":{"id":"` + draftId + `"}`, urMethodMailDropDraft: `,"id":"` + draftId + `"`,
+			urMethodMailAttachFile: `,"draft_id":"` + draftId + `","upload":"` + draftId + `","name":"a","last":true`,
+			urMethodMailFind:       `,"text":"a"`,
+			urMethodMailDetachFile: `,"draft_id":"` + draftId + `","file":"` + draftId + `"`,
+		}[method.Name]
+		if !screen {
+			continue
+		}
+		asked += 1
+		params := json.RawMessage(`{"network":"acme"` + fields + `}`)
+		call := &sidecar.DaemonCall{Params: params, Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}}
+		if reply, err := method.Handler(t.Context(), call); reply != nil || !errors.Is(err, errUrMailScreenPersonOnly) || len(target.flagCalls) != 0 {
+			t.Errorf("%s to a caller nobody can name: %v, %v", method.Name, reply, err)
+		}
+		call.Hello.PeerPid = int64(os.Getpid())
+		if reply, err := method.Handler(t.Context(), call); reply != nil || !errors.Is(err, errUrMailFlagsPersonOnly) || len(target.flagCalls) != 1 {
+			t.Errorf("%s under a harness: %v, %v", method.Name, reply, err)
+		}
+		if checked := <-target.flagCalls; checked.network != "acme" || checked.pid != os.Getpid() {
+			t.Errorf("%s asked after %+v", method.Name, checked)
+		}
+	}
+	if asked != 9 || len(client.reads) != 0 || len(client.drafts) != 0 {
+		t.Errorf("%d methods, %d reads, %d drafts", asked, len(client.reads), len(client.drafts))
 	}
 }
 

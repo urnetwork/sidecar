@@ -61,6 +61,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -130,6 +131,8 @@ type MailSendSettings struct {
 	MessageMaxByteCount int
 	// The most bytes of the Message-ID a reply names: 256, the bound ingest's walk keeps an id to (MailParsed).
 	MessageIdMaxByteCount int
+	// The most ids of a thread a reply's References names before the one replied to: 20.
+	ReferenceMaxCount int
 	// The most bytes of the preview a send's mail_send action shows an approver (mail_send_gate.go): the canonical
 	// action's own bound, CanonicalActionSettings.PreviewMaxByteCount (§16.8's 2 KiB). A larger value builds an
 	// action NewCanonicalAction refuses, so the send is refused rather than its preview cut short.
@@ -153,15 +156,24 @@ func DefaultMailSendSettings() *MailSendSettings {
 		TextMaxByteCount:       8 * 1024 * 1024,
 		MessageMaxByteCount:    50 * 1024 * 1024,
 		MessageIdMaxByteCount:  256,
+		ReferenceMaxCount:      20,
 		PreviewMaxByteCount:    DefaultCanonicalActionSettings().PreviewMaxByteCount,
 		CheckpointMaxByteCount: 1024 * 1024,
 	}
 }
 
+// Whether a header can name messageId, given without its brackets.
+func (self *MailSendSettings) messageIdValid(messageId string) bool {
+	return len(messageId) <= self.MessageIdMaxByteCount && strings.Contains(messageId, "@") && !strings.ContainsAny(messageId, "<>") &&
+		utf8.ValidString(messageId) && !strings.ContainsFunc(messageId, func(character rune) bool {
+		return character <= ' ' || !unicode.IsPrint(character)
+	})
+}
+
 // Whether every value is in range.
 func (self *MailSendSettings) valid() bool {
 	return self != nil && 0 < self.RecipientMaxCount && 0 < self.AddressMaxByteCount && 0 < self.SubjectMaxByteCount &&
-		0 < self.TextMaxByteCount && 0 < self.MessageMaxByteCount && 0 < self.MessageIdMaxByteCount && 0 < self.PreviewMaxByteCount &&
+		0 < self.TextMaxByteCount && 0 < self.MessageMaxByteCount && 0 < self.MessageIdMaxByteCount && 0 < self.ReferenceMaxCount && 0 < self.PreviewMaxByteCount &&
 		0 < self.CheckpointMaxByteCount
 }
 
@@ -178,6 +190,14 @@ type MailSendArgs struct {
 	Text    string
 	// The Message-ID replied to, without its brackets, which In-Reply-To and References name; empty for none.
 	InReplyTo string
+	// A reply's thread before InReplyTo, oldest first, each a Message-ID without its brackets, at most
+	// MailSendSettings.ReferenceMaxCount: References names them and then InReplyTo, so a reader that finds a thread by
+	// its first id finds this one. A caller with more keeps the first and the last (RFC 5322 section 3.6.4).
+	References []string
+	// The files it goes out with, each attached to the draft DraftId on this device (AttachDraftFile); none for a
+	// message without files. A harness's send, and a paired device's, takes none.
+	DraftId Id
+	Files   []*MailDraftFile
 	// What the outward action carries to the gate (I-8) when the send needs one: the run and agent a decision binds,
 	// nil for a person's own command or a host's submission, which are no run and so untainted (§16.6's spend step
 	// 1), the agent's words and a decision in hand.
@@ -338,9 +358,13 @@ func (self *MailClient) planSendDraft(ctx context.Context, args *MailSendArgs, b
 		settings.TextMaxByteCount < len(args.Text) || !utf8.ValidString(args.Text) {
 		return nil, fmt.Errorf("%w: a subject or text out of shape", ErrMailSendInvalid)
 	}
-	if args.InReplyTo != "" && (settings.MessageIdMaxByteCount < len(args.InReplyTo) || strings.ContainsAny(args.InReplyTo, "<>\r\n \t") ||
-		!strings.Contains(args.InReplyTo, "@") || !utf8.ValidString(args.InReplyTo)) {
+	if args.InReplyTo != "" && !settings.messageIdValid(args.InReplyTo) || args.InReplyTo == "" && 0 < len(args.References) ||
+		settings.ReferenceMaxCount < len(args.References) ||
+		slices.ContainsFunc(args.References, func(messageId string) bool { return !settings.messageIdValid(messageId) }) {
 		return nil, fmt.Errorf("%w: a reply's id out of shape", ErrMailSendInvalid)
+	}
+	if !self.draftSettings().filesValid(args.DraftId, args.Files) {
+		return nil, fmt.Errorf("%w: files out of shape", ErrMailSendInvalid)
 	}
 	return self.planSendFrom(ctx, args.From, burnerLabel, args.To, args.Cc, args.Bcc)
 }
@@ -957,22 +981,26 @@ func (self *mailSendContent) message(client *MailClient, plan *mailSendPlan, mes
 		return nil, nil
 	}
 	return writeBlob(client.store, budget, func(writer *BlobWriter) error {
-		return mailSendWriteMessage(writer, self.draft, plan.row, plan.fromAddress, messageId, now)
+		return mailSendWriteMessage(writer, self.draft, plan.row, plan.fromAddress, messageId, now, func(file *MailDraftFile) (io.ReadCloser, error) {
+			return client.store.Open(mailDraftFileName(self.draft.DraftId, file.Id))
+		})
 	})
 }
 
 // A draft's message with its send's Message-ID, and the same To and Cc addresses the planner used for delivery.
 func mailSendBuildMessageWithId(args *MailSendArgs, row NetworkLabelRow, fromAddress string, messageId string, now time.Time) ([]byte, error) {
 	message := &bytes.Buffer{}
-	if err := mailSendWriteMessage(message, args, row, fromAddress, messageId, now); err != nil {
+	if err := mailSendWriteMessage(message, args, row, fromAddress, messageId, now, nil); err != nil {
 		return nil, err
 	}
 	return message.Bytes(), nil
 }
 
 // mailSendBuildMessageWithId written to out as it is made: the header, then the text quoted-printable as it is read,
-// its line ends made CRLF on the way, so neither the text again nor the message is held whole (owner decision 815).
-func mailSendWriteMessage(out io.Writer, args *MailSendArgs, row NetworkLabelRow, fromAddress string, messageId string, now time.Time) error {
+// its line ends made CRLF on the way, so neither the text again nor the message is held whole (owner decision 815). Its
+// files, each of which open opens, are parts after the text's.
+func mailSendWriteMessage(out io.Writer, args *MailSendArgs, row NetworkLabelRow, fromAddress string, messageId string, now time.Time,
+	open func(file *MailDraftFile) (io.ReadCloser, error)) error {
 	headerAddresses := func(addresses []string) []string {
 		distinct := []string{}
 		for _, address := range addresses {
@@ -1003,9 +1031,19 @@ func mailSendWriteMessage(out io.Writer, args *MailSendArgs, row NetworkLabelRow
 	header("Message-ID", "<"+messageId+">")
 	if args.InReplyTo != "" {
 		header("In-Reply-To", "<"+args.InReplyTo+">")
-		header("References", "<"+args.InReplyTo+">")
+		references := make([]string, 0, len(args.References)+1)
+		for _, messageId := range append(slices.Clone(args.References), args.InReplyTo) {
+			references = append(references, "<"+messageId+">")
+		}
+		// an id a line, each under RFC 5322's 998 bytes
+		header("References", strings.Join(references, "\r\n "))
 	}
 	header("MIME-Version", "1.0")
+	boundary := ""
+	if 0 < len(args.Files) {
+		boundary = mailSendBoundary(messageId)
+		message.WriteString(mailSendMultipartHeader(boundary))
+	}
 	header("Content-Type", "text/plain; charset=utf-8")
 	header("Content-Transfer-Encoding", "quoted-printable")
 	message.WriteString("\r\n")
@@ -1055,6 +1093,9 @@ func mailSendWriteMessage(out io.Writer, args *MailSendArgs, row NetworkLabelRow
 		if _, err := out.Write([]byte("\r\n")); err != nil {
 			return err
 		}
+	}
+	if boundary != "" {
+		return mailSendWriteFiles(out, boundary, args.Files, open)
 	}
 	return nil
 }

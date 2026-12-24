@@ -31,6 +31,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // The methods.
@@ -42,6 +43,10 @@ const (
 	// A remote-mode app's SidecarMail.Send.
 	DaemonMethodMailSend = "mail.send"
 )
+
+// The longest one mail.send with files takes: 20 min, all that a message takes (MailSendSettings.MessageMaxByteCount)
+// over a line of about 350 kbit/s.
+const daemonMailSendFilesTimeout = 20 * time.Minute
 
 // mail.check_send's and mail.send's params: a draft's fields, as MailSendArgs holds them, and the call's network.
 type DaemonMailDraftParams struct {
@@ -56,6 +61,12 @@ type DaemonMailDraftParams struct {
 	// The subject and the plain-text body, UTF-8.
 	Subject string `json:"subject,omitempty"`
 	Text    string `json:"text,omitempty"`
+	// A reply's thread (MailSendArgs.InReplyTo, References).
+	InReplyTo  string   `json:"in_reply_to,omitempty"`
+	References []string `json:"references,omitempty"`
+	// Its files, each attached to the draft draft_id (MailSendArgs.Files).
+	DraftId *Id              `json:"draft_id,omitempty"`
+	Files   []*MailDraftFile `json:"files,omitempty"`
 }
 
 // The draft as MailSendArgs, ErrMailSendInvalid where it names no From or no recipient: the rest of its shape is the
@@ -64,7 +75,14 @@ func (self *DaemonMailDraftParams) sendArgs() (*MailSendArgs, error) {
 	if self.From == "" || len(self.To)+len(self.Cc)+len(self.Bcc) == 0 {
 		return nil, fmt.Errorf("%w: a message needs a From and a recipient", ErrMailSendInvalid)
 	}
-	return &MailSendArgs{From: self.From, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text}, nil
+	draftId := Id{}
+	if self.DraftId != nil {
+		draftId = *self.DraftId
+	}
+	return &MailSendArgs{
+		From: self.From, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text,
+		InReplyTo: self.InReplyTo, References: self.References, DraftId: draftId, Files: self.Files,
+	}, nil
 }
 
 // mail.send_result's params.
@@ -261,6 +279,13 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 				args, err := draftOf(call)
 				if err != nil {
 					return nil, err
+				}
+				if 0 < len(args.Files) {
+					// its files take as long as the line does, which the request's own bound is not for
+					defer daemonPersonWait(ctx)()
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, daemonMailSendFilesTimeout)
+					defer cancel()
 				}
 				result, err := sendOf(ctx, call.Sidecar, args)
 				var pending *ApprovalPendingError
