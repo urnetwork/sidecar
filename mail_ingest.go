@@ -280,7 +280,7 @@ func (self *MailIngestAclAuthority) MaySendAs(ctx context.Context, signerSidecar
 	}
 	may := func(mailboxRepoId Id) bool {
 		return self.Engine.AllowAlias(AclSidecarSubject(signerSidecarId), protocol.AclAction_ACL_ACTION_SEND,
-			recipient.LocalPart, mailboxRepoId, clockOrReal(self.Clock).Now()).Allowed
+			AclMailAddress{Alias: recipient.LocalPart, MailboxRepoId: mailboxRepoId, InScope: recipient.Zone.Scope != ""}, clockOrReal(self.Clock).Now()).Allowed
 	}
 	if may(Id{}) {
 		return true, nil

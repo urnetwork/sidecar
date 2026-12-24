@@ -186,20 +186,128 @@ func TestAclMailOwnAddressesAreTheMembersAlone(t *testing.T) {
 			for _, action := range []protocol.AclAction{protocol.AclAction_ACL_ACTION_SEND, protocol.AclAction_ACL_ACTION_LISTEN} {
 				// an address may be called what a colleague is called: where it leads decides
 				for _, alias := range []string{"dana", "amir", "autogroup"} {
-					decision := engine.AllowAlias(AclSidecarSubject(address.device), action, alias, address.mailbox, aclTestNow)
+					decision := engine.AllowAlias(AclSidecarSubject(address.device), action, AclMailAddress{Alias: alias, MailboxRepoId: address.mailbox}, aclTestNow)
 					if decision.Allowed != (c.own && address.own) {
 						t.Errorf("%s: %s, %s as %s: %+v", c.name, address.name, action, alias, decision)
 					}
 				}
 			}
-			if honored := engine.HonorsMailcfgRecord(address.device, "dana", address.mailbox, aclTestNow); honored != (c.own && address.own) {
+			if honored := engine.HonorsMailcfgRecord(address.device, AclMailAddress{Alias: "dana", MailboxRepoId: address.mailbox}, aclTestNow); honored != (c.own && address.own) {
 				t.Errorf("%s: a record %s by its maker is honored %t", c.name, address.name, honored)
 			}
-			if decision := engine.AllowAlias(AclSidecarSubject(address.device), protocol.AclAction_ACL_ACTION_DIAL, "dana", address.mailbox, aclTestNow); decision.Allowed {
+			if decision := engine.AllowAlias(AclSidecarSubject(address.device), protocol.AclAction_ACL_ACTION_DIAL, AclMailAddress{Alias: "dana", MailboxRepoId: address.mailbox}, aclTestNow); decision.Allowed {
 				t.Errorf("%s: %s dialed", c.name, address.name)
 			}
 		}
 	}
+}
+
+// The names §15.8 reserves are no member's own under mail:autogroup:self, wherever a record leads them (owner decision
+// 1223): admin's are an Owner's or Admin's, or in a Team scope its member's, and the others nobody's. A document that
+// names one for somebody still gives it to them.
+func TestAclMailAdminNamesAreAnOwnersOrAdmins(t *testing.T) {
+	adminNames := []string{"admin", "postmaster", "abuse", "administrator", "webmaster", "hostmaster"}
+	for _, c := range []struct {
+		name   string
+		policy string
+		// whom a rule of the document names admin for
+		named string
+	}{
+		{name: "the implicit document"},
+		{name: "Team's starting document", policy: string(AclTeamStartDocument())},
+		{name: "a document that names admin for dana", named: "dana@team.example", policy: `{ "grants": [
+			{ "src": ["autogroup:member"], "dst": ["mail:autogroup:self"], "allow": ["send", "listen"] },
+			{ "src": ["dana@team.example"], "dst": ["mail:admin"], "allow": ["send", "listen"] },
+		] }`},
+	} {
+		world := newAclCompileWorld("admin's names")
+		world.tag("sidecar")
+		type person struct {
+			email   string
+			device  Id
+			mailbox Id
+			admin   bool
+		}
+		people := []*person{}
+		for _, one := range []struct {
+			email string
+			role  bridge.MemberRole
+			admin bool
+		}{
+			{email: "olga@team.example", role: bridge.MemberRole_MEMBER_ROLE_OWNER, admin: true},
+			{email: "amir@team.example", role: bridge.MemberRole_MEMBER_ROLE_ADMIN, admin: true},
+			{email: "dana@team.example", role: bridge.MemberRole_MEMBER_ROLE_MEMBER},
+			{email: "uma@team.example", role: bridge.MemberRole_MEMBER_ROLE_AUDITOR},
+		} {
+			memberId := world.member(one.email, one.role)
+			people = append(people, &person{
+				email: one.email, device: world.device(one.email+" laptop", memberId),
+				mailbox: world.repo(one.email+" mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, memberId), admin: one.admin,
+			})
+		}
+		if c.policy != "" {
+			world.setPolicy(t, c.policy)
+		}
+		engine := testAclMailEngine(t, world, people[0].device)
+		for _, person := range people {
+			// a colleague's mailbox: whose device asks decides, not only whose mailbox it is
+			colleague := people[0].mailbox
+			if person == people[0] {
+				colleague = people[1].mailbox
+			}
+			allowed := func(address AclMailAddress) bool {
+				t.Helper()
+				subject := AclSidecarSubject(person.device)
+				listen := engine.AllowAlias(subject, protocol.AclAction_ACL_ACTION_LISTEN, address, aclTestNow).Allowed
+				send := engine.AllowAlias(subject, protocol.AclAction_ACL_ACTION_SEND, address, aclTestNow).Allowed
+				if honored := engine.HonorsMailcfgRecord(person.device, address, aclTestNow); honored != listen || send != listen {
+					t.Errorf("%s: %s, %+v: listen %t, send %t, a record honored %t", c.name, person.email, address, listen, send, honored)
+				}
+				return listen
+			}
+			for _, alias := range adminNames {
+				named := c.named == person.email && alias == "admin"
+				if got := allowed(AclMailAddress{Alias: alias, MailboxRepoId: person.mailbox}); got != (person.admin || named) {
+					t.Errorf("%s: %s holds %s in the network's zone: %t", c.name, person.email, alias, got)
+				}
+				if !allowed(AclMailAddress{Alias: alias, MailboxRepoId: person.mailbox, InScope: true}) {
+					t.Errorf("%s: %s doesn't hold %s in their own scope", c.name, person.email, alias)
+				}
+				for _, inScope := range []bool{false, true} {
+					if got := allowed(AclMailAddress{Alias: alias, MailboxRepoId: colleague, InScope: inScope}); got != named {
+						t.Errorf("%s: %s holds a colleague's %s, in a scope %t: %t", c.name, person.email, alias, inScope, got)
+					}
+				}
+			}
+			for _, alias := range []string{"mailer-daemon", "bounces", "r-", "r-k5mzq7x2"} {
+				for _, inScope := range []bool{false, true} {
+					if allowed(AclMailAddress{Alias: alias, MailboxRepoId: person.mailbox, InScope: inScope}) {
+						t.Errorf("%s: %s holds %s, in a scope %t", c.name, person.email, alias, inScope)
+					}
+				}
+			}
+			// a burner's label, a custom domain's bounce and a name that only looks like one of admin's
+			for _, alias := range []string{"otter-4821", "bounces+k5mzq7x2", "admins", "web-master"} {
+				if !allowed(AclMailAddress{Alias: alias, MailboxRepoId: person.mailbox}) {
+					t.Errorf("%s: %s doesn't hold %s", c.name, person.email, alias)
+				}
+			}
+		}
+	}
+}
+
+// self's engine over world as it stands, the device's own alias detail installed.
+func testAclMailEngine(t *testing.T, world *aclCompileWorld, self Id) *AclEngine {
+	t.Helper()
+	local, err := CompileAclLocal(world.input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(self, nil, nil, nil)
+	if err := engine.Install(world.state(t), local); err != nil {
+		t.Fatal(err)
+	}
+	return engine
 }
 
 // Sending as an address of the network asks where it leads only once no rule names it, and a lookup that fails is no
@@ -296,17 +404,17 @@ func TestAclMailAliasesStayOnTheDevice(t *testing.T) {
 		{subject: agent, action: send, alias: "ops-alerts", allowed: false},
 	}
 	for i, c := range cases {
-		if decision := engine.AllowAlias(AclSidecarSubject(c.subject), c.action, c.alias, Id{}, aclTestNow); decision.Allowed != c.allowed {
+		if decision := engine.AllowAlias(AclSidecarSubject(c.subject), c.action, AclMailAddress{Alias: c.alias}, aclTestNow); decision.Allowed != c.allowed {
 			t.Errorf("case %d (%s): allowed %t (%s)", i, c.alias, decision.Allowed, decision.Reason)
 		}
 	}
-	if !engine.HonorsMailcfgRecord(creator, "ops-alerts", Id{}, aclTestNow) {
+	if !engine.HonorsMailcfgRecord(creator, AclMailAddress{Alias: "ops-alerts"}, aclTestNow) {
 		t.Error("a creator holding the listen grant is not honored")
 	}
-	if engine.HonorsMailcfgRecord(agent, "ops-alerts", Id{}, aclTestNow) {
+	if engine.HonorsMailcfgRecord(agent, AclMailAddress{Alias: "ops-alerts"}, aclTestNow) {
 		t.Error("a mailcfg record from a creator without the grant was honored")
 	}
-	if engine.HonorsMailcfgRecord(creator, "sales", Id{}, aclTestNow) {
+	if engine.HonorsMailcfgRecord(creator, AclMailAddress{Alias: "sales"}, aclTestNow) {
 		t.Error("a record for an alias outside the creator's grant was honored")
 	}
 

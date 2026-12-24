@@ -353,8 +353,8 @@ func aclDestinationRepoKindName(kind protocol.RepoKind) string {
 	return ""
 }
 
-// mail:autogroup:self: each address that leads to the subject's own member's mailbox, whatever it is called. No alias
-// holds a colon, so no name or glob is ever read as it. The devices judge it (AclEngine.AllowAlias): rows say mail_send
+// mail:autogroup:self: each address that leads to the subject's own member's mailbox, whatever it is called but for the
+// names §15.8 reserves (AclState.ownsMailAddress). No alias holds a colon, so no name or glob is ever read as it. The devices judge it (AclEngine.AllowAlias): rows say mail_send
 // alone, as for every alias.
 const aclMailOwnName = "autogroup:self"
 

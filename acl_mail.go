@@ -137,8 +137,8 @@ func (self *AclGateView) MaySendMailWithScopes(networkId Id, subject AclSubject,
 }
 
 // Whether a receiver honors a mailcfg record its creator signed for an alias (§15.10): only while policy grants the
-// creator mail:<alias>#listen, judged at each read on the installed state, so a record outlives no grant. mailboxRepoId
-// is the mailbox the record names.
-func (self *AclEngine) HonorsMailcfgRecord(creatorSidecarId Id, alias string, mailboxRepoId Id, now time.Time) bool {
-	return self.AllowAlias(AclSidecarSubject(creatorSidecarId), protocol.AclAction_ACL_ACTION_LISTEN, alias, mailboxRepoId, now).Allowed
+// creator mail:<alias>#listen, judged at each read on the installed state, so a record outlives no grant.
+// address.MailboxRepoId is the mailbox the record names.
+func (self *AclEngine) HonorsMailcfgRecord(creatorSidecarId Id, address AclMailAddress, now time.Time) bool {
+	return self.AllowAlias(AclSidecarSubject(creatorSidecarId), protocol.AclAction_ACL_ACTION_LISTEN, address, now).Allowed
 }

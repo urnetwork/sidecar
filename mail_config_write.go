@@ -307,7 +307,7 @@ func (self *MailConfig) CreateAddress(ctx context.Context, args *MailCreateAddre
 	if err := self.store.Writable(ctx); err != nil {
 		return nil, err
 	}
-	if self.authority == nil || !self.authority.HonorsRecord(self.sidecarId, name.alias, mailboxRepoId, self.clock.Now()) {
+	if !self.honors(self.sidecarId, name.alias, mailboxRepoId, self.clock.Now()) {
 		return nil, ErrMailConfigNoGrant
 	}
 	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: localPart, AliasGroup: args.Group}
@@ -513,7 +513,7 @@ func (self *mailConfigCreateBurnerEffect) Run(ctx context.Context, effectKey []b
 	}
 	refusal := fmt.Errorf("%w: no label", ErrMailConfigAddressTaken)
 	for _, name := range names {
-		if config.authority == nil || !config.authority.HonorsRecord(config.sidecarId, name.alias, mailboxRepoId, config.clock.Now()) {
+		if !config.honors(config.sidecarId, name.alias, mailboxRepoId, config.clock.Now()) {
 			refusal = ErrMailConfigNoGrant
 			continue
 		}

@@ -137,9 +137,9 @@ func DefaultMailConfigSettings() *MailConfigSettings {
 // What MailConfig asks of §8's policy and the access log. Implementations are safe for concurrent use.
 type MailConfigAuthority interface {
 	// Whether policy grants the creator mail:<alias>#listen now (D-ACL-12): for the creator's subject, an untagged
-	// sidecar's member or a tagged one's tags, which outlives the device (reading 15). mailboxRepoId is the mailbox the
-	// record names, which a grant of a member's own addresses is held to (mail:autogroup:self).
-	HonorsRecord(creatorSidecarId Id, alias string, mailboxRepoId Id, now time.Time) bool
+	// sidecar's member or a tagged one's tags, which outlives the device (reading 15). address.MailboxRepoId is the
+	// mailbox the record names, which a grant of a member's own addresses is held to (mail:autogroup:self).
+	HonorsRecord(creatorSidecarId Id, address AclMailAddress, now time.Time) bool
 	// Whether a version signerSidecarId signed may change a record whose mailbox is mailboxRepoId: a consented
 	// device (§8.5) of the member who owns that mailbox, or for a group one of the group repo's admins (reading 15).
 	MayChangeRecord(signerSidecarId Id, mailboxRepoId Id) bool
@@ -156,11 +156,11 @@ type MailConfigAclAuthority struct {
 }
 
 // AclEngine.AllowAlias for the creator's listen.
-func (self *MailConfigAclAuthority) HonorsRecord(creatorSidecarId Id, alias string, mailboxRepoId Id, now time.Time) bool {
+func (self *MailConfigAclAuthority) HonorsRecord(creatorSidecarId Id, address AclMailAddress, now time.Time) bool {
 	if self == nil || self.Engine == nil {
 		return false
 	}
-	return self.Engine.AllowAlias(AclSidecarSubject(creatorSidecarId), protocol.AclAction_ACL_ACTION_LISTEN, alias, mailboxRepoId, now).Allowed
+	return self.Engine.AllowAlias(AclSidecarSubject(creatorSidecarId), protocol.AclAction_ACL_ACTION_LISTEN, address, now).Allowed
 }
 
 // The owner's consented devices for a mailbox, the repo's admins for a group's general repo, nobody for any other
@@ -605,6 +605,11 @@ func (self *MailConfig) zone() (MailZone, NetworkLabelRow, error) {
 		return MailZone{}, NetworkLabelRow{}, ErrMailConfigNoZone
 	}
 	return MailZone{Root: row.Root, Net: row.Label, Scope: self.scope}, row, nil
+}
+
+// Whether policy grants creatorSidecarId the listen on a record of this mailcfg now: alias leading to mailboxRepoId.
+func (self *MailConfig) honors(creatorSidecarId Id, alias string, mailboxRepoId Id, now time.Time) bool {
+	return self.authority != nil && self.authority.HonorsRecord(creatorSidecarId, AclMailAddress{Alias: alias, MailboxRepoId: mailboxRepoId, InScope: self.scope != ""}, now)
 }
 
 // Raises alarm once for its path, version and reason: to the handler, else to the log as a count of one, with ids
