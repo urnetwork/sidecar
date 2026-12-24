@@ -3804,8 +3804,8 @@ between   a device takes the hosted store with the first repo that moved, and th
           is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
-          HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, and shows the last
-          answer meanwhile. Done ends the asking and every call to the old holder, and stays shown until the app closes
+          HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
+          looks (§9.9), and shows the last answer meanwhile, the one from before it went over included. Done ends the asking and every call to the old holder, and stays shown until the app closes
 over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its clients took the hosted store: it closes
           its store to the network's devices, stops listening as the network's store and listens on evs/store under
           the mark moved. There it answers an admitted Owner's device, judged by the log that went on, with the
