@@ -26,14 +26,14 @@ func mailFilesValid(files []*MailSentFile, maxCount int) bool {
 	return true
 }
 
-// The name safe to save under, and what the name alone says of running code.
+// The name safe to save under, and what the name and the content's type say of running code: as mailFileJudge does.
 func (self *MailSentFile) makeSafe() {
 	self.Name = mailFileNameOf(self.Name, self.Type)
 	self.Type = mailCleanLine(self.Type, mailIndexAttachmentTypeMaxByteCount)
 	self.Content = mailCleanLine(self.Content, mailIndexAttachmentTypeMaxByteCount)
-	if family := mailFileNameFamily(self.Name); family == mailFileProgram || family == mailFilePage || mailFileContentFamily(self.Content) == mailFileProgram {
-		self.Runs = true
-	}
+	named, content := mailFileNameFamily(self.Name), mailFileContentFamily(self.Content)
+	self.Runs = self.Runs || mailFileRuns(named, content)
+	self.Disagrees = self.Disagrees || !mailFileAgrees(named, content)
 }
 
 // One file of the message with its bytes (MailClient.OpenFile), through the receiver.
@@ -64,6 +64,7 @@ func (self *mailRemoteCall) openFile(ctx context.Context, ref MailMessageRef, nu
 	opened.Name = mailFileNameOf(opened.Name, opened.Type)
 	opened.Type = mailCleanLine(opened.Type, mailIndexAttachmentTypeMaxByteCount)
 	opened.Content, opened.Disagrees, opened.Runs = mailFileJudge(opened.Name, head.data)
+	opened.Trust = opened.Trust.received()
 	opened.Bytes = content
 	return opened, nil
 }

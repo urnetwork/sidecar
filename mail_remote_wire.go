@@ -577,7 +577,7 @@ func (self *mailRemoteReadResult) result(text string) (*MailReadResult, error) {
 		Headers:         self.Headers,
 		Attachments:     self.Attachments,
 		AttachmentCount: self.AttachmentCount,
-		Trust:           self.Trust,
+		Trust:           self.Trust.received(),
 		Label:           self.Label,
 		LabelStatement:  self.LabelStatement,
 	}, nil

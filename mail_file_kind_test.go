@@ -5,6 +5,7 @@ package sidecar
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"strings"
 	"testing"
 	"unicode"
@@ -98,7 +99,16 @@ func TestMailFileJudge(t *testing.T) {
 		{"game.apk", apk, "application/java-archive", false, true},
 		{"photos.zip", apk, "application/java-archive", true, true},
 		{"old.doc", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "application/x-ole-storage", false, false},
-		{"old.xls", page, "text/html", false, false},
+		// a table program opens a page as its own, with all it asks for
+		{"old.xls", page, "text/html", false, true},
+		// a name that says nothing, whose content a system goes by
+		{"invoice", page, "text/html", false, true},
+		{"invoice.x1", page, "text/html", false, true},
+		{"invoice", "<svg onload='x()'>", "image/svg+xml", false, true},
+		{"invoice", "<?xml version=\"1.0\"?>\n<html xmlns=\"http://www.w3.org/1999/xhtml\"><script>x()</script>", "text/html", false, true},
+		{"invoice", "\xff\xfe<\x00h\x00t\x00m\x00l\x00>\x00", "text/html", false, true},
+		{"invoice", "hello", "text/plain", false, false},
+		{"notes.md", "about <html> and <svg>", "text/html", false, false},
 		{"data", "\x01\x02\x03\x04", "", false, false},
 		{"lease.pdf", "\x01\x02\x03\x04", "", false, false},
 		{"empty.pdf", "", "", false, false},
@@ -111,14 +121,69 @@ func TestMailFileJudge(t *testing.T) {
 	}
 }
 
-// Whatever a stranger sends, a name can be saved under and a judgment ends.
+// What a system opens as a program, a console, a connection or a folder elsewhere is offered to be saved, never opened,
+// whatever is in it.
+func TestMailFileEndingsThatRun(t *testing.T) {
+	for ending := range strings.FieldsSeq("exe msc one onepkg rdp library-ms search-ms searchconnector-ms settingcontent-ms diagcab diagcfg application " +
+		"appref-ms theme themepack iqy slk vb ps1xml gadget wim lnk url hta docm iso HTML SVG") {
+		name := mailFileNameOf("invoice."+ending, "")
+		if _, _, runs := mailFileJudge(name, []byte("hello")); !runs || name != "invoice."+ending {
+			t.Errorf("%s is no program", name)
+		}
+	}
+	for ending := range strings.FieldsSeq("pdf docx xlsx txt csv jpg zip ics") {
+		if _, _, runs := mailFileJudge("invoice."+ending, []byte("hello")); runs {
+			t.Errorf("%s is a program", ending)
+		}
+	}
+}
+
+// A file goes out as the type its bytes say, or its ending's where they say no more than its family.
+func TestMailDraftFileType(t *testing.T) {
+	const ole = "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+	docx := testMailFileZip(t, "[Content_Types].xml=<a/>", "word/document.xml=<a/>")
+	for _, c := range []struct{ name, head, want string }{
+		{"lease.pdf", "%PDF-1.7", "application/pdf"},
+		{"photo.jpg", "\x89PNG\r\n\x1a\n", "image/png"},
+		{"notes.txt", "hello", "text/plain"},
+		{"table.CSV", "a,b", "text/csv"},
+		{"notes", "hello", "text/plain"},
+		{"notes.txt", "<html><b>hi", "text/plain"},
+		{"notes.tex", "about <html>", "text/plain"},
+		{"page.html", "<html><b>hi", "text/html"},
+		{"feed.xml", "<?xml version='1.0'?><a/>", "application/xml"},
+		{"letter.docx", docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+		{"letter", docx, "application/octet-stream"},
+		{"old.doc", ole, "application/msword"},
+		{"photo.jpg", ole, "application/octet-stream"},
+		{"lease.pdf", "hello", "text/plain"},
+		{"photos.zip", testMailFileZip(t, "a=a"), "application/zip"},
+		{"empty.pdf", "", "application/pdf"},
+		{"data.x1", "\x01\x02", "application/octet-stream"},
+		{"mail.eml", "From: Ada <ada@sender.example>\r\n\r\nhi", "application/octet-stream"},
+	} {
+		if got := mailDraftFileType(c.name, []byte(c.head)); got != c.want {
+			t.Errorf("%s of %.12q goes out as %q, not %q", c.name, c.head, got, c.want)
+		}
+	}
+	for ending, mediaType := range mailFileEndingType {
+		if !mailDraftFileTypeValid(mediaType) {
+			t.Errorf("%s goes out as %q", ending, mediaType)
+		}
+	}
+}
+
+// Whatever a stranger sends, a name can be saved under and a judgment ends, and whatever a person attaches has a name and
+// a type a draft takes.
 func FuzzMailFile(f *testing.F) {
 	f.Add("lease.pdf", "application/pdf", []byte("%PDF-1.7"))
 	f.Add("a\u202e.exe", "", []byte(testMailFileZip(f, "mimetype=application/epub+zip", "a=b")))
 	f.Add("CON", "text/html", []byte("PK\x03\x04"))
+	f.Add("con."+strings.Repeat("a", 180)+".eml", "", []byte("hello"))
+	f.Add("aux"+strings.Repeat(".", 250)+"x.searchconnector-ms", "message/rfc822", []byte("<?xml"))
 	f.Fuzz(func(t *testing.T, name string, mediaType string, head []byte) {
 		safe := mailFileNameOf(name, mediaType)
-		if safe == "" || mailFileNameMaxByteCount+1 < len(safe) || !utf8.ValidString(safe) || strings.ContainsAny(safe, `/\<>:"|?*`) ||
+		if safe == "" || mailFileNameMaxByteCount < len(safe) || !utf8.ValidString(safe) || strings.ContainsAny(safe, `/\<>:"|?*`) ||
 			strings.HasPrefix(safe, ".") || strings.HasSuffix(safe, ".") || strings.HasSuffix(safe, " ") ||
 			strings.ContainsFunc(safe, func(character rune) bool { return !unicode.IsPrint(character) }) {
 			t.Fatalf("%q is saved as %q", name, safe)
@@ -126,6 +191,12 @@ func FuzzMailFile(f *testing.F) {
 		if again := mailFileNameOf(safe, mediaType); again != safe {
 			t.Fatalf("%q is saved as %q, then as %q", name, safe, again)
 		}
-		mailFileJudge(safe, head[:min(len(head), mailFileHeadByteCount)])
+		head = head[:min(len(head), mailFileHeadByteCount)]
+		mailFileJudge(safe, head)
+		attached := &MailDraftFile{Id: NewId(), Type: mailDraftFileType(name, head), Sha256: make([]byte, sha256.Size)}
+		attached.Name = mailFileNameOf(name, attached.Type)
+		if !DefaultMailDraftSettings().filesValid(NewId(), []*MailDraftFile{attached}) {
+			t.Fatalf("%q is attached as %q of %q, which no draft takes", name, attached.Name, attached.Type)
+		}
 	})
 }

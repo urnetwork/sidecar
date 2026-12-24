@@ -63,6 +63,9 @@ func mailDraftFilesEqual(a []*MailDraftFile, b []*MailDraftFile) bool {
 	return slices.EqualFunc(a, b, (*MailDraftFile).equal)
 }
 
+// What a file is sent as where nothing says more.
+const mailDraftFileUnknownType = "application/octet-stream"
+
 func mailDraftFileName(draftId Id, fileId Id) string {
 	return mailDraftFilePrefix + draftId.String() + "/" + fileId.String()
 }
@@ -137,22 +140,28 @@ func (self *mailContextReader) Read(p []byte) (int, error) {
 	return self.reader.Read(p)
 }
 
-// The type a file is sent as: its content's, or its ending's where the content is no known one or says only that it is
-// text or a zip.
+// The type a file is sent as: its content's, or its ending's where the content is no known one or says only its family,
+// and the ending says no other. Always one a file's part may have (mailDraftFileTypeValid).
 func mailDraftFileType(name string, head []byte) string {
 	content := mailFileContentType(head)
-	named := ""
-	if dot := strings.LastIndexByte(name, '.'); 0 <= dot {
-		named, _, _ = strings.Cut(mime.TypeByExtension(strings.ToLower(name[dot:])), ";")
-	}
 	switch content {
-	case "", "application/octet-stream", "text/plain", "application/zip":
-		if named != "" {
+	case "", "text/plain", "text/xml", "application/zip", "application/x-ole-storage", "application/vnd.openxmlformats-officedocument", "application/vnd.ms-office.macro":
+		if named := mailFileEndingType[mailFileEndingOf(name)]; named != "" && mailFileAgrees(mailFileNameFamily(name), mailFileContentFamily(content)) {
 			return named
 		}
+		if content != "text/plain" && content != "text/xml" && content != "application/zip" {
+			// said here for an app's own words, and registered as no type
+			return mailDraftFileUnknownType
+		}
 	}
-	if content == "" {
-		return "application/octet-stream"
+	if mailFileContentFamily(content) == mailFilePage && mailFileNameFamily(name) == mailFileText {
+		// a text that has a page's words in it, or a page's source kept as text
+		if content = mailFileEndingType[mailFileEndingOf(name)]; content == "" {
+			content = "text/plain"
+		}
+	}
+	if !mailDraftFileTypeValid(content) {
+		return mailDraftFileUnknownType
 	}
 	return content
 }

@@ -20,8 +20,8 @@ const (
 	mailFileHeadByteCount = 4 * 1024
 	// The longest name a file is saved under: a file system takes 255 bytes, and an app adds a number to a name taken.
 	mailFileNameMaxByteCount = 200
-	// The longest ending that counts as one.
-	mailFileEndingMaxByteCount = 16
+	// The longest ending that counts as one: ".searchconnector-ms" is the longest known here.
+	mailFileEndingMaxByteCount = 20
 )
 
 // The families of file a name and a content are compared by.
@@ -56,7 +56,10 @@ var mailFileEndingFamily = func() map[string]mailFileFamily {
 		mailFileProgram: "exe com scr pif cpl msi msix msp mst appx appxbundle bat cmd ps1 psm1 vbs vbe js jse mjs ws wsf wsc wsh " +
 			"reg lnk url inf scf chm dll sys ocx jar jnlp apk apks xapk aab ipa app dmg pkg mpkg command tool workflow action " +
 			"webloc terminal scpt applescript osx deb rpm run bin sh bash zsh csh fish py pyc pyw rb pl php desktop appimage " +
-			"flatpak flatpakref snap iso img vhd vhdx docm dotm xlsm xltm xlam xll pptm potm ppsm ppam sldm mobileconfig",
+			"flatpak flatpakref snap iso img vhd vhdx wim docm dotm xlsm xltm xlam xll pptm potm ppsm ppam sldm mobileconfig " +
+			// what Windows opens as a console, a connection, a folder of another computer or a query, each of which runs or fetches more
+			"msc one onepkg rdp library-ms search-ms searchconnector-ms settingcontent-ms diagcab diagcfg diagpkg application appref-ms " +
+			"theme themepack deskthemepack iqy slk vb ps1xml psd1 gadget xbap",
 	} {
 		for ending := range strings.FieldsSeq(endings) {
 			endingFamily[ending] = family
@@ -71,6 +74,38 @@ var mailFileTypeEnding = map[string]string{
 	"text/plain": ".txt", "text/html": ".html", "text/calendar": ".ics", "text/csv": ".csv", "message/rfc822": ".eml",
 	"application/zip": ".zip",
 }
+
+// The type a file with each ending is sent as where its bytes do not say one (mailDraftFileType). A table of our own, so
+// a file goes out alike from every device: a system's table differs from one computer to the next. An ending not here has
+// no type of its own.
+var mailFileEndingType = func() map[string]string {
+	endingType := map[string]string{
+		"txt": "text/plain", "text": "text/plain", "log": "text/plain", "md": "text/markdown", "csv": "text/csv", "tsv": "text/tab-separated-values",
+		"json": "application/json", "yaml": "application/yaml", "yml": "application/yaml", "xml": "application/xml", "ics": "text/calendar",
+		"ical": "text/calendar", "vcf": "text/vcard", "css": "text/css", "js": "text/javascript", "mjs": "text/javascript",
+		"htm": "text/html", "html": "text/html", "xhtml": "application/xhtml+xml", "svg": "image/svg+xml",
+		"rtf": "application/rtf", "pdf": "application/pdf", "epub": "application/epub+zip",
+		"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp",
+		"tif": "image/tiff", "tiff": "image/tiff", "heic": "image/heic", "heif": "image/heif", "avif": "image/avif",
+		"mp3": "audio/mpeg", "m4a": "audio/mp4", "aac": "audio/aac", "wav": "audio/wav", "ogg": "audio/ogg", "oga": "audio/ogg",
+		"opus": "audio/ogg", "flac": "audio/flac", "mid": "audio/midi", "midi": "audio/midi", "mp4": "video/mp4", "m4v": "video/mp4",
+		"mov": "video/quicktime", "webm": "video/webm", "mpg": "video/mpeg", "mpeg": "video/mpeg", "3gp": "video/3gpp",
+		"doc": "application/msword", "dot": "application/msword", "xls": "application/vnd.ms-excel", "ppt": "application/vnd.ms-powerpoint",
+		"zip": "application/zip", "gz": "application/gzip", "tgz": "application/gzip", "tar": "application/x-tar", "7z": "application/x-7z-compressed",
+		// a message in a message is no type a file's part may have
+		"eml": "application/octet-stream", "msg": "application/vnd.ms-outlook",
+	}
+	for ending, kind := range map[string]string{
+		"docx": "wordprocessingml.document", "dotx": "wordprocessingml.template", "xlsx": "spreadsheetml.sheet", "xltx": "spreadsheetml.template",
+		"pptx": "presentationml.presentation", "ppsx": "presentationml.slideshow", "potx": "presentationml.template",
+	} {
+		endingType[ending] = "application/vnd.openxmlformats-officedocument." + kind
+	}
+	for ending, kind := range map[string]string{"odt": "text", "ods": "spreadsheet", "odp": "presentation", "odg": "graphics"} {
+		endingType[ending] = "application/vnd.oasis.opendocument." + kind
+	}
+	return endingType
+}()
 
 // The names Windows keeps for devices, whatever ending follows.
 var mailFileDeviceNames = map[string]bool{
@@ -112,22 +147,28 @@ func mailFileNameOf(name string, mediaType string) string {
 	if at := strings.LastIndexByte(name, '.'); 0 < at && len(name)-at <= mailFileEndingMaxByteCount {
 		stem, ending = name[:at], name[at:]
 	}
-	if mailFileNameMaxByteCount < len(stem)+len(ending) {
-		stem = strings.TrimRight(mailCutUtf8(stem, mailFileNameMaxByteCount-len(ending)), " .")
-	}
 	if first, _, _ := strings.Cut(stem, "."); mailFileDeviceNames[strings.ToLower(strings.TrimSpace(first))] {
 		stem = "_" + stem
+	}
+	// last, so that a name made safe is again itself
+	if mailFileNameMaxByteCount < len(stem)+len(ending) {
+		stem = strings.TrimRight(mailCutUtf8(stem, mailFileNameMaxByteCount-len(ending)), " .")
 	}
 	return stem + ending
 }
 
-// The family name's ending claims.
-func mailFileNameFamily(name string) mailFileFamily {
+// name's ending as the tables here have it, "" for none.
+func mailFileEndingOf(name string) string {
 	at := strings.LastIndexByte(name, '.')
 	if at < 0 {
-		return mailFileUnknown
+		return ""
 	}
-	return mailFileEndingFamily[strings.ToLower(name[at+1:])]
+	return strings.ToLower(name[at+1:])
+}
+
+// The family name's ending claims.
+func mailFileNameFamily(name string) mailFileFamily {
+	return mailFileEndingFamily[mailFileEndingOf(name)]
 }
 
 // What head, a file's first bytes, says the file is: a media type, "" where the bytes say nothing sure.
@@ -181,7 +222,10 @@ func mailFileContentType(head []byte) string {
 	case "application/octet-stream":
 		return ""
 	case "text/xml", "text/plain":
-		if bytes.Contains(bytes.ToLower(head), []byte("<svg")) {
+		// a page that does not begin as one: after a comment or an XML declaration, or in letters of two bytes
+		if letters := bytes.ToLower(bytes.ReplaceAll(head, []byte{0}, nil)); bytes.Contains(letters, []byte("<html")) || bytes.Contains(letters, []byte("<!doctype html")) {
+			return "text/html"
+		} else if bytes.Contains(letters, []byte("<svg")) {
 			return "image/svg+xml"
 		}
 	}
@@ -292,12 +336,16 @@ func mailFileAgrees(named mailFileFamily, content mailFileFamily) bool {
 	return false
 }
 
+// Whether opening a file of that name and that content can run code. A page does wherever its name does not say it is
+// text: a system opens a file whose name tells it nothing by its content.
+func mailFileRuns(named mailFileFamily, content mailFileFamily) bool {
+	return named == mailFileProgram || named == mailFilePage || content == mailFileProgram || content == mailFilePage && named != mailFileText
+}
+
 // What a file is, by its safe name and its first bytes: the type its content says, whether that is another than its name
 // claims, and whether opening it can run code.
 func mailFileJudge(name string, head []byte) (contentType string, disagrees bool, runs bool) {
 	contentType = mailFileContentType(head)
 	named, content := mailFileNameFamily(name), mailFileContentFamily(contentType)
-	disagrees = !mailFileAgrees(named, content)
-	runs = named == mailFileProgram || named == mailFilePage || content == mailFileProgram || (disagrees && content == mailFilePage)
-	return contentType, disagrees, runs
+	return contentType, !mailFileAgrees(named, content), mailFileRuns(named, content)
 }
