@@ -236,14 +236,18 @@ func (self *agentsMergeTest) trust(repoId Id, path string) *AgentMessageTrust {
 	if err != nil {
 		self.t.Fatalf("%s: %v", path, err)
 	}
-	judge := &agentMessageJudge{authority: authority, memberId: world.member, card: func(name AgentName) *AgentCard {
+	judge := &agentMessageJudge{authority: authority, memberId: world.member, card: func(name AgentName) (*AgentCard, error) {
 		read, err := agentsReaderCheck(world.ctx, repo, authority, world.member, name, self.settings, nil)
 		if err != nil {
-			return nil
+			return nil, err
 		}
-		return read.Card
+		return read.Card, nil
 	}}
-	return judge.judge(message, first.version.SignerSidecarId, first.provenance)
+	trust, err := judge.judge(message, first.version.SignerSidecarId, first.provenance)
+	if err != nil {
+		self.t.Fatalf("%s: %v", path, err)
+	}
+	return trust
 }
 
 // D-SKILL-13's union: ana, whose name the destination holds for another agent, takes the next free suffix past ana-2,

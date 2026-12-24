@@ -895,7 +895,10 @@ func (self *agentsMergeRun) message(ctx context.Context, filePath string) (*agen
 		provenance = info.Provenance
 	}
 	judge := agentMessageJudge{authority: self.sourceAuthority, memberId: self.memberId}
-	trust := judge.judge(message, first.SignerSidecarId, provenance)
+	trust, err := judge.judge(message, first.SignerSidecarId, provenance)
+	if err != nil {
+		return nil, err
+	}
 	if trust.Class == AgentMessageTrustRefused {
 		return nil, nil
 	}
