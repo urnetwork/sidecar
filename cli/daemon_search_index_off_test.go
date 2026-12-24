@@ -146,10 +146,11 @@ func TestDaemonSearchNamedRepoScansGrantedFileWithIndexOff(t *testing.T) {
 		t.Fatalf("named-repo search did not scan the verified name: %+v", named)
 	}
 	hit := named.Hits[0]
+	// by text and not by field: the read above left this device the file's newest version, and the scan checks that
 	if hit == nil || hit.Network != network || hit.RepoId != repoId.String() || hit.Ref != refId.String() ||
 		hit.Doc.Type != "file" || hit.Doc.Key != docKey || hit.Version != file.Version ||
 		hit.Time != file.Time.UTC().Format(time.RFC3339) || hit.Source != "content" || hit.Partition != "current" ||
-		hit.Match != "confirmed" || hit.By != "field" || hit.Stub || hit.Indexer != "" {
+		hit.Match != "confirmed" || hit.By != "text" || hit.Stub || hit.Indexer != "" {
 		t.Fatalf("named scan did not identify the verified file: %+v", hit)
 	}
 	if hit.Open == nil || hit.Open.Tool != "evs_read" || hit.Open.Arguments["repo"] != repoId.String() ||
