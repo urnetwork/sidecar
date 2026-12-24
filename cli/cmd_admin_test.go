@@ -214,7 +214,7 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 		t.Fatalf("a no: exit %d, %d runs, %d signs", code, len(*runs), len(target.signs))
 	}
 	shown := tty.written.String()
-	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", "the signed MemberRevoke is the removal"} {
+	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", "the invites it made and the open invites to it end too", "the signed MemberRevoke is the removal"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the plan does not show %q:\n%s", want, shown)
 		}
