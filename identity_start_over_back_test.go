@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -29,11 +30,19 @@ type takeBackTestWorld struct {
 	// the first network's, as they were before the loss
 	record SidecarNetworkRecord
 	words  string
+	// what the storage answers of a new device's own things, nil for nothing stored
+	stored atomic.Pointer[func(sidecar *Sidecar, record SidecarNetworkRecord) (bool, error)]
 }
 
 func newTakeBackTestWorld(t *testing.T) *takeBackTestWorld {
 	t.Helper()
 	world := &takeBackTestWorld{startOverTestWorld: newStartOverTestWorld(t), words: recoveryUnlockTestWords(t, takeBackTestCodeFill)}
+	setTestStartOverStored(t, func(ctx context.Context, sidecar *Sidecar, record SidecarNetworkRecord) (bool, error) {
+		if stored := world.stored.Load(); stored != nil {
+			return (*stored)(sidecar, record)
+		}
+		return false, nil
+	})
 	world.close(t)
 	networkId := world.api.networkId
 	if err := writeBackendFile(world.backend, keychainWrapPath(networkId), world.keychainWrap); err != nil {
@@ -55,6 +64,13 @@ func newTakeBackTestWorld(t *testing.T) *takeBackTestWorld {
 	world.openWith(t, &networkId, nil, ErrSidecarKeystoreLost)
 	awaitSidecarStatus(t, world.sidecar, startOverTestLost)
 	return world
+}
+
+func setTestStartOverStored(t *testing.T, stored func(ctx context.Context, sidecar *Sidecar, record SidecarNetworkRecord) (bool, error)) {
+	t.Helper()
+	before := sidecarStartOverStored
+	sidecarStartOverStored = stored
+	t.Cleanup(func() { sidecarStartOverStored = before })
 }
 
 // The network started over, and its new device enrolled where login says so.
@@ -413,6 +429,106 @@ func TestTakingAStartOverBackLeavesNoMachineBehind(t *testing.T) {
 	world.requireBack(t)
 }
 
+// What a new device stored goes with its keys. So the act is refused while there is anything, and the device goes on as it
+// was: found before the secret is tried, after it, as the record goes, and once the device has stopped, since mail can come
+// in until then. It is refused too where nobody can tell (owner decision 1245).
+func TestTakingAStartOverBackKeepsWhatTheNewDeviceStored(t *testing.T) {
+	world := newStartedOverTestWorld(t, true)
+	newSidecarId := world.sidecar.Identity().SidecarId
+	authority := world.install(t)
+	authority.founderId.Store(&newSidecarId)
+	world.onCommunity(nil)
+	authority.admit(newSidecarId, 0)
+
+	// asked in one act, the time from which on something is there, and what the storage answers then
+	asked, from := 0, 1
+	var fault error
+	answer := func(sidecar *Sidecar, record SidecarNetworkRecord) (bool, error) {
+		if sidecar != world.sidecar || record.NetworkId != world.api.networkId || record.SidecarId != newSidecarId {
+			t.Errorf("asked of %+v", record)
+		}
+		if asked += 1; asked < from {
+			return false, nil
+		}
+		return fault == nil, fault
+	}
+	world.stored.Store(&answer)
+	const timesAsked = 5
+	for _, c := range []struct {
+		fault error
+		want  error
+		state string
+	}{
+		{want: ErrSidecarStartOverStored, state: DaemonTakeBackStored},
+		{fault: errors.New("the synthetic store does not read"), want: ErrSidecarStartOverUnchecked, state: DaemonTakeBackUnchecked},
+	} {
+		fault, from = c.fault, 1
+		before := readBackend(t, world.backend, stateJsonPath)
+		if stored, err := world.sidecar.StartOverStored(t.Context()); stored != (c.fault == nil) || c.fault != nil && !errors.Is(err, c.want) {
+			t.Errorf("stored: %t, %v", stored, err)
+		}
+		if state := world.sidecar.DaemonTakeBackState(t.Context()); state != c.state {
+			t.Errorf("a status says %q, want %q", state, c.state)
+		}
+		for from = 1; from <= timesAsked; from += 1 {
+			asked = 0
+			requireError(t, world.takeBack(t, world.code()), c.want)
+			if asked != from {
+				t.Errorf("asked %d times, want %d", asked, from)
+			}
+			world.awaitDevice(t, newSidecarId)
+			world.requireStillReplaced(t, newSidecarId)
+			if from == 1 && !bytes.Equal(readBackend(t, world.backend, stateJsonPath), before) {
+				t.Error("sidecar.json changed, or a try was counted")
+			}
+		}
+	}
+
+	asked = 0
+	if stored, err := world.sidecar.StartOverStored(t.Context()); stored || err != nil {
+		t.Errorf("stored with nothing there: %t, %v", stored, err)
+	}
+	if state := world.sidecar.DaemonTakeBackState(t.Context()); state != "" {
+		t.Errorf("a status says %q with nothing there", state)
+	}
+	asked = 0
+	if err := world.takeBack(t, world.code()); err != nil {
+		t.Fatal(err)
+	}
+	if asked != timesAsked {
+		t.Errorf("asked %d times, want %d", asked, timesAsked)
+	}
+	world.requireBack(t)
+	if _, err := world.sidecar.StartOverStored(t.Context()); !errors.Is(err, ErrSidecarStartOverNothingKept) {
+		t.Errorf("stored with nothing kept: %v", err)
+	}
+}
+
+// Without a storage to ask, only a device that is in no log is known to have stored nothing. One that waits for its login
+// isn't asked about at all.
+func TestWhatANewDeviceStoredIsNeverGuessed(t *testing.T) {
+	world := newStartedOverTestWorld(t, false)
+	setTestStartOverStored(t, nil)
+	requireStored := func(want error) {
+		t.Helper()
+		if stored, err := world.sidecar.StartOverStored(t.Context()); stored || !errors.Is(err, want) {
+			t.Errorf("stored: %t, %v, want %v", stored, err, want)
+		}
+	}
+	requireStored(nil)
+	world.login(t)
+	requireStored(ErrSidecarStartOverUnchecked)
+	newSidecarId := world.sidecar.Identity().SidecarId
+	authority := world.install(t)
+	requireStored(nil)
+	authority.founderId.Store(&newSidecarId)
+	world.onCommunity(nil)
+	authority.admit(newSidecarId, 0)
+	requireStored(ErrSidecarStartOverUnchecked)
+	requireError(t, world.takeBack(t, world.code()), ErrSidecarStartOverUnchecked)
+	world.requireStillReplaced(t, newSidecarId)
+}
+
 // An authority of a later build that says whose log it reads, and nothing of the machines in it.
 type takeBackUntellingAuthority struct {
 	SidecarAuthority
@@ -476,11 +592,10 @@ func TestTheOldDeviceKnowsNoCloudComputerOfTheNewOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer kept.opened.close()
-	check := func() error { return nil }
-	if err := world.instance.dropReplacement(networkId, newSidecarId, check); err != nil {
+	if _, err := world.instance.dropReplacement(networkId, newSidecarId, func(SidecarNetworkRecord) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.instance.returnKeptDevice(kept, check); err != nil {
+	if err := world.instance.returnKeptDevice(kept, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	world.sidecar = world.newSidecar(t, &networkId, world.api)
@@ -872,7 +987,6 @@ func (self *lostKeyTestWorld) enrollNew(t *testing.T, instance *SidecarInstance,
 // The act's own writes on an instance alone, with the client's removal between them left out.
 func (self *lostKeyTestWorld) takeBack(instance *SidecarInstance, i int, secret *SidecarKeptDeviceSecret) error {
 	networkId := self.records[i].NetworkId
-	check := func() error { return nil }
 	kept, err := instance.openKeptDevice(networkId, secret, SidecarSignIn{MemberId: testRecoveryMemberId})
 	if err != nil {
 		return err
@@ -880,12 +994,12 @@ func (self *lostKeyTestWorld) takeBack(instance *SidecarInstance, i int, secret 
 	defer kept.opened.close()
 	for _, record := range instance.Networks() {
 		if record.NetworkId == networkId && record.SidecarId != self.records[i].SidecarId {
-			if err := instance.dropReplacement(networkId, record.SidecarId, check); err != nil {
+			if _, err := instance.dropReplacement(networkId, record.SidecarId, func(SidecarNetworkRecord) error { return nil }); err != nil {
 				return err
 			}
 		}
 	}
-	return instance.returnKeptDevice(kept, check)
+	return instance.returnKeptDevice(kept, func() error { return nil })
 }
 
 // A power cut at any step, in its worst case and its best: the next start reads the start over with everything that takes

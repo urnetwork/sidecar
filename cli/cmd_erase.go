@@ -1,12 +1,13 @@
 // ur erase (owner decisions 1170, 1172): everything this computer keeps of a network whose account was deleted goes for
 // good, its keys first, the store it holds included (the root's identity_erase.go). The instance's other networks run on.
 //
-// network.erase is a Confirm method, and an agent's call is refused. An app that deleted the account itself names the
-// network the server's answer named, once it has read that answer. Any other caller may erase only a network whose
-// state says that its account is gone, which this computer heard from the server in answer to its own token.
+// network.erase is a Confirm method, and an agent's call is refused. No caller's word is enough: the daemon erases only
+// once the server told it that the account is gone, by an answer to a token of the network (the root's
+// identity_erase_heard.go). It asks at the call where it hasn't heard so yet. Offline it erases nothing and says so.
 //
-// network.erase_unenrolled is the app's too, for a network this computer is not in: a login that was cut off may have
-// left its keys. It ends no network this computer is in.
+// network.erase_unenrolled is the app's, for a network this computer is not in: a login that was cut off may have left
+// its keys. It ends no network this computer is in. The daemon has no token of that network, so the app gives the sign-in
+// it deleted the account with, which the daemon asks the server with and keeps nowhere.
 //
 // What isn't saved of the network's sessions goes with it, so network.unsaved_work counts them, and ur erase and an app's
 // page say it before the person confirms (owner decisions 1177, 1181). A count that couldn't be made is said too.
@@ -48,13 +49,12 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEraseMethods)
 }
 
-// An account nobody deleted, as far as this computer knows.
-var errUrAccountStands = errors.New("this computer has not heard that the network's account was deleted, so nothing was erased: ur logout signs this computer out")
-
 type urEraseParams struct {
 	Network string `json:"network,omitempty"`
 	// the network the server's answer to the account's deletion named, from the app that deleted it; absent otherwise
 	DeletedNetworkId *sidecar.Id `json:"deleted_network_id,omitempty"`
+	// that app's sign-in to it, to ask the server with where this computer's own token is gone. A secret
+	ByJwt string `json:"by_jwt,omitempty"`
 }
 
 type urUnsavedWorkParams struct {
@@ -63,16 +63,17 @@ type urUnsavedWorkParams struct {
 
 type urEraseUnenrolledParams struct {
 	DeletedNetworkId sidecar.Id `json:"deleted_network_id"`
+	// as urEraseParams' is
+	ByJwt string `json:"by_jwt,omitempty"`
 }
 
 // A target that can erase one of its networks.
 type urEraseTarget interface {
-	// Why networkId's Sidecar is where it is.
-	reasonOf(networkId sidecar.Id) sidecar.SidecarStateReason
-	// Erases networkId once Sidecar.BeginNetworkErase accepts deletedNetworkId for it.
-	erase(ctx context.Context, networkId sidecar.Id, deletedNetworkId sidecar.Id, peerPid int) error
-	// Erases what a login that was cut off left of a network this computer is not in.
-	eraseUnenrolled(ctx context.Context, deletedNetworkId sidecar.Id, peerPid int) error
+	// Erases networkId once the server told this computer that its account is gone (Sidecar.HearNetworkDeleted, which byJwt
+	// goes to) and Sidecar.BeginNetworkErase accepts deletedNetworkId for it.
+	erase(ctx context.Context, networkId sidecar.Id, deletedNetworkId sidecar.Id, byJwt string, peerPid int) error
+	// Erases what a login that was cut off left of a network this computer is not in, once the server told it the same.
+	eraseUnenrolled(ctx context.Context, deletedNetworkId sidecar.Id, byJwt string, peerPid int) error
 	// The sessions whose unsaved work would go with networkId.
 	unsavedWork(ctx context.Context, networkId sidecar.Id) (*sidecar.SidecarUnsavedWork, error)
 }
@@ -94,10 +95,8 @@ func urEraseMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			deletedNetworkId := call.NetworkId
 			if params.DeletedNetworkId != nil {
 				deletedNetworkId = *params.DeletedNetworkId
-			} else if networks.reasonOf(call.NetworkId) != sidecar.SidecarReasonNetworkDeleted {
-				return nil, errUrAccountStands
 			}
-			return nil, networks.erase(ctx, call.NetworkId, deletedNetworkId, int(call.Hello.PeerPid))
+			return nil, networks.erase(ctx, call.NetworkId, deletedNetworkId, params.ByJwt, int(call.Hello.PeerPid))
 		},
 	}, {
 		Name:    urMethodEraseUnenrolled,
@@ -107,7 +106,7 @@ func urEraseMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, params); err != nil {
 				return nil, errors.New("network.erase_unenrolled takes the id the account's deletion named")
 			}
-			return nil, networks.eraseUnenrolled(ctx, params.DeletedNetworkId, int(call.Hello.PeerPid))
+			return nil, networks.eraseUnenrolled(ctx, params.DeletedNetworkId, params.ByJwt, int(call.Hello.PeerPid))
 		},
 	}, {
 		Name:    urMethodUnsavedWork,
@@ -121,21 +120,18 @@ func urEraseMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}}
 }
 
-// See urEraseTarget.
-func (self *urDaemonNetwork) reasonOf(networkId sidecar.Id) sidecar.SidecarStateReason {
-	running, ok := self.daemon.SidecarForNetwork(networkId)
-	if !ok {
-		return ""
-	}
-	return running.Status().Reason
-}
-
 // See urEraseTarget. The network's bridge, mail and other work of this daemon end between the mark and the files, so
 // nothing of it writes to what goes.
-func (self *urDaemonNetwork) erase(ctx context.Context, networkId sidecar.Id, deletedNetworkId sidecar.Id, peerPid int) error {
+func (self *urDaemonNetwork) erase(ctx context.Context, networkId sidecar.Id, deletedNetworkId sidecar.Id, byJwt string, peerPid int) error {
 	running, ok := self.daemon.SidecarForNetwork(networkId)
 	if !ok {
 		return fmt.Errorf("no sidecar runs for network %s", networkId)
+	}
+	if deletedNetworkId != networkId {
+		return sidecar.ErrSidecarEraseOtherNetwork
+	}
+	if err := running.HearNetworkDeleted(ctx, networkId, byJwt); err != nil {
+		return err
 	}
 	err := running.BeginNetworkErase(ctx, deletedNetworkId, sidecar.SidecarActConfirmed, running.HarnessAncestor(ctx, peerPid))
 	if err != nil && !errors.Is(err, sidecar.ErrSidecarErasePending) {
@@ -165,9 +161,12 @@ func (self *urDaemonNetwork) finishErase(ctx context.Context, running *sidecar.S
 }
 
 // See urEraseTarget. The Sidecar that waits for the next login does it, which is in no network.
-func (self *urDaemonNetwork) eraseUnenrolled(ctx context.Context, deletedNetworkId sidecar.Id, peerPid int) error {
+func (self *urDaemonNetwork) eraseUnenrolled(ctx context.Context, deletedNetworkId sidecar.Id, byJwt string, peerPid int) error {
 	waiting, err := self.furtherSidecar()
 	if err != nil {
+		return err
+	}
+	if err := waiting.HearNetworkDeleted(ctx, deletedNetworkId, byJwt); err != nil {
 		return err
 	}
 	return waiting.EraseDeletedNetwork(ctx, deletedNetworkId, sidecar.SidecarActConfirmed, self.eraseUnderHarness(ctx, peerPid))

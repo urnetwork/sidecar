@@ -55,8 +55,11 @@ var (
 	ErrSidecarStartOverNoPass = errors.New("the old device kept here had no pass")
 	// The network's log shows the new device admitted, so the start over stands.
 	ErrSidecarStartOverAdmitted = errors.New("the new device has been let into this network, so starting over can't be taken back any more")
-	// The network's log was not read to its tip, so nobody can say whether the new device was admitted.
-	ErrSidecarStartOverUnchecked = errors.New("whether the new device has been let into this network could not be checked: try again once this device is online")
+	// The network's log was not read to its tip, or the new device's storage can't be told apart or read, so nobody can say
+	// whether the start over stands or what taking it back would lose.
+	ErrSidecarStartOverUnchecked = errors.New("whether starting over can be taken back couldn't be checked, so it isn't possible now: try again once this device is online")
+	// The new device has stored something of its own, whose keys would go with it.
+	ErrSidecarStartOverStored = errors.New("this device has stored new things since it started over: going back isn't possible yet without losing them")
 	// The network's log shows the old device revoked, so it would come back to nothing.
 	ErrSidecarStartOverRevoked = errors.New("the old device was revoked in this network, so it can't come back")
 	// The new device has cloud computers or servers in its log, which nothing here could list or stop once it is gone.

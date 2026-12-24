@@ -366,6 +366,9 @@ type ApprovalLedger struct {
 	settings *SidecarMcpSettings
 	clock    Clock
 
+	// the uses being spent now, by whichever gate (record_gate_flights.go)
+	flights *approvalFlights
+
 	stateLock     sync.Mutex
 	approvalHolds map[Id]*approvalHold
 }
@@ -386,6 +389,7 @@ func NewApprovalLedger(localStore SidecarStore, settings *SidecarMcpSettings, cl
 		store:         store,
 		settings:      settings,
 		clock:         clockOrReal(clock),
+		flights:       newApprovalFlights(),
 		approvalHolds: map[Id]*approvalHold{},
 	}, nil
 }

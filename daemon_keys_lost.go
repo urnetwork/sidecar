@@ -19,6 +19,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // keychain.recover, keychain.start_over and keychain.start_over.take_back for this daemon's networks. reopen hosts another
@@ -128,4 +129,27 @@ func (self *Sidecar) DaemonKeptDevices() []DaemonKeptDevice {
 		})
 	}
 	return kept
+}
+
+// How long a status waits to learn what a new device stored.
+const daemonTakeBackStatusTimeout = 2 * time.Second
+
+// What a status says of taking the start over back: DaemonTakeBackStored where the new device has stored things that would
+// be lost, DaemonTakeBackUnchecked where that can't be told, and "" where nothing stands in the way or nothing is kept.
+func (self *Sidecar) DaemonTakeBackState(ctx context.Context) string {
+	if len(self.KeptDevices()) == 0 {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, daemonTakeBackStatusTimeout)
+	defer cancel()
+	stored, err := self.StartOverStored(ctx)
+	switch {
+	case errors.Is(err, ErrSidecarStartOverNothingKept):
+		return ""
+	case err != nil:
+		return DaemonTakeBackUnchecked
+	case stored:
+		return DaemonTakeBackStored
+	}
+	return ""
 }

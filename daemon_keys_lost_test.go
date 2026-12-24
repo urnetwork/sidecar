@@ -255,6 +255,13 @@ func TestDaemonTakesAStartOverBack(t *testing.T) {
 	authority.fault.Store(&fault)
 	refused(ErrSidecarStartOverUnchecked, memberId, world.words, "")
 	authority.fault.Store(nil)
+	stored := func(*Sidecar, SidecarNetworkRecord) (bool, error) { return true, nil }
+	world.stored.Store(&stored)
+	refused(ErrSidecarStartOverStored, memberId, world.words, "")
+	if _, err := call(client, memberId, world.words, "", true); !errors.Is(err, ErrSidecarStartOverStored) {
+		t.Errorf("an app reads %v", err)
+	}
+	world.stored.Store(nil)
 	world.requireStillReplaced(t, newSidecarId)
 
 	reply, err := call(client, memberId, "", pass, true)

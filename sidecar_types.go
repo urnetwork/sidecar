@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One network's sidecar: its own Required client, durable sidecar_id and identity key (D-CORE-4,
@@ -245,6 +247,21 @@ const (
 	// An approval that also carries the member's SSHSIG (§16.6).
 	SidecarRiskHigh SidecarRisk = 2
 )
+
+// What the person is told of an earlier act (approval_earlier_act.go). The run keeps no text of it, so it is an act of the same kind, and the same act only where
+// Same says so.
+type ApprovalEarlierAct struct {
+	// the device that began it, or may have; the zero Id for the device that asks
+	SidecarId Id
+	// when it began, the zero time where only the device is known
+	Began    time.Time
+	Evidence protocol.ApprovalEarlierEvidence
+	// it is the request's action to the byte
+	Same bool
+
+	// the approval that it was reserved under, the zero Id for none: its use answers a retry of the same action, as ever
+	approvalId Id
+}
 
 // One outward action on its way through §5.4's gate (I-8).
 type SidecarAction struct {

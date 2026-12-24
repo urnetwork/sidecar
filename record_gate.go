@@ -104,7 +104,8 @@ type ApprovalGate struct {
 	lookups           func(kind SidecarActionKind) SidecarEffectLookup
 	cloudCreateLookup SidecarEffectLookup
 	log               Logger
-	flights           *approvalFlights
+	// the ledger's, which every gate over it shares
+	flights *approvalFlights
 	// one automatic decision per request at a time (record_gate_auto.go)
 	autoFlights *approvalAutoFlights
 }
@@ -131,7 +132,7 @@ func NewApprovalGate(args *ApprovalArgs, inbox *ApprovalInbox, router *ApprovalR
 		auto:        gateArgs.Auto,
 		lookups:     gateArgs.Lookups,
 		log:         loggerOrDefault(args.Log),
-		flights:     newApprovalFlights(),
+		flights:     args.Ledger.flights,
 		autoFlights: newApprovalAutoFlights(),
 	}
 	if gate.auto != nil {

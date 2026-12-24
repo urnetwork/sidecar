@@ -16,21 +16,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// What the person is told of the earlier act. The run keeps no text of it, so it is an act of the same kind, and the same act only where
-// Same says so.
-type ApprovalEarlierAct struct {
-	// the device that began it, or may have; the zero Id for the device that asks
-	SidecarId Id
-	// when it began, the zero time where only the device is known
-	Began    time.Time
-	Evidence protocol.ApprovalEarlierEvidence
-	// it is the request's action to the byte
-	Same bool
-
-	// the approval that it was reserved under, the zero Id for none: its use answers a retry of the same action, as ever
-	approvalId Id
-}
-
 func (self *ApprovalEarlierAct) proto(sidecarId Id) *protocol.ApprovalEarlierAct {
 	if self.SidecarId != (Id{}) {
 		sidecarId = self.SidecarId
