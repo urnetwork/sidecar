@@ -112,6 +112,9 @@ type gitHostSetupArgs struct {
 	Suggest func(ctx context.Context) *GitPerson
 	// Hears that the person put the repository of that name on their list themselves; nil for nobody.
 	Added func(ctx context.Context, name string)
+	// Hears that this device changed the setup, or that a commit wants the person's name: a page that shows it reads it
+	// again. Nil for nobody. What another device changed isn't heard.
+	Changed func()
 	// Nil reads crypto/rand.
 	Random io.Reader
 }
@@ -133,6 +136,7 @@ type GitHostSetup struct {
 	network    gitRepositoryNetwork
 	suggest    func(ctx context.Context) *GitPerson
 	added      func(ctx context.Context, name string)
+	changed    func()
 	random     io.Reader
 
 	// one new repository at a time on this device
@@ -144,6 +148,7 @@ type GitHostSetup struct {
 	// the repo the rows are in, as long as the person's secret repos are these
 	mainRepoId      Id
 	mainAmongRepos  []Id
+	personWanted    bool
 	opened          map[*gitHostKeyOpened]bool
 	unregisterGates []func()
 }
@@ -155,7 +160,7 @@ func newGitHostSetup(args *gitHostSetupArgs) (*GitHostSetup, error) {
 	}
 	setup := &GitHostSetup{
 		sealer: gitHostKeySealer(args.Sealer), repos: args.Repos, settings: args.Settings, hosts: args.Hosts, allowed: args.Allowed, dial: args.Dial, dialOwn: args.DialOwn, ownAllowed: args.OwnAllowed,
-		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, names: args.Names, network: args.Network, suggest: args.Suggest, added: args.Added, random: args.Random, opened: map[*gitHostKeyOpened]bool{},
+		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, names: args.Names, network: args.Network, suggest: args.Suggest, added: args.Added, changed: args.Changed, random: args.Random, opened: map[*gitHostKeyOpened]bool{},
 	}
 	if setup.settings == nil {
 		setup.settings = DefaultGitHostSettings()
@@ -177,6 +182,9 @@ func newGitHostSetup(args *gitHostSetupArgs) (*GitHostSetup, error) {
 	}
 	if setup.poke == nil {
 		setup.poke = func() {}
+	}
+	if setup.changed == nil {
+		setup.changed = func() {}
 	}
 	if setup.names == nil {
 		setup.names = func() map[Id]string { return nil }
@@ -587,6 +595,13 @@ func (self *GitHostSetup) changeFile(ctx context.Context, act gitHostAct, path s
 	if err != nil {
 		return err
 	}
+	// said once the lock is free: who hears it may change the setup
+	written := false
+	defer func() {
+		if written {
+			self.changed()
+		}
+	}()
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	mainRepoId, err := self.makeMain(ctx, memberId)
@@ -606,6 +621,7 @@ func (self *GitHostSetup) changeFile(ctx context.Context, act gitHostAct, path s
 			return nil
 		}
 		if err = self.write(ctx, mainRepoId, path, value, version); err == nil {
+			written = true
 			return nil
 		}
 		conflicts += 1
@@ -629,6 +645,28 @@ func (self *GitHostSetup) SetPerson(ctx context.Context, confirmed bool, person 
 	return self.changeRow(ctx, gitHostPersonFileName, func(memberId Id, content []byte) (any, error) {
 		return &gitHostPersonRow{Format: gitHostAccessFormat, Name: person.Name, Email: person.Email}, nil
 	})
+}
+
+// Notes that a commit was refused because the person set no name, so that their app asks them for it (R-GITH-9). It is
+// this device's alone and lasts as long as its Sidecar.
+func (self *GitHostSetup) WantPerson() {
+	first := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		first := !self.personWanted
+		self.personWanted = true
+		return first
+	}()
+	if first {
+		self.changed()
+	}
+}
+
+// See WantPerson.
+func (self *GitHostSetup) wantsPerson() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.personWanted
 }
 
 // Whether a yes to a repository would open it: a key for it, a known host and a way to its port. It is asked before the

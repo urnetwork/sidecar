@@ -84,8 +84,10 @@ type GitHostSetupView struct {
 	// Whether this device can use a key and change what stands here. ur.io's page can't, nor a device that only reads.
 	CanChange bool `json:"can_change"`
 	// The name on the person's commits, nil until they set it, and then what a page fills in for them to change or save.
-	Person       *GitPerson               `json:"person,omitempty"`
-	Suggested    *GitPerson               `json:"suggested,omitempty"`
+	Person    *GitPerson `json:"person,omitempty"`
+	Suggested *GitPerson `json:"suggested,omitempty"`
+	// Whether an agent's commit on this device was refused because they set none, so the app asks for it now.
+	PersonWanted bool                     `json:"person_wanted,omitempty"`
 	Keys         []*GitHostKeyView        `json:"keys"`
 	Hosts        []*GitHostView           `json:"hosts"`
 	Repositories []*GitHostRepositoryView `json:"repositories"`
@@ -243,6 +245,7 @@ func (self *GitHostSetup) View(ctx context.Context) (*GitHostSetupView, error) {
 	if _, err := self.member(gitHostActChange); err == nil {
 		view.CanChange = true
 		if view.Person == nil {
+			view.PersonWanted = self.wantsPerson()
 			if suggested := self.suggest(ctx); suggested != nil && suggested.check(self.settings) == nil {
 				view.Suggested = suggested
 			}

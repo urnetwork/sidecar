@@ -37,7 +37,12 @@ type gitHostSource interface {
 	// Puts a repository on the person's list, or opens it to their cloud computers: what a git_repository_use the
 	// person approved does. The same again changes nothing.
 	Allow(ctx context.Context, address *GitHostAddress, reason GitHostAskReason) error
+	// Hears that a commit waits for the person's name and email.
+	WantPerson()
 }
+
+// What an agent is told beside ErrGitCommitNoPerson.
+const gitHostPersonWantedText = "The person is asked for them now, and can also set them in Settings, Agents, Git and sign-ins. Commit again after that.\n"
 
 // The effect of a person's yes to a repository.
 type gitRepositoryUseEffect struct {

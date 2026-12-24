@@ -23,6 +23,10 @@ import (
 // The component's name (compute_sidecar.go).
 const gitHostComponentName = "git-hosts"
 
+// This device changed the person's outside git hosts, or an agent's commit wants their name (GitHostSetupView.PersonWanted).
+// It carries nothing of either: who shows the setup reads it again.
+const SidecarEventGitHosts SidecarEventKind = "git_hosts"
+
 // Registers the setup, which every Sidecar on a compute leg then constructs.
 func init() {
 	registerComputeComponent(gitHostComponentName, newSidecarGitHostSetup, (*GitHostSetup).close)
@@ -59,6 +63,7 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 		Network: &gitRepositorySidecarNetwork{sidecar: sidecar},
 		Suggest: sidecar.suggestedGitPerson,
 		Added:   sidecar.withdrawRepositoryUses,
+		Changed: func() { sidecar.emitEvent(SidecarEvent{Kind: SidecarEventGitHosts}) },
 		Poke: func() {
 			if keeper, err := sidecar.DeviceSealKeeper(); err == nil {
 				keeper.Poke()

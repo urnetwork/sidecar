@@ -26,6 +26,8 @@ type testGitHostPerson struct {
 	readyErr error
 	// while a card is up, nil for nothing
 	onCard func()
+	// commits that asked for the person's name
+	wants int
 	// how each answered action ended, by its bytes: the real gate answers the same action from it
 	ended map[string]*SidecarOutcome
 }
@@ -43,6 +45,11 @@ func (self *testGitHostPerson) Ready(ctx context.Context, address *GitHostAddres
 
 func (self *testGitHostPerson) Place(address *GitHostAddress) gitStorePlace {
 	return &gitStoreOsPlace{directory: filepath.Join(self.root, gitHostStoreName(address.Name())+".git")}
+}
+
+// See gitHostSource.
+func (self *testGitHostPerson) WantPerson() {
+	self.wants += 1
 }
 
 // Puts the repository on the list with the key the others have.
@@ -402,14 +409,19 @@ func TestGitToolPersonIsTheAuthor(t *testing.T) {
 
 // Without the person's name nothing is committed for an outside host, and the agent is told what is missing.
 func TestGitToolOutsideHostNoPerson(t *testing.T) {
-	world, _, _ := newTestGitHostTool(t)
+	world, person, _ := newTestGitHostTool(t)
 	world.git("clone", "git@code.example:acme/app.git")
 	world.write("app/README.md", "two\n")
 	for want, personErr := range map[string]error{"which aren't set": nil, "can't be read right now": errors.New("offline")} {
 		world.tool.personOf = func(ctx context.Context) (*GitPerson, error) { return nil, personErr }
 		if text, details := world.git("-C", "app", "commit", "-am", "Second"); details.ExitCode == 0 || !strings.Contains(text, want) {
 			t.Errorf("%s", text)
+		} else if asked := strings.Contains(text, "The person is asked for them now"); asked != (personErr == nil) {
+			t.Errorf("a name that is missing for %v: %s", personErr, text)
 		}
+	}
+	if person.wants != 1 {
+		t.Errorf("the person was asked %d times", person.wants)
 	}
 }
 
