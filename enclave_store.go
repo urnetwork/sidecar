@@ -330,6 +330,8 @@ type EnclaveSettingsRead struct {
 type EnclaveSettingsStore struct {
 	args     *EnclaveSettingsStoreArgs
 	settings *EnclaveSettings
+	// how far each file's versions were read
+	walks *vaultFileWalks
 
 	stateLock sync.Mutex
 	// the pushes whose versions were alarmed on, each once
@@ -345,7 +347,7 @@ func NewEnclaveSettingsStore(args *EnclaveSettingsStoreArgs) (*EnclaveSettingsSt
 	if settings == nil {
 		settings = DefaultEnclaveSettings()
 	}
-	return &EnclaveSettingsStore{args: args, settings: settings, alarmedPushIds: map[Id]bool{}}, nil
+	return &EnclaveSettingsStore{args: args, settings: settings, walks: newVaultFileWalks(), alarmedPushIds: map[Id]bool{}}, nil
 }
 
 // Where this sidecar reads and writes: its member's vault.
@@ -388,7 +390,8 @@ func (self *EnclaveSettingsStore) place() (*enclaveSettingsPlace, error) {
 
 // The enclave's file as this sidecar reads it now: the newest version a member's device that is no enclave wrote, each
 // one above it passed over and alarmed. A file nothing took reads as no file. ErrEnclaveSettingsUnreadable where the
-// version taken does not read, or no version among the newest SettingsReadVersionMaxCount is one the store takes.
+// version taken does not read, or a read passed over SettingsReadVersionMaxCount versions and found none the store
+// takes: the next read goes on from there (vault_file_walk.go).
 func (self *EnclaveSettingsStore) Read(ctx context.Context, enclaveId Id) (*EnclaveSettingsRead, error) {
 	place, err := self.place()
 	if err != nil {
@@ -401,48 +404,37 @@ func (self *EnclaveSettingsStore) Read(ctx context.Context, enclaveId Id) (*Encl
 func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSettingsPlace, enclaveId Id) (*EnclaveSettingsRead, error) {
 	path := EnclaveSettingsPath(enclaveId)
 	read := &EnclaveSettingsRead{EnclaveId: enclaveId, vaultId: place.vaultId}
-	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path})
+	walk, err := self.walks.read(ctx, place.vault, vaultFileKey{vaultId: place.vaultId, path: path}, newVaultFileJudge(place.authority, place.memberId), &EvsReadArgs{}, self.settings.SettingsReadVersionMaxCount)
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	read.head = history.HeadVersion
-	if 0 < len(history.Versions) {
-		read.base = history.Versions[0].Version
+	read.head, read.base, read.PassedOver = walk.head, walk.newest.Version, walk.passedOver
+	for _, version := range walk.writers {
+		self.alarm(place.vaultId, version)
 	}
-	for i, version := range history.Versions {
-		if self.settings.SettingsReadVersionMaxCount <= i {
-			return nil, fmt.Errorf("%w: no version among the newest %d is one a member's device wrote", ErrEnclaveSettingsUnreadable, self.settings.SettingsReadVersionMaxCount)
+	version := walk.taken
+	if version == nil {
+		if walk.isUnfinished() {
+			return nil, fmt.Errorf("%w: none of the newest %d versions is one a member's device wrote, and the older ones are not read yet", ErrEnclaveSettingsUnreadable, len(read.PassedOver))
 		}
-		if version.Ignored || !place.authority.ConfigWriter(version.SignerSidecarId, place.memberId) {
-			read.PassedOver = append(read.PassedOver, version.Version)
-			if !version.Ignored {
-				self.alarm(place.vaultId, version)
-			}
-			continue
-		}
-		read.Version, read.WriterSidecarId = version.Version, version.SignerSidecarId
-		if version.Removed {
-			return read, nil
-		}
-		buffer := &harnessConfigBuffer{maxByteCount: self.settings.SettingsFileMaxByteCount}
-		if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
-			if errors.Is(err, errHarnessConfigOversize) {
-				return nil, fmt.Errorf("%w: version %d is past %d bytes", ErrEnclaveSettingsUnreadable, version.Version, self.settings.SettingsFileMaxByteCount)
-			}
-			return nil, err
-		}
-		file, err := ParseEnclaveSettingsFile(buffer.data, enclaveId, self.settings)
-		if err != nil {
-			return nil, fmt.Errorf("version %d: %w", version.Version, err)
-		}
-		read.File = file
 		return read, nil
 	}
-	if !history.Whole {
-		return nil, fmt.Errorf("%w: the versions the read reached hold none a member's device wrote", ErrEnclaveSettingsUnreadable)
+	read.Version, read.WriterSidecarId = version.Version, version.SignerSidecarId
+	if version.Removed {
+		return read, nil
+	}
+	buffer := &harnessConfigBuffer{maxByteCount: self.settings.SettingsFileMaxByteCount}
+	if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
+		if errors.Is(err, errHarnessConfigOversize) {
+			return nil, fmt.Errorf("%w: version %d is past %d bytes", ErrEnclaveSettingsUnreadable, version.Version, self.settings.SettingsFileMaxByteCount)
+		}
+		return nil, err
+	}
+	if read.File, err = ParseEnclaveSettingsFile(buffer.data, enclaveId, self.settings); err != nil {
+		return nil, fmt.Errorf("version %d: %w", version.Version, err)
 	}
 	return read, nil
 }
