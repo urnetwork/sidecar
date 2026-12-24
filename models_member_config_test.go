@@ -969,8 +969,15 @@ func TestHarnessConfigReadKeptOverARestartWhileStoreAway(t *testing.T) {
 		writer.holder.goAway()
 		requireAway("a file this device never read")
 		writer.holder.comeBack()
-		online, err := storeOf().ReadKept(t.Context())
+		// the store moves while the device runs, which reads the file again from the new one alone
+		running := storeOf()
+		online, err := running.ReadKept(t.Context())
 		if err != nil {
+			t.Fatal(err)
+		}
+		writer.holder = &evsQueueTestHolder{next: writer.holder.next, holderId: writer.holder.holderId, genesis: [32]byte{2}}
+		writer.hold(t)
+		if _, err := running.ReadKept(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		writer.holder.goAway()
