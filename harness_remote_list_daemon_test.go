@@ -125,6 +125,13 @@ func (self *testDaemonDevicesWorld) setAccessPolicy(t *testing.T) {
 	}
 }
 
+// How the daemon answers one who opens the other device's agents.
+func (self *testDaemonDevicesWorld) manage(t *testing.T, client *DaemonClient) error {
+	t.Helper()
+	return client.Call(t.Context(), HarnessDaemonMethodRemote, &HarnessRemoteParams{Network: self.net.networkId.String(),
+		Operation: "manage", Harness: "device:" + self.desktop.sidecarId.String()}, true, nil)
+}
+
 func requireTestDaemonRefusal(t *testing.T, err error, expected error) {
 	t.Helper()
 	refusal := &DaemonRpcError{}
@@ -228,7 +235,8 @@ func TestDaemonListsDevicesToAPersonOnly(t *testing.T) {
 	}
 }
 
-// A listing gives no way to a link: what opens one is refused, whoever confirms it.
+// A listing gives no way to a link: what opens one is refused, whoever confirms it, by a daemon with no unlock to ask
+// for, and it says so.
 func TestDaemonListingOpensNoLink(t *testing.T) {
 	world := newTestDaemonDevicesWorld(t)
 	client := dialTestDaemon(t, world.started, DaemonModeControl)
@@ -244,16 +252,21 @@ func TestDaemonListingOpensNoLink(t *testing.T) {
 		{Operation: "join", Harness: name, Body: json.RawMessage(`{"session":"` + NewId().String() + `"}`)},
 	} {
 		params.Network = world.net.networkId.String()
-		if err := client.Call(t.Context(), HarnessDaemonMethodRemote, params, true, nil); err == nil {
+		err := client.Call(t.Context(), HarnessDaemonMethodRemote, params, true, nil)
+		if err == nil {
 			t.Errorf("%s with %s was not refused", params.Operation, params.Body)
+		} else if params.Harness != "" {
+			requireTestLinkRefusal(t, err, HarnessLinkUnlockUnsupported)
 		}
 	}
-	for _, operation := range []string{HarnessDeviceSelect, HarnessDeviceList} {
-		request := &HarnessDeviceRequest{Selector: world.desktop.sidecarId.String(), Live: operation == HarnessDeviceList}
-		if _, err := world.read(t, client, operation, request); err == nil {
-			t.Errorf("%s with %+v was not refused", operation, request)
-		}
+	if _, err := world.read(t, client, HarnessDeviceList, &HarnessDeviceRequest{Selector: world.desktop.sidecarId.String(), Live: true}); err == nil {
+		t.Error("a live row was not refused")
 	}
+	// nobody is asked about a device that is away
+	world.answers = false
+	err = client.Call(t.Context(), HarnessDaemonMethodRemote,
+		&HarnessRemoteParams{Network: world.net.networkId.String(), Operation: "manage", Harness: name}, true, nil)
+	requireTestDaemonRefusal(t, err, ErrHarnessRpcRefused)
 	if world.opened != 0 {
 		t.Errorf("%d links were opened", world.opened)
 	}
@@ -270,14 +283,19 @@ func TestDaemonListingSaysWhatDeniesADevice(t *testing.T) {
 	if err != nil || len(list.Harnesses) != 0 || list.DevicesDeniedBy != RemoteHarnessDeniedByFeature {
 		t.Fatalf("the devices before enclaves: %+v, %v", list, err)
 	}
+	requireTestLinkRefusal(t, early.manage(t, client), RemoteHarnessDeniedByFeature)
 
 	world := newTestDaemonDevicesWorld(t)
 	client = dialTestDaemon(t, world.started, DaemonModeControl)
-	if list, err = world.list(t, client, "", true); err != nil || len(list.Harnesses) != 1 || list.DevicesDeniedBy != "" {
+	// this computer has no unlock, which the network's settings are said before
+	if list, err = world.list(t, client, "", true); err != nil || len(list.Harnesses) != 1 || list.DevicesDeniedBy != HarnessLinkUnlockUnsupported {
 		t.Fatalf("the devices with enclaves: %+v, %v", list, err)
 	}
 	if row := list.Harnesses[0]; row.Reach != "allowed" || row.DeniedBy != "" {
 		t.Errorf("a device no setting keeps apart: %+v", row)
+	}
+	if list, err = world.read(t, client, HarnessDeviceRoster, nil); err != nil || list.DevicesDeniedBy != HarnessLinkUnlockUnsupported {
+		t.Errorf("ur harness ls: %+v, %v", list, err)
 	}
 	world.setAccessPolicy(t)
 	list, err = world.list(t, client, "", true)
@@ -287,6 +305,7 @@ func TestDaemonListingSaysWhatDeniesADevice(t *testing.T) {
 	if row := list.Harnesses[0]; row.Reach != "denied" || row.DeniedBy != RemoteHarnessDeniedByPolicy || len(row.Agents) != 0 {
 		t.Errorf("the device: %+v", row)
 	}
+	requireTestLinkRefusal(t, world.manage(t, client), RemoteHarnessDeniedByPolicy)
 	if early.opened+world.opened != 0 {
 		t.Errorf("%d links were opened", early.opened+world.opened)
 	}

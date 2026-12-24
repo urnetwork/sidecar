@@ -76,8 +76,11 @@ func (self *HarnessRpcServer) continueOnDevice(ctx context.Context, link Harness
 	if core == nil || peer != grant.source.Id || grant.target != grant.local.device || grant.verify() != nil {
 		return nil, ErrHarnessRpcRefused
 	}
-	target, err := core.currentHarnessDevice(ctx, core.CaptureMemberTeamScope, peer, grant.target)
-	if err != nil || !core.deviceManagementAllowed(ctx, target) {
+	// The receiving end of a person's link, on ur daemon as in an app: over the replica, else the daemon's own follower
+	// (decided 2026-12-23, §7.10).
+	capture := memberTeamScopeCapture(core.captureDaemonMemberTeamScope)
+	target, err := core.currentHarnessDevice(ctx, capture, peer, grant.target)
+	if err != nil || !core.deviceManagementAllowed(ctx, capture, target) {
 		return nil, ErrHarnessRpcRefused
 	}
 	continues, err := core.SessionContinue()
@@ -85,7 +88,7 @@ func (self *HarnessRpcServer) continueOnDevice(ctx context.Context, link Harness
 		return nil, ErrSessionContinueRefused
 	}
 	current := func() bool {
-		return self.mayListAgents(ctx, link, peer) && grant.verify() == nil && core.deviceManagementAllowed(ctx, target) &&
+		return self.mayListAgents(ctx, link, peer) && grant.verify() == nil && core.deviceManagementAllowed(ctx, capture, target) &&
 			continues.deviceReaders(target, grant.target) && ctx.Err() == nil
 	}
 	started, err := continues.receiveDeviceContinuation(ctx, target, spec, id, command.Id, core.LocalStore(), current)
@@ -157,7 +160,8 @@ func (self HarnessDeviceTarget) ownsManagement(link *HarnessRemoteSession) bool 
 
 // No management channel is opened during preview. After confirmation
 // there is exactly one send, with no redirect or recovery on disconnect.
-func (self *Sidecar) sendDeviceContinuation(ctx context.Context, review HarnessDeviceReview, current func() bool) (*SessionContinued, error) {
+// The link is the person's by permit, as every other link of ur daemon's.
+func (self *Sidecar) sendDeviceContinuation(ctx context.Context, permit *harnessLinkPermit, review HarnessDeviceReview, current func() bool) (*SessionContinued, error) {
 	stamp, err := review.stamp()
 	if err != nil || !current() {
 		return nil, ErrSessionEnclaveConfirm
@@ -166,7 +170,7 @@ func (self *Sidecar) sendDeviceContinuation(ctx context.Context, review HarnessD
 	if err != nil {
 		return nil, err
 	}
-	lease, err := self.OpenHarnessManagement(ctx, "device:"+review.Target.Device.String())
+	lease, err := self.openHarnessManagementAs(ctx, permit, "device:"+review.Target.Device.String())
 	if err != nil {
 		return nil, err
 	}
