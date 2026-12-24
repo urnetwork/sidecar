@@ -256,24 +256,25 @@ func (self *fileEditorSession) save(ctx context.Context, text, choice string) (*
 		return nil, err
 	}
 	defer self.end()
-	var mine []byte
+	base, mine := self.base, self.mine
 	var err error
 	switch choice {
 	case "":
 		if self.conflict != nil {
 			return nil, ErrFileConflictChoice
 		}
-		mine, err = fileEditorDecode(self.base.data, self.settings).encode(text)
+		mine, err = fileEditorDecode(base.data, self.settings).encode(text)
 	case "mine", "theirs", "copy", "resolve":
 		if self.conflict == nil {
 			return nil, ErrFileConflictChoice
 		}
-		mine = self.mine
 		if choice == "resolve" {
 			if fileEditorUnresolved(text) {
 				return nil, ErrFileConflictChoice
 			}
-			mine, err = fileEditorDecode(self.conflict.data, self.settings).encode(text)
+			// what they settled goes on from the version they settled it with
+			base = self.conflict
+			mine, err = fileEditorDecode(base.data, self.settings).encode(text)
 		}
 	default:
 		return nil, ErrFileConflictChoice
@@ -281,10 +282,10 @@ func (self *fileEditorSession) save(ctx context.Context, text, choice string) (*
 	if err != nil {
 		return nil, err
 	}
-	if err := self.store.draft(ctx, self.base, mine, false); err != nil {
+	if err := self.store.draft(ctx, base, mine, false); err != nil {
 		return nil, err
 	}
-	self.mine, self.waiting = mine, false
+	self.base, self.mine, self.waiting = base, mine, false
 	if self.setHold != nil {
 		self.setHold(true)
 	}
@@ -316,8 +317,11 @@ func (self *fileEditorSession) wait(ctx context.Context, mine []byte, choice str
 	return self.result("waiting", self.base, mine), nil
 }
 
-// The one merge is over the opening and two current versions. The output
-// of a failed compare-and-swap is never used as the input to another merge.
+// The one merge is over the version the person's text goes on from, their
+// text and the current version. The output of a failed compare-and-swap is
+// never used as the input to another merge. A choice is for the version it
+// was made on: where the file moved past it, nothing is written, and the
+// person chooses again over the merge with the version there is now.
 func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice string) (*FileEditorResult, error) {
 	current, err := self.store.read(ctx, self.base.path)
 	if err != nil {
@@ -342,10 +346,23 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 		// this very save got through the first time
 		return self.saved(ctx, sent.state, sent.over, current)
 	}
-	if choice != "" && current.token != self.conflict.token {
-		return nil, ErrFileVersionChanged
+	if sent != nil && choice == "resolve" && bytes.Equal(sent.mine, sent.text) {
+		// what they typed since goes on from their own save
+		self.conflict = current
 	}
 	over, output, state := current, mine, "saved"
+	passed := choice != "" && current.token != self.conflict.token
+	if passed || choice == "" && self.base.token != current.token && !bytes.Equal(mine, current.data) {
+		if fileEditorDecode(current.data, self.settings).reason != "" {
+			return nil, ErrFileEditorReadOnly
+		}
+		merged := fileEditorMerge(self.base.data, mine, current.data)
+		if passed || len(merged.Regions) > 0 {
+			self.conflict, self.waiting = current, false
+			return self.result("conflict", current, merged.Content), nil
+		}
+		state, output = "merged", merged.Content
+	}
 	switch choice {
 	case "theirs":
 		self.store.keep()
@@ -356,18 +373,6 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 		return self.result("draft_kept", current, current.data), nil
 	case "copy":
 		over, state = &fileEditorVersion{path: fileEditorCopyPath(current.path)}, "copied"
-	case "":
-		if self.base.token != current.token && !bytes.Equal(mine, current.data) {
-			if fileEditorDecode(current.data, self.settings).reason != "" {
-				return nil, ErrFileEditorReadOnly
-			}
-			merged := fileEditorMerge(self.base.data, mine, current.data)
-			if len(merged.Regions) > 0 {
-				self.conflict, self.waiting = current, false
-				return self.result("conflict", current, merged.Content), nil
-			}
-			state, output = "merged", merged.Content
-		}
 	}
 	if len(output) > self.settings.EditByteCount {
 		return nil, ErrFileEditorReadOnly

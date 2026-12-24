@@ -483,7 +483,7 @@ func (self *programImportRaiseReview) action(ctx context.Context, gate *Approval
 		fields.Current != self.budget.LimitNanoUsd || fields.Amount != self.amount {
 		return nil, false, ErrProgramImportChanged
 	}
-	status := approvalStatusOf(state, req, gate.inbox.logCancelled(self.id), gate.args.Clock.Now())
+	status := gate.inbox.statusOf(state, req, gate.args.Clock.Now())
 	if status.State != ApprovalStatusPending && (status.State != ApprovalStatusApproved || status.Uses != 1) {
 		return nil, false, ErrApprovalRefused
 	}

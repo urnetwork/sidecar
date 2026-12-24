@@ -88,10 +88,12 @@ type ComputeStripeTierRequest struct {
 	ReplacesSubscriptionId string
 }
 
-// What a tier's Stripe change came to: a Checkout session to open, or the subscription changed in place.
+// What a tier's Stripe change came to, one of three: a Checkout session to open, the subscription holding the tier in
+// place, or its card declined, which left it as it was.
 type ComputeStripeTierAnswer struct {
-	Session *ComputeStripeCheckoutSession
-	Changed bool
+	Session  *ComputeStripeCheckoutSession
+	Changed  bool
+	Declined bool
 }
 
 // The host's Stripe for auto-renew (server's ComputeServerStripe). Implementations are safe for concurrent use.
@@ -102,7 +104,8 @@ type ComputeStripeRenew interface {
 	// Charges a saved card off-session under the charge's idempotency key.
 	ChargeOffSession(ctx context.Context, charge *ComputeOffSessionCharge) (*ComputeOffSessionAnswer, error)
 	// Makes a tier's Checkout session in subscription mode on the customer of its network and member, or moves the
-	// subscription the request replaces to its tier, prorated.
+	// subscription the request replaces to its tier, prorated; one Stripe moved already, whose answer was lost, is
+	// changed without a second move.
 	TierCheckout(ctx context.Context, request *ComputeStripeTierRequest) (*ComputeStripeTierAnswer, error)
 	// Cancels a subscription, so no invoice follows; one already cancelled is no error.
 	CancelSubscription(ctx context.Context, subscriptionId string) error
@@ -587,7 +590,8 @@ func computeTierPurchaseNanoUsd(settings *model.ComputeLedgerSettings, product *
 // Opens request's tier (see ComputeTierCheckout), in this order: no Stripe on the host, or no payer key, refused
 // before anything is read; sales closed; the network's tier as it stands: one renewing in a store is changed there
 // (store_tier), the same tier on Stripe is on already (monthly_on); the network's limits and the cap for what the tier
-// can charge today; then another tier on Stripe moves to this one in place, prorated; else a new session.
+// can charge today; then another tier on Stripe moves to this one in place, prorated, or stays where its card is
+// declined (card_declined); else a new session.
 func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCheckoutRequest) (*ComputeCheckoutAnswer, error) {
 	product, ok := computeTierProduct(settings, request.Tier)
 	if !ok {
@@ -637,6 +641,10 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 			return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusal(limits.Code())}, nil
 		}
 	}
+	// what Stripe changes is recorded whatever becomes of the request: a phone that hangs up ends neither the change nor
+	// its record. One the process loses is recorded by the subscription's own event (ComputeMonthlyStateChanged)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.TierChangeTimeout)
+	defer cancel()
 	answer, err := stripe.TierCheckout(ctx, &ComputeStripeTierRequest{
 		NetworkId: request.NetworkId, MemberId: request.MemberId, Tier: product.Tier, ProductId: product.ProductId,
 		PriceNanoUsd: product.PriceNanoUsd, ReplacesSubscriptionId: replaces,
@@ -644,7 +652,10 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 	if err != nil {
 		return nil, err
 	}
-	if answer == nil || (answer.Session == nil) == !answer.Changed {
+	if answer != nil && answer.Declined && answer.Session == nil && !answer.Changed {
+		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalCardDeclined}, nil
+	}
+	if answer == nil || answer.Declined || (answer.Session == nil) == !answer.Changed {
 		return nil, errors.New("compute auto-renew: a tier's Stripe change answered neither a session nor a change")
 	}
 	if answer.Changed {
@@ -906,10 +917,12 @@ func ComputeMonthlyEnded(env operator.Env, ctx context.Context, settings *model.
 	}, operator.DbIsolationReadCommitted)
 }
 
-// Records whether a Stripe subscription renews (the webhook's customer.subscription.updated) on its tier, where
-// compute_tier holds it: active, in its billing retry, or ending at its period's end, its grants kept (§9.12). The plan
-// stays the network's until ComputeMonthlyEnded, which alone ends the tier. A subscription no row names changes nothing.
-func ComputeMonthlyStateChanged(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, subscriptionId string, state model.ComputeTierState) error {
+// Records a Stripe subscription as Stripe holds it (the webhook's customer.subscription.updated): whether it renews, on
+// its tier, where compute_tier holds it: active, in its billing retry, or ending at its period's end, its grants kept
+// (§9.12); and nextTier, the tier it renews as, on the monthly row, which takes up a change of tier whose own record was
+// lost (§48.6), 0 or a tier not sold leaving the row's. The plan stays the network's until ComputeMonthlyEnded, which
+// alone ends the tier. A subscription no row names changes nothing.
+func ComputeMonthlyStateChanged(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, subscriptionId string, state model.ComputeTierState, nextTier sidecar.ComputeTier) error {
 	if subscriptionId == "" || !state.Valid() || state == model.ComputeTierStateEnded {
 		return fmt.Errorf("%w: no subscription, or no state of one that runs", ErrComputeAutoRenewArgs)
 	}
@@ -926,9 +939,17 @@ func ComputeMonthlyStateChanged(env operator.Env, ctx context.Context, settings 
 		if err != nil || row == nil {
 			return err
 		}
+		now := clock.Now()
+		if product, ok := computeTierProduct(settings, nextTier); ok && (row.MonthlyCredits == nil || *row.MonthlyCredits != product.ComputeCredits) {
+			credits := product.ComputeCredits
+			row.MonthlyCredits = &credits
+			if err := model.ComputeAutoRenewPutInTx(env, ctx, tx, row, now); err != nil {
+				return err
+			}
+		}
 		return computeTierChangeInTx(env, ctx, tx, settings, &ComputeTierChange{
 			NetworkId: row.NetworkId, Market: model.ComputeMarketStripe, MarketRef: subscriptionId, State: state,
-		}, clock.Now())
+		}, now)
 	}, operator.DbIsolationReadCommitted)
 }
 

@@ -16,10 +16,11 @@
 //	held     a try that finds the file written again, the repo locked, or this device no longer its admin holds the
 //	         record for good, listed stalled: the person looks again and erases the path again, or leaves it. Rights
 //	         given back resume nothing
-//	index    a file written again after the erasure's ERASE holds back nothing: the keys are gone, what is left is the
-//	         search index's copy of the erased versions, and a try rewrites that alone, never the new file's. So it does
-//	         where the new file was erased too: that erasure takes away the records of earlier ones that destroyed
-//	         nothing, and leaves one with its index to finish, which evs lists until it is complete
+//	index    a file written again after the erasure's ERASE holds back nothing: the keys are gone, and what is left is to
+//	         clear the search index of the erased versions and say the erasure complete, which every device lists as
+//	         unfinished until then. A try does that alone and touches nothing of the new file's. So it does where the
+//	         new file was erased too: that erasure takes away the records of earlier ones that destroyed nothing, and
+//	         leaves one with its index to finish
 //	listed   Erasures shows a record evs lists no erasure for yet as waiting with its next try, and as stalled once
 //	         held or on a client that runs no tries (ResumeFileErasures' callers)
 //

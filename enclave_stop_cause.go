@@ -159,6 +159,16 @@ type enclaveRecordedStop struct {
 	Unread time.Time
 }
 
+// An enclave entry's body, nil where it does not read here.
+func enclaveEntryBodyOf(entry *RecordReadEntry) *protocol.EnclaveEntryBody {
+	body := &protocol.EnclaveEntryBody{}
+	if entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric || len(entry.Body) == 0 ||
+		proto.Unmarshal(entry.Body, body) != nil || RecordBodyValidate(RecordKindEnclave, body) != nil {
+		return nil
+	}
+	return body
+}
+
 // The cause the entries hold for one incarnation. A person's or a run's stop outranks every other, since it keeps the
 // enclave stopped (§11.11), a tainted run's among them, and a loss outranks the balance. The balance and a loss count
 // only from an ordinary device of the member's: an enclave's agents write to the same vault, and never say either.
@@ -170,9 +180,8 @@ func enclaveRecordedStopOf(entries []*RecordReadEntry, own func(writer Id) bool,
 			continue
 		}
 		header := entry.Header.Header
-		body := &protocol.EnclaveEntryBody{}
-		if entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric || len(entry.Body) == 0 ||
-			proto.Unmarshal(entry.Body, body) != nil || RecordBodyValidate(RecordKindEnclave, body) != nil {
+		body := enclaveEntryBodyOf(entry)
+		if body == nil {
 			if at := time.UnixMilli(header.GetTimeMillis()); recorded.Unread.Before(at) {
 				recorded.Unread = at
 			}

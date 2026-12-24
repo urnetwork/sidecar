@@ -290,6 +290,9 @@ type SidecarRecord struct {
 	// what pushes this device's streams' index files (record_index.go, which no ios_extension leg links), bound with
 	// the member replica: held as any, as reach is
 	indexing any
+	// what files the activations this device's approvals left (acl_grant_deliver.go, which no ios_extension leg links),
+	// made as a loop's component attaches: held as any, as reach is
+	activating any
 }
 
 // The verifiable log (RECORD-M6-05): its monitor runs at each of the reader's syncs.
@@ -458,6 +461,16 @@ func (self *SidecarRecord) Run(ctx context.Context) {
 		}
 		self.tend(ctx)
 	})
+}
+
+// How many bodies kept apart from their headers, a chat's words among them, are on this device alone: held back at a
+// cap or until the holder's room is known, or not pushed yet (DESIGN-COMPUTE §24.10). They stay in its store until
+// they are out.
+func (self *SidecarRecord) UnsentBodyCount() (int, error) {
+	if err := self.writer.load(); err != nil {
+		return 0, err
+	}
+	return self.writer.unsentBodyCount()
 }
 
 // Pushes and deposits everything queued now, retrying nothing that fails, and answers the first failure: what sleep

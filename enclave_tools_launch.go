@@ -351,7 +351,7 @@ func (pin *enclaveToolInvocation) present(ctx context.Context, action *SidecarAc
 	if err != nil || !pin.requestMatches(request) {
 		return ErrApprovalRefused
 	}
-	status := approvalStatusOf(state, request, gate.inbox.logCancelled(pin.id), gate.args.Clock.Now())
+	status := gate.inbox.statusOf(state, request, gate.args.Clock.Now())
 	if status.UsedCount != 0 || status.ApprovalId != pin.id {
 		return ErrApprovalRefused
 	}
