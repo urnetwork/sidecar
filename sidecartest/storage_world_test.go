@@ -44,6 +44,8 @@ type migrateStore struct {
 	engine  *evsservice.EvsEngine
 	// The response presented to the mover, after the store completes its request.
 	reply func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error)
+	// Called with each of the mover's requests before the store takes it.
+	before func(request *http.Request)
 }
 
 // The world's current site as a store.
@@ -74,6 +76,9 @@ type migrateTransport struct {
 }
 
 func (self *migrateTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if before := self.store.before; before != nil {
+		before(request)
+	}
 	recorder := httptest.NewRecorder()
 	self.store.engine.Handler().ServeHTTP(recorder, request)
 	for {
@@ -144,10 +149,15 @@ type migrateWorld struct {
 
 // The merge world's authenticated GKM seam, with a destination holder waiting for its reader key.
 type migrateWorldKeys struct {
-	world                     *migrateWorld
-	holder                    sidecar.GkmHolder
-	sourceGenesis             [sha256.Size]byte
-	groupFormDigest           [sha256.Size]byte
+	world           *migrateWorld
+	holder          sidecar.GkmHolder
+	sourceGenesis   [sha256.Size]byte
+	groupFormDigest [sha256.Size]byte
+	// the destination's newest group and the source's generation it was formed at, the zero id and 0 before the first form
+	formedGroup      sidecar.Id
+	formedGeneration uint64
+	// a mover that carries nothing past its first form
+	blind                     bool
 	sourceUnavailable         bool
 	wait                      bool
 	forms, grants, deliveries int
@@ -173,7 +183,10 @@ func (self *migrateWorldKeys) Form(ctx context.Context, repoId sidecar.Id) error
 	if !ok {
 		return errors.New("the fixture has no source group")
 	}
-	destinationGroup := sidecar.NewId()
+	destinationGroup, previousGroup := sidecar.NewId(), sourceGroup
+	if self.formedGroup != (sidecar.Id{}) {
+		previousGroup = self.formedGroup
+	}
 	ladder := sidecar.NewGkmMovedLadderFold(repoId)
 	for generation := uint64(1); generation <= top; generation++ {
 		object, err := world.source.cluster.Get(ctx, sidecar.GkmGenerationPath(sourceGroup, generation))
@@ -195,7 +208,7 @@ func (self *migrateWorldKeys) Form(ctx context.Context, repoId sidecar.Id) error
 		MigrationId: world.migrationId, SourceGenesis: self.sourceGenesis, Digest: ladder.Digest(), Cause: sidecar.GkmCauseRequest,
 	}
 	body, err := proto.Marshal(&protocol.GroupForm{
-		RepoId: repoId.Bytes(), GroupId: destinationGroup.Bytes(), PreviousGroupId: sourceGroup.Bytes(),
+		RepoId: repoId.Bytes(), GroupId: destinationGroup.Bytes(), PreviousGroupId: previousGroup.Bytes(),
 		Generation: top, Auth: world.currentView().Pin(), Moved: move.Bytes(),
 	})
 	if err != nil {
@@ -209,11 +222,26 @@ func (self *migrateWorldKeys) Form(ctx context.Context, repoId sidecar.Id) error
 	if err != nil {
 		return err
 	}
-	_, err = world.destination.cluster.PutIfNoneMatch(ctx, gkmservice.GkmFormKey(repoId, 1), raw, nil)
+	_, err = world.destination.cluster.PutIfNoneMatch(ctx, gkmservice.GkmFormKey(repoId, uint64(self.forms)), raw, nil)
 	if err == nil {
 		self.groupFormDigest = sha256.Sum256(raw)
+		self.formedGroup, self.formedGeneration = destinationGroup, top
 	}
 	return err
+}
+
+// Forms again where the source turned the repo's key since the last form.
+func (self *migrateWorldKeys) FollowMigrationSource(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id, cause sidecar.GkmCause) (bool, error) {
+	if self.blind {
+		return false, nil
+	}
+	if self.sourceUnavailable {
+		return false, errors.New("the source store closed")
+	}
+	if _, top, ok := self.world.gkm.Newest(repoId); !ok || top <= self.formedGeneration {
+		return false, nil
+	}
+	return true, self.Form(ctx, repoId)
 }
 
 // The destination form selected by the fixture's carry.
@@ -846,7 +874,7 @@ func TestStorageMigrateDeliversAfterLosingTheSourceReleaseResponse(t *testing.T)
 				return response, nil
 			},
 			lost: func(err error) bool {
-				return errors.Is(err, io.ErrUnexpectedEOF) && errors.Is(err, sidecar.ErrEvsReplyInvalid)
+				return errors.Is(err, io.ErrUnexpectedEOF) && errors.Is(err, sidecar.ErrEvsReplyCut)
 			},
 		},
 		{

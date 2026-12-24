@@ -67,6 +67,9 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 		// the destination places no repo its own log does not name (§7.9's merge row)
 		if err := self.mergeAccess.CreateRepo(ctx, self.migration.MigrationId, repo.RepoId); err != nil {
 			if errors.Is(err, ErrConfigRefused) || errors.Is(err, errStorageMergeRepoDiffers) || errors.Is(err, errStorageMergePresence) {
+				if met := self.meetSingleton(ctx, repo, err); met != nil {
+					return met
+				}
 				// nothing was copied, cut or freed: this repo waits, the others go on
 				return &storageMigrateClashError{reason: SidecarMigrationClashRefused, err: err}
 			}
@@ -148,6 +151,12 @@ func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *Side
 	}
 	if len(synced.LowerRefIds) != 0 {
 		return 0, fmt.Errorf("%w: ref %s no longer reaches its verified mirror", ErrStorageMigrateCopy, synced.LowerRefIds[0])
+	}
+	if self.keys != nil {
+		// what was just read may be sealed to a generation the source turned to since the last round
+		if err := self.keys.follow(ctx, self.migration.MigrationId, repo.RepoId); err != nil {
+			return 0, err
+		}
 	}
 	destination := self.destination.Repo(repo.RepoId)
 	replay := destination.reseedWholeMigration

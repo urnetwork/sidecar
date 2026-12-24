@@ -117,6 +117,8 @@ type StoragePeer struct {
 	// reaches the least.
 	MemberId Id
 	Tagged   bool
+	// The peer came under the mark moved, where the driver's route alone answers it (storage_follow.go).
+	moved bool
 }
 
 // A copy whose slices are its own.

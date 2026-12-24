@@ -44,6 +44,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -69,6 +70,13 @@ type fsCloudWorld struct {
 
 func newFsCloudWorld() *fsCloudWorld {
 	return &fsCloudWorld{stacks: map[string]sidecar.Id{}, asked: map[sidecar.Id]bool{}}
+}
+
+// Every stack the steps named.
+func (self *fsCloudWorld) names() map[string]sidecar.Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return maps.Clone(self.stacks)
 }
 
 // The stack a step named name, and whether one did.

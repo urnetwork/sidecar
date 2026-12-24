@@ -13,7 +13,10 @@
 //	          carries. The harness config, the one file §16.7 gives its own merge, is the vault's, whose merge is
 //	          M13a's
 //	git-lfs   ur/lfs's objects as files, written as the git-lfs store writes them (evs_lfs_store.go), and before
-//	          every git ref: a tip never reaches the destination without what the source holds of it. The settings
+//	          every git ref: a tip never reaches the destination without what the source holds of it. One the
+//	          destination holds already is touched where its newest version is LfsFreshAge old, as a push's tip check
+//	          touches what its tip needs (§11.11), so the destination's own prune, which may have listed it before the
+//	          tip came, loses to the merge; one that prune took is written again. The settings
 //	          stay the destination's where it holds some. A destination outside §19.11's format2 gate has no store for
 //	          them and refuses the merge. ur/index is no one's content: each store builds its own (§11.14)
 //	mailcfg   the union of the records (addr/, burner/), each source record the destination lacks written
@@ -36,6 +39,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -142,7 +146,11 @@ func storageMergeGeneral(ctx context.Context, args *StorageMergeArgs) (*StorageM
 
 // See the file header's files row: one file-mode ref of two repos.
 func storageMergeFilesRef(ctx context.Context, args *StorageMergeArgs, refName []byte, result *StorageMergeResult) error {
+	lfs := bytes.Equal(refName, EvsLfsRefName)
 	return storageMergeWalk(ctx, args.Source, refName, func(filePath string) error {
+		if lfs && filePath != evsLfsSettingsName {
+			return storageMergeLfsObject(ctx, args, filePath, result)
+		}
 		blob, info, err := storageMergeReadBlob(ctx, args.Source, args.Store, refName, filePath, 0)
 		if err != nil {
 			return err
@@ -155,7 +163,7 @@ func storageMergeFilesRef(ctx context.Context, args *StorageMergeArgs, refName [
 		switch {
 		case outcome == storageMergeCreated:
 			result.Written += 1
-		case outcome == storageMergeSame, bytes.Equal(refName, EvsLfsRefName):
+		case outcome == storageMergeSame, lfs:
 			result.Kept += 1
 		default:
 			// both changed it: the source's beside the destination's
@@ -163,6 +171,66 @@ func storageMergeFilesRef(ctx context.Context, args *StorageMergeArgs, refName [
 		}
 		return nil
 	})
+}
+
+// A git-lfs object the destination's prune or another writer moved under every try of a merge.
+var errStorageMergeLfsBusy = errors.New("storage: a git-lfs object of the destination moved every time the merge kept it")
+
+// See the file header's git-lfs row: one object of the source, whose path names its content, so what the destination
+// holds there is not read again.
+func storageMergeLfsObject(ctx context.Context, args *StorageMergeArgs, filePath string, result *StorageMergeResult) error {
+	client := args.Destination.Client()
+	refId, err := args.Destination.RefIdOf(ctx, EvsLfsRefName)
+	if err != nil {
+		return err
+	}
+	for attempt := 0; attempt <= client.settings.LfsPruneRerunCount; attempt += 1 {
+		read, err := args.Destination.read(ctx, refId, []string{filePath}, 0, true)
+		if err != nil {
+			return err
+		}
+		if held := read.replies[0]; held != nil && !held.Absent && !held.Ignored && held.Entry != nil {
+			signedAt := time.UnixMilli(held.Statement.Push.GetTimeMs())
+			if client.clock.Now().Sub(signedAt) < client.settings.LfsFreshAge || !client.Format2Admitted() {
+				// too young for a prune to take, or in a repo of a network where none runs
+				result.Kept += 1
+				return nil
+			}
+			version := held.Entry.GetVersion()
+			_, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: []*EvsPathWrite{{
+				Path: filePath, Touch: true, IfVersion: &version, Options: storageMergeWriteOptions(EvsLfsRefName, filePath, EvsVersioningKeepSetting),
+			}}})
+			if err == nil {
+				result.Kept += 1
+				return nil
+			}
+			if !storageMergeConflicted(err) {
+				return err
+			}
+			continue
+		}
+		outcome, err := func() (storageMergeOutcome, error) {
+			blob, info, err := storageMergeReadBlob(ctx, args.Source, args.Store, EvsLfsRefName, filePath, 0)
+			if err != nil {
+				return storageMergeOther, err
+			}
+			defer blob.Close()
+			outcome, err := storageMergeCreate(ctx, args, EvsLfsRefName, filePath, blob, info, EvsVersioningKeepSetting)
+			if errors.Is(err, ErrEvsPathAbsent) {
+				// another writer's stood there and was taken out since
+				return storageMergeOther, nil
+			}
+			return outcome, err
+		}()
+		if err != nil {
+			return err
+		}
+		if outcome == storageMergeCreated {
+			result.Written += 1
+			return nil
+		}
+	}
+	return errStorageMergeLfsBusy
 }
 
 // Counts a union's create-only write: the destination's own kept where it held the path.

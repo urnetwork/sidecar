@@ -60,7 +60,15 @@ const SocketStoreName = "evs/store"
 const (
 	SocketStoreAppModeNetwork = "network"
 	SocketStoreAppModeIsland  = "island"
+	// A network store that moved up to the hosted one, on its old holder: it answers the Owner's devices how that move ended,
+	// and no list takes it for a store to join (storage_follow.go).
+	SocketStoreAppModeMoved = "moved"
 )
+
+// Whether mark is one an evs/store registration may carry.
+func SocketStoreAppModeValid(mark string) bool {
+	return mark == SocketStoreAppModeNetwork || mark == SocketStoreAppModeIsland || mark == SocketStoreAppModeMoved
+}
 
 // The protocol and version every evs/store registration carries (§9.9; the storage plan's, storage-plan-wire-numbers,
 // with the readings of storage-wire-readings, QD-1714): identifiers.

@@ -238,9 +238,7 @@ func (self *gatewayCallTable) loadOnce() {
 			entry.nodeIds = slices.Clone(file.Cut.NodeIds)
 			entry.writtenItems = len(entry.nodeIds)
 		}
-		entry.stopDrop = fronts.clock.AfterFunc(ended.Add(life).Sub(now), func() {
-			self.drop(entry)
-		})
+		entry.dropAfter(ended.Add(life).Sub(now))
 		kept = append(kept, entry)
 	}
 	slices.SortFunc(kept, func(a *gatewayCallEntry, b *gatewayCallEntry) int { return a.began.Compare(b.began) })

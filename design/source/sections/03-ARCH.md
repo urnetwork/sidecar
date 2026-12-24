@@ -758,7 +758,8 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    waits and the app shows it "on <indexer>, offline"; the push waits in the queue, which nothing
    evicts, and the quiet sync status reads "1 change waiting for <indexer>", never the migration bar
    (§11.11; §18.5)
-5' the writer redials on §5.4's Storage.HolderRetryInterval, 30 s doubling to 10 min, and at once at
+5' the writer redials on §5.4's Storage.HolderRetryInterval, 30 s doubling to 10 min, from 1 s to 30 s
+   while a person waits for a read or a list (§9.9), and at once at
    a foreground or the person's retry, then delivers its queued pushes in order; a lost race answers
    412 or a stock non-fast-forward, settled as §11.11's journal settles any (owner decision 816)
 ```

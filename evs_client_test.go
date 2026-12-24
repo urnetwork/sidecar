@@ -12,11 +12,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"weak"
 
 	"google.golang.org/protobuf/proto"
 
@@ -549,6 +551,36 @@ func TestEvsTransportScopesAndUrls(t *testing.T) {
 	if len(test.tokens.scopes) != 1 || len(test.tokens.scopes[0]) != 1 ||
 		test.tokens.scopes[0][0] != "repo:"+repoId.String()+":admin" || test.tokens.resources[0] != "https://evs.example" {
 		t.Errorf("scopes %v resources %v", test.tokens.scopes, test.tokens.resources)
+	}
+}
+
+// Under withEvsRestoreScope a call about that repo presents an admin's scope whatever its route takes, reads and pushes
+// alike, since the exchange mints nothing else while a restore holds the network. A call about another repo is as ever.
+func TestEvsTransportAsksForAnAdminScopeInARestore(t *testing.T) {
+	configRepoId, otherRepoId := evsTestId("config"), evsTestId("other")
+	test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+	}), newEvsTestStore(t))
+	ctx := withEvsRestoreScope(t.Context(), configRepoId)
+	for _, c := range []struct {
+		repoId Id
+		role   string
+		want   string
+	}{
+		{configRepoId, evsScopeRead, evsScopeAdmin},
+		{configRepoId, evsScopeWrite, evsScopeAdmin},
+		{configRepoId, evsScopeAdmin, evsScopeAdmin},
+		{otherRepoId, evsScopeWrite, evsScopeWrite},
+	} {
+		test.tokens.scopes = nil
+		call := &evsCall{route: "DELETE /evs/v1/repos/{repo_id}", method: http.MethodDelete,
+			path: "/evs/v1/repos/" + evsUrlId(c.repoId), repoId: c.repoId, role: c.role}
+		if err := test.client.http.callMessage(ctx, call, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(test.tokens.scopes) != 1 || !slices.Equal(test.tokens.scopes[0], []string{evsRepoScope(c.repoId, c.want)}) {
+			t.Errorf("a route taking %s asked %v, wanted %s", c.role, test.tokens.scopes, c.want)
+		}
 	}
 }
 
@@ -1178,5 +1210,31 @@ func TestEvsTransportRefusesAnEndpointBoundByAnotherClient(t *testing.T) {
 	call := &evsCall{method: http.MethodPost, path: "/push", body: &protocol.EvsPushRequest{}}
 	if err := second.client.http.callMessage(ctx, call, nil); !errors.Is(err, errEvsQueueStoreChanged) || calls != 0 {
 		t.Fatalf("another client accepted a bound endpoint: %v, %d calls", err, calls)
+	}
+}
+
+// A client that was closed and dropped is let go with its queue and its cache, both of which lead back to it: the queue
+// holds it, and the cache asks its Sidecar, which holds it too, for the cap.
+func TestEvsClosedClientIsLetGo(t *testing.T) {
+	args := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client.args
+	dropped := func() weak.Pointer[EvsClient] {
+		own := *args
+		owner := struct{ client *EvsClient }{}
+		own.CacheCap = func() (int64, error) { return owner.client.settings.CacheByteCount, nil }
+		client, err := NewEvsClient(&own)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner.client = client
+		if queue, cache := client.writeQueue(), client.mirrorCache(); queue != client.writeQueue() || cache != client.mirrorCache() {
+			t.Fatal("a client's queue or cache changed between two uses")
+		}
+		client.Close()
+		return weak.Make(client)
+	}()
+	runtime.GC()
+	runtime.GC()
+	if dropped.Value() != nil {
+		t.Error("a closed client stays for the rest of the process")
 	}
 }

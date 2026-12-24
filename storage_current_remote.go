@@ -29,6 +29,8 @@
 //	          gkm's subscribers hear the holder's hints, the stream waiting out the link's offline state. A holder that
 //	          answers again after a failure ends the stream's retry wait at once, as RetryStoreHolder does at a
 //	          foreground or the person's retry
+//	follow    it ends the retry wait of the config's follow too: the log is in the same store, a write waits for the
+//	          state the log verifies, and that wait doubles up to an hour while the holder is away
 //	life      a store is dialed from its first handle until InUse names another store (storage_current_switch.go) or
 //	          the Sidecar closes; a handle taken before then keeps its transport, whose later dials still go out
 //
@@ -358,10 +360,10 @@ func (self *storageRemoteStore) setName(name string) {
 	self.name = name
 }
 
-// The holder's device name as the network's config has it now, else as the newest ref carried it.
+// The holder's device name as the network's config has it now or gave it last, else as the newest ref carried it.
 func (self *storageRemoteStore) holderName() string {
 	if sidecar := self.sidecar.Value(); sidecar != nil {
-		if name := sidecar.storageHolderConfigName(self.holder.SidecarId); name != "" {
+		if name := sidecar.storageHolderName(self.holder.SidecarId); name != "" {
 			return name
 		}
 	}
@@ -393,19 +395,24 @@ func (self *storageRemoteStore) dial(ctx context.Context, kind protocol.StoreOpe
 // The holder answered a dial: it is reachable, and nothing is held against it. Where it had not answered, the hints
 // stream's wait after a failure ends at once.
 func (self *storageRemoteStore) noteAnswered() {
-	changed, hints := func() (bool, *StorageHintDialer) {
+	changed, failed, hints := func() (bool, bool, *StorageHintDialer) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		changed := !self.answered
+		changed, failed := !self.answered, !self.offlineSince.IsZero()
 		self.answered = true
 		self.offlineSince = time.Time{}
-		return changed, self.hints
+		return changed, failed, self.hints
 	}()
 	if !changed {
 		return
 	}
 	if hints != nil {
 		hints.Retry()
+	}
+	if sidecar := self.sidecar.Value(); failed && sidecar != nil {
+		if follower := sidecar.ConfigFollower(); follower != nil {
+			follower.followAgain()
+		}
 	}
 	self.announce()
 	self.askReport()
@@ -440,7 +447,17 @@ func (self *storageRemoteStore) noteFailed(err error) *EvsHolderOfflineError {
 // What a request that got no answer hands its caller. A holder that is switched off sends no end of its streams: a request
 // on one open since before ends as the holder's silence does, which alone does not tell an absent holder from a stream the
 // holder gave up. One dial asks, and its failure is the answer; a holder that takes it leaves the request's own error.
+// Somebody who waits for a holder that is away has it redialed soon.
 func (self *storageRemoteStore) unanswered(ctx context.Context, err error) error {
+	err = self.unansweredError(ctx, err)
+	if errors.Is(err, ErrEvsHolderOffline) && HolderWaited(ctx) {
+		self.link.Await()
+	}
+	return err
+}
+
+// unanswered's error.
+func (self *storageRemoteStore) unansweredError(ctx context.Context, err error) error {
 	var ended *SocketCodeError
 	if errors.Is(err, ErrEvsHolderOffline) || !errors.As(err, &ended) || ended.ResetCode != protocol.StreamResetCode_RST_PEER_TIMEOUT {
 		return err

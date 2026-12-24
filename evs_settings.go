@@ -25,6 +25,13 @@ const (
 	EvsMigrationRefsPageMaxCount = 128
 )
 
+// The reply header of GET .../refs while the host's reseed gate is on (§19.10): devices send back what a loss cost it, so
+// a ref or a version another device holds may be missing from the listing. A host leaves it out otherwise.
+const (
+	EvsRefsReseedHeader = "Evs-Refs-Reseed"
+	EvsRefsReseedOn     = "on"
+)
+
 // The snapshot a store's holder keeps for a device that exports the store (§11.12's store row; D-EVS-79): the query
 // parameter of GET /evs/v1/store/objects and /evs/v1/store/object/<key>, EvsStoreSnapshotNew to take one and then its id,
 // and the reply headers that name it and when it was taken, in ms since the epoch.

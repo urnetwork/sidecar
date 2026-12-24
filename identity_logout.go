@@ -118,9 +118,12 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		// api refuses the token of a client that is gone, this logout's own included, and that refusal can end the
-		// generation first. The person signed out, so the device keeps no reason; the event below says so.
-		if self.lifecycle.state == SidecarStateUnenrolled {
-			self.lifecycle.reason = ""
+		// generation first. So can the sign-out itself, a SidecarRevoke that the device reads in the log, as Revoked. The
+		// person signed out, so the device keeps no reason; the event below says so.
+		switch self.lifecycle.state {
+		case SidecarStateUnenrolled, SidecarStateRevoked:
+			self.lifecycle.state, self.lifecycle.reason = SidecarStateUnenrolled, ""
+			self.state.Set(SidecarStateUnenrolled)
 		}
 	}()
 	event := sidecarQueuedEvent{

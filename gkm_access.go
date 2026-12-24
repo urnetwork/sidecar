@@ -165,7 +165,13 @@ func (self *gkmGroupManager) heldRepoKey(generation uint64) (*EvsRepoKey, error)
 func (self *gkmGroupManager) takeGenerationsInFlow(ctx context.Context, state GkmAuthView) error {
 	_, err := self.client.repoPins(self.repoId)
 	if errors.Is(err, ErrGkmKeyMissing) {
-		return self.firstWrapInFlow(ctx, state)
+		err := self.firstWrapInFlow(ctx, state)
+		if self.client.repoUnanswered(ctx, state, self.repoId, err) {
+			// what asked is over, a joining device's one ask for the config's key among it, and no hint comes for a try
+			// that failed
+			self.client.followUnplaced(self.repoId)
+		}
+		return err
 	}
 	if err != nil {
 		return err
@@ -190,6 +196,12 @@ func gkmLeafWaits(err error) bool {
 
 // The generation new content seals to. See the file header.
 func (self *GkmGroupClient) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	// outside the flow, since what the wait ends with may need it
+	if self.args.AwaitStartRead != nil {
+		if err := self.args.AwaitStartRead(ctx); err != nil {
+			return nil, err
+		}
+	}
 	manager := self.manager(repoId)
 	// the team directory's unhinted writers wait before a rotation, outside the flow (gkm_directory.go)
 	if err := manager.directoryRotateWait(ctx); err != nil {

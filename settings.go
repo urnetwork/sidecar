@@ -922,9 +922,10 @@ type GkmSettings struct {
 	AckInterval time.Duration
 	// §10.6's late wraps: a recipient asks for a late delivery of one generation at most this often: 1 min.
 	LateAskInterval time.Duration
-	// A repo the verified state holds and gkm has no placement of is asked for again this much later, and then each time
-	// twice as long after the last, until the resyncs ask: 6 s, just past the 5 s for which gkm keeps the answer it read
-	// before the repo's creator placed it (§11.8). Non-positive leaves it to what next syncs the repo.
+	// A repo this device holds nothing of, and that gkm has no placement of or gave no answer about, is asked for again
+	// this much later, and then each time twice as long after the last, until the resyncs ask: 6 s, just past the 5 s for
+	// which gkm keeps the answer it read before the repo's creator placed it (§11.8). Non-positive leaves it to what next
+	// syncs the repo.
 	UnplacedRetryInterval time.Duration
 	// QD-031 (decided): a GenRotate's drop key lives this long, drop_not_after_ms = time_ms + this: 90 days.
 	DropKeyLifetime time.Duration

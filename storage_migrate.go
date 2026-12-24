@@ -39,7 +39,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -650,13 +649,13 @@ func (self *Sidecar) migrationEnrollment() *Id {
 func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 	key := weak.Make(self)
 	engine, first := func() (*StorageMigrationEngine, bool) {
-		storageMigrationEnginesLock.Lock()
-		defer storageMigrationEnginesLock.Unlock()
+		self.migrationEngine.lock.Lock()
+		defer self.migrationEngine.lock.Unlock()
 		networkId := self.migrationEnrollment()
 		if networkId == nil || self.instance == nil {
 			return nil, false
 		}
-		previous := storageMigrationEngines[key]
+		previous, _ := self.migrationEngine.value.(*StorageMigrationEngine)
 		if previous != nil && previous.enrollment == networkId {
 			return previous, false
 		}
@@ -664,8 +663,7 @@ func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 		if err != nil {
 			return nil, false
 		}
-		// the engine reaches this Sidecar through key alone, so the map's entry never keeps it alive and the cleanup
-		// below runs once it is gone
+		// a run that outlives this Sidecar holds the engine, which reaches the Sidecar through key alone
 		held := func() (*Sidecar, error) {
 			if sidecar := key.Value(); sidecar != nil && sidecar.migrationEnrollment() == networkId {
 				return sidecar, nil
@@ -747,13 +745,8 @@ func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 			// Registration only appends the source. A concurrent opener must find it installed
 			// as soon as it can see this engine. Later enrollments reuse the same source.
 			self.RegisterStorageStatusSource("migrate", self.fillMigrationStatus)
-			runtime.AddCleanup(self, func(key weak.Pointer[Sidecar]) {
-				storageMigrationEnginesLock.Lock()
-				delete(storageMigrationEngines, key)
-				storageMigrationEnginesLock.Unlock()
-			}, key)
 		}
-		storageMigrationEngines[key] = engine
+		self.migrationEngine.value = engine
 		return engine, previous == nil
 	}()
 	if first {
@@ -776,21 +769,14 @@ func (self *StorageMigrationEngine) hasMigrationRecords() bool {
 
 // The current enrollment's in-memory bar. A lock or logout hides the old keychain's records.
 func (self *Sidecar) fillMigrationStatus(state *SidecarStorageState) {
-	storageMigrationEnginesLock.Lock()
-	engine := storageMigrationEngines[weak.Make(self)]
-	storageMigrationEnginesLock.Unlock()
+	self.migrationEngine.lock.Lock()
+	engine, _ := self.migrationEngine.value.(*StorageMigrationEngine)
+	self.migrationEngine.lock.Unlock()
 	if engine == nil || engine.enrollment != self.migrationEnrollment() || self.instance.stateError() != nil {
 		return
 	}
 	engine.fillLoadedMigrationStatus(state)
 }
-
-// Each Sidecar's engine, kept beside it as its store tracker is (sidecar_store_handle.go), so Sidecar's own struct is
-// unchanged.
-var (
-	storageMigrationEnginesLock sync.Mutex
-	storageMigrationEngines     = map[weak.Pointer[Sidecar]]*StorageMigrationEngine{}
-)
 
 // An EvsClient for ref: this Sidecar's evs client's args with ref's handle's evs endpoint.
 func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStoreRef) (*EvsClient, error) {
@@ -1826,6 +1812,21 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			return err
 		}
 	}
+	if waitingForKeys && waitingForStore == nil && !migration.openClash() {
+		if err := self.retryKeys(ctx, func() (bool, error) {
+			waitingForKeys = false
+			for _, repo := range migration.Repos {
+				if repo.Step == SidecarMigrationStepDelivering {
+					if err := advance(repo); err != nil {
+						return false, err
+					}
+				}
+			}
+			return waitingForKeys && waitingForStore == nil && !migration.openClash(), nil
+		}); err != nil {
+			return err
+		}
+	}
 	if migration.openClash() {
 		migration.State = SidecarMigrationClashed
 		return self.save()
@@ -1842,6 +1843,26 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		migration.State = SidecarMigrationDone
 	}
 	return self.save()
+}
+
+// Has deliver make the deliveries that wait again, every KeysRetryInterval until none waits or KeysRetryTime passed: a
+// device's own first use of a moved repo turns its key, and what waits for that rotation asks nothing of the person.
+func (self *storageMigrationRun) retryKeys(ctx context.Context, deliver func() (waits bool, err error)) error {
+	settings := self.engine.settings
+	for waited := time.Duration(0); 0 < settings.KeysRetryInterval && waited < settings.KeysRetryTime; waited += settings.KeysRetryInterval {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-RealClock{}.After(settings.KeysRetryInterval):
+		}
+		if self.engine.pauseAsked(self.migration.MigrationId) {
+			return errStorageMigratePaused
+		}
+		if waits, err := deliver(); err != nil || !waits {
+			return err
+		}
+	}
+	return nil
 }
 
 // Detection's open clashes, which end the run before anything moves.

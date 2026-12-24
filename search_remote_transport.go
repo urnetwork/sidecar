@@ -7,9 +7,11 @@
 // and carries the identity key the sidecar's admission in this device's state holds.
 //
 // Before the first request to an indexer its Hello stands (Subprotocol.EnsureHello, which checks §6.4's identity binding
-// and admission), and the HelloResult must name the indexer's sidecar_id and set bit 0; a failure of either is
-// errSearchRemoteAuth, which alarms and drops the indexer until its admission changes (§11.14's auth row; one
-// that lacks bit 0, errSearchRemoteNotServed, only while its Hello stands). The
+// and admission), and the HelloResult must name the indexer's sidecar_id and set bit 0. A Hello keeps the bits it was
+// verified with for HelloCacheTimeout, and one from before the indexer's designation, its start or its update lacks
+// bit 0 though the indexer serves now; so one that stood already and lacks it is run afresh, once a call, and the fresh
+// one decides. A failure of the binding is errSearchRemoteAuth, which alarms and drops the indexer until its admission
+// changes (§11.14's auth row); a fresh Hello without bit 0 is errSearchRemoteNotServed, which alarms and skips it. The
 // SEARCH itself rides Subprotocol.Call, which keeps SEARCH's one size and timeout and never sends a Cancel. The pair's
 // contracts are accounted like any peer's: nothing here marks the pair or keeps it warm (owner decision 609).
 
@@ -114,7 +116,29 @@ func (self *searchRemoteSubprotocolTransport) Call(ctx context.Context, indexerI
 	if err != nil {
 		return nil, err
 	}
-	if err := self.subprotocol.EnsureHello(ctx, Id(clientId)); err != nil {
+	standing := self.subprotocol.standingHelloSerial(clientId)
+	peer, err := self.verifiedPeer(indexerId, clientId, self.subprotocol.EnsureHello(ctx, Id(clientId)))
+	if err == nil && standing != 0 && peer.Features&SubprotocolFeatureServesSearch == 0 {
+		// a call beside this one may have run it already: then that one stands, and nothing is sent
+		peer, err = self.verifiedPeer(indexerId, clientId, self.subprotocol.renewHello(ctx, clientId, standing))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if peer.Features&SubprotocolFeatureServesSearch == 0 {
+		return nil, errSearchRemoteNotServed
+	}
+	// Resolving a binding and authenticating a new Hello can span a revocation or a changed notice.
+	if !allowed() {
+		return nil, errSearchRemotePermission
+	}
+	return self.subprotocol.Call(ctx, Id(clientId), protocol.MessageType_SEARCH, body, nil)
+}
+
+// The peer a Hello toward the indexer left standing, whose answer was err: errSearchRemoteAuth where what the peer
+// showed did not verify or names another sidecar.
+func (self *searchRemoteSubprotocolTransport) verifiedPeer(indexerId Id, clientId connect.Id, err error) (*SubprotocolPeerIdentity, error) {
+	if err != nil {
 		var subprotocolError *SubprotocolError
 		switch {
 		case errors.As(err, &subprotocolError) && subprotocolError.Code == protocol.ErrorCode_ERR_UNAUTHENTICATED:
@@ -127,30 +151,14 @@ func (self *searchRemoteSubprotocolTransport) Call(ctx context.Context, indexerI
 		return nil, fmt.Errorf("%w: %w", errSearchRemoteAuth, err)
 	}
 	peer, ok := self.subprotocol.PeerIdentity(Id(clientId))
-	if !ok || peer.SidecarId != indexerId {
+	if !ok {
+		// it verified, and its session ended since: nothing the indexer showed is wrong
+		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}
+	}
+	if peer.SidecarId != indexerId {
 		return nil, errSearchRemoteAuth
 	}
-	if peer.Features&SubprotocolFeatureServesSearch == 0 {
-		return nil, errSearchRemoteNotServed
-	}
-	// Resolving a binding and authenticating a new Hello can span a revocation or a changed notice.
-	if !allowed() {
-		return nil, errSearchRemotePermission
-	}
-	return self.subprotocol.Call(ctx, Id(clientId), protocol.MessageType_SEARCH, body, nil)
-}
-
-// See searchRemoteTransport.
-func (self *searchRemoteSubprotocolTransport) Peer(indexerId Id) (bool, bool) {
-	clientId, ok := self.knownClient(indexerId)
-	if !ok {
-		return false, false
-	}
-	peer, ok := self.subprotocol.PeerIdentity(Id(clientId))
-	if !ok || peer.SidecarId != indexerId {
-		return false, false
-	}
-	return peer.Features&SubprotocolFeatureServesSearch != 0, true
+	return peer, nil
 }
 
 // See searchRemoteTransport.

@@ -117,6 +117,15 @@ type ComputeApiHandler func(env operator.Env, ctx context.Context, caller *Compu
 type ComputeApiAnswer struct {
 	Status int
 	Body   []byte
+	// Why the answer is internal, for the server's own log: the caller hears the code alone.
+	Err error
+}
+
+// The answer to a call that failed for a reason of this server's own.
+func computeApiInternalAnswer(err error) *ComputeApiAnswer {
+	answer := computeApiRefusalAnswer(computeApiRefusal(http.StatusInternalServerError, ComputeApiRefusalInternal))
+	answer.Err = err
+	return answer
 }
 
 // One of §14.3's api/compute routes.
@@ -343,11 +352,11 @@ func (self *ComputeApiRoute) Serve(ctx context.Context, caller *ComputeApiCaller
 		if errors.As(err, &refusal) {
 			return computeApiRefusalAnswer(refusal)
 		}
-		return computeApiRefusalAnswer(computeApiRefusal(http.StatusInternalServerError, ComputeApiRefusalInternal))
+		return computeApiInternalAnswer(err)
 	}
 	encoded, err := json.Marshal(answer)
 	if err != nil {
-		return computeApiRefusalAnswer(computeApiRefusal(http.StatusInternalServerError, ComputeApiRefusalInternal))
+		return computeApiInternalAnswer(err)
 	}
 	return &ComputeApiAnswer{Status: http.StatusOK, Body: encoded}
 }

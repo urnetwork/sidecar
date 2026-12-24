@@ -457,7 +457,8 @@ func (self *evsStreamGroup) record(pushId []byte, number uint64) ([]byte, bool) 
 // POST .../read {refs}: the reply's frames read one at a time into one group a stream, each beginning at its head
 // summary, in the order the request named them.
 func (self *EvsClient) postReadStreams(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, reads []*EvsStreamRead) ([]*evsStreamGroup, error) {
-	response, err := self.http.send(ctx, &evsCall{
+	var groups []*evsStreamGroup
+	err := self.http.sendRead(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
 		method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(repoId) + "/read",
@@ -465,11 +466,19 @@ func (self *EvsClient) postReadStreams(ctx context.Context, repoId Id, request *
 		role:   evsScopeRead,
 		body:   request,
 		retry:  true,
+	}, func(response *evsHttpResponse) error {
+		var err error
+		groups, err = self.readStreamGroups(response, reads)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	return groups, nil
+}
+
+// One streams reply, whole, or an error with its blobs let go.
+func (self *EvsClient) readStreamGroups(response *evsHttpResponse, reads []*EvsStreamRead) ([]*evsStreamGroup, error) {
 	groups := []*evsStreamGroup{}
 	// the reply's objects, every group's, in one budget
 	budget := self.newBlobBudget()
@@ -551,6 +560,8 @@ type EvsRefsListing struct {
 	All bool
 	// Each ref's head as evs gives it, unverified, with the push sequence its last commit raised.
 	Refs []*protocol.EvsHeadSummary
+	// The host takes back what a loss cost it (EvsRefsReseedHeader): what other devices hold may be missing here.
+	Reseeding bool
 }
 
 // Lists the repo's refs, or those moved past args.MovedAfter: see the file header's moved row.
@@ -559,11 +570,13 @@ func (self *EvsRepo) ListRefs(ctx context.Context, args *EvsListRefsArgs) (*EvsR
 	if args != nil {
 		movedAfter = args.MovedAfter
 	}
-	reply, err := self.listRefHeads(ctx, movedAfter)
+	reply, reseeding, err := self.listRefHeads(ctx, movedAfter)
 	if err != nil {
 		return nil, err
 	}
-	listing := &EvsRefsListing{Format: reply.GetFormat(), PushSequence: reply.GetPushSequence(), All: reply.GetAll(), Refs: reply.GetRefs()}
+	listing := &EvsRefsListing{
+		Format: reply.GetFormat(), PushSequence: reply.GetPushSequence(), All: reply.GetAll(), Refs: reply.GetRefs(), Reseeding: reseeding,
+	}
 	if movedAfter == nil {
 		listing.All = true
 	}

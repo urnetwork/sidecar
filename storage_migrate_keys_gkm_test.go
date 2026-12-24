@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,6 +53,9 @@ type storageMigrateKeysCarry struct {
 	reformer    *gkmFlowDevice
 	genesis     [sha256.Size]byte
 	destStore   *gkmFakeStore
+	destination *gkmWorld
+	destClient  *sidecar.GkmGroupClient
+	destGenesis [sha256.Size]byte
 	keys        *sidecar.StorageMigrateKeys
 	migrationId sidecar.Id
 	// whether the source's writes are fenced now
@@ -117,7 +121,156 @@ func newStorageMigrateKeysCarry(t *testing.T) *storageMigrateKeysCarry {
 	if err != nil {
 		t.Fatal(err)
 	}
+	carry.destination, carry.destClient, carry.destGenesis = destination, destClient, destGenesis
 	return carry
+}
+
+// The destination's log at its next entry, as the mover's client reads it.
+func (self *storageMigrateKeysCarry) destinationView() *migrateKeysAuthView {
+	view := &migrateKeysAuthView{GkmAuthView: self.destination.state(), genesis: self.destGenesis}
+	self.destClient.AuthAdvanced(view)
+	return view
+}
+
+// The destination's forms of the repo, oldest first, each held to the one before it.
+func (self *storageMigrateKeysCarry) destinationForms(t *testing.T) []*protocol.GroupForm {
+	t.Helper()
+	forms, previous := []*protocol.GroupForm{}, self.source.groupId
+	for i, signed := range self.destStore.repoForms[self.source.repoId] {
+		form := &protocol.GroupForm{}
+		if err := proto.Unmarshal(signed.GetBody(), form); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(form.GetPreviousGroupId(), previous.Bytes()) {
+			t.Fatalf("form %d re-forms %x, not %s", i+1, form.GetPreviousGroupId(), previous)
+		}
+		previous = sidecar.Id(form.GetGroupId())
+		forms = append(forms, form)
+	}
+	return forms
+}
+
+// The source's key turns, by its other device's hand and by the mover's, after this move formed the destination's group:
+// each round forms it again over the longer ladder, byte for byte the source's; one that a stop left half way ends first,
+// so what came meanwhile is carried past it; a round with nothing new forms nothing; and the cut-over's check, which
+// refuses a form short of the source, passes. A device that still pins the source's group follows the forms to the last.
+func TestStorageMigrateKeysFollowASourceThatTurnsItsKey(t *testing.T) {
+	carry := newStorageMigrateKeysCarry(t)
+	source, keys := carry.source, carry.keys
+	sourceView := &migrateKeysAuthView{GkmAuthView: source.state(), genesis: carry.genesis}
+	for _, device := range []*gkmFlowDevice{carry.mover, carry.reformer} {
+		device.client.AuthAdvanced(sourceView)
+	}
+	carry.destination.devices = append(carry.destination.devices, source.a)
+	carry.destination.grant(true, source.a)
+	carry.destinationView()
+	if err := keys.Form(source.ctx, carry.migrationId, source.repoId); err != nil {
+		t.Fatal(err)
+	}
+	turn := func(by *gkmFlowDevice, want uint64) {
+		t.Helper()
+		if err := by.client.SyncRepo(source.ctx, source.repoId); err != nil {
+			t.Fatal(err)
+		}
+		if key, err := by.client.RotateRepo(source.ctx, source.repoId); err != nil || key.Generation() != want {
+			t.Fatalf("the source's turn to gen/%d: %v", want, err)
+		}
+	}
+	follow := func(formCount int, generation uint64) {
+		t.Helper()
+		if err := keys.TestFollow(source.ctx, carry.migrationId, source.repoId); err != nil || carry.frozen {
+			t.Fatalf("a round with the source at gen/%d: %v, fence still held: %t", generation, err, carry.frozen)
+		}
+		forms := carry.destinationForms(t)
+		if len(forms) != formCount || forms[len(forms)-1].GetGeneration() != generation {
+			t.Fatalf("the destination holds %d forms, the newest at gen/%d, not %d at gen/%d", len(forms), forms[len(forms)-1].GetGeneration(), formCount, generation)
+		}
+		ladder := carry.destStore.groupGenerations[sidecar.Id(forms[len(forms)-1].GetGroupId())]
+		if uint64(len(ladder)) != generation {
+			t.Fatalf("the newest group holds %d generations, not %d", len(ladder), generation)
+		}
+		for i, signed := range source.store.groupGenerations[source.groupId] {
+			if !proto.Equal(ladder[i], signed) {
+				t.Fatalf("the newest group's gen/%d is not the source's", i+1)
+			}
+		}
+	}
+	follow(1, 1)
+	turn(carry.reformer, 2)
+	follow(2, 2)
+	follow(2, 2)
+
+	turn(carry.mover, 3)
+	carry.destStore.refuseOnce("UploadLadder", http.StatusForbidden)
+	if err := keys.TestFollow(source.ctx, carry.migrationId, source.repoId); err == nil || carry.frozen {
+		t.Fatalf("a round whose ladder was refused: %v, fence still held: %t", err, carry.frozen)
+	}
+	if phase, _, _, found, err := carry.destClient.TestReformRecord(source.repoId); err != nil || !found || phase != sidecar.TestGkmReformPhaseLadder {
+		t.Fatalf("the stopped round left phase %d, %t, %v", phase, found, err)
+	}
+	turn(carry.reformer, 4)
+	follow(4, 4)
+	if err := keys.PrepareDeliveries(source.ctx, carry.migrationId, source.repoId); err != nil {
+		t.Fatalf("the cut-over's check: %v", err)
+	}
+
+	alarms := []*sidecar.GkmAlarm{}
+	member, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+		SidecarId: carry.reformer.id, Api: carry.destStore.api(carry.reformer.label, carry.reformer.id), Sign: carry.reformer.signer.Sign,
+		Secrets: carry.reformer.secrets, Clock: source.clock, Alarm: func(alarm *sidecar.GkmAlarm) { alarms = append(alarms, alarm) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member.AuthAdvanced(carry.destinationView())
+	if adopted, err := member.AdoptReform(source.ctx, source.repoId); err != nil || !adopted || len(alarms) != 0 {
+		t.Fatalf("a device that pins the source's group: adopted %t, %v, %d alarms", adopted, err, len(alarms))
+	}
+	forms := carry.destinationForms(t)
+	if groupId, _, generation, err := member.TestPins(source.repoId); err != nil || !bytes.Equal(groupId.Bytes(), forms[3].GetGroupId()) || generation != 4 {
+		t.Fatalf("that device pins %s at gen/%d, %v", groupId, generation, err)
+	}
+}
+
+// A source holder the destination lets go of after the form, whose first rotation there then has to be a REMOVE: the next
+// round says so in a new form over the same ladder, where the cut-over's check would have refused the move for good.
+func TestStorageMigrateKeysFollowAHolderTheDestinationLost(t *testing.T) {
+	carry := newStorageMigrateKeysCarry(t)
+	source, keys := carry.source, carry.keys
+	holders := []*gkmWorldDevice{source.a, source.c, source.p, source.x}
+	carry.destination.devices = append(carry.destination.devices, holders...)
+	carry.destination.grant(true, holders...)
+	carry.destinationView()
+	if err := keys.Form(source.ctx, carry.migrationId, source.repoId); err != nil {
+		t.Fatal(err)
+	}
+	causes := func() []sidecar.GkmCause {
+		causes := []sidecar.GkmCause{}
+		for _, form := range carry.destinationForms(t) {
+			moved, err := sidecar.ParseGkmMovedLadder(form)
+			if err != nil {
+				t.Fatal(err)
+			}
+			causes = append(causes, moved.Cause)
+		}
+		return causes
+	}
+	if got := causes(); !slices.Equal(got, []sidecar.GkmCause{sidecar.GkmCauseRequest}) {
+		t.Fatalf("a destination with every source holder formed with causes %v", got)
+	}
+	carry.destination.drop(source.c)
+	carry.destinationView()
+	for range 2 {
+		if err := keys.TestFollow(source.ctx, carry.migrationId, source.repoId); err != nil {
+			t.Fatal(err)
+		}
+		if got := causes(); !slices.Equal(got, []sidecar.GkmCause{sidecar.GkmCauseRequest, sidecar.GkmCauseRemove}) {
+			t.Fatalf("after the holder went the forms' causes are %v", got)
+		}
+	}
+	if err := keys.PrepareDeliveries(source.ctx, carry.migrationId, source.repoId); err != nil {
+		t.Fatalf("the cut-over's check: %v", err)
+	}
 }
 
 func TestStorageMigrateKeysRejectsAReformedSourceWithStaleLocalPins(t *testing.T) {

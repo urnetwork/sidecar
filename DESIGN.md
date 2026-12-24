@@ -3854,7 +3854,8 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    waits and the app shows it "on <indexer>, offline"; the push waits in the queue, which nothing
    evicts, and the quiet sync status reads "1 change waiting for <indexer>", never the migration bar
    (§11.11; §18.5)
-5' the writer redials on §5.4's Storage.HolderRetryInterval, 30 s doubling to 10 min, and at once at
+5' the writer redials on §5.4's Storage.HolderRetryInterval, 30 s doubling to 10 min, from 1 s to 30 s
+   while a person waits for a read or a list (§9.9), and at once at
    a foreground or the person's retry, then delivers its queued pushes in order; a lost race answers
    412 or a stock non-fast-forward, settled as §11.11's journal settles any (owner decision 816)
 ```
@@ -5065,6 +5066,9 @@ type SidecarStorageSettings struct { // Community's storage service and cache (o
 	                                  // cache), inside MemoryBudgetByteCount; pushes stream through §11.15's Blobs
 	HolderRetryInterval time.Duration // 30 s, doubling to 10 min: redialing an unreachable holder, and at once at
 	                                  // a foreground or the person's retry (§9.9)
+	HolderWaitWindow    time.Duration // 1 min: how long after a read, list or search that somebody waits for found
+	                                  // the holder away the redials go from 1 s, doubling to HolderRetryInterval,
+	                                  // instead (§9.9); 0 for never
 	StreamCount         int           // 4 http streams a device keeps to its holder, beside one hints stream
 	StreamIdleTimeout   time.Duration // 60 s: an idle http stream to the holder closes
 	ListenStreamCount   int           // 1,024: the holder's evs/store max_streams, so 200 devices' five each fit
@@ -5383,7 +5387,7 @@ revoke   any writer leaf commits the Removes a signed revocation requires, never
 ```
 
 - **Refresh.** `sidecarTokenManager`, a root file in both legs, runs the sdk schedule on `GET /auth/refresh` through `SidecarApi` with a DPoP proof that crypto/ed25519 signs by the ClientKey (§7.4), and on a refused credential (connect's `AuthorizationClosed`, connect/transport.go:528, or a 401), against §7's 7-day, no-grace expiry (D-TEAM-14); it installs tokens in `SidecarApi` and the keychain and, where connect links, by `api.SetByJwt` and `transport.SetAuth` (:1924). A refused refresh returns the sidecar to `Unenrolled` with its identity and admission; only a `SidecarRevoke` that verifies against the config, announced by the `core` push, a refused bind or the refusal of the credential itself (D-CORE-29, below), means `Revoked`; an unverifiable claim leaves it Unenrolled and alarms (`refused`). Events of an older client generation are dropped. After a Postgres restore, a refresh whose identity, binding or registration api lacks answers `restore_required`, and the daemon re-registers its identity and newest binding (`POST /sidecar/bind`, taken once the re-published projection admits the key, and at once on Community, where api holds none ([owner decision 816](#od-816))), then its mail host keys, its DKIM selectors, TLS endpoints and push token (§19.10, §15.9.1).
-- **Refused before it read its removal (D-CORE-29).** The entry that removes a device ends its client, so the refusal can reach the device before the entry does. After api's confirmed refusal of a generation, unless the credential expired, the device asks `GET /network/config/projection` once more with the refused credential alone, asking again every `RemovalCheckRetryInterval` (1 s) for at most `RemovalCheckTimeout` (2 min) while api does not answer or no verified state stands yet. The 401 carries the signed entry that removed it, and nothing else (§7.10's `refused` row), which is a claim like any other (I-4): it counts only when it removes this device's own `sidecar_id` by a statement that the keys, roles and rules of the state this device holds accept. The entry right after the held tip is applied to the log, so callbacks, alarms and the device list hear of it as of any entry. One further on leaves the log where it stands, since the entries between are no longer this device's to read: its `at` past the held tip cannot be checked against the chain, all else is, and the removal is held beside the log. Either way the sidecar is `Revoked(signed)` and keeps its keys ([owner decision 64](#od-64)). A claim that does not verify leaves it `Unenrolled(refused)` with the `refused` alarm, its log, identity and keys untouched; a refusal with no claim leaves it as the refusal did.
+- **Refused before it read its removal (D-CORE-29).** The entry that removes a device ends its client, so the refusal can reach the device before the entry does. After api's confirmed refusal of a generation, unless the credential expired, the device asks `GET /network/config/projection` once more with the refused credential alone, asking again every `RemovalCheckRetryInterval` (1 s) for at most `RemovalCheckTimeout` (2 min) while api does not answer or no verified state stands yet. The 401 carries the signed entry that removed it, and nothing else (§7.10's `refused` row), which is a claim like any other (I-4): it counts only when it removes this device's own `sidecar_id` by a statement that the keys, roles and rules of the state this device holds accept. The entry right after the held tip is applied to the log, so callbacks, alarms and the device list hear of it as of any entry. One further on leaves the log where it stands, since the entries between are no longer this device's to read: its `at` past the held tip cannot be checked against the chain, all else is, and the removal is held beside the log. Either way the sidecar is `Revoked(signed)` and keeps its keys ([owner decision 64](#od-64)). A claim that does not verify leaves it `Unenrolled(refused)` with the `refused` alarm, its log, identity and keys untouched; a refusal with no claim leaves it as the refusal did. On Community api holds no log (§7.10's `refused` row), so a device whose store in use is a local one asks api nothing there.
 - **Revocation.** `ur logout` signs a `SidecarRevoke` (`removed`) for its own `sidecar_id`, removes its client (`POST /network/remove-client`) and wipes state. A signer allowed above revokes a lost device as `lost`, or as `compromise` with `since_n` (above): the device proposes the first entry timed at or after the loss time the person gives, or the tip where that time is past but later than the log's newest entry (plan, below; [owner decision 292](#od-292)), which the person may move earlier, and lists what P parks and voids before the person confirms on `/dev/tty` or in an app's UI; it signs none whose P holds its own sidecar. The server removes the revoked client (§7.10), closing its connections within about 90 s (server/session/AUTH.md:197); on Community api reads no revocation, so the revoking device removes the revoked client itself in the same act, sending `POST /network/remove-client` with the Signed `SidecarRevoke` and retrying until api answers, and until that removal lands the revoked client passes every server gate while the store's holder and every device refuse it from its entry on (§7.10's Community row, D-TEAM-38; [owner decision 816](#od-816)). On every tier each device holding a kept cloud credential, the revoking device first, removes the revoked device's identity from that resource's list in the same act, so its cloud access ends with its admission (§18.5's revocation; [owner decision 817](#od-817)). Stale revocations (§7.10's `stale` row) ride the act that carries them, under that act's confirmation and, wherever this sidecar registered a live presence key, its one presence check ([owner decision 187](#od-187)): a page Worker's admission, the member's `OwnerConfirm` of an admin-admitted page Worker (`ur approve` on `/dev/tty` included, D-CORE-13), or its answer to that admission's alarm. Every other revocation by a member of another of its own devices runs as 5.4's `PreviewDeviceRevoke` and `RevokeDevice` (D-CORE-20), §18.5's alarm answers that revoke a named device included (the admission alarm, `recovery_rebind` and `recovery_unseen`), with the `since_n` the alarm fixes; a `ur` command confirmed on `/dev/tty`, §18.5's `SidecarApprovals` in an app's UI and a remote-mode app's control calls (5.8) reach them, never MCP. `ur devices` lists 5.4's `Devices()`; `ur devices revoke <name|sidecar_id> [--compromise [--since <time|position>]] [--keep-key <key_id>]...`, which with `--compromise` and no `--since` asks on the terminal for an RFC 3339 time or a log position before it calls the daemon and fails without a terminal, prints the plan, signs once the person confirms on `/dev/tty`, under Presence after the daemon's presence prompt, and at k > 1 also signs the target's `Suspend` (sign); `ur approve <proposal_id>` prints a revocation proposal's plan and signs its `AuthorityCosign` under the same approval. The rules:
 
 ```text
@@ -6009,6 +6013,9 @@ alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's
            until it reaches the pin again or falls lower still, with my pin and the tip it names; a holder that
            answers nothing, or an older one that names no tip, raises nothing; the alarm stops no sealing, the
            tip being the holder's word and no entry
+           withheld for a hint alone, no pin, waits the same minute where a device's store serves the log: that
+           log ends where the store moved, and a peer that went over first may hint past its end; until then this
+           device takes the hint for one it has not reached, as before. api, which holds one log, has no such wait
 revoker  the signer of a revocation shows it unwitnessed until a HeadCheck peer holds an auth pin at or past
            its position, retrying every 10 min and at each start; the console alarms after 1 h
 ```
@@ -7554,7 +7561,7 @@ sealed  u64be(g) || nonce (24 random B) || XChaCha20-Poly1305(K, nonce, pt, aad)
 
 **Enclave readers (QD-1890, QD-2124, [owner decision 817](#od-817)).** Register `enclaves` with `acl_compute_implicit_enclaves.hujson`. Only a network with both `enclaves` and `compute_policy` active and no explicit document gains the implicit `compute:enclave` create rule for `autogroup:member`. Require the current untagged device of the personal network’s owner or a Team member, live permission, the signed shape restrictions and matching local rule, the applicable floor (QD-2123), disclosure and outward approval. Check spend, SSH, tag claims and administration separately. The rule grants none of them (DESIGN-COMPUTE §§16.5–16.6). Before shipping cloud enclaves at M8, verify that api, gates and evs enforce bit-3 admissions, claimed tags, `IndexerSet.enclave_id` and SSH-purpose `KeyRegister`. Verify that mxedge routes by SNI and reads no authorization log. Existing networks need a base that turns the feature on. FS-145 with test hooks alone cannot establish product admission.
 
-**Authorization features** (owner decisions [744](#od-744), [750](#od-750), [770](#od-770), [775](#od-775); DESIGN-COMPUTE.md §16.6). `ServiceSettings.auth_features` (field 11) and `ProjectionSettings.auth_features` (field 3), reserved with the hold before the first release a user runs, name the authorization features a network has turned on, `compute_policy`, `enclaves`, `agent_repos`, `listeners` and `implicit_tag_owners`, which `ServiceSettings`' and `ProjectionSettings`' fences carry as bits, as config.proto and auth.proto declare them: `agent_repos` 1, `compute_policy` 2, `listeners` 4, `enclaves` 8 and `implicit_tag_owners` 16. The first head sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` without an admin prompt (QD-1672). Keep personal approvals and disclosures. For a later format requiring activation an Owner or Admin confirms the change, effective at the first base whose head sets it. The API refuses a base any serving gate cannot read; bits only accumulate; the implicit document's rules a feature adds compile in only once it is on, and before it every reader refuses the feature's entries alike. Where a reader otherwise refuses an entry it cannot read and moves past it, a reader without a feature the head sets holds at that base, publishing, sealing, committing, wrapping, admitting and approving nothing, and raises `upgrade_required`, a `SidecarEvent` kind beside `head_alarm`, resuming there once updated; the hold is kept in authlog/ beside the log it ends, so a held device that restarts, or whose locked keychain is opened, seals nothing before it has read that base again; one that judged past it re-derives from a verified base. Later formats retain their own activation rules. §6.8’s `core` state names the features each gate and sidecar implements.
+**Authorization features** (owner decisions [744](#od-744), [750](#od-750), [770](#od-770), [775](#od-775); DESIGN-COMPUTE.md §16.6). `ServiceSettings.auth_features` (field 11) and `ProjectionSettings.auth_features` (field 3), reserved with the hold before the first release a user runs, name the authorization features a network has turned on, `compute_policy`, `enclaves`, `agent_repos`, `listeners` and `implicit_tag_owners`, which `ServiceSettings`' and `ProjectionSettings`' fences carry as bits, as config.proto and auth.proto declare them: `agent_repos` 1, `compute_policy` 2, `listeners` 4, `enclaves` 8 and `implicit_tag_owners` 16. The first head sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` without an admin prompt (QD-1672). Keep personal approvals and disclosures. For a later format requiring activation an Owner or Admin confirms the change, effective at the first base whose head sets it. The API refuses a base any serving gate cannot read; bits only accumulate; the implicit document's rules a feature adds compile in only once it is on, and before it every reader refuses the feature's entries alike. Where a reader otherwise refuses an entry it cannot read and moves past it, a reader without a feature the head sets holds at that base, publishing, sealing, committing, wrapping, admitting and approving nothing, and raises `upgrade_required`, a `SidecarEvent` kind beside `head_alarm`, resuming there once updated; the hold is kept in authlog/ beside the log it ends, so a held device that restarts, or whose locked keychain is opened, seals nothing before it has read that base again. A device that was off when the feature was turned on has no such hold yet, its first follows can fail while its link comes up, and one can stop below the base, where an earlier base's head waits for a key; so after a start new content is sealed only once one follow has read the log to its end, a write that waits longer than ConfigClientSettings.StartReadTimeout (20 s) failing as a wait for a covering generation does and being tried again; where the holder of its store is away, the write is told so at once and goes to the write queue (§11.11), which counts neither against a change; one that judged past it re-derives from a verified base. Later formats retain their own activation rules. §6.8’s `core` state names the features each gate and sidecar implements.
 
 **Enclave admission (QD-1533, QD-1243).** Under `enclaves` a named member's `config_signer` device may propose an agents' enclave's bit-3 SidecarAdmit with proposal kind 5. Require one cosign from an Owner's, Admin's or IT admin's device, never the incarnation. The enclave rule still checks both signatures. A sidecar registers its own SSH key under key purpose 3. This purpose is distinct from its member's SSHSIG key (2).
 
@@ -9618,7 +9625,8 @@ directory (one per team network, §16.11; owner decision 171): its admins are it
   directory RepoCreate in a network, and api one outside the team tier (§20.5)
 team_record (one live per team network; owner decision 303): filed, and a RepoDelete of it standing, as
   §7.5 says; api's verifier and readers refuse a second live one in a network, and api one outside the team
-  tier; its admins are its creator and every config writer, as the directory's
+  tier; its admins are its creator and the sidecars a RepoAdmin names, each while not read_only: a config
+  writer is none by being one, unlike in the directory
 authority statement (purpose authority; §7.9's proposal and cosigns):
 AuditOptIn{reader atoms, not_after} | AuditOptOut                  k of n (§7.9)
 
@@ -10234,8 +10242,8 @@ request  {name | name_token, cursor}: a plaintext name (tls/, smtp/ or evs/store
          name it does not already hold; a <net>: prefix and ur/ names, which name another network, answer 400
 answer   {listeners: [{listener_client_id, sidecar_id, listen_id, protocol, version, alpn, app_mode,
          store_genesis, serving, draining, claim}], cursor}: every live lease of the name's group (9.8), at
-         most 1,024 a page in lease-key order, with the mark app_mode carries (network or island on
-         evs/store) and each registration's other fields, its load, weight, ejection state and certified and
+         most 1,024 a page in lease-key order, with the mark app_mode carries (network, island or, on the
+         old holder of a store that moved up, moved on evs/store, §11.13.1) and each registration's other fields, its load, weight, ejection state and certified and
          ACME names left out, which only route; claim is the Signed registration, which the caller may check
          against the listener's binding before acting (§5.5); a lease past its 45 s TTL is gone, so a
          listener that is offline is never listed, and the answer is a snapshot, true when read
@@ -10449,7 +10457,10 @@ paths   relayed by default, as every sidecar pair is (§6, D-PROTO-10), the byte
         one, debiting nothing; the holder's own Sidecar reaches its store in process, with no stream; a read
         from a local store debits no hosted download (§20)
 away    a dialer that finds no listener, or gets no ACCEPT within 5 s, works from its cache and queues its
-        pushes (§11.11), redialing on Storage.HolderRetryInterval, 30 s doubling to 10 min
+        pushes (§11.11), redialing on Storage.HolderRetryInterval, 30 s doubling to 10 min; while a person
+        waits, a read, list or search of theirs having found the holder away in the last minute
+        (Storage.HolderWaitWindow), it redials from 1 s, doubling to 30 s, as for a store it was just told of;
+        a view left open that is fetched again by its own clock is no read of theirs
 ```
 
 **Pairing ([owner decision 816](#od-816)'s answer 19).** Two Community islands' untagged devices, browser devices aside (§18's D-SDK-40), pair over `evs/store` (§7.9's pair row): one lists `evs/store`'s `island` entries (9.6), dials the chosen device's for the pairing route's `offer`, `confirm` and `cancel` forms, which that device answers only while its person has pairing open, and each island then admits the other device with capability bit 5, for reach alone. What reach needs from the other island is all a paired device gets, by the route's `reach` form, asked at each session and again when a dial it names is refused: the other device's derived overlay address with its derivation's i (§17.4), the subnet routes it serves the asker, and, for each blinded name it listens on that its island's policy lets the asker dial, that name with its token path, through a `K_sock` rotation's overlap both paths (9.4); never `K_sock`, a key, the config or the policy, so the paired device dials those names by their token paths alone, listed services' entries and badges coming by the live `LISTENERS` ask, the device's own evaluation (DESIGN-COMPUTE.md §26.8). Dialing such a name, it checks before OPEN that the listener's verified `sidecar_id` is the device it paired with and that the device's last reach answer gave that token path, in place of the `listen` grant it cannot read (9.6's dialer), and the listener admits it by its island's policy for reach at step 6. Where that device is the network's mail receiver, it answers the paired device's remote mail routes, `POST /mail/v1/remote/<call>`, on the same socket, a service call, the caller reading no repo itself (§15.4's D-MAIL-22). Every other route of the holder, evs's, gkm's and the log's, refuses a bit-5 caller, and the route's `unpair` form carries an unpairing's revocation (§7.9's unpair row).
@@ -11020,6 +11031,11 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           cause to the carried ladder's SHA-256: prefix "urnetwork/gkm-moved-ladder/v1" and one zero byte,
           then each original Signed GenRotate in order, preceded by its eight-byte big-endian length.
           A reader checks this digest and the commitment chain before taking the carried generations. The
+          source goes on taking writes until its cut, so its key may turn after that form, or a holder go. Each
+          copy round, between reading the source's history and sending it, and the last round after the cut,
+          holds the newest form to the source's ladder again. Where the ladder grew, or the cause became
+          REMOVE, the migrating device signs another GroupForm, which re-forms the group of the one before
+          over the whole ladder, and members follow the forms to the newest. The
           migrating device then delivers RK_g to each destination holder lacking it, a LATE
           delivery judged at the destination's state, the late row comparing its auth with the form's for g
           at or below the form's generation, as the delivery row compares the group_id. Each reading member's
@@ -11468,7 +11484,7 @@ In v0 each flow runs on deliveries (10.4; [owner decision 610](#od-610)): a crea
 
 **KF1. Create a repo.** A member's device C files §8.8's `RepoCreate`, creates the repo in evs as `keying` (§11.12), placing it ([owner decision 145](#od-145)), and becomes its admin ([owner decision 8](#od-8)); a config repo follows §7.9's bootstrap. `POST /gkm/groups` takes C's Signed GroupForm, epoch 0's GenWrap_0 and sealed GroupInfo (a random 16-byte group_id) and `gen/1`'s Signed GenRotate of a new RK_1, without a parent, and writes the group's owner marker ([owner decision 201](#od-201)), the GroupForm, `epoch/0` and `gen/1` in that order, each If-None-Match, equal bytes answering success, so KF1 resumes after a crash. C writes generation 1's deliveries (10.5's step 3: ReaderWraps, DelegationWraps, RecoveryWraps) while the repo is still keying, resuming from its keychain after a crash, and only then has evs activate it (`POST /evs/v1/repos/<id>/activate`, which checks the GroupForm and `gen/1` and answers 409 GROUP_NOT_READY without them, §11.12), so no content predates its recovery wraps. C then adds the other leaves in one Add-only commit with its Welcome and GroupInfo. A tagged or ephemeral sidecar, which holds no leaf for an epoch 0, files the `RepoCreate`, places the repo and stays its admin, and a member device forms the group: gkm hints `pending` to the network's config writers for a keying repo with no GroupForm (10.6), and the first to act that is a key holder of the repo and holds admin on it at gkm, which §8.5's implicit document gives every member device, runs the steps above as the group's creator, epoch 0 holding its own leaf, and wraps generation 1 to the agent, which then has evs activate the repo; a repo an agent creates while no such device is online, or under an ACL document that gives no member device both, stays keying, which leaks nothing, a rule revisited at M6, when Team policies can narrow member devices' evs rights ([owner decision 365](#od-365)). An agents' enclave's agent repo follows the same steps with other hands: the enclave is never its admin, a device of its sponsor that is forms the group, and the hint goes to those devices (DESIGN-COMPUTE.md §16.6). A network's first device splits KF1 for its config repo at bootstrap (§7.9): before base 1 it draws the config group's id and RK_1, keeping them as KF1's draft, seals and signs the first config head's push with them, auth {0, A_0} and generation pin {group_id, 1, C_1}, and publishes base 1; after it, it signs GenRotate_1 at S(1) over that RK_1, runs the rest of KF1 and sends the push, C_g holding no pin ([owner decision 373](#od-373)).
 
-**KF2. Add a device D.** D enrolls, its `SidecarAdmit` enters the authorization log (§5.6, §7.9), and it uploads a ReaderKey and, as a member device, KeyPackages. Once the state lists D where its subject reads, and again at D's first KeyPackage upload (10.6), GKM hints `pending` to the writers, and a committer per 10.9 claims a KeyPackage and commits the Add with other pending changes, the Welcome, the sealed GroupInfo and GenWrap; an agent, or in the config or directory group a member device that is wrapped or has no KeyPackage (10.4; owner decisions [144](#od-144), [182](#od-182)), gets a late ReaderWrap of the current generation instead, signed at a state that lists D (10.9's late row), and a covered agent reads at once through its Delegation's wrap. D checks RK_g against `gen/<g>`'s C_g and walks the ladder (10.5). A newly admitted device holds no generation of the config repo, so until it does it joins on states its config follower applied rows-only, which serve only to take its config Welcome or wrap and open the config repo's generation keys; once it holds the key the follower re-reads those bases in full before it stands, and D signs, seals, commits and rotates nothing before that (§7.9's no key row; [owner decision 319](#od-319)). Owner-bound repos park a D without its owner's consent (§8.5; [owner decision 126](#od-126)), whose devices raise `approval_pending` until an `OwnerConfirm`.
+**KF2. Add a device D.** D enrolls, its `SidecarAdmit` enters the authorization log (§5.6, §7.9), and it uploads a ReaderKey and, as a member device, KeyPackages. At a store it joins it does so anew, trying until that store has said which of its keys it holds. Once the state lists D where its subject reads, and again at D's first KeyPackage upload (10.6), GKM hints `pending` to the writers, and a committer per 10.9 claims a KeyPackage and commits the Add with other pending changes, the Welcome, the sealed GroupInfo and GenWrap; an agent, or in the config or directory group a member device that is wrapped or has no KeyPackage (10.4; owner decisions [144](#od-144), [182](#od-182)), gets a late ReaderWrap of the current generation instead, signed at a state that lists D (10.9's late row), and a covered agent reads at once through its Delegation's wrap. D checks RK_g against `gen/<g>`'s C_g and walks the ladder (10.5). A newly admitted device holds no generation of the config repo, so until it does it joins on states its config follower applied rows-only, which serve only to take its config Welcome or wrap and open the config repo's generation keys; once it holds the key the follower re-reads those bases in full before it stands, and D signs, seals, commits and rotates nothing before that (§7.9's no key row; [owner decision 319](#od-319)). Owner-bound repos park a D without its owner's consent (§8.5; [owner decision 126](#od-126)), whose devices raise `approval_pending` until an `OwnerConfirm`.
 
 **KF3. Add a member N.** A repo or network admin signs N's grant into the repo's access log (§8.8; owner decisions [7](#od-7), [8](#od-8)), or in an owner-bound repo the owner's device an `EvsShare` ([owner decision 126](#od-126)), and KF2 runs for N's devices: the granting device at once, other writer leaves after 15 s plus jitter; while none is online, N waits and nothing leaks.
 
@@ -13545,7 +13561,9 @@ moved     GET .../refs?moved_after=<push sequence> lists only the refs whose las
           sequence (11.10) past that value, from {evsh_<repo_id>}, which keeps each ref's value beside its head;
           a value from before the sequence's restart, or a hash that lacks a ref, answers every ref, as GET
           .../refs does; a commit whose raise a crash lost (11.10's sequence row) is listed only at its ref's
-          next commit, so a reader also lists every ref, with no moved_after, at its first sync each UTC day
+          next commit, so a reader also lists every ref, with no moved_after, at its first sync each UTC day;
+          while the host's reseed gate is on (§19.10) either answer carries the header Evs-Refs-Reseed: on, since what
+          other devices still have to send back may be missing from it
 reply     one framed stream of u32 length | EvsReadFrame, each frame one of these parts by its set fields, with no
           oneof (§22.5's lint), the last with end true: the head summary (v, C_v, push id, pins, path epoch, index
           epoch); the Signed EvsPush
@@ -13874,8 +13892,8 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             import --abandon deletes the helpers of an import that will not be finished; a large merge into a
             busy shared ref takes the seal lease (11.8); from v1 it
             first uploads, through the agent, each git-lfs object the imported tips require (R, below)
-            that <dir>'s own git-lfs store holds, so the tip check refuses only what neither store
-            holds; where they require any and the network is outside the format2 gate (§19.11), whose store
+            that <dir>'s own git-lfs store holds, and touches a stale one ur/lfs alone holds, so a prune
+            running meanwhile keeps it and the tip check refuses only what neither store holds; where they require any and the network is outside the format2 gate (§19.11), whose store
             takes none, the import is refused before any evs write, saying why, unless the repo's versioning
             is locked (8.8), and a device that does not know the gate yet waits for it up to 1 min; an import
             that needs no such object asks for no gate
@@ -14053,7 +14071,8 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           format 2 not known to stand; no api answer yet, or a device clock over 5 minutes from api's; no verified
           state, or one in which the device may not write the repo; the repo locked; a window it cannot tell
           (settings, below); a ref without its tip at evs's version and chain, or one the mount holds that evs does
-          not list; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
+          not list, or lists at an earlier version than the mount's; a host whose reseed gate is on (11.9's moved row),
+          since the ref of another device whose tip needs an object may not be back; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
           again after a minute, doubling to 4 hours, that day staying open; the mount's git reads commits as evs
           holds them, whatever git-replace(1) keeps there
   told    `ur status` and the daemon's log give each repo's last run in counts and bytes, a refusal since with its
@@ -14093,6 +14112,8 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           (§7.10), and one that passes its 7-day not_after while it waits re-signed at expiry, the same body
           under the original confirmation, keeping its place first (QD-1564), a deposit and the outbox's
           writes (§14) among them, each sealed to the generation then current;
+          a push that was sent and lost its answer waits until the verified history shows whether it landed, and one
+          that found the holder gone before it was sent goes again as it is once the holder answers;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
           TIP and settle moves its commits to a conflict branch, a file write whose IfVersion a newer version passed
           gets PATH_CONFLICT (11.20's Write), which its caller resolves as it does online, and merges stay the
@@ -14488,7 +14509,10 @@ files      every file from both: each source path's newest version written into 
            both changed keeping both versions, the source's beside it under its name suffixed with the source's;
            older versions stay with the source, which keep both or an export carries; a file a section gives its
            own merge follows it (§16.7's harness config)
-git        the source's git-lfs objects, refused outside the format2 gate, then its branches and tags imported
+git        the source's git-lfs objects, refused outside the format2 gate, one the destination holds already touched
+           where its newest version is LfsFreshAge old, so that the destination's own prune keeps it for the branch
+           that needs it, one that prune took written again, and all of them looked at again where a same-id repo's
+           replay brings a git ref; then its branches and tags imported
            beside the destination's (ur evs import, oids kept), a same-named branch with a different history coming
            over as <branch>-<device>, refnames taking no spaces; ur/index never moves
 mail       a mailbox or group inbox: every message and saved entry from both, once, each source message deposited
@@ -15328,12 +15352,12 @@ cloud     the apps' cloud setup wizard may create the store indexer in the perso
           with it at the person's explicit word; the storage screen names the cloud and the account
 join      a device learns that its network has a network store, and its holder, by §9.6's listeners list on evs/store
           (POST /socket/listeners), which answers a client of the network every live registration of that name in its
-          own network with its mark, network or island, and store_genesis, its store's Genesis hash, under the
+          own network with its mark, network, island or moved, and store_genesis, its store's Genesis hash, under the
           holder's signed claim, the network store's holder registering it marked network (owner decision 816's answer
           23); a device holding an island lists it at each start and foreground and every 10 minutes while it runs, and
-          from 1 s on, doubling to 30 s, while a holder it names does not answer, as one whose listener comes up again; a
-          listing is a hint, never trusted alone, an offline holder is not listed, and api keeps no row naming a
-          holder: the device joins by an ordinary admission there (§7.9's join row), the person comparing the safety
+          from 1 s on, doubling to 30 s, while a holder it names does not answer, as one whose listener comes up again,
+          and while the store its person confirmed on it has yet to admit it; a listing is a hint, never trusted alone,
+          an offline holder is not listed, and api keeps no row naming a holder: the device joins by an ordinary admission there (§7.9's join row), the person comparing the safety
           number over that store's Genesis on it and on a device of the store (§5.6's safety row), and acts on that
           store only once the admission and the store's signed designation verify; until then it keeps using its
           island, which shows the bar. It joins once it has read its own island's log since it started, so what the
@@ -15517,7 +15541,9 @@ copy      per repo, the source's committed history in version order through the 
 verify    the destination checks every object as a re-seed does, statements by signature, chain and version (a
           merge's by chain and the rules no right excuses alone, unjudged, as the boundary row says), segments
           by content id and slots by the version naming them, and the engine compares each with the source repo's
-          object list (11.12's list route) by SHA-256; only once every object of a repo verifies does the
+          object list (11.12's list route) by SHA-256, passing over a segment or map part that no version
+          names, an upload whose push the source refused and its collection has yet to take (11.13's orphans
+          row), which is no part of the history; only once every object of a repo verifies does the
           destination activate it and the source move it to moved and free it (11.12's Migration); a mismatch stops
           that repo, naming the object, and leaves the source untouched; nothing a person skipped is freed
 resume    each migration's state, its id and each repo's phase and cursor, lives in the source store's migrate/
@@ -15571,7 +15597,9 @@ keys      repos keep their ids and keys: each moved repo's readers under the des
           or a recovery wrap that waits is tried once more in the same run, after the driver has read the
           destination's log to its tip and, where the destination is the store its device uses, copied that device's
           own keys of that one repo into the migration's namespace; nothing leaves the device's sealed keychain, and
-          one that still waits stays for the next run. While the objects land and while the source frees them, both
+          one that still waits, as while that rotation is on its way to the store, is tried so again every 2 s for
+          2 min (Migrate.KeysRetryInterval, KeysRetryTime) before the run stops paused and leaves it to the next one.
+          While the objects land and while the source frees them, both
           stores still resolve the group and serve less than a device pins, which is no rollback: such a device asks
           again with 10.14's pinned read, refused 503 by a store that does not hold the repo whole, and neither
           alarms nor stops sealing on an absence no whole store confirms
@@ -15598,12 +15626,16 @@ keys      the migration's clients of a source this device holds start from the g
           own keychain, one way, never its MLS state, and only for the same group; nothing the person cannot already
           read becomes readable. Where the destination is the store this device uses, its clients start so from the
           config repo's keys, since after a recovery by the words no other device may live to deliver them
-fence     a merge reads its source's ladder with the source's GKM writes stopped, so no generation is added between
-          the read and the cut. A store another device holds cannot be stopped so, and a merge from it is refused
+fence     a merge reads its source's ladder with the source's GKM writes stopped, and reads it again in each copy
+          round and after the cut, from which on that GKM turns no key of the repo, so every generation the source
+          turned to meanwhile goes over before the pushes sealed to it (§10.5's merge row). A store another device
+          holds cannot be stopped so, and a merge from it is refused
 create    before it places a repo, a merge files the repo's RepoCreate in the destination's log under the same id, by
           the mover's own device, an owner-bound repo only for that device's own member. A creation the log refuses,
           or a repo of that id with another kind or owner, is a clash of its own, answered by a retry or a skip, and
-          the repo stays whole in its source
+          the repo stays whole in its source; where the log by then names another of what a network or a member holds
+          one of, as when a second device made the network's listeners repo since the detection, it is that clash (the
+          next row), asked as detection would have
 clash     the two logs each name their own of what a network or a member holds one of, so a source's mailcfg, mailbox,
           vault or agents repo that stands meets the destination's of its kind and owner by the logs' rows, whatever
           their ids, and is never placed beside it, where the first by log position alone is read. The addresses and
@@ -15692,6 +15724,24 @@ switch    the mover's clients take the hosted store once every repo is freed or 
           device verified, and evs serves it the config repo. After a renewal api and evs still have the start of a
           log a device's store keeps, the config repo there a tombstone. It asks when the holder falls silent, and
           then at the waits of a redial
+between   a device takes the hosted store with the first repo that moved, and the rest can wait for days, for a paused
+          move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
+          and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
+          the old holder over evs/store as before, with no token on it (I-7). The holder reads and writes it until
+          its cut, and its moved answer sends the call back to the hosted store. A new repo is placed in the hosted
+          store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
+          is not there
+bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
+          the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
+          HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
+          looks (§9.9), and shows the last answer meanwhile, the one from before it went over included. Done ends the asking and every call to the old holder, and stays shown until the app closes
+over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its clients took the hosted store: it closes
+          its store to the network's devices, stops listening as the network's store and listens on evs/store under
+          the mark moved. There it answers an admitted Owner's device, judged by the log that went on, with the
+          whole move of that store alone; every other route, act and hint stream is refused. A device that the
+          holder refuses, as one of no Owner's, or that hears nothing from it for a HolderRetryInterval reads the end
+          from the hosted store: it is over once each repo of the log that this device reads stands there, and shown
+          Done as last listed, or once the log no longer has the old holder
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):
@@ -16690,9 +16740,10 @@ eligible  eligible(d, R, p), which each side evaluates in its own newest verifie
           REFUSED_ALL_ABSENT, SERVED_INDEX (no text of the ref, or a bad file its local layer does not cover) and
           SERVED_TEXT (DESIGN-DETAILS.md section 7, 7.2.2)
 auth      the phone checks d's IndexerSet, admission and consent evidence in its own config (owner decision 6) and,
-          before the first request, §6.4's identity binding with HelloResult's bit 0, a failure alarming and
-          dropping d until its admission changes, or, where only bit 0 was missing, until that Hello ends, so an
-          updated d is asked again; each reply's coverage carries the (v, C_v) its cursor pinned,
+          before the first request, §6.4's identity binding with HelloResult's bit 0, run afresh where the Hello that
+          stands lacks the bit, since a Hello keeps its bits for 10 min and may be older than d's designation, start
+          or update; a failed binding alarms and drops d until its admission changes, and a fresh Hello without bit 0
+          alarms once and skips d for 2 min, after which it is asked again; each reply's coverage carries the (v, C_v) its cursor pinned,
           matched at the phone's own version (else §6.4's FORK alarm) or at its next sync, never prompting a read
 order     the first two own search indexers asked at once, for the repos each may answer (first the one that
           answered last within 10 min, then by rendezvous hash of the two sidecar_ids, the first 8 bytes of
@@ -27280,8 +27331,9 @@ labels     taskworker     re-reads CT for <root> names logged since the sidecar 
                           /network/dns/label-reclaim); names nobody re-binds tombstone after D-DNS-10's 90
                           days, so I-14 holds across the gap
 authority  token exchange re-seed mode (§7.8): until a network's log resumes, it mints only repo:<id>:admin,
-                          for evs's /reseed and gkm's GroupForm, to the sidecars the restored rows list as that
-                          network's Owners and Admins; other requests get restore_required; the mode ends
+                          for evs's /reseed, gkm's GroupForm and the config repo's head, which the device that
+                          resumes the log reads and may push before its base, to the sidecars the restored rows
+                          list as that network's Owners and Admins; other requests get restore_required; the mode ends
                           per network at the resumed marker of {acl_<networkId>}r (§7.9's held row)
            member devices upload the log entries they keep verbatim (POST /network/config/reseed, §7.9); api
                           checks their links, signatures, signer rules and agreement with the restored
@@ -32576,7 +32628,7 @@ FS-149 §9     sockets' listeners list (owner decision 816's answer 23; D-SOCK-2
               listen id, protocol, version, ALPN, app_mode, store_genesis, serving, draining
               and Signed claim, at most 1,024 a page and every page by its cursor, and never
               load, weight, ejection state or certified and ACME names; for evs/store the mark
-              network or island and store_genesis, which the registration's claim covers, so
+              network, island or moved and store_genesis, which the registration's claim covers, so
               ListSocketListeners refuses an entry whose claim does not cover its
               store_genesis; nothing of another network listening on the same plaintext name;
               a client of another network sees none of N's listeners, a client of N removed at

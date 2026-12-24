@@ -206,8 +206,10 @@ type evsTestWorld struct {
 	headOnlyExact bool
 	// Whether a read of the repo's erasure ref answers that nothing was ever erased, rather than a refusal.
 	nothingErased bool
-	logPageCount  int
-	reads         int
+	// Whether a listing of the repo's refs says that the host takes back what a loss cost it.
+	reseeding    bool
+	logPageCount int
+	reads        int
 	// a git-mode world's ref mode, its tree as git would hash it, and the next push's sealed metadata
 	mode         protocol.EvsRefMode
 	gitState     map[string]EvsGitOid
@@ -1419,6 +1421,9 @@ func (self *evsTestWorld) serveRefs(writer http.ResponseWriter, request *http.Re
 	self.stateLock.Lock()
 	for _, other := range self.others {
 		worlds = append(worlds, other)
+	}
+	if self.reseeding {
+		writer.Header().Set(EvsRefsReseedHeader, EvsRefsReseedOn)
 	}
 	self.stateLock.Unlock()
 	reply := &protocol.EvsRefsReply{All: true}

@@ -7,7 +7,8 @@
 //
 //	when     only a client whose store another device holds (EvsClient.cacheHolder): a Write or a Deposit queues where
 //	         a change already waits, so none overtakes one made before it, or where its own try met the holder away
-//	         (EVS_HOLDER_OFFLINE), the attempt it may have sent kept with it; on Pro's and Team's hosted store, on an
+//	         (EVS_HOLDER_OFFLINE), the attempt it may have sent kept with it, or this device has yet to read its
+//	         network's log since it started (config_client_start_read.go); on Pro's and Team's hosted store, on an
 //	         island and on the holder itself nothing queues, and a caller hears every error as before
 //	record   queue/r/<seq> in the evs component's sealed store: its queue_id (an Id, which §16.5 shows as
 //	         `queued:<id>`), seq, kind, repo and ref, the writes with their bases, the effect key and the provenance its
@@ -65,13 +66,11 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"weak"
 )
 
 // The kinds of change the queue keeps (see the file header).
@@ -477,27 +476,15 @@ func (self *evsQueue) noteSent(record *evsQueueRecord) error {
 	return self.killed("sent")
 }
 
-// Each client's queue, kept beside it for its life: the client's struct is on the ios_extension legs, which link none.
-var evsQueues = struct {
-	lock   sync.Mutex
-	queues map[weak.Pointer[EvsClient]]*evsQueue
-}{queues: map[weak.Pointer[EvsClient]]*evsQueue{}}
-
-// This client's queue.
+// This client's queue, made at first use.
 func (self *EvsClient) writeQueue() *evsQueue {
-	key := weak.Make(self)
-	evsQueues.lock.Lock()
-	defer evsQueues.lock.Unlock()
-	if queue := evsQueues.queues[key]; queue != nil {
-		return queue
+	self.partsLock.Lock()
+	defer self.partsLock.Unlock()
+	queue, ok := self.queue.(*evsQueue)
+	if !ok {
+		queue = &evsQueue{client: self, wake: make(chan struct{}, 1)}
+		self.queue = queue
 	}
-	queue := &evsQueue{client: self, wake: make(chan struct{}, 1)}
-	evsQueues.queues[key] = queue
-	runtime.AddCleanup(self, func(key weak.Pointer[EvsClient]) {
-		evsQueues.lock.Lock()
-		defer evsQueues.lock.Unlock()
-		delete(evsQueues.queues, key)
-	}, key)
 	return queue
 }
 

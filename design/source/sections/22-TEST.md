@@ -3835,7 +3835,7 @@ FS-149 §9     sockets' listeners list (owner decision 816's answer 23; D-SOCK-2
               listen id, protocol, version, ALPN, app_mode, store_genesis, serving, draining
               and Signed claim, at most 1,024 a page and every page by its cursor, and never
               load, weight, ejection state or certified and ACME names; for evs/store the mark
-              network or island and store_genesis, which the registration's claim covers, so
+              network, island or moved and store_genesis, which the registration's claim covers, so
               ListSocketListeners refuses an entry whose claim does not cover its
               store_genesis; nothing of another network listening on the same plaintext name;
               a client of another network sees none of N's listeners, a client of N removed at

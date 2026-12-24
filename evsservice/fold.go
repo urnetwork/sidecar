@@ -201,7 +201,7 @@ func NewFolder(
 	if locator == nil {
 		locator = NewRecordLocator(blobs, nil)
 	}
-	return &Folder{
+	self := &Folder{
 		ctx:                   ctx,
 		clock:                 clock,
 		clockCheck:            clockCheck,
@@ -218,6 +218,21 @@ func NewFolder(
 		refStates:             map[foldRef]*foldRefState{},
 		clusterUnfoldedCounts: map[string]uint64{},
 		backgroundCount:       sidecar.NewMonitorValue(0),
+	}
+	context.AfterFunc(ctx, self.endIdleWaits)
+	return self
+}
+
+// Ends each ref's idle wait with the folder's context, past which nothing folds: one is FoldIdleDelay long, and would
+// hold a closed engine and its stores until then. None is armed afterward.
+func (self *Folder) endIdleWaits() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, state := range self.refStates {
+		if state.stopIdle != nil {
+			state.stopIdle()
+			state.stopIdle = nil
+		}
 	}
 }
 
@@ -1310,7 +1325,7 @@ func (self *Folder) NoteCommit(clusterId string, repoId sidecar.Id, refId sideca
 			state.stopIdle()
 			state.stopIdle = nil
 		}
-		if 0 < self.settings.FoldIdleDelay {
+		if 0 < self.settings.FoldIdleDelay && self.ctx.Err() == nil {
 			state.stopIdle = self.clock.AfterFunc(self.settings.FoldIdleDelay, func() {
 				self.runIdleFold(ref)
 			})
@@ -1350,9 +1365,11 @@ func (self *Folder) runIdleFold(ref foldRef) {
 		}
 		state.stopIdle = nil
 		if state.running {
-			state.stopIdle = self.clock.AfterFunc(self.settings.FoldTriggerInterval, func() {
-				self.runIdleFold(ref)
-			})
+			if self.ctx.Err() == nil {
+				state.stopIdle = self.clock.AfterFunc(self.settings.FoldTriggerInterval, func() {
+					self.runIdleFold(ref)
+				})
+			}
 			return
 		}
 		state.running = true

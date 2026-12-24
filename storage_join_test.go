@@ -490,7 +490,7 @@ func (self *storageJoinTestDevice) followJoinedStore(sidecar *Sidecar) error {
 	if _, err := check(sidecar, anchor, log.State(), handle.selection); err != nil {
 		return err
 	}
-	client := &ConfigClient{cancel: follower.cancel}
+	client := &ConfigClient{cancel: follower.cancel, position: NewMonitorValue(uint64(0))}
 	client.configLog.Store(log)
 	follower.client, follower.storeSelection, follower.storeState = client, handle.selection, log.State()
 	follower.moveTo(SidecarConfigFollowerStanding, "")
@@ -718,6 +718,50 @@ func TestStorageJoinedDeviceSpeaksOfTheStoresGenesis(t *testing.T) {
 	requireStores("after a restart")
 }
 
+// The person said yes on the joining device and says it on the store's next, looking from one to the other: the joining
+// device looks for its admission from 1 s on, doubling to 30 s, however long the other yes takes, and so does a switch
+// that a change of this device's enrollment holds up when the admission is there.
+func TestStorageJoinLooksForItsAdmissionSoonWhileThePersonWaits(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("joining phone", world.net.ownerMemberId)
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	settings, bounds := device.sidecar.storageJoinSettings()
+	asked := func() time.Duration {
+		device.sidecar.storageJoin().signal(true)
+		return device.sidecar.storageJoinPass(t.Context())
+	}
+	if wait := asked(); wait != bounds.ListenersListInterval {
+		t.Fatalf("a store that nobody confirmed is looked at again in %v", wait)
+	}
+	if err := device.sidecar.ConfirmStoreJoin(world.holder.sidecarId, world.number(t, joiner), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	for wait := bounds.ListenRetryInterval; wait < settings.HolderRetryInterval; wait *= 2 {
+		if again := asked(); again != wait {
+			t.Fatalf("the admission is looked for again in %v, not %v", again, wait)
+		}
+	}
+	for range 4 {
+		if again := asked(); again != settings.HolderRetryInterval {
+			t.Fatalf("the admission is looked for again in %v, not %v", again, settings.HolderRetryInterval)
+		}
+	}
+
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	world.store.publish(world.net)
+	device.sidecar.enrollLock.Lock()
+	again := asked()
+	device.sidecar.enrollLock.Unlock()
+	if status := device.sidecar.StoreJoinStatus(); again != settings.HolderRetryInterval || status.Joined != nil {
+		t.Fatalf("a switch that was held up goes on in %v: %+v", again, status)
+	}
+	if status := device.pass(); status.Joined == nil || status.Joined.HolderId != world.holder.sidecarId {
+		t.Fatalf("the join did not complete once nothing held it up: %+v", status)
+	}
+}
+
 func TestStorageJoinWaitsForOpenMove(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
 	joiner := world.net.device("joining during a move", world.net.ownerMemberId)
@@ -850,7 +894,7 @@ func TestStorageJoinRetiresAuthorityBeforeChangingGenesis(t *testing.T) {
 		t.Fatal("the restart published the join before its follower stood")
 	}
 
-	client := &ConfigClient{}
+	client := &ConfigClient{position: NewMonitorValue(uint64(0))}
 	client.configLog.Store(world.net.log)
 	replacement.client = client
 	replacement.moveTo(SidecarConfigFollowerStanding, "")
@@ -991,7 +1035,7 @@ func TestStorageJoinSameGenesisWaitsForActiveFollowerPin(t *testing.T) {
 	defer cancel()
 	replacement := &SidecarConfigFollower{
 		sidecar: sidecar, ctx: followerCtx, cancel: cancel, state: NewMonitorValue(SidecarConfigFollowerStanding),
-		client: &ConfigClient{cancel: cancel},
+		client: &ConfigClient{cancel: cancel, position: NewMonitorValue(uint64(0))},
 	}
 	replacement.client.configLog.Store(oldLog)
 	sidecar.ConfigFollower().args.PrepareStoreJoin = func() (func() error, error) {
@@ -1044,7 +1088,7 @@ func TestStorageJoinTierChangeDuringRebind(t *testing.T) {
 			defer cancel()
 			replacement := &SidecarConfigFollower{
 				sidecar: sidecar, ctx: followerCtx, cancel: cancel, state: NewMonitorValue(SidecarConfigFollowerCatchingUp),
-				client: &ConfigClient{cancel: cancel},
+				client: &ConfigClient{cancel: cancel, position: NewMonitorValue(uint64(0))},
 			}
 			replacement.client.configLog.Store(world.net.log)
 			sidecar.ConfigFollower().args.PrepareStoreJoin = func() (func() error, error) {
@@ -1595,6 +1639,7 @@ func TestStorageFollowerOrdinaryProofTracksPublishedState(t *testing.T) {
 	client := &ConfigClient{
 		args:     &ConfigClientArgs{NetworkId: net.networkId, noteStoreState: follower.noteOrdinaryStoreState},
 		settings: DefaultConfigClientSettings(),
+		position: NewMonitorValue(uint64(0)),
 	}
 	follower.client = client
 	follower.moveTo(SidecarConfigFollowerStanding, "")
@@ -2555,7 +2600,7 @@ func TestStorageJoinSelectionDoesNotReadDeviceHistoryDuringFollow(t *testing.T) 
 	original := running.RefreshCurrentStore()
 	running.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 
-	client := &ConfigClient{}
+	client := &ConfigClient{position: NewMonitorValue(uint64(0))}
 	client.configLog.Store(net.log)
 	authority := &storageJoinTestHistoryAuthority{ConfigAuthority: client.Authority()}
 	remove := running.setAuthority(authority)

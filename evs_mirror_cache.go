@@ -81,13 +81,11 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"weak"
 
 	"google.golang.org/protobuf/encoding/protowire"
 
@@ -339,8 +337,7 @@ type evsCacheKeyRecord struct {
 	IndexedDropLayout bool   `json:"indexed_drop_layout,omitempty"`
 }
 
-// One client's cache: see the file header. It holds no reference to its client, so the registry's weak key lets the
-// client go.
+// One client's cache: see the file header.
 type evsMirrorCache struct {
 	// the evs component's sealed directory
 	component SidecarStore
@@ -364,27 +361,15 @@ type evsMirrorCache struct {
 	waitChanged func()
 }
 
-// Every live client's cache, by the client: weak, so a client dropped takes its cache with it.
-var evsMirrorCaches = struct {
-	lock   sync.Mutex
-	caches map[weak.Pointer[EvsClient]]*evsMirrorCache
-}{caches: map[weak.Pointer[EvsClient]]*evsMirrorCache{}}
-
 // The client's cache, made at first use with the client's settings and store.
 func (self *EvsClient) mirrorCache() *evsMirrorCache {
-	key := weak.Make(self)
-	evsMirrorCaches.lock.Lock()
-	defer evsMirrorCaches.lock.Unlock()
-	if cache := evsMirrorCaches.caches[key]; cache != nil {
-		return cache
+	self.partsLock.Lock()
+	defer self.partsLock.Unlock()
+	cache, ok := self.cache.(*evsMirrorCache)
+	if !ok {
+		cache = &evsMirrorCache{component: self.args.Store, settings: self.settings, chosenCap: self.args.CacheCap, capByteCount: self.settings.CacheByteCount}
+		self.cache = cache
 	}
-	cache := &evsMirrorCache{component: self.args.Store, settings: self.settings, chosenCap: self.args.CacheCap, capByteCount: self.settings.CacheByteCount}
-	evsMirrorCaches.caches[key] = cache
-	runtime.AddCleanup(self, func(key weak.Pointer[EvsClient]) {
-		evsMirrorCaches.lock.Lock()
-		defer evsMirrorCaches.lock.Unlock()
-		delete(evsMirrorCaches.caches, key)
-	}, key)
 	return cache
 }
 

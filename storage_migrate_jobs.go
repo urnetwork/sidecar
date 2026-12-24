@@ -149,6 +149,11 @@ func storageHolderDriver(running *Sidecar) (*StorageMigrateDriver, Id, error) {
 		return nil, Id{}, nil
 	}
 	inUse, initialized := running.storageJoinInUse()
+	if store, followed := running.storeFollowed(); followed && initialized && storageRefHosted(inUse) {
+		// its clients went over in the middle of the move, whose bar and questions stay the holder's to answer
+		driver, err := running.followedStoreDriver(store)
+		return driver, *store.HolderId, err
+	}
 	if !initialized || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil || *inUse.HolderId == identity.SidecarId {
 		return nil, Id{}, nil
 	}
@@ -212,13 +217,22 @@ func (self *StorageMigrationJobs) List(ctx context.Context, running *Sidecar) (*
 		var held []*SidecarMigration
 		_, device := running.storageJoinSettings()
 		heldCtx, cancel := context.WithTimeout(ctx, device.HolderListTimeout)
-		held, err = driver.Migrations(heldCtx)
+		held, err = driver.Migrations(WithHolderWait(heldCtx))
 		cancel()
+		held = running.noteHeldMigrations(held, err)
 		running.NameStorageMigrations(held)
 		for _, migration := range held {
 			state, _ := storageHeldAnswer(holderId, migration, nil)
 			list.Migrations = append(list.Migrations, state)
 		}
+	}
+	// a move this device followed to its end stays listed, also where the end came while its holder was asked
+	if done, holderId, over := running.followedStoreDone(); over && !slices.ContainsFunc(list.Migrations, func(state *StorageMigrationJobState) bool {
+		return state.Migration.MigrationId == done.MigrationId
+	}) {
+		running.NameStorageMigrations([]*SidecarMigration{done})
+		state, _ := storageHeldAnswer(holderId, done, nil)
+		list.Migrations = append(list.Migrations, state)
 	}
 	if err != nil {
 		list.HolderError = err.Error()
@@ -359,6 +373,9 @@ func (self *StorageMigrationJobs) run(running *Sidecar, engine *StorageMigration
 		if err != nil && !errors.Is(err, ErrStorageClashOpen) && self.jobCtx.Err() == nil {
 			jobError = err.Error()
 		}
+		if err == nil {
+			storageJobFollowed(self.jobCtx, running)
+		}
 		self.jobLock.Lock()
 		if job := self.jobs[migrationId]; job != nil && job.running == running {
 			job.active, job.jobError = false, jobError
@@ -367,6 +384,19 @@ func (self *StorageMigrationJobs) run(running *Sidecar, engine *StorageMigration
 		running.storageJobEnded()
 	}()
 	return self.state(running, taken), nil
+}
+
+// Has the device's own config client read what the move filed, which the mover read with a client of its own: a push into
+// a repo that moved is refused while this device's state does not name the repo, and the job's end tells its person that
+// the repo is there. A log that cannot be read now is followed on its schedule.
+func storageJobFollowed(ctx context.Context, running *Sidecar) {
+	follower := running.ConfigFollower()
+	if follower == nil || follower.Client() == nil {
+		return
+	}
+	if err := follower.Client().CatchUp(ctx); err != nil && ctx.Err() == nil {
+		running.log.Infof("[storage]the log was not read at the move's end: %s", err)
+	}
 }
 
 // See the file header's Migrate row.
