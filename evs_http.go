@@ -857,6 +857,7 @@ type evsHttpBody struct {
 	done  func()
 }
 
+// The answer's next bytes. Each that comes is told to the read's joined callers, so a slow answer is not taken for a silent one.
 func (self *evsHttpBody) Read(data []byte) (int, error) {
 	count, err := self.ReadCloser.Read(data)
 	if 0 < count {

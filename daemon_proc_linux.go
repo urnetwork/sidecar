@@ -14,6 +14,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// A process whose parent exits is given another.
+const processKeepsExitedParent = false
+
 // The process of pid, from /proc.
 func systemProcess(pid int) (*ProcessInfo, error) {
 	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")

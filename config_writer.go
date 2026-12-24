@@ -69,6 +69,9 @@ var (
 	// planned or at api, or api kept finding other shrinks at its time than this device's clock gave (QD-746). It wraps
 	// the last attempt's ErrConfigTipMoved.
 	ErrConfigWriterGaveUp = errors.New("config writer: the tip kept moving")
+	// The role that signs a record of this save was taken between the save's push and its base, so no base carries the
+	// record. Its text, and what follows it, is the person's own.
+	ErrConfigWriterRoleChanged = errors.New("your role changed while this was being saved")
 	// A base would keep both the newest base's fold and its head: it says nothing new, so none is published.
 	ErrConfigWriterNothing = errors.New("config writer: nothing new to publish")
 )
@@ -120,6 +123,8 @@ type ConfigHeadTip struct {
 	Version           uint64
 	Chain             [sha256.Size]byte
 	SupportsExactHead bool
+	// the records of the ref's head that Head holds as they are in force instead (config_records_in_force.go)
+	leftOut []*ConfigLeftOutRecord
 }
 
 // A host can supply an exact ref only for explicitly confirmed ACL edits. The ordinary
@@ -261,6 +266,8 @@ type ConfigWriter struct {
 	removeCallback func()
 	// closed once the fold loop has returned; a writer newConfigWriter makes alone runs none, and it stays open
 	runDone chan struct{}
+	// configHeadRecordsRefused; a test of what readers do with another build's head sets one that refuses nothing
+	recordsRefused func(state *ConfigState, head *ConfigHead) ([]*configRefusedRecord, error)
 
 	stateLock sync.Mutex
 	// the newest head the store held with no base naming it, and since when this writer saw it
@@ -311,6 +318,8 @@ func newConfigWriter(ctx context.Context, args *ConfigWriterArgs) *ConfigWriter 
 		baseLanded:  make(chan struct{}, 1),
 		entryLanded: make(chan struct{}, 1),
 		runDone:     make(chan struct{}),
+
+		recordsRefused: configHeadRecordsRefused,
 	}
 }
 
@@ -405,6 +414,7 @@ type configWriterPlan struct {
 	// the base the plan stands on
 	previousN     uint64
 	foldedThrough uint64
+	head          *ConfigHead
 	configVersion uint64
 	headChain     [sha256.Size]byte
 	pushes        [][]byte
@@ -514,13 +524,31 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		return nil, ErrConfigWriterNotWriter
 	}
 	if err := CheckConfigHeadWriter(state, self.args.SidecarId); err != nil {
+		if previous != nil {
+			// the head it pushed stands on the ref, and the next writer publishes what of it readers take
+			return nil, fmt.Errorf("%w since this save began, so look whether the change is in force before you save it again: %w",
+				ErrConfigWriterNotWriter, err)
+		}
 		return nil, fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, err)
 	}
 	base := state.Base()
 	if base == nil {
 		return nil, fmt.Errorf("%w: no base yet, which BootstrapNetwork publishes", ErrConfigWriterNotWriter)
 	}
-	if previous != nil && previous.previousN == base.GetVersion() && state.n-previous.foldedThrough <= uint64(max(self.settings.FoldEntryCount, 1)) &&
+	kept := previous != nil
+	if previous != nil {
+		// the head an attempt before pushed was judged at that attempt's tip. Where a signer's role went since, a record
+		// this device signed ends the publish, whose change would not be in force, and another's is left out anew below
+		refused, err := self.recordsRefused(state, previous.head)
+		if err != nil {
+			return nil, err
+		}
+		if err := configOwnRecordRefused(refused, self.args.SidecarId); err != nil {
+			return nil, err
+		}
+		kept = len(refused) == 0
+	}
+	if kept && previous.previousN == base.GetVersion() && state.n-previous.foldedThrough <= uint64(max(self.settings.FoldEntryCount, 1)) &&
 		state.n-previous.foldedThrough <= configTailMax {
 		// kept, the same plan, at this tip, which signBase signs it at, past entries the tail's verdicts carry; the
 		// plan is this publish's alone, under publishLock
@@ -590,9 +618,16 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		return nil, err
 	}
 
-	// the head: the current one with the edit, the network's bridge block where it holds none or its signer no longer
-	// stands, the bridge ledger and the fold, saved when any changes it
-	next := head
+	// the head: the current one, its records those in force, with the edit, the network's bridge block where it holds
+	// none or its signer no longer stands, the bridge ledger and the fold, saved when any changes it
+	refused, err := self.recordsRefused(state, head)
+	if err != nil {
+		return nil, err
+	}
+	next, leftOut, err := configHeadInForce(ctx, self.args.Client.args.Heads, state, head, version, refused)
+	if err != nil {
+		return nil, err
+	}
 	if edit != nil {
 		if next, err = edit(next); err != nil {
 			return nil, err
@@ -632,6 +667,14 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		if err := configCheckImplicitTagSeal(next, settings); err != nil {
 			return nil, err
 		}
+		// and one with a record the edit filed that readers would refuse for its signer
+		refused, err := self.recordsRefused(state, next)
+		if err != nil {
+			return nil, err
+		}
+		if 0 < len(refused) {
+			return nil, refused[0].err
+		}
 	}
 	if headChanged {
 		push, err := self.args.Heads.PrepareConfigHead(ctx, next, version)
@@ -647,6 +690,14 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 			return nil, err
 		}
 		version, chain = push.Version, push.Chain
+		if 0 < len(leftOut) {
+			for _, record := range leftOut {
+				record.LeftOutVersion = version
+				self.log.Warningf("[config]%s head %d leaves out %s of head %d, whose signer %s may not sign it",
+					self.args.Client.NetworkId(), version, record.Record, record.ConfigVersion, record.SignerId)
+			}
+			self.args.Client.keepLeftOut(leftOut)
+		}
 	}
 	if foldedThrough == base.GetFoldedThrough() && version == base.GetConfigVersion() {
 		// a plan this publish made before pushed its head or stood on one, and the newest base names that head, or one
@@ -669,6 +720,7 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	return &configWriterPlan{
 		previousN:     base.GetVersion(),
 		foldedThrough: foldedThrough,
+		head:          next,
 		configVersion: version,
 		headChain:     chain,
 		pushes:        pushes,

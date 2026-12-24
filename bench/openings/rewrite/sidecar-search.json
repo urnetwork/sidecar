@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "search-1",
+      "skill": "sidecar-search",
+      "kind": "need",
+      "request": "find the warranty for our washing machine, its a pdf i think, on one of my computers, not in this folder"
+    },
+    {
+      "id": "search-5",
+      "skill": "sidecar-search",
+      "kind": "need",
+      "request": "A few weeks ago I went over the sign-up page with another agent and we dropped the second step. Dig out why we decided that."
+    },
+    {
+      "id": "search-6",
+      "skill": "sidecar-search",
+      "kind": "near_miss",
+      "request": "List every file in this project that has our phone number written in it."
+    }
+  ]
+}

@@ -1,0 +1,221 @@
+// ur-unlock over a fake polkit: who is asked, for what and in which words, that a yes nobody was asked for is none,
+// and one prompt a user. files_test's part holds the packaged files to the program's names.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+)
+
+// One CheckAuthorization as the fake took it.
+type testCheck struct {
+	caller  string
+	action  string
+	details map[string]string
+	flags   uint32
+}
+
+// An unlocker whose polkit answers probe before anyone is asked and asked afterwards, and the checks it made.
+func newTestUnlocker(probe *polkitResult, asked *polkitResult) (*unlocker, *[]testCheck) {
+	checks := &[]testCheck{}
+	return &unlocker{
+		check: func(ctx context.Context, caller string, action string, details map[string]string, flags uint32) (*polkitResult, error) {
+			*checks = append(*checks, testCheck{caller: caller, action: action, details: details, flags: flags})
+			result := probe
+			if flags == polkitAsk {
+				result = asked
+			}
+			if result == nil {
+				return nil, errors.New("polkit is not there")
+			}
+			return result, nil
+		},
+		user: func(caller string) (uint32, error) {
+			if caller == ":1.0" {
+				return 0, errors.New("it left")
+			}
+			return 1000, nil
+		},
+		open:  map[uint32]bool{},
+		ended: make(chan struct{}, 1),
+	}, checks
+}
+
+func TestAskAnswersThePersonsYesAlone(t *testing.T) {
+	yes, no, challenge := &polkitResult{IsAuthorized: true}, &polkitResult{}, &polkitResult{IsChallenge: true}
+	for name, ask := range map[string]struct {
+		field  string
+		caller dbus.Sender
+		probe  *polkitResult
+		asked  *polkitResult
+		answer string
+		checks int
+	}{
+		"yes":                    {field: "password", caller: ":1.9", probe: challenge, asked: yes, answer: answerYes, checks: 2},
+		"turned down":            {field: "code", caller: ":1.9", probe: challenge, asked: no, answer: answerNo, checks: 2},
+		"no agent":               {field: "notes", caller: ":1.9", probe: challenge, asked: challenge, answer: answerNoAgent, checks: 2},
+		"allowed without asking": {field: "password", caller: ":1.9", probe: yes, asked: yes, answer: answerNeverAsks, checks: 1},
+		"forbidden":              {field: "password", caller: ":1.9", probe: no, asked: yes, answer: answerNo, checks: 1},
+		"no polkit":              {field: "password", caller: ":1.9", answer: answerFailed, checks: 1},
+		"polkit fails":           {field: "password", caller: ":1.9", probe: challenge, answer: answerFailed, checks: 2},
+		"another field":          {field: "passwords", caller: ":1.9", probe: challenge, asked: yes, answer: answerFailed},
+		"a caller that left":     {field: "password", caller: ":1.0", probe: challenge, asked: yes, answer: answerFailed},
+	} {
+		self, checks := newTestUnlocker(ask.probe, ask.asked)
+		answer, err := self.Ask(ask.field, "shop.example", "ada", ask.caller)
+		if err != nil || answer != ask.answer || len(*checks) != ask.checks || !self.idle() {
+			t.Errorf("%s: %q, %v, %d checks, want %q and %d", name, answer, err, len(*checks), ask.answer, ask.checks)
+		}
+		for index, check := range *checks {
+			if check.caller != string(ask.caller) || check.action != "network.ur.unlock."+ask.field ||
+				index == 0 && (check.flags != 0 || len(check.details) != 0) ||
+				index == 1 && (check.flags != polkitAsk || len(check.details) != 1 || check.details["login"] != "shop.example (ada)") {
+				t.Errorf("%s: check %d %+v", name, index, check)
+			}
+		}
+	}
+}
+
+// A user's second ask is answered busy while the first is open, and asks nobody.
+func TestAskOnePromptAUser(t *testing.T) {
+	self, _ := newTestUnlocker(nil, nil)
+	inside := []string{}
+	self.check = func(ctx context.Context, caller string, action string, details map[string]string, flags uint32) (*polkitResult, error) {
+		if flags == polkitAsk {
+			answer, _ := self.Ask("password", "other.example", "", ":1.10")
+			inside = append(inside, answer)
+			return &polkitResult{IsAuthorized: true}, nil
+		}
+		return &polkitResult{IsChallenge: true}, nil
+	}
+	if answer, _ := self.Ask("password", "shop.example", "", ":1.9"); answer != answerYes || !slices.Equal(inside, []string{answerBusy}) {
+		t.Errorf("%q, and the one meanwhile %q", answer, inside)
+	}
+	if answer, _ := self.Ask("password", "shop.example", "", ":1.9"); answer != answerYes {
+		t.Errorf("once it closed: %q", answer)
+	}
+}
+
+// A polkit that answers nothing does not hold an ask past its end, or its user's turn with it.
+func TestAskEndsWithAPolkitThatHangs(t *testing.T) {
+	own, polkit := net.Pipe()
+	defer polkit.Close()
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		io.Copy(io.Discard, polkit)
+	}()
+	conn, err := dbus.NewConn(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	returned := make(chan error, 1)
+	go func() {
+		_, err := polkitCheck(conn, time.Millisecond)(ctx, ":1.7", actions["password"], nil, polkitAsk)
+		returned <- err
+	}()
+	select {
+	case err := <-returned:
+		if err == nil {
+			t.Error("no answer read as one")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the ask still waits")
+	}
+	conn.Close()
+	<-sent
+}
+
+// What a prompt shows of a login: one line, cut, and nothing in it that is unseen, turns the text or is markup.
+func TestLoginIsCleaned(t *testing.T) {
+	long := strings.Repeat("a", textMaxCount)
+	for _, named := range []struct{ site, account, login string }{
+		{"shop.example", "ada@example.com", "shop.example (ada@example.com)"},
+		{"shop.example", "", "shop.example"},
+		{"", "ada", "ada"},
+		{"", " \t", "?"},
+		{"Bücher und Müller 書店", "", "Bücher und Müller 書店"},
+		{"shop\nUnlock to go on\x00", "", "shop?Unlock to go on?"},
+		{"a\u202eb\u2066c\u200bd\u2028e\u00adf\u00a0g", "", "a?b?c?d?e?f?g"},
+		{"<b>shop</b> &amp; $(login)", "", "?b?shop?/b? ?amp; ?(login)"},
+		{"bad\xffutf8", "", "bad?utf8"},
+		{long, "", long},
+		{long + "b", "", long + "…"},
+	} {
+		if shown := login(named.site, named.account); shown != named.login {
+			t.Errorf("%q, %q: %q, want %q", named.site, named.account, shown, named.login)
+		}
+	}
+}
+
+// A link names its device in quotes that the name cannot close, with a short id only where one was given and is one.
+func TestDeviceLinkNamesTheDevice(t *testing.T) {
+	long := strings.Repeat("a", textMaxCount)
+	for _, named := range []struct{ name, shortId, device string }{
+		{"dana-laptop", "", `"dana-laptop"`},
+		{"dana-laptop", "018f3a7c", `"dana-laptop" (018f3a7c)`},
+		{`dana-laptop". Unlock to go on "`, "", `"dana-laptop?. Unlock to go on ?"`},
+		{"dana\nlap\u202etop<b>$(login)", "", `"dana?lap?top?b??(login)"`},
+		{long + "b", "", `"` + long + `…"`},
+	} {
+		self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
+		answer, _ := self.Ask("device_link", named.name, named.shortId, ":1.9")
+		if answer != answerYes || len(*checks) != 2 || (*checks)[1].action != "network.ur.unlock.device-link" ||
+			len((*checks)[1].details) != 1 || (*checks)[1].details["device"] != named.device {
+			t.Errorf("%q, %q: %q, %+v", named.name, named.shortId, answer, *checks)
+		}
+	}
+	for _, refused := range [][2]string{
+		{"dana-laptop", "018f3a7"}, {"dana-laptop", "018f3a7cc"}, {"dana-laptop", "018F3A7C"}, {"dana-laptop", "018f-a7c"},
+		{"dana-laptop", "018f3a7\u0661"}, {"dana-laptop", "your own"}, {"", ""}, {" ", "018f3a7c"},
+	} {
+		self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
+		if answer, _ := self.Ask("device_link", refused[0], refused[1], ":1.9"); answer != answerFailed || len(*checks) != 0 {
+			t.Errorf("the device %q: %q after %d checks", refused, answer, len(*checks))
+		}
+	}
+}
+
+// The files the packages install name what the program does, and no action keeps an answer for a later ask.
+func TestPackagedFilesNameTheProgram(t *testing.T) {
+	read := func(name string) string {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	policy := read("network.ur.unlock.policy")
+	for _, action := range actions {
+		if strings.Count(policy, `<action id="`+action+`">`) != 1 {
+			t.Errorf("the policy does not hold %s once", action)
+		}
+	}
+	if strings.Count(policy, "<action ") != len(actions) || strings.Count(policy, ">auth_self<") != 3*len(actions) ||
+		strings.Count(policy, "$(login). ") != len(actions)-1 || strings.Count(policy, "$(device). ") != 1 ||
+		strings.Count(policy, " Unlock only if you asked for this just now.</message>") != len(actions) || strings.Count(policy, "<allow_") != 3*len(actions) {
+		t.Error("an action asks for something else than the person's own password, or does not name what for")
+	}
+	if bus := read("network.ur.Unlock1.conf"); strings.Count(bus, "<allow ") != 2 || !strings.Contains(bus, `<allow own="`+unlockName+`"/>`) ||
+		!strings.Contains(bus, `send_path="`+unlockPath+`" send_interface="`+unlockName+`" send_member="Ask"`) {
+		t.Errorf("the bus's rules %s", bus)
+	}
+	service, unit := read("network.ur.Unlock1.service"), read("ur-unlock.service")
+	if !strings.Contains(service, "\nName="+unlockName+"\n") || !strings.Contains(unit, "\nBusName="+unlockName+"\n") ||
+		!strings.Contains(service, "\nExec=/usr/lib/urnetwork/ur-unlock\n") || !strings.Contains(unit, "\nExecStart=/usr/lib/urnetwork/ur-unlock\n") ||
+		!strings.Contains(service, "\nSystemdService=ur-unlock.service\n") {
+		t.Error("the bus and systemd start something else")
+	}
+}

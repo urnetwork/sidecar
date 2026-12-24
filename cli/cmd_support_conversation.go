@@ -276,17 +276,13 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 			return reply, nil
 		}
 	}
-	// The agent a harness's process sends as, and the run its ancestry binds, nil for none.
-	agentOf := func(ctx context.Context, call *sidecar.DaemonCall, where string) (*sidecar.SupportSender, *sidecar.RunFile) {
+	// The agent a harness's process sends as.
+	senderOf := func(call *sidecar.DaemonCall, where string) *sidecar.SupportSender {
 		sender := &sidecar.SupportSender{AgentName: agentName(call), Where: where}
 		if call.Agent != nil {
 			sender.AgentId = call.Agent.Id
 		}
-		var run *sidecar.RunFile
-		if call.Hello != nil && 0 < call.Hello.PeerPid {
-			run, _ = call.Sidecar.SupportCallerRun(ctx, int(call.Hello.PeerPid))
-		}
-		return sender, run
+		return sender
 	}
 	send := func(ctx context.Context, call *sidecar.DaemonCall, surface sidecar.SupportSurface) (any, error) {
 		params, client, err := decode(call)
@@ -317,8 +313,15 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 		if 0 < len(params.Files) {
 			return answer(nil, &sidecar.SupportRefusalError{Refusal: sidecar.SupportRefusalFileRefused})
 		}
-		sender, run := agentOf(ctx, call, "ur support send")
-		args.Sender = sender
+		args.Sender = senderOf(call, "ur support send")
+		var run *sidecar.RunFile
+		if call.Hello != nil && 0 < call.Hello.PeerPid {
+			// the run its ancestry binds, whose taint goes on the message: one that can't be told sends nothing
+			run, err = call.Sidecar.SupportCallerRun(ctx, int(call.Hello.PeerPid))
+			if err != nil {
+				return answer(nil, err)
+			}
+		}
 		if run != nil {
 			args.Run = sidecar.SupportRunOfFile(run.RunId, run)
 		}
@@ -345,7 +348,7 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 		}
 		args := &sidecar.SupportReportArgs{Surface: surface, Code: params.Code, Host: urSupportLogHost()}
 		if surface != sidecar.SupportSurfacePerson {
-			args.Sender, _ = agentOf(ctx, call, "ur support report")
+			args.Sender = senderOf(call, "ur support report")
 		}
 		return answerOf(client, surface)(client.Report(ctx, args))
 	}

@@ -879,13 +879,13 @@ func CheckConfigHeadWriter(state *ConfigState, sidecarId Id) error {
 	return nil
 }
 
-// ErrAclPolicyRole's kind: also an ErrConfigWriterNotWriter, which every caller of a policy save already answers as a
-// device that sets no rule.
+// ErrAclPolicyRole's kind, its text the person's own: also an ErrConfigWriterNotWriter, which every caller of a policy
+// save already answers as a device that sets no rule.
 type aclPolicyRoleError struct{}
 
 // See error.
 func (aclPolicyRoleError) Error() string {
-	return "access policy: an Owner, an Admin or a Network admin changes it"
+	return "your role can't change the access policy; ask an Owner, an Admin or a Network admin"
 }
 
 // Whether target is what the kind also is.
@@ -893,7 +893,8 @@ func (aclPolicyRoleError) Is(target error) bool {
 	return target == ErrConfigWriterNotWriter
 }
 
-// This device's member holds a role that writes config heads and does not change the access policy: an IT admin's.
+// This device's member holds a role that does not change the access policy: an IT admin's, whose devices write config
+// heads, and every role whose devices write none.
 var ErrAclPolicyRole error = aclPolicyRoleError{}
 
 // Whether a member of role changes the access policy (§7.5's roles table): an Owner, an Admin or a Network admin. An IT
@@ -902,20 +903,19 @@ func aclPolicyRole(role bridge.MemberRole) bool {
 	return configAdminSignerRole(role) || role == bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN
 }
 
-// Whether the sidecar may save the network's access policy at state, or a record that stands for one of its blocks: a
-// config writer (CheckConfigHeadWriter), else ErrConfigWriterNotWriter, whose member's role changes it, else
-// ErrAclPolicyRole. This device's own refusal, before it plans or signs: a reader judges a base's signer by
-// IsConfigWriter alone, so a base an IT admin's device signed stands.
+// Whether the sidecar may save the network's access policy at state, or a record that stands for one of its blocks: one
+// whose member's role changes it, else ErrAclPolicyRole for a standing device of a member, and a config writer
+// (CheckConfigHeadWriter), else ErrConfigWriterNotWriter. This device's own refusal, before it plans or signs: a reader
+// judges a base's signer by IsConfigWriter alone, so a base an IT admin's device signed stands.
 func CheckAclPolicyWriter(state *ConfigState, sidecarId Id) error {
+	// before base 1 the genesis owner's device alone writes heads (IsConfigWriter)
+	if row, standing := state.standingSidecar(sidecarId, state.TimeMs()); standing && state.Base() != nil {
+		if memberId, untagged := configRowMember(row); untagged && !aclPolicyRole(state.Member(memberId).GetRole()) {
+			return ErrAclPolicyRole
+		}
+	}
 	if err := CheckConfigHeadWriter(state, sidecarId); err != nil {
 		return fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, err)
-	}
-	if state.Base() == nil {
-		// the genesis owner's device alone (IsConfigWriter)
-		return nil
-	}
-	if memberId, _ := configRowMember(state.SidecarRow(sidecarId)); !aclPolicyRole(state.Member(memberId).GetRole()) {
-		return ErrAclPolicyRole
 	}
 	return nil
 }

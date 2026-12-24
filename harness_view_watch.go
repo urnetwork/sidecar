@@ -132,6 +132,7 @@ func (self *Harness) ViewEvents(ctx context.Context, agentId Id, after uint64, w
 	return events, nil
 }
 
+// read as a watcher gets it. After a gap with nothing kept past it, the watcher goes on from where the log does.
 func harnessViewEventsOf(read *harnessViewRead) *HarnessViewEvents {
 	events := &HarnessViewEvents{Events: read.events, Next: read.next, Gap: read.gap, Closed: read.closed}
 	if read.gap && len(read.events) == 0 {
