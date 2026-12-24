@@ -953,6 +953,10 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		if err := designation.signs(signed.GetHeader().GetNonce()); err != nil {
 			return err
 		}
+	} else if designation.Store {
+		if err := self.dropStoreNamings(statement.GetSidecarId()); err != nil {
+			return err
+		}
 	}
 	_, err = held.File(ctx)
 	return err

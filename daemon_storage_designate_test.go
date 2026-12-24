@@ -304,6 +304,60 @@ func TestStoreRemovalSendsTheNamingThatWaitsFirst(t *testing.T) {
 	}
 }
 
+// A person's newer naming of a store indexer is the last one the log hears: an older one that waits for the log, with the
+// rest of its act, goes unsent. A removal's own naming, whose nonce its record takes before any post, drops none.
+func TestStoreDesignationIsTheLastTheLogHears(t *testing.T) {
+	for _, removal := range []bool{false, true} {
+		sidecar, deltaApi, holder, next := newStoreDesignationTest(t)
+		waiting := func(want int) {
+			t.Helper()
+			if pendings, err := sidecar.pendingStatements(); err != nil || len(pendings) != want {
+				t.Fatalf("%d statements wait, not %d, %v", len(pendings), want, err)
+			}
+		}
+
+		deltaApi.answersNext("lost")
+		if err := sidecar.DesignateStoreHolder(t.Context(), &next.sidecarId, nil, SidecarActConfirmed, nil); err != nil {
+			t.Fatalf("a naming the log did not answer is no error, for it is signed: %v", err)
+		}
+		waiting(2)
+
+		var signed []byte
+		newer := &IndexerDesignation{SidecarId: holder.sidecarId}
+		if removal {
+			refused := errors.New("the record is not kept")
+			newer.signs = func([]byte) error { return refused }
+			if err := sidecar.designateStoreHolder(t.Context(), newer, nil); !errors.Is(err, refused) || len(deltaApi.postsSoFar()) != 1 {
+				t.Fatalf("a naming whose nonce is not kept: %v after %d posts", err, len(deltaApi.postsSoFar()))
+			}
+			newer.signs = func(nonce []byte) error {
+				signed = nonce
+				return nil
+			}
+		}
+		if err := sidecar.designateStoreHolder(t.Context(), newer, nil); err != nil {
+			t.Fatal(err)
+		}
+		posts := deltaApi.postsSoFar()
+		last, set := &bridge.Signed{}, &protocol.IndexerSet{}
+		if err := errors.Join(proto.Unmarshal(posts[len(posts)-1], last), proto.Unmarshal(last.GetBody(), set)); err != nil ||
+			len(posts) != 2 || !set.GetStore() || !bytes.Equal(set.GetSidecarId(), holder.sidecarId.Bytes()) {
+			t.Fatalf("the newer naming is post %d, %+v, %v", len(posts), set, err)
+		}
+		if removal {
+			waiting(2)
+			if len(signed) != configNonceByteCount || !bytes.Equal(signed, set.GetHeader().GetNonce()) {
+				t.Errorf("the removal keeps the nonce %x of %x", signed, set.GetHeader().GetNonce())
+			}
+			continue
+		}
+		waiting(0)
+		if err := sidecar.PostPendingStatements(t.Context()); err != nil || len(deltaApi.postsSoFar()) != 2 {
+			t.Errorf("the older naming follows the newer: %d posts, %v", len(deltaApi.postsSoFar()), err)
+		}
+	}
+}
+
 // Naming the next store indexer ends the standing one's store in the same confirmed act, after the new one is named:
 // a holder that ran services keeps them, sealed anew, and one that ran none is retired.
 func TestStoreDesignationEndsTheOldHoldersStore(t *testing.T) {
