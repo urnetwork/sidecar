@@ -335,75 +335,78 @@ func (self *testUrEvsReadsWorld) await(what string, done func() bool) {
 func TestDaemonPushesOnAClockTenMinutesOffBesideOtherReads(t *testing.T) {
 	const readerCount = 4
 	for _, offset := range []time.Duration{0, -10 * time.Minute, 10 * time.Minute} {
-		world := newTestUrEvsReadsWorld(t)
-		if err := world.write("first"); err != nil {
-			t.Fatal(err)
-		}
-		world.reads("first")
-		world.wire.take()
-
-		for _, prefix := range []string{"/acl", "/auth", "/network", "/sidecar"} {
-			if _, err := world.net.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpHttp, KeyPrefix: prefix, Result: sidecartest.FailBeforeApply, Repeat: -1}); err != nil {
+		// each in a network of its own, whose hooks go with it
+		t.Run(offset.String(), func(t *testing.T) {
+			world := newTestUrEvsReadsWorld(t)
+			if err := world.write("first"); err != nil {
 				t.Fatal(err)
 			}
-		}
-		// the clock goes wrong, and by it every token the device holds is past its cache life. What the device does by
-		// itself at that moment may exchange first, so the counts begin before it
-		api := world.engines.Api()
-		exchangeCount, refusedCount := api.RouteCount("POST /oauth/token"), api.ExchangeRefusedProofCount()
-		world.clock.set(offset)
-		world.net.Clock().Advance(world.laptop.Settings.TokenRefreshSettings.ServiceTokenCacheTimeout + max(0, -offset) + time.Second)
-		release := world.wire.holdEach("read")
-		answers := world.begin(world.ctx, readerCount)
-		world.await("the reads", func() bool { return world.wire.readerCount() == readerCount })
-		written := world.beginWrite("second")
-		world.await("the write's plan beside the reads", func() bool { return world.wire.readerCount() == readerCount+1 })
-		heldCount := world.wire.held("read")
-		exchangeCount, refusedCount = api.RouteCount("POST /oauth/token")-exchangeCount, api.ExchangeRefusedProofCount()-refusedCount
-		world.net.Faults().Clear()
-		release()
-		if err := <-written; err != nil {
-			t.Errorf("offset %s: the write planned beside the reads: %v", offset, err)
-		}
-		for range readerCount {
-			if answer := <-answers; answer.err != nil || answer.content != "first" && answer.content != "second" {
-				t.Errorf("offset %s: a read beside the write's plan: %q %v", offset, answer.content, answer.err)
-			}
-		}
+			world.reads("first")
+			world.wire.take()
 
-		release = world.wire.holdEach("push")
-		written = world.beginWrite("third")
-		world.await("the push", func() bool { return world.wire.held("push") == 1 })
-		answers = world.begin(world.ctx, readerCount)
-		for range readerCount {
-			if answer := <-answers; answer.err != nil || answer.content != "second" {
-				t.Errorf("offset %s: a read beside the push: %q %v", offset, answer.content, answer.err)
+			for _, prefix := range []string{"/acl", "/auth", "/network", "/sidecar"} {
+				if _, err := world.net.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpHttp, KeyPrefix: prefix, Result: sidecartest.FailBeforeApply, Repeat: -1}); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-		release()
-		if err := <-written; err != nil {
-			t.Errorf("offset %s: the push beside the reads: %v", offset, err)
-		}
-		world.reads("third")
+			// the clock goes wrong, and by it every token the device holds is past its cache life. What the device does by
+			// itself at that moment may exchange first, so the counts begin before it
+			api := world.engines.Api()
+			exchangeCount, refusedCount := api.RouteCount("POST /oauth/token"), api.ExchangeRefusedProofCount()
+			world.clock.set(offset)
+			world.net.Clock().Advance(world.laptop.Settings.TokenRefreshSettings.ServiceTokenCacheTimeout + max(0, -offset) + time.Second)
+			release := world.wire.holdEach("read")
+			answers := world.begin(world.ctx, readerCount)
+			world.await("the reads", func() bool { return world.wire.readerCount() == readerCount })
+			written := world.beginWrite("second")
+			world.await("the write's plan beside the reads", func() bool { return world.wire.readerCount() == readerCount+1 })
+			heldCount := world.wire.held("read")
+			exchangeCount, refusedCount = api.RouteCount("POST /oauth/token")-exchangeCount, api.ExchangeRefusedProofCount()-refusedCount
+			world.net.Faults().Clear()
+			release()
+			if err := <-written; err != nil {
+				t.Errorf("offset %s: the write planned beside the reads: %v", offset, err)
+			}
+			for range readerCount {
+				if answer := <-answers; answer.err != nil || answer.content != "first" && answer.content != "second" {
+					t.Errorf("offset %s: a read beside the write's plan: %q %v", offset, answer.content, answer.err)
+				}
+			}
 
-		statuses := world.wire.take()
-		for name, answered := range statuses {
-			if slices.ContainsFunc(answered, func(status int) bool { return status != http.StatusOK }) {
-				t.Errorf("offset %s: evs answered %s %v", offset, name, answered)
+			release = world.wire.holdEach("push")
+			written = world.beginWrite("third")
+			world.await("the push", func() bool { return world.wire.held("push") == 1 })
+			answers = world.begin(world.ctx, readerCount)
+			for range readerCount {
+				if answer := <-answers; answer.err != nil || answer.content != "second" {
+					t.Errorf("offset %s: a read beside the push: %q %v", offset, answer.content, answer.err)
+				}
 			}
-		}
-		// a proof of the device's own time is refused, and one by api's Date is not
-		if exchangeCount == refusedCount || (offset != 0) != (0 < refusedCount) {
-			t.Errorf("offset %s: %d exchanges, %d of them refused", offset, exchangeCount, refusedCount)
-		}
-		lateCount := api.ExchangeRefusedProofCount()
-		world.net.Clock().Advance(world.laptop.Settings.TokenRefreshSettings.ServiceTokenCacheTimeout + time.Second)
-		world.reads("third")
-		if lateCount = api.ExchangeRefusedProofCount() - lateCount; lateCount != 0 {
-			t.Errorf("offset %s: %d proofs refused after the clock was set right", offset, lateCount)
-		}
-		t.Logf("offset %s: %d callers held in %d read requests after %d exchanges, %d of them refused for the clock; answers %v",
-			offset, readerCount+1, heldCount, exchangeCount, refusedCount, statuses)
+			release()
+			if err := <-written; err != nil {
+				t.Errorf("offset %s: the push beside the reads: %v", offset, err)
+			}
+			world.reads("third")
+
+			statuses := world.wire.take()
+			for name, answered := range statuses {
+				if slices.ContainsFunc(answered, func(status int) bool { return status != http.StatusOK }) {
+					t.Errorf("offset %s: evs answered %s %v", offset, name, answered)
+				}
+			}
+			// a proof of the device's own time is refused, and one by api's Date is not
+			if exchangeCount == refusedCount || (offset != 0) != (0 < refusedCount) {
+				t.Errorf("offset %s: %d exchanges, %d of them refused", offset, exchangeCount, refusedCount)
+			}
+			lateCount := api.ExchangeRefusedProofCount()
+			world.net.Clock().Advance(world.laptop.Settings.TokenRefreshSettings.ServiceTokenCacheTimeout + time.Second)
+			world.reads("third")
+			if lateCount = api.ExchangeRefusedProofCount() - lateCount; lateCount != 0 {
+				t.Errorf("offset %s: %d proofs refused after the clock was set right", offset, lateCount)
+			}
+			t.Logf("offset %s: %d callers held in %d read requests after %d exchanges, %d of them refused for the clock; answers %v",
+				offset, readerCount+1, heldCount, exchangeCount, refusedCount, statuses)
+		})
 	}
 }
 

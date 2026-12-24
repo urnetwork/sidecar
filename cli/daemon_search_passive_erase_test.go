@@ -87,10 +87,6 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	if readerIdentity.SidecarId == writerId || readerIdentity.ClientId == writer.Identity().ClientId {
 		t.Fatal("the reader is not an independent enrolled device")
 	}
-	keys, err := urDaemonGkmClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
 	readerClients := testUrClientsOf(reader)
 	if _, err := readerClients.groupClient(); err != nil {
 		t.Fatal(err)
@@ -106,12 +102,7 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		return len(upkeep.CurrentReaderKeySha256()) != 0, nil
 	})
 
-	vault, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{
-		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	vault := testUrMemberVault(t, ctx, net, engines, writer)
 	writerEvs, err := urDaemonEvsClient(writer)
 	if err != nil {
 		t.Fatal(err)

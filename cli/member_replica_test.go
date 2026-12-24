@@ -25,7 +25,7 @@ func TestMemberReplicaReadsTheEnrolledNetworksEncryptedHeadAfterRestart(t *testi
 	defer cancel()
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)
-	engines := enginenet.NewEngines(t, net, nil)
+	engines := enginenet.NewEngines(t, net, testUrHostedEnginesSettings())
 	instance, err := net.StartInstance("member", &sidecartest.TestInstanceArgs{})
 	if err != nil {
 		t.Fatal(err)

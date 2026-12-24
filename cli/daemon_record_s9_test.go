@@ -47,17 +47,14 @@ func testDaemonS9Recording(t *testing.T, restart bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	createVault := func() sidecar.Id {
-		t.Helper()
-		id, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-			Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return id
+	// the one its devices made for the member, and a second filed after it
+	vaultId := testUrMemberVault(t, world.ctx, world.net, engines, writer)
+	alternateId, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
+		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	vaultId, alternateId := createVault(), createVault()
 	if _, err := reader.ConfigFollower().Client().WaitFor(world.ctx, writer.ConfigFollower().Client().Pin().GetVersion()); err != nil {
 		t.Fatal(err)
 	}

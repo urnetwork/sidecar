@@ -392,16 +392,7 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 			t.Errorf("the writer did not close: %v", err)
 		}
 	}()
-	memberId := world.networks[0].Owner().MemberId
-	keys, err := urDaemonGkmClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &memberId,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	testUrMemberVault(t, world.ctx, world.net, engines, writer)
 	// the fixture's sequencer takes the writer's signed agent repository declarations
 	restorePoster, err = sidecar.SetHarnessVaultTestStatementPoster(writer, func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		create, ok := body.(*protocol.RepoCreate)
