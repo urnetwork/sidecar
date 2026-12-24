@@ -16,6 +16,9 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The settings file, a window of 10 days beside an unknown field of 16 MiB: a prune's read takes the window through a
@@ -48,7 +51,7 @@ func TestEvsLfsWindowReadsItsSettingsFromDisk(t *testing.T) {
 	var window time.Duration
 	var err error
 	growth := evsHeapGrowthWhile(t, func() {
-		window, err = store.Window(ctx, func(Id, time.Time) bool { return true }, func(error) { alarms += 1 })
+		window, err = store.Window(ctx, evsTestLfsAdmin(true), func(error) { alarms += 1 })
 	})
 	t.Logf("a settings file past %d bytes read for its window, the heap growing %d bytes", unknownByteCount, growth)
 	if err != nil || window != 10*24*time.Hour || alarms != 0 {
@@ -99,4 +102,43 @@ func TestEvsLfsSettingsDecodeSkipsUnknownFields(t *testing.T) {
 			t.Errorf("%s: %v", label, err)
 		}
 	}
+}
+
+// Whether a settings version's signer was a repo admin at its push's auth position, by a verified state: an admin's is
+// yes, any other's no where the state's rows still tell it, and before them no answer rather than a no.
+func TestEvsLfsAdminAtTheAuthPosition(t *testing.T) {
+	net := newTestConfigNet(t)
+	repoId := testConfigId("a repo with large files")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+	state := net.log.State()
+	at := state.Pin().GetVersion()
+	if admin, err := evsLfsAdminAt(state, repoId, net.owner.sidecarId, at); err != nil || !admin {
+		t.Fatalf("the repo's creator: %t, %v", admin, err)
+	}
+	stranger := testConfigId("a stranger")
+	if admin, err := evsLfsAdminAt(state, repoId, stranger, at); err != nil || admin {
+		t.Fatalf("a sidecar with no rights: %t, %v", admin, err)
+	}
+	folded := &evsTestLfsFoldedState{ConfigState: state, retentionPoint: at + 1}
+	if admin, err := evsLfsAdminAt(folded, repoId, stranger, at); !errors.Is(err, ErrGkmAuthNotRetained) || admin {
+		t.Fatalf("a signer before the rows the state retains: %t, %v", admin, err)
+	}
+	if admin, err := evsLfsAdminAt(folded, repoId, net.owner.sidecarId, at); err != nil || !admin {
+		t.Fatalf("an admin who still stands, before the rows the state retains: %t, %v", admin, err)
+	}
+}
+
+// A state whose rows were folded up to retentionPoint.
+type evsTestLfsFoldedState struct {
+	*ConfigState
+	retentionPoint uint64
+}
+
+func (self *evsTestLfsFoldedState) RetentionPoint() uint64 {
+	return self.retentionPoint
+}
+
+// An admin answer that is the same for every signer.
+func evsTestLfsAdmin(admin bool) EvsLfsAdminFunction {
+	return func(Id, uint64) (bool, error) { return admin, nil }
 }

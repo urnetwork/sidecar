@@ -13,10 +13,14 @@
 //	window   N is LfsPruneWindow (30 days) when the file is absent or window_days is 0; 1 to 6 read as the floor,
 //	         LfsPruneWindowFloor (7 days); 7 or more as written. The tip check's 5-day freshness rests on N >= 7, so no
 //	         value reads below the floor
-//	signer   a version counts only if its push's signer held repo admin (§8.8) at its signed time in the state the
-//	         reader holds; a version no admin signed alarms and is passed over, the newest version an admin signed
-//	         standing, found by the path's history; with none before a removal, the creation or History's bound, the
-//	         window reads LfsPruneWindow, which keeps content
+//	signer   a version counts, a removal among them, only if its push's signer held repo admin (§8.8) at the push's
+//	         auth pin; one no admin signed alarms and is passed over, the newest an admin signed standing, found by the
+//	         path's history. A removal an admin signed, and a history read whole with no version an admin signed, read
+//	         LfsPruneWindow
+//	unsure   what a prune would act on is never guessed (ErrEvsLfsWindowUnsure): a standing version that does not parse,
+//	         a signer whose rights at its pin the reader's rows no longer tell (EvsLfsRepoAdmin), and a history cut
+//	         short before a version an admin signed each leave the window unknown, since the one set may be longer than
+//	         the default. An admin's next `ur evs lfs window` settles all three
 //	write    `ur evs lfs window <days>` writes it, 7 to LfsWindowMaxDays (365), as the store's reserved writer at
 //	         versioning 0
 //	read     a version is read into a blob, past its budget in the sealed store (blob.go), and decoded from it field
@@ -47,6 +51,13 @@ const EvsLfsSettingsPath = "settings"
 // A window the command refuses: under 7 days or past LfsWindowMaxDays.
 var ErrEvsLfsWindowInvalid = errors.New("evs: a git-lfs prune window outside 7 to 365 days")
 
+// A settings file whose window cannot be told: see the file header's unsure row. A prune removes nothing on it.
+var ErrEvsLfsWindowUnsure = errors.New("evs: the git-lfs prune window is unsure; a repo admin's `ur evs lfs window <days>` sets it again")
+
+// Whether a settings version's signer held repo admin at its push's auth position, or an error where that cannot be
+// told (EvsLfsRepoAdmin).
+type EvsLfsAdminFunction func(signerId Id, authPosition uint64) (bool, error)
+
 // EvsLfsSettings{window_days} as its deterministic marshal: field 1 a varint, absent for 0.
 func EncodeEvsLfsSettings(windowDays uint32) []byte {
 	if windowDays == 0 {
@@ -57,7 +68,7 @@ func EncodeEvsLfsSettings(windowDays uint32) []byte {
 }
 
 // An EvsLfsSettings body's window_days: unknown fields skipped, as any proto reader does; bytes that do not parse are
-// an error, which a prune reads as the default window.
+// an error, on which a prune removes nothing.
 func DecodeEvsLfsSettings(body []byte) (uint32, error) {
 	return decodeEvsLfsSettingsFrom(bytes.NewReader(body))
 }
@@ -124,36 +135,51 @@ func EvsLfsWindow(windowDays uint32, settings *EvsSettings) time.Duration {
 	return time.Duration(windowDays) * 24 * time.Hour
 }
 
-// The window the store's settings file sets, read now: the default when the file is absent or does not parse, the
-// last alarming through alarm. A version counts only if its push's signer held repo admin by isAdmin (nil: none is
-// checked, which only a test passes): each newer version no admin signed alarms and is passed over, and the newest
-// version an admin signed stands, found by the path's history (QD-258); a removal, the path's creation or History's
-// bound reached first reads the default, which keeps content.
-func (self *EvsLfsStore) Window(ctx context.Context, isAdmin func(signerId Id, signedAt time.Time) bool, alarm func(err error)) (time.Duration, error) {
-	// the version's bytes in a blob, in memory within its budget and past it in the sealed store (the file header's
-	// read row)
-	body := NewBlobWriter(self.repo.client.args.Store, nil)
-	defer func() {
-		body.Abort()
-	}()
-	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{RefName: EvsLfsRefName, Path: EvsLfsSettingsPath, Fresh: true}, body)
+// The window the store's settings file sets, read now: the default when the file was never written, or when the newest
+// change of it an admin signed removed it. A version counts only by isAdmin (nil: every one does, which only a test
+// passes): each newer change no admin signed alarms through alarm and is passed over. ErrEvsLfsWindowUnsure where the
+// window cannot be told (the file header).
+func (self *EvsLfsStore) Window(ctx context.Context, isAdmin EvsLfsAdminFunction, alarm func(err error)) (time.Duration, error) {
+	history, err := self.repo.History(ctx, &EvsReadArgs{RefName: EvsLfsRefName, Path: EvsLfsSettingsPath, Fresh: true})
 	switch {
 	case errors.Is(err, ErrEvsPathAbsent):
 		return self.settings.LfsPruneWindow, nil
 	case err != nil:
 		return 0, err
 	}
-	if isAdmin != nil && !isAdmin(info.SignerSidecarId, info.Time) {
-		evsLfsAlarmUnsigned(alarm, info.Version)
-		body.Abort()
-		body = NewBlobWriter(self.repo.client.args.Store, nil)
-		found, err := self.readAdminSettings(ctx, info.Version, isAdmin, alarm, body)
-		if err != nil {
-			return 0, err
+	for _, version := range history.Versions {
+		if version.Ignored {
+			// the repo's prefix rules give the signer no such path
+			continue
 		}
-		if !found {
+		if isAdmin != nil {
+			admin, err := isAdmin(version.SignerSidecarId, version.AuthPosition)
+			if err != nil {
+				return 0, fmt.Errorf("%w: version %d: %w", ErrEvsLfsWindowUnsure, version.Version, err)
+			}
+			if !admin {
+				evsLfsAlarmUnsigned(alarm, version.Version)
+				continue
+			}
+		}
+		if version.Removed {
 			return self.settings.LfsPruneWindow, nil
 		}
+		return self.windowAt(ctx, version.Version, alarm)
+	}
+	if !history.Whole {
+		return 0, fmt.Errorf("%w: its history reads back %d versions and none an admin signed", ErrEvsLfsWindowUnsure, len(history.Versions))
+	}
+	return self.settings.LfsPruneWindow, nil
+}
+
+// The window one version of the settings file sets, its bytes in a blob, in memory within its budget and past it in the
+// sealed store (the file header's read row).
+func (self *EvsLfsStore) windowAt(ctx context.Context, version uint64, alarm func(err error)) (time.Duration, error) {
+	body := NewBlobWriter(self.repo.client.args.Store, nil)
+	defer body.Abort()
+	if _, err := self.repo.ReadVersion(ctx, &EvsReadArgs{RefName: EvsLfsRefName, Path: EvsLfsSettingsPath, Version: version}, body); err != nil {
+		return 0, err
 	}
 	content, err := body.Blob()
 	if err != nil {
@@ -167,32 +193,45 @@ func (self *EvsLfsStore) Window(ctx context.Context, isAdmin func(signerId Id, s
 		if alarm != nil {
 			alarm(err)
 		}
-		return self.settings.LfsPruneWindow, nil
+		return 0, fmt.Errorf("%w: version %d: %w", ErrEvsLfsWindowUnsure, version, err)
 	}
 	return EvsLfsWindow(windowDays, self.settings), nil
 }
 
-// Reads into body the newest settings version below below that a repo admin signed by isAdmin, each newer one no admin
-// signed alarming: false when a removal, the path's creation or History's bound comes first.
-func (self *EvsLfsStore) readAdminSettings(ctx context.Context, below uint64, isAdmin func(signerId Id, signedAt time.Time) bool, alarm func(err error), body io.Writer) (bool, error) {
-	history, err := self.repo.History(ctx, &EvsReadArgs{RefName: EvsLfsRefName, Path: EvsLfsSettingsPath, Fresh: true})
+// A state whose rows tell a repo's admins at every position from its retention point on: *ConfigState.
+type evsLfsAdminState interface {
+	RetentionPoint() uint64
+	Acl() (*AclState, error)
+}
+
+// Whether a signer held repo admin of repo at an auth position, by the newest verified state: its rows answer every
+// position from the state's retention point on (AclState.RepoAdminAt), and before it they still show an admin who
+// stands, or one removed since, but not one whose row has left, for whom the answer is an error and never a no.
+func EvsLfsRepoAdmin(repo *EvsRepo) EvsLfsAdminFunction {
+	return func(signerId Id, authPosition uint64) (bool, error) {
+		newest, err := repo.client.verifier.config()
+		if err != nil {
+			return false, err
+		}
+		state, ok := newest.(evsLfsAdminState)
+		if !ok {
+			return false, fmt.Errorf("%w: a state that tells no repo's admins", ErrEvsNoConfig)
+		}
+		return evsLfsAdminAt(state, repo.repoId, signerId, authPosition)
+	}
+}
+
+// EvsLfsRepoAdmin's answer by one state.
+func evsLfsAdminAt(state evsLfsAdminState, repoId Id, signerId Id, authPosition uint64) (bool, error) {
+	acl, err := state.Acl()
 	if err != nil {
 		return false, err
 	}
-	for _, version := range history.Versions {
-		switch {
-		case below <= version.Version:
-			continue
-		case version.Removed:
-			return false, nil
-		case !isAdmin(version.SignerSidecarId, version.Time):
-			evsLfsAlarmUnsigned(alarm, version.Version)
-			continue
-		}
-		if _, err := self.repo.ReadVersion(ctx, &EvsReadArgs{RefName: EvsLfsRefName, Path: EvsLfsSettingsPath, Version: version.Version}, body); err != nil {
-			return false, err
-		}
+	if acl.RepoAdminAt(repoId, signerId, authPosition) {
 		return true, nil
+	}
+	if authPosition < state.RetentionPoint() {
+		return false, fmt.Errorf("%w: whether its signer was a repo admin at position %d", ErrGkmAuthNotRetained, authPosition)
 	}
 	return false, nil
 }

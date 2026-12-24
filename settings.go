@@ -94,6 +94,8 @@ type SidecarSettings struct {
 	Evs *EvsSettings
 	// §11.13's full mirrors on a device designated for them (evs_mirror_host.go).
 	EvsMirrors *EvsMirrorHostSettings
+	// §11.11's daily git-lfs prune of the repos mounted on a device (evs_lfs_prune_host.go).
+	EvsLfsPrunes *EvsLfsPruneHostSettings
 	// §13.8's device key and the self-signed leaf that stands in for an issued chain.
 	Tls *SidecarTlsSettings
 	// §10's client: its calls to gkm, its hints and its key upkeep.
@@ -1510,11 +1512,12 @@ func DefaultSidecarSettings() *SidecarSettings {
 			PhoneLeaseRenewAge:    24 * time.Hour,
 			PhoneLeaseExpiry:      7 * 24 * time.Hour,
 		},
-		Evs:        DefaultEvsSettings(),
-		EvsMirrors: DefaultEvsMirrorHostSettings(),
-		Tls:        DefaultSidecarTlsSettings(),
-		Gkm:        DefaultGkmSettings(),
-		Sockets:    DefaultSidecarSocketSettings(),
+		Evs:          DefaultEvsSettings(),
+		EvsMirrors:   DefaultEvsMirrorHostSettings(),
+		EvsLfsPrunes: DefaultEvsLfsPruneHostSettings(),
+		Tls:          DefaultSidecarTlsSettings(),
+		Gkm:          DefaultGkmSettings(),
+		Sockets:      DefaultSidecarSocketSettings(),
 
 		AgentSubkeys: DefaultSidecarAgentSubkeySettings(),
 		SigningKeys:  DefaultSidecarSigningKeySettings(),

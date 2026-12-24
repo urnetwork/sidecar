@@ -118,6 +118,9 @@ type Sidecar struct {
 	// The full mirrors this device keeps by its designation (sidecar_mirrors.go), nil where no host binds them. Held as
 	// any, as search is.
 	mirrors atomic.Value
+	// The daily git-lfs prunes of the repos mounted on this device (sidecar_lfs_prunes.go), nil where no host binds them.
+	// Held as any, as search is.
+	lfsPrunes atomic.Value
 	// Enrolled device's attached folders (§39.5). Other legs do not index host paths.
 	fileFolders atomic.Value
 	// File editors are held on enrolled devices only.
