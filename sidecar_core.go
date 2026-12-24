@@ -110,6 +110,13 @@ func (self *Sidecar) Busy() bool {
 	return sidecarIndexerBusy != nil && sidecarIndexerBusy(self)
 }
 
+// Whether something here is at work that the end of the process would cut short, an agent's turn: what an app asks before
+// it quits. Mail that serves, and a session that only stands open, are none.
+func (self *Sidecar) Working() bool {
+	leg, ok := self.leg.(interface{ componentsWorking() bool })
+	return ok && leg.componentsWorking()
+}
+
 // Asks the run loop to look again. Never blocks.
 func (self *Sidecar) wake() {
 	self.wakes.Update(func(count uint64) uint64 {
