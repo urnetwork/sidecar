@@ -235,6 +235,58 @@ func TestDaemonListsDevicesToAPersonOnly(t *testing.T) {
 	}
 }
 
+// While another network on this computer has lost its keys, its sessions can't be told from the person's programs, so the
+// person's own app reads no device and opens none, and is told why. A caller that a network knows as an agent's hears
+// nothing of the loss.
+func TestDaemonListingSaysThatANetworkLostItsKeys(t *testing.T) {
+	world := newTestDaemonDevicesWorld(t)
+	client := dialTestDaemon(t, world.started, DaemonModeControl)
+	if _, err := world.list(t, client, "", true); err != nil {
+		t.Fatal(err)
+	}
+	lost := newStartOverTestWorld(t)
+	if err := world.started.daemon.AddSidecar(lost.api.networkId, lost.sidecar); err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]func() error{
+		"a list": func() error {
+			_, err := world.list(t, client, "", true)
+			return err
+		},
+		"ur harness ls": func() error {
+			_, err := world.read(t, client, HarnessDeviceRoster, nil)
+			return err
+		},
+		"a device's rows": func() error {
+			_, err := world.read(t, client, HarnessDeviceList, &HarnessDeviceRequest{Selector: world.desktop.sidecarId.String()})
+			return err
+		},
+		"a link": func() error { return world.manage(t, client) },
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) { requireTestLinkRefusal(t, call(), HarnessLinkUnlockKeysLost) })
+	}
+
+	runs, err := world.core.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := SystemProcessTable().Process(os.Getpid())
+	if err != nil {
+		t.Skipf("this system names no process: %v", err)
+	}
+	if err := runs.Create(t.Context(), &RunFile{RunId: NewId(), Harness: "fixture", ProcessId: own.Identity.Pid,
+		ProcessStartMillis: own.Identity.StartMillis}); err != nil {
+		t.Fatal(err)
+	}
+	for name, call := range calls {
+		t.Run(name+" by an agent", func(t *testing.T) { requireTestDaemonRefusal(t, call(), ErrHarnessPersonOnly) })
+	}
+	if world.opened != 0 {
+		t.Errorf("%d links were opened", world.opened)
+	}
+}
+
 // A listing gives no way to a link: what opens one is refused, whoever confirms it, by a daemon with no unlock to ask
 // for, and it says so.
 func TestDaemonListingOpensNoLink(t *testing.T) {

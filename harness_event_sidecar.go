@@ -209,6 +209,8 @@ type HarnessApprovalPending struct {
 	Evidence []string
 	// Filed in a tainted run (TS1).
 	Tainted bool
+	// An act that may already have been done, which this one may repeat; nil for none.
+	Earlier *ApprovalEarlierAct
 }
 
 // approval_pending.
@@ -221,6 +223,9 @@ func NewHarnessApprovalPendingEvent(pending *HarnessApprovalPending) *HarnessEve
 		"kind", pending.Kind, "text", pending.Text, "evidence", evidence, "tainted", pending.Tainted)
 	if pending.Page != nil {
 		event.fields.set("page", pending.Page)
+	}
+	if pending.Earlier != nil {
+		event.fields.set("earlier", pending.Earlier.view())
 	}
 	return event
 }

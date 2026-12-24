@@ -63,6 +63,8 @@ type HarnessToolResult struct {
 	// A native command writes its untrusted-input witness before releasing
 	// bytes. Count that same input only once.
 	commandTainted *HarnessRun
+	// The calls whose results a job tool's own result holds.
+	resultOf []string
 	// What the model reads.
 	Text string
 	// Structured JSON for the UI: a diff, a terminal transcript, a file listing.

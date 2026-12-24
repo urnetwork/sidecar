@@ -4,7 +4,8 @@
 // connections.connect, connections.disconnect and connections.egress refused to a caller that has a harness process
 // among its ancestors: a connection is the person's to make, end or reroute, at their own terminal or in an app, never
 // an agent's (§25.5's Who), and the daemon reads the caller's ancestry from the peer's pid, which the caller cannot
-// set. A caller the daemon cannot name is refused too, the closed reading. ur native-host relays none of these.
+// set. A harness of any network this daemon hosts counts, whichever the call is for. A caller the daemon cannot name is
+// refused too, the closed reading. ur native-host relays none of these.
 
 package main
 
@@ -43,14 +44,18 @@ func init() {
 
 // The connections methods over target, the root's, guarded, where it hosts Sidecars; none for a target that hosts none.
 func urConnectionsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
-	if _, ok := target.(*urDaemonNetwork); !ok {
+	running, ok := target.(*urDaemonNetwork)
+	if !ok {
 		return nil
 	}
-	return urConnectionsGuardMethods(sidecar.DaemonConnectionMethods())
+	return urConnectionsGuardMethods(sidecar.DaemonConnectionMethods(), func(ctx context.Context, call *sidecar.DaemonCall) bool {
+		return urConnectionsUnderHarness(ctx, call) || urSupportUnderHarness(ctx, running.daemon, call)
+	})
 }
 
-// methods with the guarded ones refused under a harness before their handlers run; the rest as they are.
-func urConnectionsGuardMethods(methods []*sidecar.DaemonMethod) []*sidecar.DaemonMethod {
+// methods with the guarded ones refused to a caller that is under a harness before their handlers run; the rest as they
+// are.
+func urConnectionsGuardMethods(methods []*sidecar.DaemonMethod, under func(ctx context.Context, call *sidecar.DaemonCall) bool) []*sidecar.DaemonMethod {
 	guarded := []*sidecar.DaemonMethod{}
 	for _, method := range methods {
 		if !slices.Contains(urConnectionsGuardedMethods, method.Name) {
@@ -60,7 +65,7 @@ func urConnectionsGuardMethods(methods []*sidecar.DaemonMethod) []*sidecar.Daemo
 		copied := *method
 		handler := method.Handler
 		copied.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			if urConnectionsUnderHarness(ctx, call) {
+			if under(ctx, call) {
 				return nil, errUrConnectionsUnderHarness
 			}
 			return handler(ctx, call)

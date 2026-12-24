@@ -575,7 +575,7 @@ func (self *urDaemonNetwork) mailFlagsClient(ctx context.Context, network string
 	if running == nil {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
-	return running.StartMail()
+	return startUrMailClient(running)
 }
 
 // What taints the caller's harness runs before outside mail reaches it: the hosted network's Sidecar.TaintAncestorRuns.
