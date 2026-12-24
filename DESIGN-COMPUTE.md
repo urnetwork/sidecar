@@ -18197,6 +18197,9 @@ failures   each failed attempt, in the words the agent got (41.9)
 notes      what the run says beside its verdict, one kind each: a finding left with its reason (`question`), a crash
            that didn't reproduce (`flaky`), a fuzz target that found nothing (`quiet`), a deletion without a signal
            from outside the code (`owner`), a proposal the checks themselves need (`changes`)
+standing   every finding the last reports still have, whatever a note says of it: the first 8 bytes of a digest of its
+           rule, its file and its line's digest. Left out where more stand than
+           `ProgramSettings.TemplateResultStandingMaxCount`, 512 by default, or the record has no room for them all
 score      the mutation score of the finished work, as counts (41.16)
 delivery   where the program's branch and pull request stand (41.12): kept, draft or ready, why it went no further,
            the heads on both sides, the findings it holds, and CI. `ended` names one the run found merged or closed
@@ -18210,7 +18213,7 @@ Only the runner of a claimed run writes it, for a template's program alone, and 
 
 **The next run goes on from the record.** The newest `delivery` in the schedule's history says which branch and pull request are the program's own, up to a run that recorded their end. No branch name, label or description on the host does. A run that can't read the host leaves the pull request alone and says so.
 
-**The threads.** The runner is an agents' enclave and writes no thread in its sponsor's vault. The person's own untagged device files them from the recorded result, whichever device reads it first: a problem for a broken run and for a crash that doesn't reproduce, a question for a finding left with its reason, and open work for the branch and its pull request. Each thread's id is derived from the schedule and what it is about, so two devices file one thread and a week's repeat is the same one. What the person closed or dropped stays closed. A question closes itself once a run that read every check no longer lists its finding, and a pull request's thread once the host shows it merged. Only the person closes a problem.
+**The threads.** The runner is an agents' enclave and writes no thread in its sponsor's vault. The person's own untagged device files them from the recorded result, whichever device reads it first: a problem for a broken run and for a crash that doesn't reproduce, a question for a finding left with its reason, and open work for the branch and its pull request. Each thread's id is derived from the schedule and what it is about, so two devices file one thread and a week's repeat is the same one. What the person closed or dropped stays closed. A question closes itself once a run that read every check no longer has its finding among those that stand, a paused check's included, and never because the run left it without a note; where the record doesn't name them, once a run left nothing at all. So does a pull request's thread once the host shows it merged. Only the person closes a problem.
 
 A run that finds its task or environment broken, a test suite that can't run, a missing toolchain or a check that contradicts the task, says so and ends. It changes nothing to get past it. Once entry 14 is folded in, it reports it with `report_problem` (§42.15), an open thread the person sees; until then its result says what is broken, and the run's end check files it (§36.10).
 

@@ -130,7 +130,9 @@ type templateRunResult struct {
 	// Every attempt ran, and none passed.
 	ended bool
 	notes []ProgramTemplateRunNote
-	score *ProgramTemplateMutationScore
+	// The findings its last reports still have, by their keys, nil where they aren't known.
+	standing []string
+	score    *ProgramTemplateMutationScore
 	// Files the Harness writes into the work beside the agent's, by path.
 	written map[string]string
 	// Tests the work adds that found nothing, which a run with nothing to fix asked for.
@@ -391,6 +393,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 	}
 	result.checks = templateRunChecks(self.checks, found, nil, paused)
+	result.standing = self.standing(found, self.guard.base, nil)
 	result.notes = slices.Clone(self.notes)
 	recorded, err := templateRecordedScore(self.guard.base)
 	if err != nil {
@@ -739,6 +742,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		// every test passed on the finished work
 		result.flaky = nil
 		result.tree = tree
+		result.standing = self.standing(counted, tree, missing)
 		result.fixed = len(findings) - left
 		result.left = left
 		if proposal != "" {
