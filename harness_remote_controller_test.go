@@ -187,6 +187,38 @@ func TestRemoteHarnessesAttachDevice(t *testing.T) {
 	}
 }
 
+// The app's own core says which of the network's settings keeps the person's
+// device apart, joining or managing, as ur does. A device of nobody's has no
+// such answer.
+func TestRemoteHarnessesNameTheSettingForTheirOwnDevice(t *testing.T) {
+	early := newTestConfigNet(t)
+	member, sponsor := early.consentedMember("sponsor")
+	for _, net := range []*testEnclaveNet{{testConfigNet: early, member: member, sponsorDevice: sponsor}, newTestEnclaveNet(t)} {
+		core := testRemoteHarnessControllerOn(t, net)
+		name, want := "device:"+net.admitRemoteHarnessDevice("desktop").sidecarId.String(), ""
+		if !net.log.State().AuthFeatureOn(AuthFeatureEnclaves) {
+			want = RemoteHarnessDeniedByFeature
+		}
+		joining := context.WithValue(t.Context(), sshJoinTarget{}, NewId())
+		for act, open := range map[string]func(name string) error{
+			"manage": func(name string) error { _, err := core.ManageRemoteHarness(t.Context(), name); return err },
+			"join":   func(name string) error { _, err := core.openRemoteHarness(joining, name, NewId()); return err },
+		} {
+			reason := ""
+			err := open(name)
+			if refusal := (*HarnessLinkRefusal)(nil); errors.As(err, &refusal) {
+				reason = refusal.Reason
+			}
+			if err == nil || reason != want {
+				t.Errorf("%s of their device with the setting %q: %v", act, want, err)
+			}
+			if err := open("device:" + NewId().String()); !errors.Is(err, ErrRemoteHarnessUnavailable) {
+				t.Errorf("%s of a device of nobody's with the setting %q: %v", act, want, err)
+			}
+		}
+	}
+}
+
 // The ordinary list consumes local observations. A live request opens one
 // authorized management endpoint for the selected enclave, returns only
 // its current agent metadata and leaves no session behind.

@@ -40,6 +40,9 @@ func writeConfigClientDocument(writer io.Writer, document *configClientDocument)
 		if len(document.LeftOut) != 0 {
 			fields.scalar("left_out", document.LeftOut)
 		}
+		if document.RefusedBase != nil {
+			fields.scalar("refused_base", document.RefusedBase)
+		}
 	})
 	return stream.err
 }

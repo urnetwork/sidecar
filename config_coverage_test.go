@@ -5,7 +5,7 @@
 // shrunk_repo_ids name (QD-746), which a present reader holds the base to, api judges at the time it stamps, and a new
 // device and a cold gate take, so §10.6's gate refuses an older generation at every one of them. The config repo's row
 // joins the rows at the first shrink of its holders and advances there like any repo's (QD-762): each kind of entry
-// that shrinks it, the gate and REMOVE following its shrinks alone, bases carrying it, and a base's own shrink of it.
+// that shrinks it, the gate and REMOVE following its shrinks alone, bases carrying it, and none shrinking it alone.
 
 package sidecar
 
@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -764,10 +765,11 @@ func TestABaseCarriesTheConfigsRowToEveryReader(t *testing.T) {
 	net.everyReaderAgrees()
 }
 
-// QD-746 with QD-762: a base whose own rows revoke a device, as only a hand-made base's do, shrinks the config at the
-// base though its rows hold no row of it: shrunk_repo_ids name the config repo, and every reader, a new device and a
-// gate that start at the base among them, holds the config's row at the base's position. A base naming the config
-// where nothing shrank it forks a present reader, and api answers its writer to sign again.
+// QD-746 with QD-762: a base naming the config where nothing shrank it forks a present reader, and api answers its writer
+// to sign again. A base whose own rows revoke a device, which no statement did, shrinks nothing: api refuses it, and a
+// reader that opens no head forks at it (config_base_log_part.go). The log's own revocation of that device shrinks the
+// config, whose row every reader, a new device and a gate that start at the base among them, holds at the revocation's
+// position.
 func TestABaseWhoseOwnChangeShrinksTheConfigNamesIt(t *testing.T) {
 	net := newTestConfigNet(t)
 	configRepoId := net.configRepoId()
@@ -790,15 +792,23 @@ func TestABaseWhoseOwnChangeShrinksTheConfigNamesIt(t *testing.T) {
 			row.RevokedAt = net.n
 		}
 	}
-	shrinking := net.pushBase(net.owner, rows, net.n, 2, state.threshold)
-	if !shrinking.Accepted() {
-		t.Fatal(shrinking.Refusal)
+	revoking := net.makeBase(net.owner, rows, net.n, 2, state.threshold)
+	signedHeader, rowsBytes, timeMs = net.baseParts(revoking)
+	if err := net.apiAtTip().CheckBase(signedHeader, rowsBytes, timeMs); !errors.Is(err, ErrConfigRule) || !strings.Contains(err.Error(), "sidecars are not the log's") {
+		t.Errorf("api's check of a base whose own rows revoke a device: %v", err)
 	}
-	if shrunkRepoIds := net.log.State().Base().GetShrunkRepoIds(); !slices.EqualFunc(shrunkRepoIds, [][]byte{configRepoId.Bytes()}, bytes.Equal) {
-		t.Fatalf("the base names %x, want the config repo alone", shrunkRepoIds)
+	gate := net.apiAtTip()
+	if _, err := gate.ApplyRun([][]byte{revoking}, net.rowsOnlySource()); !errors.Is(err, ErrConfigFork) || gate.State().n != net.n {
+		t.Errorf("a gate took a base whose own rows revoke a device: %v", err)
+	}
+	net.expectConfigShrunkAt("the log a base's rows did not change", net.log.State(), 0)
+
+	revoked := net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	if folded := net.fold(net.owner, net.n, 2); !folded.Accepted() {
+		t.Fatal(folded.Refusal)
 	}
 	for i, reader := range net.everyReaderAndApi() {
-		net.expectConfigShrunkAt(fmt.Sprintf("reader %d", i), reader.State(), shrinking.Pin.GetVersion())
+		net.expectConfigShrunkAt(fmt.Sprintf("reader %d", i), reader.State(), revoked.Pin.GetVersion())
 	}
 	net.everyReaderAgrees()
 }

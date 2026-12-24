@@ -45,6 +45,10 @@ type GitRunArgs struct {
 	// Resolves a remote's <net> to its network's evs client and the run's taint, refusing a repo the agent may not
 	// reach (the git tool's refuses one evs_repos does not list, GIT-M13-07); nil reaches no EVS.
 	Connect func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error)
+	// What reaches a repository on an outside host by the address given (git_host_remote.go); nil reaches none.
+	connectHost func(address string) (*GitHostRemoteArgs, error)
+	// Sends a push to an outside host once the person approved it; its error says what became of it.
+	pushHost func(ctx context.Context, repository *GitRepository, push *GitHostPush, ask *gitHostPushAsk) error
 	// The directories worktree add, list and remove may reach; nil refuses them.
 	Worktrees *GitWorktreeDirectories
 	// Makes a new repo for init where the policy lets this agent; nil refuses.
@@ -219,7 +223,18 @@ func gitRunOpen(ctx context.Context, args *GitRunArgs, settings *GitSettings) (*
 	if args.opened != nil {
 		args.opened(repository)
 	}
-	if remote := repository.Remote(); remote != "" && args.Connect != nil {
+	if remote := repository.Remote(); gitHostRemote(remote) {
+		if args.connectHost == nil {
+			return nil, ErrGitHostNone
+		}
+		hostArgs, err := args.connectHost(remote)
+		if err != nil {
+			return nil, err
+		}
+		if err := repository.ConnectHost(hostArgs); err != nil {
+			return nil, err
+		}
+	} else if remote != "" && args.Connect != nil {
 		parsed, err := ParseGitRemoteUrl(remote)
 		if err != nil {
 			return nil, err
@@ -284,22 +299,30 @@ func gitRunClone(ctx context.Context, args *GitRunArgs, settings *GitSettings, r
 			return &gitUnknownOptionError{option: arg}
 		}
 	}
-	remote, err := ParseGitRemoteUrl(url)
-	if err != nil {
-		return err
-	}
-	if args.Connect == nil {
-		return ErrGitNotConnected
-	}
-	evsArgs, err := args.Connect(ctx, remote)
-	if err != nil {
-		return err
+	cloneArgs := &GitCloneArgs{Url: url, FileSystem: args.FileSystem, Settings: settings, Branch: branch, Sparse: sparse}
+	if gitHostRemote(url) && args.connectHost != nil {
+		hostArgs, err := args.connectHost(url)
+		if err != nil {
+			return err
+		}
+		cloneArgs.Url, cloneArgs.Host = hostArgs.open.Address, hostArgs
+	} else {
+		remote, err := ParseGitRemoteUrl(url)
+		if err != nil {
+			return err
+		}
+		if args.Connect == nil {
+			return ErrGitNotConnected
+		}
+		if cloneArgs.Evs, err = args.Connect(ctx, remote); err != nil {
+			return err
+		}
 	}
 	if dir == "" {
 		dir = args.Dir
 	}
 	out.err("Cloning into '" + dir + "'...")
-	repository, result, err := GitClone(ctx, &GitCloneArgs{Url: url, FileSystem: args.FileSystem, Settings: settings, Branch: branch, Sparse: sparse, Evs: evsArgs})
+	repository, result, err := GitClone(ctx, cloneArgs)
 	if err != nil {
 		return err
 	}
@@ -1075,10 +1098,15 @@ func gitRunFetch(ctx context.Context, args *GitRunArgs, settings *GitSettings, r
 // (fetch first)`; or push [origin] <tag>, a tag's push as its tag ref's creation (GIT-M14-01).
 func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	pushArgs := &GitPushArgs{RunTainted: args.RunTainted, AgentId: args.AgentId}
+	forced, deletes := false, false
 	names, err := gitRunPaths(rest, func(arg string) (bool, error) {
 		switch arg {
 		case "-u", "--set-upstream":
 			pushArgs.SetUpstream = true
+		case "-f", "--force":
+			forced = true
+		case "-d", "--delete":
+			deletes = true
 		default:
 			return false, nil
 		}
@@ -1090,23 +1118,30 @@ func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 	if 0 < len(names) && names[0] == GitRemoteName {
 		names = names[1:]
 	}
-	switch len(names) {
-	case 0:
-	case 1:
+	if len(names) == 1 {
 		local, remote, found := strings.Cut(names[0], ":")
 		pushArgs.Branch = strings.TrimPrefix(local, GitBranchPrefix)
 		if found {
 			pushArgs.RemoteBranch = strings.TrimPrefix(remote, GitBranchPrefix)
-		} else if pushArgs.SetUpstream {
+		} else {
+			// as git does: a branch that is named goes to its own name, whatever it tracks
 			pushArgs.RemoteBranch = pushArgs.Branch
 		}
-	default:
-		out.fail(128, errors.New("ur git pushes one branch at a time"))
-		return nil
 	}
 	repository, err := gitRunOpen(ctx, args, settings)
 	if err != nil {
 		return err
+	}
+	if repository.host != nil {
+		return gitRunHostPush(ctx, args, repository, pushArgs, forced, deletes, names, out)
+	}
+	if forced || deletes {
+		out.fail(129, errors.New("ur git pushes to EVS by adding commits alone: it neither forces nor deletes"))
+		return nil
+	}
+	if 1 < len(names) {
+		out.fail(128, errors.New("ur git pushes one branch at a time"))
+		return nil
 	}
 	if len(names) == 1 && !pushArgs.SetUpstream && !strings.Contains(names[0], ":") {
 		// a tag: refs/tags/<name> named outright, or a name only a tag holds

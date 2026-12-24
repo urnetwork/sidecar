@@ -346,6 +346,9 @@ func (self *MailConfig) removalLookup(ctx context.Context, name *mailConfigName,
 		}
 	}
 	switch {
+	case first != nil && first.run != nil && first.run.signerVersions[self.sidecarId] != nil:
+		// whether the version after baseVersion is this sidecar's removal isn't kept
+		return 0, 0, ErrMailConfigReplayBound
 	case first == nil:
 		if len(versions) == 0 || versions[0].Version != baseVersion {
 			return EvsLookupOther, 0, nil

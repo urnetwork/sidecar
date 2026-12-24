@@ -30,13 +30,18 @@ func urInstallCheckCaller(ctx context.Context, cli *urCli, yes, dryRun bool) err
 	if !yes || dryRun {
 		return nil
 	}
-	updater := cli.updater()
-	settings := *updater.settings
-	settings.HarnessProcessNames = append(slices.Clone(settings.HarnessProcessNames), "copilot")
-	if under, err := updater.host.underHarness(ctx, cli, &settings); err != nil || under {
+	if under, err := urInstallUnderHarness(ctx, cli); err != nil || under {
 		return errors.New("--yes is yours alone: run it yourself at a terminal")
 	}
 	return nil
+}
+
+// Whether an agent's program runs this ur.
+func urInstallUnderHarness(ctx context.Context, cli *urCli) (bool, error) {
+	updater := cli.updater()
+	settings := *updater.settings
+	settings.HarnessProcessNames = append(slices.Clone(settings.HarnessProcessNames), "copilot")
+	return updater.host.underHarness(ctx, cli, &settings)
 }
 
 // The caller must already have checked the ancestry of a noninteractive approval.
@@ -275,7 +280,7 @@ func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepar
 			urInstallTrust(cli, name, plan.Seal.ProjectDirectory != "")
 		}
 		cli.printf("%s", item.exporterNote)
-		urInstallHarnessGatewayDone(cli, name, item.gateway, plan)
+		urInstallHarnessGatewayDone(ctx, cli, name, item.gateway, plan)
 		item.gateway = nil
 		urInstallHarnessReload(ctx, cli, plan.Telemetry())
 		done++

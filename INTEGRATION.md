@@ -1172,7 +1172,7 @@ pass:
 
 | Leg | What runs |
 |---|---|
-| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is a Pro or Team network's hosted EVS, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
+| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is the hosted EVS of a network on a compute plan or Team, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
 | `live` | the same Go test against the outside party itself, in a test account, on a schedule and before a release. The world then runs where that party can reach it |
 
 ### 10.3 What every test checks
@@ -2471,7 +2471,14 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
 | UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
 | UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
-| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-15 to D-UI-57) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-114, D-UI-130 to D-UI-150) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-117 | On a computer ur.io/app suggests the desktop app first and can still be used; "Remember my choice" ends the question | [SITE-1](#site-1) |
+| UI-118 | In a team, people open the Bot sessions of their own other devices and cloud computers, and admins can turn it off | [BOT-5](#bot-5) |
+| UI-119 | In a team, everyone may let the team pay for data at other people's sites, and the team can turn it off | [WEB-2](#web-2) |
+| UI-123 | First setup and full use from any single app, the browser and `ur` included | [START-1](#start-1), [SITE-3](#site-3) |
+| UI-124 | ur.io/app receives a person's mail while its page is open | [SITE-6](#site-6), [START-1](#start-1) |
+| UI-125 | An address made, a mail sent and a mail received with `ur` alone | [START-1](#start-1), [MAIL-1](#mail-1) |
+| UI-126 | An agent's request approved on the same computer with its own unlock, one request at a time | [NOTICE-12](#notice-12) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -2482,7 +2489,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | L3 | Work while the store indexer is away | [HOME-3](#home-3), [DAY-4](#day-4) |
 | L4 | Cap a store or a cache | [HOME-5](#home-5) |
 | L5 | Move a store through the wizard | [HOME-4](#home-4) |
-| L6 | Upgrade to Pro or Team | [HOME-7](#home-7) |
+| L6 | Upgrade to a compute plan or Team | [HOME-7](#home-7) |
 | L7 | Downgrade to Community, chosen or by a lapse | [HOME-8](#home-8), [LIFE-5](#life-5) |
 | L8 | Receive mail and deposits with no hosted store | [HOME-9](#home-9) |
 | L9 | Export and restore | [HOME-6](#home-6), [DAY-3](#day-3) |
@@ -3475,7 +3482,9 @@ has to work from every app, ur.io in the browser included (owner decision 1148).
 - The token is admin-refused and lasts 7 days: `POST /auth/code-create` and every administering route answer it 403.
 - No key, recovery word or token appears in any server store, log or push payload.
 
-**Also:** The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
+**Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with
+one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; not built
+yet). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
 request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
 
 If the answer to the request for a client is lost, the retry makes another client, and the first one stays unused until
@@ -4494,17 +4503,19 @@ of the name joins and drains. A certificate the laptop never ordered shows in th
 
 ##### WEB-2. One switch: anyone signed in with URnetwork
 
-*P0 · M5; the app's screens at M8 · stack (hosted, store) · from F4, S5, D811, D812, D813, UI-20, UI-23, PLAN-tls*
+*P0 · M5; the app's screens at M8 · stack (hosted, store) · from F4, S5, D811, D812, D813, UI-20, UI-23, UI-119, PLAN-tls*
 
 A person shares an app they made with one switch: visitors sign in with URnetwork, the app learns who they are, and
 visitors can pay for their own traffic.
 
-**Who:** dana's app, vic with a URnetwork account of another network, wes whose balance is empty, a stranger.
+**Who:** dana's app, vic with a URnetwork account of another network, wes whose balance is empty, yan in a team, a
+stranger.
 
 1. Dana turns the switch on, marks `/admin` invited, `/` optional and `/health` public, and has visitors pay.
 2. Vic opens the link, signs in, accepts the charge and uses the app. Wes refuses the charge. The stranger opens
    `/health` and `/admin`.
 3. Vic closes the page, then opens Account › Connected apps and revokes it.
+4. Yan, a member of a team, opens the link and accepts the charge. The team's Billing admin turns such payments off.
 
 **Holds**
 
@@ -4520,6 +4531,9 @@ visitors can pay for their own traffic.
 - Only bytes the edge carried on Vic's connections are charged, to Vic, from the first request with the session until
   the page closes. Wes sees the top-up page.
 - After Vic revokes, the session ends and remembered consent clears.
+- Yan's bytes are charged to the team's balance. Once payments are off, the permissions already given end and the
+  consent page offers no new one to anyone in the team. A plain Member can't change the setting (owner decision 1145;
+  not built yet).
 - Change a live publication on its publisher and replay the approved tail. One transition replaces the
   exact grant without extending it. A stale generation, changed policy, second effective grant or old
   approver refuses the change. The listener keeps serving while approval waits (QD-1867).
@@ -6224,7 +6238,7 @@ reaches its storage share: it stops, mail still lands, and Dana prunes the large
 
 ##### BOT-5. Drive my desktop's agent from my phone
 
-*P1 · M14 · stack (Node) · from CO-48, CF-8, UI-4*
+*P1 · M14 · stack (Node) · from CO-48, CF-8, UI-4, UI-118*
 
 A person attaches to the agent running on their own desktop from the phone or from ur.io and steers it.
 
@@ -6233,10 +6247,15 @@ A person attaches to the agent running on their own desktop from the phone or fr
 1. The phone lists the desktop and its agents. Dana attaches, steers, follows up and stops. An agent asks for an
    approval. The link drops and returns.
 2. The same from ur.io's page Worker. The second member tries.
+3. Dana's network becomes a team. Dana opens the desktop's session and one on Dana's own cloud computer. An admin
+   turns this off while both are open.
 
 **Holds**
 
 - The desktop answers only the person's own devices. Events resume after the drop with none lost or repeated.
+- In a team, a new team's policy lets Dana in, and never the second member, an admin or an auditor. Turned off, an open
+  link closes about a second after either device learns of it, and the page says that the team's policy doesn't allow
+  it. Dana's devices still read Dana's synced sessions (owner decision 1144; not built yet).
 - The approval reaches Dana's approval-capable devices, ur.io's page among them, and is never given over the link.
 - A run's tools and limits are the desktop's, whatever device asks.
 
@@ -7287,6 +7306,9 @@ A person who types any of the old addresses lands on one page, signs in, and get
 
 1. Sam opens recurd.dev, ur.network and the old page. Sam signs in. On the phone Sam is sent to the app or the store.
    Dana runs the install command from the page.
+2. On the computer a page first suggests the app for Sam's system (UI-117; not joined yet). Sam picks Use the web app with
+   "Remember my choice" not ticked, and a new visit asks again. Ticked, no later visit asks, until Sam presses the row in
+   Settings that forgets the answer.
 
 **Holds**
 
@@ -7298,7 +7320,10 @@ A person who types any of the old addresses lands on one page, signs in, and get
   or platform icons. The audit note is on the install page instead (UI-43).
 - Every page that frames the key origin names no third-party script, and its headers forbid one.
 
-**Also:** Two tabs. The session ends in one.
+**Also:** Two tabs. The session ends in one. The page that suggests the desktop app never comes on a sign-in link, an
+invitation, the way back from a payment, inside a frame or in an app's own web view. A computer's narrow window gets it
+and never the phone page; an iPad that asks for desktop pages gets the phone page. A browser that can't store the answer
+still opens the web app.
 
 *Uses* sdk: the page Worker; CLI: `ur login`; services: api, auth, evs, lb.
 
@@ -7444,7 +7469,9 @@ when the page closes.
 - Nothing of the burner is kept in the browser. The address stays the member's.
 
 **Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's
-store, from M13a, while it is online.
+store, from M13a, while it is online. A person whose only app is ur.io (UI-124; not built yet) gets mail while the page is
+open. With it closed the sender is told to try again later, the page says so, and the sender's retry arrives once the page
+is open again.
 
 *Uses* sdk: the page Worker (GetMail, GetSearch); services: api, auth, evs, gkm, mxedge; outside: a fixture site.
 
@@ -13283,6 +13310,10 @@ resolver.
    swap, and the old one is retired.
 4. Dana turns mail off: the null MX returns at `@` and `*`, `_smtp._tls` and `_mta-sts` go, and the check reads their
    absence as by design.
+5. An agent on her laptop asks to turn mail off for the network and is refused, with or without a standing permission
+   (D-UI-140; not built yet). A message sent while mail is off is refused at once. Dana turns mail on again: the same
+   addresses receive, her saved logins and stored mail are there, and no message accepted before or during the change
+   is lost.
 
 **Holds**
 
@@ -20660,10 +20691,10 @@ and a write that would raise the reserve by more than 1 credit shows its estimat
 
 **Holds**
 
-- T7 reads "Reserved for storage retention: 5.92 credits" beside "Reserved for mail-indexer until Jan 14 · $4.32".
-- ST3 reads "120 GB stored · 5.92 credits set aside for retention" and its why.
-- The 40 GB copy shows "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store"
-  once before it starts; the 10 GB copy, 0.49 credits, shows none.
+- T7 reads "Reserved for storage retention: $5.92" beside "Reserved for mail-indexer until Jan 14 · $4.32".
+- ST3 reads "120 GB stored · $5.92 set aside for retention" and its why.
+- The 40 GB copy shows "This adds about 40 GB: $1.97 set aside for retention, and $2.00 a month to store"
+  once before it starts; the 10 GB copy, $0.49, shows none.
 
 *Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs.
 
@@ -22582,6 +22613,7 @@ model that caches by itself.
 1. Change a member’s sign-in details and reset their password. Check the notice addresses and the affected sessions across networks. The synthetic owner and unrelated people are unaffected.
 2. Remove the first Owner through each supported removal path on a fresh fixture. Create exactly one empty personal network inside the transaction only if no other network remains. Roll back once. Check sign-in after successful removal without access to the old Team.
 3. Delete an ordinary member’s own account and keep the Team. Refuse account deletion for the last Owner with a remedy. A non-Owner cannot delete the Team. The Owner can.
+4. Delete the account of someone alone whose storage URnetwork holds (D-UI-141; not joined yet). Before the last tap the page says that the mail, saved logins, sessions and files are lost for good. Nothing hosted is erased before the account is deleted; 20 minutes after, its deletion starts, and no app offers to bring anything back. With storage on their own devices the page says what goes and what stays there. The page offers no export. This device erases that network's data and keys only after the server's answer, and keeps its other networks. A second device erases nothing until the person chooses “Erase from this device”.
 
 <a id="notice-8"></a>
 
@@ -22643,6 +22675,9 @@ model that caches by itself.
 1. Exercise memory-only drafts, approval, a failed send and per-domain outcomes. Show the home row only while needed. With the later capabilities use Drafts and the matching Sent copy.
 2. Before support for sending on approval, display the need to press Send again. Keep the message unchanged. Verify there is no timed retry.
 3. With the new behavior, display the consequence before approval. A yes sends once and updates the view. Repeating the notification cannot send twice. Test denial and changes to sender, recipient or words separately. No old answer sends a changed message.
+4. On one computer alone, in the desktop app and with `ur` (UI-126; not built yet), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
+5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130; not built yet). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
+6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136; not built yet). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
 
 <a id="notice-13"></a>
 

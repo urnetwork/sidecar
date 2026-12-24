@@ -29,9 +29,10 @@ func (self *Sidecar) personDrafts(settings *FileEditorSettings) (*filePersonDraf
 		return nil, err
 	}
 	writer := record.writer
-	vault, ok := recordProgramVault(writer.auth(), writer.sidecarId)
+	auth := writer.auth()
+	vault, ok := recordProgramVault(auth, writer.sidecarId)
 	if !ok {
-		return nil, ErrThreadVaultUnavailable
+		return nil, recordVaultWaiting(auth, writer.sidecarId, ErrThreadVaultUnavailable)
 	}
 	return &filePersonDrafts{sidecar: self, device: writer.sidecarId, vault: vault, settings: settings}, nil
 }

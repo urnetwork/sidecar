@@ -21,60 +21,63 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// The four saves of a record on the hosted device of an IT admin and of a Network admin: each lands or is refused with
-// the head as it was, and the network's readers follow on either way.
-func TestOnlyItsSignersFileAHeadsRecord(t *testing.T) {
+// An IT admin's device files no record of a config head: each save is refused with the head as it was.
+func TestAnItAdminFilesNoHeadsRecord(t *testing.T) {
+	testOnlyItsSignersFileAHeadsRecord(t, bridge.MemberRole_MEMBER_ROLE_IT_ADMIN, false)
+}
+
+// A Network admin's device files the versioning rules and no other record.
+func TestANetworkAdminFilesTheVersioningRulesAlone(t *testing.T) {
+	testOnlyItsSignersFileAHeadsRecord(t, bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN, true)
+}
+
+// The four saves of a record on the hosted device of a member of the role: each lands or is refused with the head as
+// it was, and the network's readers follow on either way.
+func testOnlyItsSignersFileAHeadsRecord(t *testing.T, role bridge.MemberRole, versioning bool) {
+	t.Helper()
 	workers, on := protocol.DirectoryWorkersMode_DIRECTORY_WORKERS_MODE_OFF, true
-	for _, c := range []struct {
-		role       bridge.MemberRole
-		versioning bool
+	world := newTestCarryFollowWorld(t)
+	network := world.networks[0]
+	reader := world.host(network, nil)
+	readers := world.standing(reader, network)
+	running, client := testHostedRoleDevice(t, world, role)
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	for _, save := range []struct {
+		name    string
+		lands   bool
+		refusal error
+		save    func() error
 	}{
-		{role: bridge.MemberRole_MEMBER_ROLE_IT_ADMIN},
-		{role: bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN, versioning: true},
+		{name: "the versioning rules", lands: versioning, refusal: sidecar.ErrVersioningRulesSigner, save: func() error {
+			return running.SaveVersioningRules(ctx, sidecar.ConfigPlatformVersioningRules(), sidecar.SidecarActConfirmed)
+		}},
+		{name: "the directory's settings", refusal: sidecar.ErrServiceSettingsSigner, save: func() error {
+			_, err := running.SaveDirectoryServiceSettings(ctx, &sidecar.DirectoryServiceSettingsChange{Workers: &workers}, sidecar.SidecarActConfirmed)
+			return err
+		}},
+		{name: "the network's settings", refusal: sidecar.ErrServiceSettingsSigner, save: func() error {
+			_, err := running.SaveServiceSettings(ctx, &sidecar.ServiceSettingsChange{MailStrict: &on}, sidecar.SidecarActConfirmed)
+			return err
+		}},
+		{name: "a scope", refusal: sidecar.ErrServiceSettingsSigner, save: func() error {
+			_, err := running.SaveTeamScope(ctx, &sidecar.TeamScopeBinding{Label: "crew", MemberId: network.Owner().MemberId}, sidecar.SidecarActConfirmed)
+			return err
+		}},
 	} {
-		world := newTestCarryFollowWorld(t)
-		network := world.networks[0]
-		reader := world.host(network, nil)
-		readers := world.standing(reader, network)
-		running, client := testHostedRoleDevice(t, world, c.role)
-		ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
-		for _, save := range []struct {
-			name    string
-			lands   bool
-			refusal error
-			save    func() error
-		}{
-			{name: "the versioning rules", lands: c.versioning, refusal: sidecar.ErrVersioningRulesSigner, save: func() error {
-				return running.SaveVersioningRules(ctx, sidecar.ConfigPlatformVersioningRules(), sidecar.SidecarActConfirmed)
-			}},
-			{name: "the directory's settings", refusal: sidecar.ErrServiceSettingsSigner, save: func() error {
-				_, err := running.SaveDirectoryServiceSettings(ctx, &sidecar.DirectoryServiceSettingsChange{Workers: &workers}, sidecar.SidecarActConfirmed)
-				return err
-			}},
-			{name: "the network's settings", refusal: sidecar.ErrServiceSettingsSigner, save: func() error {
-				_, err := running.SaveServiceSettings(ctx, &sidecar.ServiceSettingsChange{MailStrict: &on}, sidecar.SidecarActConfirmed)
-				return err
-			}},
-			{name: "a scope", refusal: sidecar.ErrServiceSettingsSigner, save: func() error {
-				_, err := running.SaveTeamScope(ctx, &sidecar.TeamScopeBinding{Label: "crew", MemberId: network.Owner().MemberId}, sidecar.SidecarActConfirmed)
-				return err
-			}},
-		} {
-			version := network.Heads().Version()
-			err := save.save()
-			if save.lands && err != nil || !save.lands && !errors.Is(err, save.refusal) {
-				t.Errorf("%s files %s: %v", c.role, save.name, err)
-			}
-			if after := network.Heads().Version(); (version < after) != save.lands {
-				t.Errorf("%s files %s: the head went from %d to %d", c.role, save.name, version, after)
-			}
+		version := network.Heads().Version()
+		err := save.save()
+		if save.lands && err != nil || !save.lands && !errors.Is(err, save.refusal) {
+			t.Errorf("%s files %s: %v", role, save.name, err)
 		}
-		cancel()
-		world.standing(reader, network)
-		for _, follower := range []*sidecar.ConfigClient{client, readers} {
-			if fork := follower.Fork(); fork != nil {
-				t.Errorf("%s: a reader stopped: %v", c.role, fork)
-			}
+		if after := network.Heads().Version(); (version < after) != save.lands {
+			t.Errorf("%s files %s: the head went from %d to %d", role, save.name, version, after)
+		}
+	}
+	world.standing(reader, network)
+	for _, follower := range []*sidecar.ConfigClient{client, readers} {
+		if fork := follower.Fork(); fork != nil {
+			t.Errorf("%s: a reader stopped: %v", role, fork)
 		}
 	}
 }

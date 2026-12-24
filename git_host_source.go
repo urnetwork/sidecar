@@ -1,0 +1,207 @@
+//go:build !ios_extension && !sidecar_http
+
+// A Sidecar's outside git hosts (DESIGN-THIRD-PASS.md entry 6, §57; CO-191): what its person set up, over its own seal,
+// evs and egress, and what its Harness's git tool opens a session with.
+//
+//	policy   the compute block's git object, read at each open: off turns every outside host off for the network's
+//	         members, and egress names the way out, auto unless it says. A policy this device hasn't read refuses
+//	way out  a window of that egress for each session (git_host_dial.go), or the device's own connection for a host the
+//	         person gave it (git_host_own.go). It never falls back to another
+//	where    the person's own devices. A cloud computer and a page have no source, so the git tool there takes ur://
+//	         remotes alone, as before
+//	settled  a use of either approval kind whose end nobody saw is looked up on the list, or at the host
+
+package sidecar
+
+import (
+	"cmp"
+	"context"
+	"runtime"
+)
+
+// The component's name (compute_sidecar.go).
+const gitHostComponentName = "git-hosts"
+
+// Registers the setup, which every Sidecar on a compute leg then constructs.
+func init() {
+	registerComputeComponent(gitHostComponentName, newSidecarGitHostSetup, (*GitHostSetup).close)
+}
+
+// The setup over sidecar's own seal, evs, policy and egress. Reads nothing of the network while it constructs.
+func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
+	sealer, err := newSidecarDeviceSealer(sidecar)
+	if err != nil {
+		return nil, err
+	}
+	oauth := sidecar.settings.Oauth
+	if oauth == nil {
+		oauth = DefaultOauthSettings()
+	}
+	direct, err := newSidecarServiceEgressDirect(sidecar, oauth.Egress)
+	if err != nil {
+		return nil, err
+	}
+	egress := &gitHostEgress{dialer: &sidecarServiceEgressDialer{sidecar: sidecar, direct: direct}, choice: sidecar.gitHostRoute, own: direct}
+	setup, err := newGitHostSetup(&gitHostSetupArgs{
+		Sealer: sealer,
+		Repos:  &connectionSidecarRepos{deviceSealSidecarStore: deviceSealSidecarStore{sidecar: sidecar}},
+		Hosts:  DefaultGitHosts(),
+		Allowed: func(ctx context.Context) error {
+			_, err := sidecar.gitHostRoute()
+			return err
+		},
+		Dial:    egress.Dial,
+		DialOwn: egress.DialOwn, OwnAllowed: egress.OwnAllowed,
+		Clock:   sidecar.clock,
+		Log:     sidecar.log,
+		Names:   sidecar.deviceNames,
+		Network: &gitRepositorySidecarNetwork{sidecar: sidecar},
+		Suggest: sidecar.suggestedGitPerson,
+		Poke: func() {
+			if keeper, err := sidecar.DeviceSealKeeper(); err == nil {
+				keeper.Poke()
+			}
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	// with no place in the matcher a key could reach a tool result, so the setup does not construct
+	unregister, err := sidecar.RegisterComputeCustody(ComputeCustodyKindSshKey, setup)
+	if err != nil {
+		return nil, err
+	}
+	setup.unregisterGates = append(setup.unregisterGates, unregister,
+		sidecar.registerEffectLookup(SidecarActionGitRepositoryUse, gitRepositoryUseLookup(setup.Access), true),
+		sidecar.registerEffectLookup(SidecarActionGitPush, gitHostPushLookup(setup.openApproved), true))
+	return setup, nil
+}
+
+// This Sidecar's setup, or an error wrapping ErrComputeComponentUnavailable that says why there is none.
+func (self *Sidecar) GitHostSetup() (*GitHostSetup, error) {
+	return sidecarComputeComponent[GitHostSetup](self, gitHostComponentName)
+}
+
+// The user of a network's address for git (R-GITH-9): git@<you>.ur.network.
+const gitPersonSuggestedUser = "git"
+
+// The network's name and its address for git, for a person who set none. Nil in a team, whose name and git@ are
+// everybody's, and while this device doesn't know whether it is one or what the network is called.
+func (self *Sidecar) suggestedGitPerson(ctx context.Context) *GitPerson {
+	network := &gitRepositorySidecarNetwork{sidecar: self}
+	if limits, ok := self.StorageLimits(); !ok || limits == nil || network.hasTeam() {
+		return nil
+	}
+	networkId := self.knownNetworkId()
+	if networkId == nil {
+		return nil
+	}
+	if labels, err := self.NetworkLabels(); err == nil {
+		for _, row := range labels.Networks() {
+			if row.NetworkId == *networkId {
+				if person := gitPersonOf(row); person != nil {
+					return person
+				}
+			}
+		}
+	}
+	if _, row, err := self.networkLabelZoneRow(ctx); err == nil {
+		return gitPersonOf(row)
+	}
+	return nil
+}
+
+// The name and email a network's row gives: by the alias it chose, else by its label. Nil where it has neither.
+func gitPersonOf(row NetworkLabelRow) *GitPerson {
+	label := cmp.Or(row.Alias, row.Label)
+	if label == "" || row.Root == "" {
+		return nil
+	}
+	return &GitPerson{Name: cmp.Or(row.LegacyName, label), Email: gitPersonSuggestedUser + "@" + label + "." + row.Root}
+}
+
+// The way out the network's policy gives outside git hosts: ErrGitHostOff where it turns them off, and an error while it
+// isn't read.
+func (self *Sidecar) gitHostRoute() (*ServiceEgressDialArgs, error) {
+	policy, err := self.ComputePolicy()
+	if err != nil {
+		return nil, err
+	}
+	route := policy.Git()
+	if !route.Enabled {
+		return nil, ErrGitHostOff
+	}
+	return &ServiceEgressDialArgs{Egress: route.Egress, Exit: route.Exit}, nil
+}
+
+// What a session opens with on this device, for a run.
+func (self *GitHostSetup) sessionArgs(run gitHostRun) *gitHostOpenArgs {
+	return &gitHostOpenArgs{Hosts: self.hosts, Settings: self.settings, Authority: self, Run: run, Dial: self.dial, DialOwn: self.dialOwn}
+}
+
+// What a lookup opens the repository of an approved push with.
+func (self *GitHostSetup) openApproved(ctx context.Context, repository string) (*gitHostOpenArgs, error) {
+	address := gitHostNameAddress(repository, self.settings)
+	if address == nil {
+		return nil, ErrGitHostAddressInvalid
+	}
+	args := self.sessionArgs(&gitHostApprovedRun{repository: repository})
+	args.Address = address.Url()
+	return args, nil
+}
+
+// Reads the key a host that isn't in the release's table shows, for the person to compare and confirm. ErrGitHostPort
+// says that no way out carries its port: the page then asks whether git may use the device's own connection there, and
+// their yes to that is ownConnection.
+func (self *GitHostSetup) HostKey(ctx context.Context, address *GitHostAddress, ownConnection bool) (GitHostKeyPin, error) {
+	if !address.valid(self.settings) || gitHostNamed(self.hosts, address.Host) != nil {
+		return GitHostKeyPin{}, ErrGitHostAddressInvalid
+	}
+	if err := self.allowed(ctx); err != nil {
+		return GitHostKeyPin{}, err
+	}
+	dial := self.dial
+	if ownConnection {
+		dial = self.dialOwn
+	}
+	return probeGitHostKey(ctx, dial, address, self.settings)
+}
+
+// A device's Harness as it uses the setup. See gitHostSource.
+type gitHostDevice struct {
+	*GitHostSetup
+	sidecar *Sidecar
+}
+
+// The outside hosts the Sidecar's git tool may use, nil on a cloud computer and on a page, which have none.
+func (self *Sidecar) gitHostDevice() *gitHostDevice {
+	if runtime.GOOS == "js" || self.webFetchEnclave() {
+		return nil
+	}
+	setup, err := self.GitHostSetup()
+	if err != nil {
+		return nil
+	}
+	return &gitHostDevice{GitHostSetup: setup, sidecar: self}
+}
+
+// See gitHostSource.
+func (self *gitHostDevice) Open(run gitHostRun) (*gitHostOpenArgs, error) {
+	if self.sidecar.webFetchEnclave() {
+		return nil, ErrGitHostDevice
+	}
+	return self.sessionArgs(run), nil
+}
+
+// See gitHostSource.
+func (self *gitHostDevice) Place(address *GitHostAddress) gitStorePlace {
+	client := self.sidecar.EvsClient()
+	if client == nil {
+		return nil
+	}
+	directory := client.gitHostStoreDirectory(address.Url())
+	if directory == "" {
+		return nil
+	}
+	return &gitStoreOsPlace{directory: directory}
+}
