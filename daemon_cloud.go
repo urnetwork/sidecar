@@ -64,6 +64,14 @@ type DaemonCloudStackParams struct {
 	StackId Id     `json:"stack_id"`
 }
 
+// cloud.stacks' params.
+type DaemonCloudStacksParams struct {
+	DaemonCloudStackParams
+	// Only the enclaves this device made that can no longer be finished, from the network's records alone, calling no
+	// cloud (CloudWizard.UnfinishedStacks).
+	UnfinishedOnly bool `json:"unfinished_only,omitempty"`
+}
+
 // cloud.resize's params.
 type DaemonCloudResizeParams struct {
 	Network     string `json:"network,omitempty"`
@@ -201,7 +209,10 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 		daemonCloudMethod(DaemonMethodCloudStatus, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return wizard.Status(ctx, params.StackId)
 		}),
-		daemonCloudMethod(DaemonMethodCloudStacks, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
+		daemonCloudMethod(DaemonMethodCloudStacks, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStacksParams) (any, error) {
+			if params.UnfinishedOnly {
+				return wizard.UnfinishedStacks(ctx)
+			}
 			return wizard.Stacks(ctx)
 		}),
 		daemonCloudMethod(DaemonMethodCloudSignInBegin, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudSignInBeginParams) (any, error) {
