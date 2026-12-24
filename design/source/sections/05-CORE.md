@@ -279,6 +279,8 @@ type SidecarErasure struct { // §11.12's erasure as its eraser's device, or a d
 	                      // done: every key destroyed; stalled: no device that may finish it is running
 	ObjectsLeft int64     // rekey objects not yet re-keyed (§11.13's wait row)
 	BytesLeft   int64     // their closure bytes
+	Unreached   time.Time // the last try that couldn't read a path's oldest versions: what evs showed is
+	                      // destroyed, and a part is left until evs shows it; zero: none (unreached_ms)
 	NextTry     time.Time // the last 429's retry_after_ms; zero when none waits
 	Finish      time.Time // §11.13's bound from BytesLeft, the allowance and the turns; zero below the limit
 }
