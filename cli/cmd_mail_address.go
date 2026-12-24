@@ -64,7 +64,7 @@ func enableUrMail(ctx context.Context, cli *urCli, network string) error {
 	if status.Enabled {
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, false, &urMailEnableReply{}); err != nil {
+	if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, true, &urMailEnableReply{}); err != nil {
 		return err
 	}
 	fmt.Fprintf(cli.stderr, "mail is on for the network\n")
@@ -181,7 +181,7 @@ func removeUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) e
 	}
 	localPart, _, _ := strings.Cut(address.Address, "@")
 	reply := &urIdReply{}
-	if err := cli.callDaemon(ctx, urMethodIdRemove, &urIdParams{Network: network, Name: localPart}, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodIdRemove, &urIdParams{Network: network, Name: localPart}, true, reply); err != nil {
 		return err
 	}
 	if err := urIdWaiting(cli, reply); err != nil {
