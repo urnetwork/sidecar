@@ -229,6 +229,52 @@ func TestRecordApprovalsSayAnAnswerHasNotGoneOut(t *testing.T) {
 	}
 }
 
+// A requester reads every decision its log holds on a request, in order, Decision the first alone. An approver's list
+// holds no request that anybody approved, and a second approver's decision still files.
+func TestRecordApprovalsAnswerEveryDecision(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester := world.device(true)
+	record := requester.open()
+	request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set app.example", nil))
+	if _, err := record.Approvals().FileRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record.Approvals().Decisions(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
+		t.Fatalf("before any decision: %v", err)
+	}
+	stored := [][]byte{}
+	for i := range 2 {
+		approver := world.device(true)
+		approverRecord := approver.open()
+		decision := approver.decide(request)
+		if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, decision, nil); err != nil {
+			t.Fatalf("decision %d: %v", i, err)
+		}
+		if err := approverRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		stored = append(stored, decision)
+		if pending, err := approverRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {
+			t.Errorf("decision %d: %d still pending: %v", i, len(pending), err)
+		}
+		decisions, err := record.Approvals().Decisions(t.Context(), request.ApprovalId())
+		if err != nil || len(decisions) != i+1 {
+			t.Fatalf("decision %d: %d read: %v", i, len(decisions), err)
+		}
+		for j, decided := range decisions {
+			if parsed, err := sidecar.ParseStoredApprovalDecision(stored[j]); err != nil || !bytes.Equal(parsed.Bytes, decided.Bytes) {
+				t.Errorf("decision %d of %d is another: %v", j, len(decisions), err)
+			}
+		}
+		if first, err := record.Approvals().Decision(t.Context(), request.ApprovalId()); err != nil || !bytes.Equal(first.Bytes, decisions[0].Bytes) {
+			t.Errorf("the first of %d: %v", len(decisions), err)
+		}
+	}
+}
+
 // A requester that lost the answer to its filing files the same request again (ApprovalRouter.fileToLog). The approver is
 // shown one request and answers it; two rows of one id are none an app can answer.
 func TestRecordApprovalsListARequestFiledTwiceOnce(t *testing.T) {

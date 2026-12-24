@@ -26,6 +26,9 @@
 //	        the closed direction
 //	use     after each Outcome, FileUse: the approval_use entry carries the use's action_id, which links it to the
 //	        decision entry whose header names the channel, so a receipt names its evidence (R-MCP-7)
+//	k       where the governing rule asks more than one approver, or an admin beside one, the poll goes on past the first
+//	        decision and keeps each approver's until the set is whole; the request is pending until then
+//	        (record_approval_quorum.go)
 //	status  pending, approved, denied, cancelled, expired, spent, uncertain (ApprovalStatus)
 //
 // summary is the agent's text and stays only that: nothing here logs it, a preview or a recipient, and
@@ -388,6 +391,9 @@ type approvalIndexed struct {
 	filed bool
 	// whether a decision is kept for it, approving or denying
 	decided bool
+	// whether the decisions kept for it lacked an approver its rule asks for as they were last counted
+	// (ApprovalInbox.noteLacking), so its log is still asked
+	lacking bool
 	// whether a Cancel row is kept for it
 	cancelled bool
 }
@@ -709,6 +715,7 @@ func (self *ApprovalInbox) Receive(ctx context.Context, storedSigned []byte) (Id
 	// kept now, or kept by an earlier intake whose row was appended and whose answer was lost: the request is decided
 	// either way, so a decision on disk never waits for a restart to count, and its waiters hear of it
 	newlyDecided := self.markDecided(approvalId)
+	self.noteLacking(approvalId)
 	if kept || newlyDecided {
 		self.notify(approvalId)
 	}
@@ -891,7 +898,7 @@ func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byt
 
 // Asks the approval family's log for the decision of each request still waiting, keeping each that checks, and notes
 // each the log reports cancelled; and for a cancel on each approval with a decision kept and a use left, keeping one
-// that checks. A request the log has no decision for, or will not deliver to a deposit-only requester, stays pending.
+// that checks, and then for the next approver's decision where the kept ones lack one. A request the log has no decision for, or will not deliver to a deposit-only requester, stays pending.
 // Answers the errors of the asks that failed, the rest having run.
 func (self *ApprovalInbox) Poll(ctx context.Context) error {
 	if err := self.ensureLoaded(); err != nil {
@@ -929,49 +936,58 @@ func (self *ApprovalInbox) Poll(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := self.pollCancel(ctx, approvalId, now); err != nil {
+		usable, err := self.pollCancel(ctx, approvalId, now)
+		if err != nil {
 			errs = append(errs, err)
+			continue
+		}
+		if usable && self.noteLacking(approvalId) {
+			if err := self.pollOne(ctx, approvalId); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// Asks the log for a cancel on a decided approval with a use left, keeping one that checks.
-func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now time.Time) error {
+// Asks the log for a cancel on a decided approval with a use left, keeping one that checks. Whether the approval had a
+// use left, a cancel just kept or not.
+func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now time.Time) (usable bool, err error) {
 	state, err := self.args.Ledger.State(approvalId)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !approvalUsable(state, false, now) {
-		return nil
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if indexed, ok := self.approvalIdRequests[approvalId]; ok {
+			indexed.lacking = false
+		}
+		return false, nil
 	}
 	storedSigned, err := self.args.Approvals.Cancel(ctx, approvalId)
 	switch {
 	case err == nil:
 		if _, err := self.ReceiveCancel(ctx, storedSigned); err != nil {
 			if errors.Is(err, ErrApprovalNoState) {
-				return err
+				return true, err
 			}
 			self.log.Warningf("[approval]a cancel of approval %s was not kept: %s", approvalId, err)
 		}
-		return nil
+		return true, nil
 	case errors.Is(err, ErrRecordApprovalPending), errors.Is(err, ErrRecordApprovalUndeliverable),
 		errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
-		return nil
+		return true, nil
 	}
-	return err
+	return true, err
 }
 
 // Asks the log for one approval's decision, as Poll does.
 func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
-	decision, err := self.args.Approvals.Decision(ctx, approvalId)
+	decisions, err := self.logDecisions(ctx, approvalId)
 	switch {
 	case err == nil:
-		storedSigned, err := proto.Marshal(decision.Signed)
-		if err != nil {
-			return err
-		}
-		return self.receivePolled(ctx, approvalId, storedSigned)
+		return self.receiveDecisions(ctx, approvalId, decisions)
 	case errors.Is(err, ErrRecordApprovalCancelled):
 		changed := func() bool {
 			self.stateLock.Lock()
@@ -1068,7 +1084,7 @@ func (self *ApprovalInbox) waits() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for approvalId, indexed := range self.approvalIdRequests {
-		if !indexed.decided && !indexed.cancelled && !self.logCancelledApprovalIds[approvalId] && nowMs < indexed.request.Request.GetNotAfterMillis() {
+		if (!indexed.decided || indexed.lacking) && !indexed.cancelled && !self.logCancelledApprovalIds[approvalId] && nowMs < indexed.request.Request.GetNotAfterMillis() {
 			return true
 		}
 	}
@@ -1160,7 +1176,7 @@ func (self *ApprovalInbox) Status(approvalId Id) (*ApprovalStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	return approvalStatusOf(state, request, self.logCancelled(approvalId), self.args.Clock.Now()), nil
+	return self.statusOf(state, request, self.args.Clock.Now()), nil
 }
 
 // The requester's router: §16.6's find-or-file, and each use's approval_use entry. One per approval state. Safe for
