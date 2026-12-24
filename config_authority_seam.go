@@ -278,6 +278,26 @@ func (self *ConfigAuthority) CatchUp(ctx context.Context) error {
 	return self.client.CatchUp(ctx)
 }
 
+// The verified state once a read of the log found nothing after it: a row it lacks then, the log does not hold. An error
+// where that can't be told.
+func (self *ConfigAuthority) newestState(ctx context.Context) (*ConfigState, error) {
+	for {
+		before := self.client.State()
+		if err := self.client.CatchUp(ctx); err != nil {
+			return nil, err
+		}
+		state := self.client.State()
+		switch {
+		case state == nil:
+			return nil, ErrAgentPlanNoState
+		case !self.client.WithheldSince().IsZero():
+			return nil, ErrConfigClientWithheld
+		case before != nil && before.n == state.n:
+			return state, nil
+		}
+	}
+}
+
 // The IndexerSet designations naming sidecarId that stand.
 func (self *ConfigAuthority) IndexerDesignations(sidecarId Id) []SidecarIndexerDesignation {
 	state := self.client.State()

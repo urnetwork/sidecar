@@ -302,3 +302,40 @@ func TestSignMemberRevokeAtK2WaitsForItsCompletion(t *testing.T) {
 		t.Errorf("a second run: %v", calls)
 	}
 }
+
+// A device that was away while another admitted a member reads the log to its end before it says that the log holds no
+// such member: on that word alone the server ends what the member has, their inbox keys unlooked for and no MemberRevoke
+// owed. It says so of nobody while it can't read.
+func TestMemberRemovalOfOneThisLogLacksReadsItsEndFirst(t *testing.T) {
+	ctx := context.Background()
+	world := newTestConfigClientWorld(t)
+	admin, client := testServiceSettingsSidecar(t, world, "owner laptop", world.net.ownerMemberId)
+	member, first := world.net.consentedMember("admitted elsewhere")
+	groupId := world.net.inbox(first, "their group", protocol.RepoInbox_REPO_INBOX_GROUP)
+	if client.State().Member(member) != nil {
+		t.Fatal("the device was told of the member")
+	}
+	world.publish()
+	plan, err := admin.PlanMemberRemoval(ctx, member)
+	if err != nil || !slices.Equal(plan.DeviceIds, []Id{first.sidecarId}) || len(plan.Inboxes) != 1 || plan.Inboxes[0].RepoId != groupId {
+		t.Fatalf("a member admitted since: %+v, %v", plan, err)
+	}
+	if _, err := admin.PlanMemberRemoval(ctx, testConfigId("nobody")); !errors.Is(err, ErrMemberPlanNoMember) {
+		t.Errorf("one the log does not hold: %v", err)
+	}
+	if _, err := admin.SignMemberRevoke(ctx, testConfigId("nobody"), SidecarActConfirmed, nil); !errors.Is(err, ErrMemberPlanNoMember) {
+		t.Errorf("one the log does not hold, signed: %v", err)
+	}
+
+	func() {
+		world.projection.stateLock.Lock()
+		defer world.projection.stateLock.Unlock()
+		world.projection.entries[len(world.projection.entries)-1] = []byte{0xff}
+	}()
+	for _, loses := range []bool{false, true} {
+		_, err := admin.RemoveMember(ctx, &MemberRemoveArgs{MemberId: testConfigId("nobody"), Origin: SidecarActConfirmed, LoseInboxes: loses})
+		if !errors.Is(err, ErrMemberPlanBehind) || errors.Is(err, ErrMemberPlanNoMember) {
+			t.Errorf("a log that can't be read, inboxes lost %v: %v", loses, err)
+		}
+	}
+}
