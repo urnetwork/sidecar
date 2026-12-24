@@ -117,6 +117,36 @@ func TestUpdateReadsAReleaseBuildsVersion(t *testing.T) {
 	}
 }
 
+// Where the URnetwork app runs the daemon, ur names the older of the two as what to update, and never says that the
+// app's daemon restarts by itself.
+func TestOtherReleaseInTheApp(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		app     string
+		ur      string
+		says    string
+		another string
+	}{
+		{name: "an older ur", app: "2026.12.2+101", ur: "2026.12.1+90", says: "Update this ur: ur update", another: "Update the app"},
+		{name: "an older app", app: "2026.12.1+90", ur: "2026.12.2+101", says: "Update the app", another: "ur update"},
+		{name: "a build from source", app: "2026.12.1+90", ur: "", says: "Quit the app", another: "Update"},
+	} {
+		text := urAppOtherReleaseText(test.app, test.ur)
+		if !strings.Contains(text, test.says) || strings.Contains(text, test.another) || !strings.Contains(text, urReleaseName(test.app)) {
+			t.Errorf("%s: %q", test.name, text)
+		}
+	}
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		world := newTestUpdateWorld(t, testUpdateOld)
+		updater := world.updater()
+		updater.host.goos = goos
+		line, ok := updater.skewLine(&sidecar.DaemonHelloRefusal{Code: sidecar.DaemonHelloErrorVersionSkew, Version: "2026.12.2+101", InApp: true})
+		if !ok || !strings.Contains(line, "The URnetwork app runs") || strings.Contains(line, "restarts") {
+			t.Errorf("on %s: %q, %t", goos, line, ok)
+		}
+	}
+}
+
 // The app's own ur names the app as what updates it, by where it is.
 func TestUpdateNamesTheAppsUr(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)

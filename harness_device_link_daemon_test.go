@@ -303,7 +303,7 @@ func TestDaemonLinkIsNoAgents(t *testing.T) {
 	}
 	world.person.during = nil
 	_, err = world.call(t, client, "manage", "", nil)
-	requireTestDaemonRefusal(t, err, ErrHarnessPersonOnly)
+	requireTestDaemonRefusal(t, err, ErrDaemonMethodPersonOnly)
 	if world.person.askedCount() != 1 || world.dials.Load() != 0 {
 		t.Errorf("an agent: asked %d times, dialed %d", world.person.askedCount(), world.dials.Load())
 	}

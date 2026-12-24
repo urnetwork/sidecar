@@ -248,7 +248,7 @@ const (
 	SidecarRiskHigh SidecarRisk = 2
 )
 
-// What the person is told of an act that may already have been done (approval_earlier_act.go). The run keeps no text of it, so it is an act of the same kind, and the same act only where
+// What the person is told of an earlier act (approval_earlier_act.go). The run keeps no text of it, so it is an act of the same kind, and the same act only where
 // Same says so.
 type ApprovalEarlierAct struct {
 	// the device that began it, or may have; the zero Id for the device that asks
