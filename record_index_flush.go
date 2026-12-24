@@ -4,11 +4,13 @@ package sidecar
 
 import "context"
 
-// Pushes the index files the record's streams, and then the git repos' journals (repo_index.go), owe before this device stops or its app leaves the foreground (15.2.9's
-// when row), within RecordIndexSettings.FlushTimeout, ctx and the Sidecar's own life, whichever ends first. Nothing where
-// no record is built or none of its index is bound, as while the device is offline. Files that do not make it wait for
-// the next start, which owes every log a build, so a failure is only logged.
-func (self *Sidecar) flushRecordIndex(ctx context.Context) {
+// Sends what the record's logs still hold before this device stops or its app leaves the foreground, deposits that would
+// wait DepositInterval among them (RECORD.md 5.3's deposits row), then the index files the record's streams and the git
+// repos' journals (repo_index.go) owe (15.2.9's when row), all within RecordIndexSettings.FlushTimeout, ctx and the
+// Sidecar's own life, whichever ends first. Nothing where no record is built or it has no streams, as while the device is
+// offline. What does not make it waits for the next start, which replays the journal and owes every log a build, so a
+// failure is only logged.
+func (self *Sidecar) flushRecord(ctx context.Context) {
 	flushRepoIndex := self.flushRepoIndex.Load()
 	record := func() *SidecarRecord {
 		self.records.stateLock.Lock()
@@ -29,6 +31,9 @@ func (self *Sidecar) flushRecordIndex(ctx context.Context) {
 	stopLife := context.AfterFunc(self.ctx, cancel)
 	defer stopLife()
 	if record != nil {
+		if err := record.flushWithin(flushCtx); err != nil {
+			self.log.Infof("[record]the entries not sent wait for the next start: %s", err)
+		}
 		if err := record.FlushIndex(flushCtx); err != nil {
 			self.log.Infof("[record]the index files wait for the next start: %s", err)
 		}
@@ -37,5 +42,20 @@ func (self *Sidecar) flushRecordIndex(ctx context.Context) {
 		if err := (*flushRepoIndex)(flushCtx); err != nil {
 			self.log.Infof("[index]the git repos' index files wait for the next start: %s", err)
 		}
+	}
+}
+
+// Flush, ended by ctx also while a push of the loop's own gets no answer: the entries stay journaled.
+func (self *SidecarRecord) flushWithin(ctx context.Context) error {
+	if self.writer.boundStreams() == nil {
+		return nil
+	}
+	sent := make(chan error, 1)
+	go func() { sent <- self.Flush(ctx) }()
+	select {
+	case err := <-sent:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
