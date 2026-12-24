@@ -47,9 +47,10 @@ func (self *Sidecar) openWaitingDevices() {
 	if !self.waitingDevices.start() {
 		return
 	}
+	ctx := self.ctx
 	go func() {
 		for {
-			if err := self.openWaitingDevicesPass(self.ctx); err != nil && self.log.V(1).Enabled() {
+			if err := self.openWaitingDevicesPass(ctx); err != nil && self.log.V(1).Enabled() {
 				self.log.Infof("[identity]a waiting device was not read, and is again at the next sync: %s", err)
 			}
 			if !self.waitingDevices.again() {
