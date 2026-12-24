@@ -111,9 +111,9 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 	if err != nil {
 		return refuse()
 	}
-	login := *grant
-	if login.login == "" {
-		login.login = "agent"
+	login, err := grant.command()
+	if err != nil {
+		return refuse()
 	}
 	if login.login == "root" && link.header.Origin.Kind != HarnessOriginPerson || scope.Operation == "shell" && link.header.Origin.Kind != HarnessOriginPerson {
 		return refuse()
@@ -121,7 +121,7 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 	action, err := login.commandAction(scope.Key, link.header.Origin)
 	registry, ok := self.target.openRuns.(*harnessStoreOpenRuns)
 	current := func() bool {
-		return ctx.Err() == nil && self.commands.ready(login.login, scope.Operation) && self.checkFlow(ctx, link.conn, &login) == nil
+		return ctx.Err() == nil && self.commands.ready(login.login, scope.Operation) && self.checkFlow(ctx, link.conn, login) == nil
 	}
 	if err != nil || !ok || registry == nil || !current() {
 		return refuse()
@@ -162,7 +162,7 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 			return refuse()
 		}
 		authority := current
-		current = func() bool { return authority() && self.commandReach(ctx, &login, op) }
+		current = func() bool { return authority() && self.commandReach(ctx, login, op) }
 	}
 	if !matches() || !current() {
 		return refuse()
@@ -172,11 +172,11 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 		return refuse()
 	}
 	opened := self.clock.Now().UnixMilli()
-	if err := self.receipt(&login, action, opened, 0, link); err != nil {
+	if err := self.receipt(login, action, opened, 0, link); err != nil {
 		return refuse()
 	}
 	defer func() {
-		result = errors.Join(result, self.receipt(&login, action, opened, max(opened, self.clock.Now().UnixMilli()), link))
+		result = errors.Join(result, self.receipt(login, action, opened, max(opened, self.clock.Now().UnixMilli()), link))
 	}()
 	if publish() != nil || !current() {
 		return refuse()

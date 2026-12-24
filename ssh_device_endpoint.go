@@ -155,7 +155,9 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 				if err != nil {
 					return nil, ErrSshDeviceKeyRefused
 				}
-				if acl.HasDocument() && acl.requestedHarnessGrant(candidate.source, AclSidecarSubject(candidate.target), time.UnixMilli(at), nil) == nil {
+				now := time.UnixMilli(at)
+				if acl.HasDocument() && !self.enclave.permits(candidate, acl, now) &&
+					acl.requestedHarnessGrant(candidate.source, AclSidecarSubject(candidate.target), now, nil) == nil {
 					candidate.login = "agent"
 				}
 				if err := self.checkFlow(ctx, conn, candidate); err != nil || state != sshKeyConfigState(self.local.registry.client) {
