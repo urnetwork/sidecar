@@ -1,7 +1,8 @@
 //go:build !ios_extension
 
 // The network's authorization log over a store handle's transport (STORAGE-814 T13; §7.9's routes row; I-7): GET and
-// POST /network/config/projection, POST /network/config/delta and POST /network/config/reseed, with the bodies and
+// POST /network/config/projection, POST /network/config/delta and POST /network/config/reseed, and the keys its rows
+// name by hash, GET /sidecar/signing-key/<hex hash>, with the bodies and
 // answers SidecarApi's routes take and give, and no credential. The store judges the caller by the peer its stream
 // carries; the api jwt and DPoP proof never reach a store a device holds. A refusal is a *SidecarApiError with the
 // body's code, as SidecarApi's are, so the callers' handling of 403, 409 and restore_required is one path for both
@@ -19,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,6 +57,9 @@ const storageLogMovedCode = "local_store_moved"
 const storageLogLocalCode = "local_store"
 
 const storageLogProjectionRoute = "GET /network/config/projection"
+
+// api's GET /sidecar/signing-key/<hex hash>, which a holder answers from its log.
+const storageSigningKeyRoutePrefix = "/sidecar/signing-key/"
 
 // The log's 409 local_store_moved: the store handed its log on, and Holder sequences it now. A claim of the holder
 // that answered, never followed on its word alone (Sidecar.FollowStoreMoved). It is the refusal's *SidecarApiError
@@ -222,6 +227,24 @@ func (self *StorageLogClient) ReadConfigProjection(ctx context.Context, after ui
 		projection.Tip = tip
 	}
 	return projection, nil
+}
+
+// GET /sidecar/signing-key/<hex hash>, as SidecarApi's: a key the holder's log admitted, held to its hash here. A 404 is
+// ErrSigningKeyUnknown beside the *SidecarApiError.
+func (self *StorageLogClient) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	route := "GET " + storageSigningKeyRoutePrefix + "<hash>"
+	reply := &sidecarSigningKeyReply{}
+	err := self.send(ctx, route, http.MethodGet, storageSigningKeyRoutePrefix+hex.EncodeToString(keyHash[:]), nil, reply)
+	if signingKeyApiUnknown(err) {
+		return nil, errors.Join(err, ErrSigningKeyUnknown)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !signingKeyHashes(reply.SigningKey, keyHash) {
+		return nil, fmt.Errorf("storage log %s: %w", route, ErrSidecarApiReply)
+	}
+	return reply.SigningKey, nil
 }
 
 // Requests the projection after a position, using the caller's reply type or streaming decoder.

@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"math"
 	"slices"
 	"sync"
@@ -459,14 +460,20 @@ func (self *ConfigState) RegisteredKey(keyId []byte) *bridge.KeyRow {
 // key and every check under it fails closed. Before base 1 the Genesis owner's device has no row, and the Genesis
 // names its key.
 func (self *ConfigState) IdentityKey(sidecarId Id) []byte {
+	identityKey, _ := self.findIdentityKey(sidecarId)
+	return identityKey
+}
+
+// IdentityKey, with findSigningKey's error where a source of the row's key could not answer.
+func (self *ConfigState) findIdentityKey(sidecarId Id) ([]byte, error) {
 	// a Genesis owner's row may hold no hash (configLoadRows), and the Genesis then names its key
 	if row := self.sidecars[sidecarId]; row != nil && len(row.GetIdentityKeySha256()) != 0 {
-		return self.signingKey(row.GetIdentityKeySha256())
+		return self.findSigningKey(row.GetIdentityKeySha256())
 	}
 	if self.genesis != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes()) {
-		return self.genesis.GetOwnerIdentityPublicKey()
+		return self.genesis.GetOwnerIdentityPublicKey(), nil
 	}
-	return nil
+	return nil, nil
 }
 
 // Whether publicKey is the identity key the log admits sidecarId under, judged by its row's hash alone
@@ -497,26 +504,38 @@ func (self *ConfigState) DelegationKey(delegationId []byte) []byte {
 	return self.signingKey(row.GetPubkeySha256())
 }
 
-// The key whose bridge.SigningKeyHash is keyHash: the Genesis owner's where it is that key, else the store's, held
-// to the hash again here; nil for a malformed hash, no store, or none found.
+// findSigningKey's key; nil for none, whatever the reason.
 func (self *ConfigState) signingKey(keyHash []byte) []byte {
+	publicKey, _ := self.findSigningKey(keyHash)
+	return publicKey
+}
+
+// The key whose bridge.SigningKeyHash is keyHash: the Genesis owner's where it is that key, else the store's, held
+// to the hash again here. Nil with no error where there is none: a malformed hash, no store, no source that has it, or
+// one that names another's bytes for it. An error is a source that could not answer, which says nothing about the key.
+func (self *ConfigState) findSigningKey(keyHash []byte) ([]byte, error) {
 	if len(keyHash) != bridge.SigningKeyHashSize {
-		return nil
+		return nil, nil
 	}
 	hash := [bridge.SigningKeyHashSize]byte(keyHash)
 	if self.genesis != nil {
 		if genesisKey := self.genesis.GetOwnerIdentityPublicKey(); len(genesisKey) != 0 && bridge.SigningKeyHash(genesisKey) == hash {
-			return genesisKey
+			return genesisKey, nil
 		}
 	}
 	if self.signingKeys == nil {
-		return nil
+		return nil, nil
 	}
 	publicKey, err := self.signingKeys.Lookup(context.Background(), hash)
-	if err != nil || !signingKeyHashes(publicKey, hash) {
-		return nil
+	switch {
+	case errors.Is(err, ErrSigningKeyUnknown), errors.Is(err, ErrSigningKeyMismatch):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case !signingKeyHashes(publicKey, hash):
+		return nil, nil
 	}
-	return publicKey
+	return publicKey, nil
 }
 
 // The hash a row holds of publicKey (bridge.SigningKeyHash), after keeping publicKey in the log's store so the row's

@@ -56,6 +56,17 @@ type GkmCreateGroupArgs struct {
 	OwnerMemberId *Id
 }
 
+// A key client that says whether it holds a key of a repo and when it next takes one, as GkmConfigJoiner does.
+type gkmRepoKeyHolder interface {
+	RepoKeyHeld(repoId Id) (bool, <-chan struct{})
+}
+
+// Whether a key client's error is one a device just enrolled outgrows: the key, the log entry it waits for or the repo's
+// row is still on its way.
+func gkmKeyOnItsWay(err error) bool {
+	return errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrGkmUnavailable) || errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrGkmNoRepo)
+}
+
 // One sidecar's client of gkm (§10.14). A delivery is judged at its own pin, gen/<g>'s for a staged one and its
 // signer's state for a late one, never at this sidecar's tip, so one above the tip is held only once the log reaches
 // it (§10.9's judged row). A late delivery is a holder's to make, at a state of its own that names this sidecar

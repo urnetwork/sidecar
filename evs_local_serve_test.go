@@ -16,10 +16,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -459,5 +462,140 @@ func TestEvsLocalServeFindsARefAnotherDevicePushed(t *testing.T) {
 	}
 	if alarms := device.alarms(); len(alarms) != 0 {
 		t.Errorf("alarms %v", alarms)
+	}
+}
+
+// A key client of a device that was given the repo a moment ago: it holds no key until take, and says when it takes one.
+type evsTestFirstKeyGkm struct {
+	evsTestReadGkm
+	stateLock sync.Mutex
+	held      bool
+	taken     chan struct{}
+	// each ask that found no key, for a test that delivers one to a device that waits
+	asked chan struct{}
+}
+
+func newEvsTestFirstKeyGkm() *evsTestFirstKeyGkm {
+	return &evsTestFirstKeyGkm{evsTestReadGkm: evsTestReadGkm{newest: 1}, taken: make(chan struct{}), asked: make(chan struct{}, 64)}
+}
+
+func (self *evsTestFirstKeyGkm) take() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.held = true
+	close(self.taken)
+	self.taken = make(chan struct{})
+}
+
+func (self *evsTestFirstKeyGkm) RepoKeyHeld(repoId Id) (bool, <-chan struct{}) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.held, self.taken
+}
+
+func (self *evsTestFirstKeyGkm) CurrentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	if held, _ := self.RepoKeyHeld(repoId); !held {
+		select {
+		case self.asked <- struct{}{}:
+		default:
+		}
+		return nil, fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+	}
+	return self.evsTestReadGkm.CurrentRepoKey(ctx, repoId)
+}
+
+// A clock whose waits never end, and that says each time it is read.
+type evsTestReadClock struct {
+	evsTestStillClock
+	reads chan struct{}
+}
+
+func (self *evsTestReadClock) Now() time.Time {
+	select {
+	case self.reads <- struct{}{}:
+	default:
+	}
+	return self.evsTestStillClock.Now()
+}
+
+// A device that mounts a repo it was given a moment ago has no key of it until another device delivers one (START-6): the
+// mount's first sync waits for that key and finishes by itself, an engine that runs meanwhile replays once it came, and
+// past FirstKeyTimeout both the mount and git are told what is waited for. A device that may not read the repo waits for
+// nothing.
+func TestEvsLocalServeWaitsForTheRepoFirstKey(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	c1 := publisher.commit(map[string]string{"README": "hello\n"})
+	if _, err := publisher.publish("main", &c1); err != nil {
+		t.Fatal(err)
+	}
+	config := publisher.writer.world.config
+	keyless := func(name string) (*evsTestDevice, *evsTestFirstKeyGkm) {
+		func() {
+			config.stateLock.Lock()
+			defer config.stateLock.Unlock()
+			config.readers = append(config.readers, evsTestId(name))
+		}()
+		device, gkm := newEvsTestDevice(t, publisher, name), newEvsTestFirstKeyGkm()
+		device.test.client.args.Gkm = gkm
+		return device, gkm
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+
+	// the key comes while the mount waits
+	quick, quickKeys := keyless("quick device")
+	quick.engine.clock = evsTestStillClock{}
+	ended := make(chan error, 1)
+	go func() { ended <- quick.engine.ReplayFollowed(ctx) }()
+	select {
+	case <-quickKeys.asked:
+	case err := <-ended:
+		t.Fatalf("the first sync ended before the key came: %v", err)
+	}
+	quickKeys.take()
+	if err := <-ended; err != nil {
+		t.Fatalf("the first sync once the key came: %v", err)
+	}
+	if local := quick.local("refs/heads/main"); local == nil || *local != c1 {
+		t.Errorf("main is %v after the wait, not %v", local, c1)
+	}
+
+	// no key comes: the bound, and what is waited for
+	slow, _ := keyless("slow device")
+	err := slow.engine.ReplayFollowed(ctx)
+	if !errors.Is(err, ErrEvsFirstKeyWaits) || !errors.Is(err, ErrGkmUnavailable) {
+		t.Errorf("a first sync with no key past its bound: %v", err)
+	}
+	if words := evsGitReadRefusal(err); !strings.Contains(words, "waits for another of the network's devices to give it one") {
+		t.Errorf("git is told %q", words)
+	}
+	if waited := slow.test.clock.waited(); !slices.Equal(waited, []time.Duration{DefaultEvsSettings().FirstKeyTimeout}) {
+		t.Errorf("the waits %v", waited)
+	}
+
+	// the engine of a mount made before the key came
+	early, earlyKeys := keyless("early device")
+	clock := &evsTestReadClock{reads: make(chan struct{}, 1)}
+	early.engine.clock = clock
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() { ended <- early.engine.run(runCtx) }()
+	<-earlyKeys.asked
+	earlyKeys.take()
+	for local := early.local("refs/heads/main"); local == nil || *local != c1; local = early.local("refs/heads/main") {
+		select {
+		case <-clock.reads:
+		case <-ctx.Done():
+			t.Fatal("the engine did not replay once the key came")
+		}
+	}
+	stop()
+	<-ended
+
+	// a device policy does not let read it
+	stranger := newEvsTestDevice(t, publisher, "a stranger")
+	stranger.test.client.args.Gkm = newEvsTestFirstKeyGkm()
+	if err := stranger.engine.ReplayFollowed(ctx); err == nil || errors.Is(err, ErrEvsFirstKeyWaits) || len(stranger.test.clock.waited()) != 0 {
+		t.Errorf("a device that may not read the repo waited %v: %v", stranger.test.clock.waited(), err)
 	}
 }

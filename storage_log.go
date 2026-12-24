@@ -741,6 +741,36 @@ func (self *ConfigSequencer) State(ctx context.Context, id Id) (state *ConfigSta
 	return
 }
 
+// The whole signing key with keyHash that an entry of the network's log named,
+// or the SigningKeyFetcher's, for a caller authorize lets read the log;
+// ErrSigningKeyUnknown where neither holds it.
+func (self *ConfigSequencer) signingKey(
+	ctx context.Context, id Id, keyHash [bridge.SigningKeyHashSize]byte, authorize func(*ConfigState) error,
+) ([]byte, error) {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer self.release(network, true)
+	if err := self.readable(ctx, network); err != nil {
+		return nil, err
+	}
+	if err := self.catchUp(ctx, network); err != nil {
+		return nil, err
+	}
+	var state *ConfigState
+	if network.log != nil {
+		state = network.log.State()
+	}
+	if err := authorize(state); err != nil {
+		return nil, err
+	}
+	if state == nil {
+		return nil, ErrSigningKeyUnknown
+	}
+	return self.verifierSettings(network).SigningKeys.Lookup(ctx, keyHash)
+}
+
 // The pin of the last entry the store lists, nil when it lists none: read
 // from the store, not from the verifier.
 func (self *ConfigSequencer) Tip(ctx context.Context, id Id) (*bridge.AuthPin, error) {

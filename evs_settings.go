@@ -159,6 +159,10 @@ type EvsSettings struct {
 	ReplayBatchVersionCount int
 	// Every followed ref is replayed this often, beside hints and pushes' answers: 1 h, as a hint is lossy.
 	SyncResyncInterval time.Duration
+	// How long a mount or a git session waits for the repo's first key on a device that was given the repo a moment ago
+	// (awaitFirstKey), inside the bound of ur's control call: 20 s, past the 15 s and jitter after which another writer
+	// delivers what the admitting device did not. Nonpositive asks once.
+	FirstKeyTimeout time.Duration
 	// Conflict branches a ref may have before its sync stops settling, its local ref left alone: 64 (QD-602).
 	ConflictBranchCount int
 	// Between two git gc runs of one mount: 24 h.
@@ -579,6 +583,7 @@ func DefaultEvsSettings() *EvsSettings {
 		JournalResolveInterval:   time.Minute,
 		ReplayBatchVersionCount:  64,
 		SyncResyncInterval:       time.Hour,
+		FirstKeyTimeout:          20 * time.Second,
 		ConflictBranchCount:      64,
 		GcMinInterval:            24 * time.Hour,
 		GcLooseObjectCount:       2000,

@@ -38,17 +38,6 @@ const (
 	mailSeatMailbox
 )
 
-// A key client that says when it next takes a generation of a repo, as GkmConfigJoiner does.
-type mailSeatKeys interface {
-	RepoKeyHeld(repoId Id) (bool, <-chan struct{})
-}
-
-// Whether a key client's error is one a device just enrolled outgrows: the key, the log entry it waits for or the repo's
-// row is still on its way.
-func mailKeyOnItsWay(err error) bool {
-	return errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrGkmUnavailable) || errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrGkmNoRepo)
-}
-
 // Waits for what seat names, as the file header says. Its errors are ctx's and ErrMailUnbound at SeatTimeout.
 func (self *MailClient) awaitSeat(ctx context.Context, seat mailSeat) error {
 	if self.settings.SeatTimeout <= 0 {
@@ -112,7 +101,7 @@ func (self *MailClient) seatMissing(ctx context.Context, seat mailSeat) (bool, <
 		}
 	}
 	for _, repoId := range repoIds {
-		if _, err := binding.Gkm.CurrentRepoKey(ctx, repoId); !mailKeyOnItsWay(err) {
+		if _, err := binding.Gkm.CurrentRepoKey(ctx, repoId); !gkmKeyOnItsWay(err) {
 			continue
 		}
 		if !state.EvsAccess(AclSidecarSubject(self.sidecarId), repoId, AclTokenAudienceEvs, self.clock.Now()).Rights.Has(AclEvsRead) {
@@ -121,12 +110,12 @@ func (self *MailClient) seatMissing(ctx context.Context, seat mailSeat) (bool, <
 		if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 			return false, nil
 		}
-		keys, ok := binding.Gkm.(mailSeatKeys)
+		keys, ok := binding.Gkm.(gkmRepoKeyHolder)
 		if !ok {
 			return true, nil
 		}
 		_, taken := keys.RepoKeyHeld(repoId)
-		if _, err := binding.Gkm.CurrentRepoKey(ctx, repoId); mailKeyOnItsWay(err) {
+		if _, err := binding.Gkm.CurrentRepoKey(ctx, repoId); gkmKeyOnItsWay(err) {
 			return true, taken
 		}
 	}

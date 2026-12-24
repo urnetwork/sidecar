@@ -27,6 +27,8 @@ var errConfigClientScratch = errors.New("config client: cannot stage authlog bef
 type configClientStoredLog struct {
 	*localConfigProjection
 	*configClientRowsSource
+	// the keys the retained entries' signers signed with
+	signingKeys configProjectionSpan
 }
 
 // A field tag is ASCII, but a name that folds to it can need more bytes.
@@ -194,7 +196,7 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 	document := &configClientDocument{}
 	var pin *bridge.AuthPin
 	err := readConfigClientFields(wire, []string{
-		"version", "network_id", "signed_genesis", "pin", "entries", "rows", "verified_heads", "auth_features", "hold_at", "hold_lacks",
+		"version", "network_id", "signed_genesis", "pin", "entries", "rows", "signing_keys", "verified_heads", "auth_features", "hold_at", "hold_lacks",
 	}, func(name string) error {
 		var err error
 		switch name {
@@ -210,6 +212,8 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 			self.entries, err = self.readList(wire, self.entries)
 		case "rows":
 			self.localConfigProjection.rows, err = self.readList(wire, self.localConfigProjection.rows)
+		case "signing_keys":
+			self.signingKeys, err = self.readList(wire, self.signingKeys)
 		case "verified_heads":
 			return readConfigClientRecords(wire, &document.VerifiedHeads, func(head *configClientHeadRecord) error {
 				return self.readHead(wire, head)

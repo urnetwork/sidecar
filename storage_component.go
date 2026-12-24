@@ -552,6 +552,10 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		}
 	}()
 	directoryGenesis := self.currentDirectoryGenesis()
+	var signingKeys SigningKeyFetcher
+	if self.sidecar.sidecarApi != nil {
+		signingKeys = self.sidecar.sidecarApi
+	}
 	service, err := OpenStorageService(&StorageServiceArgs{
 		NetworkId:        networkId,
 		GenesisSha256:    directoryGenesis,
@@ -562,6 +566,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		AppHost:          self.appHost,
 		Clock:            self.sidecar.clock,
 		Limits:           self.sidecar,
+		SigningKeys:      signingKeys,
 		verifyPairedJoin: self.sidecar.verifyStoragePairedJoin,
 		released:         func() { self.sidecar.storageJoin().signal(false) },
 		NetworkStore: func(state *ConfigState) bool {

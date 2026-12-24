@@ -878,7 +878,7 @@ func (self *MailClient) syncedConfig(ctx context.Context) (*MailConfig, error) {
 	}
 	if _, err := config.Addresses(); errors.Is(err, ErrMailConfigNotSynced) {
 		if err := config.Sync(ctx); err != nil {
-			if mailKeyOnItsWay(err) {
+			if gkmKeyOnItsWay(err) {
 				return nil, fmt.Errorf("mail is still being set up on this device, try again in a moment: %w: %w", ErrMailConfigUnseated, err)
 			}
 			return nil, err
