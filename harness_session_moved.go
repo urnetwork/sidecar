@@ -9,7 +9,8 @@
 //
 // A run that is over gets one last entry, which names that device, and leaves the register of open runs. An open turn ends with it, and
 // nothing of it is sent again. Since a device's entries go up in one numbered chain, the entry also says that the vault has all that this
-// device did in the run (harness_act_mark.go).
+// device did in the run (harness_act_mark.go). A run that is closed while its claim can't be given up gets a last entry too, which names no
+// device: its session is free once the claim lapses.
 //
 // A run that was open when the app ended learns first who has its session. Until this device could ask, it sends no prompt, calls no tool and
 // takes up nothing by itself. That is stricter than for a run that was open when the network went: that one had the session.
@@ -163,7 +164,13 @@ func newHarnessMovedEntry(runId Id, agentId Id, deviceId Id, parentKey string, a
 
 // Ends the run of an agent that closes: its session went on on deviceId.
 func (self *harnessAgent) endMoved(deviceId Id) error {
-	entry, err := newHarnessMovedEntry(self.run.Id(), self.id, deviceId, self.turnPoint().leaf, self.harness.clock.Now())
+	return self.journalEnd(&harnessActMark{State: harnessActMoved, Device: &deviceId})
+}
+
+// Writes the run's last entry, which mark is.
+func (self *harnessAgent) journalEnd(mark *harnessActMark) error {
+	mark.Run, mark.Agent, mark.Act = self.run.Id(), self.id, NewId()
+	entry, err := newHarnessActEntry(mark, self.turnPoint().leaf, self.harness.clock.Now())
 	if err != nil {
 		return err
 	}
@@ -274,7 +281,32 @@ func (self *Harness) reopenOnce(ctx context.Context, run *harnessOpenRun) (*harn
 	if errors.As(err, &moved) {
 		return nil, self.endMoved(ctx, run, moved.Device)
 	}
+	if err == nil && agent != nil {
+		agent.followAway()
+	}
 	return agent, err
+}
+
+// Asks who has the session of a registered run that this start doesn't open, and reads none of its text for it. A session that went on
+// elsewhere ends its run now, and one that is this device's is given up. Another device would ask the person about each act for as long as
+// neither is said (harness_act_mark.go). An error leaves the run registered and says nothing about it: the caller asks again later.
+func (self *Harness) settleSleeping(ctx context.Context, run *harnessOpenRun) error {
+	self.reopenLock.Lock()
+	defer self.reopenLock.Unlock()
+	if _, open := self.agentOf(run.AgentId); open {
+		return nil
+	}
+	lease, err := self.sessionClaims.resume(ctx, run.RunId, false)
+	var moved *SessionMovedError
+	if errors.As(err, &moved) {
+		return self.endMoved(ctx, run, moved.Device)
+	}
+	if err != nil {
+		return err
+	}
+	self.askSent(lease)
+	lease.release()
+	return nil
 }
 
 // Delivers the messages that a reopened agent's runs have not taken.

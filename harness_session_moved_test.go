@@ -54,6 +54,14 @@ func newTestKilledApp(t *testing.T) *testKilledApp {
 // The app starts again over the register and the journal of its last life.
 func (self *testKilledApp) start(t *testing.T) (*Harness, []HarnessAgent, error) {
 	t.Helper()
+	harness := self.startAsleep(t)
+	opened, err := harness.Reopen(t.Context())
+	return harness, opened, err
+}
+
+// The app starts again and opens no run.
+func (self *testKilledApp) startAsleep(t *testing.T) *Harness {
+	t.Helper()
 	harness, err := NewHarness(&HarnessArgs{
 		Router: self.world.router, Journal: self.world.journal, Skill: self.world.skill, Runs: self.world.runs, RunBudgets: self.world.runBudgets,
 		Clock: self.clock, Tools: self.tools, TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
@@ -65,8 +73,7 @@ func (self *testKilledApp) start(t *testing.T) (*Harness, []HarnessAgent, error)
 	t.Cleanup(harness.Close)
 	harness.reviewSettings = harnessTestSingleWorkerSettings
 	harness.sessionClaims = self.first
-	opened, err := harness.Reopen(t.Context())
-	return harness, opened, err
+	return harness
 }
 
 // The other device takes the session once it saw no renewal for the claim's whole term, as Switch does.
@@ -192,6 +199,64 @@ func TestSessionKilledComesBack(t *testing.T) {
 	harnessPromptIdle(t, agent, "Hello again.")
 	if len(app.world.router.made()) != 2 {
 		t.Fatal("no answer")
+	}
+}
+
+// A start that opens no run asks who has its session all the same: the run ends where the session went on elsewhere, and else the session
+// is given up, so that another device has it at once and in no doubt about this one.
+func TestSessionKilledAndLeftAsleep(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// the other device took the session, and its run stands
+		isTaken, stands bool
+		isOffline       bool
+		want            error
+	}{
+		{name: "nobody took it"},
+		{name: "it went on elsewhere", isTaken: true, stands: true},
+		{name: "another device takes it just now", isTaken: true, want: ErrSessionClaimHeld},
+		{name: "offline", isOffline: true, want: ErrSessionClaimUnavailable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			app := newTestKilledApp(t)
+			var taken *harnessSessionLease
+			if c.isTaken {
+				taken = app.take(t)
+			}
+			if c.stands {
+				taken.release()
+			}
+			if c.isOffline {
+				app.link.set(testLinkFails(errTestNoRoute))
+			}
+			harness := app.startAsleep(t)
+			runs, _ := app.registry.List()
+			if len(runs) != 1 {
+				t.Fatalf("%d runs are registered", len(runs))
+			}
+			if err := harness.settleSleeping(t.Context(), runs[0]); !errors.Is(err, c.want) || c.want == nil && err != nil {
+				t.Fatalf("%v, want %v", err, c.want)
+			}
+			if c.stands {
+				app.wantEnded(t, harness, taken.claim.Holder)
+				return
+			}
+			app.wantNoWork(t)
+			if !app.isRegistered() || len(app.movedTo(t)) != 0 {
+				t.Fatal("the run ended")
+			}
+			if c.want != nil {
+				return
+			}
+			lease, err := app.second.acquire(t.Context(), app.runId)
+			if err != nil {
+				t.Fatal("not free at once:", err)
+			}
+			defer lease.release()
+			if sessionWriterAway(lease.prior, app.writer.world.signer.sidecarId, lease.claim.Holder) {
+				t.Fatal("this device counts as away")
+			}
+		})
 	}
 }
 

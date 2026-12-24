@@ -12,7 +12,8 @@
 //
 // A run that continues another one takes its open acts over as marks of its own, on whichever device it goes on. Where the last holder of
 // the session never gave it up, what it did after its last entry isn't known here at all, so a mark says that this device was away, and
-// every outward act of the new run goes to the person. That ends when the device is revoked, or when the person says so for the session.
+// every outward act of the new run goes to the person. That ends when the device is back and its run has ended in the record
+// (harness_session_old_run.go), when it is revoked, or when the person says so for the session.
 //
 // What the core can't know is what the other side did. An act may have been done though its answer was an error or never came, so an open
 // act is one that may have happened, never one that did.
@@ -55,8 +56,12 @@ const (
 	harnessActSettled harnessActState = "settled"
 	// no act that is known: Device had the session last and never gave it up
 	harnessActAway harnessActState = "away"
+	// Device did it, in the run that this one continues, after the point where this one went on from it
+	harnessActDone harnessActState = "done"
 	// no act: the session went on on Device, and this is the run's last entry (harness_session_moved.go)
 	harnessActMoved harnessActState = "moved"
+	// no act: the run was closed while its claim couldn't be given up, and this is its last entry
+	harnessActEnded harnessActState = "ended"
 )
 
 type harnessActMark struct {
@@ -76,8 +81,10 @@ type harnessActMark struct {
 	// the device that did it and when, where it isn't this run's own: an act of the run that this one continues
 	Device *Id   `json:"device,omitempty"`
 	Millis int64 `json:"millis,omitempty"`
-	// with away: the run that Device had
+	// the run of the act where it isn't this one, whose call and time those are; with away, the run that Device had
 	From *Id `json:"from,omitempty"`
+	// with away: how far this run has read that one, by its writer's seq
+	After uint64 `json:"after,omitempty"`
 }
 
 // An act that may already have been done.
@@ -92,14 +99,20 @@ type harnessOpenAct struct {
 	approvalId Id
 	// the zero Id for this device
 	deviceId Id
-	// the run in which a device that was away may have done more, whose last entry ends the question
+	// The run it belongs to, the zero Id for this one: the call is one of that run then. Of a device that was away it is the run that it had,
+	// whose last entry ends the question, and after is how far this one has read it.
 	runId    Id
+	after    uint64
 	began    time.Time
 	evidence protocol.ApprovalEarlierEvidence
 }
 
 func (self *harnessOpenAct) isAway() bool {
 	return self.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY
+}
+
+func (self *harnessOpenAct) isDone() bool {
+	return self.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE
 }
 
 // What the person is told of it beside an action of these bytes.
@@ -116,41 +129,67 @@ func (self *harnessOpenAct) earlier(sha256 []byte) *ApprovalEarlierAct {
 type harnessOpenActs struct {
 	stateLock sync.Mutex
 	acts      []*harnessOpenAct
-	// the device that the session went on on, once the record says that this run is over
+	// the run's last entry, once it has one: the run is over, and the session went on on movedTo, zero for a run that was closed
+	isOver  bool
 	movedTo Id
+	// told of an act whose result the record holds, nil for nobody
+	ended func(act *harnessOpenAct, message *HarnessPiMessage)
+
+	// called as something unknown has become known, so that a request that waits is judged again
+	callbacks CallbackList[func()]
+	version   uint64
 }
 
 // Reads the open acts back from the nodes of the run, in the order in which they were written.
 func (self *harnessOpenActs) restore(runId Id, nodes []*HarnessJournalNode) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.acts, self.movedTo = nil, Id{}
+	self.acts, self.isOver, self.movedTo = nil, false, Id{}
 	for _, node := range nodes {
-		if node == nil || node.Entry == nil {
-			continue
+		if node != nil && node.Entry != nil {
+			self.takeNodeWithLock(runId, node)
 		}
-		if message := node.Entry.Message(); message != nil {
-			// a call's id may come again in a later turn, so a result settles what was begun before it
-			if node.untrustedAccounting {
-				continue
-			}
-			for _, callId := range harnessResultsIn(message) {
-				self.acts = slices.DeleteFunc(self.acts, func(act *harnessOpenAct) bool {
-					return act.call != "" && act.call == callId && act.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
-				})
-			}
-			continue
-		}
-		if !harnessIsActEntry(node.Entry) {
-			continue
-		}
-		mark := &harnessActMark{}
-		if node.Untrusted || node.untrustedAccounting || json.Unmarshal(node.Entry.Field("data"), mark) != nil || mark.Run != runId || mark.Act == (Id{}) {
-			self.takeUnreadWithLock(node.Entry.Timestamp())
-			continue
-		}
-		self.takeWithLock(mark, node.Entry.Timestamp())
 	}
+}
+
+// Takes the run's next node.
+func (self *harnessOpenActs) take(runId Id, node *HarnessJournalNode) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if node.Entry == nil {
+		self.takeUnreadWithLock(time.Time{})
+		return
+	}
+	self.takeNodeWithLock(runId, node)
+}
+
+func (self *harnessOpenActs) takeNodeWithLock(runId Id, node *HarnessJournalNode) {
+	if message := node.Entry.Message(); message != nil {
+		// a call's id may come again in a later turn, so a result settles what was begun before it
+		if node.untrustedAccounting {
+			return
+		}
+		for _, callId := range harnessResultsIn(message) {
+			self.acts = slices.DeleteFunc(self.acts, func(act *harnessOpenAct) bool {
+				isEnded := act.runId == (Id{}) && act.call != "" && act.call == callId &&
+					act.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+				if isEnded && self.ended != nil {
+					self.ended(act, message)
+				}
+				return isEnded
+			})
+		}
+		return
+	}
+	if !harnessIsActEntry(node.Entry) {
+		return
+	}
+	mark := &harnessActMark{}
+	if node.Untrusted || node.untrustedAccounting || json.Unmarshal(node.Entry.Field("data"), mark) != nil || mark.Run != runId || mark.Act == (Id{}) {
+		self.takeUnreadWithLock(node.Entry.Timestamp())
+		return
+	}
+	self.takeWithLock(mark, node.Entry.Timestamp())
 }
 
 // One mark that doesn't read stands for all of them, the newest.
@@ -167,13 +206,16 @@ func (self *harnessOpenActs) takeWithLock(mark *harnessActMark, at time.Time) {
 	if mark.Device != nil {
 		act.deviceId, act.began = *mark.Device, time.UnixMilli(mark.Millis)
 	}
+	if mark.From != nil {
+		act.runId = *mark.From
+	}
 	switch mark.State {
 	case harnessActBegun:
 		if mark.Settles != nil {
 			self.settleWithLock(*mark.Settles)
 		}
 		act.evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
-		self.acts = append(self.acts, act)
+		self.putWithLock(act)
 	case harnessActUncertain:
 		act.evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN
 		if i := slices.IndexFunc(self.acts, func(begun *harnessOpenAct) bool { return begun.id == mark.Act }); 0 <= i {
@@ -182,25 +224,70 @@ func (self *harnessOpenActs) takeWithLock(mark *harnessActMark, at time.Time) {
 			self.acts = append(self.acts, act)
 		}
 	case harnessActAway:
-		act.evidence, act.began = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY, time.Time{}
-		if mark.From != nil {
-			act.runId = *mark.From
-		}
-		self.acts = append(self.acts, act)
+		act.evidence, act.began, act.after = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY, time.Time{}, mark.After
+		self.putWithLock(act)
+	case harnessActDone:
+		act.evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE
+		self.putWithLock(act)
 	case harnessActSettled:
 		self.settleWithLock(mark.Act)
 	case harnessActMoved:
-		self.movedTo = act.deviceId
+		self.isOver, self.movedTo = true, act.deviceId
+	case harnessActEnded:
+		self.isOver = true
 	default:
 		self.takeUnreadWithLock(at)
 	}
 }
 
-// Adds an act of this process that ended uncertain.
+// Adds an act that this process heard of: one that ended uncertain here, or one of another run.
 func (self *harnessOpenActs) add(act *harnessOpenAct) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.putWithLock(act)
+}
+
+// The newest word on an act stands for it.
+func (self *harnessOpenActs) putWithLock(act *harnessOpenAct) {
+	self.settleWithLock(act.id)
 	self.acts = append(self.acts, act)
+}
+
+func (self *harnessOpenActs) has(id Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.acts, func(act *harnessOpenAct) bool { return act.id == id })
+}
+
+// Whether the run has its last entry.
+func (self *harnessOpenActs) over() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.isOver
+}
+
+// Calls callback each time that something unknown has become known. The answer removes it.
+func (self *harnessOpenActs) addCallback(callback func()) (remove func()) {
+	callbackId := self.callbacks.Add(callback)
+	return sync.OnceFunc(func() { self.callbacks.Remove(callbackId) })
+}
+
+// Counts the times that something unknown has become known.
+func (self *harnessOpenActs) judgedVersion() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.version
+}
+
+func (self *harnessOpenActs) judged() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.version += 1
+	}()
+	for _, callback := range self.callbacks.Get() {
+		callback()
+	}
 }
 
 func (self *harnessOpenActs) settle(id Id) {
@@ -314,6 +401,9 @@ func (self *HarnessRun) actStep(action *SidecarAction, sha256 []byte, call *Harn
 
 // What may already have been done, as it stands before the action is presented.
 func (self *harnessActStep) look() *ApprovalEarlierAct {
+	if self.isJudged() {
+		self.open = nil
+	}
 	for self.open == nil && self.agent != nil {
 		open := self.run.openActs.of(self.kind, self.sha256)
 		if open == nil {
@@ -332,6 +422,16 @@ func (self *harnessActStep) look() *ApprovalEarlierAct {
 		self.open = open
 	}
 	return self.open.earlier(self.sha256)
+}
+
+// Whether the device that the person is asked about was away and no longer is, or is no longer asked about.
+func (self *harnessActStep) isJudged() bool {
+	return self.open != nil && self.open.isAway() && !self.run.openActs.has(self.open.id)
+}
+
+// Whether the act is one that another device did already, to the byte.
+func (self *harnessActStep) isDone() bool {
+	return self.open != nil && self.open.isDone() && bytes.Equal(self.open.sha256, self.sha256)
 }
 
 // Whether the approvals have found out since how an act of uncertain outcome ended, as they do for one that they can look up.
@@ -395,16 +495,21 @@ func (self *harnessActStep) end(ctx context.Context, outcome *SidecarOutcome) {
 func (self *harnessAgent) carryActs(ctx context.Context, acts []*harnessOpenAct) error {
 	step := &harnessActStep{run: self.run, agent: self}
 	for _, act := range acts {
-		// its call is another run's, whose result never comes here, and its approval another run's too
-		carried := &harnessOpenAct{id: act.id, kind: act.kind, sha256: act.sha256, deviceId: act.deviceId, runId: act.runId, began: act.began, evidence: act.evidence}
+		carried := &harnessOpenAct{}
+		*carried = *act
+		// another run's approval answers no retry here
+		carried.approvalId = Id{}
 		if carried.id == (Id{}) {
 			// a mark that doesn't read
 			carried.id = NewId()
 		}
-		mark := &harnessActMark{Act: carried.id, State: harnessActBegun, Kind: uint32(act.kind), Sha256: act.sha256, Device: &carried.deviceId}
+		mark := &harnessActMark{Act: carried.id, State: harnessActBegun, Kind: uint32(act.kind), Sha256: act.sha256, Call: act.call,
+			Device: &carried.deviceId, From: &carried.runId, After: act.after}
 		switch {
 		case act.isAway():
-			mark.State, mark.From = harnessActAway, &carried.runId
+			mark.State = harnessActAway
+		case act.isDone():
+			mark.State = harnessActDone
 		case act.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN:
 			mark.State = harnessActUncertain
 		}
@@ -440,9 +545,8 @@ func sessionOpenActs(view *SessionRunView) *harnessOpenActs {
 	open := &harnessOpenActs{}
 	open.restore(view.RunId, nodes)
 	for _, act := range open.all() {
-		if act.deviceId == (Id{}) {
-			act.deviceId = writerId
-		}
+		// one that it had taken over itself keeps its own run and device
+		act.runId, act.deviceId = cmp.Or(act.runId, view.RunId), cmp.Or(act.deviceId, writerId)
 	}
 	return open
 }
@@ -454,14 +558,11 @@ func (self *Harness) StopAskingAwayActs(ctx context.Context, agentId Id) error {
 	if !ok {
 		return ErrHarnessAgentUnknown
 	}
-	step := &harnessActStep{run: agent.run, agent: agent}
+	ids := []Id{}
 	for _, act := range agent.run.openActs.awayActs() {
-		if _, err := step.write(ctx, &harnessActMark{Act: act.id, State: harnessActSettled}); err != nil {
-			return err
-		}
-		agent.run.openActs.settle(act.id)
+		ids = append(ids, act.id)
 	}
-	return nil
+	return agent.settleActs(ctx, ids...)
 }
 
 // Writes a mark of an act that has ended. The call that asked may be cancelled by now, and the mark is written all the same.

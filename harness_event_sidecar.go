@@ -234,12 +234,23 @@ type HarnessAutoVerdict struct {
 // automatic decision its verdict and the note the run shows.
 type HarnessApprovalResolved struct {
 	ApprovalId Id
-	// ApprovalStatusState's word: approved, denied, cancelled, expired, spent or uncertain.
+	// ApprovalStatusState's word: approved, denied, cancelled, expired, spent or uncertain; or HarnessApprovalAlreadyDone or
+	// HarnessApprovalOutdated.
 	State    string
 	Channels []string
 	// Set where the decision was the device's automatic one alone.
 	Auto *HarnessAutoVerdict
+	// With HarnessApprovalAlreadyDone: which device did the act, and when.
+	Earlier *ApprovalEarlierAct
 }
+
+// What a request is that nobody has decided and that its call waits on no more.
+const (
+	// another device of the person did the act already
+	HarnessApprovalAlreadyDone = "already_done"
+	// the call went on without it, or waits on another request now
+	HarnessApprovalOutdated = "outdated"
+)
 
 // approval_resolved. An automatic decision carries auto and the note, never the person's approval.
 func NewHarnessApprovalResolvedEvent(resolved *HarnessApprovalResolved) *HarnessEvent {
@@ -252,6 +263,9 @@ func NewHarnessApprovalResolvedEvent(resolved *HarnessApprovalResolved) *Harness
 	if resolved.Auto != nil {
 		event.fields.set("auto", resolved.Auto)
 		event.fields.set("note", HarnessAutomaticDecisionNote)
+	}
+	if resolved.Earlier != nil {
+		event.fields.set("earlier", resolved.Earlier.view())
 	}
 	return event
 }

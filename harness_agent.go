@@ -366,6 +366,7 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 	if err != nil {
 		return nil, err
 	}
+	agent.followAway()
 	return agent, nil
 }
 
@@ -1386,6 +1387,12 @@ func (self *harnessAgent) closeAgent() bool {
 	// a closed run is not reopened (harness_reopen.go), and neither is one whose session went on on another device
 	takerId, isMoved := self.lease.loser()
 	if self.lease.open() {
+		if !self.lease.live() {
+			// the claim can't be given up, so the record says that this device is done with the run
+			if err := self.journalEnd(&harnessActMark{State: harnessActEnded}); err != nil {
+				self.harness.log.Warningf("[harness]a closed run got no last entry: %v", err)
+			}
+		}
 		self.harness.openRunClosed(self)
 	} else if isMoved {
 		if err := self.endMoved(takerId); err != nil {

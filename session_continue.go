@@ -328,8 +328,9 @@ type sessionContinueWork struct {
 	isAway bool
 	// whether the run's last entry says that the session went on elsewhere, so that the record holds all that its device did
 	isOver bool
-	// how many nodes the run had when it was read
+	// how many nodes the run had when it was read, and its writer's last seq
 	nodeCount int
+	lastSeq   uint64
 }
 
 // The act a spec asks, continue where it names none.
@@ -786,7 +787,12 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		}
 	}
 	open := sessionOpenActs(view)
-	work.acts, work.isOver = open.all(), open.movedTo != (Id{})
+	work.acts, work.isOver = open.all(), open.over()
+	for _, node := range view.Nodes {
+		if node.WriterSidecarId == writerId {
+			work.lastSeq = max(work.lastSeq, node.Seq)
+		}
+	}
 	if act == SessionContinueActContinue {
 		state, isAway, err := self.liveness(ctx, plan)
 		work.isAway = isAway && !work.isOver
@@ -851,7 +857,7 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 	}
 	defer func() { held.passOn(stands) }()
 	if work.isAway {
-		work.acts = append(work.acts, &harnessOpenAct{id: NewId(), deviceId: plan.WriterSidecarId, runId: plan.RunId,
+		work.acts = append(work.acts, &harnessOpenAct{id: NewId(), deviceId: plan.WriterSidecarId, runId: plan.RunId, after: work.lastSeq,
 			evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY})
 	}
 	adopter, ok := self.harness.journal.(harnessJournalAdopter)
