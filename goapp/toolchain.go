@@ -52,11 +52,13 @@ type ToolchainManifest struct {
 	FormatVersion int    `json:"formatVersion"`
 	GoVersion     string `json:"goVersion"`
 	// the same on every app that builds the same source to the same file
-	Id          string            `json:"id"`
-	WasmTool    ToolchainFile     `json:"wasmTool"`
-	NativeTools []NativeTool      `json:"nativeTools"`
-	Packages    []*LibraryPackage `json:"packages"`
-	Godebugs    []GodebugDefault  `json:"godebugs"`
+	Id          string        `json:"id"`
+	WasmTool    ToolchainFile `json:"wasmTool"`
+	NativeTools []NativeTool  `json:"nativeTools"`
+	// this driver as a program of the web engine, for ur.io
+	BuildTool *ToolchainFile    `json:"buildTool,omitempty"`
+	Packages  []*LibraryPackage `json:"packages"`
+	Godebugs  []GodebugDefault  `json:"godebugs"`
 	// the build tags of the release's experiments
 	ToolTags []string `json:"toolTags"`
 }

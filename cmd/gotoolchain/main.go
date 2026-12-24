@@ -74,8 +74,11 @@ type toolchainManifest struct {
 	Id          string               `json:"id"`
 	WasmTool    manifestFile         `json:"wasmTool"`
 	NativeTools []manifestNativeTool `json:"nativeTools"`
-	Packages    []manifestPackage    `json:"packages"`
-	Godebugs    []manifestGodebug    `json:"godebugs"`
+	// the driver as a program of the web engine, for ur.io, whose own Workers may not link it. Absent where it wasn't asked
+	// for. It isn't in the id: what it asks of the compiler is in each call
+	BuildTool *manifestFile     `json:"buildTool,omitempty"`
+	Packages  []manifestPackage `json:"packages"`
+	Godebugs  []manifestGodebug `json:"godebugs"`
 	// the build tags of the release's experiments for wasip1/wasm
 	ToolTags []string `json:"toolTags"`
 }
@@ -95,6 +98,7 @@ func run(arguments []string) error {
 	outputPath := flags.String("out", "", "an empty or absent folder for the output, or sum's file")
 	nativeTargets := flags.String("native", defaultNativeTargets, "the desktops to build go-tool for, as goos/goarch, separated by commas; empty for none")
 	bridgeDirectory := flags.String("bridge", "", "the folder of the ur package, which Go apps call sidecar with; empty leaves it out")
+	driverDirectory := flags.String("driver", "", "the folder of the driver's program for ur.io; empty leaves it out")
 	toolchainPath := flags.String("toolchain", "", "the folder that build made, for pack")
 	goRoot := flags.String("goroot", "", "the pinned Go release, by default the one that go.mod selects")
 	if err := flags.Parse(arguments[1:]); err != nil {
@@ -136,7 +140,7 @@ func run(arguments []string) error {
 			}
 			return writeTree(absoluteDirectory, copyFiles)
 		}
-		_, err = build(*goRoot, *bridgeDirectory, absoluteDirectory, splitTargets(*nativeTargets), sums)
+		_, err = build(*goRoot, &buildFolders{bridge: *bridgeDirectory, driver: *driverDirectory, output: absoluteDirectory}, splitTargets(*nativeTargets), sums)
 		return err
 	case "sum":
 		temporaryDirectory, err := os.MkdirTemp("", "gotoolchain-sum-")
@@ -144,7 +148,7 @@ func run(arguments []string) error {
 			return err
 		}
 		defer os.RemoveAll(temporaryDirectory)
-		nameHashes, err := build(*goRoot, "", filepath.Join(temporaryDirectory, "out"), nil, nil)
+		nameHashes, err := build(*goRoot, &buildFolders{output: filepath.Join(temporaryDirectory, "out")}, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -222,9 +226,17 @@ func compareSums(sums map[string]string, nameHashes map[string]string) error {
 	return errors.Join(differences...)
 }
 
-// Builds everything into outputDirectory and returns the hashes for toolchain.sum. With sums it stops at the first stage
+type buildFolders struct {
+	// sidecar's own two, each empty to leave it out
+	bridge string
+	driver string
+	output string
+}
+
+// Builds everything into the output folder and returns the hashes for toolchain.sum. With sums it stops at the first stage
 // that gives something else than they say; without, it is making them.
-func build(goRoot string, bridgeDirectory string, outputDirectory string, nativeTargets []string, sums map[string]string) (map[string]string, error) {
+func build(goRoot string, folders *buildFolders, nativeTargets []string, sums map[string]string) (map[string]string, error) {
+	outputDirectory := folders.output
 	copyFiles, nameHashes, err := makeCopy(goRoot)
 	if err != nil {
 		return nil, err
@@ -276,12 +288,19 @@ func build(goRoot string, bridgeDirectory string, outputDirectory string, native
 	}
 	// the standard library alone has a committed hash: the bridge's package changes with sidecar's own source
 	nameHashes["library"] = hashPackages(manifest.Packages)
-	if bridgeDirectory != "" {
-		bridge, err := buildBridge(goRoot, overlayPath, bridgeDirectory, workDirectory, outputDirectory, manifest.Packages)
+	if folders.bridge != "" {
+		bridge, err := buildBridge(goRoot, overlayPath, folders.bridge, workDirectory, outputDirectory, manifest.Packages)
 		if err != nil {
 			return nil, err
 		}
 		manifest.Packages = append(manifest.Packages, bridge)
+	}
+	if folders.driver != "" {
+		driver, err := buildDriver(goRoot, overlayPath, folders.driver, outputDirectory)
+		if err != nil {
+			return nil, err
+		}
+		manifest.BuildTool = &driver
 	}
 	manifest.Id = hashBytes([]byte(manifest.WasmTool.Sha256 + "  " + hashPackages(manifest.Packages) + "\n"))
 	if manifest.Godebugs, err = readGodebugs(os.DirFS(filepath.Join(goRoot, "src"))); err != nil {
@@ -329,6 +348,23 @@ func buildTool(goRoot string, copyDirectory string, goos string, goarch string, 
 	// compiler_bootstrap is the tag Go builds this same copy with: the tools report nothing to Go's telemetry
 	command := goCommand(goRoot, copyDirectory, goos, goarch, "build", "-trimpath", "-buildvcs=false", "-tags=compiler_bootstrap",
 		"-ldflags=-s -w -buildid=", "-o", outputPath, ".")
+	if err := command.Run(); err != nil {
+		return manifestFile{}, commandError(command, err)
+	}
+	content, err := os.ReadFile(outputPath)
+	if err != nil {
+		return manifestFile{}, err
+	}
+	return manifestFile{File: file, Sha256: hashBytes(content), Size: int64(len(content))}, nil
+}
+
+// Builds the driver's program for ur.io as Go apps are built: for wasip1 with the runtime we ship, which gives the web
+// engine back while it waits. It is a package of the repository that this is run in.
+func buildDriver(goRoot string, overlayPath string, driverDirectory string, outputDirectory string) (manifestFile, error) {
+	const file = "go-build.wasm"
+	outputPath := filepath.Join(outputDirectory, file)
+	command := goCommand(goRoot, driverDirectory, "wasip1", "wasm", "build", "-trimpath", "-buildvcs=false", "-overlay", overlayPath,
+		"-buildmode=c-shared", "-ldflags=-s -w -buildid=", "-o", outputPath, ".")
 	if err := command.Run(); err != nil {
 		return manifestFile{}, commandError(command, err)
 	}
