@@ -189,13 +189,13 @@ func (self *Harness) workspaceUnsaved(ctx context.Context, hostPath string) bool
 	settings := threadSettingsOr(self.settings.Threads)
 	ctx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
 	defer cancel()
-	repositories, err := ThreadFindRepositories(ctx, hostPath, settings.FolderDepth, settings.Scan)
+	repositories, err := threadFolderRepositories(ctx, hostPath)
 	if err != nil {
 		return true
 	}
 	return slices.ContainsFunc(repositories, func(repository string) bool {
 		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Settings: settings})
-		return err != nil || scan.Unverified != nil || slices.ContainsFunc(scan.Findings, func(finding *Thread) bool {
+		return err != nil || scan.Unverified != nil || 0 < scan.AloneCount || slices.ContainsFunc(scan.Findings, func(finding *Thread) bool {
 			// a branch that is pushed and not merged is saved
 			return finding.Unverified || finding.What != ThreadWhatUnmerged && finding.What != ThreadWhatPullRequest
 		})

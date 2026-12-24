@@ -16,7 +16,7 @@ func TestHarnessWriterReturnsOutsideBranch(t *testing.T) {
 	if text, details := world.git("clone", "git@code.example:acme/app.git"); details.ExitCode != 0 {
 		t.Fatal(text)
 	}
-	person.world.server.noted()
+	person.world.server.forget()
 	child := newGitTestToolWorld(t, nil)
 	child.tool.hosts, child.tool.personOf = person, testGitPerson
 	harness := &Harness{gitStoreOf: func(remote string) string {

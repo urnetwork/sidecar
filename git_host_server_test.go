@@ -140,6 +140,13 @@ func (self *testGitHostServer) noted() []string {
 	return slices.Clone(self.events)
 }
 
+// Leaves out of noted what it holds so far.
+func (self *testGitHostServer) forget() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.events = nil
+}
+
 // Ends every connection made so far.
 func (self *testGitHostServer) hangUp() {
 	self.stateLock.Lock()
@@ -248,7 +255,7 @@ func (self *testGitHostServer) serveSession(channel ssh.Channel, requests <-chan
 		command.Env = []string{"HOME=" + self.root, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "LC_ALL=C", "PATH=" + os.Getenv("PATH")}
 		command.Env = append(command.Env, environment...)
 		command.Stdout, command.Stderr = channel, channel.Stderr()
-		if self.onAnswer != nil {
+		if self.onAnswer != nil && program == string(gitHostReceivePack) {
 			command.Stdout = &testGitHostAnswerWriter{writer: channel, onAnswer: self.onAnswer}
 		}
 		stdin, err := command.StdinPipe()

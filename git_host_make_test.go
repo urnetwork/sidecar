@@ -207,7 +207,7 @@ func TestGitHostPrepareHoldsTheApproval(t *testing.T) {
 	}
 	gitStock(t, filepath.Join(device.root, "work"), "reset", "-q", "--hard", "HEAD~1")
 	// the host has some of it by now, on another branch: the card's count is another one
-	gitStock(t, device.hosted(), "fetch", "-q", filepath.Join(device.root, "work"), "main~3:refs/heads/side")
+	gitStock(t, filepath.Join(device.root, "work"), "push", "-q", device.hosted(), "main~3:refs/heads/side")
 	if err := device.send("work", push, ref); !errors.Is(err, ErrGitHostPushDiffers) {
 		t.Errorf("the host changed: %v", err)
 	}
