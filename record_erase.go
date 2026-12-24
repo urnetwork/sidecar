@@ -740,6 +740,28 @@ func (self *RecordEraser) tend(ctx context.Context) {
 	}
 }
 
+// The redactions' erasures of logId this device began and did not finish, by their journals, so whatever process or pass
+// began them: those whose ERASEs are not all made, as Erase goes on with them. This device's reader counts their entries as
+// erased.
+func (self *RecordEraser) redactionsBegun(logId Id) ([]*RecordEraseArgs, error) {
+	self.record.eraseLock.Lock()
+	defer self.record.eraseLock.Unlock()
+	journals, err := self.readJournals()
+	if err != nil {
+		return nil, err
+	}
+	unmade := []*RecordEraseArgs{}
+	for _, journal := range journals {
+		if journal.LogId != logId || RecordErasureReason(journal.Reason) != RecordErasureReasonRedaction || journal.Step != recordEraseStepPlanned {
+			continue
+		}
+		unmade = append(unmade, &RecordEraseArgs{
+			LogId: logId, EntryIds: journal.EntryIds, Reason: RecordErasureReasonRedaction, ErasureId: &journal.ErasureId, Source: RecordSource(journal.Source),
+		})
+	}
+	return unmade, nil
+}
+
 // Goes on with each journaled erasure whose next try has come.
 func (self *RecordEraser) resumeDue(ctx context.Context) error {
 	self.record.eraseLock.Lock()
