@@ -13,7 +13,13 @@ import (
 func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
 	state := &SidecarStorageState{}
 	fields := reflect.ValueOf(state).Elem()
+	filled := 0
 	for i := range fields.NumField() {
+		if fields.Type().Field(i).Name == "ModeUnknown" {
+			// told by an empty mode, below
+			continue
+		}
+		filled += 1
 		switch field := fields.Field(i).Addr().Interface().(type) {
 		case *string:
 			*field = "synthetic"
@@ -33,12 +39,15 @@ func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
 		}
 	}
 	wire := reflect.ValueOf(NewDaemonStorageState(state)).Elem()
-	if wire.NumField() != fields.NumField() {
-		t.Errorf("the wire has %d fields, the state %d", wire.NumField(), fields.NumField())
+	if wire.NumField() != filled {
+		t.Errorf("the wire has %d fields, the state %d", wire.NumField(), filled)
 	}
 	for i := range wire.NumField() {
 		if wire.Field(i).IsZero() {
 			t.Errorf("%s is empty on the wire", wire.Type().Field(i).Name)
 		}
+	}
+	if unknown := NewDaemonStorageState(&SidecarStorageState{Mode: "hosted", ModeUnknown: true}); unknown.Mode != "" {
+		t.Errorf("a plan that isn't known crosses the wire as %q", unknown.Mode)
 	}
 }

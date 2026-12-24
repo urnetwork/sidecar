@@ -113,6 +113,9 @@ func TestCalendarApproveTargetChanged(t *testing.T) {
 		!slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) || !strings.Contains(item.Render.Text(), "the calendar link changed") {
 		t.Fatalf("the item after the change: %+v, %v", item.Calendar, item.Decisions)
 	}
+	if reasons := item.Render.Page().Reasons; len(reasons) != 1 || reasons[0].Id != ApprovalNoteCalendarLinkChanged || item.Calendar.Reason != reasons[0] {
+		t.Errorf("the page's reasons: %v", approvalNoteTexts(reasons))
+	}
 	err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil)
 	if !errors.Is(err, ErrApprovalCalendarLinkChanged) || !errors.Is(err, ErrApprovalUnshown) {
 		t.Fatalf("an approval after the change: %v", err)
@@ -138,7 +141,7 @@ func TestCalendarApproveLinkGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := world.item(request.ApprovalId())
-	if item.Calendar.Changed != calendarApproveLinkGone || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
+	if item.Calendar.Changed != calendarApproveLinkGone || item.Calendar.Reason.Id != ApprovalNoteCalendarLinkGone || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
 		t.Fatalf("the item: %+v, %v", item.Calendar, item.Decisions)
 	}
 	approve := &SidecarRequestDecision{Decision: SidecarDecisionApprove}
@@ -259,9 +262,13 @@ func TestCalendarApproveRenderEscapes(t *testing.T) {
 			t.Errorf("the render prints %q unescaped", hidden)
 		}
 	}
-	if !strings.Contains(text, `calendar_events[0].card: event 0, its switch on: add "Pay\u{202E}emit\u{200B}\u{0007}"`) ||
+	if !strings.Contains(text, `calendar_events[1].card: event 1, its switch on: add "Pay\u{202E}emit\u{200B}\u{0007}"`) ||
 		!strings.Contains(text, "attendees anna@xn--bcher-kva.example") {
 		t.Errorf("the render:\n%s", text)
+	}
+	// a person reads and types events counted from 1 (§15.1), so nothing in the text counts them from 0
+	if strings.Contains(text, "event 0") || strings.Contains(text, "calendar_events[0]") || !strings.Contains(text, "calendar_events[1].title: ") {
+		t.Errorf("the render counts its events from 0:\n%s", text)
 	}
 	if strings.Contains(text, approvalComputeCalendarCardsWithheld) || item.Render.Unshown {
 		t.Errorf("the card still withholds:\n%s", text)
@@ -322,11 +329,11 @@ func TestCalendarApproveCitedSource(t *testing.T) {
 	if strings.Contains(flags(cards[0]), "not in the message") {
 		t.Errorf("an event its message holds: %v", cards[0].Flags)
 	}
-	if !strings.Contains(flags(cards[1]), "event 1's title is not in the message the agent cites") ||
-		!strings.Contains(flags(cards[1]), "event 1's location holds a link that is not in the message the agent cites") {
+	if !strings.Contains(flags(cards[1]), "event 2's title is not in the message the agent cites") ||
+		!strings.Contains(flags(cards[1]), "event 2's location holds a link that is not in the message the agent cites") {
 		t.Errorf("an event its message does not hold: %v", cards[1].Flags)
 	}
-	if !strings.Contains(flags(cards[2]), "event 2 cites a message this device could not read") || cards[2].SourceSender != "" {
+	if !strings.Contains(flags(cards[2]), "event 3 cites a message this device could not read") || cards[2].SourceSender != "" {
 		t.Errorf("a message not read: %+v", cards[2])
 	}
 	if strings.Contains(flags(cards[3]), "message") {
@@ -511,7 +518,7 @@ func TestCalendarApproveDescriptionWhole(t *testing.T) {
 	}
 	var section *ApprovalComputeSection
 	for _, each := range item.Render.Compute.Sections {
-		if each.Name == "calendar_events[0].description" {
+		if each.Name == "calendar_events[1].description" {
 			section = each
 		}
 	}

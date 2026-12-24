@@ -26,9 +26,12 @@ import (
 // Where a network's content lives, as this device sees it (owner decision 816), which §18.5's Storage().Status() also
 // answers. Exactly §5.4's.
 type SidecarStorageState struct {
-	// hosted (Pro, Team); network: a store indexer holds the network store; island: Community with no store indexer,
-	// this device holding its own.
+	// hosted (a compute plan, Team); network: a store indexer holds the network store; island: Community or Pro with no
+	// store indexer, this device holding its own.
 	Mode string
+	// The plan isn't known yet: api has answered nothing here and no earlier mode is kept. Mode is hosted then, as the
+	// device's rules read it, and nobody is shown that (ShownMode).
+	ModeUnknown bool
 	// network: the store indexer's config device name; island: this device's; hosted: "".
 	Holder string
 	// The holder's sidecar_id; nil when hosted.
@@ -145,6 +148,15 @@ func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState)
 	return left == right
 }
 
+// The mode as a page or a command shows it: "" while the plan isn't known, or a free network would read that it has a hosted
+// copy.
+func (self *SidecarStorageState) ShownMode() string {
+	if self.ModeUnknown {
+		return ""
+	}
+	return self.Mode
+}
+
 // Whether two states read the same.
 func storageStatesEqual(a *SidecarStorageState, b *SidecarStorageState) bool {
 	return a != nil && b != nil && a.Queued == b.Queued && storageStatesEqualButQueued(a, b)
@@ -233,7 +245,10 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 
 // The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps.
 func (self *Sidecar) storageBaseState() *SidecarStorageState {
-	mode, holderId, holderName := self.storageModeAndHolder()
+	mode, holderId, holderName := self.knownStorageModeAndHolder()
+	if mode == "" {
+		return &SidecarStorageState{Mode: string(StorageModeHosted), ModeUnknown: true}
+	}
 	state := &SidecarStorageState{Mode: string(mode)}
 	if mode == StorageModeHosted {
 		return state

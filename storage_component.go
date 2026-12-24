@@ -384,10 +384,18 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		Clock:            self.sidecar.clock,
 		Limits:           self.sidecar,
 		verifyPairedJoin: self.sidecar.verifyStoragePairedJoin,
+		HolderId: func() Id {
+			identity := self.sidecar.currentIdentity()
+			if identity == nil {
+				return Id{}
+			}
+			return identity.SidecarId
+		},
 		NetworkStore: func(state *ConfigState) bool {
 			return network
 		},
-		Log: self.sidecar.log,
+		ClientsGone: self.sidecar.sidecarClientsGone,
+		Log:         self.sidecar.log,
 	})
 	if err != nil {
 		return err

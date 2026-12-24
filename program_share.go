@@ -29,7 +29,7 @@
 //
 // A person may select projected history and an accepted editor proposal. The exact archive's digest,
 // counts and masked goal bind kind 28. Only a release of that review records its disclosure. The
-// share's audience is the network's policy. Rendering is bounded by the staging and piece limits.
+// share's audience is the network's members (programShareAudience). Rendering is bounded by the staging and piece limits.
 //
 // Safe for concurrent use.
 
@@ -134,8 +134,7 @@ type ProgramShareReview struct {
 	// Random; it acts on this sheet alone, until Expires.
 	ReviewId  string `json:"review_id"`
 	ProgramId Id     `json:"program_id"`
-	// The name and description as the file carries them, after the scans: the description is open to anyone with the
-	// link.
+	// The name and description as the file carries them, after the scans: both are open to anyone with the link.
 	Name        string                    `json:"name"`
 	Description string                    `json:"description"`
 	Agents      []ProgramExportSheetAgent `json:"agents"`
@@ -148,7 +147,9 @@ type ProgramShareReview struct {
 	// By rule, the most first.
 	Removed      []ProgramExportRemoved `json:"removed"`
 	RemovedCount int                    `json:"removed_count"`
-	// anyone (any URnetwork account signs in to the graph and the file) or team (the team's members alone).
+	// Who signs in to the graph and the file: anyone (any URnetwork account) or team (the network's members alone).
+	// Anyone with the link sees the page's first part: the name, the description, the agent count, when it was shared
+	// and the network's name.
 	Audience string `json:"audience"`
 	Link     string `json:"link"`
 	ShareId  string `json:"share_id"`
@@ -506,13 +507,9 @@ func (self *ProgramShares) fileMaxByteCount() int64 {
 	return min(most, self.program.CompressedMaxByteCount)
 }
 
-// The audience the share asks under mode: team under the team's team setting, else anyone (see the file header).
-func programShareAudienceUnder(mode protocol.ProgramsShareMode) uint32 {
-	if ProgramsShareModeOf(mode) == protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM {
-		return ProgramShareAudienceTeam
-	}
-	return ProgramShareAudienceAnyone
-}
+// The audience every share asks and is served under: the network's members. Kind 60 names no audience of its own yet, so
+// the sheet, the card and the page all take it from here, and none says more than the page does.
+const programShareAudience = ProgramShareAudienceTeam
 
 // The policy as Review and the effect read it: off and unread refuse.
 func (self *ProgramShares) allowed() (protocol.ProgramsShareMode, error) {
@@ -545,11 +542,11 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 	if self.tagged() {
 		return nil, ErrProgramTaggedSidecar
 	}
-	mode, err := self.allowed()
-	if err != nil {
+	if _, err := self.allowed(); err != nil {
 		return nil, err
 	}
 	var source *ProgramShareSource
+	var err error
 	if advanced {
 		source, err = self.reviewed(ctx, args)
 	} else {
@@ -593,7 +590,7 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 			{Category: "edges", Count: uint32(len(program.Edges))},
 			{Category: "inputs", Count: uint32(len(program.Inputs))},
 		},
-		Removed: uint32(removed), Audience: programShareAudienceUnder(mode), Link: link.String(), ShareId: shareId,
+		Removed: uint32(removed), Audience: programShareAudience, Link: link.String(), ShareId: shareId,
 		AgentxSha256: ProgramSha256(measure.hash.Sum(nil)),
 	}
 	if archive := source.archive; archive != nil {

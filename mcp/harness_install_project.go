@@ -275,6 +275,7 @@ func (self *harnessInstallProject) directoryForWrite(path string) (*os.Root, err
 	if err := parent.Mkdir(name, 0o755); err != nil {
 		return nil, err
 	}
+	harnessInstallStep(path)
 	info, err := parent.Lstat(name)
 	if err != nil || !info.IsDir() {
 		return nil, harnessConfigError("a project directory changed during install")

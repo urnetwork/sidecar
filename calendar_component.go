@@ -685,7 +685,7 @@ func (self *CalendarComponent) send(ctx context.Context, ledger *ApprovalLedger,
 	state, code := calendarDispatchResult(writeErr)
 	if state == CalendarReceiptSending {
 		if self.log.V(1).Enabled() {
-			self.log.Infof("[calendar]event %d of a write left sending: %s", index, code)
+			self.log.Infof("[calendar]event %d of a write left sending: %s", calendarEventNumber(index), code)
 		}
 		return sending, false, nil
 	}

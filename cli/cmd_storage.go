@@ -237,10 +237,10 @@ func urStorageHolderText(state *sidecar.DaemonStorageState) string {
 }
 
 // The owner's words for where a Community network's data lives (§18.5's fixed "where"; DESIGN-UI.md's ST3; owner
-// decision 816's answer 16), and Pro's and Team's one line (ST3).
+// decision 816's answer 16), and the one line of a compute plan and of Team (ST3).
 const (
 	urStorageWhereCommunity = "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on."
-	urStorageWhereHosted    = "Pro and Team keep a hosted copy of your storage, encrypted so only your devices can read it."
+	urStorageWhereHosted    = "Compute plans and Team keep a hosted copy of your storage, encrypted so only your devices can read it."
 )
 
 // Where the data lives: the owner's sentence for the mode, then, on Community, which device holds the store, as the
@@ -272,13 +272,21 @@ func urStorageMovingText(state *sidecar.DaemonStorageState) string {
 	return "Your storage is moving. Try again in a moment."
 }
 
+// The mode, or that it isn't known: api hasn't told the plan yet.
+func urStorageModeText(state *sidecar.DaemonStorageState) string {
+	if state.Mode == "" {
+		return "not known yet"
+	}
+	return state.Mode
+}
+
 // What ur storage status prints.
 func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state == nil {
 		return []string{"the daemon answered no storage state"}
 	}
-	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
-	if state.Mode == "hosted" {
+	lines := append(urStorageWhereLines(state), "mode:       "+urStorageModeText(state))
+	if state.Mode == "hosted" || state.Mode == "" {
 		return lines
 	}
 	holder := urStorageHolderText(state)

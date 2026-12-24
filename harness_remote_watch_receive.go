@@ -70,7 +70,12 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 			}
 			continue
 		}
-		view.open(row.Id, seq)
+		if opts.Level == "status" {
+			view.open(row.Id, seq)
+		} else {
+			// asked after seq was read: what is raised since comes as an event
+			seq = view.beginNow(row.Id, seq, self.harness.ui.waitingRelayed(row.Run))
+		}
 		next[row.Id], started.Starts[name] = seq, seq
 	}
 	if len(opts.Agents) > 0 && len(opts.Agents) != len(next) {
@@ -124,6 +129,31 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 	}
 	go self.tail(life, view, next, backlogs, attached)
 	return nil
+}
+
+// The dialogs of the run that wait on the person and may cross to another device. One that was answered waits no more, also
+// before its asker has said so.
+func (self *HarnessUiBroker) waitingRelayed(runId Id) []*HarnessUiRequest {
+	if self == nil {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	requests := []*HarnessUiRequest{}
+	for _, pending := range self.idPendings {
+		if pending.runId != runId {
+			continue
+		}
+		select {
+		case <-pending.done:
+			continue
+		default:
+		}
+		if request := harnessRelayedDialog(pending.request); request != nil {
+			requests = append(requests, request)
+		}
+	}
+	return requests
 }
 
 // A gap is a failed subscription, never silently resumed at newer data.

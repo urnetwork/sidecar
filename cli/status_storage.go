@@ -27,8 +27,8 @@ func printUrStatusStorage(ctx context.Context, cli *urCli) {
 
 // The line for state.
 func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
-	line := "storage:    " + state.Mode
-	if state.Mode != "hosted" {
+	line := "storage:    " + urStorageModeText(state)
+	if state.Mode != "hosted" && state.Mode != "" {
 		line += " on " + urStorageHolderText(state)
 		if state.Full {
 			line += ", full"

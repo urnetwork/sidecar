@@ -226,7 +226,12 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	if self.lifecycleState() == SidecarStateLocked {
-		self.leaveForUnenrolled("")
+		if self.isResuming() {
+			// back from the idle time's lock: nobody sees it unenrolled on the way
+			self.publishPausedEnrollment(identity.Generation)
+		} else {
+			self.leaveForUnenrolled("")
+		}
 	}
 	self.startGeneration(&sidecarGenerationArgs{
 		identity:            identity.clone(),

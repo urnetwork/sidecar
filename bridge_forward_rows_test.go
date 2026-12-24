@@ -78,7 +78,7 @@ func testRowsFixture(t testing.TB, deviceCount int) *bridge.ProjectionRows {
 			IdentityKeySha256: testSigningKeyHash(identityKey),
 			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          testRowsFixtureId("member", memberIndex),
-			AdmittedTimeMs:    int64(1_800_000_000_000 + i),
+			AdmittedTimeMs:    int64(1_800_000_000_000) + int64(i),
 			Confirmations:     []*bridge.ConfirmationRow{{Signer: owner, At: at}},
 		}
 		if i == 0 {

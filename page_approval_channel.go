@@ -36,16 +36,19 @@ func DefaultPageApprovalSettings() *PageApprovalSettings {
 // A card is the information presented to the person before a decision. It has
 // display fields and a confirmation digest, but no stored statement or credential.
 type PageApprovalItem struct {
-	Id           string               `json:"approval_id"`
-	Kind         string               `json:"kind"`
-	SidecarId    string               `json:"sidecar_id,omitempty"`
-	MemberId     string               `json:"member_id,omitempty"`
-	RaisedMillis int64                `json:"raised_millis,omitempty"`
-	Position     string               `json:"position,omitempty"`
-	SafetyNumber string               `json:"safety_number,omitempty"`
-	Action       string               `json:"action,omitempty"`
-	Channel      string               `json:"channel,omitempty"`
-	Text         string               `json:"text,omitempty"`
+	Id           string        `json:"approval_id"`
+	Kind         string        `json:"kind"`
+	SidecarId    string        `json:"sidecar_id,omitempty"`
+	MemberId     string        `json:"member_id,omitempty"`
+	RaisedMillis int64         `json:"raised_millis,omitempty"`
+	Position     string        `json:"position,omitempty"`
+	SafetyNumber string        `json:"safety_number,omitempty"`
+	Action       string        `json:"action,omitempty"`
+	Channel      string        `json:"channel,omitempty"`
+	Text         string        `json:"text,omitempty"`
+	Page         *ApprovalPage `json:"page,omitempty"`
+	// Page and Calendar say all that Text does, with words in this build: the card draws no Text.
+	Worded       bool                 `json:"worded,omitempty"`
 	Decisions    []string             `json:"decisions"`
 	Confirmation string               `json:"confirmation"`
 	Calendar     *CalendarActionCards `json:"calendar,omitempty"`
@@ -208,9 +211,13 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		}
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
 			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
-			Text: item.Render.Text(), Decisions: slices.Clone(item.Decisions),
+			Text: item.Render.Text(), Page: item.Render.Page(), Decisions: slices.Clone(item.Decisions),
 			Calendar: item.Calendar,
 			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}}
+		view.Worded = view.Page.Worded(view.Calendar)
+		if !item.RaisedAt.IsZero() {
+			view.RaisedMillis = item.RaisedAt.UnixMilli()
+		}
 		switch item.Channel {
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
 			// another sidecar's request for this member, signed by this device's identity
