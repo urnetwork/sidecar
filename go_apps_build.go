@@ -39,8 +39,10 @@ type GoAppBuild struct {
 	Phase      string `json:"phase,omitempty"`
 	DoneCount  int64  `json:"done_count,omitempty"`
 	TotalCount int64  `json:"total_count,omitempty"`
-	// what the first build here brings before it starts
-	ToolsByteCount int64         `json:"tools_byte_count,omitempty"`
+	// what the first build here brings before it starts, below zero while that isn't known
+	ToolsByteCount int64 `json:"tools_byte_count,omitempty"`
+	// why nothing can be built on this device, GoAppCannotBuildEngine or GoAppCannotBuildTools
+	CannotBuild    string        `json:"cannot_build,omitempty"`
 	Faults         []*GoAppFault `json:"faults,omitempty"`
 	MissingModules []string      `json:"missing_modules,omitempty"`
 	ErrorText      string        `json:"error_text,omitempty"`
@@ -273,20 +275,25 @@ func (self *GoApps) build(ctx context.Context, builder GoAppBuilder, record *goA
 }
 
 // Writes the file and what the build changed beside the source, each on the version that was read, and then the Go
-// app's own file, which makes it the one to run.
+// app's own file, which makes it the one to run. In a git repository what the build changed, go.mod and go.sum, is
+// committed, and the file goes to the person's vault.
 func (self *GoApps) keepBuilt(ctx context.Context, record *goAppRecord, source *goAppSource, built *GoAppBuilt, agent *GoAppAgentRun) error {
 	repo := self.network().evsRepo(record.RepoId)
 	if repo == nil {
 		return ErrGoAppUnavailable
 	}
-	args := func(name string, content []byte, version string) *EvsWriteArgs {
-		write := &EvsWriteArgs{Path: strings.Trim(record.Folder+"/"+name, "/"), Content: bytes.NewReader(content), Size: int64(len(content))}
+	args := func(filePath string, version string) *EvsWriteArgs {
+		write := &EvsWriteArgs{Path: filePath}
 		goAppEvsBase(write, version)
 		if agent != nil {
 			agentId := agent.Run.AgentId()
 			write.AgentId, write.Tainted, write.LimitedUse = &agentId, agent.Run.Tainted(), agent.Run.LimitedUse()
 		}
 		return write
+	}
+	label := ""
+	if agent != nil {
+		label = agent.Name
 	}
 	files := []*GoAppSourceFile{}
 	for _, file := range source.files {
@@ -304,8 +311,10 @@ func (self *GoApps) keepBuilt(ctx context.Context, record *goAppRecord, source *
 		if at < 0 {
 			files = append(files, &GoAppSourceFile{Path: name})
 			at = len(files) - 1
+		} else if files[at].Sha256 == goAppSha256(content) {
+			continue
 		}
-		result, err := repo.Write(ctx, args(name, content, files[at].Version))
+		result, err := writeGoAppEvsFile(ctx, repo, args(strings.Trim(record.Folder+"/"+name, "/"), files[at].Version), content, name+", as the build of "+record.Name+" changed it", label)
 		if err != nil {
 			return err
 		}
@@ -313,19 +322,36 @@ func (self *GoApps) keepBuilt(ctx context.Context, record *goAppRecord, source *
 	}
 	slices.SortFunc(files, func(a *GoAppSourceFile, b *GoAppSourceFile) int { return strings.Compare(a.Path, b.Path) })
 
-	filePath := strings.Trim(record.Folder+"/"+record.fileName(), "/")
-	version := ""
-	if info, err := repo.ReadQueued(ctx, &EvsReadArgs{Path: filePath, NoWait: true}, discardWriter{}); err == nil {
-		version = goAppEvsVersion(info)
-	} else if !errors.Is(err, ErrEvsPathAbsent) {
-		return err
+	write := func(repo goAppEvsRepo, filePath string) (*EvsWriteResult, error) {
+		version := ""
+		if info, err := repo.ReadQueued(ctx, &EvsReadArgs{Path: filePath, NoWait: true}, discardWriter{}); err == nil {
+			version = goAppEvsVersion(info)
+		} else if !errors.Is(err, ErrEvsPathAbsent) {
+			return nil, err
+		}
+		file := args(filePath, version)
+		file.Content, file.Size = bytes.NewReader(built.File), int64(len(built.File))
+		return repo.Write(ctx, file)
 	}
-	result, err := repo.Write(ctx, args(record.fileName(), built.File, version))
+	filePath, inVault := strings.Trim(record.Folder+"/"+record.fileName(), "/"), record.File != nil && record.File.InVault
+	result, err := (*EvsWriteResult)(nil), ErrEvsGitRef
+	if !inVault {
+		result, err = write(repo, filePath)
+	}
+	if errors.Is(err, ErrEvsGitRef) {
+		// a folder that was a git repository at the last build is one for good
+		filePath, inVault = goAppBuiltPath(record.Key), true
+		vault, vaultErr := self.network().vaultRepo()
+		if vaultErr != nil {
+			return vaultErr
+		}
+		result, err = write(vault, filePath)
+	}
 	if err != nil {
 		return err
 	}
 	file := &GoAppFile{Sha256: goAppSha256(built.File), ByteCount: int64(len(built.File)), GoVersion: built.GoVersion, BuiltAtMillis: self.parts.clock.Now().UnixMilli(),
-		Path: filePath, Version: goAppEvsWritten(result), Source: files, Areas: []string{}}
+		Path: filePath, InVault: inVault, Version: goAppEvsWritten(result), Source: files, Areas: []string{}}
 	for _, module := range built.Modules {
 		if area, ok := strings.CutPrefix(module, goAppModulePrefix); ok && area != "rt" && !slices.Contains(file.Areas, area) {
 			file.Areas = append(file.Areas, area)
@@ -422,6 +448,9 @@ func (self *GoApps) buildOf(key string) *GoAppBuild {
 		*shown = building.shown
 	} else if self.host.Builder != nil {
 		_, shown.ToolsByteCount = self.host.Builder.GoAppToolchain()
+	}
+	if limit, ok := self.host.Builder.(GoAppBuilderLimit); ok && shown.Phase == "" {
+		shown.CannotBuild = limit.GoAppCannotBuild()
 	}
 	return shown
 }

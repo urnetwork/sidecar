@@ -1,7 +1,9 @@
+//go:build ((darwin && (!ios || macos)) || (linux && !android) || windows) && !ios_extension && !sidecar_http && !sidecar_page
+
 // What runs a Go app's file on a desktop and on a cloud computer: wazero, compiled to the computer's own code
-// (DESIGN-COMPUTE.md §58.2, §58.4; CO-194). It lives in the cli's module and ur alone links it. A phone and ur.io run the
-// same file in the browser engine that the device has, and a build of this package for one of them fails by itself
-// (phone.go).
+// (DESIGN-COMPUTE.md §58.2, §58.4; CO-194), for ur and for a desktop app that runs the sidecar in its own process. A phone
+// and ur.io run the same file in the browser engine that the device has. For them, and for a network extension, this
+// package has no file at all, so a build that names it fails; check holds the same for what they link.
 //
 // The file and its host talk by the contract that every engine of the apps keeps (version 1, §58.5):
 //
@@ -27,6 +29,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -76,6 +79,8 @@ type Engine struct {
 	settings  *Settings
 	directory string
 	cache     wazero.CompilationCache
+	// the files that are being compiled, which can outlast their runs
+	compiles sync.WaitGroup
 }
 
 var _ sidecar.GoAppEngine = (*Engine)(nil)
@@ -100,8 +105,10 @@ func New(directory string, settings *Settings) (*Engine, error) {
 	return &Engine{settings: settings, directory: directory, cache: cache}, nil
 }
 
-// Forgets what every run compiled in this process. After the last run.
+// Forgets what every run compiled in this process. After the last run; it waits for a file that is still being compiled
+// for a run that was stopped, since wazero would add it to a cache that is gone.
 func (self *Engine) Close(ctx context.Context) error {
+	self.compiles.Wait()
 	return self.cache.Close(ctx)
 }
 
@@ -129,7 +136,9 @@ func (self *Engine) RunGoApp(ctx context.Context, run *sidecar.GoAppEngineRun) (
 		err  error
 	}
 	compiled := make(chan *compiling, 1)
+	self.compiles.Add(1)
 	go func() {
+		defer self.compiles.Done()
 		file, err := host.CompileModule(experimental.WithCompilationWorkers(context.WithoutCancel(ctx), self.settings.CompileWorkerCount), run.File)
 		compiled <- &compiling{file: file, err: err}
 	}()

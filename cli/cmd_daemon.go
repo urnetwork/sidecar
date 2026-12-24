@@ -1266,6 +1266,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// its label from api's GET /sidecar/label into the same table at each generation, under the user root, so
 			// `.ur` and git remotes name it from M2 (daemon_labels.go)
 			startUrNetworkLabels(running, nil, log)
+			// the person's Go apps, which run here from now on (daemon_go_apps.go)
+			startUrGoApps(running, stateDirectory, log)
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {

@@ -1,3 +1,5 @@
+//go:build ((darwin && (!ios || macos)) || (linux && !android) || windows) && !ios_extension && !sidecar_http && !sidecar_page
+
 package goappengine
 
 import (
@@ -6,6 +8,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -478,21 +481,65 @@ func TestMemoryFilesCountWhatTheyHold(t *testing.T) {
 	}
 }
 
-// Whoever builds this package for a phone or for a page gets an error that says why: phone.go is part of each such build,
-// and no build has it that compiles.
-func TestNoPhoneBuildsThis(t *testing.T) {
-	for _, target := range []string{"android/arm64", "ios/arm64", "js/wasm"} {
-		system, processor, _ := strings.Cut(target, "/")
-		environment := append(os.Environ(), "GOOS="+system, "GOARCH="+processor, "CGO_ENABLED=0")
-		list := exec.Command("go", "list", "-f", "{{.GoFiles}}", ".")
-		list.Env = environment
-		if output, err := list.Output(); err != nil || !strings.Contains(string(output), "phone.go") {
-			t.Errorf("%s builds %s, %v", target, output, err)
+// A desktop's engine keeps each network's compiled files in that network's folder, runs nothing before there is a network
+// or after the sidecar ended, and closes an engine only once nothing runs or compiles in it.
+func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var networkId *sidecar.Id
+	stateDirectory := t.TempDir()
+	engine := NewDesktopEngine(ctx, &DesktopArgs{NetworkId: func() *sidecar.Id { return networkId }, StateDirectory: stateDirectory})
+	run := newTestRun(t, "return")
+	if _, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); !errors.Is(err, sidecar.ErrGoAppUnavailable) {
+		t.Errorf("a run before there is a network: %v", err)
+	}
+	for _, id := range []sidecar.Id{{1}, {2}} {
+		networkId = &id
+		if end, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); err != nil || end.Reason == sidecar.GoAppEndRefused {
+			t.Fatalf("in network %s: %+v, %v", id, end, err)
 		}
-		build := exec.Command("go", "build", "-o", os.DevNull, "phone.go")
-		build.Env = environment
-		if output, err := build.CombinedOutput(); err == nil || !strings.Contains(string(output), "undefined: wazero_does_not_run_on_phones_or_in_a_page") {
-			t.Errorf("%s: %v\n%s", target, err, output)
+		if kept, err := os.ReadDir(filepath.Join(stateDirectory, "goapps", id.String(), "engine")); err != nil || len(kept) == 0 {
+			t.Errorf("network %s keeps %v, %v", id, kept, err)
+		}
+	}
+
+	// a third network's file, whose run is stopped at once: its compile goes on while the engine ends
+	networkId = &sidecar.Id{3}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if end, err := engine.RunGoApp(stopped, run.GoAppEngineRun); err != nil || end.Reason != sidecar.GoAppEndStopped {
+		t.Errorf("a run that is stopped as it begins: %+v, %v", end, err)
+	}
+	last := engine.engine
+	cancel()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		engine.stateLock.Lock()
+		isEnded := engine.isEnded && engine.engine == nil && len(engine.ended) == 0
+		engine.stateLock.Unlock()
+		if isEnded {
+			break
+		}
+		if deadline.Before(time.Now()) {
+			t.Fatal("the engine is still open after the sidecar ended")
+		}
+	}
+	if err := last.Close(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if _, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); !errors.Is(err, sidecar.ErrGoAppUnavailable) {
+		t.Errorf("a run after the sidecar ended: %v", err)
+	}
+}
+
+// The package has no file for a phone, a page or a network extension, so a build of theirs that names it fails.
+func TestNoPhoneBuildsThis(t *testing.T) {
+	for _, target := range []struct{ system, processor, tags string }{
+		{"android", "arm64", ""}, {"ios", "arm64", ""}, {"js", "wasm", ""}, {"js", "wasm", "sidecar_page"}, {"darwin", "arm64", "ios_extension"},
+	} {
+		build := exec.Command("go", "build", "-o", os.DevNull, "-tags", target.tags, ".")
+		build.Env = append(os.Environ(), "GOOS="+target.system, "GOARCH="+target.processor, "CGO_ENABLED=0")
+		if output, err := build.CombinedOutput(); err == nil || !strings.Contains(string(output), "build constraints exclude all Go files") {
+			t.Errorf("%+v: %v\n%s", target, err, output)
 		}
 	}
 }
