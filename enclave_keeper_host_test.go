@@ -224,10 +224,8 @@ func TestEnclaveKeeperHostIsInstalledWithTheProvisioner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := newEnclaveBrokerSource(device)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// a source of rooms says nothing of keepers, and is asked for no room here
+	source := struct{ EnclaveProvisionSource }{}
 	remove, err := device.InstallEnclaveProvisioner(source, &EnclaveLifecycle{
 		Sidecar: device, Store: store, Keeper: &EnclaveKeeper{Store: store, Clock: device.clock},
 	})
