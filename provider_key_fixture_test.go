@@ -274,6 +274,8 @@ type testProviderKeyDeviceArgs struct {
 	admit func(ctx context.Context, definition *ProviderKeyDefinition) error
 	// an enclave's incarnation
 	enclave bool
+	// ur.io's page Worker with its keys installed, whose own build no test here is
+	page bool
 }
 
 // The registered kind provider-key.json is kept by.
@@ -299,8 +301,19 @@ func newTestProviderKeyDevice(t testing.TB, world *testDeviceSealWorld, args *te
 		}()
 	}
 	device.repos = &testProviderKeyRepos{testConnectionRepos: &testConnectionRepos{testDeviceSealDevice: device.testDeviceSealDevice, versionless: true}}
+	kind := *testProviderKeyKind(t)
+	if args.page {
+		// what the page's build does in servicePageSealer and providerKeySealer
+		device.sealer.pagePurpose = servicePagePurpose
+		scope := kind.Scope
+		kind.Scope = func(base *DeviceSealer) *DeviceSealer {
+			sealer := scope(base)
+			sealer.pagePurpose = providerKeyPagePurpose
+			return sealer
+		}
+	}
 	keeper, err := newDeviceSealKeeper(&deviceSealKeeperArgs{
-		Sealer: device.sealer, Store: device.testDeviceSealDevice, Kinds: []*DeviceSealRecordKind{testProviderKeyKind(t)}, Clock: world.clock,
+		Sealer: device.sealer, Store: device.testDeviceSealDevice, Kinds: []*DeviceSealRecordKind{&kind}, Clock: world.clock,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -324,6 +337,9 @@ func newTestProviderKeyDevice(t testing.TB, world *testDeviceSealWorld, args *te
 	}
 	if device.keys, err = newProviderKeyStore(storeArgs); err != nil {
 		t.Fatal(err)
+	}
+	if args.page {
+		device.keys.sealer.pagePurpose = providerKeyPagePurpose
 	}
 	return device
 }

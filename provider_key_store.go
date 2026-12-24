@@ -30,8 +30,8 @@
 // A key in the record that is not the one its source was written with is refused the same way, by the source's digest:
 // a removed device could still have put its own key under a good source.
 //
-// Who: refused on a tagged sidecar, another member's device, a device not consented, every enclave and a page
-// (provider_key_seal.go), and for a change on a read_only one. No secret reaches an error, a log line or an event.
+// Who: refused on a tagged sidecar, another member's device, a device not consented, every enclave and every page but
+// ur.io's own Worker (provider_key_seal.go), and for a change on a read_only one. No secret reaches an error, a log line or an event.
 // Barriers: provider_key.write.before and .after around each conditional write, keyed by the repo's id. Safe for
 // concurrent use: writeLock makes one of the person's changes at a time on this device (Save, SetChoices, ConfirmChoices,
 // AcceptFormer, Remove) and is held across its I/O. What a call found out (changeRecord: Refused, Checked, KeepExit) and
@@ -54,6 +54,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // The component's name (compute_sidecar.go).
@@ -128,6 +129,8 @@ type ProviderKeyStore struct {
 
 	// one change at a time on this device, held across its I/O
 	writeLock sync.Mutex
+	// ur.io's page Worker alone sets it (InstallPageProviderKeys)
+	page atomic.Pointer[providerKeyPageRegistration]
 
 	// the keys opened and not yet cleared, which the matcher holds
 	openedLock sync.Mutex
@@ -273,14 +276,14 @@ func providerKeyEntryBefore(a *ProviderKeyEntry, b *ProviderKeyEntry) int {
 	return a.RepoId.Cmp(b.RepoId)
 }
 
-// This device as a holder of its person's keys: a consented device that is no enclave, and for a change one that is
-// not read_only.
+// This device as a holder of its person's keys: a consented device that is no enclave, a page only by its own purpose
+// (provider_key_page.go), and for a change one that is not read_only.
 func (self *ProviderKeyStore) member(change bool) (Id, error) {
 	me, err := self.sealer.host.self()
 	if err != nil {
 		return Id{}, err
 	}
-	if me.MemberId == nil || me.Platform == DeviceSealPlatformPage || !me.Platform.deviceValid() || change && me.ReadOnly {
+	if me.MemberId == nil || me.Platform == DeviceSealPlatformPage && self.sealer.pagePurpose == nil || !me.Platform.deviceValid() || change && me.ReadOnly {
 		return Id{}, ErrProviderKeyDevice
 	}
 	consented, err := self.sealer.host.consented(me.SidecarId, *me.MemberId)

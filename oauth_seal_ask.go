@@ -578,7 +578,8 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	}
 	connection, isConnection := record.(*Connection)
 	plan := isConnection && connection != nil && connection.Kind == ConnectionKindPlan && connection.Plan != nil
-	if planOnly && !plan {
+	// on ur.io's page a kind with its own scope has its own host, whichever other host the member was read by
+	if planOnly && !plan && !(sidecarEnrolledPageLeg && kind.Scope != nil) {
 		result.heldKnown = true
 		return result, nil
 	}
