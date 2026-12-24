@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -33,6 +34,7 @@ type testUrDevices struct {
 	stateLock sync.Mutex
 	calls     []*testUrDevicesCall
 	list      *sidecar.DaemonDevicesListReply
+	waiting   *sidecar.DaemonDevicesWaitingReply
 	preview   *sidecar.DaemonDevicesPreviewReply
 	revoke    *sidecar.DaemonDevicesRevokeReply
 	proposal  *sidecar.DaemonDevicesProposalReply
@@ -50,6 +52,12 @@ func (self *testUrDevices) methods() []*sidecar.DaemonMethod {
 	}
 	return []*sidecar.DaemonMethod{
 		method(sidecar.DaemonMethodDevicesList, false, func() any { return self.list }),
+		{Name: sidecar.DaemonMethodDevicesWaiting, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			if self.waiting == nil {
+				return nil, errors.New("a synthetic failure")
+			}
+			return self.waiting, nil
+		}},
 		method(sidecar.DaemonMethodDevicesPreview, false, func() any { return self.preview }),
 		method(sidecar.DaemonMethodDevicesRevoke, true, func() any { return self.revoke }),
 		method(sidecar.DaemonMethodDevicesProposal, false, func() any { return self.proposal }),
@@ -116,6 +124,37 @@ func TestDevicesListsEachDevice(t *testing.T) {
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], thisId.String()) || !strings.Contains(lines[0], "this device") ||
 		!strings.Contains(lines[0], "admitted 2027-01-15T08:00:00Z") || !strings.HasPrefix(lines[1], phoneId.String()+"  phone  pending, read-only") {
 		t.Errorf("the list: %q", stdout.String())
+	}
+}
+
+// The devices that wait to be let in follow the ones that are in, with what ur approve device takes. A name is what the
+// device says, so no control character of it reaches the terminal. Without the server the rest is listed still.
+func TestDevicesListsWhatWaits(t *testing.T) {
+	thisId, phoneId, tabletId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	devices := &testUrDevices{
+		list: &sidecar.DaemonDevicesListReply{Devices: []*sidecar.DaemonDevice{{SidecarId: thisId, This: true, State: sidecar.MemberDeviceLive}}},
+		waiting: &sidecar.DaemonDevicesWaitingReply{Devices: []*sidecar.SidecarWaitingDevice{
+			{SidecarId: phoneId, DeviceName: "Pocket\x1b[2Jphone\nphone", CreateTime: time.UnixMilli(1_800_000_000_000)},
+			{SidecarId: tabletId, CreateTime: time.UnixMilli(1_800_000_000_000)},
+		}},
+	}
+	daemon := startTestDevicesDaemon(t, devices)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "devices"}); code != urExitOk || stderr.Len() != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 4 || !strings.HasPrefix(lines[0], thisId.String()) || !strings.HasPrefix(lines[1], phoneId.String()+"  ") ||
+		!strings.HasSuffix(lines[1], "  waits to be let in, set up 2027-01-15T08:00:00Z") || strings.Contains(stdout.String(), "\x1b") ||
+		!strings.HasPrefix(lines[2], tabletId.String()+"  -  waits") || !strings.Contains(lines[3], "ur approve device <sidecar_id>") {
+		t.Errorf("the list: %q", stdout.String())
+	}
+
+	devices.waiting = nil
+	stdout.Reset()
+	if code := cli.main(context.Background(), []string{"ur", "devices"}); code != urExitOk || !strings.HasPrefix(stdout.String(), thisId.String()) ||
+		strings.Contains(stdout.String(), "ur approve device") || !strings.Contains(stderr.String(), "can't be listed now") {
+		t.Errorf("without the server: exit %d: %q %q", code, stdout.String(), stderr.String())
 	}
 }
 

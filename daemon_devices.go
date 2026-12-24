@@ -5,6 +5,7 @@
 // remote-mode app's control calls reach (CORE-M8-03, D-SDK-30).
 //
 //	devices.list      Devices(): this member's admitted sidecars, this one first
+//	devices.waiting   WaitingDevices(): the devices this member set up that wait to be let in, which api lists
 //	devices.preview   PreviewDeviceRevoke: the plan a person reads, of a device named by its sidecar_id or its config
 //	                  device name; signs nothing
 //	devices.revoke    RevokeDevice of a previewed plan: a Confirm method, so it runs only from a control call whose
@@ -47,6 +48,8 @@ import (
 const (
 	// ur devices.
 	DaemonMethodDevicesList = "devices.list"
+	// ur devices, for the ones that wait to be let in.
+	DaemonMethodDevicesWaiting = "devices.waiting"
 	// ur devices revoke, before the person confirms.
 	DaemonMethodDevicesPreview = "devices.preview"
 	// ur devices revoke, confirmed.
@@ -96,6 +99,11 @@ type DaemonDevicesListParams struct {
 // devices.list's reply.
 type DaemonDevicesListReply struct {
 	Devices []*DaemonDevice `json:"devices"`
+}
+
+// devices.waiting's reply. Its params are devices.list's.
+type DaemonDevicesWaitingReply struct {
+	Devices []*SidecarWaitingDevice `json:"devices"`
 }
 
 // One row of a plan.
@@ -404,6 +412,21 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 					return nil, err
 				}
 				return &DaemonDevicesListReply{Devices: daemonDevicesOf(devices)}, nil
+			},
+		},
+		{
+			Name:    DaemonMethodDevicesWaiting,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonDevicesListParams{}
+				if err := decodeDaemonDevicesParams(call, params); err != nil {
+					return nil, err
+				}
+				devices, err := call.Sidecar.WaitingDevices(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonDevicesWaitingReply{Devices: devices}, nil
 			},
 		},
 		{

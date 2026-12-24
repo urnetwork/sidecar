@@ -395,6 +395,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"devices.revoke":                    methodConfirm,
 	"devices.revoke.begin":              methodConfirm,
 	"devices.revoke.finish":             methodConfirm,
+	"devices.waiting":                   methodPlain,
 	"directory.announce":                methodConfirm,
 	"directory.approve":                 methodConfirm,
 	"directory.cancel":                  methodPlain,

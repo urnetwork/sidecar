@@ -1,6 +1,7 @@
 // ur devices and ur devices revoke (§5.6's revocation, D-CORE-20, D-CORE-13, CORE-M3-04; FS-98, FS-124's CLI cases):
 //
-//	ur devices                         this member's devices, this one first (5.4's Devices)
+//	ur devices                         this member's devices, this one first (5.4's Devices), then the ones that were
+//	                                   set up and wait to be let in, each for ur approve device
 //	ur devices revoke <name|sidecar_id> [--compromise [--since=<time|position>]] [--keep-key=<key_id>]...
 //	                                   revokes another of the member's devices as lost, or with --compromise as
 //	                                   compromise from the entry --since names: a log position, or an RFC 3339 loss
@@ -41,7 +42,7 @@ func init() {
 			"  ur devices [--network=<name>]",
 			"  ur devices revoke <device> [--compromise] [--since=<since>] [--keep-key=<key_id>]... [--network=<name>]",
 		}, "\n"),
-		summary: "list this member's devices, or revoke another of them as lost or compromised, confirmed on the terminal",
+		summary: "list this member's devices and those that wait to be let in, or revoke another of them as lost or compromised, confirmed on the terminal",
 		run:     runUrDevices,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urDevicesMethods)
@@ -119,6 +120,21 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			notes = append(notes, "last change "+time.UnixMilli(device.LastChangeMs).UTC().Format(time.RFC3339))
 		}
 		cli.printf("%s  %s  %s\n", device.SidecarId, urDeviceName(device.Name), strings.Join(notes, ", "))
+	}
+	waiting := &sidecar.DaemonDevicesWaitingReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesWaiting, &sidecar.DaemonDevicesListParams{Network: network}, false, waiting); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		// the server lists these, so the devices that are in are listed without it
+		fmt.Fprintf(cli.stderr, "Devices that wait to be let in can't be listed now: %v\n", err)
+		return nil
+	}
+	for _, device := range waiting.Devices {
+		cli.printf("%s  %s  waits to be let in, set up %s\n", device.SidecarId, urDeviceName(sidecar.ApprovalPrintable(device.DeviceName)), device.CreateTime.UTC().Format(time.RFC3339))
+	}
+	if 0 < len(waiting.Devices) {
+		cli.printf("To let one in: ur approve device <sidecar_id>\n")
 	}
 	return nil
 }
