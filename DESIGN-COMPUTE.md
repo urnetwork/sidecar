@@ -14558,9 +14558,11 @@ kept      record kind 61, `thread`, in the person's vault (Appendix D): each cha
 apart     two devices that change a thread before each has seen the other's version leave two that nothing
           replaces, and every reader makes one thread of them: what the person or the evidence decided on one
           side stands over what the other only saw, a drop that waits for its holder included, a close stands
-          over what is still open, and of two decisions the later; the work reads as the device that looked last
-          found it. The next version written names both and settles them, and the sheet of a decision writes that
-          version before the person decides on it
+          over what is still open, and of two decisions the later, by when each was made: what a scan or a
+          settling version wrote since makes none later, and a Finish that stopped, or work found gone or back,
+          stands over no decision of the person's; the work reads as the device that looked last found it. The next
+          version written names both and settles them, and the sheet of a decision writes that version before the
+          person decides on it
 read      every device of the person's and their enclaves read the list, on Community from the network's
           current store (§7.7); the indicator, the review, `ur threads` and the sdk's `Threads()` draw from
           these records, never from a scan made to draw them, and `thread` events carry each change (§7.6)
