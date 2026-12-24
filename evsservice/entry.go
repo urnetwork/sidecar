@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -38,14 +37,7 @@ const EvsIndexEntryMaxByteCount = 512 * 1024
 const evsIndexEntryMaxVersionCount = 4
 
 // The object metadata key an entry's state rides under (plan-EVS1-entry-state-metadata).
-const EvsEntryStateMetadataKey = "entry-state"
-
-// The state values, and carried's prefix.
-const (
-	evsEntryStateCarriedPrefix = "carried:"
-	evsEntryStateFreshValue    = "fresh"
-	evsEntryStateRemovedValue  = "removed"
-)
+const EvsEntryStateMetadataKey = sidecar.EvsEntryStateMetadataKey
 
 // An entry's state while its head lists sources (§11.7's epochs row).
 type EvsEntryState int
@@ -77,31 +69,27 @@ func ParseEvsEntryState(metadata map[string]string) (EvsEntryStateValue, error) 
 	if !ok {
 		return EvsEntryStateValue{}, nil
 	}
+	epoch, ok := sidecar.ParseEvsEntryStateValue(value)
 	switch {
-	case value == evsEntryStateFreshValue:
+	case !ok:
+		return EvsEntryStateValue{}, fmt.Errorf("%w: entry-state %q", ErrEvsIndexEntryInvalid, value)
+	case value == sidecar.EvsEntryStateFreshValue:
 		return EvsEntryStateValue{State: EvsEntryStateFresh}, nil
-	case value == evsEntryStateRemovedValue:
+	case value == sidecar.EvsEntryStateRemovedValue:
 		return EvsEntryStateValue{State: EvsEntryStateRemoved}, nil
 	}
-	epochText, ok := strings.CutPrefix(value, evsEntryStateCarriedPrefix)
-	if ok {
-		epoch, err := strconv.ParseUint(epochText, 10, 64)
-		if err == nil && strconv.FormatUint(epoch, 10) == epochText && 0 < epoch {
-			return EvsEntryStateValue{State: EvsEntryStateCarried, Epoch: epoch}, nil
-		}
-	}
-	return EvsEntryStateValue{}, fmt.Errorf("%w: entry-state %q", ErrEvsIndexEntryInvalid, value)
+	return EvsEntryStateValue{State: EvsEntryStateCarried, Epoch: epoch}, nil
 }
 
 // The metadata a write carries for the state: nil for none.
 func (self EvsEntryStateValue) Metadata() map[string]string {
 	switch self.State {
 	case EvsEntryStateCarried:
-		return map[string]string{EvsEntryStateMetadataKey: evsEntryStateCarriedPrefix + strconv.FormatUint(self.Epoch, 10)}
+		return map[string]string{EvsEntryStateMetadataKey: sidecar.EvsEntryStateCarriedPrefix + strconv.FormatUint(self.Epoch, 10)}
 	case EvsEntryStateFresh:
-		return map[string]string{EvsEntryStateMetadataKey: evsEntryStateFreshValue}
+		return map[string]string{EvsEntryStateMetadataKey: sidecar.EvsEntryStateFreshValue}
 	case EvsEntryStateRemoved:
-		return map[string]string{EvsEntryStateMetadataKey: evsEntryStateRemovedValue}
+		return map[string]string{EvsEntryStateMetadataKey: sidecar.EvsEntryStateRemovedValue}
 	}
 	return nil
 }

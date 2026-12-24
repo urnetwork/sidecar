@@ -54,6 +54,19 @@ type StorageObject struct {
 	ByteCount int64
 	// The SHA-256 of those bytes.
 	Sha256 []byte
+	// An index entry's state while its head lists path-epoch sources (EvsEntryStateMetadataKey), "" for none: the only
+	// metadata a list names, since a store restored without it would read a removed path again from a source epoch.
+	EntryState string
+}
+
+// The object at key as its header describes it.
+func (self *storageObject) listed(key string) *StorageObject {
+	return &StorageObject{
+		Key:        key,
+		ByteCount:  self.header.bodyByteCount,
+		Sha256:     slices.Clone(self.header.bodySha256[:]),
+		EntryState: self.header.metadata[EvsEntryStateMetadataKey],
+	}
 }
 
 // Every object of the store after the key after, in key order, at most limit of them, and whether more follow. Control
@@ -65,11 +78,7 @@ func (self *StorageBackend) ListObjects(ctx context.Context, after string, limit
 	objects := []*StorageObject{}
 	deadline := self.clock.Now().Add(self.settings.RequestTimeout)
 	more, err := self.list(ctx, "", after, limit, deadline, nil, func(object *storageObject, key string) {
-		objects = append(objects, &StorageObject{
-			Key:       key,
-			ByteCount: object.header.bodyByteCount,
-			Sha256:    slices.Clone(object.header.bodySha256[:]),
-		})
+		objects = append(objects, object.listed(key))
 	})
 	if err != nil {
 		return nil, false, err

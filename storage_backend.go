@@ -1017,11 +1017,7 @@ func (self *StorageExportHold) state(key string) (asideName string, isFresh bool
 func (self *StorageExportHold) Stat(ctx context.Context, key string) (*StorageObject, error) {
 	var found *StorageObject
 	err := self.open(ctx, key, func(object *storageObject) error {
-		found = &StorageObject{
-			Key:       key,
-			ByteCount: object.header.bodyByteCount,
-			Sha256:    slices.Clone(object.header.bodySha256[:]),
-		}
+		found = object.listed(key)
 		return object.file.Close()
 	})
 	if errors.Is(err, ErrBlobNotFound) {
@@ -1077,14 +1073,7 @@ func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after
 	live := []*listed{}
 	deadline := backend.clock.Now().Add(backend.settings.RequestTimeout)
 	more, err = backend.list(ctx, keyPrefix, after, limit, deadline, EvsStoreObjectExportable, func(object *storageObject, key string) {
-		live = append(live, &listed{
-			object: &StorageObject{
-				Key:       key,
-				ByteCount: object.header.bodyByteCount,
-				Sha256:    slices.Clone(object.header.bodySha256[:]),
-			},
-			stampMs: object.header.lastModified.UnixMilli(),
-		})
+		live = append(live, &listed{object: object.listed(key), stampMs: object.header.lastModified.UnixMilli()})
 	})
 	if err != nil {
 		return nil, "", false, err

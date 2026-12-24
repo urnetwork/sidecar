@@ -27,12 +27,12 @@
 // Where the export comes back: storage_restore.go, on a device that keeps an island of its own, and
 // storage_restore_merge.go, on one that uses the network's store.
 //
-// Incomplete: the restore itself shows no bar, since it runs before any move of the engine's is recorded. An object's metadata is the holder's and no part of an export, so a restored slot has no origin
-// and a restored index entry no state: no statement takes such a slot over and evacuation never deletes it, the
-// closed direction (evsservice's slot_origin.go), while an entry's state decides what a path reads as only where its
-// head lists path-epoch sources, so an export with such a head is not restored (RestoreInto refuses it as
-// incomplete) until a migration that carries the states is built. Sidecar.StorageImport takes the newest of several
-// exports of the network in one folder.
+// An index entry's state, which decides what a path reads as while its head lists path-epoch sources, comes back with
+// the entry. An object's other metadata is the holder's and no part of an export, so a restored slot has no origin: no
+// statement takes such a slot over and evacuation never deletes it, the closed direction (evsservice's slot_origin.go).
+//
+// Incomplete: the restore itself shows no bar, since it runs before any move of the engine's is recorded.
+// Sidecar.StorageImport takes the newest of several exports of the network in one folder.
 
 package sidecar
 
@@ -64,10 +64,10 @@ type StorageExportReader struct {
 	manifest  *protocol.EvsStoreManifest
 	settings  *StorageExportSettings
 	networkId Id
-	// Whether the whole check passed (VerifyStorageExport), and how many of the export's heads it found listing
-	// path-epoch sources. Set before the reader is handed out.
-	isChecked    bool
-	sourcedCount int
+	// Whether the whole check passed (VerifyStorageExport), and how many index entries it found without the state
+	// their head's path-epoch sources call for. Set before the reader is handed out.
+	isChecked     bool
+	unstatedCount int
 
 	cursorLock sync.Mutex
 	// the list, open where the last page ended, for the page after it
@@ -451,7 +451,7 @@ func (self *StorageExportReader) verify(ctx context.Context, check *StorageExpor
 	if err := VerifyStorageExportManifest(self.signed, state.IdentityKey(signerId)); err != nil {
 		return err
 	}
-	self.isChecked, self.sourcedCount = true, repos.sourcedCount
+	self.isChecked, self.unstatedCount = true, repos.unstatedCount
 	return nil
 }
 
@@ -577,10 +577,10 @@ func (self *storageObjectPager) next() (*StorageObject, error) {
 // A whole move of the export into a new holder's store, which then continues the export's log: every object the list
 // names at its key in destination, create-once and held to its SHA-256. destination holds nothing but objects of this
 // export, as an empty store does and one a killed restore left, or the call refuses before any write with
-// ErrStorageMigrationIncomplete, since a store with content of its own takes a merge. So does an export with a head
-// that lists path-epoch sources: its index entries' states ride in object metadata, which an export does not carry, and
-// without them a removed directory's paths would read again from a source epoch (evsservice's sources.go). The count
-// is of the objects it wrote.
+// ErrStorageMigrationIncomplete, since a store with content of its own takes a merge. So does an export whose index
+// entries lack the states their head's path-epoch sources call for, as one made before exports carried them does:
+// without them a removed directory's paths would read again from a source epoch (evsservice's sources.go). The count is
+// of the objects it wrote.
 func (self *StorageImportOffer) RestoreInto(ctx context.Context, destination *StorageBackend) (int64, error) {
 	if destination == nil {
 		return 0, errors.New("storage import: a destination store is required")
@@ -589,8 +589,8 @@ func (self *StorageImportOffer) RestoreInto(ctx context.Context, destination *St
 	if reader == nil || !reader.isChecked {
 		return 0, fmt.Errorf("%w: an export not checked whole is not restored", ErrStorageExportInvalid)
 	}
-	if 0 < reader.sourcedCount {
-		return 0, fmt.Errorf("%w: %d of the export's heads list path-epoch sources, whose index entries' states the export does not carry", ErrStorageMigrationIncomplete, reader.sourcedCount)
+	if 0 < reader.unstatedCount {
+		return 0, fmt.Errorf("%w: %d of the export's index entries lack the state their head's path-epoch sources call for", ErrStorageMigrationIncomplete, reader.unstatedCount)
 	}
 	settings := reader.settings
 	exportPage := func(ctx context.Context, after string) ([]*StorageObject, string, bool, error) {
@@ -624,7 +624,8 @@ func (self *StorageImportOffer) RestoreInto(ctx context.Context, destination *St
 				break
 			}
 		}
-		if match == nil || match.Key != object.Key || match.ByteCount != object.ByteCount || !bytes.Equal(match.Sha256, object.Sha256) {
+		if match == nil || match.Key != object.Key || match.ByteCount != object.ByteCount || !bytes.Equal(match.Sha256, object.Sha256) ||
+			match.EntryState != object.EntryState {
 			return 0, fmt.Errorf("%w: the destination holds %s, which is not the export's; a store with content of its own takes a merge", ErrStorageMigrationIncomplete, object.Key)
 		}
 	}
@@ -663,7 +664,7 @@ func (self *StorageImportOffer) restore(ctx context.Context, cluster BlobCluster
 		if err != nil {
 			return false, err
 		}
-		if info.ByteCount != object.ByteCount || info.Etag != etag {
+		if info.ByteCount != object.ByteCount || info.Etag != etag || info.Metadata[EvsEntryStateMetadataKey] != object.EntryState {
 			return false, fmt.Errorf("%w: the destination holds another %s", ErrStorageMigrationIncomplete, object.Key)
 		}
 		return true, nil
@@ -676,7 +677,19 @@ func (self *StorageImportOffer) restore(ctx context.Context, cluster BlobCluster
 		return false, err
 	}
 	defer body.Close()
-	_, err = cluster.PutStream(ctx, object.Key, body, object.ByteCount, object.Sha256)
+	if object.EntryState == "" {
+		_, err = cluster.PutStream(ctx, object.Key, body, object.ByteCount, object.Sha256)
+	} else {
+		// in one write with its entry, so a kill never leaves an entry without its state
+		if int64(self.Reader.settings.EntryMaxByteCount) < object.ByteCount {
+			return false, fmt.Errorf("%w: an index entry of %d bytes", ErrStorageExportInvalid, object.ByteCount)
+		}
+		var content []byte
+		if content, err = io.ReadAll(body); err != nil {
+			return false, err
+		}
+		_, err = cluster.PutIfNoneMatch(ctx, object.Key, content, &BlobPutOptions{Metadata: map[string]string{EvsEntryStateMetadataKey: object.EntryState}})
+	}
 	if errors.Is(err, ErrBlobPrecondition) {
 		// created meanwhile: the export's bytes, or the restore stops
 		_, err := stands()

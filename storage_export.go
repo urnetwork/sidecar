@@ -42,6 +42,7 @@ import (
 	"io"
 	"io/fs"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -438,6 +439,10 @@ func (self *storageExportRun) removeStale() error {
 // head/<repo>/<ref>, each id as §11.8's keys write it.
 const storageExportHeadKeyPrefix = "head/"
 
+// idx/<repo>/<ref>/<epoch>/<tokens>.e, and the root's idx/<repo>/<ref>/<epoch>.e, the epoch in decimal with leading
+// zeros (§11.7's keys row).
+const storageExportEntryKeyPrefix = "idx/"
+
 // What a manifest's ref costs it at most: its id, version and chain with their tags.
 const storageExportRefMaxByteCount = 64
 
@@ -447,21 +452,30 @@ type storageExportRepos struct {
 	settings *StorageExportSettings
 	repos    map[Id]*protocol.EvsStoreManifestRepo
 	refCount int
-	// How many heads list path-epoch sources: refs whose index entries' states ride in object metadata, which no
-	// export carries (evsservice's entry.go).
-	sourcedCount int
+	// The current epoch of each ref whose head lists path-epoch sources, by "<repo>/<ref>" as the keys write them.
+	// Every entry of that epoch has a state (evsservice's entry.go).
+	sourcedEpochs map[string]uint64
+	// How many entries lack the state their head's sources call for, which no store writes: an export with one was
+	// made without the states.
+	unstatedCount int
 }
 
 // An empty gathering.
 func newStorageExportRepos(settings *StorageExportSettings) *storageExportRepos {
-	return &storageExportRepos{settings: settings, repos: map[Id]*protocol.EvsStoreManifestRepo{}}
+	return &storageExportRepos{settings: settings, repos: map[Id]*protocol.EvsStoreManifestRepo{}, sourcedEpochs: map[string]uint64{}}
 }
 
-// Reads object where it is a repo/ or a head/: the repo's kind, or a ref's (version, C_v). Any other key is nothing
-// here.
+// Reads object where it is a repo/ or a head/: the repo's kind, or a ref's (version, C_v). An index entry is held to its
+// head, which comes before it in the keys' order. Any other key is nothing here.
 func (self *storageExportRepos) note(ctx context.Context, objects StorageExportObjects, object *StorageObject) error {
 	repoKey, isRepo := strings.CutPrefix(object.Key, EvsRepoObjectKeyPrefix)
 	headKey, isHead := strings.CutPrefix(object.Key, storageExportHeadKeyPrefix)
+	if entryKey, isEntry := strings.CutPrefix(object.Key, storageExportEntryKeyPrefix); isEntry {
+		if object.EntryState == "" && self.entrySourced(entryKey) {
+			self.unstatedCount += 1
+		}
+		return nil
+	}
 	var repoId, refId Id
 	var ok bool
 	switch {
@@ -505,7 +519,7 @@ func (self *storageExportRepos) note(ctx context.Context, objects StorageExportO
 	}
 	self.refCount += 1
 	if 0 < len(head.GetPathEpoch().GetSources()) {
-		self.sourcedCount += 1
+		self.sourcedEpochs[headKey] = head.GetPathEpoch().GetCurrent()
 	}
 	if self.settings.ManifestMaxByteCount < self.refCount*storageExportRefMaxByteCount {
 		return fmt.Errorf("%w: more refs than a format %d manifest holds", ErrStorageExportInvalid, StorageExportManifestFormat)
@@ -515,6 +529,20 @@ func (self *storageExportRepos) note(ctx context.Context, objects StorageExportO
 		RefId: refId.Bytes(), Version: head.GetVersion(), Chain: bytes.Clone(head.GetChain()),
 	})
 	return nil
+}
+
+// Whether the entry at idx/<entryKey> is of the current epoch of a ref whose head lists sources.
+func (self *storageExportRepos) entrySourced(entryKey string) bool {
+	parts := strings.SplitN(entryKey, "/", 4)
+	if len(parts) < 3 {
+		return false
+	}
+	current, ok := self.sourcedEpochs[parts[0]+"/"+parts[1]]
+	if !ok {
+		return false
+	}
+	epoch, err := strconv.ParseUint(strings.TrimSuffix(parts[2], ".e"), 10, 64)
+	return err == nil && epoch == current
 }
 
 // repoId's entry, made at its first object.

@@ -153,7 +153,7 @@ func (self *storageExportRemote) page(ctx context.Context, after string, takes b
 			return nil, fmt.Errorf("%w: %s: a page out of order", ErrEvsReplyInvalid, storageExportObjectsRoute)
 		}
 		previous = listed.GetKey()
-		page.objects = append(page.objects, &StorageObject{Key: listed.GetKey(), ByteCount: int64(listed.GetByteCount()), Sha256: bytes.Clone(listed.GetSha256())})
+		page.objects = append(page.objects, &StorageObject{Key: listed.GetKey(), ByteCount: int64(listed.GetByteCount()), Sha256: bytes.Clone(listed.GetSha256()), EntryState: listed.GetEntryState()})
 	}
 	if !page.last && page.through <= after {
 		return nil, fmt.Errorf("%w: %s: a listing that does not advance", ErrEvsReplyInvalid, storageExportObjectsRoute)

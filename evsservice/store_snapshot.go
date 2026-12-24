@@ -224,7 +224,7 @@ func (self *EvsEngine) serveStoreSnapshotObjects(request *EvsRequest, after stri
 			return true
 		}
 		for _, object := range objects {
-			reply.Objects = append(reply.Objects, &protocol.EvsListedObject{Key: object.Key, ByteCount: uint64(object.ByteCount), Sha256: object.Sha256})
+			reply.Objects = append(reply.Objects, &protocol.EvsListedObject{Key: object.Key, ByteCount: uint64(object.ByteCount), Sha256: object.Sha256, EntryState: object.EntryState})
 		}
 		if following && next <= after {
 			request.Unavailable(nil)
