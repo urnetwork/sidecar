@@ -211,12 +211,39 @@ func (self *Sidecar) dropPendingStatement(pending *sidecarPendingStatement) erro
 
 // Drops a statement that can no longer land, refused or past its not_after. Where it was a person's answer to an item of
 // their approvals, they are asked again first (askAgainAfter), so a kill between the two asks once more rather than
-// never.
+// never. A browser's admission takes along what its act signed to follow it, which no other admission lets go
+// (checkBrowserAdmissionDependency): left pending, it would be posted, and refused, in place of the next admission's.
 func (self *Sidecar) dropRefusedStatement(pending *sidecarPendingStatement) error {
+	if err := self.dropFollowUps(pending); err != nil {
+		return err
+	}
 	if err := self.askAgainAfter(pending); err != nil {
 		return err
 	}
 	return self.dropPendingStatement(pending)
+}
+
+// Drops the statements that wait for pending, a browser's admission, to land.
+func (self *Sidecar) dropFollowUps(pending *sidecarPendingStatement) error {
+	if answer := pending.answer(); pending.act == nil || answer == nil || !slices.Contains(answer.kinds, SidecarApprovalAdmission) {
+		return nil
+	}
+	id, err := pending.id()
+	if err != nil {
+		return err
+	}
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return err
+	}
+	for _, other := range pendings {
+		if other.act != nil && other.act.admission != nil && hex.EncodeToString(other.act.admission.digest[:]) == id {
+			if err := self.dropPendingStatement(other); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // The answer to an approval item that a statement carries, itself or as the proposal it went as: nil for one of a type
