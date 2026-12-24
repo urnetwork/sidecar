@@ -618,3 +618,38 @@ func TestMemberWhosePhoneAnAdminLetInSignsInAgainWithTheirCode(t *testing.T) {
 	})
 	world.awaitChat(again, run.RunId, "the delivery comes on Tuesday")
 }
+
+// A device that has no key of the vault yet says that it waits for one when its person asks for their settings, and not
+// that nothing is set; once it has the key it shows them.
+func TestMemberSettingsWaitForTheVaultsKey(t *testing.T) {
+	world, first := newTestMemberVaultWorld(t)
+	vault := first.MemberReplica().Evs().Repo(world.awaitVault(first))
+	const model = "chutes-qwen3.8-27b-tee-medium"
+	world.await("the settings in the vault", func() (bool, string) {
+		_, err := vault.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{
+			Path: sidecar.MemberHarnessConfigPath, Content: strings.NewReader(`{"version":1,"models":{"default":"` + model + `"}}`),
+		}}})
+		return err == nil, fmt.Sprint(err)
+	})
+	words := world.setCode(first)
+
+	phone := world.admit("phone", first, 0)
+	world.instances["first"].Close()
+	delete(world.instances, "first")
+	world.open(phone)
+	world.during("the settings without the key", func() error {
+		settings, err := phone.InferModelsSettings(world.ctx)
+		if sidecar.RecordVaultWaitingReason(err) == "" {
+			return fmt.Errorf("read as %+v, %v", settings, err)
+		}
+		return nil
+	})
+	world.await("the code opens the vault", func() (bool, string) {
+		err := phone.OpenVaultWithCode(world.ctx, world.code(words), sidecar.SidecarActConfirmed)
+		return err == nil, fmt.Sprint(err)
+	})
+	world.await("the settings with the key", func() (bool, string) {
+		settings, err := phone.InferModelsSettings(world.ctx)
+		return err == nil && settings.Default == model, fmt.Sprintf("%+v %v", settings, err)
+	})
+}
