@@ -358,10 +358,10 @@ func (self *storageRemoteStore) setName(name string) {
 	self.name = name
 }
 
-// The holder's device name as the network's config has it now, else as the newest ref carried it.
+// The holder's device name as the network's config has it now or gave it last, else as the newest ref carried it.
 func (self *storageRemoteStore) holderName() string {
 	if sidecar := self.sidecar.Value(); sidecar != nil {
-		if name := sidecar.storageHolderConfigName(self.holder.SidecarId); name != "" {
+		if name := sidecar.storageHolderName(self.holder.SidecarId); name != "" {
 			return name
 		}
 	}

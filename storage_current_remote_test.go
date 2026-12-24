@@ -422,6 +422,50 @@ func TestStorageStatusNamesTheHolderFromTheConfig(t *testing.T) {
 	}
 }
 
+// A device that starts while its store's holder is away holds no config head, which it reads through the holder. It
+// still names the holder as the config last did, in the status and in the answer of the holder that is away, the store
+// it uses being the same one as before the name was learned. A new name takes the old one's place, and another holder
+// has none until the config names it.
+func TestStorageHolderKeepsItsNameAcrossAStartWithoutIt(t *testing.T) {
+	holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	thisId := device.currentIdentity().SidecarId
+	holderId := holder.holderId
+	device.setStorageHolderSource(func() (*Id, string, bool) { return &holderId, "", true })
+	before := device.RefreshCurrentStore()
+	for _, name := range []string{"desk", "nas"} {
+		device.authorities.authority = &storageHolderNameTestAuthority{names: map[Id]string{holderId: name, thisId: "phone"}}
+		if state := device.StorageStatus(); state.Holder != name {
+			t.Fatalf("the config names the holder %q, and the status %+v", name, state)
+		}
+	}
+	// the limits' next answer names the holder by its id alone
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	device.authorities.authority = nil
+
+	again := newTestStorageSidecar(t, device.instance, thisId)
+	storageCurrentTestCloseRemotes(t, again)
+	if state := again.StorageStatus(); state.Holder != "nas" || state.HolderId == nil || *state.HolderId != holderId {
+		t.Fatalf("started again with the holder away: %+v", state)
+	}
+	if record, err := again.storageStateRecord(); err != nil || record.LastHolder != "" {
+		t.Fatalf("the name went into the store's ref: %+v, %v", record, err)
+	}
+	if ref := device.RefreshCurrentStore(); !ref.Equal(before) {
+		t.Fatalf("a name learned changed the store in use from %+v to %+v", before, ref)
+	}
+	store := device.storageRemoteInUse()
+	if store == nil {
+		t.Fatal("the store in use is not dialed")
+	}
+	if offline := store.noteFailed(ErrStorageHolderOffline); offline.Holder != "nas" {
+		t.Fatalf("a holder that is away, with no config head held: %+v", offline)
+	}
+	if name := device.storageHolderName(NewId()); name != "" {
+		t.Fatalf("another holder has the last one's name %q", name)
+	}
+}
+
 // A typed refusal through either facade can move the selection only where the tier permits it.
 func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) {
 	evsMoved, err := proto.Marshal(&protocol.EvsRefusalReply{

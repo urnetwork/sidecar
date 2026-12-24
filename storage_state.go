@@ -64,6 +64,8 @@ type StorageStateRecord struct {
 	LastMode     string `json:"last_mode,omitempty"`
 	LastHolderId *Id    `json:"last_holder_id,omitempty"`
 	LastHolder   string `json:"last_holder,omitempty"`
+	// The store's holder as the config last named it, for a person to read while no config head is held.
+	NamedHolder *storageStateHolderName `json:"named_holder,omitempty"`
 	// The store selected for this device's clients, independently of the mode and holder the network now names.
 	StoreInUse *storageStateStoreRef `json:"store_in_use,omitempty"`
 	// Named switches are blocked while this device's durable migration is open or paused.
@@ -86,6 +88,13 @@ type StorageStateRecord struct {
 	// The hosted log this device's clients still use was seen to stop with the plan, so a plan that comes back needs an
 	// Owner's device to hand it back to api (storage_log_handback.go).
 	HostedLogStopped bool `json:"hosted_log_stopped,omitempty"`
+}
+
+// A holder's device name. It stands apart from the store refs, which are compared by their names: a name learned or
+// changed is no other store.
+type storageStateHolderName struct {
+	SidecarId Id     `json:"sidecar_id"`
+	Name      string `json:"name"`
 }
 
 // An island begun beside the store this device founded at its first use.
@@ -189,6 +198,10 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	if self.LastHolderId != nil {
 		id := *self.LastHolderId
 		record.LastHolderId = &id
+	}
+	if self.NamedHolder != nil {
+		named := *self.NamedHolder
+		record.NamedHolder = &named
 	}
 	if self.Backup != nil {
 		backup := *self.Backup
