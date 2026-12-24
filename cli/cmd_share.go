@@ -199,7 +199,7 @@ func runUrShareAdd(ctx context.Context, cli *urCli, path string, countText strin
 		Secret:        secret,
 	}
 	reply := &sidecar.DaemonShareAddReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodShareAdd, params, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodShareAdd, params, true, reply); err != nil {
 		return err
 	}
 	cli.printf("%s\n", sidecar.FormatShareLink(reply.NetworkLabel, reply.Token, reply.SidecarId, secret))

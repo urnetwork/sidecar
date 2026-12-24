@@ -429,6 +429,8 @@ type AclLocalPolicy struct {
 	Compute *AclComputeBlock
 	// True once the compiler can apply the network switch without widening an older document's authority.
 	approvalPolicyKnown bool
+	// Whether evidenceDefault, as the document has it, takes the asking computer's unlock (approval_unlock.go).
+	unlockDefault bool
 	// The document's listeners block as compiled under the listeners feature (DESIGN-COMPUTE §26.6;
 	// acl_compute_listeners.go), nil with none or no document, every subject publishing: what
 	// AclState.ListenersPublish reads. It enters no row.
@@ -468,6 +470,8 @@ type AclLocalRequest struct {
 	Note       string
 	// Whether the rule's own evidence names harness, which harness_ok reads in a tainted run (owner decision 142).
 	NamesHarness bool
+	// Whether the list that governs the rule, its own or the document's default, takes the asking computer's unlock.
+	AdmitsUnlock bool
 	Sockets      []string
 	Aliases      []string
 	Cidrs        []netip.Prefix
@@ -749,6 +753,8 @@ func aclEvidenceChannels(evidence []AclEvidence) []uint32 {
 			channels = append(channels, uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE))
 		case AclEvidenceHarness:
 			channels = append(channels, uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS))
+		case AclEvidenceUnlock:
+			channels = append(channels, uint32(ApprovalChannelUnlock))
 		}
 	}
 	slices.Sort(channels)
@@ -906,6 +912,7 @@ func (self *aclCompiler) compile() error {
 	// Before QD-1676, writing evidenceDefault with only human channels forced ask. The same bytes carry
 	// no schema version, so keep asking until such a document supplies the new boolean explicitly.
 	block := self.local.Compute
+	self.local.unlockDefault = self.policy.unlockDefault()
 	self.local.approvalPolicyKnown = !self.hasDocument || !self.policy.EvidenceDefaultWritten ||
 		(block != nil && block.Approvals != nil)
 	// DESIGN-COMPUTE §26.6's listeners block, under its feature, its subjects' atoms among the rows' atoms
@@ -1002,6 +1009,10 @@ func (self *aclCompiler) compileRequest(ruleId Id, request *AclRequest) (*protoc
 		DocumentId:   request.Id,
 		Note:         request.Note,
 		NamesHarness: slices.Contains(request.Evidence, AclEvidenceHarness),
+		AdmitsUnlock: self.policy.unlockDefault(),
+	}
+	if request.Evidence != nil {
+		local.AdmitsUnlock = slices.Contains(request.Evidence, AclEvidenceUnlock)
 	}
 	if err := self.checkComputeActions(request.Allow); err != nil {
 		return nil, local, err

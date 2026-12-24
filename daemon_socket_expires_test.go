@@ -65,7 +65,7 @@ func TestDaemonSocketListenAsksItsExpires(t *testing.T) {
 		{Address: "tls/443/blog", Target: "8443"},
 	} {
 		reply := &DaemonSocketListenReply{}
-		if err := control.Call(context.Background(), DaemonMethodSocketListen, params, false, reply); err != nil {
+		if err := control.Call(context.Background(), DaemonMethodSocketListen, params, true, reply); err != nil {
 			t.Fatal(err)
 		}
 		if reply.ApprovalId == nil || *reply.ApprovalId != backend.approvalId {
@@ -82,7 +82,7 @@ func TestDaemonSocketListenAsksItsExpires(t *testing.T) {
 
 	err := control.Call(context.Background(), DaemonMethodSocketListen, &DaemonSocketListenParams{
 		Address: "tls/443/blog", Target: "8443", ExpiresMs: math.MaxInt64,
-	}, false, &DaemonSocketListenReply{})
+	}, true, &DaemonSocketListenReply{})
 	if err == nil {
 		t.Error("an expires_ms past what a duration holds was taken")
 	}
