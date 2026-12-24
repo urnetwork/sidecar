@@ -56,7 +56,14 @@ func TestDaemonAttachesMailOnceTheKeychainOpens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// one that had its identity keeps it under the lock, so the network is hosted again under it, as a daemon's start does
+	if err := running.CloseAndWait(world.ctx); err != nil {
+		t.Fatal(err)
+	}
 	locked.Instance().Lock()
+	if running, err = locked.HostAgain(networkId); err != nil {
+		t.Fatal(err)
+	}
 	if err := sidecartest.AwaitSidecarState(world.ctx, running, sidecar.SidecarStateLocked); err != nil {
 		t.Fatal(err)
 	}
