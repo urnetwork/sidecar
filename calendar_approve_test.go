@@ -113,6 +113,9 @@ func TestCalendarApproveTargetChanged(t *testing.T) {
 		!slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) || !strings.Contains(item.Render.Text(), "the calendar link changed") {
 		t.Fatalf("the item after the change: %+v, %v", item.Calendar, item.Decisions)
 	}
+	if reasons := item.Render.Page().Reasons; len(reasons) != 1 || reasons[0].Id != ApprovalNoteCalendarLinkChanged || item.Calendar.Reason != reasons[0] {
+		t.Errorf("the page's reasons: %v", approvalNoteTexts(reasons))
+	}
 	err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil)
 	if !errors.Is(err, ErrApprovalCalendarLinkChanged) || !errors.Is(err, ErrApprovalUnshown) {
 		t.Fatalf("an approval after the change: %v", err)
@@ -138,7 +141,7 @@ func TestCalendarApproveLinkGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := world.item(request.ApprovalId())
-	if item.Calendar.Changed != calendarApproveLinkGone || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
+	if item.Calendar.Changed != calendarApproveLinkGone || item.Calendar.Reason.Id != ApprovalNoteCalendarLinkGone || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
 		t.Fatalf("the item: %+v, %v", item.Calendar, item.Decisions)
 	}
 	approve := &SidecarRequestDecision{Decision: SidecarDecisionApprove}

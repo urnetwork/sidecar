@@ -704,7 +704,8 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 	if err != nil {
 		return nil, err
 	}
-	if !self.current(ctx) || self.pack != nil && len(reply.Events) != 0 && !self.currentPackSession(ctx) {
+	// the answer to a command may have taken its time, in which the run can move to another device
+	if !self.current(ctx) || self.pack != nil && (len(reply.Events) != 0 || p.Operation == "command") && !self.currentPackSession(ctx) {
 		return nil, ErrHarnessRpcRefused
 	}
 	return reply, nil

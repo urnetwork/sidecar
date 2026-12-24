@@ -419,6 +419,26 @@ ur support report <code> [--network=<net>]
   registry and this device's support log, which must hold the code: severity, occurrences in FB's buckets, the day it
   first did, and ur's version, OS and architecture, never text.
 
+## ur repo (§11.11, "A new repository")
+
+A person's own git repositories in URnetwork, by name (owner decision 1176). The apps' Storage page has the same two.
+
+```text
+ur repo create <name> [--team] [--json] [--network=<net>]
+                                        makes one, and prints its address, the line that clones it and the two that
+                                        send a repository the person has already
+ur repo ls [--json] [--network=<net>]   each by name: its address, what holds of it and when it was made
+```
+
+- Typing `create` is the person's yes, so it asks nothing. An agent's program is refused.
+- The same name again finishes a repository whose making was cut short, and says `finished`; it never makes a second.
+  A name that is taken is refused with the address of the repository that has it.
+- `--team` shows it in the team's directory, where teammates can ask for access. It gives nobody access.
+- `ls` says which one isn't finished and on which device it is being made, which ones this device can only read or
+  can't open, and which the team sees. One without a name shows its id.
+- The address and the folder name to clone into are the daemon's. An address holds the repository's id, never its
+  name.
+
 ## ur jj (DESIGN-COMPUTE.md §52.3)
 
 Stock jj on a ur:// repo. jj pushes and fetches through git, so it needs nothing of ur's but to know who it commits as.

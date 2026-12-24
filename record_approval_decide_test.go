@@ -121,7 +121,7 @@ func (self *testApproverWorld) put(requester Id, action *StoredCanonicalAction, 
 	}
 	self.log.stateLock.Lock()
 	defer self.log.stateLock.Unlock()
-	self.log.pending = append(self.log.pending, &RecordPendingApproval{LogId: self.vaultId, EntryId: NewId(), Request: request})
+	self.log.pending = append(self.log.pending, &RecordPendingApproval{LogId: self.vaultId, EntryId: NewId(), Request: request, RaisedAt: self.sidecar.clock.Now()})
 	return request
 }
 

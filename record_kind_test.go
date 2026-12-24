@@ -136,7 +136,10 @@ type testRecordEnumerationAddition struct {
 }
 
 // Remove each temporary value once section 6.2 names it.
-var testRecordEnumerationAdditions = []testRecordEnumerationAddition{}
+var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
+	{key: "CanonicalAction.kind", number: 33, name: "git_repository_use", source: "DESIGN-THIRD-PASS.md entry 6, CO-191"},
+	{key: "CanonicalAction.kind", number: 34, name: "git_push", source: "DESIGN-THIRD-PASS.md entry 6, CO-191"},
+}
 
 // One kind DESIGN-COMPUTE.md adds to section 6.3 ahead of a design-records fold, with the section that writes it, and
 // where it gives the body, that body's message, which section 6.4 takes at the fold.
