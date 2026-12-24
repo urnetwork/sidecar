@@ -752,6 +752,12 @@ func (self *threadRecordLog) readForReport(ctx context.Context, settings *Thread
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
+	if reportRun != nil && slices.ContainsFunc(reader.shownEntriesOfKinds(vaultId, RecordKindThread), func(entry *RecordReadEntry) bool {
+		// a report of the run whose writer's right was not judged counts, and nothing says for how much
+		return entry.Right != RecordEntryRightJudged && bytes.Equal(entry.Header.Header.GetRunId(), reportRun[:])
+	}) {
+		return nil, nil, ErrThreadVaultUnavailable
+	}
 	entries, _ := reader.EntriesOfKinds(vaultId, 0, RecordKindThread)
 	versions := map[Id]*ThreadVersion{}
 	for _, entry := range entries {

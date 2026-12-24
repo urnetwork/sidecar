@@ -242,6 +242,56 @@ func (self *RecordReader) shownEntriesOfKinds(logId Id, kinds ...RecordKind) []*
 	return entries
 }
 
+// One version of a thing the log keeps as versions that replace one another: a schedule, a share, a program.
+type recordVersionLink struct {
+	entryId   Id
+	replaces  Id
+	unchecked bool
+}
+
+// Parts the versions into the line, each judged one and each unchecked one a judged one goes back to, since its writer
+// built on it, and the loose rest. What such things are is proved over the line alone. A loose version starts nothing:
+// it stops the one thing it names, whatever it says, until a person's act later than it starts that again. An unchecked
+// version under an id another version has already is loose.
+func recordVersionLines[T any](versions []T, linkOf func(version T) recordVersionLink) (line []T, loose []T) {
+	judged := map[Id]bool{}
+	uncheckedIndexes := map[Id]int{}
+	for index, version := range versions {
+		link := linkOf(version)
+		if !link.unchecked {
+			judged[link.entryId] = true
+		} else if _, held := uncheckedIndexes[link.entryId]; !held {
+			uncheckedIndexes[link.entryId] = index
+		}
+	}
+	if len(uncheckedIndexes) == 0 {
+		return versions, nil
+	}
+	below := map[int]bool{}
+	for _, version := range versions {
+		link := linkOf(version)
+		if link.unchecked {
+			continue
+		}
+		for {
+			index, held := uncheckedIndexes[link.replaces]
+			if !held || judged[link.replaces] || below[index] {
+				break
+			}
+			below[index] = true
+			link = linkOf(versions[index])
+		}
+	}
+	for index, version := range versions {
+		if linkOf(version).unchecked && !below[index] {
+			loose = append(loose, version)
+		} else {
+			line = append(line, version)
+		}
+	}
+	return line, loose
+}
+
 // Counts a copy of an entry apart that is judged where it lies: settleApart then takes the entry in.
 func (self *recordReadLog) judgeEntryWithLock(chainId Id, entry *RecordReadEntry) {
 	entry.Right = RecordEntryRightJudged

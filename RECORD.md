@@ -499,6 +499,17 @@ verify      per entry, in stream order, on every reader:
             for nothing, alarmed chain_fork, naming the writer and the device; a seq the whole log does not hold makes
             that head alone count for nothing, alarmed chain_gap. A compromise revocation refuses what it reaches
             before any head is asked. A build from before the field reads the entry as any removal's
+  stops     an entry that is not judged may stop a thing and never starts one, and it stops that thing alone. A
+            schedule, a share and a program hold while the newest version of their line is unchecked, whatever that
+            version says: they stay in their lists as off_unchecked, with the device that wrote it, until the person's
+            own version follows, and no older text of the program runs meanwhile. An unchecked cancel or deny closes
+            its approval request, an unchecked approve counts for nothing. A class whose newest policy is unchecked
+            waits, so nothing of it expires. An unchecked word that a run's enclave was lost or stopped ends the work
+            there, though the machine may cost money still. An unchecked problem report of a run refuses that run's
+            next one, whose count nothing gives. A session continues or forks from a judged node alone, every node
+            above it judged or vouched for, and is refused otherwise with the last judged node named. Listings, pages,
+            sizes, caps and search take these entries with the rest, each with its right, and an export and a record
+            check say how many they left out
   expired   a gap, or a chain whose first readable entry is past seq 1, raises nothing once committed BASEs account for
             it (§11.8): where n equals seq, they removed those seqs' own paths; in an ingested stream, where paths do
             not map to seqs, they removed at least as many of the log's paths as the gap holds; any other gap stands;

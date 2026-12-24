@@ -46,8 +46,9 @@ func (self *ProgramStore) healthWrite(ctx context.Context, id, entry Id) (*templ
 	if !complete || view.log == nil || !history.journalProved || history.unavailable[id] {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	previous := programVersionLineage(history)[entry]
-	if !history.currentHealthVersion(previous) || previous.version.Program.Id != id ||
+	lineage := programVersionLineage(history)
+	previous := lineage[entry]
+	if !history.currentHealthVersion(previous) || history.uncheckedPrograms(lineage)[id] != nil || previous.version.Program.Id != id ||
 		previous.version.Program.Kind != ProgramKindTemplate || previous.version.Program.Template == nil {
 		return nil, ErrProgramVersionConflict
 	}
