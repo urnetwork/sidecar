@@ -80,6 +80,9 @@ type DaemonSettings struct {
 	Clock Clock
 	// Nil is no logging. Never stdout.
 	Log Logger
+	// What the bytes of a call's params become as its handler ends: 0, and 0xff in tests, where a handler that kept them
+	// then reads no JSON and fails loudly.
+	EndedParamsFill byte
 }
 
 // Serves one session of a mode the daemon does not speak itself, mcp or git, from the hello on: stream reads what
@@ -576,7 +579,12 @@ func (self *Daemon) serveRpc(reader *bufio.Reader, conn net.Conn, session *daemo
 				answering = request
 			}()
 		}
-		response := self.dispatch(line, session, self.runBounded)
+		response := self.dispatch(line, session, func(handler func(ctx context.Context) (any, error)) (any, error, bool) {
+			// decoded by now, and it may hold a secret: it goes before a handler that waits for a person
+			clear(line)
+			return self.runBounded(handler)
+		})
+		clear(line)
 		// from here the answer alone writes: a notification of this request finished before this lock, and none starts
 		func() {
 			writeLock.Lock()

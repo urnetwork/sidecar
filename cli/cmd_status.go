@@ -94,8 +94,11 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 			state += " (" + network.Reason + ")"
 		}
 		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
-		if network.Reason == string(sidecar.SidecarReasonKeystoreLost) {
-			fmt.Fprintf(out, "  lost:     this computer lost its keys: ur keychain recover with your recovery code, or ur keychain start-over without it\n")
+		switch {
+		case network.LostPassOpens:
+			fmt.Fprintln(out, "  keys:     this computer lost its keys: ur unlock opens it with the pass you had then, or ur keychain recover with your recovery code")
+		case network.Reason == string(sidecar.SidecarReasonKeystoreLost):
+			fmt.Fprintln(out, "  keys:     this computer lost its keys: ur keychain recover with your recovery code, or ur keychain start-over without it")
 		}
 		printUrNetworkConfig(cli, &network)
 		printUrNetworkIndexShare(cli, &network)

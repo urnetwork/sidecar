@@ -36,6 +36,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -117,6 +118,17 @@ type urStatusReply struct {
 	LiveShares int `json:"live_shares,omitempty"`
 }
 
+// The networks that wait for the pass set before their keys were lost.
+func (self *urStatusReply) lostPassNetworks() []sidecar.Id {
+	var networkIds []sidecar.Id
+	for _, network := range self.Networks {
+		if network.LostPassOpens {
+			networkIds = append(networkIds, network.NetworkId)
+		}
+	}
+	return networkIds
+}
+
 // One hosted network in status: ids and its state, nothing secret.
 type urNetworkStatus struct {
 	NetworkId sidecar.Id  `json:"network_id"`
@@ -126,6 +138,8 @@ type urNetworkStatus struct {
 	// Locked by the idle time alone: the next use opens it (SidecarStatus.IdleLocked).
 	IdleLocked bool  `json:"idle_locked,omitempty"`
 	Generation int64 `json:"generation,omitempty"`
+	// Its keys are lost here, and the pass set before that opens it (SidecarInstance.PassOpensLostNetworks): unlock takes it.
+	LostPassOpens bool `json:"lost_pass_opens,omitempty"`
 	// The network's config follower (daemon_config.go): standing, waiting, or refused and why, and the log position it
 	// verified. Empty where the daemon runs none.
 	Config       string `json:"config,omitempty"`
@@ -293,6 +307,10 @@ func (self *urDaemonNetwork) status() (sidecar.SidecarStatus, string) {
 
 func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 	statuses := []urNetworkStatus{}
+	var lostPassNetworkIds []sidecar.Id
+	if self.instance != nil {
+		lostPassNetworkIds = self.instance.PassOpensLostNetworks()
+	}
 	for _, network := range self.hosted() {
 		status := network.Sidecar.Status()
 		networkStatus := urNetworkStatus{
@@ -302,6 +320,8 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			IdleLocked: status.IdleLocked,
 			Generation: status.Generation,
 			IndexShare: status.IndexShare,
+			// one whose Sidecar has not looked since the keys came back says nothing of them
+			LostPassOpens: status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
 		}
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
@@ -331,9 +351,14 @@ func (self *urDaemonNetwork) stats() sidecar.SidecarStats {
 }
 
 // U opens every network's keychain at once (§5.9): the instance's unlock, then each Sidecar looks again, and IMAP
-// opens where a network serves it (cmd_mail_credential.go).
+// opens where a network serves it (cmd_mail_credential.go). An open instance needs no pass, so one that comes then is the
+// pass a lost key had, for the networks which that key left.
 func (self *urDaemonNetwork) unlock(pass []byte) error {
-	if err := self.instance.Unlock(pass); err != nil {
+	unlock := self.instance.Unlock
+	if state, _ := self.instance.State(); 0 < len(pass) && state == sidecar.SidecarInstanceOpen && 0 < len(self.instance.PassOpensLostNetworks()) {
+		unlock = self.instance.UnlockLostNetworks
+	}
+	if err := unlock(pass); err != nil {
 		if line := osKeyStoreWaitLine(self.keyStoreStanding()); line != "" && errors.Is(err, sidecar.ErrSidecarStoreLocked) {
 			return fmt.Errorf("%w: %s", err, line)
 		}
@@ -597,9 +622,6 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 						reply.KeyStore = string(kind)
 					}
 					reply.KeyStoreWait, reply.PassOpens = string(wait), passOpens
-					if passOpens {
-						reply.PassRetryAfterMs = host.passRetryAfter().Milliseconds()
-					}
 				}
 				for _, store := range hostStores() {
 					reply.CredentialStores = append(reply.CredentialStores, store.Kind)
@@ -607,6 +629,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				if networks, ok := target.(urNetworksTarget); ok {
 					reply.Networks = networks.networkStatuses()
 					reply.LocalListeners = networks.localListeners()
+				}
+				if host, ok := target.(urKeyStoreTarget); ok && (reply.PassOpens || 0 < len(reply.lostPassNetworks())) {
+					reply.PassRetryAfterMs = host.passRetryAfter().Milliseconds()
 				}
 				if sockets, ok := target.(urSocketsTarget); ok {
 					reply.Sockets, reply.LiveShares = sockets.socketCounts()
