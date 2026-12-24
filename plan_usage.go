@@ -23,12 +23,13 @@ type PlanUsageCount struct {
 	Tokens uint64 `json:"tokens"`
 }
 
-// The last seven UTC calendar days through now and all retained calls.
+// The spend view's window, the last DayCount UTC days through now, and all retained calls.
 type PlanUsage struct {
-	Plan      string         `json:"plan"`
-	Model     string         `json:"model"`
-	SevenDays PlanUsageCount `json:"seven_days"`
-	AllTime   PlanUsageCount `json:"all_time"`
+	Plan     string         `json:"plan"`
+	Model    string         `json:"model"`
+	DayCount int            `json:"day_count"`
+	Recent   PlanUsageCount `json:"recent"`
+	AllTime  PlanUsageCount `json:"all_time"`
 }
 
 // Counts saturate as the record's usage counters do.
@@ -43,15 +44,17 @@ type planUsageKey struct{ plan, model string }
 // An ephemeral reduction. It keeps no account, request or credential.
 type planUsageRows struct {
 	vault       Id
+	dayCount    int
 	first, last int64
 	rows        map[planUsageKey]*PlanUsage
 }
 
-// Today's UTC date and its six preceding dates form the window (§30.7).
+// Today's UTC date and the dates before it form the window the credits' spend has (§30.7, Q-UI-13).
 func newPlanUsageRows(vault Id, now time.Time) *planUsageRows {
 	today := now.UTC()
-	first := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -6)
-	return &planUsageRows{vault: vault, first: first.UnixMilli(), last: now.UnixMilli(), rows: map[planUsageKey]*PlanUsage{}}
+	dayCount := protocol.DefaultComputeSpendSettings().DayCount
+	first := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1-dayCount)
+	return &planUsageRows{vault: vault, dayCount: dayCount, first: first.UnixMilli(), last: now.UnixMilli(), rows: map[planUsageKey]*PlanUsage{}}
 }
 
 // The person's own call of route in row, a plan's or a provider key's, and when it began in Unix milliseconds; nil for
@@ -85,12 +88,12 @@ func (self *planUsageRows) take(row *recordInlineRow) {
 	key := planUsageKey{plan: body.Provider, model: body.Model}
 	usage := self.rows[key]
 	if usage == nil {
-		usage = &PlanUsage{Plan: key.plan, Model: key.model}
+		usage = &PlanUsage{Plan: key.plan, Model: key.model, DayCount: self.dayCount}
 		self.rows[key] = usage
 	}
 	usage.AllTime.add(body)
 	if at >= self.first {
-		usage.SevenDays.add(body)
+		usage.Recent.add(body)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,15 @@ import (
 // A personal model and another row hidden by the company.
 func testPlanCatalog() []computetest.FakePlanModel {
 	return []computetest.FakePlanModel{{Id: "plain", Visible: true, ContextWindow: 8192}, {Id: "hidden", Visible: false, ContextWindow: 8192}}
+}
+
+// How a plan's call leaves where the person chose nothing: by the device itself, and by auto in a page, which opens no
+// connection of its own (DESIGN-COMPUTE §30.8).
+func testPlanExit() sidecar.ModelEgress {
+	if runtime.GOOS == "js" {
+		return sidecar.ModelEgressAuto
+	}
+	return sidecar.ModelEgressDevice
 }
 
 // A real login, its Responses fixture and its router.
@@ -350,12 +360,13 @@ func TestPlanStoreFalseAndHostedToolsOff(t *testing.T) {
 	}
 }
 
-// Record completed token usage without a priced catalog or payment.
+// Record completed token usage and the exit the call left by, without a priced catalog or payment.
 func TestPlanCallRecordedWhole(t *testing.T) {
 	path := newTestPlanPath(t)
 	usage := path.answer()
 	receipt, err := sidecar.InferModelCall(&sidecar.InferModelCallArgs{Call: &sidecar.InferCall{Request: path.request, Name: path.request.Model, Entry: path.model()}, Usage: usage, CatalogVersion: 9})
-	if err != nil || receipt.Route != "plan" || receipt.Provider != "grok" || receipt.InputTokens != 13 || receipt.OutputTokens != 7 || receipt.CacheReadTokens != 2 || receipt.CatalogVersion != 0 || receipt.ReportedMicroUsd != 0 {
+	if err != nil || receipt.Route != "plan" || receipt.Provider != "grok" || receipt.InputTokens != 13 || receipt.OutputTokens != 7 || receipt.CacheReadTokens != 2 || receipt.CatalogVersion != 0 || receipt.ReportedMicroUsd != 0 ||
+		receipt.Exit != string(testPlanExit()) {
 		t.Fatalf("plan receipt: %v %v", receipt, err)
 	}
 }

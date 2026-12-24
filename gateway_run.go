@@ -528,11 +528,14 @@ func (self *GatewayServer) MintRunToken(ctx context.Context, hello *DaemonHello,
 	if err != nil {
 		return nil, err
 	}
+	ancestors, err := ProcessAncestors(self.processes, int(hello.PeerPid), self.settings.RunnerAncestorDepthCount)
+	if err != nil || !hello.PeerIs(ancestors[0].Identity) {
+		// the runner has ended, and nobody can say what is above the child
+		return nil, ErrGatewayRunNotChild
+	}
 	above := []ProcessIdentity{}
-	if ancestors, err := ProcessAncestors(self.processes, int(hello.PeerPid), self.settings.RunnerAncestorDepthCount); err == nil {
-		for _, ancestor := range ancestors {
-			above = append(above, ancestor.Identity)
-		}
+	for _, ancestor := range ancestors {
+		above = append(above, ancestor.Identity)
 	}
 	handle := &GatewayRunHandle{Process: child.Identity, Above: above}
 	token, record, err := store.Mint(ctx, grant.GrantId, handle)

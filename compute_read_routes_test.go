@@ -71,8 +71,8 @@ func TestComputeReadRouteGoldensParseAsTheDeviceReadsThem(t *testing.T) {
 	}
 }
 
-// The spend view of every breakdown parses whole: 7 UTC days, each line a kind once with its total and days, each row
-// keyed by its breakdown alone, and by agent no row's total.
+// The spend view of every breakdown parses whole, as a server that takes no day count answers it: 7 UTC days, each line
+// a kind once with its total and days, each row keyed by its breakdown alone, and by agent no row's total.
 func TestComputeSpendGoldensParseAsTheDeviceReadsThem(t *testing.T) {
 	for _, by := range []ComputeSpendBy{ComputeSpendByNone, ComputeSpendByProvider, ComputeSpendByModel, ComputeSpendByEnclave,
 		ComputeSpendByMember, ComputeSpendByAgent} {
@@ -80,7 +80,15 @@ func TestComputeSpendGoldensParseAsTheDeviceReadsThem(t *testing.T) {
 		if by == ComputeSpendByNone {
 			name = "spend"
 		}
-		spend, err := newTestSidecarApi(t, answerWith(http.StatusOK, testComputeReadRoutesGolden(t, name))).ComputeSpend(context.Background(), by)
+		golden := testComputeReadRoutesGolden(t, name)
+		spend, err := newTestSidecarApi(t, testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+			computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
+				if request.URL.Query().Has("days") {
+					return http.StatusBadRequest, testComputeSpendLegacyRefusal
+				}
+				return http.StatusOK, golden
+			},
+		})).ComputeSpend(context.Background(), by)
 		if err != nil {
 			t.Errorf("by %q: %v", by, err)
 			continue
