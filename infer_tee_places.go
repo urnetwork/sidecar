@@ -33,13 +33,16 @@ func inferTeePlaceRefusal(value string) string {
 
 // A verified name never overrides a prohibited place. The independent
 // licence and entity checks come from the current gate, never the member's
-// location or anything a model or caller put into a prompt.
+// location or anything a model or caller put into a prompt. The country is
+// asked about in the codes of today: one recorded as SU may be Russia.
 func (self *inferTeeCustody) refusal() string {
 	if self == nil {
 		return ""
 	}
-	if reason := inferTeePlaceRefusal(self.country); reason != "" {
-		return reason
+	for _, country := range computeResidencyCurrent(self.country) {
+		if reason := inferTeePlaceRefusal(country); reason != "" {
+			return reason
+		}
 	}
 	if reason := inferTeePlaceRefusal(self.place); reason != "" {
 		return reason
