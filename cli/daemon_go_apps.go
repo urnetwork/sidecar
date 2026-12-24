@@ -29,8 +29,6 @@ func startUrGoApps(ctx context.Context, running *sidecar.Sidecar, stateDirectory
 	apps.SetHost(&sidecar.GoAppsHost{
 		Engine:  goappengine.NewDesktopEngine(ctx, &goappengine.DesktopArgs{NetworkId: running.NetworkId, StateDirectory: stateDirectory}),
 		Builder: builder,
-		// the network's storage moves by ur and by every app on it
-		CanMoveData: true,
 	})
 }
 
