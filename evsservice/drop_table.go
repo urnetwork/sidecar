@@ -27,7 +27,9 @@
 //	          held or observed. seen_ms is its appender's checked clock read after the answer that showed it the DROP
 //	          committed (step 7's 200, or a cluster read for evacuation's and a reader's append), never earlier
 //	void      a cancelled or refused drop, for the repo's life: an entry absent with no void record means executed
-//	          (QD-179's rule 4), which is the safe default for §11.9's serve row and the job's liveness
+//	          (QD-179's rule 4), which is the safe default for §11.9's serve row and the job's liveness. A DROP met more
+//	          than EvictGuard after it committed is held to a job's snap-0 instead, since its append may have been lost
+//	          with evs off (drop_late.go)
 //	dry run   queued, running, done or failed; its request and results live in dropscan/<repo>/<preview_id>/
 //	job       the repo's one running drop job (one job a repo), its owner instance and lease (until_ms), its phase,
 //	          round, fence and the round's horizon, its delete cursor and when a waiting job wakes (retry_ms)
@@ -1184,8 +1186,9 @@ func (self *DropTable) Hint(ctx context.Context, repoId sidecar.Id, clusterId st
 }
 
 // See DropSink. A drop is appended pending unless the table holds it or its void record already, or it committed more
-// than EvictGuard ago and the table holds neither, which is an executed drop whose entry has left (QD-179's rule 4) and
-// never one whose append was lost, since evacuation appends within 26 h. A cancel moves its pending drop to cancelled
+// than EvictGuard ago, the table holds neither and a job covered it, which is an executed drop whose entry has left
+// (QD-179's rule 4). A late drop that no job covered had its append lost while evs was off: it is appended with now as
+// its seen_ms, and its job's start checks it again (drop_late.go). A cancel moves its pending drop to cancelled
 // with its void record, and leaves the void record alone when the table lacks the drop, so a later append of that drop
 // finds it cancelled.
 func (self *DropTable) Append(ctx context.Context, commit *DropCommit, seenMs int64) error {
@@ -1215,13 +1218,19 @@ func (self *DropTable) Append(ctx context.Context, commit *DropCommit, seenMs in
 				return fmt.Errorf("%w: a preview id of %d bytes", ErrDropTableInvalid, len(body.GetPreviewId()))
 			}
 		}
+		if self.settings.lateAppend(commit.Place.GetMinute(), self.clock.Now()) {
+			if ran, err := self.ranBefore(ctx, cluster, commit.RepoId, dropId); err != nil || ran {
+				return err
+			}
+		}
 		_, err = self.Update(ctx, cluster, commit.RepoId, func(state *DropTableState, now time.Time) (bool, error) {
 			moved, changed = 0, false
 			if state.Drop(dropId) != nil || state.Void(dropId) != nil {
 				return false, nil
 			}
-			if self.settings.EvictGuard < now.Sub(batchMinuteTime(commit.Place.GetMinute())) {
-				return false, nil
+			seenMs := seenMs
+			if self.settings.lateAppend(commit.Place.GetMinute(), now) {
+				seenMs = max(seenMs, now.UnixMilli())
 			}
 			state.Drops = append(state.Drops, &DropTableEntry{
 				DropId: dropId, RefId: commit.RefId, PushId: commit.PushId, Version: commit.Version, Place: commit.Place,

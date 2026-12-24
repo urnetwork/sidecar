@@ -1,6 +1,6 @@
 ---
 name: sidecar-sharing
-description: Read when a task needs a service of this host reachable by a socket name inside the private network, or a file handed to another device of the network by a share link, with who can open each, for how long, and what waits for approval.
+description: Read before you start when the person wants to give someone in their network a file from here, or use of a service here for a while, asks what is shared now, or wants access they gave taken back. For a page that anyone can open in a browser, read sidecar-publish instead.
 ---
 
 ## Listening on a name

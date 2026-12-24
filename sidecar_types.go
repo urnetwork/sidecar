@@ -986,3 +986,13 @@ type AgentProvenanceSignature struct {
 	Signature []byte
 	Cert      []byte
 }
+
+// A save the person confirms, by the name a host tells them what it is with.
+type HarnessSave string
+
+// What a person confirms, for the words a host tells them.
+type HarnessSaveStep struct {
+	Save HarnessSave
+	// The provider whose disclosure the save accepts for later runs, by its name in the disclosure's id. Empty for none.
+	Accepts string
+}
