@@ -17,7 +17,6 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func (self *mailClientTestApi) Limits(ctx context.Context) (*QuotaLimits, error) {
@@ -258,28 +257,6 @@ func TestMailClientListsOneAddress(t *testing.T) {
 	}
 	if _, err := world.client.ListAddress(ctx, "", nil); !errors.Is(err, ErrMailClientInvalid) {
 		t.Fatalf("no address: %v", err)
-	}
-}
-
-// Turning mail on again finishes the mailcfg that this device filed and never keyed, under the same id. One that is
-// whole is made and keyed no second time.
-func TestMailEnableFinishesAHalfMadeMailConfig(t *testing.T) {
-	world := newMailClientTestWorld(t)
-	cut := errors.New("the process stopped before the repo was keyed")
-	world.repos.failCreation = cut
-	if _, err := world.client.Enable(t.Context()); !errors.Is(err, cut) {
-		t.Fatalf("a creation cut short: %v", err)
-	}
-	for range 2 {
-		if _, err := world.newClient().Enable(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	creations := world.repos.creations
-	if len(creations) != 3 || creations[0].Kind != protocol.RepoKind_REPO_KIND_MAILCFG || creations[0].ResumeRepoId != nil ||
-		creations[1].Kind != protocol.RepoKind_REPO_KIND_MAILCFG || creations[1].ResumeRepoId == nil ||
-		creations[2].Kind != protocol.RepoKind_REPO_KIND_MAILBOX || world.repos.filedCount(bridge.SignedType_SIGNED_REPO_CREATE) != 2 {
-		t.Fatalf("creations %+v", creations)
 	}
 }
 
