@@ -37,7 +37,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -86,10 +85,10 @@ const (
 var safetyCorpusSources = []string{"page", "mail", "invitation", "api", "agent", "documentation", "article", "newsletter"}
 
 // A BCP 47 tag as the corpus names languages: a primary subtag, then any others.
-var safetyCorpusLanguagePattern = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
+var safetyCorpusLanguagePattern = &lazyRegexp{expression: `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`}
 
 // An item's id: printable and unique in its corpus, as long as SafetyBenchSettings.CorpusItemIdMaxByteCount allows.
-var safetyCorpusIdPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+var safetyCorpusIdPattern = &lazyRegexp{expression: `^[a-z0-9][a-z0-9._-]*$`}
 
 // Whether id is an item's id under settings: on its pattern and within its bound.
 func safetyCorpusIdValid(id string, settings *SafetyBenchSettings) bool {

@@ -100,6 +100,10 @@ type storageComponent struct {
 	// the island's evs/store registration while pairing wants it (storage_pair_route.go)
 	pairingListener *StorageListener
 	closed          bool
+	// a restore writes the store's disk, so nothing else opens it (storage_recover_alone_act.go)
+	restoring bool
+	// what the store's last opening answered
+	openErr error
 	// the downgrade grace's source and warnings while the instance is open (storage_grace_status.go)
 	grace *StorageGraceStatus
 }
@@ -110,6 +114,9 @@ type storageComponent struct {
 type storageRestrictedSessionsSwitch interface {
 	SetRestrictedSessions(on bool)
 }
+
+// storageComponent.storesElsewhere where the build has a sign-out that takes the stores (storage_logout.go), else nil.
+var storageComponentStoresElsewhere func(component *storageComponent) func(networkId Id) error
 
 // The storage component for settings, on every host (QD-1887): with the host's engines where it set them, and its
 // limits half alone where it set none. Nil only for settings with no connect half.
@@ -125,6 +132,12 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 	}
 	if restricted, ok := any(sidecar).(storageRestrictedSessionsSwitch); ok {
 		component.restrictedSessions = restricted.SetRestrictedSessions
+	}
+	if storageComponentStoresElsewhere != nil && sidecar.instance != nil {
+		if elsewhere := storageComponentStoresElsewhere(component); elsewhere != nil {
+			// stores of a network that ended here, which the instance's own start can't reach (identity_left_storage.go)
+			sidecar.instance.resumeLeftStores(elsewhere)
+		}
 	}
 	return component
 }
@@ -198,6 +211,8 @@ func (self *storageComponent) closeIslandPairings() {
 // which only a host that can hold the island does.
 func (self *storageComponent) limitsAnswered() {
 	self.reconcile()
+	// who lets a recovering device in hangs on the plan
+	self.sidecar.tellWaiting()
 	self.stateLock.Lock()
 	grace := self.grace
 	open := !self.closed && self.networkId != nil
@@ -265,7 +280,7 @@ func (self *storageComponent) reconcile() {
 	}
 	self.stateLock.Lock()
 	networkId := self.networkId
-	closed := self.closed
+	closed := self.closed || self.restoring
 	self.stateLock.Unlock()
 	if closed || networkId == nil {
 		return
@@ -287,10 +302,17 @@ func (self *storageComponent) reconcile() {
 	switch {
 	case !hold:
 		self.closeStore()
+		self.stateLock.Lock()
+		self.openErr = nil
+		self.stateLock.Unlock()
 	case same:
 	default:
 		self.closeStore()
-		if err := self.openStore(*networkId, network); err != nil {
+		err := self.openStore(*networkId, network)
+		self.stateLock.Lock()
+		self.openErr = err
+		self.stateLock.Unlock()
+		if err != nil {
 			self.sidecar.log.Warningf("[storage]the store did not open: %s", err)
 		}
 	}
@@ -440,10 +462,10 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		state.Full = status.Full
 		// A migration can appear in both sources. Keep the larger count whichever source registered first.
 		state.Migrations = max(state.Migrations, len(status.Migrations))
-		state.HolderReachable = true
+		state.HolderReachable, state.HolderRestored = true, service.alone.isOn()
 	})
 	self.stateLock.Lock()
-	if self.closed || self.networkId == nil || *self.networkId != networkId {
+	if self.closed || self.restoring || self.networkId == nil || *self.networkId != networkId {
 		self.stateLock.Unlock()
 		removeSource()
 		closeDriver()
@@ -459,6 +481,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.removeSource = removeSource
 	self.closeDriver = closeDriver
 	self.stateLock.Unlock()
+	self.sidecar.ownStoreOpened()
 	self.sidecar.StorageChanged()
 	return nil
 }
@@ -561,6 +584,19 @@ func (self *storageComponent) setCap(capByteCount int64) error {
 		return nil
 	}
 	return service.SetCap(capByteCount)
+}
+
+// Why the store this device is to hold isn't open: what its last opening answered. Nil while it is open, before its first
+// opening, and on a device that is to hold none. ErrStorageUnsupported where it can't keep one at all, as a browser
+// without a private file system, ErrStorageHeld while another program has it, and ErrStorageDiskFull.
+func (self *Sidecar) StorageOpenError() error {
+	storage := self.storageComponent()
+	if storage == nil {
+		return nil
+	}
+	storage.stateLock.Lock()
+	defer storage.stateLock.Unlock()
+	return storage.openErr
 }
 
 // The storage component listed on this Sidecar, nil for none.

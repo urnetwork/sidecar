@@ -7,7 +7,6 @@ package sidecar
 
 import (
 	"context"
-	"strings"
 )
 
 // Register after the network enters the daemon. A previously detached
@@ -63,9 +62,7 @@ func (self *Sidecar) checkProgramScheduledModel(ctx context.Context, model Progr
 		return ErrProgramScheduleRefused
 	}
 	ctx = origin.modelContext(ctx, model.Model)
-	provider, _, _ := strings.Cut(model.Model, "-")
-	switch provider {
-	case "chatgpt", "grok", "google":
+	if ProgramPlanModel(model.Model) {
 		return self.checkProgramScheduledPlan(ctx, model)
 	}
 	router, err := self.InferRouter()

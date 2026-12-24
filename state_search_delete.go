@@ -789,12 +789,38 @@ func (self *Sidecar) raiseErasure(repoId Id, erasure *SidecarErasure) error {
 	return nil
 }
 
-// Raises the erasure event through the client's sink, for evs's erasers, which hold the client and not its Sidecar.
+// Raises the erasure event through the client's sink, for evs's erasers, which hold the client and not its Sidecar, and
+// keeps it while the erasure isn't done.
 func (self *EvsClient) raiseErasure(repoId Id, erasure *SidecarErasure) error {
 	event, err := newSidecarErasureEvent(repoId, erasure)
 	if err != nil {
 		return err
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if erasure.State == SidecarErasureDone {
+			delete(self.standingErasures[repoId], erasure.ErasureId)
+			return
+		}
+		if self.standingErasures == nil {
+			self.standingErasures = map[Id]map[Id]*SidecarErasure{}
+		}
+		if self.standingErasures[repoId] == nil {
+			self.standingErasures[repoId] = map[Id]*SidecarErasure{}
+		}
+		copied := *erasure
+		self.standingErasures[repoId][erasure.ErasureId] = &copied
+	}()
 	self.emit(event)
 	return nil
+}
+
+// raiseErasure of repoId's erasures, as an eraser's Progress. One of no state §5.4 names is logged.
+func (self *EvsClient) erasureProgress(repoId Id) func(erasure *SidecarErasure) {
+	return func(erasure *SidecarErasure) {
+		if err := self.raiseErasure(repoId, erasure); err != nil {
+			self.log.Warningf("[evs]an erasure in repo %s raised no event: %v", repoId, err)
+		}
+	}
 }

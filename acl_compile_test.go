@@ -441,12 +441,12 @@ func TestCompileAclImplicitDocumentIsFrozen(t *testing.T) {
 	}
 	// its rules take the fixed ids, grants first, then requests
 	for i, rule := range rows.GetRules() {
-		if !slices.ContainsFunc([]uint32{0, 1, 2, 3}, func(index uint32) bool { return bytes.Equal(rule.GetRuleId(), aclImplicitRuleId(index).Bytes()) }) {
+		if !slices.ContainsFunc([]uint32{0, 1, 2, 3, 4}, func(index uint32) bool { return bytes.Equal(rule.GetRuleId(), aclImplicitRuleId(index).Bytes()) }) {
 			t.Errorf("rules[%d] takes no implicit grant's id", i)
 		}
 	}
 	for i, request := range rows.GetRequests() {
-		if !slices.ContainsFunc([]uint32{4, 5, 6, 7}, func(index uint32) bool { return bytes.Equal(request.GetRuleId(), aclImplicitRuleId(index).Bytes()) }) {
+		if !slices.ContainsFunc([]uint32{5, 6, 7, 8, 9}, func(index uint32) bool { return bytes.Equal(request.GetRuleId(), aclImplicitRuleId(index).Bytes()) }) {
 			t.Errorf("requests[%d] takes no implicit request's id", i)
 		}
 	}
@@ -978,7 +978,7 @@ func TestCompileAclCarriesTheLogsGrants(t *testing.T) {
 	laptop := world.device("laptop", owner)
 	agent := world.agent("agent", owner, "worker")
 	agentAtom := AclDerivedAtom(AclDerivedAtomSidecar, agent.Bytes())
-	taggedRequest := aclImplicitRuleId(5)
+	taggedRequest := aclImplicitRuleId(6)
 	grant := func(label string, sourceRuleId Id, expires int64) *protocol.AclRule {
 		return &protocol.AclRule{
 			RuleId:       world.key(label),

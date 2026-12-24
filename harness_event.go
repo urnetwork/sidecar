@@ -379,6 +379,10 @@ const (
 	HarnessStopDisclosureRequired = "disclosure_required"
 	// The app left the foreground and the agent paused at an item boundary (§6.5, §20.7).
 	HarnessStopBackgrounded = "backgrounded"
+	// The session is still this device's, as far as it knows, and the turn stopped all the same (DESIGN-COMPUTE 7.10): the connection's
+	// certificate isn't the store's, or the store answered and didn't confirm it. The next prompt asks again.
+	HarnessStopConnectionUnsafe   = "connection_unsafe"
+	HarnessStopSessionUnconfirmed = "session_unconfirmed"
 )
 
 // agent_settled: no automatic work remains. aborted is Pi's; stopReason is the Harness's (§7.4), appended where

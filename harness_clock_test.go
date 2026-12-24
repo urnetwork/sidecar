@@ -17,6 +17,8 @@ type harnessTestTimer struct {
 	at   time.Time
 	seq  uint64
 	fire func(at time.Time)
+	// something waits for it on a channel, as a loop does between two of its steps; what limits a step calls a function
+	isAwaited bool
 }
 
 // A clock a test moves.
@@ -92,7 +94,7 @@ func (self *harnessTestClock) AfterAt(at time.Time) <-chan time.Time {
 	}
 	self.armWithLock(at, func(at time.Time) {
 		fired <- at
-	})
+	}).isAwaited = true
 	return fired
 }
 
@@ -164,6 +166,13 @@ func (self *harnessTestClock) advanceIfDue(by time.Duration) {
 	if isDue {
 		self.Advance(by)
 	}
+}
+
+// Whether something waits on AfterAt's channel for exactly at.
+func (self *harnessTestClock) isAwaitedAt(at time.Time) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.timers, func(timer *harnessTestTimer) bool { return timer.isAwaited && timer.at.Equal(at) })
 }
 
 // Returns once count timers are armed, or ctx ends.
