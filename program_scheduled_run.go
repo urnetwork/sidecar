@@ -235,7 +235,9 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 // Recompute the due time from verified history. Calls on the same device
 // serialize this read and the signed claim with every program publication.
 // The returned body belongs to the immutable view, outside the lock.
-func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected Id) (*ProgramScheduleResult, *programScheduleVersion, error) {
+// woke is when the timer of the due time fired, zero without one: the reads
+// between it and this claim don't make a run late.
+func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected Id, woke time.Time) (*ProgramScheduleResult, *programScheduleVersion, error) {
 	record, store, err := self.openRunner()
 	if err != nil {
 		return nil, nil, err
@@ -278,8 +280,9 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	if catchUp < settings.CatchUpMin || catchUp > settings.CatchUpMax || pause < settings.PauseLimitMin || pause > settings.PauseLimitMax {
 		return nil, nil, ErrProgramScheduleRefused
 	}
+	onTime := !woke.Before(times.due) && !woke.After(times.due.Add(settings.ScheduleWakeGrace))
 	switch {
-	case now.UnixMilli() > times.due.Add(catchUp).UnixMilli():
+	case !onTime && now.UnixMilli() > times.due.Add(catchUp).UnixMilli():
 		result.Outcome = ProgramScheduleSkippedLate
 	default:
 		result.Outcome = outcome
@@ -396,6 +399,11 @@ func (self *ProgramScheduler) finish(ctx context.Context, scheduleId Id, result 
 // consume the same signed claim twice. An uncertain finish leaves the claim
 // held for reconciliation, without another start.
 func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*ProgramScheduleResult, error) {
+	return self.runDue(ctx, scheduleId, time.Time{})
+}
+
+// RunDue, for a timer that fired at woke, zero for none.
+func (self *ProgramScheduler) runDue(ctx context.Context, scheduleId Id, woke time.Time) (*ProgramScheduleResult, error) {
 	if self == nil || self.Standing == nil || self.Eligible == nil || self.Decision == nil || self.Run == nil || scheduleId == (Id{}) {
 		return nil, ErrProgramScheduleRefused
 	}
@@ -403,7 +411,7 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 	if err != nil {
 		return nil, err
 	}
-	result, activation, err := self.claim(ctx, scheduleId, expected)
+	result, activation, err := self.claim(ctx, scheduleId, expected, woke)
 	if err != nil || result.Outcome != ProgramScheduleRunning {
 		return result, err
 	}
