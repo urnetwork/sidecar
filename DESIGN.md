@@ -15134,10 +15134,11 @@ upkeep    `ur`'s daemon keeps the mirrors its designations ask for, a sync at on
           a change its lease brings and at least every 20 min, and a hash check after the first sync and every 5 days;
           a personal network's one designation, network scope, covers its owner's repos too (§7.9). The device that
           holds the network's store keeps no mirror of it, so its designation covers nothing (11.11's cache row). A
-          mirror no designation asks for any longer is synced no more: it goes once evs answers a later head of each
-          ref it holds, or the same one with the same chain, so the last copy of what evs lost or replaced stays, and
-          at once when the device reads the repo no longer or its deletion passed the restore window (5.9's delete
-          row), but never while the repo is mounted there, which reads the same objects, and then once it is not
+          mirror no designation asks for any longer is synced no more: it goes once evs answers, of each ref it
+          holds, the same head with the same chain or a later one whose history goes on from its own, each statement
+          between them read and verified, so the last copy of what evs lost or replaced stays, and at once when the
+          device reads the repo no longer or its deletion passed the restore window (5.9's delete row), but never
+          while the repo is mounted there, which reads the same objects, and then once it is not
           mounted any more; while the device is suspended or
           parked, cannot open the designation, or the state holds the repo no longer, nothing is deleted
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
