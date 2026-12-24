@@ -229,25 +229,16 @@ func TestRecordBaseOfARemovedDeviceTakesNothingFromAReader(t *testing.T) {
 		if err := fresh.Reader().Sync(ctx, world.repoId); err != nil {
 			t.Fatalf("%s BASE: %v", c.name, err)
 		}
-		entries := fresh.Reader().Entries(world.repoId)
+		// the test's auth view holds no rows of the past, so a new device shows the entries as not checked
+		entries := append(fresh.Reader().Entries(world.repoId), fresh.Reader().EntriesApart(world.repoId)...)
 		live := 0
 		for _, entry := range entries {
-			if entry.State == sidecar.RecordEntryLive {
+			if entry.State == sidecar.RecordEntryLive && entry.Body != nil {
 				live += 1
 			}
 		}
 		if live != c.reads {
 			t.Errorf("%s BASE leaves %d of %d entries to read, not %d", c.name, live, len(entries), c.reads)
-			for _, entry := range fresh.Reader().EntriesApart(world.repoId) {
-				t.Logf("apart: seq %d %s, right %v", entry.Seq, entry.State, entry.Right)
-			}
-			for _, count := range fresh.Reader().UnshownCounts(world.repoId) {
-				t.Logf("not shown: %+v", *count)
-			}
-			streams, isKnown := fresh.Reader().Streams(world.repoId)
-			for _, stream := range streams {
-				t.Logf("stream: %+v, %t", *stream, isKnown)
-			}
 		}
 	}
 }
