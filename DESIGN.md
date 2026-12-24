@@ -45,7 +45,7 @@ All sidecar work happens on a branch named `sidecar` in every repo it touches (o
 
 ## How to review
 
-- **Where the decisions and questions are.** Every section follows one template: purpose and scope, requirements, what exists today, design, alternatives considered, decisions proposed, open questions, departures from PLAN.md, interfaces, risks and phasing. The [owner decisions](#owner-decisions) section below gives X1-X20, the [open owner questions](#open-owner-questions) (none), the items [closed by peer review](#closed-by-peer-review) and the [owner decisions by number](#owner-decisions-by-number). [Appendix A](#appendix-a-decision-register) lists all 613 D- items (17 withdrawn). [Appendix B](#appendix-b-open-questions-register) lists all 257 Q- items: 195 decided by the owner, 11 closed by peer review on 2026-11-04, 35 answered by entries 11 and 19, 12 closed by the 2026-11-03 design-review round, which reviewers may reopen (§3.11), 4 withdrawn, and 0 open for the owner.
+- **Where the decisions and questions are.** Every section follows one template: purpose and scope, requirements, what exists today, design, alternatives considered, decisions proposed, open questions, departures from PLAN.md, interfaces, risks and phasing. The [owner decisions](#owner-decisions) section below gives X1-X20, the [open owner questions](#open-owner-questions) (none), the items [closed by peer review](#closed-by-peer-review) and the [owner decisions by number](#owner-decisions-by-number). [Appendix A](#appendix-a-decision-register) lists all 614 D- items (17 withdrawn). [Appendix B](#appendix-b-open-questions-register) lists all 257 Q- items: 195 decided by the owner, 11 closed by peer review on 2026-11-04, 35 answered by entries 11 and 19, 12 closed by the 2026-11-03 design-review round, which reviewers may reopen (§3.11), 4 withdrawn, and 0 open for the owner.
 - **Id families.**
   - `X1`-`X20`: cross-cutting decisions. Each has one owning section, which resolves it in a Q- item whose text starts with the X id.
   - `R-CODE-n`: a requirement in section CODE's requirements table, with its source (a PLAN.md line, a product source, an owner decision, or "derived").
@@ -426,7 +426,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-300"></a>300 | 2026-11-15 | `rollback` alarm | A push reset that lowers a durable topic raises `head_alarm` with a fifth kind, `rollback`, its evidence the held and offered versions. | §5, §6, §18 |
 | <a id="od-301"></a>301 | 2026-11-15 | Companion contracts | A companion contract inherits its forward contract's subject, source network and class and seals no `WindowDelegation`. | §4, §6, §17 |
 | <a id="od-302"></a>302 | 2026-11-06 | Cost in the team record | Per-run cost totals go to the team record by default, grouped and never ranked, and a Team turns them off with `ServiceSettings.record_cost`. | §7 |
-| <a id="od-303"></a>303 | 2026-11-06 | Team record's `RepoCreate` | The team record's `RepoCreate` follows the directory's rule, and a `RepoDelete` of it stands, so a Team may decline the ledger. | §7, §8, §11 |
+| <a id="od-303"></a>303 | 2026-11-06 | Team record's `RepoCreate` | The team record's `RepoCreate` follows the directory's rule, and a `RepoDelete` of it stands, so a Team may decline the ledger. | §7, §8, §11, §16 |
 | <a id="od-304"></a>304 | 2026-11-06 | Zero `team_mail` | An unset `team_mail` reads as `indexers`; member scopes stays an explicit choice. | §7, §15 |
 | <a id="od-305"></a>305 | 2026-11-06 | `record_required` | A Team requires fail-closed hooks with the signed `ServiceSettings.record_required`, read from M6 and never set through MCP. | §7, §16 |
 | <a id="od-306"></a>306 | 2026-11-06 | OAuth consent page | ur.io's OAuth consent page is in scope as the issuer's security control; owner rule 6 does not reach it. | §7 |
@@ -636,7 +636,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-510"></a>510 | 2026-11-15 | `p0_enforce` retired | sidecar.yml's `p0_enforce` is retired; stage 1 and D-TEAM-14 refuse in code from M1. | §7, §19 |
 | <a id="od-511"></a>511 | 2026-11-15 | 503, never 404 | The minio fork answers 404 only on a read quorum's absence, else 503. | §19, §22 |
 | <a id="od-512"></a>512 | 2026-11-15 | `evs drop-reindex` | `sidecarctl evs drop-reindex` rebuilds a drop job's corrupt list files. Amended by [owner decision 570](#od-570): from the job's snap-0, kept for the repo's life, where no list file reads whole, refusing named drops that differ. | §19 |
-| <a id="od-513"></a>513 | 2026-11-16 | `evs observe-report` | `sidecarctl evs observe-report` prints the purge and drop soaks; drop jobs record renames and cross-ref copies. | §2, §19 |
+| <a id="od-513"></a>513 | 2026-11-16 | `evs observe-report` | `sidecarctl evs observe-report` prints the purge and drop soaks; drop jobs record renames and cross-ref copies. | §2, §11, §19 |
 | <a id="od-514"></a>514 | 2026-11-06 | Team periods | `RefreshTeamTransferBalances` writes each Team period's grant and credit line at its anchor; `invoice.paid` writes the first. | §20 |
 | <a id="od-515"></a>515 | 2026-11-06 | Active seats | A member is active while any client under its `member_id` has an `auth_time` within 30 days. Superseded by [owner decision 929](#od-929): a team holds the seats it pays for. | §20 |
 | <a id="od-516"></a>516 | 2026-11-10 | Pacing by seat | Closure pacing admits by seat, each seat good only in its own second, and a refusal records nothing. | §20 |
@@ -974,7 +974,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-926"></a>926 | 2026-11-27 | Sign in with URnetwork in version 1 | The default sign-in of every endpoint the TLS edge hosts, open to outside accounts, with hosting, in the first release (UI-20). | §1, §13 |
 | <a id="od-927"></a>927 | 2026-11-27 | UI: Cathedral enclaves | Cathedral is weighed for version 1 as a second enclave option (UI-21). | §1 |
 | <a id="od-928"></a>928 | 2026-11-27 | UI: names as identity | Claims of a name by trademark, likeness or X handle, reports of abuse, X and Microsoft sign-in; DESIGN-NAMES.md drafts it (UI-22). | §1, §7 |
-| <a id="od-929"></a>929 | 2026-11-26 | Team seats on GitHub's model | A seat past the paid ones waits for an admin's approval, is paid up front and stays paid until removed. | §1, §20 |
+| <a id="od-929"></a>929 | 2026-11-26 | Team seats on GitHub's model | A seat past the paid ones waits for an admin's approval, is paid up front and stays paid until removed. | §1, §2, §20 |
 | <a id="od-930"></a>930 | 2026-11-26 | One Team price | Team has one price in every region and every store. | §1, §20 |
 | <a id="od-931"></a>931 | 2026-11-27 | recurd.dev redirects to ur.io/bot | recurd.dev and www.recurd.dev redirect to ur.io/bot, not ur.io/recurd. Superseded by [owner decision 820](#od-820): recurd.dev redirects to https://ur.io/app. | §1, §12 |
 | <a id="od-932"></a>932 | 2026-11-27 | A full export | The first release exports Burner's mail and logins and the agents' record beside `ur evs export`. | §1, §15, §16 |
@@ -33112,7 +33112,7 @@ Each item gives (due; start).
 
 ## Appendix A. Decision register
 
-Every D- item, in section order: 613 items, 17 of them withdrawn and 26 decided by the owner. The decision column is a summary of 20 words or fewer; the item in its section's "Decisions proposed" subsection is authoritative. A withdrawn item names the owner decision that superseded it.
+Every D- item, in section order: 614 items, 17 of them withdrawn and 26 decided by the owner. The decision column is a summary of 20 words or fewer; the item in its section's "Decisions proposed" subsection is authoritative. A withdrawn item names the owner decision that superseded it.
 
 | Id | Decision | § |
 |---|---|---|
@@ -34728,7 +34728,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v97, updated 2026-12-22 for a beacon's evidence and a model short of instances), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v99, updated 2026-12-23 for a wallet that signs in with two signatures), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

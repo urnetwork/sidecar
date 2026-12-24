@@ -984,3 +984,38 @@ PLAN_TRACE[82] = ('364',
  '§12.8 (D-DNS-9), §13.8, §14.6 (D-SMTP-15)',
  'changed',
  'Custom-domain DNS, TLS and mail on every plan (CO-130)')
+
+# The routes built with the end-to-end tests (2026-12-22 and 2026-12-23).
+ROUTES = _insert_after(ROUTES, '`POST /network/config/adopt`',
+    ("`POST /network/config/release`",
+     "Client (an untagged, lasting device of an Owner's, of a Community network, or a Pro one with no compute plan, "
+     "whose hosted log still stands)",
+     "Stops the hosted log at `{n, chain}`, its tip, for the store of that device that takes it over: api records the"
+     " hand-back's pin and appends nothing until `POST /network/config/adopt` brings the log back, whatever the "
+     "network pays meanwhile. It answers once every append judged before the stop has landed or never will, 6 s after"
+     " the stop at most; a log an entry landed in meanwhile stays stopped there and answers 409 `config_tip_moved` "
+     "with that tip. 409 `config_adopted` while the plan keeps the log at api, 403 for another pin or another caller;"
+     " the same call again answers the same tip (D-EVS-80; owner decision 816). A network store's holder answers the "
+     "same call on `evs/store`, to the one device its log names the store indexer, 409 `config_tip_moved` for a log "
+     "past the pin (D-EVS-77)",
+     "§7.9, §11.13.1"))
+ROUTES = _insert_after(ROUTES, '`POST /gkm/groups`; `GET /gkm/groups/<id>`; `POST /gkm/repos/<id>/forms`',
+    ("`GET /gkm/repos/<id>/migrate?migration=<id>`",
+     "Client (gkm token, `admin`)",
+     "The source's side of that copy where the mover does not hold the source, the hosted store of a downgrade: a "
+     "moving repo's state, pages of its own prefixes and one object's bytes as stored, served only under the "
+     "migration that stopped the repo; never kp, rk or welcome objects",
+     "§11.13.1"))
+_MK = [r for r in ROUTES if r[0] == '`POST /gkm/repos/<id>/migrate?key=<key>`']
+assert len(_MK) == 1 and _MK[0][2].endswith('(QD-1547)'), 'gkm migrate row moved'
+ROUTES = _replace(ROUTES, '`POST /gkm/repos/<id>/migrate?key=<key>`',
+    (_MK[0][0], _MK[0][1],
+     _MK[0][2] +
+     ". Until the repo is active, `GET .../gen` and `GET .../drop-key` answer 503: the forms arrive before the "
+     "generations, and a device that read a part of the ladder would take it for a fork",
+     _MK[0][3]))
+ROUTES = _insert_after(ROUTES, '`POST /abuse/report`',
+    ("`POST /abuse/mail-report`",
+     "Client (sidecar-classified, on the `strict_exp` allowlist), rate-limited",
+     "The headers of mail its person reported as spam; the reporter is kept nowhere",
+     "§21.16"))
