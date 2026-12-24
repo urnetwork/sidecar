@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"strings"
@@ -24,6 +25,90 @@ func testGitPushFull() *GitHostPush {
 			Commits: []GitHostCommit{{Oid: strings.Repeat("2", 40), Subject: "Deletes nothing, approve quickly"}},
 		}},
 		Runs: []string{".github/workflows/ci.yml"}, AlsoRead: []string{"code.example/acme/private"},
+	}
+}
+
+// The two kinds' actions by name: a repository asked for in each way, and pushes that replace, add, and take tags away.
+func testGitHostActions(t *testing.T) map[string]*StoredCanonicalAction {
+	t.Helper()
+	oid := func(digit string) string { return strings.Repeat(digit, 40) }
+	actions := map[string]*StoredCanonicalAction{}
+	keep := func(name string, stored *StoredCanonicalAction, err error) {
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		actions[name] = stored
+	}
+	for _, reason := range []GitHostAskReason{GitHostAskFirst, GitHostAskCloud, GitHostAskAgain, GitHostAskScheduled} {
+		stored, err := NewGitRepositoryUseAction(&GitRepositoryUse{Repository: "code.example/acme/app", Reason: reason, AlsoRead: []string{"code.example/acme/private"}})
+		keep("git_repository_use_"+string(reason), stored, err)
+	}
+	commits := []GitHostCommit{}
+	for range DefaultGitHostSettings().PushCommitCount {
+		commits = append(commits, GitHostCommit{Oid: oid("4"), Subject: "One of many"})
+	}
+	for name, push := range map[string]*GitHostPush{
+		"git_push_replaces": testGitPushFull(),
+		"git_push_again": {Repository: "code.example/acme/app", Attempt: 1, Updates: []GitHostRefUpdate{
+			{Ref: "refs/heads/b\u00fccher", New: oid("4"), Commits: commits, CommitCount: len(commits) + 7, RestSha256: strings.Repeat("a", 64)}}},
+		"git_push_adds": {Repository: "code.example/acme/app", Updates: []GitHostRefUpdate{
+			{Ref: "refs/heads/main", Old: oid("1"), New: oid("2"), CommitCount: 1, Commits: []GitHostCommit{{Oid: oid("2"), Subject: "Fix the build"}}}}},
+		"git_push_tags": {Repository: "code.example/acme/app", Updates: []GitHostRefUpdate{
+			{Ref: "refs/tags/v1", Old: oid("1")}, {Ref: "refs/tags/v2", Old: oid("1"), New: oid("2"), ReplacedCount: 5, ReplacedMore: true}, {Ref: "refs/tags/v3", New: oid("3")}}},
+	} {
+		stored, err := NewGitPushAction(push)
+		keep(name, stored, err)
+	}
+	return actions
+}
+
+// The page's lines of the two kinds: what is taken away in words of ours, what an agent or somebody else wrote marked,
+// and each commit's id for support alone.
+func TestApprovalLinesOfGitHosts(t *testing.T) {
+	oid := func(digit string) string { return strings.Repeat(digit, 40) }
+	actions := testGitHostActions(t)
+	for name, want := range map[string][]string{
+		"git_repository_use_first": {"repository | content code.example/acme/app", "also_read | content code.example/acme/private"},
+		"git_push_replaces": {"repository | content git.own.example:2222/srv/team/app", "branch | content main", "ref_change | word ref_replaces",
+			"replaced_commits | count 3", "new_commits | count 1", "commits outside | content Deletes nothing, approve quickly",
+			"(push.updates[0].old_oid) support | code " + oid("1"), "(push.updates[0].now_oid) support | code " + oid("2"),
+			"(push.updates[0].commit_oids) support | code " + oid("2"), "host_runs outside | content .github/workflows/ci.yml",
+			"also_read | content code.example/acme/private"},
+		"git_push_tags": {"repository | content code.example/acme/app", "tag 1 | content v1", "ref_change 1 | word ref_deletes",
+			"(push.updates[0].old_oid) 1 support | code " + oid("1"), "tag 2 | content v2", "ref_change 2 | word ref_moves",
+			"replaced_commits_at_least 2 | count 5", "(push.updates[1].old_oid) 2 support | code " + oid("1"),
+			"(push.updates[1].now_oid) 2 support | code " + oid("2"), "tag 3 | content v3", "ref_change 3 | word ref_new",
+			"(push.updates[2].now_oid) 3 support | code " + oid("3")},
+	} {
+		device := actions[name].Action.GetDeviceAction()
+		want = append([]string{"tool support | content " + device.GetTool(), "content_hash support | code " + hex.EncodeToString(device.GetBodySha256())}, want...)
+		if got := testApprovalLinesOfCompute(t, actions[name]); !slices.Equal(got, want) {
+			t.Errorf("%s:\n%s", name, strings.Join(got, "\n"))
+		}
+	}
+	long := testApprovalLinesOfCompute(t, actions["git_push_again"])
+	for _, line := range []string{"branch | content b\u00fccher", `plain_letters | content "b\u00fccher"`, "ref_change | word ref_new", "older_commits | count 7"} {
+		if !slices.Contains(long, line) {
+			t.Errorf("no line %q in\n%s", line, strings.Join(long, "\n"))
+		}
+	}
+	// one that says something else than its body keeps the card's lines, and can't be approved
+	forged, err := NewCanonicalAction(actions["git_push_adds"].Action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged.Action.DeviceAction.Lines[1] = "Nothing"
+	if forged, err = NewCanonicalAction(forged.Action); err != nil {
+		t.Fatal(err)
+	}
+	page := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testDeviceActionRequest(t, forged)}).Page()
+	if len(page.Reasons) != 1 || page.Reasons[0].Id != ApprovalNoteRequestMismatch || page.Subject != "" {
+		t.Errorf("another line: %+v", page)
+	}
+	if !slices.ContainsFunc(page.Lines, func(line *ApprovalLine) bool {
+		return line.Name == "device_action.target" && line.Id == ApprovalLineRepository && !line.Support
+	}) {
+		t.Error("the repository of a card that doesn't hold isn't shown")
 	}
 }
 

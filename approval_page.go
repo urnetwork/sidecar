@@ -77,6 +77,8 @@ var approvalSubjectLines = map[SidecarActionKind][]string{
 	SidecarActionEnclaveCreate:          {"enclave.name"},
 	SidecarActionEnclaveEgressDirect:    {"enclave.name"},
 	SidecarActionEnclaveDelete:          {"enclave.name"},
+	SidecarActionGitRepositoryUse:       {"repository.name"},
+	SidecarActionGitPush:                {"push.repository"},
 }
 
 // What the request is about. Only text stands for it, never an id: a request about nothing a person knows by name has
