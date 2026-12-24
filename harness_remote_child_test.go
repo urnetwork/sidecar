@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -185,8 +186,10 @@ func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
 }
 
 // The member's laptop, a parent agent on it that has a deadline, and the log and agents repo a start is checked by.
-// Nothing here answers for the other device, so a start that reaches it fails the test.
+// Nothing here answers for the other device, so a start that reaches it is refused there, and fails a test that doesn't
+// set reached.
 type testRemoteChildParent struct {
+	reached func()
 	core    *Sidecar
 	harness *Harness
 	parent  *harnessAgent
@@ -201,6 +204,7 @@ type testRemoteChildParent struct {
 // The laptop with its member's desktop in reach, and the parent asked for work in 20 minutes.
 func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 	t.Helper()
+	world := &testRemoteChildParent{reached: func() { t.Error("a refused start reached the other device") }}
 	core, net := testRemoteHarnessController(t)
 	desktop := net.admitRemoteHarnessDevice("desktop")
 	net.registerRemoteHarnessKey(desktop, "desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
@@ -209,7 +213,7 @@ func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
 		},
 		launch: func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error) {
-			t.Error("a refused start reached the other device")
+			world.reached()
 			return nil, ErrHarnessRpcRefused
 		},
 	})
@@ -230,21 +234,23 @@ func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 	cards := newTestAgentCardsWorld(t)
 	cards.members[target.CallerId], cards.consented[target.CallerId] = cards.member, true
 	client := cards.client(target.CallerId)
-	world := newTestAgentsHarness(t, client)
-	entry, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "planner", Model: harnessTestModel})
+	agents := newTestAgentsHarness(t, client)
+	entry, err := agents.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "planner", Model: harnessTestModel})
 	if err != nil {
 		t.Fatal(err)
 	}
 	parent := entry.(*harnessAgent)
 	log := &testApprovalLogger{}
-	world.harness.log, world.harness.network = log, &harnessSidecarNetwork{sidecar: core}
-	now := world.harness.clock.Now()
+	agents.harness.log, agents.harness.network = log, &harnessSidecarNetwork{sidecar: core}
+	now := agents.harness.clock.Now()
 	parent.startDeadline(&harnessInput{requested: now, text: "in 20 minutes", origin: HarnessPersonOrigin()})
 	wrap, ok := parent.remoteChildWrapAt(now)
 	if !ok {
 		t.Fatal("the parent has no time to give a child")
 	}
-	return &testRemoteChildParent{core: core, harness: world.harness, parent: parent, log: log, cards: cards, client: client, name: name, target: target, wrap: wrap}
+	world.core, world.harness, world.parent, world.log, world.cards, world.client = core, agents.harness, parent, log, cards, client
+	world.name, world.target, world.wrap = name, target, wrap
+	return world
 }
 
 // DUE-17. An agent that starts two helpers in one answer has the first one's keys and repo written as it asks for the
@@ -294,5 +300,49 @@ func TestHarnessRemoteChildRefusalKeepsItsCause(t *testing.T) {
 		}}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// An agent that starts a child on another device in its first turn is ahead of its own status, which that device reads
+// too. The start waits for the write that is under way, where it was refused and the agent told that the other device
+// did not take the child (DUE-19).
+func TestHarnessRemoteChildAwaitsItsParentsStatus(t *testing.T) {
+	world := newTestRemoteChildParent(t)
+	held, release := make(chan struct{}), make(chan struct{})
+	func() {
+		world.cards.stateLock.Lock()
+		defer world.cards.stateLock.Unlock()
+		world.cards.beforeWrite = func() {
+			close(held)
+			<-release
+		}
+	}()
+	writer, err := NewAgentStatusWriter(&AgentStatusWriterArgs{Client: world.client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(writer.Close)
+	writer.Note(&AgentStatusNote{Name: AgentName(world.parent.name), Status: &AgentStatus{
+		State: AgentStateWorking, RunId: world.parent.run.Id(), Activity: "planning", Updated: world.cards.now(),
+	}})
+	<-held
+	skill := world.harness.skill.(*AgentsHarnessSkill)
+	skill.statusWriter = func() (*AgentStatusWriter, error) { return writer, nil }
+	// the first look at the parent's status is over before the write may land
+	looks, reached := 0, 0
+	world.reached = func() { reached += 1 }
+	skill.client = func() (*AgentsClient, error) {
+		if looks += 1; looks == 1 {
+			defer close(release)
+			return nil, errors.New("no status is there yet")
+		}
+		return world.client, nil
+	}
+	child, err := world.harness.launchRemote(t.Context(), world.parent, world.target, &HarnessLaunchSpec{
+		Name: "helper", Model: harnessTestModel, Instructions: "Summarize this task", Deadline: world.wrap,
+	})
+	if child != nil || err == nil || looks < 2 || reached != 1 {
+		t.Fatalf("the start answered %v after %d looks at the parent's status, and reached the other device %d times:\n%s",
+			err, looks, reached, world.log.all())
 	}
 }
