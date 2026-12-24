@@ -102,6 +102,24 @@ func TestAReformRefusedForAnotherStandingReformWaitsWithoutDraftingAgain(t *test
 	}
 }
 
+// The network goes as a re-form is sent: every answer is lost, and the caller learns that nothing answered, so a move
+// that asked for it waits instead of failing. With gkm back the same re-form goes on.
+func TestAReformWhoseAnswersAreLostSaysThatNothingAnswered(t *testing.T) {
+	world := newGkmFenceWorld(t)
+	a := world.flows[world.a]
+	world.store.afterFaults["Reform"] = 1000
+	if _, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId}); !errors.Is(err, sidecar.ErrGkmNoAnswer) || !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("a re-form none of whose answers came: %v", err)
+	}
+	world.store.afterFaults["Reform"] = 0
+	if _, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId}); err != nil {
+		t.Fatalf("the re-form with gkm back: %v", err)
+	}
+	if forms := world.store.repoForms[world.repoId]; len(forms) != 2 {
+		t.Errorf("the repo holds %d forms, want its first and the one that was sent again", len(forms))
+	}
+}
+
 // b rotates the old group before each of a's POSTs, so each of a's forms is outrun: with ReformRedraftCount 1, a
 // takes gen/2, forms again at it, is outrun by gen/3, and waits, its draft dropped and no form of its filed.
 func TestAReformOutrunAtEveryDraftStopsAtItsBound(t *testing.T) {

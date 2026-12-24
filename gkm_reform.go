@@ -932,7 +932,7 @@ func (self *gkmGroupManager) postReform(ctx context.Context, api GkmReformApi, r
 		}
 		// unknown: every write of the request is an If-None-Match create that equal bytes resume, so it goes again
 	}
-	return gkmReformPosted, 0, fmt.Errorf("%w: the re-form got no answer", ErrGkmUnavailable)
+	return gkmReformPosted, 0, gkmUnanswered("the re-form")
 }
 
 // The generation a 409's winner names past generation, a re-form's own, in the group request's form re-forms: a
@@ -1016,7 +1016,7 @@ func (self *gkmGroupManager) uploadLadder(ctx context.Context, api GkmReformApi,
 		landed := false
 		for sendCount := 0; !landed; sendCount += 1 {
 			if max(1, client.settings.CommitSendCount) <= sendCount {
-				return fmt.Errorf("%w: the ladder from generation %d got no answer", ErrGkmUnavailable, first)
+				return gkmUnanswered("the ladder from generation %d", first)
 			}
 			barrierKey := gkmPathId(record.groupId) + ":" + strconv.FormatUint(first, 10)
 			testHookBarrier(gkmBarrierReformLadderBefore, barrierKey)

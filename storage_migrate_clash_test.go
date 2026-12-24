@@ -2391,6 +2391,17 @@ func TestStorageMigrateStoreAwayAsTheRunOpensPauses(t *testing.T) {
 	}
 }
 
+// A repo whose keys got no answer from gkm is tried again, so a move whose network goes in that step pauses as it does
+// in any other. A client that has no gkm at all is not.
+func TestStorageMigrateTriesARepoAgainWhereGkmGaveNoAnswer(t *testing.T) {
+	if err := fmt.Errorf("repo %s, toward placed: %w", NewId(), gkmUnanswered("the re-form")); !storageMigrateRetryableRepoError(err) {
+		t.Errorf("a lost answer ends the move: %v", err)
+	}
+	if storageMigrateRetryableRepoError(ErrGkmUnavailable) {
+		t.Error("a client without gkm is asked again")
+	}
+}
+
 // A repo that extended the destination at its detection, whose destination took a write of the same path before the
 // cut, reopens as a diverged clash, its source back to active, nothing written.
 func TestStorageMigrateClashSameIdDestinationMovedReopensDiverged(t *testing.T) {
