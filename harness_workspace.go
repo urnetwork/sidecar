@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// A local agent's workspace (DESIGN-COMPUTE §7.5, R-HARN-4, CO-6, IC-7, D-HARN-13): a temp directory the Harness makes
-// for the agent, the OS temp directory on desktops and the app's cache directory on phones (HarnessHost,
-// HARN-M11-10), removed when the agent's run ends; what is kept leaves through git push or evs_write.
+// A local agent's workspace (DESIGN-COMPUTE §7.5, R-HARN-4, CO-6, IC-7, D-HARN-13): a directory the Harness makes for
+// the agent beside the instance's state (HarnessArgs.WorkspaceState), removed when the agent's run ends and everything
+// in it is saved; what is kept leaves through git push or evs_write.
 //
 //   - Paths resolve beneath the workspace's root one component at a time without following a link out: the root is an
 //     os.Root, which opens each component relative to its parent and refuses a symbolic link that resolves outside, so

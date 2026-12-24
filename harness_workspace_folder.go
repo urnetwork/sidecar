@@ -185,6 +185,10 @@ func (self *harnessFolderLock) remove() error {
 
 // Makes a folder in parent, its lock held.
 func makeHarnessFolder(parent string, owner harnessWorkspaceOwner) (string, *harnessFolderLock, error) {
+	// the device's own is made with the first workspace in it
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", nil, err
+	}
 	for range harnessFolderTryCount {
 		random := make([]byte, harnessWorkspaceNameByteCount)
 		cryptorand.Read(random)

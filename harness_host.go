@@ -3,8 +3,7 @@
 // The app's host as the Harness reads it (DESIGN-COMPUTE §7.5's workspace, §7.6's delivery, §6.5, §20.7; HARN-M11-10):
 // where an app's local agents make their workspaces, whether the app is a phone, whose workspace cap is the phone's,
 // and whether it is in the foreground. The apps implement it through the sdk (sdk/sidecar_harness.go), which adapts the
-// app's lifecycle to it; a desktop daemon sets none, its agents' workspaces in the OS temp directory and always in the
-// foreground.
+// app's lifecycle to it; a desktop daemon sets none and is always in the foreground.
 //
 //   - Workspaces: an agent that starts while a host is set makes its workspace in the host's directory, under the
 //     phone's cap on a phone (HarnessSettings.WorkspacePhoneByteCount), else the desktop's.
@@ -21,13 +20,15 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"runtime"
 )
 
 // The app's host (§7.5, §6.5).
 type HarnessHost interface {
-	// The directory local agents' workspaces are made in: the app's cache directory.
+	// The directory local agents' workspaces are made in where the instance has none of its own in its state, "" for the
+	// OS temp directory (HarnessArgs.WorkspaceState).
 	WorkspaceDirectory() string
 	// Whether the app runs on a phone, whose workspace cap is the phone's.
 	Mobile() bool
@@ -87,20 +88,19 @@ func (self *Harness) inForeground() bool {
 	return self.foreground == nil || self.foreground.Foreground()
 }
 
-// Where an agent starting now makes its workspace, and its cap: the host's directory and the phone's cap on a phone,
-// else the leg's (the browser's on the js legs, whose workspace is memory), or the Harness's own with no host.
+// Where an agent starting now makes its workspace, and its cap: the device's own state, else the host's directory, else
+// the Harness's own; and the phone's cap on a phone, else the leg's (the browser's on the js legs, whose workspace is
+// memory).
 func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	host := self.appHost()
 	if host == nil {
-		return &harnessWorkspaceArgs{Clock: self.clock, Parent: self.workspaceParent, CapByteCount: self.workspaceCap, Owner: self.workspaceOwner(),
+		parent := cmp.Or(self.workspaceState, self.workspaceParent)
+		return &harnessWorkspaceArgs{Clock: self.clock, Parent: parent, CapByteCount: self.workspaceCap, Owner: self.workspaceOwner(),
 			RecountInterval: self.settings.WorkspaceRecountInterval,
-			volume:          harnessVolumeObserver{rate: &self.workspaceRate, parent: self.workspaceParent, clock: self.clock}}
+			volume:          harnessVolumeObserver{rate: &self.workspaceRate, parent: parent, clock: self.clock}}
 	}
-	args := &harnessWorkspaceArgs{Clock: self.clock, Parent: host.WorkspaceDirectory(), CapByteCount: harnessLegWorkspaceByteCount(self.settings),
-		RecountInterval: self.settings.WorkspaceRecountInterval, Owner: self.workspaceOwner()}
-	if args.Parent == "" {
-		args.Parent = self.workspaceParent
-	}
+	args := &harnessWorkspaceArgs{Clock: self.clock, Parent: cmp.Or(self.workspaceState, host.WorkspaceDirectory(), self.workspaceParent),
+		CapByteCount: harnessLegWorkspaceByteCount(self.settings), RecountInterval: self.settings.WorkspaceRecountInterval, Owner: self.workspaceOwner()}
 	if host.Mobile() {
 		args.CapByteCount = self.settings.WorkspacePhoneByteCount
 	}
