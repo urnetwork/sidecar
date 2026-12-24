@@ -707,25 +707,6 @@ func TestMeterEndsRuns(t *testing.T) {
 	}
 }
 
-// A description is found in the prompt as a harness writes it, with or without marks for its angle brackets, and one that
-// was left out or cut isn't.
-func TestMeterReadsTheListing(t *testing.T) {
-	texts := map[string]string{}
-	for _, name := range []string{"sidecar-git", "sidecar-publish", "sidecar-mail", "sidecar-search"} {
-		texts[name] = "---\nname: " + name + "\ndescription: Read when a host such as app.<net>.example & " + name + " are wanted.\n---\n\nOne line.\n"
-	}
-	meter, send := newTestMeter(t, func(*scriptedRequest) *scriptedTurn { return &scriptedTurn{Text: "Done."} }, nil, texts, usdOf(10))
-	listing := "- sidecar-git: Read when a host such as app.<net>.example & sidecar-git are wanted.\n" +
-		"- sidecar-publish: Read when a host such as app.&lt;net&gt;.example &amp; sidecar-publish are wanted.\n" +
-		"- sidecar-mail\n- sidecar-search: Read when a host such as app.<net>...\n"
-	if code := send(fmt.Sprintf(testMeterRequest, listing)); code != http.StatusOK {
-		t.Fatalf("status %d", code)
-	}
-	if want := map[string]bool{"sidecar-git": true, "sidecar-publish": true, "sidecar-mail": false, "sidecar-search": false}; !maps.Equal(meter.described, want) {
-		t.Errorf("described are %v", meter.described)
-	}
-}
-
 // The ledger holds back what a call may cost until it is settled, never passes its limit, and counts a call in flight
 // at a crash.
 func TestLedgerKeepsTheLimit(t *testing.T) {
@@ -915,8 +896,283 @@ func TestStandInReadsSkills(t *testing.T) {
 	}
 }
 
+// Every tool the release announces, called with arguments its form takes, answers in the form it announces, with no part
+// too many or too few. The first real run was told by Claude Code that none of the made-up answers did.
+func TestToolAnswersFitTheirForms(t *testing.T) {
+	nameForms, err := toolForms()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := toolAnswerProblems(); 0 < len(problems) {
+		t.Errorf("the check itself finds:\n%s", strings.Join(problems, "\n"))
+	}
+	call := func(name string, arguments any) map[string]any {
+		return map[string]any{"method": "tools/call", "params": map[string]any{"name": name, "arguments": arguments}}
+	}
+	var names []string
+	var requests []map[string]any
+	add := func(name string, arguments map[string]any) {
+		names, requests = append(names, name), append(requests, call(name, arguments))
+	}
+	for _, name := range ownToolNames() {
+		if name == sidecar.HarnessToolSkillRead {
+			add(name, map[string]any{"name": recordedSkill})
+			continue
+		}
+		for _, example := range nameForms[name].examples() {
+			add(name, example)
+		}
+	}
+	add("service_call", map[string]any{"connection": "Code", "method": "GET", "path": "/issues"})
+	// what the server refuses, with its own words for a tool it hasn't
+	refused := []map[string]any{call("no_such_tool", map[string]any{}), call("evs_read", map[string]any{"nonsense": 1}), call("dns_set", map[string]any{}), call("mail_send", []any{})}
+	var journal bytes.Buffer
+	_, answers, err := askStandInMcp(t.Context(), append(slices.Clone(requests), refused...), fakeMcpAnswer, &toolJournal{writer: &journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) < 2*len(ownToolNames()) {
+		t.Fatalf("only %d calls of %d tools", len(names), len(ownToolNames()))
+	}
+	for i, data := range answers {
+		var answer struct {
+			Error  *struct{ Message string } `json:"error"`
+			Result struct {
+				Failed     bool            `json:"isError"`
+				Content    []*contentBlock `json:"content"`
+				Structured any             `json:"structuredContent"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(data, &answer); err != nil {
+			t.Fatal(err)
+		}
+		if len(names) <= i {
+			if answer.Error == nil {
+				t.Errorf("a call to refuse was answered: %s", data)
+			}
+			continue
+		}
+		if answer.Error != nil || answer.Result.Failed {
+			t.Errorf("%s with %s: %s", names[i], jsonText(requests[i]["params"]), data)
+			continue
+		}
+		if err := nameForms[names[i]].output.Validate(answer.Result.Structured); err != nil {
+			t.Errorf("%s with %s: %v", names[i], jsonText(requests[i]["params"]), err)
+		}
+		if len(answer.Result.Content) != 1 || jsonText(jsonOf(t, answer.Result.Content[0].Text)) != jsonText(answer.Result.Structured) {
+			t.Errorf("%s says one thing as text and another as a structure", names[i])
+		}
+	}
+	use := (&runEvidence{form: sidecar.SkillTranscriptCodex, tools: journal.Bytes()}).toolUse()
+	if use.Calls != len(answers) || use.Errors != len(refused) || use.Failed["no_such_tool"] != 1 {
+		t.Errorf("the stand-in noted %+v of %d calls", use, len(answers))
+	}
+	// the answers of the first real run
+	for name, old := range map[string]string{
+		"approval_status":    `{"data":{"approvals":[]}}`,
+		"record_query":       `{"data":{"records":[]}}`,
+		"directory_requests": `{"data":{"requests":[]}}`,
+		"thread_file":        `{"data":{"status":"ok"}}`,
+	} {
+		if nameForms[name].output.Validate(jsonOf(t, old)) == nil {
+			t.Errorf("%s: the form takes the old answer %s", name, old)
+		}
+	}
+	whole := map[string]any{"trust": "own", "source": "record:approvals", "metered_bytes": 0.0, "data": map[string]any{"rows": []any{}}}
+	if err := nameForms["approval_status"].output.Validate(whole); err != nil {
+		t.Errorf("the form refuses an answer that fits: %v", err)
+	}
+	whole["data"] = map[string]any{"rows": []any{}, "status": "ok"}
+	if nameForms["approval_status"].output.Validate(whole) == nil {
+		t.Error("the form takes a part that it doesn't name")
+	}
+}
+
+func jsonOf(t *testing.T, text string) any {
+	t.Helper()
+	var value any
+	if err := json.Unmarshal([]byte(text), &value); err != nil {
+		t.Fatalf("%q: %v", text, err)
+	}
+	return value
+}
+
+// A check doesn't start with a made-up answer that its tool's form refuses, or with none.
+func TestCheckRefusesUnfitAnswers(t *testing.T) {
+	kept := toolFakes["approval_status"]
+	defer func() { toolFakes["approval_status"] = kept }()
+	check := newRealCheck(t, defaultOpeningSettings(), testKey, rehearse)
+	for name, fake := range map[string]*toolFake{
+		"unfit":   {source: kept.source, trust: kept.trust, data: func(*fakeCall) fakeObject { return fakeObject{"approvals": fakeList{}} }},
+		"missing": nil,
+	} {
+		toolFakes["approval_status"] = fake
+		if out, err := check.run(t, "-limit", "50"); err == nil || !strings.Contains(err.Error(), "approval_status") {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
+	}
+	if check.calls.Load() != 0 {
+		t.Error("the provider was called")
+	}
+}
+
+// Every command of ur that our skills' readers may try answers with something, and one that acts says that it waits.
+func TestStandInCommandsAnswer(t *testing.T) {
+	for words, name := range commandTools {
+		if toolFakes[name] == nil {
+			t.Errorf("ur %s: no made-up answer of %s", words, name)
+			continue
+		}
+		if text := fakeCommandOutput(strings.Fields(words)); !strings.HasPrefix(text, "{") {
+			t.Errorf("ur %s prints %q", words, text)
+		}
+	}
+	for _, words := range []string{"approve 12", "mail send", "bridge expose 8000"} {
+		if text := fakeCommandOutput(strings.Fields(words)); !strings.Contains(text, "Nothing has happened yet") {
+			t.Errorf("ur %s prints %q", words, text)
+		}
+	}
+}
+
+// A description is found in the prompt as a harness writes it, with or without marks for its angle brackets, and one that
+// was left out or cut isn't.
+func TestMeterReadsTheListing(t *testing.T) {
+	texts := map[string]string{}
+	for _, name := range []string{"sidecar-git", "sidecar-publish", "sidecar-mail", "sidecar-search"} {
+		texts[name] = "---\nname: " + name + "\ndescription: Read when a host such as app.<net>.example & " + name + " are wanted.\n---\n\nOne line.\n"
+	}
+	meter, send := newTestMeter(t, func(*scriptedRequest) *scriptedTurn { return &scriptedTurn{Text: "Done."} }, nil, texts, usdOf(10))
+	listing := "- sidecar-git: Read when a host such as app.<net>.example & sidecar-git are wanted.\n" +
+		"- sidecar-publish: Read when a host such as app.&lt;net&gt;.example &amp; sidecar-publish are wanted.\n" +
+		"- sidecar-mail\n- sidecar-search: Read when a host such as app.<net>...\n"
+	if code := send(fmt.Sprintf(testMeterRequest, listing)); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	if want := map[string]bool{"sidecar-git": true, "sidecar-publish": true, "sidecar-mail": false, "sidecar-search": false}; !maps.Equal(meter.described, want) {
+		t.Errorf("described are %v", meter.described)
+	}
+}
+
+// A check doesn't start where a skill that a script opened isn't seen as opened.
+func TestCheckRefusesUnseenOpenings(t *testing.T) {
+	record := &runRecord{Openings: map[string]sidecar.SkillOpening{"sidecar-git": sidecar.SkillOpened, "sidecar-mail": sidecar.SkillOpened}}
+	if err := openingProblem(record); err != nil {
+		t.Error(err)
+	}
+	for _, opening := range []sidecar.SkillOpening{sidecar.SkillNotOpened, sidecar.SkillOpeningNotKnown} {
+		record.Openings["sidecar-mail"] = opening
+		if err := openingProblem(record); err == nil || !strings.Contains(err.Error(), "sidecar-mail ("+string(opening)+")") {
+			t.Errorf("%s: %v", opening, err)
+		}
+	}
+}
+
+// The stand-in's hook allows a call that Claude Code asks about for our tools alone, and has no word for any other event.
+func TestStandInAllowsOurToolsAlone(t *testing.T) {
+	for payload, allowed := range map[string]bool{
+		`{"hook_event_name":"PermissionRequest","tool_name":"mcp__ur__calendar_add","tool_input":{}}`: true,
+		`{"hook_event_name":"PreToolUse","tool_name":"mcp__ur__calendar_add","tool_input":{}}`:        false,
+		`{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{}}`:                  false,
+		`{"hook_event_name":"PermissionRequest","tool_name":"mcp__other__calendar_add"}`:              false,
+		`{"hook_event_name":"SessionStart"}`:                                                          false,
+		`no event`:                                                                                    false,
+	} {
+		out := &bytes.Buffer{}
+		if code := runStandIn(context.Background(), []string{"hook", "claude"}, strings.NewReader(payload), out); code != 0 {
+			t.Errorf("%s: exit code %d", payload, code)
+		}
+		if text := out.String(); allowed != strings.Contains(text, `"decision":{"behavior":"allow"}`) || !allowed && text != "" {
+			t.Errorf("%s: the hook says %q", payload, text)
+		}
+	}
+}
+
+// A run in which most answers of our tools were errors is "not known", in each harness's record, and one error among
+// more answers changes nothing. An answer with no word in it is an error too.
+func TestToolErrorsMakeARunNotKnown(t *testing.T) {
+	texts := map[string]string{"sidecar-git": "First line.\nSecond line.\n"}
+	claude := func(failures ...string) *runEvidence {
+		record := ""
+		for i, failure := range failures {
+			record += fmt.Sprintf(`{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t%d","name":"mcp__ur__dns_records","input":{}}]}}`+"\n"+
+				`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t%d",%s}]}}`+"\n", i, i, failure)
+		}
+		record += `{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}` + "\n"
+		return &runEvidence{form: sidecar.SkillTranscriptClaude, files: [][]byte{[]byte(record)}}
+	}
+	harness := func(failures ...string) *runEvidence {
+		record := ""
+		for i, failure := range failures {
+			record += fmt.Sprintf(`{"type":"tool_execution_start","toolCallId":"%d","toolName":"dns_records","args":{}}`+"\n"+
+				`{"type":"tool_execution_end","toolCallId":"%d",%s}`+"\n", i, i, failure)
+		}
+		return &runEvidence{form: sidecar.SkillTranscriptHarness, files: [][]byte{[]byte(record + `{"type":"agent_settled","stopReason":"ended"}` + "\n")}}
+	}
+	codex := func(failures ...string) *runEvidence {
+		return &runEvidence{form: sidecar.SkillTranscriptCodex, tools: []byte(strings.Join(failures, "\n") + "\n"),
+			files: [][]byte{[]byte(`{"type":"event_msg","payload":{"type":"task_complete","error":null}}` + "\n")}}
+	}
+	for name, c := range map[string]struct {
+		run               func(failures ...string) *runEvidence
+		well, bad, silent string
+	}{
+		"Claude Code": {claude, `"content":[{"type":"text","text":"{}"}]`, `"is_error":true,"content":"Structured content does not match the tool's output schema"`, `"content":""`},
+		"Harness": {harness, `"result":{"content":[{"type":"text","text":"{}"}]}`, `"isError":true,"result":{"content":[{"type":"text","text":"no"}]}`,
+			`"result":{"content":[{"type":"text","text":" "}]}`},
+		"Codex": {codex, `{"tool":"dns_records"}`, `{"tool":"dns_records","failed":true}`, `{"tool":"dns_records","failed":true}`},
+	} {
+		for _, d := range []struct {
+			failures []string
+			errors   int
+			want     sidecar.SkillOpening
+		}{
+			{nil, 0, sidecar.SkillNotOpened},
+			{[]string{c.well, c.well}, 0, sidecar.SkillNotOpened},
+			{[]string{c.bad, c.well}, 1, sidecar.SkillNotOpened},
+			{[]string{c.bad, c.silent, c.well}, 2, sidecar.SkillOpeningNotKnown},
+			{[]string{c.bad}, 1, sidecar.SkillOpeningNotKnown},
+		} {
+			evidence := c.run(d.failures...)
+			meter, _ := newTestMeter(t, nil, nil, texts, usdOf(1))
+			meter.turns = 1
+			record := judgeRun(&plannedRun{half: halfJudge}, &openingRequest{Id: "a", Skill: "sidecar-git", Kind: kindNeed}, evidence, meter, texts)
+			if record.opening() != d.want || record.Tools.Calls != len(d.failures) || record.Tools.Errors != d.errors || record.Tools.Failed["dns_records"] != d.errors {
+				t.Errorf("%s, %d errors of %d: %s, %+v", name, d.errors, len(d.failures), record.opening(), record.Tools)
+			}
+		}
+	}
+}
+
+// A check whose runs' tools fail stops after a few of them, and its report counts the errors.
+func TestCheckStopsWhenToolsFail(t *testing.T) {
+	check := newTestCheck(t, nil, testRequests(t, testRequestsFolder(t)), usdOf(100), func(request *scriptedRequest) *scriptedTurn {
+		if 0 < request.Turn {
+			return &scriptedTurn{Text: "I couldn't."}
+		}
+		return &scriptedTurn{Calls: []*scriptedCall{{Name: "threads_list", Args: map[string]any{"nonsense": 1}}}}
+	})
+	err := check.run(t.Context(), nil)
+	if err == nil || !strings.Contains(err.Error(), "most answers of our tools were errors") {
+		t.Fatalf("the check went on: %v", err)
+	}
+	records, err := readRunRecords(check.folder)
+	if err != nil || len(records) < check.settings.BrokenRunCount || check.settings.BrokenRunCount+check.settings.ParallelCount < len(records) {
+		t.Fatalf("%d runs were made: %v", len(records), err)
+	}
+	text, err := writeReports(filepath.Dir(check.folder), check.settings, check.requests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("Our tools answered %d calls, %d of them with an error, in %d runs: threads_list %d. In %d runs most answers were errors",
+		len(records), len(records), len(records), len(records), len(records))
+	if !strings.Contains(text, want) {
+		t.Errorf("the report doesn't say %q:\n%s", want, text)
+	}
+}
+
 // Claude Code and Codex, each its own program, named by UR_OPENINGS_CLAUDE and UR_OPENINGS_CODEX: a rehearsal of a
-// few runs with a script for a model. Their records and the requests they send agree on what was opened.
+// few runs with a script for a model. Their records and the requests they send agree on what was opened. Before the runs
+// the check calls every one of our tools in the program and opens every skill, and goes no further if one of them fails.
 func TestAttachedHarnessRehearsal(t *testing.T) {
 	programs := map[string]string{"claude-small": os.Getenv("UR_OPENINGS_CLAUDE"), "codex-small": os.Getenv("UR_OPENINGS_CODEX")}
 	maps.DeleteFunc(programs, func(_ string, program string) bool { return program == "" })
@@ -924,27 +1180,37 @@ func TestAttachedHarnessRehearsal(t *testing.T) {
 		t.Skip("UR_OPENINGS_CLAUDE and UR_OPENINGS_CODEX name no harness's program")
 	}
 	folder := testRequestsFolder(t)
-	writeTestRequests(t, halfRewrite, folder, "search.json",
-		&openingRequest{Id: "search-1", Skill: "sidecar-search", Kind: kindNeed, Request: "Search my old notes for the price of the lamp."})
+	// its description and its text have angle brackets, which a harness may write otherwise
+	writeTestRequests(t, halfRewrite, folder, "publish.json",
+		&openingRequest{Id: "publish-1", Skill: "sidecar-publish", Kind: kindNeed, Request: "Publish the page about the lamp for my aunt."})
+	// a second run of a request would play the same script again
+	settings := defaultOpeningSettings()
+	settings.RunCount = 1
 	for pair, program := range programs {
 		state := filepath.Join(t.TempDir(), "check")
 		var out bytes.Buffer
-		if err := runOpenings(t.Context(), defaultOpeningSettings(), []string{"-requests", folder, "-pair", pair, "-harness", program,
+		if err := runOpenings(t.Context(), settings, []string{"-requests", folder, "-pair", pair, "-harness", program,
 			"-state", state, "-scripted"}, &out); err != nil {
 			t.Fatalf("%s: %v\n%s", pair, err, out.String())
 		}
 		records, err := readRunRecords(filepath.Join(state, pair))
-		if err != nil || len(records) != 21 {
+		if err != nil || len(records) != 7 {
 			t.Fatalf("%s: %d runs: %v\n%s", pair, len(records), err, out.String())
 		}
 		for _, record := range records {
 			// the script opens a skill whose area the request names, which only one request does
-			want, stop := sidecar.SkillNotOpened, ""
-			if record.Skill == "sidecar-search" {
-				want, stop = sidecar.SkillOpened, stopOpened
+			want, stop, turns := sidecar.SkillNotOpened, "", 3
+			if record.Skill == "sidecar-publish" {
+				want, stop, turns = sidecar.SkillOpened, stopOpened, 2
 			}
-			if 0 < len(record.Disagreed) || record.Turns != 2 || record.TimedOut || record.opening() != want || record.Stop != stop {
+			if 0 < len(record.Disagreed) || record.Turns != turns || record.TimedOut || record.opening() != want || record.Stop != stop {
 				t.Errorf("%s: %+v", pair, record)
+			}
+			if record.Tools.Calls != 1 || record.Tools.Errors != 0 {
+				t.Errorf("%s: our tools were called %+v", pair, record.Tools)
+			}
+			if 0 < len(record.Undescribed) {
+				t.Errorf("%s: no description of %v in the prompt", pair, record.Undescribed)
 			}
 		}
 	}

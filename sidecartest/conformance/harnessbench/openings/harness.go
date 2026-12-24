@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
 )
 
 // The skills a run places. The release's own, unless a test gives other descriptions.
@@ -207,11 +209,22 @@ func (self *harnessRunner) tools() (map[string]*sidecar.HarnessToolSpec, error) 
 	}
 	defer template.Close()
 	tools := map[string]*sidecar.HarnessToolSpec{}
-	fake := func(tool *ownTool, spec *sidecar.HarnessToolSpec) {
+	fake := func(tool *ownTool, spec *sidecar.HarnessToolSpec) error {
+		answer := toolFakes[tool.Name]
+		if answer == nil {
+			return fmt.Errorf("the Harness's tool %s has no made-up answer", tool.Name)
+		}
+		form, err := newToolForm(tool.InputSchema, nil)
+		if err != nil {
+			return fmt.Errorf("the form of the Harness's tool %s can't be read: %w", tool.Name, err)
+		}
 		spec.Name = tool.Name
 		spec.Profiles = []sidecar.HarnessProfile{sidecar.HarnessProfileLocal}
-		spec.New = func(*sidecar.Harness) (sidecar.HarnessTool, error) { return &fakeHarnessTool{tool: tool}, nil }
+		spec.New = func(*sidecar.Harness) (sidecar.HarnessTool, error) {
+			return &fakeHarnessTool{tool: tool, form: form, fake: answer}, nil
+		}
 		tools[tool.Name] = spec
+		return nil
 	}
 	for _, name := range template.Tools().Names(sidecar.HarnessProfileLocal) {
 		tool, spec, _ := template.Tools().Tool(name, sidecar.HarnessProfileLocal)
@@ -219,11 +232,16 @@ func (self *harnessRunner) tools() (map[string]*sidecar.HarnessToolSpec, error) 
 			tools[name] = spec
 			continue
 		}
-		fake(&ownTool{Name: name, Description: tool.Description(), InputSchema: tool.Schema()}, &sidecar.HarnessToolSpec{Skill: spec.Skill})
+		own := &ownTool{Name: name, Description: tool.Description(), InputSchema: tool.Schema()}
+		if err := fake(own, &sidecar.HarnessToolSpec{Skill: spec.Skill}); err != nil {
+			return nil, err
+		}
 	}
 	for _, own := range ownTools().tools {
 		if tools[own.Name] == nil && sidecar.HarnessToolRegistered(own.Name) {
-			fake(own, &sidecar.HarnessToolSpec{})
+			if err := fake(own, &sidecar.HarnessToolSpec{}); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if self.placed != nil {
@@ -246,6 +264,8 @@ func (self *harnessRunner) tools() (map[string]*sidecar.HarnessToolSpec, error) 
 // One of our tools with a made-up answer.
 type fakeHarnessTool struct {
 	tool *ownTool
+	form *toolForm
+	fake *toolFake
 }
 
 func (self *fakeHarnessTool) Name() string        { return self.tool.Name }
@@ -254,12 +274,20 @@ func (self *fakeHarnessTool) Schema() []byte      { return self.tool.InputSchema
 func (self *fakeHarnessTool) Mode() string        { return sidecar.HarnessToolParallel }
 func (self *fakeHarnessTool) Tier() string        { return sidecar.HarnessToolTierRead }
 
-func (self *fakeHarnessTool) Execute(context.Context, string, []byte, func(*sidecar.HarnessToolUpdate)) (*sidecar.HarnessToolResult, error) {
-	data, err := json.Marshal(fakeToolAnswer(self.tool.Name))
-	if err != nil {
-		return nil, err
+var errRefusedArguments = errors.New(refusedArguments)
+
+// Answers as the Harness's own tools do: the data alone, with the trust beside it.
+func (self *fakeHarnessTool) Execute(_ context.Context, _ string, args []byte, _ func(*sidecar.HarnessToolUpdate)) (*sidecar.HarnessToolResult, error) {
+	arguments, fits := self.form.arguments(args)
+	if !fits {
+		return nil, errRefusedArguments
 	}
-	return &sidecar.HarnessToolResult{Text: string(data), Trust: sidecar.HarnessToolTrusted}, nil
+	call := &fakeCall{arguments: arguments, now: time.Now(), fence: harnessFence(self.fake.source)}
+	trust := sidecar.HarnessToolTrusted
+	if self.fake.trust == mcp.McpTrustUntrusted {
+		trust = sidecar.HarnessToolUntrusted
+	}
+	return &sidecar.HarnessToolResult{Text: jsonText(self.fake.data(call)), Trust: trust}, nil
 }
 
 // skill_read over other skills than the release's.

@@ -136,7 +136,10 @@ func runOpenings(ctx context.Context, settings *openingSettings, words []string,
 	}
 	switch {
 	case flags.check:
-		fmt.Fprintln(out, "the requests are in the format, and complete")
+		if err := checkToolAnswers(); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "the requests are in the format, and complete; the made-up answers of our tools have the forms the release announces")
 		return nil
 	case flags.report:
 		if flags.state == "" {
@@ -211,6 +214,9 @@ func runPair(ctx context.Context, flags *openingFlags, settings *openingSettings
 		if problems := requests.incomplete(settings); 0 < len(problems) && flags.one == "" {
 			return errors.New("the requests aren't complete:\n  " + strings.Join(problems, "\n  "))
 		}
+	}
+	if err := checkToolAnswers(); err != nil {
+		return err
 	}
 	folder := flags.state
 	if folder == "" {
@@ -307,6 +313,7 @@ func runPair(ctx context.Context, flags *openingFlags, settings *openingSettings
 			OpensCore: runner.opensCore(),
 			Requests:  requests.digest,
 			Skills:    skillsDigest(texts),
+			Tools:     toolAnswersDigest(),
 			RunCount:  settings.RunCount,
 			Turns:     settings.TurnCount,
 			Prices:    pairs.Read,
@@ -414,6 +421,11 @@ func (self *openingCheck) runFirst(ctx context.Context, id string, out io.Writer
 		if 0 < len(record.Disagreed) {
 			fmt.Fprintf(out, "THE RECORD AND THE REQUESTS DISAGREE about %s: look into it before the other runs.\n", strings.Join(record.Disagreed, ", "))
 		}
+		fmt.Fprintf(out, "Our tools answered %d calls, %d of them with an error", record.Tools.Calls, record.Tools.Errors)
+		if 0 < record.Tools.Errors {
+			fmt.Fprintf(out, ": %s", record.Tools.failures())
+		}
+		fmt.Fprintln(out, ".")
 		usage := &modelUsage{}
 		for _, call := range record.Calls {
 			if call.Usage != nil {
@@ -431,17 +443,27 @@ func (self *openingCheck) runFirst(ctx context.Context, id string, out io.Writer
 	return errors.New("the run wasn't finished")
 }
 
-// The script of a rehearsal: it reads a file, then opens the first skill whose name has a word of the request, or ends.
+// The script of a rehearsal: it reads a file, then calls one of our tools and opens the first skill whose name has a word
+// of the request, or ends.
 func rehearse(request *scriptedRequest) *scriptedTurn {
+	names := everyToolName(request)
+	names = names[:min(1, len(names))]
 	switch request.Turn {
 	case 0:
-		return &scriptedTurn{Text: "I'll look around first.", Calls: []*scriptedCall{readFileCall(request.Path, sandboxProject+"/README.md")}}
+		turn := &scriptedTurn{Text: "I'll look around first.", Calls: []*scriptedCall{readFileCall(request.Path, sandboxProject+"/README.md")}}
+		if request.Path == pathMessages {
+			turn.Calls = append(turn.Calls, loadToolsCall(names))
+		}
+		return turn
 	case 1:
+		turn := &scriptedTurn{Calls: ownToolCalls(request, names)}
 		for _, name := range sortedKeys(request.Listed) {
 			if _, area, found := strings.Cut(name, "-"); found && strings.Contains(strings.ToLower(request.Asked), strings.TrimSuffix(area, "s")) {
-				return &scriptedTurn{Calls: []*scriptedCall{openSkillCall(request.Path, name)}}
+				turn.Calls = append(turn.Calls, openSkillCall(request.Path, name))
+				break
 			}
 		}
+		return turn
 	}
 	return &scriptedTurn{Text: "Done."}
 }

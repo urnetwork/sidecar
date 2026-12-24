@@ -252,7 +252,7 @@ func recordMcpFixture(ctx context.Context, folder string) error {
 	for _, name := range []string{recordedSkill, recordedSkill + "-missing", recordedOtherSkill} {
 		requests = append(requests, map[string]any{"method": "tools/call", "params": map[string]any{"name": sidecar.HarnessToolSkillRead, "arguments": map[string]any{"name": name}}})
 	}
-	messages, _, err := askStandInMcp(ctx, requests)
+	messages, _, err := askStandInMcp(ctx, requests, fakeMcpAnswer, &toolJournal{})
 	if err != nil {
 		return err
 	}

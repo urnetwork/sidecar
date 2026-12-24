@@ -59,6 +59,8 @@ type runRecord struct {
 	ExitCode    int            `json:"exit_code"`
 	Calls       []*meteredCall `json:"calls"`
 	Nano        nanoUsd        `json:"nano_usd"`
+	// How the run's calls of our tools came out. Where most were errors, every opening is "not known".
+	Tools toolUse `json:"tools"`
 	// Whether a call's usage was missing, so that its cost here is the most it could have been.
 	Broken     bool    `json:"broken,omitempty"`
 	FirstBytes int     `json:"first_bytes"`
@@ -89,6 +91,8 @@ type checkPlan struct {
 	// Over the requests, and over the skills' texts as they were placed.
 	Requests string `json:"requests"`
 	Skills   string `json:"skills"`
+	// Over what the tools answer.
+	Tools    string `json:"tools"`
 	RunCount int    `json:"run_count"`
 	Turns    int    `json:"turns"`
 	Prices   string `json:"prices_read"`
@@ -111,6 +115,8 @@ type openingCheck struct {
 	log    io.Writer
 
 	stateLock sync.Mutex
+	// The runs made since the check was started in which most answers of our tools were errors.
+	brokenRunCount int
 }
 
 // Why a check ended before its last run.
@@ -316,7 +322,16 @@ func (self *openingCheck) runOne(ctx context.Context, run *plannedRun) error {
 	if record.TimedOut {
 		note = ", its time ran out"
 	}
+	if 0 < record.Tools.Errors {
+		note += fmt.Sprintf(", %d of the %d answers of our tools were errors (%s)", record.Tools.Errors, record.Tools.Calls, record.Tools.failures())
+	}
 	fmt.Fprintf(self.log, "run %s: %d turns, %s%s; %s spent of %s\n", run.name(), record.Turns, record.Nano, note, spent, self.ledger.limit)
+	if record.Tools.broken(self.settings) {
+		self.brokenRunCount++
+		if self.settings.BrokenRunCount <= self.brokenRunCount {
+			return errToolsBroken(self.brokenRunCount)
+		}
+	}
 	return nil
 }
 
@@ -357,6 +372,13 @@ func judgeRun(run *plannedRun, request *openingRequest, evidence *runEvidence, m
 		record.Openings[name] = opening
 		if 0 < meter.turns && !meter.described[name] {
 			record.Undescribed = append(record.Undescribed, name)
+		}
+	}
+	record.Tools = *evidence.toolUse()
+	if record.Tools.broken(meter.settings) {
+		// an opening after a tool failed may be the failure's doing, and none may be too
+		for name := range record.Openings {
+			record.Openings[name] = sidecar.SkillOpeningNotKnown
 		}
 	}
 	for _, name := range transcript.NamedOpenings() {

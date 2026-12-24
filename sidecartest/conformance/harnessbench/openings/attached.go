@@ -27,6 +27,8 @@ type runEvidence struct {
 	form  sidecar.SkillTranscriptForm
 	files [][]byte
 	names []string
+	// The stand-in's journal of the calls it answered; empty for the Harness, whose record names every tool.
+	tools []byte
 	// The end of what the harness printed.
 	output   string
 	exitCode int
@@ -175,6 +177,9 @@ func (self *attachedRunner) run(ctx context.Context, directory string, request *
 	}
 	meter.answering.Wait()
 	evidence := &runEvidence{form: form, output: result.output, exitCode: result.exitCode, timedOut: result.timedOut}
+	if evidence.tools, err = os.ReadFile(filepath.Join(directory, "meter", toolJournalFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	return evidence, evidence.read(filepath.Join(directory, "home"), self.pair.Harness)
 }
 

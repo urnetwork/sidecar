@@ -56,6 +56,12 @@ type openingSettings struct {
 	// The highest estimate: every run takes all its turns, and each writes and reads this many times the above.
 	HighFactor int64
 
+	// The part of the answers of our tools that may be errors: half. A run with more of them is "not known", since the
+	// tools' failure and not the skills' descriptions may be what its model went by.
+	ToolErrorPart float64
+	// After how many such runs a check stops, since each is paid for and says nothing: 3.
+	BrokenRunCount int
+
 	// How much of a skill's text must arrive.
 	Opening *sidecar.SkillOpeningSettings
 }
@@ -85,6 +91,8 @@ func defaultOpeningSettings() *openingSettings {
 		TurnOutputTokenCount: 700,
 		TurnAnswerTokenCount: 900,
 		HighFactor:           3,
+		ToolErrorPart:        0.5,
+		BrokenRunCount:       3,
 		Opening:              sidecar.DefaultSkillOpeningSettings(),
 	}
 }

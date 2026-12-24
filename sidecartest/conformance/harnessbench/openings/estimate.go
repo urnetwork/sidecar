@@ -79,12 +79,7 @@ var measuringRequest = &openingRequest{
 // Runs the harness once against a script and answers the size of its first request and the most that call holds back.
 // No model is called and nothing is paid.
 func measureFirstRequest(ctx context.Context, settings *openingSettings, pair *openingPair, price *modelPrice, runner openingRunner, folder string) (int, nanoUsd, error) {
-	scripted, err := newScriptedProvider(func(request *scriptedRequest) *scriptedTurn {
-		if request.Turn == 0 {
-			return &scriptedTurn{Calls: []*scriptedCall{readFileCall(request.Path, sandboxProject+"/README.md")}}
-		}
-		return &scriptedTurn{Text: "Done."}
-	})
+	scripted, err := newScriptedProvider(useEverything)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -107,12 +102,17 @@ func measureFirstRequest(ctx context.Context, settings *openingSettings, pair *o
 	if err != nil {
 		return 0, 0, err
 	}
-	meter.stateLock.Lock()
-	defer meter.stateLock.Unlock()
-	if meter.turns < 2 || meter.firstByteCount == 0 {
+	record := judgeRun(&plannedRun{}, measuringRequest, evidence, meter, runner.texts())
+	if record.Turns < 2 || record.FirstBytes == 0 {
 		return 0, 0, errors.New("the harness didn't finish a scripted run, and said:\n" + evidence.output)
 	}
-	return meter.firstByteCount, price.most(meter.firstByteCount, 0), nil
+	if err := evidence.toolProblem(); err != nil {
+		return 0, 0, err
+	}
+	if err := openingProblem(record); err != nil {
+		return 0, 0, err
+	}
+	return record.FirstBytes, price.most(record.FirstBytes, 0), nil
 }
 
 func (self *costEstimate) String() string {

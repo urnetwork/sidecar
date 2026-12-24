@@ -280,6 +280,11 @@ type judgingPair struct {
 	Broken    int                    `json:"calls_without_usage"`
 	Disagreed int                    `json:"disagreed"`
 	TimedOut  int                    `json:"timed_out"`
+	// The calls of our tools over all runs, and those that came back as errors.
+	Tools toolUse `json:"tools"`
+	// The runs with any such error, and those where most answers were errors, whose openings are not known.
+	ToolErrorRuns  int `json:"tool_error_runs"`
+	BrokenToolRuns int `json:"broken_tool_runs"`
 }
 
 // The judging report.
@@ -310,6 +315,13 @@ func writeJudgingReport(folder string, settings *openingSettings, plannedCount i
 			}
 			if record.TimedOut {
 				row.TimedOut++
+			}
+			row.Tools.merge(&record.Tools)
+			if 0 < record.Tools.Errors {
+				row.ToolErrorRuns++
+			}
+			if record.Tools.broken(settings) {
+				row.BrokenToolRuns++
 			}
 		}
 		if pair.plan.OpensCore {
@@ -351,6 +363,11 @@ func writeJudgingReport(folder string, settings *openingSettings, plannedCount i
 		if 0 < pair.TimedOut {
 			fmt.Fprintf(&text, "- %d runs ran out of time.\n", pair.TimedOut)
 		}
+		fmt.Fprintf(&text, "- Our tools answered %d calls, %d of them with an error, in %d runs", pair.Tools.Calls, pair.Tools.Errors, pair.ToolErrorRuns)
+		if 0 < pair.Tools.Errors {
+			fmt.Fprintf(&text, ": %s. In %d runs most answers were errors, and their openings are not known", pair.Tools.failures(), pair.BrokenToolRuns)
+		}
+		text.WriteString(".\n")
 		if pair.Core != nil {
 			fmt.Fprintf(&text, "- The core skill: %s.\n", pair.Core)
 		} else {
