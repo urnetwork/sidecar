@@ -14,7 +14,7 @@
 //	         4 under a preservation hold covering the repo, stop, queued again at the hold's end: the ciphertext stays,
 //	           and the keys are gone (owner decision 133)
 //	         5 delete idx/ head/ log/ pmap/ pidx/ spidx/ hp/ drops/ on the repo's cluster, its Redis families
-//	           {evsq_} {evsl_} {evsh_}, and seg/ pack/ dropscan/ on the segment cluster; its records in shared
+//	           {evsq_} {evsl_} {evsh_} {evsd_}, and seg/ pack/ dropscan/ on the segment cluster; its records in shared
 //	           batches go with their batches, at most 26 h on (§11.13). Step 4's read of hold/ is held to its bound at
 //	           each of these deletes (owner decision 629): once it has aged past the bound it is read again
 //	           (HoldSet.CoveringAtDelete), and a hold placed since stops the step there as step 4 would, the rest of
@@ -486,6 +486,9 @@ func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 			return err
 		}
 		if err := self.host.Redis.Delete(ctx, []string{HeadCacheKey(self.repoId)}); err != nil {
+			return err
+		}
+		if err := self.host.Redis.Delete(ctx, []string{DropHintKey(self.repoId)}); err != nil {
 			return err
 		}
 	}
