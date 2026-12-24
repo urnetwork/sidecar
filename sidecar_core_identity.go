@@ -54,7 +54,7 @@ func (self *Sidecar) reconcileOpen() {
 	if err := self.instance.finishRetainedStartOver(*networkId); err != nil {
 		if errors.Is(err, ErrSidecarStoreLocked) {
 			self.stopGeneration()
-			self.enterLocked()
+			self.enterLockedWithInstance()
 		} else {
 			self.lockFailedKeychain(err)
 		}
@@ -128,7 +128,7 @@ func (self *Sidecar) reconcileOpen() {
 	case errors.Is(err, ErrSidecarStoreLocked):
 		// the instance locked under us, which wakes the loop again
 		self.stopGeneration()
-		self.enterLocked()
+		self.enterLockedWithInstance()
 		return
 	default:
 		self.lockFailedKeychain(err)
@@ -262,7 +262,7 @@ func (self *Sidecar) connectIdentityFailed(err error, observedRecord *SidecarNet
 	switch {
 	case errors.Is(err, ErrSidecarStoreLocked):
 		self.stopGeneration()
-		self.enterLocked()
+		self.enterLockedWithInstance()
 	case errors.Is(err, ErrSidecarKeystoreLost):
 		self.stopGeneration()
 		self.leaveForLostNetwork(observedRecord)
