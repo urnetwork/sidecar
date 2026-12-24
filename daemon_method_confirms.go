@@ -46,7 +46,7 @@ func DaemonMethodNeedsNoYes(method string) string {
 var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesReads: {
 		"acl.log", "acl.push.plan", "acl.test", "admin.agents.plan", "admin.delegations.list",
-		"admin.directory.show", "admin.members.plan", "admin.scopes.show", "admin.settings.show",
+		"admin.directory.show", "admin.mail.disable_plan", "admin.members.plan", "admin.scopes.show", "admin.settings.show",
 		"admin.versioning.get", "agents.graph", "agents.inbox", "agents.list", "agents.watch",
 		"approvals.app.requests", "approvals.browser_preview", "approvals.cleanup_list", "approvals.history",
 		"approvals.list", "approvals.requests", "approvals.revoke_plan", "approvals.settings", "areas",

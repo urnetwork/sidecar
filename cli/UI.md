@@ -269,7 +269,8 @@ ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
 ur mail address add <name> [--json] [--network=<net>]
-                                    <name>@<net>.<root>, with mail turned on first where it is off
+                                    <name>@<net>.<root>, with mail turned on first where it is off; the person then
+                                    also says whether this computer receives the network's mail
 ur mail address ls [--json] [--network=<net>]
 ur mail address rm <name> [--network=<net>]
                                     removes an address, asked on /dev/tty
@@ -297,7 +298,8 @@ ur mail unblock <sender> [--network=<net>]
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
 - Until a mail indexer stands, both print §15.6's prompt: a phone alone cannot reliably receive mail, and a desktop
   `ur daemon`, a NAS or a VPS is needed.
-- A receiver whose listen waits on a person shows `ur approve <id>` for another approval-capable device.
+- A receiver whose listen waits on a person shows `ur approve <id>`, on this computer where its own unlock may approve
+  it, and on another approval-capable device elsewhere.
 - The sender line says whether this device sends the member's internet mail (§14), and where it does not, why: a gate
   it does not pass, such as being no prover host or mail enabled on another device alone, or the error its
   composition answered. A daemon from before the line prints none.

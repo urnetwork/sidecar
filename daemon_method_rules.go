@@ -266,6 +266,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"admin.delegations.revoke":  methodConfirm,
 	"admin.directory":           methodAsksAncestry | methodConfirm,
 	"admin.directory.show":      methodPlain,
+	"admin.mail.disable_plan":   methodAsksAncestry,
 	"admin.members.act":         methodConfirm,
 	"admin.members.plan":        methodPlain,
 	"admin.scopes.add":          methodAsksAncestry | methodConfirm,
