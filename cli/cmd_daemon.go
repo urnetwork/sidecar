@@ -157,6 +157,8 @@ type urNetworkStatus struct {
 	// Why none of them can come back now: take_back_shared, take_back_machines, take_back_admitted or take_back_unchecked
 	// (Sidecar.DaemonTakeBackState).
 	TakeBackState string `json:"take_back_state,omitempty"`
+	// Which storage this device goes on in after it started over: own, joined, or "" (Sidecar.StorageStart).
+	StorageStart string `json:"storage_start,omitempty"`
 	// The network's config follower (daemon_config.go): standing, waiting, or refused and why, and the log position it
 	// verified. Empty where the daemon runs none.
 	Config       string `json:"config,omitempty"`
@@ -424,6 +426,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			LostPassOpens: status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
 			KeptDevices:   network.Sidecar.DaemonKeptDevices(),
 			TakeBackState: network.Sidecar.DaemonTakeBackState(),
+			StorageStart:  string(network.Sidecar.StorageStart()),
 		}
 		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
