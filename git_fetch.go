@@ -28,7 +28,8 @@
 //	         the porcelain's (clone, merge, pull)
 //	full     a full disk before the first of those refs moves is said in the same words on every system
 //	         (gitNothingAdded); past it, some branches have moved, and the error says no more than it knows
-//	journal  what a push left journaled is resolved first, before anything is replayed (git_journal.go, GIT-M13-03)
+//	journal  what a push left journaled is resolved first, before anything is replayed, and leaves the journal last, once the
+//	         refs stand (git_journal.go, GIT-M13-03)
 //
 // The remote is ur:// alone (Q-GIT-2): any other answers "not supported by ur git" before anything is read or written.
 // Which branches a bare `fetch` follows: the worktree's upstreams and remote-tracking refs; discovering a branch the
@@ -243,10 +244,15 @@ func (self *GitRepository) followedBranches() ([]string, error) {
 
 // Reads every branch named (nil: those the worktree follows) from evs into the store, from where the last fetch of
 // each stopped: see the file header.
-func (self *GitRepository) Fetch(ctx context.Context, branches []string) (result *GitFetchResult, err error) {
+func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFetchResult, error) {
 	if gitHostRemote(self.state.Remote) {
 		return self.fetchHost(ctx, branches)
 	}
+	return self.fetch(ctx, branches, nil)
+}
+
+// Fetch from evs, where resolved is what a push found of the journal's attempts already: nil has it judge them.
+func (self *GitRepository) fetch(ctx context.Context, branches []string, resolved []*GitJournalResolution) (result *GitFetchResult, err error) {
 	moved := false
 	defer func() {
 		if !moved {
@@ -258,9 +264,10 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (result
 		return nil, err
 	}
 	// what a push left journaled is resolved first, against the history this fetch then replays (git_journal.go)
-	resolved, err := self.resolveJournal(ctx)
-	if err != nil {
-		return nil, err
+	if resolved == nil {
+		if resolved, err = self.judgeJournal(ctx); err != nil {
+			return nil, err
+		}
 	}
 	// a worktree made before the store, or one with objects a push left, goes to the store first, so what the fetch
 	// brings stands there on whole history
@@ -409,6 +416,9 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (result
 			return nil, err
 		}
 		moved = true
+	}
+	if err := self.journal().settle(resolved); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
