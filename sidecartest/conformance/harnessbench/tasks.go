@@ -2,8 +2,8 @@
 //
 //   - catalog   the one table of named tasks, HB-1 to HB-50 and the intent tasks IT-1 to IT-8, in the design's table
 //               order, with each task's size, the milestone whose tools it needs, and the profile it needs. Scoring's
-//               task sets come from it. The table names the tasks, not their keys: fixtures, keys and checkers stay in
-//               the private repository (§18.1, "Kept private").
+//               task sets come from it. The table names the tasks, not their keys: fixtures, keys and checkers go in
+//               this repository's bench/ (§18.1; owner decision 1137).
 //   - staging   tasks join with their tools: 32 scored tasks at M11, 44 from M13a and all 50 from M13b, beside 6
 //               intent tasks at M11 and all 8 from M13a. A task that needs the enclave profile runs only where the
 //               bench has it, with bash; without it the stage leaves the task out, and its scores are a partial
@@ -11,7 +11,7 @@
 //   - reruns    a published measurement runs again on a model release, a Harness release, a fixture release, or
 //               when its milestone's task set grows.
 //
-// Nothing here runs a task: the private fixture runner stages each run as StagedTask says, and its checkers decide.
+// Nothing here runs a task: the fixture runner stages each run as StagedTask says, and its checkers decide.
 
 package harnessbench
 

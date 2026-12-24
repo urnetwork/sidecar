@@ -28,6 +28,16 @@ func (self *SidecarInstance) confirmNewNetworkDevice(networkId Id, signIn Sideca
 	return Id{}, ErrSidecarStartOverStore
 }
 
+// The enrolling host finishes a start over that was taken back.
+func (self *SidecarInstance) finishStartOverReturnWithLock(networkId Id) error {
+	return nil
+}
+
+// The same for every network.
+func (self *SidecarInstance) finishStartOverReturnsWithLock() error {
+	return nil
+}
+
 // Only the enrolling host can commit a replacement to sidecar.json.
 func (self *SidecarInstance) writeStartOverDocumentWithLock(document *sidecarStateDocument, check func() error) error {
 	return ErrSidecarStartOverStore

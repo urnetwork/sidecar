@@ -22,8 +22,34 @@ type testUrRecoverTarget struct {
 	err      error
 }
 
-func (self *testUrRecoverTarget) recoverWithCode(ctx context.Context, words []byte) (*sidecar.SidecarRecovery, error) {
-	self.words = append(self.words, string(words))
+func (self *testUrRecoverTarget) recoveryMethods() []*sidecar.DaemonMethod {
+	return testUrRecoveryMethods(self)
+}
+
+func (self *testUrRecoverTarget) Enrollment() sidecar.SidecarEnrollment {
+	return sidecar.SidecarEnrollment{}
+}
+
+func (self *testUrRecoverTarget) RecoveryAnchor() (sidecar.Id, []byte, error) {
+	return sidecar.Id{}, nil, sidecar.ErrRecoveryBindingNotReady
+}
+
+func (self *testUrRecoverTarget) IslandRecoveryBindOffer() (bool, error) {
+	return false, nil
+}
+
+func (self *testUrRecoverTarget) BindRecovery(ctx context.Context, binding *sidecar.RecoveryBinding, compromise bool, origin sidecar.SidecarActOrigin,
+	check sidecar.SidecarPresenceCheck) (*sidecar.RecoveryRotation, error) {
+	return nil, sidecar.ErrRecoveryBindingNotReady
+}
+
+func (self *testUrRecoverTarget) RecoverWithCode(ctx context.Context, code *sidecar.RecoveryCode, origin sidecar.SidecarActOrigin) (*sidecar.SidecarRecovery, error) {
+	words, err := code.Words()
+	code.Erase()
+	if err != nil || origin != sidecar.SidecarActConfirmed {
+		return nil, sidecar.ErrSidecarActMode
+	}
+	self.words = append(self.words, strings.Join(words, " "))
 	return self.recovery, self.err
 }
 
@@ -181,11 +207,19 @@ func TestLoginRecoverSaysWhatAVoidedCodeLeaves(t *testing.T) {
 
 // recovery.recover is a Confirm method: only a confirmed control call runs it, never MCP or an unconfirmed call.
 func TestRecoveryRecoverIsConfirmOnly(t *testing.T) {
-	methods := urLoginRecoverMethods(&testUrRecoverTarget{})
-	if len(methods) != 1 || methods[0].Name != urMethodRecoveryRecover || !methods[0].Confirm {
-		t.Fatalf("methods %+v", methods)
+	found := false
+	for _, method := range urRecoveryMethods(&testUrRecoverTarget{}) {
+		if method.Name == sidecar.DaemonMethodRecoveryRecover {
+			found = true
+			if !method.Confirm {
+				t.Error("recovery.recover runs unconfirmed")
+			}
+		}
 	}
-	if methods := urLoginRecoverMethods(&testUrDaemonTarget{}); len(methods) != 0 {
+	if !found {
+		t.Error("ur serves no recovery.recover")
+	}
+	if methods := urRecoveryMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Error("a target with no Sidecar serves recovery.recover")
 	}
 }

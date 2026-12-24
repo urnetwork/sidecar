@@ -114,15 +114,6 @@ func (self *Sidecar) approvalUnlockDomain(socketName string) (string, bool) {
 	return mail.ReceiverDomain(socketName)
 }
 
-// The states of this Sidecar's own standing client.
-func (self *Sidecar) approvalUnlockStates() (ApprovalStates, error) {
-	follower := self.ConfigFollower()
-	if follower == nil {
-		return nil, ErrApprovalNoState
-	}
-	return follower.ApprovalStates(follower.Client())
-}
-
 // Whether the governing rule at states takes one unlock of memberId, whose computer requesterId is, for action.
 func approvalUnlockAdmitted(states ApprovalStates, action *StoredCanonicalAction, requesterId Id, memberId Id, now time.Time) error {
 	rule, err := states.Govern(action, requesterId, now)
@@ -144,6 +135,10 @@ func (self *ApprovalApprover) unlockTakes(waiting *RecordPendingApproval, identi
 	}
 	if err := approvalUnlockTakes(request.Action, identity.SidecarId); err != nil {
 		return err
+	}
+	if request.Request.GetEarlier() != nil {
+		// the prompt doesn't say it, and an unlock is refused as the decision too (ApprovalInbox.intake)
+		return fmt.Errorf("%w: it may already have been done", ErrApprovalUnlockLasting)
 	}
 	if uses, named := request.Uses(); !named || uses != 1 {
 		return fmt.Errorf("%w: a request for %d uses", ErrApprovalUnlockLasting, uses)

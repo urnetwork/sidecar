@@ -48,6 +48,8 @@ type harnessMemoryPrompt struct {
 	notes  []HarnessMemoryEntry
 	saved  []HarnessMemoryEntry
 	repair harnessRepairHistory
+	// how many notes this prompt had to let go of
+	lostCount int
 }
 
 // Proposals are staged only. A taint later in the prompt still excludes them.
@@ -230,11 +232,65 @@ func (self *harnessMemoryStore) checkedEntry(entry HarnessMemoryEntry, limit int
 	return entry, nil
 }
 
-// Notes whose write found a memory that wasn't read to its end, for the vault they go to, newest first. They are
+// Notes whose write failed, for the vault they go to, newest first, and why (HarnessNotesNotStored's id). They are
 // written with the next prompt's, for as long as the run remembers at all.
 type harnessMemoryWaiting struct {
-	vault Id
-	notes []HarnessMemoryEntry
+	vault  Id
+	notes  []HarnessMemoryEntry
+	reason string
+}
+
+// HarnessNotesNotStored's ids.
+const (
+	// the memory's older versions couldn't be read to their end in time (errHarnessMemoryNotRead)
+	HarnessNotesNotRead = "memory_not_read"
+	// the memory couldn't be reached, or a note couldn't be redacted
+	HarnessNotesUnavailable = "memory_unavailable"
+)
+
+// agent_end's notesNotStored: how many of the run's notes aren't in the person's memory as the prompt ends, and why, by
+// an id each app has its own words for. The run stores them with its next prompt's where it still holds them; one that
+// ends first leaves them out, so whoever shows the run's end says so (decision 1189).
+type HarnessNotesNotStored struct {
+	Id    string `json:"id"`
+	Count int    `json:"count"`
+}
+
+const harnessNotesNotStoredMember = "notesNotStored"
+
+// The sentence ur shows.
+func (self *HarnessNotesNotStored) Text() string {
+	notes := "1 note from this run isn't"
+	if self.Count != 1 {
+		notes = fmt.Sprintf("%d notes from this run aren't", self.Count)
+	}
+	reason := "your memory couldn't be reached"
+	if self.Id == HarnessNotesNotRead {
+		reason = "your memory couldn't be read to its end in time"
+	}
+	return notes + " saved to your memory: " + reason
+}
+
+// What agent_end says isn't stored, nil for nothing, another type or a member that doesn't read.
+func (self *HarnessEvent) NotesNotStored() *HarnessNotesNotStored {
+	notStored := &HarnessNotesNotStored{}
+	if self == nil || self.Type != HarnessEventAgentEnd || !self.Decode(harnessNotesNotStoredMember, notStored) || notStored.Count <= 0 {
+		return nil
+	}
+	return notStored
+}
+
+// What of the run's notes isn't stored now, nil for none.
+func (self *harnessAgent) notesNotStored() *HarnessNotesNotStored {
+	count := len(self.memoryWaiting.notes) + self.memory.lostCount
+	if count == 0 {
+		return nil
+	}
+	id := self.memoryWaiting.reason
+	if id == "" {
+		id = HarnessNotesUnavailable
+	}
+	return &HarnessNotesNotStored{Id: id, Count: count}
 }
 
 // Stores what the prompt remembers, and the notes that wait since an earlier one.
@@ -245,15 +301,20 @@ func (self *harnessAgent) finishMemory(ctx context.Context) {
 	}
 	store, err := source.sidecar.memoryStore()
 	if err != nil || store.place.vaultId != self.memory.vault {
+		self.memory.lostCount = len(self.memory.notes)
 		return
 	}
-	notes := self.promptMemory(ctx, store)
+	notes, err := self.promptMemory(ctx, store)
+	if err != nil {
+		self.memory.lostCount = len(self.memory.notes)
+	}
 	if self.mayRemember() {
 		self.storeMemory(ctx, store, notes)
 	}
 }
 
-// Writes notes and the ones that wait for the same vault. Where the memory isn't read to its end they all wait.
+// Writes notes and the ones that wait for the same vault. Where that fails they all wait, but not once the person turned
+// their memory off or changed networks.
 func (self *harnessAgent) storeMemory(ctx context.Context, store *harnessMemoryStore, notes []HarnessMemoryEntry) {
 	settings := self.harness.settings
 	if self.memoryWaiting.vault == self.memory.vault {
@@ -265,10 +326,14 @@ func (self *harnessAgent) storeMemory(ctx context.Context, store *harnessMemoryS
 	notes = notes[:min(len(notes), max(0, settings.MemoryRecordCount))]
 	err := store.append(ctx, self.memory.vault, notes, settings)
 	self.memoryWaiting = harnessMemoryWaiting{}
-	if errors.Is(err, errHarnessMemoryNotRead) {
-		self.memoryWaiting = harnessMemoryWaiting{vault: self.memory.vault, notes: notes}
-	}
 	if err != nil {
+		if !errors.Is(err, ErrHarnessConfigRefused) {
+			reason := HarnessNotesUnavailable
+			if errors.Is(err, errHarnessMemoryNotRead) {
+				reason = HarnessNotesNotRead
+			}
+			self.memoryWaiting = harnessMemoryWaiting{vault: self.memory.vault, notes: notes, reason: reason}
+		}
 		return
 	}
 	for _, note := range notes {
@@ -278,14 +343,17 @@ func (self *harnessAgent) storeMemory(ctx context.Context, store *harnessMemoryS
 	}
 }
 
+// The prompt's notes, redacted, and with the person's yes where nothing checked them. An error where they can't be
+// redacted: none of them may be stored then.
+//
 // Never store the worker's free-form summary. A repair is identified from
 // check history. The preference source, task and evidence are redacted on write.
-func (self *harnessAgent) promptMemory(ctx context.Context, store *harnessMemoryStore) []HarnessMemoryEntry {
+func (self *harnessAgent) promptMemory(ctx context.Context, store *harnessMemoryStore) ([]HarnessMemoryEntry, error) {
 	settings := self.harness.settings
 	notes := slices.Clone(self.memory.notes)
 	for i := range notes {
 		if err := store.redact(&notes[i]); err != nil {
-			return nil
+			return nil, err
 		}
 	}
 	checked := self.amplifier.checks.status == "passed"
@@ -293,7 +361,7 @@ func (self *harnessAgent) promptMemory(ctx context.Context, store *harnessMemory
 		preview, _ := json.Marshal(notes)
 		approved, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Remember these preferences?", Message: HarnessSanitize(string(preview))})
 		if err != nil || approved == nil || approved.Cancelled || approved.Confirmed == nil || !*approved.Confirmed {
-			return nil
+			return nil, nil
 		}
 	}
 	task := self.memory.task
@@ -317,5 +385,5 @@ func (self *harnessAgent) promptMemory(ctx context.Context, store *harnessMemory
 			notes = append(notes, note)
 		}
 	}
-	return notes
+	return notes, nil
 }
