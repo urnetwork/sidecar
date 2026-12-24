@@ -374,6 +374,7 @@ func (self *EvsClient) SetStoreEndpoint(endpoint StorageEndpoint) error {
 		return err
 	}
 	self.http.setEndpoint(endpoint)
+	self.pins.forgetImportAsked()
 	return nil
 }
 

@@ -16,6 +16,8 @@
 //	repo     no projection's RepoDelete is read: the arrival is placed only for a repo the destination's projection
 //	         holds a RepoCreate of (in a merge, once the driver has filed it, §7.9's merge row), and a deleted repo's
 //	         migration is the migration engine's, which places it arriving and deletes it again by its own row
+//	import   field 10 carries, for a repo that arrives by an import, its driver's Signed EvsReseed over the whole repo and
+//	         the refs it covers (migrate_imported.go)
 //	moved    field 8 carries one repo admin's Signed EvsMoved (11.13.1's boundary row), filed over the arriving copy's
 //	         current head for that migration
 //
@@ -119,6 +121,15 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 			return
 		}
 		self.servePriorMigrationWitness(request, repo, marker, priorWitness[0])
+		return
+	}
+	if body.GetImported() != nil {
+		reseed := migrateReseedRequest(body)
+		if !merge || len(body.GetMoved()) != 0 || proto.Size(reseed) != 0 {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			return
+		}
+		self.serveImported(request, repo, body.GetImported())
 		return
 	}
 	if len(body.GetMoved()) != 0 {

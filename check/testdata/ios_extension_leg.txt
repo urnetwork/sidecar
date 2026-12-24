@@ -183,6 +183,7 @@ evs_format_settings.go
 evs_git_delta.go
 evs_git_object.go
 evs_hint.go
+evs_imported.go
 evs_http.go
 evs_key.go
 evs_log_reply.go

@@ -2052,6 +2052,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # which such a team proves its domain again, for 48 h at most.
 # v102, updated 2026-12-24 for one payment for one change of a compute tier (DESIGN-COMPUTE §48.6), adds no row:
 # compute-6 keeps the network's last Checkout of a tier 70 minutes, so a second ask is answered the same page.
+# v103, updated 2026-12-24 for an import older than what a device has read (§11.13.1's older row), adds no row: evs-29
+# keeps a repo's import, the signed list of the versions its export held.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -2459,10 +2461,10 @@ evs-28:
   owner: §11.13
 evs-29:
   service: evs
-  store: reseed/<repo>/<ref>, reseed-update/<repo>/<sha256>, migrate-pmap/<repo>/<migration>/<f> (the repo's metadata cluster)
-  sees: "after a site loss, per ref the Signed EvsReseed statements its repo admins filed: repo_id, ref_id, the re-seeded head's version and chain, the recovery's incident id, and the signing sidecar; and per ref of a merged repo, its Signed EvsMoved: repo_id, ref_id, the moved head's version and chain, the migration's id, the source store Genesis's SHA-256, the signing sidecar and its destination authorization pin. A hidden arrival's pending replacement is staged by its signed bytes' SHA-256 and named by ref, hash and prior marker ETag in repo/. Its other private objects hold signed map parts, their staged push statements and closure records, and a whole arrival's offered or registered prior signed witnesses (§11.13.1; owner decision 816)"
-  why: a reader whose pin lies above every surviving copy accepts the shorter history only under a repo admin's EvsReseed, shown as a loss (§11.13, §19.10; QD-725); a merged repo's readers take its history at or below the EvsMoved boundary with no pin judged (§11.13.1)
-  ttl: a filed witness and its replacement candidate for the ref's life. Private map and prior-witness staging survives while the arrival is pending and is reclaimed by the orphan pass after activation. All three families are deleted with the repo at its shred (§11.12's phase 5)
+  store: reseed/<repo>/<ref>, reseed-import/<repo>/_, reseed-update/<repo>/<sha256>, migrate-pmap/<repo>/<migration>/<f> (the repo's metadata cluster)
+  sees: "after a site loss, per ref the Signed EvsReseed statements its repo admins filed: repo_id, ref_id, the re-seeded head's version and chain, the recovery's incident id, and the signing sidecar; and per ref of a merged repo, its Signed EvsMoved: repo_id, ref_id, the moved head's version and chain, the migration's id, the source store Genesis's SHA-256, the signing sidecar and its destination authorization pin; and per repo an import brought back, one Signed EvsReseed: repo_id, the migration's id, the source store Genesis's SHA-256, when the export was taken, and each ref's id, version and chain as the export held it. A hidden arrival's pending replacement is staged by its signed bytes' SHA-256 and named by ref, hash and prior marker ETag in repo/. Its other private objects hold signed map parts, their staged push statements and closure records, and a whole arrival's offered or registered prior signed witnesses (§11.13.1; owner decision 816)"
+  why: a reader whose pin lies above every surviving copy accepts the shorter history only under a repo admin's EvsReseed, shown as a loss (§11.13, §19.10; QD-725); a merged repo's readers take its history at or below the EvsMoved boundary with no pin judged, and one whose pins lie past an import's export takes the older history once, as a loss (§11.13.1)
+  ttl: a filed witness and its replacement candidate for the ref's life. Private map and prior-witness staging survives while the arrival is pending and is reclaimed by the orphan pass after activation. All four families are deleted with the repo at its shred (§11.12's phase 5)
   owner: §11.13
 evs-30:
   service: xops writes it at provisioning; evs's, gkm's and taskworker's hosts read it (server.FileClusters, a HEAD every 30 s with the block's own credentials)
@@ -12336,7 +12338,18 @@ message EvsImport {                     // purpose evs-import, in one push's sea
 message EvsReseed {                     // §6 Signed, purpose evs-reseed, by a repo admin (§8.8); §19.10
   bytes repo_id = 1; bytes ref_id = 2;
   uint64 version = 3; bytes chain = 4;  // the re-seeded head: v and C_v
-  bytes incident_id = 5;                // the recovery's identity (§19.10)
+  bytes incident_id = 5;                // the recovery's identity (§19.10); an import's, its migration's id
+  EvsReseedImport import = 6;           // an import's alone (11.13.1's older row), over the whole repo: ref_id, version
+                                        // and chain are then empty, and no ref's head is re-seeded by it
+}
+message EvsReseedImport {               // what an export brought into a store with a log of its own held of the repo,
+                                        // by the import's driver, a repo admin there: a reader whose pin lies past it
+                                        // takes the older history as a loss, once (11.13.1's older row)
+  bytes source_genesis_sha256 = 1;      // SHA-256 of the Signed Genesis of the store the export was taken from
+  int64 export_time_ms = 2;             // when the export read every ref's head
+  uint64 ref_count = 3;                 // the refs the export held a version of
+  bytes refs_sha256 = 4;                // SHA-256 over EvsImported.refs
+  AuthPin auth = 5;                     // the destination log pin at which the driver signs as a repo admin
 }
 message EvsMoved {                      // §6 Signed, purpose evs-moved, by a repo admin in the destination
                                         // (§8.8): a merged repo's boundary (11.13.1; owner decision 816)
@@ -14303,7 +14316,10 @@ after     readers mask in search, from its CUT or first ERASE, each document an 
           replayed history names (§19.10); stored, served and mirrored records keep no slot body, so the slot
           object was the one stored copy of each erased key (11.6's payload row; owner decision 400)
 residual  a mirror offline at the erasure keeps its copy until it syncs; if the site is lost and no surviving device
-          holds the ERASE, a stale mirror can re-seed the key; any device holding the ERASE re-applies it; keys a
+          holds the ERASE, a stale mirror can re-seed the key; any device holding the ERASE re-applies it, for which
+          each device keeps, with its keys and note, every ERASE it committed or read; after an import (11.13.1's older
+          row) it sends those past the export's erasure ref again, oldest first, if it is a repo admin, and until then
+          keeps them; keys a
           former reader cached are beyond recall (§2.18); a ref's erasure set shows its current readers an erased
           document's doc_key until a later CUT drops it, and a short dictionary block a CLOSURE left (11.14's shrink
           row) shows them roughly which key ranges only the erased document held, until the next merge; an erasure
@@ -14520,8 +14536,8 @@ place     PUT /evs/v1/repos/<id>?migration=<migration_id> (admin, destination): 
 take      POST /evs/v1/repos/<id>/migrate (admin, destination) EvsMigrateRequest: one push, part, seal, slot or
           EvsMoved a call, as /reseed takes EvsReseedRequest (11.13's re-seed row), only while repo/ is arriving
           under that migration; 11.13.1's copy row gives the order and the mode; its body is EvsReseedRequest's
-          seven fields, moved (8) and drops (9, /reseed's 8), a Signed EvsReseed riding alone in statement as
-          /reseed takes one, and the migration riding ?migration= as the place row's does (QD-1714)
+          seven fields, moved (8), drops (9, /reseed's 8) and imported (10), an import's Signed EvsReseed with its refs,
+          alone in its call (11.13.1's older row), a Signed EvsReseed riding alone in statement as /reseed takes one, and the migration riding ?migration= as the place row's does (QD-1714)
 list      GET /evs/v1/repos/<id>/objects?after=<key> (admin, source): a page of up to 1,000 of the repo's objects
           by logical key in the mirror layout's names (stmt, rec, seg, slot, pmap, reseed), each with its size and
           its SHA-256 as served, so stores of either kind compare (QD-1558), which 11.13.1's verify row compares,
@@ -15635,6 +15651,26 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           It accepts the named form slots create-once and verifies the exact inventory at activation.
           Activation seals one registration revision, then fences and rechecks the registered histories before
           publishing their original witnesses and opening the repo.
+older     an import merges a store as old as its export, so a device that went on using that store after the export
+          holds pins above the moved heads, or on refs the export never held, which no EvsMoved lowers. The import's
+          driver, a repo admin in the destination, therefore signs one EvsReseed a repo as it files the refs'
+          EvsMoved, naming no ref: incident_id is the migration's id, and import holds the source's Genesis hash, the
+          export's time, and the count and SHA-256 of the refs the export held, each a row of ref id, version and C_v
+          ascending by ref id. The migrate route takes it with those rows from that driver alone and only while the
+          repo arrives under the migration, and evs keeps both at reseed-import/<repo>/_, for a reader that asks.
+          A device asks once a migration, at its first read of the repo that shows the EvsMoved, or a head below its
+          pin; judges the signer as an EvsMoved's, at the statement's pin or, past its retained window, now; and
+          lowers at once every pin of the repo above its row, one with no row to the ref's start, each kept as a loss
+          that names the import. A pin at a row's version with another chain is another history: nothing falls, and
+          the head is refused as forked. The device keeps the migration as settled, also where it lowered nothing or
+          held no pin, and never lowers a pin by it again, so a later head below a pin is a rollback as ever. Nobody
+          files one for an active repo, and nothing but an import does. What the device had read past the export it
+          keeps aside before any pin falls, from its cache: each file's newest version, and each change that waited
+          for the old store, listed and exported as a left device's changes are (`ur storage left`), merged nowhere
+          and never dropped unsaid. `ur storage status` says when the export was taken, how many changes are kept
+          aside, and how many the device had read and no longer holds. Each ERASE it holds that the export predates
+          it sends to the destination again before that first read answers (11.12's residual row). A repo of more
+          refs than one statement covers, 1 MiB of rows, some 18,000, comes in without one
 keys      repos keep their ids and keys: each moved repo's readers under the destination's config receive RK_g by
           §10.5's LATE deliveries, which the driver, or any device holding the repo's keys, makes, and after a merge
           its first writer there rotates the group at the destination's pin, cause REMOVE where a source holder is no

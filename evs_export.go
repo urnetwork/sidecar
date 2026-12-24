@@ -197,7 +197,7 @@ func (self *EvsRepo) pinnedHeadFromPin(ctx context.Context, refId Id, reseed boo
 	if err != nil {
 		return nil, fmt.Errorf("%w: the head's chain", ErrEvsReplyInvalid)
 	}
-	if err := self.client.verifier.checkAsked(self.repoId, refId, ask, head.GetVersion(), headChain); err != nil {
+	if err := self.client.verifier.checkAsked(ctx, self.repoId, refId, ask, head.GetVersion(), headChain); err != nil {
 		return nil, err
 	}
 	return &EvsVerifiedHead{

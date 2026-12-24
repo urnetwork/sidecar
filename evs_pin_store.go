@@ -68,6 +68,7 @@
 //	          pin it was asked at it is no regression, only a head is
 //
 // Layout: pin-authority holds the sealed random namespace id a client's first open establishes.
+// imports/<repo_id> holds the imports of the repo this device settled (evs_imported.go).
 // pins/<repo_id> and reads/<repo_id> each hold the repo's records as JSON, rewritten whole by Commit, so a kill
 // leaves the old file or the new one. The read records raised since reads/<repo_id> was written are in
 // read-changes/<repo_id>, which names that file by its digest and counts for nothing over any other
@@ -261,6 +262,16 @@ type evsPinAuthority struct {
 	// per ref, the reads in flight and, while any is, the chains raises walked (see the file header's kept row)
 	refReadCounts map[evsRefKey]int
 	refChains     map[evsRefKey]*evsRefChains
+	// per repo, the imports this device settled, and the repos evs answered of, in memory only, that it keeps none to
+	// take (evs_imported.go). importTurn holds one while a read settles one
+	repoIdImports     map[Id][]*EvsImportTaken
+	repoIdImportAsked map[Id]bool
+	importTurn        chan struct{}
+	// The ERASEs held for an import (evs_erase_kept.go): the versions held per repo, under erasureLock with their files,
+	// and each repo's due ones, under stateLock.
+	erasureLock        sync.Mutex
+	repoIdHeldErasures map[Id]map[uint64]bool
+	repoIdDueErasures  map[Id]*evsDueErasures
 }
 
 // C at the versions raises walked while a read of the ref was in flight: by version, and the versions in the order
@@ -304,6 +315,13 @@ func newEvsPinAuthority() *evsPinAuthority {
 		refReseedCounts: map[evsRefKey]uint64{},
 		refReadCounts:   map[evsRefKey]int{},
 		refChains:       map[evsRefKey]*evsRefChains{},
+
+		repoIdImports:     map[Id][]*EvsImportTaken{},
+		repoIdImportAsked: map[Id]bool{},
+		importTurn:        make(chan struct{}, 1),
+
+		repoIdHeldErasures: map[Id]map[uint64]bool{},
+		repoIdDueErasures:  map[Id]*evsDueErasures{},
 	}
 }
 
@@ -440,10 +458,15 @@ func (self *EvsPinStore) load() error {
 	if err := self.loadReadChanges(repo); err != nil {
 		return err
 	}
+	repoIdImports, err := self.loadImports()
+	if err != nil {
+		return err
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if !self.loaded {
 		self.repoIdRepos = repoIdRepos
+		self.repoIdImports = repoIdImports
 		self.loaded = true
 	}
 	return nil
@@ -983,9 +1006,13 @@ func (self *EvsPinStore) Forget(repoId Id) error {
 	if err := self.store.Remove(evsReadChangeDirectory + repoId.String()); err != nil {
 		return err
 	}
+	if err := self.store.Remove(evsImportDirectory + repoId.String()); err != nil {
+		return err
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.repoIdRepos, repoId)
+	delete(self.repoIdImports, repoId)
 	for key := range self.refChains {
 		if key.repoId == repoId {
 			delete(self.refChains, key)
