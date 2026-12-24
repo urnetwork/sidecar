@@ -926,7 +926,7 @@ func (self *gkmGroupManager) postReform(ctx context.Context, api GkmReformApi, r
 		}
 		// unknown: every write of the request is an If-None-Match create that equal bytes resume, so it goes again
 	}
-	return gkmReformPosted, 0, fmt.Errorf("%w: the re-form got no answer", ErrGkmUnavailable)
+	return gkmReformPosted, 0, fmt.Errorf("%w: the re-form %w", ErrGkmUnavailable, errAnswerLost)
 }
 
 // The generation a 409's winner names past generation, a re-form's own, in the group request's form re-forms: a
