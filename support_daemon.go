@@ -636,25 +636,21 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				key, err := client.PersonKey()
-				if err != nil {
-					return nil, err
-				}
-				for _, change := range []struct {
+				change := &SupportPersonChange{}
+				for _, named := range []struct {
 					value string
-					set   *bool
-				}{{value: params.Agents, set: &key.Agents}, {value: params.AgentLogs, set: &key.AgentLogs}} {
-					switch change.value {
+					set   **bool
+				}{{value: params.Agents, set: &change.Agents}, {value: params.AgentLogs, set: &change.AgentLogs}} {
+					switch named.value {
 					case "":
-					case "on":
-						*change.set = true
-					case "off":
-						*change.set = false
+					case "on", "off":
+						on := named.value == "on"
+						*named.set = &on
 					default:
 						return nil, errors.New("--agents and --agent-logs take on or off")
 					}
 				}
-				return key, client.SetPersonKey(key)
+				return client.ChangePersonKey(change)
 			},
 		},
 		{

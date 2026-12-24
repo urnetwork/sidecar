@@ -6199,7 +6199,8 @@ func (self *Sidecar) Support() *SidecarSupport          // Conversation(json) js
                                                         // (§28.7); Delete(entry) error; Logs(json) json, a
                                                         // bundle rendered whole; Settings() json and
                                                         // SetSettings(json) error, the person's support key,
-                                                        // their own act in the app's UI; AddListener(...):
+                                                        // their own act in the app's UI, a switch left out
+                                                        // staying as it is; AddListener(...):
                                                         // support_update events (§28.9)
 func (self *Sidecar) Threads() *SidecarThreads          // §36: List(json) json, the open threads and what
                                                         // waits now, grouped as the review shows them,
@@ -10751,7 +10752,8 @@ network     the compute block's support (§16.4): egress on, the default, person
             it; agents and logs, each true by default; it only narrows
 person      the person's support key in their harness config, {"agents": true, "agent_logs": true}, written only
             by their own act (ur support set on /dev/tty, the app's support settings), never by MCP, a run or a
-            server (DESIGN §16.6 refuses writes to the vault's harness/ path)
+            server (DESIGN §16.6 refuses writes to the vault's harness/ path). An act writes the switches the person
+            named over the key as the vault holds it then: the other stays as they last set it on any device
 disclosure  support:urnetwork acknowledged at its current version (28.13), else disclosure_required, which fails
             only the call
 form        at most 16 KiB of UTF-8 text (FB section 11); control characters other than newline and tab dropped;

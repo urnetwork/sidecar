@@ -176,6 +176,34 @@ type supportHost interface {
 	RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func()
 	Runs() (*RunStore, error)
 	supportRecords() (RecordWriter, error)
+// A person's change of their support key: each switch they named, and nil for one they did not, which stays as the key's
+// store holds it when the change is written, whatever this device last read.
+type SupportPersonChange struct {
+	Agents    *bool `json:"agents,omitempty"`
+	AgentLogs *bool `json:"agent_logs,omitempty"`
+}
+
+// The change that sets both switches as key has them.
+func supportPersonChangeOf(key *SupportPersonKey) *SupportPersonChange {
+	return &SupportPersonChange{Agents: &key.Agents, AgentLogs: &key.AgentLogs}
+}
+
+// Whether the change names no switch.
+func (self *SupportPersonChange) empty() bool {
+	return self.Agents == nil && self.AgentLogs == nil
+}
+
+// key with the change made to it.
+func (self *SupportPersonChange) applyTo(key SupportPersonKey) *SupportPersonKey {
+	if self.Agents != nil {
+		key.Agents = *self.Agents
+	}
+	if self.AgentLogs != nil {
+		key.AgentLogs = *self.AgentLogs
+	}
+	return &key
+}
+
 	// Withdraws a kind-27 request whose message the person discarded (support_outbox_acts.go).
 	supportWithdraw(ctx context.Context, approvalId Id) error
 }

@@ -151,15 +151,29 @@ func (self *SupportClient) personChangeCount() int {
 // /dev/tty with no harness process among its caller's ancestors, which the surface checks before it calls. An error
 // changed nothing. The state watch reads it again.
 func (self *SupportClient) SetPersonKey(key *SupportPersonKey) error {
+	_, err := self.ChangePersonKey(supportPersonChangeOf(key))
+	return err
+}
+
+// SetPersonKey for the switches change names alone, made to the key as the person's vault holds it at the write: what
+// this device last read may be old, and must not bring back a switch they turned off on another device. Answers the key
+// as it now stands; a change that names no switch writes nothing.
+func (self *SupportClient) ChangePersonKey(change *SupportPersonChange) (*SupportPersonKey, error) {
+	if change == nil || change.empty() {
+		return self.PersonKey()
+	}
 	defer self.markState()
+	var written *SupportPersonKey
 	if source := self.currentSources().Person; source != nil {
 		ctx, cancel := context.WithTimeout(self.ctx, self.settings.PersonKeyTimeout)
 		defer cancel()
-		if err := source.SetSupportPerson(ctx, key); err != nil {
-			return err
+		var err error
+		if written, err = source.SetSupportPerson(ctx, change); err != nil {
+			return nil, err
 		}
 	}
-	return self.changeState(func(state *supportState) error {
+	key := SupportPersonKey{}
+	err := self.changeState(func(state *supportState) error {
 		// a read begun before this may bring what stood before it
 		self.personReadings.stateLock.Lock()
 		defer self.personReadings.stateLock.Unlock()
@@ -167,7 +181,16 @@ func (self *SupportClient) SetPersonKey(key *SupportPersonKey) error {
 		for _, look := range []bool{false, true} {
 			delete(self.personReadings.lookReading, look)
 		}
+		if written != nil {
+			key = *written
+		} else {
+			key = *change.applyTo(*state.PersonKey)
+		}
 		state.PersonKey = &SupportPersonKey{Agents: key.Agents, AgentLogs: key.AgentLogs}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &key, nil
 }
