@@ -197,6 +197,8 @@ type SidecarMigrationRepo struct {
 	Joins bool                 `json:"joins,omitempty"`
 	Own   bool                 `json:"own,omitempty"`
 	Step  SidecarMigrationStep `json:"step"`
+	// A whole move's repo that its log names and its source never held (unplacedAtSource).
+	Unplaced bool `json:"unplaced,omitempty"`
 	// A merge's signed ref boundaries are durable at the destination, so a resume can repeat activation.
 	BoundaryFiled bool `json:"boundary_filed,omitempty"`
 	// The person's answer that this device joins the repo's admins in the source's log, recorded before it is filed and

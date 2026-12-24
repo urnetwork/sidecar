@@ -182,7 +182,13 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 			return refuseDaemonGit(session.Stream, "ur: the repo cannot be mounted")
 		}
 	}
-	if err := mount.sync.ReplayFollowed(ctx); err != nil && (self.checkNotOut() != nil || !mount.sync.servesAway(session.Service, err)) {
+	err = mount.sync.ReplayFollowed(ctx)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
+		// the network's store went elsewhere, which a device learns from its first such answer: this one had the client
+		// turn to the store it went to (FollowStoreMoved), so git is served from there and not told of it
+		err = mount.sync.ReplayFollowed(ctx)
+	}
+	if err != nil && (self.checkNotOut() != nil || !mount.sync.servesAway(session.Service, err)) {
 		self.log.Warningf("[evs]git is served nothing of repo %s: %v", repoId, err)
 		words := evsGitReadRefusal(err)
 		if self.checkNotOut() != nil {

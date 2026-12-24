@@ -174,6 +174,66 @@ func TestEvsListOfflineDoesNotServeAnotherStoresListing(t *testing.T) {
 	evsListOfflineTestRequireOffline(t, "another store's listing", err, moved)
 }
 
+// The files this device's own pushes wrote and removed since a directory was listed lie over its listing while the holder
+// is away, and a push to one directory leaves another's to be read. A listing made before a push the client does not
+// remember, or before one whose paths it was not told, is the holder's to give.
+func TestEvsListOfflineLaysThisDevicesOwnPushesOverTheCachedListing(t *testing.T) {
+	for _, bounded := range []bool{false, true} {
+		writer := newEvsQueueTestWriter(t)
+		client := writer.test.client
+		ctx := t.Context()
+		if bounded {
+			client.settings.OwnChangeCount = 3
+		}
+		writer.server.know("none")
+		for _, path := range []string{"notes/a.txt", "notes/b.txt", "mail/x.txt"} {
+			writer.commit(t, path, []byte(path))
+		}
+		requireListed := func(what string, path string, names string, offline bool) {
+			t.Helper()
+			listing, err := writer.repo.List(ctx, &EvsReadArgs{Path: path})
+			if err != nil || evsTestListedNames(listing) != names || (listing.Offline != nil) != offline {
+				t.Fatalf("bounded %t, %s, %s: %+v %v", bounded, what, path, listing, err)
+			}
+		}
+		requireListed("online", "notes", "a.txt,b.txt", false)
+		requireListed("online", "mail", "x.txt", false)
+		if _, err := writer.repo.List(ctx, &EvsReadArgs{Path: "none"}); !errors.Is(err, ErrEvsPathAbsent) {
+			t.Fatalf("none online: %v", err)
+		}
+		// four files past the listings: one more than the bounded client remembers
+		writer.commit(t, "notes/c.txt", []byte("c"))
+		writer.commit(t, "notes/a.txt", nil)
+		writer.commit(t, "notes/sub/d.txt", []byte("d"))
+		writer.commit(t, "none/e.txt", []byte("e"))
+		writer.holder.goAway()
+		if bounded {
+			for _, path := range []string{"notes", "mail", "none"} {
+				_, err := writer.repo.List(ctx, &EvsReadArgs{Path: path})
+				evsListOfflineTestRequireOffline(t, path+", listed before a push the client does not remember", err, writer.holder)
+			}
+			continue
+		}
+		requireListed("away", "notes", "b.txt,c.txt,sub", true)
+		requireListed("away", "mail", "x.txt", true)
+		// one listed as absent, and one that only this device's own push made
+		requireListed("away", "none", "e.txt", true)
+		requireListed("away", "notes/sub", "d.txt", true)
+
+		// a push whose paths are not told
+		version := client.epochs.committedVersion(writer.world.repoId, writer.world.refId)
+		client.epochs.noteCommitted(writer.world.repoId, writer.world.refId, version+1)
+		_, err := writer.repo.List(ctx, &EvsReadArgs{Path: "mail"})
+		evsListOfflineTestRequireOffline(t, "a listing made before a push of paths not told", err, writer.holder)
+
+		// a reseed below it takes both the push and the files past the reseed's head
+		client.epochs.forgetAbove(writer.world.repoId, writer.world.refId, version-1)
+		if own, ok := client.epochs.ownChangesAfter(writer.world.repoId, writer.world.refId, version-1); !ok || len(own) != 0 {
+			t.Fatalf("past a reseed the client remembers %d own changes, %t", len(own), ok)
+		}
+	}
+}
+
 // The queue row (see the file header).
 func TestEvsListOfflineLaysTheQueueOverTheCachedListing(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
@@ -184,13 +244,7 @@ func TestEvsListOfflineLaysTheQueueOverTheCachedListing(t *testing.T) {
 	if listing, err := writer.repo.List(ctx, &EvsReadArgs{Path: "notes"}); err != nil || evsTestListedNames(listing) != "a.txt,b.txt" {
 		t.Fatalf("notes online: %+v %v", listing, err)
 	}
-	// a push of this device's own after the listing: the listing is stale by it, and the holder's to give
 	writer.commit(t, "notes/c.txt", []byte("c"))
-	writer.holder.goAway()
-	if _, err := writer.repo.List(ctx, &EvsReadArgs{Path: "notes"}); !SmtpMailboxHolderAway(err) {
-		t.Fatalf("notes away, listed before this device's own push: %v", err)
-	}
-	writer.holder.comeBack()
 	if listing, err := writer.repo.List(ctx, &EvsReadArgs{Path: "notes"}); err != nil || evsTestListedNames(listing) != "a.txt,b.txt,c.txt" {
 		t.Fatalf("notes online again: %+v %v", listing, err)
 	}

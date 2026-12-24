@@ -2207,8 +2207,10 @@ offline   while the holder is unreachable reads come from the cache, as verified
           EVS_HOLDER_OFFLINE naming the holder, which a tool may hand its model
 list      an ordinary directory listing away from the holder uses the listing verified at the newest
           head for that ref, with the same store, holder, read record, pins and erasure checks as a cached
-          read. By ref name, overlay this device's waiting changes in order. A list by ref id has no
-          overlay. A missing or invalid listing gives EVS_HOLDER_OFFLINE unless its verified parent
+          read. Overlay the files that this device's own pushes wrote and removed since that head, in the
+          order they committed: the client remembers the newest of them for each ref, a bound that is a
+          setting, and a listing older than one it does not remember is invalid. By ref name, then overlay
+          this device's waiting changes in order. A list by ref id has no such overlay. A missing or invalid listing gives EVS_HOLDER_OFFLINE unless its verified parent
           proves absence. Fresh, versioned and settings requests require the holder. Another device's
           writes can make a list stale. IfVersion catches the conflict at delivery (QD-1886).
 send      for internet delivery alone, a desktop queues its sent copy, o/ entry and initial or/ outcomes
@@ -3437,7 +3439,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           queue's file changes, which become its first content: each general repo the queue writes is made there
           under its name and a new id, for the store left still holds the old id with its group, keys and history,
           and the changes are applied in the order made. Should the two stores come together again they meet as two
-          repos of one name. A git push, a deposit or a record entry stays queued for the store left
+          repos of one name. A git push, a deposit or a record entry stays queued for the store left. A merge of
+          other content into the store left that had not ended goes into the new island, and is asked about again
 ```
 
 **The holder's roles** (D-EVS-74):
@@ -3749,7 +3752,10 @@ repos     every repo the held log names is listed again at the start and once mo
           is offered only where the held log would take the statement (§8.8's RepoAdmin row: a config writer's),
           names what it does, and is recorded before it is filed. A log that refuses either statement leaves the
           clash open with its reason, and nothing moved. The mover stays an admin afterwards, as the log that goes
-          on says
+          on says. A repo the log names and the store never held, its device cut off between the RepoCreate and the
+          place, has nothing to move and holds up no move: its device resumes the creation at the new store. The old
+          store is asked for it once more before the switch, and one there by then moves. A repo the mover has read
+          before and the store no longer holds is a loss, which stops the move
 log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
           lost leaves it stopped, and the same run goes again: two sequencers never append to one log
@@ -3851,7 +3857,7 @@ repos     as in a move down: each repo is cut at the holder, its key objects and
           hashes, activated and freed
 switch    the mover takes its store into use once every repo is freed or left behind. The old holder's own clients
           follow as soon as its log is released, and every other device at its first moved answer, only to the holder
-          the log names (§7.9's handoff row). The old holder's store stays open, in use by no one, to give the rest
+          the log names (§7.9's handoff row). A git command that meets that answer is served from the new store. The old holder's store stays open, in use by no one, to give the rest
           and to say where it went
 ```
 

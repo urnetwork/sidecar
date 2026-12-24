@@ -10,6 +10,7 @@
 //	         nothing
 //	peers    a sidecar as the page's newest verified state holds it: admitted, revoked, parked or suspended
 //	rounds   the admitted sidecars of that state, the member's own devices and sponsored agents apart from others'
+//	         a start's round waits for the first state that names one (awaitHeadCheckState)
 //	stops    the state's stops and alarms: head_alarm goes to the Sidecar's events, the status to Status, and the
 //	         key client asks SealAllowed before it seals (member_replica.go), as §6.4's stops row says
 //	offline  a native device whose store is hosted seals its queued writes with no dispatcher up, so its stops are read
@@ -243,6 +244,32 @@ func (self *Sidecar) headCheckFollower(boundStore *StorageStoreRef, forkEvidence
 		return nil, nil, nil
 	}
 	return config, follower, verified
+}
+
+// Asks ready at once and after each change of the state headCheckFollower answers, until it answers true: another
+// follower or replica, one that stands, and each position its log reaches. False once ctx ends.
+func (self *Sidecar) awaitHeadCheckState(ctx context.Context, ready func() bool) bool {
+	for {
+		// each signal is taken before ready reads, so no change between the two is missed
+		_, replica := self.WatchMemberReplica()
+		var stands, position <-chan struct{}
+		if follower := self.ConfigFollower(); follower != nil {
+			_, stands = follower.state.Get()
+			if client := follower.Client(); client != nil {
+				_, position = client.position.Get()
+			}
+		}
+		if ready() {
+			return true
+		}
+		select {
+		case <-replica:
+		case <-stands:
+		case <-position:
+		case <-ctx.Done():
+			return false
+		}
+	}
 }
 
 // A joined holder's auth answers use the exact state that admitted its
@@ -696,6 +723,7 @@ func (self *pageWitness) attachCurrentStore(env *SidecarEnv, storeRef StorageSto
 		Candidates: func() []HeadCheckCandidate {
 			return pageWitnessCandidates(self.sources.state(), selfId)
 		},
+		AwaitCandidates: self.sidecar.awaitHeadCheckState,
 		Identity: func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error) {
 			return api.GetIdentity(ctx, sidecarId, 0)
 		},

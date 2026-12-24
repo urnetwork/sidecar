@@ -13,8 +13,9 @@
 //	skip     a candidate over LabelMaxByteCount is passed over: a replying burner's selector is a DNS name under its
 //	         label, and at <selector>._domainkey.<blabel>.<net>.ur.network a label of 10 bytes is the longest whose
 //	         2,048-bit key a receiver without EDNS still gets in one answer of 512 bytes (§15.9.1). So is a candidate
-//	         the network publishes a host at, and one drawn twice; a burned or
-//	         removed label is passed over by mailcfg itself, which creates a burner only where its path never stood
+//	         the network publishes a host at, and one drawn twice, and so is a word the sending edge's screen refuses
+//	         any network, a reserved one or a brand's (ScreenName; smtpedge's From row): every reply from such a
+//	         burner would end refused. A burned or removed label is passed over by mailcfg itself, which creates a burner only where its path never stood
 //	         (MailConfig.CreateBurnerRecord), so a label is never reissued
 //
 // The word list is embedded: changing it changes what a key draws, so it is appended to, never reordered. Nothing here
@@ -130,7 +131,10 @@ type MailBurnerLabelsArgs struct {
 
 // A network's burner label drawer: Draw is its MailBurnerLabelsFunction. See the file header.
 type MailBurnerLabels struct {
-	words          []string
+	words []string
+	// the words of words whose mail the sending edge refuses, which stay in words since a word taken out would change
+	// what every key draws
+	refusedWords   map[string]bool
 	candidateCount int
 	// the draws made before a draw stops short
 	drawCount int
@@ -151,13 +155,18 @@ func NewMailBurnerLabels(args *MailBurnerLabelsArgs) (*MailBurnerLabels, error) 
 	if len(words) == 0 || 65536 < len(words) {
 		return nil, fmt.Errorf("%w: a word list of %d words", ErrMailBurnerLabelsInvalid, len(words))
 	}
+	refusedWords := map[string]bool{}
 	for _, word := range words {
 		if !mailBurnerWordValid(word) {
 			return nil, fmt.Errorf("%w: a word that is no lowercase ASCII word", ErrMailBurnerLabelsInvalid)
 		}
+		// as the edge screens it for a network that verified no domain, on probation or not
+		if ScreenName(word, &ScreenFacts{Probation: true}) != ScreenVerdictAllow {
+			refusedWords[word] = true
+		}
 	}
 	return &MailBurnerLabels{
-		words: slices.Clone(words), candidateCount: args.CandidateCount, drawCount: args.CandidateCount * args.DrawsPerCandidate,
+		words: slices.Clone(words), refusedWords: refusedWords, candidateCount: args.CandidateCount, drawCount: args.CandidateCount * args.DrawsPerCandidate,
 		labelMaxByteCount: args.LabelMaxByteCount, publishedHosts: args.PublishedHosts,
 	}, nil
 }
@@ -216,7 +225,7 @@ func (self *MailBurnerLabels) Draw(effectKey []byte) []string {
 	for draw := 0; len(labels) < self.candidateCount && draw < self.drawCount; draw += 1 {
 		word := self.words[drbg.below(len(self.words))]
 		label := fmt.Sprintf("%s-%04d", word, drbg.below(mailBurnerLabelNumberCount))
-		if shadowed[label] || slices.Contains(labels, label) || 0 < self.labelMaxByteCount && self.labelMaxByteCount < len(label) {
+		if self.refusedWords[word] || shadowed[label] || slices.Contains(labels, label) || 0 < self.labelMaxByteCount && self.labelMaxByteCount < len(label) {
 			continue
 		}
 		labels = append(labels, label)

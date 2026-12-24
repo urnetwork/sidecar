@@ -224,6 +224,10 @@ type EvsSettings struct {
 	// The verified listings a client keeps in memory for lookups and searches, by ref, directory and head version, a
 	// search visiting every directory of a repo: 2,048.
 	ListingCacheCount int
+	// The files of this device's own pushes a client remembers for each ref, the newest ones, so that a listing cached
+	// before a push shows what the push wrote and removed while the store's holder is away (evs_list_offline.go). A
+	// listing cached before one it no longer remembers is the holder's to give: 1,024.
+	OwnChangeCount int
 	// The checked provenances of pushes a client keeps in memory, by ref and statement, so that opening many files of
 	// one push reads its record once: 1,024.
 	ProvenanceCacheCount int
@@ -605,6 +609,7 @@ func DefaultEvsSettings() *EvsSettings {
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
 		ListingCacheCount:        2048,
+		OwnChangeCount:           1024,
 		ProvenanceCacheCount:     1024,
 		FileVersionCacheCount:    65536,
 		LookHeldByteCount:        8 * 1024 * 1024,

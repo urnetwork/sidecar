@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -85,6 +87,47 @@ func newEvsTestRemote(t *testing.T, publisher *evsTestPublisher) (*EvsMounts, []
 		t.Fatal(err)
 	}
 	return mounts, []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), evsTestGitRemoteSocketVariable + "=" + started.socketPath}
+}
+
+// A device that has not yet learned that the network's store moved learns it from the answer to the first git command
+// after, which is served all the same: she pushes once.
+func TestEvsLocalServeGoesOnPastTheStoresMove(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	c1 := publisher.commit(map[string]string{"README": "hello\n"})
+	if _, err := publisher.publish("main", &c1); err != nil {
+		t.Fatal(err)
+	}
+	_, env := newEvsTestRemote(t, publisher)
+	client := publisher.writer.test.client
+	url := "ur://team.test/id:" + publisher.writer.world.repoId.String()
+	dir := filepath.Join(t.TempDir(), "clone")
+	if out, ok := evsTestGitWith(t, env, "clone", "-q", url, dir); !ok {
+		t.Fatalf("the clone: %s", out)
+	}
+	moved, err := proto.Marshal(&protocol.EvsRefusalReply{
+		Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_NETWORK,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answered atomic.Int32
+	endpoint := *client.http.currentEndpoint()
+	transport := endpoint.transport
+	endpoint.transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(request.URL.Path, "/read") && answered.Add(1) == 1 {
+			return &http.Response{
+				StatusCode: http.StatusConflict, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(moved)), Request: request,
+			}, nil
+		}
+		return transport.RoundTrip(request)
+	})
+	client.http.endpoint.Store(&endpoint)
+	if out, ok := evsTestGitWith(t, env, "-C", dir, "fetch", "origin"); !ok {
+		t.Fatalf("the first fetch after the move: %s", out)
+	}
+	if answered.Load() < 2 {
+		t.Fatalf("the store was read %d times", answered.Load())
+	}
 }
 
 // §11.20's added case: a clone of ur://<net>/id:<repo> with no prior mount makes an implicit one, with no directory,

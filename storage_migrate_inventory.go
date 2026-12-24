@@ -71,6 +71,10 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 		if !migration.Whole && storageMigrateUnkeyed(err) {
 			continue
 		}
+		if migration.Whole && self.unplacedAtSource(repo.RepoId, err) {
+			// the log names it, so the move does: its step judges it again once the log has stopped
+			objectCount, byteCount, err = 0, 0, nil
+		}
 		if err != nil {
 			return err
 		}
@@ -107,6 +111,17 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 // arriving from the store that has all of it. Nothing of it can move, and the other repos do not wait for it.
 func storageMigrateUnkeyed(err error) bool {
 	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+}
+
+// Whether err, the source's answer for a repo, says that its creation was filed in the log and never reached the store,
+// as when its device was cut off between the two: the store holds nothing of it, and its device creates it wherever the
+// network's store is by then. A repo this device has read any of is no such one: its store lost it, which stops a move.
+func (self *storageMigrationRun) unplacedAtSource(repoId Id, err error) bool {
+	if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) || self.source == nil {
+		return false
+	}
+	pins, pinsErr := self.source.Pins().Pins(&repoId)
+	return pinsErr == nil && len(pins) == 0
 }
 
 // Whether a count's answer says that the store holds nothing of a vault: none listed, or it never got its first key.
