@@ -46,6 +46,9 @@ type DaemonSettings struct {
 	SocketPath string
 	// The request bound, its timeout and the idle exit.
 	Local *SidecarLocalSettings
+	// How a caller's ancestry is read while no network is hosted; each hosted network has its own. Nil:
+	// DefaultSidecarSettings().Ingest.
+	Ingest *SidecarIngestSettings
 	// The daemon was spawned by a ur that found none running, and exits when idle. A unit-run daemon sets false
 	// and never idles out (§5.8).
 	AutoSpawned bool

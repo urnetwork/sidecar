@@ -14,8 +14,7 @@
 //	        nothing
 //
 // Neither is an agent's: no Harness or MCP tool reaches them (D-PROG-2), and the daemon's program.trust.review and
-// program.trust (program_import_daemon.go) hold a caller under a harness process to the person's confirmation on
-// /dev/tty (ErrProgramPersonAct, §29.6). A tagged sidecar acts for no person and refuses both (§29.12).
+// program.trust (program_import_daemon.go) refuse a caller under a harness process (ErrProgramPersonAct, §29.6). A tagged sidecar acts for no person and refuses both (§29.12).
 
 package sidecar
 

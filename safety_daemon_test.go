@@ -482,7 +482,8 @@ func TestDaemonApprovalModeWritesOnConfirmedControl(t *testing.T) {
 	}
 }
 
-// The stock method reads a caller the daemon cannot name as one under a harness process, the closed direction.
+// The stock method reads a caller the daemon cannot name as one under a harness process, the closed direction: the
+// dispatch refuses its confirmation, and the handler asks again.
 func TestDaemonApprovalModeRefusesUnnamedCaller(t *testing.T) {
 	registerTestConfigAclCompiler(t)
 	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1}`)
@@ -495,9 +496,14 @@ func TestDaemonApprovalModeRefusesUnnamedCaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	head, chain := world.vault.head()
-	response := testDaemonApprovalModeCall(t, daemon, DaemonModeControl, `{"mode":"ask"}`, true)
-	if response.Error == nil || response.Error.Message != errDaemonApprovalsModeUnderHarness.Error() {
+	response := dispatchTestFrom(daemon, DaemonModeControl, `{"jsonrpc":"2.0","id":1,"method":"`+DaemonMethodApprovalsMode+`","params":{"mode":"ask"},"ur_confirmed":true}`, 0)
+	if response.Error == nil || response.Error.Message != ErrDaemonMethodPersonOnly.Error() {
 		t.Fatalf("an unnamed caller answered %s, %v", response.Result, response.Error)
+	}
+	reply, err := DaemonSafetyApprovalModeMethod().Handler(t.Context(), &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Params: json.RawMessage(`{"mode":"ask"}`),
+		Network: world.config.networkId.String(), NetworkId: world.config.networkId, Sidecar: world.core, Confirmed: true})
+	if !errors.Is(err, errDaemonApprovalsModeUnderHarness) {
+		t.Fatalf("the handler answered an unnamed caller %+v, %v", reply, err)
 	}
 	if nextHead, nextChain := world.vault.head(); nextHead != head || nextChain != chain || world.vault.reads != 0 {
 		t.Fatal("an unnamed caller's write reached the vault")

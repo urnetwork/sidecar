@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -132,7 +133,7 @@ func TestDirectoryActsRefusedFromMcp(t *testing.T) {
 
 	// confirmed from control: the announcement reaches its backend; the acts still to land refuse, signing nothing
 	confirmed := func(name string) *daemonRpcResponse {
-		return dispatchDirectoryTest(daemon, DaemonModeControl, 0, `{"jsonrpc":"2.0","id":2,"method":"`+name+`","params":`+acts[name]+`,"ur_confirmed":true}`)
+		return dispatchDirectoryTest(daemon, DaemonModeControl, os.Getpid(), `{"jsonrpc":"2.0","id":2,"method":"`+name+`","params":`+acts[name]+`,"ur_confirmed":true}`)
 	}
 	if response := confirmed(DaemonMethodDirectoryAnnounce); response.Error != nil {
 		t.Fatalf("a confirmed announcement: %+v", response.Error)
@@ -154,7 +155,7 @@ func TestDirectoryActsRefusedFromMcp(t *testing.T) {
 		return nil, nil
 	}
 	withDecide, _ := newTestDirectoryDaemon(t, fakes, backends)
-	if response := dispatchDirectoryTest(withDecide, DaemonModeControl, 0, `{"jsonrpc":"2.0","id":3,"method":"directory.deny","params":`+acts[DaemonMethodDirectoryDeny]+`,"ur_confirmed":true}`); response.Error != nil {
+	if response := dispatchDirectoryTest(withDecide, DaemonModeControl, os.Getpid(), `{"jsonrpc":"2.0","id":3,"method":"directory.deny","params":`+acts[DaemonMethodDirectoryDeny]+`,"ur_confirmed":true}`); response.Error != nil {
 		t.Fatalf("a confirmed denial: %+v", response.Error)
 	}
 	if len(decided) != 1 || decided[0].Approve || decided[0].RequestId != requestId || decided[0].Note != "synthetic" {

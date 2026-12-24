@@ -168,15 +168,38 @@ type EvsGitReceiveSession struct {
 	Mount *EvsLocalRepo
 	// The pushing agent's label, empty for the sidecar itself (§5.5).
 	Agent string
+	// The runs behind the push as they stand when a hook asks (evsRunsProvenance); nil for a session that no guard judges.
+	runs func() (tainted bool, limitedUse bool)
+}
+
+// A push from a run that read limited-use data (DESIGN-COMPUTE §25.10): a git-mode commit cannot carry the mark, so it is
+// refused as the run's evs tools are (evs_provenance.go).
+var errEvsGitLimitedUse = errors.New("this session read data whose use is limited, and a git push can't say so. Ask the person to push from their own terminal")
+
+// Whether the pushing runs are tainted, which each update carries (evsGitReceiveCommand.runTainted).
+func (self *EvsGitReceiveSession) runsTainted() (bool, error) {
+	if self.runs == nil {
+		return false, nil
+	}
+	tainted, limitedUse := self.runs()
+	if limitedUse {
+		return tainted, errEvsGitLimitedUse
+	}
+	return tainted, nil
 }
 
 // Opens a receive session on mount: the variables git-receive-pack runs with, and the close, which every caller runs
 // once receive-pack has exited.
 func (self *EvsMounts) OpenReceiveSession(mount *EvsLocalRepo, agent string) (*EvsGitReceiveSession, func()) {
+	return self.openReceiveSession(mount, agent, nil)
+}
+
+// OpenReceiveSession for a push whose runs are known: see EvsGitReceiveSession.runs.
+func (self *EvsMounts) openReceiveSession(mount *EvsLocalRepo, agent string, runs func() (tainted bool, limitedUse bool)) (*EvsGitReceiveSession, func()) {
 	idBytes := make([]byte, 16)
 	// never fails: since Go 1.24 a broken system generator crashes the program instead
 	cryptorand.Read(idBytes)
-	session := &EvsGitReceiveSession{Id: hex.EncodeToString(idBytes), Mount: mount, Agent: agent}
+	session := &EvsGitReceiveSession{Id: hex.EncodeToString(idBytes), Mount: mount, Agent: agent, runs: runs}
 	self.stateLock.Lock()
 	if self.sessions == nil {
 		self.sessions = map[string]*EvsGitReceiveSession{}
