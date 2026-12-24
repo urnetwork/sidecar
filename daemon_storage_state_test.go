@@ -1,0 +1,44 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+// Everything of the storage's state crosses the daemon's socket, in storage.status and in each storage event: a field that
+// the wire form forgets stays false on a desktop app, which then calls a moving storage a lost connection.
+func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
+	state := &SidecarStorageState{}
+	fields := reflect.ValueOf(state).Elem()
+	for i := range fields.NumField() {
+		switch field := fields.Field(i).Addr().Interface().(type) {
+		case *string:
+			*field = "synthetic"
+		case *bool:
+			*field = true
+		case *int:
+			*field = 1
+		case *int64:
+			*field = 1
+		case *time.Time:
+			*field = time.UnixMilli(1)
+		case **Id:
+			id := NewId()
+			*field = &id
+		default:
+			t.Fatalf("%s has a type this test doesn't fill", fields.Type().Field(i).Name)
+		}
+	}
+	wire := reflect.ValueOf(NewDaemonStorageState(state)).Elem()
+	if wire.NumField() != fields.NumField() {
+		t.Errorf("the wire has %d fields, the state %d", wire.NumField(), fields.NumField())
+	}
+	for i := range wire.NumField() {
+		if wire.Field(i).IsZero() {
+			t.Errorf("%s is empty on the wire", wire.Type().Field(i).Name)
+		}
+	}
+}

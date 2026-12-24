@@ -144,6 +144,19 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 	if len(network) != 9 {
 		t.Errorf("network: %q", network)
 	}
+	// while this device changes over to that store, which is no lost connection
+	for want, state := range map[string]*sidecar.DaemonStorageState{
+		"Your storage is moving. Try again in a moment.":                 {},
+		"Your storage is moving. The last upload is being finished.":     {FinishingWrites: true},
+		"Your storage is still moving. It continues when nas is online.": {SwitchingWaits: true},
+	} {
+		state.Mode, state.Holder, state.HolderId, state.Switching = "network", "nas", &indexerId, true
+		lines := urStorageStatusLines(state)
+		offline := strings.HasSuffix(lines[3], ", offline")
+		if lines[4] != "moving:     "+want || offline != state.SwitchingWaits {
+			t.Errorf("while the storage moves: %q", lines)
+		}
+	}
 	// this device as the store indexer, its cache not shown
 	this := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", HolderThis: true, CacheBytes: 1})
 	if this[1] != "On this device (nas), your store indexer." || strings.Contains(strings.Join(this, "\n"), "cache:") {

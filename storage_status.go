@@ -91,6 +91,14 @@ type SidecarStorageState struct {
 	Paired int
 	// A pairing waits for the person to compare its safety number on both devices.
 	PairingPending bool
+	// This device is changing over from the store it used to its network's and reaches neither until that ends, so its
+	// reads and saves fail meanwhile (StorageFailure). A page words that as the storage moving, never as a lost connection.
+	Switching bool
+	// Within Switching: it has gone on for Storage.Device.SwitchingWaitsAfter and the holder doesn't answer, so it goes on
+	// once Holder is online.
+	SwitchingWaits bool
+	// Within Switching: the store this device leaves still has to answer the last upload.
+	FinishingWrites bool
 }
 
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
@@ -203,7 +211,12 @@ func (self *Sidecar) RegisterStorageStatusSource(name string, source StorageStat
 	}
 }
 
-// The network's storage as this device sees it now (§5.4): the mode and holder, then each source's fields.
+// The change of stores the Sidecar is in, into a state that every source has filled, since it reads whether the holder
+// answers: storage_join_transition.go's, nil on the legs that join no store.
+var fillStorageSwitching func(self *Sidecar, state *SidecarStorageState)
+
+// The network's storage as this device sees it now (§5.4): the mode and holder, then each source's fields, then the
+// change of stores under way.
 func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	state := self.storageBaseState()
 	self.storage.stateLock.Lock()
@@ -211,6 +224,9 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	self.storage.stateLock.Unlock()
 	for _, entry := range sources {
 		entry.source(state)
+	}
+	if fillStorageSwitching != nil {
+		fillStorageSwitching(self, state)
 	}
 	return state
 }
