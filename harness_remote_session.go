@@ -256,6 +256,10 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// an ended link's slot may be free too, and the select above takes either
+	if self.down() {
+		return nil, &harnessRemoteUnsent{err: ErrHarnessRpcClosed}
+	}
 	if watch != nil && self.stream != nil || watch == nil && (cmd.Type == HarnessRpcSubscribe || cmd.Type == HarnessRpcManageSubscribe && !self.runLaunch) {
 		return nil, ErrHarnessRpcRefused
 	}
