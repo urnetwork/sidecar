@@ -313,7 +313,11 @@ func TestNoSetAsksEveryAdmin(t *testing.T) {
 // The removal of an admin another admin proposed is signed the same way, which nothing signed before.
 func TestAnAdminsRemovalTakesASecondSignature(t *testing.T) {
 	world := newTestRoleWorld(t, 0, []string{"lin", "sam"}, nil)
-	revocation, err := world.running("owner").SignMemberRevoke(world.admission.Context(), world.memberIds["sam"], sidecar.SidecarActConfirmed, nil)
+	plan, err := world.running("owner").PlanMemberRevoke(world.memberIds["sam"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	revocation, err := world.running("owner").SignMemberRevoke(world.admission.Context(), world.memberIds["sam"], plan.PlanId(), sidecar.SidecarActConfirmed, nil)
 	if err != nil || len(revocation.ProposalId) == 0 {
 		t.Fatalf("%+v %v", revocation, err)
 	}
