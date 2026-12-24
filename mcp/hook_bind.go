@@ -117,13 +117,18 @@ func (self *RunBinder) SetConfigCheck(check HarnessConfigCheck) {
 	self.configCheck = check
 }
 
-// The place of a session's or a hook's peer, by the pid the system reports. Empty when the system names no peer or
-// its ancestry cannot be read; the hello's own pid is the caller's word, and no rule takes it.
+// The place of a session's or a hook's peer, by the pid the system reports. Empty when the system names no peer, its
+// ancestry cannot be read or its process has ended, whoever has the pid now; the hello's own pid is the caller's word,
+// and no rule takes it.
 func (self *RunBinder) callerProcessOf(hello *sidecar.DaemonHello) mcpCallerProcess {
 	if hello.PeerPid <= 0 {
 		return mcpCallerProcess{}
 	}
-	return self.callerProcessOfPid(int(hello.PeerPid))
+	caller := self.callerProcessOfPid(int(hello.PeerPid))
+	if len(caller.ancestors) == 0 || !hello.PeerIs(caller.ancestors[0]) {
+		return mcpCallerProcess{}
+	}
+	return caller
 }
 
 // The place of a pid.
@@ -455,7 +460,8 @@ func (self *McpCall) Tainted() bool {
 
 // The run a control-mode caller acts in, its SidecarAction.RunId: the newest run of the nearest of its ancestors that
 // is a run's harness process, caught up to its members' taint, so an agent's shell cannot run an outward command
-// outside its run's taint. Nil for none: an app, or a command a person typed outside any harness.
+// outside its run's taint. Nil for none: an app, or a command a person typed outside any harness. An error where pid's
+// process has ended, since nobody can say which it was.
 func (self *RunBinder) RunForPid(ctx context.Context, network McpNetwork, pid int) (*sidecar.Id, error) {
 	runs, err := network.Runs()
 	if err != nil {
@@ -466,6 +472,9 @@ func (self *RunBinder) RunForPid(ctx context.Context, network McpNetwork, pid in
 		return nil, err
 	}
 	caller := self.callerProcessOfPid(pid)
+	if len(caller.ancestors) == 0 || !sidecar.DaemonPeerStands(ctx, caller.ancestors[0]) {
+		return nil, sidecar.ErrProcessUnknown
+	}
 	for _, ancestor := range caller.ancestors {
 		processRuns := self.processRuns(index, ancestor)
 		if len(processRuns) == 0 {

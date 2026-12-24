@@ -490,7 +490,7 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 	return self.labeler(ctx).StatementView(statement), nil
 }
 
-// Reads the server's omitted-width view with its IDs named on the device.
+// Reads the spend view of the last 30 days and all time, with its IDs named on the device.
 func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {
 	api, err := self.api()
 	if err != nil {

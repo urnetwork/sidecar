@@ -134,18 +134,24 @@ func (self *remoteHarnessComponent) current() *RemoteHarnessHost {
 // member-only roster rows independent of this optional observation.
 type RemoteHarnessListEntry struct {
 	RemoteHarnessView
-	Agents []HarnessManageAgent `json:"agents,omitempty"`
-	Live   bool                 `json:"live,omitempty"`
+	// Which setting of the network keeps the member's devices apart, where Reach is denied for one: a
+	// RemoteHarnessDeniedBy id, for a page to say in words.
+	DeniedBy string               `json:"denied_by,omitempty"`
+	Agents   []HarnessManageAgent `json:"agents,omitempty"`
+	Live     bool                 `json:"live,omitempty"`
 }
 
 // A merged, read-only list and the parts missing from this device.
 type RemoteHarnessList struct {
 	Harnesses []*RemoteHarnessListEntry `json:"harnesses"`
 	NotBuilt  []string                  `json:"not_built"`
+	// Which setting of the network keeps all of the member's devices apart, a RemoteHarnessDeniedBy id, "" for none.
+	// Before a network turns on enclaves no device can register its key there, so none is listed and this alone says why.
+	DevicesDeniedBy string `json:"devices_denied_by,omitempty"`
 }
 
 // Resolve the current signed member without accepting one from a remote
-// command. CaptureMemberTeamScope rechecks enrollment and the signed head.
+// command. The member scope rechecks enrollment and the signed head.
 func (self *Sidecar) RemoteHarnessList(ctx context.Context) (*RemoteHarnessList, error) {
 	list, _, _, err := self.remoteHarnessList(ctx, "")
 	return list, err
@@ -158,19 +164,21 @@ func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMem
 	if expectedMemberId == (Id{}) {
 		return nil, ErrMemberTeamScopeRefused
 	}
-	list, _, _, err := self.remoteHarnessListFor(ctx, "", expectedMemberId)
+	list, _, _, err := self.remoteHarnessListFor(ctx, self.CaptureMemberTeamScope, "", expectedMemberId)
 	return list, err
 }
 
-// Internal calls use the current signed enrollment.
+// Internal calls, an agent's tools among them, use the current signed
+// enrollment of an app's member replica. Over ur daemon's own follower only
+// the person's control session lists (harness_remote_daemon.go).
 func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
-	return self.remoteHarnessListFor(ctx, selected, Id{})
+	return self.remoteHarnessListFor(ctx, self.CaptureMemberTeamScope, selected, Id{})
 }
 
 // The current member's identities and observations travel together up to
 // dispatch. A change to either the verified scope or host discards them.
 // When a target was chosen, never probe another host on its behalf.
-func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, expected Id) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
+func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTeamScopeCapture, selected string, expected Id) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	identity := self.currentIdentity()
 	state, err := self.verifiedConfigState()
 	if err != nil || identity == nil || state.NetworkId() != identity.NetworkId {
@@ -180,14 +188,14 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 	if !ok || (expected != (Id{}) && member != expected) {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
 	}
-	scope, err := self.CaptureMemberTeamScope(ctx, member)
+	scope, err := capture(ctx, member)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	if scope.state != state || scope.owner.identity.SidecarId != identity.SidecarId {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
 	}
-	rows, err := self.RemoteHarnessesForMember(ctx, member)
+	rows, err := self.remoteHarnessViews(ctx, capture, member)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -197,6 +205,9 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 	}
 	host := component.current()
 	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}}
+	if acl, err := state.Acl(); err == nil {
+		list.DevicesDeniedBy = acl.deviceHarnessDeniedBy()
+	}
 	targets := map[string]RemoteHarnessTarget{}
 	// All copies from this discovery check the same pinned enrollment.
 	owner := RemoteHarnessTarget{NetworkId: identity.NetworkId, MemberId: member, CallerId: identity.SidecarId, scope: scope, scopeLock: new(sync.Mutex)}
@@ -236,8 +247,13 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 				target.writer = enclave.SidecarId
 			}
 			targets[target.Name] = target
+			sidecarId := ""
+			if target.writer != (Id{}) {
+				sidecarId = target.writer.String()
+			}
 			list.Harnesses = append(list.Harnesses, &RemoteHarnessListEntry{RemoteHarnessView: RemoteHarnessView{
 				Id: target.Name, Name: enclave.Name, Kind: "enclave", State: enclave.State, Reach: RemoteHarnessReachUnknown,
+				SidecarId: sidecarId,
 			}})
 		}
 	}
@@ -260,6 +276,9 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 				now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
 				if err != nil || !acl.AllowsDeviceHarnessAttach(AclSidecarSubject(target.CallerId), AclSidecarSubject(target.DeviceId), "agent", now) {
 					row.Reach = "denied"
+					if err == nil {
+						row.DeniedBy = acl.deviceHarnessDeniedBy()
+					}
 					continue
 				}
 			}

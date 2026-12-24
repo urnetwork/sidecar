@@ -26,7 +26,7 @@ class TestDecisionCitations(unittest.TestCase):
         result = self.citations(source)
         self.assertEqual(result['uncited'], [])
         self.assertEqual(result['bad'], [])
-        self.assertEqual(set(map(int, result['cited'])), set(range(1, 823)) | set(range(901, 1102)) | set(range(1120, 1129)))
+        self.assertEqual(set(map(int, result['cited'])), set(range(1, 823)) | set(range(901, 1103)) | set(range(1120, 1129)) | {1136, 1137, 1138, 1139, 1140, 1141, 1142, 1143})
         self.assertEqual(result['sources']['935'], 'DESIGN-COMPUTE.md')
         self.assertEqual(result['sources']['1024'], 'DESIGN-UI.md')
         self.assertEqual(result['sources']['1093'], 'DESIGN §§11.12, 16.8, 20.4')

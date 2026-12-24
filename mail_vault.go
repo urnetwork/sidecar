@@ -218,6 +218,7 @@ func NewMailVault(args *MailVaultArgs) (*MailVault, error) {
 		return nil, errMailBlockInvalid
 	}
 	store := &mailVaultEvsStore{mailEvsStore: newMailEvsStore(args.Repo, nil, nil)}
+	store.vaultReader = mailVaultReaderVault
 	return newMailVault(store, args.OwnerMemberId, args.SidecarId, args.Authority, args.Clock, args.Log, settings), nil
 }
 

@@ -1,6 +1,6 @@
 // The Burner methods against a fake daemon (daemon_mail.go, cmd_id.go's groups): coverage and people answer any
 // control call; every vault method and mail.codes refuse an unconfirmed call or a hook session and reach nothing, and
-// answer a confirmed one with the person's fields and never a TOTP secret; vault.put changes only what it names; and
+// answer a confirmed one with an entry's names and never a secret it holds; vault.put changes only what it names; and
 // id.group_rm is a Confirm method that ur id group-rm reaches only after a yes on the terminal. The inbox methods:
 // mail.list and mail.read taint the caller's runs, by the pid the system reports, before outside mail goes out, and
 // answer none to a caller whose process is not known or whose taint fails; mail.unread is a plain read; and mail.flags
@@ -88,6 +88,12 @@ func (self *testUrMailAppClient) UpdateVaultEntry(ctx context.Context, update *s
 	if update.Title != nil {
 		entry.Title = *update.Title
 	}
+	if update.Password != nil {
+		entry.Password = *update.Password
+	}
+	if update.Notes != nil {
+		entry.Notes = *update.Notes
+	}
 	return entry, nil
 }
 
@@ -104,7 +110,7 @@ func (self *testUrMailAppClient) UsedAt(ctx context.Context, entryId sidecar.Id)
 	return []*protocol.VaultUsedAt{{RegistrableDomain: "shop.example", First: 10, Last: 20}}, nil
 }
 
-func (self *testUrMailAppClient) OneTimeCodes(ctx context.Context, since time.Time) ([]*sidecar.MailOneTimeCode, error) {
+func (self *testUrMailAppClient) MailedOneTimeCodes(ctx context.Context, since time.Time) ([]*sidecar.MailOneTimeCode, error) {
 	self.took()
 	return self.codes, nil
 }
@@ -135,18 +141,26 @@ func (self *testUrMailAppTarget) mailClient(network string) (urMailClient, error
 // The synthetic TOTP secret a vault entry holds, which no reply may carry.
 const testUrMailTotpSecret = "a synthetic totp secret"
 
-// A client holding one entry with a password, notes and a TOTP, and one code.
+// What a vault entry holds that leaves the daemon after the computer's unlock alone (owner decision 1102): its
+// password, the one before, its notes, its one-time auth's secret and the code that makes now.
+var testUrMailEntrySecrets = []string{"a synthetic password", "an earlier password", "a synthetic note", testUrMailTotpSecret, "418207"}
+
+// A client holding one entry with a password, notes and a TOTP, and its code beside one from mail.
 func newTestUrMailAppClient() *testUrMailAppClient {
 	return &testUrMailAppClient{
 		entries: []*protocol.VaultEntry{{
 			EntryId: sidecar.Id{0x31}.Bytes(), Address: "shop@otter-4821.acme.root.example", Title: "shop.example",
-			Password: "a synthetic password", Notes: "a synthetic note", Urls: []string{"https://shop.example"},
+			Password: "a synthetic password", PasswordHistory: []string{"an earlier password"}, Notes: "a synthetic note",
+			Urls:    []string{"https://shop.example"},
 			Totp:    &protocol.VaultTotp{Secret: []byte(testUrMailTotpSecret), Algorithm: protocol.VaultTotpAlgorithm_VAULT_TOTP_SHA1, Digits: 6, Period: 30},
 			Created: 1000, Updated: 2000, State: protocol.VaultEntryState_VAULT_ENTRY_LIVE,
 		}},
 		codes: []*sidecar.MailOneTimeCode{{
 			Code: "418207", Source: sidecar.MailOneTimeCodeTotp, Address: "shop@otter-4821.acme.root.example", EntryId: sidecar.Id{0x31},
 			Time: time.UnixMilli(1794312000000), Until: time.UnixMilli(1794312030000),
+		}, {
+			Code: "902144", Source: sidecar.MailOneTimeCodeMail, Address: "shop@otter-4821.acme.root.example", MessageId: sidecar.Id{0x71},
+			Month: 202611, Time: time.UnixMilli(1794312001000),
 		}},
 		people: []*sidecar.MailPerson{{MemberId: sidecar.Id{0x41}, Role: bridge.MemberRole_MEMBER_ROLE_OWNER, Me: true, Addresses: []string{"bo@acme.root.example"}}},
 		groups: []*sidecar.MailGroup{{Address: "team@acme.root.example", LocalPart: "team", RepoId: sidecar.Id{0x51}, MemberIds: []sidecar.Id{{0x41}}, Known: true, Manages: true}},
@@ -164,8 +178,9 @@ func dialTestUrMailDaemon(t *testing.T, daemon *testUrDaemon, mode string) *side
 	return client
 }
 
-// Every vault method and mail.codes refuse an unconfirmed control call and every hook call, reaching nothing; a
-// confirmed control call reads the entry with its password and notes, never its TOTP secret, and the codes.
+// Every vault method and mail.codes refuse an unconfirmed control call and every hook call, reaching nothing. A
+// confirmed control call, which any program of the same user can send, reads the entry's names and which secrets it
+// holds, and mail's codes: never a password, notes, a one-time code of the vault's or the secret behind it.
 func TestUrMailVaultMethodsTakeOnlyAConfirmedCall(t *testing.T) {
 	target := &testUrMailAppTarget{client: newTestUrMailAppClient()}
 	daemon := startTestControlDaemon(t, target, nil)
@@ -214,9 +229,9 @@ func TestUrMailVaultMethodsTakeOnlyAConfirmedCall(t *testing.T) {
 		if err := control.Call(ctx, call.method, call.params, true, &raw); err != nil {
 			t.Fatalf("a confirmed %s: %v", call.method, err)
 		}
-		for _, secret := range []string{testUrMailTotpSecret, base64.StdEncoding.EncodeToString([]byte(testUrMailTotpSecret))} {
-			if strings.Contains(string(raw), secret) {
-				t.Errorf("%s's reply carries the TOTP secret", call.method)
+		for _, secret := range testUrMailEntrySecrets {
+			if strings.Contains(string(raw), secret) || strings.Contains(string(raw), base64.StdEncoding.EncodeToString([]byte(secret))) {
+				t.Errorf("%s's reply carries %q", call.method, secret)
 			}
 		}
 	}
@@ -228,7 +243,7 @@ func TestUrMailVaultMethodsTakeOnlyAConfirmedCall(t *testing.T) {
 		t.Fatalf("%d entries", len(listed.Entries))
 	}
 	entry := listed.Entries[0]
-	if entry.EntryId == nil || *entry.EntryId != (sidecar.Id{0x31}) || entry.Password != "a synthetic password" || entry.Notes != "a synthetic note" ||
+	if entry.EntryId == nil || *entry.EntryId != (sidecar.Id{0x31}) || !entry.HasPassword || !entry.HasNotes ||
 		!entry.HasTotp || entry.State != "live" || entry.CreatedMs != 1000 || entry.UpdatedMs != 2000 || len(entry.Urls) != 1 {
 		t.Errorf("the entry %+v", entry)
 	}
@@ -236,8 +251,8 @@ func TestUrMailVaultMethodsTakeOnlyAConfirmedCall(t *testing.T) {
 	if err := control.Call(ctx, urMethodMailCodes, map[string]any{"since_ms": 1}, true, codes); err != nil {
 		t.Fatal(err)
 	}
-	if len(codes.Codes) != 1 || codes.Codes[0].Code != "418207" || codes.Codes[0].Source != "totp" || codes.Codes[0].UntilMs != 1794312030000 ||
-		codes.Codes[0].EntryId == nil || codes.Codes[0].MessageId != nil {
+	if len(codes.Codes) != 1 || codes.Codes[0].Code != "902144" || codes.Codes[0].Source != "mail" || codes.Codes[0].TimeMs != 1794312001000 ||
+		codes.Codes[0].MessageId == nil || *codes.Codes[0].MessageId != (sidecar.Id{0x71}) {
 		t.Errorf("the codes %+v", codes.Codes)
 	}
 	usedAt := &urMailUsedAtReply{}
@@ -322,8 +337,16 @@ func TestUrMailVaultPutChangesOnlyWhatItNames(t *testing.T) {
 		added.Totp.GetAlgorithm() != protocol.VaultTotpAlgorithm_VAULT_TOTP_SHA256 || added.Totp.GetDigits() != 8 || string(added.Totp.GetSecret()) != "another synthetic secret" {
 		t.Fatalf("a new entry's one-time auth %+v", added)
 	}
-	if reply.Entry == nil || !reply.Entry.HasTotp || strings.Contains(reply.Entry.Notes+reply.Entry.Password, "another synthetic secret") {
+	if reply.Entry == nil || !reply.Entry.HasTotp || reply.Entry.HasPassword || reply.Entry.HasNotes {
 		t.Errorf("the new entry's reply %+v", reply.Entry)
+	}
+	// a password and notes that go in do not come back
+	raw := json.RawMessage{}
+	if err := control.Call(ctx, urMethodMailVaultPut, map[string]any{"entry_id": sidecar.Id{0x31}, "password": "a typed password", "notes": "a typed note"}, true, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if typed := target.client.updates[2]; *typed.Password != "a typed password" || *typed.Notes != "a typed note" || strings.Contains(string(raw), "a typed") {
+		t.Fatalf("the reply %s", raw)
 	}
 	for _, params := range []map[string]any{
 		{"totp": totp, "clear_totp": true},
@@ -334,7 +357,7 @@ func TestUrMailVaultPutChangesOnlyWhatItNames(t *testing.T) {
 			t.Errorf("%v answered done", params)
 		}
 	}
-	if len(target.client.updates) != 2 {
+	if len(target.client.updates) != 3 {
 		t.Errorf("a refused put reached the vault: %d updates", len(target.client.updates))
 	}
 }

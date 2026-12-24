@@ -2,7 +2,7 @@
 
 **Reconciled 2026-12-17.** The owner’s 15 December direction (QD-1838) superseded the 6 December freeze. [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) indexes the later decisions and links their tests.
 
-**Checked again 2026-12-23.** [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md)'s two entries are folded at the owner's word, into DESIGN-COMPUTE.md §52 and §53, §5.9, §11.11 and §22.9 here, and DESIGN-DETAILS.md 8.2.11. No decided text waits in this file. Three things are still open:
+**Checked again 2026-12-23.** [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md)'s entries 1 and 2 are folded at the owner's word, into DESIGN-COMPUTE.md §52 and §53, §5.9, §11.11 and §22.9 here, and DESIGN-DETAILS.md 8.2.11. Its entry 3, on skills, is new and stays there until the third pass; only its opening check runs before launch (CO-186). No decided text waits in this file. Three things are still open:
 
 - the owner's own sketch of the command line, to be copied to `design/UI.md` (QD-024, below);
 - DESIGN-DETAILS.md section 16, the prefix write rules, which the owner moved to Later ([owner decision 586](DESIGN.md#od-586)), and which only a reversal would fold;

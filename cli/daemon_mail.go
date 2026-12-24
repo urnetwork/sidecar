@@ -8,16 +8,21 @@
 //	mail.people          the network's members, each with its role, whether it is this device's, and the addresses
 //	                     delivering to its mailbox (MailClient.People), for a group's people (B15, B17). A plain read:
 //	                     ids, roles and addresses, which the network's every device reads in mailcfg and the config
-//	mail.vault.ls        every vault entry, each with its password and notes and never its TOTP secret, whose codes
-//	mail.vault.get       mail.codes computes; one entry by its id
+//	mail.vault.ls        every vault entry, and one by its id: whether it holds a password, notes and a one-time
+//	mail.vault.get       auth, and none of them (owner decision 1102)
 //	mail.vault.put       changes only the fields its params name, or makes an entry (MailClient.UpdateVaultEntry): a
-//	                     new TOTP secret goes in and never comes back out
+//	                     new password, notes and TOTP secret go in and never come back out
 //	mail.vault.rm        shreds an entry's every version (owner decision 61)
 //	mail.vault.used_at   an entry's Used at
-//	mail.codes           the one-time codes since a time, the vault's TOTP and mail's, newest first
+//	mail.codes           the one-time codes mail brought since a time, newest first. A login's own are no part of it
 //
-// An entry answers its passkey's public parts, never its private key; daemon_mail_passkey.go's mail.vault.passkey
-// methods make a passkey and sign with it (AN-8).
+// A login's password, its one-time code and its notes, which hold the passwords it had, leave the daemon by
+// mail.secret.reveal alone (the root's mail_secret_daemon.go): one at a time, after the computer's own unlock, which
+// ur asks for. A Confirm method is not enough for them, since any program of the same user can set its flag (owner
+// decision 47).
+//
+// An entry answers its passkey's public parts, never its private key; the root's mail_passkey_daemon.go makes a passkey
+// and signs in with it (AN-8), each after an unlock of its own.
 //
 // Beside them, the methods for its Burner inbox (UI-HANDOFF.md section 5.4's sdk-mail-read; MailClient's
 // mail_inbox.go calls, whose types are the replies):
@@ -53,9 +58,9 @@
 // control-mode search does, and a caller whose process cannot be read gets none of it.
 //
 // The vault's readers are the mailbox owner's consented devices alone (§15.8), and none of its paths is an agent's
-// (QD-673): every vault method, and mail.codes, whose TOTP codes come from vault secrets, is a Confirm method, so only
-// a control call a person confirmed in an app's UI reaches it. No ur command sends one, an MCP session and a hook
-// reach none, and ur native-host, whose allow-list holds no Confirm method, relays none (D-CORE-13: the confirmation is
+// (QD-673): every vault method and mail.codes are Confirm methods, so only a control call a person confirmed in an
+// app's UI reaches it. ur burner password alone of ur's commands sends mail.vault.ls, an MCP session and a hook reach
+// none, and ur native-host, whose allow-list holds no Confirm method, relays none (D-CORE-13: the confirmation is
 // how the daemon tells a person's call from an agent's on the same-user socket). MailVault still refuses every device
 // that is not the owner's consented one, which answers the call's refusal.
 //
@@ -66,9 +71,9 @@
 // code as the core's errors spell it, which the sdk's remote backend reads (sidecar_mail_place.go), and
 // mail.place (cmd_mail_place.go) says where the mail is.
 //
-// Params are read strictly. A reply carries ids, addresses, words, the person's own vault fields on a confirmed call,
-// and codes, never a TOTP secret, a key or a token, which the daemon's reply walk holds it to for keys and tokens. No
-// method logs an address, a password, a code or a secret, and no refusal names one.
+// Params are read strictly. A reply carries ids, addresses, words, a login's names on a confirmed call, and mail's
+// codes, never a password, notes, a TOTP secret, a key or a token, which the daemon's reply walk holds it to for keys
+// and tokens. No method logs an address, a password, a code or a secret, and no refusal names one.
 
 package main
 
@@ -120,7 +125,7 @@ type urMailAppClient interface {
 	UpdateVaultEntry(ctx context.Context, update *sidecar.MailVaultEntryUpdate) (*protocol.VaultEntry, error)
 	DeleteVaultEntry(ctx context.Context, entryId sidecar.Id) error
 	UsedAt(ctx context.Context, entryId sidecar.Id) ([]*protocol.VaultUsedAt, error)
-	OneTimeCodes(ctx context.Context, since time.Time) ([]*sidecar.MailOneTimeCode, error)
+	MailedOneTimeCodes(ctx context.Context, since time.Time) ([]*sidecar.MailOneTimeCode, error)
 }
 
 var _ urMailAppClient = (*sidecar.MailClient)(nil)
@@ -179,19 +184,18 @@ type urMailPeopleReply struct {
 	People []*urMailPerson `json:"people"`
 }
 
-// One vault entry as the vault methods answer it: its fields, its password and notes on the confirmed call, and
-// whether it holds a TOTP, never the secret.
+// One vault entry as the vault methods answer it: its names, and which secrets it holds, never one of them.
 type urMailVaultEntry struct {
-	EntryId   *sidecar.Id `json:"entry_id"`
-	Address   string      `json:"address,omitempty"`
-	Title     string      `json:"title,omitempty"`
-	Username  string      `json:"username,omitempty"`
-	Password  string      `json:"password,omitempty"`
-	Urls      []string    `json:"urls,omitempty"`
-	Notes     string      `json:"notes,omitempty"`
-	HasTotp   bool        `json:"has_totp,omitempty"`
-	CreatedMs int64       `json:"created_ms,omitempty"`
-	UpdatedMs int64       `json:"updated_ms,omitempty"`
+	EntryId     *sidecar.Id `json:"entry_id"`
+	Address     string      `json:"address,omitempty"`
+	Title       string      `json:"title,omitempty"`
+	Username    string      `json:"username,omitempty"`
+	Urls        []string    `json:"urls,omitempty"`
+	HasPassword bool        `json:"has_password,omitempty"`
+	HasNotes    bool        `json:"has_notes,omitempty"`
+	HasTotp     bool        `json:"has_totp,omitempty"`
+	CreatedMs   int64       `json:"created_ms,omitempty"`
+	UpdatedMs   int64       `json:"updated_ms,omitempty"`
 	// live or burned.
 	State string `json:"state"`
 	// The site's passkey without its private key; none where the entry holds none.
@@ -232,16 +236,14 @@ type urMailUsedAtReply struct {
 // One code of mail.codes' reply.
 type urMailCode struct {
 	Code string `json:"code"`
-	// totp or mail (sidecar.MailOneTimeCodeSource).
+	// mail (sidecar.MailOneTimeCodeSource).
 	Source  string `json:"source"`
 	Address string `json:"address,omitempty"`
-	// The vault entry of a TOTP code; the message, and its month as yyyymm, of a mail code.
-	EntryId   *sidecar.Id `json:"entry_id,omitempty"`
+	// The message, and its month as yyyymm.
 	MessageId *sidecar.Id `json:"message_id,omitempty"`
 	Month     uint32      `json:"month,omitempty"`
-	// A TOTP code's period start or a mail code's receive time, and when a TOTP code stops; 0 for none.
-	TimeMs  int64 `json:"time_ms,omitempty"`
-	UntilMs int64 `json:"until_ms,omitempty"`
+	// The message's receive time; 0 for none.
+	TimeMs int64 `json:"time_ms,omitempty"`
 }
 
 // mail.codes' reply.
@@ -390,13 +392,16 @@ func urMailAppMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if 0 < params.SinceMs {
 				since = time.UnixMilli(params.SinceMs)
 			}
-			codes, err := app.OneTimeCodes(ctx, since)
+			codes, err := app.MailedOneTimeCodes(ctx, since)
 			if err != nil {
 				return nil, err
 			}
 			reply := &urMailCodesReply{Codes: []*urMailCode{}}
 			for _, code := range codes {
-				reply.Codes = append(reply.Codes, urMailCodeOf(code))
+				// a login's own code takes an unlock (mail.secret.reveal), whatever the core answers here
+				if code.Source == sidecar.MailOneTimeCodeMail {
+					reply.Codes = append(reply.Codes, urMailCodeOf(code))
+				}
 			}
 			return reply, nil
 		}),
@@ -438,19 +443,19 @@ func urMailTotpAlgorithmOf(word string) (protocol.VaultTotpAlgorithm, bool) {
 	return protocol.VaultTotpAlgorithm_VAULT_TOTP_ALGORITHM_UNSPECIFIED, false
 }
 
-// An entry as the methods answer it: no TOTP secret, no earlier password, and no passkey's private key.
+// An entry as the methods answer it: no password, now or earlier, no notes, no TOTP secret and no passkey's private key.
 func urMailVaultEntryOf(entry *protocol.VaultEntry) *urMailVaultEntry {
 	reply := &urMailVaultEntry{
-		Address:   entry.GetAddress(),
-		Title:     entry.GetTitle(),
-		Username:  entry.GetUsername(),
-		Password:  entry.GetPassword(),
-		Urls:      append([]string{}, entry.GetUrls()...),
-		Notes:     entry.GetNotes(),
-		HasTotp:   0 < len(entry.GetTotp().GetSecret()),
-		CreatedMs: urMailMillisOf(entry.GetCreated()),
-		UpdatedMs: urMailMillisOf(entry.GetUpdated()),
-		State:     urMailVaultStateWord(entry.GetState()),
+		Address:     entry.GetAddress(),
+		Title:       entry.GetTitle(),
+		Username:    entry.GetUsername(),
+		Urls:        append([]string{}, entry.GetUrls()...),
+		HasPassword: entry.GetPassword() != "",
+		HasNotes:    entry.GetNotes() != "",
+		HasTotp:     0 < len(entry.GetTotp().GetSecret()),
+		CreatedMs:   urMailMillisOf(entry.GetCreated()),
+		UpdatedMs:   urMailMillisOf(entry.GetUpdated()),
+		State:       urMailVaultStateWord(entry.GetState()),
 	}
 	if entryId, err := sidecar.IdFromBytes(entry.GetEntryId()); err == nil {
 		reply.EntryId = &entryId
@@ -467,10 +472,6 @@ func urMailVaultEntryOf(entry *protocol.VaultEntry) *urMailVaultEntry {
 // A code as mail.codes answers it.
 func urMailCodeOf(code *sidecar.MailOneTimeCode) *urMailCode {
 	reply := &urMailCode{Code: code.Code, Source: string(code.Source), Address: code.Address}
-	if code.EntryId != (sidecar.Id{}) {
-		entryId := code.EntryId
-		reply.EntryId = &entryId
-	}
 	if code.MessageId != (sidecar.Id{}) {
 		messageId := code.MessageId
 		reply.MessageId = &messageId
@@ -478,9 +479,6 @@ func urMailCodeOf(code *sidecar.MailOneTimeCode) *urMailCode {
 	}
 	if !code.Time.IsZero() {
 		reply.TimeMs = code.Time.UnixMilli()
-	}
-	if !code.Until.IsZero() {
-		reply.UntilMs = code.Until.UnixMilli()
 	}
 	return reply
 }

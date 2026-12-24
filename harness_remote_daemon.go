@@ -62,6 +62,7 @@ func (self *harnessDaemonRemote) control(call *DaemonCall) *HarnessRemoteControl
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	control := call.Sidecar.NewHarnessRemoteControl(ctx)
+	control.listScope = harnessDaemonListScope(call.Sidecar)
 	control.presence = self.presence
 	control.terminalOwner = self.terminalOwner(call)
 	self.controls[key] = control
@@ -107,10 +108,36 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 			return nil, told
 		}
 	}
+	if errors.Is(err, ErrMemberTeamScopeRefused) && params.Operation == "list" {
+		return nil, err
+	}
 	if err != nil {
 		return nil, ErrHarnessRpcRefused
 	}
+	if reply, ok := result.(*HarnessRemoteReply); ok && reply != nil && reply.List != nil {
+		harnessDaemonListed(reply.List)
+	}
 	return result, nil
+}
+
+// The member scope over the daemon's own follower, for listing the member's other devices to the person's own control
+// session (decided 2026-12-23, §7.10). A listing asks the person nothing, so it opens no link: a device's management, a
+// joined session and an agent's tools keep the replica's form, which ur daemon has none of.
+func harnessDaemonListScope(core *Sidecar) memberTeamScopeCapture {
+	return core.captureDaemonMemberTeamScope
+}
+
+// Leaves names, ids and states in a listing that no link was opened for. What an agent wrote of its own work is for
+// the person who joins it.
+func harnessDaemonListed(list *RemoteHarnessList) {
+	for _, row := range list.Harnesses {
+		if row.Live {
+			continue
+		}
+		for i := range row.Agents {
+			row.Agents[i].Summary = nil
+		}
+	}
 }
 
 // A single connection owns the read side and its confirmed dispatch.
@@ -134,12 +161,15 @@ func (self *harnessDaemonRemote) terminalOwner(call *DaemonCall) func(context.Co
 	table := SystemProcessTable()
 	depth := call.Sidecar.settings.Ingest.AncestorDepthCount
 	chain := sshProcessChain(table, peer, depth)
-	witness := &DaemonCall{Hello: &DaemonHello{PeerPid: call.Hello.PeerPid, Mode: DaemonModeControl}, NetworkId: call.NetworkId, Sidecar: call.Sidecar, Confirmed: call.Confirmed, SessionDone: call.SessionDone}
+	if len(chain) == 0 || !call.Hello.PeerIs(chain[0]) {
+		return func(context.Context) bool { return false }
+	}
+	witness := &DaemonCall{Hello: &DaemonHello{PeerPid: call.Hello.PeerPid, PeerStartMillis: call.Hello.PeerStartMillis, Mode: DaemonModeControl}, NetworkId: call.NetworkId, Sidecar: call.Sidecar, Confirmed: call.Confirmed, SessionDone: call.SessionDone}
 	return func(ctx context.Context) bool {
 		if !self.admitted(ctx, witness) {
 			return false
 		}
-		if len(chain) == 0 || !slices.Equal(chain, sshProcessChain(table, peer, depth)) {
+		if !slices.Equal(chain, sshProcessChain(table, peer, depth)) {
 			return false
 		}
 		// The general ancestry reader skips unreadable run files.

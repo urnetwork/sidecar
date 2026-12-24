@@ -108,7 +108,8 @@ func (self *SidecarInstance) unlockWithRecoveryCode(networkId Id, memberId Id, w
 		return err
 	}
 	// a token that names nobody is nobody's match, and another person learns no more than from a wrong code
-	if boundId, ok := opened.boundMemberId(); !ok || boundId != memberId {
+	boundId, _ := opened.boundMemberId()
+	if !(sidecarIdentityOwner{memberId: boundId}).isPersonOf(SidecarSignIn{MemberId: memberId}) {
 		return ErrRecoveryCopyKey
 	}
 	if err := self.commitRecoveryUnlockWithLock(document.InstanceId, unlock, wrap, opened.generationRoots); err != nil {
