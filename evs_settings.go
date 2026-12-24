@@ -393,6 +393,9 @@ type EvsSettings struct {
 	// and which the pin store cannot place on the pinned history, is read again, fresh, before it answers
 	// ErrEvsReadStale: 4. Each read again asks at the pin then, which only a further overlapping raise passes again.
 	ReadStaleRetryCount int
+	// How many of a ref's newest pushes the client keeps what search counts them by (evs_search_notes.go): 256, a few
+	// tens of bytes each. Non-positive keeps none, so a push its writer left unindexed is not counted.
+	SearchNoteMaxCount int
 	// The chains a client keeps per ref while a read of it is in flight, C at each version its other reads' raises
 	// walked, which judge a head a raise passed (evs_pin_store.go's header): 1,024, at most about 64 KiB a ref and
 	// none once no read is in flight, the oldest out first, past which such a head is read again.
@@ -659,6 +662,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadReplacedRestartCount:       3,
 		ReadJoinGapByteCount:           64 * 1024,
 		ReadStaleRetryCount:            4,
+		SearchNoteMaxCount:             256,
 		PinChainCount:                  1024,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,
 		LfsPointerMaxByteCount:         1024,

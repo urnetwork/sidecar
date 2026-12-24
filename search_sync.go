@@ -1445,6 +1445,17 @@ func (self *SearchSyncSnapshot) IndexedThrough(contentRefId Id) uint64 {
 	return 0
 }
 
+// How many of a content ref's pushes at or below the pin the index holds nothing of: those their writers left unindexed,
+// until a backfill reaches them.
+func (self *SearchSyncSnapshot) Unindexed(contentRefId Id) int {
+	for _, content := range self.manifest.Content {
+		if content.RefId == contentRefId {
+			return len(content.Unindexed)
+		}
+	}
+	return 0
+}
+
 // The version table over the snapshot's runs, nil for an index with none.
 func (self *SearchSyncSnapshot) Versions() *SearchVersionSnapshot {
 	return self.versions

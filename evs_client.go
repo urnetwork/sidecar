@@ -218,6 +218,8 @@ type EvsClient struct {
 	hintedVersions map[evsRefKey]uint64
 	// what search does with a hinted repo (search_member_host.go), nil for none; never blocks
 	searchHint func(repoId Id)
+	// what search counts of each ref's pushes, ascending by version (evs_search_notes.go)
+	searchNotes map[evsRefKey][]*evsSearchNote
 	// Who hears of each push of a git ref, an *evsGitPublished (repo_index.go, which the forwarding leg links none of).
 	gitPublished func(ctx context.Context, push any)
 	// each ref's epoch state as the last verified head gave it, and the listings, alarms and waits beside it
@@ -327,6 +329,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
+		searchNotes:    map[evsRefKey][]*evsSearchNote{},
 		gateRefusals:   map[evsRefKey]*evsGateRefusal{},
 		refEpochs:      map[evsRefKey]*evsRefEpoch{},
 		epochs:         newEvsClientEpochs(),
