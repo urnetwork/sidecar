@@ -10769,10 +10769,13 @@ disclosure  support:urnetwork acknowledged at its current version (28.13), else 
 form        at most 16 KiB of UTF-8 text (FB section 11); control characters other than newline and tab dropped;
             tag characters, variation selectors not attached to an emoji and bidirectional controls refused,
             hidden_text, since they hide text from the operator and from any model triage runs
-secrets     the record's redaction patterns (DESIGN §16.7), every credential the daemon holds (DESIGN §16.6's
+secrets     the record's redaction patterns (DESIGN §16.7) with the person's redaction list, in each form §37.5
+            decodes, every credential the daemon holds (DESIGN §16.6's
             secrets row: gateway and service tokens, connections' tokens and calendar links' secrets) and
-            sign-in code and link patterns (§23.4), checked locally without a retained list, in each message and text
-            file: a match refuses an agent's message, secret_in_message, naming the pattern's class and the
+            sign-in code and link patterns (§23.4), checked locally with no codes retained for it, in each message, file's
+            name and text file: a code only right beside words that make it one (your code, verification code), since a
+            report is full of error and exit codes, and a link only where it carries its secret. A list that cannot be read
+            sends nothing. A match refuses an agent's message, secret_in_message, naming the pattern's class and the
             span, never the match, nothing sent or queued; a person's own message is warned and the person
             decides, as FB section 10.1 has it
 gate        W, or kind 27 (28.8)
