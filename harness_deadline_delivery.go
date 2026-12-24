@@ -871,11 +871,12 @@ func (self *harnessAgent) settleLater(ctx context.Context, checks harnessOutcome
 			replaces = slices.ContainsFunc(changed, func(name string) bool { return d.first[name] })
 		}
 	}
-	if replaces && !self.reviewLater(ctx, checks) {
-		if ctx.Err() != nil {
+	if replaces {
+		if refusal := self.reviewLater(ctx, checks); ctx.Err() != nil {
 			return ctx.Err()
+		} else if refusal != "" {
+			checks.status, result.Detail = "failed", refusal
 		}
-		checks.status, result.Detail = "failed", harnessLaterReviewFailed
 	}
 	if d.checkout != nil && checks.status == "passed" {
 		branch = self.passBranch(fmt.Sprintf("later/%d", ordinal))
