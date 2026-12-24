@@ -307,6 +307,9 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 		Runs: self,
 		Alarm: func(alarm *RecordAlarm) {
 			logId := alarm.LogId
+			if alarm.WordSidecarId != nil {
+				self.log.Warningf("[record]%s in log %s: what device %s says it judged of %s is not on its chain", alarm.Reason, logId, alarm.WordSidecarId, alarm.SidecarId)
+			}
 			self.emitEvent(SidecarEvent{Kind: SidecarEventRecordAlarm, RepoId: &logId, SidecarId: alarm.SidecarId, RecordAlarm: alarm.Reason})
 		},
 		Clock:    self.settings.ClockOrReal(),

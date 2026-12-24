@@ -325,6 +325,15 @@ func (self *MailEraser) Refresh(ctx context.Context) ([]Id, error) {
 	return messageIds, self.purgeLocal(ctx, messageIds)
 }
 
+// The mail that ERASEs name which nobody here can vouch for (evs_erase_judged.go), one row a device: it stays until the
+// person says, and Erase is what erases it.
+func (self *MailEraser) UncheckedErasures(ctx context.Context) ([]*MailUncheckedErasure, error) {
+	if _, err := self.Refresh(ctx); err != nil {
+		return nil, err
+	}
+	return self.erased.uncheckedErasures(ctx, self.store)
+}
+
 // The local purge of messageIds, where a hook stands.
 func (self *MailEraser) purgeLocal(ctx context.Context, messageIds []Id) error {
 	if self.purge == nil || len(messageIds) == 0 {
@@ -578,7 +587,7 @@ func (self *MailEraser) parts(ctx context.Context, erasure *MailErasure, message
 	}
 	var orphans []*EvsClosure
 	for _, closure := range closures {
-		if closure.ErasureId == erasure.ErasureId && slices.ContainsFunc(closure.Keys, func(key *EvsErasedKey) bool { return !erasedKeys[*key] }) {
+		if closure.ErasureId == erasure.ErasureId && !closure.Unchecked && slices.ContainsFunc(closure.Keys, func(key *EvsErasedKey) bool { return !erasedKeys[*key] }) {
 			orphans = append(orphans, closure)
 		}
 	}
@@ -727,7 +736,7 @@ func (self *MailEraser) complete(ctx context.Context, erasure *MailErasure, send
 
 // Whether an ERASE of erasureId among erasures says complete, as Resume reads an erasure done.
 func mailErasureComplete(erasures []*EvsErasure, erasureId Id) bool {
-	for _, erasure := range slices.Backward(erasures) {
+	for _, erasure := range slices.Backward(evsErasuresJudged(erasures)) {
 		if id, complete, applies := erasure.completionState(); id == erasureId && applies {
 			return complete
 		}
@@ -776,7 +785,8 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 	}
 	byId := map[Id]*standing{}
 	order := []Id{}
-	for _, erasure := range erasures {
+	// one that nobody here can vouch for is no reason to destroy a body (evs_erase_judged.go)
+	for _, erasure := range evsErasuresJudged(erasures) {
 		_, complete, applies := erasure.completionState()
 		if !applies {
 			continue

@@ -2740,7 +2740,9 @@ gc        folds keep up to four folded versions a path, and markers go in 11.7's
           below), and record-class repos follow §16's retention through an admin BASE that re-lists the live set and
           keeps every push statement (11.8's refs table), their expired ciphertext staying, keyless, until a later
           GC, which would delete, 7 d after a BASE, only segments that no entry of its live set and no later version
-          names, by a mark and verify like the drop job's, under holds (owner decision 246); a deposit's version is
+          names, by a mark and verify like the drop job's, under holds (owner decision 246), and that no BASE's word
+          alone may free while a key of theirs stands: a reader takes nothing from a BASE that a removed device signed
+          at a pin no longer retained and reads the files on (evs_base.go); a deposit's version is
           retained until a committed CONSUME removes it, and its segments go 7 d after that once no other version
           names them; no GC takes a segment a retained push introduced, history records included (11.7; owner
           decision 237); taskworker works from the log, the hourly

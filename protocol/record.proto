@@ -663,6 +663,11 @@ message MembershipBody {                    // membership: §16.8's mirror of §
   bytes assertion = 8;                      // evidence 1: the WebAuthnEvidence as stored (§6.9)
   uint32 reason = 9;                        // the revocation's reason, as its statement gives it
   uint32 signed_type = 10;                  // §6.11's SignedType of the statement that raised it, such as SidecarAdmit
+  repeated RecordJudgedHead judged_heads = 11;  // event 2: <= 64 chains of this log with an entry sidecar_id wrote or
+                                            // took in, as far as the device that writes this one judged them itself
+}
+message RecordJudgedHead {                  // every entry of the writer's chain from seq 1 to this one was judged
+  bytes writer_sidecar_id = 1; uint64 seq = 2; bytes leaf = 3;  // the entry's RFC 9162 leaf, as prev_sha256 has it
 }
 message KeyBody {                           // key: §5.4's key_changed
   uint32 event = 1;                         // 1 key_changed

@@ -247,6 +247,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				SignatureCheckCount:        max(1, runtime.NumCPU()/2),
 				TimeSkewTimeout:            10 * time.Minute,
 				ChainGapTimeout:            1 * time.Hour,
+				JudgedWordAge:              14 * 24 * time.Hour,
 				CardInterval:               5 * time.Minute,
 				ExpiryInterval:             24 * time.Hour,
 				ExpiryDelay:                10 * time.Minute,

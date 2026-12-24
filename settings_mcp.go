@@ -336,6 +336,9 @@ type SidecarRecordSettings struct {
 	// A depositing writer's chain gap stays open this long before it alarms, since one ingester's push can
 	// land before another's: 1 h (section 5.5's chain step).
 	ChainGapTimeout time.Duration
+	// A device admitted after another was removed says what it judged of that one's entries once it is this old: 14
+	// days (section 5.5's old pin row).
+	JudgedWordAge time.Duration
 	// A run card is re-projected this often: 5 min (§16.10's re-index).
 	CardInterval time.Duration
 	// The expiry pass runs this often on a log admin's daemon: 24 h (section 8).
@@ -496,6 +499,7 @@ func defaultSidecarRecordSettings() *SidecarRecordSettings {
 		SignatureCheckCount:        defaultSignatureCheckCount(),
 		TimeSkewTimeout:            10 * time.Minute,
 		ChainGapTimeout:            1 * time.Hour,
+		JudgedWordAge:              14 * 24 * time.Hour,
 		CardInterval:               5 * time.Minute,
 		ExpiryInterval:             24 * time.Hour,
 		ExpiryDelay:                10 * time.Minute,
