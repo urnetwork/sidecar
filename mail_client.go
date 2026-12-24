@@ -260,6 +260,9 @@ type MailClientStatus struct {
 	MailIndexerKnown bool
 	// §15.6's prompt while mail is on and no mail indexer stands; empty once one does, or where that cannot be told.
 	Prompt string
+	// What another device began of turning mail on here and never finished, which a person may have this device start
+	// again (EnableOver); nil for nothing, and where that can't be told.
+	Unfinished *MailUnfinished
 }
 
 // What NewMailClient builds on.
@@ -816,15 +819,16 @@ func (self *MailClient) setNetworkEnabled(enabled bool) {
 // Turns mail on for the network (see the file header's enable row): mailcfg, the member's mailbox and this device's
 // RepoAdmin of it, then POST /mail/enable. A step that cannot land refuses with its own error, and each resumes on the
 // next call: a creation is taken up again under its id, never filed twice (MailRepos). Over another device's mailcfg
-// this device has no key of, mail that is off stays off (ErrMailConfigUnseated). On Community a store with no
+// this device has no key of, mail that is off stays off (ErrMailConfigUnseated); where that device broke off before it had
+// one, the error is ErrMailBegunElsewhere too, and EnableOver is the way on. On Community a store with no
 // mail repos makes none while mail reads enabled (ErrMailOnReceiver).
 func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
-	return self.enable(ctx, false)
+	return self.enable(ctx, false, nil)
 }
 
 // Enable, chosen where the person chose this device as the receiver (ChooseReceiverHere), which makes the mail repos
-// here on Community whatever GET /mail/status reads.
-func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, error) {
+// here on Community whatever GET /mail/status reads. over is the repo a person said to replace (EnableOver), nil for none.
+func (self *MailClient) enable(ctx context.Context, chosen bool, over *Id) (*MailEnabled, error) {
 	binding, _, err := self.bound()
 	if err != nil {
 		return nil, err
@@ -836,8 +840,16 @@ func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, 
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := repos.MailConfigRepo(); !ok && !chosen {
+	if _, ok := repos.MailConfigRepo(); (!ok || over != nil) && !chosen {
 		if err := self.communityMayCreate(ctx, binding); err != nil {
+			return nil, err
+		}
+	}
+	if over != nil {
+		if !self.oneStore() {
+			return nil, ErrMailNotUnfinished
+		}
+		if err := repos.ReplaceUnfinished(ctx, *over); err != nil {
 			return nil, err
 		}
 	}
@@ -854,7 +866,7 @@ func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, 
 			return nil, err
 		}
 		if status == nil || !status.Enabled {
-			return nil, keyErr
+			return nil, self.begunElsewhere(ctx, keyErr)
 		}
 	}
 	memberId, ok := mailMemberOf(state, self.sidecarId)
@@ -864,6 +876,13 @@ func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, 
 	mailbox, err := repos.EnsureMailbox(ctx, memberId)
 	if err != nil {
 		return nil, err
+	}
+	if keyErr := repos.keyStands(ctx, mailbox.RepoId()); keyErr != nil {
+		// another device's too, whose key this one may only wait for: mail goes on over it, but for one that was left
+		// before it had any
+		if begunErr := self.begunElsewhere(ctx, keyErr); errors.Is(begunErr, ErrMailBegunElsewhere) {
+			return nil, begunErr
+		}
 	}
 	if _, err := repos.EnsureRepoAdmin(ctx, mailbox.RepoId()); err != nil {
 		return nil, err
@@ -1234,6 +1253,9 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 	// shown over an indexer that may stand
 	if status.Enabled && status.MailIndexerKnown && !status.MailIndexer {
 		status.Prompt = MailIndexerPrompt
+	}
+	if unfinished, err := self.Unfinished(ctx); err == nil {
+		status.Unfinished = unfinished
 	}
 	return status, nil
 }
