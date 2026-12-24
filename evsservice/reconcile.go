@@ -7,8 +7,9 @@
 //	       keeps, or never held, still reaches deleted and its shred's start; and a projected RepoRestore of the
 //	       deletion repo/ shows as restore would (decideRestore), each P0 lifecycle
 //	queue  each deleted repo's start, 7 d 10 min after its RepoDelete's entry, and each shredding repo's shred, under
-//	       the shred's once keys (shred.go); and a moved repo's frees while the store still holds an object of it, since
-//	       a kill or a queue that did not answer between the move's completion and its queueing leaves them unqueued
+//	       the shred's once keys (shred.go); and a moved repo's frees while the store still holds an object of it or
+//	       they have not written their end, since a kill or a queue that did not answer between the move's completion
+//	       and its queueing leaves them unqueued
 //
 // The walk lists repo/ a page at a time and reads each object from the cluster. A repo/ that names no network is
 // held to plan-EVSB-repo-network: nothing is applied to it, though a shred it already shows is queued, which keeps
@@ -149,9 +150,14 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 		if request, ok = evsMovedFreeRequest(repoId, object, host.ClockOrReal().Now()); !ok {
 			return nil
 		}
-		// a finished move's tombstone stays for good and queues nothing
-		if left, err := EvsMovedRepoLeft(ctx, blobs, cluster, repoId); !left || err != nil {
+		// a finished move's tombstone stays for good and queues nothing; one whose frees never wrote their end would
+		// keep the repo from coming back
+		left, err := EvsMovedRepoLeft(ctx, blobs, cluster, repoId)
+		if err != nil {
 			return err
+		}
+		if !left && object.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE {
+			return nil
 		}
 	}
 	if err := host.Tasks.Schedule(ctx, request); err != nil {

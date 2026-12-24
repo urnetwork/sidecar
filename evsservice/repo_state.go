@@ -229,8 +229,13 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 	}
 }
 
+// What a return is told to wait while the frees delete the history it left, whatever keeps them from their end: a hold
+// stops them too, and the answer does not say so.
+const evsReturnRetryAfter = time.Minute
+
 // A move back up's decision (QD-1559; place.go): a moved tombstone under another migration turns arriving under
-// migrationId; arriving under it done; anything else refused 409 REPO_PLACED, a placed repo this store already holds.
+// migrationId; arriving under it done; one whose frees have begun and not ended waits, 429 BUSY; anything else refused
+// 409 REPO_PLACED, a placed repo this store already holds.
 func decideArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
 	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
 		object := read.Object
@@ -239,7 +244,13 @@ func decideArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
 		case object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && sameMigration:
 			return nil, nil
 		case object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && !sameMigration:
+			if object.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN {
+				refusal := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the copy that moved away is still being removed")
+				refusal.RetryAfter = evsReturnRetryAfter
+				return nil, refusal
+			}
 			next := cloneEvsRepoObject(object)
+			next.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED
 			next.State = protocol.EvsRepoState_EVS_REPO_ARRIVING
 			next.MigrationId = migrationId.Bytes()
 			next.MovedTo = protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
@@ -248,6 +259,23 @@ func decideArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
 			return next, nil
 		}
 		return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED, "repo/ %s is no tombstone to arrive in", object.GetState())
+	}
+}
+
+// The frees' own writes of a moved repo (shred.go): how far they have come, under the migration they run for. Refused
+// once the repo is no longer moved under it.
+func decideMovedFrees(migrationId sidecar.Id, frees protocol.EvsMovedFrees) repoDecide {
+	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+		object := read.Object
+		if !evsRepoMovedUnder(object, migrationId) {
+			return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "repo/ %s, not moved under the frees' migration", object.GetState())
+		}
+		if object.GetMovedFrees() == frees {
+			return nil, nil
+		}
+		next := cloneEvsRepoObject(object)
+		next.MovedFrees = frees
+		return next, nil
 	}
 }
 

@@ -27,10 +27,15 @@
 //	moved    a migration's frees (§11.12's Migration): repo/ moved under the migration the job names in its deletion's
 //	         place runs phases 1 to 6 as shredding does, a hold stopping them alike, and never phase 7: moved stays
 //	         the store's tombstone, and the final pass ends EvsShredFreed. The keys live on in the destination's slots
-//	         (move.go queues the job at the completion, and the reconciler's walk while an object of the repo is left).
-//	         A moved repo can turn arriving again at any time, so repo/ is read again right before each delete, gkm's
+//	         (move.go queues the job at the completion, and the reconciler's walk until the frees are done and nothing
+//	         of the repo is left).
+//	         A moved repo can turn arriving again until step 5, so repo/ is read again right before each delete, gkm's
 //	         too, and the run ends stale where it no longer shows the move. The store takes no delete later than
-//	         evsRemovalDeleteWait after that read, and the arrival waits longer than that (place.go)
+//	         evsRemovalDeleteWait after that read, and the arrival waits longer than that (place.go).
+//	         Step 5 takes the history apart, a repo's heads, log pages and index among it, so it begins with repo/'s
+//	         moved_frees begun, on which no arrival is taken, and the final pass ends with done: a repo that comes back
+//	         finds all of the history or none. A hold that stops step 5 keeps the arrival waiting as long as it stands,
+//	         unless the first pass had already deleted everything
 //
 // Every step is idempotent: a delete of a key already gone is no error, and a rerun after a crash at any step does
 // the steps again. The 20 s and 10 min waits are fixed by §11.8's windows and §19.6's request deadline, so they are
@@ -263,6 +268,8 @@ type evsShredRun struct {
 	holdNetworkId sidecar.Id
 	// when to look again at a hold a step 5 read found
 	heldUntil time.Time
+	// repo/ said begun before step 5's first delete of a moved repo, and must at each of them
+	freesBegun bool
 }
 
 // A hold step 5's read at a DELETE found (owner decision 629): the step stops there, the rest of the ciphertext kept.
@@ -317,9 +324,25 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 	if err != nil {
 		return 0, err
 	}
+	if held && moved && self.final {
+		// with nothing left for the hold to keep, the frees end, and the repo may come back
+		left, err := EvsMovedRepoLeft(ctx, self.blobs, self.cluster, self.repoId)
+		if err != nil {
+			return 0, err
+		}
+		if !left {
+			return self.endFrees(ctx)
+		}
+	}
 	if held {
 		self.log.Infof("[evs] repo %s: shred stopped under a hold, keys gone, ciphertext kept", sidecar.EvsKeyId(self.repoId))
 		return EvsShredHeld, self.queue(ctx, self.final, until)
+	}
+	if moved {
+		if ok, err := self.writeFrees(ctx, protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN); !ok {
+			return EvsShredStale, err
+		}
+		self.freesBegun = true
 	}
 	// step 5, each DELETE on step 4's read held to its bound
 	if ok, err := self.step(ctx, "families", func() error { return self.deleteFamilies(ctx) }); !ok {
@@ -335,7 +358,7 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 	}
 	if moved {
 		// no step 7: moved stays the tombstone
-		return EvsShredFreed, nil
+		return self.endFrees(ctx)
 	}
 	// step 7
 	barrierKey := barrierRepoKey(self.repoId)
@@ -351,6 +374,26 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 		return 0, err
 	}
 	return EvsShredShredded, nil
+}
+
+// Writes how far a moved repo's frees have come. false, with nil, where the repo is no longer moved under the job's
+// migration.
+func (self *evsShredRun) writeFrees(ctx context.Context, frees protocol.EvsMovedFrees) (bool, error) {
+	_, err := transitionRepo(ctx, self.cluster, self.repos, self.repoId, self.settings.RepoTransitionRetryCount,
+		evsP0Class(self.host.Budget, self.priceTable, self.cluster, sidecar.WriteP0KindShred), decideMovedFrees(self.deletionId, frees))
+	var refusal *EvsRepoRefusal
+	if errors.As(err, &refusal) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// The frees' end: nothing of the repo is left, and it may arrive again.
+func (self *evsShredRun) endFrees(ctx context.Context) (EvsShredOutcome, error) {
+	if ok, err := self.writeFrees(ctx, protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE); !ok {
+		return EvsShredStale, err
+	}
+	return EvsShredFreed, nil
 }
 
 // repo/ from the cluster, nil when it shows another deletion, which a stale job leaves alone.
@@ -388,14 +431,16 @@ func (self *evsShredRun) step(ctx context.Context, name string, do func() error)
 	return true, nil
 }
 
-// The check at each delete of a moved repo's frees: until when one may land, or errShredReturned.
+// The check at each delete of a moved repo's frees: until when one may land, or errShredReturned, at step 5 also where
+// another run has ended the frees meanwhile.
 func (self *evsShredRun) movedStill(ctx context.Context) (time.Time, error) {
 	readAt := self.clock.Now()
 	object, err := self.reread(ctx)
 	if err != nil {
 		return time.Time{}, err
 	}
-	if object == nil || object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
+	if object == nil || object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED ||
+		self.freesBegun && object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN {
 		return time.Time{}, errShredReturned
 	}
 	return readAt.Add(evsRemovalDeleteWait), nil
