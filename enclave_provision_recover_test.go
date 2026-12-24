@@ -193,7 +193,7 @@ func TestEnclaveRunningRecordAnAppendLostIsMadeOnce(t *testing.T) {
 		clock := test.device.clock.(*identityTestClock)
 		test.stops = &EnclaveStopReader{Entries: func(ctx context.Context) ([]*RecordReadEntry, func(writer Id) bool, error) {
 			test.looks++
-			return test.entries, func(writer Id) bool { return writer == test.device.sidecarId }, test.entryErr
+			return test.entries, func(writer Id) bool { return writer == test.net.sponsorDevice.sidecarId }, test.entryErr
 		}}
 		test.appendErr = lost
 		if err := test.pass(t, false); !errors.Is(err, lost) || test.step(t) != EnclaveStepRunning {
@@ -221,7 +221,7 @@ func TestEnclaveRunningRecordAnAppendLostIsMadeOnce(t *testing.T) {
 	if err := test.pass(t, true); err != nil || test.looks != 1 {
 		t.Fatalf("another device within the wait: %v, %d looks", err, test.looks)
 	}
-	test.entries = append(test.entries, test.runningEntry(t, test.device.sidecarId))
+	test.entries = append(test.entries, test.runningEntry(t, test.net.sponsorDevice.sidecarId))
 	clock.advance(wait)
 	reads := test.reads
 	for range 2 {
@@ -236,7 +236,7 @@ func TestEnclaveRunningRecordAnAppendLostIsMadeOnce(t *testing.T) {
 		fails  bool
 	}{
 		"an entry of another event": {want: 1, change: func(t *testing.T, test *testEnclaveCutOff) {
-			entry := test.runningEntry(t, test.device.sidecarId)
+			entry := test.runningEntry(t, test.net.sponsorDevice.sidecarId)
 			body := enclaveEntryBodyOf(entry)
 			body.Event = enclaveRecordLost
 			body.Cause = enclaveRecordLoss
@@ -251,7 +251,7 @@ func TestEnclaveRunningRecordAnAppendLostIsMadeOnce(t *testing.T) {
 			test.entries = append(test.entries, test.runningEntry(t, NewId()))
 		}},
 		"an entry that doesn't read yet": {change: func(t *testing.T, test *testEnclaveCutOff) {
-			entry := test.runningEntry(t, test.device.sidecarId)
+			entry := test.runningEntry(t, test.net.sponsorDevice.sidecarId)
 			entry.State, entry.Body = RecordEntryWithheld, nil
 			test.entries = append(test.entries, entry)
 		}},
