@@ -101,6 +101,9 @@ type SessionPage struct {
 	OtherWriterCount int `json:"other_writers,omitempty"`
 	// Bodies this read fetched from evs.
 	FetchedCount int `json:"fetched,omitempty"`
+	// Of TotalCount, the nodes whose writer's right this device could not judge (record_unchecked.go): shown, and named
+	// so once for the run.
+	UncheckedCount int `json:"unchecked,omitempty"`
 }
 
 // The other run a run continues, and the node it goes on from.
@@ -209,11 +212,12 @@ type sessionRunIndexes struct {
 // The run's index with the log's newest entries taken in, nil where the log holds none of the run.
 func (self *recordReadLog) sessionRunWithLock(runId Id) *sessionRunIndex {
 	indexes, _ := self.sessionRuns.(*sessionRunIndexes)
-	if indexes == nil || len(self.ordered) < indexes.count {
+	entries := self.shownWithLock()
+	if indexes == nil || len(entries) < indexes.count {
 		indexes = &sessionRunIndexes{runs: map[Id]*sessionRunIndex{}}
 		self.sessionRuns = indexes
 	}
-	for _, entry := range self.ordered[indexes.count:] {
+	for _, entry := range entries[indexes.count:] {
 		kind := entry.Kind()
 		if kind != RecordKindSessionEntry && kind != RecordKindSessionBlob && kind != RecordKindModelCall {
 			continue
@@ -243,7 +247,7 @@ func (self *recordReadLog) sessionRunWithLock(runId Id) *sessionRunIndex {
 			run.writerNodes[writerId] = slices.Insert(nodes, at, entry)
 		}
 	}
-	indexes.count = len(self.ordered)
+	indexes.count = len(entries)
 	return indexes.runs[runId]
 }
 
@@ -1188,6 +1192,11 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 			for writerId, nodes := range run.writerNodes {
 				if writerId == self.writerId {
 					page.TotalCount = len(nodes)
+					for _, entry := range nodes {
+						if entry.Right == RecordEntryRightUnchecked {
+							page.UncheckedCount += 1
+						}
+					}
 				} else {
 					page.OtherWriterCount += len(nodes)
 				}

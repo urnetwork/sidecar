@@ -474,7 +474,7 @@ func (self *RecordReader) takeMergeSnapshot(logId Id) (*recordMergeSnapshot, err
 	}
 	delete(self.logs, logId)
 	var first error
-	for entry := range log.heldWithLock() {
+	for _, entry := range log.shownWithLock() {
 		if entry.CommittedBlob != nil {
 			if err := entry.CommittedBlob.Close(); err != nil && first == nil {
 				first = err

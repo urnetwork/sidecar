@@ -24,10 +24,11 @@
 // than at the upper one's, so nothing starts or allows anything on a vouched entry.
 //
 // The two that are not judged are kept apart from the log's entries, so that nothing takes one for judged: Entries and
-// every reader over the log's order leave them out, EntriesApart alone answers them, and UnshownCounts counts them by
-// writer, beside what was refused, so a log that shows nothing never reads as an empty one. They have no effect here: an
-// erasure entry among them erases nothing. A redaction is refused at such a pin whatever the rows say, and a vault is
-// not merged while its source holds one of them.
+// every reader over the log's order leave them out. shownWithLock holds them in their places, for the readers that show
+// a person what the log holds, each with its Right, and for what an erasure, an expiry or a size covers; EntriesApart
+// answers them alone, and UnshownCounts counts them by writer, beside what was refused, so a log that shows nothing
+// never reads as an empty one. They have no effect here: an erasure entry among them erases nothing. A redaction is
+// refused at such a pin whatever the rows say, and a vault is not merged while its source holds one of them.
 //
 //	judged/<log_id>  for each writer with an entry apart: the head read, {seq, leaf}, the span of seqs up to it that
 //	                 holds every entry this device did not judge, and how far up judged entries vouched for them. Sealed
@@ -46,7 +47,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"iter"
 	"maps"
 	"slices"
 )
@@ -189,17 +189,57 @@ func (self *RecordReader) EntriesApart(logId Id) []*RecordReadEntry {
 	return entries
 }
 
-// Every entry the log holds, those apart last, for what an erasure, a coverage or a body fetch does to each.
-func (self *recordReadLog) heldWithLock() iter.Seq[*RecordReadEntry] {
-	return func(yield func(entry *RecordReadEntry) bool) {
-		for _, entries := range [][]*RecordReadEntry{self.ordered, self.apart} {
-			for _, entry := range entries {
-				if !yield(entry) {
-					return
-				}
-			}
+// Every entry the log holds in read order, those apart in their places: what a person is shown, each with its Right, and
+// what an erasure, an expiry, a coverage or a size of the log covers. What starts or allows something reads ordered.
+func (self *recordReadLog) shownWithLock() []*RecordReadEntry {
+	if self.withApart == nil {
+		return self.ordered
+	}
+	return self.withApart
+}
+
+// Takes in an entry as read, in its place by its Right.
+func (self *recordReadLog) addWithLock(entry *RecordReadEntry) {
+	if entry.Right != RecordEntryRightJudged {
+		if self.withApart == nil {
+			// never nil, also where nothing was read before it
+			self.withApart = append([]*RecordReadEntry{}, self.ordered...)
+		}
+		self.apart = append(self.apart, entry)
+	} else {
+		self.ordered = append(self.ordered, entry)
+	}
+	if self.withApart != nil {
+		self.withApart = append(self.withApart, entry)
+	}
+}
+
+// Entry among all the log holds, for an erasure of one that is apart.
+func (self *RecordReader) shownEntry(logId Id, entryId Id) (*RecordReadEntry, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return nil, false
+	}
+	return recordEntryAmong(log.shownWithLock(), entryId)
+}
+
+// The entries of kinds among all the log holds, each a copy.
+func (self *RecordReader) shownEntriesOfKinds(logId Id, kinds ...RecordKind) []*RecordReadEntry {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return nil
+	}
+	entries := []*RecordReadEntry{}
+	for _, entry := range log.shownWithLock() {
+		if entry.matchesKind(kinds) {
+			entries = append(entries, entry.clone())
 		}
 	}
+	return entries
 }
 
 // Counts a copy of an entry apart that is judged where it lies: settleApart then takes the entry in.
