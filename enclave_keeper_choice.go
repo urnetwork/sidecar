@@ -72,7 +72,7 @@ const (
 	enclaveKeeperNoAdmin       = "The network's indexer needs an Owner's or an Admin's device as its keeper. Choose one of those."
 	enclaveKeeperNoSigner      = "The device may not admit a machine: it is read-only, paired or not approved yet. Approve it, or choose another."
 	enclaveKeeperUnread        = "Whether the device is always on can't be read now. Try again once this one is connected."
-	enclaveKeeperHereNotOn     = "This device's daemon stops when nobody uses it. On a computer, run `ur install-daemon`, then choose it again."
+	enclaveKeeperHereNotOn     = "Nothing keeps this device's daemon running. On a computer, run `ur install-daemon`, then choose it again."
 	enclaveKeeperThereNotOn    = "Nothing here shows that the device is always on. On that computer, run `ur install-daemon` and then this command, or make it an indexer with `ur indexer add`."
 )
 
