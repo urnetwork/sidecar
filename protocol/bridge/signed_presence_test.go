@@ -921,7 +921,7 @@ func testCertificateOrigin(t testing.TB, fingerprint string) string {
 	return "android:apk-key-hash:" + base64.RawURLEncoding.EncodeToString(hash)
 }
 
-// The release table is https://ur.io and the five certificates' origins, and nothing else: no debug certificate's, no
+// The release table is the web origin and the five certificates' origins, and nothing else: no debug certificate's, no
 // upload key's and no spelling near a listed one.
 func TestReleaseOriginsAreTheReleaseCertificates(t *testing.T) {
 	want := []string{}
@@ -931,7 +931,10 @@ func TestReleaseOriginsAreTheReleaseCertificates(t *testing.T) {
 	if !slices.Equal(WebAuthnAndroidOrigins(), want) {
 		t.Errorf("Android origins: %q, want %q", WebAuthnAndroidOrigins(), want)
 	}
-	if !slices.Equal(webAuthnOrigins, append([]string{"https://ur.io"}, want...)) {
+	if webAuthnWebOrigin != "https://"+webAuthnRpId {
+		t.Errorf("the web origin %q is not https on the passkeys' own domain", webAuthnWebOrigin)
+	}
+	if !slices.Equal(webAuthnOrigins, append([]string{webAuthnWebOrigin}, want...)) {
 		t.Errorf("the release table: %q", webAuthnOrigins)
 	}
 	for i, origin := range webAuthnOrigins {
@@ -954,7 +957,7 @@ func TestReleaseOriginsAreTheReleaseCertificates(t *testing.T) {
 			t.Error("Play's upload certificate is listed")
 		}
 	}
-	for _, origin := range append(testFixtureOrigins(t), testDebugBuildOrigin(), "", "android:apk-key-hash:", "http://ur.io") {
+	for _, origin := range append(testFixtureOrigins(t), testDebugBuildOrigin(), "", webAuthnAndroidOriginPrefix, "http://"+webAuthnRpId) {
 		if WebAuthnOriginAllowed(origin) {
 			t.Errorf("%q is allowed", origin)
 		}
@@ -966,11 +969,11 @@ func TestReleaseOriginsRefuseAMistypedCertificate(t *testing.T) {
 	whole := testReleaseCertificates[0]
 	for _, fingerprint := range []string{"", whole[:len(whole)-3], whole + ":00", "ZZ" + whole[2:], strings.ReplaceAll(whole, ":", " ")} {
 		origins := webAuthnOriginsOf([]androidReleaseCertificate{{sha256: fingerprint}})
-		if !slices.Equal(origins, []string{"https://ur.io"}) {
+		if !slices.Equal(origins, []string{webAuthnWebOrigin}) {
 			t.Errorf("%q gives %q", fingerprint, origins)
 		}
 	}
-	if origins := webAuthnOriginsOf(nil); !slices.Equal(origins, []string{"https://ur.io"}) {
+	if origins := webAuthnOriginsOf(nil); !slices.Equal(origins, []string{webAuthnWebOrigin}) {
 		t.Errorf("no certificate gives %q", origins)
 	}
 }
