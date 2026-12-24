@@ -127,7 +127,7 @@ func TestRgEvsJsonHidesNoText(t *testing.T) {
 func TestRgEvsDiagnosticsApartAreCheckedAsText(t *testing.T) {
 	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	world.write(t, "a.txt", "needle\n", false)
-	query := &RgArgs{Args: []string{"-f", "ur://fixture/repo/orchard.txt", "-e", "needle", "ur://fixture/repo/a.txt"}}
+	query := &RgArgs{Args: []string{"needle", "ur://fixture/repo/orchard.txt", "ur://fixture/repo/a.txt"}}
 	joined, err := world.access(false).Search(t.Context(), query)
 	if err != nil || joined.Errors != "" || !strings.Contains(joined.Text, "orchard.txt: No such file") {
 		t.Fatalf("joined %+v, %v", joined, err)
