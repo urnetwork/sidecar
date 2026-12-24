@@ -369,6 +369,39 @@ func TestStorageFollowWritesNothingToAHolderTheRepoHasLeft(t *testing.T) {
 	}
 }
 
+// The hosted evs cannot be asked where a group's repo is, which it said before was not there: nothing of the group goes to the
+// holder on that earlier word, and the hosted gkm's refusal is not taken for one of no right. Where evs refuses to say, the
+// hosted gkm's word stands.
+func TestStorageFollowWritesNoKeysOnTheHostedStoresEarlierWord(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	repoId, groupId := NewId(), NewId()
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleAdmin}})
+	yes, there := true, false
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, groupId, &there, &there)
+	world.left.gkm = storageFollowTestGkm("left", repoId, groupId, &yes, &yes)
+	commit := func() error {
+		return world.keys.CommitEpoch(t.Context(), repoId, groupId, 1, &protocol.GkmEpochRequest{})
+	}
+	if lost, ok := GkmErrorOf(commit()); !ok || string(lost.Winner) != "left's winner" {
+		t.Fatalf("a commit before the repo's move: %v", lost)
+	}
+	world.left.took()
+
+	away := errors.New("the hosted store does not answer")
+	world.serve(repoId, away)
+	if err := commit(); !errors.Is(err, away) || !gkmUnreachable(t.Context(), err) {
+		t.Fatalf("a commit while the hosted store does not say where the repo is: %v", err)
+	}
+	there = true
+	world.serve(repoId, &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE})
+	if lost, ok := GkmErrorOf(commit()); !ok || string(lost.Winner) != "hosted's winner" {
+		t.Fatalf("a commit where the hosted store refuses to say: %v", lost)
+	}
+	if calls := world.left.took(); len(calls) != 0 {
+		t.Fatalf("the old holder took %v on an earlier word", calls)
+	}
+}
+
 // A store that moves up once more, after a move down: evs keeps the first stay's repo as moved, for good, and until its turn
 // comes again the holder reads and writes it. Once the plan names the holder's store again, moved is the way to it.
 func TestStorageFollowReadsWhatMovedDownBeforeAtItsHolder(t *testing.T) {

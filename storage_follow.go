@@ -189,6 +189,13 @@ func storageFollowedKeysRefused(response *http.Response) bool {
 	return response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusForbidden
 }
 
+// Whether err, of an ask whether the hosted evs serves a repo, is that store's own refusal, as to a device with no right to
+// read there, and not one that a later ask may not meet.
+func storageFollowedAnswered(err error) bool {
+	refusal, ok := EvsErrorOf(err)
+	return ok && !refusal.RefusesNothing() && !refusal.OutcomeUnknown || sidecarServiceTokenRefusalOf(err).final
+}
+
 // See the file header's keys row.
 func (self *storageFollowTransport) keysRoundTrip(sidecar *Sidecar, store StorageStoreRef, repoId Id, request *http.Request) (*http.Response, error) {
 	follow := sidecar.storageFollow()
@@ -204,9 +211,14 @@ func (self *storageFollowTransport) keysRoundTrip(sidecar *Sidecar, store Storag
 		return self.hosted.RoundTrip(request)
 	case err == nil:
 		follow.setBehind(store, key, true)
+	case follow.asksFirst(store, key) && !storageFollowedAnswered(err):
+		// evs said so before and cannot be asked now. The repo may have come since, so nothing is written to its keys at the
+		// holder, and the hosted gkm's refusal would read as one of no right
+		return nil, err
+	default:
+		follow.setBehind(store, key, false)
 	}
-	// evs does not say, as to a device that only deposits in the repo: the hosted gkm's word that the repo is not there
-	// holds, unless evs said so before
+	// evs does not say, as to a device that only deposits in the repo: the hosted gkm's word that the repo is not there holds
 	var refused *http.Response
 	if !follow.asksFirst(store, key) {
 		response, err := self.hosted.RoundTrip(request)
