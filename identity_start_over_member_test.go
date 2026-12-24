@@ -156,7 +156,8 @@ func TestStartOverStoppedAtAnyStepStaysItsPersons(t *testing.T) {
 		{name: "the new device's keychain", oldPath: retainedPath, keychain: true, status: startOverTestWaiting},
 		{name: "the new device recorded", recorded: newSidecarId, oldPath: retainedPath, keychain: true, status: atStatus(SidecarStateOffline, 1)},
 	} {
-		t.Run(step.name, func(t *testing.T) {
+		t.Log(step.name)
+		func() {
 			i := slices.IndexFunc(images, func(image startOverTestImage) bool {
 				document, err := decodeStateDocument(image[stateJsonPath])
 				if err != nil {
@@ -205,7 +206,7 @@ func TestStartOverStoppedAtAnyStepStaysItsPersons(t *testing.T) {
 				t.Fatal("the old device came back")
 			}
 			stopped.requireRemoved(t)
-		})
+		}()
 	}
 }
 
@@ -225,7 +226,8 @@ func TestStartOverOfAnUnnamedSidecarNeedsItsOwnClient(t *testing.T) {
 		"its own client, of nobody":         {recorded: SidecarNetworkRecord{Child: true, ParentClientId: parentClientId}, signIn: SidecarSignIn{ClientId: parentClientId}},
 		"its own client, of another member": {recorded: SidecarNetworkRecord{Child: true, ParentClientId: parentClientId, MemberId: other}, signIn: SidecarSignIn{MemberId: member, ClientId: parentClientId}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world := newStartOverTestWorld(t)
 			world = world.editDocument(t, func(document *sidecarStateDocument) {
 				record := &document.NetworkRecords[slices.IndexFunc(document.NetworkRecords, func(record SidecarNetworkRecord) bool {
@@ -255,7 +257,7 @@ func TestStartOverOfAnUnnamedSidecarNeedsItsOwnClient(t *testing.T) {
 				t.Fatalf("the new device: %+v", enrollment)
 			}
 			world.requireRemoved(t)
-		})
+		}()
 	}
 }
 
@@ -380,7 +382,8 @@ func (self *twoSidecarsTestWorld) requireWaitingOrEnrolled(t *testing.T) (waitin
 
 // Two Sidecars share the store, and one starts the network over while the other enrolls.
 func TestTwoSidecarsStartOverAndEnroll(t *testing.T) {
-	t.Run("an enrollment at each step of the start over", func(t *testing.T) {
+	t.Log("an enrollment at each step of the start over")
+	func() {
 		two := newTwoSidecarsTestWorld(t)
 		steps := 0
 		two.backend.afterStep = func() {
@@ -399,9 +402,10 @@ func TestTwoSidecarsStartOverAndEnroll(t *testing.T) {
 		if two.requireWaitingOrEnrolled(t) {
 			t.Fatal("the network still waits")
 		}
-	})
+	}()
 
-	t.Run("a start over in the middle of the enrollment", func(t *testing.T) {
+	t.Log("a start over in the middle of the enrollment")
+	func() {
 		two := newTwoSidecarsTestWorld(t)
 		two.confirm(t)
 		err := two.enrollOther(t, func() {
@@ -412,9 +416,10 @@ func TestTwoSidecarsStartOverAndEnroll(t *testing.T) {
 		if err != nil || two.requireWaitingOrEnrolled(t) {
 			t.Fatalf("the enrollment: %v", err)
 		}
-	})
+	}()
 
-	t.Run("a start over by one that has not seen the new device", func(t *testing.T) {
+	t.Log("a start over by one that has not seen the new device")
+	func() {
 		two := newTwoSidecarsTestWorld(t)
 		two.confirm(t)
 		if err := two.enroll(); err != nil {
@@ -424,9 +429,10 @@ func TestTwoSidecarsStartOverAndEnroll(t *testing.T) {
 		if two.requireWaitingOrEnrolled(t) {
 			t.Fatal("the new device was started over")
 		}
-	})
+	}()
 
-	t.Run("two enrollments after it", func(t *testing.T) {
+	t.Log("two enrollments after it")
+	func() {
 		two := newTwoSidecarsTestWorld(t)
 		two.confirm(t)
 		first := Id{}
@@ -441,9 +447,10 @@ func TestTwoSidecarsStartOverAndEnroll(t *testing.T) {
 		if stands := two.instance.Networks()[1].SidecarId; stands != first || two.requireWaitingOrEnrolled(t) {
 			t.Fatal("the second enrollment took the first one's place")
 		}
-	})
+	}()
 
-	t.Run("both at once", func(t *testing.T) {
+	t.Log("both at once")
+	func() {
 		for range 8 {
 			two := newTwoSidecarsTestWorld(t)
 			begin, startedOver := make(chan struct{}), make(chan error, 1)
@@ -466,7 +473,7 @@ func TestTwoSidecarsStartOverAndEnroll(t *testing.T) {
 				two.requireMintedRemoved(t)
 			}
 		}
-	})
+	}()
 }
 
 // A receipt with no replacement stands beside a record only for that record's own device.
