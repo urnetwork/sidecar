@@ -103,6 +103,8 @@ type gitHostSetupArgs struct {
 	Log Logger
 	// Asks the keeper for a sync soon; nil for none.
 	Poke func()
+	// The names of the network's devices, as far as this one knows them; nil knows none.
+	Names func() map[Id]string
 	// Nil reads crypto/rand.
 	Random io.Reader
 }
@@ -120,6 +122,7 @@ type GitHostSetup struct {
 	clock      Clock
 	log        Logger
 	poke       func()
+	names      func() map[Id]string
 	random     io.Reader
 
 	// one change at a time on this device, held across its I/O
@@ -140,7 +143,7 @@ func newGitHostSetup(args *gitHostSetupArgs) (*GitHostSetup, error) {
 	}
 	setup := &GitHostSetup{
 		sealer: gitHostKeySealer(args.Sealer), repos: args.Repos, settings: args.Settings, hosts: args.Hosts, allowed: args.Allowed, dial: args.Dial, dialOwn: args.DialOwn, ownAllowed: args.OwnAllowed,
-		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, random: args.Random, opened: map[*gitHostKeyOpened]bool{},
+		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, names: args.Names, random: args.Random, opened: map[*gitHostKeyOpened]bool{},
 	}
 	if setup.settings == nil {
 		setup.settings = DefaultGitHostSettings()
@@ -162,6 +165,9 @@ func newGitHostSetup(args *gitHostSetupArgs) (*GitHostSetup, error) {
 	}
 	if setup.poke == nil {
 		setup.poke = func() {}
+	}
+	if setup.names == nil {
+		setup.names = func() map[Id]string { return nil }
 	}
 	if setup.random == nil {
 		setup.random = cryptorand.Reader
@@ -527,8 +533,8 @@ func (self *GitHostSetup) person(ctx context.Context, mainRepoId Id, memberId Id
 
 // A person as their commits name them.
 type GitPerson struct {
-	Name  string
-	Email string
+	Name  string `json:"name"`
+	Email string `json:"email"`
 }
 
 // Whether git and a page can hold the person's name and email.
@@ -603,24 +609,31 @@ func (self *GitHostSetup) Ready(ctx context.Context, address *GitHostAddress) er
 	if err != nil {
 		return err
 	}
-	if gitHostNamed(self.hosts, address.Host) == nil {
-		if len(access.pins(address.HostName())) == 0 {
-			return ErrGitHostKeyUnknown
-		}
-		if gitHostOwnPort(address.Port) {
-			if !access.ownConnection(address.HostName()) {
-				return ErrGitHostPort
-			}
-			if err := self.ownAllowed(); err != nil {
-				return err
-			}
-		}
+	if err := self.hostReady(access, address); err != nil {
+		return err
 	}
 	if access.Repository(address.Name()) != nil {
 		return nil
 	}
 	_, err = self.keyFor(ctx, address)
 	return err
+}
+
+// Whether the address's host is known and its port has a way to it.
+func (self *GitHostSetup) hostReady(access *GitHostAccess, address *GitHostAddress) error {
+	if gitHostNamed(self.hosts, address.Host) != nil {
+		return nil
+	}
+	if len(access.pins(address.HostName())) == 0 {
+		return ErrGitHostKeyUnknown
+	}
+	if !gitHostOwnPort(address.Port) {
+		return nil
+	}
+	if !access.ownConnection(address.HostName()) {
+		return ErrGitHostPort
+	}
+	return self.ownAllowed()
 }
 
 // The key a newly allowed repository opens with: the one its host's other repositories use, else the only one.
