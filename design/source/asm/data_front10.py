@@ -3752,7 +3752,7 @@ STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with ow
 
 
 # Preserve the designer's allocation through 934 and the reserved interval above 822.
-INDEX_INTRO += ' Decisions 935 to 1124 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
+INDEX_INTRO += ' Decisions 935 to 1128 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
 for _i, (_n, _question, _answer) in enumerate(INDEX):
     if _n == 57:
         INDEX[_i] = (_n, _question, "Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help.")
@@ -3934,11 +3934,18 @@ INDEX += [
     (1122, 'What does a phone say of moving its storage, and of its backup?', 'That it cannot move its storage yet, with no Move button; and nothing of a backup until its app has one and the system has confirmed it.'),
     (1123, "Which price does an app show for a Team's seats?", "The store's own. Until the store has the product: Coming soon, with no price and no button."),
     (1124, 'Can a person refuse a device that waits for approval?', 'Not yet. The request has Approve alone and says that a device nobody approves gets no access.'),
+    (1125, 'How does a device judge a record entry whose pin is older than the states it holds?', 'Its right is read from the rows held now. Where it has ended since, or is not known, the entry counts if a standing device took it in or vouches for it, or this device judged it before. Else it shows as “not checked”: it may stop something, never start it. Taken as recommended; not built.'),
+    (1126, "Who lets a Team member's first device in?", "Only the device that wrote the invite, which alone can check the invite's proof. If it is lost, the person is invited again. Taken as recommended; not built."),
+    (1127, "How many changes of a Team's admins can wait at once?", 'One in our apps. It can be withdrawn, ends after 3 days, and a newer one replaces it. The apps never ask for more admins than all but one. Taken as recommended; not built.'),
+    (1128, "Who confirms a public name's routes and invited accounts?", 'Whoever may change the access policy, so not an IT admin. Taken as recommended; built in the core.'),
 ]
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
 _i = [r[0] for r in INDEX].index(816)
 INDEX[_i] = (816, INDEX[_i][1], INDEX[_i][2] + ' Amended by @@OD:1122@@: a phone says nothing of a backup until its app has one.')
+for _n in (706, 712):
+    _i = [r[0] for r in INDEX].index(_n)
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + ' Extended by @@OD:1125@@ to record entries.')
 DATES.update({
     935: '2026-12-01',
     936: '2026-12-03',
@@ -3979,7 +3986,7 @@ DATES.update({
     1099: '2026-12-23',
     1100: '2026-12-23',
     1101: '2026-12-23',
-    **{_n: '2026-12-23' for _n in range(1120, 1125)},
+    **{_n: '2026-12-23' for _n in range(1120, 1129)},
 })
 DECISION_SOURCES = {
     **{_n: 'DESIGN-COMPUTE.md' for _n in range(935, 1024)},

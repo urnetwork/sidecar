@@ -121,13 +121,17 @@ func (self *harnessEventJournal) read(after uint64, eventCount int, byteCount in
 	return harnessEventJournalEncode(reads), next, gap
 }
 
+// The seq before the oldest event kept, from which on nothing is missing.
+func (self *harnessEventJournal) oldestAfter() uint64 {
+	if len(self.events) == 0 {
+		return max(self.base, self.seq)
+	}
+	return max(self.base, self.events[0].first-1)
+}
+
 // Read's work under the owner's lock: joined text is copied and not yet encoded, so the lock is held no longer than that.
 func (self *harnessEventJournal) collect(after uint64, eventCount int, byteCount int) (reads []harnessEventJournalRead, next uint64, gap bool) {
-	retainedAfter := self.seq
-	if len(self.events) > 0 {
-		retainedAfter = self.events[0].first - 1
-	}
-	gap = after < max(self.base, retainedAfter)
+	gap = after < self.oldestAfter()
 	next = after
 	total := 0
 	start := sort.Search(len(self.events), func(i int) bool { return after < self.events[i].seq })

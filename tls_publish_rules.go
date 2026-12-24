@@ -18,11 +18,11 @@
 //	         publishes, the grant's open_routes read from the routes given, or from the endpoint's table where the call
 //	         names none, and false under an audience that signs no visitor in
 //
-// A device that is no config writer saves nothing and answers not_config_writer, which is no error: a publish goes on,
-// an admin's device sets the rules, and until then the front serves every route required, since a grant whose
-// open_routes its table does not back opens nothing (tls_audience.go). The answers carry names, routes and invites,
-// never a token, a grant's bytes or a key, and nothing here logs an email, an invite's hash or an address (I-7, I-13).
-// Safe for concurrent use.
+// A device that is no config writer, or an IT admin's, whose role does not change the policy (§7.5), saves nothing and
+// answers not_config_writer, which is no error: a publish goes on, an admin's device sets the rules, and until then the
+// front serves every route required, since a grant whose open_routes its table does not back opens nothing
+// (tls_audience.go). The answers carry names, routes and invites, never a token, a grant's bytes or a key, and nothing
+// here logs an email, an invite's hash or an address (I-7, I-13). Safe for concurrent use.
 
 package sidecar
 
@@ -97,8 +97,8 @@ type TlsSignInEndpoint struct {
 
 // The network's sign-in state as this device reads it (TlsSignInState).
 type TlsSignInState struct {
-	// This device is a config writer at the newest verified state, so it may set routes and invites (BR5's
-	// may_edit_rules). A save may still answer not_config_writer, where the config repo's host takes no signed
+	// This device may save the policy at the newest verified state (CheckAclPolicyWriter), so it may set routes and
+	// invites (BR5's may_edit_rules). A save may still answer not_config_writer, where the config repo's host takes no signed
 	// exact-head commit.
 	MayEditRules bool `json:"may_edit_rules"`
 	// In (host, port) order.
@@ -508,8 +508,9 @@ func (self *sidecarTlsSignInBackend) publishes() []*TlsPublishResult {
 	return self.sidecar.TlsPublishes()
 }
 
-// See tlsSignInBackend: a confirmed writer runs for the network, and the newest verified state names this device a
-// config writer (CheckConfigHeadWriter), what a save checks before it plans.
+// See tlsSignInBackend: a confirmed writer runs for the network, and at the newest verified state this device may save the
+// policy, whose tls block holds the routes and invites (CheckAclPolicyWriter), what a save checks before it plans. An
+// Owner, an Admin and a Network admin set both; an IT admin reads them.
 func (self *sidecarTlsSignInBackend) mayEditRules() bool {
 	authority, ok := self.sidecar.authority().(*ConfigAuthority)
 	if !ok {
@@ -520,7 +521,7 @@ func (self *sidecarTlsSignInBackend) mayEditRules() bool {
 	if writer == nil || state == nil {
 		return false
 	}
-	return CheckConfigHeadWriter(state, writer.args.SidecarId) == nil
+	return CheckAclPolicyWriter(state, writer.args.SidecarId) == nil
 }
 
 // See tlsSignInBackend: Sidecar.SaveTlsBlock's save, in the network named alone where one is.

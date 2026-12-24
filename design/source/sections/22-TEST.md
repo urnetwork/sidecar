@@ -3638,11 +3638,12 @@ FS-141 §18    the migration bar, the sync status and the wizard (owner decision
               holder reachability and pending migration bytes equal the oracle's, and ur
               storage status prints the same; the storage screen names the holder, says "Your
               data lives on your devices, and in your phone's encrypted backup with Apple or
-              Google if backup is on." (owner decision 816's answer 16), its second half only on a
-              phone whose backup holds the island (owner decision 1122), offers the export and
-              says what Pro keeps, in DESIGN-UI.md's words; the CLI at M2, its network-store
-              cases and the sync status at M5, desktop, iOS, Android and the extension's
-              native companion at M8, and ur.io's page Worker from M13a, when it holds a store
+              Google if backup is on." (owner decision 816's answer 16), its second half only
+              on a phone whose backup holds the island (owner decision 1122), offers the
+              export and says what Pro keeps, in DESIGN-UI.md's words; the CLI at M2, its
+              network-store cases and the sync status at M5, desktop, iOS, Android and the
+              extension's native companion at M8, and ur.io's page Worker from M13a, when it
+              holds a store
 FS-142 §7,11  an indexer enclave as the store indexer (owner decision 816's answers 11 and 12; FI-10,31,   T2+T3  M8-out;
               DESIGN-COMPUTE.md's D-ENC-19 and EPC-10), against a fake provider adapter whose  32,33              others at
               volume outlives incarnations, from M8 on the customer's cloud, whose persistent                     their gates

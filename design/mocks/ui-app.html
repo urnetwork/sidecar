@@ -3130,7 +3130,7 @@ FAIL  3 of 20 runs</pre></div>
   </div>
   <i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">BR4</span>A blocked endpoint</b>Why this phone can't reach it, which roles it holds and what they reach, and the one rule that would open it, with who else it would open it to. An admin adds the rule here; anyone else sees Request access instead, which an admin approves.<span class="src">COMPUTE §26.10 (each entry's badge names the rule that would open it) · DESIGN §8.5 (requests), §8.6</span></figcaption>
+<figcaption><b><span class="id">BR4</span>A blocked endpoint</b>Why this phone can't reach it, which roles it holds and what they reach, and the one rule that would open it, with who else it would open it to. Someone who may edit access rules adds the rule here; anyone else sees Request access instead, which names who decides: in a new Team, the device's owner.<span class="src">COMPUTE §26.10 (each entry's badge names the rule that would open it) · DESIGN §8.5 (requests), §8.6</span></figcaption>
 </figure>
 
 </div>
@@ -9841,7 +9841,7 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T48 · CO-113 · COMPUTE §§4.3.1 and 6.6.1</small><strong id="seller-pick-title">Any verified seller</strong>A setting of one model, on its own page and not in the picker (D-UI-35). Start this choice off. It applies only when multiple sellers are independently verified and allowed by the policy for the chosen model.</figcaption>
+<figcaption><small>T48 · CO-113 · COMPUTE §§4.3.1 and 6.6.1</small><strong id="seller-pick-title">Any verified seller</strong>A setting of one model, on its own page and not in the picker (D-UI-35). Start this choice off. It applies only when multiple sellers are independently verified and allowed by the policy for the chosen model. The price line shows only where a run could change its seller now.</figcaption>
 </figure>
 <figure class="ex-sheet" id="seller-badge" aria-labelledby="seller-badge-title">
 <div class="ex-art">
@@ -10415,7 +10415,7 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <p>Set aside from your balance for this enclave alone. If it stops early, the rest comes back.</p>
 </div>
 <div class="ex-row"><span>Approval includes<small>Selected region and machine</small></span><b>Reserve $4.32</b></div>
-<div class="ex-ops"><span class="ex-main">Start and approve</span><span>Cancel</span></div>
+<div class="ex-ops"><span class="ex-main">Start and set aside $4.32</span><span>Cancel</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
@@ -10520,17 +10520,17 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
 <div class="ex-view">
 <h3>Compute balance</h3>
-<h4>8.16 credits available</h4>
+<h4>$8.16 available</h4>
 <small>Credits expire Dec 16, 2027</small>
 <div class="ex-row"><span>Compute Pro<small>15 compute credits each month · renews Jan 14</small></span><b>Change</b></div>
 <div class="ex-row"><span>Reserved for mail-indexer<small>Until Jan 14</small></span><b>$4.32</b></div>
-<div class="ex-row"><span>Reserved for storage retention<small>For retained hosted data</small></span><b>4.93 credits</b></div>
+<div class="ex-row"><span>Reserved for storage retention<small>Stored files can stay for up to 30 days after you delete them or your balance runs out. That cost is set aside now, and comes back as you store less.</small></span><b>$4.93</b></div>
 <div class="ex-row"><span>Adding $5 as you use it<small>$35 of $200 this month</small></span><b>Manage</b></div>
 <div class="ex-ops"><a href="#plans-card">Add credits</a><span>Redeem code</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T7 · UI-54 · CO-118 · COMPUTE §48</small><strong id="plans-balance-title">Plan, reserves and top-ups</strong>Separate each reserve from available credits and the pay-as-you-go cap. The web management link appears only on an eligible device.</figcaption>
+<figcaption><small>T7 · UI-54 · CO-118 · COMPUTE §48</small><strong id="plans-balance-title">Plan, reserves and top-ups</strong>Separate each reserve from the balance available and the pay-as-you-go cap. Every amount here is in dollars (D-UI-61). The web management link appears only on an eligible device.</figcaption>
 </figure>
 <figure class="ex-sheet" id="plans-burner" aria-labelledby="plans-burner-title">
 <div class="ex-art">
@@ -15531,7 +15531,7 @@ Tagged · CI · waiting</pre>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-27</span><span class="qt">A device with several roles: which range gives its address?</span></div><div class="qa"><b>Decided, as recommended:</b> Its first role's. Changing the first role moves the device to an address in the new range; its private name stays, and the old address is held 30 days (DESIGN §17.4's tombstone). What the device may reach is the union of all its roles' rules.</div><div class="qr">TM3, BR1, BR2</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-28</span><span class="qt">How big is each range, and where does it come from?</span></div><div class="qa"><b>Decided, as recommended:</b> Carved from the block's lower /17, DESIGN's host half, outside <span class="mono">&lt;block&gt;.0.0/24</span>, which stays with the services; a /24 by default, an admin choosing up to a /20. A full range holds new devices for that role until an admin grows it. This replaces DESIGN's random host address (§17.4).</div><div class="qr">TM5, TM6</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-29</span><span class="qt">Bridge and DESIGN-COMPUTE's Listeners section?</span></div><div class="qa"><b>Decided, as recommended:</b> Bridge takes the Listeners section's place under Account (COMPUTE §15.4, §26.10) and adds addresses, roles, public TLS names, subnet routes and shared LAN devices. Listeners' rules carry over unchanged: the publishing acknowledgment, Label, Hide and each entry's badge.</div><div class="qr">BR1-BR4</div></div>
-  <div class="qc done"><div class="qh"><span class="qid">Q-UI-30</span><span class="qt">Who can open a blocked endpoint from Bridge?</span></div><div class="qa"><b>Decided, as recommended:</b> People whose role may edit access rules (Owners, Admins, Network admins, and any role given that right) add the rule in place, signed by their device; everyone else gets Request access, which an admin approves (DESIGN §8.5's requests).</div><div class="qr">BR4</div></div>
+  <div class="qc done"><div class="qh"><span class="qid">Q-UI-30</span><span class="qt">Who can open a blocked endpoint from Bridge?</span></div><div class="qa"><b>Decided, as recommended:</b> People whose role may edit access rules (Owners, Admins, Network admins, and any role given that right) add the rule in place, signed by their device; everyone else asks with Request access. Whoever the Team's access rules name for that endpoint decides, and the page names them before the person asks: in a new Team, the owner of the device, or a tagged device's sponsor. The access lasts 1 hour unless the person asks for longer, up to the rule's limit, 30 days in a new Team (DESIGN §8.5's requests, §8.6). Corrected 2026-12-23: this said that an admin approves.</div><div class="qr">BR4</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-31</span><span class="qt">Team and Bridge in a personal network?</span></div><div class="qa"><b>Decided:</b> Team offers "Create a team", which upgrades the network to the Team plan (UI-14); Bridge lists the person's own devices and their endpoints, without roles.</div><div class="qr">A1, A3</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-32</span><span class="qt">Does every agent get its own IP?</span></div><div class="qa"><b>Decided, as recommended:</b> No. An agent is reached at its harness's address unless it runs as its own sidecar, under its own OS user, container or VM (DESIGN §17.4's binding); the agent's card shows whichever applies and says which. Its email address is its own in every case (DESIGN §15.8).</div><div class="qr">T8</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-33</span><span class="qt">After a category's address is rotated (UI-6), what happens to the old one?</span></div><div class="qa"><b>Decided, as recommended:</b> It keeps receiving into the category's inbox for 30 days while sites are updated, then is burned; "Stops now" burns it at once. Its mail stays either way, and the old address goes into the notes with the date.</div><div class="qr">B6, B13, B14</div></div>

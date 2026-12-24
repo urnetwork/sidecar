@@ -5,14 +5,15 @@
 // device client D, POST /network/auth-client {source_client_id: D, admin_refused: true}, and hands the daemon C's jwt
 // alone, so the daemon never holds the device's token:
 //
-//	pair     C's token must name this sidecar's network, or, unenrolled, the one it then enrolls in, and carry both
-//	         marks D-CORE-7 asks of a token the daemon did not mint (owner decision 291; QD-907): strict_exp, which
-//	         confines it to §7.4's allowlist with no admin route, and admin_refused, which api sets from C's owner row
-//	         at mint; one without either is refused before anything is sent. Then, in Enroll's order and failing closed
-//	         (D-CORE-7): a new ClientKey, the identity key and sidecar_id kept or, unenrolled, new; POST /sidecar/bind
-//	         at generation n+1 on C; the keychain, and last sidecar.json's record marked a child; then the previous
-//	         client goes with its own token, a top-level one or an earlier child alike. The SidecarAdmit stands, since
-//	         it names the sidecar_id, and so does every grant (D-CORE-5)
+//	pair     C's token must name this sidecar's network and its member (identity_member.go) or, unenrolled, the
+//	         network it then enrolls in, and carry both marks D-CORE-7 asks of a token the daemon did not mint (owner
+//	         decision 291; QD-907): strict_exp, which confines it to §7.4's allowlist with no admin route, and
+//	         admin_refused, which api sets from C's owner row at mint; one without either is refused before anything
+//	         is sent. Then, in Enroll's order and failing closed (D-CORE-7): a new ClientKey, the identity key and
+//	         sidecar_id kept or, unenrolled, new; POST /sidecar/bind at generation n+1 on C; the keychain, and last
+//	         sidecar.json's record marked a child; then the previous client goes with its own token, a top-level one or
+//	         an earlier child alike. The SidecarAdmit stands, since it names the sidecar_id, and so does every grant
+//	         (D-CORE-5)
 //	lost     D removed or reaped ends C: a confirmed rejection of the paired generation reads parent_lost by the child
 //	         mark (plan-CORE-parent-lost-signal; sidecarTokenManager.refusedReason), and Unenrolled keeps identity and
 //	         admission until ur login or a re-pair binds the next generation
@@ -140,8 +141,13 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	if knownNetworkId != nil && *knownNetworkId != networkId {
 		return 0, fmt.Errorf("%w: the device is another network's than this sidecar's", ErrSidecarPairToken)
 	}
-	// Bind verifies the child token. The token carries no authenticated immediate parent.
 	source := sidecarBindingSource{operation: bindingPair}
+	if knownNetworkId != nil {
+		if err := self.checkSameMember(networkId, childJwt, source.operation); err != nil {
+			return 0, err
+		}
+	}
+	// Bind verifies the child token. The token carries no authenticated immediate parent.
 	if bound, err := self.resumeBinding(ctx, knownNetworkId, false, source, &clientId); err != nil {
 		return 0, err
 	} else if bound != nil && bound.ClientId == clientId {
