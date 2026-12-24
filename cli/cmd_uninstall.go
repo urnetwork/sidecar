@@ -51,6 +51,13 @@ func runUrUninstallGateway(ctx context.Context, cli *urCli, options docopt.Opts)
 	if err != nil {
 		return err
 	}
+	unfinished, _, err := urUnfinishedInstalls(cli, stateDirectory, home, "", []string{harness})
+	if err != nil {
+		return err
+	}
+	if 0 < len(unfinished) {
+		return fmt.Errorf("nothing changed. %s stopped before its end: %s puts it back", unfinished[0].name(), unfinished[0].command(cli))
+	}
 	plan, err := mcp.PlanHarnessGatewayUninstall(&mcp.HarnessGatewayUninstallArgs{
 		Harness:        harness,
 		Home:           home,

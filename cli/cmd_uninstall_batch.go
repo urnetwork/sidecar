@@ -165,6 +165,29 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 			return err
 		}
 	}
+	// what a stopped install left goes back first; what stood before it can then be removed as any other install
+	unfinished, elsewhere, err := urUnfinishedInstalls(cli, state, home, project, urInstallNames(options))
+	if err != nil {
+		return err
+	}
+	cli.printf("%s", elsewhere)
+	if ready, err := urPutBackUnfinished(ctx, cli, unfinished, "Put this back?", yes, true, dry); err != nil || !ready {
+		return err
+	}
+	putBack := map[string]bool{}
+	for _, install := range unfinished {
+		putBack[install.Harness] = true
+	}
+	if 0 < len(putBack) && len(urInstallNames(options)) == 0 {
+		// the list below would say that there is nothing to uninstall
+		seals, _, err := mcp.ReadHarnessSeals(state, cli.ingest.HarnessConfigByteCount)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(seals, func(seal *mcp.HarnessSeal) bool { return seal.ProjectDirectory == project }) {
+			return nil
+		}
+	}
 	rows, err := urUninstallSelect(ctx, cli, options, home, state, project)
 	if err != nil {
 		return err
@@ -188,6 +211,9 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 		plan, err := mcp.PlanHarnessRemoval(&mcp.HarnessUninstallArgs{Harness: row.harness, Instance: cli.instance, Home: home, StateDirectory: state, UrPath: path, Ingest: cli.ingest}, row.project, earlier[row.project])
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s failed: %w", row.harness, err))
+			continue
+		}
+		if plan == nil && putBack[row.harness] {
 			continue
 		}
 		if plan == nil {

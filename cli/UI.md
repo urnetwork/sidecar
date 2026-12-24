@@ -281,6 +281,15 @@ ur uninstall <harness> --gateway        take out only the local gateway's settin
   (QD-1658).
 - `--project` goes with the plain form alone; docopt refuses it beside `--gateway`. `ur --instance=<i> uninstall`
   takes the instance as `ur install` does.
+- An install that stopped before its end, killed or on a full disk, is put back first. `ur install` writes what each
+  file was before it writes any of them, under `<state>/harness/installs`, 0600 in a 0700 folder, and deletes that once
+  its seal is on disk. `ur uninstall` lists the files, asks `Put this back?`, and makes each as it was, with its mode; a
+  link stays a link. A file changed since stays, and is named. The grant that a stopped `--gateway` install made is
+  revoked; until ur can be reached it stays named. The daemon's unit goes in after the files. With nothing else
+  installed that is all; otherwise the removal goes on.
+- A second `ur install` lists the same and asks `Put this back, then go on with the install?`, whichever harness it is
+  for. Without a terminal it stops, with `--yes` too, and names `ur uninstall <harness> --yes`, which puts it back.
+  Below an agent's program neither command does (decision 1171). `ur doctor` names the files, never what they hold.
 - This release removes a Codex user install whole, one whose first write ur recorded. Another harness, a project
   install, an install made before ur recorded its first writes, and an install that holds the gateway (the refusal
   names `ur uninstall <harness> --gateway` to run first) are refused by name with nothing written, until the

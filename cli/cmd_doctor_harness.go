@@ -147,11 +147,31 @@ func (self *urDoctor) harnesses(ctx context.Context) []urDoctorFinding {
 		}
 	}
 	installed := map[string]bool{}
+	unfinished, err := mcp.UnfinishedHarnessInstalls(self.state, cli.ingest)
+	if err != nil {
+		findings = append(findings, urDoctorFailure("Cannot read the record of a stopped install. "+err.Error()))
+	}
+	stopped := map[[2]string]bool{}
+	for _, one := range unfinished {
+		if one.Running {
+			// its writer is at work: neither stopped nor to be repaired
+			findings = append(findings, urDoctorNote("ur install or ur uninstall is running. Run ur doctor again when it has ended."))
+			break
+		}
+		install := newUrUnfinishedInstall(one, self.env.home)
+		installed[one.Harness] = true
+		stopped[[2]string{one.Harness, one.ProjectDirectory}] = true
+		findings = append(findings, urDoctorFailure(install.finding(cli)))
+	}
 	for _, seal := range seals {
 		if ctx.Err() != nil {
 			break
 		}
 		installed[seal.Harness] = true
+		if stopped[[2]string{seal.Harness, seal.ProjectDirectory}] {
+			// a repair would seal half an install
+			continue
+		}
 		findings = append(findings, self.harness(ctx, seal, required)...)
 	}
 	rows, _ := cli.findHarnesses(self.env.home)
