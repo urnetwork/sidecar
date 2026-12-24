@@ -165,6 +165,9 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
+	if !input.wake {
+		self.keepPins()
+	}
 	if err := self.journalDeadlines(ctx); err != nil {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return

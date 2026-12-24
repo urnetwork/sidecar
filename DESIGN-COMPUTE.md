@@ -13775,7 +13775,10 @@ gate      the first pass is gated on checks the agent can't edit: the tests that
           stood when the run started, whatever the agent has changed since, any tests it adds counting beside
           them and never instead; and the Harness's own outcome checks (§31.7). Agents edit tests despite
           instructions, and read-only tests stop that but not special-casing, which the report check and the
-          mentor look for (ImpossibleBench)
+          mentor look for (ImpossibleBench). The run's sealed journal names those tests by digest from its
+          start, at most 1 MiB of them, and in an enclave the commit that holds the checkout, so a restart of
+          the daemon loses none; a run whose tests can't be read again says so, and no check of it counts as
+          passed
 quality   a deadline always comes with this bar: the checks are never cut to save time, since time pressure
           costs quality assurance first, and pressure did best paired with a quality requirement (Kuutila 2020)
 partial   within the first pass, in a strong harness or where the bench turns step checks on (§42.9), each
