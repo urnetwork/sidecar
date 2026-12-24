@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -72,7 +71,7 @@ type FileFindSettings struct {
 
 // The owner's limits for a new finder.
 func DefaultFileFindSettings() *FileFindSettings {
-	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute, FormerNameCount: 4, ChangedNameCount: 1024, PassNameCount: 16 * 1024, ProgressNameCount: 256, MentionTimeout: 5 * time.Second, HistoryTimeout: 2 * time.Second, HistoryTryCount: 4, HistoryByteCount: 32 * 1024 * 1024}
+	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute, FormerNameCount: 4, ChangedNameCount: 1024, PassNameCount: 4 * 1024, ProgressNameCount: 256, MentionTimeout: 5 * time.Second, HistoryTimeout: 2 * time.Second, HistoryTryCount: 4, HistoryByteCount: 32 * 1024 * 1024}
 }
 
 // A find without words or a pattern, or with an option it does not know.
@@ -586,6 +585,14 @@ type fileFindPass struct {
 	queries  []*fileQuery
 	layout   *fileNamesLayout
 	from, to int
+	// what the first worker to end it found
+	ended atomic.Pointer[fileFindEnd]
+}
+
+// A pass that ended, with an error where the find was given up.
+type fileFindEnd struct {
+	part *fileFindPart
+	err  error
 }
 
 // The day a turn began, as a person says it.
@@ -1044,7 +1051,9 @@ func (self *fileFinder) setQueries(set *fileNameSet) []*fileQuery {
 }
 
 // Passes over every set on as many workers as there are processors, and answers one list. The time follows the
-// matches: a name whose characters cannot make the query costs one comparison.
+// matches: a name whose characters cannot make the query costs one comparison. On a busy device a worker can lose its
+// processor for far longer than a find may take, or not have one yet. So no find waits for a worker: once every pass is
+// taken, the caller itself makes those that have not ended.
 func (self *fileFinder) run(ctx context.Context, sets []*fileNameSet) (*fileFindPart, error) {
 	passes := []*fileFindPass{}
 	for _, set := range sets {
@@ -1059,35 +1068,35 @@ func (self *fileFinder) run(ctx context.Context, sets []*fileNameSet) (*fileFind
 			}
 		}
 	}
-	workers := max(1, min(runtime.GOMAXPROCS(0), len(passes)))
-	parts, failures := make([]*fileFindPart, workers), make([]error, workers)
-	var next atomic.Int64
-	work := func(worker int) {
+	end := func(pass *fileFindPass) error {
 		part := &fileFindPart{}
-		parts[worker] = part
+		err := self.pass(ctx, pass, part)
+		pass.ended.CompareAndSwap(nil, &fileFindEnd{part: part, err: err})
+		return err
+	}
+	var next atomic.Int64
+	work := func() {
 		for {
 			at := int(next.Add(1)) - 1
-			if len(passes) <= at || failures[worker] != nil {
+			if len(passes) <= at || end(passes[at]) != nil {
 				return
 			}
-			failures[worker] = self.pass(ctx, passes[at], part)
 		}
 	}
-	var group sync.WaitGroup
-	for worker := 1; worker < workers; worker++ {
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			work(worker)
-		}()
+	for range min(runtime.GOMAXPROCS(0), len(passes)) - 1 {
+		go work()
 	}
-	work(0)
-	group.Wait()
-	if err := errors.Join(failures...); err != nil {
-		return nil, err
-	}
-	all := parts[0]
-	for _, part := range parts[1:] {
+	work()
+	all := &fileFindPart{}
+	for _, pass := range passes {
+		if pass.ended.Load() == nil {
+			end(pass)
+		}
+		ended := pass.ended.Load()
+		if ended.err != nil {
+			return nil, ended.err
+		}
+		part := ended.part
 		all.count += part.count
 		all.withheld += part.withheld
 		all.hidden += part.hidden
