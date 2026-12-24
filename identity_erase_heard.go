@@ -28,6 +28,26 @@ var (
 	ErrSidecarDeletionNoSignIn = errors.New("this computer has no sign-in to ask the server with whether this network's account was deleted, so nothing was erased")
 )
 
+// The refusals' fixed ids, for a host that words them itself.
+const (
+	SidecarAccountStands         = "account_stands"
+	SidecarDeletionUnheard       = "deletion_unheard"
+	SidecarDeletionWithoutSignIn = "deletion_no_sign_in"
+)
+
+// The fixed id of HearNetworkDeleted's refusal, "" for any other error.
+func SidecarDeletionRefusalReason(err error) string {
+	switch {
+	case errors.Is(err, ErrSidecarAccountStands):
+		return SidecarAccountStands
+	case errors.Is(err, ErrSidecarDeletionUnheard):
+		return SidecarDeletionUnheard
+	case errors.Is(err, ErrSidecarDeletionNoSignIn):
+		return SidecarDeletionWithoutSignIn
+	}
+	return ""
+}
+
 // How long the server's answer is waited for.
 const sidecarDeletionHeardTimeout = 20 * time.Second
 

@@ -120,7 +120,6 @@ func urEraseMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}}
 }
 
-
 // See urEraseTarget. The network's bridge, mail and other work of this daemon end between the mark and the files, so
 // nothing of it writes to what goes.
 func (self *urDaemonNetwork) erase(ctx context.Context, networkId sidecar.Id, deletedNetworkId sidecar.Id, byJwt string, peerPid int) error {
