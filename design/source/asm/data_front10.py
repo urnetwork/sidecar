@@ -3752,7 +3752,7 @@ STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with ow
 
 
 # Preserve the designer's allocation through 934 and the reserved interval above 822.
-INDEX_INTRO += ' Decisions 935 to 1182 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
+INDEX_INTRO += ' Decisions 935 to 1183 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
 for _i, (_n, _question, _answer) in enumerate(INDEX):
     if _n == 57:
         INDEX[_i] = (_n, _question, "Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help.")
@@ -3987,6 +3987,7 @@ INDEX += [
     (1180, "How does a device that was let in, but lacks the vault's key, open the vault?", "With the person's 12 words, at once, without the 72 hours: another device, or the network's own rule, has let it in already. Taken as recommended; not in the code yet."),
     (1181, "When an Owner deletes a Team, what happens to the Team's data on the members' devices?", "The device where it was confirmed erases them, once the server has confirmed. Every other member's device only offers it. Taken as recommended; not in the code yet."),
     (1182, 'What does ur.io/app show in a narrow window?', 'Below 760 px the side menu becomes a rail of icons, 56 px wide, and no page scrolls sideways at 320 px. Taken as recommended; not in the code yet.'),
+    (1183, 'Does ur.io also ask before it saves a mentor, a reviewer or a program?', 'Yes, with the passkey, once for each save. Taking a mentor away, marking a favorite, erasing a program and a save that changes nothing take none. Taken as recommended; not in the code yet.'),
 ]
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
@@ -4036,7 +4037,7 @@ DATES.update({
     1100: '2026-12-23',
     1101: '2026-12-23',
     1102: '2026-12-23',
-    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23', 1145: '2026-12-23', 1146: '2026-12-23', 1147: '2026-12-23', 1148: '2026-12-23', 1149: '2026-12-23', 1150: '2026-12-23', 1151: '2026-12-23', 1152: '2026-12-23', 1153: '2026-12-23', 1154: '2026-12-23', 1155: '2026-12-23', 1156: '2026-12-24', 1157: '2026-12-24', 1158: '2026-12-24', 1159: '2026-12-24', 1160: '2026-12-24', 1161: '2026-12-24', 1162: '2026-12-24', 1163: '2026-12-24', 1164: '2026-12-24', 1165: '2026-12-24', 1166: '2026-12-24', 1167: '2026-12-24', 1168: '2026-12-24', 1169: '2026-12-24', 1170: '2026-12-24', 1171: '2026-12-24', 1172: '2026-12-24', 1173: '2026-12-24', 1174: '2026-12-24', 1175: '2026-12-24', 1176: '2026-12-24', 1177: '2026-12-24', 1178: '2026-12-24', 1179: '2026-12-24', 1180: '2026-12-24', 1181: '2026-12-24', 1182: '2026-12-24',
+    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23', 1145: '2026-12-23', 1146: '2026-12-23', 1147: '2026-12-23', 1148: '2026-12-23', 1149: '2026-12-23', 1150: '2026-12-23', 1151: '2026-12-23', 1152: '2026-12-23', 1153: '2026-12-23', 1154: '2026-12-23', 1155: '2026-12-23', 1156: '2026-12-24', 1157: '2026-12-24', 1158: '2026-12-24', 1159: '2026-12-24', 1160: '2026-12-24', 1161: '2026-12-24', 1162: '2026-12-24', 1163: '2026-12-24', 1164: '2026-12-24', 1165: '2026-12-24', 1166: '2026-12-24', 1167: '2026-12-24', 1168: '2026-12-24', 1169: '2026-12-24', 1170: '2026-12-24', 1171: '2026-12-24', 1172: '2026-12-24', 1173: '2026-12-24', 1174: '2026-12-24', 1175: '2026-12-24', 1176: '2026-12-24', 1177: '2026-12-24', 1178: '2026-12-24', 1179: '2026-12-24', 1180: '2026-12-24', 1181: '2026-12-24', 1182: '2026-12-24', 1183: '2026-12-24',
 })
 DECISION_SOURCES = {
     **{_n: 'DESIGN-COMPUTE.md' for _n in range(935, 1024)},

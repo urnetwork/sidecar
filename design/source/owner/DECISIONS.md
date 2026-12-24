@@ -7635,3 +7635,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - What stands under the menu goes behind one button at the rail's foot, and the beta line folds to its tag. No page scrolls sideways at 320 px.
     - People without Sidecar keep today's menu.
     - Not in the code yet (2026-12-24).
+
+1183. **Does ur.io also ask before it saves a mentor, a reviewer or a program?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, with the person's passkey, once for each save: choosing or changing a mentor or a reviewer, taking a reviewer away, and saving any version of a program, be it its text, agents, models, limits, reviewer or an import.
+    - Taking a mentor away, marking a favorite, erasing a program and a save that changes nothing take none. A schedule keeps the approval it has.
+    - It extends owner decision 1179.
+    - Not in the code yet (2026-12-24): until it is, the page shows the mentor and the reviewer read-only.

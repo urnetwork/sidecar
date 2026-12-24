@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1182 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1183 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -1204,6 +1204,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1180"></a>1180 | 2026-12-24 | How does a device that was let in, but lacks the vault's key, open the vault? | With the person's 12 words, at once, without the 72 hours: another device, or the network's own rule, has let it in already. Taken as recommended; not in the code yet. | §5 |
 | <a id="od-1181"></a>1181 | 2026-12-24 | When an Owner deletes a Team, what happens to the Team's data on the members' devices? | The device where it was confirmed erases them, once the server has confirmed. Every other member's device only offers it. Taken as recommended; not in the code yet. | §11 |
 | <a id="od-1182"></a>1182 | 2026-12-24 | What does ur.io/app show in a narrow window? | Below 760 px the side menu becomes a rail of icons, 56 px wide, and no page scrolls sideways at 320 px. Taken as recommended; not in the code yet. | §18 |
+| <a id="od-1183"></a>1183 | 2026-12-24 | Does ur.io also ask before it saves a mentor, a reviewer or a program? | Yes, with the passkey, once for each save. Taking a mentor away, marking a favorite, erasing a program and a save that changes nothing take none. Taken as recommended; not in the code yet. | §18 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -25786,6 +25787,13 @@ Some limits stay. A phone or a browser holds storage and receives mail only whil
 - *What counts as raising a limit* is judged against the value stored at that moment. A value that can't be read counts as raised.
 - *Without a passkey in that browser* a save that needs one is refused.
 - *The limit, accepted by the lead for this release.* The passkey check binds the person's approval to the vault, the kind of save and the exact content that is saved; it doesn't prove what ur.io's page showed beside the browser's passkey window. The same holds for removing a device from the page, whose approval is bound to the revocation itself.
+
+**Mentors, reviewers and programs, on ur.io ([owner decision 1183](#od-1183); not in the code yet, 2026-12-24).** These saves take the passkey in the same way, once for each save.
+- *Takes it:* choosing or changing a mentor or a reviewer, taking a reviewer away, and saving any version of a program: its text, agents, models, limits, reviewer, or an import.
+- *Takes none:* taking a mentor away, marking a favorite, erasing a program, and a save that changes nothing.
+- *A schedule* keeps the approval it has (DESIGN-COMPUTE.md §29.10).
+- *A save nobody declared.* In a browser the core refuses every save of these files that wasn't declared as one of these.
+- *Until it is built* the page shows the mentor and the reviewer read-only.
 
 **ur.io/app in a narrow window ([owner decision 1182](#od-1182); not in the code yet, 2026-12-24).** Below 760 px, which zooming to 300% or 400% reaches as well, the side menu of the app with five tabs becomes a rail of icons, 56 px wide, each with an accessible name. What stands under the menu goes behind one button at the rail's foot, and the beta line folds to its tag. No page scrolls sideways at 320 px. People without Sidecar keep today's menu.
 

@@ -2013,6 +2013,13 @@ Some limits stay. A phone or a browser holds storage and receives mail only whil
 - *Without a passkey in that browser* a save that needs one is refused.
 - *The limit, accepted by the lead for this release.* The passkey check binds the person's approval to the vault, the kind of save and the exact content that is saved; it doesn't prove what ur.io's page showed beside the browser's passkey window. The same holds for removing a device from the page, whose approval is bound to the revocation itself.
 
+**Mentors, reviewers and programs, on ur.io (owner decision 1183; not in the code yet, 2026-12-24).** These saves take the passkey in the same way, once for each save.
+- *Takes it:* choosing or changing a mentor or a reviewer, taking a reviewer away, and saving any version of a program: its text, agents, models, limits, reviewer, or an import.
+- *Takes none:* taking a mentor away, marking a favorite, erasing a program, and a save that changes nothing.
+- *A schedule* keeps the approval it has (DESIGN-COMPUTE.md §29.10).
+- *A save nobody declared.* In a browser the core refuses every save of these files that wasn't declared as one of these.
+- *Until it is built* the page shows the mentor and the reviewer read-only.
+
 **ur.io/app in a narrow window (owner decision 1182; not in the code yet, 2026-12-24).** Below 760 px, which zooming to 300% or 400% reaches as well, the side menu of the app with five tabs becomes a rail of icons, 56 px wide, each with an accessible name. What stands under the menu goes behind one button at the rail's foot, and the beta line folds to its tag. No page scrolls sideways at 320 px. People without Sidecar keep today's menu.
 
 - **v0, CLI hosts (M1-M4):** §5.17's daemon; 18.8's lease, reap predicate and close capability, with `POST /sidecar/close`, for §7's first ephemeral clients (MG1, M1); 18.7's credential rules, in the desktop app and extension releases, before §7.4's stage 2 (M3); M4's dark seam, posture, zone call and id refusal in `sidecar/device`, with the forwarding leg's file and descriptor rule; 18.9's host list with C8 (M4); `make size` from M4, at the budget owner decision 491 set.
