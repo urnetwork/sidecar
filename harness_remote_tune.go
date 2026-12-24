@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
-// A person tunes a model on another computer of theirs (DESIGN-THIRD-PASS.md, 55.10): over the management link they
+// A person tunes a model on another computer of theirs (DESIGN-COMPUTE.md, 55.16): over the management link they
 // open to it, its tuning (package tuning) answers their other devices what it answers them there. That computer keeps
 // every key, counts what it spends and holds to its own limit. An agent, a program and another member have no part in it.
 package sidecar

@@ -2,7 +2,7 @@
 
 package tuning
 
-// remote.go -- this computer's tuning for the person at another device of theirs (55.10). What they saw there and said
+// remote.go -- this computer's tuning for the person at another device of theirs (DESIGN-COMPUTE.md, 55.16). What they saw there and said
 // yes to comes along with every start: a start or a go that could cost more than that is refused, and its limit is never
 // above what this computer itself expects at most. Sending a result and removing one stay here.
 
