@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -117,7 +118,7 @@ func (self *Tuner) sentSubject(ctx context.Context, subject *Subject, withName b
 	case listed != "":
 		sent.Model = listed
 		return &sent, "", nil
-	case !claimTextPattern.MatchString(name) || strings.Contains(name, "://"):
+	case !claimTextPattern().MatchString(name) || strings.Contains(name, "://"):
 		// more than a name, such as an address
 		return &sent, "", nil
 	case withName:
@@ -177,12 +178,14 @@ func (self *Tuner) File(ctx context.Context, id sidecar.Id, withName bool) (*Fil
 	if _, err := CheckClaim(ctx, data, self.args.Tasks, self.settings); err != nil {
 		return nil, err
 	}
-	name := "tuning-" + claimNamePattern.ReplaceAllString(subject.Model, "-") + "-" + record.LastDay + ".json"
+	name := "tuning-" + claimNamePattern().ReplaceAllString(subject.Model, "-") + "-" + record.LastDay + ".json"
 	return &File{Name: name, Data: data, Claim: claim, OwnName: ownName}, nil
 }
 
 // What a file's name keeps of a model's.
-var claimNamePattern = regexp.MustCompile(`[^a-zA-Z0-9.-]+`)
+var claimNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`[^a-zA-Z0-9.-]+`)
+})
 
 // The file's text: the head indented, then a line for each run, so a person can read it.
 func encodeClaim(claim *Claim) ([]byte, error) {
@@ -226,7 +229,9 @@ func soundName(subject *Subject) bool {
 }
 
 // The texts a claim may hold: one of our names, a model's, a hash or a day. No @, no backslash, no line's end.
-var claimTextPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 ._:/+-]{0,199}$`)
+var claimTextPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 ._:/+-]{0,199}$`)
+})
 
 // Reads a sent file and works its verdict out again from its runs, on the set it names. Used before it is sent and by
 // URnetwork once it came in, where it is still only a claim.
@@ -315,7 +320,7 @@ func strangeText(data []byte) string {
 		if err != nil {
 			return ""
 		}
-		if text, ok := token.(string); ok && text != "" && !claimTextPattern.MatchString(text) {
+		if text, ok := token.(string); ok && text != "" && !claimTextPattern().MatchString(text) {
 			return text
 		}
 	}
