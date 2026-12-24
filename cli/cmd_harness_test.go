@@ -366,6 +366,23 @@ func TestUrHarnessEndsWhereTheRunWaitsForAPerson(t *testing.T) {
 	}
 }
 
+// A question that was answered before the view came to it ends nothing.
+func TestUrHarnessQuestionAnsweredBeforeTheViewEnds(t *testing.T) {
+	view := &urHarnessView{agent: &sidecar.HarnessAgentReply{Agent: "one", Name: "helper"}, held: make(chan struct{}, 1)}
+	question := sidecar.NewHarnessUiRequestEvent(&sidecar.HarnessUiRequest{Id: "ask", Method: sidecar.HarnessUiSelect, Title: "a-model failed", Unattended: true})
+	answered := "retry"
+	answer := sidecar.NewHarnessUiResponseEvent(&sidecar.HarnessUiResponse{Id: "ask", Value: &answered})
+	question.Agent, answer.Agent = "one", "one"
+	view.followUnattended(question)
+	if err := view.waitsForPerson(); err == nil {
+		t.Fatal("a question that waits ended nothing")
+	}
+	view.followUnattended(answer)
+	if err := view.waitsForPerson(); err != nil {
+		t.Fatalf("an answered question ended the view: %v", err)
+	}
+}
+
 // A line read from /dev/tty goes confirmed, the person's where no harness process is among ur's ancestors, as does the
 // call that finds the agent; one read from stdin goes unconfirmed.
 func TestUrHarnessInputFromTtyIsConfirmed(t *testing.T) {

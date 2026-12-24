@@ -370,7 +370,9 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 		case err := <-eventsDone:
 			return ended(err)
 		case <-self.held:
-			return self.waitsForPerson()
+			if err := self.waitsForPerson(); err != nil {
+				return err
+			}
 		case <-inputDone:
 			// the end of input leaves the view, after the prompt it sent settles; the run stays open in the daemon
 			for self.awaitingSettle() && !self.questions.waiting() {
@@ -378,7 +380,9 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 				case <-self.settled:
 				case <-self.questions.ready:
 				case <-self.held:
-					return self.waitsForPerson()
+					if err := self.waitsForPerson(); err != nil {
+						return err
+					}
 				case err := <-eventsDone:
 					return ended(err)
 				case <-ctx.Done():
@@ -426,13 +430,15 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 }
 
 // Ends a view with no person where the run holds a question for one: the view never answers it, and the run keeps it.
+// Nil where somebody answered it since held took its token.
 func (self *urHarnessView) waitsForPerson() error {
 	self.stateLock.Lock()
-	message := ""
-	if self.unattended != nil {
-		message = self.unattended.Title + ". " + self.unattended.Message
-	}
+	question := self.unattended
 	self.stateLock.Unlock()
+	if question == nil {
+		return nil
+	}
+	message := question.Title + ". " + question.Message
 	return &urExitError{code: urExitWaitsForPerson, err: fmt.Errorf(
 		"stopped, waiting for a person: %s Answer it with ur harness --agent=%s in a terminal, or in the app; the run keeps its work and the question",
 		sidecar.HarnessSanitize(message), self.agent.Name)}
