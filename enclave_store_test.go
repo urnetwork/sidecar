@@ -237,6 +237,7 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 		"ProvisionedTimeout":        {settings.ProvisionedTimeout, 10 * time.Minute},
 		"JoiningTimeout":            {settings.JoiningTimeout, 10 * time.Minute},
 		"UnreachableAfter":          {settings.UnreachableAfter, 5 * time.Minute},
+		"RunningRecordWait":         {settings.RunningRecordWait, 10 * time.Minute},
 		"ProfileExpiryNotice":       {settings.ProfileExpiryNotice, 7 * 24 * time.Hour},
 		"IndexerReceiveTimeout":     {settings.IndexerReceiveTimeout, 30 * time.Minute},
 		"IndexerTeamReceptionDelay": {settings.IndexerTeamReceptionDelay, 24 * time.Hour},
