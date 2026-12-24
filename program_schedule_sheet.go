@@ -276,7 +276,8 @@ func (self *ProgramSchedules) holdReview(review *ProgramStandingReview, devices 
 		return nil, errProgramPageScheduleReviewsFull
 	}
 	self.held[id] = held
-	return &ProgramPageScheduleReview{Narrows: review.previous != nil, ReviewId: id, Expires: held.expires, Approval: review.Approval, Runners: runners, Candidates: candidates}, nil
+	unchanged := review.previous != nil && len(ProgramStandingWidens(review.Approval, review.previous)) == 0
+	return &ProgramPageScheduleReview{Narrows: review.previous != nil, Unchanged: unchanged, ReviewId: id, Expires: held.expires, Approval: review.Approval, Runners: runners, Candidates: candidates}, nil
 }
 
 // The effective, capped choices are the only inputs to the second review.

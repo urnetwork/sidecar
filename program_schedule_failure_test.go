@@ -132,6 +132,14 @@ func (self *testProgramRunner) sheet() *sidecar.ProgramSchedules {
 	})
 }
 
+// The runner's schedule as its sheet asks for it again, unchanged.
+func (self *testProgramRunner) draft() *sidecar.ProgramPageScheduleRequest {
+	request, catchUp := self.world.request(), uint32(30)
+	return &sidecar.ProgramPageScheduleRequest{ScheduleId: self.schedule.String(), Trigger: "every 1h", Zone: "Etc/UTC",
+		Runner: self.world.device.sidecarId.String(), RunnerName: request.RunnerName, CatchUpMinutes: &catchUp, Tools: request.Tools, Scope: &request.Scope,
+		RunBudgetNanoUsd: request.RunBudgetNanoUsd, MonthBudgetNanoUsd: request.MonthBudgetNanoUsd}
+}
+
 func (self *testProgramRunner) row() *sidecar.ProgramListSchedule {
 	t := self.world.t
 	t.Helper()
@@ -257,13 +265,9 @@ func TestScheduleListSaysWhyARunFailedAndWhatPausedIt(t *testing.T) {
 		t.Fatal("ran while it was paused", err, r.calls.Load())
 	}
 
-	request := r.world.request()
-	catchUp := uint32(30)
 	sheet := r.sheet()
-	review, err := sheet.Review(ctx, r.world.program.Id, &sidecar.ProgramPageScheduleRequest{ScheduleId: r.schedule.String(), Trigger: "every 1h", Zone: "Etc/UTC",
-		Runner: r.world.device.sidecarId.String(), RunnerName: request.RunnerName, CatchUpMinutes: &catchUp, Tools: request.Tools, Scope: &request.Scope,
-		RunBudgetNanoUsd: request.RunBudgetNanoUsd, MonthBudgetNanoUsd: request.MonthBudgetNanoUsd})
-	if err != nil || !review.Narrows {
+	review, err := sheet.Review(ctx, r.world.program.Id, r.draft())
+	if err != nil || !review.Narrows || !review.Unchanged {
 		t.Fatalf("the same terms again: %+v, %v", review, err)
 	}
 	if filed, err := sheet.Schedule(ctx, review.ReviewId); err != nil || filed.State != sidecar.ProgramPageStateFiled || len(r.world.gate.presented) != 1 {
@@ -291,6 +295,28 @@ func TestSchedulePausesWhenItsProgramChanged(t *testing.T) {
 	}
 	if row := r.row(); !row.Paused || row.WaitsOn != sidecar.ProgramScheduleReasonApproval {
 		t.Fatalf("%+v", row)
+	}
+
+	// what they allowed was the earlier version, so this one needs an approval of its own
+	w, sheet := r.world, r.sheet()
+	w.records.clock.Advance(time.Minute)
+	w.gate.approvalId, w.gate.presented = sidecar.NewId(), nil
+	review, err := sheet.Review(t.Context(), w.program.Id, r.draft())
+	if err != nil || review.Narrows || review.Unchanged {
+		t.Fatalf("the changed program's review: %+v, %v", review, err)
+	}
+	filed, err := sheet.Schedule(t.Context(), review.ReviewId)
+	if err != nil || filed.State != sidecar.ProgramPageStateFiled || len(w.gate.presented) != 1 {
+		t.Fatalf("allowed again: %+v, %v", filed, err)
+	}
+	row := r.row()
+	if row.State != "active" || row.WaitsOn != "" || row.LastReason != "" || row.NextRun.IsZero() {
+		t.Fatalf("after it was allowed again: %+v", row)
+	}
+	r.scheduler.Decision = func(context.Context, sidecar.Id) ([]byte, error) { return w.gate.presented[0], nil }
+	w.records.clock.AdvanceTo(row.NextRun)
+	if result, err := r.scheduler.RunDue(t.Context(), r.schedule); err != nil || result.Outcome != sidecar.ProgramScheduleCompleted || r.calls.Load() != 1 {
+		t.Fatal(result, err, r.calls.Load())
 	}
 }
 
