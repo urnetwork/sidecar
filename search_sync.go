@@ -47,8 +47,9 @@
 //
 // Barriers (testHookBarrier), keyed <repo>:<ref>: search.sync.replayed, .fetched (a file), .tables (the version table
 // merged), .swapped, .retired, and .drop.waiting (a cache drop waiting for the round running on the ref); and
-// search.sync.dropped, keyed by the repo a cache drop took or empty for every repo, once its reset is done. No key is
-// created, derived or unwrapped here: a fetched record opens under the keys its source gives, which the cache never
+// search.sync.dropped, keyed by the repo a cache drop took or empty for every repo, once its reset is done; and
+// search.sync.window.waiting, keyed by nothing, before a background window waits for a round another caller runs. No key
+// is created, derived or unwrapped here: a fetched record opens under the keys its source gives, which the cache never
 // keeps.
 //
 // Not here: the settings file's signer, which the view judges where it reads it (SEARCH-M10-08); indexed_through,
@@ -282,8 +283,10 @@ type SearchSync struct {
 	removeDeleteHook func()
 	closed           bool
 	wake             chan struct{}
-	cancel           context.CancelFunc
-	done             chan struct{}
+	// Closed, and replaced, as each background round ends.
+	roundEnded chan struct{}
+	cancel     context.CancelFunc
+	done       chan struct{}
 }
 
 // An engine over args. Nothing runs until Start, or a caller's RunDue.
@@ -311,6 +314,8 @@ func newSearchSync(args *searchSyncArgs) (*SearchSync, error) {
 		hints:    map[Id]*searchSyncHints{},
 		repoEnds: map[Id]chan struct{}{},
 		wake:     make(chan struct{}, 1),
+
+		roundEnded: make(chan struct{}),
 	}
 	remove, err := copied.cache.AddDeleteHooks(&SearchDeleteHooks{EndRepo: engine.EndRepo})
 	if err != nil {
@@ -428,6 +433,41 @@ func (self *SearchSync) RunDue(ctx context.Context) time.Time {
 	}
 }
 
+// RunDue for a caller that ends once every followed ref had its round, as a background window does: a ref whose round
+// runs for another caller already is waited for too, and then for the round its trigger left due. Ends early with ctx.
+func (self *SearchSync) runDueWhole(ctx context.Context) {
+	for {
+		self.RunDue(ctx)
+		running, due, ended := func() (bool, bool, chan struct{}) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			now := self.args.clock.Now()
+			running, due := false, false
+			for _, ref := range self.refs {
+				if ref.running {
+					running = true
+				} else if !ref.due.IsZero() && !now.Before(ref.due) {
+					// the other caller's round ended since RunDue looked
+					due = true
+				}
+			}
+			return running, due, self.roundEnded
+		}()
+		if ctx.Err() != nil || !running && !due {
+			return
+		}
+		if due {
+			continue
+		}
+		testHookBarrier("search.sync.window.waiting", "")
+		select {
+		case <-ctx.Done():
+			return
+		case <-ended:
+		}
+	}
+}
+
 // The refs due now, claimed as running, in the order rounds take them: the most recently searched repos first, then
 // by ids, so the order reads nothing but sync state and whole repos (FI-23).
 func (self *SearchSync) dueRefs() []*searchSyncRef {
@@ -513,6 +553,8 @@ func (self *SearchSync) runRef(ctx context.Context, ref *searchSyncRef) {
 	now := self.args.clock.Now()
 	settings := self.args.settings
 	ref.running = false
+	close(self.roundEnded)
+	self.roundEnded = make(chan struct{})
 	ref.roundAt = now
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
