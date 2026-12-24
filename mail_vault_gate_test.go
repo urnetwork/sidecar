@@ -28,6 +28,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What no reader but the vault's own may be handed, each a run of bytes a scan finds as it is.
@@ -337,6 +338,17 @@ func (self *testMailVaultExport) checkQuiet(t *testing.T) {
 	}
 }
 
+// Makes writer's repo the mailbox of its own member, whose devices alone may drop what is in it.
+func testMailVaultOwnMailbox(writer *evsTestWriter) {
+	config, deviceId, memberId := writer.world.config, writer.world.signer.sidecarId, evsTestId("the mailbox's owner")
+	config.stateLock.Lock()
+	defer config.stateLock.Unlock()
+	config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+	config.repo.OwnerMemberId = memberId.Bytes()
+	config.repo.ConsentedSidecarIds = [][]byte{deviceId.Bytes()}
+	config.rows = map[Id]*bridge.SidecarRow{deviceId: {SidecarId: deviceId.Bytes(), MemberId: memberId.Bytes()}}
+}
+
 // An export of a mailbox past files whose dropped versions evs withholds, small enough to stand in their entries. One
 // that came before any login leaves its stub. A login's own, and any other's from the first login on, stops the export
 // before it writes anything, with no alarm, and it goes on once evs serves them.
@@ -350,7 +362,7 @@ func TestEvsExportStopsAtAWithheldLogin(t *testing.T) {
 	for _, path := range []string{"forward", login, "late"} {
 		writer.drop(t, server, path, true)
 	}
-	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+	testMailVaultOwnMailbox(writer)
 
 	before := newTestMailVaultExport(t, writer, "evs serves every entry").checkWhole(t, 1)
 	writer.world.elides(t, "forward", 2)
@@ -415,7 +427,7 @@ func TestEvsExportHoldsNoLoginMovedOutAndDropped(t *testing.T) {
 	for _, path := range []string{login, moved} {
 		writer.drop(t, server, path, true)
 	}
-	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+	testMailVaultOwnMailbox(writer)
 
 	newTestMailVaultExport(t, writer, "evs serves every entry").checkWhole(t, 2)
 	writer.world.elides(t, login, writer.newest(login))
