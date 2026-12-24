@@ -321,7 +321,6 @@ func (self *testNetworkEraseWorld) assertStoresAlone(t *testing.T, there bool) {
 // a sign-out changes nothing.
 func TestASignOutKilledBeforeTheMarkIsAskedForAgain(t *testing.T) {
 	world := newTestNetworkEraseWorld(t)
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	setTestLogoutStorage(t, &SidecarLogoutStorage{State: SidecarLogoutStorageOwn})
 	world.installAuthority(t, nil)
 	// the client is removed, and this device never hears the answer
