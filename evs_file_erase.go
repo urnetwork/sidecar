@@ -257,18 +257,6 @@ func (self *evsFileEraseTarget) removed() bool {
 	return self.versions[0].Removed
 }
 
-// The path as it stood once version was its newest with content, or nil where no such version is in its history.
-func (self *evsFileEraseTarget) at(version uint64) *evsFileEraseTarget {
-	for index, held := range self.versions {
-		if !held.Removed && held.Version == version {
-			earlier := *self
-			earlier.version, earlier.versions = held, self.versions[index:]
-			return &earlier
-		}
-	}
-	return nil
-}
-
 // The greatest padded size of the versions with content.
 func (self *evsFileEraseTarget) paddedSize() uint64 {
 	size := uint64(0)
@@ -278,42 +266,50 @@ func (self *evsFileEraseTarget) paddedSize() uint64 {
 	return size
 }
 
+// The ref whose file at path this device may erase now, whatever stands at the path: see the file header's who and where.
+func (self *EvsRepo) fileEraseRef(ctx context.Context, refName []byte, path string) (*protocol.AclRepo, Id, error) {
+	repo, err := self.repoRow()
+	if err != nil {
+		return nil, Id{}, err
+	}
+	if err := evsFileEraseRepo(repo); err != nil {
+		return nil, Id{}, err
+	}
+	if err := self.dropSigner(false); err != nil {
+		return nil, Id{}, fmt.Errorf("%w: %w", ErrEvsFileEraseRefused, err)
+	}
+	names, err := evsDropPathNames(refName, path)
+	if err != nil {
+		return nil, Id{}, fmt.Errorf("%w: %w", ErrEvsFileErasePath, err)
+	}
+	if AclRepoIsInbox(repo) && slices.Contains(evsFileEraseInboxFamilies, string(names[0])) {
+		return nil, Id{}, fmt.Errorf("%w: mail's own, which the mailbox erases", ErrEvsFileErasePath)
+	}
+	refId, err := self.resolveRefId(ctx, refName, nil)
+	if err != nil {
+		return nil, Id{}, err
+	}
+	head, err := self.readHeadAlone(ctx, refId, true)
+	if err != nil {
+		return nil, Id{}, err
+	}
+	switch {
+	case head.Version == 0 || head.Head.GetDeleted():
+		return nil, Id{}, ErrEvsPathAbsent
+	case head.Head.GetRefMode() != protocol.EvsRefMode_EVS_REF_FILE || head.Head.GetRefKind() != protocol.EvsRefKind_EVS_REF_SHARED:
+		return nil, Id{}, fmt.Errorf("%w: a git branch keeps every commit's files, and this erases only a file ref's", ErrEvsFileEraseUnsupported)
+	}
+	return repo, refId, nil
+}
+
 // The file at refName and path, judged for who may erase it and how: see the file header.
 func (self *EvsRepo) fileEraseTarget(ctx context.Context, refName []byte, path string) (*evsFileEraseTarget, error) {
 	if refName == nil {
 		refName = EvsMainRefName
 	}
-	repo, err := self.repoRow()
+	repo, refId, err := self.fileEraseRef(ctx, refName, path)
 	if err != nil {
 		return nil, err
-	}
-	if err := evsFileEraseRepo(repo); err != nil {
-		return nil, err
-	}
-	if err := self.dropSigner(false); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrEvsFileEraseRefused, err)
-	}
-	names, err := evsDropPathNames(refName, path)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrEvsFileErasePath, err)
-	}
-	inbox := AclRepoIsInbox(repo)
-	if inbox && slices.Contains(evsFileEraseInboxFamilies, string(names[0])) {
-		return nil, fmt.Errorf("%w: mail's own, which the mailbox erases", ErrEvsFileErasePath)
-	}
-	refId, err := self.resolveRefId(ctx, refName, nil)
-	if err != nil {
-		return nil, err
-	}
-	head, err := self.readHeadAlone(ctx, refId, true)
-	if err != nil {
-		return nil, err
-	}
-	switch {
-	case head.Version == 0 || head.Head.GetDeleted():
-		return nil, ErrEvsPathAbsent
-	case head.Head.GetRefMode() != protocol.EvsRefMode_EVS_REF_FILE || head.Head.GetRefKind() != protocol.EvsRefKind_EVS_REF_SHARED:
-		return nil, fmt.Errorf("%w: a git branch keeps every commit's files, and this erases only a file ref's", ErrEvsFileEraseUnsupported)
 	}
 	if err := self.dropRefuseDirectory(ctx, refId, path); err != nil {
 		if errors.Is(err, ErrEvsDropPath) {
@@ -519,7 +515,7 @@ func (self *EvsRepo) fileEraseDestroy(ctx context.Context, target *evsFileEraseT
 		}
 		if _, again := self.fileEraseTarget(ctx, target.refName, target.path); errors.Is(again, ErrEvsFileErased) {
 			// another admin's device ended the same erasure, or evs took this one's and its answer was lost
-			journal.finish(record, target)
+			self.fileEraseFinish(ctx, record)
 			return nil, ErrEvsFileErased
 		}
 		if evsFileEraseHeld(err) {
@@ -529,17 +525,16 @@ func (self *EvsRepo) fileEraseDestroy(ctx context.Context, target *evsFileEraseT
 		}
 		return nil, fmt.Errorf("%w: %w", ErrEvsFileEraseUnfinished, err)
 	}
-	self.fileEraseSettle(record, target, erased)
+	self.fileEraseSettle(ctx, record, erased)
 	return erased, nil
 }
 
 // Keeps in record what a run of its erasure left to do, or takes it away, and raises the erasure's event.
-func (self *EvsRepo) fileEraseSettle(record *evsFileEraseRecord, target *evsFileEraseTarget, erased *EvsFileErased) {
+func (self *EvsRepo) fileEraseSettle(ctx context.Context, record *evsFileEraseRecord, erased *EvsFileErased) {
 	journal := self.client.fileEraseJournal()
-	if target.route == EvsFileEraseHistory || erased.State == SidecarErasureDone {
-		journal.finish(record, target)
+	if record.route == EvsFileEraseHistory || erased.State == SidecarErasureDone {
+		self.fileEraseFinish(ctx, record)
 	} else {
-		record.erased = true
 		journal.later(record, erased.NextTry)
 		if journal.running() {
 			erased.NextTry = record.nextTry
