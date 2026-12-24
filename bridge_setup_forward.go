@@ -4,7 +4,7 @@
 // 197, DESIGN-DETAILS 4.2.6): the one act a sidecar S runs for its app's VPN component in its network, after which the
 // component's forwarding role needs nothing of S. The component generates its keys and gives S their public halves
 // (bridge.ForwardingKeys); S answers a bridge.ForwardingHandOff. Six steps, each idempotent, with the record
-// forward/setup-<genesis> in S's network store, one of each log, written before step 1 and after each step:
+// forward/setup in S's network store written before step 1 and after each step:
 //
 //	1 sign      S's forwarding Delegation {pubkey, reader_xwing_public_key, forward: S, and where S's client is the
 //	            device client's child, that client and its key}, through sidecarAct as S's own confirmed act; its
@@ -44,7 +44,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -164,9 +163,6 @@ type sidecarForwardingSetup struct {
 
 // What a setup keeps between its steps. JSON in the sealed store, its byte fields in base64.
 type forwardingSetupRecord struct {
-	// What the store keeps it as, by the log the setup is in (forwardingSetupRecordNameIn).
-	name string
-
 	Version int `json:"version"`
 	// The key set the steps are for, and its public halves as given, deterministically encoded.
 	KeySetId []byte `json:"key_set_id"`
@@ -262,21 +258,13 @@ func (self *Sidecar) forwardingSetupStore(setup *sidecarForwardingSetup) (Sideca
 	return self.LocalStore().Directory(forwardingSetupDirectory, forwardingSetupClass)
 }
 
-// The name of the record of the setup in state's log. A Delegation stands in the log it was filed in alone, and a phone
-// that sets forwarding up in its own island and then joins its person's store follows another log of the same network,
-// where nothing is done yet; back in the first, what was done and withdrawn there still holds.
-func forwardingSetupRecordNameIn(state *ConfigState) string {
-	return forwardingSetupRecordName + "-" + hex.EncodeToString(state.GenesisSha256())
-}
-
-// The record of the setup in state's log, nil for none.
-func (self *Sidecar) loadForwardingSetupRecord(setup *sidecarForwardingSetup, state *ConfigState) (*forwardingSetupRecord, error) {
+// The record, nil for none.
+func (self *Sidecar) loadForwardingSetupRecord(setup *sidecarForwardingSetup) (*forwardingSetupRecord, error) {
 	store, err := self.forwardingSetupStore(setup)
 	if err != nil {
 		return nil, err
 	}
-	name := forwardingSetupRecordNameIn(state)
-	reader, err := store.Open(name)
+	reader, err := store.Open(forwardingSetupRecordName)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, nil
 	}
@@ -291,7 +279,6 @@ func (self *Sidecar) loadForwardingSetupRecord(setup *sidecarForwardingSetup, st
 	if record.Version != forwardingSetupRecordVersion {
 		return nil, fmt.Errorf("the forwarding setup record is version %d", record.Version)
 	}
-	record.name = name
 	return record, nil
 }
 
@@ -305,7 +292,7 @@ func (self *Sidecar) saveForwardingSetupRecord(setup *sidecarForwardingSetup, re
 	if err != nil {
 		return err
 	}
-	writer, err := store.Create(record.name)
+	writer, err := store.Create(forwardingSetupRecordName)
 	if err != nil {
 		return err
 	}
@@ -412,7 +399,7 @@ func (self *Sidecar) ForwardingSetupDue(networkId Id) (ForwardingSetupReason, er
 	if state == nil {
 		return ForwardingSetupNotDue, fmt.Errorf("%w: no verified state", ErrForwardingSetupUnavailable)
 	}
-	record, err := self.loadForwardingSetupRecord(setup, state)
+	record, err := self.loadForwardingSetupRecord(setup)
 	if err != nil {
 		return ForwardingSetupNotDue, err
 	}
@@ -433,7 +420,7 @@ func (self *Sidecar) ConfirmForwardingSetup(networkId Id) error {
 	if state == nil {
 		return fmt.Errorf("%w: no verified state", ErrForwardingSetupUnavailable)
 	}
-	record, err := self.loadForwardingSetupRecord(setup, state)
+	record, err := self.loadForwardingSetupRecord(setup)
 	if err != nil || record == nil || self.forwardingDue(setup, state, record, identity) != ForwardingSetupForeignRevocation {
 		return err
 	}
@@ -467,7 +454,7 @@ func (self *Sidecar) SetUpForwarding(ctx context.Context, networkId Id, keys *br
 	if forks, ok := config.(interface{ Fork() *ConfigForkError }); ok && forks.Fork() != nil {
 		return nil, fmt.Errorf("%w: the config log is forked", ErrForwardingSetupRefused)
 	}
-	record, err := self.loadForwardingSetupRecord(setup, state)
+	record, err := self.loadForwardingSetupRecord(setup)
 	if err != nil {
 		return nil, err
 	}
@@ -491,7 +478,7 @@ func (self *Sidecar) SetUpForwarding(ctx context.Context, networkId Id, keys *br
 	endedSet := sameSet && record.Step >= 2 && state.ForwardingDelegation(identity.SidecarId) == nil &&
 		(state.Delegation(record.DelegationId).GetEndedAt() != 0 || record.DelegationAtN < state.RetentionPoint())
 	if !sameSet || endedSet {
-		fresh := &forwardingSetupRecord{name: forwardingSetupRecordNameIn(state), Version: forwardingSetupRecordVersion, KeySetId: bytes.Clone(keys.GetKeySetId()), Keys: keysBytes}
+		fresh := &forwardingSetupRecord{Version: forwardingSetupRecordVersion, KeySetId: bytes.Clone(keys.GetKeySetId()), Keys: keysBytes}
 		if record != nil {
 			fresh.Generation, fresh.CompletedMs = record.Generation, record.CompletedMs
 		}
@@ -770,7 +757,7 @@ func (self *Sidecar) ForwardingWitness(networkId Id) (*ForwardingWitness, error)
 	if forks, ok := setup.sources.Config.(interface{ Fork() *ConfigForkError }); ok && forks.Fork() != nil {
 		witness.Fork = true
 	}
-	record, err := self.loadForwardingSetupRecord(setup, state)
+	record, err := self.loadForwardingSetupRecord(setup)
 	if err != nil {
 		return nil, err
 	}

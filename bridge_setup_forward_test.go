@@ -89,15 +89,9 @@ type testForwardingWorld struct {
 
 func newTestForwardingWorld(t *testing.T) *testForwardingWorld {
 	t.Helper()
-	return newTestForwardingWorldIn(t, "network", newTestMemoryStore())
-}
-
-// newTestForwardingWorld over the log that logLabel names, its records in store.
-func newTestForwardingWorldIn(t *testing.T, logLabel string, store *testMemoryStore) *testForwardingWorld {
-	t.Helper()
-	files := newTestBridgeFileWorldOf(t, false, logLabel)
+	files := newTestBridgeFileWorld(t, false)
 	world := &testForwardingWorld{
-		testBridgeFileWorld: files, logger: &testApprovalLogger{}, store: store,
+		testBridgeFileWorld: files, logger: &testApprovalLogger{}, store: newTestMemoryStore(),
 		uploads: map[string][]byte{}, forwardClients: map[string]Id{},
 	}
 	files.sidecar.log = world.logger
@@ -174,7 +168,7 @@ func (self *testForwardingWorld) record() *forwardingSetupRecord {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	record, err := self.sidecar.loadForwardingSetupRecord(setup, self.net.log.State())
+	record, err := self.sidecar.loadForwardingSetupRecord(setup)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -298,50 +292,6 @@ func (self *testForwardingWorld) storeBytes(t *testing.T) []byte {
 		all = append(all, value...)
 	}
 	return all
-}
-
-// A phone that set forwarding up in its own island and then joined its person's store follows another log, which holds no
-// Delegation of its component's: the same keys are set up there from the first step. What another device withdrew in the
-// first log still waits for the person's word once the phone is back in it.
-func TestForwardingSetupStartsAnewInAnotherLog(t *testing.T) {
-	ctx := context.Background()
-	store, keys := newTestMemoryStore(), testForwardingKeys("first")
-	setUp := func(world *testForwardingWorld) *bridge.ForwardingHandOff {
-		networkId := world.networkId()
-		if due, err := world.sidecar.ForwardingSetupDue(networkId); err != nil || due != ForwardingSetupNoneLive {
-			t.Fatalf("before the log's setup: %q %v", due, err)
-		}
-		handOff, err := world.sidecar.SetUpForwarding(ctx, networkId, keys)
-		if err != nil {
-			t.Fatal(err)
-		}
-		live, genesisChain := world.net.log.State().ForwardingDelegation(world.hostId), bridge.GenesisChain(world.net.signedGenesis)
-		if live == nil || !bytes.Equal(live.GetDelegationId(), handOff.GetPending().GetForwardDelegationId()) ||
-			!bytes.Equal(handOff.GetPending().GetGenesisSha256(), genesisChain[:]) {
-			t.Fatalf("the live Delegation: %v, the hand-off %v", live, handOff)
-		}
-		if due, err := world.sidecar.ForwardingSetupDue(networkId); err != nil || due != ForwardingSetupNotDue {
-			t.Fatalf("after the log's setup: %q %v", due, err)
-		}
-		return handOff
-	}
-	own := newTestForwardingWorldIn(t, "own island", store)
-	first := setUp(own)
-	joined := newTestForwardingWorldIn(t, "the person's store", store)
-	second := setUp(joined)
-	if bytes.Equal(first.GetSignedDelegation(), second.GetSignedDelegation()) || len(joined.uploads) != 1 || len(joined.wraps) != 1 {
-		t.Errorf("the second log's setup: %d uploads, %d wraps", len(joined.uploads), len(joined.wraps))
-	}
-
-	if due, err := own.sidecar.ForwardingSetupDue(own.networkId()); err != nil || due != ForwardingSetupNotDue {
-		t.Errorf("back in the first log: %q %v", due, err)
-	}
-	own.net.mustPost(own.net.owner, bridge.SignedType_SIGNED_DELEGATION_REVOKE, &protocol.DelegationRevoke{
-		Header: own.net.header(), DelegationId: first.GetPending().GetForwardDelegationId(),
-	})
-	if due, err := own.sidecar.ForwardingSetupDue(own.networkId()); err != nil || due != ForwardingSetupForeignRevocation {
-		t.Errorf("after another device withdrew it in the first log: %q %v", due, err)
-	}
 }
 
 // A kill after each step resumes after the steps done: a lost post's same bytes post again, gkm's and api's refusals
