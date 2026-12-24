@@ -22972,7 +22972,7 @@ model that caches by itself.
 
 *P0 · this release, on M13a · the phone apps, a desktop and a visitor's browser · from CO-195; §58.7*
 
-**It holds when** — On a phone host, the scenario's source is built and run. Its own `main()` publishes `api`, and nothing else sets it up. A visitor stores a note and reads it back through the TLS edge; the edge and EVS's servers hold no plaintext of it, by canary. "Keep running on" starts the same file on a second device. The phone's app closes, and the visitor reads the same note at the same address. **This is the acceptance test.** On Community the store has to be on a device that stays on, since a phone can't move its storage yet (§58.7).
+**It holds when** — On a phone host, the scenario's source is built and run. Its own `main()` publishes `api`, and nothing else sets it up. A visitor stores a note and reads it back through the TLS edge; the edge and EVS's servers hold no plaintext of it, by canary. "Keep running on" starts the same file on a second device. The phone's app closes, and the visitor reads the same note at the same address. **This is the acceptance test.** It assumes storage that answers while the phone is closed: hosted, or a store on a device that stays on. With a store on the phone alone, the second device still serves the note if it had kept it, and new saves wait (§58.7).
 
 <a id="wasm-2"></a>
 

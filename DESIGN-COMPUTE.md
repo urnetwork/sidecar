@@ -22782,7 +22782,8 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 | 9 | The phone's app closes. The edge sends visitors to the device still listening (DESIGN §9.6) | yes |
 
 - **Without step 8 the API stops when the app closes.** iOS suspends it, and visitors get a failed connection. The app says so on the publish card.
-- **The data must be reachable too.** On Community, a store that lives on the phone alone is served only while its app is open, so step 8 is to offer to move it to an always-on device (ST6). A phone can't move its storage yet, and says so (DESIGN-UI.md's UI-110). Until it can, the last row above holds only where the store is already on a device that stays on, or is hosted.
+- **The data must be reachable too.** On Community, a store that lives on the phone alone is served only while its app is open. A phone can't move its storage yet, and says so (DESIGN-UI.md's UI-110), so step 8 offers no move.
+- **What "Keep running on" copies (proposed 2026-12-24; not built).** When the person chooses a device, the Go app's file is copied there, by its hash, and that device keeps it. The data stays where the network's storage is. So with a store that lives on the phone alone and the phone closed, the Go app runs, reads only what the chosen device has kept, and its saves wait. The Go app's page says so (DESIGN-UI.md's T77).
 - **Publishing lasts as it does now:** 24 hours by default, 7 days at most on Community, longer only as Pro and Team allow (DESIGN §13.9).
 
 ### 58.8 Limits a person meets
