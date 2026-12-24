@@ -975,7 +975,7 @@ func (self *RecordLog) checkAdmin(logId Id, confirmed bool) error {
 		return fmt.Errorf("%w: %s", ErrRecordLogUnsupported, logId)
 	}
 	sidecarId := self.record.writer.sidecarId
-	if !auth.Admins(logId, sidecarId) || !auth.Writes(logId, sidecarId) || !auth.Reads(logId, sidecarId) {
+	if !auth.Admins(logId, sidecarId) || !recordKeepsStream(auth, sidecarId, logId) || !auth.Reads(logId, sidecarId) {
 		return ErrRecordLogNotAdmin
 	}
 	if !confirmed {

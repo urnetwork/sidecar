@@ -9676,8 +9676,12 @@ directory (one per team network, §16.11; owner decision 171): its admins are it
   directory RepoCreate in a network, and api one outside the team tier (§20.5)
 team_record (one live per team network; owner decision 303): filed, and a RepoDelete of it standing, as
   §7.5 says; api's verifier and readers refuse a second live one in a network, and api one outside the team
-  tier; its admins are its creator and the sidecars a RepoAdmin names, each while not read_only: a config
-  writer is none by being one, unlike in the directory
+  tier; its admins are its creator and the sidecars a RepoAdmin names, each while not read_only, and each
+  Owner's or Admin's sidecar that writes config heads, while consented (8.5) and not read_only, so a Team
+  whose creator's device is gone still administers its record; a Network or IT admin's sidecar is none by
+  being a config writer, unlike in the directory, since 8.5 lets neither role read the record. While a
+  sidecar that a row lets write the record stands, one that is an admin by role alone files its own entries
+  as deposits; once none stands, each keeps the record: its own stream, ingest and expiry (§16.8)
 authority statement (purpose authority; §7.9's proposal and cosigns):
 AuditOptIn{reader atoms, not_after} | AuditOptOut                  k of n (§7.9)
 
