@@ -16,16 +16,36 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A gkm that answers refusal for a repo's forms until the test has it read the repo's place: 404, as production's does
-// for some seconds after a reader asked ahead of the creator's PUT, or what a holder that is starting or gone answers.
+// A gkm that answers refusal for a repo's forms, or for refusedRoute where that is set, until the test has it read the
+// repo's place: 404, as production's does for some seconds after a reader asked ahead of the creator's PUT, or what a
+// holder that is starting, gone or behind its own log answers.
 type gkmUnplacedApi struct {
 	*gkmFakeApi
-	refusal error
-	placed  atomic.Bool
+	refusal      error
+	refusedRoute string
+	placed       atomic.Bool
+}
+
+func (self *gkmUnplacedApi) refuses(route string) bool {
+	return !self.placed.Load() && (self.refusedRoute == route || self.refusedRoute == "" && route == "LatestGroupForm")
+}
+
+func (self *gkmUnplacedApi) Generations(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	if self.refuses("Generations") {
+		return nil, self.refusal
+	}
+	return self.gkmFakeApi.Generations(ctx, repoId, groupId, since)
+}
+
+func (self *gkmUnplacedApi) Wraps(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, generation uint64, query *sidecar.GkmWrapsQuery) (*protocol.GkmWrapsReply, error) {
+	if self.refuses("Wraps") {
+		return nil, self.refusal
+	}
+	return self.gkmFakeApi.Wraps(ctx, repoId, groupId, generation, query)
 }
 
 func (self *gkmUnplacedApi) LatestGroupForm(ctx context.Context, repoId sidecar.Id) (*bridge.Signed, error) {
-	if !self.placed.Load() {
+	if self.refuses("LatestGroupForm") {
 		return nil, self.refusal
 	}
 	return self.LatestMigrationForm(ctx, repoId)
@@ -103,9 +123,21 @@ func TestARepoGkmHasNotPlacedYetIsAskedForAgain(t *testing.T) {
 
 // A device that joins a network's store asks its gkm for the config's key once, as its rows-only pass reaches the entry
 // that admits it. A gkm that gave no answer then, its holder still loading the network's state or its connection just
-// gone, is asked again by itself: no later page brings the state again, and no hint comes for an ask that failed.
+// gone, or that refused the device because its gate has yet to take that entry, is asked again by itself, whichever of
+// the ask's reads met it: no later page brings the state again, and no hint comes for an ask that failed.
 func TestAConfigJoinGkmDidNotAnswerIsAskedForAgain(t *testing.T) {
-	for _, refusal := range []error{&sidecar.GkmError{Status: http.StatusServiceUnavailable}, sidecar.ErrStorageStoreUnreachable} {
+	for _, failure := range []struct {
+		route   string
+		refusal error
+	}{
+		{"LatestGroupForm", &sidecar.GkmError{Status: http.StatusServiceUnavailable}},
+		{"LatestGroupForm", sidecar.ErrStorageStoreUnreachable},
+		{"LatestGroupForm", &sidecar.GkmError{Status: http.StatusForbidden}},
+		{"Generations", &sidecar.GkmError{Status: http.StatusServiceUnavailable}},
+		{"Generations", &sidecar.GkmError{Status: http.StatusForbidden}},
+		{"Wraps", &sidecar.GkmError{Status: http.StatusServiceUnavailable}},
+		{"Wraps", sidecar.ErrStorageStoreUnreachable},
+	} {
 		world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 		joining := world.admitAgent("joining", false)
 		world.stateFor()
@@ -113,7 +145,7 @@ func TestAConfigJoinGkmDidNotAnswerIsAskedForAgain(t *testing.T) {
 		if _, err := world.flows[world.a].client.RotateRepo(world.ctx, world.repoId); err != nil {
 			t.Fatal(err)
 		}
-		unplaced := &gkmUnplacedApi{gkmFakeApi: joining.api, refusal: refusal}
+		unplaced := &gkmUnplacedApi{gkmFakeApi: joining.api, refusal: failure.refusal, refusedRoute: failure.route}
 		joining.groupApi, joining.unconfirmed = unplaced, true
 		joining.restart()
 		ctx, cancel := context.WithCancel(world.ctx)
@@ -139,7 +171,7 @@ func TestAConfigJoinGkmDidNotAnswerIsAskedForAgain(t *testing.T) {
 		select {
 		case <-taken:
 		case <-time.After(10 * time.Second):
-			t.Fatalf("%v: no follow-up took the config's key once gkm answered", refusal)
+			t.Fatalf("%s, %v: no follow-up took the config's key once gkm answered", failure.route, failure.refusal)
 		}
 	}
 }
