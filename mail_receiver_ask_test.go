@@ -43,6 +43,7 @@ func (self *testListenGateWorld) deny(request *StoredApprovalRequest) {
 		RequestSha256:      requestSha256[:],
 		PayloadSha256:      payloadSha256[:],
 		Decision:           uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY),
+		NotAfterMillis:     request.Request.GetNotAfterMillis(),
 		ApproverMemberId:   self.member.Bytes(),
 		Channel:            uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE),
 		RequesterSidecarId: request.Request.GetRequesterSidecarId(),
@@ -175,7 +176,6 @@ func TestMailReachesAReceiverUnderTheDefaultPolicy(t *testing.T) {
 	if _, err := world.receivers.handshake(world.receivers.edgeNetworkId); err != nil {
 		t.Fatalf("a sender's TLS: %v", err)
 	}
-	<-world.receivers.streams
 	if status := world.pass(); !status.Listening || !status.Serving || status.ApprovalId != nil || status.Refused || !status.GrantEndTime.IsZero() {
 		t.Fatalf("the approved receiver: %+v", status)
 	}
