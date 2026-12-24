@@ -496,14 +496,19 @@ verify      per entry, in stream order, on every reader:
             that removal, event 2, with judged_heads: for each writer with no right in the vault any more and an entry
             the removed device wrote or took in, the {seq, leaf} up to which this device judged the writer's whole
             chain itself, never on another's word nor over an entry not judged. Once a writer; of a device removed
-            before this device was admitted, once this device is JudgedWordAge (14 days) old. The entry names the
-            revocation's auth_position and no statement, and readers show one a removal. A reader takes such a head
-            while the entry's own writer is a device of the vault's owner that writes there, as judging every entry of
-            that chain at or below it, and neither pins nor keeps that as its own judgement. A leaf that is not on the
-            chain, or two devices' heads that name other leaves at one seq, make every head named on that chain count
-            for nothing, alarmed chain_fork, naming the writer and the device; a seq the whole log does not hold makes
-            that head alone count for nothing, alarmed chain_gap. A compromise revocation refuses what it reaches
-            before any head is asked. A build from before the field reads the entry as any removal's
+            before this device was admitted, once this device is JudgedWordAge (14 days) old. The device that signs
+            the removal reads the vault to its end first, for at most 5 s, so that it judges what the removed device
+            wrote while that one stands. Before it signs it seals on itself that its word is owed, with the notes and
+            settings the person keeps (identity_revoke_answer.go), so a restart in between leads to both. That is
+            bound to the id of the statement or proposal it signs: where another removal lands first, nothing kept is
+            written and the person is told. The entry names the revocation's auth_position and no statement, and
+            readers show one a removal. A reader takes such a head while the entry's own writer is a device of the
+            vault's owner that writes there, as judging every entry of that chain at or below it, and neither pins nor
+            keeps that as its own judgement. A leaf that is not on the chain, or two devices' heads that name other
+            leaves at one seq, make every head named on that chain count for nothing, alarmed chain_fork, naming the
+            writer and the device; a seq the whole log does not hold makes that head alone count for nothing, alarmed
+            chain_gap. A compromise revocation refuses what it reaches before any head is asked. A build from before
+            the field reads the entry as any removal's
   stops     an entry that is not judged may stop a thing and never starts one, and it stops that thing alone. A
             schedule, a share and a program hold while the newest version of their line is unchecked, whatever that
             version says: they stay in their lists as off_unchecked, with the device that wrote it, until the person's

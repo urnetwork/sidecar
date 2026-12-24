@@ -30,6 +30,8 @@ type revokeTestAuthority struct {
 	signatures map[Id]int
 	keys       map[Id][]*bridge.KeyRow
 	entryTimes map[uint64]time.Time
+	// the statement each entry carries, or the proposal it completed
+	statements map[uint64][]byte
 	// the types that need more than one counted signer, beside SidecarRevokes of a target with signatures > 1
 	proposalTypes map[bridge.SignedType]bool
 
@@ -40,6 +42,7 @@ type revokeTestAuthority struct {
 var (
 	_ SidecarRevokeAuthority   = (*revokeTestAuthority)(nil)
 	_ SidecarProposalAuthority = (*revokeTestAuthority)(nil)
+	_ SidecarAuthorityEntries  = (*revokeTestAuthority)(nil)
 )
 
 func newRevokeTestAuthority(base *testActAuthority) *revokeTestAuthority {
@@ -51,6 +54,7 @@ func newRevokeTestAuthority(base *testActAuthority) *revokeTestAuthority {
 		signatures:       map[Id]int{},
 		keys:             map[Id][]*bridge.KeyRow{},
 		entryTimes:       map[uint64]time.Time{},
+		statements:       map[uint64][]byte{},
 		proposalTypes:    map[bridge.SignedType]bool{},
 	}
 }
@@ -140,6 +144,12 @@ func (self *revokeTestAuthority) EntryTime(n uint64) (time.Time, bool) {
 	defer self.stateLock.Unlock()
 	entryTime, ok := self.entryTimes[n]
 	return entryTime, ok
+}
+
+func (self *revokeTestAuthority) EntryCarries(n uint64, statementId []byte) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return statementId != nil && bytes.Equal(self.statements[n], statementId)
 }
 
 func (self *revokeTestAuthority) ProposalRequired(statement *SidecarStatement) bool {

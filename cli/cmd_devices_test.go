@@ -35,6 +35,7 @@ type testUrDevices struct {
 	list      *sidecar.DaemonDevicesListReply
 	preview   *sidecar.DaemonDevicesPreviewReply
 	revoke    *sidecar.DaemonDevicesRevokeReply
+	keep      sidecar.DaemonDevicesKeepReply
 	proposal  *sidecar.DaemonDevicesProposalReply
 	cosign    *sidecar.DaemonDevicesCosignReply
 }
@@ -51,6 +52,7 @@ func (self *testUrDevices) methods() []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{
 		method(sidecar.DaemonMethodDevicesList, false, func() any { return self.list }),
 		method(sidecar.DaemonMethodDevicesPreview, false, func() any { return self.preview }),
+		method(sidecar.DaemonMethodDevicesKeep, false, func() any { return &self.keep }),
 		method(sidecar.DaemonMethodDevicesRevoke, true, func() any { return self.revoke }),
 		method(sidecar.DaemonMethodDevicesProposal, false, func() any { return self.proposal }),
 		method(sidecar.DaemonMethodDevicesCosign, true, func() any { return self.cosign }),
@@ -100,20 +102,25 @@ func testDevicesPlan(deviceId sidecar.Id, keyIds ...string) *sidecar.DaemonDevic
 	return plan
 }
 
-// ur devices prints each device a line, this one first as the daemon lists them.
+// ur devices prints each device a line, this one first as the daemon lists them, and the removed ones of which something
+// is still being saved or was not kept.
 func TestDevicesListsEachDevice(t *testing.T) {
-	thisId, phoneId := sidecar.NewId(), sidecar.NewId()
+	thisId, phoneId, oldId, lostId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	devices := &testUrDevices{list: &sidecar.DaemonDevicesListReply{Devices: []*sidecar.DaemonDevice{
 		{SidecarId: thisId, This: true, State: sidecar.MemberDeviceLive, AdmittedAtMs: 1_800_000_000_000},
 		{SidecarId: phoneId, Name: "phone", State: sidecar.MemberDevicePending, ReadOnly: true},
-	}}}
+	}, Saving: []sidecar.Id{oldId}, NotKept: []sidecar.Id{lostId}}}
 	daemon := startTestDevicesDaemon(t, devices)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 	if code := cli.main(context.Background(), []string{"ur", "devices"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if len(lines) != 2 || !strings.HasPrefix(lines[0], thisId.String()) || !strings.Contains(lines[0], "this device") ||
+	if len(lines) != 4 || lines[2] != "what is kept of removed device "+oldId.String()+" is still being saved" ||
+		!strings.HasPrefix(lines[3], "the notes and settings of removed device "+lostId.String()+" were not kept") {
+		t.Fatalf("the list: %q", stdout.String())
+	}
+	if !strings.HasPrefix(lines[0], thisId.String()) || !strings.Contains(lines[0], "this device") ||
 		!strings.Contains(lines[0], "admitted 2027-01-15T08:00:00Z") || !strings.HasPrefix(lines[1], phoneId.String()+"  phone  pending, read-only") {
 		t.Errorf("the list: %q", stdout.String())
 	}
@@ -128,7 +135,7 @@ func TestRevokeNeedsTty(t *testing.T) {
 	plan := testDevicesPlan(phoneId, keptKeyId, goneKeyId)
 	devices := &testUrDevices{
 		preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan},
-		revoke:  &sidecar.DaemonDevicesRevokeReply{Position: 41, RevokedKeyIds: []string{goneKeyId}},
+		revoke:  &sidecar.DaemonDevicesRevokeReply{Position: 41, RevokedKeyIds: []string{goneKeyId}, VaultRead: true},
 	}
 	daemon := startTestDevicesDaemon(t, devices)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
@@ -171,7 +178,8 @@ func TestRevokeNeedsTty(t *testing.T) {
 	if params.PlanId != plan.PlanId || len(params.RevokeKeyIds) != 1 || params.RevokeKeyIds[0] != goneKeyId {
 		t.Errorf("the confirmed call: %+v", params)
 	}
-	if !strings.Contains(stdout.String(), "revoked at entry 41") || !strings.Contains(stdout.String(), "key "+goneKeyId+" revoked") {
+	if !strings.Contains(stdout.String(), "revoked at entry 41") || !strings.Contains(stdout.String(), "key "+goneKeyId+" revoked") ||
+		strings.Contains(stdout.String(), "vault was not read") {
 		t.Errorf("the result: %q", stdout.String())
 	}
 	// a key the device never registered is no key to keep
@@ -187,7 +195,7 @@ func TestRevokeWithoutPresenceRevokesNoKey(t *testing.T) {
 	plan.Presence = false
 	devices := &testUrDevices{preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan}, revoke: &sidecar.DaemonDevicesRevokeReply{Position: 12}}
 	daemon := startTestDevicesDaemon(t, devices)
-	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 	tty := &testTty{lines: []string{"y"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String()}); code != urExitOk {
@@ -200,6 +208,64 @@ func TestRevokeWithoutPresenceRevokesNoKey(t *testing.T) {
 	}
 	if !strings.Contains(tty.written.String(), "no key is revoked") {
 		t.Errorf("the terminal showed %q", tty.written.String())
+	}
+	// the removal did not wait for the vault
+	if !strings.Contains(stdout.String(), "your vault was not read before the removal") {
+		t.Errorf("the result: %q", stdout.String())
+	}
+}
+
+// Where the removal would leave notes or settings behind, the person says whether to keep them: only a yes or a no is an
+// answer, the answer goes with the removal, and what was not kept is named. Nobody is asked about a device removed as
+// compromised.
+func TestRevokeAsksWhetherToKeepNotesAndSettings(t *testing.T) {
+	phoneId := sidecar.NewId()
+	plan := testDevicesPlan(phoneId)
+	devices := &testUrDevices{
+		preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan},
+		keep:    sidecar.DaemonDevicesKeepReply{ConfigMs: 1_800_000_000_000},
+		revoke: &sidecar.DaemonDevicesRevokeReply{
+			Position: 12, VaultRead: true, Kept: &sidecar.DaemonDeviceRevokeKept{Config: true, SetAgain: []string{"approvals", "models.allow"}},
+		},
+	}
+	daemon := startTestDevicesDaemon(t, devices)
+	revoke := func(answers ...string) (string, string, *sidecar.DaemonDevicesRevokeParams) {
+		t.Helper()
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: answers}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		args := []string{"ur", "devices", "revoke", phoneId.String()}
+		if plan.Reason == sidecar.DeviceRevokeCompromise {
+			args = append(args, "--compromise", "--since=17")
+		}
+		if code := cli.main(context.Background(), args); code != urExitOk {
+			t.Fatalf("exit %d: %q", code, stderr.String())
+		}
+		calls := devices.callsOf(sidecar.DaemonMethodDevicesRevoke)
+		params := &sidecar.DaemonDevicesRevokeParams{}
+		if err := json.Unmarshal(calls[len(calls)-1].params, params); err != nil {
+			t.Fatal(err)
+		}
+		return tty.written.String(), stdout.String(), params
+	}
+	shown, printed, params := revoke("", "maybe", "y", "yes")
+	if strings.Count(shown, "Keep the notes and settings from") != 3 || !strings.Contains(shown, "2027-01-15T08:00:00Z") {
+		t.Errorf("the terminal showed %q", shown)
+	}
+	if !params.Keep || !strings.Contains(printed, "notes were not kept") || strings.Contains(printed, "settings were not kept") ||
+		!strings.Contains(printed, "to set again: approvals\n") || !strings.Contains(printed, "to set again: models.allow\n") {
+		t.Errorf("a yes: keep %t, %q", params.Keep, printed)
+	}
+	devices.revoke.Kept = &sidecar.DaemonDeviceRevokeKept{Saving: true}
+	if _, printed, _ = revoke("y", "yes"); !strings.Contains(printed, "still being saved") || strings.Contains(printed, "not kept") {
+		t.Errorf("while it is saved: %q", printed)
+	}
+	if _, printed, params = revoke("n", "yes"); params.Keep || strings.Contains(printed, "kept") || strings.Contains(printed, "to set again") {
+		t.Errorf("a no: keep %t, %q", params.Keep, printed)
+	}
+	plan.Reason, plan.SinceN = sidecar.DeviceRevokeCompromise, 17
+	if shown, _, params = revoke("yes"); params.Keep || strings.Contains(shown, "Keep the notes") {
+		t.Errorf("a compromised device: keep %t, %q", params.Keep, shown)
 	}
 }
 
@@ -456,7 +522,9 @@ func TestDevicesSigningMethodsAreConfirmOnly(t *testing.T) {
 	for _, method := range urDevicesMethods(target) {
 		confirm[method.Name] = method.Confirm
 	}
-	readers := []string{sidecar.DaemonMethodDevicesList, sidecar.DaemonMethodDevicesPreview, sidecar.DaemonMethodDevicesProposal}
+	readers := []string{
+		sidecar.DaemonMethodDevicesList, sidecar.DaemonMethodDevicesPreview, sidecar.DaemonMethodDevicesKeep, sidecar.DaemonMethodDevicesProposal,
+	}
 	signers := []string{
 		sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign,
 		sidecar.DaemonMethodDevicesRevokeBegin, sidecar.DaemonMethodDevicesRevokeFinish,
