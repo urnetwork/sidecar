@@ -602,11 +602,7 @@ func newCloudGcpApi(settings *CloudGcpSettings, endpoints map[string]string, clo
 	if client == nil {
 		client = &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true}}
 	}
-	noRedirect := *client
-	noRedirect.CheckRedirect = func(request *http.Request, via []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
-	return &cloudGcpApi{settings: settings, endpoints: endpoints, clock: clock, client: &noRedirect}, nil
+	return &cloudGcpApi{settings: settings, endpoints: endpoints, clock: clock, client: HttpClientWithoutRedirects(client)}, nil
 }
 
 // A context ended by the settings' RequestTimeout on the api's clock.

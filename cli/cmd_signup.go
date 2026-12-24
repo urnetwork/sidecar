@@ -199,7 +199,7 @@ func urApiPost(ctx context.Context, client *http.Client, apiUrl string, path str
 	if bearer != "" {
 		request.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	response, err := client.Do(request)
+	response, err := sidecar.HttpClientWithoutRedirects(client).Do(request)
 	if err != nil {
 		return 0, nil, err
 	}
