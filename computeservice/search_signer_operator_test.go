@@ -50,6 +50,30 @@ func (self *testOperatorTransport) client(t *testing.T) SearchSignerOperatorClie
 	return client.(SearchSignerOperatorClient)
 }
 
+// What a client asks a signer goes to that signer alone: a redirect is its answer.
+func TestSearchSignerClientFollowsNoRedirect(t *testing.T) {
+	hosts := []string{}
+	client, err := NewSearchSignerHttpClient("https://signer.invalid", &http.Client{Transport: testSignerMoved(func(request *http.Request) {
+		hosts = append(hosts, request.URL.Host)
+	})}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.(SearchSignerOperatorClient).OperatorStop(t.Context(), 1); !errors.Is(err, ErrSearchSignerCall) || !slices.Equal(hosts, []string{"signer.invalid"}) {
+		t.Fatalf("a redirected call reached %v and came to %v", hosts, err)
+	}
+}
+
+// A signer that sends every request, body and all, on to another host.
+type testSignerMoved func(request *http.Request)
+
+func (self testSignerMoved) RoundTrip(request *http.Request) (*http.Response, error) {
+	defer request.Body.Close()
+	self(request)
+	return &http.Response{StatusCode: http.StatusPermanentRedirect, Header: http.Header{"Location": {"https://other.invalid" + request.URL.Path}},
+		Body: http.NoBody, Request: request}, nil
+}
+
 // A zero acknowledgment must be explicit. An absent, incompatible, delayed
 // or ambiguous answer cannot establish that a later stop was delivered.
 func TestSearchSignerOperatorWire(t *testing.T) {
