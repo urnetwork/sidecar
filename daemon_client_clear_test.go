@@ -90,6 +90,9 @@ func TestReadDaemonLineReadsPastItsBuffer(t *testing.T) {
 func TestDaemonClearsARequestsParams(t *testing.T) {
 	const sent = `{"words":"synthetic words that are no code"}`
 	daemon := newDispatchTestDaemon(t)
+	if test := daemon.settings.EndedParamsFill; test != 0xff || (&DaemonSettings{}).EndedParamsFill != 0 {
+		t.Errorf("a test's daemon fills with %x", test)
+	}
 	var kept json.RawMessage
 	for _, method := range []*DaemonMethod{
 		{Name: "synthetic.take", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -110,13 +113,13 @@ func TestDaemonClearsARequestsParams(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"synthetic.take", "synthetic.refuse"} {
-		kept = nil
+	for i, name := range []string{"synthetic.take", "synthetic.refuse", "synthetic.take", "synthetic.refuse"} {
+		kept, daemon.settings.EndedParamsFill = nil, []byte{0, 0, 0xff, 0xff}[i]
 		response := dispatchTest(daemon, DaemonModeMcp, `{"jsonrpc":"2.0","id":1,"method":"`+name+`","params":`+sent+`}`)
 		if refused := name == "synthetic.refuse"; (response.Error != nil) != refused {
 			t.Fatalf("%s answered %+v", name, response.Error)
 		}
-		if len(kept) != len(sent) || !bytes.Equal(kept, make([]byte, len(sent))) {
+		if want := bytes.Repeat([]byte{daemon.settings.EndedParamsFill}, len(sent)); !bytes.Equal(kept, want) {
 			t.Errorf("%s left %q", name, kept)
 		}
 	}

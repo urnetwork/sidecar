@@ -46,7 +46,8 @@ type DaemonCall struct {
 	daemon *Daemon
 	// The session's hello.
 	Hello *DaemonHello
-	// The request's params, as sent. They are cleared as the handler ends, so what keeps them takes a copy.
+	// The request's params, as sent. They are cleared as the handler ends, so what keeps them takes a copy
+	// (DaemonSettings.EndedParamsFill).
 	Params json.RawMessage
 	// The network argument as sent, for a Network method.
 	Network string
@@ -219,6 +220,12 @@ func daemonCallNetwork(params json.RawMessage) string {
 	return withNetwork.Network
 }
 
+func (self *Daemon) endParams(params json.RawMessage) {
+	for i := range params {
+		params[i] = self.settings.EndedParamsFill
+	}
+}
+
 // The response to one request line of a session, or nil for a notification, which has no id and gets no answer. run
 // runs the method's handler under the request bound, which the session gives.
 func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handler func(ctx context.Context) (any, error)) (any, error, bool)) *daemonRpcResponse {
@@ -231,7 +238,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	handled := false
 	defer func() {
 		if !handled {
-			clear(request.Params)
+			self.endParams(request.Params)
 		}
 	}()
 	id := request.Id
@@ -284,7 +291,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	call.Agent = agent
 	handled = true
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
-		defer clear(call.Params)
+		defer self.endParams(call.Params)
 		return method.Handler(withDaemonPeer(ctx, hello), call)
 	})
 	if timedOut {

@@ -80,6 +80,9 @@ type DaemonSettings struct {
 	Clock Clock
 	// Nil is no logging. Never stdout.
 	Log Logger
+	// What the bytes of a call's params become as its handler ends: 0, and 0xff in tests, where a handler that kept them
+	// then reads no JSON and fails loudly.
+	EndedParamsFill byte
 }
 
 // Serves one session of a mode the daemon does not speak itself, mcp or git, from the hello on: stream reads what

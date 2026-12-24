@@ -82,6 +82,8 @@ func startTestUrDaemonWith(t *testing.T, directory string, processes sidecar.Pro
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
 		Version:        sidecar.Version,
 		Processes:      processes,
+		// a handler that keeps its params fails in every test here
+		EndedParamsFill: 0xff,
 	})
 	if err != nil {
 		t.Fatal(err)
