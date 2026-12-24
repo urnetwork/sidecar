@@ -673,7 +673,7 @@ func (self *listenersSidecarFiles) WriteListenersFile(ctx context.Context, data 
 	if client == nil || !ok {
 		return ErrListenersNoState
 	}
-	repoId, err := self.repo(ctx, client, state, sidecarId)
+	repoId, err := self.repo(withStatementUpkeep(ctx), client, state, sidecarId)
 	if err != nil {
 		return err
 	}

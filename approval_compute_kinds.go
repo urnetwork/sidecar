@@ -734,3 +734,11 @@ func checkEnclaveReserveChoice(kind SidecarActionKind, fields *protocol.EnclaveF
 	}
 	return fmt.Errorf("%w: invalid enclave reserve choice or quote", ErrCanonicalActionInvalid)
 }
+
+// EnclaveView.failure's codes, as the broker writes them and a device reads them. They are identifiers of the wire.
+const (
+	// The provider lost the machine: nobody asked for its end.
+	EnclaveFailureLost = "lost"
+	// The network's balance ran out, and the room may start again once it holds credit.
+	EnclaveFailureBalance = "balance"
+)

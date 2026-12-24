@@ -316,7 +316,7 @@ func (self *EnclaveBroker) provision(req *ComputeRequest, row *EnclaveRecord) {
 			req.RefuseCode(ComputeRefusalScope)
 			return
 		}
-		req.Reply(self.view(updated))
+		req.Reply(self.view(req.Ctx, updated))
 		return
 	}
 	r := &self.relay
@@ -347,5 +347,5 @@ func (self *EnclaveBroker) provision(req *ComputeRequest, row *EnclaveRecord) {
 		req.Unavailable()
 		return
 	}
-	req.Reply(self.view(updated))
+	req.Reply(self.view(req.Ctx, updated))
 }

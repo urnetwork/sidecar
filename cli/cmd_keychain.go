@@ -77,13 +77,14 @@ func runUrKeychain(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		defer clear(pass)
-		return cli.callDaemon(ctx, urMethodKeychainRotate, &urPassParams{Pass: pass}, false, nil)
+		return cli.callDaemon(ctx, urMethodKeychainRotate, &urPassParams{Pass: pass}, true, nil)
 	}
 	oldPass, err := readPassFromTty(cli, "current pass: ")
 	if err != nil {
 		return err
 	}
 	defer clear(oldPass)
+	cli.printf("The new pass opens all of ur's keys on this device. Keep it to yourself.\n")
 	newPass, err := readPassFromTty(cli, "new pass: ")
 	if err != nil {
 		return err
@@ -97,5 +98,26 @@ func runUrKeychain(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if string(again) != string(newPass) {
 		return errors.New("the new passes differ")
 	}
-	return cli.callDaemon(ctx, urMethodKeychainPass, &urPassChangeParams{OldPass: oldPass, NewPass: newPass}, false, nil)
+	reply := &urPassChangeReply{}
+	if err := cli.callDaemonUnlocking(ctx, urMethodKeychainPass, &urPassChangeParams{OldPass: oldPass, NewPass: newPass}, reply); err != nil {
+		return err
+	}
+	if reply.Refused != "" {
+		return &urExitError{code: urExitFailed, err: errors.New("no pass was set: " + urKeyUnlockRefusalWords(reply.Refused))}
+	}
+	return nil
+}
+
+// Why an act on ur's keys was not done, for the person, where the words for a login (urUnlockReasonWords) do not fit.
+func urKeyUnlockRefusalWords(reason sidecar.PersonUnlockReason) string {
+	switch reason {
+	case sidecar.PersonUnlockOtherAsked:
+		return "another program asked for an unlock at the same moment, so ur took neither"
+	case sidecar.PersonUnlockEnded:
+		return "ur was locked or closed meanwhile"
+	}
+	if words, ok := urUnlockReasonWords[reason]; ok {
+		return words
+	}
+	return string(reason)
 }

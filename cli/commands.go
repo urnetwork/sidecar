@@ -55,6 +55,8 @@ type urCommand struct {
 	name string
 	// Its docopt usage lines, each starting "ur <name>", without the "Usage:" heading.
 	usage string
+	// Lines that `ur <name> --help` prints below the usage, each a command with what it does; "" for none.
+	examples string
 	// One line for the help listing.
 	summary string
 	// Runs it with what docopt parsed. An error is printed to stderr, and ur exits 1.
@@ -212,6 +214,8 @@ type urCli struct {
 	stdoutIsTerminal func() bool
 	// opens the controlling terminal for a pass or a confirmation, never stdin
 	openTty func() (urTty, error)
+	// marks a saved file as one that came from the internet, where the system keeps such a mark (cmd_mail_save.go)
+	markFileFromInternet func(path string) error
 	// The full-screen entry requires the terminal and session owners to register together.
 	harnessConsole *urHarnessConsole
 	// the instance's socket or pipe
@@ -222,6 +226,8 @@ type urCli struct {
 	spawnDaemon func(args []string) error
 	// Runs in ur daemon once its Sidecars have closed, before it gives the instance's lock back: nil, but in a test.
 	beforeDaemonUnlock func(stateDirectory string)
+	// Called once a daemon that this command had to start answers; nil calls nothing.
+	daemonStarted func()
 	// Starts the daemon command of a copy of this ur, detached (app_daemon_copy.go).
 	spawnCopy func(command *exec.Cmd) error
 	// TEAM-M1-08's ur-cli login, nil until it lands
@@ -292,6 +298,8 @@ func newUrCli() *urCli {
 		lookJj:           func() (string, error) { return exec.LookPath("jj") },
 		updateHost:       newUrUpdateHost(),
 		installSettings:  defaultUrInstallSettings(),
+
+		markFileFromInternet: sidecar.MarkFileFromInternet,
 	}
 	if urContainerSocketPath != "" {
 		cli.container = true
@@ -371,7 +379,8 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 			return urExitOk
 		}
 	}
-	if usage, reads := sidecar.HarnessCommandUsage(rest); usage != "" {
+	// ur mail read is a person's command too, which hands an agent's call on itself (cmd_mail_read.go)
+	if usage, reads := sidecar.HarnessCommandUsage(rest); usage != "" && !slices.Equal(rest[:2], []string{"mail", "read"}) {
 		return self.runHarnessCommand(ctx, rest, usage, reads)
 	}
 	switch rest[0] {
@@ -417,6 +426,9 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 	}
 	if slices.Contains(args[1:], "-h") || slices.Contains(args[1:], "--help") {
 		fmt.Fprintf(self.stdout, "Usage:\n%s\n", display)
+		if command.examples != "" {
+			fmt.Fprintf(self.stdout, "\nExamples:\n%s\n", command.examples)
+		}
 		return urExitOk
 	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
@@ -543,6 +555,19 @@ func (self *urCli) awaitDaemonLock(ctx context.Context) (answers bool, err error
 	}
 }
 
+// No daemon of the instance runs, and none could be started: err says why, in its own words.
+type urNoDaemonError struct {
+	err error
+}
+
+func (self *urNoDaemonError) Error() string {
+	return self.err.Error()
+}
+
+func (self *urNoDaemonError) Unwrap() error {
+	return self.err
+}
+
 // A session of hello's mode with the instance's daemon, spawning one when none answers (§5.8). spawnArgs are what
 // follows `ur daemon` for a daemon spawned here. A daemon of another version is refused, never relayed through.
 func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello, spawnArgs []string) (*sidecar.DaemonClient, error) {
@@ -566,7 +591,7 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		return client, nil
 	}
 	if self.container {
-		return nil, err
+		return nil, &urNoDaemonError{err: err}
 	}
 	if refusal := refused(err); refusal != nil {
 		return nil, refusal
@@ -584,13 +609,16 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 	}
 	if !answers {
 		if err := self.spawnDaemon(append([]string{"--instance", self.instance, "--auto-spawned"}, spawnArgs...)); err != nil {
-			return nil, fmt.Errorf("no daemon answers and none could start: %w", err)
+			return nil, &urNoDaemonError{err: fmt.Errorf("no daemon answers and none could start: %w", err)}
 		}
 	}
 	deadline := time.After(self.settings.SpawnWaitTimeout)
 	for {
 		client, err := self.dialDaemon(ctx, socketPath, hello)
 		if err == nil {
+			if self.daemonStarted != nil && !answers {
+				self.daemonStarted()
+			}
 			return client, nil
 		}
 		if refusal := refused(err); refusal != nil {
@@ -600,7 +628,7 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-deadline:
-			return nil, fmt.Errorf("the daemon it started did not answer: %w", err)
+			return nil, &urNoDaemonError{err: fmt.Errorf("the daemon it started did not answer: %w", err)}
 		case <-time.After(self.settings.SpawnRetryInterval):
 		}
 	}
@@ -622,6 +650,20 @@ func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, 
 	}
 	defer client.Close()
 	return client.Call(callCtx, method, params, confirmed, result)
+}
+
+// callDaemon for a confirmed method that asks the person at this computer to unlock: it waits as long as the prompt may
+// stand, and a terminal without a desktop around it shows the prompt itself.
+func (self *urCli) callDaemonUnlocking(ctx context.Context, method string, params any, result any) error {
+	callCtx, cancel := context.WithTimeout(ctx, sidecar.DefaultPersonUnlockSettings().PromptTimeout+self.settings.CallTimeout)
+	defer cancel()
+	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), nil)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	defer urUnlockOnTerminal(callCtx, client.DaemonPid())()
+	return client.Call(callCtx, method, params, true, result)
 }
 
 // Prints to stdout, for the person.

@@ -80,6 +80,8 @@ type Sidecar struct {
 	staleGroupViews sidecarStaleGroupViews
 	// §5.6's alarm watcher on that state's entries (identity_alarms.go).
 	alarms sidecarAlarms
+	// What api answered of the names of the devices that wait to be let in, by sidecar id (identity_admission_claims.go).
+	admissionNames sync.Map
 	// §7.10's cleanup on admin devices: when its cap was read and the lists a person was shown (identity_cleanup.go).
 	cleanups sidecarCleanups
 	// §6.4's state Status reads witnessed_at and the UNVERIFIED pins from (sidecar_status.go).
@@ -981,4 +983,14 @@ type AgentProvenanceSignature struct {
 	KeyId     []byte
 	Signature []byte
 	Cert      []byte
+}
+
+// A save the person confirms, by the name a host tells them what it is with.
+type HarnessSave string
+
+// What a person confirms, for the words a host tells them.
+type HarnessSaveStep struct {
+	Save HarnessSave
+	// The provider whose disclosure the save accepts for later runs, by its name in the disclosure's id. Empty for none.
+	Accepts string
 }

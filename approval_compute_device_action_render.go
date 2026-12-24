@@ -758,6 +758,34 @@ func (self *ProgramStandingApproval) Lines() []string {
 	return lines
 }
 
+// Kind 29's title: the daemon's words around the person's name for the program.
+func programStandingTitle(approval *ProgramStandingApproval) string {
+	if approval.Schedule.Name == "" {
+		return "Schedule a program"
+	}
+	return "Schedule program " + approval.Schedule.Name
+}
+
+// Kind 28's title, in the same way.
+func programShareTitle(share *ProgramShareApproval) string {
+	if share.Name == "" {
+		return "Share a program"
+	}
+	return "Share program " + share.Name
+}
+
+// The line of an agent that no earlier approval held as it is.
+func (self *ProgramStandingAgent) widening() string {
+	line := fmt.Sprintf("agent %s with model %s, label %s", self.Name, self.Model, self.Label)
+	if self.DisclosureId != "" {
+		line += fmt.Sprintf(", acknowledging disclosure %s version %d", self.DisclosureId, self.DisclosureVersion)
+	}
+	if review := self.Reviewer.line(); review != "" {
+		line += ". " + review
+	}
+	return line
+}
+
 // The domains and hosts the approval names, each with what it is.
 func (self *ProgramStandingApproval) domains() map[string]string {
 	domains := map[string]string{}
@@ -994,6 +1022,8 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 	settings := DefaultProgramActionSettings()
 	kind := SidecarActionKind(self.action.GetKind())
 	var lines []string
+	var said []*ApprovalLine
+	var title string
 	var domains map[string]string
 	switch {
 	case kind == SidecarActionThreadsFinish:
@@ -1002,7 +1032,8 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 			self.withhold(ApprovalNoteRequestMismatch, "the Finish preview does not match its action")
 			return
 		}
-		lines = plan.Lines()
+		// the read held the title to the body too
+		lines, said, title = plan.Lines(), plan.pageLines(), device.GetTitle()
 	case kind == SidecarActionProgramSchedule && device.GetTool() == ProgramScheduleTool:
 		approval, err := ParseProgramStandingBody(device.GetBody(), settings)
 		if err != nil {
@@ -1010,7 +1041,7 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 			return
 		}
 		self.programStanding = approval
-		lines = approval.Lines()
+		lines, said, title = approval.Lines(), approval.pageLines(), programStandingTitle(approval)
 		domains = approval.domains()
 		self.deviceActionDisclosures(approval, disclosures)
 	case kind == SidecarActionProgramShare && device.GetTool() == ProgramShareTool:
@@ -1020,7 +1051,7 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 			return
 		}
 		self.programShare = share
-		lines = share.Lines()
+		lines, said, title = share.Lines(), share.pageLines(), programShareTitle(share)
 		host, _ := share.linkHost(settings)
 		domains = map[string]string{host: "the link's host"}
 	default:
@@ -1031,6 +1062,8 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 	}
 	if !slices.Equal(device.GetLines(), lines) {
 		self.withhold(ApprovalNoteRequestMismatch, "its lines differ from what its body holds")
+	} else {
+		self.programLines(said, title)
 	}
 	for _, domain := range slices.Sorted(maps.Keys(domains)) {
 		// every label is lowercase punycode already (the body's check); an internationalized one is named here
@@ -1068,7 +1101,7 @@ func (self *approvalComputeRenderer) deviceActionDisclosures(approval *ProgramSt
 		}
 		name := fmt.Sprintf("disclosure[%d]", len(seen)-1)
 		shown := fmt.Sprintf("%s version %d: %s", self.text(name, id), version, self.text(name, line))
-		self.fieldSaying("", name, shown, approvalContent("", shown))
+		self.fieldSaying(ApprovalLineDisclosure, name, shown, approvalContent(ApprovalLineDisclosure, shown))
 	}
 	for _, agent := range approval.Agents {
 		render(agent.DisclosureId, agent.DisclosureVersion)

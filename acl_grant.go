@@ -488,11 +488,13 @@ func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclReq
 	approvers := self.grantApprovers(rule, ask, now)
 	owner := self.harnessRequestOwner(rule, ask, now)
 	required := max(1, int(rule.GetApprovers()))
-	evidence := rule.GetEvidence()
-	if len(evidence) == 0 {
-		// the format's default, all three channels (§8.8's AclRequestRule)
-		evidence = []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE),
-			uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS)}
+	evidence := spendRowsEvidence(rule.GetEvidence())
+	takes := func(channel protocol.ApprovalChannel) bool {
+		if channel == ApprovalChannelUnlock {
+			// one computer's word stands alone, as spendUnlockAlone has it
+			return required == 1 && len(decisions) == 1 && approvalUnlockListed(evidence)
+		}
+		return slices.Contains(evidence, channel)
 	}
 	adminOnly, touchedMemberIds := self.grantTouches(ask, action.Action, statement.TimeMs)
 	adminNeeded := adminOnly || 0 < len(touchedMemberIds)
@@ -505,7 +507,7 @@ func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclReq
 	for _, decision := range decisions {
 		body := decision.Decision
 		memberId := Id(body.GetApproverMemberId())
-		if !slices.Contains(evidence, body.GetChannel()) || body.GetNotAfterMillis()+aclDecisionSkewMs < statement.TimeMs ||
+		if !takes(protocol.ApprovalChannel(body.GetChannel())) || body.GetNotAfterMillis()+aclDecisionSkewMs < statement.TimeMs ||
 			slices.Contains(taken, memberId) {
 			continue
 		}

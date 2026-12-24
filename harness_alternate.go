@@ -102,9 +102,8 @@ func (self *harnessAgent) pickProvider(ctx context.Context, names []string) (boo
 		if !ok {
 			return false, nil
 		}
-		// a person who chose it and then didn't confirm that it's remembered has it for this once
-		if err := router.sidecar.rememberAlternate(ctx, model, name); err != nil && !errors.Is(err, ErrSidecarActPresence) {
-			return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+		if end := self.rememberedProvider(model, name, router.sidecar.rememberAlternate(ctx, model, name)); end != nil {
+			return false, end
 		}
 	default:
 		return false, nil
@@ -113,6 +112,19 @@ func (self *harnessAgent) pickProvider(ctx context.Context, names []string) (boo
 	defer self.stateLock.Unlock()
 	self.providerChoice = &harnessProviderChoice{model: model, name: name}
 	return true, nil
+}
+
+// What came of remembering a provider that the person chose for always. One who then didn't confirm it with their
+// browser's key has it for this once, and the run says that their settings stay as they are.
+func (self *harnessAgent) rememberedProvider(model, name string, err error) *harnessRunEnd {
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrSidecarActPresence):
+		self.emit(newHarnessEventOf(HarnessEventProviderOnce, "provider", name, "model", model))
+	default:
+		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+	}
+	return nil
 }
 
 // Consume the pending selection once, even if the agent has changed models.

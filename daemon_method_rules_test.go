@@ -38,6 +38,43 @@ func TestDaemonMethodRulesNameWhatHolds(t *testing.T) {
 	}
 }
 
+// Every method with a row either needs the person's own yes or stands once under the reason why it needs none
+// (daemon_method_confirms.go; owner decision 1171): a method added later fails here until somebody has decided it.
+func TestEveryDaemonMethodHasAnAnswer(t *testing.T) {
+	whys := map[string][]string{}
+	for why, names := range daemonMethodsWithoutConfirm {
+		for _, name := range names {
+			whys[name] = append(whys[name], why)
+			if _, ok := daemonMethodRules[name]; !ok {
+				t.Errorf("%s has a reason, and no such method has a row", name)
+			}
+		}
+	}
+	for name, rule := range daemonMethodRules {
+		switch why := whys[name]; {
+		case rule.Confirms() && len(why) != 0:
+			t.Errorf("%s needs a confirmation, and stands under why it doesn't: %q", name, why)
+		case !rule.Confirms() && len(why) == 0:
+			t.Errorf("%s has no answer: does it need the person's own yes? Make it a Confirm method, or put it under the reason in daemon_method_confirms.go", name)
+		case !rule.Confirms() && len(why) != 1:
+			t.Errorf("%s stands under %d reasons: %q", name, len(why), why)
+		}
+		if slices.Contains(whys[name], daemonNeedsNoYesPersonAlone) != (!rule.Confirms() && rule&methodPersonOnly != 0) {
+			t.Errorf("%s: the reason %q and its row don't agree", name, daemonNeedsNoYesPersonAlone)
+		}
+	}
+	// what owner decision 1171 asks a yes for
+	for _, name := range []string{
+		"bridge.discovery", "burner.pause", "burner.rotate", "enroll", "evs.rekey.start", "id.rm", "keychain.pass",
+		"keychain.rotate", "keys.rotate", "logout", "mail.enable", "pair", "share.add", "socket.dial", "socket.listen",
+		"tun.down", "tun.up",
+	} {
+		if !daemonMethodRules[name].Confirms() {
+			t.Errorf("%s needs no confirmation", name)
+		}
+	}
+}
+
 // Every DaemonMethod literal of the core, the cli and the mcp package whose name is a constant has a row.
 func TestDaemonMethodLiteralsHaveRows(t *testing.T) {
 	constants, names := map[string]string{}, map[string]string{}
