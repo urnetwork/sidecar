@@ -47,6 +47,8 @@ const (
 	urProgramName = "ur"
 	// argv[0] that makes this binary git's remote helper (§4.10)
 	urGitRemoteName = "git-remote-ur"
+	// argv[0] that makes it git's credential helper, which git runs for credential.helper=ur (gitcredentials(7))
+	urGitCredentialName = "git-credential-ur"
 )
 
 // A command a person types after ur.
@@ -326,6 +328,8 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 			return urExitFailed
 		}
 		return urGitRemoteEntry(ctx, self, args[1:])
+	} else if base == urGitCredentialName {
+		args = slices.Concat([]string{args[0], "git-credential"}, args[1:])
 	}
 	rest, instanceFlag, err := takeInstanceFlag(args[1:])
 	if err != nil {
