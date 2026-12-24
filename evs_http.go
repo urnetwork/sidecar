@@ -323,7 +323,8 @@ func (self *evsUnsettledPushError) Error() string {
 // The failure of the push's last send.
 func (self *evsUnsettledPushError) Unwrap() error { return self.cause }
 
-// A push whose holder no send of it reached: each one that failed ended at the dial, or was refused with nothing applied.
+// A push whose holder no send of it reached: each one that failed ended at the dial, or before it for a revocation that goes
+// first or a store that changed, or was refused with nothing applied.
 type evsUnsentPushError struct{ cause error }
 
 // Says that the push never left, with the failure of its last send.

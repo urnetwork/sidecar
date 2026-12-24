@@ -1051,7 +1051,7 @@ func TestEvsQueueRechecksRevocationsBeforeAnOnlineRetry(t *testing.T) {
 	client.settings.PushRetryCount = 2
 	client.settings.ReadRetryWait = 0
 	const effectKey = "foreground retry while revoked"
-	pending := false
+	pending, busy := false, true
 	client.args.QueueFirst = func(context.Context) error {
 		if pending {
 			return ErrSidecarActPending
@@ -1065,6 +1065,9 @@ func TestEvsQueueRechecksRevocationsBeforeAnOnlineRetry(t *testing.T) {
 			return transport.RoundTrip(request)
 		}
 		posts++
+		if !busy {
+			return transport.RoundTrip(request)
+		}
 		pending = true
 		refusal, err := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_WAIT})
 		if err != nil {
@@ -1087,6 +1090,13 @@ func TestEvsQueueRechecksRevocationsBeforeAnOnlineRetry(t *testing.T) {
 	if err := client.DeliverQueue(t.Context()); !errors.Is(err, ErrSidecarActPending) || posts != 1 {
 		t.Fatalf("background delivery with revocation: %v, %d POSTs", err, posts)
 	}
+
+	// the change waits for the revocation alone: evs applied nothing of the one send, and the next was not made
+	pending, busy = false, false
+	if err := client.DeliverQueue(t.Context()); err != nil || posts != 2 {
+		t.Fatalf("delivery once the revocation is through: %v, %d POSTs", err, posts)
+	}
+	writer.requireCommittedOnceInOrder(t, id)
 }
 
 // A MOVING refusal proves the first send did not apply. If the move aborts, retry its exact request at the source.
