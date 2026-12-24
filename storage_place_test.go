@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -266,6 +268,83 @@ func TestKeptStorageListsAnOldDevicesOnceTheNewOneHasItsOwn(t *testing.T) {
 		t.Fatalf("beside the new one: %+v", kept)
 	}
 	requireError(t, world.component.sidecar.DeleteKeptStorage(t.Context(), testNetworkId, SidecarActConfirmed, false), ErrSidecarNoKeptStorage)
+}
+
+// An old device's storage goes only by the person's yes, never an agent's, and only while nobody else uses it and it reads:
+// it alone, with the old device and with any other old one that went on in it. The new device's own stays open beside it.
+func TestAnOldDevicesStorageGoesOnlyWhileNobodyElseUsesIt(t *testing.T) {
+	read := sidecarStorageAt
+	t.Cleanup(func() { sidecarStorageAt = read })
+	oldIds := []Id{NewId(), NewId()}
+	world := newTestStorePlaceWorldAfter(t, func(document *sidecarStateDocument) {
+		for _, oldSidecarId := range oldIds {
+			document.RetainedNetworks = append(document.RetainedNetworks,
+				sidecarRetainedNetwork{NetworkId: testNetworkId, OldSidecarId: oldSidecarId, ReplacementCommitted: true})
+		}
+	})
+	file := filepath.Join(world.directory, storePlaceName(testNetworkId, Id{}), "seg", "object")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("the old device's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service := world.open()
+	world.requirePlace(t, service, world.record.SidecarId)
+	sidecar := world.component.sidecar
+	kept := sidecar.KeptStorage()
+	if len(kept) != 1 || kept[0].OldSidecarId != oldIds[1] {
+		t.Fatalf("two old devices in one storage: %+v", kept)
+	}
+	key := kept[0].Key
+	requireStays := func(when string, err error, want error) {
+		t.Helper()
+		if !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", when, err, want)
+		}
+		if _, err := os.Stat(file); err != nil || len(world.instance.currentDocument().RetainedNetworks) != 2 {
+			t.Fatalf("%s: %v, %d old devices", when, err, len(world.instance.currentDocument().RetainedNetworks))
+		}
+	}
+	deleteBy := func(key string, origin SidecarActOrigin, harnessAncestor bool) error {
+		return sidecar.DeleteKeptStorageByKey(t.Context(), key, origin, harnessAncestor)
+	}
+	_, err := sidecar.KeptStorageContents(t.Context(), key)
+	requireStays("what is in one that doesn't read", err, ErrSidecarKeptStorageUnread)
+	requireStays("one that doesn't read", deleteBy(key, SidecarActConfirmed, false), ErrSidecarKeptStorageUnread)
+
+	held := &SidecarLogoutStorage{State: SidecarLogoutStorageShared, FolderCount: 3}
+	sidecarStorageAt = func(_ context.Context, _ *Sidecar, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
+		if networkId != testNetworkId || placeId != (Id{}) {
+			t.Errorf("read %s at %s", networkId, placeId)
+		}
+		return held, nil
+	}
+	if contents, err := sidecar.KeptStorageContents(t.Context(), key); err != nil || contents.State != SidecarLogoutStorageShared || contents.FolderCount != 3 {
+		t.Errorf("what is in it: %+v, %v", contents, err)
+	}
+	requireStays("one that others use", deleteBy(key, SidecarActConfirmed, false), ErrSidecarKeptStorageShared)
+	held.State = SidecarLogoutStorageUnknown
+	requireStays("one that can't tell who uses it", deleteBy(key, SidecarActConfirmed, false), ErrSidecarKeptStorageUnread)
+	held.State = SidecarLogoutStorageOwn
+	requireStays("an agent's yes", deleteBy(key, SidecarActMcp, false), ErrSidecarActMode)
+	requireStays("a yes from under an agent", deleteBy(key, SidecarActConfirmed, true), ErrSidecarActMode)
+	requireStays("another key", deleteBy(key+"0", SidecarActConfirmed, false), ErrSidecarNoKeptStorage)
+
+	if err := deleteBy(key, SidecarActConfirmed, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(world.directory, storePlaceName(testNetworkId, Id{}))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the old storage stands: %v", err)
+	}
+	if left := world.instance.currentDocument().RetainedNetworks; len(left) != 0 || len(sidecar.KeptStorage()) != 0 {
+		t.Errorf("%d old devices and %+v are left", len(left), sidecar.KeptStorage())
+	}
+	if world.component.Service() != service {
+		t.Error("the new device's storage closed")
+	}
+	world.requirePlace(t, service, world.record.SidecarId)
+	requireError(t, deleteBy(key, SidecarActConfirmed, false), ErrSidecarNoKeptStorage)
 }
 
 // After a start over the page says which storage the device goes on in, and only what is certain: its own once that was
