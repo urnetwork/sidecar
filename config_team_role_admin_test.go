@@ -139,6 +139,13 @@ func (self *testTeamRoleNet) person(name string) testConfigDevice {
 	return device
 }
 
+// A device's claim of ipv4 as the ledger holds it, at the log's own position, past which no reader looks.
+func (self *testTeamRoleNet) hold(sidecarId Id, ipv4 uint32) {
+	statement := testBridgeAddressStatement(self.net, uint64(len(self.claims))+1, sidecarId, ipv4)
+	statement.N = self.net.n
+	self.claims = append(self.claims, statement)
+}
+
 // The address a device claims, which the ledger then holds.
 func (self *testTeamRoleNet) claim(sidecarId Id, random *testBridgeRandom) (uint32, error) {
 	self.t.Helper()
@@ -149,7 +156,7 @@ func (self *testTeamRoleNet) claim(sidecarId Id, random *testBridgeRandom) (uint
 	}
 	ipv4, err := view.policy.claim(plan, sidecarId, random)
 	if err == nil {
-		self.claims = append(self.claims, testBridgeAddressStatement(self.net, uint64(len(self.claims))+1, sidecarId, ipv4))
+		self.hold(sidecarId, ipv4)
 	}
 	return ipv4 & 0xffff, err
 }
@@ -209,7 +216,8 @@ func TestADeviceClaimsItsAddressInItsFirstRolesRange(t *testing.T) {
 	// a server with the role's tag, admitted once the tag has its row
 	tagId := aclTestsAtomId(t, team.head, ConfigHeadTagsPath, "contractors")
 	server := team.net.device("a contractors' server", Id{})
-	team.net.mustPost(team.net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, team.net.admission(server, []Id{tagId}, false, 0, 0))
+	team.net.mustPost(team.net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, team.net.admission(server, []Id{tagId}, false, team.net.timeMs+30*24*testConfigHourMs, 0))
+	team.publish()
 	if hostBits, err := team.claim(server.sidecarId, &testBridgeRandom{seed: "server"}); err != nil || !contractors.Role.Range.Contains(hostBits) {
 		t.Fatalf("a tagged server claims %d: %v", hostBits, err)
 	}
@@ -284,7 +292,7 @@ func TestAFullRoleRangeWaitsUntilItGrows(t *testing.T) {
 	for last := range uint32(254) {
 		holder := testConfigId("a standing device")
 		holder[0], holder[1] = 0xb0, byte(last)
-		team.claims = append(team.claims, testBridgeAddressStatement(team.net, uint64(last)+1, holder, testBridgeIpv4(100, 80, 32, 0)|(last+1)))
+		team.hold(holder, testBridgeIpv4(100, 80, 32, 0)|(last+1))
 	}
 	if view := team.role("contractors"); view.HeldCount != 254 || view.HostCount != 254 {
 		t.Fatalf("the range holds %d of %d", view.HeldCount, view.HostCount)
