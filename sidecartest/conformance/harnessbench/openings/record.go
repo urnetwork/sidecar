@@ -69,12 +69,14 @@ func recordedCases(harness string) []*recordedCase {
 		}
 	case harnessCodex:
 		folder := harnessSkillFolders[harnessCodex]
-		command := func(words string) []*scriptedCall { return call("exec_command", map[string]any{"cmd": words}) }
-		tool := call("skill_read", map[string]any{"name": recordedSkill})
-		tool[0].Namespace = "mcp__ur"
+		command := func(words string) []*scriptedCall { return []*scriptedCall{execCall(words, "r")} }
 		return []*recordedCase{
-			{name: "opened", calls: command("cat " + file(folder, recordedSkill))},
-			{name: "opened-tool", calls: tool},
+			{name: "opened", calls: []*scriptedCall{readFileCall(pathResponses, file(folder, recordedSkill))}},
+			// its script prints the command's whole result, which is JSON
+			{name: "opened-json", calls: command("cat " + file(folder, recordedSkill))},
+			// the tool itself, as an older model calls it
+			{name: "opened-direct", calls: call("exec_command", map[string]any{"cmd": "cat " + file(folder, recordedSkill)})},
+			{name: "opened-tool", calls: []*scriptedCall{{Name: "exec", Script: "text(await tools.mcp__ur__skill_read({name: \"" + recordedSkill + "\"}));"}}},
 			{name: "opened-failing-command", calls: command("cat " + file(folder, recordedSkill) + " " + file(folder, "missing"))},
 			{name: "failed", calls: command("cat " + file(".agents/skill", recordedSkill))},
 			{name: "part", calls: command("head -n 6 " + file(folder, recordedSkill))},

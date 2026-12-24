@@ -22,6 +22,8 @@ type scriptedCall struct {
 	// The Responses API's name of the group a tool is in.
 	Namespace string
 	Args      any
+	// The script of a call to Codex's exec tool, which has no other arguments.
+	Script string
 }
 
 // What the script answers: text, calls, or both.
@@ -73,7 +75,7 @@ func newScriptedProvider(decide script) (*scriptedProvider, error) {
 			return
 		}
 		turn := &scriptedTurn{Text: "ok"}
-		if 0 < len(request.Tools) {
+		if request.hasTools() {
 			turn = decide(readScriptedRequest(r.URL.Path, body))
 		}
 		if 0 < turn.Fail {
@@ -139,7 +141,7 @@ func readScriptedRequest(path string, body []byte) *scriptedRequest {
 	}
 	calling := false
 	for _, message := range messages {
-		called := message.Role == "assistant" || message.Type == "function_call"
+		called := message.Role == "assistant" || message.Type == "function_call" || message.Type == "custom_tool_call"
 		if called && !calling {
 			request.Turn++
 		}
@@ -187,10 +189,16 @@ func readFileCall(path string, file string) *scriptedCall {
 	case pathMessages:
 		return &scriptedCall{Name: "Read", Args: map[string]any{"file_path": strings.Replace(file, "~", sandboxHome, 1)}}
 	case pathResponses:
-		return &scriptedCall{Name: "exec_command", Args: map[string]any{"cmd": "cat " + file}}
+		return execCall("cat "+file, "r.output")
 	}
 	// its paths start at the workspace
 	return &scriptedCall{Name: "read", Args: map[string]any{"path": strings.TrimPrefix(file, sandboxProject+"/")}}
+}
+
+// A call of Codex's exec tool, whose script runs a command and prints this expression of its result r.
+func execCall(command string, printed string) *scriptedCall {
+	data, _ := json.Marshal(command)
+	return &scriptedCall{Name: "exec", Script: fmt.Sprintf("const r = await tools.exec_command({cmd: %s});\ntext(%s);", data, printed)}
 }
 
 // The arguments of a call as the JSON text a model writes.
@@ -290,6 +298,10 @@ func writeResponsesAnswer(w http.ResponseWriter, turn *scriptedTurn, inputTokenC
 			"name": call.Name, "arguments": call.arguments(), "status": "completed"}
 		if call.Namespace != "" {
 			item["namespace"] = call.Namespace
+		}
+		if call.Script != "" {
+			item = map[string]any{"type": "custom_tool_call", "id": fmt.Sprintf("ctc_%s_%d", id, i), "call_id": item["call_id"],
+				"name": call.Name, "input": call.Script, "status": "completed"}
 		}
 		items = append(items, item)
 	}

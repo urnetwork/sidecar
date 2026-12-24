@@ -8,7 +8,7 @@
 // A skill is opened when its text reached the model as a tool's answer:
 //
 //	Claude Code            a Skill call naming it completed, or any tool's answer holds its text
-//	Codex                  any tool's answer holds its text
+//	Codex                  any tool's answer holds its text, also when a script of its exec tool printed it
 //	sidecar's Harness      skill_read naming it answered, or any tool's answer holds its text, as `ur skills read` prints
 //	                       it in a weak harness
 //	through ur's MCP       skill_read naming it answered, in either of the first two or in the messages themselves
@@ -235,36 +235,42 @@ func skillTextBody(text string) string {
 // What a file reader puts before each line: its number, then a tab, an arrow or a bar.
 var skillLineNumber = regexp.MustCompile(`^\d+(\t|→|\| ?)`)
 
-// A passage's lines, trimmed, each also without its number, then those of every string in the JSON it holds. JSON that
-// was cut is read by its escaped line ends.
+// How deep a passage's JSON is read: a request holds an answer, which holds what a script printed, which holds a tool's
+// result, whose text is ur's JSON answer.
+const skillPassageDepth = 5
+
+// What a JSON text's escapes stand for, where the text can't be read as JSON.
+var skillUnescaped = strings.NewReplacer(`\n`, "\n", `\"`, `"`, `\\`, `\`)
+
+// A passage's lines, trimmed, each also without its number, then those of every string in the JSON it holds, to any
+// depth a harness wraps an answer. JSON that was cut, or has words before it, is read by its escaped line ends.
 func skillPassageLines(passage string) []string {
 	var lines []string
-	unescaped := strings.NewReplacer(`\n`, "\n", `\"`, `"`, `\\`, `\`)
-	add := func(text string) {
+	var add func(text string, depth int)
+	add = func(text string, depth int) {
 		for _, line := range strings.Split(text, "\n") {
 			line = strings.TrimSpace(line)
 			lines = append(lines, line)
-			if line == "" || line[0] < '0' || '9' < line[0] {
+			if line == "" {
 				continue
 			}
-			if bare := skillLineNumber.ReplaceAllString(line, ""); bare != line {
-				lines = append(lines, strings.TrimSpace(bare))
+			if '0' <= line[0] && line[0] <= '9' {
+				if bare := skillLineNumber.ReplaceAllString(line, ""); bare != line {
+					lines = append(lines, strings.TrimSpace(bare))
+				}
+			}
+			if depth == 0 {
+				continue
+			}
+			var value any
+			if (line[0] == '{' || line[0] == '[') && json.Unmarshal([]byte(line), &value) == nil {
+				skillJsonStrings(value, func(text string) { add(text, depth-1) })
+			} else if strings.Contains(line, `\n`) {
+				add(skillUnescaped.Replace(line), depth-1)
 			}
 		}
 	}
-	add(passage)
-	for _, line := range strings.Split(passage, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "{") && !strings.HasPrefix(line, "[") {
-			continue
-		}
-		var value any
-		if json.Unmarshal([]byte(line), &value) == nil {
-			skillJsonStrings(value, add)
-		} else {
-			add(unescaped.Replace(line))
-		}
-	}
+	add(passage, skillPassageDepth)
 	return lines
 }
 
@@ -370,6 +376,10 @@ func (self *skillTranscriptFile) answer(id string, text string, failed bool) boo
 	if call == nil {
 		return false
 	}
+	if call.answered {
+		// Codex's exec gives the model a note at once and the rest when its script is done
+		text = call.answer + "\n" + text
+	}
 	call.answered = true
 	call.failed = failed
 	call.answer = text
@@ -446,7 +456,8 @@ func skillTranscriptClaudeFile(data []byte) *skillTranscriptFile {
 	return file
 }
 
-// Codex's rollout file: response items hold the calls and what the model was given back, cut as it was given. An answer
+// Codex's rollout file: response items hold the calls and what the model was given back, cut as it was given. The newer
+// models have one tool, exec, whose script runs commands and ur's tools, so its answer alone says what it read. An answer
 // has no mark of failure, so a skill_read's is told by its form: ur answers with JSON and refuses in words. It ends with
 // a completed task that carries no error.
 func skillTranscriptCodexFile(data []byte) *skillTranscriptFile {

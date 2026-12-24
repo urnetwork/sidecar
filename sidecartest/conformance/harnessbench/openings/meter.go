@@ -122,6 +122,28 @@ type meteredRequest struct {
 	MaxOutputTokens     int64             `json:"max_output_tokens"`
 	MaxCompletionTokens int64             `json:"max_completion_tokens"`
 	Tools               []json.RawMessage `json:"tools"`
+	Input               json.RawMessage   `json:"input"`
+}
+
+// Whether the model is given tools, so that this is a turn of the task. Codex gives its newer models theirs as an item
+// of the input.
+func (self *meteredRequest) hasTools() bool {
+	if 0 < len(self.Tools) {
+		return true
+	}
+	var items []struct {
+		Type  string            `json:"type"`
+		Tools []json.RawMessage `json:"tools"`
+	}
+	if json.Unmarshal(self.Input, &items) != nil {
+		return false
+	}
+	for _, item := range items {
+		if item.Type == "additional_tools" && 0 < len(item.Tools) {
+			return true
+		}
+	}
+	return false
 }
 
 func (self *meteredRequest) maxOutput() int64 {
@@ -218,7 +240,7 @@ func (self *runMeter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer self.stateLock.Unlock()
 	if refusal != "" {
 		self.refusal = refusal
-		if 0 < len(request.Tools) {
+		if request.hasTools() {
 			// the harness sends the same request again, which is no new turn of the model
 			self.turns--
 		}
@@ -238,7 +260,7 @@ func (self *runMeter) admit(body []byte, request *meteredRequest) bool {
 	if self.stop != "" {
 		return false
 	}
-	if len(request.Tools) == 0 {
+	if !request.hasTools() {
 		// a title or a summary, which no tool can follow
 		return true
 	}
