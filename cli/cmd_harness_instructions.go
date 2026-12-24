@@ -2,7 +2,7 @@
 // The editor and its confirmation use the controlling terminal. The daemon
 // checks the caller's ancestry and holds the save to the vault and text opened.
 
-package main
+package cli
 
 import (
 	"context"

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"archive/zip"
@@ -188,6 +188,7 @@ func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
 	}
 	// A stale registration can point at a Sidecar whose current enrollment serves a different network.
 	daemon.RemoveSidecar(first)
+	daemon.RemoveSidecar(second)
 	if err := daemon.AddSidecar(first, secondSidecar); err != nil {
 		t.Fatal(err)
 	}

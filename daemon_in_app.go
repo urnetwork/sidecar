@@ -44,6 +44,9 @@ type InAppDaemonArgs struct {
 	// The ur that is installed on this computer, "" for none. Git's hooks and the harnesses' settings name it, since
 	// this process's own program is the app and must never be started as ur.
 	UrPath func() string
+	// The folder of what the app ships for the daemon: ur-engine, which runs local models, and go-apps, which builds Go
+	// apps. "" for the running program's own.
+	HelperDirectory string
 	// The window that the system's own password prompt belongs to, 0 for none: Windows' HWND.
 	PromptWindow func() uint64
 }

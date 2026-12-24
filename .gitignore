@@ -8,4 +8,4 @@
 # cross build for a check leaves the tree clean; release binaries go to cli/Makefile's OUT
 cli/cli
 cli/cli.exe
-cli/ur
+cli/ur/ur

@@ -296,6 +296,8 @@ func testConfigClientCovered(client *ConfigClient) bool {
 func TestMemberDeviceScopeStaysCoveredByAPageWithNothingNew(t *testing.T) {
 	settings := DefaultConfigClientSettings()
 	settings.MaxPagesPerFollow = 1
+	// as a desktop keeps its log: whole, so a client started again goes on from it
+	settings.RetainFullTail = true
 	world, pages, client, scope := testMemberDeviceCoverageScope(t, settings)
 	opening := requireMemberDeviceInventory(t, scope)
 	pages.set(func(pages *testMemberDevicePages) { pages.ownTips = true })

@@ -1,7 +1,7 @@
 // ur git-host over a scripted daemon: what each command sends once the person said yes, that a no and a missing
 // terminal send nothing, and that a private key and its passphrase show up nowhere.
 
-package main
+package cli
 
 import (
 	"bytes"

@@ -118,6 +118,7 @@ type sidecarFirstEnrollment struct {
 	knownNetwork   bool
 	startingOver   bool
 	allowStartOver bool
+	holdsStart     bool
 }
 
 // Writes the keychain first and commits sidecar.json last. A partial replacement never becomes
@@ -179,6 +180,11 @@ func (self *Sidecar) persistFirstEnrollment(ctx context.Context, enrollment *sid
 	}
 	if enrollment.anchor != nil {
 		if err := persistSidecarAnchor(secrets, enrollment.anchor); err != nil {
+			return err
+		}
+	}
+	if enrollment.holdsStart {
+		if err := secrets.Put(sidecarNetworkStartHeldName, []byte{1}); err != nil {
 			return err
 		}
 	}

@@ -50,7 +50,7 @@ func TestTestRulesFailOnATimerHeldAndNeverFailing(t *testing.T) {
 // Every module's tests are read, a nested module's included.
 func TestTestRulesFailOnASleepInANestedModule(t *testing.T) {
 	fixture := newFixture(t)
-	fixture.write("cli/planted_test.go", "package main\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestPlanted(t *testing.T) {\n\ttime.Sleep(time.Millisecond)\n}\n")
+	fixture.write("cli/planted_test.go", "package cli\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestPlanted(t *testing.T) {\n\ttime.Sleep(time.Millisecond)\n}\n")
 	wantFindings(t, fixture.open().realTimeWaitFindings(t), "cli/planted_test.go:9: time.Sleep waits in real time")
 }
 

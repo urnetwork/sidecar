@@ -42,6 +42,8 @@ type harnessTurnRoute struct {
 	// Where the run chose another verified seller, and the one it went back from in this turn (harness_turn_seller.go).
 	seller *inferTeeSellerMove
 	left   string
+	// An attempt that lost its race by failing may have been paid, so the turn makes no further one by itself.
+	lost bool
 }
 
 // Start a separately charged attempt under its actual selection.
@@ -310,8 +312,18 @@ func (self *harnessTurnRoute) race(ctx context.Context, first *harnessTurnAttemp
 			}
 			if second != nil {
 				self.discard(first, event.Error)
+				self.lost = self.lost || event.Error.taken
 				first, second = second, nil
 				continue
+			}
+			if self.lost && !event.Error.taken {
+				// the hedge was refused, but the call it raced may have been paid: the turn ends as that one's does
+				failure := event.Error.clone()
+				failure.taken = true
+				if self.seller != nil {
+					self.seller.leave()
+				}
+				return first, &InferEvent{Kind: InferEventError, Error: failure}, nil
 			}
 			if self.seller != nil && harnessSellerCannot(event.Error) {
 				self.discard(first, event.Error)

@@ -1,7 +1,7 @@
 // ur admin team against a scripted server: what each command sends, what the person reads before they pay or change
 // anything, and that nothing is asked for twice.
 
-package main
+package cli
 
 import (
 	"context"

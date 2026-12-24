@@ -2,7 +2,7 @@
 
 // The key store files' checks on Unix: 0600 files and a 0700 directory, the user's own.
 
-package main
+package cli
 
 import (
 	"errors"

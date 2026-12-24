@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -53,6 +54,27 @@ func (self *harnessTestOpenRuns) List() ([]*harnessOpenRun, error) {
 // The record a reopen reads a run back from: the test journal's nodes of the run, in the order they were journaled.
 type harnessTestRunReader struct {
 	journal *harnessTestJournal
+	// how often readAfter answered
+	followCount atomic.Int64
+}
+
+// A node's place in the journal stands for its writer's seq.
+func (self *harnessTestRunReader) readAfter(ctx context.Context, runId Id, after uint64, take func(node *HarnessJournalNode)) (uint64, error) {
+	defer self.followCount.Add(1)
+	nodes := []*HarnessJournalNode{}
+	func() {
+		self.journal.stateLock.Lock()
+		defer self.journal.stateLock.Unlock()
+		for i, id := range self.journal.order {
+			if node, ok := self.journal.runNodes[runId][id]; ok && after < uint64(i+1) {
+				nodes, after = append(nodes, node), uint64(i+1)
+			}
+		}
+	}()
+	for _, node := range nodes {
+		take(node)
+	}
+	return after, nil
 }
 
 func (self *harnessTestRunReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {

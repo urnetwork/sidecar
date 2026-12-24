@@ -8,7 +8,7 @@
 // run whose next call would pass its budget's room is refused at admission, before the provider; and after the writer
 // restarts, the reopened run resumes with the room it had left, which takes one more call and refuses the next.
 
-package main
+package cli
 
 import (
 	"context"
@@ -124,7 +124,7 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 			t.Errorf("the writer did not close: %v", err)
 		}
 	}()
-	world.memberVault(engines).awaitVault(writer)
+	world.awaitVault(engines, writer)
 	// the fixture's sequencer takes the device's signed agent repository declarations, and its record writes directly
 	prepare := func(device *sidecar.Sidecar) {
 		t.Helper()

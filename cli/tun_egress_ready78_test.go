@@ -1,6 +1,6 @@
 //go:build (linux && !android) || (darwin && !ios)
 
-package main
+package cli
 
 import (
 	"context"

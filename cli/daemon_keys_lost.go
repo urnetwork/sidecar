@@ -1,7 +1,7 @@
 // ur daemon's keychain.recover, keychain.start_over and keychain.start_over.take_back, the core's own methods
 // (daemon_keys_lost.go in the root package).
 
-package main
+package cli
 
 import (
 	"fmt"

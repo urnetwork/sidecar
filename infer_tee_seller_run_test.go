@@ -351,12 +351,18 @@ func TestAnySellerTakesTheExactSaving(t *testing.T) {
 // With the bench's cached share for the run's kind of task, the input is compared as a run of it reads it.
 func TestAnySellerBlendsTheBenchCacheShare(t *testing.T) {
 	for _, test := range []struct {
+		task   string
 		cached uint64
 		seller string
-	}{{cached: 50, seller: "qtest"}, {cached: 95, seller: "ptest"}} {
+	}{
+		{task: string(PickerBuild), cached: 50, seller: "qtest"},
+		{task: string(PickerBuild), cached: 95, seller: "ptest"},
+		// measured for another kind of task, so the cached price would have to save by itself
+		{task: "code", cached: 50, seller: "ptest"},
+	} {
 		world := newTestSellerWorld(t, testSellerPair())
 		picked := world.entry("ptest")
-		picked.BenchCache = []InferBenchCache{{TaskType: "code", Strength: "strong", InputTokens: 100, CachedTokens: test.cached}}
+		picked.BenchCache = []InferBenchCache{{TaskType: test.task, Strength: "strong", InputTokens: 100, CachedTokens: test.cached}}
 		picked.policyModel.benchCache = picked.BenchCache
 		world.entry("ptest").Remote.Tiers[0].CachedInputNanoUsdPerMillion = 100_000_000
 		world.entry("qtest").Remote.Tiers[0].CachedInputNanoUsdPerMillion = 110_000_000

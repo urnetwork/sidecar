@@ -23,7 +23,7 @@
 // Readable addresses and prefixes reach the person's terminal only; the daemon's logs name the network's id alone
 // (I-13).
 
-package main
+package cli
 
 import (
 	"context"
