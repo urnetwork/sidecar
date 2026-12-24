@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,9 +30,14 @@ var errTestActGone = errors.New("the process is gone")
 type testActTool struct {
 	approval *testApprovalWorld
 
+	// how it runs beside other calls, sequential where empty
+	mode string
+
 	stateLock sync.Mutex
 	// called in the moment after the effect, before anything hears of it
 	after func()
+	// called when the act's outcome is known, before the call has its result
+	answered func()
 }
 
 func (self *testActTool) Name() string        { return "send_mail" }
@@ -39,7 +45,7 @@ func (self *testActTool) Description() string { return "Sends a mail." }
 func (self *testActTool) Schema() []byte {
 	return []byte(`{"type":"object","properties":{"to":{"type":"string"}}}`)
 }
-func (self *testActTool) Mode() string { return HarnessToolSequential }
+func (self *testActTool) Mode() string { return cmp.Or(self.mode, HarnessToolSequential) }
 func (self *testActTool) Tier() string { return HarnessToolTierOutward }
 
 func (self *testActTool) Outward(ctx context.Context, call *HarnessCall, args []byte) (*HarnessAuthorizeRequest, error) {
@@ -54,6 +60,12 @@ func (self *testActTool) Outward(ctx context.Context, call *HarnessCall, args []
 }
 
 func (self *testActTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+	self.stateLock.Lock()
+	answered := self.answered
+	self.stateLock.Unlock()
+	if answered != nil {
+		answered()
+	}
 	return &HarnessToolResult{Text: testActResult, Trust: HarnessToolTrusted}, nil
 }
 
@@ -88,15 +100,19 @@ type testActWorld struct {
 	calls       int
 }
 
-func newTestActWorld(t *testing.T) *testActWorld {
+func newTestActWorld(t *testing.T, changes ...func(world *testActWorld, args *HarnessArgs)) *testActWorld {
 	t.Helper()
 	approval := newTestApprovalWorld(t)
 	approval.grants.covers = true
 	tool := &testActTool{approval: approval}
 	self := &testActWorld{t: t, approval: approval, tool: tool, registry: newHarnessTestOpenRuns(),
 		tools: map[string]*HarnessToolSpec{tool.Name(): harnessTestSpec(tool, false, HarnessProfileLocal)}}
-	self.harnessTestWorld = newHarnessTestWorld(t, nil, self.tools, &HarnessArgs{OpenRuns: self.registry, Gate: approval.gate,
-		Approvals: &harnessGateApprovals{gate: approval.gate}})
+	args := &HarnessArgs{OpenRuns: self.registry, Gate: approval.gate, Approvals: &harnessGateApprovals{gate: approval.gate}}
+	for _, change := range changes {
+		change(self, args)
+	}
+	self.harnessTestWorld = newHarnessTestWorld(t, nil, self.tools, args)
+	self.journal.isStrict = true
 	// the approvals and the run read one clock
 	self.clock.stateLock.Lock()
 	self.clock.now = approval.clock.Now()

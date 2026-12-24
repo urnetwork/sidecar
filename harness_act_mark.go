@@ -108,6 +108,26 @@ type harnessOpenAct struct {
 	deviceId Id
 	began    time.Time
 	evidence protocol.ApprovalEarlierEvidence
+
+	// the batch of calls it began in (harnessOpenActs), whether its effect still runs, and the job that its call runs on as, nil for none
+	batch      int
+	isUnderWay bool
+	job        *harnessJob
+}
+
+// Whether the call that did it is over, so that a result which isn't in the record may never come.
+func (self *harnessOpenAct) isOver() bool {
+	if self.isUnderWay {
+		return false
+	}
+	if self.job != nil {
+		select {
+		case <-self.job.done:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (self *harnessOpenAct) isAway() bool {
@@ -123,13 +143,16 @@ func (self *harnessOpenAct) earlier(sha256 []byte) *ApprovalEarlierAct {
 		Same: !self.isAway() && bytes.Equal(self.sha256, sha256), approvalId: self.approvalId}
 }
 
-// The open acts of a run: those that the record left open when the run was taken up again, those of the run that it continues, and those
-// of this process that ended uncertain. One that is under way here is not among them, since this process hears how it ends.
+// The open acts of a run: those that the record left open when the run was taken up again, those of the run that it continues, those of
+// this process that ended uncertain, and those whose result never came into the record, as a stop, a limit or a journal that refuses it
+// leaves them: the model doesn't know of them, whatever this process knows. One that is under way here is not among them.
 type harnessOpenActs struct {
 	stateLock sync.Mutex
 	acts      []*harnessOpenAct
 	// begun in this process by a call whose result isn't in the record yet
 	unrecorded []*harnessOpenAct
+	// how many messages of the model asked for calls: the results of one batch are in the record before the next one, or they never come
+	batch int
 	// a child's run that its root run's record names, or that the person was asked for once since none can
 	isNamed bool
 }
@@ -144,7 +167,8 @@ func (self *harnessOpenActs) restore(runId Id, nodes []*HarnessJournalNode) {
 			continue
 		}
 		if message := node.Entry.Message(); message != nil {
-			// a call's id may come again in a later turn, so a result settles what was begun before it
+			// a call's id may come again in a later turn, so a result settles what was begun before it, and since that call
+			self.takeCallsWithLock(message)
 			if node.untrustedAccounting {
 				continue
 			}
@@ -273,7 +297,26 @@ func (self *harnessOpenActs) has(id Id) bool {
 }
 
 func (self *harnessOpenActs) settleWithLock(id Id) {
-	self.acts = slices.DeleteFunc(self.acts, func(act *harnessOpenAct) bool { return act.id == id })
+	isSettled := func(act *harnessOpenAct) bool { return act.id == id }
+	self.acts = slices.DeleteFunc(self.acts, isSettled)
+	self.unrecorded = slices.DeleteFunc(self.unrecorded, isSettled)
+}
+
+// The model asks for calls: one with the id of an earlier call is another one, whose result says nothing of the earlier.
+func (self *harnessOpenActs) takeCallsWithLock(message *HarnessPiMessage) {
+	if message.Role() != HarnessPiRoleAssistant {
+		return
+	}
+	calls := message.ToolCalls()
+	if len(calls) == 0 {
+		return
+	}
+	self.batch += 1
+	for _, act := range slices.Concat(self.acts, self.unrecorded) {
+		if slices.ContainsFunc(calls, func(call *HarnessPiToolCall) bool { return call.Id == act.call }) {
+			act.call = ""
+		}
+	}
 }
 
 // How near the open act is to an action of this kind and these bytes, 0 for none that it may be: the same bytes come first, then the same
@@ -310,19 +353,60 @@ func (self *harnessOpenActs) begin(act *harnessOpenAct) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if act.call != "" {
+		act.batch, act.isUnderWay = self.batch, true
 		self.unrecorded = append(self.unrecorded, act)
 	}
 }
 
-// message is in the record, and with it the results of its calls.
+// The effect of an act has answered. One that wasn't done asks nobody.
+func (self *harnessOpenActs) ended(act *harnessOpenAct, isDone bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	act.isUnderWay = false
+	if !isDone {
+		self.settleWithLock(act.id)
+	}
+}
+
+// message is in the record, and with it the results of its calls: a late one settles its act too.
 func (self *harnessOpenActs) recorded(message *HarnessPiMessage) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.takeCallsWithLock(message)
 	if len(self.unrecorded) == 0 {
 		return
 	}
 	callIds := harnessResultsIn(message)
-	self.unrecorded = slices.DeleteFunc(self.unrecorded, func(act *harnessOpenAct) bool { return slices.Contains(callIds, act.call) })
+	for _, act := range slices.Clone(self.unrecorded) {
+		if act.call == "" || !slices.Contains(callIds, act.call) {
+			continue
+		}
+		if act.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT {
+			self.settleWithLock(act.id)
+		} else {
+			self.unrecorded = slices.DeleteFunc(self.unrecorded, func(held *harnessOpenAct) bool { return held == act })
+		}
+	}
+}
+
+// Whether the call of callId began an act whose result isn't in the record.
+func (self *harnessOpenActs) isUnrecorded(callId string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.unrecorded, func(act *harnessOpenAct) bool { return act.call != "" && act.call == callId })
+}
+
+// All of them as they stand for a call that is asked for now, oldest first: also those of this process whose result never came, for which
+// the calls of their batch are over. isRunning is whether the agent of the run is at work.
+func (self *harnessOpenActs) now(isRunning bool) []*harnessOpenAct {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, act := range self.unrecorded {
+		if (act.batch != self.batch || !isRunning) && act.isOver() && !slices.Contains(self.acts, act) {
+			self.acts = append(self.acts, act)
+		}
+	}
+	return slices.Clone(self.acts)
 }
 
 // What is open once the run has ended here: also an act whose call was cut off before its result was written.
@@ -380,6 +464,7 @@ type harnessActStep struct {
 	run    *HarnessRun
 	agent  *harnessAgent
 	call   string
+	job    *harnessJob
 	kind   SidecarActionKind
 	sha256 []byte
 	// the open act that this one may repeat, nil for none; it stays until the person has decided, though another act settles it meanwhile
@@ -399,7 +484,7 @@ func (self *HarnessRun) actStep(action *SidecarAction, sha256 []byte, call *Harn
 	}
 	step.agent, _ = self.harness.agentOf(self.agentId)
 	if call != nil {
-		step.call = call.toolCallId
+		step.call, step.job = call.toolCallId, call.job
 		if call.agent != nil {
 			step.agent = call.agent
 		}
@@ -451,6 +536,12 @@ func (self *harnessAgent) sessionAgents() []*harnessAgent {
 	return agents
 }
 
+func (self *harnessAgent) isRunning() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.running
+}
+
 // The root agent of this one's session tree.
 func (self *harnessAgent) treeId() Id {
 	return cmp.Or(self.rootId, self.id)
@@ -461,7 +552,7 @@ func (self *harnessAgent) treeId() Id {
 func (self *harnessAgent) openActFor(kind SidecarActionKind, sha256 []byte) (open *harnessOpenAct, isOwn bool) {
 	agents := self.sessionAgents()
 	for _, agent := range agents {
-		all := agent.run.openActs.all()
+		all := agent.run.openActs.now(agent.isRunning())
 		acts := slices.DeleteFunc(slices.Clone(all), func(act *harnessOpenAct) bool {
 			// a child that is here says itself what it did, and one that closed here has said it
 			return act.isChild && (slices.ContainsFunc(agents, func(child *harnessAgent) bool { return child.run.runId == act.id }) ||
@@ -584,7 +675,7 @@ func (self *harnessActStep) begin(ctx context.Context, approvalId Id) bool {
 	mark := &harnessActMark{Act: NewId(), State: harnessActBegun, Kind: uint32(self.kind), Sha256: self.sha256, Call: self.call}
 	// one answer of the person is about one act, and what a device that was away did may be any number of them
 	settles := self.open != nil && !self.open.isAway()
-	begun := &harnessOpenAct{id: mark.Act, kind: self.kind, sha256: self.sha256, call: self.call, approvalId: approvalId}
+	begun := &harnessOpenAct{id: mark.Act, kind: self.kind, sha256: self.sha256, call: self.call, job: self.job, approvalId: approvalId}
 	if approvalId != (Id{}) {
 		mark.Approval = &approvalId
 	}
@@ -615,6 +706,7 @@ func (self *harnessActStep) end(ctx context.Context, outcome *SidecarOutcome) {
 		}
 		return
 	}
+	self.run.openActs.ended(self.begun, !isFinal || outcome.State != ApprovalOutcomeNotDone)
 	if isFinal {
 		return
 	}
