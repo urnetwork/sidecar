@@ -21,14 +21,11 @@
 package main
 
 import (
-	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -36,6 +33,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/goapp"
+	"github.com/urnetwork/sidecar/goappbuilder"
 )
 
 // ur go's forms.
@@ -53,15 +51,6 @@ func init() {
 		run:     runUrGo,
 	})
 }
-
-// The files of ur's release that build Go apps, beside ur itself. The tool ends with .exe on Windows.
-const (
-	urGoToolName    = "ur-go-tool"
-	urGoLibraryName = "ur-go-library.zip"
-)
-
-// The name of the toolchain's description in the library's zip.
-const urGoManifestName = "manifest.json"
 
 var errUrGoNoToolchain = errors.New("this ur came without the Go compiler: install ur again from a release")
 
@@ -156,17 +145,8 @@ type urGoBuilt struct {
 // The faults were printed, and ur exits 1 with this after them.
 var errUrGoFaults = errors.New("the Go app wasn't built")
 
-type urGoToolchain struct {
-	toolchain *goapp.Toolchain
-	// what toolchain was read from
-	manifest []byte
-	runner   goapp.ToolRunner
-	// closes the library's zip
-	close func() error
-}
-
 // The toolchain beside ur. A test names its own.
-var openUrGoToolchain = func() (*urGoToolchain, error) {
+var openUrGoToolchain = func() (*goappbuilder.DesktopToolchain, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -175,63 +155,18 @@ var openUrGoToolchain = func() (*urGoToolchain, error) {
 	if executable, err = filepath.EvalSymlinks(executable); err != nil {
 		return nil, err
 	}
-	return readUrGoToolchain(filepath.Dir(executable))
+	toolchain, err := goappbuilder.OpenDesktopToolchain(filepath.Dir(executable))
+	if errors.Is(err, goappbuilder.ErrNoDesktopToolchain) {
+		return nil, errUrGoNoToolchain
+	}
+	return toolchain, err
 }
 
-func readUrGoToolchain(folder string) (*urGoToolchain, error) {
-	toolPath := filepath.Join(folder, urGoToolName)
-	if runtime.GOOS == "windows" {
-		toolPath += ".exe"
-	}
-	if _, err := os.Stat(toolPath); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, errUrGoNoToolchain
-		}
-		return nil, err
-	}
-	library, err := zip.OpenReader(filepath.Join(folder, urGoLibraryName))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, errUrGoNoToolchain
-		}
-		return nil, err
-	}
-	manifest, err := fs.ReadFile(library, urGoManifestName)
-	if err != nil {
-		return nil, errors.Join(err, library.Close())
-	}
-	toolchain, err := goapp.ReadToolchain(manifest)
-	if err != nil {
-		return nil, errors.Join(err, library.Close())
-	}
-	runner := goapp.NewProcessToolRunner(&goapp.ProcessToolRunnerArgs{ToolPath: toolPath, Files: library})
-	return &urGoToolchain{toolchain: toolchain, manifest: manifest, runner: runner, close: library.Close}, nil
-}
-
-// ur's limits for a build on this computer.
-type urGoSettings struct {
-	// bytes of compiled packages kept in the person's cache folder
-	CompiledMaxByteCount int64
-	// compiles at once: each is a process that itself uses several threads
-	CompileMaxCount int
-	// bytes of one module, which comes in one answer of the daemon's
-	ModuleMaxByteCount int64
-}
-
-func defaultUrGoSettings() *urGoSettings {
-	return &urGoSettings{
-		CompiledMaxByteCount: 512 * 1024 * 1024,
-		CompileMaxCount:      min(4, runtime.NumCPU()),
-		// in base64 inside one line of at most DaemonClientSettings.AnswerByteCount, 64 MiB
-		ModuleMaxByteCount: 40 * 1024 * 1024,
-	}
-}
-
-// The driver's settings for a build on this computer.
-func (self *urGoSettings) buildSettings() *goapp.BuildSettings {
-	settings := goapp.DefaultBuildSettings()
-	settings.CompileMaxCount = self.CompileMaxCount
-	settings.ModuleMaxByteCount = self.ModuleMaxByteCount
+// A desktop's settings, with ur's own limit of one module: it comes in one answer of the daemon's, in base64 inside one
+// line of at most DaemonClientSettings.AnswerByteCount, 64 MiB.
+func defaultUrGoSettings() *goappbuilder.DesktopSettings {
+	settings := goappbuilder.DefaultDesktopSettings()
+	settings.Build.ModuleMaxByteCount = 40 * 1024 * 1024
 	return settings
 }
 
@@ -250,7 +185,7 @@ func buildUrGoApp(ctx context.Context, cli *urCli, args *urGoBuildArgs) (*urGoBu
 	if err != nil {
 		return nil, err
 	}
-	defer toolchain.close()
+	defer toolchain.Close()
 	folder, err := filepath.Abs(args.folder)
 	if err != nil {
 		return nil, err
@@ -262,12 +197,12 @@ func buildUrGoApp(ctx context.Context, cli *urCli, args *urGoBuildArgs) (*urGoBu
 	}
 	defer source.Close()
 
-	urSettings := defaultUrGoSettings()
+	settings := defaultUrGoSettings()
 	buildArgs := &goapp.BuildArgs{
-		Settings: urSettings.buildSettings(), Toolchain: toolchain.toolchain, Runner: toolchain.runner, Source: source.FS(), AddModules: args.addModules,
+		Settings: settings.Build, Toolchain: toolchain.Toolchain, Runner: toolchain.Runner, Source: source.FS(), AddModules: args.addModules,
 	}
 	if cacheFolder, err := urGoCacheFolder(); err == nil {
-		buildArgs.Cache = goapp.NewDirectoryCompileCache(filepath.Join(cacheFolder, "compiled"), urSettings.CompiledMaxByteCount)
+		buildArgs.Cache = goapp.NewDirectoryCompileCache(filepath.Join(cacheFolder, "compiled"), settings.CompiledMaxByteCount)
 		buildArgs.Store = goapp.NewDirectoryModuleStore(filepath.Join(cacheFolder, "modules"))
 	}
 	if !args.offline {
