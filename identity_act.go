@@ -542,6 +542,14 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 	if len(self.statements) == 0 || self.ran {
 		return nil, ErrSidecarActState
 	}
+	if SidecarProgramCalls(ctx) {
+		// a Go app's call files what is this device's own and nothing else, whatever origin the act was made with
+		for _, statement := range self.statements {
+			if !sidecarOwnResourceTypes[statement.signedType] {
+				return nil, ErrSidecarActMode
+			}
+		}
+	}
 	if self.countersigned == nil {
 		if _, _, err := self.CountersignedBytes(); err != nil {
 			return nil, err
@@ -670,4 +678,17 @@ func (self *SidecarSettings) statementTimeout() time.Duration {
 		return time.Duration(configStatementMaxLifetimeMs) * time.Millisecond
 	}
 	return self.StatementTimeout
+}
+
+// The context key of a program that acts as itself, never as the person (a Go app's run, DESIGN-COMPUTE.md §58.6): no
+// act is one that a person confirmed under it, whatever its origin says.
+type sidecarProgramCallerKey struct{}
+
+func withSidecarProgramCaller(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sidecarProgramCallerKey{}, true)
+}
+
+// Whether a program that acts as itself made the call.
+func SidecarProgramCalls(ctx context.Context) bool {
+	return ctx.Value(sidecarProgramCallerKey{}) != nil
 }
