@@ -304,9 +304,7 @@ func (self *SidecarConfigFollower) followIdentity(identity *SidecarIdentity) err
 	if !ours {
 		return fmt.Errorf("the config follower of network %s takes no generation of network %s", networkId, identity.NetworkId)
 	}
-	if client := self.followingClient(); client != nil {
-		client.requestFollow()
-	}
+	self.followAgain()
 	sidecarId := identity.SidecarId
 	self.startOnce.Do(func() {
 		self.stateLock.Lock()
@@ -735,6 +733,13 @@ func (self *SidecarConfigFollower) followingClient() *ConfigClient {
 func (self *SidecarConfigFollower) receiveNotice(notice PushNotice) {
 	if client := self.followingClient(); client != nil {
 		client.ReceiveNotice(notice)
+	}
+}
+
+// Asks the client for a follow now: what its last ones failed on may be over.
+func (self *SidecarConfigFollower) followAgain() {
+	if client := self.followingClient(); client != nil {
+		client.requestFollow()
 	}
 }
 

@@ -3446,9 +3446,9 @@ join      a device learns that its network has a network store, and its holder, 
           own network with its mark, network, island or moved, and store_genesis, its store's Genesis hash, under the
           holder's signed claim, the network store's holder registering it marked network (owner decision 816's answer
           23); a device holding an island lists it at each start and foreground and every 10 minutes while it runs, and
-          from 1 s on, doubling to 30 s, while a holder it names does not answer, as one whose listener comes up again; a
-          listing is a hint, never trusted alone, an offline holder is not listed, and api keeps no row naming a
-          holder: the device joins by an ordinary admission there (§7.9's join row), the person comparing the safety
+          from 1 s on, doubling to 30 s, while a holder it names does not answer, as one whose listener comes up again,
+          and while the store its person confirmed on it has yet to admit it; a listing is a hint, never trusted alone,
+          an offline holder is not listed, and api keeps no row naming a holder: the device joins by an ordinary admission there (§7.9's join row), the person comparing the safety
           number over that store's Genesis on it and on a device of the store (§5.6's safety row), and acts on that
           store only once the admission and the store's signed designation verify; until then it keeps using its
           island, which shows the bar. It joins once it has read its own island's log since it started, so what the
@@ -3457,10 +3457,18 @@ move      moving store to another indexer, or removing the store indexer, moves 
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach
           requires pairing again (§7.9's handoff, QD-1682). The island starts empty except for the write
-          queue's file changes, which become its first content: each general repo the queue writes is made there
-          under its name and a new id, for the store left still holds the old id with its group, keys and history,
-          and the changes are applied in the order made. Should the two stores come together again they meet as two
-          repos of one name. A git push, a deposit or a record entry stays queued for the store left. A merge of
+          queue's git pushes and file changes, which become its first content: each general repo the queue writes is
+          made there under its name and a new id, for the store left still holds the old id with its group, keys and
+          history; each branch with a push waiting comes first, whole, out of the mount that kept it, as an import
+          brings a repository in, and the file changes are applied in the order made. Should the two stores come
+          together again they meet as two repos of one name. A change of the list of what the device listens on ends,
+          for it writes its own again on its island. What an island cannot take stays on the device: a
+          deposit and a record entry, each bound to the store left, a change of a mailbox or another repo the network
+          makes one of, a tag, and a branch an import refuses. It goes to the store left should that take the device
+          back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,
+          repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
+          they are, the branches as a git bundle, the entries as the record's export writes them: the person's own
+          act, for text leaves the sealed store. A merge of
           other content into the store left that had not ended goes into the new island, and is asked about again
 ```
 
@@ -3704,8 +3712,10 @@ keys      the migration's clients of a source this device holds start from the g
           own keychain, one way, never its MLS state, and only for the same group; nothing the person cannot already
           read becomes readable. Where the destination is the store this device uses, its clients start so from the
           config repo's keys, since after a recovery by the words no other device may live to deliver them
-fence     a merge reads its source's ladder with the source's GKM writes stopped, so no generation is added between
-          the read and the cut. A store another device holds cannot be stopped so, and a merge from it is refused
+fence     a merge reads its source's ladder with the source's GKM writes stopped, and reads it again in each copy
+          round and after the cut, from which on that GKM turns no key of the repo, so every generation the source
+          turned to meanwhile goes over before the pushes sealed to it (§10.5's merge row). A store another device
+          holds cannot be stopped so, and a merge from it is refused
 create    before it places a repo, a merge files the repo's RepoCreate in the destination's log under the same id, by
           the mover's own device, an owner-bound repo only for that device's own member. A creation the log refuses,
           or a repo of that id with another kind or owner, is a clash of its own, answered by a retry or a skip, and
@@ -3729,7 +3739,10 @@ clash     the two logs each name their own of what a network or a member holds o
           has one that holds only the list of what each device listens on besides, since each device writes its own
           again in the store it joins (the listeners row's rule; §11.12's merge table). A repo created there that
           never got its first key, its device having joined the other store right then, holds nothing either: a
-          merge goes on without it, and its device makes it again in the store it uses
+          merge goes on without it, and its device makes it again in the store it uses. A whole move takes over
+          the log's row of such a repo, and of one whose creation the store never got, and goes on: the mover tries
+          its activation first, for its keys may be there and only its device's last call not, asks for it once
+          more before the stores switch, and its device finishes the creation in the store it then uses
 names     a repo meets another of its kind by the display names the two logs' configs give them (11.12), where merge
           is offered for a general repo whose refs all hold files: a git ref's merge runs through a device's own
           mounts of the store it uses, so such a repo is kept beside the other or stays. Once every clash is
@@ -3913,7 +3926,8 @@ refused   while a tagged server or agent stands in the store, for an island admi
           compute plan; and where the store's log asks for more than this one signature
 review    `ur storage migrate` and the wizard say it in the same words (StoreRemovalNotice, the migration's notice):
           what moves and from where, that the old store stays until the keeper has checked every object, what each
-          other device keeps and loses, and where everything stored so far stays readable
+          other device keeps and loses, the mail and record entries it could not send among them, which stay on it
+          alone, and where everything stored so far stays readable
 start     signs the keeper as the network's store indexer, unless it is that already, and moves the store to it as any
           whole move to another device does. At every moment before the last step the log names a well-formed network
           store, so a stop or a give-up leaves every device a store that it reads and writes
@@ -3925,7 +3939,9 @@ give up   any device that may name a store indexer names one: the removal ends a
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
-          it finds the island that lists the store's Genesis and believes only a log that continues its own pin
+          it finds the island that lists the store's Genesis and believes only a log that continues its own pin.
+          While it goes over, a second or two, a call of the person's waits for the new island's first state
+          (Storage.Device.StoreClientsTimeout, 20 s) and is then refused in a person's words; a join does the same
 frees     the device that held the store before opens it again beside its new island, for its own jobs alone, at every
           start: they free what the keeper took, which takes longer than the move (11.12's shred phases)
 back      by the ordinary pairing alone. An admission by an Admin gives a left device no consent of its member's
@@ -4808,9 +4824,10 @@ eligible  eligible(d, R, p), which each side evaluates in its own newest verifie
           REFUSED_ALL_ABSENT, SERVED_INDEX (no text of the ref, or a bad file its local layer does not cover) and
           SERVED_TEXT (DESIGN-DETAILS.md section 7, 7.2.2)
 auth      the phone checks d's IndexerSet, admission and consent evidence in its own config (owner decision 6) and,
-          before the first request, §6.4's identity binding with HelloResult's bit 0, a failure alarming and
-          dropping d until its admission changes, or, where only bit 0 was missing, until that Hello ends, so an
-          updated d is asked again; each reply's coverage carries the (v, C_v) its cursor pinned,
+          before the first request, §6.4's identity binding with HelloResult's bit 0, run afresh where the Hello that
+          stands lacks the bit, since a Hello keeps its bits for 10 min and may be older than d's designation, start
+          or update; a failed binding alarms and drops d until its admission changes, and a fresh Hello without bit 0
+          alarms once and skips d for 2 min, after which it is asked again; each reply's coverage carries the (v, C_v) its cursor pinned,
           matched at the phone's own version (else §6.4's FORK alarm) or at its next sync, never prompting a read
 order     the first two own search indexers asked at once, for the repos each may answer (first the one that
           answered last within 10 min, then by rendezvous hash of the two sidecar_ids, the first 8 bytes of

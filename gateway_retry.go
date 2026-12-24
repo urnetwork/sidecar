@@ -372,14 +372,27 @@ func (self *gatewayCallEntry) finish(nodeIds []Id, pending [][]byte, status int,
 		}
 	}()
 	self.write(pending)
-	stop := self.table.fronts.clock.AfterFunc(settings.KeptResponseLife, func() {
+	self.dropAfter(settings.KeptResponseLife)
+}
+
+// Drops the entry once life passed. The fronts' end takes the wait with it, which would hold them and the network's
+// Sidecar until then; the kept file stays for the next start.
+func (self *gatewayCallEntry) dropAfter(life time.Duration) {
+	fronts := self.table.fronts
+	if life <= 0 {
+		self.table.drop(self)
+		return
+	}
+	stopWait := fronts.clock.AfterFunc(life, func() {
 		self.table.drop(self)
 	})
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.stopDrop = stop
-	}()
+	stopEnd := context.AfterFunc(fronts.ctx, func() { stopWait() })
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.stopDrop = func() bool {
+		stopEnd()
+		return stopWait()
+	}
 }
 
 // The bytes frames hold.

@@ -43,6 +43,7 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		AwaitingRecoveryAnchor: self.RecoveryAwaitingAnchor,
 		Alarm:                  self.raiseGkmAlarm,
 		SealAllowed:            self.groupSealAllowed(),
+		AwaitStartRead:         self.awaitStartRead,
 		ReportFork:             self.reportHeadFork,
 		Settings:               self.settings.Gkm,
 		Clock:                  self.statementClock(),

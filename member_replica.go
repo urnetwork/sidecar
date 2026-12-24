@@ -9,6 +9,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -75,7 +76,18 @@ type memberReplicaStoreJoin struct {
 // The join owns replica construction while it changes the selected store.
 var memberReplicaJoinPending func(*Sidecar) bool
 
-// Reports whether a verified join is replacing this Sidecar's store clients.
+// AwaitStoreClients' refusal, an ErrStorageStoreUnreachable that says so in a person's words alone.
+type storeClientsAwaitedError struct{}
+
+func (self storeClientsAwaitedError) Error() string {
+	return "this device is still changing over to the storage it uses now, try again in a moment"
+}
+
+func (self storeClientsAwaitedError) Unwrap() error {
+	return ErrStorageStoreUnreachable
+}
+
+// Reports whether a verified join is replacing this Sidecar's store clients, or a store that left it.
 func (self *Sidecar) StorageJoinRebinding() bool {
 	return memberReplicaJoinPending != nil && memberReplicaJoinPending(self)
 }
@@ -131,6 +143,37 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 		replica.Close()
 	}()
 	return replica, nil
+}
+
+// Waits while this device goes over to another store, whose clients are being made: for a second or two the store in use
+// is the new one already and nothing can be asked of it. A call a person made then goes on as soon as the clients stand,
+// and is refused past Storage.Device.StoreClientsTimeout in words for a person. It returns at once at any other time. The
+// going over itself never calls it.
+func (self *Sidecar) AwaitStoreClients(ctx context.Context) error {
+	var timeout <-chan time.Time
+	for {
+		// armed before the look, so what lands between them wakes the wait
+		replica, changed := self.WatchMemberReplica()
+		if !self.StorageJoinRebinding() && (timeout == nil || replica == nil || replica.Evs() != nil) {
+			return nil
+		}
+		if timeout == nil {
+			bound := DefaultSidecarStorageSettings().Device.StoreClientsTimeout
+			if device := self.storageSettings().Device; device != nil && 0 < device.StoreClientsTimeout {
+				bound = device.StoreClientsTimeout
+			}
+			timeout = self.clock.After(bound)
+		}
+		select {
+		case <-changed:
+		case <-timeout:
+			return storeClientsAwaitedError{}
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.ctx.Done():
+			return ErrSidecarClosed
+		}
+	}
 }
 
 // Closes when the replica retires so callers can stop work tied to its store.

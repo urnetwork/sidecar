@@ -12,6 +12,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -447,6 +448,31 @@ func TestTailResumesAfterRestart(t *testing.T) {
 	env.clock.Advance(env.server.settings.Ingest.TranscriptTailInterval + time.Second)
 	if transcripts = env.writer.of(sidecar.RecordKindTranscript); len(transcripts) != 3 || transcripts[2].Body.(*protocol.TranscriptBody).FirstLine != 6 {
 		t.Errorf("the periodic tail: %d entries", len(transcripts))
+	}
+}
+
+// A closed ingest waits for no run, whose wait would hold the network's Sidecar until it is due: not for one whose
+// network answers no more, as after a sign-out, nor for an event that comes later.
+func TestClosedIngestWaitsForNoRun(t *testing.T) {
+	env := newIngestTestEnv(t)
+	env.writeTranscript("s1", "{}\n")
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	harness.SessionStart("s1", "startup")
+	waits := func(timeout time.Duration) bool {
+		return slices.ContainsFunc(env.clock.PendingTimers(), env.clock.Now().Add(timeout).Equal)
+	}
+	idle, tail := sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout, env.server.settings.Ingest.TranscriptTailInterval
+	if !waits(idle) || !waits(tail) {
+		t.Fatalf("a run at work waits at %v, not for its idle coverage and its tail", env.clock.PendingTimers())
+	}
+	env.ingest.redactors = func(network McpNetwork) (*sidecar.Redactor, error) { return nil, errors.New("signed out") }
+	env.ingest.Close(t.Context())
+	if waits(idle) || waits(tail) {
+		t.Errorf("a closed ingest waits for a run at %v", env.clock.PendingTimers())
+	}
+	harness.Hook(harness.Payload("s1", "Stop", nil))
+	if waits(idle) || waits(tail) {
+		t.Errorf("an event after the close armed a wait at %v", env.clock.PendingTimers())
 	}
 }
 

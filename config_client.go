@@ -236,12 +236,16 @@ type ConfigClientSettings struct {
 	// How long one follow may run before it gives up until the next hint or interval: 60 s, past a page of 1,024
 	// entries and a base's 4 MiB of rows on a slow link.
 	FollowTimeout time.Duration
-	// The wait after a failed follow, doubling on each failure up to FollowInterval: 10 s.
+	// The wait after a failed follow, doubling on each failure up to FollowInterval, and starting over once a config key
+	// comes that the follows waited for: 10 s.
 	RetryInterval time.Duration
 	// How long after a holder first names a tip below this device's pin it is asked again, and still names one, before
 	// the rollback head_alarm (§6.4), and the same for a device's store that ends below a hint and its withheld one: 1
 	// minute, past a holder that restarts, moves or lags for a moment and is then current.
 	RollbackConfirmInterval time.Duration
+	// The longest a write waits after a start for the log to be read to its end, before it fails and is tried again: 20 s,
+	// past the few seconds another device takes to deliver a config key made while this one was off.
+	StartReadTimeout time.Duration
 	// The most pages one follow reads before the next pass takes over: 64, some 65,000 entries, past the 4,096 a base
 	// may leave unfolded.
 	MaxPagesPerFollow int
@@ -267,6 +271,7 @@ func DefaultConfigClientSettings() *ConfigClientSettings {
 		FollowTimeout:           60 * time.Second,
 		RetryInterval:           10 * time.Second,
 		RollbackConfirmInterval: 1 * time.Minute,
+		StartReadTimeout:        20 * time.Second,
 		MaxPagesPerFollow:       64,
 		RetainedEntryByteCount:  1024 * 1024,
 	}
@@ -348,9 +353,9 @@ type ConfigClient struct {
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
-	// the hold authlog/ named at construction, whose base the kept log ends below, nil for none and once a follow read
-	// the log to its end past it: Fork answers it, so nothing acts on the old state, while the follows go on to that
-	// base, where the log itself holds again and upgrade_required is raised
+	// the hold authlog/ named at construction, whose base the kept log ends below, nil for none and once a follow applied
+	// the log past that base: Fork answers it, so nothing acts on the old state, while the follows go on to that base,
+	// where the log itself holds again and upgrade_required is raised
 	keptHold atomic.Pointer[ConfigForkError]
 	// the Genesis this client trusts, once a start or the store read it: whose config repo a joining device's key client
 	// is asked about
@@ -363,6 +368,11 @@ type ConfigClient struct {
 	// WaitFor as the position's does, since a fork leaves the position where it was. Set on the way out of every follow
 	// (noteStopped), the one applier of either log and the one start
 	stopped *MonitorValue[*ConfigForkError]
+	// when this client started, and whether a follow has read the log to its end since (config_client_start_read.go)
+	startedAt time.Time
+	startRead *MonitorValue[bool]
+	// how many follows have ended, each with what FollowError answers, which a write that waits for startRead looks at
+	followsEnded *MonitorValue[uint64]
 
 	stateLock sync.Mutex
 	// the newest pin this device held, persisted: no restart lands below it
@@ -491,6 +501,9 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		wake:          make(chan struct{}, 1),
 		position:      NewMonitorValue[uint64](0),
 		stopped:       NewMonitorValue[*ConfigForkError](nil),
+		startedAt:     clock.Now(),
+		startRead:     NewMonitorValue(false),
+		followsEnded:  NewMonitorValue[uint64](0),
 		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
 	}
 	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
@@ -809,15 +822,22 @@ func (self *ConfigClient) run() {
 		case <-self.wake:
 		case <-self.clock.After(wait):
 		case <-self.takeConfigKeyWait():
+			// the follows until now failed for want of this key, so one that fails from here on is no more of the same
+			retry = 0
 		}
 	}
 }
 
 // Keeps what the last follow ended with (FollowError).
 func (self *ConfigClient) noteFollowed(err error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.followErr = err
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.followErr = err
+	}()
+	if self.followsEnded != nil {
+		self.followsEnded.Update(func(count uint64) uint64 { return count + 1 })
+	}
 }
 
 // What stopped the last follow, nil where it ended well or none has ended yet.
@@ -899,6 +919,9 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 		}
 	}
 	err := self.followPages(ctx)
+	if err == nil {
+		self.noteStartRead()
+	}
 	self.dropLeftStore()
 	var removed *ConfigRemovedError
 	if errors.As(err, &removed) && self.args.sidecarId != (Id{}) {
@@ -997,8 +1020,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		if !more {
 			self.checkWithheld(last)
 			self.checkRollback(last.Tip)
-			// read to its end with no hold: the base the kept one names is none of this log's now
-			self.keptHold.Store(nil)
+			self.endKeptHold()
 			self.cover(last)
 			self.rejudgeBridgeBodies()
 			return nil
@@ -1007,6 +1029,15 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 	// the page budget ended the follow with more to read: the published prefix is verified, not complete
 	self.uncover()
 	return nil
+}
+
+// Drops the hold a restart kept once this log has applied an entry at or past its base with no hold of its own: the base
+// there is another. A store that serves less, as one that lags does, says nothing of that base. Under followLock.
+func (self *ConfigClient) endKeptHold() {
+	hold, log := self.keptHold.Load(), self.configLog.Load()
+	if hold != nil && log != nil && hold.N <= log.Pin().GetVersion() {
+		self.keptHold.Store(nil)
+	}
 }
 
 // Ends the coverage until a follow's terminal page mints it again.

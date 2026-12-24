@@ -18,6 +18,7 @@
 //	                           this device's cache of a store another device holds, at once (storage.cache)
 //	ur storage export|import|migrate
 //	                           the store's export, an export's check and the migration wizard (cmd_storage_migrate.go)
+//	ur storage left            what stays here for a store that left this device, and its export (cmd_storage_left.go)
 //
 // A size is a whole number of bytes with an optional unit: B, KiB, MiB, GiB, TiB (powers of 1,024) or KB, MB, GB, TB
 // (powers of 1,000), case aside, with or without a space before the unit.
@@ -29,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +54,7 @@ func init() {
 			"  ur storage import <dir> [--network=<name>]\n" +
 				"  ur storage import --give-up [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
+			"  ur storage left [<dir>] [--network=<name>]",
 		}, "\n"),
 		summary: "show where the network's content lives, join its store, cap or export the store this device holds or turn its format 2 on, set this device's cache, or move the store",
 		run:     runUrStorage,
@@ -67,7 +70,7 @@ func urStorageMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	daemon := devices.devicesDaemon()
 	// the migration, export and import methods beside them (storage-daemon-migrate)
-	return append(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon)...)
+	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageLeftMethods(daemon))
 }
 
 // Runs the part of ur storage its first word names.
@@ -107,6 +110,8 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return runUrStorageGiveUp(ctx, cli, network)
 		}
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
+	case urOptionBool(options, "left"):
+		return runUrStorageLeft(ctx, cli, network, urOptionString(options, "<dir>"))
 	default:
 		return runUrStorageMigrate(ctx, cli, network, urOptionString(options, "--resolve"), urOptionString(options, "<choice>"))
 	}
@@ -446,6 +451,9 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if 0 < state.Queued {
 		lines = append(lines, fmt.Sprintf("queued:     %s for %s", urStorageWaitingText(state.Queued), urStorageHolderText(state)))
 	}
+	if 0 < state.Left {
+		lines = append(lines, fmt.Sprintf("left over:  %s made for the storage that left this device, which its own cannot take: ur storage left shows them", urStorageChangesText(state.Left)))
+	}
 	if state.Clearable {
 		lines = append(lines, "note:       this browser may clear this island with its site data")
 	}
@@ -458,8 +466,13 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 
 // "1 change waiting" or "N changes waiting", as the app's quiet sync status says it (§11.11).
 func urStorageWaitingText(count int) string {
+	return urStorageChangesText(count) + " waiting"
+}
+
+// "1 change" or "N changes".
+func urStorageChangesText(count int) string {
 	if count == 1 {
-		return "1 change waiting"
+		return "1 change"
 	}
-	return fmt.Sprintf("%d changes waiting", count)
+	return fmt.Sprintf("%d changes", count)
 }

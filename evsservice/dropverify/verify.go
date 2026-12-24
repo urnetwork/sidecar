@@ -38,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -815,6 +816,12 @@ func (self *verifier) readPush(ctx context.Context, refId sidecar.Id, place *pro
 	return nil, fmt.Errorf("%w: a window entry at a record of type %d", ErrVerifyState, record.Type)
 }
 
+// Whether a store took the entry version as zeros of its length, as a re-seed or a move brings one back that a DROP took
+// (§11.13's re-seed row).
+func isHeldAsZeros(entryBytes []byte) bool {
+	return len(entryBytes) != 0 && !slices.ContainsFunc(entryBytes, func(b byte) bool { return b != 0 })
+}
+
 // Names(P), 10.2.8's: for each live entry version, every segment id of a kind-1 or kind-5 locator and every slot id;
 // on a git-mode ref, every segment id of the new-objects list.
 func (self *verifier) names(committed *push, gitMode bool) ([]Id, error) {
@@ -822,6 +829,11 @@ func (self *verifier) names(committed *push, gitMode bool) ([]Id, error) {
 	for _, entryBytes := range committed.entryVersions {
 		if self.executed[sha256.Sum256(entryBytes)] {
 			// listed by an executed drop: not live, marks nothing
+			continue
+		}
+		if isHeldAsZeros(entryBytes) {
+			// its bytes do not hash to its row, and what it named no reader can follow: it marks nothing, whichever
+			// drop took it
 			continue
 		}
 		entry := &protocol.EvsEntryVersion{}

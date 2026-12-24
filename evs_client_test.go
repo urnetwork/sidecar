@@ -554,6 +554,36 @@ func TestEvsTransportScopesAndUrls(t *testing.T) {
 	}
 }
 
+// Under withEvsRestoreScope a call about that repo presents an admin's scope whatever its route takes, reads and pushes
+// alike, since the exchange mints nothing else while a restore holds the network. A call about another repo is as ever.
+func TestEvsTransportAsksForAnAdminScopeInARestore(t *testing.T) {
+	configRepoId, otherRepoId := evsTestId("config"), evsTestId("other")
+	test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+	}), newEvsTestStore(t))
+	ctx := withEvsRestoreScope(t.Context(), configRepoId)
+	for _, c := range []struct {
+		repoId Id
+		role   string
+		want   string
+	}{
+		{configRepoId, evsScopeRead, evsScopeAdmin},
+		{configRepoId, evsScopeWrite, evsScopeAdmin},
+		{configRepoId, evsScopeAdmin, evsScopeAdmin},
+		{otherRepoId, evsScopeWrite, evsScopeWrite},
+	} {
+		test.tokens.scopes = nil
+		call := &evsCall{route: "DELETE /evs/v1/repos/{repo_id}", method: http.MethodDelete,
+			path: "/evs/v1/repos/" + evsUrlId(c.repoId), repoId: c.repoId, role: c.role}
+		if err := test.client.http.callMessage(ctx, call, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(test.tokens.scopes) != 1 || !slices.Equal(test.tokens.scopes[0], []string{evsRepoScope(c.repoId, c.want)}) {
+			t.Errorf("a route taking %s asked %v, wanted %s", c.role, test.tokens.scopes, c.want)
+		}
+	}
+}
+
 // A read reply's frames read one at a time, refusing a frame past its bound and a stream cut before its end.
 func TestEvsReadFramesBoundAndEnd(t *testing.T) {
 	first, err := EncodeEvsReadFrame(&protocol.EvsReadFrame{Head: &protocol.EvsHeadSummary{Version: 3}})

@@ -26,8 +26,9 @@
 //	          queue_id}, never rebased; the store full, at its cap or its disk's reserve: the change stays with its
 //	          content until the holder has room, uncounted, and the round goes on with the removals behind it that
 //	          touch no path a change before them names, since a full store takes those; an answer evs gave for good: refused with its code; the
-//	          holder away or the generation's end: the change stays and the round stops; any other failure the same,
-//	          counted, and once past QueueFailureCount with no attempt open, refused (EVS_QUEUE_FAILED)
+//	          holder away, the log not read since this device started, or the generation's end: the change stays and
+//	          the round stops; any other failure the same, counted, and once past QueueFailureCount with no attempt
+//	          open, refused (EVS_QUEUE_FAILED)
 //	pick      a round delivers each change from the copy evsQueue.pick read, the change picked until the round lets it
 //	          go, so no join (evs_queue_join.go) rewrites it meanwhile and none of a join's writes is lost to the copy
 //	loop      a round at each change queued, the holder link's change of state, an endpoint swap and every
@@ -366,7 +367,8 @@ var evsQueueInvalidErrors = []error{
 }
 
 // A change that met err with no conflict: it ends refused where evs answered for good or the write is refused on its
-// inputs; else it stays, the round stopping, counted where nothing says the failure is the holder's absence. The
+// inputs; else it stays, the round stopping, counted where nothing says the failure is the holder's absence or that this
+// device has yet to read its log since it started. The
 // attempts this delivery kept SENT stay open only where err leaves their outcome unknown: the holder or the link gone
 // mid-request, evs's unknown outcome, the round's ctx ending. An answer evs gave closes them (I-EVS-3: no push id a
 // refusal answered commits), and an error of the write's own inputs comes before anything is sent or after evs
@@ -376,7 +378,7 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 	if errors.As(err, &unsettled) {
 		return err
 	}
-	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil ||
+	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil || errors.Is(err, ErrConfigStartUnread) ||
 		errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) {
 		return err
 	}
