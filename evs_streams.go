@@ -457,7 +457,8 @@ func (self *evsStreamGroup) record(pushId []byte, number uint64) ([]byte, bool) 
 // POST .../read {refs}: the reply's frames read one at a time into one group a stream, each beginning at its head
 // summary, in the order the request named them.
 func (self *EvsClient) postReadStreams(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, reads []*EvsStreamRead) ([]*evsStreamGroup, error) {
-	response, err := self.http.send(ctx, &evsCall{
+	var groups []*evsStreamGroup
+	err := self.http.sendRead(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
 		method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(repoId) + "/read",
@@ -465,11 +466,19 @@ func (self *EvsClient) postReadStreams(ctx context.Context, repoId Id, request *
 		role:   evsScopeRead,
 		body:   request,
 		retry:  true,
+	}, func(response *evsHttpResponse) error {
+		var err error
+		groups, err = self.readStreamGroups(response, reads)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	return groups, nil
+}
+
+// One streams reply, whole, or an error with its blobs let go.
+func (self *EvsClient) readStreamGroups(response *evsHttpResponse, reads []*EvsStreamRead) ([]*evsStreamGroup, error) {
 	groups := []*evsStreamGroup{}
 	// the reply's objects, every group's, in one budget
 	budget := self.newBlobBudget()

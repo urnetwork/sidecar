@@ -55,45 +55,36 @@ func (self *evsHttp) streamLogPage(ctx context.Context, call *evsCall, limits ev
 	limits.count = count
 	request := *call
 	request.path += "&limit=" + strconv.Itoa(count)
-	response, err := self.send(ctx, &request)
+	// what the pages before this one left, which a page that was cut gives back
+	allowance := int64(0)
+	if limits.remaining != nil {
+		allowance = *limits.remaining
+	}
+	var page *protocol.EvsLogReply
+	gap := false
+	err := self.sendRead(ctx, &request, func(response *evsHttpResponse) error {
+		maxBytes := self.settings.LogReplyMaxByteCount
+		if maxBytes < response.ContentLength {
+			return fmt.Errorf("%w: a log page past %d bytes", ErrEvsReplyInvalid, maxBytes)
+		}
+		if 0 < response.ContentLength {
+			maxBytes = response.ContentLength
+		}
+		if limits.remaining != nil {
+			*limits.remaining = allowance
+		}
+		body := &evsReplyBody{Reader: response.Body}
+		var err error
+		page, gap, err = readEvsLogPage(body, maxBytes, limits)
+		if err != nil && body.failure != nil {
+			return evsReplyCut(call.route, body.failure)
+		}
+		return err
+	})
 	if err != nil {
 		return nil, false, err
 	}
-	defer response.Body.Close()
-	maxBytes := self.settings.LogReplyMaxByteCount
-	if maxBytes < response.ContentLength {
-		return nil, false, fmt.Errorf("%w: a log page past %d bytes", ErrEvsReplyInvalid, maxBytes)
-	}
-	if 0 < response.ContentLength {
-		maxBytes = response.ContentLength
-	}
-	body := &evsLogBody{Reader: response.Body}
-	page, gap, err := readEvsLogPage(body, maxBytes, limits)
-	if err != nil && body.failure != nil {
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
-		}
-		return nil, false, storeTransportFailure{
-			error: fmt.Errorf("%w: %s: the answer was cut short", ErrEvsReplyInvalid, call.route), cause: body.failure,
-		}
-	}
-	return page, gap, err
-}
-
-// A log page's body, which keeps what ended it before its end: the page's reader sees only bytes that stop, and a lost
-// answer is no malformed one.
-type evsLogBody struct {
-	io.Reader
-	failure error
-}
-
-// Reads on, and keeps an error other than the end.
-func (self *evsLogBody) Read(p []byte) (int, error) {
-	n, err := self.Reader.Read(p)
-	if err != nil && err != io.EOF {
-		self.failure = err
-	}
-	return n, err
+	return page, gap, nil
 }
 
 // A reader confined to one protobuf message. Read varints without a buffered reader so even the first

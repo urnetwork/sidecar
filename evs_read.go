@@ -813,7 +813,9 @@ func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protoco
 // postRead, the reply's blobs in budget, a read's earlier rounds', nil for one of the reply's own. A merged ref's
 // EvsMoved in the reply is kept as the ref's boundary here and taken off it (acceptMovedServed).
 func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
-	response, err := self.http.send(ctx, &evsCall{
+	var reply *evsReadReply
+	var objects *evsReadObjects
+	err := self.http.sendRead(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
 		method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(repoId) + "/read",
@@ -821,11 +823,21 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 		role:   evsScopeRead,
 		body:   request,
 		retry:  true,
+	}, func(response *evsHttpResponse) error {
+		var err error
+		reply, objects, err = self.readReplyWithin(response, budget)
+		return err
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	defer response.Body.Close()
+	// a merged ref's EvsMoved is kept before anything walks the head it came with (acceptMovedServed)
+	self.acceptMovedServed(repoId, request, reply)
+	return reply, objects, nil
+}
+
+// One read reply, whole, or an error with its blobs let go.
+func (self *EvsClient) readReplyWithin(response *evsHttpResponse, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
 	objects := newEvsReadObjectsWithin(self, budget)
 	reply := &evsReadReply{endpoint: response.endpoint}
 	frames := NewEvsReadFrames(response.Body)
@@ -880,8 +892,6 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 		objects.close()
 		return nil, nil, err
 	}
-	// a merged ref's EvsMoved is kept before anything walks the head it came with (acceptMovedServed)
-	self.acceptMovedServed(repoId, request, reply)
 	return reply, objects, nil
 }
 

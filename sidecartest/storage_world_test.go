@@ -846,7 +846,7 @@ func TestStorageMigrateDeliversAfterLosingTheSourceReleaseResponse(t *testing.T)
 				return response, nil
 			},
 			lost: func(err error) bool {
-				return errors.Is(err, io.ErrUnexpectedEOF) && errors.Is(err, sidecar.ErrEvsReplyInvalid)
+				return errors.Is(err, io.ErrUnexpectedEOF) && errors.Is(err, sidecar.ErrEvsReplyCut)
 			},
 		},
 		{

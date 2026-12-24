@@ -1,0 +1,147 @@
+package sidecar
+
+// Answers of a store that are cut in their middle (sendRead): asked for again where the read may be, never taken as whole.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"testing"
+	"testing/iotest"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A store that answers each read with the same frames, whose first answers end as cuts says.
+type evsTestCutStore struct {
+	reply []byte
+	cuts  []evsTestCut
+	count int
+}
+
+// An answer that stops after byteCount bytes with err, or a negative count for one lost before its first byte.
+type evsTestCut struct {
+	byteCount int
+	err       error
+}
+
+func (self *evsTestCutStore) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.count += 1
+	var body io.Reader = bytes.NewReader(self.reply)
+	if self.count <= len(self.cuts) {
+		cut := self.cuts[self.count-1]
+		if cut.byteCount < 0 {
+			return nil, cut.err
+		}
+		body = io.MultiReader(bytes.NewReader(self.reply[:cut.byteCount]), iotest.ErrReader(cut.err))
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: -1, Body: io.NopCloser(body), Request: request}, nil
+}
+
+// A read whose answer is cut at its first, a middle or its last frame is asked for again and answers whole, its blobs in
+// the read's budget once. One cut each time ends after the same few requests as one lost before its first byte, with what
+// cut it; one that ran out of time, or that its store ended too soon, is asked for once.
+func TestEvsReadAsksAgainWhereItsAnswerIsCut(t *testing.T) {
+	refId, slotId := evsTestId("ref"), evsTestId("slot")
+	halves := [][]byte{bytes.Repeat([]byte("a"), 300), bytes.Repeat([]byte("b"), 200)}
+	object := func(offset int, body []byte) *protocol.EvsReadFrame {
+		return &protocol.EvsReadFrame{Object: &protocol.EvsReadObject{Kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT, Id: slotId.Bytes(), Offset: uint32(offset), Body: body}}
+	}
+	reply, ends := []byte{}, []int{}
+	for _, frame := range []*protocol.EvsReadFrame{
+		{Head: &protocol.EvsHeadSummary{RefId: refId.Bytes(), Version: 3}}, object(0, halves[0]), object(len(halves[0]), halves[1]), {End: true},
+	} {
+		encoded, err := EncodeEvsReadFrame(frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply = append(reply, encoded...)
+		ends = append(ends, len(reply))
+	}
+	dropped := io.ErrUnexpectedEOF
+	tests := []struct {
+		name  string
+		cuts  []evsTestCut
+		count int
+		want  error
+		not   error
+	}{
+		{name: "whole", count: 1},
+		{name: "in the first frame", cuts: []evsTestCut{{2, dropped}}, count: 2},
+		{name: "in the head", cuts: []evsTestCut{{ends[0] - 1, dropped}}, count: 2},
+		{name: "between two frames of one object", cuts: []evsTestCut{{ends[1], dropped}}, count: 2},
+		{name: "in a middle frame", cuts: []evsTestCut{{ends[1] + 40, dropped}}, count: 2},
+		{name: "before the last frame", cuts: []evsTestCut{{ends[2], dropped}}, count: 2},
+		{name: "in the last frame", cuts: []evsTestCut{{ends[3] - 1, dropped}}, count: 2},
+		{name: "before and after its first byte", cuts: []evsTestCut{{-1, io.EOF}, {ends[1], dropped}, {-1, io.EOF}}, count: 4},
+		{name: "each time", cuts: []evsTestCut{{ends[1], dropped}, {-1, io.EOF}, {ends[2], dropped}, {ends[0], dropped}, {ends[0], dropped}}, count: 4,
+			want: ErrEvsReplyCut, not: ErrEvsReplyInvalid},
+		{name: "by its deadline", cuts: []evsTestCut{{ends[1], context.Canceled}}, count: 1, want: context.Canceled, not: ErrEvsReplyInvalid},
+		{name: "by its store", cuts: []evsTestCut{{ends[2], io.EOF}}, count: 1, want: ErrEvsReplyInvalid, not: ErrEvsReplyCut},
+	}
+	for _, test := range tests {
+		client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+		store := &evsTestCutStore{reply: reply, cuts: test.cuts}
+		client.http.transport = store
+		budget := NewBlobBudget(1 << 20)
+		read, objects, err := client.postReadWithin(t.Context(), evsTestId("repo"), &protocol.EvsReadRequest{RefId: refId.Bytes()}, budget)
+		if store.count != test.count {
+			t.Errorf("%s: %d requests, want %d", test.name, store.count, test.count)
+		}
+		if test.want != nil {
+			if !errors.Is(err, test.want) || errors.Is(err, test.not) || read != nil || objects != nil {
+				t.Errorf("%s: %v, %v, %v", test.name, read, objects, err)
+			}
+		} else if err != nil {
+			t.Errorf("%s: %v", test.name, err)
+		} else {
+			if body, ok := objects.slot(slotId.Bytes()); !ok || !bytes.Equal(body, bytes.Join(halves, nil)) || read.head.GetVersion() != 3 {
+				t.Errorf("%s: read %d bytes at version %d", test.name, len(body), read.head.GetVersion())
+			}
+			objects.close()
+		}
+		if left := budget.left.Load(); left != 1<<20 {
+			t.Errorf("%s: %d bytes of the read's budget left", test.name, left)
+		}
+	}
+}
+
+// A read its caller ended while the answer came is the caller's end, not an answer of the store's.
+func TestEvsReadCutByItsCaller(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	count := 0
+	client.http.transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		count += 1
+		cancel()
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(iotest.ErrReader(context.Canceled)), Request: request}, nil
+	})
+	if _, _, err := client.postRead(ctx, evsTestId("repo"), &protocol.EvsReadRequest{RefId: evsTestId("ref").Bytes()}); err != context.Canceled || count != 1 {
+		t.Fatalf("%v after %d requests", err, count)
+	}
+}
+
+// What a cut answer means to who asked: a delivery, a listing and a lease go again, as after no answer at all, where a
+// malformed one ends them.
+func TestEvsReplyCutIsNoAnswer(t *testing.T) {
+	cut, invalid := evsReplyCut("GET /evs/v1/repos/{repo_id}/log", io.ErrUnexpectedEOF), ErrEvsReplyInvalid
+	if !evsDeliveryRetries(cut, false) || evsDeliveryRetries(invalid, false) {
+		t.Error("a delivery takes a cut answer for a malformed one")
+	}
+	if final, _ := evsLeaseRefusalOf(cut); final {
+		t.Error("a lease ends with a cut answer")
+	}
+	if final, _ := evsLeaseRefusalOf(invalid); !final {
+		t.Error("a lease goes on after a malformed answer")
+	}
+	client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	subscriber := &evsSubscriber{client: client}
+	if wait := subscriber.refDiscoveryRetryWait(evsTestId("repo"), cut); wait != client.settings.ReadRetryWait {
+		t.Errorf("a listing cut on its way is asked for again after %s", wait)
+	}
+	if wait := subscriber.refDiscoveryRetryWait(evsTestId("repo"), invalid); wait != 0 {
+		t.Errorf("a malformed listing is asked for again after %s", wait)
+	}
+}
