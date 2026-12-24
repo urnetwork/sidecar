@@ -140,6 +140,8 @@ type InferRequest struct {
 	gatewayPlan func(string) bool
 	// The same for a person's own key, by the key as it stands.
 	gatewayKey func(entry *ProviderKeyEntry) bool
+	// Set only by a tuning's gate (harness_trial.go): its run reads nothing of the person's and is in none of their stores.
+	trial bool
 	// An approved route for this exact request, private to native dispatch.
 	alternate  *inferAlternate
 	turnCharge *inferTurnCharge

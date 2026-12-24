@@ -492,6 +492,9 @@ type Harness struct {
 	firstPassWake func()
 	deadlineZone  *time.Location
 	durations     harnessDurationHistory
+	// A tuning's own Harness alone: the fields on trial, laid over the release's as a person's row would be
+	// (harness_trial.go). Set before its first run.
+	trialSettings *HarnessTunedSettings
 	// Shared claims are installed on every Sidecar before activation.
 	sessionClaims   *harnessSessionClaims
 	cacheBursts     harnessCacheBursts

@@ -275,6 +275,8 @@ type MemberHarnessConfigRead struct {
 	OlderBelow uint64
 	// The path's newest version, which a write is made on: 0 where evs shows nothing of the path.
 	base uint64
+	// whether a version by this device would be taken now
+	writer func(Id) bool
 	// the file's bytes and its object, nil for the defaults
 	data   []byte
 	object *harnessJsonObject
@@ -347,6 +349,11 @@ type memberHarnessConfigPlace struct {
 	memberId  Id
 	vaultId   Id
 	vault     MemberHarnessConfigVault
+}
+
+// Whether the store takes what this device writes.
+func (self *memberHarnessConfigPlace) writer(sidecarId Id) bool {
+	return self.authority.ConfigWriter(sidecarId, self.memberId)
 }
 
 // The place, or the defaults' read where there is none to read.
@@ -440,7 +447,7 @@ func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHa
 
 // The file as it stood below a version, for what a person asks to see again: 0 reads it as it is now.
 func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *memberHarnessConfigPlace, path string, below uint64) (*MemberHarnessConfigRead, error) {
-	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId}
+	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId, writer: place.writer}
 	key := vaultFileKey{vaultId: place.vaultId, path: path, below: below}
 	walk, err := self.walks.read(ctx, place.vault, key, newVaultFileJudge(place.authority, place.memberId), &EvsReadArgs{}, self.settings.ConfigReadVersionMaxCount)
 	if errors.Is(err, ErrEvsPathAbsent) {
@@ -630,7 +637,8 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrHarnessConfigEdit, err)
 		}
-		if read.data != nil && bytes.Equal(data, read.data) {
+		if read.data != nil && bytes.Equal(data, read.data) && len(read.PassedOver) == 0 {
+			// the same bytes are still written over a version that doesn't count, so this device's is the newest again
 			return read, nil
 		}
 		written := &MemberHarnessConfigRead{
@@ -638,6 +646,7 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 			VaultId:         place.vaultId,
 			WriterSidecarId: place.sidecarId,
 			OlderBelow:      read.OlderBelow,
+			writer:          place.writer,
 			data:            data,
 			object:          object,
 		}
