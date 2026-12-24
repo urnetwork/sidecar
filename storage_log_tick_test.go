@@ -34,6 +34,9 @@ type storageLogTickTest struct {
 	apiRefuses bool
 	// fails the answer of each entry that lands, as a store whose gate does not judge by it yet
 	answerFails bool
+	// refuses each tick the log's own check took, and how many it refused
+	ticksRefused     bool
+	refusedTickCount int
 }
 
 func newStorageLogTickTest(t *testing.T) *storageLogTickTest {
@@ -65,6 +68,15 @@ func (self *storageLogTickTest) open(t *testing.T) {
 			defer self.stateLock.Unlock()
 			if self.answerFails {
 				return errors.New("the store does not judge by the entry yet")
+			}
+			return nil
+		},
+		CheckTick: func(ctx context.Context, networkId sidecar.Id, state *sidecar.ConfigState, tick *bridge.ApiTick, timeMs int64) error {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if self.ticksRefused {
+				self.refusedTickCount += 1
+				return errors.New("a rule of the store's own")
 			}
 			return nil
 		},
@@ -102,6 +114,21 @@ func (self *storageLogTickTest) setApi(refuses bool, goneIds ...sidecar.Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.apiRefuses, self.goneIds = refuses, goneIds
+}
+
+func (self *storageLogTickTest) setTicksRefused(refused bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.ticksRefused = refused
+}
+
+func (self *storageLogTickTest) mustHaveRefused(t *testing.T, name string, count int) {
+	t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.refusedTickCount != count {
+		t.Fatalf("%s: %d ticks refused, not %d", name, self.refusedTickCount, count)
+	}
 }
 
 // Moves the clock and waits until the queue has run what came due.
@@ -374,6 +401,40 @@ func TestStorageLogTickSpacesTicks(t *testing.T) {
 	test.advance(t, settings.TickInterval/2)
 	if test.admitted(t, second) {
 		t.Fatal("the second reap did not land after the minute")
+	}
+}
+
+// A refusal that stays costs a phone one try an hour, not one a minute, and the tick lands once it is lifted.
+func TestStorageLogTickThatStaysRefusedIsTriedHourly(t *testing.T) {
+	test := newStorageLogTickTest(t)
+	settings := sidecar.DefaultStorageLogTickSettings()
+	pin := test.post(t, func() []byte {
+		signed, _ := test.alone.proposal(t)
+		return signed
+	})
+	test.setTicksRefused(true)
+	test.advance(t, sidecar.DefaultConfigRecoverySettings().Window)
+	count := 1
+	test.mustHaveRefused(t, "the window's end", count)
+	for range settings.RefusalRetryCount {
+		test.advance(t, settings.TickInterval)
+		count += 1
+		test.mustHaveRefused(t, "a minute later", count)
+	}
+	for range 3 {
+		test.advance(t, settings.ActivationRecheckInterval-time.Millisecond)
+		test.mustHaveRefused(t, "inside the hour", count)
+		test.advance(t, time.Millisecond)
+		count += 1
+		test.mustHaveRefused(t, "an hour later", count)
+	}
+	if test.admitted(t, test.alone.sidecarId) || test.tipVersion(t) != pin.GetVersion() {
+		t.Fatal("a refused tick landed")
+	}
+	test.setTicksRefused(false)
+	test.advance(t, settings.ActivationRecheckInterval)
+	if !test.admitted(t, test.alone.sidecarId) || test.tipVersion(t) != pin.GetVersion()+1 {
+		t.Fatal("the tick did not land once the log took it")
 	}
 }
 

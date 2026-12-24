@@ -9,7 +9,8 @@
 //	             the tip when it runs. Closed, expired or unknown, it does nothing; its window still running, which a
 //	             later recovery signature moves, it runs again at the end; else it appends a tick naming it and every
 //	             other proposal whose window ran, each kept only if the verifier takes the tick with it. One the tip
-//	             does not take yet, short of its cosigns, is looked at again an hour on, until it closes or expires
+//	             does not take yet, short of its cosigns, is looked at again an hour on, until it closes or expires, and so is
+//	             one the log goes on refusing
 //	reaps        the ephemeral admissions whose clients api's identity lookup (§5.15) shows gone, asked every five
 //	             minutes while one stands. An admission api shows nothing about, one whose device never enrolled, stays
 //
@@ -26,6 +27,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -47,6 +49,9 @@ type StorageLogTickSettings struct {
 	// How long until another look at a proposal whose window ran and that the tip does not take yet, or at a log that
 	// waits for its restore: 1 h.
 	ActivationRecheckInterval time.Duration
+	// How many refusals of one job's tick in a row are looked at again a TickInterval on, as a tip that moved since the
+	// read explains one: 3. Past them the next look is an ActivationRecheckInterval on, as phones run this too.
+	RefusalRetryCount int
 	// How long between two looks at the ephemeral admissions: 5 min, so api is asked about each at most once in that
 	// time, inside §7.9's once a minute.
 	ReapInterval time.Duration
@@ -62,6 +67,7 @@ func DefaultStorageLogTickSettings() *StorageLogTickSettings {
 		TickInterval:              1 * time.Minute,
 		TickActivationMaxCount:    64,
 		ActivationRecheckInterval: 1 * time.Hour,
+		RefusalRetryCount:         3,
 		ReapInterval:              5 * time.Minute,
 		ReapMaxCount:              64,
 		MaxTime:                   2 * time.Minute,
@@ -97,6 +103,10 @@ type StorageLogTicks struct {
 	clientsGone StorageLogClientsGone
 	log         Logger
 	settings    StorageLogTickSettings
+
+	stateLock sync.Mutex
+	// by once key, how many of a job's ticks the log refused in a row, none for a job whose last one it took
+	refusalCounts map[string]int
 }
 
 // The ticks of one held log, its jobs registered and none scheduled until Start or Landed. ctx is the store's.
@@ -114,6 +124,8 @@ func NewStorageLogTicks(ctx context.Context, args *StorageLogTicksArgs) *Storage
 		clientsGone: args.ClientsGone,
 		log:         loggerOrDefault(args.Log),
 		settings:    *settings,
+
+		refusalCounts: map[string]int{},
 	}
 	ticks.tasks.Register(StorageLogActivationTaskName, ticks.activate)
 	ticks.tasks.Register(StorageLogReapTaskName, ticks.reap)
@@ -154,23 +166,29 @@ func (self *StorageLogTicks) schedule(state *ConfigState) {
 // Schedules one job of a proposal, or of the log for nil args. A queue that takes no more is the log's next entry's or
 // opening's to ask again.
 func (self *StorageLogTicks) scheduleAt(name string, args []byte, runAt time.Time) {
-	onceKey := "log"
-	if name == StorageLogActivationTaskName {
-		onceKey = hex.EncodeToString(args)
-	}
 	err := self.tasks.Schedule(self.ctx, &TaskRequest{
-		Name: name, Args: args, OnceKey: onceKey, RunAt: runAt, MaxTime: self.settings.MaxTime,
+		Name: name, Args: args, OnceKey: storageLogOnceKey(name, args), RunAt: runAt, MaxTime: self.settings.MaxTime,
 	})
 	if err != nil && self.ctx.Err() == nil {
 		self.log.Warningf("[storage]the log's job %s was not scheduled: %s", name, err)
 	}
 }
 
+func storageLogOnceKey(name string, args []byte) string {
+	if name == StorageLogActivationTaskName {
+		return hex.EncodeToString(args)
+	}
+	return "log"
+}
+
 // The activation job of one proposal, whose id is its args.
 func (self *StorageLogTicks) activate(ctx context.Context, args []byte) error {
 	tick, lookAt, err := self.readActivation(ctx, args)
+	onceKey := storageLogOnceKey(StorageLogActivationTaskName, args)
 	if err == nil && tick != nil {
-		lookAt, err = self.append(ctx, tick)
+		lookAt, err = self.append(ctx, onceKey, tick)
+	} else if err == nil {
+		self.noteTaken(onceKey)
 	}
 	if errors.Is(err, ErrConfigRestoreRequired) {
 		lookAt, err = self.clock.Now().Add(self.settings.ActivationRecheckInterval), nil
@@ -228,11 +246,12 @@ func (self *StorageLogTicks) readActivation(ctx context.Context, proposalId []by
 	return tick, lookAt, err
 }
 
-// Appends a tick a minute after the last at the soonest. The zero time says it landed, or that this holder's log moved
-// away; another says when to look again, after a refusal that time or a moved tip explains.
-func (self *StorageLogTicks) append(ctx context.Context, tick *bridge.ApiTick) (lookAt time.Time, err error) {
+// Appends one job's tick, a minute after the last at the soonest. The zero time says it landed, or that this holder's log
+// moved away; another says when to look again, after a refusal.
+func (self *StorageLogTicks) append(ctx context.Context, onceKey string, tick *bridge.ApiTick) (lookAt time.Time, err error) {
 	_, err = self.sequencer.AppendTickSpaced(ctx, self.networkId, tick, self.settings.TickInterval)
 	if err == nil {
+		self.noteTaken(onceKey)
 		return time.Time{}, nil
 	}
 	var spacing *ConfigSequencerTickSpacingError
@@ -243,12 +262,35 @@ func (self *StorageLogTicks) append(ctx context.Context, tick *bridge.ApiTick) (
 	if errors.As(err, &refusal) {
 		switch {
 		case refusal.Status == http.StatusForbidden:
-			return self.clock.Now().Add(self.settings.TickInterval), nil
+			return self.refused(onceKey, err), nil
 		case refusal.Code == "local_store" || refusal.Code == "local_store_moved":
 			return time.Time{}, nil
 		}
 	}
 	return time.Time{}, err
+}
+
+// Notes and logs that the log refused a job's tick, and says when to look again.
+func (self *StorageLogTicks) refused(onceKey string, refusal error) time.Time {
+	refusalCount := func() int {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.refusalCounts[onceKey] += 1
+		return self.refusalCounts[onceKey]
+	}()
+	retryInterval := self.settings.TickInterval
+	if self.settings.RefusalRetryCount < refusalCount {
+		retryInterval = self.settings.ActivationRecheckInterval
+	}
+	self.log.Warningf("[storage]the log refused a tick, %d in a row, the next look in %s: %s", refusalCount, retryInterval, refusal)
+	return self.clock.Now().Add(retryInterval)
+}
+
+// Notes that a job's tick landed, or that it has none to append.
+func (self *StorageLogTicks) noteTaken(onceKey string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.refusalCounts, onceKey)
 }
 
 // The admissions a reap may end: ephemeral and not revoked, in id order.
@@ -306,7 +348,7 @@ func (self *StorageLogTicks) reap(ctx context.Context, args []byte) error {
 		}
 	}
 	if 0 < len(tick.GetReapedSidecarIds()) {
-		againAt, err := self.append(ctx, tick)
+		againAt, err := self.append(ctx, storageLogOnceKey(StorageLogReapTaskName, args), tick)
 		if err != nil && !errors.Is(err, ErrConfigRestoreRequired) {
 			return err
 		}
