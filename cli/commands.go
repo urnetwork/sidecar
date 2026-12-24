@@ -55,6 +55,8 @@ type urCommand struct {
 	name string
 	// Its docopt usage lines, each starting "ur <name>", without the "Usage:" heading.
 	usage string
+	// Lines that `ur <name> --help` prints below the usage, each a command with what it does; "" for none.
+	examples string
 	// One line for the help listing.
 	summary string
 	// Runs it with what docopt parsed. An error is printed to stderr, and ur exits 1.
@@ -217,6 +219,8 @@ type urCli struct {
 	dialDaemon func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error)
 	// starts `ur daemon` detached with args after "daemon", its output going nowhere near stdout
 	spawnDaemon func(args []string) error
+	// Called once a daemon that this command had to start answers; nil calls nothing.
+	daemonStarted func()
 	// Starts the daemon command of a copy of this ur, detached (app_daemon_copy.go).
 	spawnCopy func(command *exec.Cmd) error
 	// TEAM-M1-08's ur-cli login, nil until it lands
@@ -412,6 +416,9 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 	}
 	if slices.Contains(args[1:], "-h") || slices.Contains(args[1:], "--help") {
 		fmt.Fprintf(self.stdout, "Usage:\n%s\n", display)
+		if command.examples != "" {
+			fmt.Fprintf(self.stdout, "\nExamples:\n%s\n", command.examples)
+		}
 		return urExitOk
 	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
@@ -498,6 +505,19 @@ func (self *urCli) hello(mode string) *sidecar.DaemonHello {
 	return hello
 }
 
+// No daemon of the instance runs, and none could be started: err says why, in its own words.
+type urNoDaemonError struct {
+	err error
+}
+
+func (self *urNoDaemonError) Error() string {
+	return self.err.Error()
+}
+
+func (self *urNoDaemonError) Unwrap() error {
+	return self.err
+}
+
 // A session of hello's mode with the instance's daemon, spawning one when none answers (§5.8). spawnArgs are what
 // follows `ur daemon` for a daemon spawned here. A daemon of another version is refused, never relayed through.
 func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello, spawnArgs []string) (*sidecar.DaemonClient, error) {
@@ -521,7 +541,7 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		return client, nil
 	}
 	if self.container {
-		return nil, err
+		return nil, &urNoDaemonError{err: err}
 	}
 	if refusal := refused(err); refusal != nil {
 		return nil, refusal
@@ -534,12 +554,15 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		return nil, err
 	}
 	if err := self.spawnDaemon(append([]string{"--instance", self.instance, "--auto-spawned"}, spawnArgs...)); err != nil {
-		return nil, fmt.Errorf("no daemon answers and none could start: %w", err)
+		return nil, &urNoDaemonError{err: fmt.Errorf("no daemon answers and none could start: %w", err)}
 	}
 	deadline := time.After(self.settings.SpawnWaitTimeout)
 	for {
 		client, err := self.dialDaemon(ctx, socketPath, hello)
 		if err == nil {
+			if self.daemonStarted != nil {
+				self.daemonStarted()
+			}
 			return client, nil
 		}
 		if refusal := refused(err); refusal != nil {
@@ -549,7 +572,7 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-deadline:
-			return nil, fmt.Errorf("the daemon it started did not answer: %w", err)
+			return nil, &urNoDaemonError{err: fmt.Errorf("the daemon it started did not answer: %w", err)}
 		case <-time.After(self.settings.SpawnRetryInterval):
 		}
 	}
