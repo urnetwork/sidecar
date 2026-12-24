@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !js && !ios_extension
 
 // MAIL-M7-14's session through the receiver (MAIL-M7-13) on its fakes, over the in-memory stream seam and a fake
 // clock, with a sender speaking SMTP after the handshake: 250 only once every deposit is durable, held at evs, and

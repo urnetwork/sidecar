@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !js && !ios_extension
 
 // FuzzMailSession (§22.6's receivers row): whatever a sender writes after the handshake, the session ends once the
 // sender's side does, every reply is a well-formed SMTP line, no failure becomes go-smtp's generic 554, and every
