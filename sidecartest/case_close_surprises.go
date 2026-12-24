@@ -173,7 +173,7 @@ func (self *CaseSurprises) read(ctx context.Context) (*CaseReading, error) {
 	for source, count := range self.sourceCounts {
 		reading.Looked(source, count)
 	}
-	wantCounts := make([]int, len(self.wants))
+	matches := make([][]string, len(self.wants))
 	for _, surprise := range self.surprises {
 		index := slices.IndexFunc(self.wants, func(want *caseSurpriseWant) bool {
 			return want.kind == surprise.kind && want.pattern.MatchString(surprise.text)
@@ -182,13 +182,16 @@ func (self *CaseSurprises) read(ctx context.Context) (*CaseReading, error) {
 			reading.Findf("%s", surprise)
 			continue
 		}
-		wantCounts[index] += 1
+		matches[index] = append(matches[index], surprise.String())
 	}
 	for index, want := range self.wants {
-		count := wantCounts[index]
+		count := len(matches[index])
 		reading.Note("caused: "+want.reason, fmt.Sprint(count))
 		if count < want.minCount || want.maxCount < count {
 			reading.Findf("%d %ss match %q, want %d to %d: %s", count, want.kind, want.pattern, want.minCount, want.maxCount, want.reason)
+			for _, match := range matches[index][:min(count, 8)] {
+				reading.Findf("counted: %s", match)
+			}
 		}
 	}
 	return reading, nil

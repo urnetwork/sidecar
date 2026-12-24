@@ -1111,6 +1111,11 @@ func TestCaseCloseSurprisesTellsWhatTheCaseCaused(t *testing.T) {
 			surprises.Alarm("phone", "evs_alarm", "one")
 			surprises.Alarm("phone", "evs_alarm", "two")
 		}, `2 alarms match "evs_alarm", want 1 to 1`},
+		{"which ones were more than the case caused", func(surprises *CaseSurprises) {
+			surprises.Expect("the case tears a pack", CaseSurpriseAlarm, "evs_alarm", 1, 1)
+			surprises.Alarm("phone", "evs_alarm", "one")
+			surprises.Alarm("desk", "evs_alarm", "two")
+		}, "counted: alarm from desk: evs_alarm two"},
 		{"another kind matches nothing", func(surprises *CaseSurprises) {
 			surprises.Expect("the case tears a pack", CaseSurpriseAlarm, "store", 1, 1)
 			surprises.Error("evs", "the store is down")
