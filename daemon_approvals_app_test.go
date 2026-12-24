@@ -9,6 +9,7 @@ package sidecar
 // the method does not take are refused.
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
