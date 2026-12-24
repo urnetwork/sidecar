@@ -18,6 +18,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -251,8 +252,10 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 		if errors.As(err, &exitError) && runCtx.Err() == nil {
 			exitCode = exitError.ExitCode()
 		}
-		// git's words for it under LC_ALL=C, a quota's among them
-		diskFull := bytes.Contains(stderr, []byte("No space left on device")) || bytes.Contains(stderr, []byte("Disk quota exceeded"))
+		// git's words for it under LC_ALL=C, a quota's among them, which macOS spells its own way
+		diskFull := slices.ContainsFunc([]string{"No space left on device", "Disk quota exceeded", "Disc quota exceeded"}, func(words string) bool {
+			return bytes.Contains(stderr, []byte(words))
+		})
 		return nil, &EvsGitExitError{Command: firstWordOf(args.Args), Code: exitCode, DiskFull: diskFull, TimedOut: passed}
 	}
 	return stdout.Bytes(), nil

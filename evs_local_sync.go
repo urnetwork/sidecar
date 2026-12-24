@@ -1599,10 +1599,11 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	self.mount.locks.packLock.RLock()
-	defer self.mount.locks.packLock.RUnlock()
 	prune := "--prune=" + strconv.FormatInt(int64(pruneAge/time.Second), 10) + ".seconds.ago"
-	if _, err := self.mount.Git(ctx, "gc", "--quiet", prune); err != nil {
+	if err := self.mount.writePack(func() error {
+		_, err := self.mount.Git(ctx, "gc", "--quiet", prune)
+		return err
+	}); err != nil {
 		return err
 	}
 	self.stateLock.Lock()
