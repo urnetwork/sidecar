@@ -105,6 +105,8 @@ func rosterHostFindings(file *sourceFile, controller bool) []string {
 		fields["scheduler"] = "func(context.Context, RemoteHarnessTarget) (*HarnessHostSample, error)"
 		fields["enclaveDial"] = "SshDeviceDial"
 		fields["shared"] = "bool"
+		// told of a target whose link opened, so the device roster reads it as answering; it opens nothing itself
+		fields["opened"] = "func(RemoteHarnessTarget)"
 		fields["launch"] = "func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)"
 		fields["ListAgents"] = "func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)"
 		fields["Manage"] = "func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)"

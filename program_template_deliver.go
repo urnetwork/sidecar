@@ -67,6 +67,21 @@ func (self *programScheduleHistory) templatePushed(version *programScheduleVersi
 	return held
 }
 
+// What current says of a run whose tap is asked or answered, read again within the settings' tries while the vault can't be
+// reached: that says nothing against the run, and one that ended on it would leave its question open for a yes that no
+// run takes.
+func (self *ProgramScheduler) currentOnceRead(ctx context.Context, current func() error) error {
+	for try := 1; ; try++ {
+		err := current()
+		if err == nil || !storageMigrateRetryableRepoError(err) || try >= self.Standing.program.TemplateInstallTryCount {
+			return err
+		}
+		if err := self.waitAgain(ctx); err != nil {
+			return err
+		}
+	}
+}
+
 // The delivery of one claimed run, from the schedule's own record and the person's connection. A repository with no
 // connection has no host, and its branch is kept.
 func (self *ProgramScheduler) templateDelivery(ctx context.Context, start *ProgramScheduledStart, repo *ProgramTemplateRepository) (*templateDelivery, error) {
@@ -93,7 +108,9 @@ func (self *ProgramScheduler) templateDelivery(ctx context.Context, start *Progr
 		template: card.Id, prefix: card.Prefix, repository: card.Repository, program: program.Id, run: start.RunId,
 		connection: repo.Connection, clientId: identity.ClientId, base: repo.Base}
 	delivery.secrets = func() (SafetySecretMatcher, error) { return self.runner.SecretMatcher() }
-	delivery.current = func(ctx context.Context) error { return self.currentTemplateReview(ctx, start, delivery.observed) }
+	delivery.current = func(ctx context.Context) error {
+		return self.currentOnceRead(ctx, func() error { return self.currentTemplateReview(ctx, start, delivery.observed) })
+	}
 	if prior := view.history.templateDelivered(view.history.heads[start.Approval.Schedule.ScheduleId], settings); prior != nil && prior.Repository == card.Repository {
 		delivery.prior = prior.clone()
 	}

@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net"
 	"slices"
 	"sync"
 
@@ -86,19 +87,20 @@ func (self *mailImapSession) Login(username string, password string) error {
 	defer self.commandLock.Unlock()
 	ctx, done := self.server.commandContext()
 	defer done()
-	client := mailImapClient(nil)
+	var conn net.Conn
 	if self.conn != nil {
-		client = mailImapClient(self.conn.NetConn())
+		conn = self.conn.NetConn()
 	}
 	accounts := self.server.accounts()
 	credentials := make([]*MailLocalCredential, len(accounts))
 	for index, account := range accounts {
 		credentials[index] = account.Credential
 	}
-	index := self.server.login.Check(ctx, client, username, password, credentials)
+	index := self.server.login.Check(ctx, mailImapClient(conn), username, password, credentials)
 	if index < 0 {
 		return imapserver.ErrAuthFailed
 	}
+	self.server.apps.signedIn(DaemonLocalImap, accounts[index].NetworkId, conn)
 	self.account = accounts[index]
 	self.signIn = newMailLocalSignIn(credentials[index], username, password)
 	return nil

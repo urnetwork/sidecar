@@ -89,6 +89,9 @@ type CloudWizardArgs struct {
 	// The member's enclave settings, where an agents' enclave's file is kept (cloud_enclave_settings.go). Nil refuses to
 	// make an agents' enclave, which reads that file before it serves an agent.
 	EnclaveFiles *EnclaveSettingsStore
+	// Where the member's record keeps when an agents' enclave ran and stopped (cloud_enclave_record.go); nil is Sidecar's
+	// own record.
+	EnclaveRecord *CloudEnclaveRecord
 	// The overlay call to a verified enclave's sidecar, for its settings; nil calls over Sidecar's running dispatcher.
 	EnclaveCall func(ctx context.Context, verified *CloudEnclaveVerified) (CloudEnclaveCall, error)
 	// The clock Now and Wait read where they are nil; nil is RealClock.
@@ -106,7 +109,8 @@ type CloudWizard struct {
 	settings *CloudSettings
 	network  cloudWizardNetwork
 
-	// One create at a time. A waiting control call can leave before the current step ends.
+	// One create at a time. A waiting control call can leave before the current step ends, and one the caller leaves to
+	// the background (createBehind) doesn't wait: its run does.
 	createGate chan struct{}
 
 	stateLock sync.Mutex

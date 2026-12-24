@@ -391,7 +391,8 @@ func (self *SidecarStorage) GiveUpImport(callback SidecarResultCallback) // dele
 	// the 12 words took it into use; the person's act; remote: storage.import with give_up, confirmed
 func (self *SidecarStorage) ExportLeft(dir string, callback SidecarResultCallback) // writes what stays on this device
 	// for a store that left it (§11.13.1's left row) into a new folder under dir, Value that folder, "" with nothing to
-	// write; the person's act; remote: storage.left.export, confirmed
+	// write, Message how many items could not be read and so are not there; the person's act; remote:
+	// storage.left.export, confirmed
 func (self *SidecarStorage) GetStoreJoin(refresh bool, callback SidecarResultCallback) // this device's join of the
 	// store the network uses (§7.9's D-TEAM-37; DESIGN-UI ST7's first step), Value its JSON: the stage, each store found
 	// with its holder and the safety number to compare, the network's hosted storage marked, and whose store was joined;
@@ -855,7 +856,7 @@ func (self *SidecarApprovals) GetPending() *SidecarApprovalList // §16.8 reques
 func (self *SidecarApprovals) GetPendingUnread() bool // whether that list, or a listener's last, may lack requests: they
 	// could not be read in time, as while a device catches up with a busy record. It then holds those of the last whole
 	// read, a Decide of one that can't be checked signs nothing and answers UNAVAILABLE, and a listener's next read
-	// comes within 2 s
+	// comes in 2 s, then ever later up to its usual minute
 func (self *SidecarApprovals) AddPendingListener(listener SidecarApprovalListener) Sub
 func (self *SidecarApprovals) CreateRecoveryCode(callback SidecarResultCallback) // §5.9's recovery setup for apps: runs
 	// in process, draws the code, signs RecoveryBind or RecoveryRebind through the sidecar and hands the 12 words

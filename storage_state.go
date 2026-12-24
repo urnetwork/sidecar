@@ -99,9 +99,10 @@ type StorageStateRecord struct {
 	// The tip of the hosted log under which this device stopped the config repo to hand the log back, from before that
 	// stop until the repo was opened again (storage_log_handback.go).
 	HostedLogClaim *storageStatePin `json:"hosted_log_claim,omitempty"`
-	// The first entry of the hosted log under which another device may have stopped the config repo and never opened it:
-	// the tip this device had verified as it saw the log stopped, and past each entry it has asked for since.
+	// The entries of the hosted log, from the first and before the end, that this device has asked for since it saw the log
+	// stop, as those another device may have stopped the config repo under and never opened it.
 	HostedLogClaimsFrom uint64 `json:"hosted_log_claims_from,omitempty"`
+	HostedLogClaimsEnd  uint64 `json:"hosted_log_claims_end,omitempty"`
 }
 
 // An entry of a network's log, by its number and its chain's link.

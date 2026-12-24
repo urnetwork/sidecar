@@ -540,6 +540,9 @@ type recordReadLog struct {
 	entryIds      map[Id]*RecordReadEntry
 	// the erased entries an erasure of reason 2 named: they read expired (record_retention.go)
 	expiredEntryIds map[Id]bool
+	// the redactions' erasures read, each with whether its newest ERASE says that more of it is to come: the search
+	// index's part (redactionsOpen)
+	redactionErasures map[Id]bool
 	// each stream's ref id and verified pushes, in version order
 	streamRefIds map[Id]Id
 	streamPushes map[Id][]*RecordReadPush
@@ -664,9 +667,9 @@ func (self *RecordReader) readLog(logId Id) *recordReadLog {
 			writerChains:    map[Id]*recordReadChain{},
 			erasedKeys:      map[RecordSlotKey]bool{},
 			erasedEntryIds:  map[Id]bool{},
-			expiredEntryIds: map[Id]bool{},
-			streamRefIds:    map[Id]Id{},
-			streamPushes:    map[Id][]*RecordReadPush{},
+			expiredEntryIds: map[Id]bool{}, redactionErasures: map[Id]bool{},
+			streamRefIds: map[Id]Id{},
+			streamPushes: map[Id][]*RecordReadPush{},
 
 			streamCounterEntries: map[Id]map[uint64]*RecordReadEntry{},
 			writerDroppedRanges:  map[Id][]*protocol.SeqRange{},
@@ -2230,8 +2233,12 @@ func (self *RecordReader) checkBodies(auth RecordAuthView, log *recordReadLog) {
 	}
 }
 
-// Whether nothing more of writerId's comes: it is revoked or removed.
+// Whether nothing more of writerId's comes: it is revoked or removed, or its admission lapsed. A view that keeps the
+// member and the sponsor of a device it no longer admits says so itself.
 func recordWriterGone(auth RecordAuthView, writerId Id) bool {
+	if view, ok := auth.(interface{ WriterStands(sidecarId Id) bool }); ok && !view.WriterStands(writerId) {
+		return true
+	}
 	_, member := auth.Member(writerId)
 	_, sponsored := auth.Sponsor(writerId)
 	_, compromised := auth.CompromisedSince(writerId)
@@ -2665,7 +2672,13 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 		}
 		// an erasure's note names its entries (record_erase.go), so the ERASE alone is its record until the erasure
 		// entry lands; a note of another kind's names none
-		if body, ok := recordErasureNoteBody(erasure); ok {
+		body, noted := recordErasureNoteBody(erasure)
+		if id, complete, applies := erasure.completionState(); applies {
+			if _, read := log.redactionErasures[id]; read || noted && body.GetReason() == recordErasureReasonRedaction {
+				log.redactionErasures[id] = !complete
+			}
+		}
+		if noted {
 			for _, entryId := range body.GetEntryIds() {
 				if len(entryId) == len(Id{}) {
 					log.erasedEntryIds[Id(entryId)] = true

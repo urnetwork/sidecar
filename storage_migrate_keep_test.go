@@ -8,6 +8,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The removal's own steps as a test sets their ends.
@@ -49,8 +52,8 @@ func TestStoreRemovalNoticeNamesEachDevice(t *testing.T) {
 		migration *SidecarMigration
 		first     string
 	}{
-		{away, "moves from laptop to nas"},
-		{here, "nothing moves"},
+		{migration: away, first: "moves from laptop to nas"},
+		{migration: here, first: "nothing moves"},
 	} {
 		lines := StoreRemovalNotice(each.migration)
 		if len(lines) != 4 || !strings.Contains(lines[0], each.first) || !strings.HasPrefix(lines[1], "phone keeps its own storage again") ||
@@ -181,6 +184,43 @@ func TestStoreRemovalKeepsTheNamesItsReviewHad(t *testing.T) {
 	for i, leave := range leaves {
 		if *leave != want[i] {
 			t.Errorf("device %d is %+v, not %+v", i, *leave, want[i])
+		}
+	}
+}
+
+// Before a removal's last step this device sends what it signed while the log was stopped for the move: a naming of a
+// store indexer that the log does not take yet holds the step up, since it may give the removal up, and nothing else
+// that waits does.
+func TestStoreRemovalWaitsForANamingNotSentYet(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		sidecar, _, deltaApi := newActTestSidecar(t)
+		act, err := sidecar.newAct(SidecarActConfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if named {
+			err = act.Add(bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+				SidecarId: act.identity.SidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true})
+		} else {
+			err = act.Add(bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: NewId().Bytes()})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		deltaApi.stateLock.Lock()
+		deltaApi.answers = []string{"lost", "lost"}
+		deltaApi.stateLock.Unlock()
+		if _, err := act.Run(t.Context(), nil); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("a statement whose post was lost: %v", err)
+		}
+		if err := sidecar.settleStoreNaming(t.Context()); (err != nil) != named {
+			t.Errorf("a statement that waits, a naming %v: %v", named, err)
+		}
+		if err := sidecar.settleStoreNaming(t.Context()); err != nil {
+			t.Errorf("once the log takes it: %v", err)
+		}
+		if pendings, err := sidecar.pendingStatements(); err != nil || len(pendings) != 0 || len(deltaApi.postsSoFar()) != 3 {
+			t.Errorf("%d statements wait after %d posts, %v", len(pendings), len(deltaApi.postsSoFar()), err)
 		}
 	}
 }

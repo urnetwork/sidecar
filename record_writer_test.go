@@ -332,6 +332,8 @@ type testRecordDevice struct {
 	signProvenance sidecar.RecordAgentSignFunction
 	// the record's randomness, nil for the system's (record_retention_test.go)
 	random io.Reader
+	// this device's own clock, nil for the world's
+	clock sidecar.Clock
 
 	stateLock sync.Mutex
 	locked    bool
@@ -432,6 +434,10 @@ func (self *testRecordDevice) open() *sidecar.SidecarRecord {
 // A new life before the direct writer has reconciled its stream.
 func (self *testRecordDevice) cold() *sidecar.SidecarRecord {
 	self.t.Helper()
+	clock := self.clock
+	if clock == nil {
+		clock = self.world.clock
+	}
 	record, err := sidecar.NewSidecarRecord(&sidecar.SidecarRecordArgs{
 		SidecarId:         self.sidecarId,
 		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(self.key),
@@ -451,7 +457,7 @@ func (self *testRecordDevice) cold() *sidecar.SidecarRecord {
 			defer self.stateLock.Unlock()
 			self.alarms = append(self.alarms, alarm)
 		},
-		Clock:          self.world.clock,
+		Clock:          clock,
 		Settings:       self.settings,
 		SignProvenance: self.signProvenance,
 		Random:         self.random,

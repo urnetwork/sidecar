@@ -94,6 +94,12 @@ type evsQueueGitCarrier interface {
 	carryGit(ctx context.Context, islandRepoId Id, records []*evsQueueRecord) error
 }
 
+// What the repo is called on the island: its name, and one that had none is called after the repo it was, or nothing
+// would show the person where its changes are.
+func (self *evsQueueLeftRepo) islandName() string {
+	return cmp.Or(self.Name, "changes of "+self.RepoId.String()[:8])
+}
+
 // Whether record waits for the store with genesis.
 func evsQueueWaitsFor(record *evsQueueRecord, genesis [sha256.Size]byte) bool {
 	return record.State == EvsQueueWaiting && record.Source != nil && record.Source.GenesisSha256 == genesis
@@ -504,6 +510,14 @@ func (self *storageLeaving) noteQueue(running *Sidecar) error {
 	})
 }
 
+// Has the store join look again at what waits for this device's own store, once the host made its evs client: a daemon
+// makes it only after its follower stands, which the pass that went over does not wait for.
+func (self *Sidecar) StoreClientsStand() {
+	if self.queueLeftWaits() {
+		self.storageJoin().signal(false)
+	}
+}
+
 // Puts what of the queue goes along onto this device's island, true once none is left.
 func (self *Sidecar) takeQueueLeft(ctx context.Context) bool {
 	client := self.EvsClient()
@@ -518,9 +532,10 @@ func (self *Sidecar) takeQueueLeft(ctx context.Context) bool {
 		if err != nil {
 			return err
 		}
+		name := repo.islandName()
 		// a daemon's client has no poster, so the filing is this one's own
 		args := &EvsCreateRepoArgs{
-			Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: repo.Name, Confirmed: true, FileStatement: self.fileLeftRepo,
+			Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: name, Confirmed: true, FileStatement: self.fileLeftRepo,
 		}
 		if row := state.Repo(repo.IslandRepoId); row == nil {
 			args.proposedRepoId = &repo.IslandRepoId
@@ -530,10 +545,7 @@ func (self *Sidecar) takeQueueLeft(ctx context.Context) bool {
 		if _, err := client.CreateRepo(ctx, args); err != nil {
 			return err
 		}
-		if repo.Name == "" {
-			return nil
-		}
-		return self.saveRepoNames(ctx, map[Id]string{repo.IslandRepoId: repo.Name})
+		return self.saveRepoNames(ctx, map[Id]string{repo.IslandRepoId: name})
 	})
 	if err != nil && ctx.Err() == nil {
 		self.log.Warningf("[storage]the changes this device held waiting are not all in its own storage yet: %v", err)

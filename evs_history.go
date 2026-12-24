@@ -105,6 +105,10 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 	var head *EvsVerifiedHead
 	var keys *evsReadKeys
 	var err error
+	var keepAbsence evsListCacheFunction
+	if args.KeepAbsence && token == nil && ruled == nil && args.Version == 0 && evsListCache != nil {
+		keepAbsence = evsListCache(self)
+	}
 	limit := self.client.settings.HistoryVersionCount
 	if 0 < args.VersionCount {
 		limit = min(limit, args.VersionCount)
@@ -142,6 +146,9 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 				self.client.alarm(self.repoId, refId, SidecarEvsAlarmVersionRule, args.Path, nil)
 			}
 			if len(history.Versions) == 0 {
+				if keepAbsence != nil {
+					keepAbsence(ctx, result, verified, nil)
+				}
 				return nil, ErrEvsPathAbsent
 			}
 			// nothing stands below the path's first creation, unless its number named a removal evs did not show;

@@ -19,7 +19,8 @@
 //	          naming the holder, its config device name and since when (EVS_HOLDER_OFFLINE; D-SDK-37, D-EVS-76),
 //	          whichever client asked: the evs, gkm and log clients hand a transport's error on as it came. Since is
 //	          the first failure after the holder's last answer. A caller's own cancellation is no failure of the
-//	          holder's. A request on a stream the holder fell silent on (RST_PEER_TIMEOUT) asks by one dial more
+//	          holder's. A request on a stream the holder fell silent on (RST_PEER_TIMEOUT) asks by one dial more, and
+//	          one that only reads goes once more itself (askStoreAgain, evs_http.go), as the holder may have restarted
 //	status    §5.4's HolderReachable reads true once the holder answered a dial and until one fails, each change
 //	          raising the storage event (StorageChanged)
 //	          and StoreBytes, CapBytes, DiskBytes, FreeBytes and Full read as the holder last reported them
@@ -225,9 +226,9 @@ type storageRemoteStore struct {
 	stopCleanup func()
 	// the holder's config device name, "" where the device has not read it
 	name string
-	// the holder answered a dial, and none that began since failed
+	// the holder answered a dial or a request, and no dial that began since failed
 	answered bool
-	// how many dials it answered, by which a dial that fails knows whether one was answered since it began
+	// how often it answered a dial or a request, by which a dial that fails knows whether it did since the dial began
 	answers uint64
 	// the first failed dial since the holder's last answer; zero while it answers and before any dial
 	offlineSince time.Time
@@ -396,7 +397,7 @@ func (self *storageRemoteStore) dial(ctx context.Context, kind protocol.StoreOpe
 	return nil, self.noteFailedSince(answers, err)
 }
 
-// The holder answered a dial: it is reachable, and nothing is held against it. Where it had not answered, the hints
+// The holder answered a dial or a request: it is reachable, and nothing is held against it. Where it had not answered, the hints
 // stream's wait after a failure ends at once.
 func (self *storageRemoteStore) noteAnswered() {
 	changed, failed, hints := func() (bool, bool, *StorageHintDialer) {
@@ -423,7 +424,14 @@ func (self *storageRemoteStore) noteAnswered() {
 	self.askReport()
 }
 
-// How many dials the holder answered.
+// The holder answered a request. A stream outlives an outage shorter than its silence, so a device whose network comes
+// back hears its holder on one that was open all along, with no dial answered: that says it is reachable as a dial does.
+func (self *storageRemoteStore) noteHeard() {
+	self.link.noteAnswer()
+	self.noteAnswered()
+}
+
+// How often the holder answered a dial or a request.
 func (self *storageRemoteStore) answerCount() uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -436,7 +444,7 @@ func (self *storageRemoteStore) noteFailed(err error) *EvsHolderOfflineError {
 }
 
 // A dial that began after answers answers failed with err: the holder is unreachable since the first such failure, and
-// the answer is the error every client hands its caller. Where the holder answered another dial since, the failure is
+// the answer is the error every client hands its caller. Where the holder answered anything since, the failure is
 // the caller's alone and says nothing of the holder now.
 func (self *storageRemoteStore) noteFailedSince(answers uint64, err error) *EvsHolderOfflineError {
 	now := self.clock.Now()
@@ -641,6 +649,7 @@ func (self *storageRemoteTransport) RoundTrip(request *http.Request) (*http.Resp
 		if err != nil {
 			return nil, self.store.unanswered(request.Context(), err)
 		}
+		self.store.noteHeard()
 		self.store.noteFormat2(response)
 		return response, nil
 	}
@@ -648,6 +657,7 @@ func (self *storageRemoteTransport) RoundTrip(request *http.Request) (*http.Resp
 	if err != nil {
 		return nil, self.store.unanswered(request.Context(), err)
 	}
+	self.store.noteHeard()
 	self.store.noteFormat2(response)
 	if storageAnswerMayBeFull(request, response) {
 		self.store.askReport()

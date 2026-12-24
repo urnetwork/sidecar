@@ -17,6 +17,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -225,11 +226,11 @@ func importInstallCommand(harness string) []string {
 	return command
 }
 
-// The import's first message waits for its four phases (K-122), within the setup's budget; past it the import fails and
-// its page names the phase it was in.
+// The import's first message waits for its four phases (K-122), within the minutes its values give the setup; past
+// them the import fails and its page names the phase it was in.
 func (self *ProgramSettings) waitSetup(ctx context.Context, enclave ProgramImportEnclave, policy ProgramImportPolicy, reference *ProgramImportReference, id Id, state *ProgramImportProgress) error {
 	wait := &HarnessWait{Row: "K-122", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: "the import's setup",
-		Deadline: RealClock{}.Now().Add(DefaultProgramImportSettings().SetupTimeout)}
+		Deadline: RealClock{}.Now().Add(time.Duration(reference.SetupMinutes()) * time.Minute)}
 	_, err := waitForWork(ctx, nil, wait, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, self.setupImport(ctx, enclave, policy, reference, id, state)
 	})

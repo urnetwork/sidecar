@@ -162,15 +162,23 @@ func TestBrowserFollowupWaitsForItsOwnVerifiedAdmission(t *testing.T) {
 }
 
 func TestBrowserPageApprovalConfirmsReadOnlyScope(t *testing.T) {
-	testBrowserApproval(t, BrowserAdmissionPage)
+	testBrowserApproval(t, BrowserAdmissionPage, false)
 }
 
 func TestBrowserBurnerApprovalConfirmsMailboxScopeAndReplaysGrant(t *testing.T) {
-	testBrowserApproval(t, BrowserAdmissionBurner)
+	testBrowserApproval(t, BrowserAdmissionBurner, false)
 }
 
-// Exercise the confirmation and the signed follow-up for the requested browser mode.
-func testBrowserApproval(t *testing.T, mode string) {
+// A browser confirmed once, its admission refused after its answer was lost, is admitted by the next confirmation: it
+// answered "pending" for good, with nothing pending.
+func TestBrowserConfirmedAgainAfterItsAdmissionNeverLanded(t *testing.T) {
+	testBrowserApproval(t, BrowserAdmissionPage, true)
+	testBrowserApproval(t, BrowserAdmissionBurner, true)
+}
+
+// Exercise the confirmation and the signed follow-up for the requested browser mode, after a first one whose admission
+// was dropped where dropped says so.
+func testBrowserApproval(t *testing.T, mode string, dropped bool) {
 	world := newAlarmTestWorld(t)
 	running := world.sidecar
 	identity := running.currentIdentity()
@@ -235,6 +243,28 @@ func testBrowserApproval(t *testing.T, mode string) {
 	}
 	if len(api.delta.postsSoFar()) != 0 {
 		t.Fatal("preview signed a statement")
+	}
+	if dropped {
+		// the admission is refused after its answer was lost: the person's next confirmation signs another
+		api.delta.answers = []string{"lost", "refused"}
+		if err := running.ConfirmBrowserAdmission(t.Context(), target, *preview, nil); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("a lost answer: %v", err)
+		}
+		if err := running.PostPendingStatements(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// what was to follow that admission went with it, unposted
+		if pendings, err := running.pendingStatements(); err != nil || len(pendings) != 0 || len(api.delta.postsSoFar()) != 2 {
+			t.Fatalf("%d statements pending after the refusal: %v", len(pendings), err)
+		}
+		if events := world.events.of(SidecarEventApprovalPending); len(events) != 0 {
+			t.Fatalf("a browser is asked about in the approvals: %+v", events)
+		}
+		func() {
+			api.delta.stateLock.Lock()
+			defer api.delta.stateLock.Unlock()
+			api.delta.posts = nil
+		}()
 	}
 	if mode == BrowserAdmissionBurner {
 		api.delta.answers = []string{"ok", "lost"}

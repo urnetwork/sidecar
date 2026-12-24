@@ -116,7 +116,8 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       decision 815; keychain wraps, keychain.wrap re-sealed at every change to the member's current binding, a
       cascade's void included, with no HPKE copy while none is current; states) other uids refused; replies hold
       no secret; git,
-      IMAP and submission plaintext only on loopback, else TLS (git also ssh; owner decision 130); forwards labeled
+      IMAP and submission plaintext only on loopback, else TLS (git also ssh; owner decision 130), IMAP's and
+      submission's 1.3 alone, X25519 taken only from an app with no ML-KEM and told in ur mail status; forwards labeled
       LAN-exposed; macOS keychain from the signed bundle, else §5.11; fail closed without admin_refused; §5.8's
       pairing and parent loss; one membership's recovery code, with a copy of the whole state directory, opens no
       other network's keychain; a member's revocation of its own other devices (5.6's rules and codes): FS-98; from M8
@@ -3617,10 +3618,11 @@ FS-140 §6,7   HeadCheck with a holder that lies (owner decision 816; a modified
               device, both report FORK with both A_{n+1}, refresh no witnessed_at and raise
               head_alarm; H withholding D's entries past HeadCheckFetchTimeout: D's proof
               request to P verifies, PROOF OF WITHHOLDING, and D stops sealing at once; H
-              serving D a log below D's pin: refused as a rollback, with one rollback head_alarm
-              once H still names that tip a minute on, whether D kept its log or its pin alone;
-              FS-17's relay and proven cases with H in api's place; twin: an honest H's devices witness each other at
-              one pin; an island's device, its own holder, compares no other device's log
+              serving D a log below D's pin: refused as a rollback, with one rollback
+              head_alarm once H still names that tip a minute on, whether D kept its log or
+              its pin alone; FS-17's relay and proven cases with H in api's place; twin: an
+              honest H's devices witness each other at one pin; an island's device, its own
+              holder, compares no other device's log
 FS-141 §18    the migration bar, the sync status and the wizard (owner decision 816), on a     R-TEST-13   T2+T3  M2-out;
               fake clock, through Storage() and kind storage events in the gomobile, C-ABI and             +T4    network
               js adapters and each app's view model: the bar appears on a device in each case                     store at
@@ -3835,11 +3837,11 @@ FS-149 §9     sockets' listeners list (owner decision 816's answer 23; D-SOCK-2
               listen id, protocol, version, ALPN, app_mode, store_genesis, serving, draining
               and Signed claim, at most 1,024 a page and every page by its cursor, and never
               load, weight, ejection state or certified and ACME names; for evs/store the mark
-              network, island or moved and store_genesis, which the registration's claim covers, so
-              ListSocketListeners refuses an entry whose claim does not cover its
+              network, island or moved and store_genesis, which the registration's claim
+              covers, so ListSocketListeners refuses an entry whose claim does not cover its
               store_genesis; nothing of another network listening on the same plaintext name;
-              a client of another network sees none of N's listeners, a client of N removed at
-              api, its token refused, lists nothing, and a <net>: prefix or a ur/ name is
+              a client of another network sees none of N's listeners, a client of N removed
+              at api, its token refused, lists nothing, and a <net>: prefix or a ur/ name is
               refused; a blinded name is listed only by the name_token its caller sends, the
               one it would dial, sockets seeing no plaintext of it, and through a K_sock
               rotation's dual registration a listener is listed under either path while that

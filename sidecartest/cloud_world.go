@@ -174,6 +174,8 @@ type CloudWorld struct {
 	stacks      *CloudWorldStacks
 	// the member's settings of its agents' enclaves
 	enclaveFiles *sidecar.EnclaveSettingsStore
+	// what the member's record says of them
+	record cloudWorldEnclaveRecord
 
 	wizardLock sync.Mutex
 	wizard     *sidecar.CloudWizard
@@ -379,7 +381,8 @@ func (self *CloudWorld) newWizard() (*sidecar.CloudWizard, error) {
 	return sidecar.NewCloudWizard(&sidecar.CloudWizardArgs{
 		Sidecar: self.Host.Sidecar.Sidecar(), Adapters: adapters, Stacks: self.stacks, Keyring: keyring,
 		Credentials: self.credentials, Minter: &cloudWorldMinter{world: self}, Enclaves: self.enclaveProvider(),
-		EnclaveFiles: self.enclaveFiles, Clock: clock, Settings: self.cloudSettings,
+		EnclaveFiles: self.enclaveFiles, EnclaveRecord: self.record.member(self.Host.Device.SidecarId, self.enclaveFiles, clock),
+		Clock: clock, Settings: self.cloudSettings,
 		Wait: func(ctx context.Context, delay time.Duration) error {
 			// the timer is set before the baton goes, so a step that moves the clock after this one finds it
 			fired := clock.After(delay)

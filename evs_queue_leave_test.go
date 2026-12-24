@@ -58,6 +58,10 @@ func TestEvsQueueGoesOntoTheIslandOfALeftDevice(t *testing.T) {
 				t.Errorf("the island's repo is made as %+v", repo)
 			}
 			// the world's one repo stands in for the island's
+			if unnamed := (&evsQueueLeftRepo{RepoId: repo.RepoId}); repo.islandName() != "notes" ||
+				unnamed.islandName() != "changes of "+repo.RepoId.String()[:8] {
+				t.Fatalf("on the island it is called %q, and without a name %q", repo.islandName(), unnamed.islandName())
+			}
 			repo.IslandRepoId = writer.world.repoId
 			return nil
 		})

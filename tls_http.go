@@ -16,7 +16,7 @@
 //	   session (tls_charge_bind.go; owner decisions 812, 813): a request waits for its connection's bind; one of a
 //	   session other than the one that bound the connection, or may have, answers 421; under required a bind that did
 //	   not bind answers the top-up page, a sign-in again, 401 or 503 and reaches nothing; a protocol error resets the
-//	   stream
+//	   stream; a publish that changed during the wait has the request checked again from 3 on, once
 //	6  a signed-in visitor's TlsVisitorToken, minted or reused, for a session on a required or optional route, its
 //	   charge visitor on a connection its session bound; a token that cannot be minted answers 503 and reaches nothing
 //	7  the proxy, under the check's pass: on every route the front's own __Host-ur- cookies are stripped, as are
@@ -181,6 +181,12 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		self.serveFrontPath(w, r, conn, view)
 		return
 	}
+	self.serveChecked(w, r, conn, view, true)
+}
+
+// A request for the target, past the front's own paths. mayRecheck is whether a publish that changed while the request
+// waited on its connection's bind has the request checked once more.
+func (self *tlsHttpFront) serveChecked(w http.ResponseWriter, r *http.Request, conn *TlsFrontConn, view *tlsHttpSessionView, mayRecheck bool) {
 	verdict := self.front.audience.checkHttp(r, conn, view)
 	authority := tlsVisitorGrant(verdict.grant, self.front.clock.Now())
 	self.front.tokens.reconcile(authority, nil, false)
@@ -201,6 +207,12 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	charge := self.front.charges.decide(r.Context(), conn, verdict.pass, verdict.grant, view)
+	if mayRecheck && charge.outcome != tlsChargeProtocolError && r.Context().Err() == nil && self.refiled(verdict, authority) {
+		// its publisher changed who enters or who pays meanwhile, so it is answered as the publish stands now: once
+		// visitors pay nothing it passes with the site paying (tls_charge_bind.go's Off cutover, QD-1868)
+		self.serveChecked(w, r, conn, view, false)
+		return
+	}
 	switch charge.outcome {
 	case tlsChargePass:
 	case tlsChargeVisitor:
@@ -253,6 +265,17 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	self.proxy.ServeHTTP(w, passed)
+}
+
+// Whether the publish a signed-in visitor's request was checked under, authority, has another in its place. One that
+// ended has none, and the request is refused as it stands.
+func (self *tlsHttpFront) refiled(verdict *tlsAudienceVerdict, authority tlsVisitorAuthority) bool {
+	if verdict.pass == nil || verdict.pass.session == nil || authority == (tlsVisitorAuthority{}) {
+		return false
+	}
+	now := self.front.clock.Now()
+	current := tlsVisitorGrant(self.front.audience.grant(protocol.AclAppMode_ACL_APP_MODE_HTTP, now), now)
+	return current != (tlsVisitorAuthority{}) && current != authority
 }
 
 // What a request takes on its way to the target, the proxy's or a component handler's (the file header's step 7):

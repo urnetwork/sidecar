@@ -241,6 +241,18 @@ func TestProgramImportReviewShareSetup(t *testing.T) {
 	if err != nil || !bytes.Equal(checkout.digest[:], fields.TreeSha256) || !proto.Equal(setup.Reference.Fields, fields) || host.resolves != 1 {
 		t.Fatal(err, host.resolves)
 	}
+	// one signed before the values had a setup's minutes is checked as it was signed, and has 20
+	earlier := shared.clone()
+	earlier.Fields.SetupMinutes = 0
+	if data, err = settings.ExportImportReference(earlier); err != nil || fields.SetupMinutes != 20 || earlier.SetupMinutes() != 20 {
+		t.Fatal(fields.SetupMinutes, err)
+	}
+	if earlier, err = settings.ReadImportReference(data); err != nil {
+		t.Fatal(err)
+	}
+	if received, err := settings.ReviewSharedImport(ctx, host, host, earlier); err != nil || received.Reference.Fields.SetupMinutes != 0 || !proto.Equal(received.Reference.detail(), earlier.detail()) {
+		t.Fatal(received, err)
+	}
 	host.files["setup"] = importFile{data: host.files["setup"].data}
 	if _, err := settings.ReviewSharedImport(ctx, host, host, shared); !errors.Is(err, ErrProgramImportShared) {
 		t.Fatal("changed share", err)

@@ -844,6 +844,11 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 			"auth_features": 11,
 			// the seal of the implicit tag inventory an Owner or Admin reviewed (QD-1754, QD-1801)
 			"implicit_tag_inventory_sha256": 12,
+			// a Team's own roles with their address ranges (owner decisions 909, 911)
+			"team_roles": 13,
+		},
+		"TeamRole": {
+			"role_id": 1, "name": 2, "group": 3, "tag": 4, "range_host_bits": 5, "range_length": 6, "management_role": 7,
 		},
 		"ServiceDirectorySettings": {"runs": 1, "workers": 2},
 		"VersioningRules":          {"rules": 1},

@@ -448,6 +448,21 @@ func harnessLegacyUsage(usage *HarnessPiUsage) *InferUsage {
 	return infer
 }
 
+// How many consults of its mentor the run's journal holds, and what they cost: the run's cap counts them over a restart.
+func harnessRestoreConsults(nodes []*HarnessJournalNode) (count int, nanoUsd uint64) {
+	for _, node := range nodes {
+		if node == nil || node.Entry == nil || node.untrustedAccounting || node.Entry.Type() != HarnessPiEntryUsage || node.Entry.object.str("kind") != "mentor" {
+			continue
+		}
+		count++
+		usage := &InferUsage{}
+		if node.Entry.object.decode(harnessResponseUsageMember, usage) {
+			nanoUsd += min(usage.ChargeNanoUsd, math.MaxUint64-nanoUsd)
+		}
+	}
+	return count, nanoUsd
+}
+
 // Restores totals from trusted journal entries in writer order, using settled results as checkpoints.
 func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 	meter := harnessMeterAccounting{}

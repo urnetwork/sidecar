@@ -69,6 +69,8 @@ type scrubConfirm struct {
 	entryId    Id
 	seq        uint64
 	timeMillis int64
+	// since when it stands, for whoever waits on from it
+	sinceMillis int64
 }
 
 // The confirmations and the redactions' erasures among entries, the vault's kinds 44 and 36 as its reader verified
@@ -106,7 +108,7 @@ func scrubConfirmFold(entries []*RecordReadEntry, rewrites func(entry *RecordRea
 			}
 			for _, id := range body.GetDecisionIds() {
 				if _, held := confirms.decisions[writerId][Id(id)]; !held {
-					confirms.decisions[writerId][Id(id)] = scrubConfirm{entryId: entry.EntryId, seq: header.GetSeq(), timeMillis: header.GetTimeMillis()}
+					confirms.decisions[writerId][Id(id)] = scrubConfirm{entryId: entry.EntryId, seq: header.GetSeq(), timeMillis: header.GetTimeMillis(), sinceMillis: entry.sinceMillis()}
 				}
 			}
 			for _, id := range body.GetErasureIds() {

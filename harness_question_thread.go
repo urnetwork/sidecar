@@ -150,7 +150,7 @@ func threadAnswerText(answer string, settings *ThreadSettings) string {
 
 // A drop of a question that still waits, by the card or by the thread it was filed as. Before the run ends there is no
 // thread to drop: the question belongs to the run.
-func (self *threadDecision) dropQuestion(wait *harnessQuestionWait, versions []*ThreadVersion) error {
+func (self *threadDecision) dropQuestion(ctx context.Context, wait *harnessQuestionWait, versions []*ThreadVersion) error {
 	for at := range wait.request.Questions {
 		message := harnessQuestionThreadMessage(wait.request.Id, at)
 		for _, version := range versions {
@@ -158,7 +158,11 @@ func (self *threadDecision) dropQuestion(wait *harnessQuestionWait, versions []*
 			if thread.What != ThreadWhatAsked || !thread.State.Counted() || thread.Where.Message != message {
 				continue
 			}
-			if version.Forked || thread.State == ThreadStateFinishing {
+			version, err := self.store.settle(ctx, version)
+			if err != nil {
+				return err
+			}
+			if thread = version.Thread; !thread.State.Counted() || thread.State == ThreadStateFinishing {
 				return ErrThreadReviewChanged
 			}
 			self.asked = append(self.asked, version)
