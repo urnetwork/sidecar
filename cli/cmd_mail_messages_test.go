@@ -287,6 +287,46 @@ func TestUrMailCantDriveTheTerminal(t *testing.T) {
 	}
 }
 
+// The daemon refuses mail.read to an agent, whose own tool answers ur mail read then. Any other refusal is the answer.
+func TestUrMailReadGivesAnAgentItsToolsAnswer(t *testing.T) {
+	id := testUrMailInboxMessage(1, "").Id
+	for name, testCase := range map[string]struct {
+		refusal error
+		asked   bool
+	}{
+		"an agent": {refusal: errors.New("this is for the person alone; " + urMailAgentWords), asked: true},
+		"a person": {refusal: sidecar.ErrMailViewEntryAbsent},
+	} {
+		asked := make(chan []string, 4)
+		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+			for _, method := range []*sidecar.DaemonMethod{
+				{Name: urMethodMailRead, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) { return nil, testCase.refusal }},
+				{Name: sidecar.HarnessDaemonMethodCommand, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+					params := &sidecar.HarnessCommandParams{}
+					if err := decodeUrParams(call, params); err != nil {
+						return nil, err
+					}
+					asked <- params.Words
+					return &sidecar.HarnessCommandReply{Text: "what the tool gives " + testUrMailHostile}, nil
+				}},
+			} {
+				if err := daemon.RegisterMethod(method); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		code := testUrRun(cli, "mail", "read", id)
+		if (code == urExitOk) != testCase.asked || strings.Contains(stdout.String(), "what the tool gives") != testCase.asked || strings.ContainsRune(stdout.String(), '\x1b') ||
+			!testCase.asked && !strings.Contains(stderr.String(), testCase.refusal.Error()) {
+			t.Errorf("%s: exit %d, %q, %q", name, code, stdout, stderr)
+		}
+		if len(asked) != 0 != testCase.asked || testCase.asked && !slices.Equal(<-asked, []string{"mail", "read", id}) {
+			t.Errorf("%s: the tool was asked: %v", name, !testCase.asked)
+		}
+	}
+}
+
 // Reading at a terminal marks a message read. Reading into a pipe or as JSON changes nothing, nor does a read of one seen.
 func TestUrMailReadMarksSeenAtATerminal(t *testing.T) {
 	client := newTestUrMailTerminalClient()

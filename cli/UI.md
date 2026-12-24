@@ -318,6 +318,8 @@ ur mail unblock <sender> [--network=<net>]
   `--json` too, where they stand as `\u` escapes. `read` prints what `ur` itself says above the first empty line and the
   message's text below it.
 - `read` at a terminal marks the message read, as opening it in an app does. Into a pipe or with `--json` it doesn't.
+- The daemon refuses the messages' commands to an agent. `read` alone then asks the agent's own tool, which gives what its
+  rules allow.
 - `search` is `ur search` held to mail. It withholds sign-in mail by the person's own switch, as `ur search` does.
 - `send` and `reply` take the text from `--file`, or from stdin, typed or piped. They ask on /dev/tty, naming everybody
   who gets it. Mail to an address outside the network waits for an approval; `ur` waits with it, the message goes out

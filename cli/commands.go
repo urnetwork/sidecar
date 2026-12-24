@@ -370,7 +370,8 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 			return urExitOk
 		}
 	}
-	if usage, reads := sidecar.HarnessCommandUsage(rest); usage != "" {
+	// ur mail read is a person's command too, which hands an agent's call on itself (cmd_mail_read.go)
+	if usage, reads := sidecar.HarnessCommandUsage(rest); usage != "" && !slices.Equal(rest[:2], []string{"mail", "read"}) {
 		return self.runHarnessCommand(ctx, rest, usage, reads)
 	}
 	switch rest[0] {

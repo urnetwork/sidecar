@@ -200,10 +200,27 @@ func urMailMessageId(options docopt.Opts) string {
 	return ids[0]
 }
 
+// What the daemon adds where it refuses mail.read to an agent's shell (its rule for that method).
+const urMailAgentWords = "an agent reads and sends mail with its own mail tools"
+
+// An agent's ur mail read, answered by its own tool with what that tool's rules allow. The daemon decides who asks, so an
+// agent that comes here without its refusal, or a person with one, gains nothing.
+func readUrMailAsAgent(ctx context.Context, cli *urCli, network string, id string, asJson bool) error {
+	reply := &sidecar.HarnessCommandReply{}
+	params := &sidecar.HarnessCommandParams{Network: network, Words: []string{"mail", "read", id}}
+	if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodCommand, params, false, reply); err != nil {
+		return err
+	}
+	return urPrintHarnessCommand(cli.stdout, reply, asJson)
+}
+
 func runUrMailRead(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	message, err := readUrMail(ctx, cli, network, urMailMessageId(options))
 	if err != nil {
+		if strings.Contains(err.Error(), urMailAgentWords) {
+			return readUrMailAsAgent(ctx, cli, network, urMailMessageId(options), urOptionBool(options, "--json"))
+		}
 		return err
 	}
 	if urOptionBool(options, "--json") {
