@@ -320,7 +320,15 @@ func (self *testConfigFailingHeads) ReadConfigHead(ctx context.Context, configVe
 // The base's first read once the config key came may fail as any may. A joining device's follows failed until then for
 // want of the key, each wait twice the last, and those waits are not carried on: the read goes again in RetryInterval,
 // so a key that took minutes does not cost the join as many again.
+// So too where a notice wakes the follower, and not the key itself, which came as that follow began.
 func TestAJoiningDeviceReadsItsBaseAgainSoonOnceItHoldsTheKey(t *testing.T) {
+	for _, noticed := range []bool{false, true} {
+		testAJoiningDeviceReadsItsBaseAgainSoon(t, noticed)
+	}
+}
+
+func testAJoiningDeviceReadsItsBaseAgainSoon(t *testing.T, noticed bool) {
+	t.Helper()
 	world := newTestConfigClientWorld(t)
 	net := world.net
 	world.joinedNetwork()
@@ -349,7 +357,16 @@ func TestAJoiningDeviceReadsItsBaseAgainSoonOnceItHoldsTheKey(t *testing.T) {
 	awaitArmed(8 * retry)
 
 	failing.failures <- fmt.Errorf("%w: the holder is busy", ErrConfigHeadUnavailable)
-	joiner.hold()
+	if noticed {
+		func() {
+			joiner.stateLock.Lock()
+			defer joiner.stateLock.Unlock()
+			joiner.held = true
+		}()
+		client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+	} else {
+		joiner.hold()
+	}
 	awaitArmed(retry)
 	if client.State() != nil {
 		t.Fatal("the client stands on a base whose head it could not read")
