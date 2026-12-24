@@ -879,6 +879,12 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		}
 
 		if refusal := connectionResult.TlsRefusal; refusal != nil {
+			if refusal.PolicyUnfetched {
+				// the domain's own rules would have settled it: held until they can be read, as any failed attempt is
+				if next, held := self.retry.Next(message.CreateTime, self.clock.Now()); held {
+					return hold(next, held, "")
+				}
+			}
 			return end(SmtpOutcomeTlsRefused, &SmtpDsn{
 				Outcome:    SmtpOutcomeTlsRefused,
 				Recipients: self.dsnRecipients(remaining(), SmtpTlsRefusalStatus, 0),

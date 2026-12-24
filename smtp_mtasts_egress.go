@@ -15,8 +15,10 @@
 //	request  what SmtpMtaSts builds: one GET with no cookie, credential, Origin or Referer; no redirect followed
 //
 // A computer and a phone fetch the policy from their own address over their own HTTPS (mail_component_smtp.go), which
-// this file leaves as it is. A failure is SmtpMtaSts's to weigh, as any other failed fetch: a cached policy stands, and
-// without one the mail goes on under TL3's checks.
+// this file leaves as it is. A provider can still refuse the request or cut it, so a fetch that failed on the way goes
+// once more by another exit. Past that a failure is SmtpMtaSts's to weigh, as any other failed fetch: a cached policy
+// stands, and without one the mail goes on under TL3's checks, or waits where this device has known the domain under
+// its policy before (SmtpTlsRefusal.PolicyUnfetched).
 //
 // Nothing here logs. Safe for concurrent use.
 
@@ -46,7 +48,7 @@ type smtpMtaStsEgress struct {
 }
 
 // A transport for NewSmtpMtaSts whose every request leaves by a session open opens. rootCAs is what a policy host's
-// certificate chains to; nil is the program's own roots, which in a page are those its main embeds.
+// certificate chains to; nil is the program's own roots, and a page's program has those alone that its main embeds.
 func NewSmtpMtaStsEgress(open FetchSessionOpener, rootCAs *x509.CertPool) http.RoundTripper {
 	return &smtpMtaStsEgress{open: open, rootCAs: rootCAs}
 }
@@ -54,6 +56,11 @@ func NewSmtpMtaStsEgress(open FetchSessionOpener, rootCAs *x509.CertPool) http.R
 // This Sidecar's: its own egress, under auto.
 func (self *Sidecar) smtpMtaStsEgress() http.RoundTripper {
 	return NewSmtpMtaStsEgress(self.fetchSessionOpener(&ComputeRoutePolicy{Enabled: true, Egress: AclComputeEgressAuto}), nil)
+}
+
+// anotherWay of smtpMtaStsWays: a session that leaves by another exit than the last one did.
+func (self *smtpMtaStsEgress) anotherWay(ctx context.Context) context.Context {
+	return withFetchAnotherExit(ctx)
 }
 
 // RoundTrip of http.RoundTripper: the one GET a policy is, and nothing else.

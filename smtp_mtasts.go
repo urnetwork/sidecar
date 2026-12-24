@@ -77,6 +77,8 @@ var (
 	ErrSmtpMtaStsPolicyInvalid = errors.New("smtp mta-sts: invalid policy")
 	// The policy could not be fetched.
 	errSmtpMtaStsFetch = errors.New("smtp mta-sts: no policy fetched")
+	// Its host was not reached, or the answer broke off: the way's doing, and nothing the host said.
+	errSmtpMtaStsUnreached = fmt.Errorf("%w: the host was not reached", errSmtpMtaStsFetch)
 )
 
 // What a policy asks a sender to do when an MX fails it (RFC 8461 §5).
@@ -295,6 +297,12 @@ func ParseSmtpMtaStsPolicy(body []byte) (*SmtpMtaStsPolicy, error) {
 	return policy, nil
 }
 
+// A transport that has more than one way to a policy host, as a page's has (smtp_mtasts_egress.go). A fetch whose way
+// failed goes once more under anotherWay's context, so one party on the way can't hold a policy back.
+type smtpMtaStsWays interface {
+	anotherWay(ctx context.Context) context.Context
+}
+
 // The cache's stored file.
 type smtpMtaStsFile struct {
 	Version  int                 `json:"version"`
@@ -508,7 +516,7 @@ func (self *SmtpMtaSts) fetch(ctx context.Context, domain string) (*SmtpMtaStsPo
 	response, err := self.transport.RoundTrip(request)
 	if err != nil {
 		// the transport's error names the url, and so the domain: it stays here
-		return nil, errSmtpMtaStsFetch
+		return nil, errSmtpMtaStsUnreached
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -520,7 +528,7 @@ func (self *SmtpMtaSts) fetch(ctx context.Context, domain string) (*SmtpMtaStsPo
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, int64(self.settings.MtaStsPolicyMaxByteCount)+1))
 	if err != nil {
-		return nil, errSmtpMtaStsFetch
+		return nil, errSmtpMtaStsUnreached
 	}
 	if self.settings.MtaStsPolicyMaxByteCount < len(body) {
 		return nil, fmt.Errorf("%w: past %d octets", errSmtpMtaStsFetch, self.settings.MtaStsPolicyMaxByteCount)
@@ -533,12 +541,19 @@ func (self *SmtpMtaSts) fetch(ctx context.Context, domain string) (*SmtpMtaStsPo
 // TL2, so a caller reads Enforced. Its only error is the store's, on which the caller holds the send:
 // a cache that cannot be read could hide a policy that applies.
 func (self *SmtpMtaSts) Policy(ctx context.Context, recipientDomain string) (*SmtpMtaStsPolicy, error) {
+	policy, _, err := self.policy(ctx, recipientDomain)
+	return policy, err
+}
+
+// Policy, and whether the domain names a policy that this device holds none of, since its fetch failed: a later send may
+// find it.
+func (self *SmtpMtaSts) policy(ctx context.Context, recipientDomain string) (policy *SmtpMtaStsPolicy, unfetched bool, err error) {
 	domain, ok := smtpTlsName(recipientDomain)
 	if !ok {
-		return nil, ErrSmtpTlsRequest
+		return nil, false, ErrSmtpTlsRequest
 	}
 	if err := self.load(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	cachedAt := func(now time.Time) *SmtpMtaStsPolicy {
 		self.stateLock.Lock()
@@ -553,7 +568,7 @@ func (self *SmtpMtaSts) Policy(ctx context.Context, recipientDomain string) (*Sm
 	now := self.clock.Now()
 	cached := cachedAt(now)
 	if !idOk || cached != nil && cached.Id == id {
-		return cached, nil
+		return cached, false, nil
 	}
 	failed := func() bool {
 		self.stateLock.Lock()
@@ -562,13 +577,16 @@ func (self *SmtpMtaSts) Policy(ctx context.Context, recipientDomain string) (*Sm
 		return ok && failure.id == id && now.Before(failure.time.Add(self.settings.MtaStsFetchRetryTimeout))
 	}()
 	if failed {
-		return cached, nil
+		return cached, cached == nil, nil
 	}
-	policy, err := self.fetch(ctx, domain)
+	policy, err = self.fetch(ctx, domain)
+	if ways, ok := self.transport.(smtpMtaStsWays); ok && errors.Is(err, errSmtpMtaStsUnreached) && ctx.Err() == nil {
+		policy, err = self.fetch(ways.anotherWay(ctx), domain)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			// the caller ended the fetch, which says nothing of the policy host
-			return cached, nil
+			return cached, cached == nil, nil
 		}
 		func() {
 			self.stateLock.Lock()
@@ -581,17 +599,17 @@ func (self *SmtpMtaSts) Policy(ctx context.Context, recipientDomain string) (*Sm
 			}
 			self.domainFailures[domain] = &smtpMtaStsFailure{id: id, time: now}
 		}()
-		return cached, nil
+		return cached, cached == nil, nil
 	}
 	policy.Id = id
 	policy.FetchTime = self.clock.Now()
 	if err := self.put(domain, policy); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		delete(self.domainFailures, domain)
 	}()
-	return policy.clone(), nil
+	return policy.clone(), false, nil
 }

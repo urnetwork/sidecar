@@ -22,7 +22,10 @@ type testMtaStsEgressWorld struct {
 	web      *computetest.FakeWeb
 	sessions []*testFetchSession
 	refusal  error
-	mtaSts   *sidecar.SmtpMtaSts
+	// openings that are refused before one opens, and for each opening whether it asked for another exit than the last
+	refuseCount  int
+	anotherExits []bool
+	mtaSts       *sidecar.SmtpMtaSts
 }
 
 func newTestMtaStsEgressWorld(t *testing.T, addr string, page *computetest.FakeWebPage, rootCAs func(web *computetest.FakeWeb) *x509.CertPool) *testMtaStsEgressWorld {
@@ -42,8 +45,12 @@ func newTestMtaStsEgressWorld(t *testing.T, addr string, page *computetest.FakeW
 	zone.AddTxt("_mta-sts."+testMtaStsDomain, "v=STSv1; id=id1")
 	self := &testMtaStsEgressWorld{web: web}
 	transport := sidecar.NewSmtpMtaStsEgress(func(ctx context.Context) (sidecar.FetchSession, error) {
+		self.anotherExits = append(self.anotherExits, sidecar.FetchAnotherExitForTest(ctx))
 		if self.refusal != nil {
 			return nil, self.refusal
+		}
+		if len(self.anotherExits) <= self.refuseCount {
+			return nil, errors.New("an exit that lets nothing through")
 		}
 		session := &testFetchSession{web: web, settings: sidecar.DefaultFetchSettings()}
 		self.sessions = append(self.sessions, session)
@@ -131,6 +138,29 @@ func TestSmtpMtaStsThroughTheEgressTakesNothingElse(t *testing.T) {
 				t.Fatalf("a dial to %v", dials[0])
 			}
 		})
+	}
+}
+
+// One provider can't hold a policy back: a fetch whose way failed goes once more, by another exit, and never a third time
+// before the retry timeout. What the policy host itself answers is an answer, and asks nobody again.
+func TestSmtpMtaStsGoesOnceMoreByAnotherExit(t *testing.T) {
+	world := newTestMtaStsEgressWorld(t, "203.0.113.44", testMtaStsPolicyPage(), testMtaStsWebRoots)
+	world.refuseCount = 1
+	if policy := world.policy(t); policy == nil || policy.Id != "id1" || !slices.Equal(world.anotherExits, []bool{false, true}) {
+		t.Fatalf("policy %+v, exits %v", policy, world.anotherExits)
+	}
+
+	world = newTestMtaStsEgressWorld(t, "203.0.113.44", testMtaStsPolicyPage(), testMtaStsWebRoots)
+	world.refuseCount = 2
+	for range 2 {
+		if policy := world.policy(t); policy != nil || !slices.Equal(world.anotherExits, []bool{false, true}) {
+			t.Fatalf("policy %+v, exits %v", policy, world.anotherExits)
+		}
+	}
+
+	world = newTestMtaStsEgressWorld(t, "203.0.113.44", &computetest.FakeWebPage{Status: http.StatusNotFound}, testMtaStsWebRoots)
+	if policy := world.policy(t); policy != nil || !slices.Equal(world.anotherExits, []bool{false}) {
+		t.Fatalf("policy %+v, exits %v", policy, world.anotherExits)
 	}
 }
 
