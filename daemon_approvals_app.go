@@ -51,6 +51,8 @@ type DaemonApprovalsAppItem struct {
 	// Nil for a request shown refused, which takes no decision.
 	ApprovalId *Id `json:"approval_id,omitempty"`
 	EntryId    Id  `json:"entry_id"`
+	// When its requester filed it, in unix milliseconds by that device's clock; left out for none known.
+	RaisedMillis int64 `json:"raised_ms,omitempty"`
 	// The requesting sidecar; nil for a request shown refused.
 	SidecarId *Id `json:"sidecar_id,omitempty"`
 	// The run and the agent that ask; nil for one no agent asked.
@@ -67,6 +69,8 @@ type DaemonApprovalsAppItem struct {
 	Uses uint32 `json:"uses,omitempty"`
 	// The render's printable text: the daemon-built fields, the agent's words under their untrusted heading.
 	Text string `json:"text,omitempty"`
+	// What the render says in words of its own, each sentence by its id; nil for a request shown refused.
+	Page *ApprovalPage `json:"page,omitempty"`
 	// Why this device shows it refused; empty for none.
 	Refused string `json:"refused,omitempty"`
 	// device where the app may sign it; empty where it signs none, as for this sidecar's own request.
@@ -156,6 +160,9 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						Channel:   daemonApprovalsAppChannel(item),
 						Decisions: item.Decisions,
 					}
+					if !item.RaisedAt.IsZero() {
+						replyItem.RaisedMillis = item.RaisedAt.UnixMilli()
+					}
 					if item.Render != nil {
 						approvalId := item.ApprovalId
 						requesterId := item.Render.RequesterSidecarId
@@ -174,6 +181,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						replyItem.Template = item.Render.Template
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
+						replyItem.Page = item.Render.Page()
 						replyItem.Calendar = item.Calendar
 						if !withSources {
 							replyItem.Calendar = item.Calendar.withoutSources()
