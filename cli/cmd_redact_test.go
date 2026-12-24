@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -163,6 +164,35 @@ func TestUrRedactionsSayHowFarEachCame(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "has not been rewritten") || strings.Contains(stdout.String(), "\x1b") {
 		t.Errorf("the list says more than it knows, or passes a control byte: %s", stdout)
+	}
+}
+
+// --json prints the list as the daemon gave it, a device's name with no control byte in it.
+func TestUrRedactionsJson(t *testing.T) {
+	entry := &sidecar.RedactionEntry{Id: strings.Repeat("ab", 32), Rule: "redact", Class: sidecar.ScrubClassRedact, State: sidecar.RedactionStateRedact}
+	view := &sidecar.RedactionListView{RulesVersion: 7, Entries: []*sidecar.RedactionEntry{entry}, Progress: map[string]*sidecar.RedactionProgress{
+		entry.Id: {PlaceCount: 2, DeviceCount: 3, WaitingFor: []sidecar.RedactionHolder{{SidecarId: sidecar.NewId(), Name: "dana-\x1b\u009bphone"}}},
+	}}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.RedactionsDaemonMethodList, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return view, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "redactions", "--json"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if strings.ContainsAny(stdout.String(), "\x1b\u009b") {
+		t.Errorf("a control byte reached the terminal: %q", stdout)
+	}
+	printed := &sidecar.RedactionListView{}
+	if err := json.Unmarshal([]byte(stdout.String()), printed); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(printed, view) {
+		t.Errorf("printed %s, want %+v", stdout, view)
 	}
 }
 

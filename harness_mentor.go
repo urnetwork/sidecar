@@ -51,6 +51,17 @@ func (self *harnessAgent) pairedMentor() string {
 	return self.spec.Mentor
 }
 
+// The pairing the open run's record keeps: the mentor the person paired, and the model that stands in for it. Both are
+// empty while the mentor is off.
+func (self *harnessAgent) recordedMentor() (mentor string, standIn string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.mentor.off {
+		return "", ""
+	}
+	return self.spec.Mentor, self.mentor.standIn
+}
+
 // Scopes one consult to its pairing, so turning the mentor off releases whatever waits for it. The caller ends it.
 func (self *harnessAgent) consultScope(ctx context.Context) (context.Context, func()) {
 	pairing := func() context.Context {
@@ -133,6 +144,12 @@ func (self *Harness) addMentor(ctx context.Context, spec *HarnessAgentSpec, work
 	if mentor.Name == worker.Name || (mentor.Entry.Label != worker.Entry.Label && !spec.MentorLabelAcknowledged) {
 		return fmt.Errorf("%w: choose a different mentor and acknowledge any change of label", ErrHarnessSpecInvalid)
 	}
+	return self.addMentorTool(worker, set, skill)
+}
+
+// Declares the paired mentor's tool. A reopened run takes it with no check of the pair, which the person may have changed
+// since by moving the worker to another model: each consult checks the pair as it stands (mentorSelection).
+func (self *Harness) addMentorTool(worker *InferCatalogResolution, set *harnessToolSet, skill string) error {
 	tool := &harnessAgentTool{
 		harness: self, name: "mentor_ask", tier: HarnessToolTierRead,
 		description: "Returns read-only advice from the paired mentor. Ask one specific question about the current task.",
@@ -201,7 +218,7 @@ func (self *harnessAgent) mentorSelection(ctx context.Context, delivery bool) (*
 	if err != nil {
 		return nil, err
 	}
-	if mentor.Name == worker.Name || (mentor.Entry.Label != worker.Entry.Label && !self.mentorLabelAcknowledged()) {
+	if mentor.Name == worker.Name || (mentor.Entry.Label != worker.Entry.Label && !self.mentorLabelAccepted(mentor)) {
 		return nil, errors.New("the mentor pairing no longer matches the selected model")
 	}
 	if !delivery && self.spec.Budget != nil && self.spec.Budget.RunNanoUsd != 0 && harnessRunBudgetBinds(mentor.Entry) {

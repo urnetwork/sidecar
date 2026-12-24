@@ -158,6 +158,51 @@ func TestStoreMoveJoinsItsOwnMembersReposAlone(t *testing.T) {
 	}
 }
 
+// A repo made as the holder's log was about to stop sends the move back to its list: the log goes on, so the config repo
+// opens again at once, and a policy or a device's name is not refused for as long as the new repo waits for its answer.
+func TestStoreMoveOpensTheConfigRepoAgainWhereTheReposChanged(t *testing.T) {
+	world, config := newTestHandbackWorld(t), newTestConfigClientWorld(t)
+	net := config.net
+	next := net.device("next holder", net.ownerMemberId)
+	net.admitDevice(net.owner, next, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(next))
+	world.sidecar.setIdentity(nil, &SidecarIdentity{NetworkId: net.networkId, SidecarId: next.sidecarId, IdentityPublicKey: next.publicKey()})
+	listed, err := storageMigrationWholeReposFrom(net.log.State(), next.sidecarId, time.UnixMilli(net.timeMs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range listed {
+		repo.Admin = true
+	}
+	moving := &storageMigrationRun{migration: &SidecarMigration{Whole: true, Repos: listed}}
+	net.createGeneralRepo("made as the log stopped")
+	config.publish()
+	client := config.client(nil)
+	config.caughtUp(client)
+	world.sidecar.configFollower.Store(&SidecarConfigFollower{
+		sidecar: world.sidecar, client: client, state: NewMonitorValue(SidecarConfigFollowerStanding),
+	})
+	t.Cleanup(func() { world.sidecar.configFollower.Store((*SidecarConfigFollower)(nil)) })
+	if err := world.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreMoveOpen = true }); err != nil {
+		t.Fatal(err)
+	}
+	holderId := next.sidecarId
+	whole := &storageWholeAcross{storageWholeDown: storageWholeDown{
+		sidecar: world.sidecar, from: world.evs, destination: StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId},
+	}}
+	migrationId := NewId()
+	err = whole.stopRun(t.Context(), migrationId, world.repoId, &ConfigAdoptedRun{state: net.log.State()}, moving.checkWholeRepos)
+	if !errors.Is(err, errStorageWholeReposChanged) || errors.Is(err, ErrStorageMigrationHandoverRefused) || storageWholeRunRefused(err) {
+		t.Fatalf("repos that changed as the log stopped: %v", err)
+	}
+	if !slices.Equal(world.asked, []string{protocol.EvsRepoState_EVS_REPO_ACTIVE.String()}) || !slices.Equal(world.claims, []Id{migrationId}) {
+		t.Fatalf("the config repo stays cut: asked %v under %v", world.asked, world.claims)
+	}
+	if record, err := world.sidecar.storageStateRecord(); err != nil || record.StoreMoveOpen {
+		t.Fatalf("the move stays open: %+v, %v", record, err)
+	}
+}
+
 // The holder's log is released over the stream of the one device it names, an Owner's own, and to no other caller: not
 // the old holder's process, another device of the Owner's, one presenting another key, nor before the log names it.
 func TestConfigReleaseAnswersTheDeviceTheLogNamesAlone(t *testing.T) {
