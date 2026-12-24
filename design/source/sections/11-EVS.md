@@ -2110,10 +2110,11 @@ touch     for each object git-lfs asks it to upload, the agent writes the object
           version citing the stored content (no re-upload); a creation's 409 means another writer stored it
 requires  R(c), the objects a commit or tag c requires: each blob of c's tree (a tag peeled to it) at a path whose
           filter attribute, under that tree's own .gitattributes files (gitattributes(5)), is lfs and whose bytes are
-          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md); a commit
-          of git stash's shape (its second parent's one parent is its first, a third parent a root commit), which
-          reaches evs as a branch's or a tag's tip, also requires what those two parents hold, the untracked files
-          judged under the stash's own .gitattributes, since `git stash apply` checks both out
+          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md), read as
+          leniently as git-lfs reads one, with no line end at its last line, say, since it checks that object out; a
+          commit of git stash's shape (its second parent's one parent is its first, a third parent a root commit),
+          which reaches evs as a branch's or a tag's tip, also requires what those two parents hold, the untracked
+          files judged under the stash's own .gitattributes, since `git stash apply` checks both out
 tip check git-lfs uploads only objects of commits the remote's old tip does not reach, so a force push to an
           ancestor, a new ref or tag at old history, an import, or a push that skips the pre-push hook (--no-verify,
           GIT_LFS_SKIP_PUSH) uploads nothing; so for every git-mode update from old to new, through any listener or
@@ -2144,8 +2145,10 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           its next wake that UTC day; it reads every ref's head from evs at its start s (syncing a tip it lacks,
           else refusing) and removes, in one push (parts as needed), each object that no tip of that read and no
           commit of the last N days requires (R), a commit counting when its committer date or the time_ms of the
-          first push that introduced it falls in [s - N days, s], and whose newest version, its last upload or
-          touch, is older than N days at s; N comes from the settings file (below); each removal names the
+          first push that introduced it falls in [s - N days, s], or when it was a ref's tip at s - N days, so a
+          file taken out, or a branch deleted or forced back, within the window comes back whole however old it is;
+          and whose newest version, its last upload or touch, is older than N days at s; N comes from the settings
+          file (below); each removal names the
           object's version, so a
           concurrent touch wins at path-level CAS and the prune reruns; the purge deletes the content a minute after
           the prune commits (11.13)
@@ -2160,9 +2163,11 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           state, or one in which the device may not write the repo; the repo locked; a window it cannot tell
           (settings, below); a ref without its tip at evs's version and chain, or one the mount holds that evs does
           not list; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
-          again after a minute, doubling to 4 hours, that day staying open
+          again after a minute, doubling to 4 hours, that day staying open; the mount's git reads commits as evs
+          holds them, whatever git-replace(1) keeps there
   told    `ur status` and the daemon's log give each repo's last run in counts and bytes, a refusal since with its
-          reason, and `ur status` when the next is due: never a path
+          reason, and `ur status` when the next is due: never a path; `ur status` also names each repo with a git-lfs
+          store that the device may write and has no mount of, since a repo mounted on no device is never pruned
 settings  a versioned file `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's
           2-character first directory can collide with, at versioning 0 though the store's objects are 1, an inline
           record whose body is EvsLfsSettings {uint32 window_days = 1}, marshaled deterministically and sealed as
@@ -2560,8 +2565,8 @@ place     PUT /evs/v1/repos/<id>?migration=<migration_id> (admin, destination): 
 take      POST /evs/v1/repos/<id>/migrate (admin, destination) EvsMigrateRequest: one push, part, seal, slot or
           EvsMoved a call, as /reseed takes EvsReseedRequest (11.13's re-seed row), only while repo/ is arriving
           under that migration; 11.13.1's copy row gives the order and the mode; its body is EvsReseedRequest's
-          seven fields and moved (8), a Signed EvsReseed riding alone in statement as /reseed takes one, and the
-          migration riding ?migration= as the place row's does (QD-1714)
+          seven fields, moved (8) and drops (9, /reseed's 8), a Signed EvsReseed riding alone in statement as
+          /reseed takes one, and the migration riding ?migration= as the place row's does (QD-1714)
 list      GET /evs/v1/repos/<id>/objects?after=<key> (admin, source): a page of up to 1,000 of the repo's objects
           by logical key in the mirror layout's names (stmt, rec, seg, slot, pmap, reseed), each with its size and
           its SHA-256 as served, so stores of either kind compare (QD-1558), which 11.13.1's verify row compares,
@@ -2936,8 +2941,8 @@ who       the evs process that commits u: once its step-7 PUT answers 200, or a 
           cluster (204: done, MinIO answering 204 for a missing object, cmd/object-handlers.go:2678-2691); a staged
           candidate whose version's time_ms is under 23 h old is left to its batch's evacuation, an older one
           deleted at seg/; at most 200 deletes a second and 1M queued a process (§22.8 tunes both); a stopping
-          process drains its queue for up to 70 s; what it cannot delete within 10 min, or while its clock is unsure
-          (§19.6), is left to the sweep; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
+          process drains its queue for up to 70 s, and under observe, which deletes nothing, counts it at once and
+          ends; what it cannot delete within 10 min, or while its clock is unsure (§19.6), is left to the sweep; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
           segment at seg/ that it deletes or that only a hold now keeps, at its stored size, a staged one only once
           its batch was evacuated, leaving batch-resident ones to evacuation's report; slots, outside §20.7's stored
           count, report nothing
@@ -3224,7 +3229,8 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
           current head in version order, as reseed records, and last, after every ref's history, the slots; the
           route takes one EvsReseedRequest a call, {statement 1, payload 2, parts 3, slot_id 4, slot 5, part_number
-          6, part_places 7}: a one-part push, one part of a push in parts (answered with its reseed record's place),
+          6, part_places 7, drops 8}: a one-part push, one part of a push in parts (answered with its reseed
+          record's place),
           that push's seal naming the places, one slot, or one Signed EvsReseed, so every request stays within the
           lb's 16 MiB and evs holds one part at a time; evs runs steps 4 to 8 in a reseed mode that writes an
           EVS_BATCH_RESEED record per push and per part, a seal an EVS_BATCH_SEAL record naming its parts' reseed
@@ -3257,7 +3263,14 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           whose access log ends in RepoDelete past 7 d or with now is refused; one whose log ends in an unrestored
           RepoDelete without now, under 7 d old, is placed with repo/ deleted{deletion_id, its entry's time} first,
           then takes its history, group and slots (11.12's re-seed exception), so access stays refused and restore
-          and the timer resume); where every surviving copy ends below a reader's pin, a repo admin's
+          and the timer resume); a version that a verified DROP later in the ref lists, its window passed and no
+          cancel after it, never comes back: the device sends its entry version as zeros of its length where it
+          holds inline content, also where its mirror still holds it whole, leaves out the segments and slots no
+          kept version names, and names each such DROP in drops {statement 1, body 2} on every call of the push,
+          and evs verifies the DROP's signature and its admin, that its base is at or past the version, and that
+          it lists each change it lets pass, refusing zeros or a missing segment no DROP covers; what stands for
+          the version from then on says only its hash and that it is gone;
+          where every surviving copy ends below a reader's pin, a repo admin's
           EvsReseed{repo, ref, version, C_v, incident} (11.6) lets that reader accept the shorter history, shown as
           a loss, the reader dropping each of that ref's read records whose entry was committed above the re-seeded
           head, a record holding no commit version dropped if its pin is above it, and lowering every other
@@ -3590,7 +3603,10 @@ copy      per repo, the source's committed history in version order through the 
           a call, create-once while the repo is arriving, the per-sidecar kp, rk and welcome objects re-published
           by each device's upkeep (QD-1547),
           then its ERASEs, then statements, payloads, parts, segments and pack contents as reseed records, slots
-          last; every byte moves once, as stored, so a keep-both or unclashed move reads no plaintext; a whole move
+          last; a version the source serves as zeros, or whose segments and slots it freed, moves as it is with the
+          DROPs that took it (the re-seed row), a round that finds content gone under no DROP it listed listing the
+          ref again before it fails; every byte moves once, as stored, so a keep-both or unclashed move reads no
+          plaintext; a whole move
           hands the log over first, the source's holder sequencing until the destination holds every entry, then
           stopping at its tip, and the destination, api by adoption for the hosted store, verifying it and
           sequencing on (§7.9's handoff and upgrade rows), the source judging the pushes it still takes against the
@@ -3877,7 +3893,7 @@ review    `ur storage migrate` and the wizard say it in the same words (StoreRem
 start     signs the keeper as the network's store indexer, unless it is that already, and moves the store to it as any
           whole move to another device does. At every moment before the last step the log names a well-formed network
           store, so a stop or a give-up leaves every device a store that it reads and writes
-last      once the store is in use at the keeper and the old one is freed, the keeper signs the leave of every other
+last      once the store is in use at the keeper and the old one has given its repos up, the keeper signs the leave of every other
           member device, a SidecarRevoke of reason unpaired, then the retire of its own designation, and then uses the
           store as its island. A stop between any two goes on from the log alone. A keeper that holds the store
           already moves nothing and does this step alone
@@ -3886,6 +3902,8 @@ left      each other device begins a new island, with a directory, a Genesis and
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
           it finds the island that lists the store's Genesis and believes only a log that continues its own pin
+frees     the device that held the store before opens it again beside its new island, for its own jobs alone, at every
+          start: they free what the keeper took, which takes longer than the move (11.12's shred phases)
 back      by the ordinary pairing alone. An admission by an Admin gives a left device no consent of its member's
           (§7.9's consent row): the member consents again
 ```
@@ -5320,7 +5338,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-40 (proposed).** Directory removals and ref DELETEs list each versionless file below them, and the removal fold carries an omitted file's content ids into its marker, whose collection deletes them. *Why:* evs computes candidates at the commit; an omission costs at most a marker's life of storage.
 
-**D-EVS-41 (proposed).** From v1, git-lfs pointers are backed by the repo's versionless `ur/lfs` store through a standalone transfer agent that touches each object it uploads; before a git-mode tip commits, the local tier's tip check touches each object the tip requires that the old tip did not and whose newest version is 5 days old or more, and refuses the update, naming the objects and `git lfs push --object-id`, when one is gone; an indexer or a device holding every ref prunes daily, from one read of every ref's head, what no tip of that read and no commit, upload or touch of the last N days references, N being 30 or a repo setting of at least 7 days (11.11). *Why:* owner decisions 141 and 162; reachability is a client computation; git-lfs uploads only what the remote's old tip does not reach, so a force push to an ancestor, a new ref at old history or a skipped hook uploads nothing; touches settle a prune's race at path-level CAS, and a version under 5 days old outlasts every prune start that could miss the tip.
+**D-EVS-41 (proposed).** From v1, git-lfs pointers are backed by the repo's versionless `ur/lfs` store through a standalone transfer agent that touches each object it uploads; before a git-mode tip commits, the local tier's tip check touches each object the tip requires that the old tip did not and whose newest version is 5 days old or more, and refuses the update, naming the objects and `git lfs push --object-id`, when one is gone; an indexer or a device holding every ref prunes daily, from one read of every ref's head, what no tip of that read and no tip, commit, upload or touch of the last N days references, N being 30 or a repo setting of at least 7 days (11.11). *Why:* owner decisions 141 and 162; reachability is a client computation; git-lfs uploads only what the remote's old tip does not reach, so a force push to an ancestor, a new ref at old history or a skipped hook uploads nothing; touches settle a prune's race at path-level CAS, and a version under 5 days old outlasts every prune start that could miss the tip.
 
 **D-EVS-42 (proposed).** Writers set a new path's versioning from the rules in force at its creation: the repo's, else its network's, else versionless above 64 MiB, a present rule set replacing the next entirely; it persists until a writer changes it. *Why:* owner decision 164; no rule edit flips existing paths (owner decision 167).
 

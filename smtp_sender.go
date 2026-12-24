@@ -847,7 +847,7 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 			return end(SmtpOutcomeFailed, &SmtpDsn{
 				Outcome:    SmtpOutcomeFailed,
 				Recipients: self.dsnRecipients(remaining(), smtpDsnStatusOther, 0),
-				Reason:     smtpPreambleEndReason(connectionResult.PreambleCode),
+				Reason:     smtpPreambleEndReason(connectionResult.PreambleCode, message.Flags, plan.wire.HeaderFromDomain()),
 			})
 		case protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK:
 		default:
@@ -986,12 +986,16 @@ func (self *SmtpSender) dsnRecipients(recipients []string, status string, replyC
 }
 
 // The DSN's account of an edge's refusal that ends the message.
-func smtpPreambleEndReason(code protocol.SmtpPreambleCode) string {
+func smtpPreambleEndReason(code protocol.SmtpPreambleCode, flags uint32, headerFromDomain string) string {
 	switch code {
 	case protocol.SmtpPreambleCode_SMTP_PREAMBLE_NO_MX:
 		return "The recipient domain has no mail server that takes mail."
 	case protocol.SmtpPreambleCode_SMTP_PREAMBLE_NO_TLS:
 		return "None of the recipient domain's mail servers offers STARTTLS, which every send requires."
+	}
+	if burnerLabel, _, _ := strings.Cut(headerFromDomain, "."); flags&SmtpFlagBurner != 0 && mailBurnerLabelRefused(burnerLabel) {
+		return "URnetwork sends no mail from this burner's address: its domain, after the @, starts with a brand's or a reserved word. " +
+			"Give the burner a new address, by rotating it in Burner or with ur burner rotate, and send from that one."
 	}
 	return "URnetwork's sending edge refused this send."
 }

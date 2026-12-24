@@ -96,6 +96,47 @@ func TestStorageComponentKeepsTheIslandItLeftAsTheMovesSource(t *testing.T) {
 	}
 }
 
+// The device that held the network's store until another took it, and that the log then let go, opens the store it gave
+// again as a source beside its own island, now and after a restart, since that store's jobs free what went. A device
+// that never held the store opens none.
+func TestAStoreThatLeftItsHolderStaysOpenToFreeWhatWent(t *testing.T) {
+	keeperId, gone := NewId(), storageCurrentTestGenesis("the store that went")
+	state := &ConfigState{}
+	copy(state.genesisChain[:], gone)
+	for _, held := range []bool{true, false} {
+		instance, _, _ := enrolledInstance(t)
+		thisId := NewId()
+		sidecar := newTestStorageSidecar(t, instance, thisId)
+		inUse := storageStateStoreRef(StorageStoreRef{Mode: StorageModeNetwork, HolderId: &keeperId, GenesisSha256: gone})
+		if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.LastMode, record.LastHolderId, record.StoreInUse = string(StorageModeNetwork), &keeperId, &inUse
+			if held {
+				record.StoreLeft, record.StoresBeside = true, [][]byte{gone}
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := sidecar.selectNewIsland(thisId, state); err != nil {
+			t.Fatal(err)
+		}
+		own := sidecar.SetCurrentStoreGenesis(storageCurrentTestGenesis("its own island"))
+		setTestStorageMode(t, sidecar, StorageModeIsland, thisId)
+		left := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId, GenesisSha256: gone}
+		for range 2 {
+			component := newTestStorageComponent(t, sidecar, false)
+			component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+			island, source := component.Service(), component.sourceService(left)
+			if island == nil || (source != nil) != held {
+				t.Fatalf("held %t: its own island %+v open %t, the store it gave %t", held, own, island != nil, source != nil)
+			}
+			if held && source.Directory() == island.Directory() {
+				t.Fatalf("both stores at %s", island.Directory())
+			}
+			component.Close()
+		}
+	}
+}
+
 // A source this device holds starts from the device's own keys: its pin without the MLS state, each generation as
 // held, and a later generation of the same group as the device takes it; the copy stays at the source's group once the
 // device's own pin moves to the destination's, and another store's clients get nothing.

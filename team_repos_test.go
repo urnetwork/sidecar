@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -26,8 +27,9 @@ type testTeamRepoDevice struct {
 	// what the next RepoCreate of a kind, and the next create of its repo, meets instead
 	fileErrors   map[protocol.RepoKind]error
 	createErrors map[protocol.RepoKind]error
-	// api's answer to an ask of the tier
-	tier string
+	// api's answer to an ask of the tier, and what the ask meets instead
+	tier    string
+	tierErr error
 }
 
 func newTestTeamRepoDevice(t *testing.T, net *testConfigNet, device testConfigDevice, store SidecarStore) *testTeamRepoDevice {
@@ -47,7 +49,7 @@ func newTestTeamRepoDevice(t *testing.T, net *testConfigNet, device testConfigDe
 		catchUp:   func(ctx context.Context) error { return ctx.Err() },
 		askTier: func(ctx context.Context) (string, error) {
 			self.asked += 1
-			return self.tier, nil
+			return self.tier, self.tierErr
 		},
 		fileStatement: func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error {
 			create := proto.Clone(body).(*protocol.RepoCreate)
@@ -189,6 +191,147 @@ func TestADeletedTeamRecordStaysDeleted(t *testing.T) {
 	team.mustRefuse(team.owner, bridge.SignedType_SIGNED_REPO_RESTORE,
 		&protocol.RepoRestore{Header: team.header(), RepoId: recordId, DeletionId: deletionId}, ErrConfigRule)
 	team.everyReaderAgrees()
+}
+
+// Two admins' devices that file at once leave one directory and one team record: the one whose statement the log refuses
+// takes the other's for its own, whichever of the two it was about to file, with no failure and no second try.
+func TestTwoDevicesThatFileAtOnceLeaveOneOfEach(t *testing.T) {
+	for count, kind := range testTeamRepoKinds {
+		team := newTestConfigTeam(t)
+		first := newTestTeamRepoDevice(t, team.testConfigNet, team.owner, newEvsTestStore(t))
+		second := newTestTeamRepoDevice(t, team.testConfigNet, team.adminB, newEvsTestStore(t))
+		second.requirePass(t, "the second's first look", quotaTierTeam, time.Minute, nil, nil)
+		second.clock.Advance(time.Minute)
+
+		// the second reads the log only as it catches up, and the first files as the second's statement is on its way
+		read := team.log.State()
+		second.filer.state = func() *ConfigState { return read }
+		second.filer.catchUp = func(ctx context.Context) error {
+			read = team.log.State()
+			return ctx.Err()
+		}
+		post, refused := second.filer.fileStatement, 0
+		second.filer.fileStatement = func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error {
+			if body.(*protocol.RepoCreate).GetKind() == kind {
+				first.requirePass(t, "the first, meanwhile", quotaTierTeam, 0, testTeamRepoKinds[count:], testTeamRepoKinds[count:])
+			}
+			err := post(ctx, signedType, body)
+			if err != nil {
+				refused += 1
+				return err
+			}
+			read = team.log.State()
+			return nil
+		}
+		second.requirePass(t, "both at once", quotaTierTeam, 0, testTeamRepoKinds[:count], testTeamRepoKinds[:count])
+		if refused != 1 {
+			t.Fatalf("the log refused %d of the second's statements, want its %s alone", refused, kind)
+		}
+		for _, device := range []*testTeamRepoDevice{first, second} {
+			filed, created := device.filed, device.created
+			device.requirePass(t, "a later look", quotaTierTeam, 0, filed, created)
+		}
+		rows, err := team.log.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		filed := []protocol.RepoKind{}
+		for _, repo := range rows.Rows().GetRepos() {
+			if slices.Contains(testTeamRepoKinds, repo.GetKind()) {
+				filed = append(filed, repo.GetKind())
+			}
+		}
+		slices.Sort(filed)
+		if want := slices.Sorted(slices.Values(testTeamRepoKinds)); !slices.Equal(filed, want) {
+			t.Fatalf("the log holds %v, want %v", filed, want)
+		}
+		team.everyReaderAgrees()
+	}
+}
+
+// A team that leaves the team tier and comes back files nothing twice, nor what it deleted meanwhile. One that left before
+// anything was filed gets both once it is back: at once from its first device, also when that was off as the tier changed,
+// and from another's only a whole minute later.
+func TestTeamReposThroughAChangeOfTier(t *testing.T) {
+	team := newTestConfigTeam(t)
+	store := newEvsTestStore(t)
+	other := newTestTeamRepoDevice(t, team.testConfigNet, team.adminB, newEvsTestStore(t))
+	other.tier = storageTierPro
+	other.requirePass(t, "another's first look", quotaTierTeam, time.Minute, nil, nil)
+	other.clock.Advance(59 * time.Second)
+	other.requirePass(t, "another's, as the tier goes", storageTierPro, 0, nil, nil)
+	other.clock.Advance(time.Hour)
+	other.requirePass(t, "another's, as it comes back", quotaTierTeam, time.Minute, nil, nil)
+
+	owner := newTestTeamRepoDevice(t, team.testConfigNet, team.owner, store)
+	owner.tier = storageTierPro
+	owner.requirePass(t, "below the team tier", storageTierPro, 0, nil, nil)
+	restarted := newTestTeamRepoDevice(t, team.testConfigNet, team.owner, store)
+	restarted.requirePass(t, "a start after the tier came back", quotaTierTeam, 0, testTeamRepoKinds, testTeamRepoKinds)
+	for _, tier := range []string{storageTierPro, quotaTierTeam} {
+		restarted.tier = tier
+		restarted.requirePass(t, "filed, on "+tier, tier, 0, testTeamRepoKinds, testTeamRepoKinds)
+	}
+	recordId := team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD).GetRepoId()
+	team.mustPost(team.owner, bridge.SignedType_SIGNED_REPO_DELETE,
+		&protocol.RepoDelete{Header: team.header(), RepoId: recordId, DeletionId: NewId().Bytes()})
+	for _, tier := range []string{storageTierPro, quotaTierTeam} {
+		restarted.tier = tier
+		restarted.clock.Advance(time.Hour)
+		restarted.requirePass(t, "the record deleted, on "+tier, tier, 0, testTeamRepoKinds, testTeamRepoKinds)
+		other.tier = tier
+		other.clock.Advance(time.Hour)
+		other.requirePass(t, "another's, the record deleted, on "+tier, tier, 0, nil, nil)
+	}
+	team.everyReaderAgrees()
+}
+
+// An ask of the tier that fails goes again a minute later with no move of the log.
+func TestTeamReposAskTheTierAgainAfterAFailure(t *testing.T) {
+	team := newTestConfigTeam(t)
+	owner := newTestTeamRepoDevice(t, team.testConfigNet, team.owner, newEvsTestStore(t))
+	owner.tierErr = errors.New("api did not answer")
+	owner.requirePass(t, "an ask that fails", storageTierPro, time.Minute, nil, nil)
+	owner.tierErr = nil
+	owner.clock.Advance(59 * time.Second)
+	owner.requirePass(t, "a second before", storageTierPro, time.Second, nil, nil)
+	owner.clock.Advance(time.Second)
+	owner.requirePass(t, "a minute on", storageTierPro, 0, testTeamRepoKinds, testTeamRepoKinds)
+	if owner.asked != 2 {
+		t.Errorf("asked the tier %d times, want twice", owner.asked)
+	}
+}
+
+// A device that starts files once its config follower stands, and not between the authority it installs and that, where a
+// statement has no client to go through.
+func TestTeamReposWaitForTheFollowerToStand(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	core, follower := fixture.core, fixture.replica.follower
+	if client, _, _ := core.watchStandingConfig(); client != fixture.admission {
+		t.Fatal("a standing follower's authority has no client")
+	}
+	follower.moveTo(SidecarConfigFollowerCatchingUp, "it starts")
+	if core.followedConfigClient() != nil {
+		t.Fatal("a follower that does not stand answers its client")
+	}
+	client, authorityChanged, standingChanged := core.watchStandingConfig()
+	if client != nil || standingChanged == nil {
+		t.Fatal("the authority installed before the follower stands is filed under")
+	}
+	follower.moveTo(SidecarConfigFollowerStanding, "")
+	select {
+	case <-standingChanged:
+	default:
+		t.Fatal("the follower stands, and nothing wakes the filing")
+	}
+	select {
+	case <-authorityChanged:
+		t.Fatal("the authority did not change")
+	default:
+	}
+	if client, _, _ := core.watchStandingConfig(); client != fixture.admission {
+		t.Fatal("the follower stands, and its client is not filed through")
+	}
 }
 
 // Outside the team tier nothing is filed. A personal network's device asks api nothing; one whose log shows members asks

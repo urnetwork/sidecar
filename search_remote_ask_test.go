@@ -84,7 +84,7 @@ func TestRemoteSearchExpiresAfterItsCachedLegFinishes(t *testing.T) {
 
 // §11.14's auth row: an indexer whose Hello lacks bit 0 raises one alarm and is dropped while that Hello stands; when it
 // was updated, its next Hello shows the bit and it is asked again, with no change of its admission. One that still lacks
-// it is dropped again, unalarmed.
+// it is dropped again, unalarmed; one that answered since and lacks it later alarms.
 func TestAnIndexerWithoutBitZeroIsAskedAgainOnceUpdated(t *testing.T) {
 	team := newTestConfigSearchTeam(t)
 	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
@@ -94,7 +94,7 @@ func TestAnIndexerWithoutBitZeroIsAskedAgainOnceUpdated(t *testing.T) {
 	usable := func() bool {
 		return fixture.client.usable(state, nas, team.danaVault, map[Id]bool{}, fixture.clock.Now().Add(time.Hour))
 	}
-	lacks := func(when string) {
+	lacks := func(when string, alarmCount int) {
 		t.Helper()
 		// no Hello stands at the plan: the leg's own shows that the bit is missing
 		fixture.transport.show(nas, false, false)
@@ -105,19 +105,22 @@ func TestAnIndexerWithoutBitZeroIsAskedAgainOnceUpdated(t *testing.T) {
 		if usable() {
 			t.Fatalf("%s: an indexer without bit 0 is asked again under the same Hello", when)
 		}
-		if alarms := fixture.alarms(SidecarEventHeadAlarm); len(alarms) != 1 || alarms[0].HeadAlarm != SidecarHeadAlarmUnverified {
+		if alarms := fixture.alarms(SidecarEventHeadAlarm); len(alarms) != alarmCount || alarms[0].HeadAlarm != SidecarHeadAlarmUnverified {
 			t.Fatalf("%s: the alarms %+v", when, alarms)
 		}
 	}
-	lacks("at first")
+	lacks("at first", 1)
 	fixture.clock.advance(time.Hour)
-	lacks("restarted without an update")
+	lacks("restarted without an update", 1)
 	fixture.clock.advance(time.Hour)
 	fixture.transport.show(nas, true, true)
 	page := testSearchRemoteNext(t, fixture.search(t, team.danaVault))
 	if page.progress.Remote != SearchRemoteStateAnswered || len(page.hits) != 2 {
 		t.Fatalf("the updated indexer: remote %q, %d hits", page.progress.Remote, len(page.hits))
 	}
+	// it served since: that it no longer does is news
+	fixture.clock.advance(time.Hour)
+	lacks("no longer serving", 2)
 }
 
 // QD-707: the first two own indexers are asked at once, with no pair kept warm or named before (owner decision 609),

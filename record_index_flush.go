@@ -4,6 +4,15 @@ package sidecar
 
 import "context"
 
+// flushRecord for a host that ends this Sidecar by its context, as a daemon does after a signal: CloseAndWait then finds
+// nothing that still sends. Nothing once the Sidecar has ended.
+func (self *Sidecar) FlushRecord(ctx context.Context) {
+	if self.ctx == nil || self.ctx.Err() != nil {
+		return
+	}
+	self.flushRecord(ctx)
+}
+
 // Sends what the record's logs still hold before this device stops or its app leaves the foreground, deposits that would
 // wait DepositInterval among them (RECORD.md 5.3's deposits row), then the index files the record's streams and the git
 // repos' journals (repo_index.go) owe (15.2.9's when row), all within RecordIndexSettings.FlushTimeout, ctx and the
@@ -45,13 +54,23 @@ func (self *Sidecar) flushRecord(ctx context.Context) {
 	}
 }
 
-// Flush, ended by ctx also while a push of the loop's own gets no answer: the entries stay journaled.
+// Writes the receipts still held in memory, then Flush, ended by ctx also while a push of the loop's own gets no answer:
+// the entries stay journaled.
 func (self *SidecarRecord) flushWithin(ctx context.Context) error {
 	if self.writer.boundStreams() == nil {
 		return nil
 	}
 	sent := make(chan error, 1)
-	go func() { sent <- self.Flush(ctx) }()
+	go func() {
+		// first what is held in memory: a reach or a visit still counted, whose receipt is not written yet (13.7)
+		if reach := self.reachIfMade(); reach != nil {
+			reach.Flush()
+		}
+		for _, write := range self.writer.heldCallbacks.Get() {
+			write()
+		}
+		sent <- self.Flush(ctx)
+	}()
 	select {
 	case err := <-sent:
 		return err

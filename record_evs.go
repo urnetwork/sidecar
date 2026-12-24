@@ -2110,6 +2110,16 @@ func (self *RecordEvsStreams) ReadErasures(ctx context.Context, repoId Id, after
 	return read, nil
 }
 
+// See recordKeyWaits.
+func (self *RecordEvsStreams) keyTaken(repoId Id) <-chan struct{} {
+	keys, ok := self.client.args.Gkm.(gkmRepoKeyHolder)
+	if !ok {
+		return nil
+	}
+	_, taken := keys.RepoKeyHeld(repoId)
+	return taken
+}
+
 // Hints without a lock held when a ref moves and when its first subscription
 // is ready. The last unsubscribe ends the repo's lease and listener.
 func (self *RecordEvsStreams) Subscribe(repoId Id, callback func(repoId Id)) func() {

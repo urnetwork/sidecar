@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -243,6 +244,41 @@ func runTestAgentSignup(t *testing.T, apiUrl string, state string, change func(c
 	}
 	code := cli.main(context.Background(), append([]string{"ur", "--instance", "work", "signup", "--agent"}, args...))
 	return code, stdout.String(), stderr.String()
+}
+
+// What ur sends api and the sign-in's issuer, the new network's credential, a wallet's signature or a renewal token,
+// goes to no other place an answer points to.
+func TestUrCredentialsFollowNoRedirect(t *testing.T) {
+	asked := make(chan string, 8)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { asked <- r.URL.Path }))
+	defer other.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	status, _, err := urApiPost(t.Context(), server.Client(), server.URL, "/account/api-key", "synthetic", map[string]any{}, nil)
+	if err != nil || status != http.StatusTemporaryRedirect {
+		t.Errorf("a post to api answered %d: %v", status, err)
+	}
+	cli, _, _ := newTestUrCli(filepath.Join(t.TempDir(), "none"))
+	cli.hostList = func() (*sidecar.SidecarHostList, error) {
+		return &sidecar.SidecarHostList{Hosts: []sidecar.SidecarHostListEntry{
+			{Service: sidecar.SidecarHostServiceApi, Host: "api.example"},
+			{Service: sidecar.SidecarHostServiceAuth, Host: "auth.example"},
+		}}, nil
+	}
+	env, err := newUrcliEnv(cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := env.httpClient.PostForm(server.URL+"/token", url.Values{"refresh_token": {"synthetic"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusTemporaryRedirect || len(asked) != 0 {
+		t.Errorf("a sign-in's post answered %d, and %d requests went elsewhere", response.StatusCode, len(asked))
+	}
 }
 
 // AGENT-1 step 1: ur signup --agent makes the wallet key, signs the challenge, creates the network marked agent_only

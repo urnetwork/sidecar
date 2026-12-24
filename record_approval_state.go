@@ -13,7 +13,7 @@
 //	        record, say) stays pending and is filed again at the next retry
 //	find    the same action, run and agent while a request of theirs waits answer that request, through a fresh MCP
 //	        session too, so a retry files nothing; a tainted run finds only a request it filed tainted (TS1)
-//	intake  ApprovalInbox: a decision from the log's poll or handed to Receive is kept only once it names a request
+//	intake  ApprovalInbox: a decision from the log, asked as the log's hint comes and by poll, or handed to Receive is kept only once it names a request
 //	        this ledger holds by its stored bytes and verifies under the keys P names for its channel, a presence
 //	        decision the deciding device's identity signature first and the countersignature of a presence key
 //	        registered to its approver beside it (D-MCP-43); then its Signed is fsynced as a decision row and the
@@ -160,6 +160,16 @@ type ApprovalLog interface {
 }
 
 var _ ApprovalLog = (*RecordApprovals)(nil)
+
+// What an ApprovalLog may also do: name the logs that an answer to this device's requests is read from, so that the
+// inbox follows them while a request waits and asks as one moves (RECORD-M3-07).
+type ApprovalAnswerLog interface {
+	// The logs as the verified config has them now, and the streams that hint of them, by their version: another
+	// version's subscriptions are made again. No log for a requester whose answers come with the network's log.
+	AnswerLogs() (streams RecordStreams, streamsVersion uint64, logIds []Id)
+}
+
+var _ ApprovalAnswerLog = (*RecordApprovals)(nil)
 
 // What the requester's approval state runs on, which Sidecar.ApprovalArgs fills from the sidecar's own state and a test
 // from fakes.
@@ -427,6 +437,9 @@ type ApprovalInbox struct {
 	approvalIdRequests map[Id]*approvalIndexed
 	// approvals whose log reported a cancel, which no kept cancel verified: they take no new use
 	logCancelledApprovalIds map[Id]bool
+	// counts what Run asks again for before its next poll: a request the log took, and each hint of a followed log
+	answerWake *MonitorValue[uint64]
+	answers    approvalAnswerFollow
 }
 
 // An inbox over args.
@@ -434,13 +447,17 @@ func NewApprovalInbox(args *ApprovalArgs) (*ApprovalInbox, error) {
 	if err := args.check(); err != nil {
 		return nil, err
 	}
-	return &ApprovalInbox{
+	inbox := &ApprovalInbox{
 		args:                    args,
 		log:                     loggerOrDefault(args.Log),
 		callbacks:               NewCallbackList[ApprovalUpdateFunction](),
 		approvalIdRequests:      map[Id]*approvalIndexed{},
 		logCancelledApprovalIds: map[Id]bool{},
-	}, nil
+		answerWake:              NewMonitorValue[uint64](0),
+		answers:                 approvalAnswerFollow{logIdUnsubscribes: map[Id]func(){}},
+	}
+	inbox.answers.arm(inbox)
+	return inbox, nil
 }
 
 // Calls callback with each approval whose state changes from now on; the answer removes it.
@@ -516,11 +533,20 @@ func (self *ApprovalInbox) index(indexed *approvalIndexed) {
 
 // Notes that the log took the request.
 func (self *ApprovalInbox) markFiled(approvalId Id) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if indexed, ok := self.approvalIdRequests[approvalId]; ok {
-		indexed.filed = true
-	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if indexed, ok := self.approvalIdRequests[approvalId]; ok {
+			indexed.filed = true
+		}
+	}()
+	// Run follows the answer's log from here on
+	self.wakeAnswers()
+}
+
+// Has Run ask the log again, within ApprovalHintInterval of its last ask.
+func (self *ApprovalInbox) wakeAnswers() {
+	self.answerWake.Update(func(wakes uint64) uint64 { return wakes + 1 })
 }
 
 // Notes that a decision is kept for the request, answering whether it was not noted before.
@@ -982,19 +1008,143 @@ func (self *ApprovalInbox) receivePolled(ctx context.Context, approvalId Id, sto
 	return nil
 }
 
+// An approval log that says what keeps a requester from its answers, as the record does (record_hold.go).
+type approvalPollNoter interface {
+	notePoll(ctx context.Context, err error)
+}
+
 // Polls every ApprovalPollInterval until ctx ends: the poll behind ur://approval/{id} until the record's hints reach
-// the inbox (RECORD-M3-07's review item).
+// the inbox, which asks at once as a log that an answer is read from moves (awaitAnswer).
 func (self *ApprovalInbox) Run(ctx context.Context) {
+	noter, notes := self.args.Approvals.(approvalPollNoter)
 	for {
-		if err := self.Poll(ctx); err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
+		err := self.Poll(ctx)
+		if notes {
+			noter.notePoll(ctx, err)
+		}
+		if err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
 			self.log.Infof("[approval]a poll of the approval log failed: %s", err)
 		}
-		select {
-		case <-ctx.Done():
+		if !self.awaitAnswer(ctx) {
 			return
-		case <-self.args.Clock.After(self.args.Settings.ApprovalPollInterval):
 		}
 	}
+}
+
+// Waits until the log is to be asked again, false once ctx has ended: as a log that an answer is read from moves, as the
+// network's log does, which carries an activation, and after ApprovalPollInterval, since a hint may be lost. A person's
+// yes on another device is so heard as it lands. A busy log is asked once an ApprovalHintInterval, and so is one that is
+// followed only since the last ask, whose answer may have come before.
+func (self *ApprovalInbox) awaitAnswer(ctx context.Context) bool {
+	clock, settings := self.args.Clock, self.args.Settings
+	again := clock.Now().Add(settings.ApprovalHintInterval)
+	if followed := self.answers.update(self); !followed {
+		woken, activated := self.answers.moved()
+		select {
+		case <-ctx.Done():
+		case <-clock.After(settings.ApprovalPollInterval):
+		case <-woken:
+		case <-activated:
+		}
+	}
+	if clock.Now().Before(again) {
+		select {
+		case <-ctx.Done():
+		case <-ClockAfterAt(clock, again):
+		}
+	}
+	if ctx.Err() != nil {
+		self.answers.release()
+		return false
+	}
+	// what moves from here on may be past the ask that follows
+	self.answers.arm(self)
+	return true
+}
+
+// Whether a request waits for its answer now.
+func (self *ApprovalInbox) waits() bool {
+	nowMs := self.args.Clock.Now().UnixMilli()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for approvalId, indexed := range self.approvalIdRequests {
+		if !indexed.decided && !indexed.cancelled && !self.logCancelledApprovalIds[approvalId] && nowMs < indexed.request.Request.GetNotAfterMillis() {
+			return true
+		}
+	}
+	return false
+}
+
+// What tells an inbox that an answer may have come. Safe for concurrent use: a Run that begins as another ends shares it,
+// and follows again what that one let go.
+type approvalAnswerFollow struct {
+	stateLock         sync.Mutex
+	streamsVersion    uint64
+	logIdUnsubscribes map[Id]func()
+	// closes as a followed log moved, or a request was filed, since the last ask began
+	woken <-chan struct{}
+	// closes as the network's log moved since the last ask began, nil while no request waits
+	activated <-chan struct{}
+}
+
+// Follows the logs that answers are read from now, none while no request waits. Answers whether it follows one that it
+// did not as the last ask began.
+func (self *approvalAnswerFollow) update(inbox *ApprovalInbox) (followed bool) {
+	if !inbox.waits() {
+		self.release()
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if answers, ok := inbox.args.Approvals.(ApprovalAnswerLog); ok {
+		streams, streamsVersion, logIds := answers.AnswerLogs()
+		for logId, unsubscribe := range self.logIdUnsubscribes {
+			if streamsVersion != self.streamsVersion || !slices.Contains(logIds, logId) {
+				unsubscribe()
+				delete(self.logIdUnsubscribes, logId)
+			}
+		}
+		self.streamsVersion = streamsVersion
+		for _, logId := range logIds {
+			if _, ok := self.logIdUnsubscribes[logId]; !ok {
+				self.logIdUnsubscribes[logId] = streams.Subscribe(logId, func(Id) { inbox.wakeAnswers() })
+				followed = true
+			}
+		}
+	}
+	if activations, ok := inbox.args.Activations.(approvalActivationWake); ok && self.activated == nil {
+		self.activated = activations.nextActivation()
+		followed = followed || self.activated != nil
+	}
+	return followed
+}
+
+// Counts what moves from now on.
+func (self *approvalAnswerFollow) arm(inbox *ApprovalInbox) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	_, self.woken = inbox.answerWake.Get()
+	if activations, ok := inbox.args.Activations.(approvalActivationWake); ok && self.activated != nil {
+		self.activated = activations.nextActivation()
+	}
+}
+
+// See the fields.
+func (self *approvalAnswerFollow) moved() (woken <-chan struct{}, activated <-chan struct{}) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.woken, self.activated
+}
+
+// Follows nothing any more.
+func (self *approvalAnswerFollow) release() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, unsubscribe := range self.logIdUnsubscribes {
+		unsubscribe()
+	}
+	clear(self.logIdUnsubscribes)
+	self.activated = nil
 }
 
 // Where the approval stands now, from its ledger rows. ErrApprovalUnknown for a request this ledger never held.

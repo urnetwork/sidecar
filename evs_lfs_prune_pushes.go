@@ -11,10 +11,14 @@
 //	window   such push are aged, and every version from there on is taken as the window's, so a push whose signer's
 //	         clock ran behind another's counts too
 //	commits  what the tips those pushes set reach that no aged tip of any ref does: a branch pushed anew at old history
-//	         introduces nothing. An aged tip the mount no longer holds excludes nothing, which only keeps more
-//	missing  a tip of the window that is not in the mount's repository answers ErrEvsLfsPruneCommitMissing: what it
-//	         required cannot be told. The mount's git gc keeps what nothing reaches for the window and longer
-//	         (EvsGitSyncEngine.gcPruneAge), so it stays readable while it counts
+//	         introduces nothing
+//	stood    beside them, the tip each ref a push of the window moved or deleted had as the window began, however old
+//	         its commit: a file taken out yesterday, a branch deleted or one forced back stays whole for the window
+//	         after it stood, so a person who thinks better of it finds its large files. What stood later in the window
+//	         was pushed in it, or touched by the tip check when an old commit was made a tip again
+//	missing  a tip of the window, or one that stood as it began, that is not in the mount's repository answers
+//	         ErrEvsLfsPruneCommitMissing: what it required cannot be told. The mount's git gc keeps what nothing reaches
+//	         for the window and longer (EvsGitSyncEngine.gcPruneAge), counted from when it last packed it
 //	marks    a caller that keeps the marks between its prunes, as the daily host does, walks each log from where it was
 //	         aged at the last one instead of from its start. A mark is used only for a window that begins no earlier than
 //	         the one it was set for; a longer window, a mark the log does not continue and a mark ahead of the mount each
@@ -31,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -43,7 +48,7 @@ type EvsLfsPruneMark struct {
 	BeforeMs int64             `json:"before_ms"`
 }
 
-// The pushes of repo within a window, read through mount (EvsLfsPruneArgs.PushedSince): see the file header. marks,
+// The commits of a window of repo, read through mount (EvsLfsPruneArgs.PushedSince): see the file header. marks,
 // by ref, are used and, once every ref was read, replaced; nil keeps none.
 func EvsLfsMountPushedSince(mount *EvsLocalRepo, repo *EvsRepo, marks map[Id]EvsLfsPruneMark) EvsLfsPushedFunction {
 	return func(ctx context.Context, tips []*EvsLfsPruneTip, since time.Time) ([]EvsGitOid, error) {
@@ -51,7 +56,7 @@ func EvsLfsMountPushedSince(mount *EvsLocalRepo, repo *EvsRepo, marks map[Id]Evs
 		if engine == nil {
 			return nil, fmt.Errorf("%w: a mount with no sync engine", errInvalidSettings)
 		}
-		pushed, aged := []EvsGitOid{}, []EvsGitOid{}
+		pushed, aged, stood := []EvsGitOid{}, []EvsGitOid{}, []EvsGitOid{}
 		moved := map[Id]EvsLfsPruneMark{}
 		for _, tip := range tips {
 			read := &evsLfsPushRead{engine: engine, repo: repo, refId: tip.RefId, sinceMs: since.UnixMilli()}
@@ -78,23 +83,28 @@ func EvsLfsMountPushedSince(mount *EvsLocalRepo, repo *EvsRepo, marks map[Id]Evs
 			pushed = append(pushed, read.pushed...)
 			if read.aged != nil {
 				aged = append(aged, *read.aged)
+				if read.mark.Version < ref.Version {
+					stood = append(stood, *read.aged)
+				}
 			}
 			moved[tip.RefId] = read.mark
 		}
 		gitRepo := &EvsLfsGitRepo{Git: mount.git, Dir: mount.BareDir, Settings: repo.client.settings}
-		if _, missing, err := evsLfsHeld(ctx, gitRepo, pushed); err != nil {
+		if missingCount, err := evsLfsMissingCount(ctx, gitRepo, slices.Concat(pushed, aged)); err != nil {
 			return nil, err
-		} else if len(missing) != 0 {
-			return nil, fmt.Errorf("%w: %d of them", ErrEvsLfsPruneCommitMissing, len(missing))
+		} else if missingCount != 0 {
+			return nil, fmt.Errorf("%w: %d of them", ErrEvsLfsPruneCommitMissing, missingCount)
 		}
-		held, _, err := evsLfsHeld(ctx, gitRepo, aged)
+		commits, err := evsLfsRevList(ctx, gitRepo, pushed, aged)
 		if err != nil {
 			return nil, err
 		}
-		commits, err := evsLfsRevList(ctx, gitRepo, pushed, held)
+		// a tag's peeled to its commit
+		stoodCommits, err := evsLfsRevList(ctx, gitRepo, stood, nil, "--no-walk")
 		if err != nil {
 			return nil, err
 		}
+		commits = append(commits, stoodCommits...)
 		if marks != nil {
 			clear(marks)
 			maps.Copy(marks, moved)
@@ -165,8 +175,8 @@ func (self *evsLfsPushRead) from(ctx context.Context, ref *EvsGitRef, mark EvsLf
 	return nil
 }
 
-// Which of oids the repository holds, each once.
-func evsLfsHeld(ctx context.Context, repo *EvsLfsGitRepo, oids []EvsGitOid) (held []EvsGitOid, missing []EvsGitOid, err error) {
+// How many of oids, each counted once, the repository does not hold. One that is neither a commit nor a tag fails it.
+func evsLfsMissingCount(ctx context.Context, repo *EvsLfsGitRepo, oids []EvsGitOid) (int, error) {
 	asked := []EvsGitOid{}
 	seen := map[EvsGitOid]bool{}
 	input := &bytes.Buffer{}
@@ -178,26 +188,26 @@ func evsLfsHeld(ctx context.Context, repo *EvsLfsGitRepo, oids []EvsGitOid) (hel
 		}
 	}
 	if len(asked) == 0 {
-		return nil, nil, nil
+		return 0, nil
 	}
 	out, err := repo.Git.RunWith(ctx, &EvsGitRunArgs{Dir: repo.Dir, Args: []string{"cat-file", "--batch-check=%(objectname) %(objecttype)"}, Input: input, Env: repo.Env})
 	if err != nil {
-		return nil, nil, err
+		return 0, err
 	}
 	// "<oid> <type>" for one held and "<oid> missing" for one not, in the input's order
 	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 	if len(lines) != len(asked) {
-		return nil, nil, fmt.Errorf("%w: cat-file answered %d objects of %d", ErrEvsGitFailed, len(lines), len(asked))
+		return 0, fmt.Errorf("%w: cat-file answered %d objects of %d", ErrEvsGitFailed, len(lines), len(asked))
 	}
+	missingCount := 0
 	for i, oid := range asked {
 		switch lines[i] {
 		case oid.String() + " " + evsGitCommitKind, oid.String() + " " + evsGitTagKind:
-			held = append(held, oid)
 		case oid.String() + " missing":
-			missing = append(missing, oid)
+			missingCount += 1
 		default:
-			return nil, nil, fmt.Errorf("%w: a ref's tip is neither a commit nor a tag", ErrEvsGitFailed)
+			return 0, fmt.Errorf("%w: a ref's tip is neither a commit nor a tag", ErrEvsGitFailed)
 		}
 	}
-	return held, missing, nil
+	return missingCount, nil
 }

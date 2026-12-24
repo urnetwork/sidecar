@@ -9,7 +9,8 @@
 //	         that version, synced first where it lacks one (EvsLfsMountTips); a ref still lacking its tip refuses the
 //	         prune (ErrEvsLfsPruneRefMissing), since a tip it cannot see could need an object
 //	required R(tip) for each tip of that read, and R(c) for each commit of the window: one whose committer date, or the
-//	         time_ms of the push that introduced it (reading 9; evs_lfs_prune_pushes.go), is after s - N
+//	         time_ms of the push that introduced it (reading 9; evs_lfs_prune_pushes.go), is after s - N, and one that
+//	         was a ref's tip at s - N, though it is none now
 //	remove   each object on ur/lfs whose newest version, its last upload or touch, was signed before s - N and that
 //	         nothing above requires, in pushes of LfsPruneRemoveCount objects at most, each removal naming its version,
 //	         so a concurrent touch wins at path-level CAS: the prune then reruns from its start read, at most
@@ -62,7 +63,8 @@ type EvsLfsPruneTip struct {
 	Deleted bool
 }
 
-// The commits that the pushes since introduced, by their pushes' time_ms (reading 9), over the refs tips names.
+// The commits that the pushes since introduced, by their pushes' time_ms (reading 9), and those that were tips as since
+// passed and are none now, over the refs tips names.
 type EvsLfsPushedFunction func(ctx context.Context, tips []*EvsLfsPruneTip, since time.Time) ([]EvsGitOid, error)
 
 // What one prune runs on. Every field but Refuse, Alarm and the test's is required.
@@ -73,7 +75,7 @@ type EvsLfsPruneArgs struct {
 	// Every git-mode ref's head at evs and the tip the device holds of it, read at the start: a device that holds
 	// every ref syncs a tip it lacks before it answers, and leaves Tip nil where it still lacks one.
 	Tips func(ctx context.Context) ([]*EvsLfsPruneTip, error)
-	// The commits pushes introduced within the window (EvsLfsMountPushedSince).
+	// The commits pushes introduced within the window, and the tips they moved away from (EvsLfsMountPushedSince).
 	PushedSince EvsLfsPushedFunction
 	// Whether a settings version's signer held repo admin at its auth position (EvsLfsRepoAdmin).
 	IsAdmin EvsLfsAdminFunction

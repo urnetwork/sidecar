@@ -195,6 +195,74 @@ func TestSearchSignerFailoverKeepsNonces(t *testing.T) {
 	world.mustSign(testSearchSignerTicket("three"), 10_000, fresh, freshKey)
 }
 
+// A Redis that drops nothing.
+type testSearchSignerKeepingRedis struct {
+	sidecar.Redis
+}
+
+func (self *testSearchSignerKeepingRedis) CompareAndDelete(ctx context.Context, key string, expected []byte) (bool, error) {
+	return false, errors.New("the signer's Redis does not answer")
+}
+
+// Each fault of the signer's stores alarms as what it costs. A ticket's map that was not dropped ends at its ttl, which
+// a warning says; a stop that was not written pages, since a restart would lose it; and an out-of-band settlement whose
+// ticket is gone names no network for the sanctions record, the broker's own kind for that.
+func TestSearchSignerAlarmsAFaultAsWhatItCosts(t *testing.T) {
+	world := newTestSearchSignerWorld(t, nil)
+	raised := map[string]float64{}
+	require := func(what string, kind string) {
+		t.Helper()
+		if 0 < len(kind) {
+			raised[kind] += 1
+		}
+		for _, kind := range []string{SearchSignerAlarmTicket, SearchSignerAlarmStore, SearchSignerAlarmReport, SearchSignerAlarmOutOfBandUnknown} {
+			if count := world.metrics.Value("urnetwork_compute_alarms_total", kind); count != raised[kind] {
+				t.Errorf("%s: %s alarmed %v times, want %v", what, kind, count, raised[kind])
+			}
+		}
+	}
+	// the authorization of label reaches its outcome, and the broker's answer to the signer's report of it
+	conclude := func(label string, outcome searchSignerOutcome) {
+		t.Helper()
+		world.store.stateLock.Lock()
+		row := world.store.nonces[hex.EncodeToString(testSearchSignerNonce(label))]
+		row.outcome, row.finalBlock = outcome, 1
+		world.store.stateLock.Unlock()
+		reports, err := world.signer.Reports(world.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answers := &protocol.SearchSignerAnswers{}
+		for _, report := range reports.GetReports() {
+			answers.Answers = append(answers.Answers, &protocol.SearchSignerAnswer{Ticket: report.GetTicket(), Answer: protocol.SearchReportAnswer_SEARCH_REPORT_ANSWER_RELEASED})
+		}
+		if err := world.signer.Answer(world.ctx, answers); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, label := range []string{"kept", "lost"} {
+		sealed, key := world.seal(testSearchSignerAddress("payee"), testSearchSignerNonce(label), 10_000)
+		world.mustSign(testSearchSignerTicket(label), 10_000, sealed, key)
+	}
+	require("two searches", "")
+
+	redis := world.signer.tickets.redis
+	world.signer.tickets.redis = &testSearchSignerKeepingRedis{Redis: redis}
+	conclude("kept", searchSignerOutcomeLapsed)
+	require("an answered ticket that was not dropped", SearchSignerAlarmTicket)
+	world.signer.tickets.redis = redis
+
+	world.redis.LoseEverything()
+	conclude("lost", searchSignerOutcomeOutOfBand)
+	require("an out-of-band settlement with no ticket", SearchSignerAlarmOutOfBandUnknown)
+
+	world.store.stateLock.Lock()
+	world.store.failing = errors.New("the database does not answer")
+	world.store.stateLock.Unlock()
+	world.signer.raiseStop(world.ctx, searchSignerStopForeignTransfer, &searchSignerPosition{blockNumber: 7})
+	require("a stop that was not written", SearchSignerAlarmStore)
+}
+
 // A store that cannot say signs nothing, answers an error and keeps the claim for a retry, which then issues once.
 func TestSearchSignerStoreFailureSignsNothing(t *testing.T) {
 	world := newTestSearchSignerWorld(t, nil)

@@ -354,11 +354,15 @@ retry       a signed entry whose push outcome is unknown goes again with its hea
             re-signed (D-MCP-10); only a rebuilt push's slot ids may differ (§16.8). Each failure doubles the wait, 1 s
             to 5 min; a person's request, decision or cancel starts it over and holds it to 15 s until it is in evs.
             Until then no device shows the request, and one that took its answer still lists it, as answered and not
-            sent yet, and takes no second decision
+            sent yet, and takes no second decision. A log whose key waits for a rotation goes again as soon as this
+            device takes the new key, which one that reads the log is told of; one that only deposits there asks at the
+            doubling wait
 held        what has kept this device's entries from evs for 15 s, a push, a read of its own stream, the spool's
             sealing or its author's vault that keeps failing, or the push loop standing at one step, is said in the
-            ordinary log with its reason and since when, again each hour while it lasts and once more as it ends, and
-            `ur status` shows it meanwhile; a reason is the error's words, no address's query among them
+            ordinary log with its reason and since when, again each hour while it keeps failing and once more as it
+            ends, and `ur status` shows it meanwhile; a reason is the error's words, no address's query among them. So
+            are other devices' deposits that it cannot take in, the notices of requests that it cannot write and the
+            answers to its own requests that it cannot read
 restart     every writer first replays its journal, re-sending each entry whose push outcome it does not know; a direct
             writer then takes the higher of that head and its stream's newest entry of this chain; a depositor reads no
             log, so a device restored from an old backup forks its chain, which readers alarm on
@@ -391,7 +395,8 @@ message RecordDeposit {
 
 ```text
 ingester    a device with rw on the log: for T a log admin's device, for V a consented device of its author (§11.12);
-            several may run
+            several may run. A pass runs as the loop starts, at a commit and at a hint of the log; one that fails runs
+            again after section 5.3's doubling wait, since a quiet log hints of nothing
 stream      an ingested entry sits in the ingester's own stream, since an owned stream takes only its sidecar's
             pushes (§11.8); its bytes and its writer's chain stay as written (§16.8), and only key_slot_id and
             key_index change; a session entry, which its deposit carries whole, is filed there as its writer files

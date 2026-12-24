@@ -120,7 +120,7 @@ func (self *evsMirrorRun) indexMigrationRecords(ctx context.Context, log *evsMig
 
 // Writes the newest version for each token path this checked statement changes.
 func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) error {
-	content, err := self.migrationRecords(ctx, head, statement)
+	content, err := self.migrationRecords(ctx, log, head, statement)
 	if err != nil {
 		return err
 	}
@@ -131,7 +131,7 @@ func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigr
 }
 
 // Verifies one version's records and spools multipart changes to sealed scratch.
-func (self *evsMirrorRun) migrationRecords(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*evsPushContent, error) {
+func (self *evsMirrorRun) migrationRecords(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*evsPushContent, error) {
 	// Each version has its own missing-report scope, with the first missing version stopping the copy.
 	self.missing = &evsMirrorMissingSet{limit: 1, nameSet: map[string]bool{}}
 	budget := NewBlobBudget(0)
@@ -139,7 +139,14 @@ func (self *evsMirrorRun) migrationRecords(ctx context.Context, head *EvsVerifie
 	if statement.Statement.Push.GetPartCount() != 0 {
 		spool = newEvsChangeSpool(self.mirror.store.store, budget)
 	}
-	checked, whole, err := self.mirrorRecordsWithin(ctx, head, statement, spool, budget, false)
+	checked, whole, err := self.mirrorRecordsWithin(ctx, head, statement, spool, budget, func(walk evsChangeWalk) (bool, error) {
+		_, err := self.migrationDrops(log, head).elided(ctx, statement.Version, statement.Statement, walk)
+		if errors.Is(err, ErrEvsEntryRefused) {
+			// a DROP past the listed head may have taken it
+			return false, self.migrationListAgain(ctx, head, err)
+		}
+		return true, err
+	})
 	if err != nil || !whole {
 		spool.close()
 		if err != nil {
@@ -161,12 +168,20 @@ func (self *evsMirrorRun) migrationMissing(version uint64) error {
 // Copies one verified version's objects and preserves the statement after they settle.
 func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) error {
 	store := self.mirror.store
-	content, err := self.migrationRecords(ctx, head, statement)
+	content, err := self.migrationRecords(ctx, log, head, statement)
 	if err != nil {
 		return err
 	}
 	defer content.Close()
 	checked := content.Payload
+	// a DROP's job takes what the versions it lists alone named (evs_reseed_dropped.go)
+	isDropped := func(names func(entry *protocol.EvsEntryVersion) bool) (bool, error) {
+		if self.mirror.client.format2Reader() == nil {
+			return false, nil
+		}
+		_, dropped, err := self.migrationDrops(log, head).absent(ctx, statement.Version, statement.Statement, content.EachChange, names)
+		return dropped, err
+	}
 	push := statement.Statement.Push
 	if log.refId == EvsErasureRefId(log.repoId) && push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0 {
 		for _, erased := range checked.Erased {
@@ -199,11 +214,19 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 			if err != nil {
 				return err
 			}
-			if !replaced {
-				name, _ := key.Name()
-				return fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name)
+			if replaced {
+				self.result.ReplacedMissingCount++
+				continue
 			}
-			self.result.ReplacedMissingCount++
+			dropped, err := isDropped(evsEntryNamesSegment(object.Id))
+			if err != nil {
+				return err
+			}
+			if !dropped {
+				name, _ := key.Name()
+				return self.migrationListAgain(ctx, head, fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name))
+			}
+			self.result.DroppedMissingCount++
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT:
 			key := EvsMirrorSlotKey(object.Id)
 			found, err := self.migrationObject(ctx, head, key, 0)
@@ -221,15 +244,24 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 					if err != nil {
 						return err
 					}
-					if consumed {
+					dropped := false
+					if !consumed {
+						if dropped, err = isDropped(evsEntryNamesSlot(object.Id)); err != nil {
+							return err
+						}
+					}
+					if consumed || dropped {
 						// the arrival leaves the slot out as it does one an ERASE took
 						if err := aclPrefixWriteStoreFile(store.store, evsMigrationErasedName(object.Id), []byte{1}); err != nil {
 							return err
 						}
+						if dropped {
+							self.result.DroppedMissingCount++
+						}
 						continue
 					}
 					name, _ := key.Name()
-					return fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name)
+					return self.migrationListAgain(ctx, head, fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name))
 				}
 			}
 		default:

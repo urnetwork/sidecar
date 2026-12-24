@@ -32,6 +32,10 @@
 //	           publishes it, its object pruned meanwhile by a device holding every ref evs holds: once the mount runs
 //	           again the queue's check before its first POST holds the entry, ur status naming the object and the
 //	           hold; after `git lfs push --object-id`, ur evs retry publishes it
+//	offline    a device out of touch while O is taken out and pruned holds a stash and, in a second worktree, a detached
+//	           commit over the history that needs O: the stash's own object uploads with its push, each push that still
+//	           needs O is refused, naming it, O uploads from the device's own git-lfs store, and another device then
+//	           checks out every byte, which the next prune keeps
 //	attributes a .gitattributes change that puts a stored pointer under filter=lfs checks its object: refused while
 //	           the store lacks it, committed once another device stores it
 //	import     ur evs import of a repository whose own git-lfs store holds its objects uploads them first, and another
@@ -584,6 +588,90 @@ func Fs73OverEachTransport(t testing.TB, world *World) {
 			}
 			tip = commit
 		}
+	}
+}
+
+// The offline clause: see the file header.
+func Fs73OfflineWorkOutlivesThePrune(t testing.TB, world *World) {
+	t.Helper()
+	const branch = "fs73-offline"
+	a, p := world.Device(branch+"-a", &DeviceSettings{Admin: true}), world.Device(branch+"-p", nil)
+	away, reader := world.Device(branch+"-away", nil), world.Device(branch+"-reader", nil)
+	content, oid := fs73Object(branch+" object", 2600)
+	stashed, stashedOid := fs73Object(branch+" stashed", 2700)
+	dir := a.Clone()
+	a.Commit(dir, "A holds O", map[string]*string{".gitattributes": Text(fs73Attributes), "o.bin": fs73Text(content)})
+	if out, ok := a.Push(dir, "origin", "HEAD:refs/heads/"+branch); !ok {
+		t.Fatalf("A: %s", out)
+	}
+	if err := away.Replay(branch); err != nil {
+		t.Fatal(err)
+	}
+	dirAway := away.Clone()
+	away.MustGit(dirAway, "checkout", "-q", "-B", "work", "refs/remotes/origin/"+branch)
+
+	// out of touch from here on: this device reads and pushes nothing until the prune is done
+	tree := filepath.Join(filepath.Dir(dirAway), "tree")
+	away.MustGit(dirAway, "worktree", "add", "-q", "--detach", tree, "refs/remotes/origin/"+branch)
+	away.Commit(tree, "a note over A", map[string]*string{"note.txt": Text("written offline")})
+	if err := os.WriteFile(filepath.Join(dirAway, "s.bin"), stashed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	away.MustGit(dirAway, "add", "s.bin")
+	away.MustGit(dirAway, "stash")
+
+	a.Commit(dir, "B removes O", map[string]*string{"o.bin": nil})
+	if out, ok := a.Push(dir, "origin", "HEAD:refs/heads/"+branch); !ok {
+		t.Fatalf("B: %s", out)
+	}
+	world.Jump(world.fs73Window(t, p) + 24*time.Hour)
+	result, err := world.fs73Prune(world.ctx, p)
+	if err != nil || !slices.Contains(result.Removed, oid) {
+		t.Fatalf("the prune: %+v %v", result, err)
+	}
+
+	// back in touch
+	away.MustGit(dirAway, "stash", "pop")
+	away.Commit(dirAway, "the stash", nil)
+	pushes := []*struct {
+		what string
+		dir  string
+		ref  string
+	}{
+		{what: "the detached commit", dir: tree, ref: branch + "-tree"},
+		{what: "the stash", dir: dirAway, ref: branch + "-stash"},
+	}
+	for _, push := range pushes {
+		out, ok := away.Push(push.dir, "origin", "HEAD:refs/heads/"+push.ref)
+		fs73RefusedMissing(t, push.what, out, ok, oid, true)
+	}
+	away.MustGit(dirAway, "lfs", "push", "--object-id", "origin", oid.String())
+	for _, push := range pushes {
+		if out, ok := away.Push(push.dir, "origin", "HEAD:refs/heads/"+push.ref); !ok {
+			t.Fatalf("%s after O's upload: %s", push.what, out)
+		}
+	}
+
+	// the next day's prune keeps both, and a device that saw none of it reads them
+	world.Jump(24 * time.Hour)
+	result, err = world.fs73Prune(world.ctx, p)
+	if err != nil || slices.Contains(result.Removed, oid) || slices.Contains(result.Removed, stashedOid) {
+		t.Fatalf("the next prune: %+v %v", result, err)
+	}
+	for _, push := range pushes {
+		if err := reader.Replay(push.ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dirReader := reader.Clone()
+	for _, push := range pushes {
+		reader.MustGit(dirReader, "checkout", "-q", "refs/remotes/origin/"+push.ref)
+		if read := reader.readFile(t, dirReader, "o.bin"); !bytes.Equal(read, content) {
+			t.Fatalf("%s: O reads as %d bytes", push.what, len(read))
+		}
+	}
+	if read := reader.readFile(t, dirReader, "s.bin"); !bytes.Equal(read, stashed) {
+		t.Fatalf("the stashed file reads as %d bytes", len(read))
 	}
 }
 

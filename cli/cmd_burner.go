@@ -6,8 +6,11 @@
 //	                                             receivers refuse its mail from then on and the label is never reused
 //	ur burner pause <burner> [--network=<net>]   receivers refuse its mail until resume
 //	ur burner resume <burner> [--network=<net>]
+//	ur burner rotate <address> [--now] [--network=<net>]
+//	                                             a new address for the burner, the name before the @ kept; the old one
+//	                                             receives for 30 more days, or stops now, and is then burned
 //
-// Creating a burner is an outward action (I-8): it goes through §5.4's gate, and while a person's decision is awaited
+// Creating or rotating a burner is an outward action (I-8): it goes through §5.4's gate, and while a person's decision is awaited
 // the command prints ur approve <id> for another approval-capable device and exits 1, as ur id does. Before this
 // member's first burner it prints §15.9's foreground-only copy while coverage is foreground-only or none, and never
 // refuses for coverage (owner decision 12). Burn and pause are local and need no approval (owner decision 32); burn is
@@ -34,7 +37,6 @@ const (
 	urMethodBurnerList   = "burner.ls"
 	urMethodBurnerBurn   = "burner.burn"
 	urMethodBurnerPause  = "burner.pause"
-	// A remote-mode app's Burner alone (B13): no ur command sends it yet.
 	urMethodBurnerRotate = "burner.rotate"
 )
 
@@ -45,8 +47,9 @@ func init() {
 			"  ur burner ls [--network=<net>]\n" +
 			"  ur burner burn <burner> [--network=<net>]\n" +
 			"  ur burner pause <burner> [--network=<net>]\n" +
-			"  ur burner resume <burner> [--network=<net>]",
-		summary: "create, list, burn and pause the network's burner addresses",
+			"  ur burner resume <burner> [--network=<net>]\n" +
+			"  ur burner rotate <address> [--now] [--network=<net>]",
+		summary: "create, list, burn, pause and rotate the network's burner addresses",
 		run:     runUrBurner,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urBurnerMethods)
@@ -128,7 +131,7 @@ func urBurnerState(state protocol.MailBurnerState) string {
 }
 
 // The burner methods over target, when it hosts Sidecars that run mail. burn is a Confirm method: only a control call
-// a person confirmed on the terminal runs it. rotate, a remote-mode app's Burner's (B13), is an outward action as
+// a person confirmed on the terminal runs it. rotate, ur's and a remote-mode app's Burner's (B13), is an outward action as
 // create is, held by the daemon's gate (I-8).
 func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	mail, ok := target.(urMailTarget)
@@ -318,6 +321,24 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("resumed\n")
 		}
 		return nil
+	case options["rotate"] == true:
+		params.Burner = urOptionString(options, "<address>")
+		params.StopNow = urOptionBool(options, "--now")
+		reply := &urBurnerReply{}
+		if err := cli.callDaemon(ctx, urMethodBurnerRotate, params, false, reply); err != nil {
+			return err
+		}
+		if reply.ApprovalId != nil {
+			cli.printf("approval pending: run ur approve %s on another approval-capable device, then run this command again\n", reply.ApprovalId)
+			return &urExitError{code: urExitFailed, err: errors.New("the new address waits on that approval")}
+		}
+		cli.printf("%s\n", reply.Address)
+		if params.StopNow {
+			cli.printf("%s is burned: its mail is refused from now on\n", reply.PreviousAddress)
+		} else {
+			cli.printf("%s receives until %s, then is burned\n", reply.PreviousAddress, time.UnixMilli(reply.EndsMs).UTC().Format(time.DateOnly))
+		}
+		return nil
 	}
-	return errors.New("ur burner takes create, ls, burn, pause or resume")
+	return errors.New("ur burner takes create, ls, burn, pause, resume or rotate")
 }

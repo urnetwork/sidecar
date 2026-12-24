@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -304,37 +305,62 @@ func TestEvsLfsParsePointer(t *testing.T) {
 	v1, prerelease := "version "+evsLfsPointerVersions[0], "version "+evsLfsPointerVersions[1]
 	v2 := strings.TrimSuffix(v1, "1") + "2"
 	canonical := v1 + "\noid sha256:" + hex + "\nsize 12345\n"
+	oid := "\noid sha256:" + hex
 	cases := []struct {
 		data string
 		ok   bool
 	}{
 		{data: canonical, ok: true},
-		{data: prerelease + "\noid sha256:" + hex + "\nsize 0\n", ok: true},
-		{data: v1 + "\next-0-foo sha256:" + hex + "\next-1-bar sha256:" + hex + "\noid sha256:" + hex + "\nsize 1\n", ok: true},
-		{data: v1 + "\next-1-bar sha256:" + hex + "\next-0-foo sha256:" + hex + "\noid sha256:" + hex + "\nsize 1\n", ok: false},
-		{data: strings.TrimSuffix(canonical, "\n"), ok: false},
-		{data: strings.ReplaceAll(canonical, "\n", "\r\n"), ok: false},
-		{data: strings.ToUpper(canonical[:0]) + strings.Replace(canonical, hex, strings.ToUpper(hex), 1), ok: false},
-		{data: v2 + "\noid sha256:" + hex + "\nsize 1\n", ok: false},
+		{data: prerelease + oid + "\nsize 0\n", ok: true},
+		{data: "version " + evsLfsPointerVersions[2] + oid + "\nsize 1\n", ok: true},
+		{data: v1 + "\next-0-foo sha256:" + hex + "\next-1-bar sha256:" + hex + oid + "\nsize 1\n", ok: true},
+		// as an editor, a script or another system's line ends leave one
+		{data: v1 + "\next-1-bar sha256:" + hex + "\next-0-foo sha256:" + hex + oid + "\nsize 1\n", ok: true},
+		{data: v1 + oid + "\next-0-Foo_1.x sha256:" + hex + "\nsize 1\n", ok: true},
+		{data: strings.TrimSuffix(canonical, "\n"), ok: true},
+		{data: strings.ReplaceAll(canonical, "\n", "\r\n"), ok: true},
+		{data: " \t" + strings.ReplaceAll(canonical, "\n", "\n\n") + " \t\n", ok: true},
+		{data: v1 + oid + "\nsize +5\n", ok: true},
+		{data: v1 + oid + "\nsize 05\n", ok: true},
+		{data: strings.Replace(canonical, hex, strings.ToUpper(hex), 1), ok: false},
+		{data: v2 + oid + "\nsize 1\n", ok: false},
+		{data: v1 + " " + oid + "\nsize 1\n", ok: false},
 		{data: v1 + "\noid sha1:" + hex[:40] + "\nsize 1\n", ok: false},
 		{data: v1 + "\noid sha256:" + hex[:62] + "\nsize 1\n", ok: false},
-		{data: v1 + "\noid sha256:" + hex + "\n", ok: false},
-		{data: v1 + "\noid sha256:" + hex + "\nsize -1\n", ok: false},
-		{data: v1 + "\noid sha256:" + hex + "\nsize 1x\n", ok: false},
-		{data: v1 + "\noid sha256:" + hex + "\nsize 1\nextra 1\n", ok: false},
-		{data: v1 + "\nsize 1\noid sha256:" + hex + "\n", ok: false},
+		{data: v1 + oid + "ab\nsize 1\n", ok: false},
+		{data: v1 + oid + "\n", ok: false},
+		{data: v1 + oid + "\nsize -1\n", ok: false},
+		{data: v1 + oid + "\nsize 1x\n", ok: false},
+		{data: v1 + oid + "\nsize 1\nextra 1\n", ok: false},
+		{data: v1 + oid + "\nsize 1\next-0-foo sha256:" + hex + "\n", ok: false},
+		{data: v1 + oid + "\n \nsize 1\n", ok: false},
+		{data: v1 + "\nsize 1" + oid + "\n", ok: false},
 		{data: "oid sha256:" + hex + "\n" + v1 + "\nsize 1\n", ok: false},
-		{data: v1 + "\n\noid sha256:" + hex + "\nsize 1\n", ok: false},
+		{data: v1 + "\next-0-foo sha256:" + hex + "\next-0-bar sha256:" + hex + oid + "\nsize 1\n", ok: false},
+		{data: v1 + "\next-0-foo sha1:" + hex[:40] + oid + "\nsize 1\n", ok: false},
+		{data: v1 + "\next-10-foo sha256:" + hex + oid + "\nsize 1\n", ok: false},
 		{data: canonical + strings.Repeat(" ", 1024), ok: false},
 		{data: "", ok: false},
 	}
+	stock, stockErr := exec.LookPath("git-lfs")
 	for i, c := range cases {
 		pointer, ok := EvsLfsParsePointer([]byte(c.data), 1024)
 		if ok != c.ok {
 			t.Errorf("case %d: parsed %v, want %v", i, ok, c.ok)
 		}
-		if ok && i == 0 && (pointer.Size != 12345 || pointer.Oid.String() != hex) {
-			t.Errorf("the canonical pointer read as %+v", pointer)
+		if ok && pointer.Oid.String() != hex || ok && i == 0 && pointer.Size != 12345 {
+			t.Errorf("case %d read as %+v", i, pointer)
+		}
+		// this host's own git-lfs says the same of each it is given whole
+		if stockErr != nil || c.data == "" || 1024 <= len(c.data) {
+			continue
+		}
+		file := filepath.Join(t.TempDir(), "pointer")
+		if err := os.WriteFile(file, []byte(c.data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := exec.Command(stock, "pointer", "--check", "--file="+file).Run(); (err == nil) != c.ok {
+			t.Errorf("case %d: git-lfs answers %v, want %v", i, err, c.ok)
 		}
 	}
 	// the bound: a pointer padded to 1,024 bytes is no pointer, one byte less still parses if its form holds

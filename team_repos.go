@@ -16,7 +16,8 @@
 //	          restart asks evs and gkm nothing for them
 //	when      as the log moves and as api answers the limits, which it is asked every LimitsRefreshInterval
 //	          (storage_limits.go). Where the log shows more than one member, which only a team's does, and api's last word
-//	          is another tier, a move of the log asks again, TeamRepoTierWait apart. A personal network asks nothing more
+//	          is another tier, a move of the log asks again, TeamRepoTierWait apart, and so does an ask that failed. A
+//	          personal network asks nothing more
 //
 // Nothing here creates, derives or unwraps a key.
 
@@ -85,7 +86,7 @@ type teamRepoFiler struct {
 	// the last failure's wait and its end
 	retryWait time.Duration
 	retryTime time.Time
-	// the last ask of the tier for a move of the log: its time and the log's position
+	// the last ask of the tier for a move of the log: its time, and the log's position at the last one answered
 	tierTime     time.Time
 	tierPosition uint64
 }
@@ -95,13 +96,13 @@ type teamRepoFiler struct {
 func (self *Sidecar) runTeamRepos(ctx context.Context, client *EvsClient) {
 	filer := self.newTeamRepoFiler(client)
 	for {
-		authority, authorityChanged := self.watchAuthority()
+		followed, authorityChanged, standingChanged := self.watchStandingConfig()
 		tier, tierAnswered := self.watchStorageTier()
 		var positionChanged <-chan struct{}
 		var again <-chan time.Time
-		if followed, ok := authority.(*ConfigAuthority); ok {
-			_, positionChanged = followed.client.position.Get()
-			filer.state, filer.catchUp = followed.client.State, followed.client.CatchUp
+		if followed != nil {
+			_, positionChanged = followed.position.Get()
+			filer.state, filer.catchUp = followed.State, followed.CatchUp
 			if wait := filer.pass(ctx, tier); 0 < wait {
 				again = self.clock.After(wait)
 			}
@@ -110,11 +111,29 @@ func (self *Sidecar) runTeamRepos(ctx context.Context, client *EvsClient) {
 		case <-ctx.Done():
 			return
 		case <-authorityChanged:
+		case <-standingChanged:
 		case <-positionChanged:
 		case <-tierAnswered:
 		case <-again:
 		}
 	}
+}
+
+// The installed authority's config client once its follower stands, nil before, and what closes as the authority and the
+// follower move. A follower installs its authority before it stands, and until then nothing files a statement, so a pass
+// between the two would fail and cost a restarted device TeamRepoRetryWait.
+func (self *Sidecar) watchStandingConfig() (client *ConfigClient, authorityChanged <-chan struct{}, standingChanged <-chan struct{}) {
+	authority, authorityChanged := self.watchAuthority()
+	followed, ok := authority.(*ConfigAuthority)
+	follower := self.ConfigFollower()
+	if !ok || follower == nil {
+		return nil, authorityChanged, nil
+	}
+	state, standingChanged := follower.state.Get()
+	if state != SidecarConfigFollowerStanding {
+		return nil, authorityChanged, standingChanged
+	}
+	return followed.client, authorityChanged, standingChanged
 }
 
 // The filing over this Sidecar and client, its config still to be set.
@@ -191,13 +210,14 @@ func (self *teamRepoFiler) files(ctx context.Context, state *ConfigState, sideca
 		if left := self.tierTime.Add(self.settings.TeamRepoTierWait).Sub(now); !self.tierTime.IsZero() && 0 < left {
 			return false, left
 		}
-		self.tierTime, self.tierPosition = now, position
+		self.tierTime = now
 		asked, err := self.askTier(ctx)
 		if err != nil {
+			// asked again with no further move of the log
 			self.log.Infof("[team]the network's tier did not read: %v", err)
-			return false, 0
+			return false, self.settings.TeamRepoTierWait
 		}
-		tier = asked
+		tier, self.tierPosition = asked, position
 	}
 	if tier != quotaTierTeam {
 		self.dueTime = time.Time{}

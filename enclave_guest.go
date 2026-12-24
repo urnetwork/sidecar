@@ -343,7 +343,7 @@ func NewEnclaveGuestBrokerHttp(target *EnclaveGuestBrokerTarget, vmToken []byte,
 		return nil, fmt.Errorf("%w: no token or no client", ErrEnclaveBootRefused)
 	}
 	endpoint := strings.TrimSuffix(base.String(), "/") + fmt.Sprintf(enclaveGuestEvidenceRoute, hex.EncodeToString(target.EnclaveId))
-	return &EnclaveGuestBrokerHttp{endpoint: endpoint, vmToken: string(vmToken), client: client, settings: settings}, nil
+	return &EnclaveGuestBrokerHttp{endpoint: endpoint, vmToken: string(vmToken), client: HttpClientWithoutRedirects(client), settings: settings}, nil
 }
 
 // See EnclaveGuestBroker. 200 carries the next item; 204 is an empty poll; 401, 403, 404 and 410 refuse the token for

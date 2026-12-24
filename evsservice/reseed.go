@@ -159,6 +159,8 @@ type reseedAttempt struct {
 	// a format-2 push's: which new segments kind-5 and kind-1 locators name, and which held ones are its kind-5
 	// uploads (reseed_format2.go); nil until read, and for a format-1 push
 	format2 *reseedFormat2Segments
+	// the DROPs that prove what the push comes without (reseed_dropped.go)
+	drops []*reseedDrop
 }
 
 // Whether a call is a part call or a seal call of a push in parts, by the fields only those carry (QD-836).
@@ -368,6 +370,8 @@ func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsR
 		invalid("a push in parts sent whole")
 		return nil, false
 	}
+	// what the call itself carries that may come as zeros (reseed_dropped.go); a seal's parts are read back by its round
+	var elidable []*sidecar.EvsCheckedChange
 	switch {
 	case partCall:
 		// one part, checked against its statement as the part route checks one (QD-836); its record is written by
@@ -383,6 +387,7 @@ func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsR
 			return nil, false
 		}
 		attempt.needsFormat2 = attempt.needsFormat2 || (format2 && sidecar.EvsChangesNeedFormat2(checked.Changes))
+		elidable = checked.Changes
 		if checked.Part != body.GetPartNumber() {
 			invalid("a part numbered unlike its call")
 			return nil, false
@@ -415,6 +420,7 @@ func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsR
 		}
 		attempt.payload = payload
 		attempt.needsFormat2 = attempt.needsFormat2 || (format2 && sidecar.EvsPushNeedsFormat2(statement, payload))
+		elidable = payload.Changes
 		// and the record keeps none, whatever a mirror sends: a body an ERASE since destroyed a key of is not stored
 		// again
 		recordPayload, err := sidecar.EvsRecordPayload(body.GetPayload())
@@ -448,6 +454,12 @@ func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsR
 	pin, refusal := attempt.reseed.pin(gateView, push)
 	if refusal == nil {
 		refusal = checkReseedSignature(&PushView{RepoId: attempt.repoId, Statement: statement}, pin)
+	}
+	if refusal == nil {
+		refusal = attempt.readReseedDrops(body.GetDrops())
+	}
+	if refusal == nil {
+		refusal = attempt.checkReseedElided(elidable)
 	}
 	if refusal != nil {
 		reply := refusal.Reply(attempt.pushId)
@@ -616,6 +628,7 @@ func (self *pushAttempt) checkReseed() *EvsCheckRefusal {
 		},
 		self.checkReseedRepo,
 		checkRefTable,
+		self.checkReseedDrops,
 		// a migration keeps the quota gate, which a recovery's re-seed skips (QD-084)
 		self.checkMigrationStorageLimit,
 		// format 2's gate and 5c (reseed_format2.go); a format-1 push passes
@@ -891,6 +904,10 @@ func (self *pushAttempt) checkReseedObjects(view *PushView) *EvsCheckRefusal {
 			case !held && self.reseed.format2.mayBeAbsent(segmentId):
 				// a versionless version's content no device held: the version reads `collected` once replaced
 				continue
+			case !held && self.reseedSegmentDropped(view.Payload, segmentId):
+				// a DROP took every version naming it, and its job the segment (reseed_dropped.go)
+				newSegments[segmentId] = true
+				continue
 			case !held:
 				// the re-upload is still to come: nothing is refused for good
 				return newEvsCheckRefusal(EvsCheckReasonSegmentGone, "a new segment seg/ does not hold")
@@ -910,7 +927,8 @@ func (self *pushAttempt) checkReseedObjects(view *PushView) *EvsCheckRefusal {
 	}
 	deposit := protocol.EvsRefKind(push.GetRefKind()) == protocol.EvsRefKind_EVS_REF_DEPOSIT
 	for _, change := range view.Payload.Changes {
-		if !change.WritesEntry() {
+		if !change.WritesEntry() || change.Elided || evsCitesElided(view, change.TokenPath) {
+			// what the version names, or its base named, is gone with an entry a DROP took (reseed_dropped.go)
 			continue
 		}
 		entry, err := parseEvsEntryVersion(change.EntryVersion)

@@ -40,6 +40,46 @@ func (self *dropIndexClientWorld) dropAndWriteOn(preview *sidecar.EvsDropPreview
 	return written.PushId
 }
 
+// Writes a.txt in a push in parts beside many files and again in a push of its own, mirrors the ref, and files the dry
+// run of both versions.
+func (self *dropIndexClientWorld) partsAndPreview() (*sidecar.EvsMirror, *sidecar.EvsDropPreview) {
+	t := self.t
+	t.Helper()
+	writes := []*sidecar.EvsPathWrite{{Path: "a.txt", Content: strings.NewReader("alpha")}}
+	for i := range droppedVersionBesideCount {
+		writes = append(writes, &sidecar.EvsPathWrite{Path: fmt.Sprintf("beside/%04d.txt", i), Content: strings.NewReader("kept")})
+	}
+	if _, err := self.repo.WritePaths(self.ctx, &sidecar.EvsWritePathsArgs{Writes: writes}); err != nil {
+		t.Fatal(err)
+	}
+	self.stateLock.Lock()
+	partPostCount := self.partPostCount
+	self.stateLock.Unlock()
+	if partPostCount < 2 {
+		t.Fatalf("a push of %d files went in %d parts", len(writes), partPostCount)
+	}
+	second, err := self.repo.WritePaths(self.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{Path: "a.txt", Content: strings.NewReader("beta")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	early, err := sidecar.NewEvsMirror(self.client, self.repoId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := early.Sync(self.ctx); err != nil {
+		t.Fatalf("a mirror before the drop: %v", err)
+	}
+	self.resolver.preview = &DropPreviewResolveResult{
+		Paths:           []*protocol.EvsDropPreviewPath{{ListMatch: true, Count: 2, Linked: true}},
+		SnapshotVersion: second.Version,
+	}
+	preview, err := self.repo.DropHistoryPreview(self.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{"a.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return early, preview
+}
+
 // The bytes the ref's storage counts of a.txt's versions.
 func (self *dropIndexClientWorld) storedByteCount() uint64 {
 	self.t.Helper()
@@ -75,8 +115,13 @@ func (self *dropIndexClientWorld) checkDroppedVersionReaders(early *sidecar.EvsM
 		t.Errorf("history reads %d of a.txt's %d dropped versions as dropped", dropped, count)
 	}
 
-	if left := self.storedByteCount(); left != uint64(len(newest)) {
-		t.Errorf("storage status counts %d bytes of a.txt, whose one version left is %q", left, newest)
+	size := uint64(len(newest))
+	if 1000 < len(newest) {
+		// its content is a segment's
+		size = sidecar.EvsPadme(size)
+	}
+	if left := self.storedByteCount(); left != size {
+		t.Errorf("storage status counts %d bytes of a.txt, whose one version left is of %d", left, size)
 	}
 
 	dir := t.TempDir() + "/export"
@@ -152,38 +197,7 @@ func TestDroppedVersionReadersOfWholeRecords(t *testing.T) {
 // longer hash to the push's parts_sha256, and every other field of the statement still holds them.
 func TestDroppedVersionReadersOfAPushInParts(t *testing.T) {
 	world := newDropIndexClientWorld(t)
-	writes := []*sidecar.EvsPathWrite{{Path: "a.txt", Content: strings.NewReader("alpha")}}
-	for i := range droppedVersionBesideCount {
-		writes = append(writes, &sidecar.EvsPathWrite{Path: fmt.Sprintf("beside/%04d.txt", i), Content: strings.NewReader("kept")})
-	}
-	if _, err := world.repo.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: writes}); err != nil {
-		t.Fatal(err)
-	}
-	world.stateLock.Lock()
-	partPostCount := world.partPostCount
-	world.stateLock.Unlock()
-	if partPostCount < 2 {
-		t.Fatalf("a push of %d files went in %d parts", len(writes), partPostCount)
-	}
-	second, err := world.repo.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{Path: "a.txt", Content: strings.NewReader("beta")}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	early, err := sidecar.NewEvsMirror(world.client, world.repoId, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := early.Sync(world.ctx); err != nil {
-		t.Fatalf("a mirror before the drop: %v", err)
-	}
-	world.resolver.preview = &DropPreviewResolveResult{
-		Paths:           []*protocol.EvsDropPreviewPath{{ListMatch: true, Count: 2, Linked: true}},
-		SnapshotVersion: second.Version,
-	}
-	preview, err := world.repo.DropHistoryPreview(world.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{"a.txt"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	early, preview := world.partsAndPreview()
 	world.dropAndWriteOn(preview)
 	world.checkDroppedVersionReaders(early, 2, "beta")
 }

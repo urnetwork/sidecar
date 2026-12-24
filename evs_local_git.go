@@ -104,11 +104,14 @@ func (self *EvsGitRunner) Version() [3]int {
 	return self.version
 }
 
-// The environment every command runs in: nothing of the daemon's, so no config, credential or proxy leaks in.
+// The environment every command runs in: nothing of the daemon's, so no config, credential or proxy leaks in. A
+// replacement (git-replace(1)) that a person keeps in a repository changes no answer either: evs carries the objects as
+// they are, and what a git-lfs prune or a tip check reads has to be what every other device checks out.
 func (self *EvsGitRunner) environment() []string {
 	return []string{
 		"HOME=" + self.home,
 		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_NO_REPLACE_OBJECTS=1",
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ASKPASS=",
 		"LC_ALL=C",

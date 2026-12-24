@@ -205,7 +205,7 @@ func TestStorageMigrationChecksPathTailWithoutKeepingMoves(t *testing.T) {
 			}
 			run := &evsMirrorRun{mirror: mirror, result: &EvsMirrorSyncResult{}}
 			head := &EvsVerifiedHead{RepoId: plan.RepoId, RefId: plan.RefId, Version: version}
-			content, copyErr := run.migrationRecords(t.Context(), head, &EvsVerifiedStatement{Statement: built.Statement, Version: version})
+			content, copyErr := run.migrationRecords(t.Context(), &evsMigrationLog{store: mirror.store.store, repoId: plan.RepoId, refId: plan.RefId}, head, &EvsVerifiedStatement{Statement: built.Statement, Version: version})
 			defer content.Close()
 			reseed := &evsReseedRun{repo: client.Repo(plan.RepoId), store: mirror.store, format2: test.format2}
 			held, replayErr := reseed.heldVersionWithin(&EvsReseedRef{RefId: plan.RefId}, version, nil)
