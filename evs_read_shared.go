@@ -120,12 +120,19 @@ func newEvsReadShares(client *EvsClient) *evsReadShares {
 	}
 }
 
-// Whether err is evs's judgment of a request, the same for whoever sends it: a 4xx but a 401 and a 429. A 503, an answer
-// cut short or a request that got none says nothing of the next one.
+// Whether err is evs's judgment of a request, the same for whoever sends it: a 4xx but a 401 and a 429, and but a 408 and
+// a 425, which a load balancer sends for how one request came. A 503, an answer cut short or a request that got none says
+// nothing of the next one.
 func evsSharesRefusal(err error) bool {
 	refusal, ok := EvsErrorOf(err)
-	return ok && 400 <= refusal.Status && refusal.Status < 500 &&
-		refusal.Status != http.StatusUnauthorized && refusal.Status != http.StatusTooManyRequests
+	if !ok || refusal.Status < 400 || 500 <= refusal.Status {
+		return false
+	}
+	switch refusal.Status {
+	case http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
+		return false
+	}
+	return true
 }
 
 // join's answer to key, its work heard of at each answer of evs's and as its bytes come.

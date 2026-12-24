@@ -598,6 +598,23 @@ func (self *evsTestOutage) ServeHTTP(writer http.ResponseWriter, request *http.R
 	self.handler.ServeHTTP(writer, request)
 }
 
+// What a shared request's failure says to its other callers: a refusal that judges what was asked is theirs too, and one
+// that tells of the sender, the moment or the way there is not.
+func TestEvsSharesOnlyARefusalOfWhatWasAsked(t *testing.T) {
+	for status, shared := range map[int]bool{
+		http.StatusBadRequest: true, http.StatusForbidden: true, http.StatusNotFound: true, http.StatusConflict: true, http.StatusGone: true,
+		http.StatusUnauthorized: false, http.StatusRequestTimeout: false, http.StatusTooEarly: false, http.StatusTooManyRequests: false,
+		http.StatusInternalServerError: false, http.StatusBadGateway: false, http.StatusServiceUnavailable: false,
+	} {
+		if evsSharesRefusal(fmt.Errorf("a read: %w", &EvsError{Status: status})) != shared {
+			t.Errorf("%d is shared: %t", status, !shared)
+		}
+	}
+	if evsSharesRefusal(io.ErrUnexpectedEOF) || evsSharesRefusal(ErrEvsUnauthorized) {
+		t.Error("a failure evs did not answer with is shared")
+	}
+}
+
 // Each piece of an answer tells its waiting callers that evs is sending it.
 func TestEvsHttpTellsOfEachPieceOfAnAnswer(t *testing.T) {
 	heardCount := 0
