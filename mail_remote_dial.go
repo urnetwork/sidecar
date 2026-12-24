@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The Sidecar's remote mail binding on the legs that dial evs/store (§15.4's paired mail; D-MAIL-19, D-MAIL-22;
 // STORAGE-814.md T60): where a device's mail is, and one call's way to the receiver.
