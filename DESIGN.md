@@ -5996,7 +5996,9 @@ vetoes   a receiver verifies each veto and acts on it by §7.9's precedence rule
 FORK     alarm with both pins as evidence; stop sealing in the affected repo, or for auth in every shared group;
            a proof of entries only its prover signed, which api answers with another entry at that position, is
            a FORK naming the prover; if api answers "no such entry", sealing still stops, so an admitted sidecar
-           can stall its peers' shared-group writes until revoked, a denial any compromised device can cause
+           can stall its peers' shared-group writes until revoked, a denial any compromised device can cause;
+           a device's own FORK at an activation it refuses, holding a veto (§7.9's precedence row), ends once
+           its log goes on past it
 round    the first RPC or stream per peer per hour, and at each start and each HeadCheckInterval (1 h) up to
            HeadCheckRoundPeerCount (4) admitted sidecars sharing a repo, at random, else any: up to 2 of other
            members (their devices or the agents they sponsor), the rest own devices and agents; in the
@@ -8645,6 +8647,21 @@ precedence  a device that held a valid veto before it applied a refuses the acti
             log after it once that log reverses a: it revokes the device a admitted for compromise from a
             since_n at or before a (the cascade parking what that device signed), or restores what a changed
             by authority with no recovery-key signature; until then it stalls its shared-group sealing
+own veto    a device holds a veto it signs before it posts it, so one api keeps to itself counts all the same,
+            and keeps each veto it holds in its sealed authlog/ until its log closes the proposal, whichever
+            way, or a base drops it: a restart changes nothing, a peer's vetoes are bounded at 64, and nobody
+            else can make it let go. A device whose log starts at a base that folded a, a's effect standing in
+            its rows, refuses that base
+too late    a veto a device signs 72 h - 10 min or more both after it applied p and after T_p, by its own
+            clock, came too late: it is posted, and closes the window where it lands before a, but refuses
+            nothing at its signer, which applies a, raises recovery_unseen and offers the revocation. The
+            device had the whole window, so an honest recovery nobody vetoed in time stops no one. A veto
+            signed earlier, or by a device that applied p late, refuses a however late its post lands
+going on    a device that refuses a stands before it and reads the log past it rows-only, for three things: its
+            person's recovery_unseen, which says that the device refuses the recovery and offers to revoke the
+            recovered device from a, signed at the position it stands at; ur status's line; and the reversal.
+            At the reversal's entry r it applies a through r, held to the A_r it saw, and nothing (no commit,
+            wrap, sealed write or push) acts on a state between; its FORK toward itself ends there (§6.4)
 time        entry times are the sequencer's, api's or on Community the store's holder's: a device applying
             the activation under 72 h - 10 min after it applied p
             raises recovery_unseen, and every admin device offers to revoke the recovered device; a server
@@ -13910,7 +13927,8 @@ first key   a device given a repo a moment ago holds no key of it until another 
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
             waits the same way for the first key of their vault, whose instructions it reads. So does what a person
             opens, saves, erases or drops of a repo in an app: the call is made again once the key comes, and past
-            the bound the app is told what is waited for
+            the bound the app is told what is waited for. With the store away no key can come, and the app is told of
+            the store at once
 new commit  one that no ref of this repo's local mirror reaches
 committer   a new commit's email is <client_id>@ur.invalid, where §5's binding log maps client_id to this
             sidecar_id (any generation); the name is the agent label, free-form; author fields stay free
@@ -14155,6 +14173,9 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           (§7.10), and one that passes its 7-day not_after while it waits re-signed at expiry, the same body
           under the original confirmation, keeping its place first (QD-1564), a deposit and the outbox's
           writes (§14) among them, each sealed to the generation then current;
+          a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
+          waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
+          goes again there as it is;
           a push that was sent and lost its answer waits until the verified history shows whether it landed, and one
           that found the holder gone before it was sent goes again as it is once the holder answers;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412

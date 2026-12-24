@@ -1965,7 +1965,8 @@ first key   a device given a repo a moment ago holds no key of it until another 
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
             waits the same way for the first key of their vault, whose instructions it reads. So does what a person
             opens, saves, erases or drops of a repo in an app: the call is made again once the key comes, and past
-            the bound the app is told what is waited for
+            the bound the app is told what is waited for. With the store away no key can come, and the app is told of
+            the store at once
 new commit  one that no ref of this repo's local mirror reaches
 committer   a new commit's email is <client_id>@ur.invalid, where §5's binding log maps client_id to this
             sidecar_id (any generation); the name is the agent label, free-form; author fields stay free
@@ -2210,6 +2211,9 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           (§7.10), and one that passes its 7-day not_after while it waits re-signed at expiry, the same body
           under the original confirmation, keeping its place first (QD-1564), a deposit and the outbox's
           writes (§14) among them, each sealed to the generation then current;
+          a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
+          waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
+          goes again there as it is;
           a push that was sent and lost its answer waits until the verified history shows whether it landed, and one
           that found the holder gone before it was sent goes again as it is once the holder answers;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412

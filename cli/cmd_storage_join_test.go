@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +21,8 @@ type testUrStorageJoin struct {
 	refreshes int
 	preview   sidecar.DeviceAdmissionPreview
 	approvals []urDeviceAdmission
+	// how the admission a yes signs ends
+	admitted error
 }
 
 func (self *testUrStorageJoin) start(t *testing.T) *urCli {
@@ -69,7 +73,7 @@ func (self *testUrStorageJoin) start(t *testing.T) *urCli {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.approvals = append(self.approvals, args)
-			return nil, nil
+			return newUrAdmissionConfirmReply(self.admitted)
 		}},
 	}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
@@ -255,6 +259,28 @@ func TestUrApproveDeviceSignsOnlyAfterTerminalYes(t *testing.T) {
 	}
 	if len(join.approvals) != 1 || join.approvals[0].Target != target || join.approvals[0].Network != "example" || join.approvals[0].DeviceAdmissionPreview != join.preview {
 		t.Fatalf("approvals: %+v", join.approvals)
+	}
+
+	// api's answer to a signed admission was lost: it goes again, so it is neither a failure nor an approval yet
+	for _, row := range []struct {
+		err    error
+		exit   int
+		said   string
+		unsaid string
+	}{
+		{err: fmt.Errorf("%w: %w", sidecar.ErrSidecarActPending, errors.New("502")), exit: urExitOk, said: "signed: the network's answer was lost", unsaid: "approved"},
+		{exit: urExitOk, said: "Device " + target.String() + " approved.", unsaid: "signed:"},
+		{err: errors.New("the device's request ended"), exit: urExitFailed, said: "the device's request ended", unsaid: "approved"},
+	} {
+		func() {
+			join.stateLock.Lock()
+			defer join.stateLock.Unlock()
+			join.admitted = row.err
+		}()
+		exit, _, output := runTestUrStorageJoin(t, cli, "yes", "approve", "device", target.String(), "--network=example")
+		if exit != row.exit || !strings.Contains(output, row.said) || strings.Contains(output, row.unsaid) {
+			t.Errorf("%v: exit %d output %q", row.err, exit, output)
+		}
 	}
 }
 

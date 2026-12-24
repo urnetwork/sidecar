@@ -306,6 +306,9 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		for _, item := range reply.Items {
 			cli.printf("%s  %s%s  %s\n", item.ApprovalId, item.Kind, urApprovalSubject(item), strings.Join(item.Decisions, "|"))
+			if item.Refused {
+				cli.printf("  this device refuses that recovery, which a veto was signed against, and follows the network no further until the recovered device is revoked\n")
+			}
 		}
 		urPrintRequests(cli, requests)
 		for _, proposal := range proposals {

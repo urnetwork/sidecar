@@ -34,8 +34,11 @@ func TestDeviceSealRepoFinishedByItsCreator(t *testing.T) {
 	config.configLog.Store(net.log)
 
 	routes, away := []string{}, true
+	// what happens as evs takes a request
+	during := func() {}
 	test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		routes = append(routes, request.Method+" "+request.URL.Path)
+		during()
 		if away {
 			writer.WriteHeader(http.StatusForbidden)
 		}
@@ -98,17 +101,33 @@ func TestDeviceSealRepoFinishedByItsCreator(t *testing.T) {
 	}
 
 	// a creation of this process that evs refused after its RepoCreate was filed: no wait, for nothing is under way
+	var filedId Id
 	test.client.args.FileStatement = func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+		filedId, _ = IdFromBytes(body.(*protocol.RepoCreate).GetRepoId())
 		body.(*protocol.RepoCreate).Header = net.header()
 		net.mustPost(net.owner, kind, body)
 		config.configLog.Store(net.log)
 		return nil
 	}
 	away = true
+	// however long evs takes with it, a read meanwhile leaves the creation alone
+	readCount := 0
+	during = func() {
+		for range 2 {
+			if finished, err := creator.finishRepo(t.Context(), test.client, filedId, unplaced); finished || err != nil {
+				t.Errorf("a read finished %s, which this process was making: %t, %v", filedId, finished, err)
+			}
+			readCount += 1
+			test.clock.advance(2 * wait)
+		}
+	}
 	memberId := net.ownerMemberId
 	stoppedId, err := creator.sidecar.createSecretRepo(t.Context(), test.client, EvsCreateRepoArgs{OwnerMemberId: &memberId, Confirmed: true})
 	if err == nil || stoppedId == (Id{}) {
 		t.Fatalf("the refused creation answered %s, %v", stoppedId, err)
+	}
+	if stoppedId != filedId || readCount == 0 {
+		t.Errorf("%s was filed and %s answered, read %d times meanwhile", filedId, stoppedId, readCount)
 	}
 	away = false
 	if finished, err := creator.finishRepo(t.Context(), test.client, stoppedId, unplaced); !finished || err != nil {
@@ -116,5 +135,48 @@ func TestDeviceSealRepoFinishedByItsCreator(t *testing.T) {
 	}
 	if created := test.gkm.created; len(created) != 2 || created[1].RepoId != stoppedId {
 		t.Errorf("gkm made %+v", created)
+	}
+}
+
+// A secret repo's id that another creator placed first (QD-927) is given up for another, as any repo's is, and the last
+// refusal is the caller's with no id: none of them is this member's to finish.
+func TestDeviceSealRepoPicksAnotherIdWhenPlaced(t *testing.T) {
+	for _, row := range []struct {
+		placedCount int
+		filedCount  int
+		made        bool
+	}{
+		{placedCount: 1, filedCount: 2, made: true},
+		{placedCount: 100, filedCount: 1 + DefaultEvsSettings().RepoPlacedRetryCount},
+	} {
+		putCount := 0
+		test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.Method != http.MethodPut {
+				return
+			}
+			putCount += 1
+			if putCount <= row.placedCount {
+				body, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED})
+				writer.WriteHeader(http.StatusConflict)
+				writer.Write(body)
+			}
+		}), newEvsTestStore(t))
+		core, memberId := &Sidecar{clock: test.clock}, NewId()
+		repoId, err := core.createSecretRepo(t.Context(), test.client, EvsCreateRepoArgs{OwnerMemberId: &memberId, Confirmed: true})
+		filed := []Id{}
+		for _, body := range test.poster.bodies {
+			filedId, _ := IdFromBytes(body.(*protocol.RepoCreate).GetRepoId())
+			filed = append(filed, filedId)
+		}
+		if len(filed) != row.filedCount || slices.Contains(filed[1:], filed[0]) {
+			t.Fatalf("with %d ids placed by another, %v were filed", row.placedCount, filed)
+		}
+		if row.made {
+			if last := filed[len(filed)-1]; err != nil || repoId != last || len(test.gkm.created) != 1 || test.gkm.created[0].RepoId != last {
+				t.Errorf("the repo made is %s of %v, with groups %+v: %v", repoId, filed, test.gkm.created, err)
+			}
+		} else if !IsEvsRepoPlaced(err) || repoId != (Id{}) || len(test.gkm.created) != 0 {
+			t.Errorf("with every id placed by another, the creation answered %s, %v", repoId, err)
+		}
 	}
 }

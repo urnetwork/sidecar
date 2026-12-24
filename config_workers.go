@@ -187,7 +187,7 @@ func CleanupList(state *ConfigState, admissionCap int) []ConfigCleanupMember {
 
 // The member's page Workers at the newest verified state; empty before the client reads its first.
 func (self *ConfigAuthority) PageWorkers(memberId Id) []ConfigPageWorker {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return []ConfigPageWorker{}
 	}
@@ -196,7 +196,7 @@ func (self *ConfigAuthority) PageWorkers(memberId Id) []ConfigPageWorker {
 
 // The admissions config_admissions counts at the newest verified state; 0 before the client reads its first.
 func (self *ConfigAuthority) AdmissionCount() int {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return 0
 	}
@@ -205,5 +205,5 @@ func (self *ConfigAuthority) AdmissionCount() int {
 
 // §7.10's cleanup list at the newest verified state; empty before the client reads its first.
 func (self *ConfigAuthority) CleanupList(admissionCap int) []ConfigCleanupMember {
-	return CleanupList(self.client.State(), admissionCap)
+	return CleanupList(self.state(), admissionCap)
 }

@@ -451,6 +451,36 @@ func TestHeadStopReportedForksStopTheirGroup(t *testing.T) {
 	}
 }
 
+// The stop of a recovery this device refuses, holding a veto, lasts over a restart until its log stands past the
+// activation, as it does once the log reversed that; another fork of the log's own beside it goes on.
+func TestHeadStopRefusalEndsOnceTheLogGoesOn(t *testing.T) {
+	for _, forkedToo := range []bool{false, true} {
+		fixture := newTestHeadStop(t)
+		local := headCheckEvidence(testMainChain.pin(10))
+		if forkedToo {
+			fixture.stop.ReportFork(HeadFork{Kind: HeadForkAuth, Local: local, Remote: headCheckEvidence(testForkChain(8).pin(11))})
+			fixture.alarm()
+		}
+		fixture.stop.ReportFork(HeadFork{Kind: HeadForkAuth, Local: local, Remote: headCheckEvidence(testMainChain.pin(11)), Refused: true})
+		fixture.alarm()
+		fixture.stop.round()
+		if cause := fixture.cause(testHeadSharedGroup); cause != HeadStopFork {
+			t.Fatalf("refused: %q", cause)
+		}
+		fixture.stop.Close()
+		fixture.open()
+		fixture.stop.round()
+		if cause := fixture.cause(testHeadSharedGroup); cause != HeadStopFork {
+			t.Fatalf("refused, after a restart: %q", cause)
+		}
+		fixture.device.follow(testMainChain, 1, 12)
+		fixture.stop.RefusalEnded()
+		if cause := fixture.cause(testHeadSharedGroup); (cause == HeadStopFork) != forkedToo {
+			t.Fatalf("past the reversal, another fork %t: %q", forkedToo, cause)
+		}
+	}
+}
+
 func TestHeadStopUnwitnessedStopsSharedGroupsAtTheBound(t *testing.T) {
 	fixture := newTestHeadStop(t)
 	// a fresh device runs its clock from this state's start: no stop before the default 72 h; the 24 h

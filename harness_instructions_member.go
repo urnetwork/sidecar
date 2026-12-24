@@ -140,14 +140,16 @@ func (self *Sidecar) SetHarnessDeadlineDefaults(ctx context.Context, args *Membe
 // Preserve identity, authority and vault across native preferences writes. A config that moves on under the write starts
 // it over, whole (harnessConfigAct).
 func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, change MemberHarnessConfigChange) error {
-	change = harnessChangeOnce(change)
-	return self.harnessConfigAct(ctx, func() (func() error, error) {
+	return self.harnessConfigAct(ctx, change, ErrHarnessInstructionsChanged, func(act *harnessConfigAct) (func() error, error) {
 		owner, err := self.harnessInstructionsOwner()
 		if err != nil {
 			return nil, err
 		}
 		stands := func() error { return self.withHarnessInstructionsBinding(ctx, owner, nil) }
-		return stands, self.saveHarnessPreferencesAs(ctx, owner, vaultId, change)
+		if err := act.owns(owner.scope.identity); err != nil {
+			return stands, err
+		}
+		return stands, self.saveHarnessPreferencesAs(ctx, owner, vaultId, act.change)
 	})
 }
 

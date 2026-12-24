@@ -32,7 +32,7 @@ type evsQueueOnline struct {
 	record *evsQueueRecord
 }
 
-// A source that is moving or moved leaves the queued authorization intact pending a verified handoff.
+// A source that is moving or moved leaves the queued authorization intact, for the store's next holder where it moved whole.
 func evsQueueStoreCutover(err error) bool {
 	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
@@ -324,7 +324,7 @@ func evsQueueFileUnapplied(record *evsQueueRecord, err error) bool {
 	if !ok || refusal.OutcomeUnknown || refusal.Recorded || refusal.PushId != nil && *refusal.PushId != attempt.PushId {
 		return false
 	}
-	if refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVING &&
+	if !evsQueueStoreCutover(err) &&
 		!(attempt.Parts && refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_PARTS_MISSING) {
 		return false
 	}
@@ -338,7 +338,7 @@ func (self *evsQueue) replayFileAttempt(
 ) (*protocol.EvsPushReply, error) {
 	ctx, endpoint := self.client.http.withQueueEndpoint(ctx)
 	source, err := self.client.queueSource(endpoint)
-	if err != nil || record.Source == nil || source != *record.Source {
+	if err != nil || record.Source == nil || !record.Source.sameStore(source) {
 		return nil, errEvsQueueStoreChanged
 	}
 	store, err := self.store()
