@@ -82,6 +82,8 @@ type epochGateViews struct {
 
 	stateLock sync.Mutex
 	view      sidecar.GkmAuthView
+	// a real log's newest state, nil for view
+	config func() sidecar.GkmAuthView
 }
 
 func (self *epochGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, evsservice.EvsAuthAnswer) {
@@ -89,6 +91,9 @@ func (self *epochGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, evs
 	defer self.stateLock.Unlock()
 	if networkId != self.networkId {
 		return nil, evsservice.EvsAuthUnknown
+	}
+	if self.config != nil {
+		return self.config(), evsservice.EvsAuthAllowed
 	}
 	return self.view, evsservice.EvsAuthAllowed
 }

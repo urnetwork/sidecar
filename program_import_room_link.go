@@ -45,11 +45,24 @@ type programImportAsk struct {
 	Args   json.RawMessage `json:"args,omitempty"`
 }
 
+// Whether the enclave that asks knows the codes that name a refusal's reason.
+func (self *programImportAsk) reasons() bool {
+	args := &programImportCheckArgs{}
+	return self.Method == programImportAskCheck && json.Unmarshal(self.Args, args) == nil && args.Reasons
+}
+
 // The owner's answer to the question of that id, or the code of its refusal.
 type programImportReply struct {
 	Id     uint64          `json:"id"`
 	Code   string          `json:"code,omitempty"`
 	Result json.RawMessage `json:"result,omitempty"`
+}
+
+// What a check says of the enclave that asks. A device of an older release reads none of it and answers a budget's refusal
+// as the month being spent; so does this one for an enclave that says nothing here.
+type programImportCheckArgs struct {
+	// Whether the enclave knows the codes that name a refusal's reason.
+	Reasons bool `json:"reasons,omitempty"`
 }
 
 // The branch a question is about, with the run that pushed it and its tip where the question has them.
@@ -225,7 +238,7 @@ func (self *ProgramImportRoom) checkPayment(ctx context.Context) error {
 	if host == nil {
 		return ErrProgramImportUnavailable
 	}
-	if err := host.ask(ctx, programImportAskCheck, struct{}{}, nil); err != nil {
+	if err := host.ask(ctx, programImportAskCheck, &programImportCheckArgs{Reasons: true}, nil); err != nil {
 		return err
 	}
 	// a turn begins, however short: the idle time starts anew once it is over
@@ -236,23 +249,27 @@ func (self *ProgramImportRoom) checkPayment(ctx context.Context) error {
 }
 
 // Binds the write scope to the owner's link for as long as the link stands.
-func (self *ProgramImportRoom) serveRuntime(ctx context.Context, link *programImportRoomLink, raw json.RawMessage, authorized func() bool) error {
+func (self *ProgramImportRoom) serveRuntime(ctx context.Context, link *programImportRoomLink, raw json.RawMessage, authorized func(ctx context.Context) bool) error {
 	args := &programImportRuntimeArgs{}
 	if err := programImportRoomDecode(raw, args); err != nil {
 		return err
 	}
-	if args.EntryId == (Id{}) || args.ProgramId == (Id{}) || args.NetworkId == (Id{}) || args.BillingAgentId == (Id{}) || !authorized() {
+	if args.EntryId == (Id{}) || args.ProgramId == (Id{}) || args.NetworkId == (Id{}) || args.BillingAgentId == (Id{}) || !authorized(ctx) {
 		return ErrProgramImportChanged
 	}
 	// before the link stands, since no turn starts without one
 	if err := self.args.Billing(args.BillingAgentId); err != nil {
 		return err
 	}
+	// asked before the room's state is held, since the answer may be waited for
+	if !authorized(ctx) {
+		return ErrProgramImportChanged
+	}
 	host := &programImportRoomHost{link: link, asks: map[uint64]chan *programImportReply{}}
 	previous, err := func() (*programImportRoomHost, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || self.phase != programImportRoomReady || self.start == nil || self.start.Name != args.Name || !authorized() {
+		if self.closed || self.phase != programImportRoomReady || self.start == nil || self.start.Name != args.Name {
 			return nil, ErrProgramImportChanged
 		}
 		previous := self.host
@@ -325,10 +342,11 @@ func (self *programImportRuntimeServer) serve(ctx context.Context) error {
 			defer self.withdraw(ask.Id)
 			reply := &programImportReply{Id: ask.Id}
 			result, err := self.answer(askCtx, ask)
+			if err == nil {
+				reply.Result, err = json.Marshal(result)
+			}
 			if err != nil {
-				reply.Code = programImportRoomCode(err)
-			} else if reply.Result, err = json.Marshal(result); err != nil {
-				reply.Code = programImportRoomCode(err)
+				reply.Code = programImportRoomCode(err, ask.reasons())
 			}
 			self.link.sendJson(programImportFrameReply, reply)
 		})

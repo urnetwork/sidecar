@@ -384,6 +384,9 @@ func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo
 		ref.Mode = protocol.EvsRefMode_EVS_REF_FILE
 		return ref, self.writeRef(ctx, ref)
 	}
+	if ref, err = self.restartPastImport(ctx, ref); err != nil {
+		return nil, err
+	}
 	if head.Version < ref.Version {
 		return nil, fmt.Errorf("%w: evs's head of ref %s is below the version this mount applied (a re-seed's lowering is not built)", ErrEvsHeadForked, refId)
 	}

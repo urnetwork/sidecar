@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -211,6 +212,73 @@ func TestHarnessDeadlineLaterItemSettlesOnce(t *testing.T) {
 		}
 		if item.copied.files.workspace.usable() == nil {
 			t.Errorf("kept %t: the item's copy is still there", kept)
+		}
+	}
+}
+
+// §49.6. The end of an item's child wakes a run that delivered before. Its item changes that delivery, so the reviewer
+// sees it before it is kept, against what the person asked and not the wake's words. One of the hold's two checks stays
+// for the wake's own answer, whatever the item came to, so a second item waits on its own branch.
+func TestHarnessDeadlineLaterItemOfAWakeIsReviewed(t *testing.T) {
+	const pass = `{"pass":true,"severity":"none","criteria":["Sorted?"],"reasons":[]}`
+	const fail = `{"pass":false,"severity":"major","criteria":["Sorted?"],"reasons":[{"criterion":"Sorted?","finding":"It lost a row.","evidence":"out.json"}]}`
+	for _, each := range []struct {
+		name, detail string
+		replies      []string
+	}{
+		{name: "passed", replies: []string{pass, pass}},
+		{name: "failed", detail: harnessLaterReviewFailed, replies: []string{fail, pass}},
+		{name: "malformed twice", detail: harnessLaterReviewNone, replies: []string{"yes", "yes", pass}},
+	} {
+		device := newTestLaterDevice(t, "Sort it", "Trim it")
+		ctx, agent := t.Context(), device.agent
+		if _, err := agent.workspace.WriteFile("out.json", []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+		agent.delivery.first = map[string]bool{"out.json": true}
+		selection, err := agent.harness.modelEntry(ctx, agent.currentModel())
+		if err != nil {
+			t.Fatal(err)
+		}
+		asked := []string{}
+		agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+			if len(each.replies) <= len(asked) {
+				t.Fatalf("%s: the reviewer was asked once more: %s", each.name, request.Messages[1].Text())
+			}
+			receive(&InferEvent{Kind: InferEventText, Text: each.replies[len(asked)]})
+			receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+			receive(&InferEvent{Kind: InferEventEnd})
+			asked = append(asked, request.Messages[1].Text())
+			return nil
+		}}
+		agent.reviewer.task.Task.Request = "The item ended."
+		// the wake before this one kept the person's words as this one does
+		before := &harnessDeliveryReviewer{agent: agent, judged: true, request: "Prepare the output"}
+		before.task.Task.Request = "Another item ended."
+		agent.followDelivery(before)
+
+		want := map[bool]string{true: "[]", false: "{}"}[each.detail == ""]
+		for i, item := range []struct{ name, text, detail string }{{"Sort it", "[]", each.detail}, {"Trim it", "[1]", harnessLaterReviewSpent}} {
+			later := device.item(t, item.name, "out.json", item.text)
+			later.done = true
+			agent.delivery.ended = append(agent.delivery.ended, later)
+			if err := agent.settleLaterItems(ctx); err != nil {
+				t.Fatal(err)
+			}
+			result, stage := agent.delivery.results[i], map[bool]string{true: "kept", false: "tried, not kept"}[item.detail == ""]
+			if result.Stage != stage || item.detail != "" && result.Detail != item.detail {
+				t.Fatalf("%s: %s came to %+v", each.name, item.name, result)
+			}
+			if data, _, err := agent.workspace.ReadFile("out.json", agent.workspace.CapByteCount()); err != nil || string(data) != want {
+				t.Fatalf("%s: after %s the run delivers %q, %v", each.name, item.name, data, err)
+			}
+		}
+		if len(asked) != len(each.replies)-1 || !strings.Contains(asked[0], `"request":"Prepare the output"`) || !strings.Contains(asked[0], `"name":"out.json","content":"[]"`) {
+			t.Fatalf("%s: the reviewer was shown %q", each.name, asked)
+		}
+		messages := []*HarnessPiMessage{}
+		if retry, end := agent.reviewer.delivery(ctx, "It is noted.", nil, &messages); retry || end != nil || !strings.Contains(asked[len(asked)-1], `"request":"The item ended."`) {
+			t.Fatalf("%s: the wake's own answer came to %t, %+v", each.name, retry, end)
 		}
 	}
 }

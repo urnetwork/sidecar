@@ -613,8 +613,8 @@ func (self *programImportOwner) checkImportPayment(ctx context.Context, receipt 
 	if err != nil {
 		return err
 	}
-	if !charges.admits(budget) {
-		return ErrProgramImportBudget
+	if err := charges.admits(budget); err != nil {
+		return err
 	}
 	return ctx.Err()
 }

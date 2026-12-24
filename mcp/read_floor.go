@@ -25,7 +25,7 @@ type mcpReadGateway interface {
 
 // Constant refusals name the rule and its fix without returning a tool argument or any protected result.
 var (
-	errMcpFloorUnknown = NewMcpError(McpCodeRefused, "model_refused: cannot verify the current model policy or session. Check your network and model settings, then reconnect the harness.", true)
+	errMcpFloorUnknown = NewMcpError(McpCodeRefused, "model_refused: cannot verify the current model policy or session yet. Try again in a moment. If this goes on, check your network and model settings, then reconnect the harness.", true)
 	errMcpFloorTeam    = NewMcpError(McpCodeRefused, "model_refused: Your team allows models in a TEE or on your device. Start it with ur claude, codex --profile ur or ur gateway run.", false)
 	errMcpFloorPerson  = NewMcpError(McpCodeRefused, "model_refused: TEE only is on. Start it with ur claude, codex --profile ur or ur gateway run, or turn TEE only off.", false)
 )

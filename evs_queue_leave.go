@@ -128,6 +128,15 @@ func (self *evsQueue) countGoingWithLock(store SidecarStore, left *evsQueueLeft)
 	return nil
 }
 
+// Counts a change that has ended, or that an import set aside (evs_imported_aside.go), as on its way no more. The caller
+// holds the queue's lock.
+func (self *evsQueue) goesNoMoreWithLock(queueId Id) {
+	if self.going[queueId] {
+		delete(self.going, queueId)
+		self.goingCount.Add(-1)
+	}
+}
+
 // Keeps left, the note, and counts what is on its way anew.
 func (self *evsQueue) writeLeft(store SidecarStore, left *evsQueueLeft) error {
 	err := func() error {
@@ -151,7 +160,7 @@ func (self *evsQueue) writeLeftWithLock(store SidecarStore, left *evsQueueLeft) 
 
 // Whether record waits for the store with genesis.
 func evsQueueWaitsFor(record *evsQueueRecord, genesis [sha256.Size]byte) bool {
-	return record.State == EvsQueueWaiting && record.Source != nil && record.Source.GenesisSha256 == genesis
+	return record.State == EvsQueueWaiting && record.Kept == nil && record.Source != nil && record.Source.GenesisSha256 == genesis
 }
 
 // Whether record is a change that goes onto the island: a file change of main or a git push of a branch, made for the

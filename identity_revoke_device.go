@@ -184,6 +184,8 @@ func (self *Sidecar) saveBridgeBlockAfter(ctx context.Context, entry *bridge.Aut
 		return
 	}
 	client := authority.client
+	// first, since the save's base would pass what the devices that are gone signed (sidecar_moved_again.go)
+	self.signMovedAgainAfter(ctx, client, entry)
 	writer := client.ConfirmedWriter()
 	if writer == nil {
 		return

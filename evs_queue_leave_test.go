@@ -159,6 +159,26 @@ func TestEvsQueueCountsWhatIsOnItsWayApartFromWhatStays(t *testing.T) {
 	counted("after one more restart", 0, 2)
 }
 
+// A change on its way onto the island that an import of an older export sets aside goes there no more: it is left over.
+func TestEvsQueueCountsAChangeAnImportSetAsideAsLeft(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	left := writer.holder.genesis
+	writer.holder.goAway()
+	writer.queue(t, "notes.txt", []byte("a line"), 1, nil)
+	client := writer.test.client
+	queue := client.writeQueue()
+	if err := queue.noteLeft(left, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
+		t.Fatal(err)
+	}
+	if _, waited, err := queue.asideOf(writer.world.repoId, NewId(), left[:]); err != nil || waited != 1 {
+		t.Fatalf("the import sets %d changes aside, %v", waited, err)
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	if client.fillQueueStatus(state); state.Queued != 0 || state.Left != 1 {
+		t.Errorf("the status counts %d on their way and %d left", state.Queued, state.Left)
+	}
+}
+
 // A repo that cannot be made or written yet keeps no other's changes back.
 func TestEvsQueueBringsTheOthersPastARepoThatCannotCome(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)

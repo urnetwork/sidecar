@@ -26,7 +26,7 @@ type ImportGateForTest struct {
 // A gate that lets hosts out by exits.
 func NewImportGateForTest(t *testing.T, exits *ProgramImportExits, hosts ...string) *ImportGateForTest {
 	t.Helper()
-	world := &importGateTestWorld{listeners: map[string]*importGateTestListener{}}
+	world := &importGateTestWorld{listeners: map[string]*importGateTestListener{}, pair: newImportGateTestHalves}
 	network := &ProgramImportNetwork{resolver: exits, check: importGateTestCheck(t), allowed: slices.Clone(hosts), lookups: map[string]*importLookup{}}
 	gate, err := openProgramImportGate(t.Context(), &programImportGateArgs{
 		Settings: DefaultProgramImportGateSettings(), ResolverAddress: DefaultEnclaveContainerSettings().SetupResolverAddress,
@@ -45,7 +45,7 @@ func (self *ImportGateForTest) Ask(t *testing.T, host string) (dnsmessage.RCode,
 	return self.world.ask(t, dnsmessage.TypeA, host)
 }
 
-// Connects from inside the container.
+// Connects from inside the container. The connection can end its sending alone (CloseWrite), as a socket there can.
 func (self *ImportGateForTest) Connect(address netip.Addr) (net.Conn, error) {
 	return self.world.connect(netip.AddrPortFrom(address, serviceEgressHttpsPort).String())
 }

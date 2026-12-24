@@ -111,6 +111,12 @@ type SidecarStorageState struct {
 	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
 	Restored       string
 	RestoredExport time.Time
+	// When the newest export was taken that brought a repo of the store in use back to an older history than this device
+	// had read, the zero time for none; with it how many files' later versions and undelivered changes this device keeps
+	// aside, which Left counts too, and how many it knew of and does not hold (evs_imported_aside.go).
+	ImportExport time.Time
+	ImportKept   int
+	ImportUnkept int
 }
 
 // What the store an export brought back waits for, on every leg.
@@ -385,7 +391,8 @@ func (self *Sidecar) StorageChanged() {
 }
 
 // A storage job ended: raises the state whatever was raised before it. The record says how a job ended a moment before the
-// job is over, so whoever read the listing between the two waits for this, and no field of the state moves any more.
+// job is over, so whoever read the listing between the two waits for this, and no field of the state moves any more. The
+// moves of a job on the holder of a store that this device follows are raised so too (storage_follow.go).
 func (self *Sidecar) storageJobEnded() {
 	state := self.StorageStatus()
 	func() {

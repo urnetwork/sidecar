@@ -758,7 +758,7 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 			return false, fmt.Errorf("%w: a decision for %d uses on a request for %d", ErrApprovalRefused, decision.Decision.GetUses(), requestUses)
 		}
 		for _, keptSigned := range state.Decisions {
-			if kept, err := ParseStoredApprovalDecision(keptSigned); err == nil && bytes.Equal(kept.Bytes, decision.Bytes) {
+			if kept, err := ParseStoredApprovalDecision(keptSigned); err == nil && approvalSameDecision(kept, decision) {
 				return false, nil
 			}
 		}

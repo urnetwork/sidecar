@@ -200,7 +200,10 @@ type evsQueueRecord struct {
 	HolderId *Id               `json:"holder_id,omitempty"`
 	Holder   string            `json:"holder,omitempty"`
 	Source   *evsCacheStoreRef `json:"source,omitempty"`
-	MadeMs   int64             `json:"made_ms"`
+	// a version an import took from the store in use, set aside for the person and delivered nowhere
+	// (evs_imported_aside.go)
+	Kept   *evsQueueAside `json:"kept,omitempty"`
+	MadeMs int64          `json:"made_ms"`
 	// written before its content and cleared after it (the file header's record row)
 	Filling bool `json:"filling,omitempty"`
 	// a join's writes, named before their content is kept and cleared as they are applied, and the contents the join
@@ -233,6 +236,20 @@ type evsQueuedRecordPlan struct {
 	Rebuild  *Id                 `json:"rebuild,omitempty"`
 	Recount  bool                `json:"recount,omitempty"`
 	Commit   *RecordStreamCommit `json:"commit,omitempty"`
+}
+
+// What a queued change that an import set aside carries (evs_imported_aside.go).
+type evsQueueAside struct {
+	// the import's migration, and the ref version its content had committed at in the old store, 0 for a change that
+	// waited for that store
+	MigrationId   Id     `json:"migration_id"`
+	CommitVersion uint64 `json:"commit_version,omitempty"`
+}
+
+// Whether the record is a version that committed once and an import took: no delivery picks it, whatever store is in use,
+// and no write of its path waits behind it.
+func (self *evsQueueRecord) setAside() bool {
+	return self.Kept != nil && self.Kept.CommitVersion != 0
 }
 
 // One path's write of a file change, and its base.
@@ -367,6 +384,8 @@ type evsQueue struct {
 	// those of them on their way onto this device's own island (evs_queue_leave.go), by queue id, and how many
 	going      map[Id]bool
 	goingCount atomic.Int64
+	// the changes among them an import set aside
+	keptCount atomic.Int64
 	// the repo a left store's changes are being brought over of, nil for none (evs_queue_leave.go)
 	leftWait atomic.Pointer[evsQueueLeftWait]
 
@@ -571,7 +590,7 @@ func (self *evsQueue) loadWithLock() error {
 	if err != nil {
 		return err
 	}
-	waiting := int64(0)
+	waiting, kept := int64(0), int64(0)
 	pendingBySource := map[[sha256.Size]byte]int{}
 	recordSeqs := map[Id]uint64{}
 	lastSeq := uint64(0)
@@ -616,7 +635,7 @@ func (self *evsQueue) loadWithLock() error {
 			reindex = true
 			continue
 		}
-		if record.Source != nil {
+		if record.Source != nil && !record.setAside() {
 			pendingBySource[record.Source.GenesisSha256] += 1
 		}
 		if record.Kind == EvsQueueKindRecord {
@@ -628,12 +647,15 @@ func (self *evsQueue) loadWithLock() error {
 		if !self.foreground[record.QueueId] {
 			waiting += 1
 		}
+		if record.Kept != nil {
+			kept += 1
+		}
 		for _, write := range record.Writes {
 			if write.After != nil {
 				requiredOutcomes[*write.After] = struct{}{}
 			}
 		}
-		if record.HolderId != nil {
+		if record.HolderId != nil && record.Kept == nil {
 			holderId, holder = record.HolderId, record.Holder
 		}
 		if err := self.indexWithLock(store, record); err != nil {
@@ -669,6 +691,7 @@ func (self *evsQueue) loadWithLock() error {
 		self.pendingBySource = pendingBySource
 		self.recordSeqs = recordSeqs
 		self.waitingCount.Store(waiting)
+		self.keptCount.Store(kept)
 		self.loaded = true
 		self.loadedOnce.Store(true)
 		return nil
@@ -718,6 +741,7 @@ func (self *evsQueue) loadWithLock() error {
 	self.pendingBySource = pendingBySource
 	self.recordSeqs = recordSeqs
 	self.waitingCount.Store(waiting)
+	self.keptCount.Store(kept)
 	self.loaded = true
 	left, err := evsCacheReadJson[evsQueueLeft](store, evsQueueLeftName)
 	if err == nil {
@@ -877,6 +901,9 @@ func (self *evsQueue) writePathNote(store SidecarStore, name string, note *evsQu
 
 // Names a waiting record in its paths' and effect key's indexes, where it is the newest of each.
 func (self *evsQueue) indexWithLock(store SidecarStore, record *evsQueueRecord) error {
+	if record.setAside() {
+		return nil
+	}
 	for _, write := range record.Writes {
 		name := self.pathName(record.Source, record.RepoId, record.RefName, write.Path)
 		note, err := self.pathNote(store, name)
@@ -1118,8 +1145,11 @@ func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord
 		self.loaded = false
 		self.client.log.Warningf("[evs]the write queue's index of change %s: %v", record.QueueId, err)
 	}
-	if record.Source != nil {
+	if record.Source != nil && !record.setAside() {
 		self.pendingBySource[record.Source.GenesisSha256] += 1
+	}
+	if record.Kept != nil {
+		self.keptCount.Add(1)
 	}
 	if record.Kind == EvsQueueKindRecord {
 		self.recordSeqs[record.QueueId] = record.Seq
@@ -1448,7 +1478,7 @@ func (self *evsQueue) pickRemoval(source *evsCacheStoreRef) (*evsQueueRecord, er
 		if err != nil {
 			return nil, err
 		}
-		if record.Source == nil || !record.Source.sameStore(*source) {
+		if record.setAside() || record.Source == nil || !record.Source.sameStore(*source) {
 			continue
 		}
 		free := record.Kind == EvsQueueKindFile && !record.Filling && !self.foreground[record.QueueId] && !repos[record.RepoId]
@@ -1516,7 +1546,7 @@ func (self *evsQueue) oldestWithLock(source *evsCacheStoreRef) (*evsQueueRecord,
 		if err != nil {
 			return nil, err
 		}
-		if source != nil && (record.Source == nil || !record.Source.sameStore(*source)) {
+		if record.setAside() || source != nil && (record.Source == nil || !record.Source.sameStore(*source)) {
 			continue
 		}
 		if self.foreground[record.QueueId] {
@@ -1566,17 +1596,17 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 		delete(self.recordSeqs, record.QueueId)
 		if !foreground {
 			self.waitingCount.Add(-1)
+			if record.Kept != nil {
+				self.keptCount.Add(-1)
+			}
 		}
-		if record.Source != nil {
+		if record.Source != nil && !record.setAside() {
 			self.pendingBySource[record.Source.GenesisSha256] -= 1
 			if self.pendingBySource[record.Source.GenesisSha256] == 0 {
 				delete(self.pendingBySource, record.Source.GenesisSha256)
 			}
 		}
-		if self.going[record.QueueId] {
-			delete(self.going, record.QueueId)
-			self.goingCount.Add(-1)
-		}
+		self.goesNoMoreWithLock(record.QueueId)
 		switch record.State {
 		case EvsQueueConflict:
 			self.conflicts += 1
@@ -1738,7 +1768,7 @@ func (self *EvsClient) QueueStatus() (*EvsQueueStatus, error) {
 		if err := queue.loadWithLock(); err != nil {
 			return err
 		}
-		status.Count = int(queue.waitingCount.Load())
+		status.Count = int(queue.waitingCount.Load() - queue.keptCount.Load())
 		status.Conflicts, status.Refused = queue.conflicts, queue.refused
 		if queue.holderId != nil {
 			holderId := *queue.holderId
@@ -1815,7 +1845,10 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 		}
 		return
 	}
-	state.Queued += waiting
+	// a version or change an import set aside waits for no holder (evs_imported_aside.go)
+	kept := min(waiting, int(queue.keptCount.Load()))
+	state.Queued += waiting - kept
+	state.Left += kept
 }
 
 // The changes waiting, for a test and `ur storage status`.
