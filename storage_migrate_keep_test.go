@@ -84,7 +84,7 @@ func TestStoreRemovalArrivesAsTheNetworksStore(t *testing.T) {
 func TestStoreRemovalsLastStepIsTriedAgainOrGivenUp(t *testing.T) {
 	steps := &storageRemovalTestSteps{keepErr: errors.New("the disk is full")}
 	migration := newStorageRemovalTest(testConfigId("laptop"), testConfigId("nas"))
-	run := &storageMigrationRun{engine: &StorageMigrationEngine{args: &StorageMigrationEngineArgs{Removal: steps}}, migration: migration}
+	run := &storageMigrationRun{engine: &StorageMigrationEngine{args: &StorageMigrationEngineArgs{Removal: &StorageMigrationRemoval{Name: steps.Name, Keep: steps.Keep}}}, migration: migration}
 	if err := run.keepRemoval(t.Context()); !errors.Is(err, errStorageMigrateRetryPending) || !migration.removesStore() {
 		t.Fatalf("a failure left %+v, %v", migration, err)
 	}
