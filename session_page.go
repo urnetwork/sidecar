@@ -101,6 +101,9 @@ type SessionPage struct {
 	OtherWriterCount int `json:"other_writers,omitempty"`
 	// Bodies this read fetched from evs.
 	FetchedCount int `json:"fetched,omitempty"`
+	// Of TotalCount, the nodes whose writer's right this device could not judge (record_unchecked.go): shown, and named
+	// so once for the run.
+	UncheckedCount int `json:"unchecked,omitempty"`
 }
 
 // The other run a run continues, and the node it goes on from.
@@ -176,8 +179,9 @@ type SessionPartRange struct {
 
 // The names of the daemon's two methods over these reads (session_page_daemon.go), here so that every build of the sdk has them.
 const (
-	HarnessDaemonMethodSessionPage = "harness.session_page"
-	HarnessDaemonMethodSessionPart = "harness.session_part"
+	HarnessDaemonMethodSessionPage    = "harness.session_page"
+	HarnessDaemonMethodSessionPart    = "harness.session_part"
+	HarnessDaemonMethodStopAskingAway = "harness.stop_asking_away"
 )
 
 // harness.session_page's params: the network, and what to read.
@@ -190,6 +194,12 @@ type HarnessSessionPageParams struct {
 type HarnessSessionPartParams struct {
 	Network string `json:"network,omitempty"`
 	SessionPartArgs
+}
+
+// harness.stop_asking_away's params.
+type HarnessStopAskingAwayParams struct {
+	Network string `json:"network,omitempty"`
+	Agent   string `json:"agent"`
 }
 
 // A run's session entries as the record's reader holds them, by writer in seq order, kept as entries come so that a
@@ -209,11 +219,12 @@ type sessionRunIndexes struct {
 // The run's index with the log's newest entries taken in, nil where the log holds none of the run.
 func (self *recordReadLog) sessionRunWithLock(runId Id) *sessionRunIndex {
 	indexes, _ := self.sessionRuns.(*sessionRunIndexes)
-	if indexes == nil || len(self.ordered) < indexes.count {
+	entries := self.shownWithLock()
+	if indexes == nil || len(entries) < indexes.count {
 		indexes = &sessionRunIndexes{runs: map[Id]*sessionRunIndex{}}
 		self.sessionRuns = indexes
 	}
-	for _, entry := range self.ordered[indexes.count:] {
+	for _, entry := range entries[indexes.count:] {
 		kind := entry.Kind()
 		if kind != RecordKindSessionEntry && kind != RecordKindSessionBlob && kind != RecordKindModelCall {
 			continue
@@ -243,7 +254,7 @@ func (self *recordReadLog) sessionRunWithLock(runId Id) *sessionRunIndex {
 			run.writerNodes[writerId] = slices.Insert(nodes, at, entry)
 		}
 	}
-	indexes.count = len(self.ordered)
+	indexes.count = len(entries)
 	return indexes.runs[runId]
 }
 
@@ -898,7 +909,7 @@ func (self *sessionPageRead) resolve(ctx context.Context, ref *sessionPageRef) e
 		// pushed since it was listed: the copy took it before the queue let it go
 		return self.fromCopy(ctx, ref)
 	}
-	if entry.State.KeyGone() || entry.BodyInvalid {
+	if entry.State.TextGone() || entry.BodyInvalid {
 		return nil
 	}
 	if entry.BodySource() != nil {
@@ -1178,7 +1189,7 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
 		for _, ref := range checks {
-			if ref.held != nil && ref.held.State.KeyGone() {
+			if ref.held != nil && ref.held.State.TextGone() {
 				ref.entry.State = ref.held.State
 				clear(ref.entry.Body)
 				ref.entry.Body = nil
@@ -1188,6 +1199,11 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 			for writerId, nodes := range run.writerNodes {
 				if writerId == self.writerId {
 					page.TotalCount = len(nodes)
+					for _, entry := range nodes {
+						if entry.Right == RecordEntryRightUnchecked {
+							page.UncheckedCount += 1
+						}
+					}
 				} else {
 					page.OtherWriterCount += len(nodes)
 				}
@@ -1412,7 +1428,7 @@ func (self *SessionReader) Part(ctx context.Context, args *SessionPartArgs) (*Se
 	}
 	node := page.Nodes[0]
 	switch {
-	case node.State.KeyGone():
+	case node.State.TextGone():
 		return nil, ErrSessionPartGone
 	case refs[0].away:
 		return nil, ErrSessionPartAway
@@ -1520,7 +1536,7 @@ func (self *sessionPageRead) piece(ctx context.Context, blobEntryId Id, offset i
 		}
 		return nil, ""
 	}()
-	if state.KeyGone() {
+	if state.TextGone() {
 		return nil, nil, ErrSessionPartGone
 	}
 	if blob, content, err := localCopy.blobRange(self.logId, self.runId, blobEntryId, offset, count); blob != nil || err != nil {

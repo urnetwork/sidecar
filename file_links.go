@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -192,7 +191,7 @@ func fileToolKind(tool string) uint32 {
 
 // Match whole non-space tokens, retaining byte offsets into the original
 // string even when multibyte text precedes the mention.
-var fileMentionPattern = regexp.MustCompile("[^[:space:]\"'\x60()<>\\[\\]{},;!?]+")
+var fileMentionPattern = &lazyRegexp{expression: "[^[:space:]\"'\x60()<>\\[\\]{},;!?]+"}
 
 // Resolve only against the immutable in-reach spellings. Do not follow
 // relative traversal, accept absolute names or link ambiguous bare words.

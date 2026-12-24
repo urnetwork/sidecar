@@ -2,8 +2,9 @@
 
 // The device's store under the worktrees that borrow it, on evsgit's world and read back by stock git (DESIGN-COMPUTE
 // §52.2; CO-181, D-JJ-1, R-JJ-1, R-JJ-6): what many agents of one repo cost a device (JJ-1, JJ-10, JJ-11), that
-// a branch forced over on another device takes nothing a worktree stands on (JJ-3), and that a worktree from before
-// the store gives it its history at its next command that writes (JJ-12).
+// a branch forced over on another device takes nothing a worktree stands on (JJ-3), that a worktree from before
+// the store gives it its history at its next command that writes (JJ-12), and that a store that was lost has each
+// branch's history again after that branch's next fetch.
 
 package sidecar_test
 
@@ -21,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -579,4 +581,252 @@ func gitWorldRealPath(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return real
+}
+
+// A worktree's file system on a disk with room for a number of writes more, a file made being one of them.
+type gitFullDiskFileSystem struct {
+	sidecar.GitFileSystem
+	writeCount int
+}
+
+// The full disk's answer once the room is used up, naming the path as a system does.
+func (self *gitFullDiskFileSystem) take(name string) error {
+	if self.writeCount == 0 {
+		return &fs.PathError{Op: "write", Path: "/a/path/of/this/host/" + name, Err: syscall.ENOSPC}
+	}
+	self.writeCount -= 1
+	return nil
+}
+
+// See sidecar.GitFileSystem.
+func (self *gitFullDiskFileSystem) Create(name string, perm fs.FileMode, exclusive bool) (sidecar.GitFile, error) {
+	if err := self.take(name); err != nil {
+		return nil, err
+	}
+	file, err := self.GitFileSystem.Create(name, perm, exclusive)
+	if err != nil {
+		return nil, err
+	}
+	return &gitFullDiskFile{GitFile: file, disk: self, name: name}, nil
+}
+
+// A file of a gitFullDiskFileSystem.
+type gitFullDiskFile struct {
+	sidecar.GitFile
+	disk *gitFullDiskFileSystem
+	name string
+}
+
+// See io.Writer.
+func (self *gitFullDiskFile) Write(p []byte) (int, error) {
+	if err := self.disk.take(self.name); err != nil {
+		return 0, err
+	}
+	return self.GitFile.Write(p)
+}
+
+// A clone or a fetch a full disk stops at any of its worktree's writes says so in one sentence that names no path. A
+// clone leaves its directory empty. A fetch says that nothing was added only while no branch of origin's has moved, and
+// the same command stands whole once there is room.
+func TestFullDiskIsSaidPlainly(t *testing.T) {
+	const fullDisk = "fatal: the disk is full: nothing was added; free some space and run the command again\n"
+	world, writer, bundled := newGitWorld(t)
+	dir := writer.Clone()
+	push := func(content string) {
+		t.Helper()
+		for _, branch := range []string{"main", "other"} {
+			writer.Commit(dir, content+" for "+branch, map[string]*string{branch + ".txt": evsgit.Text(content + "\n")})
+			if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/"+branch); !ok {
+				t.Fatalf("the push: %s", out)
+			}
+		}
+	}
+	push("one")
+
+	stoppedCount := 0
+	for writeCount := 0; ; writeCount += 1 + writeCount/8 {
+		run := newGitStoreRun(t, bundled)
+		run.fileSystem = &gitFullDiskFileSystem{GitFileSystem: run.fileSystem, writeCount: writeCount}
+		result := run.try("clone", gitWorldUrl(world))
+		if result.ExitCode == 0 {
+			break
+		}
+		stoppedCount += 1
+		if result.ExitCode != 128 || !strings.HasSuffix(result.Stderr, "...\n"+fullDisk) {
+			t.Fatalf("a clone with room for %d writes: %d: %s", writeCount, result.ExitCode, result.Stderr)
+		}
+		if entries, err := os.ReadDir(run.dir); err != nil || len(entries) != 0 {
+			t.Fatalf("a clone with room for %d writes left %v: %v", writeCount, entries, err)
+		}
+	}
+	cloneCount := stoppedCount
+	if cloneCount < 10 {
+		t.Fatalf("%d clones stopped, too few to say anything", cloneCount)
+	}
+
+	fetching := newGitStoreRun(t, bundled)
+	fetching.run("clone", gitWorldUrl(world))
+	fetching.run("fetch", "origin", "main", "other")
+	disk := &gitFullDiskFileSystem{GitFileSystem: fetching.fileSystem}
+	fetching.fileSystem = disk
+	tips := func() string {
+		t.Helper()
+		return gitStock(t, fetching.dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/origin")
+	}
+	stoppedCount, partCount := 0, 0
+	for round := 0; ; round += 1 {
+		push(fmt.Sprintf("round %d", round))
+		before := tips()
+		disk.writeCount = round
+		result := fetching.try("fetch", "origin", "main", "other")
+		disk.writeCount = 1 << 20
+		if result.ExitCode == 0 {
+			break
+		}
+		stoppedCount += 1
+		moved := tips() != before
+		if moved {
+			partCount += 1
+		}
+		if result.ExitCode != 128 || moved == (result.Stderr == fullDisk) {
+			t.Fatalf("a fetch with room for %d writes, a branch moved %t: %d: %s", round, moved, result.ExitCode, result.Stderr)
+		}
+		fetching.run("fetch", "origin", "main", "other")
+		for _, branch := range []string{"main", "other"} {
+			want := strings.TrimSpace(writer.MustGit(dir, "rev-parse", "refs/remotes/origin/"+branch))
+			if got := strings.TrimSpace(gitStock(t, fetching.dir, "rev-parse", "refs/remotes/origin/"+branch)); got != want {
+				t.Fatalf("origin/%s reads %s after round %d, and %s was pushed", branch, got, round, want)
+			}
+		}
+	}
+	if stoppedCount < 4 || partCount == 0 {
+		t.Fatalf("%d fetches stopped, %d with a branch moved, too few to say anything", stoppedCount, partCount)
+	}
+	gitStock(t, fetching.dir, "fsck", "--full", "--strict", "--no-dangling")
+
+	// a push stands where only the move of its history to the store meets the full disk, which one line says
+	const notMoved = "warning: this worktree's history was not moved to the device's store: "
+	warnedCount := 0
+	fetching.run("merge", "origin/main")
+	for writeCount := 0; ; writeCount += 1 {
+		fetching.write("mine.txt", fmt.Sprintf("mine %d\n", writeCount))
+		fetching.run("add", "mine.txt")
+		fetching.run("commit", "-m", "mine")
+		disk.writeCount = writeCount
+		result := fetching.try("push")
+		disk.writeCount = 1 << 20
+		warned := strings.Contains(result.Stderr, notMoved)
+		if result.ExitCode == 0 && !warned {
+			break
+		}
+		if warned {
+			warnedCount += 1
+			if result.ExitCode != 0 || !strings.HasSuffix(result.Stderr, notMoved+"the disk is full\n") {
+				t.Fatalf("a push with room for %d writes: %d: %s", writeCount, result.ExitCode, result.Stderr)
+			}
+		}
+		fetching.run("push")
+	}
+	if warnedCount == 0 {
+		t.Fatal("no push met the full disk after it stood")
+	}
+	gitStock(t, fetching.dir, "fsck", "--full", "--strict", "--no-dangling")
+	t.Logf("%d clones and %d fetches stopped, %d with a branch moved, %d pushes warned", cloneCount, stoppedCount, partCount, warnedCount)
+}
+
+// Whether stock git reads everything rev reaches in the worktree.
+func gitStockWhole(t *testing.T, dir string, rev string) bool {
+	t.Helper()
+	command := exec.Command("git", "rev-list", "--objects", "--quiet", rev)
+	command.Dir = dir
+	command.Env = []string{"HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "LC_ALL=C", "PATH=" + os.Getenv("PATH")}
+	out, err := command.CombinedOutput()
+	if err != nil {
+		t.Logf("git rev-list --objects %s: %v: %s", rev, err, bytes.TrimSpace(out))
+	}
+	return err == nil
+}
+
+// A store that was lost and made anew lacks what its worktrees fetched before. Each branch's history comes back with
+// the next fetch of that branch, whatever ran in between: a command that fetches nothing, a fetch that failed after it
+// had taken the store, or a fetch of another branch. Until it does, the store's upkeep goes on, and keeps what the
+// worktree has.
+func TestStoreMadeAnewIsFilledByEachBranchsNextFetch(t *testing.T) {
+	clock := sidecartest.NewFakeClock(time.Now())
+	pruneAge := time.Duration(0)
+	world, writer, bundled := newGitStoreWorld(t, func(settings *sidecar.GitSettings) {
+		settings.Clock = clock
+		settings.StoreLoosePackCount = 4
+		pruneAge = settings.StorePruneAge + settings.StorePruneInterval
+	})
+	dir := writer.Clone()
+	push := func(branch string, count int) {
+		t.Helper()
+		for at := range count {
+			name := fmt.Sprintf("%s-%d.txt", branch, at)
+			writer.Commit(dir, name, map[string]*string{name: evsgit.Text(name + "\n")})
+		}
+		if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/"+branch); !ok {
+			t.Fatalf("the push: %s", out)
+		}
+	}
+	push("main", 3)
+	push("side", 2)
+	upkeep := func(t *testing.T, when string) {
+		t.Helper()
+		// the first look marks a new store, the second is past every age
+		for range 2 {
+			if err := bundled.Client.UpkeepGitStores(t.Context()); err != nil {
+				t.Errorf("the upkeep %s: %v", when, err)
+			}
+			clock.Advance(pruneAge)
+		}
+	}
+	for _, test := range []struct {
+		name string
+		// What the worktree runs between the loss and its fetch of main.
+		between func(t *testing.T, run *gitStoreRun)
+	}{
+		{"straight away", func(t *testing.T, run *gitStoreRun) {}},
+		{"after a command that fetches nothing", func(t *testing.T, run *gitStoreRun) {
+			run.write("mine.txt", "not pushed\n")
+			run.run("add", "mine.txt")
+		}},
+		{"after a fetch that failed", func(t *testing.T, run *gitStoreRun) {
+			run.taintErr = errors.New("the run's taint could not be kept")
+			if result := run.try("fetch"); result.ExitCode == 0 {
+				t.Fatal("a fetch whose taint was not kept succeeded")
+			}
+			run.taintErr = nil
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			run := newGitStoreRun(t, bundled)
+			run.run("clone", gitWorldUrl(world))
+			run.run("fetch", "origin", "side")
+			if err := os.RemoveAll(run.store()); err != nil {
+				t.Fatal(err)
+			}
+			test.between(t, run)
+			upkeep(t, "before the fetch")
+			run.run("fetch", "origin", "main")
+			if !gitStockWhole(t, run.dir, "HEAD") || !gitStockWhole(t, run.dir, "refs/remotes/origin/main") {
+				t.Error("the branch that was fetched is not whole")
+			}
+			run.run("log", "--oneline")
+			upkeep(t, "between the two branches' fetches")
+			run.run("fetch", "origin", "side")
+			if !gitStockWhole(t, run.dir, "refs/remotes/origin/side") {
+				t.Fatal("the branch that was fetched second is not whole")
+			}
+			gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling")
+			run.run("commit", "--allow-empty", "-m", "on whole history")
+			run.run("switch", "side")
+			upkeep(t, "after both")
+			gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling")
+			if err := os.RemoveAll(run.dir); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }

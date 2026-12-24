@@ -52,6 +52,11 @@ type Sidecar struct {
 	// Raised for each change the run loop must look at that the instance's state does not show: an
 	// enrollment, a generation's end, a component added or removed, a close.
 	wakes *MonitorValue[uint64]
+	// Raised when this device asks to be let in, for the generation that sends the join again
+	// (identity_member_invite.go).
+	memberAsks *MonitorValue[uint64]
+	// Holds one while a join is read, sent and kept, so the page's look and the generation send none twice.
+	memberAskTurn chan struct{}
 	// What the run loop's last pass acted on (WaitSettled).
 	passes *MonitorValue[sidecarPass]
 	// The number of the generation running, 0 when none: what a caller waits on for a generation to have
@@ -80,6 +85,8 @@ type Sidecar struct {
 	authorities sidecarAuthorities
 	// KEYS-M4-01's group view, which §7.10's stale revocations read (identity_act_stale.go).
 	staleGroupViews sidecarStaleGroupViews
+	// The invites' proofs this device verified for the devices it is admitting (identity_first_device.go).
+	memberJoins sidecarMemberJoins
 	// §5.6's alarm watcher on that state's entries (identity_alarms.go).
 	alarms sidecarAlarms
 	// What api answered of the names of the devices that wait to be let in, by sidecar id (identity_admission_claims.go).
@@ -273,7 +280,10 @@ type SidecarAction struct {
 	// An act of the run that may already have been done, and that this one may repeat; set by the run, nil for none. Only a person who
 	// is told of it decides (approval_earlier_act.go).
 	earlier *ApprovalEarlierAct
-	Kind    SidecarActionKind
+	// Only a person decides, though nothing may already have been done (harness_act_mark.go): no standing grant, schedule or automatic
+	// decision counts.
+	asksPerson bool
+	Kind       SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.
@@ -838,6 +848,9 @@ type SidecarErasure struct {
 	ObjectsLeft int64
 	// Their closure bytes.
 	BytesLeft int64
+	// The last try that couldn't read a path's oldest versions: what it came to is destroyed, and a part is left no
+	// erasure can name until evs shows it. Zero where the last try read every path down to its first version.
+	Unreached time.Time
 	// The last 429's retry_after_ms. Zero when none waits.
 	NextTry time.Time
 	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit.
@@ -942,8 +955,11 @@ type MemberDevice struct {
 	// live, pending (suspended while its revocation awaits cosigns), parked, stale (§10.9 removed its
 	// leaf as stale from every group this device is a leaf of that seated it, at least one) or
 	// revoked.
-	State      string
-	AdmittedAt time.Time
+	State string
+	// Why a revoked one was: lost, removed, compromise, unpaired or reaped. Empty for one that stands, and where the
+	// log doesn't say.
+	RevokeReason string
+	AdmittedAt   time.Time
 	// Its newest leaf change in a group this device is a leaf of. Zero: none seen.
 	LastChange time.Time
 }
@@ -1014,3 +1030,15 @@ type HarnessSaveStep struct {
 	// The provider whose disclosure the save accepts for later runs, by its name in the disclosure's id. Empty for none.
 	Accepts string
 }
+
+// A migration's state (§18's SidecarMigration.state).
+type SidecarMigrationState string
+
+const (
+	SidecarMigrationPending SidecarMigrationState = "pending"
+	SidecarMigrationClashed SidecarMigrationState = "clash"
+	SidecarMigrationRunning SidecarMigrationState = "running"
+	SidecarMigrationPaused  SidecarMigrationState = "paused"
+	SidecarMigrationDone    SidecarMigrationState = "done"
+	SidecarMigrationFailed  SidecarMigrationState = "failed"
+)

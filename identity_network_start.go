@@ -88,22 +88,8 @@ func (self *Sidecar) StartNetwork(ctx context.Context, origin SidecarActOrigin, 
 	if mint == nil {
 		return ErrSidecarApiArgs
 	}
-	networkId := self.enrolledNetworkId()
-	if self.instance == nil || networkId == nil {
-		return ErrSidecarNoIdentity
-	}
-	if self.instance.memoryOnly() {
-		return ErrSidecarEnrollEphemeral
-	}
-	mode, open := self.NetworkStartStore()
-	if !sidecarBootstraps || !open {
-		return ErrSidecarNetworkStartStore
-	}
-	island := mode == StorageModeIsland
-	switch _, err := self.Anchor(); {
-	case err == nil:
-		return ErrSidecarNetworkStarted
-	case !errors.Is(err, ErrSidecarStoreAbsent):
+	networkId, island, err := self.networkStartOpen()
+	if err != nil {
 		return err
 	}
 	// before the client that goes on by it. Without that client it says nothing (networkStartAsk)
@@ -115,7 +101,7 @@ func (self *Sidecar) StartNetwork(ctx context.Context, origin SidecarActOrigin, 
 		ask = sidecarNetworkStartReturns
 	}
 	self.networkStartRefusal.Store(false)
-	if err := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace).Put(sidecarNetworkStartName, []byte{ask}); err != nil {
+	if err := self.instance.secrets(networkId, sidecarCoreSecretsNamespace).Put(sidecarNetworkStartName, []byte{ask}); err != nil {
 		return err
 	}
 	if self.Paired() && !island {
@@ -129,6 +115,28 @@ func (self *Sidecar) StartNetwork(ctx context.Context, origin SidecarActOrigin, 
 	self.tellNetworkStart()
 	self.AskNetworkLog()
 	return nil
+}
+
+// Why this device can't be asked to start its network now, nil where it can, and whether the store is its own.
+func (self *Sidecar) networkStartOpen() (networkId Id, island bool, err error) {
+	enrolled := self.enrolledNetworkId()
+	if self.instance == nil || enrolled == nil {
+		return Id{}, false, ErrSidecarNoIdentity
+	}
+	if self.instance.memoryOnly() {
+		return Id{}, false, ErrSidecarEnrollEphemeral
+	}
+	mode, open := self.NetworkStartStore()
+	if !sidecarBootstraps || !open {
+		return Id{}, false, ErrSidecarNetworkStartStore
+	}
+	switch _, err := self.Anchor(); {
+	case err == nil:
+		return Id{}, false, ErrSidecarNetworkStarted
+	case !errors.Is(err, ErrSidecarStoreAbsent):
+		return Id{}, false, err
+	}
+	return *enrolled, mode == StorageModeIsland, nil
 }
 
 // Where this device would start the network, "" while the network's plan isn't known, and whether that store takes its log

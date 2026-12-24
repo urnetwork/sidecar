@@ -51,6 +51,11 @@ func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (
 	return versions, nil, nil
 }
 
+// See threadVersionLog.
+func (self *threadTestLog) writerId() Id {
+	return self.writer
+}
+
 // Round-trip the wire body before assigning this version a fresh entry id.
 func (self *threadTestLog) append(ctx context.Context, thread *Thread, replaces *Id, source RecordSource) (Id, Id, error) {
 	encoded, err := proto.Marshal(threadBodyOf(thread, replaces))

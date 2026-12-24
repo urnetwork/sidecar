@@ -76,7 +76,7 @@ func TestUrSupportLogsAnswersAFollowUpsBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	daemon := &sidecar.Daemon{}
+	daemon := newTestUrHostingDaemon(t)
 	if err := daemon.AddSidecar(network, device.Sidecar()); err != nil {
 		t.Fatal(err)
 	}

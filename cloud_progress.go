@@ -2,7 +2,8 @@
 
 // An app's create and progress reads (QD-1858, QD-2013). The vault keeps the last completed step. The wizard
 // keeps only whether a run is still working or why it stopped. On a restart a confirmed resume reads the vault
-// again. Device inventory comes solely from the credentials in this network's keychain (QD-1859).
+// again. Device inventory comes solely from the credentials in this network's keychain (QD-1859), and beside it stand the
+// servers whose only record a removed device wrote.
 
 package sidecar
 
@@ -134,6 +135,9 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 	if err != nil {
 		return status, err
 	}
+	if read.Record == nil && read.Claim != nil {
+		return self.claimStatus(stackId, read.Claim), nil
+	}
 	if read.Record == nil {
 		if listing {
 			return &CloudStackStatus{StackId: stackId, Deleted: true}, nil
@@ -154,7 +158,8 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 	return status, err
 }
 
-// The credential inventory, including a deleted record and a failed VM read under their own ids.
+// The credential inventory, including a deleted record and a failed VM read under their own ids, and after it the
+// member's stacks that only a device names which counts no longer (cloud_claim.go).
 func (self *CloudWizard) Stacks(ctx context.Context) ([]*CloudStackStatus, error) {
 	ids, err := self.args.Credentials.StackIds()
 	if err != nil {
@@ -174,5 +179,9 @@ func (self *CloudWizard) Stacks(ctx context.Context) ([]*CloudStackStatus, error
 		}
 		statuses = append(statuses, status)
 	}
-	return statuses, nil
+	claimed, err := self.claimStatuses(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return append(statuses, claimed...), nil
 }

@@ -56,7 +56,7 @@ func (self *pushAttempt) settle(stored *EvsStoredHead) *pushOutcome {
 		return outcome
 	case standing.Reused:
 		return refusedOutcome(&protocol.EvsRefusalReply{PushId: self.pushId.Bytes(), Code: protocol.EvsRefusalCode_EVS_REFUSAL_PUSH_ID_REUSED})
-	case standing.Recorded != nil:
+	case standing.Recorded != nil && !self.outlastsRefusal(standing.Recorded):
 		self.issued = false
 		return refusedOutcome(&protocol.EvsRefusalReply{PushId: self.pushId.Bytes(), Code: standing.Recorded.Code, Recorded: true})
 	}

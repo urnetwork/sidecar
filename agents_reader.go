@@ -16,8 +16,11 @@
 // Every other version is passed over, the version before it standing, and alarmed once a push as record_alarm
 // path_rule: another sidecar's version, a tagged sidecar's version of a card not its own, a card that does not parse
 // or names another name, a removal (a card is retired, never removed) and a version the repo's prefix rules do not let
-// this device follow. A path whose walk does not reach its first version, or passes SkillSettings.CardHistoryMaxCount
-// versions, is withheld (ErrAgentCardWithheld), never judged from part of it.
+// this device follow. A path whose walk does not reach its first version is withheld (ErrAgentCardWithheld), never
+// judged from part of it: for good where evs's answers do not reach it, and until later reads have gone on to it where
+// there are more versions than one read walks (ErrAgentCardUnfinished; agents_walk.go). A version whose signer has no say
+// over any card of the member, a removed device's for one, is passed over with none of its bytes read, so however many it
+// wrote it cannot hide the card below them.
 //
 // The taken version's push provenance rides with the card (AgentCardRead.Provenance): what §20.6's stubs judge its
 // text's trust by (SKILL-M11-03). An enclave's agents' cards are held to any incarnation of that enclave, the one that
@@ -31,9 +34,7 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"slices"
 	"time"
 )
 
@@ -209,76 +210,11 @@ func agentCardWriter(authority AgentsAuthority, memberId Id, card *AgentCard, si
 }
 
 // The card at name in memberId's agents repo as its rules take it (see the file header), each version passed over
-// alarmed through alarm (nil for none). ErrAgentCardWithheld where the walk cannot judge the path whole; a path evs
+// alarmed through alarm (nil for none), read whole in one call: at most agentsWalkReadMaxCount times
+// SkillSettings.CardHistoryMaxCount versions. ErrAgentCardWithheld where the path cannot be judged whole; a path evs
 // shows nothing of reads as no card.
 func agentsReaderCheck(ctx context.Context, repo AgentsRepoAccess, authority AgentsAuthority, memberId Id, name AgentName,
 	settings *SkillSettings, alarm func(version *EvsHistoryVersion)) (*AgentCardRead, error) {
-	read := &AgentCardRead{Name: name}
-	path := AgentCardPath(name)
-	history, err := repo.History(ctx, &EvsReadArgs{Path: path})
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return read, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if 0 < len(history.Versions) {
-		read.Newest = history.Versions[0].Version
-	}
-	if !history.Whole || settings.CardHistoryMaxCount < len(history.Versions) {
-		return nil, fmt.Errorf("%w: %s", ErrAgentCardWithheld, path)
-	}
-	versions := slices.Clone(history.Versions)
-	slices.Reverse(versions)
-	passOver := func(version *EvsHistoryVersion) {
-		read.PassedOver = append(read.PassedOver, version.Version)
-		if alarm != nil {
-			alarm(version)
-		}
-	}
-	for _, version := range versions {
-		if version.Ignored || version.Removed {
-			passOver(version)
-			continue
-		}
-		buffer := &agentCardBuffer{maxByteCount: settings.CardMaxByteCount}
-		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version, Provenance: true}, buffer)
-		if errors.Is(err, errAgentCardOversize) {
-			passOver(version)
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		card, err := ParseAgentCard(buffer.data, settings)
-		if err != nil || card.Name != name {
-			passOver(version)
-			continue
-		}
-		signer := version.SignerSidecarId
-		taken := false
-		switch current := read.Card; {
-		case current == nil:
-			taken = agentCardWriter(authority, memberId, card, signer)
-		case agentCardSameAgent(current, card):
-			taken = agentCardWriter(authority, memberId, current, signer) ||
-				(agentCardRetiredOnly(current, card) && authority.UntaggedConsented(signer, memberId))
-		case agentsEnclaveTakeover(authority, memberId, current, card, signer):
-			// a new incarnation of the enclave takes over its agent's card (§11.7's step 8)
-			taken = true
-		case current.IsRetired():
-			// another agent takes the name once the card it replaces has been retired NameReuseAfter
-			taken = !version.Time.Before(current.Retired.Add(settings.NameReuseAfter)) && agentCardWriter(authority, memberId, card, signer)
-		}
-		if !taken {
-			passOver(version)
-			continue
-		}
-		read.Card, read.Version, read.WriterSidecarId, read.Time = card, version.Version, signer, version.Time
-		read.Provenance = nil
-		if info != nil {
-			read.Provenance = info.Provenance
-		}
-	}
-	return read, nil
+	judge := &agentCardJudge{authority: authority, memberId: memberId, settings: settings, alarm: alarm}
+	return newAgentsWalks().readWholeCard(ctx, repo, Id{}, judge, name)
 }

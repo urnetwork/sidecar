@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -19,7 +18,7 @@ import (
 const calendarRecordFieldMaxByteCount = 4 * 1024
 
 // Locates each HTTP scheme marker independently, including one inside another candidate's authority.
-var calendarRecordSchemePattern = regexp.MustCompile(`(?i)https?://`)
+var calendarRecordSchemePattern = &lazyRegexp{expression: `(?i)https?://`}
 
 // A root link's origin after the calendar transport's normal host and port parsing.
 type calendarRecordOrigin struct {

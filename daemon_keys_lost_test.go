@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !windows
 
 // Lost keys over ur daemon (daemon_keys_lost.go), through a real socket: the person's code opens the computer's keys
 // again, and a start over ends with the app's next pairing as a new device; an agent's program, which the daemon's

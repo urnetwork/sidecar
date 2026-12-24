@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"regexp"
 	"slices"
 	"time"
 )
@@ -38,7 +37,7 @@ type planSelection struct {
 
 // Company identifiers arrive without any trust. Strip no instructions from
 // them: refuse the list before converting an id outside this alphabet.
-var planModelIdPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
+var planModelIdPattern = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._:/-]*$`}
 
 // The company's spelling belongs on the wire. The catalog carries only the
 // name normalized for display and comparison under §6.3.

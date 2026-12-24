@@ -256,6 +256,17 @@ func (self *mailKeptReads) forget(month MailYearMonth, id Id) {
 	}
 }
 
+// forget, for messages repoId's erasures name, whatever their months.
+func (self *mailKeptReads) forgetErased(repoId Id, ids []Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, key := range slices.Clone(self.keys) {
+		if key.repoId == repoId && slices.Contains(ids, key.id) {
+			self.forgetWithLock(key)
+		}
+	}
+}
+
 // Lets every message go and keeps none from here on: the client's binding is gone.
 func (self *mailKeptReads) close() {
 	self.stateLock.Lock()
