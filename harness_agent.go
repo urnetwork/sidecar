@@ -343,7 +343,9 @@ type HarnessContinuation struct {
 	// Measured successor only, never populated by a continuation request.
 	reopen *sessionEnclaveTransfer
 	// Exact continuation use, never parsed from model or app arguments.
-	effect       []byte
+	effect []byte
+	// The outward acts of the continued run that may already have been done, whoever did them.
+	acts         []*harnessOpenAct
 	ParentRunId  Id
 	ParentNodeId string
 	Nodes        []*HarnessPiEntry
@@ -531,10 +533,15 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if scheduled != nil && start.parent == nil {
 		runId = scheduled.root
 	}
-	lease, err := self.sessionClaims.acquire(ctx, runId)
+	acquire := self.sessionClaims.acquire
+	if profile != HarnessProfileEnclave && scheduled == nil && start.remoteParent == "" && start.parent.ownSession() {
+		acquire = self.sessionClaims.acquireOwn
+	}
+	lease, err := acquire(ctx, runId)
 	if err != nil {
 		return nil, err
 	}
+	self.askSent(lease)
 	published := false
 	defer func() {
 		if !published {
@@ -556,7 +563,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
+	runArgs := &HarnessRunArgs{harness: self, lease: lease, RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
 		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead), gitHosts: start.gitHosts(spec, scheduled)}
 	if continuation != nil {
@@ -763,10 +770,12 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	if err := self.journalOpening(ctx, continuation != nil); err != nil {
 		return err
 	}
-	if continuation == nil {
-		if err := self.journalProgramProblems(ctx); err != nil {
+	if continuation != nil {
+		if err := self.carryActs(ctx, continuation.acts); err != nil {
 			return err
 		}
+	} else if err := self.journalProgramProblems(ctx); err != nil {
+		return err
 	}
 	return self.journalThreadOpening(ctx, resolution)
 }
@@ -987,6 +996,8 @@ type harnessQueued struct {
 	job      string
 	step     *harnessStepReceipt
 	wake     bool
+	// the calls whose results it brings (harness_act_mark.go)
+	resultOf []string
 	text     string
 	origin   *HarnessOrigin
 }
@@ -1309,8 +1320,8 @@ func (self *harnessAgent) currentModel() string {
 
 // Compacts the context now, while idle.
 func (self *harnessAgent) Compact(ctx context.Context, instructions string) error {
-	if self.lease != nil && !self.lease.verify(ctx) {
-		return ErrSessionClaimUnavailable
+	if err := self.lease.work(ctx); err != nil {
+		return err
 	}
 	runCtx, err := self.startRun()
 	if err != nil {
@@ -1404,7 +1415,7 @@ func (self *harnessAgent) closeOutcome(stopping bool) harnessCloseOutcome {
 		}
 		return harnessRunCut
 	}
-	if !self.lease.live() {
+	if !self.lease.open() {
 		return harnessRunStays
 	}
 	taken := self.harness.openRuns != nil && self.harness.runReader != nil && self.run != nil && self.run.schedule == nil &&
@@ -1438,6 +1449,7 @@ type harnessInput struct {
 	wake      bool
 	job       string
 	step      *harnessStepReceipt
+	resultOf  []string
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin

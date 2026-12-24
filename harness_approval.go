@@ -157,10 +157,15 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	if err != nil {
 		return nil, err
 	}
-	if loopCall != nil {
-		action.mayReserve = loopCall.mayReserve
-	} else if call, ok := HarnessCallFromContext(ctx); ok && call.run == self {
-		action.mayReserve = call.mayReserve
+	call := loopCall
+	if inner, ok := HarnessCallFromContext(ctx); call == nil && ok && inner.run == self {
+		call = inner
+	}
+	payloadSha256 := request.Action.PayloadSha256()
+	step := self.actStep(action, payloadSha256[:], call)
+	action.mayReserve = func(approvalId Id) bool {
+		// the mark comes last, right before the effect
+		return (call == nil || call.mayReserve(approvalId)) && step.begin(ctx, approvalId)
 	}
 	action.readerTarget = self.readerTarget(request.Action.Action)
 	action.Detail = request.Detail
@@ -203,7 +208,12 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	defer func() { resumeWork() }()
 	for {
 		resumeWork()
+		if !self.lease.admitsAction(ctx) {
+			return nil, ErrSessionActionWaits
+		}
+		action.earlier = step.look()
 		err := self.gate.Authorize(ctx, action, nil)
+		step.end(ctx, action.Outcome)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
 			if err == nil {
@@ -346,6 +356,7 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 			pending.Text = render.Text()
 			pending.Page = render.Page()
 			pending.Tainted = render.Tainted
+			pending.Earlier = render.Earlier
 		}
 	}
 	self.emit(self.agentId, NewHarnessApprovalPendingEvent(pending))

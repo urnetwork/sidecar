@@ -10,6 +10,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"strings"
@@ -76,6 +77,50 @@ func TestRecordEraseRunLeavesNoEntry(t *testing.T) {
 	}
 	if gone, _ := testRecordEraseKinds(t, world, other.run.RunId); len(gone) != 0 {
 		t.Fatalf("another run lost %v", gone)
+	}
+}
+
+// The marks of a run's acts go with its conversation, whole or its session entries alone, and nothing is left that a device could ask about.
+func TestRecordEraseRunTakesItsActMarks(t *testing.T) {
+	for _, scope := range []sidecar.RecordEraseRunScope{sidecar.RecordEraseRunAll, sidecar.RecordEraseRunContext} {
+		func() {
+			t.Log(string(scope))
+			world := newTestSessionAdminWorld(t)
+			run, act := testSessionRun(), sha256.Sum256([]byte("a synthetic act"))
+			harness := world.harness()
+			if err := harness.ToolResult(run, "result", "", "a synthetic result"); err != nil {
+				t.Fatal(err)
+			}
+			if err := harness.ActMark(run, "mark", "result", sidecar.SidecarActionAliasCreate, act[:]); err != nil {
+				t.Fatal(err)
+			}
+			if err := harness.Wait(run); err != nil {
+				t.Fatal(err)
+			}
+			if err := world.record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			open := func() [][]byte {
+				t.Helper()
+				view, err := world.world.device(true).open().SessionReader().Open(t.Context(), world.world.vaultId, run.RunId)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return sidecar.OpenActHashesForTest(view)
+			}
+			if hashes := open(); len(hashes) != 1 || !bytes.Equal(hashes[0], act[:]) {
+				t.Fatalf("another device reads the open acts %x", hashes)
+			}
+			if _, err := world.record.SessionPrune(t.Context(), &sidecar.SessionPruneSpec{RunId: &run.RunId, Scope: scope}, true, false); err != nil {
+				t.Fatal(err)
+			}
+			if hashes := open(); len(hashes) != 0 {
+				t.Errorf("after the erasure another device reads the open acts %x", hashes)
+			}
+			if _, stand := testRecordEraseKinds(t, world, run.RunId); slices.Contains(stand, sidecar.RecordKindSessionEntry) {
+				t.Errorf("session entries stand: %v", stand)
+			}
+		}()
 	}
 }
 
