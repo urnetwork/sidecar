@@ -8,6 +8,9 @@
 //	         a version written since, by a scan or to settle a fork, makes no act later than it was. What only followed,
 //	         a Finish that stopped or work found gone or back, stands over no act of the person's. Each report of a
 //	         problem is an act of its own, so there the later stands
+//	clock    each act's time is its own device's. Where one is told wrong, by the store that took the version long before
+//	         that time or by a version its writer had read, which names a later one, nobody knows which act came later. A
+//	         drop that waits, which its holder carries out unseen, then stands over no other act of the person's
 //	work     what is still open shows the work as the device that looked last found it. The holder of a waiting drop then
 //	         asks again where that is not what the person dropped (thread_drop_waiting.go)
 //	forked   a thread still open is marked until a version settles it, since no entry holds what the readers show, and an
@@ -102,9 +105,9 @@ func threadJoined(versions map[Id]*ThreadVersion, unreplaced []*ThreadVersion) *
 	return held
 }
 
-// When the act was done that brought the side's thread to how it stands, and false where the side only saw the thread
-// since it parted from other. An act before that, or none, is 0.
-func (self *threadForkSide) decided(versions map[Id]*ThreadVersion, other *threadForkSide) (atMillis int64, decided bool) {
+// The version whose act brought the side's thread to how it stands, and false where the side only saw the thread since it
+// parted from other. An act before that, or none, is nil.
+func (self *threadForkSide) decided(versions map[Id]*ThreadVersion, other *threadForkSide) (act *ThreadVersion, decided bool) {
 	version := self.version
 	// no way back is longer than all the side comes from
 	for range self.before {
@@ -120,20 +123,31 @@ func (self *threadForkSide) decided(versions map[Id]*ThreadVersion, other *threa
 		thread := version.Thread
 		switch {
 		case thread.Kind == ThreadKindProblem && next != nil && thread.reportedSince(prior):
-			return version.TimeMillis, true
+			return version, true
 		case thread.State == prior.State && thread.DropMillis == prior.DropMillis:
 		case thread.State == ThreadStateGoneUnmerged, thread.State == ThreadStateOpen && prior.State.Counted() && prior.State != ThreadStateOpen:
 			// no act: the work was found gone or back, or a Finish stopped, whose own act came before
 			decided = true
 		default:
-			return version.TimeMillis, true
+			return version, true
 		}
 		if next == nil {
 			break
 		}
 		version = next
 	}
-	return 0, decided
+	return nil, decided
+}
+
+// Whether the clock that gave the version its time is told wrong, or that of a version its writer had read: see the
+// file's header.
+func (self *ThreadVersion) clockWrong(versions map[Id]*ThreadVersion) bool {
+	for id := range threadVersionsBefore(versions, self.EntryId) {
+		if self.TimeMillis < versions[id].TimeMillis {
+			return true
+		}
+	}
+	return self.Skewed
 }
 
 // Whether a run reported the problem again after prior was written.
@@ -145,11 +159,16 @@ func (self *Thread) reportedSince(prior *Thread) bool {
 // What this side and later come to: see the file's header.
 func (self *threadForkSide) join(versions map[Id]*ThreadVersion, later *threadForkSide) *threadForkSide {
 	closed := func(side *threadForkSide) bool { return !side.thread.State.Counted() }
-	atMillis, decided := self.decided(versions, later)
-	laterAtMillis, laterDecided := later.decided(versions, self)
-	first := decided && !laterDecided || decided == laterDecided && laterAtMillis < atMillis
-	if self.thread.Kind != ThreadKindProblem && decided && laterDecided && closed(self) != closed(later) {
+	waits := func(side *threadForkSide) bool { return side.thread.DropMillis != 0 }
+	act, decided := self.decided(versions, later)
+	laterAct, laterDecided := later.decided(versions, self)
+	first := decided && !laterDecided || decided == laterDecided && act != nil && (laterAct == nil || laterAct.TimeMillis < act.TimeMillis)
+	switch {
+	case self.thread.Kind == ThreadKindProblem || !decided || !laterDecided:
+	case closed(self) != closed(later):
 		first = closed(self)
+	case act != nil && laterAct != nil && waits(self) != waits(later) && (act.clockWrong(versions) || laterAct.clockWrong(versions)):
+		first = waits(later)
 	}
 	stands, other, standsDecided, otherDecided := later, self, laterDecided, decided
 	if first {
