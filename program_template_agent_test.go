@@ -38,9 +38,9 @@ func (self *templateAgentTestContainer) Exec(ctx context.Context, spec *EnclaveC
 	command := spec.Argv[len(spec.Argv)-1]
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	process := &testHarnessBashProcess{exited: make(chan struct{})}
+	process := &testHarnessBashProcess{exited: make(chan struct{}), killEnds: true}
 	if slices.Contains(spec.Argv, "-n") {
-		// the look at a command's syntax before it runs, which changes nothing
+		// the shell reads the command's syntax and runs nothing
 		process.exit(0)
 		return process, nil
 	}

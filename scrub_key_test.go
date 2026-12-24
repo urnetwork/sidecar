@@ -7,6 +7,9 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
 	"testing"
 )
 
@@ -222,6 +225,40 @@ func TestRedactionKeyRacingRepos(t *testing.T) {
 	desktop.share(t, false)
 	if world.writes() != writes {
 		t.Fatal("a settled record was written again")
+	}
+}
+
+// evs goes away between the filing of the key's repo and its placement: the syncs that follow fail while the repo does
+// not read, and once it does the key goes into that one, with no second repo filed.
+func TestRedactionKeyRepoHalfMade(t *testing.T) {
+	world := newTestDeviceSealWorld(t)
+	member := NewId()
+	laptop := newTestRedactionKeyDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, 1)
+	if _, err := laptop.list.Redact([]byte("violet-lantern")); err != nil {
+		t.Fatal(err)
+	}
+	away, unplaced := errors.New("evs is away"), fmt.Errorf("%w: gkm has no placement of the repo yet: %w", ErrGkmKeyMissing, &GkmError{Status: http.StatusNotFound})
+	create := laptop.keys.create
+	laptop.keys.create = func(ctx context.Context, memberId Id) (Id, error) {
+		repoId, err := create(ctx, memberId)
+		if err != nil {
+			return repoId, err
+		}
+		laptop.repos.failReads(func(Id) error { return unplaced })
+		return repoId, away
+	}
+	if _, err := laptop.keys.sync(t.Context(), true); !errors.Is(err, away) {
+		t.Fatalf("the sync that filed the repo: %v", err)
+	}
+	if shared, err := laptop.keys.sync(t.Context(), true); shared || !errors.Is(err, ErrRedactionKeyUnavailable) {
+		t.Fatalf("a sync over the half-made repo: %t, %v", shared, err)
+	}
+	laptop.repos.failReads(nil)
+	if !laptop.share(t, true) || len(laptop.repos.created) != 1 {
+		t.Fatalf("%d repos were filed for one key", len(laptop.repos.created))
+	}
+	if len(world.file(laptop.repos.created[0], redactionKeyFile)) == 0 {
+		t.Fatal("the finished repo holds no key")
 	}
 }
 
