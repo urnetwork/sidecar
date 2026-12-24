@@ -2941,8 +2941,8 @@ who       the evs process that commits u: once its step-7 PUT answers 200, or a 
           cluster (204: done, MinIO answering 204 for a missing object, cmd/object-handlers.go:2678-2691); a staged
           candidate whose version's time_ms is under 23 h old is left to its batch's evacuation, an older one
           deleted at seg/; at most 200 deletes a second and 1M queued a process (§22.8 tunes both); a stopping
-          process drains its queue for up to 70 s; what it cannot delete within 10 min, or while its clock is unsure
-          (§19.6), is left to the sweep; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
+          process drains its queue for up to 70 s, and under observe, which deletes nothing, counts it at once and
+          ends; what it cannot delete within 10 min, or while its clock is unsure (§19.6), is left to the sweep; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
           segment at seg/ that it deletes or that only a hold now keeps, at its stored size, a staged one only once
           its batch was evacuated, leaving batch-resident ones to evacuation's report; slots, outside §20.7's stored
           count, report nothing
