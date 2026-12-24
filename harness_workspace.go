@@ -14,6 +14,8 @@
 //     the bundled git's worktrees among them, and is checked before a write lands, never after, against a running
 //     total (harness_workspace_usage.go).
 //   - Writes to one path go one at a time through the workspace's mutation queue, as Pi's withFileMutationQueue does.
+//   - What stands at a path and is neither a file nor a directory, as a named pipe that a program of the run made, is
+//     refused at once: no open waits for its other end, holding the path's lock.
 //   - Nothing here starts a process or opens a socket (IC-7).
 //
 // Safe for concurrent use.
@@ -218,7 +220,7 @@ func (self *harnessWorkspace) withMutation(held string, mutate func() error) err
 	return mutate()
 }
 
-// Opens a file of the workspace to read.
+// Opens a file or a directory of the workspace to read; what is neither is refused, and never waited on.
 func (self *harnessWorkspace) Open(name string) (*os.File, string, error) {
 	if err := self.usable(); err != nil {
 		return nil, "", err
@@ -231,8 +233,19 @@ func (self *harnessWorkspace) Open(name string) (*os.File, string, error) {
 		file, err := self.container.openFile(held)
 		return file, held, harnessWorkspaceError(err)
 	}
-	file, err := self.root.Open(harnessWorkspaceHostName(held))
-	return file, held, harnessWorkspaceError(err)
+	file, err := self.root.OpenFile(harnessWorkspaceHostName(held), os.O_RDONLY|gitOpenNoWaitFlag, 0)
+	if err != nil {
+		return nil, held, harnessWorkspaceError(err)
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() && !info.IsDir() {
+		err = fmt.Errorf("%s is not a file", held)
+	}
+	if err != nil {
+		file.Close()
+		return nil, held, harnessWorkspaceError(err)
+	}
+	return file, held, nil
 }
 
 // The file information of a path of the workspace, following a link that stays inside.
@@ -294,8 +307,13 @@ func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error 
 	if self.container != nil {
 		return self.saveContainerFile(held, data, nil, false)
 	}
-	if info, err := self.root.Stat(harnessWorkspaceHostName(held)); err == nil && info.IsDir() {
-		return fmt.Errorf("%s is a directory", held)
+	if info, err := self.root.Stat(harnessWorkspaceHostName(held)); err == nil {
+		switch {
+		case info.IsDir():
+			return fmt.Errorf("%s is a directory", held)
+		case !info.Mode().IsRegular():
+			return fmt.Errorf("%s is not a file", held)
+		}
 	}
 	err := self.replaceFile(held, int64(len(data)), func() error {
 		if parent := path.Dir(held); parent != "." {
@@ -304,7 +322,7 @@ func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error 
 			}
 		}
 		started := self.volume.begin()
-		if err := self.root.WriteFile(harnessWorkspaceHostName(held), data, 0o600); err != nil {
+		if err := self.writeRegular(held, data); err != nil {
 			return harnessWorkspaceError(err)
 		}
 		self.volume.end(started, int64(len(data)))
@@ -320,6 +338,23 @@ func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error 
 	info, _ := self.root.Lstat(harnessWorkspaceHostName(held))
 	self.names.publishFile(held, data, self.clock.Now(), info)
 	return nil
+}
+
+// Writes data whole to the file at held, made where none stands, waiting on nothing that took its place meanwhile.
+func (self *harnessWorkspace) writeRegular(held string, data []byte) error {
+	file, err := self.root.OpenFile(harnessWorkspaceHostName(held), os.O_WRONLY|os.O_CREATE|os.O_TRUNC|gitOpenNoWaitFlag, 0o600)
+	if err != nil {
+		return err
+	}
+	info, err := file.Stat()
+	switch {
+	case err != nil:
+	case !info.Mode().IsRegular():
+		err = fmt.Errorf("%s is not a file", held)
+	default:
+		_, err = file.Write(data)
+	}
+	return errors.Join(err, file.Close())
 }
 
 // The entries of a directory of the workspace.
