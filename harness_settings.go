@@ -84,10 +84,13 @@ type HarnessSettings struct {
 	// §7.10, QD-1759. The local term and renewal interval, longest peer
 	// term understood, direct request timeout, and bounds on one sealed
 	// claim and the number of observed held sessions retained for expiry.
-	SessionClaimDuration         time.Duration
-	SessionClaimRenewAfter       time.Duration
-	SessionClaimMaxDuration      time.Duration
-	SessionClaimTimeout          time.Duration
+	SessionClaimDuration    time.Duration
+	SessionClaimRenewAfter  time.Duration
+	SessionClaimMaxDuration time.Duration
+	SessionClaimTimeout     time.Duration
+	// How long a turn waits for an answer before it goes on as offline, and how often the claim is asked for while it isn't proved.
+	SessionClaimOfflineAfter     time.Duration
+	SessionClaimAskAgainAfter    time.Duration
 	SessionClaimByteCount        int
 	SessionClaimObservationCount int
 	// Maximum sealed payload for one enclave run's card and tool ceiling.
@@ -229,6 +232,8 @@ type HarnessSettings struct {
 	// §34.5's wait helper: the most runs whose waits the Harness keeps for their meters and cards, 256, the run first
 	// seen dropped first once none of its waits is open. Below 1 keeps one.
 	WaitRunCount int
+	// How often a run no one attends looks whether the person confirmed their model settings, at least a second. 30 s.
+	SettingsPollInterval time.Duration
 	// A completed wait longer than this appears in the run result. Non-positive uses the default.
 	LongWaitThreshold time.Duration
 	// §34.6's parked calls (D-PAR-2): whether a call that needs the person parks, answering at once while the agent
@@ -290,6 +295,9 @@ type HarnessSettings struct {
 	// How long a command bash stopped, at its limit or at a cancel, has to end with everything it started before the
 	// call fails with none of its output: 30 seconds. Non-positive refuses every call before it runs.
 	BashStopTimeout time.Duration
+	// How long a turn that was stopped may take to write what its outward calls did: 10 seconds. What isn't written by then is asked about
+	// (harness_act_mark.go).
+	ActResultTimeout time.Duration
 
 	// §7.6's delivery: the most message_update events a second the batcher passes for one agent, text, thinking and
 	// tool call deltas folded between them: 30. message_end carries the whole message, so a folded update loses
@@ -478,6 +486,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		SessionClaimRenewAfter:       30 * time.Second,
 		SessionClaimMaxDuration:      5 * time.Minute,
 		SessionClaimTimeout:          10 * time.Second,
+		SessionClaimOfflineAfter:     3 * time.Second,
+		SessionClaimAskAgainAfter:    10 * time.Second,
 		SessionClaimByteCount:        1024,
 		SessionClaimObservationCount: 256,
 		SessionEnclaveRunByteCount:   16 * 1024,
@@ -521,8 +531,10 @@ func DefaultHarnessSettings() *HarnessSettings {
 		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
 		Threads:                 DefaultThreadSettings(),
+		Kept:                    DefaultHarnessKeptSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 		WaitRunCount:            256,
+		SettingsPollInterval:    30 * time.Second,
 		LongWaitThreshold:       2 * time.Minute,
 		ParkCalls:               true,
 		ParkedCallTimeout:       24 * time.Hour,
@@ -549,6 +561,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		BashMaxTimeout:      24 * time.Hour,
 		BashStreamByteCount: 256 * 1024,
 		BashStopTimeout:     30 * time.Second,
+		ActResultTimeout:    10 * time.Second,
 
 		EventRate:                  30,
 		EventSubscriberBufferCount: 1024,

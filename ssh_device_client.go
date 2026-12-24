@@ -98,8 +98,8 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 			conn.Close()
 		}
 	}()
-	idle := self.settings.SessionIdleTimeout
-	if !sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || idle <= 0 || sign == nil || ctx.Err() != nil || conn.SetDeadline(sshTransportDeadline(idle)) != nil {
+	idle, interval := self.settings.SessionIdleTimeout, self.settings.CommandRecheckInterval
+	if !sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || idle <= 0 || interval <= 0 || sign == nil || ctx.Err() != nil || conn.SetDeadline(sshTransportDeadline(idle)) != nil {
 		return nil, ErrSshDeviceKeyRefused
 	}
 	grant := &sshDeviceGrant{
@@ -253,6 +253,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		link.receive = &enclaveStreamReader{source: channel}
 	}
 	keep = true
+	link.recheck(self.registry.client.clock, interval, func() bool { return grant.verify() == nil })
 	args := link.sessionArgs(grant)
 	if hostsOnly {
 		args.target = deviceId

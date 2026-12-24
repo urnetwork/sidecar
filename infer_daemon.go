@@ -408,7 +408,11 @@ func DaemonInferMethods(args *DaemonInferArgs) []*DaemonMethod {
 				if err := open(call, params); err != nil {
 					return nil, err
 				}
-				return call.Sidecar.InferModels(ctx, &params.InferModelsFilter, args.Pull)
+				listing, err := call.Sidecar.InferModels(ctx, &params.InferModelsFilter, args.Pull)
+				if err == nil && (call.Hello == nil || call.Hello.Agent != "" || call.Agent != nil || daemonInferUnderHarness(ctx, call)) {
+					listing.hideKeys()
+				}
+				return listing, err
 			},
 		},
 		{

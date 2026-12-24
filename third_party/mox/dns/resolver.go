@@ -1,3 +1,5 @@
+//go:build !js
+
 package dns
 
 import (
@@ -28,21 +30,6 @@ func init() {
 var (
 	MetricLookup stub.HistogramVec = stub.HistogramVecIgnore{}
 )
-
-// Resolver is the interface strict resolver implements.
-type Resolver interface {
-	LookupPort(ctx context.Context, network, service string) (port int, err error)
-	LookupAddr(ctx context.Context, addr string) ([]string, adns.Result, error) // Always returns absolute names, with trailing dot.
-	LookupCNAME(ctx context.Context, host string) (string, adns.Result, error)  // NOTE: returns an error if no CNAME record is present.
-	LookupHost(ctx context.Context, host string) ([]string, adns.Result, error)
-	LookupIP(ctx context.Context, network, host string) ([]net.IP, adns.Result, error)
-	LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, adns.Result, error)
-	LookupMX(ctx context.Context, name string) ([]*net.MX, adns.Result, error)
-	LookupNS(ctx context.Context, name string) ([]*net.NS, adns.Result, error)
-	LookupSRV(ctx context.Context, service, proto, name string) (string, []*net.SRV, adns.Result, error)
-	LookupTXT(ctx context.Context, name string) ([]string, adns.Result, error)
-	LookupTLSA(ctx context.Context, port int, protocol, host string) ([]adns.TLSA, adns.Result, error)
-}
 
 // WithPackage sets Pkg on resolver if it is a StrictResolve and does not have a package set yet.
 func WithPackage(resolver Resolver, name string) Resolver {

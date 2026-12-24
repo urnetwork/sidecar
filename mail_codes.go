@@ -137,6 +137,7 @@ func (self *MailClient) Vault() (*MailVault, error) {
 			return nil, ErrMailUnbound
 		}
 		args.Repo = binding.Evs.Repo(mailboxId)
+		args.Progress = binding.Evs.erasureProgress(mailboxId)
 		if vault, err = NewMailVault(args); err != nil {
 			return nil, err
 		}
@@ -193,6 +194,19 @@ func (self *MailClient) PutVaultEntry(ctx context.Context, entry *protocol.Vault
 		return nil, err
 	}
 	return vault.PutVaultEntry(ctx, entry)
+}
+
+// Goes on with this member's deletions a crash or an unreadable history left open (MailVault.ResumeOpenDeletions).
+// Nothing on a device without the owner's consent.
+func (self *MailClient) resumeVaultDeletions(ctx context.Context) error {
+	vault, err := self.Vault()
+	if err != nil {
+		return err
+	}
+	if err := vault.ResumeOpenDeletions(ctx); !errors.Is(err, ErrMailVaultNotConsented) {
+		return err
+	}
+	return nil
 }
 
 // Shreds an entry's every version (MailVault.DeleteVaultEntry).

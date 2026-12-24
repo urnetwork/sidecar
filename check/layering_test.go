@@ -191,6 +191,79 @@ func (self *repository) deviceImportFindings(t testing.TB) []string {
 	return findings
 }
 
+// The package that builds Go apps (DESIGN-COMPUTE §58.3).
+const goAppPackage = "goapp"
+
+// The package that gives it to a Sidecar.
+const goAppBuilderPackage = "goappbuilder"
+
+// The module that goapp reads go.mod files with.
+const goAppModModule = "golang.org/x/mod"
+
+// goapp, which an app may build into a program of its own such as ur.io's build Worker, imports std and x/mod alone.
+func (self *repository) goAppImportFindings(t testing.TB) []string {
+	t.Helper()
+	stdPackages := self.stdPackages(t)
+	findings := []string{}
+	for _, file := range self.boundFiles(t) {
+		if !underPath(file.packageName, goAppPackage) {
+			continue
+		}
+		for _, site := range file.imports() {
+			if !stdPackages[site.importPath] && !underPath(site.importPath, goAppModModule) {
+				findings = append(findings, findingf("%s:%d: goapp imports %s", self.displayPath(file.path), site.line, site.importPath))
+			}
+		}
+	}
+	return findings
+}
+
+// D-WASM-8, R-WASM-6: no network extension links any of what builds Go apps, and neither do ur.io's page Worker and the
+// extension's Worker, which hold keys or are over their size goal (§58.3, §58.4). A leg is told by its tag, so a new leg
+// of either kind is held too.
+func (self *repository) goAppLegFindings(t testing.TB) []string {
+	t.Helper()
+	findings := []string{}
+	for _, leg := range self.legs {
+		if !leg.hasTag(iosExtensionTag) && !leg.hasTag(sidecarHttpTag) && !leg.hasTag(sidecarPageTag) {
+			continue
+		}
+		for _, listed := range self.closure(t, leg) {
+			relative, ours := repositoryRelative(listed.ImportPath)
+			if (ours && (underPath(relative, goAppPackage) || underPath(relative, goAppBuilderPackage))) || underPath(listed.ImportPath, goAppModModule) {
+				findings = append(findings, findingf("%s links %s, which builds Go apps", leg.name, listed.ImportPath))
+			}
+		}
+	}
+	slices.Sort(findings)
+	return findings
+}
+
+// The package that runs Go apps on desktops and cloud computers, and the module it does it with (DESIGN-COMPUTE §58.2).
+const goAppEnginePackage = "goappengine"
+const goAppEngineModule = "github.com/tetratelabs/wazero"
+
+// D-WASM-2, D-WASM-8: a phone, a page and a network extension link nothing of what runs Go apps on a desktop. The first
+// two run them in the browser engine that the device has, and the last runs none.
+func (self *repository) goAppEngineLegFindings(t testing.TB) []string {
+	t.Helper()
+	findings := []string{}
+	for _, leg := range self.legs {
+		phone := leg.goos == "android" || leg.goos == "ios" && !leg.hasTag(gomobileMacosTag)
+		if !phone && leg.goos != "js" && !leg.hasTag(iosExtensionTag) && !leg.hasTag(sidecarHttpTag) && !leg.hasTag(sidecarPageTag) {
+			continue
+		}
+		for _, listed := range self.closure(t, leg) {
+			relative, ours := repositoryRelative(listed.ImportPath)
+			if ours && underPath(relative, goAppEnginePackage) || underPath(listed.ImportPath, goAppEngineModule) {
+				findings = append(findings, findingf("%s links %s, which runs Go apps on desktops alone", leg.name, listed.ImportPath))
+			}
+		}
+	}
+	slices.Sort(findings)
+	return findings
+}
+
 // R-REPO-5: no parent package imports a child, connect/CODESTYLE.md:26. §4.4's one exception is the
 // root over protocol, and protocol over protocol/bridge (owner decision 52), which the rules above
 // bound; the root rule covers the rest of the root.

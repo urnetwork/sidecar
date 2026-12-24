@@ -171,3 +171,60 @@ func TestSchedulerWatchTerminalAndOff(t *testing.T) {
 		t.Fatal("terminal refusal was retried")
 	}
 }
+
+// A timer fires a moment after its time, and what a claim reads first takes a
+// moment more. Neither makes a run late, even without a catch-up window. The
+// timer of a device that slept through the time does.
+func TestSchedulerWakeIsOnTimeWithoutACatchUpWindow(t *testing.T) {
+	r := newTestProgramRunner(t, 0)
+	clock := r.world.records.clock
+	eligible := r.scheduler.Eligible
+	r.scheduler.Eligible = func(ctx context.Context, id sidecar.Id) error {
+		clock.Advance(40 * time.Millisecond)
+		return eligible(ctx, id)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	outcomes := make(chan sidecar.ProgramScheduleResult, 1)
+	go func() {
+		done <- r.scheduler.WatchSchedule(ctx, r.schedule, make(chan struct{}), func(result sidecar.ProgramScheduleResult) { outcomes <- result })
+	}()
+	for i, test := range []struct {
+		late    time.Duration
+		outcome string
+	}{
+		{late: 3 * time.Millisecond, outcome: sidecar.ProgramScheduleCompleted},
+		{late: 30 * time.Minute, outcome: sidecar.ProgramScheduleSkippedLate},
+		{late: 0, outcome: sidecar.ProgramScheduleCompleted},
+	} {
+		due := r.activated.Add(time.Duration(i+1) * time.Hour)
+		for {
+			pending, added := clock.WatchTimers()
+			if slices.ContainsFunc(pending, due.Equal) {
+				break
+			}
+			select {
+			case err := <-done:
+				t.Fatal(err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-added:
+			}
+		}
+		clock.AdvanceTo(due.Add(test.late))
+		select {
+		case result := <-outcomes:
+			if result.Outcome != test.outcome || !result.Due.Equal(due) {
+				t.Fatalf("%s late: %+v", test.late, result)
+			}
+		case err := <-done:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if r.calls.Load() != 2 {
+		t.Fatal(r.calls.Load())
+	}
+}

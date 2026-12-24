@@ -36,6 +36,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -45,6 +46,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
 	"github.com/urnetwork/sidecar/storageengines"
+	"github.com/urnetwork/sidecar/tuning"
 )
 
 // The control methods ur's commands call (§5.8). Each name is a reading: §5.8 names the mode, not the methods.
@@ -57,6 +59,9 @@ const (
 	urMethodKeychainPass   = "keychain.pass"
 	urMethodKeychainRotate = "keychain.rotate"
 )
+
+// unlock's notification: the key store is closed, and its own dialog asks the person now.
+const urNotificationKeyStoreDialog = "unlock.dialog"
 
 // The directory in <state> that holds a key store's files: DPAPI blobs, or a headless host's key file.
 const urKeyStoreDirectoryName = "keystore"
@@ -97,6 +102,12 @@ type urStatusReply struct {
 	NoSidecar string `json:"no_sidecar,omitempty"`
 	// Which store wraps U: keychain, dpapi, secret_service, key_file or pass.
 	KeyStore string `json:"key_store"`
+	// What keeps ur from that store: unreached, closed, failed or unknown (osKeyStoreWait).
+	KeyStoreWait string `json:"key_store_wait,omitempty"`
+	// The key store was tried and didn't open the keychain, and a pass is set, which would.
+	PassOpens bool `json:"pass_opens,omitempty"`
+	// How long until another pass is taken, after too many wrong ones.
+	PassRetryAfterMs int64 `json:"pass_retry_after_ms,omitempty"`
 	// app, extension: stores on this host holding a network credential (D-TRUST-3), by kind alone.
 	CredentialStores []string              `json:"credential_stores,omitempty"`
 	Stats            *sidecar.SidecarStats `json:"stats,omitempty"`
@@ -109,6 +120,23 @@ type urStatusReply struct {
 	LiveShares int `json:"live_shares,omitempty"`
 }
 
+// The networks that wait for the pass set before their keys were lost.
+func (self *urStatusReply) lostPassNetworks() []sidecar.Id {
+	var networkIds []sidecar.Id
+	for _, network := range self.Networks {
+		if network.LostPassOpens {
+			networkIds = append(networkIds, network.NetworkId)
+		}
+	}
+	return networkIds
+}
+
+// A new device's check of its network's log: how many of its entries it has been through.
+type urConfigChecking struct {
+	Done  uint64 `json:"done"`
+	Total uint64 `json:"total"`
+}
+
 // One hosted network in status: ids and its state, nothing secret.
 type urNetworkStatus struct {
 	NetworkId sidecar.Id  `json:"network_id"`
@@ -118,11 +146,20 @@ type urNetworkStatus struct {
 	// Locked by the idle time alone: the next use opens it (SidecarStatus.IdleLocked).
 	IdleLocked bool  `json:"idle_locked,omitempty"`
 	Generation int64 `json:"generation,omitempty"`
+	// Its keys are lost here, and the pass set before that opens it (SidecarInstance.PassOpensLostNetworks): unlock takes it.
+	LostPassOpens bool `json:"lost_pass_opens,omitempty"`
+	// Its old devices that a start over kept here and that can still come back, the newest first
+	// (keychain.start_over.take_back).
+	KeptDevices []sidecar.DaemonKeptDevice `json:"kept_devices,omitempty"`
 	// The network's config follower (daemon_config.go): standing, waiting, or refused and why, and the log position it
 	// verified. Empty where the daemon runs none.
 	Config       string `json:"config,omitempty"`
 	ConfigReason string `json:"config_reason,omitempty"`
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
+	// How far a new device's check of the network's log is, nil outside one.
+	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
+	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
+	Standing *urNetworkStanding `json:"standing,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -133,6 +170,8 @@ type urNetworkStatus struct {
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
 type urPassParams struct {
 	Pass []byte `json:"pass"`
+	// unlock's, from a press in an app or from ur unlock beside a screen: the key store may show its own dialog.
+	Dialog bool `json:"dialog,omitempty"`
 }
 
 // A pass change.
@@ -177,8 +216,9 @@ type urDaemonTarget interface {
 	lock()
 	// Enrolls into network, a hosted one by name, or, empty, the one urDaemonNetwork.enroll picks.
 	enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error)
-	// Logs the hosted network networkId out, leaving the others running.
-	logout(ctx context.Context, networkId sidecar.Id) error
+	// Logs the hosted network networkId out, leaving the others running. params has what the person who made call said yes
+	// to of the storage here.
+	logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, call *sidecar.DaemonCall) error
 	passSet() (bool, error)
 	changePass(oldPass []byte, newPass []byte) error
 	rotateKeychain(ctx context.Context, pass []byte) error
@@ -190,12 +230,23 @@ type urNetworksTarget interface {
 	localListeners() []sidecar.DaemonLocalListenerStatus
 }
 
+// A target that knows what keeps it from its key: the store that holds it, empty where only the daemon's start knows,
+// what is in the way, and whether a pass opens the keychain now.
+type urKeyStoreTarget interface {
+	keyStoreStanding() (osKeyStoreKind, osKeyStoreWait, bool)
+	// See osKeyStoreOpener.
+	openKeyStore(ctx context.Context) bool
+	// How long until another pass is taken.
+	passRetryAfter() time.Duration
+}
+
 // The daemon's instance and its Sidecars, one per network (CORE-M6-01), and the unenrolled one a further network's
 // enrollment takes, which joins the daemon's registry once it has a network. Safe for concurrent use.
 type urDaemonNetwork struct {
 	supportLog   sidecar.SupportLogWriter
 	log          sidecar.Logger
 	instance     *sidecar.SidecarInstance
+	keyStore     sidecar.SidecarKeyStore
 	daemon       *sidecar.Daemon
 	noSidecar    string
 	tlsSettings  *sidecar.TlsCustomSettings
@@ -205,6 +256,8 @@ type urDaemonNetwork struct {
 	localInference *urLocalInference
 	// each network's zone watch (daemon_dns.go)
 	dnsWatchSettings *sidecar.DnsWatchComponentSettings
+	// the instance's tunings, of which one runs at a time (cmd_tune.go), nil for a target with none
+	tuning *tuning.Service
 	// a running Sidecar on the instance's store of networkId, nil for one not enrolled yet
 	start func(networkId *sidecar.Id) (*sidecar.Sidecar, error)
 	// ends a Sidecar the daemon no longer hosts
@@ -287,7 +340,18 @@ func (self *urDaemonNetwork) furtherSidecar() (*sidecar.Sidecar, error) {
 		return nil, err
 	}
 	self.further = further
+	if self.daemon != nil {
+		self.daemon.SetWaitingSidecar(further)
+	}
 	return further, nil
+}
+
+// The further Sidecar is in a network now, and hosted there: the next furtherSidecar starts another.
+func (self *urDaemonNetwork) joined() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.further = nil
+	self.daemon.SetWaitingSidecar(nil)
 }
 
 func (self *urDaemonNetwork) status() (sidecar.SidecarStatus, string) {
@@ -304,6 +368,10 @@ func (self *urDaemonNetwork) status() (sidecar.SidecarStatus, string) {
 
 func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 	statuses := []urNetworkStatus{}
+	var lostPassNetworkIds []sidecar.Id
+	if self.instance != nil {
+		lostPassNetworkIds = self.instance.PassOpensLostNetworks()
+	}
 	for _, network := range self.hosted() {
 		status := network.Sidecar.Status()
 		networkStatus := urNetworkStatus{
@@ -313,6 +381,9 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			IdleLocked: status.IdleLocked,
 			Generation: status.Generation,
 			IndexShare: status.IndexShare,
+			// one whose Sidecar has not looked since the keys came back says nothing of them
+			LostPassOpens: status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
+			KeptDevices:   network.Sidecar.DaemonKeptDevices(),
 		}
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
@@ -321,7 +392,11 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
+			if checking := followerStatus.Checking; checking != nil {
+				networkStatus.ConfigChecking = &urConfigChecking{Done: checking.Done, Total: checking.Total}
+			}
 		}
+		networkStatus.Standing = newUrNetworkStanding(network.Sidecar)
 		if policies, err := network.Sidecar.ComputePolicyStore(); err == nil {
 			networkStatus.PolicyIgnored = policies.IgnoredOptionalLines()
 		}
@@ -345,9 +420,17 @@ func (self *urDaemonNetwork) stats() sidecar.SidecarStats {
 }
 
 // U opens every network's keychain at once (§5.9): the instance's unlock, then each Sidecar looks again, and IMAP
-// opens where a network serves it (cmd_mail_credential.go).
+// opens where a network serves it (cmd_mail_credential.go). An open instance needs no pass, so one that comes then is the
+// pass a lost key had, for the networks which that key left.
 func (self *urDaemonNetwork) unlock(pass []byte) error {
-	if err := self.instance.Unlock(pass); err != nil {
+	unlock := self.instance.Unlock
+	if state, _ := self.instance.State(); 0 < len(pass) && state == sidecar.SidecarInstanceOpen && 0 < len(self.instance.PassOpensLostNetworks()) {
+		unlock = self.instance.UnlockLostNetworks
+	}
+	if err := unlock(pass); err != nil {
+		if line := osKeyStoreWaitLine(self.keyStoreStanding()); line != "" && errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+			return fmt.Errorf("%w: %s", err, line)
+		}
 		return err
 	}
 	for _, network := range self.hosted() {
@@ -359,6 +442,39 @@ func (self *urDaemonNetwork) unlock(pass []byte) error {
 
 func (self *urDaemonNetwork) lock() {
 	self.instance.Lock()
+}
+
+// See urKeyStoreTarget.
+func (self *urDaemonNetwork) openKeyStore(ctx context.Context) bool {
+	opener, ok := self.keyStore.(osKeyStoreOpener)
+	return ok && opener.openByPerson(ctx)
+}
+
+// See urKeyStoreTarget.
+func (self *urDaemonNetwork) passRetryAfter() time.Duration {
+	if self.instance == nil {
+		return 0
+	}
+	return self.instance.PassAttemptWait()
+}
+
+// See urKeyStoreTarget.
+func (self *urDaemonNetwork) keyStoreStanding() (osKeyStoreKind, osKeyStoreWait, bool) {
+	isOpen, passOpens := false, false
+	if self.instance != nil {
+		state, _ := self.instance.State()
+		isOpen, passOpens = state == sidecar.SidecarInstanceOpen, self.instance.PassOpens()
+	}
+	store, ok := self.keyStore.(osKeyStoreStander)
+	if !ok {
+		return "", "", passOpens
+	}
+	kind, wait := store.standing()
+	if isOpen {
+		// the pass opened it, whatever became of the store
+		wait = ""
+	}
+	return kind, wait, passOpens
 }
 
 // An auth key of another member than the enrolled sidecar's. ur logout deletes that person's keys here, so it is named,
@@ -414,6 +530,11 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 			return nil, err
 		}
 	}
+	// a Sidecar made just now, and one whose keychain this call opened, is Locked until its run loop has passed
+	if err := target.WaitSettled(ctx); err != nil {
+		credential.Erase()
+		return nil, err
+	}
 	if err := target.Enroll(ctx, credential); err != nil {
 		if errors.Is(err, sidecar.ErrSidecarOtherMember) {
 			return nil, errUrOtherMember
@@ -443,11 +564,8 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		if err := self.addSidecar(*networkId, target); err != nil {
 			return nil, err
 		}
-		self.stateLock.Lock()
-		self.further = nil
-		self.stateLock.Unlock()
+		self.joined()
 	}
-	startUrHostedMail(target)
 	// the keychain's, which the enrollment wrote: Status names it only once the run loop has moved to it
 	reply.Generation = target.BoundGeneration()
 	return reply, nil
@@ -473,6 +591,10 @@ func (self *urDaemonNetwork) PairChild(ctx context.Context, childJwt string) (*s
 			return nil, err
 		}
 	}
+	// as for enroll
+	if err := target.WaitSettled(ctx); err != nil {
+		return nil, err
+	}
 	if err := target.Pair(ctx, childJwt); err != nil {
 		return nil, err
 	}
@@ -480,27 +602,29 @@ func (self *urDaemonNetwork) PairChild(ctx context.Context, childJwt string) (*s
 		if err := self.addSidecar(networkId, target); err != nil {
 			return nil, err
 		}
-		self.stateLock.Lock()
-		self.further = nil
-		self.stateLock.Unlock()
+		self.joined()
 	}
-	startUrHostedMail(target)
 	return &sidecar.DaemonPairReply{NetworkId: networkId, Generation: target.BoundGeneration()}, nil
 }
 
 // Logs networkId out (CORE-M2-07) and stops hosting it; the other networks run on.
-func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id) error {
+func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, call *sidecar.DaemonCall) error {
 	running, ok := self.daemon.SidecarForNetwork(networkId)
 	if !ok {
 		return fmt.Errorf("no sidecar runs for network %s", networkId)
 	}
-	if err := running.Logout(ctx); err != nil {
+	args := &sidecar.SidecarLogoutArgs{DeleteStorage: params.DeleteStorage, KeepUnreadableStorage: params.KeepUnreadableStorage}
+	if args.DeleteStorage || args.KeepUnreadableStorage {
+		args.HarnessAncestor = running.HarnessAncestor(ctx, int(call.Hello.PeerPid))
+		args.Origin = sidecar.SidecarActUnconfirmed
+		if call.Confirmed {
+			args.Origin = sidecar.SidecarActConfirmed
+		}
+	}
+	if _, err := running.BeginLogout(ctx, args); err != nil && !errors.Is(err, sidecar.ErrSidecarErasePending) {
 		return err
 	}
-	if err := self.stopHosting(networkId); err != nil {
-		return fmt.Errorf("logged out, and no sidecar runs: %w", err)
-	}
-	return nil
+	return self.finishErase(ctx, running, networkId, "logged out")
 }
 
 // Stops hosting networkId, which its Sidecar holds no more, and leaves an unenrolled Sidecar where it was the last:
@@ -508,6 +632,10 @@ func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id) e
 func (self *urDaemonNetwork) stopHosting(networkId sidecar.Id) error {
 	if removed := self.daemon.RemoveSidecar(networkId); removed != nil && self.stop != nil {
 		self.stop(removed)
+		if self.bridges != nil {
+			// after the Sidecar has closed, so nothing builds another over it
+			self.bridges.endStale(networkId)
+		}
 	}
 	if len(self.hosted()) == 0 {
 		if _, err := self.furtherSidecar(); err != nil {
@@ -615,12 +743,22 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				reply.Generation = status.Generation
 				reply.NoSidecar = noSidecar
 				reply.KeyStore = string(keyStoreKind)
+				if host, ok := target.(urKeyStoreTarget); ok {
+					kind, wait, passOpens := host.keyStoreStanding()
+					if kind != "" {
+						reply.KeyStore = string(kind)
+					}
+					reply.KeyStoreWait, reply.PassOpens = string(wait), passOpens
+				}
 				for _, store := range hostStores() {
 					reply.CredentialStores = append(reply.CredentialStores, store.Kind)
 				}
 				if networks, ok := target.(urNetworksTarget); ok {
 					reply.Networks = networks.networkStatuses()
 					reply.LocalListeners = networks.localListeners()
+				}
+				if host, ok := target.(urKeyStoreTarget); ok && (reply.PassOpens || 0 < len(reply.lostPassNetworks())) {
+					reply.PassRetryAfterMs = host.passRetryAfter().Milliseconds()
 				}
 				if sockets, ok := target.(urSocketsTarget); ok {
 					reply.Sockets, reply.LiveShares = sockets.socketCounts()
@@ -644,7 +782,28 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				if !call.MayOpenKeychain() {
 					return nil, sidecar.ErrDaemonUnlockRefused
 				}
-				return nil, target.unlock(params.Pass)
+				err = target.unlock(params.Pass)
+				if err == nil || !params.Dialog || 0 < len(params.Pass) {
+					return nil, err
+				}
+				host, ok := target.(urKeyStoreTarget)
+				if !ok {
+					return nil, err
+				}
+				// only a closed keyring has a dialog to show
+				if _, wait, _ := host.keyStoreStanding(); wait != osKeyStoreWaitClosed {
+					return nil, err
+				}
+				if call.Notify != nil {
+					call.Notify(urNotificationKeyStoreDialog, nil)
+				}
+				waitCtx, end := call.PersonWait(ctx)
+				opened := host.openKeyStore(waitCtx)
+				end()
+				if !opened {
+					return nil, err
+				}
+				return nil, target.unlock(nil)
 			},
 		},
 		{
@@ -687,7 +846,11 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				return nil, target.logout(ctx, call.NetworkId)
+				params := &urLogoutParams{}
+				if err := decodeUrParams(call, params); err != nil || params.DeleteStorage && params.KeepUnreadableStorage {
+					return nil, errors.New("logout takes a network, and one of delete_storage and keep_unreadable_storage")
+				}
+				return nil, target.logout(ctx, call.NetworkId, params, call)
 			},
 		},
 		{
@@ -888,9 +1051,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		backend = sidecar.NewSidecarMemoryBackend()
 	} else {
 		keyStore, keyStoreKind, err = newOsKeyStore(&osKeyStoreArgs{
-			Directory:       filepath.Join(stateDirectory, urKeyStoreDirectoryName),
-			KeyFileFallback: true,
-			Log:             log,
+			Directory: filepath.Join(stateDirectory, urKeyStoreDirectoryName),
+			Log:       log,
 		})
 		if err != nil {
 			log.Warningf("[ur]no OS key store: the pass alone wraps the unlock key: %s", err)
@@ -915,6 +1077,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 
 	var localInference *urLocalInference
 	gatewayBusy := urDaemonGatewayBusy(gateway)
+	tunes := newUrTuning(stateDirectory)
+	// the networks' cores end with ctx too, and a tuning that stops first can say that ur ended it
+	defer context.AfterFunc(ctx, tunes.Cancel)()
 	daemon, err = newUrDaemon(ctx, cli, &sidecar.DaemonSettings{
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
@@ -927,7 +1092,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		// settings name, which each network's label refresh files its label under too (daemon_labels.go)
 		LabelRoot: settings.UserRoot,
 		Busy: func() bool {
-			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy())
+			return localInference.pulling() || tunes.Busy() || (gatewayBusy != nil && gatewayBusy())
 		},
 		BeforeUnlock: func() { localInference.closePulls() },
 		HoldLock:     true,
@@ -981,6 +1146,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		runningLock.Lock()
 		delete(runningSidecars, running)
 		runningLock.Unlock()
+		tunes.Release(running)
 		closeCtx, cancel := context.WithTimeout(context.Background(), cli.settings.CloseTimeout)
 		defer cancel()
 		running.CloseAndWait(closeCtx)
@@ -1021,8 +1187,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
 		defer localInference.close()
 	}
-	network := &urDaemonNetwork{supportLog: settings.SupportLog, log: log, instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
-		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference}
+	network := &urDaemonNetwork{supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, tuning: tunes}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
 		if err != nil {
@@ -1103,21 +1269,26 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// its label from api's GET /sidecar/label into the same table at each generation, under the user root, so
 			// `.ur` and git remotes name it from M2 (daemon_labels.go)
 			startUrNetworkLabels(running, nil, log)
+			// the person's Go apps, which run here from now on (daemon_go_apps.go)
+			startUrGoApps(running, stateDirectory, log)
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
-			if follower := startUrConfigFollower(running, log); follower != nil {
-				startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
+			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {
+				removeTls := startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
+				// the network's bridge once its follower stands, whether or not ur tun ever asks (QD-1478)
+				network.bridges.follow(running, follower)
+				return removeTls
+			}}
+			if follower := startUrConfigFollower(running, log, followed.follow); follower != nil {
 				// the member's active shares on their share hosts, once the TLS component it publishes through stands
 				// (§29.11; daemon_program_shares.go)
 				startUrProgramShares(ctx, running, log)
-				// the network's bridge once its follower stands, whether or not ur tun ever asks (QD-1478)
-				network.bridges.follow(running, follower)
 			}
+			startUrHostedMail(ctx, running, log)
 			return running, nil
 		}
-		// a Sidecar per recorded network, each on the one instance, so the key store's wrap of U opens them all
-		for _, record := range instance.Networks() {
-			networkId := record.NetworkId
+		// a Sidecar per network, each on the one instance, so the key store's wrap of U opens them all
+		for _, networkId := range urHostedNetworkIds(instance) {
 			running, err := network.start(&networkId)
 			if err != nil {
 				log.Warningf("[ur]network %s runs no sidecar: %s", networkId, err)
@@ -1292,7 +1463,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// DESIGN-COMPUTE §45.10's daily check, and §45.8's restart at the idle minute once ur update put another release at
 	// ur's stable path, which ends the daemon for its unit or the next ur to start again (daemon_update.go)
-	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, signIn, unit, autoSpawned, ephemeral, appUr, log)
+	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, tunes, signIn, unit, autoSpawned, ephemeral, appUr, log)
 	defer update.stop()
 	// an interrupt or a terminate ends the run, which Accept alone would not see
 	stopOnSignal := context.AfterFunc(ctx, daemon.Close)

@@ -77,8 +77,11 @@ type CloudSettings struct {
 	ConsoleReadMaxByteCount int64
 	// The most bytes a stack record (cloud/<stack id>.json) may hold; a longer one does not read.
 	StackRecordMaxByteCount int
-	// The most versions of a stack record a read walks back over before it refuses the file.
+	// The most versions of a stack record that count no longer a read walks past before it answers that it isn't at the
+	// end; the next read goes on from there.
 	StackReadVersionMaxCount int
+	// The most stacks of the member's vault that this device keeps no credential for a listing looks at.
+	StackListMaxCount int
 	// The most devices one stack record lists.
 	StackDeviceMaxCount int
 	// How long a device's stack CA is valid; the leaves it issues stay inside it.
@@ -172,7 +175,8 @@ func DefaultCloudSettings() *CloudSettings {
 		ConsolePollInterval:      10 * time.Second,
 		ConsoleReadMaxByteCount:  1024 * 1024,
 		StackRecordMaxByteCount:  64 * 1024,
-		StackReadVersionMaxCount: 16,
+		StackReadVersionMaxCount: 256,
+		StackListMaxCount:        1024,
 		StackDeviceMaxCount:      16,
 		CaLifetime:               10 * 365 * 24 * time.Hour,
 		LeafRenewBefore:          30 * 24 * time.Hour,

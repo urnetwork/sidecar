@@ -5,7 +5,9 @@
 // --recover is CORE-M2-06's code-only recovery (cmd_login_recover.go). Into a further network, the daemon enrolls one
 // more Sidecar beside the others (CORE-M6-01); --network re-enrolls a network it holds by name. On a paired daemon
 // (CORE-M8-02) ur login unpairs: the top-level client it enrolls is the next generation, and the child goes. On a
-// Community island's first device ur login first offers to bind the member's existing recovery code (D-CORE-25).
+// Community island's first device ur login first offers to bind the member's existing recovery code (D-CORE-25). A
+// further device is told how it gets in, with the safety number to compare (cmd_status_standing.go). With --invite the
+// person joins a Team by its link, and the device asks to be let in (cmd_login_invite.go).
 
 package main
 
@@ -36,7 +38,15 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if login == nil {
 		return errors.New("ur login needs ur-cli, which is not built yet: use ur connect --token")
 	}
-	invite, _ := options.String("--invite")
+	invite := (*urLoginInvite)(nil)
+	if link := urOptionString(options, "--invite"); link != "" {
+		parsed, err := newUrLoginInvite(link)
+		if err != nil {
+			return err
+		}
+		defer parsed.erase()
+		invite = parsed
+	}
 	replace, _ := options.Bool("--replace")
 	network, _ := options.String("--network")
 	authKey, drop, err := login(ctx, cli, invite)
@@ -47,8 +57,19 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err != nil {
 		return err
 	}
-	if err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey, Replace: replace, Network: network}); err != nil {
+	enrolled, err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey, Replace: replace, Network: network})
+	if err != nil {
 		return err
+	}
+	if invite != nil {
+		if err := invite.askToJoin(ctx, cli, enrolled.NetworkId); err != nil {
+			return err
+		}
+	}
+	// a further device waits to be let in, and its person compares the number it shows (§5.6's genesis row)
+	showUrLoginStanding(ctx, cli, enrolled.NetworkId)
+	if invite != nil {
+		cli.printf("The person who invited you lets this device in, once you've both compared its safety number.\n")
 	}
 	// D-CORE-25: an island's first device offers the member's existing recovery code before any new one
 	if err := offerIslandRecoveryBind(ctx, cli); err != nil {
