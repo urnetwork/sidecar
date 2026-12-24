@@ -15790,11 +15790,14 @@ between   a device takes the hosted store with the first repo that moved, and th
           move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
           and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
           the old holder over evs/store as before, with no token on it (I-7). The holder reads and writes it until
-          its cut, and its moved answer sends the call back to the hosted store. The hosted evs says where a key
-          group's repo is, before each of the group's calls until it serves the repo: the hosted gkm refuses the
-          group of a repo it does not hold with the 403 of any other refusal, and answers for an arriving one from
-          the keys that came so far. A new repo is placed in the hosted store. While the old holder is away such a
-          call says so, for a repo the log names, and never that the repo is not there
+          its cut, and its moved answer sends the call back to the hosted store. The hosted evs says where a repo or
+          a key group's repo is, before each call until it serves the repo, and nothing goes to the holder on an
+          earlier word: a holder that came back from an older copy of its store takes writes to a repo that left it,
+          the hosted gkm refuses the group of a repo it does not hold with the 403 of any other refusal, and answers
+          for an arriving one from the keys that came so far. A repo that evs keeps as moved from a stay before a
+          move down counts as not there while the plan names the hosted store. A new repo is placed in the hosted
+          store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
+          is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
