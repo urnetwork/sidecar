@@ -446,7 +446,10 @@ func (self *Sidecar) takeQueueLeft(ctx context.Context) bool {
 		if err != nil {
 			return err
 		}
-		args := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: repo.Name, Confirmed: true}
+		// a daemon's client has no poster, so the filing is this one's own
+		args := &EvsCreateRepoArgs{
+			Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: repo.Name, Confirmed: true, FileStatement: self.fileLeftRepo,
+		}
 		if row := state.Repo(repo.IslandRepoId); row == nil {
 			args.proposedRepoId = &repo.IslandRepoId
 		} else {

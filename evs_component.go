@@ -338,8 +338,8 @@ func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {
 // Files the statements of one act a person confirmed, as a daemon's command does for `ur mount add` and `ur evs
 // delete`: each signed at the installed authority and followed to before it answers. check is the presence prompt an
 // act takes where the verified policy asks for one. A daemon's EvsClient holds no poster of its own, so nothing its
-// components do unasked files a statement, but the RepoCreate of an agent's registration (fileAgentRepo) and those of a
-// Team's directory and team record (fileTeamRepoCreate).
+// components do unasked files a statement, but the RepoCreate of an agent's registration (fileAgentRepo), those of a
+// Team's directory and team record (fileTeamRepoCreate), and those of the repos an island starts with (fileLeftRepo).
 func (self *Sidecar) ConfirmedStatements(check SidecarPresenceCheck) EvsFileStatementFunction {
 	return func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		return self.fileConfirmedStatement(ctx, self.followedConfigClient(), check, kind, body)
@@ -372,6 +372,25 @@ func (self *Sidecar) fileTeamRepoCreate(ctx context.Context, kind bridge.SignedT
 		return err
 	}
 	act.teamRepo = true
+	return runStatementAct(ctx, client, act, nil, kind, body)
+}
+
+// Files the RepoCreate of a repo the island of a device that a store left starts with (DESIGN 11.13.1's move row): the
+// review of the removal said so to the person who confirmed it, and the log is this device's own. It takes no other
+// statement, and none on a store another device holds.
+func (self *Sidecar) fileLeftRepo(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+	if !self.storageJoinHoldsIsland() {
+		return fmt.Errorf("%w: only a device's own island starts with what it held waiting", ErrSidecarActMode)
+	}
+	client := self.followedConfigClient()
+	if client == nil {
+		return ErrEvsNoConfig
+	}
+	act, err := self.newAct(SidecarActUnconfirmed)
+	if err != nil {
+		return err
+	}
+	act.leftRepo = true
 	return runStatementAct(ctx, client, act, nil, kind, body)
 }
 
