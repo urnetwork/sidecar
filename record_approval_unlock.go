@@ -114,15 +114,6 @@ func (self *Sidecar) approvalUnlockDomain(socketName string) (string, bool) {
 	return mail.ReceiverDomain(socketName)
 }
 
-// The states of this Sidecar's own standing client.
-func (self *Sidecar) approvalUnlockStates() (ApprovalStates, error) {
-	follower := self.ConfigFollower()
-	if follower == nil {
-		return nil, ErrApprovalNoState
-	}
-	return follower.ApprovalStates(follower.Client())
-}
-
 // Whether the governing rule at states takes one unlock of memberId, whose computer requesterId is, for action.
 func approvalUnlockAdmitted(states ApprovalStates, action *StoredCanonicalAction, requesterId Id, memberId Id, now time.Time) error {
 	rule, err := states.Govern(action, requesterId, now)
