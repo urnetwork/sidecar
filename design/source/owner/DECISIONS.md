@@ -8085,7 +8085,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: The ones that run on the device. The list of these models is filled for this release, for phones and desktops, Gemma 4 first. The engine in the browser comes in a later version.
     - Reason: otherwise that person would have had no model on any plan.
-    - Our store has to hold the files before the release, which is a step of the owner’s. Chutes is charged by the token counts in its answer (1243).
+    - Our api has to serve the files before the release, from config (1278). Chutes is charged by the token counts in its answer (1243).
     - Not finished (2026-12-24).
 
 1250. **Does every way of signing out ask the same question?**
@@ -8236,3 +8236,17 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Where the app runs the services itself, on Windows, on Linux and in both Mac apps, Sign out asks the same question as on a phone (1250). The computer then leaves the network, and nothing of the person goes on running there.
     - Where the person's own installed `ur` runs them, the computer stays in the network. The question says that everything stays here, and how to take the computer out.
     - It is a condition of the first release, as part of 1250. Not joined yet (2026-12-24).
+
+1277. **Where does a person see and take back what they allowed for good?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and told the owner, who can change it.
+    - Answer: In one list, in every app under Settings, Approvals, and in `ur`. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. No app has such a list today.
+    - “Always finish work in this repository” ends by itself, as its text promises. The core has to hold it to that.
+    - Until the list is there, a key held on this computer (1272) approves only what already has a place to take it back: shared links, schedules and repositories.
+    - It is a condition of the first release. Not built yet (2026-12-24).
+
+1278. **Where do the models that run on a device come from?**
+    - Statement: the owner’s own, 2026-12-24. Asked whether an app may take a model’s file from Hugging Face while our storage lacks it: “the models will be served from our api, and will be versioned in config/all”. Then: “Go ahead and download the models into config now”.
+    - Answer: From our api alone. No app and no `ur` asks Hugging Face for a model’s file.
+    - The files stand in config as a dated version, `all/models/<version>/`, with `manifest.json` and `LICENSE` beside them, and the api serves them from there. That form is the lead’s reading of the owner’s words.
+    - It changes D-INFER-12 and QD-1409 of DESIGN-COMPUTE.md, and where 1249’s files are held.
+    - The code still has the earlier way (2026-12-24).
