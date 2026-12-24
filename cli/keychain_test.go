@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -115,7 +116,7 @@ func (self *fakeKeyStoreFiles) read(file string) ([]byte, error) {
 	if !ok {
 		return nil, errOsKeyStoreFileAbsent
 	}
-	return content, nil
+	return bytes.Clone(content), nil
 }
 
 func (self *fakeKeyStoreFiles) write(file string, content []byte) error {
@@ -392,7 +393,8 @@ func (self *memorySecretService) closed() (bool, error) {
 
 func (self *memorySecretService) get(name string) ([]byte, bool, bool, error) {
 	value, ok := self.items[name]
-	return value, ok, false, nil
+	// the caller clears what it was given
+	return bytes.Clone(value), ok, false, nil
 }
 
 func (self *memorySecretService) put(name string, value []byte) (bool, error) {
