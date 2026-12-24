@@ -89,7 +89,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"status.coverage", "status.directory", "status.disclosures", "status.discovery", "status.hooks",
 		"status.infer", "status.listeners", "status.prefix", "status.settings", "status.shared_blocks",
 		"status.telemetry", "status.versionless", "storage.kept", "storage.migrations", "storage.pairings",
-		"storage.restore.state", "storage.status",
+		"storage.restore.status", "storage.status",
 		"support.caller", "support.erase_progress", "support.logs", "support.ls", "support.page",
 		"support.reading_scope", "support.settings", "support.show", "support.state", "support.state_watch",
 		"support.watch", "team.read.roles", "team.read.scope", "team.read.wait", "threads.folderCoverage",

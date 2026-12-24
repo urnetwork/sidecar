@@ -157,6 +157,9 @@ type urSettings struct {
 	// How long ur storage restore waits, right after a sign-in too, for the daemon to know this computer's storage: 1
 	// min, past the plan's read and a store's opening on a slow disk (cmd_storage_restore.go).
 	StorageRestoreStateWait time.Duration
+	// How long ur storage restore waits for a call that answers at its end: 10 min, past the person's own unlock, the
+	// opening of a large store and the removal of the other devices, or of all that a stopped restore wrote.
+	StorageRestoreGoOnTimeout time.Duration
 	// How long ur waits before it asks a second time how much unsaved work this computer keeps: 3 s, past a daemon's
 	// first look into the folders after its start (cmd_threads_unsaved.go).
 	KeptCountRetryWait time.Duration
@@ -202,6 +205,7 @@ func defaultUrSettings() *urSettings {
 		CalendarListWindow:        7 * 24 * time.Hour,
 		StorageExportPollInterval: 1 * time.Second,
 		StorageRestoreStateWait:   1 * time.Minute,
+		StorageRestoreGoOnTimeout: 10 * time.Minute,
 		KeptCountRetryWait:        3 * time.Second,
 		// the daemon's own cap on an events wait, so the two have one default
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
