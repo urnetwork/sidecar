@@ -296,8 +296,30 @@ func (self *configRecordsReplay) applyStatement(next *configStateBuilder, entry 
 	}
 	// A rebuilt state applies the statement again, and reads only whether it carried a Signed of its own.
 	statement.signed = &bridge.Signed{}
+	self.shareKey(statement)
+	self.shareKey(statement.completes)
 	kept.statement = statement
 	return next, nil
+}
+
+// Lets go of a statement's two copies of the signing key it brings, which signerKeys holds: they are most of what an
+// entry takes, and the entries since the last base are kept.
+func (self *configRecordsReplay) shareKey(statement *configStatement) {
+	if statement == nil {
+		return
+	}
+	key := (*[]byte)(nil)
+	switch body := statement.body.(type) {
+	case *protocol.SidecarAdmit:
+		key = &body.IdentityPublicKey
+	case *protocol.Delegation:
+		key = &body.Pubkey
+	default:
+		return
+	}
+	if held := self.signerKeys.inMemory(bridge.SigningKeyHash(*key)); held != nil {
+		*key, statement.bodyBytes = held, nil
+	}
 }
 
 var errConfigRecordNotJudged = errors.New("not judged by a replay of the head's records")

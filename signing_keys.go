@@ -234,6 +234,13 @@ func (self *SigningKeyStore) retain(keep map[[bridge.SigningKeyHashSize]byte]boo
 	})
 }
 
+// The key in memory under keyHash, which the caller must not change, nil for none.
+func (self *SigningKeyStore) inMemory(keyHash [bridge.SigningKeyHashSize]byte) []byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.memory[keyHash]
+}
+
 // The keys in memory, which the caller must not change, oldest kept first.
 func (self *SigningKeyStore) held() [][]byte {
 	self.stateLock.Lock()

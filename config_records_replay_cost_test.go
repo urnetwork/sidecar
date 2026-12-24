@@ -78,12 +78,9 @@ func BenchmarkConfigRecordsReplay(b *testing.B) {
 				}
 				held := net.entries[net.log.State().RetentionPoint()-1:]
 				if small {
-					before := runtime.MemStats{}
-					runtime.GC()
-					runtime.ReadMemStats(&before)
-					// a slow phone's app: one thread, and 32 MiB beside the log
+					// a slow phone's app: one thread, and 10 MiB beside what it holds when the replay begins
 					defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-					defer debug.SetMemoryLimit(debug.SetMemoryLimit(int64(before.Sys-before.HeapReleased) + 32<<20))
+					defer debug.SetMemoryLimit(debug.SetMemoryLimit(-1))
 				}
 				starts := func(every uint64, collect bool) uint64 {
 					first, most := uint64(0), uint64(0)
@@ -94,13 +91,18 @@ func BenchmarkConfigRecordsReplay(b *testing.B) {
 						}
 						b.StopTimer()
 						defer b.StartTimer()
-						if collect || done == configRecordsReplayStep {
+						if done == configRecordsReplayStep {
+							debug.FreeOSMemory()
+						} else if collect {
 							runtime.GC()
 						}
 						during := runtime.MemStats{}
 						runtime.ReadMemStats(&during)
 						if done == configRecordsReplayStep {
 							first = during.HeapAlloc
+							if small {
+								debug.SetMemoryLimit(int64(during.Sys-during.HeapReleased) + 10<<20)
+							}
 						}
 						most = max(most, during.HeapAlloc-min(during.HeapAlloc, first))
 					}
