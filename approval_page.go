@@ -77,7 +77,7 @@ var approvalSubjectLines = map[SidecarActionKind][]string{
 	SidecarActionFetchUnlistedUrl:       {"host"},
 	SidecarActionTaintedSend:            {"task.session", "enclave.name", "send.target_agent"},
 	SidecarActionServiceWrite:           {"service_call.label"},
-	SidecarActionEnclaveCreate:          {"sealed_detail.name", "enclave.name"},
+	SidecarActionEnclaveCreate:          {"sealed_detail.name"},
 	SidecarActionEnclaveEgressDirect:    {"enclave.name"},
 	SidecarActionEnclaveDelete:          {"enclave.name"},
 	SidecarActionGitRepositoryUse:       {"repository.name"},
