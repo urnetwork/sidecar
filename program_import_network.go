@@ -95,7 +95,19 @@ func (self *ProgramImportNetwork) listed(host string) bool {
 	return false
 }
 
-// One refused answer invalidates every earlier answer for that host too.
+// Whether a lookup that failed with err was never answered, which says nothing of its name: the egress held no session
+// for it, or reached no exit or no resolver.
+func importLookupUnanswered(err error) bool {
+	switch SidecarEgressCodeOf(err) {
+	case SidecarEgressCodeBusy, SidecarEgressCodeUnavailable, SidecarEgressCodeExitUnknown, SidecarEgressCodeNetworkUnknown,
+		SidecarEgressCodeTimeout, SidecarEgressCodeUnreachable:
+		return true
+	}
+	return false
+}
+
+// One refused answer invalidates every earlier answer for that host too. A lookup that nobody answered does as well, as
+// ErrProgramImportUnavailable, and the log does not call its host refused.
 func (self *ProgramImportNetwork) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	public := importPublicHost(host, false)
 	listed := public && self.listed(host)
@@ -130,6 +142,9 @@ func (self *ProgramImportNetwork) Resolve(ctx context.Context, host string) ([]n
 	}
 	if err != nil || cancelled {
 		delete(self.lookups, host)
+		if cancelled || importLookupUnanswered(err) {
+			return nil, ErrProgramImportUnavailable
+		}
 		self.record(ProgramImportUsage{Host: host, Denied: true})
 		return nil, ErrProgramImportTree
 	}

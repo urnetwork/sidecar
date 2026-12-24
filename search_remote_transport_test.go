@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // Remote search's transport over two dispatchers (search_remote_transport.go): the Hello before a request.
 

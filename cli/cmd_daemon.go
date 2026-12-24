@@ -127,6 +127,9 @@ type urNetworkStatus struct {
 	// release does not implement. Nothing past it applies here before an update. Zero while the log follows on.
 	ConfigHeldAt uint64 `json:"config_held_at,omitempty"`
 	ConfigLacks  string `json:"config_lacks,omitempty"`
+	// Since when the network's K_sock has been due to change with no Owner's or Admin's device having done it (§9.4's
+	// socket_key_overdue), unix milliseconds. Absent while it is not overdue.
+	SocketKeyOverdueSinceMs int64 `json:"socket_key_overdue_since_ms,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -312,6 +315,9 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
+			if since := followerStatus.SocketKeyOverdueSince; !since.IsZero() {
+				networkStatus.SocketKeyOverdueSinceMs = since.UnixMilli()
+			}
 			if client := follower.Client(); client != nil {
 				networkStatus.setConfigHold(client.Fork())
 			}

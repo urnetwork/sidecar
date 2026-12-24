@@ -32,3 +32,19 @@ func TestStatusNamesAHeldLog(t *testing.T) {
 		}
 	}
 }
+
+// A key change that no Owner's or Admin's device made for a day shows under the network's config line until one does.
+func TestStatusNamesAnOverdueSocketKey(t *testing.T) {
+	network := &urNetworkStatus{Config: string(sidecar.SidecarConfigFollowerStanding), ConfigPin: 40}
+	stdout := &bytes.Buffer{}
+	printUrNetworkConfig(&urCli{stdout: stdout}, network)
+	if screen := stdout.String(); strings.Contains(screen, "key:") {
+		t.Errorf("a key in time reads %q", screen)
+	}
+	network.SocketKeyOverdueSinceMs = 1800000000000
+	stdout.Reset()
+	printUrNetworkConfig(&urCli{stdout: stdout}, network)
+	if screen := stdout.String(); !strings.Contains(screen, "key:") || !strings.Contains(screen, "2027-01-15T08:00:00Z") || !strings.Contains(screen, "Owner or Admin") {
+		t.Errorf("an overdue key reads %q", screen)
+	}
+}

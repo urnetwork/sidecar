@@ -52,7 +52,7 @@ func (self *testUrMemberRolesTarget) changeMemberRole(ctx context.Context, membe
 	return &sidecar.MemberRoleChange{Entry: &bridge.AuthPin{Version: 42}}, nil
 }
 
-func (self *testUrMemberRolesTarget) memberProposals() ([]*sidecar.MemberProposal, error) {
+func (self *testUrMemberRolesTarget) memberProposals(ctx context.Context) ([]*sidecar.MemberProposal, error) {
 	return self.proposals, nil
 }
 
@@ -148,6 +148,7 @@ func TestApproveCosignsAMemberProposalAsShown(t *testing.T) {
 			MemberId: memberId, Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, NewRole: bridge.MemberRole_MEMBER_ROLE_ADMIN,
 		}},
 		ProposedAt: 41, NotAfter: time.Date(2027, time.January, 15, 8, 0, 0, 0, time.UTC), MaySign: true, Effect: "synthetic-effect",
+		Inboxes: []*sidecar.InboxKeys{{RepoId: sidecar.NewId(), Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN, Keys: sidecar.InboxKeysWaiting}},
 	}
 	target := &testUrMemberRolesTarget{proposals: []*sidecar.MemberProposal{proposal}}
 	daemon := startTestControlDaemon(t, target, nil)
@@ -166,6 +167,7 @@ func TestApproveCosignsAMemberProposalAsShown(t *testing.T) {
 	}
 	for _, want := range []string{
 		"member " + memberId.String() + " from member to admin", proposerId.String() + ": 1 of the 2", "2027-01-15T08:00:00Z", "4 Owner(s) and Admin(s)",
+		proposal.Inboxes[0].Notice(),
 	} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the terminal does not show %q: %s", want, shown)

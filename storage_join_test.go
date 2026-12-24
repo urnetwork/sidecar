@@ -718,6 +718,60 @@ func TestStorageJoinedDeviceSpeaksOfTheStoresGenesis(t *testing.T) {
 	requireStores("after a restart")
 }
 
+// A store that this device was told of: one that a pairing vouches for and that has yet to admit this device, and one
+// that its holder handed over to a device that has yet to list it. Each is looked at from 1 s on, doubling to 30 s, once,
+// and then on the long schedule, and anew when a person opens the app here.
+func TestStorageJoinLooksSoonForAStoreItWasToldOf(t *testing.T) {
+	paired := func(t *testing.T) *storageJoinTestDevice {
+		world := newStorageJoinTestWorld(t)
+		island := newStorageJoinTestNet(t, "joined network", "paired joiner")
+		designating := world.net.owner
+		designating.memberId = island.ownerMemberId
+		island.admitDevice(island.owner, designating, configCapabilityPaired)
+		device := newStorageJoinTestDevice(t, world.net.networkId, island.owner)
+		device.ownIsland(island)
+		device.holders.serve(world.holder.sidecarId, world.store)
+		device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+		return device
+	}
+	handedOver := func(t *testing.T) *storageJoinTestDevice {
+		world := newStorageJoinTestWorld(t)
+		newHolder := world.net.device("the new holder", world.net.ownerMemberId)
+		device := newStorageJoinTestDevice(t, world.net.networkId, world.net.device("joining phone", world.net.ownerMemberId))
+		world.store.refuse(&ConfigSequencerError{Status: http.StatusConflict, Code: storageLogMovedCode, Holder: newHolder.sidecarId})
+		device.holders.serve(world.holder.sidecarId, world.store)
+		device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+		return device
+	}
+	for name, made := range map[string]func(t *testing.T) *storageJoinTestDevice{"paired": paired, "handed over": handedOver} {
+		device := made(t)
+		settings, bounds := device.sidecar.storageJoinSettings()
+		schedule := func(when string) {
+			waits := []time.Duration{}
+			for wait := bounds.ListenRetryInterval; wait < settings.HolderRetryInterval; wait *= 2 {
+				waits = append(waits, wait)
+			}
+			waits = append(waits, settings.HolderRetryInterval)
+			for wait := settings.HolderRetryInterval; wait < settings.HolderRetryMaxInterval; wait *= 2 {
+				waits = append(waits, wait)
+			}
+			waits = append(waits, settings.HolderRetryMaxInterval, settings.HolderRetryMaxInterval)
+			for i, wait := range waits {
+				device.sidecar.storageJoin().signal(true)
+				if again := device.sidecar.storageJoinPass(t.Context()); again != min(wait, bounds.ListenersListInterval) {
+					t.Fatalf("%s, %s: look %d comes after %v, not %v", name, when, i+1, again, wait)
+				}
+			}
+		}
+		schedule("at first")
+		join := device.sidecar.storageJoin()
+		join.stateLock.Lock()
+		join.askLimits = true
+		join.stateLock.Unlock()
+		schedule("once a person opened the app")
+	}
+}
+
 // The person said yes on the joining device and says it on the store's next, looking from one to the other: the joining
 // device looks for its admission from 1 s on, doubling to 30 s, however long the other yes takes, and so does a switch
 // that a change of this device's enrollment holds up when the admission is there.

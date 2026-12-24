@@ -189,8 +189,9 @@ type SupportNetworkSource interface {
 type SupportPersonSource interface {
 	// The key as the person last set it on any device of theirs; nil where they set none, or this sidecar reads no vault.
 	SupportPerson(ctx context.Context) (*SupportPersonKey, error)
-	// Sets it for all of them, on the person's own act alone; nothing changed where it answers an error.
-	SetSupportPerson(ctx context.Context, key *SupportPersonKey) error
+	// Makes change to the key as it stands there now, for all of them, on the person's own act alone, and answers the key
+	// it wrote; nothing changed where it answers an error.
+	SetSupportPerson(ctx context.Context, change *SupportPersonChange) (*SupportPersonKey, error)
 }
 
 // What a SupportClient reads beyond its Sidecar. A nil field is a source not built yet, which fails closed as the file

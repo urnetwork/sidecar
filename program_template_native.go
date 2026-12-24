@@ -396,7 +396,10 @@ type programTemplateNativeGuest struct {
 	pinned   map[string]*ProgramTemplateTool
 	used     []*ProgramTemplateTool
 	laid     bool
-	closed   bool
+	// Whether an agent has worked for this checkout, and whether a suite has run its code since the tools were laid.
+	attempted bool
+	ran       bool
+	closed    bool
 }
 
 // Takes the agents' container for this checkout's own directory there.
@@ -479,11 +482,28 @@ func (self *programTemplateNativeGuest) check(ctx context.Context, tree map[stri
 	if digest, ok := tool.digest(); !ok || digest != pin {
 		return nil, 0, ErrProgramTemplateUnavailable
 	}
+	if self.ran && !check.Whole {
+		// a suite's verdict rests on the work's own tests, and any other check's on nothing they could write to
+		if err := self.renew(ctx); err != nil {
+			return nil, 0, err
+		}
+	}
 	if !self.laid {
 		if err := self.native.tools.lay(ctx, self.sandbox, self.used); err != nil {
 			return nil, 0, err
 		}
 		self.laid = true
 	}
+	self.ran = self.ran || self.attempted && check.Whole
 	return self.sandbox.check(ctx, tree, self.tree, check, env)
+}
+
+// Gives the checks that follow a directory of their own that nothing has run beside: their tools are laid again from the
+// verified artifacts, and their home and scratch are empty.
+func (self *programTemplateNativeGuest) renew(ctx context.Context) error {
+	if err := self.sandbox.renew(ctx); err != nil {
+		return err
+	}
+	self.laid, self.ran = false, false
+	return nil
 }

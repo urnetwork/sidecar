@@ -76,15 +76,18 @@ type ProgramTemplateRunNote struct {
 
 // See the file header. A program's page, its checks and the schedule's record show the same one.
 type ProgramTemplateRunResult struct {
-	Words    string                        `json:"words"`
-	State    string                        `json:"state"`
-	Fixed    int                           `json:"fixed"`
-	Left     int                           `json:"left"`
-	Attempts int                           `json:"attempts"`
-	Checks   []ProgramTemplateRunCheck     `json:"checks,omitempty"`
-	Refusals []string                      `json:"refusals,omitempty"`
-	Failures []string                      `json:"failures,omitempty"`
-	Notes    []ProgramTemplateRunNote      `json:"notes,omitempty"`
+	Words    string                    `json:"words"`
+	State    string                    `json:"state"`
+	Fixed    int                       `json:"fixed"`
+	Left     int                       `json:"left"`
+	Attempts int                       `json:"attempts"`
+	Checks   []ProgramTemplateRunCheck `json:"checks,omitempty"`
+	Refusals []string                  `json:"refusals,omitempty"`
+	Failures []string                  `json:"failures,omitempty"`
+	Notes    []ProgramTemplateRunNote  `json:"notes,omitempty"`
+	// Every finding the run's last reports still have, whatever is said of it, each by its key (templateStandingKey). nil
+	// where it isn't known: a run that came to no end of its own, or one that left more than a record names.
+	Standing []string                      `json:"standing,omitzero"`
 	Score    *ProgramTemplateMutationScore `json:"score,omitempty"`
 	Millis   int64                         `json:"millis"`
 	NanoUsd  uint64                        `json:"nano_usd"`
@@ -257,6 +260,7 @@ func templateRunOutcome(name string, run *templateRunResult, err error) *Program
 		result.Refusals = slices.Concat(run.refusals, run.outward)
 		result.Failures = slices.Clone(run.failures)
 		result.Notes = slices.Clone(run.notes)
+		result.Standing = slices.Clone(run.standing)
 		if run.score != nil {
 			score := *run.score
 			result.Score = &score
@@ -324,7 +328,7 @@ func templateRunOutcome(name string, run *templateRunResult, err error) *Program
 }
 
 // The result as its record holds it: every text on one line and within its length, every list within its count, and
-// the whole within its bytes, the notes and then the failures giving way first.
+// the whole within its bytes, the findings that stand, the notes and then the failures giving way first.
 func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte, error) {
 	if self == nil {
 		return nil, nil
@@ -404,6 +408,9 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		}
 		switch {
 		case texts:
+		case result.Standing != nil:
+			// a part of them would close the questions about the rest
+			result.Standing = nil
 		case len(result.Notes) != 0:
 			result.Notes = result.Notes[:len(result.Notes)-1]
 		case len(result.Failures) != 0:
@@ -424,7 +431,7 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 // A copy that shares no list with the run's.
 func (self *ProgramTemplateRunResult) clone() ProgramTemplateRunResult {
 	result := *self
-	result.Checks, result.Notes = slices.Clone(self.Checks), slices.Clone(self.Notes)
+	result.Checks, result.Notes, result.Standing = slices.Clone(self.Checks), slices.Clone(self.Notes), slices.Clone(self.Standing)
 	result.Refusals, result.Failures = slices.Clone(self.Refusals), slices.Clone(self.Failures)
 	result.Reports = slices.Clone(self.Reports)
 	if self.Score != nil {

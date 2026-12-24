@@ -554,36 +554,41 @@ func (self *templatePullHost) deliver(ctx context.Context, args *templateDeliver
 	if err != nil || delivered != nil {
 		return delivered, err
 	}
+	// what an earlier try of this run may have sent under its request, whatever ends this one
+	var answered *templateDelivered
+	if request != nil {
+		answered = &templateDelivered{Request: request.ApprovalId()}
+	}
 	// the request's id is the ledger's to give, and the review binds it
 	staged := pull.proposal.clone()
 	staged.Request = NewId()
 	first, err := pull.review(ctx, staged, secrets, request != nil)
 	switch {
 	case errors.Is(err, errProgramPullParked), threadHostRefused(err):
-		return nil, errors.Join(errTemplateNoHost, err)
+		return answered, errors.Join(errTemplateNoHost, err)
 	case err != nil:
 		// the host didn't answer, which says nothing about the connection
-		return nil, err
+		return answered, err
 	}
 	stored, err := ParseStoredCanonicalAction(first.action)
 	if err != nil {
-		return nil, err
+		return answered, err
 	}
 	// one pause for both questions, on the schedule's clock
 	ends := clockOrReal(self.args.clock).Now().Add(self.args.pauseLimit)
 	if args.review != nil {
 		if err := self.overReview(ctx, gate, args, stored, ends, approvals.authorize); err != nil {
-			return nil, err
+			return answered, err
 		}
 	}
 	action, err := templatePersonalAction(stored, self.args.run, summary)
 	if err != nil {
-		return nil, err
+		return answered, err
 	}
 	begun := request != nil
 	if !begun {
 		if request, err = self.ask(ctx, gate, action, ends); err != nil {
-			return nil, err
+			return answered, err
 		}
 	}
 	id := request.ApprovalId()
@@ -591,7 +596,7 @@ func (self *templatePullHost) deliver(ctx context.Context, args *templateDeliver
 	bound.Request = id
 	review, err := pull.review(ctx, bound, secrets, begun)
 	if err != nil || !bytes.Equal(review.action, first.action) || !bytes.Equal(review.proposal.Action[:], request.Request.GetActionId()) {
-		return nil, errors.Join(errProgramPullParked, err)
+		return answered, errors.Join(errProgramPullParked, err)
 	}
 	pull.request = request
 	effect := &programImportRuntimeEffect{request: request, memberId: self.args.owner.MemberId, deviceId: self.args.owner.DeviceId, clock: gate.args.Clock,
@@ -605,16 +610,16 @@ func (self *templatePullHost) deliver(ctx context.Context, args *templateDeliver
 		return id.Bytes(), nil
 	}
 	if err := self.answered(ctx, gate, id, ends); err != nil {
-		return nil, err
+		return answered, err
 	}
 	status, err := gate.Inbox().Status(id)
 	if err != nil {
-		return nil, err
+		return answered, err
 	}
 	effect.expires = status.NotAfter
 	action.Effect = effect
 	action.mayReserve = func(approvalId Id) bool { return approvalId == id && ctx.Err() == nil }
-	answered := &templateDelivered{Request: id}
+	answered = &templateDelivered{Request: id}
 	if err := approvals.authorize(ctx, action, nil); err != nil {
 		return answered, err
 	}

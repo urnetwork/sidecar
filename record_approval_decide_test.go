@@ -29,6 +29,7 @@ import (
 type testApproverLog struct {
 	stateLock    sync.Mutex
 	pending      []*RecordPendingApproval
+	pendingErr   error
 	decisions    [][]byte
 	decisionLogs []Id
 	cancels      [][]byte
@@ -38,6 +39,9 @@ type testApproverLog struct {
 func (self *testApproverLog) Pending(ctx context.Context) ([]*RecordPendingApproval, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.pendingErr != nil {
+		return nil, self.pendingErr
+	}
 	return append([]*RecordPendingApproval{}, self.pending...), nil
 }
 

@@ -366,10 +366,13 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 		}
 	}
 	switch {
-	case !balance.MayBuy:
+	case !balance.MayBuy && !balance.OwnerSignIn:
 		cli.printf("buy        not this person: %s\n", urComputeRefusalFix("may_not_buy"))
 	case !balance.SalesOpen:
 		cli.printf("buy        closed: %s\n", urComputeRefusalFix("sales_closed"))
+	case !balance.MayBuy:
+		// api cannot tell the device for its owner's, and takes the owner's own sign-in (D-CACL-9)
+		cli.printf("buy        open to this network's owner, who signs in for it: ur compute buy <usd>\n")
 	default:
 		cli.printf("buy        open to this person: ur compute buy <usd>\n")
 	}

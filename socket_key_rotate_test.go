@@ -337,6 +337,10 @@ func TestAMemberDeviceAlarmsOnAnOverdueSocketKeyRotation(t *testing.T) {
 	case <-time.After(configFollowTestTimeout):
 		t.Fatal("no socket_key_overdue a day after the revocation")
 	}
+	// what a screen or ur status opened later shows of it
+	if since := running.ConfigFollower().Status().SocketKeyOverdueSince; since.IsZero() || network.Clock().Now().Sub(since) < alarmDelay {
+		t.Fatalf("the status names the overdue key since %v", since)
+	}
 	network.Wait(time.Hour)
 	network.AdmitMember(owner, "another", bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	network.SaveHead(testBlockPolicy(`{"grants": []}`))
@@ -344,6 +348,14 @@ func TestAMemberDeviceAlarmsOnAnOverdueSocketKeyRotation(t *testing.T) {
 	testSocketKeyRotated(t, "the owner's next head", before, testSocketKeyCovers(t, world, network, client, revokedAt), revokedAt)
 	if count := len(overdue); count != 0 {
 		t.Fatalf("socket_key_overdue came %d more times", count)
+	}
+	settled := time.After(configFollowTestTimeout)
+	for !running.ConfigFollower().Status().SocketKeyOverdueSince.IsZero() {
+		select {
+		case <-settled:
+			t.Fatal("the status still names a key that rotated")
+		case <-time.After(time.Millisecond):
+		}
 	}
 }
 

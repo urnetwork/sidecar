@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // The connection driver (SMTP-M9-07) on FakeSmtpProver, StubSmtpEdge and ScriptedMx in testTlsWorld's MX world:
 // each preamble code maps as §14.4 has it and a code of 0 resets the stream; a stream that ends before its answer

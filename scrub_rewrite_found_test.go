@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // What a rewrite does with the vault's copies of what a Team's record took, and with a value a later scan of earlier
 // history meets (DESIGN-COMPUTE §37.9; INTEGRATION.md SCRUB-13 and SCRUB-14), over scrub_rewrite_test.go's world.

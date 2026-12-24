@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -166,6 +167,35 @@ func TestUrRedactionsSayHowFarEachCame(t *testing.T) {
 	}
 }
 
+// --json prints the list as the daemon gave it, a device's name with no control byte in it.
+func TestUrRedactionsJson(t *testing.T) {
+	entry := &sidecar.RedactionEntry{Id: strings.Repeat("ab", 32), Rule: "redact", Class: sidecar.ScrubClassRedact, State: sidecar.RedactionStateRedact}
+	view := &sidecar.RedactionListView{RulesVersion: 7, Entries: []*sidecar.RedactionEntry{entry}, Progress: map[string]*sidecar.RedactionProgress{
+		entry.Id: {PlaceCount: 2, DeviceCount: 3, WaitingFor: []sidecar.RedactionHolder{{SidecarId: sidecar.NewId(), Name: "dana-\x1b\u009bphone"}}},
+	}}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.RedactionsDaemonMethodList, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return view, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "redactions", "--json"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if strings.ContainsAny(stdout.String(), "\x1b\u009b") {
+		t.Errorf("a control byte reached the terminal: %q", stdout)
+	}
+	printed := &sidecar.RedactionListView{}
+	if err := json.Unmarshal([]byte(stdout.String()), printed); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(printed, view) {
+		t.Errorf("printed %s, want %+v", stdout, view)
+	}
+}
+
 // A question and a value met again name their runs by their agents, and a run with no name by its id (SCRUB-3).
 func TestUrRedactionsNamesRuns(t *testing.T) {
 	first, again, unnamed := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
@@ -179,5 +209,44 @@ func TestUrRedactionsNamesRuns(t *testing.T) {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("the list does not say %q: %s", want, stdout)
 		}
+	}
+}
+
+// `ur redactions rotate` asks on the terminal, starts the new key only at a yes, and says what the old one still matches
+// (DESIGN-COMPUTE 37.6).
+func TestUrRedactionsRotate(t *testing.T) {
+	rotated := 0
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.RedactionsDaemonMethodRotate, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			if !call.Confirmed || call.Hello.Mode != sidecar.DaemonModeControl {
+				return nil, errors.New("an unconfirmed rotation")
+			}
+			rotated += 1
+			return struct{}{}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, step := range []struct {
+		answer string
+		want   int
+		says   string
+	}{
+		{answer: "no", want: 0, says: "nothing was changed\n"},
+		{answer: "yes", want: 1, says: urRedactionOldKey + "\n"},
+	} {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{step.answer}}, nil }
+		if code := cli.main(t.Context(), []string{"ur", "redactions", "rotate"}); code != urExitOk {
+			t.Fatalf("answered %s: exit %d: %s", step.answer, code, stderr)
+		}
+		if rotated != step.want || !strings.HasSuffix(stdout.String(), step.says) {
+			t.Fatalf("answered %s: %d rotations, saying %q", step.answer, rotated, stdout)
+		}
+	}
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
+	if cli.main(t.Context(), []string{"ur", "redactions", "rotate"}) == urExitOk || rotated != 1 {
+		t.Fatal("a rotation nobody was asked about")
 	}
 }
