@@ -268,6 +268,51 @@ func TestKeptStorageListsAnOldDevicesOnceTheNewOneHasItsOwn(t *testing.T) {
 	requireError(t, world.component.sidecar.DeleteKeptStorage(t.Context(), testNetworkId, SidecarActConfirmed, false), ErrSidecarNoKeptStorage)
 }
 
+// After a start over the page says which storage the device goes on in, and only what is certain: its own once that was
+// opened beside the old one, another device's once this one joined it, and nothing where the old device is still named as
+// the holder or nobody started over.
+func TestAStartOverSaysWhichStorageItGoesOnIn(t *testing.T) {
+	oldSidecarId, otherId := NewId(), NewId()
+	world := newTestStorePlaceWorldAfter(t, func(document *sidecarStateDocument) {
+		document.RetainedNetworks = append(document.RetainedNetworks,
+			sidecarRetainedNetwork{NetworkId: testNetworkId, OldSidecarId: oldSidecarId, ReplacementCommitted: true})
+	})
+	sidecar := world.component.sidecar
+	requireStart := func(when string, want SidecarStorageStart) {
+		t.Helper()
+		if start := sidecar.StorageStart(); start != want {
+			t.Errorf("%s: %q, want %q", when, start, want)
+		}
+	}
+	requireStart("before its store opened", "")
+	if err := world.instance.setStorePlace(testNetworkId, world.record.SidecarId, world.record.SidecarId); err != nil {
+		t.Fatal(err)
+	}
+	requireStart("with a storage of its own", SidecarStorageStartOwn)
+	for _, c := range []struct {
+		when     string
+		holderId Id
+		want     SidecarStorageStart
+	}{
+		{when: "in another device's", holderId: otherId, want: SidecarStorageStartJoined},
+		{when: "while the lost device is the holder", holderId: oldSidecarId},
+		{when: "as the holder itself", holderId: world.record.SidecarId},
+	} {
+		if err := sidecar.updateStorageStateRecord(func(state *StorageStateRecord) {
+			state.LastMode, state.LastHolderId = string(StorageModeNetwork), &c.holderId
+		}); err != nil {
+			t.Fatal(err)
+		}
+		requireStart(c.when, c.want)
+	}
+
+	never := newTestStorePlaceWorldAfter(t, func(*sidecarStateDocument) {})
+	never.open()
+	if start := never.component.sidecar.StorageStart(); start != "" {
+		t.Errorf("a device that never started over: %q", start)
+	}
+}
+
 // Nothing to join and nothing to leave alone: with no old storage, or one that never began, the first place is this
 // device's. While something else has the old one open nothing is chosen, and the next opening asks again.
 func TestANewDeviceTakesTheFirstPlaceOfAStorageThatNeverBegan(t *testing.T) {
