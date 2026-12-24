@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -294,6 +295,14 @@ func urDoctorIdentity(status *urStatusReply) []urDoctorFinding {
 		case network.SidecarId == nil:
 			findings = append(findings, urDoctorFailure("Sign in with ur login."))
 		}
+	}
+	policyIgnored := []string{}
+	for _, network := range status.Networks {
+		policyIgnored = append(policyIgnored, network.PolicyIgnored...)
+	}
+	if slices.Sort(policyIgnored); 0 < len(policyIgnored) {
+		findings = append(findings, urDoctorNote("This ur ignores parts of the list of trusted compute providers that it can't read: "+
+			strings.Join(slices.Compact(policyIgnored), ", ")+". What they offer isn't available here. Run ur update."))
 	}
 	for _, store := range status.CredentialStores {
 		findings = append(findings, urDoctorFailure("Update the "+store+" holding a readable network credential."))

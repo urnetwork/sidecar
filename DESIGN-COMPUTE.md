@@ -840,6 +840,7 @@ Could be exposed
   your agents' and enclaves' names, so engy could tell your conversations apart and link them.
 - The exit that carries a call sees that it goes to engy, and its size and timing; with engy, it
   could link one client's calls to each other.
+- The external audit of the code on your device that makes these calls is still pending.
 - URnetwork's servers see the model, the token counts, the charge and the minute. If engy kept a
   conversation, its records and URnetwork's, both taken, could tie it to your network.
 
@@ -865,6 +866,7 @@ Could be exposed
 - SayGM's public records keep each request's model and token counts for good, naming no buyer.
 - What the conversation itself says: your network's name in the addresses the agent's tools use, and
   your agents' and enclaves' names, so SayGM, its miners and its upstreams could link your conversations.
+- The external audit of the code on your device that makes these calls is still pending.
 - The exit that carries a call sees that it goes to SayGM, and its size and timing. URnetwork's
   servers see the model, the token counts, the charge and the minute.
 
@@ -988,6 +990,9 @@ Could be exposed
   until you map one.
 - The machine's holder sees its traffic's size and timing, and, under direct egress, which you
   approve, where it goes and anything not encrypted.
+- The external audit of the code on your device that checks the TEE is still pending.
+- The external audit of the code on your device that sets up the enclave and lets it in is still
+  pending.
 - URnetwork's servers see its shape, provider, state, times, charges and how much it sends through
   URnetwork's network.
 
@@ -1052,6 +1057,9 @@ Could be exposed
   until you map one.
 - The machine's holder sees its traffic's size and timing, and, under direct egress, which you
   approve, where it goes and anything not encrypted.
+- The external audit of the code on your device that checks the TEE is still pending.
+- The external audit of the code on your device that sets up the enclave and lets it in is still
+  pending.
 - URnetwork's servers see it only as one of your network's devices, and how much it sends through
   URnetwork's network: never its shape, state or charges.
 
