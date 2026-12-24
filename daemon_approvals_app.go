@@ -134,6 +134,10 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 				}
 				reply := &DaemonApprovalsAppReply{Items: []*DaemonApprovalsAppItem{}}
 				items, err := approver.ForHost(ApprovalHostAppRemote).Pending(ctx)
+				if errors.Is(err, ErrRecordNotReader) {
+					// a device that does not read the record has no requests in it
+					return reply, nil
+				}
 				if err != nil {
 					// said apart from a daemon with no record, which the app takes to hold none
 					reply.Unread = true

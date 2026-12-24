@@ -25214,7 +25214,7 @@ func (self *SidecarApprovals) GetPending() *SidecarApprovalList // §16.8 reques
 func (self *SidecarApprovals) GetPendingUnread() bool // whether that list, or a listener's last, may lack requests: they
 	// could not be read in time, as while a device catches up with a busy record. It then holds those of the last whole
 	// read, a Decide of one that can't be checked signs nothing and answers UNAVAILABLE, and a listener's next read
-	// comes within 2 s
+	// comes in 2 s, then ever later up to its usual minute
 func (self *SidecarApprovals) AddPendingListener(listener SidecarApprovalListener) Sub
 func (self *SidecarApprovals) CreateRecoveryCode(callback SidecarResultCallback) // §5.9's recovery setup for apps: runs
 	// in process, draws the code, signs RecoveryBind or RecoveryRebind through the sidecar and hands the 12 words
