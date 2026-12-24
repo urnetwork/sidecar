@@ -71,7 +71,12 @@ func testSignedChutesUsdcPolicy(t *testing.T, now time.Time, verifier *sidecar.C
 	if err != nil {
 		t.Fatal(err)
 	}
+	return document, testSignComputePolicy(t, now, verifier, release, key, document)
+}
 
+// document's signature by key, which release certifies for the verifier's namespace.
+func testSignComputePolicy(t *testing.T, now time.Time, verifier *sidecar.ComputePolicyVerifier, release ssh.Signer, key ssh.Signer, document []byte) []byte {
+	t.Helper()
 	certificate := &ssh.Certificate{
 		Key:             key.PublicKey(),
 		CertType:        ssh.UserCert,
@@ -94,7 +99,7 @@ func testSignedChutesUsdcPolicy(t *testing.T, now time.Time, verifier *sidecar.C
 	if _, err := verifier.Verify(document, signature, now); err != nil {
 		t.Fatal(err)
 	}
-	return document, signature
+	return signature
 }
 
 func TestComputeChutesUsdcGateChecksCurrentSignedPolicy(t *testing.T) {

@@ -59,7 +59,10 @@ type EnclaveBrokerOffer struct {
 	AccountCpuMaxCount   int
 	Egress               sidecar.EnclaveEgressMode
 	Kept                 bool
-	CommunitySpend       sidecar.SpendState
+	// What the incarnation's charges are made by, stored with it. nil only where the installation gives its own
+	// attribution.
+	Terms          *EnclaveTerms
+	CommunitySpend sidecar.SpendState
 }
 
 // Read current records, including the latest incarnation on effect
