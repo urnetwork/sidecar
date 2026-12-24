@@ -137,7 +137,7 @@ func TestPageAttachDesktopOverCarrier(t *testing.T) {
 	}
 	defer session.Close()
 	events := make(chan *HarnessEvent, 4)
-	if err := session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 0}}, func(e *HarnessEvent) { events <- e }); err != nil {
+	if _, err := session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 0}}, func(e *HarnessEvent) { events <- e }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := session.ManageAgent(ctx, agent, HarnessRpcSteer, "review locally"); err != nil {
@@ -256,6 +256,39 @@ func TestPageRemoteApprovalReachesPageNotLink(t *testing.T) {
 		if harnessRemoteEvent(e, false) != nil || harnessRemoteEvent(e, true) != nil {
 			t.Fatal("an approval or protected input crossed the link")
 		}
+	}
+}
+
+// A run's approval_pending event is another device's word about a request. One
+// that names a request's id beside a harmless text and page never crosses a link,
+// what is shown and decided is this device's own reading of the stored request,
+// and the harmless request's hash decides nothing.
+func TestApprovalEventNeverStandsForTheRequest(t *testing.T) {
+	world := newTestApproverWorld(t)
+	request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+	harmless := world.put(world.requesterId, testApproverDnsSet(t, "192.0.2.1"), "")
+	told := RenderApprovalRequest(harmless)
+	event := NewHarnessApprovalPendingEvent(&HarnessApprovalPending{ApprovalId: request.ApprovalId(), Kind: told.KindName, Text: told.Text(), Page: told.Page()})
+	event.Seq, event.Agent = 1, NewId().String()
+	if harnessRemoteEvent(event, false) != nil || harnessRemoteEvent(event, true) != nil {
+		t.Fatal("the event crossed the link")
+	}
+	item := world.item(request.ApprovalId())
+	if text := item.Render.Text(); !strings.Contains(text, "198.51.100.7") || strings.Contains(text, "192.0.2.1") || item.RequestSha256 != request.Sha256Hex() {
+		t.Fatalf("the request reads %q", text)
+	}
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), testShownApproval(harmless), SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalNotShown) {
+		t.Errorf("the harmless request's hash: %v", err)
+	}
+	if world.decisionCount() != 0 {
+		t.Fatalf("%d decisions filed", world.decisionCount())
+	}
+	decision := &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: item.RequestSha256}
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), decision, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !world.lastDecision().Binds(request) || world.lastDecision().Binds(harmless) {
+		t.Error("the approval binds another request")
 	}
 }
 

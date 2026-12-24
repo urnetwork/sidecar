@@ -4,21 +4,24 @@
 // loose, joining small packs, and taking what nothing reaches.
 //
 //	pack      past StoreLoosePackCount loose objects or StoreLoosePackByteCount of them, they become one pack, and past
-//	          StorePackCount packs the small ones become one, git's geometric rule, their deltas copied. A pack is
-//	          read back whole before the copies it replaces go (writePack), so a reader finds each object in one or
-//	          the other. One process packs at a time (ur/lock.pack), no command waits for it, and it needs no other lock
-//	          since nothing leaves the store
+//	          StorePackCount packs the small ones become one, git's geometric rule, their deltas copied. Packs of
+//	          StoreJoinByteCount and more, which a clone past one spool leaves, are joined so however few they are. A
+//	          pack is read back whole before the copies it replaces go (writePack), so a reader finds each object in
+//	          one or the other. One process packs at a time (ur/lock.pack), no command waits for it, and it needs no
+//	          other lock since nothing leaves the store
 //	prune     nothing goes that is not proved unreached. Under the exclusive lock the roots are every ref of the
 //	          store, a mount's and the worktrees' registered tips, and what each registered worktree's own files name
 //	          now, read there. The walk reads every commit and tree they reach: one that is missing or does not read,
 //	          a worktree whose files do not read, or anything here that names objects this file does not know (a
 //	          linked worktree's directory, a shallow file) ends the prune with nothing taken. What is unreached goes
 //	          once its file is older than StorePruneAge, as git's own does, which is stock git's grace too
-//	graph     git's commit-graph is written again where a pack is newer than it (git_commit_graph.go)
+//	graph     git's commit-graph is written again where packs newer than it hold enough (git_commit_graph.go)
 //	forget    a worktree whose directory is gone, or holds another, stays registered StoreForgetAge from when a
 //	          command or an upkeep last found it, its tips roots as before; an agent's own workspace is forgotten at
 //	          once, but for the last worktree of a store no mount serves, so a repo used again within StoreForgetAge is
-//	          not fetched again (Q-JJ-10). A store nothing registers with is left empty
+//	          not fetched again (Q-JJ-10). A store nothing registers with is left empty. An outside repository's is
+//	          emptied at once with its last worktree (git_host_store.go). One that may have moved with an update of the
+//	          app waits too (awaited)
 //	when      a mount's store by its sync engine under the mount's upkeep lock (evs_local_sync.go), any other by the evs
 //	          client while it is connected (git_store_directory.go)
 //	drops     an executed DROP takes nothing here (DESIGN §11.11): it goes to a file-mode ref, whose content never
@@ -40,7 +43,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -142,6 +147,7 @@ func (self *GitStore) upkeep(ctx context.Context, args *gitStoreUpkeepArgs) (*gi
 			return err
 		}
 		defer release()
+		self.sweep()
 		if err := self.packLoose(ctx, args.packer, result); err != nil {
 			return err
 		}
@@ -233,17 +239,21 @@ func (self *GitStore) packObjects(pack *gitPack) ([]gitPackIndexRow, error) {
 	return rows, nil
 }
 
-// Joins the small packs into one where they are past StorePackCount, the packing lock held: from the smallest up,
+// Joins the small packs into one where they are past StorePackCount, and those of StoreJoinByteCount and more whatever
+// their number, the packing lock held: from the smallest up,
 // every pack until each larger holds twice the objects of all before it (git repack --geometric=2), so an old large
 // pack is copied seldom.
 func (self *GitStore) joinPacks(ctx context.Context, packer GitStorePacker, result *gitStoreUpkeepResult) error {
 	if _, err := self.refresh(); err != nil {
 		return err
 	}
-	if self.settings.StorePackCount <= 0 || len(self.packs.list()) <= self.settings.StorePackCount {
+	if self.settings.StorePackCount <= 0 {
 		return nil
 	}
-	packs := slices.DeleteFunc(slices.Clone(self.packs.list()), func(pack *gitPack) bool { return pack.kept })
+	few := len(self.packs.list()) <= self.settings.StorePackCount
+	packs := slices.DeleteFunc(slices.Clone(self.packs.list()), func(pack *gitPack) bool {
+		return pack.kept || few && (self.settings.StoreJoinByteCount <= 0 || pack.packByteCount < self.settings.StoreJoinByteCount)
+	})
 	if len(packs) < 2 {
 		return nil
 	}
@@ -426,7 +436,7 @@ func (self *GitStore) repack(ctx context.Context, packer GitStorePacker, oids []
 	name := ""
 	var err error
 	if packer == nil {
-		name, err = self.writePack(ctx, inputs, self.openWide)
+		name, err = self.writePack(ctx, inputs, self.openWide, false)
 	} else {
 		name, err = self.packWith(ctx, packer, inputs)
 	}
@@ -452,7 +462,7 @@ func (self *GitStore) packWith(ctx context.Context, packer GitStorePacker, input
 	for _, input := range inputs {
 		fmt.Fprintf(list, "%s %08x\n", input.oid, input.nameHash)
 	}
-	prefix := "tmp_" + NewId().String()
+	prefix := gitStoreTempPrefix + NewId().String()
 	suffix, err := packer(ctx, self.directory, prefix, list)
 	defer func() {
 		entries, err := self.fileSystem.ReadDir(gitPacksDirectory)
@@ -472,7 +482,7 @@ func (self *GitStore) packWith(ctx context.Context, packer GitStorePacker, input
 		return "", fmt.Errorf("%w: a pack git named as no hash", ErrGitPackCorrupt)
 	}
 	packTemp, indexTemp := gitPacksDirectory+"/"+prefix+"-"+suffix+".pack", gitPacksDirectory+"/"+prefix+"-"+suffix+".idx"
-	if err := self.checkPack(ctx, packTemp, indexTemp, len(inputs)); err != nil {
+	if err := self.checkPack(ctx, packTemp, indexTemp, len(inputs), nil); err != nil {
 		return "", err
 	}
 	name := "pack-" + suffix
@@ -615,6 +625,45 @@ func (self *GitStore) dropTemporaries() error {
 	return nil
 }
 
+// Removes what our own commands that died left beside the packs, spools, parts and packs with no name yet, whatever
+// their age, the packing lock held. Each is made under the store's lock or the packing lock, so with both held none is
+// in use. Neither is waited for: where a command holds the store the next look takes them, and so where one stays.
+func (self *GitStore) sweep() {
+	if names, err := self.temporaries(); err != nil || len(names) == 0 {
+		return
+	}
+	file, err := self.openLock(gitStoreLockName)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	if locked, err := self.host.lockFile(file, true); err != nil || !locked {
+		return
+	}
+	names, err := self.temporaries()
+	if err != nil {
+		return
+	}
+	for _, name := range names {
+		self.fileSystem.Remove(name)
+	}
+}
+
+// The files beside the packs that only a command of ours makes, before one has a name of its own.
+func (self *GitStore) temporaries() ([]string, error) {
+	entries, err := self.fileSystem.ReadDir(gitPacksDirectory)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), gitStoreTempPrefix) {
+			names = append(names, gitPacksDirectory+"/"+entry.Name())
+		}
+	}
+	return names, nil
+}
+
 // Removes the commit-graph, which would name commits that go; the next upkeep writes it again.
 func (self *GitStore) dropCommitGraph() error {
 	if err := self.fileSystem.Remove(gitObjectsDirectory + "/info/commit-graph"); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -671,7 +720,7 @@ func (self *GitStore) reached(ctx context.Context, result *gitStoreUpkeepResult)
 	})
 	for at, id := range gone {
 		waits := !worktrees[id].Temporary || at == 0 && !used
-		if waits && self.clock.Now().Sub(time.UnixMilli(worktrees[id].SeenMs)) < self.settings.StoreForgetAge {
+		if waits && self.seenLately(worktrees[id]) || self.awaited(worktrees[id]) {
 			continue
 		}
 		if err := self.forget(id); err != nil {
@@ -733,6 +782,44 @@ func (self *GitStore) walkWorktree(ctx context.Context, id Id, worktree *gitStor
 	}
 	worktree.SeenMs = self.clock.Now().UnixMilli()
 	return true, self.register(id, worktree, tips)
+}
+
+// Whether the store saw the worktree within StoreForgetAge.
+func (self *GitStore) seenLately(worktree *gitStoreWorktree) bool {
+	return self.clock.Now().Sub(time.UnixMilli(worktree.SeenMs)) < self.settings.StoreForgetAge
+}
+
+// Whether a workspace's worktree that isn't where it was may have moved with everything around it, as iOS moves an
+// app's files with an update: not even the directory its workspace stood in is there. Its next command registers it
+// where it stands (forgetMoved); until then it counts as long as a person's would.
+func (self *GitStore) awaited(worktree *gitStoreWorktree) bool {
+	if !worktree.Temporary || !self.seenLately(worktree) {
+		return false
+	}
+	for directory := filepath.Clean(worktree.Directory); directory != filepath.Dir(directory); directory = filepath.Dir(directory) {
+		if strings.HasPrefix(filepath.Base(directory), harnessWorkspacePrefix) {
+			_, err := os.Lstat(filepath.Dir(directory))
+			return errors.Is(err, fs.ErrNotExist)
+		}
+	}
+	return false
+}
+
+// Drops the registration a worktree had where it stood before it moved, its own command running. The one a copy was
+// taken from still stands, and keeps its own.
+func (self *GitStore) forgetMoved(id Id) error {
+	worktrees, err := self.worktrees()
+	if err != nil || worktrees[id] == nil {
+		return err
+	}
+	repository, closeRepository, err := self.openWorktree(id, worktrees[id])
+	if err != nil {
+		return err
+	}
+	if repository != nil {
+		return closeRepository()
+	}
+	return self.forget(id)
 }
 
 // The registered worktree's repository, its own objects alone, nil where its directory is gone or holds another worktree.

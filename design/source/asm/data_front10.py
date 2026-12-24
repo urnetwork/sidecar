@@ -191,8 +191,8 @@ INDEX = list(_P9['INDEX']) + [
      "room under a 30 MiB ceiling, about 4,300 devices; a larger network keeps its last verified state there and "
      "alarms, and no wait for a compile makes it pending."),
     (217, "Key origin storage",
-     "The key origin keeps one IndexedDB database per network, `urnetwork-sidecar-v1-<network_id>`, each its own "
-     "instance and root key, so the per-network Web Lock covers everything a Worker writes."),
+     "The key origin keeps one IndexedDB database per person of a network (per network until 2026-12-23), each its "
+     "own instance and root key, so that person's Web Lock covers everything a Worker writes."),
     (218, "Bridge approvals",
      "`BridgeApproval.template_action` carries a multi-use decision's template beside each use's action, so readers "
      "check the use against it and one decision files up to its uses bridge rules."),
@@ -1425,7 +1425,7 @@ DECISIONS_INTRO = DECISIONS_INTRO.replace(
     "path (207), the sealed abuse mailboxes (208), head readers' read records (209), the primary's physical "
     "copies (210), the key origin served direct (211), the compromise rebind's procedure (212), no apt or yum "
     "repository in v1 (213), the witness call outside the planes (214), forwarding's iOS executable budget and "
-    "compile cap (215, 216), the key origin's per-network databases (217), multi-use bridge approvals (218), the key "
+    "compile cap (215, 216), the key origin's databases (217), multi-use bridge approvals (218), the key "
     "origin's sign-in hand-off (219), requested grants' sealed detail (220), promoted key-origin builds (221), "
     "wintun.dll left unbundled (222), the ur.io/recurd page (223), C16's latch (224), the store's DELETE that "
     "names its object (225) and its whole LIST (226), a fold's source deletes (227), a map's source below the "
@@ -3739,7 +3739,7 @@ X_ROWS[_ix] = (_x[0], _x[1], _x[2] + " The owner's plans of 2026-11-25 and 2026-
                "price: 100 GB on Pro, each paid Team seat adding Pro's caps, pooled, and Team's "
                "first three seats $10 a month or $80 a year, each further seat the same, one price in every region, "
                "bought up front on GitHub's model (@@OD:911@@, @@OD:922@@, @@OD:929@@, @@OD:930@@); Community's storage "
-                 "is local on its own devices (@@OD:816@@).") + tuple(_x[3:])
+                 "is local on its own devices (@@OD:816@@), and CO-125 made Pro's local too.") + tuple(_x[3:])
 
 # The release-key amendment is recorded after the two build folds in the summary.
 assert DECISIONS_INTRO.count(_ANCHOR) == 1, "decisions lead moved"
@@ -3752,7 +3752,7 @@ STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with ow
 
 
 # Preserve the designer's allocation through 934 and the reserved interval above 822.
-INDEX_INTRO += ' Decisions 935 to 1124 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
+INDEX_INTRO += ' Decisions 935 to 1186 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
 for _i, (_n, _question, _answer) in enumerate(INDEX):
     if _n == 57:
         INDEX[_i] = (_n, _question, "Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help.")
@@ -3935,11 +3935,70 @@ INDEX += [
     (1122, 'What does a phone say of moving its storage, and of its backup?', 'That it cannot move its storage yet, with no Move button; and nothing of a backup until its app has one and the system has confirmed it.'),
     (1123, "Which price does an app show for a Team's seats?", "The store's own. Until the store has the product: Coming soon, with no price and no button."),
     (1124, 'Can a person refuse a device that waits for approval?', 'Not yet. The request has Approve alone and says that a device nobody approves gets no access.'),
+    (1125, 'How does a device judge a record entry whose pin is older than the states it holds?', 'Its right is read from the rows held now. Where it has ended since, or is not known, the entry counts if a standing device took it in or vouches for it, or this device judged it before. Else it shows as “not checked”: it may stop something, never start it. Taken as recommended; not built.'),
+    (1126, "Who lets a Team member's first device in?", "Only the device that wrote the invite, which alone can check the invite's proof. If it is lost, the person is invited again. Taken as recommended; not built."),
+    (1127, "How many changes of a Team's admins can wait at once?", 'One in our apps. It can be withdrawn, ends after 3 days, and a newer one replaces it. The apps never ask for more admins than all but one. Taken as recommended; not built.'),
+    (1128, "Who confirms a public name's routes and invited accounts?", 'Whoever may change the access policy, so not an IT admin. Taken as recommended; built in the core.'),
+    # 1129 to 1135 are taken and written in with their code; RESERVED holds them until then.
+    (1136, 'May people connect their own provider API keys?', "Yes, for tuning runs and for their agents, and for another agent program by a switch that is off at first. It changes DESIGN-COMPUTE.md §8.12's “never”. Runs on such a key don't use the compute balance. Not built."),
+    (1137, "Where do the bench's tasks live?", "In this repository under `bench/`, in the open, the held-out ones and the skills' opening requests included. There is no private repository. A report names its tasks' version and date, and a tuned setting is also tried on tasks written after it was made."),
+    (1138, 'Does the web app send a person on a computer to the desktop app?', 'It suggests the desktop app on Mac, Windows and Linux, and can still be used. “Remember my choice” ends the question and keeps the last answer. Not built.'),
+    (1139, 'Does the raw log export mask sign-in secrets too?', 'Yes, those alone: tokens, codes and keys. Addresses, ports and client ids stay, and the README in the export says so. Not released.'),
+    (1140, "How long does the server keep what people send through the form on ur.io's Services page?", '12 months, then a daily job deletes it. The page says so. Not deployed.'),
+    (1141, 'What about the copies of those requests in Slack?', "The owner sets that Slack channel to delete its messages after 12 months too. URnetwork's server can't delete them there."),
+    (1142, 'Which device has a session, and may it go on without a network?', "On the person's own device it goes on while the store doesn't answer; what would act outside waits, but for what they approve there and then. An idle session is given up after a minute. Taken as recommended; not built."),
+    (1143, "What does ur.io's privacy page say about the Services form?", 'A section of its own, “Services requests”, approved word for word. It goes live together with the deletion after 12 months.'),
+    (1144, 'In a team, may people open the Bot sessions of their own other devices?', 'Yes, and admins can turn it off. It holds for a person\'s own approved devices and their own cloud computers, never a colleague\'s. Not built.'),
+    (1145, 'In a team, who may let the team pay for data at other people\'s sites?', 'Everyone, and the team can turn it off. Off also ends the permissions already given. The switch is not built.'),
+    (1146, 'May agents on a phone clone from and push to GitHub and other git hosts?', 'Yes, with the person\'s own SSH keys, never an access token. Git\'s default name and address are the network\'s name and `git@<you>.ur.network`. Not built.'),
+    (1147, 'One SSH key for all of a person\'s devices, or one for each device?', 'One key for all devices, so a person adds it at a git host once. Not built.'),
+    (1148, 'What does a person need to start and to use the product?', 'Any one app: Android, iOS, ur.io in the browser, Windows, Linux or `ur`. Each can start a network. The free plan\'s own storage on phones and in the browser is part of the same release. Not built.'),
+    (1149, 'Where do `ur`\'s releases and updates live?', 'On the sidecar repository, signed, published by factury/release from the full build. `ur update` looks there. The keys that sign the apps\' releases sign them. Not built.'),
+    (1150, 'May ur.io/app receive a person\'s mail?', 'Yes, while its page is open. While it is closed senders are told to try again later, and the page says so. The key that receives the mail stays in the browser, apart from the page. Not built.'),
+    (1151, 'May a person approve, on their computer, what an agent on that same computer asks for?', "Yes, with the computer's own unlock, one request at a time. One lasting exception, the lead's reading: receiving mail on that computer. A Team's admins can turn it off. Not built."),
+    (1152, 'How long does the permission to receive mail last?', 'Until mail is turned off, the device is removed or an admin takes it back. Taken as recommended; not built.'),
+    (1153, "How does somebody with only a phone or a browser send mail to other people's addresses?", "They can't yet, and the apps say so. A prover for them comes later. Taken as recommended; not built."),
+    (1154, "What approves on an Android phone whose app didn't come from Google Play?", "A key in the phone's own key store, in place of a passkey, and only with a screen lock. Taken as recommended; not built."),
+    (1155, 'When can a person press Approve on a long request?', 'Once its end has been on the screen. A rule of the apps alone. Taken as recommended.'),
+    (1156, 'Does the rule that Approve waits for the end of a long request hold for other buttons too?', "Yes, for every button that decides for the person. Deny, No and Don't send always work. A rule of the apps alone. Taken as recommended; not built."),
+    (1157, "May git reach a host whose SSH isn't on port 443, such as a self-hosted one on port 22?", "Yes, for a host the person listed, for git's SSH alone and over the device's own connection, once the person knows that the host sees this device's address. Taken as recommended; not built."),
+    (1158, 'How does somebody on the free plan go on when their only device is lost?', 'With an export and the 12 recovery words. The restored store serves the new device alone until every other device in it is removed. Without an export the data is gone. Corrected by @@OD:1162@@: it reads and writes after 72 hours. Taken as recommended; not built.'),
+    (1159, "What does Burner's home show while mail is off in the network?", 'The saved logins stay within reach, under a line that says mail is off. A login can be saved only once mail was turned on. Taken as recommended; not built.'),
+    (1160, 'Do the events of a calendar request count from 0 or from 1?', 'From 1 wherever a person reads or types them. Taken as recommended.'),
+    (1161, 'May an approval page show sentences in English to somebody who uses another language?', "No: every explaining sentence comes in the person's language, by an id, and the English text stays behind “Full text”. Before the release. Taken as recommended; not built."),
+    (1162, 'After somebody comes back with the 12 recovery words, may the device read before the 72 hours are over?', 'No: it reads and writes after 72 hours, and the page says when. Corrects @@OD:1158@@. Taken as recommended; not built.'),
+    (1163, 'What does the Bot page on ur.io say about reaching a session from every device?', '“with a compute plan, on a team, or once your devices are paired”, since Pro has no hosted storage. Taken as recommended.'),
+    (1164, "What does the app say when a message can't be sent because the computer's mail is busy for a moment?", '“Not sent yet. Try again in a moment.” Taken as recommended; not built.'),
+    (1165, 'What can Bridge do on ur.io?', 'It shows devices, what they offer and the rules; then a rule can be added with the passkey. Taken as recommended; not built.'),
+    (1166, 'Can mail be turned off for a whole network, and not only on one device?', 'Yes: an admin, in one step, with proof, never an agent. Addresses, logins and mail stay. Taken as recommended; not built.'),
+    (1167, 'What does somebody hear before they delete their account, and when is their hosted storage gone?', "Every app says beforehand what is lost. The hosted storage's deletion starts 20 minutes later, keys first, with no way back. Taken as recommended; not joined yet."),
+    (1168, 'What happens to the folder a Bot session works in when the app is closed or killed?', 'An open session keeps it and takes it back on that device. Folders of sessions that are over are deleted at the next start. Taken as recommended; not in the code yet.'),
+    (1169, "What happens to a closed session's folder when its work could not be saved?", 'It stays without a time limit, under “Left open”, with Push and Delete, and the device tries again by itself. Taken as recommended; not in the code yet.'),
+    (1170, 'When somebody deletes their account on a device, what happens to the data on that device?', "That network's data and keys are erased there, once the server has confirmed. Their other devices only offer it. Amended by @@OD:1172@@. Taken as recommended; not in the code yet."),
+    (1171, "May a program that an agent started use the calls of `ur`'s daemon that change the person's devices, keys, mail or tunnel?", "No: twelve more calls need the person's own yes, which is the pressed button or the typed command. One exception: @@OD:1173@@. Taken as recommended; not in the code yet."),
+    (1172, 'Does the app offer an export before it deletes an account?', 'No: nothing opens a sealed copy once the account is gone, and the page says so. A readable export comes later. Taken as recommended; not in the code yet.'),
+    (1173, "May an agent's program sign a machine in anywhere at all?", 'Only an ephemeral machine whose daemon never had a network. Taken as recommended; not in the code yet.'),
+    (1174, "How does a device check a network's log when the old entries are gone?", "By the config head's records, replayed from the genesis. Where an old setting decided, the base decides, and an Owner sees it. No old entry is deleted until every release has the check. Taken as recommended; not in the code yet."),
+    (1175, 'Can a person take back a start over after lost keys?', "Yes, until the network's log shows the new device admitted: the old sealed keys stay until then, and the recovery code or the old pass opens them. Taken as recommended; built, not joined yet."),
+    (1176, 'May a person make a new git repository in URnetwork from the apps and from `ur`?', "Yes, from the Storage page of every app and from `ur`. It is the person's own act; agents are refused in the first version. Taken as recommended; not in the code yet."),
+    (1177, "What may delete a session's folder that holds unsaved work?", 'Only an act the person confirmed on that device: signing out, erasing, deleting the account there, or Delete under “Left open”. Taken as recommended; built, not joined yet, but for “Left open”.'),
+    (1178, "Who may set `ur`'s first pass, and which more calls of its daemon need the person's own yes?", "The first pass takes the person's own yes and the computer's unlock, as a recovery code does, and never works below an agent's program. Four more calls join @@OD:1171@@'s. Taken as recommended; not in the code yet."),
+    (1179, 'What does ur.io ask before it saves what every agent follows?', "The person's passkey, once for each save. Switching memory off, erasing an entry and lowering a limit take none. Taken as recommended; not in the code yet."),
+    (1180, "How does a device that was let in, but lacks the vault's key, open the vault?", "With the person's 12 words, at once, without the 72 hours: another device, or the network's own rule, has let it in already. Taken as recommended; not in the code yet."),
+    (1181, "When an Owner deletes a Team, what happens to the Team's data on the members' devices?", "The device where it was confirmed erases them, once the server has confirmed. Every other member's device only offers it. Taken as recommended; not in the code yet."),
+    (1182, 'What does ur.io/app show in a narrow window?', 'Below 760 px the side menu becomes a rail of icons, 56 px wide, and no page scrolls sideways at 320 px. Taken as recommended; not in the code yet.'),
+    (1183, 'Does ur.io also ask before it saves a mentor, a reviewer or a program?', 'Yes, with the passkey, once for each save. Taking a mentor away, marking a favorite, erasing a program and a save that changes nothing take none. Taken as recommended; not in the code yet.'),
+    (1184, 'What does the plans or credits sheet show after a card payment page was opened in the browser?', 'That payment alone, until the server knows of it, the page has expired, or the person presses “Choose another plan”. Taken as recommended; not in the code yet.'),
+    (1185, "Does ur.io also ask before it saves which models the person's agents use?", 'Yes, with the passkey, once for each save, as for a mentor or a program (@@OD:1183@@). Taken as recommended; not in the code yet.'),
+    (1186, "Does ur.io also ask before it accepts what a provider sees, for the person's later runs?", 'Yes, with the passkey, once for each acceptance; withdrawing takes none. One press that accepts and saves takes one, naming both. Taken as recommended; not in the code yet.'),
 ]
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
 _i = [r[0] for r in INDEX].index(816)
 INDEX[_i] = (816, INDEX[_i][1], INDEX[_i][2] + ' Amended by @@OD:1122@@: a phone says nothing of a backup until its app has one.')
+for _n in (706, 712):
+    _i = [r[0] for r in INDEX].index(_n)
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + ' Extended by @@OD:1125@@ to record entries.')
 DATES.update({
     935: '2026-12-01',
     936: '2026-12-03',
@@ -3981,7 +4040,7 @@ DATES.update({
     1100: '2026-12-23',
     1101: '2026-12-23',
     1102: '2026-12-23',
-    **{_n: '2026-12-23' for _n in range(1120, 1125)},
+    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23', 1145: '2026-12-23', 1146: '2026-12-23', 1147: '2026-12-23', 1148: '2026-12-23', 1149: '2026-12-23', 1150: '2026-12-23', 1151: '2026-12-23', 1152: '2026-12-23', 1153: '2026-12-23', 1154: '2026-12-23', 1155: '2026-12-23', 1156: '2026-12-24', 1157: '2026-12-24', 1158: '2026-12-24', 1159: '2026-12-24', 1160: '2026-12-24', 1161: '2026-12-24', 1162: '2026-12-24', 1163: '2026-12-24', 1164: '2026-12-24', 1165: '2026-12-24', 1166: '2026-12-24', 1167: '2026-12-24', 1168: '2026-12-24', 1169: '2026-12-24', 1170: '2026-12-24', 1171: '2026-12-24', 1172: '2026-12-24', 1173: '2026-12-24', 1174: '2026-12-24', 1175: '2026-12-24', 1176: '2026-12-24', 1177: '2026-12-24', 1178: '2026-12-24', 1179: '2026-12-24', 1180: '2026-12-24', 1181: '2026-12-24', 1182: '2026-12-24', 1183: '2026-12-24', 1184: '2026-12-24', 1185: '2026-12-24', 1186: '2026-12-24',
 })
 DECISION_SOURCES = {
     **{_n: 'DESIGN-COMPUTE.md' for _n in range(935, 1024)},

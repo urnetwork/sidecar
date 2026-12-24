@@ -324,7 +324,7 @@ out['od_link_date_fragments'] = [doc[max(0, m.start() - 60):m.end() + 20] for m 
 # ---------------------------------------------------------------- 15. owner record: Q- ids each decision names are not open
 decs = (design / 'owner' / 'DECISIONS.md').read_text()
 # The build's folds start at 901. The owner's release-key amendment occupies 822.
-RESERVED = set(range(823, 901)) | set(range(1103, 1120))
+RESERVED = set(range(823, 901)) | set(range(1103, 1120)) | set(range(1129, 1136))
 entries = {}
 entry_numbers = []
 for m in re.finditer(r'^(\d{1,4})\. \*\*(.*?)\*\*', decs, re.M):
@@ -340,7 +340,7 @@ for n, head in sorted(entries.items()):
             named_open.append({'decision': n, 'q': q, 'issue': 'no such item'})
 open_items = [q for q, st in qstatus.items() if st == 'open']
 qf = json.loads((V7 / 'qfields.json').read_text())
-out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': entry_numbers == [n for n in range(1, 1125) if n not in RESERVED],
+out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': entry_numbers == [n for n in range(1, 1187) if n not in RESERVED],
                        'q_named_by_decisions': sum(len(re.findall(r'Q-[A-Z]+-\d+', h)) for h in entries.values()),
                        'named_but_open': named_open,
                        'open_items': open_items,
@@ -380,7 +380,7 @@ for n, body in bodies.items():
     for q in sorted(set(re.findall(r'Q-[A-Z]+-\d+', body))):
         if q in qstatus:
             continue
-        if 935 <= n <= 1124:
+        if 935 <= n <= 1186:
             statement = entries[n].split()[0]
             if q in companion_answers or (statement, q) in companion_refs:
                 continue
@@ -655,10 +655,10 @@ LATE_DATES.update({
     1100: '2026-12-23',
     1101: '2026-12-23',
     1102: '2026-12-23',
-    **{_n: '2026-12-23' for _n in range(1120, 1125)},
+    **{_n: '2026-12-23' for _n in range(1120, 1156)}, 1156: '2026-12-24', 1157: '2026-12-24', 1158: '2026-12-24', 1159: '2026-12-24', 1160: '2026-12-24', 1161: '2026-12-24', 1162: '2026-12-24', 1163: '2026-12-24', 1164: '2026-12-24', 1165: '2026-12-24', 1166: '2026-12-24', 1167: '2026-12-24', 1168: '2026-12-24', 1169: '2026-12-24', 1170: '2026-12-24', 1171: '2026-12-24', 1172: '2026-12-24', 1173: '2026-12-24', 1174: '2026-12-24', 1175: '2026-12-24', 1176: '2026-12-24', 1177: '2026-12-24', 1178: '2026-12-24', 1179: '2026-12-24', 1180: '2026-12-24', 1181: '2026-12-24', 1182: '2026-12-24', 1183: '2026-12-24', 1184: '2026-12-24', 1185: '2026-12-24', 1186: '2026-12-24',
 })
-idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\1 \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-(?:0[1-9]|1[0-6]|2[23])) \|', doc, re.M)
-out['decision_rows'] = {'rows': len(idx_rows), 'numbers_ok': [int(n) for n, d in idx_rows] == [n for n in range(1, 1125) if n not in RESERVED],
+idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\1 \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-(?:0[1-9]|1[0-6]|2[234])) \|', doc, re.M)
+out['decision_rows'] = {'rows': len(idx_rows), 'numbers_ok': [int(n) for n, d in idx_rows] == [n for n in range(1, 1187) if n not in RESERVED],
                         'dates_ok': all(d == ('2026-11-03' if int(n) <= 111 else '2026-11-04' if int(n) <= 145 else '2026-11-05' if int(n) <= 187 else '2026-11-06' if int(n) <= 196 else '2026-11-09' if int(n) == 197 else LATE_DATES.get(int(n))) for n, d in idx_rows),
                         'known_gaps_heading': '### Known gaps' in doc,
                         'closed_by_peer_review_text': len(re.findall(r'closed by peer review', doc))}

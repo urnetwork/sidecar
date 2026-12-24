@@ -49,6 +49,10 @@ type QuotaLimits struct {
 	GraceEndTime *time.Time `json:"grace_end_time,omitempty"`
 	// The network's hosted stored-byte count, the wizard's hosted room (QD-1581).
 	StoredByteCount int64 `json:"stored_byte_count,omitempty"`
+	// Whether the network's current store and its log are hosted, a compute plan's or a Team's, or kept by the network
+	// itself (§20.7; DESIGN-SECOND-PASS.md §48.11). nil and left out where api does not say: unknown, never the
+	// network's own.
+	StorageHosted *bool `json:"storage_hosted,omitempty"`
 }
 
 // A local store's refusals' limit_key, as api_quota.go declares them on every other leg: the holder's cap and its

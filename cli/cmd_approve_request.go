@@ -11,6 +11,9 @@
 //	approvals.unlock     Confirm: an approval by the computer's own unlock (approvals_unlock_daemon.go in the root)
 //	approvals.cancel     Confirm: a cancel
 //
+// The decision names the request it printed by the hash of its stored bytes, so that a yes never signs another request
+// that took the same id while the person read: the daemon refuses that one (ErrApprovalNotShown).
+//
 // A request this sidecar made itself never signs on channel device (§16.6's host table). Where the person registered a
 // presence key it signs on channel presence, through the daemon's presence prompt; elsewhere on channel unlock, one
 // request at a time, once the computer's own unlock let the person through (owner decision 1151): ur approve prints the
@@ -23,10 +26,10 @@
 // is refused before the person is asked, as the daemon refuses it too (ErrApprovalUses).
 //
 // Events (DESIGN-COMPUTE §15.1, §23.9; MAILCAL-M13-06): a calendar write shows one card per event, each with its
-// switch, every switch on, and ur approve <id> approves every event; --events=0,2 approves the events of those indexes
-// alone, as the cards number them, the rest answered declined. --events on any other kind, on a deny, naming no event
-// or an index past the batch's, is refused before the person is asked, as the daemon refuses it too
-// (ErrApprovalSelected).
+// switch, every switch on, and ur approve <id> approves every event; --events=1,3 approves the events of those
+// numbers alone, counted from 1 as the cards number them, the rest answered declined. --events on any other kind, on a
+// deny, naming no event, event 0 or one past the batch's, is refused before the person is asked, as the daemon refuses
+// it too (ErrApprovalSelected).
 
 package main
 
@@ -116,9 +119,11 @@ func (self *urDaemonNetwork) cancelApproval(ctx context.Context, approvalId side
 type urRequestItem struct {
 	// nil for a request shown refused
 	ApprovalId *sidecar.Id `json:"approval_id,omitempty"`
-	EntryId    sidecar.Id  `json:"entry_id"`
-	Kind       string      `json:"kind,omitempty"`
-	Template   bool        `json:"template,omitempty"`
+	// the hash of the stored request, in hex, which the decision names
+	RequestSha256 string     `json:"request_sha256,omitempty"`
+	EntryId       sidecar.Id `json:"entry_id"`
+	Kind          string     `json:"kind,omitempty"`
+	Template      bool       `json:"template,omitempty"`
 	// The uses the request names, which an approval with no --uses signs (QD-1010): 1 for any action but a template;
 	// 0, left out, for a version-1 template, whose request names none, and a request shown refused.
 	Uses    uint32 `json:"uses,omitempty"`
@@ -142,8 +147,10 @@ type urRequestsReply struct {
 // approvals.request's params.
 type urRequestDecideParams struct {
 	ApprovalId sidecar.Id `json:"approval_id"`
-	Decision   string     `json:"decision"`
-	Uses       uint32     `json:"uses,omitempty"`
+	// the item's, for the request that was printed
+	RequestSha256 string `json:"request_sha256"`
+	Decision      string `json:"decision"`
+	Uses          uint32 `json:"uses,omitempty"`
 	// A calendar write's events left on, by index; absent approves every event as shown, and a list naming none is
 	// refused (the file's events paragraph).
 	Events *[]uint32 `json:"events,omitempty"`
@@ -194,6 +201,7 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					if item.Render != nil {
 						approvalId := item.ApprovalId
 						replyItem.ApprovalId = &approvalId
+						replyItem.RequestSha256 = item.RequestSha256
 						replyItem.Kind = item.Render.KindName
 						replyItem.Template = item.Render.Template
 						replyItem.Uses = item.Render.Uses
@@ -215,7 +223,7 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || params.Decision == "" {
 					return nil, errors.New("a decision takes an approval id and a decision")
 				}
-				decision := &sidecar.SidecarRequestDecision{Decision: params.Decision, Uses: params.Uses}
+				decision := &sidecar.SidecarRequestDecision{Decision: params.Decision, RequestSha256: params.RequestSha256, Uses: params.Uses}
 				if params.Events != nil {
 					// an empty list stays a list, which the core refuses: it never reads as every event
 					decision.Selected = append([]uint32{}, *params.Events...)
@@ -342,11 +350,11 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 	}
 	if decision == sidecar.SidecarDecisionApprove && item.Kind == urApproveEventsKind {
 		if events == nil {
-			fmt.Fprintf(tty, "The approval writes every one of the %d events, each card's switch on; --events=<i,...> approves some alone.\n", item.EventCount)
+			fmt.Fprintf(tty, "The approval writes every one of the %d events, each card's switch on; --events=<n,...> approves some alone.\n", item.EventCount)
 		} else {
 			named := []string{}
 			for _, index := range *events {
-				named = append(named, strconv.FormatUint(uint64(index), 10))
+				named = append(named, strconv.FormatUint(uint64(index)+1, 10))
 			}
 			fmt.Fprintf(tty, "The approval writes events %s alone; the rest are answered declined.\n", strings.Join(named, ", "))
 		}
@@ -368,7 +376,7 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	params := &urRequestDecideParams{ApprovalId: approvalId, Decision: decision, Uses: uses, Events: events}
+	params := &urRequestDecideParams{ApprovalId: approvalId, RequestSha256: item.RequestSha256, Decision: decision, Uses: uses, Events: events}
 	if err := cli.callDaemon(ctx, urMethodApprovalsRequest, params, true, nil); err != nil {
 		return err
 	}
@@ -428,6 +436,12 @@ func urApproveRefusalWords(reply *sidecar.DaemonApprovalsUnlockReply) string {
 
 // The events --events=<i,...> leaves on for item, ascending and each once (the file's events paragraph): refused on
 // any kind but a calendar write's, on a deny, naming no event, or naming one past the batch's.
+// Event 0, which no calendar write holds: a person's events count from 1, in ur approve --events and ur calendar
+// reconcile alike.
+var errUrEventNumberZero = errors.New("Events are numbered from 1.")
+
+// The indexes of the events --events=<n,...> leaves on for item, ascending and each once (the file's events paragraph):
+// refused on any kind but a calendar write's, on a deny, naming no event, event 0, or one past the batch's.
 func urApproveEvents(item *urRequestItem, decision string, text string) ([]uint32, error) {
 	if item.Kind != urApproveEventsKind {
 		return nil, errors.New("--events selects a calendar write's events, and this request is no calendar write")
@@ -441,14 +455,17 @@ func urApproveEvents(item *urRequestItem, decision string, text string) ([]uint3
 		if part == "" {
 			continue
 		}
-		index, err := strconv.ParseUint(part, 10, 32)
+		number, err := strconv.ParseUint(part, 10, 32)
 		if err != nil {
-			return nil, fmt.Errorf("%q is not an event's index", part)
+			return nil, fmt.Errorf("%q is not an event's number", part)
 		}
-		if item.EventCount <= int(index) {
-			return nil, fmt.Errorf("event %d is past the request's %d events, numbered from 0", index, item.EventCount)
+		if number == 0 {
+			return nil, errUrEventNumberZero
 		}
-		selected = append(selected, uint32(index))
+		if uint64(item.EventCount) < number {
+			return nil, fmt.Errorf("event %d is past the request's %d events", number, item.EventCount)
+		}
+		selected = append(selected, uint32(number-1))
 	}
 	slices.Sort(selected)
 	selected = slices.Compact(selected)

@@ -70,10 +70,8 @@ func NewDaemonGitMode(daemon *Daemon, service DaemonGitService) DaemonModeHandle
 		if service == nil {
 			return refuseDaemonGit(stream, "ur: git is not served by this daemon yet")
 		}
-		if daemonContentGuardOf != nil {
-			// a harness run's git reads and writes what its evs tools may (evs_content_guard.go)
-			ctx = withEvsContentGuard(withDaemonPeer(ctx, hello), daemonContentGuardOf(daemon, hello))
-		}
+		// a harness run's git reads and writes what its evs tools may (evs_content_guard.go)
+		ctx = withEvsContentGuard(withDaemonPeer(ctx, hello), daemonCallGuardOf(daemon, hello))
 		return service(ctx, &DaemonGitSession{
 			Hello:     hello,
 			NetworkId: networkId,

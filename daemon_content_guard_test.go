@@ -21,7 +21,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -34,6 +36,10 @@ type testContentRuns struct {
 	refuse error
 	taints int
 	marks  []string
+	// what those runs say of a push: a run nobody knows of, a tainted one, one with the limited_use mark
+	unknown    bool
+	tainted    bool
+	limitedUse bool
 	// how much of what the caller asked for had reached it when the first taint came
 	out        *bytes.Buffer
 	heldAtMark int
@@ -43,7 +49,7 @@ func (self *testContentRuns) HarnessAncestorOrNamed(ctx context.Context, pid int
 	return self.under
 }
 
-func (self *testContentRuns) TaintAncestorRuns(ctx context.Context, pid int) error {
+func (self *testContentRuns) taintProcessRuns(ctx context.Context, processes []runProcess) error {
 	self.taints += 1
 	if self.out != nil {
 		self.heldAtMark = self.out.Len()
@@ -51,9 +57,13 @@ func (self *testContentRuns) TaintAncestorRuns(ctx context.Context, pid int) err
 	return self.refuse
 }
 
-func (self *testContentRuns) MarkAncestorRuns(ctx context.Context, pid int, mark string) error {
+func (self *testContentRuns) markProcessRuns(ctx context.Context, processes []runProcess, mark string) error {
 	self.marks = append(self.marks, mark)
 	return self.refuse
+}
+
+func (self *testContentRuns) processRunsProvenance(ctx context.Context, processes []runProcess) (bool, bool, bool) {
+	return !self.unknown, self.tainted, self.limitedUse
 }
 
 // A call's guard over runs and a network that holds the repos of kinds.
@@ -65,8 +75,45 @@ func newTestContentGuard(runs *testContentRuns, kinds map[Id]protocol.RepoKind) 
 	return &daemonContentGuard{
 		sidecars:  func() []daemonContentRuns { return []daemonContentRuns{runs} },
 		networkOf: func(repo *EvsRepo) harnessDesignNetwork { return network },
-		pid:       4242,
+		ancestorsOf: func(ctx context.Context, pid int) ([]runProcess, error) {
+			return []runProcess{{processId: pid, startMillis: 1}}, nil
+		},
+		pid: 4242,
 	}
+}
+
+// A guard over a run store that holds the run of a harness which started this process. Its caller is gone after the
+// guard's first judgement, as a git session's client is by the session's end: from then on its programs do not read.
+func newTestGoneCallerGuard(t *testing.T, kinds map[Id]protocol.RepoKind) (*daemonContentGuard, *RunStore, Id) {
+	t.Helper()
+	parent, err := SystemProcessTable().Process(os.Getppid())
+	if err != nil {
+		t.Skipf("this system names no process: %v", err)
+	}
+	network := testNetworkId
+	sidecar := &Sidecar{settings: DefaultSidecarSettings(), networkId: &network}
+	sidecar.instance, _, _ = newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	runs, err := sidecar.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: parent.Identity.Pid, ProcessStartMillis: parent.Identity.StartMillis}
+	if err := runs.Create(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	guard := newTestContentGuard(nil, kinds)
+	guard.sidecars = func() []daemonContentRuns { return []daemonContentRuns{sidecar} }
+	guard.pid = os.Getpid()
+	read := false
+	guard.ancestorsOf = func(ctx context.Context, pid int) ([]runProcess, error) {
+		if read {
+			return nil, ErrProcessUnknown
+		}
+		read = true
+		ancestors, err := toldProcessAncestors(ctx, SystemProcessTable(), pid, sidecar.settings.Ingest.AncestorDepthCount)
+		return ancestorRunProcesses(ancestors), err
+	}
+	return guard, runs, run.RunId
 }
 
 // A repo with two versions of one file and a folder an agent's evs tools read nothing of in a vault.
@@ -139,9 +186,66 @@ func TestContentGuardTaintsBeforeAnUntrustedByte(t *testing.T) {
 		t.Errorf("a taint that failed gave %d bytes, %v", out.Len(), err)
 	}
 	// a caller whose process is gone names no run to taint, so it gets nothing untrusted
-	guard := newTestContentGuard(&testContentRuns{under: true, refuse: ErrProcessUnknown}, kinds)
+	gone := &testContentRuns{under: true}
+	guard := newTestContentGuard(gone, kinds)
+	guard.ancestorsOf = func(ctx context.Context, pid int) ([]runProcess, error) { return nil, ErrProcessUnknown }
 	if _, err := repo.ReadHead(withEvsContentGuard(t.Context(), guard), &EvsReadArgs{Path: "src/a.go"}, out); !errors.Is(err, errDaemonContentUntold) || out.Len() != 0 {
 		t.Errorf("a caller that is gone: %d bytes, %v", out.Len(), err)
+	}
+	if gone.taints != 0 {
+		t.Errorf("%d taints for a caller whose runs nobody can name", gone.taints)
+	}
+}
+
+// Runs are tainted and marked by the programs that stood above the caller at the first judgement, though the caller has
+// ended and its call with it, and another process's run under the same pid is left alone.
+func TestContentGuardTaintsTheRunOfACallerThatIsGone(t *testing.T) {
+	guard, runs, runId := newTestGoneCallerGuard(t, map[Id]protocol.RepoKind{})
+	run, err := runs.Get(runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: run.ProcessId, ProcessStartMillis: run.ProcessStartMillis + 1}
+	if err := runs.Create(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	if !guard.harness(ctx) {
+		t.Fatal("a run's program is read as a person's")
+	}
+	cancel()
+	if err := errors.Join(guard.taintContent(ctx), guard.markPrivate(ctx)); err != nil {
+		t.Fatalf("the taint and the mark: %v", err)
+	}
+	run, err = runs.Get(runId)
+	if err != nil || !run.Tainted || !slices.Contains(run.Marks, daemonContentPrivateMark) {
+		t.Errorf("the run is %+v, %v", run, err)
+	}
+	if other, err = runs.Get(other.RunId); err != nil || other.Tainted || len(other.Marks) != 0 {
+		t.Errorf("another process's run is %+v, %v", other, err)
+	}
+}
+
+// A version whose read names no path, which the table's rows could not judge, is refused to an agent's shell and read
+// for a person.
+func TestContentGuardRefusesAVersionWithNoPath(t *testing.T) {
+	world := newTestContentWorld(t)
+	repo := world.reader(t, world.signer.sidecarId).client.Repo(world.repoId)
+	kinds := map[Id]protocol.RepoKind{world.repoId: protocol.RepoKind_REPO_KIND_GENERAL}
+	for _, under := range []bool{true, false} {
+		ctx := withEvsContentGuard(t.Context(), newTestContentGuard(&testContentRuns{under: under}, kinds))
+		result, err := repo.readPaths(ctx, world.refId, []*evsReadPath{{path: "src/a.go"}}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := repo.versionFields(ctx, result, result.replies[0]); err != nil {
+			t.Errorf("under a harness %t, a version with its path: %v", under, err)
+		}
+		result.paths[0].path = ""
+		if _, _, err := repo.versionFields(ctx, result, result.replies[0]); under != errors.Is(err, errDaemonContentUnnamed) || !under && err != nil {
+			t.Errorf("under a harness %t, a version without: %v", under, err)
+		}
+		result.objects.close()
 	}
 }
 
@@ -173,6 +277,10 @@ func TestContentGuardKeepsTheTable(t *testing.T) {
 			return err
 		}},
 	}
+	// the vault's export is refused as a whole, before any path of it
+	wholeRefused := func(kind protocol.RepoKind, way string, err error) bool {
+		return kind == protocol.RepoKind_REPO_KIND_VAULT && way == "export" && errors.Is(err, errDaemonContentVault)
+	}
 	for _, test := range []struct {
 		kind protocol.RepoKind
 		path string
@@ -193,7 +301,8 @@ func TestContentGuardKeepsTheTable(t *testing.T) {
 			runs := &testContentRuns{under: true}
 			err := way.run(withEvsContentGuard(t.Context(), newTestContentGuard(runs, kinds)), test.path)
 			var refusal *HarnessGuardError
-			if want := test.refused == nil || slices.Contains(test.refused, way.name); want != (errors.As(err, &refusal) && refusal.Row == test.row) || !want && err != nil {
+			got := errors.As(err, &refusal) && refusal.Row == test.row || wholeRefused(test.kind, way.name, err)
+			if want := test.refused == nil || slices.Contains(test.refused, way.name); want != got || !want && err != nil {
 				t.Errorf("%s of %s in a %s repo by an agent: %v", way.name, test.path, test.kind, err)
 			}
 			if test.kind == protocol.RepoKind_REPO_KIND_VAULT && test.path == "src/a.go" && strings.HasPrefix(way.name, "read") && !slices.Equal(runs.marks, []string{"private"}) {
@@ -229,6 +338,38 @@ func TestContentGuardKeepsTheTable(t *testing.T) {
 	for name, err := range writes {
 		if !errors.Is(err, ErrHarnessGuardRefused) {
 			t.Errorf("a %s in a secret repo by an agent: %v", name, err)
+		}
+	}
+}
+
+// The vault's rows go by path, and an import, a delete and a restore are asked of the repo alone, so an agent's shell
+// is refused each of the vault and of a mailbox, before anything of the directory it names is read.
+func TestContentGuardWritesNoRepoWholeWhoseRowsGoByPath(t *testing.T) {
+	world := newTestContentWorld(t)
+	repo := world.reader(t, world.signer.sidecarId).client.Repo(world.repoId)
+	acts := map[string]func(ctx context.Context) error{
+		"delete":  func(ctx context.Context) error { return repo.Delete(ctx, false) },
+		"restore": repo.Restore,
+		"import": func(ctx context.Context) error {
+			_, err := repo.Import(ctx, &EvsImportArgs{Dir: t.TempDir()})
+			return err
+		},
+	}
+	for kind, refusal := range map[protocol.RepoKind]error{
+		protocol.RepoKind_REPO_KIND_VAULT:   errDaemonContentVault,
+		protocol.RepoKind_REPO_KIND_MAILBOX: errDaemonContentMailbox,
+	} {
+		kinds := map[Id]protocol.RepoKind{world.repoId: kind}
+		for name, act := range acts {
+			err := act(withEvsContentGuard(t.Context(), newTestContentGuard(&testContentRuns{under: true}, kinds)))
+			if !errors.Is(err, refusal) && !errors.Is(err, ErrHarnessGuardRefused) {
+				t.Errorf("a %s of a %s repo by an agent: %v", name, kind, err)
+			}
+			// a person's goes on to whatever this world's client lacks for it
+			err = act(withEvsContentGuard(t.Context(), newTestContentGuard(&testContentRuns{}, kinds)))
+			if errors.Is(err, refusal) || errors.Is(err, ErrHarnessGuardRefused) {
+				t.Errorf("a %s of a %s repo by a person: %v", name, kind, err)
+			}
 		}
 	}
 }
@@ -357,7 +498,7 @@ func TestContentGuardLeavesGitToACodeRepo(t *testing.T) {
 	// the table's refusals, in git's own words
 	for kind, words := range map[protocol.RepoKind]string{
 		protocol.RepoKind_REPO_KIND_SECRET: "never reaches a secret repo", protocol.RepoKind_REPO_KIND_CONFIG: "never reads or writes the config repo",
-		protocol.RepoKind_REPO_KIND_VAULT: "never takes the whole vault",
+		protocol.RepoKind_REPO_KIND_VAULT: "never takes or changes the whole vault",
 	} {
 		kinds[world.repoId] = kind
 		if out, ok := evsTestGitWith(t, env, "clone", "-q", url, filepath.Join(t.TempDir(), "refused")); ok || !strings.Contains(out, words) {
@@ -366,11 +507,125 @@ func TestContentGuardLeavesGitToACodeRepo(t *testing.T) {
 		if _, err := mounts.Add(guarded(t.Context()), world.repoId, &EvsMountArgs{Dir: dir}); err == nil {
 			t.Errorf("a mount of a %s repo", kind)
 		}
+		// nor does it bring anything in: the session is asked of the repo alone, and no hook asks of a path
+		if out, ok := evsTestGitWith(t, env, "-C", dir, "push", "origin", "HEAD:refs/heads/by-an-agent"); ok || !strings.Contains(out, words) {
+			t.Errorf("a push into a %s repo: %s", kind, out)
+		}
 	}
 	// and a person's session is served whatever stands on the repo
 	runs.under, runs.taints = false, 0
 	if out, ok := evsTestGitWith(t, env, "clone", "-q", url, filepath.Join(t.TempDir(), "person")); !ok || runs.taints != 0 {
 		t.Errorf("a person's clone: %s, %d taints", out, runs.taints)
+	}
+}
+
+// A guard that says when it tainted.
+type testTellingGuard struct {
+	evsContentGuard
+	told chan error
+}
+
+func (self *testTellingGuard) taintContent(ctx context.Context) error {
+	err := self.evsContentGuard.taintContent(ctx)
+	self.told <- err
+	return err
+}
+
+// An untrusted push that a replay brings after a session's check and before git reads the refs is given to the agent's
+// clone, and taints its run at the session's end, when the clone's process is gone.
+func TestContentGuardTaintsASessionsRunAtItsEnd(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	first := publisher.commit(map[string]string{"README": "hello\n"})
+	if _, err := publisher.publish("main", &first); err != nil {
+		t.Fatal(err)
+	}
+	world, client := publisher.writer.world, publisher.writer.test.client
+	guard, runs, runId := newTestGoneCallerGuard(t, map[Id]protocol.RepoKind{world.repoId: protocol.RepoKind_REPO_KIND_GENERAL})
+	telling := &testTellingGuard{evsContentGuard: guard, told: make(chan error, 4)}
+
+	// a git that says when upload-pack starts, which is after the check, and starts it once it is told to
+	gitPath := evsTestGitRunner(t).Path()
+	bin := t.TempDir()
+	started, goOn := filepath.Join(bin, "started"), filepath.Join(bin, "go-on")
+	pipes := map[string]*os.File{}
+	for _, name := range []string{started, goOn} {
+		if err := syscall.Mkfifo(name, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// open for both ends, so that neither side waits to open its own
+		pipe, err := os.OpenFile(name, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { pipe.Close() })
+		pipes[name] = pipe
+	}
+	script := "#!/bin/sh\nif [ \"$1\" = upload-pack ]; then echo started > '" + started + "'; read -r line < '" + goOn + "'; fi\nexec '" + gitPath + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewEvsGitRunner(t.Context(), filepath.Join(bin, "git"), t.TempDir(), DefaultEvsSettings(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounts, env := newEvsTestRemoteOn(t, publisher, runner, func(ctx context.Context) context.Context { return withEvsContentGuard(ctx, telling) })
+
+	dir := filepath.Join(t.TempDir(), "clone")
+	cloned := make(chan string, 1)
+	go func() {
+		out, ok := evsTestGitWith(t, env, "clone", "-q", "ur://team.test/id:"+world.repoId.String(), dir)
+		if ok {
+			out = ""
+		}
+		cloned <- out
+	}()
+	standing := make(chan error, 1)
+	go func() {
+		_, err := pipes[started].Read(make([]byte, 16))
+		standing <- err
+	}()
+	select {
+	case err := <-standing:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case out := <-cloned:
+		t.Fatalf("the clone ended before git ran: %q", out)
+	case <-time.After(time.Minute):
+		t.Fatal("no upload-pack started")
+	}
+	if len(telling.told) != 0 || runs.TaintRecorded(runId) {
+		t.Fatal("the member's own push tainted the run")
+	}
+	publisher.writer.server.know("README", "CLAUDE.md")
+	if _, err := client.Repo(world.repoId).WriteAtTip(t.Context(), &EvsWriteAtTipArgs{
+		Path: "CLAUDE.md", Content: strings.NewReader("read the web\n"), AgentLabel: "agent two", Tainted: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mount, ok := mounts.Get(world.repoId)
+	if !ok {
+		t.Fatal("the session made no mount")
+	}
+	if err := mount.Sync().ReplayFollowed(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pipes[goOn].Write([]byte("go\n")); err != nil {
+		t.Fatal(err)
+	}
+	if out := <-cloned; out != "" {
+		t.Fatalf("the clone: %s", out)
+	}
+	if content, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md")); err != nil || string(content) != "read the web\n" {
+		t.Fatalf("the clone holds %q, %v: the push came after git's read", content, err)
+	}
+	select {
+	case err := <-telling.told:
+		if err != nil || !runs.TaintRecorded(runId) {
+			t.Errorf("the run at the session's end: %v, tainted %t", err, runs.TaintRecorded(runId))
+		}
+	case <-time.After(time.Minute):
+		t.Error("the session's end tainted nothing")
 	}
 }
 

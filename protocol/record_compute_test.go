@@ -230,13 +230,15 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 		30: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE",
 		31: "SIDECAR_ACTION_KIND_DELIVERY_REVIEW",
 		32: "SIDECAR_ACTION_KIND_THREADS_FINISH",
+		33: "SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE",
+		34: "SIDECAR_ACTION_KIND_GIT_PUSH",
 	}
 	for number, name := range wantKinds {
 		if SidecarActionKind_name[number] != name {
 			t.Errorf("kind %d is %q", number, SidecarActionKind_name[number])
 		}
 	}
-	if len(SidecarActionKind_name) != 33 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
+	if len(SidecarActionKind_name) != 35 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
 		t.Errorf("SidecarActionKind holds %d values", len(SidecarActionKind_name))
 	}
 }

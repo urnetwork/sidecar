@@ -8,8 +8,10 @@
 //	          version's path and of its push, an untrusted one of which taints the run first
 //	whole     an export, a mount, a git session and git's credential ask it of the repo before anything else: a session
 //	          serves what is on the disk already, which no read opens, so it taints where any ref the mount follows holds
-//	          a version that would (EvsGitRef.Trusted)
-//	writes    WritePaths, Import, Delete and Restore ask it before they send
+//	          a version that would (EvsGitRef.Trusted), at its start and again at its end
+//	writes    WritePaths asks it of each path before it sends; Import, Delete, Restore and git's push ask it of the repo as
+//	          a whole, which it refuses of a mailbox and of the vault, whose rows go by path. What they push carries the
+//	          caller's runs' tainted bit in its provenance (evsRunsProvenance), so the next run reads it untrusted
 //
 // Unlike the vault's gate (mail_vault_gate.go) it judges a caller, not a file, so ur's own reads during a guarded call
 // pass only where their content never reaches the caller: the readers withoutEvsContentGuard names, which
@@ -31,13 +33,15 @@ type evsContentUse int
 const (
 	// Shows its name, versions, size or times.
 	evsContentName evsContentUse = iota + 1
-	// Gives its content; of the repo as a whole, an export's, which asks of each path as well.
+	// Gives its content; of the repo as a whole, an export's, which asks of each path as well where it goes on.
 	evsContentRead
 	// Gives every file of the repo with no path asked of later: a git session's, a mount's. The refs it serves are
 	// git-mode ones, on which no mail, vault file or inbox stands.
 	evsContentWhole
 	// Writes it.
 	evsContentWrite
+	// Gives the content of a version whose read names no path, as one that asks by token alone.
+	evsContentUnnamed
 )
 
 // The guard. Safe for concurrent use.
@@ -48,6 +52,9 @@ type evsContentGuard interface {
 	taintContent(ctx context.Context) error
 	// Whether taintContent did.
 	contentTainted() bool
+	// Whether what the caller sends now comes from a tainted run, and from one that read limited-use data. An agent whose
+	// run is not known is tainted; a person is neither.
+	runsProvenance(ctx context.Context) (tainted bool, limitedUse bool)
 }
 
 type evsContentGuardKey struct{}
@@ -71,6 +78,31 @@ func evsContentGuardOf(ctx context.Context) evsContentGuard {
 	return guard
 }
 
+// What a push on behalf of ctx's call says of the runs behind it, beside what the push itself was told: the run's
+// tainted bit and its limited_use mark (I-7; DESIGN-COMPUTE §25.10). Neither for a call with no guard.
+func evsRunsProvenance(ctx context.Context) (tainted bool, limitedUse bool) {
+	if guard := evsContentGuardOf(ctx); guard != nil {
+		return guard.runsProvenance(ctx)
+	}
+	return false, false
+}
+
+// Judges each of writes, whole paths of a call's push, and answers what its provenance says of the call's runs. Nothing
+// for a call with no guard.
+func (self *EvsRepo) admitWrites(ctx context.Context, paths ...string) (tainted bool, limitedUse bool, err error) {
+	guard := evsContentGuardOf(ctx)
+	if guard == nil {
+		return false, false, nil
+	}
+	for _, path := range paths {
+		if err := guard.admitContent(ctx, self, evsContentWrite, path); err != nil {
+			return false, false, err
+		}
+	}
+	tainted, limitedUse = guard.runsProvenance(ctx)
+	return tainted, limitedUse, nil
+}
+
 // The guard on path of the repo, "" for the repo as a whole. Nil for a call with no guard.
 func (self *EvsRepo) admitContent(ctx context.Context, use evsContentUse, path string) error {
 	guard := evsContentGuardOf(ctx)
@@ -90,7 +122,11 @@ func (self *EvsRepo) admitVersion(ctx context.Context, result *evsReadResult, ve
 	if read := result.pathOf(verified); read != nil {
 		path = read.path
 	}
-	if err := guard.admitContent(ctx, self, evsContentRead, path); err != nil {
+	use := evsContentRead
+	if path == "" {
+		use = evsContentUnnamed
+	}
+	if err := guard.admitContent(ctx, self, use, path); err != nil {
 		return err
 	}
 	if guard.contentTainted() || self.trustsVersion(ctx, result, verified) {

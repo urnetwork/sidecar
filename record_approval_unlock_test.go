@@ -175,17 +175,17 @@ func TestAnOwnRequestIsApprovedByNoOtherYes(t *testing.T) {
 	world := newTestUnlockWorld(t)
 	own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "")
 	for _, approver := range []*ApprovalApprover{world.remote, world.approver} {
-		if err := approver.Decide(t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalTakesUnlock) {
+		if err := approver.Decide(t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: own.Sha256Hex()}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalTakesUnlock) {
 			t.Errorf("host %d approved with no unlock: %v", approver.Host(), err)
 		}
 	}
-	if err := world.remote.Decide(t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActUnconfirmed, nil); !errors.Is(err, ErrSidecarActMode) {
+	if err := world.remote.Decide(t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: own.Sha256Hex()}, SidecarActUnconfirmed, nil); !errors.Is(err, ErrSidecarActMode) {
 		t.Errorf("an unconfirmed denial: %v", err)
 	}
 	if world.decisionCount() != 0 || len(world.log.cancels) != 0 {
 		t.Fatalf("%d decisions, %d cancels", world.decisionCount(), len(world.log.cancels))
 	}
-	if err := world.remote.Decide(t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+	if err := world.remote.Decide(t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: own.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if world.decisionCount() != 0 || len(world.log.cancels) != 1 {
@@ -375,7 +375,7 @@ func (self *testUnlockWorld) checkUnlock(action *StoredCanonicalAction, edit fun
 	if item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) || item.Review != "" || item.Code != "" {
 		self.t.Errorf("kind %d is listed as %+v", action.Action.GetKind(), item)
 	}
-	if err := self.remote.Decide(self.t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err == nil || self.decisionCount() != 0 {
+	if err := self.remote.Decide(self.t.Context(), own.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: own.Sha256Hex()}, SidecarActConfirmed, nil); err == nil || self.decisionCount() != 0 {
 		self.t.Errorf("the app approved kind %d: %v", action.Action.GetKind(), err)
 	}
 	return nil

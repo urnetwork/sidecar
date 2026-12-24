@@ -44,6 +44,7 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 		if capture := self.server.hookCapture(); capture != nil {
 			capture(ctx, &HookCaptured{Network: network, NetworkId: networkId, Event: event, Payload: payload, Locked: true})
 		}
+		event.noteAttachedNow(ctx)
 		return nil
 	}
 	if err := self.replaySpooledTaint(ctx, network); err != nil {
@@ -78,6 +79,7 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 		}()
 	}
 	if runId == (sidecar.Id{}) {
+		event.noteAttachedNow(ctx)
 		return nil
 	}
 	members := self.members(index, runId, caller)
@@ -103,7 +105,12 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	if err := self.checkConfig(ctx, runs, index, members, caller.harness, event.Harness, event.Cwd, force); err != nil {
 		return err
 	}
-	if event.Kind == HookEventPreToolUse && 0 < len(event.Paths) {
+	if event.Kind == HookEventPreToolUse {
+		// the captures before it first, whose scans read the files as the last tool left them: this call's tool starts
+		// at the answer, whether or not it names a path
+		if err := self.server.hooks.followers.wait(ctx, restorePointKey{networkId: networkId, runId: runId}); err != nil {
+			self.server.log.Warningf("[mcp]a PreToolUse did not wait for the captures before it: %s", err)
+		}
 		holds := func() HookHolds {
 			self.server.hooks.stateLock.Lock()
 			defer self.server.hooks.stateLock.Unlock()
@@ -115,9 +122,14 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 			}
 		}
 	}
-	if capture := self.server.hookCapture(); capture != nil {
-		// after the ack's preconditions: its own failures are the capture's gaps, never the hook's
-		if err := capture(ctx, &HookCaptured{Network: network, NetworkId: networkId, RunId: runId, Event: event, Payload: payload}); err != nil {
+	capture := self.server.hookCapture()
+	if capture == nil {
+		event.noteAttachedNow(ctx)
+		return nil
+	}
+	// after the ack's preconditions: its own failures are the capture's gaps, never the hook's
+	captureNow := func(ctx context.Context, isFollowing bool) {
+		if err := capture(ctx, &HookCaptured{Network: network, NetworkId: networkId, RunId: runId, Event: event, Payload: payload, IsFollowing: isFollowing}); err != nil {
 			self.server.log.Warningf("[mcp]a hook event was not captured: %s", err)
 			event.attached = nil
 		} else if event.attached != nil {
@@ -125,8 +137,25 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 				return self.taintMembers(ctx, runs, self.members(index, runId, caller), sidecar.RunTaintUntrustedData)
 			}
 		}
+		event.noteAttachedNow(ctx)
 	}
+	followers := &self.server.hooks.followers
+	key := restorePointKey{networkId: networkId, runId: runId}
+	if self.server.captureFollows(network, event, isNew) &&
+		followers.follow(key, self.server.settings.Ingest.HookFollowCount, func() { captureNow(context.WithoutCancel(ctx), true) }) {
+		return nil
+	}
+	// in its place among the run's captures, however long the hook itself waits
+	_ = followers.wait(context.WithoutCancel(ctx), key)
+	captureNow(ctx, false)
 	return nil
+}
+
+// Notes the event for its harness's attached session, where the hook asked for that.
+func (self *HookEvent) noteAttachedNow(ctx context.Context) {
+	if self.noteAttached != nil {
+		self.noteAttached(ctx)
+	}
 }
 
 // A hook event while network is Locked: its run files cannot be read or written, so a web tool's taint goes to the

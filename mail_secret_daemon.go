@@ -156,6 +156,7 @@ type mailSecretLostNetwork struct {
 	networkId Id
 }
 
+// Says why the call is refused, for the person.
 func (self *mailSecretLostNetwork) Error() string {
 	return "network " + self.networkId.String() + " lost its keys on this computer, so nobody can tell its sessions from the person's programs"
 }

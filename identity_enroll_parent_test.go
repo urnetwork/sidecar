@@ -144,7 +144,7 @@ func TestDaemonEnrollmentDoesNotTrustPairingAttribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := SidecarEnrollment{Version: SidecarEnrollmentVersion, Enrolled: true, Generation: 2}
+	want := SidecarEnrollment{Version: SidecarEnrollmentVersion, Enrolled: true, Generation: 2, MemberId: world.api.networkId.String()}
 	if result != want {
 		t.Fatal("the daemon did not read the committed enrollment with unknown parent")
 	}

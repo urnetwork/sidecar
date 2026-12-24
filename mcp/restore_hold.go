@@ -50,10 +50,11 @@ type restoreHeldFile struct {
 }
 
 // What a PreToolUse's paths are held by: the registry's points, for a harness whose hook names a call's paths before
-// it runs (holdsPaths: Claude Code and Codex). Cursor needs no hold.
+// it runs (holdsPaths: Claude Code and Codex). Cursor needs no hold. The call is in flight from here, a path named or
+// not: its tool starts at the hook's answer, which its capture may follow (hook_follow.go).
 func (self *RestorePoints) HookHolds() HookHolds {
 	return func(ctx context.Context, network McpNetwork, networkId sidecar.Id, runId sidecar.Id, event *HookEvent) error {
-		if event.ToolUseId == "" || len(event.Paths) == 0 || event.Cwd == "" || runId == (sidecar.Id{}) {
+		if event.ToolUseId == "" || event.Cwd == "" || runId == (sidecar.Id{}) {
 			return nil
 		}
 		if !mcpHarnesses[event.Harness].holdsPaths {
@@ -62,6 +63,10 @@ func (self *RestorePoints) HookHolds() HookHolds {
 		point, err := self.Open(ctx, network, networkId, runId, event.Cwd)
 		if err != nil {
 			return err
+		}
+		point.noteInFlight(event.ToolUseId, self.clock.Now())
+		if len(event.Paths) == 0 {
+			return nil
 		}
 		return point.hold(event)
 	}

@@ -377,10 +377,10 @@ func spendDecisionAt(decision *StoredApprovalDecision, input *SpendInput, state 
 
 	// A standing decision or a signature made on a harness's behalf
 	// can never release an action that did not pass review.
+	if approvalPersonAlone(SidecarActionKind(input.Action.Action.GetKind())) && !approvalPersonDecision(decision) {
+		return spendRefuse(SpendRefusalSigner, errors.New("this action needs the person's own decision"))
+	}
 	if SidecarActionKind(input.Action.Action.GetKind()) == SidecarActionDeliveryReview {
-		if !deliveryReviewPerson(decision) {
-			return spendRefuse(SpendRefusalSigner, errors.New("delivery review needs a person's decision"))
-		}
 		review, err := parseDeliveryReviewAction(input.Action.Action.GetDeviceAction())
 		if err != nil || review.ExpiresMillis < body.GetNotAfterMillis() || input.Now.UnixMilli() >= review.ExpiresMillis && !input.Reserved {
 			return spendRefuse(SpendRefusalExpired, err)

@@ -656,7 +656,7 @@ func TestMailRemoteProverBurnerReplyNeedsALiveLabel(t *testing.T) {
 	domain := info.Label + ".acme.root.example"
 	args := &MailReplyArgs{
 		From: "shop@" + domain, To: []string{"orders@store.example"}, Subject: "Order", Text: "Thanks.",
-		InReplyTo: "order-77@store.example",
+		InReplyTo: "order-77@store.example", References: []string{"order-70@store.example"},
 	}
 	sent, err := pair.paired.client.Reply(ctx, args)
 	if err != nil || len(sent.EffectKey) == 0 {
@@ -667,7 +667,8 @@ func TestMailRemoteProverBurnerReplyNeedsALiveLabel(t *testing.T) {
 	}
 	if pair.sender.messages[0].Flags&SmtpFlagBurner == 0 ||
 		!bytes.Contains(pair.sender.bodies[0], []byte("Message-ID: <"+MailOutboxMessageId(sent.SendId, domain)+">")) ||
-		!bytes.Contains(pair.sender.bodies[0], []byte("In-Reply-To: <order-77@store.example>")) {
+		!bytes.Contains(pair.sender.bodies[0], []byte("In-Reply-To: <order-77@store.example>")) ||
+		!bytes.Contains(pair.sender.bodies[0], []byte("References: <order-70@store.example>\r\n <order-77@store.example>")) {
 		t.Fatal("lost the burner or reply headers")
 	}
 	if burners, err := receiver.Burners(ctx); err != nil || len(burners) != 1 || !burners[0].Replying {

@@ -50,33 +50,26 @@ func (self *ingestRun) loadFileIds(store sidecar.SidecarStore, limit int64) {
 	self.fileIds = ids
 }
 
-// Publish the identities before the small checkpoint. A crash between
-// the two commits leaves a digest mismatch, so the next startup cannot
-// use a stale identity. A failed or oversized map omits the reference
-// while allowing the transcript position to advance.
-func (self *ingestRun) saveFileIdsWithLock(store sidecar.SidecarStore, limit int64) {
+// Puts the identities in the batch of the small checkpoint that names
+// them, first, so a store that keeps no batch whole has a digest mismatch
+// where a crash comes between the two, and the next startup cannot use a
+// stale identity. An oversized map omits the reference while allowing the
+// transcript position to advance.
+func (self *ingestRun) putFileIdsWithLock(batch *sidecar.SidecarStoreBatch, store sidecar.SidecarStore, limit int64) {
 	self.state.FileIdsSha256 = nil
-	self.fileIdsDirty = false
-	if len(self.fileIds) == 0 {
-		_ = store.Remove(self.fileIdsName())
-		return
-	}
 	data, err := json.Marshal(self.fileIds)
-	if err != nil || int64(len(data)) > limit {
-		_ = store.Remove(self.fileIdsName())
+	if len(self.fileIds) == 0 || err != nil || int64(len(data)) > limit {
+		batch.Remove(store, self.fileIdsName())
 		return
 	}
-	if writeRestoreBytes(store, self.fileIdsName(), data) != nil {
-		self.fileIdsDirty = true
-		return
-	}
+	batch.Put(store, self.fileIdsName(), data)
 	digest := sha256.Sum256(data)
 	self.state.FileIdsSha256 = digest[:]
 }
 
 // Even the optional reference cannot crowd out a full transcript
 // checkpoint. Never publish a state the next startup cannot read.
-func (self *ingestRun) saveCheckpointWithLock(store sidecar.SidecarStore, limit int64) error {
+func (self *ingestRun) encodeCheckpointWithLock(limit int64) ([]byte, error) {
 	state := *self.state
 	data, err := json.Marshal(&state)
 	if err == nil && int64(len(data)) > limit && len(state.FileIdsSha256) != 0 {
@@ -84,10 +77,35 @@ func (self *ingestRun) saveCheckpointWithLock(store sidecar.SidecarStore, limit 
 		data, err = json.Marshal(&state)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return sidecar.ErrSidecarStoreFailed
+		return nil, sidecar.ErrSidecarStoreFailed
 	}
-	return writeRestoreBytes(store, self.runId.String(), data)
+	return data, nil
+}
+
+// Writes the run's checkpoint, and its identities where they changed, as
+// one batch. The two stay to be written after an error.
+func (self *ingestRun) saveWithLock(store sidecar.SidecarStore, idsLimit int64, limit int64) error {
+	held := self.state.FileIdsSha256
+	var encodeErr error
+	err := sidecar.CommitSidecarStoreBatch(store, func(batch *sidecar.SidecarStoreBatch) {
+		if self.fileIdsDirty {
+			self.putFileIdsWithLock(batch, store, idsLimit)
+		}
+		var data []byte
+		if data, encodeErr = self.encodeCheckpointWithLock(limit); encodeErr == nil {
+			batch.Put(store, self.runId.String(), data)
+		}
+	})
+	if err == nil {
+		err = encodeErr
+	}
+	if err != nil {
+		self.state.FileIdsSha256 = held
+		return err
+	}
+	self.dirty, self.fileIdsDirty = false, false
+	return nil
 }

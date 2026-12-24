@@ -25,7 +25,9 @@
 // revoked device's record put back after a head removed it. Every wait is on the client's log or a call's return; api's
 // clock never moves, so no fold loop publishes on its own. A writer whose base forks its own follower holds that
 // follower's read of the head the base names back until the publish returns (testRevokedSignerWriter.withheld), since
-// such a publish meets two faults in ConfigClient's wait for the base (config-client-waitapplied-fork's).
+// such a publish meets two faults in ConfigClient's wait for the base (config-client-waitapplied-fork's). This build's
+// writer pushes no head holding such a record (config_records_in_force.go), so these heads come from a writer that
+// asks no record's signer, as another build's might (AskNoRecordSignerForTest).
 
 package sidecar_test
 
@@ -679,6 +681,7 @@ func TestARecordTheRevokedDeviceFilesAfterItsRevocationForks(t *testing.T) {
 		world := net.world
 		net.warm.takes(world, c.name+": a device that followed the revocation", net.settings, net.rules)
 		writer := net.desktopWriter
+		writer.writer.AskNoRecordSignerForTest()
 		filed, err := writer.withheld(func(ctx context.Context) (*bridge.AuthPin, error) {
 			return writer.writer.SaveHead(ctx, testRevokedSignerRecords(world, world.owner, c.settings, c.rules))
 		})
@@ -737,6 +740,7 @@ func TestARecordPutBackAfterAHeadRemovedItForksOnceItsSignerIsRevoked(t *testing
 	testRevokedSignerRevoke(world, desktop, world.owner)
 	world.caughtUp(warm.client)
 	world.caughtUp(desktopFollower.client)
+	desktopWriter.writer.AskNoRecordSignerForTest()
 	restored, err := desktopWriter.withheld(func(ctx context.Context) (*bridge.AuthPin, error) {
 		return desktopWriter.writer.SaveHead(ctx, putBack)
 	})
@@ -820,6 +824,7 @@ func TestTheBaseAfterTheRecordsSignerLosesItsRoleIsTaken(t *testing.T) {
 		t.Fatalf("the owner's fold carries the settings %s signed", signer)
 	}
 
+	ownerWriter.writer.AskNoRecordSignerForTest()
 	filed, err := ownerWriter.withheld(func(ctx context.Context) (*bridge.AuthPin, error) {
 		return ownerWriter.writer.SaveHead(ctx, testRevokedSignerRecords(world, laptop, &protocol.ServiceSettings{MailStrict: true}, nil))
 	})

@@ -128,6 +128,8 @@ type HarnessRunArgs struct {
 	// The root run whose calls the run's share a prefix with (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8,
 	// D-CACHE-9): a launched child's root, a continuation's continued run; zero for the run's own.
 	AffinityRunId Id
+	// The outside git repositories the run starts with (harness_git_host.go), nil for none.
+	gitHosts *RunGitHostStart
 }
 
 // One agent's run.
@@ -203,6 +205,11 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	if args.Marks != 0 {
 		if err := run.Mark(ctx, args.Marks); err != nil {
+			return nil, err
+		}
+	}
+	if args.gitHosts != nil {
+		if err := run.startGitHosts(ctx, args.gitHosts); err != nil {
 			return nil, err
 		}
 	}
