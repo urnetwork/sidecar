@@ -24,8 +24,9 @@
 // does
 //
 //	ur approve device <sidecar_id>   a phone, or another computer, of this member that was set up and waits to be let
-//	                                 in: opens its item, then asks as ur approve <approval_id> does. It refuses a
-//	                                 browser, whose access ur approve browser names first
+//	                                 in: opens its item, then asks as ur approve <approval_id> does. Nothing tells a
+//	                                 browser from a computer here, so it says what a yes gives, and that a browser
+//	                                 takes ur approve browser, which names the page's access
 //
 // Every decision here runs under the daemon's presence prompt where the log covers what it signs (§5.6's presence
 // countersignature): a host with no authenticator, or a refused check, signs nothing.
@@ -469,15 +470,7 @@ func runUrApproveDevice(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	tty.Close()
-	// the network knows a browser's page by its binding, and this answers for no other device
-	browser := &urBrowserAdmission{Target: sidecarId}
-	browser.Terms.Mode = sidecar.BrowserAdmissionPage
-	if err := cli.callDaemon(ctx, urMethodBrowserPreview, browser, false, &sidecar.BrowserAdmissionPreview{}); err == nil {
-		return fmt.Errorf("that is a browser: run ur approve browser %s", sidecarId)
-	} else if ctx.Err() != nil {
-		return err
-	}
+	defer tty.Close()
 	opened := &urOpenAdmissionReply{}
 	if err := cli.callDaemon(ctx, urMethodApprovalsOpen, &urOpenAdmissionParams{SidecarId: sidecarId}, true, opened); err != nil {
 		return err
@@ -491,6 +484,8 @@ func runUrApproveDevice(ctx context.Context, cli *urCli, options docopt.Opts) er
 		// another device was faster
 		return errors.New("the device waits no more: ur devices lists it once it is let in")
 	}
+	fmt.Fprintf(tty, "Once approved, it is a device of yours like this one: it reads what you read, and can let in others.\n"+
+		"Approve only a phone or a computer. For a browser, answer no and run ur approve browser %s.\n", sidecarId)
 	return decideUrApproval(ctx, cli, reply.Items[index], sidecar.SidecarDecisionApprove)
 }
 

@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -138,15 +137,14 @@ func (self *testUrDeviceTarget) admissionClaims(ctx context.Context, items []*si
 }
 
 // ur approve device <sidecar_id> opens the item of a device that waits under this device's own member, shows its safety
-// number and what it says its name is, and lets it in on a yes alone. A browser is refused, with the command that names
-// its access, and nothing opens for one, nor without a terminal to ask on.
+// number, what it says its name is, what a yes gives and the command a browser takes, and lets it in on a yes alone.
+// Nothing opens without a terminal to ask on.
 func TestApproveDeviceOpensAndAsks(t *testing.T) {
 	number := strings.Repeat("0123456789", 6)
 	for _, test := range []struct {
 		name string
 		// what the person answers, "" for a command with no terminal
 		answer  string
-		browser bool
 		gone    bool
 		code    int
 		opens   bool
@@ -156,7 +154,6 @@ func TestApproveDeviceOpensAndAsks(t *testing.T) {
 		{name: "yes", answer: "yes", code: urExitOk, opens: true, decides: true, says: ": approve"},
 		{name: "no", answer: "n", code: urExitOk, opens: true, says: "nothing changed"},
 		{name: "no terminal", code: urExitFailed, says: "terminal"},
-		{name: "a browser", answer: "yes", browser: true, code: urExitFailed, says: "ur approve browser "},
 		{name: "another device was faster", answer: "yes", gone: true, code: urExitFailed, opens: true, says: "waits no more"},
 	} {
 		sidecarId, approvalId := sidecar.NewId(), sidecar.NewId()
@@ -168,19 +165,7 @@ func TestApproveDeviceOpensAndAsks(t *testing.T) {
 				Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny},
 			}}
 		}
-		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
-			if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
-				t.Fatal(err)
-			}
-			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: urMethodBrowserPreview, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				if !test.browser {
-					return nil, errors.New("a synthetic refusal")
-				}
-				return &sidecar.BrowserAdmissionPreview{SafetyNumber: number}, nil
-			}}); err != nil {
-				t.Fatal(err)
-			}
-		})
+		daemon := startTestControlDaemon(t, target, nil)
 		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 		tty := &testTty{lines: []string{test.answer}}
 		if test.answer != "" {
@@ -200,9 +185,10 @@ func TestApproveDeviceOpensAndAsks(t *testing.T) {
 		if !slices.Equal(target.opened, opened) || !slices.Equal(target.decisions, decided) {
 			t.Errorf("%s: opened %v and decided %v", test.name, target.opened, target.decisions)
 		}
-		if asked := test.opens && !test.gone; asked != strings.Contains(tty.written.String(), sidecar.FormatSafetyNumber(number)) ||
-			asked != strings.Contains(tty.written.String(), "It says its name is Pocket phone") {
-			t.Errorf("%s: the terminal showed %q", test.name, tty.written.String())
+		for _, shown := range []string{sidecar.FormatSafetyNumber(number), "It says its name is Pocket phone", "like this one", "ur approve browser " + sidecarId.String()} {
+			if asked := test.opens && !test.gone; asked != strings.Contains(tty.written.String(), shown) {
+				t.Errorf("%s: %q on the terminal: %v, want %v", test.name, shown, !asked, asked)
+			}
 		}
 	}
 }
