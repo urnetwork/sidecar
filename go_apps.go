@@ -42,6 +42,15 @@ const (
 	// a page in a browser can't publish, and nothing is kept running there
 	GoAppRefusedPage   = "page"
 	GoAppRefusedFailed = "failed"
+
+	// a new Go app: no folder can have the name, or one has it
+	GoAppRefusedName   = "name"
+	GoAppRefusedExists = "exists"
+	// its repo can't be made or written now
+	GoAppRefusedOffline = "offline"
+	GoAppRefusedFull    = "full"
+	// a team without a directory keeps no private repo
+	GoAppRefusedTeamNotReady = "team_not_ready"
 )
 
 // Nothing was done.
@@ -258,6 +267,8 @@ type goAppsParts struct {
 	revokeGrant    func(ctx context.Context, grantId []byte) error
 	// the network's storage is on this device
 	storageHere func() bool
+	// makes the repo of new Go apps
+	repos gitRepositoryNetwork
 	// calls changed as the vault's Go apps change, until the answer runs
 	watch func(ctx context.Context, changed func()) func()
 }
@@ -270,6 +281,8 @@ type GoApps struct {
 
 	// one start, stop or change of a run at a time, for each Go app
 	startLock sync.Mutex
+	// one new Go app at a time
+	newLock sync.Mutex
 
 	stateLock      sync.Mutex
 	host           *GoAppsHost
@@ -855,6 +868,7 @@ func newGoAppsSidecarParts(sidecar *Sidecar, settings *GoAppSettings) *goAppsPar
 		approvePublish: sidecar.approveGoAppPublish,
 		revokeGrant:    sidecar.EndTlsPublishGrant,
 		storageHere:    func() bool { return sidecar.StorageStatus().HolderThis },
+		repos:          &gitRepositorySidecarNetwork{sidecar: sidecar},
 		watch:          store.watch,
 	}
 }
