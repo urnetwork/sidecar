@@ -32,12 +32,12 @@
 //	ticks     the log's ticks are the holder's (storage_log_tick.go): the ends of recovery windows, and the ephemeral
 //	          admissions whose clients api shows gone (ClientsGone), jobs of the store's queue that each landed entry
 //	          and each opening schedule
-//	gate      the engines and the classifier judge by the evs engine's gate cache, which reads the store's log. Each
-//	          entry the log takes is given to the cache, and is confirmed to its writer once the cache judges by it
-//	          (awaitGate): a repo works for the request that follows its RepoCreate, and a device is out of the store when
-//	          its SidecarRevoke is confirmed. Where the cache does not get there within GateLoadTimeout, the answer is
-//	          503 unavailable with the entry's position: the entry stands, the same statement sent again asks again, and
-//	          the cache keeps the state it has until its next load, at the latest at its poll
+//	gate      evs's gate, which gkm, the authenticator and the classifier judge by too, follows the log: an append
+//	          answers once the gate holds its entry (storageServiceStates.follow), so a repo works for the request that
+//	          follows its RepoCreate, and a device is out of the store when its SidecarRevoke is confirmed. The wait ends
+//	          at GateFollowTimeout, with the request and with the service. A gate that still judges by an older state
+//	          then makes the answer 503 unavailable with the entry's position (awaitGate): the entry stands, the same
+//	          statement sent again asks again, and the gate takes the entry at its next load, at the latest at its poll
 //	alone     a store its holder restored from an export with no other device left (storage_recover_alone.go) serves
 //	          that device alone until its log holds nobody else; one whose restore did not finish does not open
 //	second    a second store, while a migration runs, opens at StorageStoreDirectoryName(networkId, genesisSha256),
@@ -152,13 +152,14 @@ type StorageServiceTuning struct {
 	Export *StorageExportSettings
 	// The largest hints frame a reader takes: 64 KiB, far past a reset part's 48 versions or a hint's 256 B.
 	HintFrameMaxByteCount int
-	// 5 s, §8.9's target for a gate: the most an entry's answer waits for the store's gate to judge by it.
-	GateLoadTimeout time.Duration
+	// 5 s, §8.9's target for a gate: how long an append to the log waits for the store's gate to hold its entry before it
+	// answers. Zero is the default.
+	GateFollowTimeout time.Duration
 }
 
 // The defaults.
 func DefaultStorageServiceTuning() *StorageServiceTuning {
-	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024, GateLoadTimeout: 5 * time.Second}
+	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024, GateFollowTimeout: 5 * time.Second}
 }
 
 // What OpenStorageService opens.
@@ -253,6 +254,59 @@ func (self *storageServiceStates) Changed(networkId Id) {
 	}
 }
 
+// Whether the engines' source judges by version, or has none to ask.
+func (self *storageServiceStates) holds(networkId Id, version uint64) bool {
+	source := self.source.Load()
+	if source == nil {
+		return true
+	}
+	snapshot, status := (*source).State(networkId)
+	return status == AclGateLoaded && version <= snapshot.Pin.GetVersion()
+}
+
+// Has the engines' source load the log up to version, and waits until it holds that, at most timeout and no longer than
+// ctx. A held store has no api whose events would wake its gate, which by itself would load again only at its poll,
+// minutes later: until then the device that has just filed a repo's RepoCreate, or base 1, would be refused that repo by
+// its own store. False where the source holds less at the end: the entry stands all the same, and the source goes on
+// loading. A source that says nothing of its loads is asked and not waited for. Only the store's holder runs this, over
+// its own disk: a device whose store another one holds waits for the append's answer and for nothing more.
+func (self *storageServiceStates) follow(ctx context.Context, networkId Id, version uint64, clock Clock, timeout time.Duration) bool {
+	source := self.source.Load()
+	if source == nil {
+		return true
+	}
+	installs, ok := (*source).(interface {
+		AddInstallCallback(callback AclGateInstallFunction) (remove func())
+	})
+	if !ok {
+		(*source).Changed(networkId)
+		return true
+	}
+	installed := make(chan struct{}, 1)
+	remove := installs.AddInstallCallback(func(Id, *AclGateSnapshot) {
+		select {
+		case installed <- struct{}{}:
+		default:
+		}
+	})
+	defer remove()
+	(*source).Changed(networkId)
+	if self.holds(networkId, version) {
+		return true
+	}
+	late := clock.After(timeout)
+	for !self.holds(networkId, version) {
+		select {
+		case <-installed:
+		case <-late:
+			return self.holds(networkId, version)
+		case <-ctx.Done():
+			return self.holds(networkId, version)
+		}
+	}
+	return true
+}
+
 // One store's service. See the file header.
 type StorageService struct {
 	// A measured guest must re-establish the same live volume for every request.
@@ -275,8 +329,9 @@ type StorageService struct {
 	clockCheck *StorageClockCheck
 	metrics    *StorageMetrics
 	states     *storageServiceStates
-	// the evs engine's gate cache; nil where the caller gave its own States
-	gate       *AclGateCache
+	// the entry whose landing waited for the gate in vain: its answer doesn't wait a second time. The log's writer's,
+	// one at a time (ConfigSequencer)
+	gateBehind uint64
 	classifier *StoragePeerClassifier
 	auth       *StorageAuthenticator
 	sequencer  *ConfigSequencer
@@ -330,9 +385,6 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 	}
 	if tuning.HintFrameMaxByteCount <= 0 {
 		return nil, errors.New("storage service: no room for a hints frame")
-	}
-	if tuning.GateLoadTimeout <= 0 {
-		return nil, errors.New("storage service: no time for its gate to load")
 	}
 	storageFs := args.Fs
 	if storageFs == nil {
@@ -485,7 +537,6 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		if cached, ok := evs.(interface{ GateCache() *AclGateCache }); ok && cached.GateCache() != nil {
 			var source AclContractStateSource = cached.GateCache()
 			self.states.source.Store(&source)
-			self.gate = cached.GateCache()
 		}
 	}
 	cluster, err := self.backend.BlobStore().Cluster(StorageMetadataClusterId)
@@ -501,6 +552,13 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	sequencerSettings.Control = self.backend
 	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{
 		Landed: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, entry []byte) {
+			// first, so that whoever a hint wakes is judged with the entry
+			if !self.followGate(ctx, pin.GetVersion()) {
+				self.gateBehind = pin.GetVersion()
+				if args.Log != nil {
+					args.Log.Warningf("[storage]the store's gate doesn't hold entry %d of its log yet", pin.GetVersion())
+				}
+			}
 			self.hints.LogLanded(ctx, networkId, pin, state, entry)
 			self.logTicks.Landed(ctx, networkId, pin, state, entry)
 			self.alone.settle(ctx, state)
@@ -588,43 +646,33 @@ func (self *StorageService) Push() *StorageHintRouter {
 // The store's gate did not come to judge by an entry in time. The entry stands.
 var errStorageGateBehind = errors.New("the entry stands, and the store does not judge by it yet")
 
-// Has the store's gate load the log, and waits at most GateLoadTimeout until it judges by version, else
-// errStorageGateBehind. A gate that holds no state lets nobody in, so nothing waits for it: the first state it gives is
-// taken from version on. It runs at the log's writer, and the gate reads the log's objects, never the sequencer.
+// Waits until the store's gate holds version: at most GateFollowTimeout, and no longer than the request and the service.
+func (self *StorageService) followGate(ctx context.Context, version uint64) bool {
+	timeout := self.tuning.GateFollowTimeout
+	if timeout <= 0 {
+		timeout = DefaultStorageServiceTuning().GateFollowTimeout
+	}
+	followCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(self.ctx, cancel)()
+	return self.states.follow(followCtx, self.networkId, version, self.clock, timeout)
+}
+
+// What the log's answer for version is: nil once the store's gate judges by it, else errStorageGateBehind. A gate that
+// holds no state lets nobody in, so the entry is confirmed all the same, and the first state the gate gives is taken from
+// version on. It runs at the log's writer, and the gate reads the log's objects, never the sequencer.
 func (self *StorageService) awaitGate(ctx context.Context, version uint64) error {
-	if self.gate == nil {
+	waited := self.gateBehind == version
+	self.gateBehind = 0
+	if self.states.holds(self.networkId, version) || !waited && self.followGate(ctx, version) {
 		return nil
 	}
-	installed := make(chan struct{}, 1)
-	remove := self.gate.AddInstallCallback(func(networkId Id, snapshot *AclGateSnapshot) {
-		if networkId == self.networkId && version <= snapshot.Pin.GetVersion() {
-			select {
-			case installed <- struct{}{}:
-			default:
-			}
-		}
-	})
-	defer remove()
-	snapshot, status := self.gate.State(self.networkId)
-	if status == AclGateLoaded && version <= snapshot.Pin.GetVersion() {
-		return nil
-	}
-	self.gate.Changed(self.networkId)
-	if status != AclGateLoaded {
+	if _, status := self.states.State(self.networkId); status != AclGateLoaded {
 		// one writer at a time (ConfigSequencer), so nothing raises it between
 		self.states.floor.Store(max(version, self.states.floor.Load()))
 		return nil
 	}
-	select {
-	case <-installed:
-		return nil
-	case <-self.clock.After(self.tuning.GateLoadTimeout):
-		return errStorageGateBehind
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-self.ctx.Done():
-		return self.ctx.Err()
-	}
+	return errStorageGateBehind
 }
 
 // The log core: the store's sequencer and its routes.

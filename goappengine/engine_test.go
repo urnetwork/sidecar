@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -488,6 +489,18 @@ func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
 	defer cancel()
 	var networkId *sidecar.Id
 	stateDirectory := t.TempDir()
+	keptCount := func(id sidecar.Id) int {
+		count := 0
+		if err := filepath.WalkDir(filepath.Join(stateDirectory, "goapps", id.String(), "engine"), func(path string, entry os.DirEntry, err error) error {
+			if err == nil && entry.Type().IsRegular() {
+				count += 1
+			}
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+		return count
+	}
 	engine := NewDesktopEngine(ctx, &DesktopArgs{NetworkId: func() *sidecar.Id { return networkId }, StateDirectory: stateDirectory})
 	run := newTestRun(t, "return")
 	if _, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); !errors.Is(err, sidecar.ErrGoAppUnavailable) {
@@ -498,8 +511,8 @@ func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
 		if end, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); err != nil || end.Reason == sidecar.GoAppEndRefused {
 			t.Fatalf("in network %s: %+v, %v", id, end, err)
 		}
-		if kept, err := os.ReadDir(filepath.Join(stateDirectory, "goapps", id.String(), "engine")); err != nil || len(kept) == 0 {
-			t.Errorf("network %s keeps %v, %v", id, kept, err)
+		if keptCount(id) != 1 {
+			t.Errorf("network %s keeps %d compiled files", id, keptCount(id))
 		}
 	}
 
@@ -526,8 +539,51 @@ func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
 	if err := last.Close(t.Context()); err != nil {
 		t.Error(err)
 	}
+	// wazero writes into the closed cache where the compile is still out, which ends the process
+	if keptCount(*networkId) != 1 {
+		t.Fatal("the engine closed while a file was being compiled")
+	}
 	if _, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); !errors.Is(err, sidecar.ErrGoAppUnavailable) {
 		t.Errorf("a run after the sidecar ended: %v", err)
+	}
+}
+
+// Where nothing may be compiled, as in ur on a Mac, a file is interpreted: it ends as it does compiled, a loop without an
+// end too, and the core hears once that it computes for long. Compiled, it never hears that.
+func TestAFileIsInterpreted(t *testing.T) {
+	for _, interpret := range []bool{true, false} {
+		settings := DefaultSettings()
+		settings.Interpret, settings.SlowTurnTimeout = interpret, 100*time.Millisecond
+		directory := t.TempDir()
+		engine, err := New(directory, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slowCount := atomic.Int64{}
+		exits := newTestRun(t, "exit")
+		exits.Slow = func() {}
+		if end, err := engine.RunGoApp(t.Context(), exits.GoAppEngineRun); err != nil || end.Reason != sidecar.GoAppEndExited || end.ExitCode != 3 {
+			t.Errorf("interpreted %v: %+v, %v", interpret, end, err)
+		}
+		loops := newTestRun(t, "endless")
+		loops.Slow = func() { slowCount.Add(1) }
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			<-loops.printed
+			time.Sleep(5 * settings.SlowTurnTimeout)
+			cancel()
+		}()
+		end, err := engine.RunGoApp(ctx, loops.GoAppEngineRun)
+		if err != nil || end.Reason != sidecar.GoAppEndStopped {
+			t.Errorf("a loop without an end, interpreted %v: %+v, %v", interpret, end, err)
+		}
+		if got := slowCount.Load(); interpret && got != 1 || !interpret && got != 0 {
+			t.Errorf("interpreted %v: %d times slow", interpret, got)
+		}
+		cancel()
+		if err := engine.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
 	}
 }
 

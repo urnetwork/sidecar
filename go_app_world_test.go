@@ -551,10 +551,13 @@ func (self *goAppTestEngine) RunGoApp(ctx context.Context, run *GoAppEngineRun) 
 
 // Makes a file of main.go's text, whose first line names the areas it imports.
 type goAppTestBuilder struct {
-	cannotBuild string
+	cannotBuild    string
+	toolsByteCount int64
 }
 
-func (self *goAppTestBuilder) GoAppToolchain() (string, int64) { return "go1.27.1", 0 }
+func (self *goAppTestBuilder) GoAppToolchain() (string, int64) {
+	return "go1.27.1", self.toolsByteCount
+}
 
 func (self *goAppTestBuilder) GoAppCannotBuild() string { return self.cannotBuild }
 

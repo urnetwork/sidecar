@@ -9,6 +9,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -112,7 +113,7 @@ func awaitStorageServiceGate(t *testing.T, engines *storageServiceGateEngines, v
 	}
 }
 
-// An entry the gate cannot take is answered as standing and not yet judged by, after GateLoadTimeout and no longer; the
+// An entry the gate cannot take is answered as standing and not yet judged by, after GateFollowTimeout and no longer; the
 // gate keeps the state it had, takes the entry at its poll, and the same statement sent again is then confirmed.
 func TestStorageServiceGateThatCannotLoadConfirmsNothing(t *testing.T) {
 	source := &storageServiceGateSource{}
@@ -131,7 +132,7 @@ func TestStorageServiceGateThatCannotLoadConfirmsNothing(t *testing.T) {
 		_, err := service.ConfigSequencer().AppendStatement(t.Context(), world.networkId, signed)
 		answered <- err
 	}()
-	timeout := sidecar.DefaultStorageServiceTuning().GateLoadTimeout
+	timeout := sidecar.DefaultStorageServiceTuning().GateFollowTimeout
 	if err := world.clock.AwaitDeadline(t.Context(), began.Add(timeout)); err != nil {
 		t.Fatal(err)
 	}
@@ -165,14 +166,30 @@ func TestStorageServiceGateTakesNoStateOlderThanWhatItConfirmed(t *testing.T) {
 	source := &storageServiceGateSource{read: make(chan chan struct{})}
 	world, service, engines, log := openStorageServiceGateWorld(t, source)
 	sequencer := sidecartest.ConfigSequencerAdmission{Core: service.ConfigSequencer()}
-	if err := log.Start(sequencer); err != nil {
-		t.Fatal(err)
+	// each append waits for the gate as long as it may, and stands though the gate holds nothing then
+	timeout := sidecar.DefaultStorageServiceTuning().GateFollowTimeout
+	overdue := func(appended func() error) {
+		t.Helper()
+		answered := make(chan error, 1)
+		began := world.clock.Now()
+		go func() { answered <- appended() }()
+		if err := world.clock.AwaitDeadline(t.Context(), began.Add(timeout)); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(timeout)
+		if err := <-answered; err != nil {
+			t.Fatalf("the entry while nothing is loaded: %v", err)
+		}
 	}
+	overdue(func() error { return log.Start(sequencer) })
 	first := <-source.read
-	pin, err := sequencer.AppendStatement(t.Context(), world.networkId, log.MemberAdmit())
-	if err != nil || pin.GetVersion() != 2 {
-		t.Fatalf("the entry while nothing is loaded: %v", err)
-	}
+	overdue(func() error {
+		pin, err := sequencer.AppendStatement(t.Context(), world.networkId, log.MemberAdmit())
+		if err == nil && pin.GetVersion() != 2 {
+			err = fmt.Errorf("it stands at %d", pin.GetVersion())
+		}
+		return err
+	})
 	close(first)
 	awaitStorageServiceGate(t, engines, 1)
 	second := <-source.read

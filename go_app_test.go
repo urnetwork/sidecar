@@ -573,6 +573,55 @@ func TestGoAppBuildTaintsTheAgentThatReadsIt(t *testing.T) {
 	build(true, "a file from outside")
 }
 
+// Where the first build downloads the compiler, the person sees its size and starts it. An agent's build doesn't, whether
+// the size is known yet or not.
+func TestGoAppAgentStartsNoDownloadOfTheTools(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	builder := &goAppTestBuilder{}
+	host := world.host()
+	host.Builder = builder
+	device := world.addDevice("browser", host)
+	world.storage.put("notes-api/go.mod", "module notes.example\n", device.id, &EvsPushProvenance{})
+	world.storage.put("notes-api/main.go", goAppTestSource, device.id, &EvsPushProvenance{})
+	agent := &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "researcher"}
+	for _, toolsByteCount := range []int64{-1, 60_000_000} {
+		builder.toolsByteCount = toolsByteCount
+		if err := device.apps.Build(t.Context(), world.key, false, agent); !isGoAppRefusal(err, GoAppRefusedNotAllowed) || device.apps.isBuilding(world.key) {
+			t.Errorf("an agent's build with %d bytes to come: %v", toolsByteCount, err)
+		}
+	}
+	builder.toolsByteCount = 0
+	if err := device.apps.Build(t.Context(), world.key, false, agent); err != nil {
+		t.Errorf("an agent's build with the tools here: %v", err)
+	}
+	world.await("the build", func() bool { return !device.apps.isBuilding(world.key) })
+}
+
+// A device that interprets Go apps says so of a run that it made slow, here and elsewhere, and of no other.
+func TestGoAppSaysWhereItIsSlow(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	mac, laptop := world.addDevice("mac", world.host()), world.addDevice("laptop", world.host())
+	slow := make(chan struct{})
+	mac.build(goAppTestSource, func(program *goAppTestProgram) int {
+		<-slow
+		program.run.Slow()
+		<-program.ctx.Done()
+		return 0
+	})
+	mac.run()
+	if view := mac.awaitState(GoAppStateRunning); view.Slow {
+		t.Error("it is slow before it was")
+	}
+	close(slow)
+	world.await("both devices to say so", func() bool {
+		apps, err := laptop.apps.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mac.view().Slow && len(apps) == 1 && len(apps[0].Runs) == 1 && apps[0].Runs[0].Slow
+	})
+}
+
 // An agent can end what it started and no run of the person's, can't take the place of one, and adds no module.
 func TestGoAppAgentLeavesThePersonsRunAlone(t *testing.T) {
 	world := newGoAppTestWorld(t)

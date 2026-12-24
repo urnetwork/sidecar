@@ -188,6 +188,10 @@ func (self *GoApps) Build(ctx context.Context, key string, addModules bool, agen
 	if builder == nil {
 		return ErrGoAppNoEngine
 	}
+	_, toolsByteCount := builder.GoAppToolchain()
+	if agent != nil && toolsByteCount != 0 {
+		return goAppRefusal(GoAppRefusedNotAllowed, "the first build here downloads Go's compiler, so the person has to make it", nil)
+	}
 	record, err := self.record(ctx, key)
 	if err != nil {
 		return err
@@ -205,7 +209,6 @@ func (self *GoApps) Build(ctx context.Context, key string, addModules bool, agen
 			}
 		}
 	}
-	_, toolsByteCount := builder.GoAppToolchain()
 	buildCtx, cancel := context.WithCancel(self.ctx)
 	building := &goAppBuilding{cancel: cancel, done: make(chan struct{}), runId: runId, shown: GoAppBuild{Phase: GoAppPhaseModules, ToolsByteCount: toolsByteCount}}
 	if 0 < toolsByteCount {

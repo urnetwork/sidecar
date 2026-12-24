@@ -71,11 +71,15 @@ func newTestIslandOn(t *testing.T, ctx context.Context, net *sidecartest.Net, ne
 func (self *testIsland) open() {
 	self.t.Helper()
 	self.running = self.instance.Sidecar(self.networkId)
-	replica, err := self.running.OpenFullPageMemberReplica(self.ctx)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	self.replica = replica
+	// its store opens a moment after the sign-in or the start, and the page asks again until then
+	self.until("the store is open", func() bool {
+		replica, err := self.running.OpenFullPageMemberReplica(self.ctx)
+		if err != nil && !errors.Is(err, sidecar.ErrStorageStoreUnreachable) {
+			self.t.Fatal(err)
+		}
+		self.replica = replica
+		return err == nil
+	})
 }
 
 // The page's file client, which it has once this device is let in.
@@ -148,7 +152,10 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 	defer passTestTime(ctx, net)()
 
 	lost := newTestIsland(t, ctx, net, networkId, "lost")
-	lost.until("nobody started the network", func() bool { return lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent })
+	lost.until("nobody started the network", func() bool {
+		_, open := lost.running.NetworkStartStore()
+		return open && lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent
+	})
 	noClient := func(context.Context) (*sidecar.SidecarAuthClientResult, error) {
 		return nil, errors.New("a store's holder starts the network on the client it has")
 	}
