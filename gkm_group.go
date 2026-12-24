@@ -29,8 +29,8 @@
 // ErrGkmUnavailable until the follower stands and AuthAdvanced gives the first verified state.
 //
 // Locks: a manager's flowLock is held across a whole flow and its I/O, which gkm can keep waiting for minutes, so a
-// caller for a key or a seal waits for it only while its context lasts: a loop held up here still ends with its device's
-// close. Held key reads only take its keyReadLock.
+// caller for a key, a seal, a deposit or a repo's first group waits for it only while its context lasts: a loop held up
+// here still ends with its device's close. Held key reads only take its keyReadLock.
 // Shredding and recovery anchor publication take keyReadLock exclusively under flowLock. Neither is taken under
 // stateLock, which guards only the newest state and the manager table. Safe for concurrent use.
 
@@ -139,7 +139,8 @@ type GkmGroupClientArgs struct {
 	ReaderPrivateKey func(keySha256 []byte) (hpke.PrivateKey, error)
 	// RK_g where this sidecar's keychain holds it outside of Secrets, nil for a generation it doesn't: Sidecar.GkmHeldKey
 	// for a migration's clients, whose records are their own. What this sidecar made itself it wrapped to nobody
-	// (gkm_deliver.go), so no delivery gives it. Taken only under the served generation's own C_g. Nil looks nowhere.
+	// (gkm_deliver.go), so no delivery gives it. Taken only for the very statement it was kept with: C_g, group and
+	// authorization pin. Nil looks nowhere, as for a merge's destination.
 	HeldKey func(repoId Id, generation uint64) *EvsRepoKey
 	// The digest of this sidecar's current ReaderKey, which a late ask wants a delivery to. Nil asks for none.
 	ReaderKeySha256 func() []byte
