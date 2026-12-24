@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"math"
 	"strconv"
 	"time"
 	"unicode"
@@ -23,13 +24,35 @@ type rgPrintFile interface {
 	printsPastNul() bool
 }
 
+// The output of a whole search, which holds only so much.
+type rgPrintOutput interface {
+	// How many bytes it has room for.
+	room() int
+	// Whether it has room for so many. Where it has none, that ends the search.
+	fits(byteCount uint64) bool
+}
+
 // The matches of lines about to be printed, which the search that found the lines did not keep.
 type rgLineMatches struct {
 	ctx      context.Context
 	compiled *rgCompiledPatterns
 	machine  *rgPatternMachine
+	// What the lines go into.
+	output rgPrintOutput
+	// Each match prints a byte or more, so that no more of them are looked for than the output has room for.
+	eachPrints bool
+	// How many bytes a line's replacements may take past that room, where --max-columns may leave most of them out.
+	unprintedByteCount uint64
+	// Matches or replacements of the line were left out, as past the output's room, so the search ends with the line.
+	cut bool
 	// The matcher failed, which ends the search.
 	err error
+}
+
+// Ends the search as a line does that the output has no room for.
+func (self *rgLineMatches) noRoom() rgPrintLineDecision {
+	self.output.fits(math.MaxUint64)
+	return rgPrintLineReject
 }
 
 // The matches that begin inside span, by their places in it.
@@ -39,6 +62,7 @@ func (self *rgLineMatches) of(text []byte, span rgPatternSpan) []rgPatternSpan {
 	}
 	found := []rgPatternSpan{}
 	matches := rgPatternMatches{machine: self.machine, text: text, next: span.Start, prevEnd: -1}
+	printedCount := 0
 	for {
 		match, ok, err := matches.take(self.ctx)
 		if err != nil {
@@ -48,14 +72,24 @@ func (self *rgLineMatches) of(text []byte, span rgPatternSpan) []rgPatternSpan {
 		if !ok || span.End <= match.Start {
 			return found
 		}
-		found = append(found, rgPatternSpan{Start: match.Start - span.Start, End: min(match.End, span.End) - span.Start})
+		end := min(match.End, span.End)
+		// a multiline match of line ends alone may print nothing
+		if self.eachPrints && (!self.compiled.multiline || len(bytes.TrimSpace(text[match.Start:end])) != 0) {
+			if printedCount += 1; self.output.room() < printedCount {
+				self.cut = true
+				return found
+			}
+		}
+		found = append(found, rgPatternSpan{Start: match.Start - span.Start, End: end - span.Start})
 	}
 }
 
-// The replacement of each match in the text searched, for a line that begins at start.
+// The replacement of each match in the text searched, for a line that begins at start: those the output may have room
+// for, since a long replacement of each byte of a long line would take more memory than there is.
 func (self *rgLineMatches) replacements(searched []byte, start int, matches []rgPatternSpan) ([]rgPatternSpan, [][]byte, error) {
 	replacement := self.compiled.replacement
 	places, texts := []rgPatternSpan{}, [][]byte{}
+	byteCount, limit := uint64(0), max(self.unprintedByteCount, uint64(max(0, self.output.room())))
 	for _, match := range matches {
 		slots, err := replacement.captures(self.ctx, searched, start+match.Start)
 		if err != nil {
@@ -63,6 +97,10 @@ func (self *rgLineMatches) replacements(searched []byte, start int, matches []rg
 		}
 		if slots == nil {
 			slots = []int{start + match.Start, start + match.End}
+		}
+		if byteCount += replacement.byteCount(searched, slots); limit < byteCount {
+			self.cut = true
+			break
 		}
 		places = append(places, rgPatternSpan{Start: slots[0], End: slots[1]})
 		texts = append(texts, replacement.expand(nil, searched, slots))
@@ -76,14 +114,16 @@ type rgPrintTextFile struct {
 	args *rgArgs
 	// The file's name as its lines show it, empty where they show none.
 	path string
-	// The caller's live check over text a replacement is about to change.
+	// The caller's live check over a line that shows in parts.
 	redact func(text []byte) ([]byte, error)
-	// Takes whole lines of output, and the file's text in them.
-	emit func(line []byte, text []byte) rgPrintLineDecision
+	// Takes whole lines of output, and the file's text they are of: as it was read, and as the live check left it.
+	emit func(line []byte, read []byte, shown []byte) rgPrintLineDecision
 	// Whether this search printed anything before this file.
 	printedBefore bool
 
 	started time.Time
+	// A line's replacements were cut where the line prints whole.
+	replacedCut bool
 	// Something of this file is out.
 	printed bool
 	matched bool
@@ -91,13 +131,22 @@ type rgPrintTextFile struct {
 	line    []byte
 }
 
-// Starts a file's clock, the machine's own: the summary says how long the search took. path is empty where its lines show none.
+// Starts a file's clock, the machine's own: the summary says how long the search took. path is empty where its lines show
+// none. readByteCount is what the search may read, and what a line's replacements may take where -M may leave them out.
 func newRgPrintTextFile(
-	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, path string, printedBefore bool,
-	redact func([]byte) ([]byte, error), emit func([]byte, []byte) rgPrintLineDecision,
+	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, path string, printedBefore bool, readByteCount int64,
+	output rgPrintOutput, redact func([]byte) ([]byte, error), emit func([]byte, []byte, []byte) rgPrintLineDecision,
 ) *rgPrintTextFile {
+	matches := rgLineMatches{ctx: ctx, compiled: compiled, output: output}
+	if args.MaxColumnCount != 0 {
+		// a line cut short tells how many matches it has
+		matches.unprintedByteCount = uint64(max(0, readByteCount))
+	} else if args.OnlyMatching || args.Vimgrep {
+		// a part of a multiline match prints nothing where its replacement is empty
+		matches.eachPrints = !compiled.multiline || compiled.replacement == nil
+	}
 	return &rgPrintTextFile{
-		rgLineMatches: rgLineMatches{ctx: ctx, compiled: compiled}, args: args, path: path, printedBefore: printedBefore,
+		rgLineMatches: matches, args: args, path: path, printedBefore: printedBefore,
 		redact: redact, emit: emit, started: RealClock{}.Now(),
 	}
 }
@@ -109,13 +158,21 @@ func (self *rgPrintTextFile) printsPastNul() bool { return false }
 type rgPrintTextLines struct {
 	context bool
 	text    []byte
-	number  uint64
-	offset  int
+	// The text as the file holds it, and as the live check left it, which is the same until the check has seen it.
+	read, shown []byte
+	checked     bool
+	number      uint64
+	offset      int
 	// The matches in text, which only some flags ask for, and how many there were before a replacement.
 	matches       []rgPatternSpan
 	originalCount int
 	// How many physical lines the file has here.
 	lineCount uint64
+}
+
+// Lines as the file holds them, before a match is found in them.
+func newRgPrintTextLines(text []byte, number uint64, offset int) *rgPrintTextLines {
+	return &rgPrintTextLines{text: text, read: text, shown: text, number: number, offset: offset, lineCount: rgPhysicalLineCount(text)}
 }
 
 // How many physical lines text holds, its last one with or without an end.
@@ -138,8 +195,8 @@ func (self *rgPrintTextFile) record(record rgPrintLineRecord) rgPrintLineDecisio
 	if record.Kind == rgPrintLineBreak {
 		return self.contextBreak()
 	}
-	lines := &rgPrintTextLines{context: record.Kind == rgPrintLineContext, text: record.contents, number: record.LineNumber, offset: record.Text.Start,
-		lineCount: rgPhysicalLineCount(record.contents)}
+	lines := newRgPrintTextLines(record.contents, record.LineNumber, record.Text.Start)
+	lines.context = record.Kind == rgPrintLineContext
 	if !lines.context || self.compiled.invertMatch {
 		searched := lines.text
 		if !self.compiled.multiline {
@@ -158,8 +215,7 @@ func (self *rgPrintTextFile) group(text []byte, group rgPatternLine) rgPrintLine
 	// as far as ripgrep reads past a match to find it again
 	const lookAhead = 128
 	end := group.text.End + min(lookAhead, len(text)-group.text.End)
-	lines := &rgPrintTextLines{text: text[group.text.Start:group.text.End], number: group.number, offset: group.text.Start}
-	lines.lineCount = rgPhysicalLineCount(lines.text)
+	lines := newRgPrintTextLines(text[group.text.Start:group.text.End], group.number, group.text.Start)
 	if err := self.match(lines, text[:end], group.text); err != nil {
 		self.err = err
 		return rgPrintLineReject
@@ -178,11 +234,11 @@ func (self *rgPrintTextFile) match(lines *rgPrintTextLines, searched []byte, spa
 		return self.err
 	}
 	lines.originalCount = len(lines.matches)
-	if self.compiled.replacement == nil || len(lines.matches) == 0 {
+	if self.compiled.replacement == nil && !self.args.OnlyMatching || len(lines.matches) == 0 {
 		return nil
 	}
 	whole, err := self.showsWhole(lines)
-	if err != nil || !whole {
+	if err != nil || !whole || self.compiled.replacement == nil {
 		return err
 	}
 	found, texts, err := self.replacements(searched, span.Start, lines.matches)
@@ -198,6 +254,11 @@ func (self *rgPrintTextFile) match(lines *rgPrintTextLines, searched []byte, spa
 		replaced = append(replaced, texts[index]...)
 		places = append(places, rgPatternSpan{Start: begin, End: len(replaced)})
 		last = match.End
+	}
+	if self.cut && (!self.args.OnlyMatching || self.args.MaxColumnCount != 0 || len(found) == 0) {
+		// the rest of the line, or how many matches it has, would be wrong
+		self.replacedCut = true
+		return nil
 	}
 	if last < span.End {
 		replaced = append(replaced, lines.text[last-span.Start:]...)
@@ -217,13 +278,15 @@ func (self *rgPrintTextFile) showsWhole(lines *rgPrintTextLines) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	lines.checked = true
 	if bytes.Equal(clean, own) {
 		return true, nil
 	}
 	if self.args.NullData {
 		clean = rgSwapLineEnds(clean)
 	}
-	lines.text, lines.matches = clean, nil
+	lines.text, lines.shown, lines.matches = clean, clean, nil
+	self.cut = false
 	return false, nil
 }
 
@@ -233,7 +296,7 @@ func (self *rgPrintTextFile) contextBreak() rgPrintLineDecision {
 	if !ok {
 		return rgPrintLineAccept
 	}
-	return self.out(append([]byte(separator), self.lineEnd()...), nil)
+	return self.out(append([]byte(separator), self.lineEnd()...), &rgPrintTextLines{})
 }
 
 // Text of the command line as this search holds a file's: with --null-data NUL and LF have changed places, and change
@@ -257,7 +320,7 @@ func (self *rgPrintTextFile) contextSeparator() (string, bool) {
 }
 
 // Admits whole lines, after what stands before a file's first one: the line between two files, and the heading.
-func (self *rgPrintTextFile) out(line []byte, text []byte) rgPrintLineDecision {
+func (self *rgPrintTextFile) out(line []byte, lines *rgPrintTextLines) rgPrintLineDecision {
 	if !self.printed {
 		prelude := []byte{}
 		if self.printedBefore {
@@ -279,10 +342,13 @@ func (self *rgPrintTextFile) out(line []byte, text []byte) rgPrintLineDecision {
 		}
 		line = append(prelude, line...)
 	}
+	read, shown := lines.read, lines.shown
 	if self.args.NullData {
-		line, text = rgSwapLineEnds(line), rgSwapLineEnds(text)
+		line, read, shown = rgSwapLineEnds(line), rgSwapLineEnds(read), rgSwapLineEnds(shown)
 	}
-	decision := self.emit(line, text)
+	decision := self.emit(line, read, shown)
+	// the checks of the whole output need a line once, whatever records it prints in
+	lines.read, lines.shown = nil, nil
 	if decision != rgPrintLineReject {
 		self.printed = true
 		self.stats.printedByteCount += uint64(len(line))
@@ -353,9 +419,12 @@ func (self *rgPrintTextFile) print(lines *rgPrintTextLines) rgPrintLineDecision 
 	if self.err != nil {
 		return rgPrintLineReject
 	}
+	if self.replacedCut {
+		return self.noRoom()
+	}
 	self.line = self.line[:0]
 	args := self.args
-	if args.MaxColumnsPreview && args.MaxColumnCount != 0 && self.compiled.replacement == nil {
+	if args.MaxColumnsPreview && args.MaxColumnCount != 0 && !lines.checked {
 		if _, err := self.showsWhole(lines); err != nil {
 			self.err = err
 			return rgPrintLineReject
@@ -377,6 +446,7 @@ func (self *rgPrintTextFile) print(lines *rgPrintTextLines) rgPrintLineDecision 
 			start = line.text.End
 		}
 	}
+	decision := rgPrintLineAccept
 	switch {
 	case len(lines.matches) == 0:
 		physical(func(line rgPatternSpan, number uint64) bool {
@@ -391,6 +461,9 @@ func (self *rgPrintTextFile) print(lines *rgPrintTextLines) rgPrintLineDecision 
 		for _, match := range lines.matches {
 			self.prelude(lines, lines.offset+match.Start, lines.number, match.Start+1)
 			self.writeMatch(lines, match)
+			if decision = self.part(lines); decision != rgPrintLineAccept {
+				break
+			}
 		}
 	case args.OnlyMatching:
 		index := 0
@@ -413,6 +486,9 @@ func (self *rgPrintTextFile) print(lines *rgPrintTextLines) rgPrintLineDecision 
 				part := rgPatternSpan{Start: line.Start, End: min(line.End, match.End)}
 				self.prelude(lines, lines.offset+match.Start, number, match.Start+1)
 				self.writeCut(lines, part, lines.matches)
+				if decision = self.part(lines); decision != rgPrintLineAccept {
+					return false
+				}
 				line.Start = part.End
 			}
 			return true
@@ -421,6 +497,9 @@ func (self *rgPrintTextFile) print(lines *rgPrintTextLines) rgPrintLineDecision 
 		for _, match := range lines.matches {
 			self.prelude(lines, lines.offset+match.Start, lines.number, match.Start+1)
 			self.write(lines, rgPatternSpan{End: len(lines.text)}, lines.matches, true)
+			if decision = self.part(lines); decision != rgPrintLineAccept {
+				break
+			}
 		}
 	case args.Vimgrep:
 		for _, match := range lines.matches {
@@ -433,6 +512,9 @@ func (self *rgPrintTextFile) print(lines *rgPrintTextLines) rgPrintLineDecision 
 				self.write(lines, line, []rgPatternSpan{match}, false)
 				return false
 			})
+			if decision = self.part(lines); decision != rgPrintLineAccept {
+				break
+			}
 		}
 	case !multiline:
 		self.prelude(lines, lines.offset, lines.number, lines.matches[0].Start+1)
@@ -444,11 +526,24 @@ func (self *rgPrintTextFile) print(lines *rgPrintTextLines) rgPrintLineDecision 
 			return true
 		})
 	}
+	if decision == rgPrintLineAccept {
+		decision = self.part(lines)
+	}
+	if decision == rgPrintLineAccept && self.cut {
+		return self.noRoom()
+	}
+	return decision
+}
+
+// Admits what is written of lines so far, so that a line of many matches is never held in all of its records at once.
+func (self *rgPrintTextFile) part(lines *rgPrintTextLines) rgPrintLineDecision {
 	if len(self.line) == 0 {
 		// a multiline match of line ends alone prints nothing with -o
 		return rgPrintLineAccept
 	}
-	return self.out(self.line, lines.text)
+	decision := self.out(self.line, lines)
+	self.line = self.line[:0]
+	return decision
 }
 
 // One match alone on its line, as -o prints it.

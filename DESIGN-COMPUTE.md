@@ -12630,7 +12630,7 @@ The index decides only what is skipped, never what is printed: every line comes 
 
 **Mail and the record.** The index holds a message's extracted text, not its stored bytes, so it can't narrow a search of a mailbox, and a record entry is not a file. `rg` refuses mailbox refs and record streams, naming `mail_list`, `mail_read`, `record_query` and `search`, which takes rg's patterns (below).
 
-**Redacted values** (CO-74). `rg`'s results pass the redactor as every tool result does, so a value the person chose to redact prints as its marker, though a file they keep may still hold it (§37.8, §37.12); `redact` finds a string in EVS files with this engine and the index, which narrows as it does here (§37.12).
+**Redacted values** (CO-74). `rg`'s results pass the redactor as every tool result does, so a value the person chose to redact prints as its marker, though a file they keep may still hold it (§37.8, §37.12). What prints parts of a line, `-o`, `-r`, `--json`'s matches or the beginnings `--max-columns-preview` shows, and `grep -o`, checks the line first, since a part of such a value reads as none: a line that holds one shows whole, with its marker and no match named. `redact` finds a string in EVS files with this engine and the index, which narrows as it does here (§37.12).
 
 **Worktrees.** In a worktree the bundled git cloned sparse or lazily (§13.4), `rg` reads the files present and, for paths not yet fetched, asks the ref's index at the worktree's base commit, fetching only candidates, as git's lazy fetch would. The worktree's git index lists what the checkout left out, so an unfetched path is walked, filtered and ordered beside the files on disk, and a file on disk stands for the unfetched one of its name.
 - **What the index may rule out.** The ref's index is kept at its head and the worktree stands at an older commit, so a row rules a path out only where the path's current version is the very blob the base commit names. A path changed since, or with no such row, is a candidate. The ref asked is the one the blob's promise names.
@@ -17258,6 +17258,9 @@ told      each live agent, local or in the person's enclaves, whose run read or 
           (Q-OPEN-7)
 attached  an attached session whose run read or wrote the file gets the same line at its next prompt, where
           its harness's hooks add context to a prompt (§7.12), and otherwise reads the file as it is
+away      a save on another of the person's devices whose file's store is away when an agent would be told waits,
+          once however often the agent read the file, for its next request; past 256 waiting saves an agent keeps
+          the newest of each file and device, and is then told of the save without a diff
 restore   restoring a run's changes restores only the run's own edits (DESIGN §16.7's RV1), so it never
           discards a save of the person's
 ```

@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -2415,6 +2416,52 @@ func TestHarnessRgSharedDiagnosticUtf8Budget(t *testing.T) {
 			}
 			if string(output.stderr) != want {
 				t.Fatalf("diagnostic allowance %d kept %q, want %q", allowance, output.stderr, want)
+			}
+		}
+	}
+}
+
+// The agent's own rg and grep show no part of a value on the person's redaction list, in a file of the workspace: a
+// line that holds one shows whole with its marker.
+func TestHarnessRgWorkspacePartsKeepHiddenValuesHidden(t *testing.T) {
+	const hidden = "hunter2-orchard"
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{"key.txt": "key " + hidden + " end\nnext line\n"})
+	agent := harnessRgTestAgent(t, workspace, nil)
+	list := newTestRedactionList(t, nil, 71)
+	check, err := NewScrubLiveCheck(func() *RedactionList { return list }, nil, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.harness.liveCheck = check
+	if _, err := list.Redact([]byte(hidden)); err != nil {
+		t.Fatal(err)
+	}
+	grep, err := HarnessGnuGrepToolSpec().New(agent.harness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := harnessGrepTestContext(t, workspace)
+	for _, cell := range []struct {
+		argv []string
+		// what the lines with nothing hidden print
+		rest string
+	}{
+		{argv: []string{"-o", ".{5}"}, rest: "next \n"},
+		{argv: []string{"-o", "key .{8}"}},
+		{argv: []string{"-ob", ".{5}"}, rest: ":next \n"},
+	} {
+		input, err := json.Marshal(map[string][]string{"args": append([]string{"-E"}, append(cell.argv, "key.txt")...)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		searched, err := grep.Execute(ctx, "grep-test", input, nil)
+		if err != nil {
+			t.Fatalf("grep %q: %v", cell.argv, err)
+		}
+		for name, text := range map[string]string{"rg": harnessRgTestCall(t, agent, append(cell.argv, "key.txt")...).text, "grep": searched.Text} {
+			line, rest, _ := strings.Cut(text, "\n")
+			if part := testRgPartOf(text, hidden); part != "" || !strings.Contains(line, "key [REDACTED:") || !strings.HasSuffix(line, "] end") || !strings.HasSuffix(rest, cell.rest) || (rest == "") != (cell.rest == "") {
+				t.Errorf("%s %q showed %q of a hidden value in %q", name, cell.argv, part, text)
 			}
 		}
 	}
