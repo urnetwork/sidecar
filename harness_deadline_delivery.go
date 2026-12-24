@@ -44,9 +44,11 @@ type harnessDelivery struct {
 	passed   map[string]bool
 	outputs  map[string][sha256.Size]byte
 	// The first pass's own outputs, and whether the later item in hand changed one of them.
-	first      map[string]bool
-	replaced   bool
-	protected  map[string][sha256.Size]byte
+	first     map[string]bool
+	replaced  bool
+	protected map[string][sha256.Size]byte
+	// The daemon restarted, and what the run's start pinned did not read back (harness_deadline_pins.go).
+	unread     bool
 	checkpoint string
 	// The place of the agent's own item in hand, 0 for none, and its step.
 	laterActive int
@@ -147,7 +149,7 @@ func (self *harnessAgent) resetDelivery() {
 
 // The tests and the tree the run started with, and the commit its next one follows, without what a pass made of them.
 func (self *harnessDelivery) pinned() harnessDelivery {
-	kept := harnessDelivery{protected: self.protected}
+	kept := harnessDelivery{protected: self.protected, unread: self.unread}
 	if c := self.checkout; c != nil {
 		kept.checkout = &harnessDeadlineCheckout{original: c.original, parent: c.parent}
 	}
@@ -204,6 +206,9 @@ func (self *harnessAgent) deliveryChecks(ctx context.Context, report string) har
 	if self.profile == HarnessProfileEnclave && self.enclaveDir == harnessAttemptSource && self.checkoutUntouched(ctx) {
 		self.delivery.checkout = nil
 		return self.outcome(ctx, report)
+	}
+	if self.delivery.unread {
+		return self.withoutPins(ctx, self.outcome(ctx, report))
 	}
 	if self.delivery.checkout != nil {
 		return self.checkCheckout(ctx, report)

@@ -64,7 +64,7 @@ func (self *Sidecar) modelRelayHost(host string) bool {
 // One incarnation's listener. Its only statistic is the number of refusals.
 type enclaveModelRelay struct {
 	ctx       context.Context
-	authorize func(Id) bool
+	authorize func(context.Context, Id) bool
 	listed    func(string) bool
 	open      FetchSessionOpener
 	timeout   time.Duration
@@ -81,7 +81,7 @@ func (self *enclaveModelRelay) connect(ctx context.Context, incoming *StreamInco
 	}
 	if incoming == nil || incoming.Edge || incoming.Target != enclaveModelTarget || len(incoming.Ticket) != 0 ||
 		incoming.Peer == nil || incoming.Peer.Restricted || incoming.Peer.Admission == nil ||
-		incoming.Peer.SidecarId == (Id{}) || self.ctx.Err() != nil || !self.authorize(incoming.Peer.SidecarId) {
+		incoming.Peer.SidecarId == (Id{}) || self.ctx.Err() != nil || !self.authorize(ctx, incoming.Peer.SidecarId) {
 		return refuse()
 	}
 	open := &protocol.EnclaveModelOpen{}
@@ -97,7 +97,7 @@ func (self *enclaveModelRelay) connect(ctx context.Context, incoming *StreamInco
 		return refuse()
 	}
 	addresses, err := session.Resolve(ctx, open.Host)
-	if err != nil || len(addresses) == 0 || self.ctx.Err() != nil || !self.authorize(incoming.Peer.SidecarId) || !self.listed(open.Host) {
+	if err != nil || len(addresses) == 0 || self.ctx.Err() != nil || !self.authorize(ctx, incoming.Peer.SidecarId) || !self.listed(open.Host) {
 		session.Close()
 		return refuse()
 	}
@@ -106,7 +106,7 @@ func (self *enclaveModelRelay) connect(ctx context.Context, incoming *StreamInco
 		session.Close()
 		return refuse()
 	}
-	if ctx.Err() != nil || self.ctx.Err() != nil || !self.authorize(incoming.Peer.SidecarId) || !self.listed(open.Host) {
+	if ctx.Err() != nil || self.ctx.Err() != nil || !self.authorize(ctx, incoming.Peer.SidecarId) || !self.listed(open.Host) {
 		conn.Close()
 		session.Close()
 		return refuse()
@@ -167,10 +167,10 @@ func (self *Sidecar) StartEnclaveModelRelay(ctx context.Context, sidecarId Id) e
 	relay := &enclaveModelRelay{
 		ctx:     ctx,
 		timeout: self.planSettings().CallTimeout,
-		authorize: func(deviceId Id) bool {
-			state, installed, err := self.computePolicySnapshot()
-			return err == nil && installed.self.Id == sidecarId && dispatcher == self.runningSubprotocol() &&
-				self.webFetchEnclave() && modelEnclavePair(state, deviceId, sidecarId, self.clock.Now())
+		authorize: func(ctx context.Context, deviceId Id) bool {
+			identity := self.Identity()
+			return identity != nil && identity.SidecarId == sidecarId && self.settledModelEnclavePair(ctx, deviceId, sidecarId) &&
+				dispatcher == self.runningSubprotocol() && self.webFetchEnclave()
 		},
 		listed: self.modelRelayHost,
 		open:   self.fetchSessionOpener(nil),

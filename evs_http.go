@@ -552,6 +552,8 @@ type evsHttpEndpoint struct {
 	peerAuthenticated bool
 	// The selection that sent the attempt receives any typed move refusal.
 	observeStoreMove func(error)
+	// The same of a repo that stands stopped for a move.
+	observeStoreStop func(repoId Id)
 }
 
 // A durable queue operation may use only the endpoint selected for the operation.
@@ -597,6 +599,7 @@ func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
 	self.endpoint.Store(&evsHttpEndpoint{
 		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
 		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove,
+		observeStoreStop: endpoint.observeStoreStop,
 	})
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1022,9 +1025,13 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 		refusalBody, more, readErr = readSidecarApiBody(response.Body, self.settings.ReplyMaxByteCount)
 	}
 	refusal := evsErrorOfAnswer(response, refusalBody)
-	if readErr == nil && !more && ctx.Err() == nil && endpoint.observeStoreMove != nil &&
-		refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
-		endpoint.observeStoreMove(refusal)
+	if readErr == nil && !more && ctx.Err() == nil {
+		switch {
+		case endpoint.observeStoreMove != nil && refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED:
+			endpoint.observeStoreMove(refusal)
+		case endpoint.observeStoreStop != nil && refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVING:
+			endpoint.observeStoreStop(call.repoId)
+		}
 	}
 	return nil, refusal
 }

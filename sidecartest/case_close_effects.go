@@ -527,10 +527,26 @@ func (self *CaseRecords) read(ctx context.Context) (*CaseReading, error) {
 		}
 		names := []string{}
 		took := map[[2]string]bool{}
+		// how many entries of a name the case states beyond those that come on no time but the case's: an entry that
+		// tells itself from others of its name by its MayKind is a stated one only while one is owed
+		owedCounts := map[string]int{}
+		for _, name := range wantNames {
+			owedCounts[name] += 1
+		}
+		for _, entry := range entries {
+			if entry.MayKind == "" {
+				owedCounts[entry.name()] -= 1
+			}
+		}
 		for _, entry := range entries {
 			mayKind := cmp.Or(entry.MayKind, entry.Kind)
 			of := [2]string{mayKind, entry.Of}
-			if reason, ok := mayReasons[mayKind]; ok && !took[of] && !slices.Contains(wantNames, entry.name()) {
+			stated := slices.Contains(wantNames, entry.name())
+			if entry.MayKind != "" {
+				stated = 0 < owedCounts[entry.name()]
+				owedCounts[entry.name()] -= 1
+			}
+			if reason, ok := mayReasons[mayKind]; ok && !took[of] && !stated {
 				// one, and the next is held to the case like any other
 				took[of] = true
 				reading.Note("on its own time, "+entry.name(), reason)

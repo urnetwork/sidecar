@@ -204,7 +204,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v101; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v102; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -634,6 +634,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # last change api sent Stripe for a network 10 minutes, so a repeat of it charges once.
 # v101, updated 2026-12-24 for a team whose IdP is gone for good (§7.6), adds no row: api-3 keeps the fresh TXT value by
 # which such a team proves its domain again, for 48 h at most.
+# v102, updated 2026-12-24 for one payment for one change of a compute tier (DESIGN-COMPUTE §48.6), adds no row:
+# compute-6 keeps the network's last Checkout of a tier 70 minutes, so a second ask is answered the same page.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -1425,10 +1427,10 @@ compute-5:
   owner: DESIGN-COMPUTE §14.6 (§5.7, §11.7)
 compute-6:
   service: compute (the broker) and api (the checkout, pay as you go, budget raise and provider decision routes); taskworker (compute_auto_renew)
-  store: compute_auto_renew, compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup, compute_paygo_usage and compute_overrun_question (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id and per-provider pauses), {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month) and {cmp_<network_id>}:t (the last change of the network's compute tier sent to Stripe)
-  sees: "auto-renew settings; the network's compute tier, its market and period, the sidecar whose app first reported a store's purchase of it (DESIGN-COMPUTE §48.6), the last change of it sent to Stripe, with its id, time, subscription and the two plans (§48.6), and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
+  store: compute_auto_renew, compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup, compute_paygo_usage and compute_overrun_question (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id and per-provider pauses), {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month), {cmp_<network_id>}:t (the last change of the network's compute tier sent to Stripe), {cmp_<network_id>}:s (its last Checkout of a tier) and {cmp_<network_id>}:l (a change of it under way)
+  sees: "auto-renew settings; the network's compute tier, its market and period, the sidecar whose app first reported a store's purchase of it (DESIGN-COMPUTE §48.6), the last change of it sent to Stripe, with its id, time, subscription and the two plans, and its last Checkout of a tier, with the session, the member who opened it, the tier and its price (§48.6), and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
   why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9); pause a direct provider until answered (§44.7)
-  ttl: "while set; a change of tier sent to Stripe 10 minutes; a raise until its expiry; a day's counters a day, a month's a month; provider questions for the network's life, deleted with the network"
+  ttl: "while set; a change of tier sent to Stripe 10 minutes, a Checkout of one 70 minutes, a change under way 3 minutes at most; a raise until its expiry; a day's counters a day, a month's a month; provider questions for the network's life, deleted with the network"
   owner: DESIGN-COMPUTE §14.6 (§16.4)
 compute-7:
   service: compute (K_P's signer and the catalog route) and taskworker (compute_provider_balance, compute_provider_prices, compute_reconcile)

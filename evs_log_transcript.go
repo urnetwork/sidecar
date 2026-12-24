@@ -242,7 +242,10 @@ type evsWalkInput struct {
 	placed []*EvsVerifiedStatement
 	// what the reader's own walk of the statements before fromVersion left, nil for a walk that knows none of them
 	before *evsWalkBefore
-	err    error
+	// the caller asks whether the log goes on from its chain, so a history that does not is an answer and no alarm; a
+	// statement that fails its own checks still is one
+	asks bool
+	err  error
 }
 
 // Feeds the shared verifier in order. A store error stays a store error, never a signature refusal.

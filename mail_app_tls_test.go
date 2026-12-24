@@ -26,6 +26,28 @@ func (self *testMailAppConn) RemoteAddr() net.Addr {
 	return &net.TCPAddr{IP: net.ParseIP(self.remote), Port: 50000}
 }
 
+// Both ends of a TCP connection over loopback, the app's first. Its buffers matter: where the server asks an app for
+// another key share, each side writes at once, which hangs on net.Pipe.
+func testMailAppSocket(t *testing.T) (net.Conn, net.Conn) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	near, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { near.Close() })
+	far, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { far.Close() })
+	return near, far
+}
+
 // The groups of a system's TLS library with no ML-KEM.
 func testMailAppOldGroups() *tls.Config {
 	return &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}, InsecureSkipVerify: true}
@@ -87,8 +109,7 @@ func TestDaemonMailTakesTls13WithTheNamedException(t *testing.T) {
 				alert: "handshake failure", problem: MailAppProblemNoKeyExchange},
 		} {
 			func() {
-				near, far := net.Pipe()
-				defer near.Close()
+				near, far := testMailAppSocket(t)
 				handshake := make(chan error, 1)
 				go func() {
 					defer far.Close()
@@ -97,7 +118,10 @@ func TestDaemonMailTakesTls13WithTheNamedException(t *testing.T) {
 				c.client.InsecureSkipVerify = true
 				client := tls.Client(near, c.client)
 				err := client.HandshakeContext(t.Context())
-				near.Close()
+				if err != nil {
+					// a server still waiting for this app ends too
+					near.Close()
+				}
 				serverErr := <-handshake
 				if c.alert != "" {
 					if err == nil || !strings.Contains(err.Error(), c.alert) || serverErr == nil {
@@ -134,7 +158,7 @@ func TestMailAppWithoutPostQuantumIsToldToItsNetwork(t *testing.T) {
 	}
 	certificate := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &served.Certificates[0], nil }
 	connect := func(fed *testMailImapListener, service DaemonLocalService, address string, client *tls.Config) net.Conn {
-		near, far := net.Pipe()
+		near, far := testMailAppSocket(t)
 		fed.offer(t, tls.Server(&testMailAppConn{Conn: far, remote: address}, apps.config(service, certificate)), false, true)
 		return tls.Client(near, client)
 	}

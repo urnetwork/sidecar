@@ -211,12 +211,39 @@ func (self *Sidecar) dropPendingStatement(pending *sidecarPendingStatement) erro
 
 // Drops a statement that can no longer land, refused or past its not_after. Where it was a person's answer to an item of
 // their approvals, they are asked again first (askAgainAfter), so a kill between the two asks once more rather than
-// never.
+// never. A browser's admission takes along what its act signed to follow it, which no other admission lets go
+// (checkBrowserAdmissionDependency): left pending, it would be posted, and refused, in place of the next admission's.
 func (self *Sidecar) dropRefusedStatement(pending *sidecarPendingStatement) error {
+	if err := self.dropFollowUps(pending); err != nil {
+		return err
+	}
 	if err := self.askAgainAfter(pending); err != nil {
 		return err
 	}
 	return self.dropPendingStatement(pending)
+}
+
+// Drops the statements that wait for pending, a browser's admission, to land.
+func (self *Sidecar) dropFollowUps(pending *sidecarPendingStatement) error {
+	if answer := pending.answer(); pending.act == nil || answer == nil || !slices.Contains(answer.kinds, SidecarApprovalAdmission) {
+		return nil
+	}
+	id, err := pending.id()
+	if err != nil {
+		return err
+	}
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return err
+	}
+	for _, other := range pendings {
+		if other.act != nil && other.act.admission != nil && hex.EncodeToString(other.act.admission.digest[:]) == id {
+			if err := self.dropPendingStatement(other); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // The answer to an approval item that a statement carries, itself or as the proposal it went as: nil for one of a type
@@ -570,17 +597,22 @@ func (self *Sidecar) renewQueuedRevocation(pending *sidecarPendingStatement) (*s
 
 // EvsClientArgs.QueueFirst (the write queue's first step, evs_queue_deliver.go): the pending removals and statements
 // posted again, as PostPendingStatements posts them, then an error while a revocation this device signed is still
-// pending, so no queued write reaches the holder ahead of it (§7.10).
+// pending, so no queued write reaches the holder ahead of it (§7.10). A replaced client's removal is no revocation: it
+// is left to the retry loop, so no write waits for an api that takes its time over it.
 func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
-	postErr := self.PostPendingStatements(ctx)
+	pendings, postErr := self.pendingStatements()
+	if postErr == nil {
+		self.repostPendingRemoves(ctx, self.pendingRemoves)
+		postErr = self.postPendingRuns(ctx, pendings)
+	}
 	removes, err := self.pendingRemoves()
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(removes, func(remove *sidecarPendingRemove) bool { return remove.replacedByJwt == "" }) {
+	if len(removes) != 0 {
 		return fmt.Errorf("%w: a revocation's client removal is still pending", ErrSidecarActPending)
 	}
-	pendings, err := self.pendingStatements()
+	pendings, err = self.pendingStatements()
 	if err != nil {
 		return err
 	}
@@ -647,7 +679,13 @@ func (self *Sidecar) PostPendingStatements(ctx context.Context) error {
 // kill left (identity_remove_api.go); one api leaves unanswered goes to the retry loop, and no error of a removal's is
 // answered here.
 func (self *Sidecar) postPendingStatements(ctx context.Context, pendings []*sidecarPendingStatement) error {
-	self.repostPendingRemoves(ctx)
+	self.repostPendingRemoves(ctx, self.pendingRemoves)
+	self.repostPendingRemoves(ctx, self.pendingReplacedRemoves)
+	return self.postPendingRuns(ctx, pendings)
+}
+
+// Posts pendings, each act's in its order. Answers the first error that left one pending.
+func (self *Sidecar) postPendingRuns(ctx context.Context, pendings []*sidecarPendingStatement) error {
 	var firstErr error
 	for _, run := range sidecarPendingRuns(pendings) {
 		for _, pending := range run {

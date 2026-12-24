@@ -4,7 +4,7 @@
 //	customers         POST /v1/customers, GET /v1/customers/{id}, GET /v1/customers/search on metadata clauses
 //	checkout          POST /v1/checkout/sessions (payment mode: one line's price_data, capture_method,
 //	                  setup_future_usage, 3-D Secure, metadata, expires_at), GET by id, GET listed by payment_intent,
-//	                  GET its line_items; CompleteCheckout is the person paying on the hosted page with a test card
+//	                  GET its line_items, POST its expire, which closes one still open; CompleteCheckout is the person paying on the hosted page with a test card
 //	payment intents   GET by id with payment_method and latest_charge expandable; POST create off session with
 //	                  confirm (a saved card's threshold top-up, §9.8); capture and cancel; a card's behavior decides
 //	                  succeeded, a decline (402 card_declined) or authentication_required (402) off session
@@ -289,6 +289,7 @@ func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Cloc
 		"POST /v1/checkout/sessions":                self.serveSessionCreate,
 		"GET /v1/checkout/sessions":                 self.serveSessionList,
 		"GET /v1/checkout/sessions/{id}":            self.serveSessionGet,
+		"POST /v1/checkout/sessions/{id}/expire":    self.serveSessionExpire,
 		"GET /v1/checkout/sessions/{id}/line_items": self.serveSessionLineItems,
 		"POST /v1/payment_intents":                  self.servePaymentIntentCreate,
 		"GET /v1/payment_intents/{id}":              self.servePaymentIntentGet,
@@ -769,6 +770,23 @@ func (self *FakeStripe) serveSessionGet(writer http.ResponseWriter, request *htt
 		return fakeStripeMissing("checkout.session", request.PathValue("id"))
 	}
 	return http.StatusOK, self.renderSession(session)
+}
+
+// Closes an open session, as the seller asks: checkout.session.expired. One paid or over is refused.
+func (self *FakeStripe) serveSessionExpire(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	session := self.sessionWithLock(request.PathValue("id"))
+	if session == nil {
+		return fakeStripeMissing("checkout.session", request.PathValue("id"))
+	}
+	if session.status != "open" {
+		return fakeStripeInvalid("Only an open session can be expired: this one is " + session.status + ".")
+	}
+	session.status = "expired"
+	rendered := self.renderSession(session)
+	self.emitWithLock("checkout.session.expired", rendered)
+	return http.StatusOK, rendered
 }
 
 func (self *FakeStripe) serveSessionList(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {

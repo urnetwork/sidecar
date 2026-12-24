@@ -6,6 +6,9 @@
 //
 //	hosted     Pro and Team, unchanged: a block drawn at random, cycled or chosen by an admin (D-BRIDGE-16); a host's
 //	           address drawn at random or chosen by `ur tun ip <ip>`; the ledger's first claim in log order wins
+//	team       hosted in a Team with roles of its own (team_roles.go; owner decisions 909, 911): a device's address drawn
+//	           at random in its first role's range and refused while that is full, one with no role past every role's;
+//	           a chosen one held to the same; an address held already stays, whatever its device's roles become
 //	community  Community, island or network store: the block derived from the network's id (CommunityBridgeBlock), the
 //	           first head at an island's Genesis taking it and a writer's next head taking it where a head holds none;
 //	           a host's address its first derivation that no other sidecar holds, a taken one moving to the next i;
@@ -26,6 +29,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -83,6 +88,73 @@ func (hostedBridgeAddressPolicy) mayChooseAddress(plan *BridgeAddressPlan, sidec
 // See bridgeAddressPolicy: an admin cycles or chooses the block (D-BRIDGE-16).
 func (hostedBridgeAddressPolicy) mayChooseBlock() error {
 	return nil
+}
+
+// A Team's with roles of its own: hosted's, but for where in the lower /17 a device's address lies.
+type teamBridgeAddressPolicy struct {
+	hostedBridgeAddressPolicy
+	roles []*TeamRole
+	// The device's first role, nil for one with none.
+	firstRole func(sidecarId Id) *TeamRole
+}
+
+// Whether a device whose first role is role may stand at host bits: in its role's range, or past every role's.
+func (self *teamBridgeAddressPolicy) holds(role *TeamRole, hostBits uint32) bool {
+	if role != nil {
+		return role.Range.Contains(hostBits)
+	}
+	return !slices.ContainsFunc(self.roles, func(other *TeamRole) bool { return other.Range.Contains(hostBits) })
+}
+
+// See bridgeAddressPolicy: a free host of the first role's range drawn with random, ErrTeamRoleRangeFull where it has
+// none, so the device stays unaddressed until an admin grows it (§17.4). A device with no role draws past every role's
+// range, and as a hosted one does once that is full.
+func (self *teamBridgeAddressPolicy) claim(plan *BridgeAddressPlan, sidecarId Id, random io.Reader) (uint32, error) {
+	role := self.firstRole(sidecarId)
+	ipv4, free, err := allocateBridgeAddressWhere(plan, random, func(hostBits uint32) bool { return self.holds(role, hostBits) })
+	switch {
+	case err != nil:
+		return 0, err
+	case free:
+		return ipv4, nil
+	case role != nil:
+		return 0, fmt.Errorf("%w: every address of %s, the role %s's, is taken; an admin of the team grows it", ErrTeamRoleRangeFull,
+			role.Range.Prefix(plan.block.wire()), role.Name)
+	}
+	return AllocateBridgeAddress(plan, random)
+}
+
+// See bridgeAddressPolicy: hosted's rule, and where a claim would draw.
+func (self *teamBridgeAddressPolicy) mayChooseAddress(plan *BridgeAddressPlan, sidecarId Id, ipv4 uint32) error {
+	if err := ValidateBridgeAddress(plan, ipv4); err != nil {
+		return err
+	}
+	role := self.firstRole(sidecarId)
+	if self.holds(role, ipv4&0xffff) {
+		return nil
+	}
+	if role != nil {
+		return fmt.Errorf("%w: a device of the role %s stands in %s", ErrBridgeAddressInvalid, role.Name, role.Range.Prefix(plan.block.wire()))
+	}
+	return fmt.Errorf("%w: it lies in the range of a role the device does not have", ErrBridgeAddressInvalid)
+}
+
+// The hosted policy over a head and the state it is in force at: a Team's own roles' where head holds any, whose device
+// facts acl answers at now, and hosted's as it was otherwise.
+func hostedBridgeAddressPolicyFor(head *ConfigHead, state *ConfigState, now time.Time) (bridgeAddressPolicy, error) {
+	atoms, err := teamRoleAtomsOf(head)
+	if err != nil || len(atoms) == 0 {
+		return hostedBridgeAddressPolicy{}, err
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, err
+	}
+	policy := &teamBridgeAddressPolicy{firstRole: func(sidecarId Id) *TeamRole { return teamFirstRole(atoms, acl, sidecarId, now) }}
+	for _, atom := range atoms {
+		policy.roles = append(policy.roles, atom.role)
+	}
+	return policy, nil
 }
 
 // Community's: derived.

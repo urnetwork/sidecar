@@ -45,8 +45,14 @@ type ProgramImportSettings struct {
 	IdleMinutes uint32
 	// Default monthly budget for time and tokens. Zero refuses all spending.
 	MonthNanoUsd uint64
-	// Time for a setup's four phases together (K-122). Zero refuses setup.
-	SetupTimeout time.Duration
+	// Minimum minutes for a setup's four phases together (K-122). Zero permits any shorter time.
+	SetupMinMinutes uint32
+	// Maximum minutes for them. Zero refuses every time an import names.
+	SetupMaxMinutes uint32
+	// Minutes for them when unspecified, and of an import signed before its values had them. Zero leaves setup no time.
+	SetupMinutes uint32
+	// Time to undo what a Get left that was not signed. Zero undoes nothing.
+	RollbackTimeout time.Duration
 	// The commits of one branch a pull request is proposed for (§43.12): at most 250, the most a git host lists of one,
 	// a reading. A longer branch stays in the person's store. Zero proposes none.
 	BranchCommitMaxCount int
@@ -82,7 +88,8 @@ func DefaultProgramImportSettings() *ProgramImportSettings {
 	return &ProgramImportSettings{
 		BranchCommitMaxCount: 250, PullTitleMaxCharCount: 256,
 		CommandMaxCount: 256, CommandNameMaxByteCount: 128, CommandDescriptionMaxByteCount: 1024,
-		NameMaxByteCount: 32, HostMaxCount: 20, UsageMaxCount: 256, EnvMaxByteCount: 256, IdleMinMinutes: 5, IdleMaxMinutes: 240, IdleMinutes: 30, MonthNanoUsd: 20_000_000_000, SetupTimeout: 20 * time.Minute}
+		NameMaxByteCount: 32, HostMaxCount: 20, UsageMaxCount: 256, EnvMaxByteCount: 256, IdleMinMinutes: 5, IdleMaxMinutes: 240, IdleMinutes: 30, MonthNanoUsd: 20_000_000_000,
+		SetupMinMinutes: 20, SetupMaxMinutes: 60, SetupMinutes: 20, RollbackTimeout: 20 * time.Minute}
 }
 
 // The protocol requires full commits and exact digests. A path through a branch is never a pin.
@@ -175,6 +182,7 @@ func (self *ProgramImportSettings) validImport(detail *protocol.CanonicalActionD
 	if !importCommit(fields.Commit) || fields.UpdateOf != "" && !importCommit(fields.UpdateOf) || len(fields.TreeSha256) != sha256.Size ||
 		len(fields.Formats) == 0 || !slices.Contains([]string{"claude", "codex"}, fields.Harness) || fields.Model == "" || strings.IndexFunc(fields.Model, unicode.IsControl) >= 0 || !slices.Contains([]string{"cpu-2", "cpu-4", "cpu-8"}, fields.Size) ||
 		fields.IdleStop < self.IdleMinMinutes || fields.IdleStop > self.IdleMaxMinutes || fields.BudgetMonth == 0 ||
+		fields.SetupMinutes != 0 && (fields.SetupMinutes < self.SetupMinMinutes || fields.SetupMinutes > self.SetupMaxMinutes) ||
 		!slices.Contains([]string{"default", "none", "hosts"}, fields.Egress) || (fields.Egress == "hosts") != (len(fields.RuntimeHosts) > 0) ||
 		fields.Repo != "ask" && fields.Repo != "none" && !importRepository(fields.Repo) || len(fields.Licences) == 0 {
 		return false

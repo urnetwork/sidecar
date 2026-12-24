@@ -76,3 +76,42 @@ func TestRecordAuthPublishedLogRightsAtTheirOwnPin(t *testing.T) {
 		t.Fatalf("later compromise did not reach its original pin: %d, %v", since, ok)
 	}
 }
+
+// A device that is revoked, and an enclave whose admission lapsed, sends nothing more: a body of its that never came reads
+// dropped, and no redaction waits for it. The view still names whose it was. One that is suspended may come back.
+func TestRecordWriterGoneOnceItsAdmissionEnded(t *testing.T) {
+	world := NewDirectoryAuthTestNetwork(t)
+	state := world.net.log.State()
+	lapsesMs := state.TimeMs() + time.Hour.Milliseconds()
+	rows := state.Rows()
+	for _, row := range rows.Sidecars {
+		if bytes.Equal(row.GetSidecarId(), world.Enclave.Bytes()) {
+			row.NotAfter = lapsesMs
+		}
+	}
+	if verdict := world.net.pushBase(world.net.owner, rows, world.net.n, state.Base().GetConfigVersion()+1, state.threshold); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	state = world.net.log.State()
+	now, later := newConfigRecordAuth(state, time.UnixMilli(state.TimeMs())), newConfigRecordAuth(state, time.UnixMilli(lapsesMs))
+	if _, member := now.Member(world.Revoked); !member {
+		t.Fatal("a revoked device lost the member its entries are of")
+	}
+	for name, c := range map[string]struct {
+		auth     RecordAuthView
+		writerId Id
+		want     bool
+	}{
+		"a member's device":      {auth: now, writerId: world.MemberDevice},
+		"a revoked device":       {auth: now, writerId: world.Revoked, want: true},
+		"a suspended device":     {auth: now, writerId: world.Suspended},
+		"before its time is up":  {auth: now, writerId: world.Enclave},
+		"once its time is up":    {auth: later, writerId: world.Enclave, want: true},
+		"a device never let in":  {auth: now, writerId: NewId(), want: true},
+		"a removed member's one": {auth: now, writerId: world.LeftDevice, want: true},
+	} {
+		if gone := recordWriterGone(c.auth, c.writerId); gone != c.want {
+			t.Errorf("%s: gone %t, want %t", name, gone, c.want)
+		}
+	}
+}

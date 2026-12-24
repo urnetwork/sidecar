@@ -2230,8 +2230,12 @@ func (self *RecordReader) checkBodies(auth RecordAuthView, log *recordReadLog) {
 	}
 }
 
-// Whether nothing more of writerId's comes: it is revoked or removed.
+// Whether nothing more of writerId's comes: it is revoked or removed, or its admission lapsed. A view that keeps the
+// member and the sponsor of a device it no longer admits says so itself.
 func recordWriterGone(auth RecordAuthView, writerId Id) bool {
+	if view, ok := auth.(interface{ WriterStands(sidecarId Id) bool }); ok && !view.WriterStands(writerId) {
+		return true
+	}
 	_, member := auth.Member(writerId)
 	_, sponsored := auth.Sponsor(writerId)
 	_, compromised := auth.CompromisedSince(writerId)

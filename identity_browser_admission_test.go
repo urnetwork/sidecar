@@ -253,7 +253,8 @@ func testBrowserApproval(t *testing.T, mode string, dropped bool) {
 		if err := running.PostPendingStatements(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if pendings, err := running.pendingStatements(); err != nil || len(pendings) != 0 {
+		// what was to follow that admission went with it, unposted
+		if pendings, err := running.pendingStatements(); err != nil || len(pendings) != 0 || len(api.delta.postsSoFar()) != 2 {
 			t.Fatalf("%d statements pending after the refusal: %v", len(pendings), err)
 		}
 		if events := world.events.of(SidecarEventApprovalPending); len(events) != 0 {

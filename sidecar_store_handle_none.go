@@ -27,6 +27,7 @@ type StorageEndpoint struct {
 	PeerAuthenticated bool
 	// Optional observer for typed move refusals from the active store.
 	observeStoreMove func(error)
+	observeStoreStop func(repoId Id)
 }
 
 // The log a pending statement posts to (identity_pending.go): api's on this leg, as before the store handle.

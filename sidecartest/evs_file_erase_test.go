@@ -450,6 +450,7 @@ func TestEvsFileEraseEndsThoughThePathIsWrittenAgainEndToEnd(t *testing.T) {
 		erasedAgain  bool
 		removedAgain bool
 	}{{again: path}, {again: path + "/notes.txt"}, {again: path + "/notes.txt", removedAgain: true}, {again: path, erasedAgain: true}} {
+		t.Logf("Case %+v", c)
 		world := newFileEraseWorld(t)
 		w, v := world.format2Device("w"), world.format2Device("v")
 		before := world.slotKeys()
@@ -470,7 +471,7 @@ func TestEvsFileEraseEndsThoughThePathIsWrittenAgainEndToEnd(t *testing.T) {
 			return nil
 		})
 		if erased, err := w.eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureRewriting || !offline.Load() || 0 < world.slotKeyCount(slots[0]) {
-			t.Fatalf("%+v: an erasure cut off after its ERASE: %+v, %v", c, erased, err)
+			t.Fatalf("an erasure cut off after its ERASE: %+v, %v", erased, err)
 		}
 		world.setAnswered(nil)
 		world.setIntercept(nil)
@@ -492,16 +493,16 @@ func TestEvsFileEraseEndsThoughThePathIsWrittenAgainEndToEnd(t *testing.T) {
 		}
 		world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
 		if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
-			t.Fatalf("%+v: once its wait is over: due %s, %v", c, next, err)
+			t.Fatalf("once its wait is over: due %s, %v", next, err)
 		}
 		// as every admin's device lists it, from evs's state alone
 		erasures, err := v.repo.Erasures(world.ctx)
 		if err != nil || len(erasures) != erasureCount {
-			t.Fatalf("%+v: %d erasures listed, %v", c, len(erasures), err)
+			t.Fatalf("%d erasures listed, %v", len(erasures), err)
 		}
 		for _, erasure := range erasures {
 			if erasure.State != sidecar.SidecarErasureDone || erasure.Path != path {
-				t.Fatalf("%+v: an erasure is listed %+v", c, erasure)
+				t.Fatalf("an erasure is listed %+v", erasure)
 			}
 		}
 		if !c.erasedAgain && !c.removedAgain {
