@@ -26,7 +26,7 @@
 //
 // Names, types, TXT and addresses reach no log (I-13).
 
-package main
+package cli
 
 import (
 	"context"

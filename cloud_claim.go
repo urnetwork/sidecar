@@ -54,6 +54,9 @@ type CloudDeleteArgs struct {
 	DeleteStore bool `json:"delete_store,omitempty"`
 	// CloudStackFacts.Sha256 of the facts they were shown. A stack without a record that counts isn't deleted without.
 	FactsSha256 string `json:"facts_sha256,omitempty"`
+	// The person says they removed the stack in the cloud's own console (DeleteRemoved). It changes nothing for a stack
+	// only a claim names: Forget takes that off the list.
+	Removed bool `json:"removed,omitempty"`
 }
 
 // The one server the facts name, however it runs now.
@@ -332,7 +335,7 @@ func (self *CloudWizard) DeleteConfirmed(ctx context.Context, args *CloudDeleteA
 			return cloudRefusal(CloudCodeFactsChanged, "the server isn't the one that was shown")
 		}
 	}
-	return self.Delete(ctx, args.StackId, args.DeleteStore)
+	return self.deleteStack(ctx, args.StackId, args.DeleteStore, args.Removed)
 }
 
 func (self *CloudWizard) deleteClaimed(ctx context.Context, read *CloudStackRead, args *CloudDeleteArgs) error {

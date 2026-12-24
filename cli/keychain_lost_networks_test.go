@@ -1,7 +1,7 @@
 // A computer that is in several networks and whose key store lost ur's key (DESIGN.md 5.9), over a real daemon with ur's
 // own methods and ur unlock on a terminal: each network comes back by its own way, and one act brings back no other.
 
-package main
+package cli
 
 import (
 	"context"

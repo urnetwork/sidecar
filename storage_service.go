@@ -21,6 +21,9 @@
 //	          gives it each landed entry's position (LogLanded), and at open the store's tip, so a restarted holder's
 //	          first resets carry where the log stands; a log not yet readable, mid-adoption say, gives none until its
 //	          next entry lands
+//	gate      evs's gate, which gkm and the authenticator judge by too, follows the log: an append answers once the gate
+//	          holds its entry (storageServiceStates.follow), so what a device just filed is known at its next request.
+//	          The wait ends at GateFollowTimeout, with the request and with the service
 //	routes    /evs/v1/ to evs and /gkm/ to gkm, each StorageRouteScoped; /network/config/ to the log core's
 //	          ConfigLogRoutes, StorageRoutePreAdmission; /evs/v1/store/status to the service (storage_service_status.go);
 //	          /evs/v1/store/objects and /evs/v1/store/object/ to evs, a local store's own routes, which evs serves an
@@ -58,6 +61,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -143,11 +147,13 @@ type StorageServiceTuning struct {
 	Export *StorageExportSettings
 	// The largest hints frame a reader takes: 64 KiB, far past a reset part's 48 versions or a hint's 256 B.
 	HintFrameMaxByteCount int
+	// How long an append to the log waits for the store's gate to hold its entry before it answers.
+	GateFollowTimeout time.Duration
 }
 
 // The defaults.
 func DefaultStorageServiceTuning() *StorageServiceTuning {
-	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024}
+	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024, GateFollowTimeout: 5 * time.Second}
 }
 
 // What OpenStorageService opens.
@@ -231,6 +237,53 @@ func (self *storageServiceStates) Changed(networkId Id) {
 	if source := self.source.Load(); source != nil {
 		(*source).Changed(networkId)
 	}
+}
+
+// Has the engines' source load the log up to version, and waits until it holds that, at most timeout and no longer than
+// ctx. A held store has no api whose events would wake its gate, which by itself would load again only at its poll,
+// minutes later: until then the device that has just filed a repo's RepoCreate, or base 1, would be refused that repo by
+// its own store. False where the source holds less at the end: the entry stands all the same, and the source goes on
+// loading. A source that says nothing of its loads is asked and not waited for. Only the store's holder runs this, over
+// its own disk: a device whose store another one holds waits for the append's answer and for nothing more.
+func (self *storageServiceStates) follow(ctx context.Context, networkId Id, version uint64, clock Clock, timeout time.Duration) bool {
+	source := self.source.Load()
+	if source == nil {
+		return true
+	}
+	installs, ok := (*source).(interface {
+		AddInstallCallback(callback AclGateInstallFunction) (remove func())
+	})
+	if !ok {
+		(*source).Changed(networkId)
+		return true
+	}
+	holds := func() bool {
+		snapshot, _ := (*source).State(networkId)
+		return snapshot != nil && version <= snapshot.Pin.GetVersion()
+	}
+	installed := make(chan struct{}, 1)
+	remove := installs.AddInstallCallback(func(Id, *AclGateSnapshot) {
+		select {
+		case installed <- struct{}{}:
+		default:
+		}
+	})
+	defer remove()
+	(*source).Changed(networkId)
+	if holds() {
+		return true
+	}
+	late := clock.After(timeout)
+	for !holds() {
+		select {
+		case <-installed:
+		case <-late:
+			return holds()
+		case <-ctx.Done():
+			return holds()
+		}
+	}
+	return true
 }
 
 // One store's service. See the file header.
@@ -467,8 +520,21 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	sequencerSettings.Clock = self.clock
 	sequencerSettings.Control = self.backend
+	gateFollowTimeout := tuning.GateFollowTimeout
+	if gateFollowTimeout <= 0 {
+		gateFollowTimeout = DefaultStorageServiceTuning().GateFollowTimeout
+	}
 	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{
 		Landed: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, entry []byte) {
+			// first, so that whoever the append's answer or a hint wakes is judged with the entry. A closing service
+			// waits for nothing
+			followCtx, cancel := context.WithCancel(ctx)
+			stop := context.AfterFunc(self.ctx, cancel)
+			if !self.states.follow(followCtx, networkId, pin.GetVersion(), self.clock, gateFollowTimeout) && args.Log != nil {
+				args.Log.Warningf("[storage]the store's gate doesn't hold entry %d of its log yet", pin.GetVersion())
+			}
+			stop()
+			cancel()
 			self.hints.LogLanded(ctx, networkId, pin, state, entry)
 			self.logTicks.Landed(ctx, networkId, pin, state, entry)
 			self.alone.settle(ctx, state)

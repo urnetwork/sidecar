@@ -110,9 +110,17 @@ func (self *testHotkeySigner) Hotkey(provider ComputeProviderId) (*ComputeHotkey
 	return &ComputeHotkey{Ss58: testDirectSpendingHotkey, PublicKey: self.key.Public().(ed25519.PublicKey), Scheme: ComputeBtauthSchemeEd25519}, nil
 }
 
-func (self *testHotkeySigner) SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte) ([]byte, error) {
+func (self *testHotkeySigner) Permit(ctx context.Context, provider ComputeProviderId, spend ComputeHotkeySpend) error {
+	return ctx.Err()
+}
+
+// Every call names the reservation it pays from.
+func (self *testHotkeySigner) SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte, spend *ComputeHotkeySpend) ([]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if spend == nil || spend.RequestId == (sidecar.Id{}) || spend.NanoUsd <= 0 {
+		return nil, errors.New("a call that names no cost")
+	}
 	if self.failing {
 		return nil, errors.New("the signer refused")
 	}

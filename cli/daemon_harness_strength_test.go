@@ -6,7 +6,7 @@
 // joins a compute policy signed with computetest.FakeComputePolicy's keys and verified by the test verifier, which
 // measures one model weak and leaves the other unmeasured, so strong.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -392,7 +392,7 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 			t.Errorf("the writer did not close: %v", err)
 		}
 	}()
-	world.memberVault(engines).awaitVault(writer)
+	world.awaitVault(engines, writer)
 	// the fixture's sequencer takes the writer's signed agent repository declarations
 	restorePoster, err = sidecar.SetHarnessVaultTestStatementPoster(writer, func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		create, ok := body.(*protocol.RepoCreate)

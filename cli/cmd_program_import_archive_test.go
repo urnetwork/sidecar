@@ -1,6 +1,6 @@
 // A received single-reference .agentx uses the existing import review,
 // terminal disclosures, question and pinned Get. It has no general Import.
-package main
+package cli
 
 import (
 	"context"

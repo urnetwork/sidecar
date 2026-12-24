@@ -2,7 +2,7 @@
 
 // The measured command's own-cloud contracts. The launch selector is
 // explicit in the image. No failure changes origin or tries another cloud.
-package main
+package cli
 
 import (
 	"bytes"

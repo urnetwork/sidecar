@@ -31,7 +31,7 @@
 // Every decision here runs under the daemon's presence prompt where the log covers what it signs (§5.6's presence
 // countersignature): a host with no authenticator, or a refused check, signs nothing.
 
-package main
+package cli
 
 import (
 	"context"

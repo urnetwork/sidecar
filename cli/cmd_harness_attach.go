@@ -1,6 +1,6 @@
 // The person's controlling terminal selects an existing verified agent.
 // One live daemon connection owns that view for the entire session.
-package main
+package cli
 
 import (
 	"context"

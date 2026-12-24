@@ -807,7 +807,7 @@ type sidecarMemberAsk struct {
 
 // Asks to be let in as the first device of memberId, the membership api made when the person accepted invite with their
 // own sign-in: the MAC under the link's join secret over this network, invite, device, key and member. The secret is
-// erased here, whatever happens. The device anchors to the link's genesis, unless it has an anchor already: one whose
+// erased here, whatever happens. The device anchors to the link's genesis and position, unless it has an anchor already: one whose
 // network does not chain to that genesis asks nothing, and neither does an ephemeral one, which the host names. A failed
 // post goes again while the device waits (followMemberAsk).
 func (self *Sidecar) AskToJoin(ctx context.Context, invite *MemberInvite, memberId Id, ephemeral bool) error {
@@ -831,7 +831,7 @@ func (self *Sidecar) AskToJoin(ctx context.Context, invite *MemberInvite, member
 	}
 	// a device whose enrollment brought no anchor has none until it read the log. The link's is better than the log's
 	// own word: it came from the person's team, and api never saw it
-	if err := self.TrustFirstUse(fragment.GenesisSha256); err != nil {
+	if err := self.anchorToInvite(fragment); err != nil {
 		return err
 	}
 	done, err := self.takeMemberAskTurn(ctx)
@@ -900,6 +900,20 @@ func (self *Sidecar) resendJoin(ctx context.Context) error {
 		self.log.Warningf("[identity]the time of a join was not kept: %s", putErr)
 	}
 	return err
+}
+
+// Records what an invite's link vouches for, the genesis and the log's position when it was made, as this sidecar's
+// anchor: a log that ends below that position, from before a removal, is then refused. As TrustFirstUse, it replaces none.
+func (self *Sidecar) anchorToInvite(fragment *MemberInviteFragment) error {
+	anchor, err := sidecarAnchorOfCredential(&SidecarEnrollCredential{Anchor: fragment.EnrollAnchor()}, nil)
+	if err != nil {
+		return err
+	}
+	secrets, err := self.anchorSecrets()
+	if err != nil {
+		return err
+	}
+	return anchorOnceInSecrets(secrets, anchor)
 }
 
 // How long after a join it goes again, taken being whether api took it.

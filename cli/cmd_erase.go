@@ -15,7 +15,7 @@
 // ur logout is the act for an account that stands, and ends the network here the same way (finishErase). The folders a
 // person opened from the network's repos are theirs and stay in either case.
 
-package main
+package cli
 
 import (
 	"context"

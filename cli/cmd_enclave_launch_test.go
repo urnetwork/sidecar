@@ -1,7 +1,7 @@
 // Exercise real docopt parsing, local daemon calls and a synthetic terminal.
 // A no, a changed quote or an unavailable terminal must leave no effect.
 
-package main
+package cli
 
 import (
 	"context"

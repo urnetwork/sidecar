@@ -2,7 +2,7 @@
 // that waits to be let in shows its own safety number, and says who can let it in. The person compares that number with
 // the one the other device shows before a yes there, so it stands here until the log names this device.
 
-package main
+package cli
 
 import (
 	"context"
@@ -24,6 +24,10 @@ type urNetworkStanding struct {
 	Code bool `json:"code,omitempty"`
 	// the devices of others let it in only together with the recovery code
 	CodeNeeded bool `json:"code_needed,omitempty"`
+	// this computer's storage came from an export, and the 12 words entered again let it in once the wait is over
+	Restored bool `json:"restored,omitempty"`
+	// it signed in to restore an export and starts no storage by itself, in the state no_first_device
+	AwaitsExport bool `json:"awaits_export,omitempty"`
 }
 
 // Where device stands now, nil while that isn't known.
@@ -34,8 +38,10 @@ func newUrNetworkStanding(device *sidecar.Sidecar) *urNetworkStanding {
 	}
 	standing := &urNetworkStanding{State: waiting.State}
 	if waiting.State != sidecar.SidecarWaitWaiting {
+		standing.AwaitsExport = waiting.State == sidecar.SidecarWaitNoFirstDevice && device.NetworkStartHeld()
 		return standing
 	}
+	standing.Restored = device.StorageStatus().HolderRestored
 	if number, err := device.SafetyNumber(); err == nil {
 		standing.SafetyNumber = number
 	}
@@ -48,7 +54,17 @@ func newUrNetworkStanding(device *sidecar.Sidecar) *urNetworkStanding {
 // What a waiting device's person needs: the number, who lets it in, and what they do there. Nothing for any other.
 func printUrNetworkStanding(out io.Writer, network *urNetworkStatus) {
 	standing := network.Standing
+	if standing != nil && standing.AwaitsExport {
+		fmt.Fprintln(out, "  waiting:  this computer waits for your export: ur storage restore <dir>")
+		fmt.Fprintln(out, "            To start new, empty storage instead: ur storage restore --start-new")
+		return
+	}
 	if standing == nil || standing.State != sidecar.SidecarWaitWaiting {
+		return
+	}
+	if standing.Restored {
+		// nobody else is left to compare a number with
+		fmt.Fprintln(out, "  waiting:  your storage is restored and waiting. ur storage restore says until when, and goes on")
 		return
 	}
 	if standing.SafetyNumber == "" {

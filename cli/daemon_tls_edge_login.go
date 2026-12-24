@@ -4,7 +4,7 @@
 // confirmed in an app's UI or on /dev/tty, and ur native-host, which relays no Confirm method, never carries one. No ur
 // command sends it: the person confirms a login in the app whose page asked.
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

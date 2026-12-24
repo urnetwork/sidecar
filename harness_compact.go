@@ -195,6 +195,12 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	if err != nil {
 		return err
 	}
+	if reason == HarnessCompactionManual {
+		// the person asks for it
+		self.lostSummary = nil
+	} else if self.lostSummary != nil {
+		return self.lostSummary
+	}
 	if reason == HarnessCompactionOverflow && self.ahead != nil {
 		threshold, _ := harnessWorkingBudget(self.harness.settings, resolution.Entry)
 		if err := self.compactAhead(ctx, resolution, threshold, true); !errors.Is(err, ErrHarnessNothingToCompact) {
@@ -232,6 +238,7 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 	branchable := self.planCompactionBranch(nodes, lead, cut, leaf, system, "") == nil
 	summary, err := self.summarize(ctx, harnessCompactionInstructionFor(lead.summaryCount, lead.merge || !branchable, instructions), resolution)
 	if err != nil {
+		self.lostSummary = inferMaybeChargedOf(err)
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
 	}

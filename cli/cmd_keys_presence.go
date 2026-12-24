@@ -12,7 +12,7 @@
 // The deciding methods are Confirm methods, so only a confirmed control call reaches them. The authenticator asks the
 // person itself, for biometry, a passcode or a touch: a refusal or a failure signs nothing.
 
-package main
+package cli
 
 import (
 	"context"

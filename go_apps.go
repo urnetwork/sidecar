@@ -292,6 +292,8 @@ type GoApps struct {
 	host           *GoAppsHost
 	keyRuns        map[string]*goAppLive
 	keyBuilds      map[string]*goAppBuilding
+	preparing      *goAppPreparing
+	isPrepared     bool
 	keyLogs        map[string]*goAppLog
 	keyStatus      map[string]*goAppStatusWrite
 	lastListenerId int

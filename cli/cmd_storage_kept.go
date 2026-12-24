@@ -3,7 +3,7 @@
 // that network here finds it again, so nothing deletes it but a person who says so here: storage.kept.delete is a Confirm
 // method, and an agent's call is refused.
 
-package main
+package cli
 
 import (
 	"context"

@@ -33,19 +33,16 @@
 // fs128_test.go also runs §7.9's log suite and §22.7's admission rows with an island's own service in api's seat
 // (D-TEST-19's tier rule).
 //
-// Readings and gaps: an island's gate learns its own log's appends only when asked, by a request that finds it holding
-// no state (RequestAclGateSnapshot), or at its poll, every 5 minutes: the storage service builds its sequencer with no
-// hooks, so no append tells the gate, where §8.9 has api INCR {acl_}v after each append and §11.13.1's memory row keeps
-// the {acl_}e window in the holder's process. So a repo an island makes after its gate has loaded is refused at its
-// own evs and gkm (403 SCOPE at evs, its placement among them) until that poll: the island's authenticator scopes the
-// state the gate holds. This schedule asks each island's gate once its log is complete, as a first request asks, and
-// the gate never polls on the Net's clock. A group and its generations on each island need KF1 at gkm, a GroupForm and
-// gen/1 signed with the device's identity key under gkm's purposes (GkmGroupClient over the island's handle); this
-// world's devices are the log world's signers (sidecartest's ConfigLogSuiteWorld), which sign config statements alone,
-// so no group is formed here: each island's repos are shown at its log, where its RepoCreate names them, and at its
-// gkm, which reads its own repo's forms, none yet, and refuses the other island's. FI-31's oracle judges the Net's own
-// store on the local backend (the evs world's holder) and FI-34's needs its custody witness; an island here is a
-// service over a FakeFs of its own, which neither reads, so the schedule checks its own invariants after each step.
+// Readings and gaps: an island's gate learns its own log's appends from the store's service, which answers an append once
+// the gate holds it, where §8.9 has api INCR {acl_}v after each. So a repo an island makes is known to its own evs and
+// gkm from the append's answer on, and this schedule asks no gate for a load; nor does the gate poll on the Net's clock.
+// A group and its generations on each island need KF1 at gkm, a GroupForm and gen/1 signed with the device's identity
+// key under gkm's purposes (GkmGroupClient over the island's handle); this world's devices are the log world's signers
+// (sidecartest's ConfigLogSuiteWorld), which sign config statements alone, so no group is formed here: each island's
+// repos are shown at its log, where its RepoCreate names them, and at its gkm, which reads its own repo's forms, none
+// yet, and refuses the other island's. FI-31's oracle judges the Net's own store on the local backend (the evs world's
+// holder) and FI-34's needs its custody witness; an island here is a service over a FakeFs of its own, which neither
+// reads, so the schedule checks its own invariants after each step.
 // Exhaustive schedules are the review phase's.
 
 package fault
@@ -58,7 +55,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -105,17 +101,15 @@ type fs128Revocations interface {
 // gkmservice.NewLocalGkm over evs's verified gate cache, the store's authenticator the revocation reader of both. On a
 // schedule's clock, the Net's fake one, which moves only at a step's Advance, the gate neither polls nor backs off
 // after a failed load (gkm's reconciler asks for the island's network at its start, before any Genesis, and that load
-// fails), and each load it finishes is marked on loaded.
+// fails).
 type fs128Engines struct {
 	ctx context.Context
 	evs *evsservice.LocalEvs
-	// one mark for the loads the gate finished since a wait last read it; the wait then reads the gate's state
-	loaded chan struct{}
 }
 
 // Engines whose work ends with ctx, built when the service opens.
 func newFs128Engines(ctx context.Context) *fs128Engines {
-	return &fs128Engines{ctx: ctx, loaded: make(chan struct{}, 1)}
+	return &fs128Engines{ctx: ctx}
 }
 
 // sidecar.SidecarStorageEngines: see fs128Engines.
@@ -139,12 +133,6 @@ func (self *fs128Engines) build(host *sidecar.ServiceHost) (sidecar.HttpEngine, 
 	settings.Engine.LocalStoreRoutes = true
 	settings.Gate.PollInterval = 0
 	settings.Gate.FailureBackoff = 0
-	settings.Gate.OnLoad = func(sidecar.Id, *bridge.AuthPin, error) {
-		select {
-		case self.loaded <- struct{}{}:
-		default:
-		}
-	}
 	evs, err := evsservice.NewLocalEvs(self.ctx, host, settings, evsservice.LocalEvsDeps{
 		Revocations: revocations,
 		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
@@ -481,32 +469,20 @@ func (self *fs128World) tierRuleRefuses(index int) func(context.Context, *Net) e
 	}
 }
 
-// The island's engines load its log: the device asks the island's gate, as a request that finds it holding no state
-// asks (RequestAclGateSnapshot), and waits until the gate holds the log's tip, failing after a real-time bound only a
-// broken gate reaches, lengthened by the process's time factor (QD-1673).
+// The island's gate holds its log's tip from the append's answer on. Nobody asks it for a load here: a held store has to
+// judge by what its device filed a moment ago, so a gate that waits to be asked or for its poll fails this step.
 func (self *fs128World) load(index int) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		island := self.islands[index]
-		gate := island.engines.evs.GateCache()
-		gate.Changed(self.networkId)
-		bound := time.After(sidecartest.Scaled(30 * time.Second))
-		for {
-			snapshot, status := gate.State(self.networkId)
-			if status == sidecar.AclGateLoaded && snapshot != nil && snapshot.Pin.GetVersion() == island.tip {
-				return nil
-			}
-			select {
-			case <-island.engines.loaded:
-			case <-bound:
-				var held *bridge.AuthPin
-				if snapshot != nil {
-					held = snapshot.Pin
-				}
-				return fmt.Errorf("%s's gate holds %v (status %d), not its log's tip %d", island.name, held, status, island.tip)
-			case <-ctx.Done():
-				return ctx.Err()
-			}
+		snapshot, status := island.engines.evs.GateCache().State(self.networkId)
+		if status == sidecar.AclGateLoaded && snapshot != nil && snapshot.Pin.GetVersion() == island.tip {
+			return nil
 		}
+		var held *bridge.AuthPin
+		if snapshot != nil {
+			held = snapshot.Pin
+		}
+		return fmt.Errorf("%s's gate holds %v (status %d), not its log's tip %d", island.name, held, status, island.tip)
 	}
 }
 

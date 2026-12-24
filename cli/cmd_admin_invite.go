@@ -3,7 +3,7 @@
 // names, so a sign-in to another one is refused. The link's client-only fragment is added here and never sent to api,
 // and the daemon seals what it needs to check the invited person's device before the link is shown, once.
 
-package main
+package cli
 
 import (
 	"context"
