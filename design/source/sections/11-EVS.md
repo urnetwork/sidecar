@@ -2244,8 +2244,10 @@ closure   the erasing device names every key of the entry's representations: eac
           the path's history shows both its ends, and only the last saying complete; a call takes the versions that
           stood when its walk of a path began and at most one portion of those written since, the next call taking
           the rest, so a writer who never stops neither holds a call up nor keeps a version; where evs doesn't show
-          the oldest versions, an erasure that has begun destroys what evs shows, nothing says complete, each later
-          try reads again, and it holds up no other erasure;
+          the oldest versions, an erasure that has begun destroys what evs shows, nothing says complete and each
+          later try reads again, a message's or a login's holding up no other erasure, while a message's or a
+          login's that hasn't begun, with no ERASE committed, is refused with nothing destroyed if its history
+          ends short within the first portion;
           each derived-field chain (§15.7's i/ segment holding the message's IndexEntry, and each search-index file
           holding the entry's postings, 11.14), which it first re-checkpoints without the entry under a fresh
           object key by a CLOSURE push, then lists the old chain's keys; and an unconsumed deposit's slot (the
