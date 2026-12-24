@@ -259,6 +259,19 @@ func urStorageWhereLines(state *sidecar.DaemonStorageState) []string {
 	}
 }
 
+// What a person reads while this device changes over to the network's store and its reads and saves fail, "" else.
+func urStorageMovingText(state *sidecar.DaemonStorageState) string {
+	switch {
+	case !state.Switching:
+		return ""
+	case state.SwitchingWaits:
+		return "Your storage is still moving. It continues when " + urStorageHolderText(state) + " is online."
+	case state.FinishingWrites:
+		return "Your storage is moving. The last upload is being finished."
+	}
+	return "Your storage is moving. Try again in a moment."
+}
+
 // The mode, or that it isn't known: api hasn't told the plan yet.
 func urStorageModeText(state *sidecar.DaemonStorageState) string {
 	if state.Mode == "" {
@@ -283,11 +296,14 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if !state.HolderThis {
 		if state.HolderReachable {
 			holder += ", online"
-		} else {
+		} else if !state.Switching || state.SwitchingWaits {
 			holder += ", offline"
 		}
 	}
 	lines = append(lines, "holder:     "+holder)
+	if moving := urStorageMovingText(state); moving != "" {
+		lines = append(lines, "moving:     "+moving)
+	}
 	store := fmt.Sprintf("store:      %s", urStorageSizeText(state.StoreBytes))
 	if 0 < state.CapBytes {
 		store += " of a " + urStorageSizeText(state.CapBytes) + " cap"

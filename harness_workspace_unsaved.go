@@ -3,8 +3,9 @@
 // How many sessions of a network have work on this device that stands nowhere else, for the page that erases the network
 // here and for ur erase (owner decisions 1177, 1181): both say it before the person confirms, since it goes too.
 //
-//	which    the folders such an erase takes: those of this device in the network, open sessions' among them. A folder
-//	         whose lock file doesn't read, or names another device, stays after the erase and doesn't count
+//	which    the folders such an erase takes: those of this device in the network, open sessions' among them, and those of
+//	         the old devices that its start overs keep. A folder whose lock file doesn't read, or names another device,
+//	         stays after the erase and doesn't count
 //	unsaved  by the rule that keeps a folder at a start (harnessFolderUnsaved)
 //	unread   a folder that can't be read to the end is counted apart, and a place that can't be listed is an error:
 //	         neither is ever told as nothing unsaved
@@ -19,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -98,8 +100,8 @@ func (self *harnessUnsavedReading) read(ctx context.Context, instance *SidecarIn
 	if document == nil {
 		return nil, ErrSidecarStoreFailed
 	}
-	work, device := &SidecarUnsavedWork{}, document.workspaceDevice(networkId)
-	if device == "" {
+	work, devices := &SidecarUnsavedWork{}, document.workspaceDevices(networkId)
+	if len(devices) == 0 {
 		return work, nil
 	}
 	directory := (&harnessWorkspaceArgs{Parent: self.parent}).parent()
@@ -127,7 +129,7 @@ func (self *harnessUnsavedReading) read(ctx context.Context, instance *SidecarIn
 			}
 		}
 		// each device's name is made with its installation's, so one says both
-		if mark.Device != device || mark.Going {
+		if !slices.Contains(devices, mark.Device) || mark.Going {
 			continue
 		}
 		if _, err := statHarnessFolder(parent, name); errors.Is(err, fs.ErrNotExist) {

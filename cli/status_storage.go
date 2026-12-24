@@ -37,5 +37,8 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 			line += fmt.Sprintf(", %d changes waiting", state.Queued)
 		}
 	}
+	if moving := urStorageMovingText(state); moving != "" {
+		line += "\n            " + moving
+	}
 	return line
 }

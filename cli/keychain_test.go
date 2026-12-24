@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -115,7 +116,7 @@ func (self *fakeKeyStoreFiles) read(file string) ([]byte, error) {
 	if !ok {
 		return nil, errOsKeyStoreFileAbsent
 	}
-	return content, nil
+	return bytes.Clone(content), nil
 }
 
 func (self *fakeKeyStoreFiles) write(file string, content []byte) error {
@@ -197,6 +198,13 @@ type fakeSecretService struct {
 	found  bool
 	locked bool
 	err    error
+	// the collection's own answer, for a search that names nothing
+	collectionClosed bool
+	collectionErr    error
+}
+
+func (self *fakeSecretService) closed() (bool, error) {
+	return self.collectionClosed, self.collectionErr
 }
 
 func (self *fakeSecretService) get(name string) ([]byte, bool, bool, error) {
@@ -222,6 +230,9 @@ func TestKeychainSecretServiceStatusMapping(t *testing.T) {
 		{calls: &fakeSecretService{value: []byte("v"), found: true}, read: sidecar.SidecarKeyStorePresent, write: sidecar.SidecarKeyStoreOk},
 		{calls: &fakeSecretService{}, read: sidecar.SidecarKeyStoreAbsent, write: sidecar.SidecarKeyStoreOk},
 		{calls: &fakeSecretService{locked: true}, read: sidecar.SidecarKeyStoreLocked, write: sidecar.SidecarKeyStoreLocked},
+		// a closed collection need not say what it holds
+		{calls: &fakeSecretService{collectionClosed: true}, read: sidecar.SidecarKeyStoreLocked, write: sidecar.SidecarKeyStoreOk},
+		{calls: &fakeSecretService{collectionErr: errors.New("synthetic")}, read: sidecar.SidecarKeyStoreFailed, write: sidecar.SidecarKeyStoreOk},
 		{calls: &fakeSecretService{err: errors.New("no secret service")}, read: sidecar.SidecarKeyStoreFailed, write: sidecar.SidecarKeyStoreFailed},
 		{calls: &fakeSecretService{found: true, err: errors.New("synthetic")}, read: sidecar.SidecarKeyStoreFailed, write: sidecar.SidecarKeyStoreFailed},
 		{calls: &fakeSecretService{locked: true, err: errors.New("synthetic")}, read: sidecar.SidecarKeyStoreFailed, write: sidecar.SidecarKeyStoreFailed},
@@ -376,9 +387,14 @@ func newMemorySecretService() *memorySecretService {
 	return &memorySecretService{items: map[string][]byte{}}
 }
 
+func (self *memorySecretService) closed() (bool, error) {
+	return false, nil
+}
+
 func (self *memorySecretService) get(name string) ([]byte, bool, bool, error) {
 	value, ok := self.items[name]
-	return value, ok, false, nil
+	// the caller clears what it was given
+	return bytes.Clone(value), ok, false, nil
 }
 
 func (self *memorySecretService) put(name string, value []byte) (bool, error) {

@@ -98,6 +98,10 @@ func urConnectionRefusalFix(refusal *sidecar.DaemonConnectionRefusal) string {
 		return "the sign-in was declined or left: nothing was connected"
 	case sidecar.DaemonConnectionCodeExpired:
 		return "the sign-in took longer than it may: run ur connect again"
+	case sidecar.DaemonConnectionCodeReplaced:
+		return "another sign-in was begun on this device, which ended this one: nothing was connected"
+	case sidecar.DaemonConnectionCodeOtherMember:
+		return "this device belongs to another member of the network"
 	case sidecar.DaemonConnectionCodeRedirect:
 		return "the provider's redirect was not this sign-in's: nothing was connected"
 	case sidecar.ComputeDisclosureCodeRequired:

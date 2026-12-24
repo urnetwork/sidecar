@@ -78,6 +78,16 @@ func TestUrHarnessListSaysWhatKeepsDevicesApart(t *testing.T) {
 	}
 }
 
+// Every reason that a computer's unlock can have reads as a sentence here, of a device and not of a login.
+func TestUrHarnessLinkHasWordsForEveryUnlockReason(t *testing.T) {
+	for reason := range urUnlockReasonWords {
+		words := urHarnessLinkReason(sidecar.HarnessLinkUnlockPrefix + string(reason))
+		if words == "" || strings.Contains(words, "login") || strings.Contains(words, "password is shown") || strings.Contains(words, "shows nothing") {
+			t.Errorf("%s reads %q", reason, words)
+		}
+	}
+}
+
 // The hook interface cannot request the person's metadata.
 func TestUrHarnessListRefusesHook(t *testing.T) {
 	target := &testUrHarnessListTarget{requests: make(chan urHarnessListRequest, 1)}

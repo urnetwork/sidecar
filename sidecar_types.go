@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One network's sidecar: its own Required client, durable sidecar_id and identity key (D-CORE-4,
@@ -246,6 +248,21 @@ const (
 	SidecarRiskHigh SidecarRisk = 2
 )
 
+// What the person is told of an earlier act (approval_earlier_act.go). The run keeps no text of it, so it is an act of the same kind, and the same act only where
+// Same says so.
+type ApprovalEarlierAct struct {
+	// the device that began it, or may have; the zero Id for the device that asks
+	SidecarId Id
+	// when it began, the zero time where only the device is known
+	Began    time.Time
+	Evidence protocol.ApprovalEarlierEvidence
+	// it is the request's action to the byte
+	Same bool
+
+	// the approval that it was reserved under, the zero Id for none: its use answers a retry of the same action, as ever
+	approvalId Id
+}
+
 // One outward action on its way through §5.4's gate (I-8).
 type SidecarAction struct {
 	// Additional local refusal immediately before a fresh use. Never authorizes.
@@ -253,7 +270,10 @@ type SidecarAction struct {
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool
-	Kind         SidecarActionKind
+	// An act of the run that may already have been done, and that this one may repeat; set by the run, nil for none. Only a person who
+	// is told of it decides (approval_earlier_act.go).
+	earlier *ApprovalEarlierAct
+	Kind    SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.
