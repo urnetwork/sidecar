@@ -518,6 +518,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"harness.session_page":                    methodContent | methodAsksAncestry | methodConfirm,
 	"harness.session_part":                    methodContent | methodAsksAncestry | methodConfirm,
 	"harness.show":                            methodContent | methodTaints,
+	"harness.stop_asking_away":                methodAsksAncestry | methodConfirm,
 	"harness.work.earlier":                    methodContent | methodAsksAncestry,
 	"harness.work.items":                      methodContent | methodAsksAncestry,
 	"harness.work.state":                      methodContent | methodAsksAncestry,
