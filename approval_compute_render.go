@@ -459,7 +459,7 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 					renderer.withhold(ApprovalNoteDisclosureMissing, "the import disclosure is unavailable")
 				} else {
 					shown := renderer.text("import.disclosure", line)
-					renderer.fieldSaying("", "import.disclosure", shown, approvalContent("", shown))
+					renderer.fieldSaying(ApprovalLineDisclosure, "import.disclosure", shown, approvalContent(ApprovalLineDisclosure, shown))
 				}
 			}
 		}
@@ -496,7 +496,7 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 			return
 		}
 		self.compute.Disclosure = self.text("disclosure", line)
-		self.render.Lines = append(self.render.Lines, approvalLineSaying("", "disclosure", approvalContent("", self.compute.Disclosure)))
+		self.render.Lines = append(self.render.Lines, approvalLineSaying(ApprovalLineDisclosure, "disclosure", approvalContent(ApprovalLineDisclosure, self.compute.Disclosure)))
 	case SidecarActionFetchUnlistedUrl, SidecarActionMailUnsubscribe:
 		host, converted := ApprovalUntrustedUrlHost(action.GetUrl())
 		switch {
