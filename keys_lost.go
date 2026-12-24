@@ -84,6 +84,10 @@ func clearUnlockKeys(generationUnlockKeys map[uint64][]byte) {
 // nil if U is lost at this moment, the key store asked again: only then may a person's act give it up. errNothingLost if
 // the item opens it after all, which opens the instance, and ErrSidecarStoreLocked where only the pass does.
 func (self *SidecarInstance) requireUnlockKeyLostWithLock(wrap *unlockWrap) error {
+	if wrap != nil && wrap.store == nil {
+		// made with no key store, so nothing a key store says or lacks is about it
+		return ErrSidecarStoreLocked
+	}
 	if self.keyStore == nil {
 		if wrap == nil {
 			return nil
@@ -103,9 +107,6 @@ func (self *SidecarInstance) requireUnlockKeyLostWithLock(wrap *unlockWrap) erro
 		if wrap == nil {
 			// W with nothing it wraps: U went with unlock.wrap
 			return nil
-		}
-		if wrap.store == nil {
-			return ErrSidecarStoreLocked
 		}
 		testHookSecret("W", value)
 		unlockKey, err := wrap.store.wrapped.open(value, wrap.store.additionalData(wrap.generation))

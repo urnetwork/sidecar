@@ -132,7 +132,8 @@ func TestALostKeyIsMendedOneNetworkAtATime(t *testing.T) {
 		{name: "start over", do: (*lostKeyTestWorld).startOver},
 		{name: "recovery code", do: (*lostKeyTestWorld).typeCode},
 	} {
-		t.Run(act.name, func(t *testing.T) {
+		t.Log(act.name)
+		func() {
 			world, backend, keyStore, _ := newLostKeyTestStore(t, testPass)
 			before := backendSnapshot(t, backend)
 			instance := reopenLostKey(t, backend, keyStore, ErrSidecarKeystoreLost)
@@ -187,7 +188,7 @@ func TestALostKeyIsMendedOneNetworkAtATime(t *testing.T) {
 			if err := instance.UnlockLostNetworks(testPass); !errors.Is(err, errNothingLost) {
 				t.Errorf("the old pass, with nothing left for it: %v", err)
 			}
-		})
+		}()
 	}
 }
 
@@ -283,6 +284,42 @@ func TestThePassOpensWhatItsLostKeyLeft(t *testing.T) {
 	requireSameBackend(t, before, backend)
 }
 
+// A state directory made with no key store has its U under the pass alone. A key store that comes later, as a desktop with
+// a keyring after `ur` without one, has nothing to lose: the pass is asked for, and no way back is taken.
+func TestAPassAloneIsNotLostToAKeyStoreThatComesLater(t *testing.T) {
+	for _, status := range []SidecarKeyStoreStatus{SidecarKeyStoreAbsent, SidecarKeyStoreUnsure} {
+		backend := NewSidecarMemoryBackend()
+		first := newInstanceOn(t, backend, nil)
+		if err := first.Unlock(testPass); err != nil {
+			t.Fatal(err)
+		}
+		world := newLostKeyTestWorld(t, first)
+		first.Close()
+
+		keyStore := newFakeKeyStore()
+		keyStore.readStatus = &status
+		before := backendSnapshot(t, backend)
+		instance := reopenLostKey(t, backend, keyStore, ErrSidecarStoreLocked)
+		requireState(t, instance, SidecarInstanceLocked)
+		if !instance.PassOpens() {
+			t.Errorf("%v: the pass is not asked for", status)
+		}
+		requireError(t, world.startOver(instance, 0), ErrSidecarStoreLocked)
+		requireError(t, world.typeCode(instance, 0), ErrSidecarStoreLocked)
+		requireState(t, instance, SidecarInstanceLocked)
+		requireSameBackend(t, before, backend)
+		if keyStore.writeCount != 0 {
+			t.Errorf("%v: the key store was written", status)
+		}
+		if err := instance.Unlock(testPass); err != nil {
+			t.Fatalf("%v: by the pass: %v", status, err)
+		}
+		world.requireOpens(t, instance, 0)
+		world.requireOpens(t, instance, 1)
+		requireNoLostKey(t, instance)
+	}
+}
+
 // The new U is no exception: lost in its turn, it stays lost until the person acts again, and the first one's network waits
 // through both.
 func TestASecondLossNeedsThePersonAgain(t *testing.T) {
@@ -366,7 +403,8 @@ func TestALostKeyIsNotGivenUpForARefusedAct(t *testing.T) {
 			keyStore.answer(SidecarKeyStoreFailed)
 		}, want: ErrSidecarStoreFailed},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			world, backend, keyStore, _ := newLostKeyTestStore(t, nil)
 			on := backend
 			if c.on != nil {
@@ -391,7 +429,7 @@ func TestALostKeyIsNotGivenUpForARefusedAct(t *testing.T) {
 			if len(keyStore.snapshot()) != 0 {
 				t.Error("the key store was written")
 			}
-		})
+		}()
 	}
 }
 
@@ -465,7 +503,8 @@ func TestAnActOnALostKeySurvivesAKillAtEveryStep(t *testing.T) {
 		{name: "start over", do: (*lostKeyTestWorld).startOver},
 		{name: "recovery code", do: (*lostKeyTestWorld).typeCode},
 	} {
-		t.Run(act.name, func(t *testing.T) {
+		t.Log(act.name)
+		func() {
 			machine := newCrashWorld(t)
 			first := machine.open(machine.keyStore())
 			if err := first.Unlock(nil); err != nil {
@@ -533,6 +572,6 @@ func TestAnActOnALostKeySurvivesAKillAtEveryStep(t *testing.T) {
 					requireNoLostKey(t, instance)
 				}
 			})
-		})
+		}()
 	}
 }

@@ -512,7 +512,8 @@ func (self *SidecarInstance) unlockWithLock(passphrase []byte) error {
 		if err != nil {
 			return self.settle(SidecarInstanceFailed, err)
 		}
-		if recorded && status == SidecarKeyStoreUnsure && wrap != nil {
+		if recorded && wrap != nil && (status == SidecarKeyStoreUnsure || wrap.store == nil) {
+			// one made with no key store has no W to lose: only the pass opens it, as above
 			return self.settle(SidecarInstanceLocked, ErrSidecarStoreLocked)
 		}
 		if recorded {
