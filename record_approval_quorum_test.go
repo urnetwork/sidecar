@@ -2,7 +2,8 @@
 
 // §16.6's k approvers while a request gathers them: the request stays on the list of each approver the rule still
 // wants, the last one's device files the activation with every approval, two who answer at once leave one activation to
-// the watch, and a requester's inbox and gate wait until the set is whole.
+// the watch, and a requester's inbox and gate wait until the set is whole. A request
+// whose grant the network's log holds asks nobody.
 
 package sidecar
 
@@ -332,6 +333,35 @@ func TestActivationWatchFollowsThisDevicesApprovals(t *testing.T) {
 	own, _ = approvals(request)
 	expect("a request that asks no grant", false, RecordKindApproval, request.Bytes)
 	expect("its approval", false, RecordKindApprovalDecision, own)
+}
+
+// An admin answers in the team record, which a member's device does not read. The grant that the approval activated is
+// in the network's log, which every device reads, so the member's card goes with it, and a request whose grant is not
+// there stays.
+func TestRequestWhoseGrantTheNetworkHoldsAsksNobody(t *testing.T) {
+	for _, approverCount := range []int{1, 2} {
+		world := newTestQuorumWorld(t)
+		world.states.rule.count = approverCount
+		answered := world.put(world.requesterId, testDeliverPublish(t, world.requesterId), "")
+		waiting := world.put(world.requesterId, testDeliverPublish(t, world.requesterId), "")
+		if !world.lists(answered.ApprovalId()) || !world.lists(waiting.ApprovalId()) {
+			t.Fatalf("%d approvers: a request nobody answered is not listed", approverCount)
+		}
+		grantId := AclGrantId(answered.ApprovalId(), answered.Action.PayloadSha256())
+		world.states.grantIds = append(world.states.grantIds, grantId[:])
+		if world.lists(answered.ApprovalId()) {
+			t.Errorf("%d approvers: a request whose grant stands is still listed", approverCount)
+		}
+		if !world.lists(waiting.ApprovalId()) {
+			t.Errorf("%d approvers: another request went with it", approverCount)
+		}
+		if err := world.approve(answered); !errors.Is(err, ErrSidecarApprovalUnknown) {
+			t.Errorf("%d approvers: an answer to a request whose grant stands: %v", approverCount, err)
+		}
+		if counts := world.activations(); len(counts) != 0 {
+			t.Errorf("%d approvers: activated again: %v", approverCount, counts)
+		}
+	}
 }
 
 // The requester's log, answering every decision in order as the record does.

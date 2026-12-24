@@ -6,7 +6,9 @@
 //
 //	approver   a request stays on the list of each named approver whose approval would still help, until the set is
 //	           whole, someone denies or cancels it, or it expires (ApprovalApprover.waiting). An approver who has
-//	           answered is not asked again on any device
+//	           answered is not asked again on any device. A request whose grant the network's log holds is answered,
+//	           wherever its answer was filed, and waits for nobody: so a member's device hears of an admin's approval
+//	           in the team record, which it does not read
 //	requester  a request that lacks an approval stays pending: the inbox goes on asking its log, keeps each approver's
 //	           decision and passes over what comes once the set is whole, so a late denial takes nothing back
 //	           (ApprovalInbox.lacks)
@@ -30,7 +32,7 @@ import (
 // The approvals a request's log holds, for the approver's side. RecordApprovals implements it; with a log that does not,
 // a request's first answer settles it for its approvers, and an activation embeds this device's approval alone.
 type approverApprovals interface {
-	// The requests an approval stands on, which nobody denied or cancelled and which have not expired, as this device
+	// The requests an approval stands on, which nobody denied, cancelled or used and which have not expired, as this device
 	// last read the logs: Pending leaves them out.
 	approved() ([]*RecordPendingApproval, error)
 	// Each decision approving approvalId in logId, its Signed as stored, in the log's order.
@@ -184,7 +186,8 @@ func (self *ApprovalApprover) countingState() SpendState {
 }
 
 // The requests that wait for this device's member: the log's unanswered ones, and those an approval stands on whose rule
-// still wants this member's.
+// still wants this member's. None whose grant the network's log holds: its answer was filed where this device does not
+// read, and the grant is what it asked for.
 func (self *ApprovalApprover) waiting(ctx context.Context) ([]*RecordPendingApproval, error) {
 	pending, err := self.log.Pending(ctx)
 	if err != nil {
@@ -199,13 +202,22 @@ func (self *ApprovalApprover) waiting(ctx context.Context) ([]*RecordPendingAppr
 	if err != nil || state == nil {
 		return pending, nil
 	}
+	granted := func(waiting *RecordPendingApproval) bool {
+		grants, ok := state.(approvalGrants)
+		if !ok || waiting.Request == nil {
+			return false
+		}
+		grantId := AclGrantId(waiting.Request.ApprovalId(), waiting.Request.Action.PayloadSha256())
+		return grants.holdsGrant(grantId[:])
+	}
+	pending = slices.DeleteFunc(pending, granted)
 	approved, err := log.approved()
 	if err != nil {
 		// Pending read the same logs, and says why none can be
 		return pending, nil
 	}
 	for _, waiting := range approved {
-		if waiting.Request == nil || slices.ContainsFunc(pending, func(listed *RecordPendingApproval) bool {
+		if waiting.Request == nil || granted(waiting) || slices.ContainsFunc(pending, func(listed *RecordPendingApproval) bool {
 			return listed.Request != nil && listed.Request.ApprovalId() == waiting.Request.ApprovalId()
 		}) {
 			continue
