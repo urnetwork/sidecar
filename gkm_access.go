@@ -165,7 +165,13 @@ func (self *gkmGroupManager) heldRepoKey(generation uint64) (*EvsRepoKey, error)
 func (self *gkmGroupManager) takeGenerationsInFlow(ctx context.Context, state GkmAuthView) error {
 	_, err := self.client.repoPins(self.repoId)
 	if errors.Is(err, ErrGkmKeyMissing) {
-		return self.firstWrapInFlow(ctx, state)
+		err := self.firstWrapInFlow(ctx, state)
+		if gkmUnreachable(ctx, err) {
+			// what asked is over, a joining device's one ask for the config's key among it, and no hint comes for a try
+			// that failed
+			self.client.followUnplaced(self.repoId)
+		}
+		return err
 	}
 	if err != nil {
 		return err

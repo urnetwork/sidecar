@@ -1877,10 +1877,13 @@ func (self *GkmGroupClient) followLateAsk(repoId Id, since time.Time, now time.T
 	})
 }
 
-// After gkm answered that it has no placement of a repo the verified state holds, the repo is synced again, as
-// UnplacedRetryInterval says. The creator's delivery hints this device once, and a gkm that still keeps its 404 then has
-// nothing for it, so without this the device would hold no key of the repo until the hourly resync. One follow-up runs a
-// repo at a time, and none without hints attached, where the caller's syncs ask.
+// After gkm answered that it has no placement of a repo this device holds nothing of yet, or gave no answer about it, the
+// repo is synced again, as UnplacedRetryInterval says. The creator's delivery hints this device once, and a gkm that
+// still keeps its 404 then has nothing for it; and a device that joins a network's store asks for the config's key once,
+// at the state its rows-only pass reached (AuthUnconfirmed), maybe of a holder whose gkm has yet to load the network's
+// state or whose connection just went. Without this the device would hold no key of the repo until the hourly resync,
+// and the join would not end. One follow-up runs a repo at a time, and none without hints attached, where the caller's
+// syncs ask.
 func (self *GkmGroupClient) followUnplaced(repoId Id) {
 	ctx := func() context.Context {
 		self.stateLock.Lock()
@@ -1902,7 +1905,7 @@ func (self *GkmGroupClient) followUnplaced(repoId Id) {
 				}
 				err := self.SyncRepo(ctx, repoId)
 				self.logFlowError("unplaced repo", err)
-				unplaced = IsGkmStatus(err, http.StatusNotFound)
+				unplaced = IsGkmStatus(err, http.StatusNotFound) || gkmUnreachable(ctx, err)
 			}) || !unplaced {
 				return
 			}
