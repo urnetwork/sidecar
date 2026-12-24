@@ -253,7 +253,8 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 	host := component.current()
 	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}}
 	if acl, err := state.Acl(); err == nil {
-		list.DevicesDeniedBy = acl.deviceHarnessDeniedBy()
+		now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
+		list.DevicesDeniedBy = acl.deviceHarnessDeniedBy(AclSidecarSubject(identity.SidecarId), now)
 	}
 	targets := map[string]RemoteHarnessTarget{}
 	// All copies from this discovery check the same pinned enrollment.
@@ -325,7 +326,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 				if err != nil || !acl.AllowsDeviceHarnessAttach(AclSidecarSubject(target.CallerId), AclSidecarSubject(target.DeviceId), "agent", now) {
 					row.Reach = "denied"
 					if err == nil {
-						row.DeniedBy = acl.deviceHarnessDeniedBy()
+						row.DeniedBy = acl.deviceHarnessDeniedBy(AclSidecarSubject(target.CallerId), now)
 					}
 					continue
 				}

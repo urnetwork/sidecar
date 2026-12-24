@@ -23,6 +23,11 @@
     { "src": ["autogroup:member"], "dst": ["model:*"], "allow": ["infer"] },
     { "src": ["autogroup:member"], "dst": ["compute:search"], "allow": ["query"] },
     // -compute_policy
+    // +enclaves
+    // People can open their own Bot sessions on their other devices (DESIGN-COMPUTE §7.10; owner decision 1144). A Team
+    // that wants this off removes the rule, or allows it for some with a narrower src
+    { "src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["attach"] },
+    // -enclaves
     // +listeners
     // DESIGN-COMPUTE §26.7's listeners rule: every client of the network reaches each listed socket and map entry of
     // every device, unless its person hides it or a Team narrows the rule's sources, hosts or ports
