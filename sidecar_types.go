@@ -190,6 +190,20 @@ type Sidecar struct {
 	// by an already admitted run to release its session claim.
 	closing bool
 	closed  bool
+
+	// This device's store tracker, storage join and migration engine (sidecar_store_handle.go, storage_join.go,
+	// storage_migrate.go).
+	storeTracking   sidecarPart
+	storageJoining  sidecarPart
+	migrationEngine sidecarPart
+}
+
+// A part of a Sidecar that some legs do not link, so of no type here: its own file makes it at first use. The Sidecar
+// holds it and no table of the process does, since a part may lead back to its Sidecar, by a listener or by what the
+// host's log and stores hold, and a table would then keep every closed one for the life of the process.
+type sidecarPart struct {
+	lock  sync.Mutex
+	value any
 }
 
 // A first child enrollment api may have recorded: what the next try posts again. With no result its mint got no answer,

@@ -306,8 +306,7 @@ type daemonStorageExportJob struct {
 	reported bool
 }
 
-// Each daemon's jobs, kept beside it as the migration engine is beside its Sidecar (storage_migrate.go), so Daemon's
-// own struct is unchanged.
+// Each daemon's jobs, kept beside it so Daemon's own struct is unchanged: a process has one daemon, for its life.
 var (
 	daemonStorageJobsLock  sync.Mutex
 	daemonStorageJobsByKey = map[weak.Pointer[Daemon]]*daemonStorageJobs{}
