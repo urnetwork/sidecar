@@ -6,10 +6,16 @@
 //	policy   the compute block's git object, read at each open: off turns every outside host off for the network's
 //	         members, and egress names the way out, auto unless it says. A policy this device hasn't read refuses
 //	way out  a window of that egress for each session (git_host_dial.go). It never falls back to another
+//	where    the person's own devices. A cloud computer and a page have no source, so the git tool there takes ur://
+//	         remotes alone, as before
+//	settled  a use of either approval kind whose end nobody saw is looked up on the list, or at the host
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"runtime"
+)
 
 // The component's name (compute_sidecar.go).
 const gitHostComponentName = "git-hosts"
@@ -59,7 +65,9 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 	if err != nil {
 		return nil, err
 	}
-	setup.unregisterGates = append(setup.unregisterGates, unregister)
+	setup.unregisterGates = append(setup.unregisterGates, unregister,
+		sidecar.registerEffectLookup(SidecarActionGitRepositoryUse, gitRepositoryUseLookup(setup.Access), true),
+		sidecar.registerEffectLookup(SidecarActionGitPush, gitHostPushLookup(setup.openApproved), true))
 	return setup, nil
 }
 
@@ -87,6 +95,17 @@ func (self *GitHostSetup) sessionArgs(run gitHostRun) *gitHostOpenArgs {
 	return &gitHostOpenArgs{Hosts: self.hosts, Settings: self.settings, Authority: self, Run: run, Dial: self.dial}
 }
 
+// What a lookup opens the repository of an approved push with.
+func (self *GitHostSetup) openApproved(ctx context.Context, repository string) (*gitHostOpenArgs, error) {
+	address := gitHostNameAddress(repository, self.settings)
+	if address == nil {
+		return nil, ErrGitHostAddressInvalid
+	}
+	args := self.sessionArgs(&gitHostApprovedRun{repository: repository})
+	args.Address = address.Url()
+	return args, nil
+}
+
 // Reads the key a host that isn't in the release's table shows, for the person to compare and confirm.
 func (self *GitHostSetup) HostKey(ctx context.Context, address *GitHostAddress) (GitHostKeyPin, error) {
 	if !address.valid(self.settings) || gitHostNamed(self.hosts, address.Host) != nil {
@@ -96,4 +115,43 @@ func (self *GitHostSetup) HostKey(ctx context.Context, address *GitHostAddress) 
 		return GitHostKeyPin{}, err
 	}
 	return probeGitHostKey(ctx, self.dial, address, self.settings)
+}
+
+// A device's Harness as it uses the setup. See gitHostSource.
+type gitHostDevice struct {
+	*GitHostSetup
+	sidecar *Sidecar
+}
+
+// The outside hosts the Sidecar's git tool may use, nil on a cloud computer and on a page, which have none.
+func (self *Sidecar) gitHostDevice() *gitHostDevice {
+	if runtime.GOOS == "js" || self.webFetchEnclave() {
+		return nil
+	}
+	setup, err := self.GitHostSetup()
+	if err != nil {
+		return nil
+	}
+	return &gitHostDevice{GitHostSetup: setup, sidecar: self}
+}
+
+// See gitHostSource.
+func (self *gitHostDevice) Open(run gitHostRun) (*gitHostOpenArgs, error) {
+	if self.sidecar.webFetchEnclave() {
+		return nil, ErrGitHostDevice
+	}
+	return self.sessionArgs(run), nil
+}
+
+// See gitHostSource.
+func (self *gitHostDevice) Place(address *GitHostAddress) gitStorePlace {
+	client := self.sidecar.EvsClient()
+	if client == nil {
+		return nil
+	}
+	directory := client.gitHostStoreDirectory(address.Url())
+	if directory == "" {
+		return nil
+	}
+	return &gitStoreOsPlace{directory: directory}
 }

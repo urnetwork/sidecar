@@ -180,6 +180,9 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 	if !save {
 		return nil
 	}
+	if gitHostRemote(repo.Remote()) {
+		return ErrGitHostUnpushed
+	}
 	remote, err := ParseGitRemoteUrl(repo.Remote())
 	if err != nil {
 		return err
