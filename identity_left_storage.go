@@ -60,6 +60,14 @@ func (self *SidecarInstance) KeptStorage() []SidecarKeptStorage {
 	return kept
 }
 
+// See SidecarInstance.KeptStorage. None on a Sidecar without an instance.
+func (self *Sidecar) KeptStorage() []SidecarKeptStorage {
+	if self.instance == nil {
+		return []SidecarKeptStorage{}
+	}
+	return self.instance.KeptStorage()
+}
+
 // Deletes the storage that a sign-out left here for networkId, for good: the person's own act, never an agent's. Other
 // devices of that network may still need it. ErrSidecarNoKeptStorage where none is kept, or this device is in the network
 // again; ErrSidecarActMode without the person's confirmation. One that fails goes on at the next start.
