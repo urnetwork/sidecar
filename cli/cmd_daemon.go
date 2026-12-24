@@ -928,6 +928,8 @@ func decodeUrParams(call *sidecar.DaemonCall, params any) error {
 
 // A host of one Sidecar: the instance's store for its network, and the key store's wrap of U.
 type urSidecarHost struct {
+	// Where its agents' private questions wait for the person's terminal. Nil in an enclave, which has no person.
+	*sidecar.HumanInputQueue
 	store    sidecar.SidecarStore
 	keyStore sidecar.SidecarKeyStore
 }
@@ -1263,7 +1265,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		log.Warningf("[ur]%s", urlsErr)
 	} else {
 		network.start = func(networkId *sidecar.Id) (*sidecar.Sidecar, error) {
-			running, err := sidecar.NewSidecar(ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
+			running, err := sidecar.NewSidecar(ctx, &urSidecarHost{HumanInputQueue: sidecar.NewHumanInputQueue(daemon.PresencePrompt), store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
 			if err != nil {
 				return nil, err
 			}

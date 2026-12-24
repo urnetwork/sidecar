@@ -20,6 +20,11 @@ func (self *urHarnessLiveScreen) open(ctx context.Context, pill urHarnessConsole
 		}
 		return
 	}
+	if strings.HasPrefix(pill.subject, urHarnessHumanSubject) {
+		input.prompt()
+		input.beginHuman(input.privacy)
+		return
+	}
 	input.focus = urHarnessFocusTakeover
 	input.activePill = pill
 	self.title = pill.choice
