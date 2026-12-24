@@ -403,6 +403,10 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, mi
 	}
 	now := self.clock.Now()
 	if len(pins) == 0 {
+		if migrationId == nil {
+			// the repo's pins went while this read waited
+			return nil
+		}
 		return self.pins.keepImport(repoId, &EvsImportTaken{MigrationId: *migrationId, At: now, Settled: true})
 	}
 	imported, err := self.readImported(ctx, repoId, refId)
