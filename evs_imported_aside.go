@@ -9,14 +9,15 @@
 //	          cache holds whole (evs_mirror_cache.go), becomes a change of the write queue that waits for the store the
 //	          export was taken from, as a left device's changes do (evs_queue_leave.go): its content the queue's own,
 //	          sealed as the queue seals, so nothing evicts it
+//	git       a mount keeps the tips an import took itself, as git pushes set aside (evs_local_imported.go)
 //	waiting   a file change or a deposit that waited for that store already is set aside as it was made
 //	erased    a version sealed under a key an ERASE this device holds destroyed is not kept: it was erased
 //	uncounted a version the cache does not hold, as of a store no other device held for this one, which caches nothing,
 //	          is counted (EvsImportTaken.UnkeptCount), so the storage status says it is not here
 //	again     a stop part way keeps each path once: a path set aside under the same import is passed
 //
-// A kept change is delivered to no other store. Should the network use the old store again, its history holds a version
-// set aside, and a change that waited goes there.
+// A version set aside is delivered to no store, not even the old one, whose history holds it; a change that waited goes
+// there should the network use that store again.
 
 package sidecar
 

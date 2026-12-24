@@ -15680,7 +15680,8 @@ older     an import merges a store as old as its export, so a device that went o
           files one for an active repo, and nothing but an import does. What the device had read past the export it
           keeps aside before any pin falls, from its cache: each file's newest version, and each change that waited
           for the old store, listed and exported as a left device's changes are (`ur storage left`), merged nowhere
-          and never dropped unsaid. `ur storage status` says when the export was taken, how many changes are kept
+          and never dropped unsaid. A git mount keeps the tip each ref had, as a push of that list, and applies the ref
+          again from its start; a clone's own commits stay in it, for the person to push or not. `ur storage status` says when the export was taken, how many changes are kept
           aside, and how many the device had read and no longer holds. Each ERASE it holds that the export predates
           it sends to the destination again before that first read answers (11.12's residual row). A repo of more
           refs than one statement covers, 1 MiB of rows, some 18,000, comes in without one
