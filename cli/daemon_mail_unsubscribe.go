@@ -11,7 +11,7 @@
 // Params are read strictly. The reply carries a state, a status and an approval id, never the list's URL, an address
 // or a header, and no refusal names one (I-13).
 
-package main
+package cli
 
 import (
 	"context"

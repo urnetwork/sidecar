@@ -10,7 +10,7 @@
 // or any error is never folded into Absent, since Absent is the one answer that creates anything (D-CORE-15). No call
 // panics across the host boundary (D-SDK-15): a panic in a platform call answers Failed.
 
-package main
+package cli
 
 import (
 	"bytes"

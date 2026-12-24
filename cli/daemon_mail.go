@@ -76,7 +76,7 @@
 // codes, never a password, notes, a TOTP secret, a key or a token, which the daemon's reply walk holds it to for keys
 // and tokens. No method logs an address, a password, a code or a secret, and no refusal names one.
 
-package main
+package cli
 
 import (
 	"context"

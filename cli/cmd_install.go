@@ -56,7 +56,7 @@
 // replaced for ur uninstall <harness> --gateway to restore (cmd_uninstall.go). --network names the network the
 // grant and the models key are read on.
 
-package main
+package cli
 
 import (
 	"context"

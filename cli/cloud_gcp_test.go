@@ -1,6 +1,6 @@
 // ur daemon's GCP adapter: registered for the wizard beside AWS's.
 
-package main
+package cli
 
 import (
 	"testing"

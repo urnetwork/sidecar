@@ -1,7 +1,7 @@
 //go:build sidecar_e2e && sidecar_testhooks && !ios_extension && !sidecar_http && (darwin || linux)
 
 // An independent device reads bounded Harness evidence from the native signed vault over the in-process test network.
-package main
+package cli
 
 import (
 	"bytes"

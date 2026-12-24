@@ -15,7 +15,7 @@
 //	        each line sanitized; then the question, and program.trust for exactly the version read, confirmed only by a
 //	        yes typed there
 
-package main
+package cli
 
 import (
 	"context"

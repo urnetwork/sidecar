@@ -2,7 +2,7 @@
 // verifies, and shows on the terminal alone the 12 words that derive exactly that binding; --compromise rides the
 // call and lists the member's other devices; and the bind method is a Confirm one (D-CORE-13).
 
-package main
+package cli
 
 import (
 	"bytes"

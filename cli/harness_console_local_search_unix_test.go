@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Connects a disposable terminal gesture to the existing member-scoped run search.
-package main
+package cli
 
 import (
 	"context"

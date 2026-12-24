@@ -2,7 +2,7 @@
 // own keys, with a genesis_sig over this island's anchor, and no word reaches stdout or the daemon; ur login offers it
 // only where the daemon says this device is an island's first with no binding, and a no binds nothing.
 
-package main
+package cli
 
 import (
 	"bytes"

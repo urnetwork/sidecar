@@ -20,7 +20,7 @@
 // closing beside it took the component off its list first, so no write of the component's to the device role's posture
 // outlives the close (urBridgeWire.close).
 
-package main
+package cli
 
 import (
 	"context"

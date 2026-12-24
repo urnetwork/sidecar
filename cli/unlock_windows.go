@@ -8,7 +8,7 @@
 // A service's session, a window station nobody sees and a locked screen are refused before a dialog opens. An account
 // without a password has nothing to unlock with, so an empty password is refused although Windows would take it.
 
-package main
+package cli
 
 import (
 	"errors"

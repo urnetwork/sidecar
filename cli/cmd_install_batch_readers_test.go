@@ -1,6 +1,6 @@
 // One file preview on a fixture terminal, with the same attribution for
 // unattended previews and the second step after a synthetic local login.
-package main
+package cli
 
 import (
 	"context"

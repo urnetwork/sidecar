@@ -6,7 +6,7 @@
 // joins a compute policy signed with computetest.FakeComputePolicy's keys and verified by the test verifier, which
 // measures one model weak and leaves the other unmeasured, so strong.
 
-package main
+package cli
 
 import (
 	"bytes"

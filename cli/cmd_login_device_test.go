@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur login --device (cmd_login_device.go; RFC 8628): against a fake issuer and api on loopback TLS, the device
 // authorization carries v0's command and the consent code the terminal shows, the polls wait as RFC 8628 says and each

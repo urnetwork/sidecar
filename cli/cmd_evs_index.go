@@ -16,7 +16,7 @@
 // repo writes nothing, since a version only an admin signed counts. status reads only. Ref names are the person's own
 // and go only between ur and its daemon on this device.
 
-package main
+package cli
 
 import (
 	"context"

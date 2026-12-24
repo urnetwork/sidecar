@@ -11,7 +11,7 @@
 //
 // Where the helper is not installed, as from the tarball, the AppImage and the flatpak, every asking is refused.
 
-package main
+package cli
 
 import (
 	"context"

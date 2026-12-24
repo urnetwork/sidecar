@@ -2,7 +2,7 @@
 
 // A member's vault as the apps and the daemon make it, on the stock replica over the real evs, gkm and access rules
 // (record_vault_member.go). No helper here creates a vault.
-package main
+package cli
 
 import (
 	"context"

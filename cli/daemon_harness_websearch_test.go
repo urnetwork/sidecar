@@ -1,6 +1,6 @@
 //go:build sidecar_e2e && (darwin || linux)
 
-package main
+package cli
 
 import (
 	"bytes"

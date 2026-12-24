@@ -1,7 +1,7 @@
 // ur approve on this computer's own request against a fake daemon (cmd_approve_request.go; owner decision 1151): what
 // the terminal shows, what goes back to the daemon, and what the person reads where nothing was approved.
 
-package main
+package cli
 
 import (
 	"context"

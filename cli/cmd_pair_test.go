@@ -5,7 +5,7 @@
 // unpairing; with no terminal nothing confirmed is sent; a refusal comes back as its code. The root's handlers are
 // tested in daemon_storage_pair_test.go.
 
-package main
+package cli
 
 import (
 	"context"

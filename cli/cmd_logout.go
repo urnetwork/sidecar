@@ -7,7 +7,7 @@
 // person holds the keys, and the network's storage, where this device holds its only copy (owner decisions 1167 and
 // 1171). The daemon takes the call as the person's own yes, which a process below an agent's harness can't give.
 
-package main
+package cli
 
 import (
 	"context"

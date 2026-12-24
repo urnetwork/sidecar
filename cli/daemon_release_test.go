@@ -1,6 +1,6 @@
 // The release a daemon leaves in its instance's state, and the spelling of releases (daemon_release.go).
 
-package main
+package cli
 
 import (
 	"context"

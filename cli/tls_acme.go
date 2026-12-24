@@ -8,7 +8,7 @@
 // anything else is an outcome unknown. The directory is CertsSettings' Let's Encrypt value, which every test points
 // at Pebble or a scripted CA: no test and no agent run reaches a real CA.
 
-package main
+package cli
 
 import (
 	"bytes"

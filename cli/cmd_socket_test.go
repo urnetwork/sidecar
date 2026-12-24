@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur socket (SOCK-M5-14) against an in-process daemon whose socket methods a test stands in for: a pending approval
 // prints ur approve <id>; an address's <net> rides the call's network argument; ls prints unsealed names and says what

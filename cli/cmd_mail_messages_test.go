@@ -2,7 +2,7 @@
 // each asks of the daemon, that nothing an outside message says reaches the terminal as a control, that nothing goes out
 // and nobody is blocked without a yes on the terminal, and that a send that waits can be taken back.
 
-package main
+package cli
 
 import (
 	"context"

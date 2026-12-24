@@ -4,7 +4,7 @@
 // (sidecar.DirectoryClient.ErasureStatusLines). A personal network, or a team whose directory does not exist yet,
 // prints nothing. The lines carry ids and ages only (I-13).
 
-package main
+package cli
 
 import (
 	"context"

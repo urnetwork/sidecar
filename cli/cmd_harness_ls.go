@@ -2,7 +2,7 @@
 // this view uses local observations unless the person asks for --live. The
 // whole list comes from harness.device_read, which ur daemon answers over its
 // own config follower. One enclave and --live need a member replica.
-package main
+package cli
 
 import (
 	"context"

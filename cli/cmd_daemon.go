@@ -27,7 +27,7 @@
 // console before it serves, and once enrolled never reads the metadata again (cloud_boot.go). It needs --listen naming
 // loopback alone, state on disk and an unprivileged user, and refuses a host with no serial console.
 
-package main
+package cli
 
 import (
 	"context"

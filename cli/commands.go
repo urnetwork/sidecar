@@ -18,7 +18,7 @@
 // 336). A link only redeems a get and approves nothing, so taking it from stdin, which an agent driving ur could
 // fill, gives no one an authority a person's terminal gives.
 
-package main
+package cli
 
 import (
 	"bytes"

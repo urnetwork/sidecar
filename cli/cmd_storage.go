@@ -13,7 +13,7 @@
 // A size is a whole number of bytes with an optional unit: B, KiB, MiB, GiB, TiB (powers of 1,024) or KB, MB, GB, TB
 // (powers of 1,000), case aside, with or without a space before the unit.
 
-package main
+package cli
 
 import (
 	"context"

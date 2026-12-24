@@ -28,7 +28,7 @@
 // same stable path and restarts at its own idle minute; until a daemon restarts, a newer ur's `ur status` names both
 // releases (cmd_update_status.go).
 
-package main
+package cli
 
 import (
 	"context"

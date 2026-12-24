@@ -2,7 +2,7 @@
 // --dry-run asks nothing and erases nothing, a run with no terminal erases nothing, and only the erase method is a
 // Confirm one.
 
-package main
+package cli
 
 import (
 	"context"

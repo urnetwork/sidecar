@@ -8,7 +8,7 @@
 // which ur daemon's composition builds per network (daemon_clients.go) and answers once the network's config follower
 // stands. Before that, or with urDaemonEvsClient unset, a git session gets git's ERR line saying why.
 
-package main
+package cli
 
 import (
 	"context"

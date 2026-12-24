@@ -1,6 +1,6 @@
 // The terminal pins a device from the signed roster (QD-1415). No
 // session bytes, history or SSH keys accompany these commands.
-package main
+package cli
 
 import (
 	"context"

@@ -1,5 +1,5 @@
 // File-only discovery, selection and setup through the dispatcher, in private fixture homes.
-package main
+package cli
 
 import (
 	"bytes"

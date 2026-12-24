@@ -6,7 +6,7 @@
 // port across the daemon's restarts, and where another process holds the port it names that process, where the OS
 // shows it (gateway_holder_*.go). An ephemeral daemon, whose state stays in memory, runs no gateway.
 
-package main
+package cli
 
 import (
 	"fmt"

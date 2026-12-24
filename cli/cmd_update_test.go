@@ -3,7 +3,7 @@
 // cmd_update_fixture_test.go's world. UPD-1 to UPD-5, UPD-6's Linux half, UPD-7, UPD-10 and UPD-13 each have their
 // test here; the end-to-end TestE2eUserUpd* tests in Linux containers stay the integration developer's.
 
-package main
+package cli
 
 import (
 	"archive/tar"

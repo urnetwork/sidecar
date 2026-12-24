@@ -4,7 +4,7 @@
 // tests where the environment says so (app_daemon_e2e_test.go, and the sdk's sidecar_daemon_e2e_test.go, whose module
 // may not import sidecartest).
 
-package main
+package cli
 
 import (
 	"context"

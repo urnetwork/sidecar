@@ -8,7 +8,7 @@
 // Secrets cross the bus in the "plain" session algorithm, which the specification allows between a client and the
 // service on one host; the dh-ietf1024-sha256-aes128-cbc-pkcs7 session is not built yet.
 
-package main
+package cli
 
 import (
 	"errors"

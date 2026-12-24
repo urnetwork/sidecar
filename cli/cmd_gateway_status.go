@@ -10,7 +10,7 @@
 // conformance run pins. A harness whose binary is not on the PATH says nothing; one whose version does not read says
 // so.
 
-package main
+package cli
 
 import (
 	"bytes"

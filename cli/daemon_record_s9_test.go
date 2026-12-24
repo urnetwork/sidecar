@@ -1,6 +1,6 @@
 //go:build sidecar_e2e && (darwin || linux)
 
-package main
+package cli
 
 // S9 through ur hook and the daemon socket, with native EVS and GKM on enginenet. A scripted harness sends the
 // same events in both runs after a project install. One daemon goes away after the prompt and is rebuilt over the

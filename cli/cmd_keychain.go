@@ -4,7 +4,7 @@
 // echo off, never argv, the environment or stdin, and approves nothing. ur keychain recovery-rotate and recovery-bind
 // are cmd_keychain_recovery.go's, open-vault cmd_keychain_vault.go's.
 
-package main
+package cli
 
 import (
 	"context"

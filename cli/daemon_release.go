@@ -11,7 +11,7 @@
 //
 // Written under the instance's lock, whole.
 
-package main
+package cli
 
 import (
 	"encoding/json"

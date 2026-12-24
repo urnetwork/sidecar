@@ -28,7 +28,7 @@
 // make them; no SHA256SUMS parses as that body, nor that body as SHA256SUMS, since every sums line starts with 64 hex
 // digits. Only RSA-4096 and ML-DSA-87 keys are release keys (owner decision 822).
 
-package main
+package cli
 
 import (
 	"context"

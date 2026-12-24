@@ -35,7 +35,7 @@
 // (startUrLocalInference): ur-engine beside ur, confined (INFER-M11-05), over the instance's engine and models
 // directories in <ur>/_local/<instance>, outside its state (InferDesktopLocalDirectory).
 
-package main
+package cli
 
 import (
 	"context"

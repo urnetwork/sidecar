@@ -14,7 +14,7 @@
 // names both. Mail to a category can't be answered, since an answer from any other address would tell its
 // sender who the person is.
 
-package main
+package cli
 
 import (
 	"context"

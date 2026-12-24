@@ -1,5 +1,5 @@
 // Machine-wide checks share the updater's install paths and the status command's probes.
-package main
+package cli
 
 import (
 	"context"

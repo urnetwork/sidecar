@@ -24,7 +24,7 @@
 // design names the commands' flags nowhere: --network is this file's, as cli/UI.md records (plan-CORE-cli-ui-missing).
 // Nothing here prints an address or an alias but to the person's own terminal, and nothing logs one (I-13).
 
-package main
+package cli
 
 import (
 	"context"

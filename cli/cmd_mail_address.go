@@ -12,7 +12,7 @@
 // on stderr what else mail from outside waits for, so that nobody hands out an address that takes none yet; the address
 // alone goes to stdout.
 
-package main
+package cli
 
 import (
 	"context"

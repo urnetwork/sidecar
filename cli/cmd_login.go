@@ -7,7 +7,7 @@
 // (CORE-M8-02) ur login unpairs: the top-level client it enrolls is the next generation, and the child goes. On a
 // Community island's first device ur login first offers to bind the member's existing recovery code (D-CORE-25).
 
-package main
+package cli
 
 import (
 	"context"

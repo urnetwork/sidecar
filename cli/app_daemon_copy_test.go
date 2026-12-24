@@ -1,6 +1,6 @@
 // The copy of the app's ur a daemon runs from on Windows (app_daemon_copy.go), over files of the test's own.
 
-package main
+package cli
 
 import (
 	"errors"

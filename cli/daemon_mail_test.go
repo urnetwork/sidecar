@@ -7,7 +7,7 @@
 // requires confirmation and a caller outside the Harness, then names each message by its id and reaches the core.
 // The member's private inbox settings can only be read or changed over confirmed control.
 
-package main
+package cli
 
 import (
 	"context"

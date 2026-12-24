@@ -5,7 +5,7 @@
 // model behind INFER's own router, with the policy and catalog of the strength test (daemon_harness_test.go) and a
 // third model whose answer takes nearly all of its window.
 
-package main
+package cli
 
 import (
 	"context"

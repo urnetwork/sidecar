@@ -31,7 +31,7 @@
 // ursums write them (the release side of the update, build's ur-promote); a statement without signed or expires is
 // refused.
 
-package main
+package cli
 
 import (
 	"context"
