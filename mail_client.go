@@ -1216,6 +1216,77 @@ func (self *MailClient) SendResult(ctx context.Context, sendId Id) (*SmtpSendRes
 	return self.sendResult(ctx, sendId)
 }
 
+// Who sends the member's mail to addresses outside the network (D-SMTP-18).
+type MailOutsideSender string
+
+const (
+	// It could not be told, which is no word that nobody does.
+	MailOutsideSenderUnknown MailOutsideSender = ""
+	// This device.
+	MailOutsideSenderHere MailOutsideSender = "here"
+	// A computer of the member's, which sends it once it runs.
+	MailOutsideSenderComputer MailOutsideSender = "computer"
+	// None: such mail waits until the member turns mail on at a computer running `ur`.
+	MailOutsideSenderNone MailOutsideSender = "none"
+)
+
+// Who sends the member's mail to addresses outside the network, read as it stands (mail_send_outside.go), for an app to
+// say before the person writes. On a paired device the receiver's answer for an internet send.
+func (self *MailClient) OutsideSender(ctx context.Context) (MailOutsideSender, error) {
+	remote, err := self.remoteFor(ctx)
+	if err != nil {
+		return MailOutsideSenderUnknown, err
+	}
+	if remote == nil {
+		return self.outsideSender(ctx)
+	}
+	mode, err := remote.sendMode(ctx)
+	switch {
+	case errors.Is(err, ErrMailRemoteSendInternet):
+		return MailOutsideSenderNone, nil
+	case err != nil:
+		return MailOutsideSenderUnknown, err
+	case mode == MailRemoteSendPairedProves:
+		return MailOutsideSenderHere, nil
+	}
+	return MailOutsideSenderComputer, nil
+}
+
+// One send of the member's with mail outside the network that has not ended: it waits for a prover host, or one sends it.
+type MailWaitingSend struct {
+	SendId Id
+	// The From header's address, empty where it does not read.
+	From string
+	// The recipients outside the network, those of Bcc among them.
+	Recipients []string
+	Subject    string
+	CreateTime time.Time
+}
+
+// The member's sends with mail outside the network that has not ended, the newest first, from any of their devices
+// (mail_send_cancel.go). None on a paired device, whose receiver holds them, nor on the page Worker's leg.
+func (self *MailClient) WaitingSends(ctx context.Context) ([]*MailWaitingSend, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		return nil, err
+	}
+	return self.waitingSends(ctx)
+}
+
+// Takes back the internet mail of the send sendId names while it waits for a prover host, and answers its outcomes,
+// cancelled at each domain that waited (mail_send_cancel.go). ErrMailSendNotWaiting once it went, ended or a host is
+// sending it and ErrMailSendUnknown as SendResult answers it, each with nothing taken back. ErrEvsHolderOffline while a
+// Community mailbox's holder is away or its answer was lost, after which SendResult tells whether it was taken back. A
+// person's act; what the network's own addresses received stays.
+func (self *MailClient) CancelSend(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.cancelSend(ctx, sendId)
+	}
+	return self.cancelSend(ctx, sendId)
+}
+
 // Ends what the client built: mailcfg's follower, and kind mail's Lookup on its gate, which a registration still in
 // flight takes back itself as it ends (registerOutboxLookup). The component's Close calls it.
 func (self *MailClient) closeParts() {

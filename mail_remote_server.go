@@ -843,12 +843,16 @@ func (self *MailClient) serveRemoteSendCall(ctx context.Context, call string, bo
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(check, nil)
-	case MailRemoteCallSendResult:
+	case MailRemoteCallSendResult, MailRemoteCallCancelSend:
 		request := &mailRemoteSendResultRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.SendId == (Id{}) {
 			return nil, nil, ErrMailClientInvalid
 		}
-		result, err := self.SendResult(ctx, request.SendId)
+		answer := self.SendResult
+		if call == MailRemoteCallCancelSend {
+			answer = self.CancelSend
+		}
+		result, err := answer(ctx, request.SendId)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -96,6 +96,8 @@ const (
 	// TL4 without an allowance, or below the recipient domain's pin on the MX host.
 	SmtpOutcomeTlsRefused SmtpOutcomeKind = 6
 	SmtpOutcomeFailed     SmtpOutcomeKind = 7
+	// A person took it back while it waited for a prover host (MailClient.CancelSend). Never sent.
+	SmtpOutcomeCancelled SmtpOutcomeKind = 8
 )
 
 // What SmtpSender.Check predicts for one recipient domain (§14.5).
@@ -222,7 +224,7 @@ func (self SmtpTlsLevel) known() bool {
 
 // Whether the kind is a result, never unspecified.
 func (self SmtpOutcomeKind) known() bool {
-	return SmtpOutcomeSent <= self && self <= SmtpOutcomeFailed
+	return SmtpOutcomeSent <= self && self <= SmtpOutcomeCancelled
 }
 
 // The or/ form of an outcome (plan-MAIL-format-bytes#5). It refuses what no reader could take back:

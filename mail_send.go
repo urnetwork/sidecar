@@ -83,6 +83,8 @@ var (
 	ErrMailSendUnavailable = errors.New("mail send: this sidecar cannot do that yet")
 	// No send of this device's member has that send_id. Names no id.
 	ErrMailSendUnknown = errors.New("mail send: no send has that id")
+	// The send does not wait, so it is not taken back: it went, it ended, or a prover host is sending it (CancelSend).
+	ErrMailSendNotWaiting = errors.New("mail send: the send does not wait")
 	// §5.4's gate ran a send's effect and could not say whether it happened (mail_send_gate.go).
 	ErrMailSendUncertain = errors.New("mail send: whether the send happened is not known")
 )

@@ -72,6 +72,8 @@ const (
 	mailRemoteCodeGated = "gated"
 	// No send of the member's has the send_id named.
 	mailRemoteCodeUnknownSend = "unknown_send"
+	// The send named does not wait, so it is not taken back.
+	mailRemoteCodeNotWaiting = "not_waiting"
 	// An address is taken, or absent, or this device may not change it.
 	mailRemoteCodeTaken     = "taken"
 	mailRemoteCodeNoAddress = "no_address"
@@ -123,6 +125,7 @@ const (
 	MailRemoteCallSendMode     = "send_mode"
 	MailRemoteCallCheckSend    = "check_send"
 	MailRemoteCallSendResult   = "send_result"
+	MailRemoteCallCancelSend   = "cancel_send"
 	MailRemoteCallFileSent     = "file_sent"
 	MailRemoteCallOutcomes     = "outcomes"
 	MailRemoteCallFileOutcomes = "file_outcomes"
@@ -132,8 +135,8 @@ const (
 // Whether call is one of the send calls.
 func mailRemoteSendCallKnown(call string) bool {
 	switch call {
-	case MailRemoteCallSendMode, MailRemoteCallCheckSend, MailRemoteCallSendResult, MailRemoteCallFileSent, MailRemoteCallOutcomes,
-		MailRemoteCallFileOutcomes, MailRemoteCallFileDsn:
+	case MailRemoteCallSendMode, MailRemoteCallCheckSend, MailRemoteCallSendResult, MailRemoteCallCancelSend, MailRemoteCallFileSent,
+		MailRemoteCallOutcomes, MailRemoteCallFileOutcomes, MailRemoteCallFileDsn:
 		return true
 	}
 	return false
@@ -307,6 +310,8 @@ func mailRemoteCodeError(code string) error {
 		return ErrMailRemoteSendGated
 	case mailRemoteCodeUnknownSend:
 		return fmt.Errorf("%w: %w", ErrMailSendUnknown, ErrMailRemoteRefused)
+	case mailRemoteCodeNotWaiting:
+		return fmt.Errorf("%w: %w", ErrMailSendNotWaiting, ErrMailRemoteRefused)
 	case mailRemoteCodeTaken:
 		return fmt.Errorf("%w: %w", ErrMailConfigAddressTaken, ErrMailRemoteRefused)
 	case mailRemoteCodeNoAddress:
@@ -364,6 +369,8 @@ func mailRemoteErrorCode(err error) (int, string) {
 		return http.StatusForbidden, mailRemoteCodeGated
 	case errors.Is(err, ErrMailSendUnknown):
 		return http.StatusNotFound, mailRemoteCodeUnknownSend
+	case errors.Is(err, ErrMailSendNotWaiting):
+		return http.StatusConflict, mailRemoteCodeNotWaiting
 	case errors.Is(err, ErrMailConfigAddressTaken):
 		return http.StatusConflict, mailRemoteCodeTaken
 	case errors.Is(err, ErrMailConfigAddressAbsent):
