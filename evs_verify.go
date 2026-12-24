@@ -1174,8 +1174,8 @@ func (self *EvsVerifier) pageLog(ctx context.Context, read *EvsHeadRead, spentBy
 // head_alarm's fork (plan-EVS1-evs-events): SidecarId nil, Evidence this device's RefHead and evs's. Raised once for the
 // two heads, however many reads meet them (evs_fork_alarms.go).
 func (self *EvsVerifier) alarmFork(repoId Id, refId Id, pin *EvsPin, version uint64, chain [sha256.Size]byte) {
-	pair := evsForkPair{pinVersion: pin.Version, pinChain: pin.Chain, servedVersion: version, servedChain: chain}
-	if !self.forks.raises(repoId, refId, pair, self.client.settings.HeadForkAlarmCount) {
+	held := evsForkPin{repoId: repoId, refId: refId, head: evsForkHead{version: pin.Version, chain: pin.Chain}}
+	if !self.forks.raises(held, evsForkHead{version: version, chain: chain}, self.client.settings.HeadForkAlarmCount) {
 		return
 	}
 	mine, _ := proto.Marshal(&protocol.RefHead{RepoId: repoId.Bytes(), RefId: refId.Bytes(), Version: pin.Version, Chain: pin.Chain[:]})

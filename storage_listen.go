@@ -33,6 +33,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -184,7 +185,7 @@ func newStorageListener(ctx context.Context, component *SocketComponent, service
 		mark:         mark,
 		storeGenesis: storeGenesis,
 		maxStreams:   maxStreams,
-		classifier:   storageCallerClassifier(service),
+		classifier:   storageCallerClassifier(service, component.log),
 	})
 	if err != nil {
 		return nil, &net.OpError{Op: "listen", Net: "ur", Err: err}
@@ -192,8 +193,11 @@ func newStorageListener(ctx context.Context, component *SocketComponent, service
 	return serveStorageListener(listener, service, component.clock, headerTimeout), nil
 }
 
-// The admission's classifier over service.
-func storageCallerClassifier(service StorageListenService) StorageCallerClassifier {
+// The admission's classifier over service. What refuses a device is logged once a reason, since the device itself is
+// told only that nothing answers, or that it is denied.
+func storageCallerClassifier(service StorageListenService, log Logger) StorageCallerClassifier {
+	log = loggerOrDefault(log)
+	var last atomic.Pointer[string]
 	return func(networkId Id, clientId Id, sidecarId Id, identityPublicKey []byte) error {
 		_, err := service.ClassifyCaller(&StoragePeer{
 			NetworkId:         networkId,
@@ -201,6 +205,12 @@ func storageCallerClassifier(service StorageListenService) StorageCallerClassifi
 			SidecarId:         sidecarId,
 			IdentityPublicKey: identityPublicKey,
 		})
+		if err != nil {
+			reason := err.Error()
+			if previous := last.Swap(&reason); previous == nil || *previous != reason {
+				log.Infof("[storage]a device's stream to the store held here was refused: %s", reason)
+			}
+		}
 		return err
 	}
 }
