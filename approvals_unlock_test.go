@@ -11,6 +11,7 @@ import (
 	"go/ast"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -116,20 +117,37 @@ func TestAnAppsUnlockIsThePagesAlone(t *testing.T) {
 	}
 }
 
-// Nothing in the core, in ur or in the tools an agent has names the app's way to the unlock: the sdk calls it, for the page.
+// Nothing but the app's page asks for the unlock and the key inside its process: in the core only the files that make them
+// name them, and neither ur, whose daemon has a method that judges its caller, nor what an agent's tools are built of does.
 func TestNothingButTheAppNamesItsUnlock(t *testing.T) {
-	const name = "ApproveWithUnlock"
+	nameFiles := map[string][]string{
+		"ApproveWithUnlock":       {"approvals_unlock.go"},
+		"ApproveWithUnlockAndKey": {"approvals_unlock.go"},
+		"ApproveUnlocked":         {"approvals_unlock.go", "record_approval_unlock.go"},
+		"ApproveKeyed":            {"approvals_unlock.go", "record_approval_key.go"},
+	}
+	foundNames := map[string]bool{}
 	for goFile, file := range parseRootFiles(t) {
-		if goFile == "approvals_unlock.go" {
-			continue
-		}
 		ast.Inspect(file, func(node ast.Node) bool {
-			if ident, ok := node.(*ast.Ident); ok && strings.EqualFold(ident.Name, name) {
-				t.Errorf("%s names %s", goFile, ident.Name)
+			ident, ok := node.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			for name, files := range nameFiles {
+				if strings.EqualFold(ident.Name, name) {
+					foundNames[name] = true
+					if !slices.Contains(files, goFile) {
+						t.Errorf("%s names %s", goFile, ident.Name)
+					}
+				}
 			}
 			return true
 		})
 	}
+	if len(foundNames) != len(nameFiles) {
+		t.Errorf("found %v of %v", foundNames, nameFiles)
+	}
+	named := regexp.MustCompile(`\bApprove(WithUnlock|WithUnlockAndKey|Unlocked|Keyed)\b`)
 	readCount := 0
 	for _, directory := range []string{"mcp", "cli"} {
 		paths, err := filepath.Glob(filepath.Join(directory, "*.go"))
@@ -142,13 +160,13 @@ func TestNothingButTheAppNamesItsUnlock(t *testing.T) {
 				t.Fatal(err)
 			}
 			readCount += 1
-			if strings.Contains(string(text), name) {
+			if name := named.Find(text); name != nil {
 				t.Errorf("%s names %s", path, name)
 			}
 		}
 	}
 	if readCount == 0 {
-		t.Error("no file of mcp or ur was read")
+		t.Error("read no file of ur's or of the agents' tools")
 	}
 }
 
@@ -156,9 +174,7 @@ func TestNothingButTheAppNamesItsUnlock(t *testing.T) {
 // instead. It says nothing of a request that the unlock approves, or that another device asked for.
 func TestTheListSaysWhyNoUnlockApprovesARequest(t *testing.T) {
 	const device, presence = "device", "presence"
-	lasting := func(world *testUnlockWorld) *StoredCanonicalAction {
-		return testMailListenAction(t, world.hostId, func(action *protocol.CanonicalAction) { action.GrantDst = []string{"sock:tls/443/blog"} })
-	}
+	lasting := func(world *testUnlockWorld) *StoredCanonicalAction { return testKeyRepository(t, GitHostAskFirst) }
 	once := func(world *testUnlockWorld) *StoredCanonicalAction { return testApproverDnsSet(t, "192.0.2.7") }
 	for _, test := range []struct {
 		name    string

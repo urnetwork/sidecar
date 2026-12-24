@@ -46,7 +46,7 @@ func TestApprovalsUnlockSwitchOverTheDaemon(t *testing.T) {
 	compiled := func() {
 		t.Helper()
 		local, _ := testAutoMustLocal(t, document(), 0)
-		core.ConfigFollower().aclFollower = &AclFollower{localInstalled: NewMonitorValue(local)}
+		core.ConfigFollower().aclFollower = &AclFollower{localInstalled: NewMonitorValue(local), cancel: func() {}}
 	}
 	compiled()
 	if reply, err := ask(policy, `{}`, nil); err != nil || reply.State != AclUnlockOn || reply.NoPolicy || reply.Change != nil {

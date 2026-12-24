@@ -205,6 +205,9 @@ func TestAKeyHereApprovesNothingElse(t *testing.T) {
 	listen := func(world *testKeyWorld) *StoredCanonicalAction {
 		return testMailListenAction(t, world.hostId, func(action *protocol.CanonicalAction) { action.GrantDst = []string{"sock:tls/443/blog"} })
 	}
+	socket := func(name string) func(request *protocol.ApprovalRequest) {
+		return func(request *protocol.ApprovalRequest) { request.SocketName = name }
+	}
 	repository := func(world *testKeyWorld) *StoredCanonicalAction { return testKeyRepository(t, GitHostAskFirst) }
 	template := func(world *testKeyWorld) *StoredCanonicalAction {
 		action, err := NewCanonicalAction(&protocol.CanonicalAction{Kind: uint32(SidecarActionDnsSet), Scope: true, DnsName: "app.example", DnsType: "A"})
@@ -218,7 +221,7 @@ func TestAKeyHereApprovesNothingElse(t *testing.T) {
 		channel protocol.ApprovalChannel
 		reason  PersonUnlockReason
 	}{
-		{name: "access to a socket", action: listen, reason: ApprovalsUnlockNotSingle},
+		{name: "access to a socket", action: listen, request: socket("tls/443/blog"), reason: ApprovalsUnlockNotSingle},
 		{name: "a template", action: template, reason: ApprovalsUnlockNotSingle},
 		{name: "a repository for one session", action: func(world *testKeyWorld) *StoredCanonicalAction { return testKeyRepository(t, GitHostAskAgain) }, channel: ApprovalChannelUnlock},
 		{name: "one act", action: func(world *testKeyWorld) *StoredCanonicalAction { return testApproverDnsSet(t, "192.0.2.7") }, channel: ApprovalChannelUnlock},
@@ -236,7 +239,7 @@ func TestAKeyHereApprovesNothingElse(t *testing.T) {
 		{name: "a repository for one session where the unlock is off", reason: ApprovalsUnlockPolicy, edit: testUnlockOff,
 			action: func(world *testKeyWorld) *StoredCanonicalAction { return testKeyRepository(t, GitHostAskAgain) }},
 		{name: "this computer's mail where the unlock is off", reason: ApprovalsUnlockPolicy, edit: testUnlockOff,
-			action: func(world *testKeyWorld) *StoredCanonicalAction { return testMailListenAction(t, world.hostId, nil) }},
+			action: func(world *testKeyWorld) *StoredCanonicalAction { return testMailListenAction(t, world.hostId, nil) }, request: socket(aclMailReceiverName)},
 		{name: "one act that two people approve", reason: ApprovalsUnlockPolicy, edit: func(world *testKeyWorld) { testUnlockOff(world); world.states.rule.count = 2 },
 			action: func(world *testKeyWorld) *StoredCanonicalAction { return testApproverDnsSet(t, "192.0.2.7") }},
 		{name: "one act that an admin approves", reason: ApprovalsUnlockPolicy, edit: func(world *testKeyWorld) { testUnlockOff(world); world.states.rule.adminNeeded = true },

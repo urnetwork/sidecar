@@ -71,7 +71,7 @@ type AclUnlockSwitch struct {
 	// The network has no access policy: always on, and not changed here.
 	NoPolicy bool
 	// The requests rules whose own list differs from the state: with on, those that leave unlock out; with some, those
-	// that take it. By id, sorted.
+	// that take it. By id, sorted. None without a policy.
 	Rules []Id
 }
 
@@ -85,7 +85,8 @@ func (self *AclLocalPolicy) UnlockSwitch() *AclUnlockSwitch {
 		view.State = AclUnlockOn
 	}
 	for _, request := range self.Requests {
-		if request.AdmitsUnlock != self.unlockDefault {
+		// without a document the only rules are the built-in ones, which nobody can open and change
+		if self.HasDocument && request.AdmitsUnlock != self.unlockDefault {
 			view.Rules = append(view.Rules, request.RuleId)
 		}
 	}

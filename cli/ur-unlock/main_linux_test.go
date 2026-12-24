@@ -267,7 +267,7 @@ func TestPackagedFilesNameTheProgram(t *testing.T) {
 		}
 	}
 	if strings.Count(policy, "<action ") != len(actions) || strings.Count(policy, ">auth_self<") != 3*len(actions) ||
-		strings.Count(policy, "$(login). ") != len(actions)-1-len(requestPurposes) || strings.Count(policy, "$(device). ") != 1 ||
+		strings.Count(policy, "$(login). ") != len(actions)-3-len(requestPurposes) || strings.Count(policy, "the network $(network), ") != 1 || strings.Count(policy, "$(device). ") != 1 ||
 		strings.Count(policy, " $(act), $(asker) (request $(code)). ") != len(requestPurposes) ||
 		strings.Count(policy, " Your key approves this, and it lasts until you take it back in the app. ") != 2 ||
 		strings.Count(policy, " Your key approves this: your network takes no approval by this computer's unlock alone. ") != 2 ||
