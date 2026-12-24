@@ -28,7 +28,7 @@
 // next version on its own ref (I-EVS-10), so no write on another head can make one reachable again, and FI-30, which
 // the 60 s allowance leans on, holds for DELETEs (DESIGN-DETAILS 2.3). A held key or an unknown outcome leaves the
 // candidate to the sweep, never counted as deleted or reported as freed. A stopping process drains its queue for up
-// to 70 s; what is left is the sweep's.
+// to 70 s; what is left is the sweep's. Under observe it logs and counts its queue at once, since it deletes none of it.
 //
 // Safe for concurrent use: Certain only queues, and one goroutine deletes.
 
@@ -212,6 +212,9 @@ type purgeItem struct {
 	idCount int
 	// a test stopped it at a barrier, as a kill would: nothing more of it issues
 	stopped bool
+	// taken before the allowance passed, by a drain under observe: it is logged and counted, and nothing of it
+	// deletes, whatever the mode reads by then
+	observeOnly bool
 }
 
 // See the file header.
@@ -457,7 +460,11 @@ func (self *Purger) next() (item *purgeItem, wakeAt time.Time, changed chan stru
 	front := self.queue[0]
 	due := front.certainTime.Add(self.settings.Allowance)
 	if now.Before(due) {
-		return nil, due, self.changed, false
+		if !self.draining || self.format2.PurgeMode() == sidecar.Format2On {
+			return nil, due, self.changed, false
+		}
+		// the allowance is a DELETE's, and observe issues none: a stopping process need not wait it out
+		front.observeOnly = true
 	}
 	self.queue = self.queue[1:]
 	return front, time.Time{}, nil, false
@@ -509,7 +516,7 @@ func (self *Purger) purgeItem(item *purgeItem) int {
 	if !self.clockSure(item) {
 		return leftAll("the clock unsure")
 	}
-	if self.format2.PurgeMode() != sidecar.Format2On {
+	if item.observeOnly || self.format2.PurgeMode() != sidecar.Format2On {
 		// D-TEST-12's observe mode: each candidate logged, nothing deleted; the turn-on pass deletes what it kept, and
 		// §19.8's turn-on row reads the count (QD-855)
 		for _, candidate := range commit.List.GetCandidates() {
