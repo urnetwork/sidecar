@@ -21,6 +21,10 @@ import (
 var harnessWaitExceptions = map[string]string{
 	"harness_attached_daemon.go:DaemonRunsMethods:<-call.SessionDone":              "Revoke the app control when its daemon session disconnects.",
 	"harness_attached_daemon.go:DaemonRunsMethods:<-ctx.Done()":                    "A completed control call releases its disconnect watcher.",
+	"harness_remote_management.go:Close:<-self.gone":                               "The last view of another device ended its link and any dial, and leaves once the host let it go.",
+	"harness_remote_turn.go:turn:<-turn.ready":                                     "Give the next call to another device its turn on their one link.",
+	"harness_remote_turn.go:turn:<-ctx.Done()":                                     "The caller gave up before its turn on the link.",
+	"harness_remote_turn.go:turn:<-late":                                           "A turn that doesn't come within the time of a new link is given up. A Stop has no such limit.",
 	"harness_session_lease.go:maintain:<-self.ctx.Done()":                          "Stop the lease service on cancellation even while the session is idle.",
 	"harness_session_lease.go:maintain:<-self.vault.swapped":                       "An enrollment change terminates the former lease writer.",
 	"harness_session_lease.go:maintain:<-ClockAfterAt(self.claims.clock, renewAt)": "Wake the independent lease writer before its expiry.",
