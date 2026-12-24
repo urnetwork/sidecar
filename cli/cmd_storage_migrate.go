@@ -111,7 +111,7 @@ func runUrStorageImport(ctx context.Context, cli *urCli, network string, dir str
 		return nil
 	}
 	reply := &sidecar.DaemonStorageImportReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageImport, &sidecar.DaemonStorageImportParams{Network: network, Dir: absolute}, true, reply); err != nil {
+	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodStorageImport, &sidecar.DaemonStorageImportParams{Network: network, Dir: absolute}, true, reply); err != nil {
 		return err
 	}
 	if check := reply.Import; check != nil {
