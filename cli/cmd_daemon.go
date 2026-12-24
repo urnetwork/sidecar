@@ -1013,6 +1013,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		if daemon == nil {
 			return
 		}
+		cli.inApp.waitForLate()
 		if cli.beforeDaemonUnlock != nil {
 			cli.beforeDaemonUnlock(stateDirectory)
 		}
@@ -1183,7 +1184,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		tunes.Release(running)
 		closeCtx, cancel := cli.closeContext()
 		defer cancel()
-		running.CloseAndWait(closeCtx)
+		if err := running.CloseAndWait(closeCtx); err != nil {
+			cli.inApp.closedLate(running.CloseAndWait)
+		}
 	}
 	defer func() {
 		runningLock.Lock()
