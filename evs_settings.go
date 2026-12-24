@@ -404,9 +404,9 @@ type EvsSettings struct {
 	StatusPathCount int
 
 	// The cache of a store another device holds (evs_mirror_cache.go; §11.11's cache, evict and offline rows,
-	// D-EVS-76). CacheByteCount is the cap a client's cache starts at, D-CORE-24's: SidecarStorageSettings'
-	// CacheByteCount on the leg, 2 GiB on phones and browsers and 0, none, on desktops, until the composition sets the
-	// person's choice (EvsClient.SetCacheCap).
+	// D-EVS-76). CacheByteCount is the cap of a client whose composition names none, D-CORE-24's:
+	// SidecarStorageSettings' CacheByteCount on the leg, 2 GiB on phones and browsers and 0, none, on desktops. A
+	// Sidecar's own clients take the person's choice over its Storage settings (EvsClientArgs.CacheCap).
 	CacheByteCount int64 `settings:"zero"`
 	// The cache index's pages, 256, fixed when a store's cache is first made: each a sealed file of the entries whose
 	// key hashes to it, so a change rewrites one page and memory holds one at a time.
