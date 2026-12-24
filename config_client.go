@@ -732,7 +732,8 @@ func (self *ConfigClient) CatchUp(ctx context.Context) error {
 }
 
 // The verified state once a follow found nothing after it, neither served nor named by a hint or a held pin: a row it
-// lacks then, the log does not hold. An error where that can't be told, as while a device's store lags its team.
+// lacks then, the log does not hold. An error where that can't be told, as while a device's store lags its team, and once
+// ctx ends.
 func (self *ConfigClient) newestState(ctx context.Context) (*ConfigState, error) {
 	// the newest position named, and whether what the holder serves ends below it or below this device's own log
 	named := func() (uint64, bool) {
@@ -743,8 +744,18 @@ func (self *ConfigClient) newestState(ctx context.Context) (*ConfigState, error)
 	for {
 		before := self.State()
 		known, _ := named()
-		if err := self.CatchUp(ctx); err != nil {
-			return nil, err
+		// the follower's own follow of a store that hangs may hold followLock past this call's end
+		caughtUp := make(chan error, 1)
+		go func() {
+			caughtUp <- self.CatchUp(ctx)
+		}()
+		select {
+		case err := <-caughtUp:
+			if err != nil {
+				return nil, err
+			}
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 		state := self.State()
 		newest, withheld := named()
