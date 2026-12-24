@@ -61,7 +61,7 @@ MESSAGES = _replace(MESSAGES, '`SmtpPreamble`, `SmtpPreambleResult`, `SmtpOutcom
     ('`SmtpPreamble`, `SmtpPreambleResult`, `SmtpOutcome`', '0x1601-0x1603', 'sidecar ↔ smtpedge (stream)',
      "Preamble frames ahead of the raw TLS; the edge's answer (UNSPECIFIED 0 to TRY_LATER 7); the send outcome", '§14.5'))
 MESSAGES = _replace(MESSAGES, '`SmtpProof`, `SmtpProofResult`',
-    ('`SmtpProof`, `SmtpProofResult`', '0x1605, 0x1606', 'sidecar ↔ smtpedge (RPC), M9',
+    ('`SmtpProof`, `SmtpProofResult`', '0x1605, 0x1606', 'sidecar ↔ smtpedge (on the stream), M9',
      "The ZK preamble proofs π1-π3 and, in DATA mode, one per later body part, which also prove the MX's replies; outbound mail waits for them (owner decisions 35, 125)", '§14.5'))
 MESSAGES = _replace(MESSAGES, '`CoreHint`',
     ('`CoreHint`', '0x1A01', 'ControlId → client (topic `core`)',

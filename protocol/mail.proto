@@ -391,6 +391,8 @@ enum MailOutcomeKind {
   MAIL_OUTCOME_REFUSED = 5;
   MAIL_OUTCOME_TLS_REFUSED = 6;
   MAIL_OUTCOME_FAILED = 7;
+  // 8 is a send a person took back while it waited
+  MAIL_OUTCOME_UNCONFIRMED = 9;    // the MX had the whole message and its answer never came: it may have taken it
 }
 
 message MailOutcome {              // one recipient domain's result of a send (§14.5): SmtpDomainOutcome's fields
@@ -417,6 +419,10 @@ message MailRecipientProgress {
   bytes envelope_sha256 = 2;       // binds the ordinals to this immutable send and its ordered recipient domain
   repeated uint32 delivered = 3;   // recipient ordinals after final message acceptance
   repeated uint32 refused = 4;     // recipient ordinals after a permanent refusal
+  bytes offer_send_id = 5;         // the connection that last gave an MX the whole message, written just before its last
+                                   //   record goes; empty before any did
+  bool offer_answered = 6;         // that MX answered it, so what it did is known
+  bytes sidecar_id = 7;            // the device whose attempt this is, which alone starts it again before the takeover time
 }
 
 message MailProverRecord {         // p/<sidecar_id>, rewritten at each measurement (§14.5)

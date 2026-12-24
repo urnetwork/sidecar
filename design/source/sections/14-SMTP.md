@@ -47,7 +47,7 @@ MUA / agent --(submission or mail_send, §15)--> local mail server --> SmtpSende
    sends ClientHello (SNI = MX host)
  4 sidecar <====== TLS 1.2/1.3, spliced by the edge ======> destination MX
      TL4, or below the domain's pin on the host: no data; retry on the schedule below, then DSN
-     SmtpHandshake (1.3), then SmtpProof parts (RPC): the key part, one an envelope group, one a header
+     SmtpHandshake (1.3), then SmtpProof parts: the key part, one an envelope group, one a header
        or DATA body record --> each verified before the records it releases (14.5)
      inside: EHLO, MAIL FROM:<..@b.<net>.<root>>, RCPT x R, BDAT n LAST or DATA .. CRLF.CRLF, QUIT
  5 SmtpOutcome --> (self-report, untrusted; a NO_REPLY envelope to the ticket's listener, 14.14)
@@ -108,13 +108,13 @@ message SmtpPreambleResult {     // 0x1602, edge -> sidecar
                                   //   holds MAIL FROM to; the sidecar resets before any record where its own
                                   //   differs and never sends at this one (14.6; owner decision 655)
 }
-message SmtpProof {              // 0x1605, RPC sidecar -> edge (M9)
+message SmtpProof {              // 0x1605, a part's head, on the stream to the edge (M9)
   bytes send_id = 1;
   uint32 index = 2;               // the part's ordinal, from 1; part 1 is the key part
   uint32 mode = 3;                // 0 in part 1; 1 BDAT or 2 DATA from part 2 on, which fixes it (Z9)
   uint64 first_record = 4;        // client application records covered, by TLS sequence number;
   uint64 last_record = 5;         //   a part that opens none has last_record = first_record - 1
-  bytes proof = 6;                // 164 octets
+  bytes proof = 6;                // empty: the proof's octets follow the head on the stream, megabytes of them
   bool last = 7;                  // covers octet n, the end mark (DATA) and QUIT
   uint64 server_record_count = 8; // server records after Finished that this and earlier parts cover (0 in
                                   //   part 1); this part covers those past the previous part's count (Z7)
@@ -127,10 +127,15 @@ message SmtpProof {              // 0x1605, RPC sidecar -> edge (M9)
                                     //   how many client records hold the header block
   bytes carry = 13;               // on a part that opens a header or body record: the scan state after it,
                                   //   64 octets
+  uint64 proof_byte_count = 14;   // the octets of proof that follow the head: the edge bounds and charges them before
+                                  //   it reads one, and a proof of any other length than its statement's is a cut
 }
 message SmtpProofResult {        // 0x1606, edge -> sidecar
   uint32 code = 1;                // §6.11: 1 OK; 2 INVALID, and the edge cuts the connection (14.7);
+                                  //   3 TRY_LATER, the edge could not check the part now, and 4 QUOTA, the day's
+                                  //   proof octets are spent (14.7): it ends the connection, and no cut counts;
                                   //   0 UNSPECIFIED, a protocol error
+  uint32 retry_after_ms = 2;      // TRY_LATER and QUOTA
 }
 message SmtpOutcome {            // 0x1603, a NO_REPLY envelope to the ticket's listener (14.14), self-reported:
                                  //   it only tightens (14.8) and never feeds attribution
@@ -147,7 +152,7 @@ message SmtpStatus {             // 0x1604, in PushHint.hint on topic mail (14.1
   uint32 kind = 1;                // SmtpStatusKind
   uint32 retry_after_ms = 2;      // when the queue may try again; GET /smtp/status gives a halt's scope
 }
-message SmtpHandshake {          // 0x1607, RPC sidecar -> edge, TLS 1.3 only (the disclosed SHTS, below)
+message SmtpHandshake {          // 0x1607, on the stream to the edge, TLS 1.3 only (the disclosed SHTS, below)
   bytes send_id = 1;
   bytes shts = 2;                 // the server handshake traffic secret, which the edge forgets after E2
 }
@@ -160,7 +165,9 @@ enum SmtpPreambleCode {          // SmtpPreambleResult.code
   SMTP_PREAMBLE_DENIED = 4; SMTP_PREAMBLE_NO_MX = 5; SMTP_PREAMBLE_NO_TLS = 6; SMTP_PREAMBLE_TRY_LATER = 7;
   SMTP_PREAMBLE_KEYS = 8;
 }
-enum SmtpProofCode { SMTP_PROOF_CODE_UNSPECIFIED = 0; SMTP_PROOF_OK = 1; SMTP_PROOF_INVALID = 2; }
+enum SmtpProofCode {
+  SMTP_PROOF_CODE_UNSPECIFIED = 0; SMTP_PROOF_OK = 1; SMTP_PROOF_INVALID = 2; SMTP_PROOF_TRY_LATER = 3; SMTP_PROOF_QUOTA = 4;
+}
 enum SmtpStatusKind {
   SMTP_STATUS_KIND_UNSPECIFIED = 0; SMTP_STATUS_HALTED = 1; SMTP_STATUS_QUOTA = 2; SMTP_STATUS_CLEAR = 3;
 }
@@ -169,7 +176,9 @@ enum SmtpHandshakeCode { SMTP_HANDSHAKE_CODE_UNSPECIFIED = 0; SMTP_HANDSHAKE_OK 
 
 Recipient addresses, subjects, bodies and the MX's replies inside TLS stay private witnesses; §2.8 smtp-1 to smtp-6 list what the edge sees.
 
-**Frames.** Only `SmtpPreamble` and `SmtpPreambleResult` travel as frames ahead of the raw TLS: u32be body length ‖ u16be `MessageType` ‖ body, the body at most 65,536 B. Raw TLS follows an OK result, any other result ends the stream after its frame, and a bad length or type resets it with PROTOCOL. A `dnssec_chain` that would pass the bound is sent empty, so TL1 is not available on that connection; the sidecar validates the chain to the keys of IANA's current root-anchors file, which it embeds, updated by release. `SmtpProof` and `SmtpHandshake` are RPCs to the edge, and `SmtpOutcome` a NO_REPLY envelope to the ticket's listener (14.14).
+**Frames.** Only `SmtpPreamble` and `SmtpPreambleResult` travel as frames ahead of the raw TLS: u32be body length ‖ u16be `MessageType` ‖ body, the body at most 65,536 B. Raw TLS follows an OK result, any other result ends the stream after its frame, and a bad length or type resets it with PROTOCOL. A `dnssec_chain` that would pass the bound is sent empty, so TL1 is not available on that connection; the sidecar validates the chain to the keys of IANA's current root-anchors file, which it embeds, updated by release. `SmtpProof` and `SmtpHandshake` travel on the same stream after it, and `SmtpOutcome` is a NO_REPLY envelope to the ticket's listener (14.14).
+
+**Proof records (owner decision 1214).** A part is megabytes, so it goes on the stream itself, between the TLS records, in records of their own: a TLS record's five-octet header with a content type TLS never assigns (0xf0 `SmtpHandshake`, 0xf1 a part's next octets, 0xf2 and 0xf3 their results from the edge), version 0x5552 and at most 16,384 octets. A part is u32be head length ‖ head ‖ proof, the head a `SmtpProof` of at most 65,536 B with no proof in it. The edge takes them out before its session sees a record, never writes one to an MX, and ends a connection whose MX sends one. Before it reads an octet of the proof it refuses a length past its limit, runs every check that needs no proof, charges the network's day for the length the head names (14.7) and waits for room in memory; an octet too many, a second part while one is checked, or a part that comes too slowly ends the connection. The check then runs in a process of its own, under limits of its own. Working out how long a statement's proof should be costs what the sender chose, so the edge doesn't do it before the charge: the check does, stops once the statement needs more than the named length paid for, and refuses the part, which is a cut.
 
 **The disclosed SHTS.** In TLS 1.3 the sidecar sends `SmtpHandshake` (`SMTP_HANDSHAKE` 0x1607, above) as soon as the handshake ends, and the edge answers `SmtpHandshakeResult` (0x1608): 1 OK, 2 INVALID, on which the edge ends the connection, 0 a protocol error. TLS 1.2 sends none. The edge forgets the SHTS after E2 (D-SMTP-10).
 
@@ -446,7 +455,7 @@ func (self *SmtpSender) Send(ctx context.Context, message *SmtpOutboundMessage) 
 
 - **Provides:** `SmtpSender.Send`, `SmtpSender.Check` and per-recipient-domain outcomes (14.5), and the outbox sender (§15); send reach receipts (§16.8); `ur/smtpedge` and its LAN splice to mxedge; the report host, attribution and halts (§21); 14.6's record rules (§12, §19).
 - **Consumes:** §4.4 module layout; §5 keychain; §6 streams, push, Service mode; §7.6 domains; §7.10 removal; §8 `mail_send`, consent; §9 Find; §10 drop keys in GenRotate (the network mail key, D-KEYS-17); §11.11's cache and write queue (Community); §12 records, reverse zones; §15 handoff, header rules, outbox, forwarding, platform listener, mail key; §19 hosts, addresses, W7, W11; §20 tiers, leases; §21 standing, `ScreenName`, breakers; §22 corpus.
-- **Subprotocol messages** (service 0x16, §6.11): `SmtpPreamble` and `SmtpPreambleResult`, frames on the stream to smtpedge (14.5); `SmtpOutcome` (0x1603), a NO_REPLY envelope to the ticket's listener, which the edge accepts from the connection's dialer once a send, from the connection's start until 15 min after its end, and then drops (owner decision 640): `{bytes send_id = 1; uint32 tls_level = 2; uint32 mode = 3; repeated uint32 reply_codes = 4; uint32 dsn_count = 5; uint32 hard_bounce_count = 6; bool downgrade_refused = 7;}`, self-report only (14.8); `SmtpProof`/`SmtpProofResult` and `SmtpHandshake`/`SmtpHandshakeResult` (RPCs to smtpedge, which, like the outcome's NO_REPLY send, reach the edge with no Hello, §6.4, owner decision 624; the key part, envelope groups, header and DATA records; M9); `SmtpStatus` (0x1604, in `PushHint.hint` on topic `mail`): `{uint32 kind = 1; uint32 retry_after_ms = 2;}`, 1 HALTED, 2 QUOTA, 3 CLEAR, 0 a protocol error, with no label, since a client reads a halt's scope from `GET /smtp/status`; smtpedge's halt job hints the clients with a send in the last 24 h, off the path, and a client that misses it gets HALTED at its next preamble.
+- **Subprotocol messages** (service 0x16, §6.11): `SmtpPreamble` and `SmtpPreambleResult`, frames on the stream to smtpedge (14.5); `SmtpOutcome` (0x1603), a NO_REPLY envelope to the ticket's listener, which the edge accepts from the connection's dialer once a send, from the connection's start until 15 min after its end, and then drops (owner decision 640): `{bytes send_id = 1; uint32 tls_level = 2; uint32 mode = 3; repeated uint32 reply_codes = 4; uint32 dsn_count = 5; uint32 hard_bounce_count = 6; bool downgrade_refused = 7;}`, self-report only (14.8); `SmtpProof`/`SmtpProofResult` and `SmtpHandshake`/`SmtpHandshakeResult` (records on the stream to smtpedge, 14.5; the key part, envelope groups, header and DATA records; M9); the outcome's NO_REPLY send reaches the edge with no Hello (§6.4, owner decision 624); `SmtpStatus` (0x1604, in `PushHint.hint` on topic `mail`): `{uint32 kind = 1; uint32 retry_after_ms = 2;}`, 1 HALTED, 2 QUOTA, 3 CLEAR, 0 a protocol error, with no label, since a client reads a halt's scope from `GET /smtp/status`; smtpedge's halt job hints the clients with a send in the last 24 h, off the path, and a client that misses it gets HALTED at its next preamble.
 - **API routes** (connect/api/bringyour.yml; server/api/route_authz.go classifies the Client routes sidecar, on §7.4's `strict_exp` allowlist): `POST /smtp/dkim-keys` (Client with `mail_send`, on Community, which has no projection, any client of the network; network and burner selectors); `GET /smtp/status` (Client; quota, halt); `GET /smtp/reports?since=` (Client with §8 read on the repo that holds the network mail key, the audience its sealed copies are sealed to; fields, sealed copies; on Community any client of the network, fields only, owner decision 816); `POST /smtp/appeal` (admin scope, never a client token, so the allowlist still refuses it).
 - **Tables** (smtpedge, and from M5 `mxedge-platform`'s intake for `smtp_complaint` and `smtp_dmarc_daily`, which MG5 creates, the rest in MG9 (§19.7); migrations ≥926): `smtp_send` (daily partitions, PK (send_day, send_id), dropped after 30 days), `smtp_complaint` (13 months, with `sealed_report`, cleared at 30 days; an aggregate's sealed copy rides a row of type `rua` or `tlsrpt`, 14.8), `smtp_halt` (13 months), `smtp_dkim_key` (deleted 30 days after its selector leaves DNS), `smtp_dmarc_daily` (13 months; per network, day, reporter, header_from and `report_id`, so each report counts once); `smtp_dmarc_source` (60 days; for a custom domain under Manage for me, per network, domain, day, reporter and source /24 or /48: its count, its DMARC, DKIM and SPF results and the reporter's override reason; §15.9.1); Redis `{smq_<networkId>}`.
 - **Services and config:** `server/cli/smtpedge`; `config/<env>/smtpedge.yml` (sending addresses with their HELO names and fwmarks, loop allowlist, report parser bounds, and the proof key sets it accepts: id, directory, not_after); vault X-UR-Ref keys; `pro.yml` keys and `sidecar_abuse:`; taskworker jobs for reconciliation, retention, sealed reports and key expiry.

@@ -1,19 +1,21 @@
 //go:build !sidecar_http && !ios_extension
 
-// The outbox on a prover host (D-SMTP-18, D-SMTP-20, R-SMTP-6, I-8, I-11; SMTP-M9-09): a phone never proves, so
-// its internet mail waits at o/<h>/<effect_key>, signed by its identity key (§15.7, plan-SMTP-wire-gaps#4), until
-// one of its member's consented prover hosts sends it through SmtpSender. A desktop's own mail takes the same path,
-// so one runner serves both.
+// The outbox on a prover host (D-SMTP-18, D-SMTP-20, R-SMTP-6, I-8, I-11; SMTP-M9-09): internet mail waits at
+// o/<h>/<effect_key>, signed by its composer's identity key (§15.7, plan-SMTP-wire-gaps#4), until one of the member's
+// consented prover hosts, the composer first, sends it through SmtpSender. A phone, a page and a computer all take
+// this path, so one runner serves them.
 //
 //	take      only a consented device of the mailbox's member that proves takes an entry (§8.5, owner decision
 //	          126); an agent sidecar holding a wrap, or a device whose consent is not given, takes none
 //	verify    each entry's Signed is SIGNED_SMTP_OUTBOX under purpose smtp-outbox, by the identity key of an
 //	          admitted device of the member, over a SmtpOutboxEntry naming this entry's effect key and its
 //	          message's SHA-256; anything else is skipped, never sent, and counted as refused
-//	pick      the rendezvous hash of the effect key over the member's consented hosts in p/ picks the one that
-//	          sends (plan-SMTP-small-readings#10), so two hosts rarely collide; another takes over only once the
-//	          picked one has shown no progress in or/ for OutboxTakeoverTimeout, or none at all that long after
-//	          the entry's creation. A collision may send twice, which §22.7 allows
+//	pick      the device that composed a message sends it, since it is awake and every device proves (owner decision
+//	          1214); for an entry of a device that records no p/, the rendezvous hash of the effect key over the
+//	          member's consented hosts in p/ picks one (plan-SMTP-small-readings#10), so two hosts rarely collide.
+//	          Another takes over only once the picked one has shown no progress in or/ for OutboxTakeoverTimeout, or
+//	          none at all that long after the entry's creation. Two that send at once cannot both give the message to
+//	          an MX whole (smtp_sender.go's once row)
 //	cap       a domain the sender found too_large is left, as deferred with its bytes, to a consented host whose
 //	          recorded DATA cap fits, which takes it over by the same hash among the hosts that fit; too_large
 //	          stands only when none fits (§14.5)
@@ -294,10 +296,11 @@ func (self *SmtpOutboxRunner) memberRecords(ctx context.Context) (map[Id]*SmtpPr
 	return records, nil
 }
 
-// Whether the entry's or/ shows a send that is alive: a queued outcome written within OutboxTakeoverTimeout.
+// Whether the entry's or/ shows a send that is alive: a queued outcome written within OutboxTakeoverTimeout, not by
+// this device, whose own sends the Sender knows.
 func (self *SmtpOutboxRunner) liveElsewhere(outcomes []*SmtpDomainOutcome, now time.Time) bool {
 	for _, outcome := range outcomes {
-		if outcome.Outcome == SmtpOutcomeQueued && now.Before(outcome.UpdateTime.Add(self.settings.OutboxTakeoverTimeout)) {
+		if outcome.Outcome == SmtpOutcomeQueued && now.Before(outcome.UpdateTime.Add(self.settings.OutboxTakeoverTimeout)) && !self.args.Sender.leftHere(outcome) {
 			return true
 		}
 	}
@@ -311,7 +314,7 @@ func smtpOutcomesEnded(outcomes []*SmtpDomainOutcome, domainCount int) bool {
 	}
 	for _, outcome := range outcomes {
 		switch outcome.Outcome {
-		case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed:
+		case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed, SmtpOutcomeUnconfirmed:
 		default:
 			return false
 		}
@@ -330,9 +333,10 @@ func smtpCapDeferredByteCount(outcomes []*SmtpDomainOutcome) uint64 {
 	return byteCount
 }
 
-// Whether this host takes the entry now: the hash picks it among the hosts that fit the entry's needs, or the
-// pick has shown no progress for OutboxTakeoverTimeout.
-func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, outcomes []*SmtpDomainOutcome, records map[Id]*SmtpProverRecord, now time.Time) bool {
+// Whether this host takes the entry signerId composed now: it is the composer's, or the hash picks it among the hosts
+// that fit the entry's needs where the composer is not one of them, or the pick has shown no progress for
+// OutboxTakeoverTimeout.
+func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, signerId Id, outcomes []*SmtpDomainOutcome, records map[Id]*SmtpProverRecord, now time.Time) bool {
 	if self.liveElsewhere(outcomes, now) {
 		return false
 	}
@@ -350,8 +354,11 @@ func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, outcomes []*Sm
 		}
 	}
 	picked, ok := smtpRendezvousHost(message.EffectKey, candidates)
-	if !ok || picked == self.args.SidecarId {
-		// no host recorded p/ yet, or this one is the pick
+	if candidates[signerId] != nil {
+		picked = signerId
+	}
+	if !ok || picked == self.args.SidecarId || signerId == self.args.SidecarId {
+		// no host recorded p/ yet, or this one is the pick or the composer
 		return true
 	}
 	// the pick never started: another host takes over once the entry is that old
@@ -518,13 +525,13 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 			pass.Left += 1
 			return nil
 		}
-	case !self.takes(message, outcomes, records, now):
+	case !self.takes(message, verified.SignerId, outcomes, records, now):
 		pass.Left += 1
 		return nil
 	case community:
 		// started, or taken over, only once its queued record commits at the holder, over the record the holder has
 		claim = &smtpOutboxClaim{mailbox: holderMailbox, take: func(standing []*SmtpDomainOutcome) bool {
-			return !smtpOutcomesEnded(standing, domainCount) && self.takes(message, standing, records, now)
+			return !smtpOutcomesEnded(standing, domainCount) && self.takes(message, verified.SignerId, standing, records, now)
 		}}
 	}
 	result, err := self.args.Sender.sendClaimed(ctx, message, verified.signedBody, claim)

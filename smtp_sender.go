@@ -16,7 +16,15 @@
 //	outcomes  sent; queued (no ready key set: the host only queues, D-SMTP-18); deferred with retry_after_ms
 //	          (HALTED, QUOTA, TRY_LATER, KEYS, a temporary failure, a host whose cap is under the bytes, the day's
 //	          retry units spent); too_large with the bytes and the cap; refused with the MX's code; tls_refused
-//	          (TL4, below a pin, REQUIRETLS short of TL2); failed. A held send never reports failed while it holds
+//	          (TL4, below a pin, REQUIRETLS short of TL2); failed; unconfirmed (the once row). A held send never
+//	          reports failed while it holds
+//	once      a message goes to an MX whole at most once without its answer. Proving, or a connection that ends
+//	          before the last of the message's records, starts again from nothing on a new one; just before that
+//	          record goes, or/ says so (SmtpProofJob.Offer; MailRecipientProgress.offer_send_id), and a send whose
+//	          offer has no answer ends unconfirmed, which the person alone can send again. Two devices that send one
+//	          message at once cannot both offer it: the second's write is refused
+//	proof     an edge that takes no part for now, the day's proof octets spent or its checks full, holds the mail for
+//	          the time it names (SmtpProofHold)
 //	keys      KEYS tries the next older key set the prover host reports ready, once, else deferred for
 //	          KeysRetryTimeout, leaving an outbox entry for another host (DESIGN-DETAILS 3.7)
 //	groups    EnvelopeRetry retries once with EnvelopeGroupMaxCount at EnvelopeRetryGroupCount and
@@ -33,9 +41,9 @@
 // or/ (§15.7) holds the outcomes, under the message's effect key: Send reads it first, keeps a domain's final
 // outcome and a deferral not yet due, takes over a queued one that has not changed for OutboxTakeoverTimeout,
 // writes queued for each domain as it starts, rewrites it every OutboxProgressInterval while the send runs, and
-// writes each result as it comes. A replay after a crash between MAIL and the result therefore sends that
-// domain at most once more and says so in ResentDomains: the effect key finds the earlier outcome, and mail
-// claims no exactly-once SMTP (§22.7).
+// writes each result as it comes. A replay after an app that ended in the middle therefore sends that domain again and
+// says so in ResentDomains, or ends it as unconfirmed where the MX had the whole message (§22.7). The device whose
+// attempt it was starts it again at once, since none of it runs there any more; another waits the takeover time.
 //
 // Sends prove one at a time on the host by default (ProverConcurrency, 1, for 8 GB hosts), a slot held from the
 // dial to the outcome, so the edge's idle timers never run while the send waits for the prover. Close cancels
@@ -90,6 +98,9 @@ type SmtpSenderArgs struct {
 	CheckMailRecords func()
 	// The member's mailbox: or/ for the outcomes, the DSN deposits, and p/ for Check's caps.
 	Mailbox SmtpMailbox
+	// This device, which or/ names beside its attempts; the zero Id names none, and then an attempt this device left
+	// waits OutboxTakeoverTimeout like another's.
+	SidecarId Id
 	// Whether a sidecar is one of the mailbox owner's consented devices (§8.5; owner decision 126), whose p/ records
 	// alone Check reads; nil counts none.
 	MemberDevice func(sidecarId Id) bool
@@ -419,25 +430,31 @@ func (self *SmtpSender) endSend(effectKey []byte) {
 	self.workers.Done()
 }
 
-// What an earlier outcome means for this Send: kept, or sent again, and whether that send may repeat an attempt
-// the MX took.
+// What an earlier outcome means for this Send: kept, or sent again, and whether that send repeats an attempt that
+// began and wrote no result.
 func (self *SmtpSender) replay(earlier *SmtpDomainOutcome, now time.Time) (keep bool, resend bool) {
 	if earlier == nil {
 		return false, false
 	}
 	switch earlier.Outcome {
-	case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed:
+	case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed, SmtpOutcomeUnconfirmed:
 		return true, false
 	case SmtpOutcomeDeferred:
 		return now.Before(earlier.UpdateTime.Add(earlier.RetryAfter)), false
 	case SmtpOutcomeQueued:
-		// an attempt that began and stopped writing its progress: taken over, and maybe sent twice
-		if now.Before(earlier.UpdateTime.Add(self.settings.OutboxTakeoverTimeout)) {
+		// an attempt that began and stopped writing its progress is taken over; this device's own, at once
+		if now.Before(earlier.UpdateTime.Add(self.settings.OutboxTakeoverTimeout)) && !self.leftHere(earlier) {
 			return true, false
 		}
 		return false, true
 	}
 	return false, false
+}
+
+// Whether earlier is an attempt of this device's. Called with the message's place in sendingEffectKeys held, so no
+// such attempt runs any more: the app that made it has ended.
+func (self *SmtpSender) leftHere(earlier *SmtpDomainOutcome) bool {
+	return self.args.SidecarId != (Id{}) && bytes.Equal(earlier.progress.GetSidecarId(), self.args.SidecarId.Bytes())
 }
 
 // Sends message: see the file header. An error is the whole send's: an invalid message, a mailbox that cannot
@@ -515,6 +532,9 @@ func (self *SmtpSender) sendClaimed(ctx context.Context, message *SmtpOutboundMe
 		progress, err := newSmtpRecipientProgress(envelopeHash, domainPlan, saved)
 		if err != nil {
 			return nil, err
+		}
+		if self.args.SidecarId != (Id{}) {
+			progress.record.SidecarId = self.args.SidecarId.Bytes()
 		}
 		domainPlan.progress = progress
 		outcomes.set(&SmtpDomainOutcome{Domain: domainPlan.domain, Outcome: SmtpOutcomeQueued, UpdateTime: now, progress: progress.record}, earlier)
@@ -689,6 +709,17 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 			Reason:     "The message's headers could not be brought into the form a provable send needs.",
 		})
 	}
+	unconfirmed := func() *SmtpDomainOutcome {
+		return end(SmtpOutcomeUnconfirmed, &SmtpDsn{
+			Outcome:    SmtpOutcomeUnconfirmed,
+			Recipients: self.dsnRecipients(remaining(), smtpDsnStatusUnconfirmed, 0),
+			Reason:     "Its mail server had the whole message, and the connection ended before the server answered. Check with the recipient before you send it again.",
+		})
+	}
+	if smtpOfferOpen(progress.record) {
+		// an earlier attempt gave an MX the whole message and never wrote its answer
+		return unconfirmed()
+	}
 	retryState := self.domainRetry(message.EffectKey, domain)
 	if len(pending) == 0 {
 		if len(progress.record.Delivered) != 0 {
@@ -762,8 +793,14 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 			RetryOfSendId:         retryOfSendId,
 			KeySet:                keySets[keySetIndex],
 			EnvelopeGroupMaxCount: groupMaxCount,
-			DsnCount:              dsnCount,
-			HardBounceCount:       hardBounceCount,
+			Offer: func(ctx context.Context, sendId []byte) error {
+				progress.offer(sendId)
+				outcome.Outcome, outcome.UpdateTime = SmtpOutcomeQueued, self.clock.Now()
+				board.set(outcome, earlier)
+				return board.write(ctx)
+			},
+			DsnCount:        dsnCount,
+			HardBounceCount: hardBounceCount,
 		})
 		if connectionResult.OutcomeSent {
 			self.dsnCountsSent(dsnCount, hardBounceCount)
@@ -785,6 +822,12 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		if self.log.V(2).Enabled() {
 			self.log.Infof("[smtp]send %s: %s\n", hex.EncodeToString(message.EffectKey), connectionResult.describe())
 		}
+
+		if connectionResult.Proof != nil && connectionResult.Proof.Unconfirmed {
+			return unconfirmed()
+		}
+		// any other end is an answer, or came before the message's last record
+		progress.answered()
 
 		switch {
 		case connectionResult.NoProver:
@@ -840,6 +883,10 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 				Recipients: self.dsnRecipients(remaining(), SmtpTlsRefusalStatus, 0),
 				Reason:     refusal.Reason(),
 			})
+		}
+		if proofHold := connectionResult.ProofHold; proofHold != nil {
+			next, held := self.retry.Hold(message.CreateTime, self.clock.Now(), proofHold.RetryAfter)
+			return hold(next, held, "")
 		}
 		proof := connectionResult.Proof
 		if proof == nil {
@@ -1010,7 +1057,7 @@ func (self *SmtpSender) depositDsn(ctx context.Context, plan *smtpSendPlan, doma
 		self.log.Warningf("[smtp]send %s: a dsn was not deposited: %v\n", hex.EncodeToString(plan.message.EffectKey), err)
 		return
 	}
-	self.NoteDsn(dsn.Outcome != SmtpOutcomeTooLarge)
+	self.NoteDsn(dsn.Outcome != SmtpOutcomeTooLarge && dsn.Outcome != SmtpOutcomeUnconfirmed)
 }
 
 // §16.8's receipt notes for the recipients an MX took. A note the receipts refuse is logged and holds nothing

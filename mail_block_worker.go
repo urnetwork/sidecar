@@ -126,7 +126,8 @@ func (self *MailClient) blockReply(ctx context.Context, record *mailBlockDecisio
 	}
 	for _, outcome := range outcomes {
 		switch outcome.Outcome {
-		case SmtpOutcomeSent:
+		case SmtpOutcomeSent, SmtpOutcomeUnconfirmed:
+			// an unconfirmed reply may have arrived, and is not sent twice
 			record.State = "sent"
 			return nil
 		case SmtpOutcomeRefused, SmtpOutcomeFailed, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused:
