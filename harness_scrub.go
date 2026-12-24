@@ -6,12 +6,29 @@
 package sidecar
 
 import (
+	"context"
 	"strings"
 	"unicode/utf8"
 )
 
 // The place a model call's text is met. A format value.
 const harnessScrubPlaceModelCall = "model_call"
+
+// text checked before a tool shows a part of it: the check of what the model reads could not tell a part of a value the
+// person hid. The value's marker stands in its place.
+func (self *Harness) redactToolText(ctx context.Context, text []byte) ([]byte, error) {
+	if self.liveCheck == nil {
+		return nil, ErrRedactionListUnavailable
+	}
+	where := &RedactWhere{Place: "tool_result"}
+	var fills *ScrubRunFills
+	if call, ok := HarnessCallFromContext(ctx); ok && call.Run() != nil {
+		runId := call.Run().Id()
+		where.RunId = &runId
+		fills = call.Run().ScrubFills()
+	}
+	return []byte(self.liveCheck.RedactText(string(text), where, fills, nil)), nil
+}
 
 // request as the model may read it (scrub_live.go): every listed value the person chose to redact and every match of
 // ur's formats replaced by its marker, each marker kept in the run's fills; the call's model noted on each value that
