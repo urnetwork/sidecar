@@ -722,6 +722,8 @@ func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) 
 	}
 	if !endpoint.peerAuthenticated {
 		request.Header.Set("Authorization", "Bearer "+token)
+	} else if call.retry {
+		askStoreAgain(request)
 	}
 	response, err := endpoint.transport.RoundTrip(request)
 	if raw != nil {
