@@ -64,7 +64,7 @@ func (self *EvsRepo) dropKeptWrites(ctx context.Context, refName []byte, lineage
 		var info *EvsFileInfo
 		content, err := writeBlob(self.client.args.Store, budget, func(writer *BlobWriter) error {
 			var err error
-			info, err = self.ReadHead(ctx, &EvsReadArgs{RefName: refName, Path: lineage.Path, Fresh: true}, writer)
+			info, err = self.ReadHead(withMailVaultReader(ctx, mailVaultReaderRewrite), &EvsReadArgs{RefName: refName, Path: lineage.Path, Fresh: true}, writer)
 			return err
 		})
 		if err != nil {

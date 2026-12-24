@@ -101,6 +101,8 @@ type testEnrollApi struct {
 	// POST /network/config/delta's next answers, "ok", "lost" or "refused", ok when they run out; and its posts
 	deltaAnswers []string
 	deltaPosts   [][]byte
+	// the token POST /network/enroll answers for a new client; nil for testClientTokenOf's
+	mint func(clientId Id) string
 	// what it saw
 	paths    []string
 	bodies   [][]byte
@@ -160,6 +162,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		clientId := NewId()
 		self.clients = append(self.clients, clientId)
 		byJwt := testClientTokenOf(self.networkId, clientId)
+		if self.mint != nil {
+			byJwt = self.mint(clientId)
+		}
 		return testApiAnswer(http.StatusOK, map[string]any{
 			"by_client_jwt":  byJwt,
 			"client_id":      clientId,

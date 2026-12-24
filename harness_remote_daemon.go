@@ -111,6 +111,11 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 	if !self.admitted(ctx, call) {
 		return nil, ErrHarnessPersonOnly
 	}
+	for _, told := range []error{ErrHarnessRemoteOutdated, ErrHarnessRemoteMissed} {
+		if errors.Is(err, told) {
+			return nil, told
+		}
+	}
 	if errors.Is(err, ErrMemberTeamScopeRefused) && params.Operation == "list" {
 		return nil, err
 	}
@@ -179,12 +184,15 @@ func (self *harnessDaemonRemote) terminalOwner(call *DaemonCall) func(context.Co
 	table := SystemProcessTable()
 	depth := call.Sidecar.settings.Ingest.AncestorDepthCount
 	chain := sshProcessChain(table, peer, depth)
-	witness := &DaemonCall{Hello: &DaemonHello{PeerPid: call.Hello.PeerPid, Mode: DaemonModeControl}, NetworkId: call.NetworkId, Sidecar: call.Sidecar, Confirmed: call.Confirmed, SessionDone: call.SessionDone}
+	if len(chain) == 0 || !call.Hello.PeerIs(chain[0]) {
+		return func(context.Context) bool { return false }
+	}
+	witness := &DaemonCall{Hello: &DaemonHello{PeerPid: call.Hello.PeerPid, PeerStartMillis: call.Hello.PeerStartMillis, Mode: DaemonModeControl}, NetworkId: call.NetworkId, Sidecar: call.Sidecar, Confirmed: call.Confirmed, SessionDone: call.SessionDone}
 	return func(ctx context.Context) bool {
 		if !self.admitted(ctx, witness) {
 			return false
 		}
-		if len(chain) == 0 || !slices.Equal(chain, sshProcessChain(table, peer, depth)) {
+		if !slices.Equal(chain, sshProcessChain(table, peer, depth)) {
 			return false
 		}
 		// The general ancestry reader skips unreadable run files.

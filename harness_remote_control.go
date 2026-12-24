@@ -62,6 +62,9 @@ type HarnessRemoteReply struct {
 	Agents       []HarnessManageAgent     `json:"agents,omitempty"`
 	List         *RemoteHarnessList       `json:"list,omitempty"`
 	Events       []json.RawMessage        `json:"events,omitempty"`
+	// of a watch: the seq that each agent's events come after. One asked from 0 that starts past 0 has earlier events which
+	// the other harness no longer keeps. An agent whose start is not known is not in it.
+	Starts map[string]uint64 `json:"starts,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -230,7 +233,9 @@ func harnessRemoteBody(body json.RawMessage, dst any) bool {
 }
 
 // The event is already filtered to the person and this target. A bound
-// overflow ends the view's useful lifetime instead of concealing a gap.
+// overflow ends the view's useful lifetime instead of concealing a gap. A
+// watch from 0 can bring all that the other side keeps of an agent at once,
+// so a view holds twice that and has room for what is said meanwhile.
 func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, event *HarnessEvent) {
 	if event == nil || event.Enclave != self.name {
 		return
@@ -262,8 +267,8 @@ func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, eve
 		event = clean
 	}
 	data, err := event.Json()
-	if err != nil || len(data) > settings.DaemonViewReplyByteCount || len(self.events) >= settings.DaemonViewEventCount ||
-		self.byteCount+int64(len(data)) > settings.DaemonViewEventByteCount {
+	if err != nil || len(data) > settings.DaemonViewReplyByteCount || len(self.events) >= 2*settings.DaemonViewEventCount ||
+		self.byteCount+int64(len(data)) > 2*settings.DaemonViewEventByteCount {
 		self.overflow = true
 		self.events = nil
 		self.dialogs = nil
@@ -598,6 +603,9 @@ func (self *harnessRemoteControlView) answer(ctx context.Context, answer *Harnes
 // abort. The management transport independently checks its role.
 func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemoteParams) (*HarnessRemoteReply, error) {
 	if !self.current(ctx) {
+		if self.link.missed() {
+			return nil, ErrHarnessRemoteMissed
+		}
 		if p.Operation == "events" && harnessRemoteBody(p.Body, &struct{}{}) && self.reconnecting(ctx) {
 			return &HarnessRemoteReply{Reconnecting: true}, nil
 		}
@@ -671,7 +679,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			}
 			options.Agents = []string{self.attached.String()}
 		}
-		err = self.link.watchLink(ctx, &options, self.deliver)
+		reply.Starts, err = self.link.watchLink(ctx, &options, self.deliver)
 	case "events":
 		if !harnessRemoteBody(p.Body, &struct{}{}) {
 			return nil, ErrHarnessRpcRefused

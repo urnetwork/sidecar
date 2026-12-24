@@ -200,6 +200,10 @@ type EvsSettings struct {
 	// The largest file kept or read once for many callers: 1 MiB, four times what evs_read gives an agent at once, and
 	// 256 KiB on a phone. A larger one is read alone, so its bytes stay in the read's own budget.
 	ReadShareValueByteCount int64 `settings:"zero"`
+	// How long a caller waits for a read another caller has in flight while evs sends nothing of its answer, before it
+	// asks for itself: 2 s, longer than evs ordinarily takes to begin an answer, and little beside RequestTimeout, which
+	// a request with no answer takes.
+	ReadJoinTimeout time.Duration
 	// A writer raises evs_alarm epoch_overdue this long past a due's due_by_ms: 1 h (§11.6's alarm row).
 	EpochOverdueAfter time.Duration
 	// And raises it again for the same ref and due generation at most this often: 24 h (DESIGN-DETAILS 9.2.8).
@@ -492,6 +496,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ListingCacheCount:        256,
 		ReadShareByteCount:       16 * 1024 * 1024,
 		ReadShareValueByteCount:  1024 * 1024,
+		ReadJoinTimeout:          2 * time.Second,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 

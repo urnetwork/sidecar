@@ -1417,3 +1417,71 @@ func harnessCheckWorkFollowUpTools(t *testing.T, agent HarnessAgent) {
 		}
 	}
 }
+
+// A plan that changes with nothing watching the agent makes no event, so its close waits for none, and a thread that opens
+// later is told the plan as it is then. While the thread watches, a change is an event again.
+func TestHarnessThreadStartsWithThePlanNothingWatched(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"First goal"}`})
+	if agent.(*harnessAgent).workObserved() {
+		t.Fatal("a log no thread reads counts as something watching the agent")
+	}
+	planOf := func(start *HarnessViewStart) *HarnessWorkUpdate {
+		t.Helper()
+		var plan *HarnessWorkUpdate
+		for _, encoded := range start.Standing {
+			if event := harnessTestEventOf(t, encoded); event.Type == HarnessEventWorkUpdate {
+				plan = event.WorkUpdate()
+			}
+		}
+		return plan
+	}
+	start, closeThread, err := world.harness.OpenThread(agent.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeThread()
+	if plan := planOf(start); plan == nil || plan.Revision != 1 || plan.Work == nil || plan.Work.Goal != "First goal" {
+		t.Fatalf("the plan at the thread's start: %+v", plan)
+	}
+	if !agent.(*harnessAgent).workObserved() {
+		t.Fatal("a thread does not count as something watching the agent")
+	}
+	harnessWorkPrompt(t, world, agent, [3]string{"plan2", AgentToolWorkPlan, `{"goal":"Second goal"}`})
+	// progress on the first plan may come before it, and the change waits for its place in the cadence
+	world.clock.Advance(time.Second)
+	for after, told := start.After, false; !told; {
+		read, err := world.harness.ViewEvents(t.Context(), agent.Id(), after, 20*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after = read.Next
+		for _, encoded := range read.Events {
+			event := harnessTestEventOf(t, encoded)
+			if event.Type != HarnessEventWorkUpdate {
+				continue
+			}
+			if plan := event.WorkUpdate(); plan.Revision == 2 {
+				told = plan.Work != nil && plan.Work.Goal == "Second goal"
+				if !told {
+					t.Fatalf("the change is told as %+v", plan)
+				}
+			}
+		}
+	}
+	// a second thread finds that plan in the log and is not told of it twice
+	again, closeAgain, err := world.harness.OpenThread(agent.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeAgain()
+	plans := 0
+	for _, encoded := range again.Standing {
+		if harnessTestEventOf(t, encoded).Type == HarnessEventWorkUpdate {
+			plans += 1
+		}
+	}
+	if 1 < plans {
+		t.Fatalf("%d plans stand", plans)
+	}
+}
