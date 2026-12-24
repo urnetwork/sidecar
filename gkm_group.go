@@ -552,6 +552,9 @@ type gkmGroupManager struct {
 	flowLock sync.Mutex
 	// serializes held key reads with a shred and publishing the result of a recovery anchor
 	keyReadLock sync.RWMutex
+	// under flowLock: the first look at which the rows named no other device that held a vault's missing key, zero
+	// where the last look found one (vaultKeyWaiting)
+	noKeyHolderSince time.Time
 }
 
 // The keychain records' version byte.

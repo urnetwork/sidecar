@@ -965,6 +965,10 @@ type GkmSettings struct {
 	// form and ladder carry it: 3. Past it the call waits (ErrGkmWait), its draft dropped; non-positive drafts none
 	// again.
 	ReformRedraftCount int
+	// How long the rows must go on naming no other device that held the key of a person's vault before the reason says
+	// so (ErrRecordVaultKeyNoDevice), from the first look that found none: 30 s, past the moments between a vault's
+	// making and its maker's own filing as its admin, which end by themselves. ErrRecordVaultKeyWaiting till then.
+	VaultKeyNoDeviceWait time.Duration
 }
 
 // The desktop daemon's gkm settings, the only source of their defaults.
@@ -1031,6 +1035,7 @@ func DefaultGkmSettings() *GkmSettings {
 		GroupReplyMaxByteCount:       4*1024*1024 + 5,
 		ReformResumeInterval:         15 * time.Minute,
 		ReformRedraftCount:           3,
+		VaultKeyNoDeviceWait:         30 * time.Second,
 	}
 }
 

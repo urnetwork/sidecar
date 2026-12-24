@@ -184,15 +184,18 @@ type nativeHostResponse struct {
 // The answer to one message, and its request's id, or a nil answer for a notification, which is neither relayed nor
 // answered.
 func (self *nativeHostRelay) answer(ctx context.Context, message []byte) (json.RawMessage, []byte) {
-	refuse := func(id json.RawMessage, code int, text string) (json.RawMessage, []byte) {
+	refuseWith := func(id json.RawMessage, refusal *sidecar.DaemonRpcError) (json.RawMessage, []byte) {
 		if len(id) == 0 {
 			id = json.RawMessage("null")
 		}
-		encoded, err := json.Marshal(&nativeHostResponse{JsonRpc: "2.0", Id: id, Error: &sidecar.DaemonRpcError{Code: code, Message: text}})
+		encoded, err := json.Marshal(&nativeHostResponse{JsonRpc: "2.0", Id: id, Error: refusal})
 		if err != nil {
 			return nil, nil
 		}
 		return id, encoded
+	}
+	refuse := func(id json.RawMessage, code int, text string) (json.RawMessage, []byte) {
+		return refuseWith(id, &sidecar.DaemonRpcError{Code: code, Message: text})
 	}
 	request := &nativeHostRequest{}
 	decoder := json.NewDecoder(bytes.NewReader(message))
@@ -225,7 +228,7 @@ func (self *nativeHostRelay) answer(ctx context.Context, message []byte) (json.R
 		}
 		var rpcErr *sidecar.DaemonRpcError
 		if errors.As(err, &rpcErr) {
-			return refuse(request.Id, rpcErr.Code, rpcErr.Message)
+			return refuseWith(request.Id, rpcErr)
 		}
 		fmt.Fprintf(self.cli.stderr, "ur native-host: the daemon did not answer %s: %s\n", request.Method, err)
 		return refuse(request.Id, sidecar.DaemonRpcFailed, "the daemon did not answer")
