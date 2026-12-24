@@ -29,6 +29,8 @@
 //	          gkm's subscribers hear the holder's hints, the stream waiting out the link's offline state. A holder that
 //	          answers again after a failure ends the stream's retry wait at once, as RetryStoreHolder does at a
 //	          foreground or the person's retry
+//	follow    it ends the retry wait of the config's follow too: the log is in the same store, a write waits for the
+//	          state the log verifies, and that wait doubles up to an hour while the holder is away
 //	life      a store is dialed from its first handle until InUse names another store (storage_current_switch.go) or
 //	          the Sidecar closes; a handle taken before then keeps its transport, whose later dials still go out
 //
@@ -393,19 +395,24 @@ func (self *storageRemoteStore) dial(ctx context.Context, kind protocol.StoreOpe
 // The holder answered a dial: it is reachable, and nothing is held against it. Where it had not answered, the hints
 // stream's wait after a failure ends at once.
 func (self *storageRemoteStore) noteAnswered() {
-	changed, hints := func() (bool, *StorageHintDialer) {
+	changed, failed, hints := func() (bool, bool, *StorageHintDialer) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		changed := !self.answered
+		changed, failed := !self.answered, !self.offlineSince.IsZero()
 		self.answered = true
 		self.offlineSince = time.Time{}
-		return changed, self.hints
+		return changed, failed, self.hints
 	}()
 	if !changed {
 		return
 	}
 	if hints != nil {
 		hints.Retry()
+	}
+	if sidecar := self.sidecar.Value(); failed && sidecar != nil {
+		if follower := sidecar.ConfigFollower(); follower != nil {
+			follower.followAgain()
+		}
 	}
 	self.announce()
 	self.askReport()
