@@ -114,10 +114,10 @@ func TestCloudReleaseMeasurementInBoth(t *testing.T) {
 	}), errCloudReleaseUnlisted, "")
 	want("a release that does not verify", admit(func(args *CloudEnclaveEvidenceArgs) {
 		files := *args.Release
-		files.MldsaSignature = nil
+		files.Signatures = nil
 		args.Release = &files
 	}), ErrCloudReleaseRefused, "")
-	want("another release's version", admit(func(args *CloudEnclaveEvidenceArgs) { args.ReleaseVersion = "2026.12.17-1" }), errCloudReleaseManifest, "")
+	want("another release's version", admit(func(args *CloudEnclaveEvidenceArgs) { args.ReleaseVersion = "2026.12.17-1" }), errCloudReleaseSignature, "")
 	want("collateral through the broker's cache", admit(func(args *CloudEnclaveEvidenceArgs) { args.Collateral = world.client }), errCloudReleaseCollateral, "")
 	want("a TDX quote on AWS", admit(func(args *CloudEnclaveEvidenceArgs) { args.Cpu = ComputePolicyCpuTdx }), ErrAttestTeeUnverified, AttestTeeCheckPolicy)
 	want("a cloud the wizard does not know", admit(func(args *CloudEnclaveEvidenceArgs) { args.Cloud = "azure" }), ErrAttestTeeUnverified, AttestTeeCheckPolicy)
