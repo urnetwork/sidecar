@@ -124,7 +124,7 @@ type testOutcome struct {
 	err     error
 	// The run's time was up in its second call, whose cost never came.
 	late bool
-	// Waits for the run's end before it answers.
+	// Waits for the run's end, or for testModels.release, before it answers.
 	hold bool
 }
 
@@ -140,6 +140,8 @@ type testModels struct {
 	// the most runs at once, and the runs now
 	most, now int
 	held      chan struct{}
+	// lets the runs that are held go on, nil for never
+	release chan struct{}
 	// why the model can't be used now, nil where it can
 	absent error
 }
@@ -243,10 +245,14 @@ func (self *testModels) RunHarnessTrial(ctx context.Context, args *sidecar.Harne
 			if self.held != nil {
 				self.held <- struct{}{}
 			}
-			<-ctx.Done()
-			settle(nil)
-			result.End = sidecar.HarnessTrialStopped
-			return result, nil
+			select {
+			case <-self.release:
+				outcome.hold = false
+			case <-ctx.Done():
+				settle(nil)
+				result.End = sidecar.HarnessTrialStopped
+				return result, nil
+			}
 		}
 		settle(&usage)
 		result.Usage.Calls++
@@ -476,8 +482,11 @@ func TestTuningWaitsForThePersonsReturn(t *testing.T) {
 		outcome := testMediumIsBetter(arm, task, number)
 		world.models.stateLock.Lock()
 		played := len(world.models.played)
-		outcome.hold = holding && played == 19
-		leave := !left && played == 20
+		// several runs can begin before the first of them is here
+		if holding && 19 <= played {
+			outcome.hold, holding = true, false
+		}
+		leave := !left && 20 <= played
 		left = left || leave
 		world.models.stateLock.Unlock()
 		if leave {
@@ -510,9 +519,6 @@ func TestTuningWaitsForThePersonsReturn(t *testing.T) {
 		if again, err := world.tuner.Show(away.Id); err != nil || again.State != StatePaused || again.Runs != away.Runs {
 			t.Fatalf("%s: %+v, %v", kind, again, err)
 		}
-		world.models.stateLock.Lock()
-		holding = false
-		world.models.stateLock.Unlock()
 		return away
 	}
 	ends := func(id sidecar.Id, tries int) {

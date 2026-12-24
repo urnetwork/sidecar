@@ -143,8 +143,10 @@ type playing struct {
 	tries int
 	stop  context.CancelFunc
 	done  chan struct{}
-	// closed when the person leaves the app: no further run begins
+	// closed when the person leaves the app: no further run begins, also once they are back
 	left chan struct{}
+	// ends the wait after which its runs are cut off, nil while the person is here
+	stay func() (stopped bool)
 	// the person stopped it, so it doesn't go on when they are back
 	stopped bool
 }
@@ -449,9 +451,15 @@ func (self *Tuner) Leave() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.away = true
-	if now := self.running; now != nil && !now.isLeft() {
+	now := self.running
+	if now == nil {
+		return
+	}
+	if !now.isLeft() {
 		close(now.left)
-		self.clock.AfterFunc(self.settings.LeaveTimeout, now.stop)
+	}
+	if now.stay == nil {
+		now.stay = self.clock.AfterFunc(self.settings.LeaveTimeout, now.stop)
 	}
 }
 
@@ -461,6 +469,11 @@ func (self *Tuner) Leave() {
 func (self *Tuner) Return() {
 	self.stateLock.Lock()
 	self.away = false
+	if now := self.running; now != nil && now.stay != nil {
+		// its runs may end in their own time, since the app stays now, and then it goes on
+		now.stay()
+		now.stay = nil
+	}
 	ids := self.awayIds
 	self.awayIds = nil
 	self.stateLock.Unlock()

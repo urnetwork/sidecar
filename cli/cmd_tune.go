@@ -188,7 +188,7 @@ func urTunedLine(row *sidecar.HarnessTunedView) string {
 	line := ""
 	switch {
 	case row.Stale == sidecar.HarnessTunedStaleDevice:
-		line = "yours were last changed on a device you removed, so the release's settings are used"
+		line = "yours were last changed on a device that can no longer change them, so the release's settings are used"
 	case row.Stale == sidecar.HarnessTunedStaleOther:
 		line = "yours were last changed by something other than your devices, so the release's settings are used"
 	case row.Stale != "":
