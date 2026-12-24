@@ -85,6 +85,12 @@
       "version": "v0.21.0",
       "libraries": [],
       "gpu_plugins": []
+    },
+    {
+      "platform": "android/amd64",
+      "version": "v0.21.0",
+      "libraries": [],
+      "gpu_plugins": []
     }
   ],
   "models": [

@@ -76,7 +76,8 @@ const inferManifestVersion = 1
 // The macOS app reads darwin/arm64's version and bundles its own copy.
 var (
 	inferDesktopPlatforms = []string{"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"}
-	inferPhonePlatforms   = []string{"ios/arm64", "android/arm64"}
+	// android/amd64 is a Chromebook or an emulator
+	inferPhonePlatforms = []string{"ios/arm64", "android/arm64", "android/amd64"}
 	// No engine is built for these, and they get remote models only (§6.5).
 	inferUnbuiltPlatforms = []string{"darwin/amd64", "windows/arm64"}
 )

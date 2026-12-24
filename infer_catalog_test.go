@@ -1007,6 +1007,7 @@ func TestInferLocalModelsAtTheMemoryASystemReports(t *testing.T) {
 		{platform: "windows/amd64", class: InferDeviceClassLaptop, reported: 14, want: "local-gemma-4-e4b-off"},
 		{platform: "linux/amd64", class: InferDeviceClassLaptop, reported: 11.6, want: "local-gemma-4-e2b-off"},
 		{platform: "android/arm64", class: InferDeviceClassPhone, reported: 5.4, want: "local-gemma-4-e2b-off"},
+		{platform: "android/amd64", class: InferDeviceClassPhone, reported: 7.6, want: "local-gemma-4-e2b-off"},
 		{platform: "ios/arm64", class: InferDeviceClassPhone, reported: 5.5, want: "local-gemma-4-e2b-off"},
 		{platform: "android/arm64", class: InferDeviceClassPhone, reported: 3.7, want: ""},
 	} {
