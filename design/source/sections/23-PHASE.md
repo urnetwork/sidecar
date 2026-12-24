@@ -369,4 +369,14 @@ This release also waits for the new proof of outgoing mail (§14.5; owner decisi
 
 No released version contains the sidecar core, so repairs to it come with this release and need no push of their own (owner decisions 1244, 1248). A change to the raw log export is on the sdk's main branch and in no released app yet (owner decision 1237).
 
+**What the first release waits for, as the lead took it on 2026-12-24.** Beside what stands above:
+- models on the device (owner decision 1249), and the question before Quit while a cloud enclave is being made (owner decision 1260);
+- the same question at every way of signing out (owner decision 1250), and another person's storage kept from whoever is signed in (owner decision 1255);
+- a failed scheduled run (owner decision 1256), and mail turned on again only by an Owner or an Admin (owner decision 1257);
+- keys from another log refused until the merge is built (owner decisions 1259, 1263), and storage charged for the reserve's 30 days alone (owner decision 1261);
+- the line that asks for an update (owner decision 1264), and a private vault whose making was cut off (owner decision 1267);
+- the computer's own unlock asked for by each desktop app (owner decision 1269), an export brought back in every app and with `ur` (owner decision 1271), and "Unsaved work" on the Bot's indicator (owner decision 1273).
+
+The other decisions of that day belong to the thing that they change: the Android build without the Go compiler (owner decision 1265), and the calls to private models, their limit and their form (owner decisions 1266, 1268; DESIGN-COMPUTE.md §4.7, §58.3). The forms of Git and sign-ins and of Unsaved work are accepted as built (owner decision 1274).
+
 23.6 is re-read at every Gn-in; work after M9 and M10, RS3 included, is 23.4's "Later"; M10's later cases are re-read at M5's, M6's, M7's and M8's Gn-in; owner decision 816's placement (D-PHASE-13), the owner's answer 17, is re-read at M2's and M5's Gn-in, and its last round's (D-PHASE-15) at M5's, M7's and M8's; owner decision 817's (R-PHASE-14, D-PHASE-14) is re-read at M8's Gn-in, with Google's verification (23.7).
