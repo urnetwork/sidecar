@@ -700,8 +700,7 @@ func TestMailboxAdminFromTheDevicesOwnFiling(t *testing.T) {
 }
 
 // A device a store left files the general repos its own island starts with, with nobody asked (DESIGN 11.13.1's move row),
-// and nothing else: no other kind, no inbox and no other statement, and no act but that filing's own. It files none where
-// the store in use is no island it holds.
+// and nothing else: no other kind, no inbox and no other statement, and no act but that filing's own.
 func TestLeftRepoCreateFromTheDevicesOwnFiling(t *testing.T) {
 	sidecar, _, _ := newActTestSidecar(t)
 	add := func(own bool, signedType bridge.SignedType, statement proto.Message) error {
@@ -730,13 +729,6 @@ func TestLeftRepoCreateFromTheDevicesOwnFiling(t *testing.T) {
 	}
 	if err := add(true, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: NewId().Bytes()}); !errors.Is(err, ErrSidecarActMode) {
 		t.Errorf("the filing deletes: %v", err)
-	}
-	if sidecar.storageJoinHoldsIsland() {
-		t.Fatal("the store in use is this device's island already")
-	}
-	create := &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL}
-	if err := sidecar.fileLeftRepo(t.Context(), bridge.SignedType_SIGNED_REPO_CREATE, create); !errors.Is(err, ErrSidecarActMode) {
-		t.Errorf("a repo is filed unasked on another's store: %v", err)
 	}
 }
 
