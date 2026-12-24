@@ -13,7 +13,7 @@ type ProgramImportRoomsSettings struct {
 	// How long a started enclave's room may take to answer its first call, and the pause between tries.
 	ReachTimeout  time.Duration
 	RetryInterval time.Duration
-	// How long one step of a setup or a restore may take beside the setup's own time.
+	// How long a restore may take beside ReachTimeout. A setup has the minutes its values name for all its steps.
 	StepTimeout time.Duration
 	// The most the sealed files of an import come to on the wire.
 	ConfigurationMaxByteCount int64

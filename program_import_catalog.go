@@ -87,7 +87,7 @@ func featuredSkillsOf(gate *ComputePolicyGate, category string) ([]ProgramFeatur
 }
 
 // What a person asked to change on a featured skill that its signed review fixes.
-var ErrProgramFeaturedChoice = errors.New("A featured skill keeps the name, harness, commit, repo access, values and items it was reviewed with. You can choose its model, size, network, idle stop and budget.")
+var ErrProgramFeaturedChoice = errors.New("A featured skill keeps the name, harness, commit, repo access, values and items it was reviewed with. You can choose its model, size, network, idle stop, setup time and budget.")
 
 // The signed review fixes what a featured skill runs and what it reads. The rest of its shape is the person's choice, as a
 // link import's is (§43.17's flags).

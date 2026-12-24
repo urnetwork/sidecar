@@ -376,6 +376,7 @@ message ImportFields {
   FeaturedRef featured = 18;
   repeated ImportLicence licences = 19;
   string update_of = 20;
+  uint32 setup_minutes = 21;
 }
 message ImportEnv {
   string name = 1;
