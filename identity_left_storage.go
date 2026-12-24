@@ -26,6 +26,8 @@ type SidecarKeptStorage struct {
 	NetworkId Id `json:"network_id"`
 	// When this device signed out.
 	KeptAtMs int64 `json:"kept_at_ms"`
+	// What its files take, counted without opening it. Zero where this device can't tell, as in a browser.
+	ByteCount int64 `json:"byte_count"`
 }
 
 // Removes the stores that sidecar's host keeps outside the instance's directory for networkId, once none is open, and nil
@@ -48,7 +50,11 @@ func (self *SidecarInstance) KeptStorage() []SidecarKeptStorage {
 	}
 	for _, left := range document.LeftStores {
 		if left.Kept && !document.recordsNetwork(left.NetworkId) {
-			kept = append(kept, SidecarKeptStorage{NetworkId: left.NetworkId, KeptAtMs: left.LeftAtMillis})
+			storage := SidecarKeptStorage{NetworkId: left.NetworkId, KeptAtMs: left.LeftAtMillis}
+			if backend, ok := self.backend.(sidecarEraseBackend); ok && !left.Elsewhere {
+				storage.ByteCount = backend.networkStoresByteCount(left.NetworkId)
+			}
+			kept = append(kept, storage)
 		}
 	}
 	return kept

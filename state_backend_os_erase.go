@@ -6,6 +6,9 @@
 package sidecar
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -44,4 +47,29 @@ func (self *osStoreBackend) removeNetworkDirectories(networkId Id, treeNames []s
 		}
 	}
 	return nil
+}
+
+// The sizes of networkId's stores' files, by their names alone. A link counts as itself and isn't followed.
+func (self *osStoreBackend) networkStoresByteCount(networkId Id) int64 {
+	name := networkId.String()
+	entries, err := os.ReadDir(filepath.Join(self.directory, storeTreeName))
+	if err != nil {
+		return 0
+	}
+	byteCount := int64(0)
+	for _, entry := range entries {
+		if entry.Name() != name && !strings.HasPrefix(entry.Name(), name+"-") {
+			continue
+		}
+		filepath.WalkDir(filepath.Join(self.directory, storeTreeName, entry.Name()), func(_ string, file fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if info, err := file.Info(); err == nil && !file.IsDir() {
+				byteCount += info.Size()
+			}
+			return nil
+		})
+	}
+	return byteCount
 }

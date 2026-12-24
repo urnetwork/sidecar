@@ -39,6 +39,8 @@ var ErrSidecarEraseOtherNetwork = errors.New("this device holds another network 
 type sidecarEraseBackend interface {
 	eraseNetworkDirectories(networkId Id, keepStores bool) error
 	eraseNetworkStores(networkId Id) error
+	// what the files of its stores take, those that can't be read left out
+	networkStoresByteCount(networkId Id) int64
 }
 
 // Erases everything this device keeps of its network, whose account is deleted: BeginNetworkErase, then

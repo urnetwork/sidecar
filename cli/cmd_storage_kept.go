@@ -87,7 +87,8 @@ func runUrStorageKept(ctx context.Context, cli *urCli, remove string) error {
 			return nil
 		}
 		for _, kept := range reply.Kept {
-			cli.printf("network %s: storage that couldn't be read, here since %s\n", kept.NetworkId, time.UnixMilli(kept.KeptAtMs).Format(time.DateOnly))
+			cli.printf("network %s: %s that couldn't be read, here since %s\n",
+				kept.NetworkId, urStorageSizeText(kept.ByteCount), time.UnixMilli(kept.KeptAtMs).Format(time.DateOnly))
 		}
 		cli.printf("Signing in to that network on this device finds it again. To delete it for good: ur storage kept delete <network_id>\n")
 		return nil

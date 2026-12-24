@@ -22,6 +22,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 )
 
@@ -117,7 +118,7 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 			testHookBarrier("identity.logout.remove.before", record.identity.SidecarId.String())
 			err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, record.identity.ClientId)
 			testHookBarrier("identity.logout.remove.after", record.identity.SidecarId.String())
-			if err != nil {
+			if err != nil && !sidecarClientGone(err) {
 				return Id{}, err
 			}
 		}
@@ -125,6 +126,13 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 	// from here on nothing of the network stays but storage the person left, unsaved work in its agents' folders gone too,
 	// whatever cuts this short
 	return *networkId, self.endNetwork(ctx, *networkId, storage.State == SidecarLogoutStorageUnknown)
+}
+
+// Whether err is api saying that the token's client is gone already: an earlier sign-out removed it and was cut short
+// before this device's mark, so the network still stands here and only the person's next sign-out ends it.
+func sidecarClientGone(err error) bool {
+	apiErr := &SidecarApiError{}
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized && apiErr.Code != SidecarApiCodeRestoreRequired
 }
 
 // Whether this sidecar's client may still be live at api: anything but a generation a confirmed rejection ended.

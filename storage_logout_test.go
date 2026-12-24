@@ -278,6 +278,62 @@ func (self *testNetworkEraseWorld) assertStoresAlone(t *testing.T, there bool) {
 	}
 }
 
+// A sign-out killed once api removed the client, before this device's mark: the yes wasn't kept, so the next start erases
+// nothing and asks again, and that sign-out ends though api knows the client's token no more. While api can't be reached,
+// a sign-out changes nothing.
+func TestASignOutKilledBeforeTheMarkIsAskedForAgain(t *testing.T) {
+	world := newTestNetworkEraseWorld(t)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	setTestLogoutStorage(t, &SidecarLogoutStorage{State: SidecarLogoutStorageOwn})
+	world.installAuthority(t, nil)
+	// the client is removed, and this device never hears the answer
+	world.api.removeRefusal = &testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"}
+	if err := world.sidecar.LogoutWith(t.Context(), testLogoutDeletes); err == nil || errors.Is(err, ErrSidecarErasePending) {
+		t.Fatalf("a sign-out api didn't answer: %v", err)
+	}
+	instance := world.reopen(t, nil)
+	world.assertOwn(t, true)
+	if len(instance.Networks()) != 1 || instance.networkErasePending(world.networkId) {
+		t.Fatalf("the next start has %v", instance.Networks())
+	}
+	if err := instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	again := newTestRunningSidecar(t, instance, &world.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	again.sidecarApi.setTransport(world.api)
+	awaitSidecarStatus(t, again, func(status SidecarStatus) bool { return status.State == SidecarStateOffline })
+	installTestRevocationAuthority(t, again, again.currentIdentity().SidecarId, nil)
+	if err := again.Logout(t.Context()); !errors.Is(err, ErrSidecarLogoutStorageOwn) {
+		t.Fatalf("a sign-out with no word on the storage: %v", err)
+	}
+	world.assertOwn(t, true)
+	world.api.removeRefusal = &testApiRefusal{status: http.StatusUnauthorized, code: "unauthorized"}
+	if err := again.LogoutWith(t.Context(), testLogoutDeletes); err != nil {
+		t.Fatal(err)
+	}
+	world.assertOwn(t, false)
+	if len(instance.Networks()) != 0 {
+		t.Errorf("signed out, and still in %v", instance.Networks())
+	}
+}
+
+// What the files of the network's two stores take.
+func (self *testNetworkEraseWorld) storesByteCount(t *testing.T) int64 {
+	t.Helper()
+	byteCount := int64(0)
+	for _, path := range self.own[1:3] {
+		info, err := os.Stat(filepath.Join(self.directory, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		byteCount += info.Size()
+	}
+	if byteCount == 0 {
+		t.Fatal("the stores are empty")
+	}
+	return byteCount
+}
+
 // Storage that can't be read stays through the sign-out, whole or cut short, and through every start after it, and
 // everything else goes. Its note names the network until this device is in it again.
 func TestASignOutLeavesStorageThatCantBeRead(t *testing.T) {
@@ -293,7 +349,7 @@ func TestASignOutLeavesStorageThatCantBeRead(t *testing.T) {
 		for range 2 {
 			instance := world.reopen(t, nil)
 			world.assertStoresAlone(t, true)
-			if kept := instance.KeptStorage(); len(instance.Networks()) != 0 || len(kept) != 1 || kept[0].NetworkId != world.networkId {
+			if kept := instance.KeptStorage(); len(instance.Networks()) != 0 || len(kept) != 1 || kept[0].NetworkId != world.networkId || kept[0].ByteCount != world.storesByteCount(t) {
 				t.Fatalf("%s: the next start has %v and keeps %+v", at, instance.Networks(), kept)
 			}
 		}
