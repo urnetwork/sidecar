@@ -48,6 +48,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -324,14 +325,17 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 	if err != nil {
 		return 0, err
 	}
-	if held && moved && self.final {
-		// with nothing left for the hold to keep, the frees end, and the repo may come back
-		left, err := EvsMovedRepoLeft(ctx, self.blobs, self.cluster, self.repoId)
+	if held && moved {
+		// with nothing left for the hold to keep but the forms, which the final pass has just deleted, the frees go on
+		// to their end, and the repo may come back
+		left, err := evsRepoLeft(ctx, self.blobs, self.cluster, self.repoId, func(info *sidecar.BlobInfo) bool {
+			return self.final || !strings.HasPrefix(info.Key, evsGkmFormPrefix(self.repoId))
+		})
 		if err != nil {
 			return 0, err
 		}
 		if !left {
-			return self.endFrees(ctx)
+			return self.endPass(ctx, moved)
 		}
 	}
 	if held {
@@ -352,18 +356,27 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 		}
 		return EvsShredStale, err
 	}
+	return self.endPass(ctx, moved)
+}
+
+// Steps 6 and 7, once step 5 has nothing more to delete: a first pass queues the final one, and the final one writes
+// the end.
+func (self *evsShredRun) endPass(ctx context.Context, moved bool) (EvsShredOutcome, error) {
 	if !self.final {
 		// step 6: the final pass, after the stragglers' bound
 		return EvsShredFirstPassDone, self.queue(ctx, true, self.clock.Now().Add(evsShredStragglerWait))
 	}
 	if moved {
-		// no step 7: moved stays the tombstone
-		return self.endFrees(ctx)
+		// no step 7: moved stays the tombstone, nothing of the repo is left, and it may arrive again
+		if ok, err := self.writeFrees(ctx, protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE); !ok {
+			return EvsShredStale, err
+		}
+		return EvsShredFreed, nil
 	}
 	// step 7
 	barrierKey := barrierRepoKey(self.repoId)
 	testHookBarrier(BarrierShredStepBefore, barrierKey)
-	_, err = transitionRepo(ctx, self.cluster, self.repos, self.repoId, self.settings.RepoTransitionRetryCount,
+	_, err := transitionRepo(ctx, self.cluster, self.repos, self.repoId, self.settings.RepoTransitionRetryCount,
 		evsP0Class(self.host.Budget, self.priceTable, self.cluster, sidecar.WriteP0KindShred), decideFinishShred(self.deletionId, self.clock.Now()))
 	testHookBarrier(BarrierShredStepAfter, barrierKey)
 	var refusal *EvsRepoRefusal
@@ -386,14 +399,6 @@ func (self *evsShredRun) writeFrees(ctx context.Context, frees protocol.EvsMoved
 		return false, nil
 	}
 	return err == nil, err
-}
-
-// The frees' end: nothing of the repo is left, and it may arrive again.
-func (self *evsShredRun) endFrees(ctx context.Context) (EvsShredOutcome, error) {
-	if ok, err := self.writeFrees(ctx, protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE); !ok {
-		return EvsShredStale, err
-	}
-	return EvsShredFreed, nil
 }
 
 // repo/ from the cluster, nil when it shows another deletion, which a stale job leaves alone.

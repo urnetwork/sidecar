@@ -712,6 +712,9 @@ func TestMoveBackUpUnderAHoldPlacedDuringTheRemoval(t *testing.T) {
 			run(false, EvsShredFirstPassDone)
 			waits()
 			hold()
+			// as the reconciler queues it again where the final pass was lost
+			run(false, EvsShredFirstPassDone)
+			waits()
 		} else {
 			run(false, EvsShredHeld)
 			if families := fixture.repoFamilies(repoId); !slices.Contains(families, "log") {

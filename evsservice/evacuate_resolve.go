@@ -79,7 +79,7 @@ type evacuateRepoState struct {
 	action evacuateRepoAction
 	// a hold covers the repo, or may: nothing of it is deleted
 	held bool
-	// a hold keeps a repo whose removal has begun: a head may be gone whose versions committed
+	// a hold keeps a repo whose removal has begun or may have: a head may be gone whose versions committed
 	removing bool
 	// for evacuateRepoWait: why, and whether a hold alone is what it waits for
 	why      string
@@ -190,7 +190,8 @@ func (self *evacuateRun) repoState(repoId sidecar.Id) (*evacuateRepoState, error
 			// placed after the frees: nothing tells what of the records committed, and the hold keeps what stands
 			return &evacuateRepoState{action: evacuateRepoWait, held: true, why: "moved repo held", holdOnly: true}, nil
 		case held:
-			return &evacuateRepoState{action: evacuateRepoMove, held: true, removing: frees == protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN}, nil
+			// begun may be younger than this read of repo/, so a head that is gone counts as removed either way
+			return &evacuateRepoState{action: evacuateRepoMove, held: true, removing: true}, nil
 		case frees == protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED:
 			return &evacuateRepoState{action: evacuateRepoWait, why: "moved repo not freed yet"}, nil
 		}

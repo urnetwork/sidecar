@@ -554,6 +554,7 @@ func TestEvacuationUnderAHoldKeepsWhatARemovalHadBegunOn(t *testing.T) {
 	}{
 		{name: "moved", state: protocol.EvsRepoState_EVS_REPO_MOVED},
 		{name: "moved, frees begun", state: protocol.EvsRepoState_EVS_REPO_MOVED, frees: protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN},
+		{name: "moved, head gone, frees not read as begun yet", state: protocol.EvsRepoState_EVS_REPO_MOVED, headGone: true, waits: true},
 		{name: "moved, head gone", state: protocol.EvsRepoState_EVS_REPO_MOVED, frees: protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN, headGone: true, waits: true},
 		{name: "moved, frees done", state: protocol.EvsRepoState_EVS_REPO_MOVED, frees: protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE, headGone: true, waits: true},
 		{name: "shredding, head gone", state: protocol.EvsRepoState_EVS_REPO_SHREDDING, headGone: true, waits: true},
