@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension
 
 // The messages a person is writing on this device (DESIGN-UI.md B1 and B12; §18.5's mail status, AN-74): kept across
 // the app's close, in the mail component's sealed directory and nowhere else.
@@ -86,6 +86,8 @@ type MailDraft struct {
 	// As MailSendArgs has them.
 	InReplyTo  string   `json:"in_reply_to,omitempty"`
 	References []string `json:"references,omitempty"`
+	// The subject of the message it answers (MailSendArgs.ReplySubject).
+	ReplySubject string `json:"reply_subject,omitempty"`
 	// The files it goes out with, each attached on this device (AttachDraftFile).
 	Files []*MailDraftFile `json:"files,omitempty"`
 	// The names of the files that were chosen for it and were not attached yet as it was last kept. None of them goes out,

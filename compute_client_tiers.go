@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // A person's compute actions. All use the selected network's current
 // device session and the same bounded transport as its balance.

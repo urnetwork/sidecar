@@ -166,12 +166,13 @@ func TestDecisionVersion3ChannelAutoOnly(t *testing.T) {
 }
 
 // A reader that predates a decision version refuses it whole: before version 2, a selection's decision; before version
-// 3, channel 4's.
+// 3, channel 4's; before version 5, a computer's own unlock's.
 func TestDecisionVersionsRefusedByOldReader(t *testing.T) {
 	request := testComputeCalendarRequest(t)
 	selected := testRecordDecisionBody(request, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE)
 	selected.Version, selected.Selected = approvalDecisionVersionSelected, []uint32{0}
 	automatic := testComputeAutoDecision(request)
+	unlocked := testRecordDecisionBody(request, ApprovalChannelUnlock)
 	for name, c := range map[string]struct {
 		decision *protocol.ApprovalDecision
 		known    []uint32
@@ -179,6 +180,7 @@ func TestDecisionVersionsRefusedByOldReader(t *testing.T) {
 		"version 2 before it":        {decision: selected, known: []uint32{1}},
 		"version 3 before version 2": {decision: automatic, known: []uint32{1}},
 		"version 3 before it":        {decision: automatic, known: []uint32{1, 2}},
+		"version 5 before it":        {decision: unlocked, known: []uint32{1, 2, 3, 4}},
 	} {
 		signed := testRecordSignDecision(t, c.decision)
 		if _, err := ParseSignedApprovalDecision(signed); err != nil {
@@ -188,7 +190,7 @@ func TestDecisionVersionsRefusedByOldReader(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for _, version := range []uint32{0, 5} {
+	for _, version := range []uint32{0, 6} {
 		decision := proto.Clone(selected).(*protocol.ApprovalDecision)
 		decision.Version = version
 		if _, err := ParseSignedApprovalDecision(testRecordSignDecision(t, decision)); !errors.Is(err, ErrApprovalVersionUnknown) {

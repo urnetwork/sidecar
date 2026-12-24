@@ -587,6 +587,10 @@ type ProgramShareBody struct {
 	Description   string                 `protobuf:"bytes,10,opt,name=description,proto3" json:"description,omitempty"`
 	CreatedMillis int64                  `protobuf:"varint,11,opt,name=created_millis,json=createdMillis,proto3" json:"created_millis,omitempty"`
 	RevokedMillis int64                  `protobuf:"varint,12,opt,name=revoked_millis,json=revokedMillis,proto3" json:"revoked_millis,omitempty"`
+	// Who signs in to the graph and the file, in the approval's own numbers: 1 any URnetwork account, 2 the network's
+	// members. Missing or any other value reads as 2. A share is as wide as 1 only while every version in its line says 1
+	// and the first was written under an approval, so nothing widens a share once it is written.
+	Audience      uint32 `protobuf:"varint,13,opt,name=audience,proto3" json:"audience,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -701,6 +705,13 @@ func (x *ProgramShareBody) GetCreatedMillis() int64 {
 func (x *ProgramShareBody) GetRevokedMillis() int64 {
 	if x != nil {
 		return x.RevokedMillis
+	}
+	return 0
+}
+
+func (x *ProgramShareBody) GetAudience() uint32 {
+	if x != nil {
+		return x.Audience
 	}
 	return 0
 }
@@ -861,7 +872,7 @@ const file_protocol_program_proto_rawDesc = "" +
 	"\vlast_run_id\x18\r \x01(\fR\tlastRunId\x12!\n" +
 	"\flast_outcome\x18\x0e \x01(\tR\vlastOutcome\x12(\n" +
 	"\x10last_time_millis\x18\x0f \x01(\x03R\x0elastTimeMillis\x12.\n" +
-	"\x13narrowed_scope_json\x18\x10 \x01(\fR\x11narrowedScopeJson\"\x88\x03\n" +
+	"\x13narrowed_scope_json\x18\x10 \x01(\fR\x11narrowedScopeJson\"\xa4\x03\n" +
 	"\x10ProgramShareBody\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\fR\ashareId\x12\x1d\n" +
 	"\n" +
@@ -877,7 +888,8 @@ const file_protocol_program_proto_rawDesc = "" +
 	"\vdescription\x18\n" +
 	" \x01(\tR\vdescription\x12%\n" +
 	"\x0ecreated_millis\x18\v \x01(\x03R\rcreatedMillis\x12%\n" +
-	"\x0erevoked_millis\x18\f \x01(\x03R\rrevokedMillis\"\xc6\x01\n" +
+	"\x0erevoked_millis\x18\f \x01(\x03R\rrevokedMillis\x12\x1a\n" +
+	"\baudience\x18\r \x01(\rR\baudience\"\xc6\x01\n" +
 	"\x12DeviceActionFields\x12\x12\n" +
 	"\x04tool\x18\x01 \x01(\tR\x04tool\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x14\n" +

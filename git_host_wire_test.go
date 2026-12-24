@@ -73,6 +73,35 @@ func TestGitHostRefsRefusals(t *testing.T) {
 	}
 }
 
+// What a host says it can do by version 2 is held to its bytes, packets of nothing among them: a host that never ends it
+// is refused, and nothing is asked of it.
+func TestGitHostUploadRefsBounds(t *testing.T) {
+	settings := DefaultGitHostSettings()
+	settings.CapabilityByteCount = 1000
+	opening := testGitHostPacket(gitHostVersion2)
+	for name, endless := range map[string]string{"packets of nothing": "0004", "lines": testGitHostPacket("fetch=shallow\n")} {
+		sent, asked := &io.LimitedReader{R: testGitHostEndless(endless), N: 1 << 20}, &bytes.Buffer{}
+		listed, err := newGitHostPacketReader(io.MultiReader(strings.NewReader(opening), sent), settings).uploadRefs(asked)
+		if listed != nil || !errors.Is(err, ErrGitHostProtocol) || asked.Len() != 0 {
+			t.Errorf("%s without end: %v, asked %q", name, err, asked)
+		}
+	}
+	short := opening + testGitHostPacket("fetch=shallow\n") + "0000" + testGitHostPacket(strings.Repeat("1", 40)+" refs/heads/main\n") + "0000"
+	if listed, err := newGitHostPacketReader(strings.NewReader(short), settings).uploadRefs(io.Discard); err != nil || !listed.v2 || len(listed.Refs) != 1 {
+		t.Errorf("a host that ends it: %+v, %v", listed, err)
+	}
+}
+
+// Text said over and over.
+type testGitHostEndless string
+
+func (self testGitHostEndless) Read(p []byte) (int, error) {
+	if len(p) < len(self) {
+		return 0, io.ErrShortBuffer
+	}
+	return copy(p, strings.Repeat(string(self), len(p)/len(self))), nil
+}
+
 // An answer to a push proves what it says of every ref, or nothing.
 func TestGitHostReadReport(t *testing.T) {
 	push := &GitHostPush{Updates: []GitHostRefUpdate{{Ref: "refs/tags/v1"}, {Ref: "refs/tags/v2"}}}

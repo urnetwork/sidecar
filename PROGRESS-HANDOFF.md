@@ -44,7 +44,7 @@ Items 1 to 7 don't need programs. They work for any agent in the Harness, and th
 
 - The Harness measures busy. A program never reports it.
 - Only the plan of the agent each run starts with fills the program's bar. Other agents' plans show on their own cards.
-- Only the busy dot moves. An indefinite bar never animates.
+- Only the busy dot and, since 2026-12-23, the Bot and Burner tab icons ([DESIGN-ICON.md](DESIGN-ICON.md)) move. An indefinite bar never animates.
 - No bare percentages. A plan is steps, counts or items.
 - Plan text is plain text, with no links or formatting. Text from an agent that read untrusted input reaches other agents only as a short stub (DESIGN-COMPUTE.md §20.6).
 - The sdk sends numbers, and the apps write the words in each language.

@@ -127,6 +127,9 @@ func (self *EvsGitReceiver) preReceive(ctx context.Context, session *EvsGitRecei
 		fmt.Fprintf(stderr, "ur: "+format+"\n", values...)
 		return 1
 	}
+	if _, err := session.runsTainted(); err != nil {
+		return refuse("%v", err)
+	}
 	env, err := self.mount.quarantineEnvironment(header)
 	if err != nil {
 		return refuse("%v", err)
@@ -271,8 +274,9 @@ type evsGitReceiveCommand struct {
 	lines  []string
 	// True once this command durably joined the Community queue, before its remote outcome is known.
 	queued bool
-	// WriteAtTip's alone: the writing run's tainted bit and its agent, which the push's sealed provenance carries
-	// (EvsLocalPublishArgs.RunTainted, AgentId). A git client's push is bound to no run and names neither.
+	// The writing run's tainted bit and its agent, which the push's sealed provenance carries
+	// (EvsLocalPublishArgs.RunTainted, AgentId): WriteAtTip's. A git client's push names no agent, and the bit is that of
+	// the runs the daemon found above the client (EvsGitReceiveSession.runs).
 	runTainted bool
 	agentId    *Id
 }
@@ -322,13 +326,17 @@ func (self *EvsGitReceiver) procReceive(ctx context.Context, session *EvsGitRece
 	if err != nil {
 		return fail("proc-receive's commands: %v", err)
 	}
+	runTainted, err := session.runsTainted()
+	if err != nil {
+		return fail("%v", err)
+	}
 	commands := []*evsGitReceiveCommand{}
 	for _, line := range lines {
 		fields := strings.Fields(string(line))
 		if len(fields) != 3 {
 			return fail("proc-receive read a command it cannot parse")
 		}
-		command := &evsGitReceiveCommand{gitRef: fields[2]}
+		command := &evsGitReceiveCommand{gitRef: fields[2], runTainted: runTainted}
 		for i, text := range fields[:2] {
 			if text == evsGitZeroOidText {
 				continue
@@ -536,6 +544,7 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		journal.Source = source
 		journal.RefName = refName
 		update = journal.add(command.old, command.new, EvsJournalReceived, EvsJournalKindReceive, self.clock.Now())
+		update.Tainted = command.runTainted
 		*record = *ref
 		err = self.reserveGit(ctx, refId, journal, update, command, online)
 		if errors.Is(err, errEvsQueueEnqueued) {
@@ -882,6 +891,7 @@ func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName 
 		journal.Source = source
 		journal.RefName = refName
 		update := journal.add(command.old, command.new, EvsJournalReceived, EvsJournalKindReceive, self.clock.Now())
+		update.Tainted = command.runTainted
 		if err := self.reserveGit(ctx, refId, journal, update, command, nil); err != nil {
 			return err
 		}
@@ -1272,7 +1282,10 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 			self.queue(refId, self.settings.QueueInterval)
 			return nil
 		}
-		if first != nil {
+		if first == nil {
+			// one push takes all of them, and is untrusted where one is
+			tainted = journal.tainted()
+		} else {
 			if !journal.queued(local) || journal.Conflict != nil {
 				return ErrEvsJournalInvalid
 			}
@@ -1740,7 +1753,8 @@ func (self *EvsGitReceiver) Start(ctx context.Context) error {
 		if local == nil || evsOidEqual(local, record.Tip) {
 			continue
 		}
-		if err := self.engine.queueConflict(ctx, &evsGitSettled{conflictRef: branch, conflictCommit: local}); err != nil {
+		// whose updates the branch took went with the crash, so it reads untrusted
+		if err := self.engine.queueConflict(ctx, &evsGitSettled{conflictRef: branch, conflictCommit: local, conflictTainted: true}); err != nil {
 			return err
 		}
 	}

@@ -294,7 +294,7 @@ func newTestMemoryUnderVersions(t *testing.T, looseCount int) (*testMemberConfig
 			return storage.store.readFileAt(ctx, storage.place, harnessMemoryPath)
 		},
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
+			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, nil, change, nil)
 		},
 	}, old
 }
@@ -393,6 +393,8 @@ func TestHarnessMemoryNoteWaitsForUnreadVersions(t *testing.T) {
 func TestHarnessMemoryNoteReadsOnWithinItsTime(t *testing.T) {
 	world, store, old := newTestMemoryUnderVersions(t, 3000)
 	settings := DefaultHarnessSettings()
+	// what is read within the time is counted here, not how fast this machine reads it
+	settings.MemoryReadTime = time.Hour
 	note := newTestMemoryNote("use the sample file")
 	if err := store.append(t.Context(), world.vaultId, []HarnessMemoryEntry{note}, settings); err != nil {
 		t.Fatal(err)

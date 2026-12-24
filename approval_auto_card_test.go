@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -78,5 +79,50 @@ func TestSafetyAskCardOnTheApprovalCard(t *testing.T) {
 	request.Action.Action.Auto = nil
 	if card := SafetyAskCardOf(request, 0, true); card != nil {
 		t.Fatalf("a request without field 70's card %+v", card)
+	}
+}
+
+// What the check's card says reaches the page by id: that it left the request to the person, each rule and, on the
+// device that runs the run, the reason, each a warning whose English the text holds. No rule and no reason is without a
+// note of its own, one this build does not name included, and the page is worded with them.
+func TestSafetyAskCardNotes(t *testing.T) {
+	for rule := uint32(1); rule <= uint32(SafetyRuleUntrustedTarget); rule += 1 {
+		if safetyRuleNotes[rule] == "" {
+			t.Errorf("rule %d has no note", rule)
+		}
+	}
+	for reason := SafetyReasonInjection; reason <= SafetyReasonNotAcknowledged; reason += 1 {
+		if safetyReasonNotes[uint32(reason)] == "" {
+			t.Errorf("reason %s has no note", reason)
+		}
+	}
+
+	_, _, request := testSafetyFetchRequest(t, "docs.example")
+	request.Action.Action.Auto.Rules = []uint32{uint32(SafetyRuleSecret), uint32(SafetyRuleHiddenText), 99}
+	ids := func(reason SafetyReason, running bool) []string {
+		render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, AutoReason: uint32(reason), RunningDevice: running})
+		page, text, said := render.Page(), render.Text(), []string{}
+		for _, note := range page.Warnings {
+			if !strings.Contains(text, note.Text) {
+				t.Errorf("the text lacks %q", note.Text)
+			}
+			if strings.HasPrefix(note.Id, "check_") {
+				said = append(said, note.Id)
+			}
+		}
+		if !page.Worded(nil) {
+			t.Errorf("a page with the notes %v is not worded", said)
+		}
+		return said
+	}
+	rules := []string{ApprovalNoteCheckAsks, ApprovalNoteCheckSecret, ApprovalNoteCheckHidden, ApprovalNoteCheckOther}
+	if said := ids(SafetyReasonNotAcknowledged, false); !slices.Equal(said, rules) {
+		t.Errorf("on another device %v", said)
+	}
+	if said := ids(SafetyReasonNotAcknowledged, true); !slices.Equal(said, append(slices.Clone(rules), ApprovalNoteCheckNotAcknowledged)) {
+		t.Errorf("on the running device %v", said)
+	}
+	if said := ids(SafetyReasonHiddenText, true); !slices.Equal(said, rules) {
+		t.Errorf("a reason that says what a rule says %v", said)
 	}
 }

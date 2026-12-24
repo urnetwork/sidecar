@@ -91,7 +91,7 @@ Each milestone's exit adds its TIER tests passing.
 
 ## What waits, and on whom
 
-- **Counsel** reads Apple's guideline 3.1.3(b) and Play's virtual-currency rule before the store products are submitted (§19.2). If either bars web credits from being spent in a store build, the store builds sell the tiers alone (§48.7).
+- **Counsel** reads Apple's guideline 3.1.3(b) and Play's virtual-currency rule alongside, and the store products don't wait for it (§19.2; [owner decision 1196](DESIGN.md#od-1196)). If either bars web credits from being spent in a store build, the store builds sell the tiers alone (§48.7).
 - **Two measurements before launch,** neither blocking a build:
   - Pro's monthly cost for each subscriber, a note for the owner (Q-TIER-12);
   - the storage cost per GB stored against $0.05 (Q-TIER-20).

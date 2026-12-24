@@ -40,7 +40,9 @@ func TestMemberReplicaReadsTheEnrolledNetworksEncryptedHeadAfterRestart(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	provisioned, err := engines.Bootstrap(ctx, &enginenet.BootstrapArgs{Sidecar: running, Gkm: keys, OwnerMemberId: sidecar.NewId()}, nil)
+	memberId := sidecar.NewId()
+	engines.Api().SetPersonalOwner(networkId, memberId)
+	provisioned, err := engines.Bootstrap(ctx, &enginenet.BootstrapArgs{Sidecar: running, Gkm: keys, OwnerMemberId: memberId}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +100,9 @@ func TestMemberReplicaReadsTheEnrolledNetworksEncryptedHeadAfterRestart(t *testi
 		return replica
 	}
 	first := open(running)
+	// The replica makes the member's vault, and a search shows a file's name only at the policy it was read at. Read the
+	// file once the network's log rests.
+	(&testMemberVaultWorld{t: t, ctx: ctx, net: net, engines: engines, networkId: networkId, memberId: memberId}).awaitVault(running)
 	fileRequest := &sidecar.SearchRequest{Text: "orchard", Repos: []sidecar.Id{fileRepo}}
 	if _, err := first.Evs().Repo(fileRepo).ReadHead(ctx, &sidecar.EvsReadArgs{Path: path}, io.Discard); err != nil {
 		t.Fatal(err)

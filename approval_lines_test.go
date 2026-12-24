@@ -15,6 +15,7 @@ import (
 	"go/token"
 	"maps"
 	"math"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -55,6 +56,44 @@ func testApprovalConstants(t *testing.T, fileName string, prefix string) map[str
 	return values
 }
 
+// The constants of approval lines and words that the package's approval files use beside where they stand declared and
+// beside the lists of what is worded.
+func testApprovalConstantsUsed(t *testing.T) map[string]bool {
+	t.Helper()
+	names, err := filepath.Glob("approval_*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := map[string]bool{}
+	for _, name := range names {
+		if strings.HasSuffix(name, "_test.go") || name == "approval_worded.go" {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch node := node.(type) {
+			case *ast.ValueSpec:
+				for _, value := range node.Values {
+					ast.Inspect(value, func(inner ast.Node) bool {
+						if ident, ok := inner.(*ast.Ident); ok {
+							used[ident.Name] = true
+						}
+						return true
+					})
+				}
+				return false
+			case *ast.Ident:
+				used[node.Name] = true
+			}
+			return true
+		})
+	}
+	return used
+}
+
 // The fields a request of kind may show, its nested messages' with them: what its row lets an action and its request
 // set, past what every action carries.
 func testApprovalLineFields(row *CanonicalActionKindFields) []protoreflect.FieldDescriptor {
@@ -81,10 +120,21 @@ func testApprovalLineFields(row *CanonicalActionKindFields) []protoreflect.Field
 			add(action.ByNumber(number))
 		}
 	}
+	if row.Kind == SidecarActionTaintedSend {
+		// its other shape, a task for a harness's session (approvalComputeSendShape)
+		add(action.ByNumber(canonicalActionFieldDeviceAction))
+	}
 	// what the kind's sealed detail may hold
 	detail := (&protocol.CanonicalActionDetail5{}).ProtoReflect().Descriptor().Fields()
-	for _, name := range map[SidecarActionKind][]protoreflect.Name{SidecarActionComputeBudgetRaise: {"grant_id"}}[row.Kind] {
+	for _, name := range map[SidecarActionKind][]protoreflect.Name{SidecarActionComputeBudgetRaise: {"grant_id"},
+		SidecarActionEnclaveCreate: {"name", "role", "harness", "import"}}[row.Kind] {
 		add(detail.ByName(name))
+	}
+	if slices.Contains([]SidecarActionKind{SidecarActionForward, SidecarActionAccessRequest}, row.Kind) {
+		older := (&protocol.CanonicalActionDetail{}).ProtoReflect().Descriptor().Fields()
+		for i := range older.Len() {
+			add(older.Get(i))
+		}
 	}
 	request := (&protocol.ApprovalRequest{}).ProtoReflect().Descriptor().Fields()
 	for _, number := range append(slices.Clone(row.Request), approvalRequestFieldUses) {
@@ -108,16 +158,26 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 		ids = append(ids, id)
 	}
 	words := []string{}
-	for _, id := range testApprovalConstants(t, "approval_lines.go", "ApprovalWord") {
+	// the sdk alone says these two, on a calendar write's cards
+	used, usedWords, declared := map[string]bool{}, map[string]bool{ApprovalWordNobody: true, ApprovalWordNotRead: true}, map[string]bool{}
+	named := testApprovalConstantsUsed(t)
+	for name, id := range testApprovalConstants(t, "approval_lines.go", "ApprovalWord") {
 		words = append(words, id)
+		usedWords[id] = usedWords[id] || named["ApprovalWord"+name]
 	}
-	used, usedWords, declared := map[string]bool{}, map[string]bool{ApprovalWordYes: true, ApprovalWordNo: true, ApprovalWordNoEnd: true}, map[string]bool{}
+	for name, id := range lineIds {
+		used[id] = named["ApprovalLine"+name]
+	}
 	for _, row := range canonicalActionKindRows {
+		// owner decision 1161: no kind a request may have is without its lines
+		if !slices.Contains(approvalLineKinds, row.Kind) {
+			t.Errorf("%s is not finished", approvalKindName(row.Kind))
+		}
 		for _, field := range testApprovalLineFields(row) {
 			key := string(field.ContainingMessage().Name()) + "." + string(field.Name())
 			declared[key], declared[approvalKindName(row.Kind)+":"+key] = true, true
 			form, ok := approvalLineFormOf(row.Kind, field)
-			if slices.Contains(approvalLineKinds, row.Kind) && !ok {
+			if !ok {
 				t.Errorf("%s: %s has no form", approvalKindName(row.Kind), key)
 			}
 			if ok && !form.support && form.said != (form.id == "") || form.id != "" && !slices.Contains(ids, form.id) {
@@ -156,7 +216,9 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 	}
 	for _, id := range lineIds {
 		// the page's own lines are of no field
-		if !used[id] && !slices.Contains([]string{ApprovalLineAgentReason, ApprovalLinePreview, ApprovalLineAnswerBy, ApprovalLineRunId, ApprovalLineAgentId}, id) {
+		if !used[id] && !slices.Contains([]string{ApprovalLineAgentReason, ApprovalLinePreview, ApprovalLineAnswerBy, ApprovalLineRunId, ApprovalLineAgentId,
+			ApprovalLineSubject, ApprovalLineConversation, ApprovalLineFiles, ApprovalLineFileNames, ApprovalLineFilesUnnamed,
+			ApprovalLineAnswersTo, ApprovalLineUnshown}, id) {
 			t.Errorf("no field stands under %s", id)
 		}
 	}
@@ -171,13 +233,22 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 func testApprovalLineRenders(t *testing.T) map[string]*ApprovalRender {
 	t.Helper()
 	renders := map[string]*ApprovalRender{}
-	for name, action := range testBuildableActions() {
+	actions := testBuildableActions()
+	actions["access_request"] = testRecordAccessRequestAction()
+	for name, action := range actions {
 		var detail *protocol.CanonicalActionDetail
-		if name == "bridge_forward" {
+		switch name {
+		case "bridge_forward":
 			detail = testForwardDetail()
+		case "access_request":
+			detail = testRecordAccessRequestDetail()
 		}
-		stored := buildTestAction(t, action)
-		requested := testRecordRequest(t, stored.Bytes)
+		// an access request is the server's to build
+		stored := testRecordStored(t, action)
+		if name != "access_request" {
+			stored = buildTestAction(t, action).Bytes
+		}
+		requested := testRecordRequest(t, stored)
 		if name == "socket_listen" {
 			requested.SocketName = "tls/443/blog"
 		}
@@ -189,13 +260,16 @@ func testApprovalLineRenders(t *testing.T) map[string]*ApprovalRender {
 	}
 	forms := testApprovalPageForms(t)
 	forms["attached_task"] = testApprovalAttachedTask(t)
+	maps.Copy(forms, testApprovalProgramForms(t))
+	disclosures := testComputeDisclosures()
+	disclosures["inference:other"] = "Other keeps what it is sent for 30 days."
 	for name, stored := range forms {
 		request := testDeviceActionRequest(t, stored)
 		detail, err := testComputeDetailOpener{}.OpenActionDetail5(request.Action)
 		if err != nil {
 			t.Fatal(err)
 		}
-		renders[name] = RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: testComputeDisclosures()})
+		renders[name] = RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: disclosures})
 	}
 	return renders
 }
@@ -220,7 +294,7 @@ func testApprovalLineText(line *ApprovalLine) string {
 		switch value.Kind {
 		case ApprovalValueWord:
 			text += value.Id
-		case ApprovalValueCount, ApprovalValueTime, ApprovalValueAmount:
+		case ApprovalValueCount, ApprovalValueTime, ApprovalValueAmount, ApprovalValueSize:
 			text += strconv.FormatInt(value.Number, 10) + value.Text
 		default:
 			text += value.Text
@@ -247,7 +321,7 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 		}
 		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions)
 		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
-			SidecarActionGitRepositoryUse, SidecarActionGitPush}, render.Kind)
+			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if field.Name == "uses" || field.Name == "url.host" || strings.HasPrefix(field.Name, "calendar_") || device && slices.Contains([]string{"device_action.title", "device_action.target"}, field.Name) ||
 				device && strings.HasPrefix(field.Name, "device_action.lines[") {
@@ -282,7 +356,7 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 		}
 	}
 	for _, row := range canonicalActionKindRows {
-		if !kinds[row.Kind] && row.Kind != SidecarActionAccessRequest {
+		if !kinds[row.Kind] {
 			t.Errorf("no lines of %s", approvalKindName(row.Kind))
 		}
 	}
@@ -306,12 +380,24 @@ func testApprovalLinesOf(t *testing.T, stored *StoredCanonicalAction) []string {
 	return lines
 }
 
+// The mail_send action of testBuildableActions with the preview its daemon makes of args.
+func testApprovalMailPreview(args *MailSendArgs) *protocol.CanonicalAction {
+	return testApprovalMailParts(mailSendPreviewOf(args))
+}
+
+func testApprovalMailParts(parts *mailSendPreviewParts) *protocol.CanonicalAction {
+	action := testBuildableActions()["mail_send"]
+	action.Preview = parts.preview(DefaultMailSendSettings().PreviewMaxByteCount)
+	return action
+}
+
 // Mail's five kinds as an app draws them: who it goes to and from, what an address or an allowance is, an allowance
 // without an end saying so, and hashes for support alone.
 func TestApprovalLinesMail(t *testing.T) {
 	actions := testBuildableActions()
 	endless := testBuildableActions()["mail_tls_unauthenticated"]
 	endless.ExpiresMillis = 0
+	many := slices.Repeat([]*MailDraftFile{{Name: strings.Repeat("n", 316) + ".pdf", ByteCount: 1}}, 4)
 	for name, each := range map[string]struct {
 		action *protocol.CanonicalAction
 		want   []string
@@ -319,6 +405,25 @@ func TestApprovalLinesMail(t *testing.T) {
 		"mail_send": {actions["mail_send"], []string{"to | content alice@example.com | content bob@example.net",
 			"content_hash support | code " + strings.Repeat("42", 32), "from | content ops",
 			"preview outside | content the quarterly numbers, as attached"}},
+		// a mail's own preview is lines of the act, in the person's language
+		"mail_send in parts": {testApprovalMailPreview(&MailSendArgs{
+			Subject: "Re: Lease", InReplyTo: "2@x.example", ReplySubject: "Lease", Text: "Hi Lee,\n\nboth attached\u202e",
+			Files: []*MailDraftFile{{Name: "lease.pdf", ByteCount: 4000}, {Name: "plan.pdf", ByteCount: 96}},
+		}), []string{"to | content alice@example.com | content bob@example.net",
+			"content_hash support | code " + strings.Repeat("42", 32), "from | content ops", "subject outside | content Re: Lease",
+			"conversation outside | content Lease", "files | count 2 | size 4096", "file_names outside | content lease.pdf, plan.pdf",
+			"content outside | content Hi Lee,\n\nboth attached\\u{202e}"}},
+		"mail_send with more files than can be named": {testApprovalMailPreview(&MailSendArgs{Subject: "Hi", Files: many}),
+			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
+				"from | content ops", "subject outside | content Hi", "files | count 4 | size 4", "file_names outside | content " + many[0].Name,
+				"files_unnamed | count 3"}},
+		"mail_send of a mail program": {testApprovalMailParts(&mailSendPreviewParts{subject: "Hi", answersTo: "bo@y.example", textUnshown: true, text: "Hi"}),
+			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
+				"from | content ops", "subject outside | content Hi", "answers_to outside | content bo@y.example", "unshown | word other_text",
+				"content outside | content Hi"}},
+		"mail_send of words alone": {testApprovalMailPreview(&MailSendArgs{Subject: "Hi", Text: "Files: 1, 2 bytes: a.pdf"}),
+			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
+				"from | content ops", "subject outside | content Hi", "content outside | content Files: 1, 2 bytes: a.pdf"}},
 		"alias_create": {actions["alias_create"], []string{"address | content billing", "group | content finance"}},
 		"alias_delete": {actions["alias_delete"], []string{"repository_id support | code " + strings.Repeat("41", 16),
 			"path support | content addr/billing", "version support | count 4", "address | content billing"}},
@@ -361,7 +466,8 @@ func TestApprovalPageSubject(t *testing.T) {
 	for name, want := range map[string]string{
 		"dns_set": "www", "dns_delete": "old", "alias_create": "billing", "alias_delete": "billing", "mail_send": "alice@example.com, bob@example.net",
 		"mail_tls_unauthenticated": "mail.example", "mail_unsubscribe": "list.example", "agent_config_write": "CLAUDE.md",
-		"restore": "scripts/deploy.sh", "tls_publish": "blog.example",
+		"restore": "scripts/deploy.sh", "tls_publish": "blog.example", "program_share": "Morning digest",
+		"program_schedule": "Morning digest", "threads_finish": "app",
 		"git_repository_use_first": "code.example/acme/app", "git_push_replaces": "git.own.example:2222/srv/team/app", "bridge_expose": "", "egress_change": "", "v5_26_service_write": "Notes",
 	} {
 		render := renders[name]
@@ -445,7 +551,7 @@ func TestApprovalLinesOutward(t *testing.T) {
 		"v5_23_fetch_unlisted_url": {"host | content xn--bcher-kva.example", "url | content https://xn--bcher-kva.example/a?b=1", "why | content web_fetch",
 			"(auto.basis) support | code 1 (taint)"},
 		"two files": {hash("two files"), "device | device " + Id(testComputeId(0x56)).String(), "tool | content agent_send", "to | content planner",
-			"(send.target_agent_id) support | code " + id(0x61), "member | member " + id(0x62),
+			"(send.target_agent_id) support | code " + id(0x61), "member | member " + Id(testComputeId(0x62)).String(),
 			"content outside | content Subject: the build\nIt passed; see the plan.", "repository_id 1 support | code " + id(0x53),
 			"file 1 | content notes/plan.md", "version 1 support | count 7", "repository_id 2 support | code " + id(0x54), "file 2 | content notes/next.md",
 			"version 2 support | count 1", "why | content mail", "(auto.basis) support | code 1 (taint)", "(auto.rules) support | code 1 | code 9"},
@@ -731,7 +837,7 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: git["git_repository_use_scheduled"], want: []string{ApprovalNoteDoesGitRun}},
 		{action: kind(SidecarActionGitRepositoryUse, nil), want: []string{ApprovalNoteDoesGitUse}},
 		{action: git["git_push_replaces"], want: []string{ApprovalNoteDoesReplaceCommits, ApprovalNoteDoesHostRuns}},
-		{action: git["git_push_again"], want: []string{ApprovalNoteDoesPush, ApprovalNoteDoesPushAgain}},
+		{action: git["git_push_again"], want: []string{ApprovalNoteDoesPush, ApprovalNoteDoesHostRuns, ApprovalNoteDoesPushAgain}},
 		{action: git["git_push_tags"], want: []string{ApprovalNoteDoesDeleteRef, ApprovalNoteDoesMoveTag}},
 		{action: kind(SidecarActionGitPush, nil), want: []string{ApprovalNoteDoesPush}},
 	} {
@@ -772,6 +878,11 @@ var testApprovalSupportTexts = map[string]string{
 	"program_share:DeviceActionFields.target":    "the program",
 	"program_schedule:DeviceActionFields.target": "the program",
 	"threads_finish:DeviceActionFields.target":   "each step",
+	"SupportFields.product":                      "the request's name",
+	"ImportFields.commit":                        "where it is from, and the version asked for",
+	"ImportFields.update_of":                     "where it is from",
+	"BundleCodeCount.component":                  "how many events, from when to when",
+	"BundleCodeCount.code":                       "how many events, from when to when",
 }
 
 // No text a person needs to decide stands for support alone, over every field of every kind and every line a body gives:
@@ -804,7 +915,7 @@ func TestApprovalLinesForSupport(t *testing.T) {
 		for _, line := range render.Page().Lines {
 			for _, value := range line.Values {
 				if line.Support && value.Kind == ApprovalValueCode && !number.MatchString(value.Text) && line.Name != "task.route_review" &&
-					!strings.HasPrefix(line.Name, "auto.") {
+					!strings.HasPrefix(line.Name, "auto.") && !strings.HasSuffix(line.Name, ".disclosure") {
 					t.Errorf("%s: %s says %q to support alone", name, line.Name, value.Text)
 				}
 			}
@@ -904,5 +1015,114 @@ func TestApprovalLinesOfTheRequest(t *testing.T) {
 	}
 	if text := render.Text(); !strings.Contains(text, "\nexpires 2025-11-06T00:00:00Z; high risk; the run read untrusted data; its entry is flagged\n") {
 		t.Errorf("the request's text:\n%s", text)
+	}
+}
+
+// What others may reach, as an app draws it: who may open a published name, from which device a grant connects to which
+// and at what port, whose internet access another device uses, and until when; a rule's id for support alone.
+func TestApprovalLinesSharing(t *testing.T) {
+	renders := testApprovalLineRenders(t)
+	device := func(value byte) string { return recordIdOf(bytes.Repeat([]byte{value}, recordIdByteCount)).String() }
+	target := strings.TrimPrefix(testActionTargetDst, "sidecar:")
+	decoded, err := hex.DecodeString(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][]string{
+		"tls_publish": {"host | content blog.example", "port | content 443", "audience | word signed_link", "until | time 1762387200000", "reaches | content blog.example",
+			"allows | word may_publish", "device | device " + device(0x47), "app_mode | word any_connection"},
+		"socket_listen": {"until | time 1762387200000", "reaches | content tls/443/blog", "allows | word may_answer", "device | device " + device(0x47),
+			"socket_name | content tls/443/blog"},
+		"bridge_forward": {"reaches | device " + recordIdOf(decoded).String(), "allows | word may_connect", "port | content 8443",
+			"reaches | device " + recordIdOf(decoded).String() + " | content tcp:8443"},
+		"bridge_expose":  {"until | time 1762387200000", "address_ranges | content 192.0.2.0/24", "device | device " + device(0x49), "port | content 8080"},
+		"egress_change":  {"device | device " + device(0x47), "internet | word internet_chosen", "exits | device " + device(0x4a) + " | device " + device(0x4b)},
+		"access_request": {"allows | word may_connect", "port | content 22", "connects_from | device " + device(0x33), "device | device " + device(0x32)},
+	} {
+		got := []string{}
+		for _, line := range renders[name].Page().Lines {
+			got = append(got, testApprovalLineText(line))
+		}
+		for _, line := range want {
+			if !slices.Contains(got, line) {
+				t.Errorf("%s does not say %q:\n%s", name, line, strings.Join(got, "\n"))
+			}
+		}
+	}
+	// a destination this build does not read stays as it is
+	for _, text := range []string{"sidecar:12", "sidecar:" + strings.ToUpper(target), "tag:0a0b", "ip:", "network:" + target, ""} {
+		if parts := approvalReachParts(ApprovalLineReaches, text); parts != nil {
+			t.Errorf("%q reads as %+v", text, parts)
+		}
+	}
+	// a grant without an end says so, and one of a kind that has none says nothing of it
+	publish := proto.Clone(testBuildableActions()["tls_publish"]).(*protocol.CanonicalAction)
+	publish.ExpiresMillis = 0
+	if got := testApprovalLinesOf(t, buildTestAction(t, publish)); !slices.Contains(got, "until | word no_end") {
+		t.Errorf("a publish without an end:\n%s", strings.Join(got, "\n"))
+	}
+	if got := testApprovalLinesOf(t, buildTestAction(t, testBuildableActions()["egress_change"])); slices.ContainsFunc(got, func(line string) bool { return strings.HasPrefix(line, "until") }) {
+		t.Errorf("a change of exits:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// A message to support, whole under its mark, with what of the app's log it carries: how many events, from when to when.
+func TestApprovalLinesSupport(t *testing.T) {
+	said := map[string][]string{}
+	for name, render := range testApprovalLineRenders(t) {
+		if render.Kind == SidecarActionSupportSend {
+			for _, line := range render.Page().Lines {
+				said[name] = append(said[name], testApprovalLineText(line))
+			}
+		}
+	}
+	if len(said) == 0 {
+		t.Fatal("no message to support")
+	}
+	for name, lines := range said {
+		if !slices.ContainsFunc(lines, func(line string) bool { return strings.HasPrefix(line, "content outside | content ") }) {
+			t.Errorf("%s has no text:\n%s", name, strings.Join(lines, "\n"))
+		}
+	}
+	for _, line := range []string{"support_item | content 100042", "support_kind | word bug", "log_events | count 40", "log_from | time 1764201600000",
+		"log_to | time 1764205200000", "log_size | size 2048", "file | content build.log", "file_type | word text_file", "file_size | size 120"} {
+		if !slices.ContainsFunc(slices.Collect(maps.Values(said)), func(lines []string) bool { return slices.Contains(lines, line) }) {
+			t.Errorf("no message says %q: %q", line, said)
+		}
+	}
+}
+
+// An enclave's requests: what it is for, where, at what price and with which internet access, the provider's
+// disclosure, and what an import brings: from where, what it holds, which sites it needs and what it may spend.
+func TestApprovalLinesEnclave(t *testing.T) {
+	renders := testApprovalLineRenders(t)
+	for name, want := range map[string][]string{
+		"v5_19_enclave_create": {"enclave_for | word runs_agents", "size | content cpu-2", "provider | content hippius", "price_per_hour | amount 120000000USD",
+			"internet | word internet_exits", "disclosure | content Hippius's machines run your enclave; the provider sees its traffic's size and timing."},
+		"v5_19_enclave_create_indexer": {"enclave_for | word runs_search"},
+		"v5_19_import": {"enclave | content paper-folding", "import_source | content https://source.example/skills.git", "import_version | content main",
+			"import_formats | content Agent Skills", "harness | content codex", "setup_sites | content source.example", "import_repository | word asks_later",
+			"turned_on | content skills/fold", "turned_off | content setup", "idle_stop | count 30", "month_budget | amount 20000000000USD",
+			"licence | content MIT", "path | content skills/fold", "disclosure | content An import runs skills in your enclave."},
+	} {
+		render := renders[name]
+		if render == nil {
+			t.Errorf("no render of %s", name)
+			continue
+		}
+		got := []string{}
+		for _, line := range render.Page().Lines {
+			got = append(got, testApprovalLineText(line))
+		}
+		for _, line := range want {
+			if !slices.Contains(got, line) {
+				t.Errorf("%s does not say %q:\n%s", name, line, strings.Join(got, "\n"))
+			}
+		}
+	}
+	for name, kind := range map[string]SidecarActionKind{"v5_20_enclave_egress_direct": SidecarActionEnclaveEgressDirect, "v5_22_enclave_delete": SidecarActionEnclaveDelete} {
+		if render := renders[name]; render == nil || render.Kind != kind || render.Page().Subject == "" {
+			t.Errorf("%s names no enclave", name)
+		}
 	}
 }

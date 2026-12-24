@@ -286,6 +286,7 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 				result, err := tools.Search(ctx, env, &params.SearchToolArgs)
 				if err == nil && call.Hello != nil && call.Hello.Mode == DaemonModeControl {
 					daemonSearchFilePaths(result.Hits)
+					daemonSearchMailPaths(tools, env.Session, result.Hits)
 				}
 				return result, err
 			},
@@ -383,5 +384,26 @@ func daemonSearchFilePaths(hits []*SearchToolHit) {
 			hit.Fields = map[string]string{}
 		}
 		hit.Fields["path"] = path
+	}
+}
+
+// A mail hit opens by its message's month and id, which only its path spells: a hit's id opens inside the daemon alone,
+// and mail.read takes the message's. A stub keeps none.
+func daemonSearchMailPaths(tools *SearchTools, session Id, hits []*SearchToolHit) {
+	for _, hit := range hits {
+		if hit == nil || hit.Stub || hit.Doc.Type != "message" {
+			continue
+		}
+		ref, err := tools.OpenHit(session, hit.HitId)
+		if err != nil {
+			continue
+		}
+		if _, _, ok := ParseMailMessagePath(ref.Path); !ok {
+			continue
+		}
+		if hit.Fields == nil {
+			hit.Fields = map[string]string{}
+		}
+		hit.Fields["path"] = ref.Path
 	}
 }

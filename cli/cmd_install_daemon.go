@@ -379,6 +379,29 @@ func moveHeldStores(ctx context.Context, cli *urCli, networks []string) error {
 	return nil
 }
 
+// The store of network that this device holds with no other copy, in a sentence's words, and its size; "" for none, also
+// where nothing is enrolled.
+func heldStoreOf(ctx context.Context, cli *urCli, network string) (string, int64, error) {
+	reply := &sidecar.DaemonStorageReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageStatus, &sidecar.DaemonStorageStatusParams{Network: network}, false, reply); err != nil {
+		if isNothingEnrolled(err) {
+			return "", 0, nil
+		}
+		return "", 0, err
+	}
+	if reply.Refusal != nil {
+		return "", 0, urStorageRefusalError(reply.Refusal)
+	}
+	switch state := reply.Storage; {
+	case state == nil || !state.HolderThis:
+	case state.Mode == "island":
+		return "its island", state.StoreBytes, nil
+	case state.Mode == "network":
+		return "the network's store", state.StoreBytes, nil
+	}
+	return "", 0, nil
+}
+
 // The stores this device holds, an island or the network store, which --purge would delete: each named with its size
 // and its export offered, then the person's confirmation of the loss on /dev/tty, asked once for them all. True where
 // none is held or the person confirmed; false for a no. An error, the purge stopping, where a network's storage cannot
@@ -387,30 +410,17 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 	held := []string{}
 	total := int64(0)
 	for _, network := range networks {
-		reply := &sidecar.DaemonStorageReply{}
-		err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageStatus, &sidecar.DaemonStorageStatusParams{Network: network.NetworkId.String()}, false, reply)
+		what, byteCount, err := heldStoreOf(ctx, cli, network.NetworkId.String())
 		if err != nil {
-			if isNothingEnrolled(err) {
-				continue
-			}
 			return false, fmt.Errorf("uninstall stopped: network %s's storage could not be read, and a store this device holds is never deleted unseen: %w", network.NetworkId, err)
 		}
-		if reply.Refusal != nil {
-			return false, fmt.Errorf("uninstall stopped: network %s's storage could not be read, and a store this device holds is never deleted unseen: %w",
-				network.NetworkId, urStorageRefusalError(reply.Refusal))
-		}
-		state := reply.Storage
-		if state == nil || !state.HolderThis || (state.Mode != "island" && state.Mode != "network") {
+		if what == "" {
 			continue
 		}
-		what := "its island"
-		if state.Mode == "network" {
-			what = "the network's store"
-		}
 		cli.printf("network %s: this device holds %s, %s, with no other copy; --purge deletes it. To keep it, first run: ur storage export <dir> --network=%s\n",
-			network.NetworkId, what, urStorageSizeText(state.StoreBytes), network.NetworkId)
+			network.NetworkId, what, urStorageSizeText(byteCount), network.NetworkId)
 		held = append(held, network.NetworkId.String())
-		total += state.StoreBytes
+		total += byteCount
 	}
 	if len(held) == 0 {
 		return true, nil
