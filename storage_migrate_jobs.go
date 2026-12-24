@@ -370,6 +370,9 @@ func (self *StorageMigrationJobs) run(running *Sidecar, engine *StorageMigration
 		if err != nil && !errors.Is(err, ErrStorageClashOpen) && self.jobCtx.Err() == nil {
 			jobError = err.Error()
 		}
+		if err == nil {
+			storageJobFollowed(self.jobCtx, running)
+		}
 		self.jobLock.Lock()
 		if job := self.jobs[migrationId]; job != nil && job.running == running {
 			job.active, job.jobError = false, jobError
@@ -378,6 +381,19 @@ func (self *StorageMigrationJobs) run(running *Sidecar, engine *StorageMigration
 		running.StorageChanged()
 	}()
 	return self.state(running, taken), nil
+}
+
+// Has the device's own config client read what the move filed, which the mover read with a client of its own: a push into
+// a repo that moved is refused while this device's state does not name the repo, and the job's end tells its person that
+// the repo is there. A log that cannot be read now is followed on its schedule.
+func storageJobFollowed(ctx context.Context, running *Sidecar) {
+	follower := running.ConfigFollower()
+	if follower == nil || follower.Client() == nil {
+		return
+	}
+	if err := follower.Client().CatchUp(ctx); err != nil && ctx.Err() == nil {
+		running.log.Infof("[storage]the log was not read at the move's end: %s", err)
+	}
 }
 
 // See the file header's Migrate row.
