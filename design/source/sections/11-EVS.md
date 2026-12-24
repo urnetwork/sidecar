@@ -2565,8 +2565,9 @@ files      every file from both: each source path's newest version written into 
            both changed keeping both versions, the source's beside it under its name suffixed with the source's;
            older versions stay with the source, which keep both or an export carries; a file a section gives its
            own merge follows it (§16.7's harness config)
-git        the source's branches and tags imported beside the destination's (ur evs import, oids kept), a
-           same-named branch with a different history coming over as <branch>-<device>, refnames taking no spaces
+git        the source's git-lfs objects, refused outside the format2 gate, then its branches and tags imported
+           beside the destination's (ur evs import, oids kept), a same-named branch with a different history coming
+           over as <branch>-<device>, refnames taking no spaces; ur/index never moves
 mail       a mailbox or group inbox: every message and saved entry from both, once, each source message deposited
            into the destination's repo and ingested there (§15.7), one already present by message id skipped; the
            merging device deposits on its own ordinary ref. MailDeposit.merged carries the source

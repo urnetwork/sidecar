@@ -12,6 +12,10 @@
 //	          source's, "report (Pixel).txt". Older versions stay with the source, which keep both or an export
 //	          carries. The harness config, the one file §16.7 gives its own merge, is the vault's, whose merge is
 //	          M13a's
+//	git-lfs   ur/lfs's objects as files, written as the git-lfs store writes them (evs_lfs_store.go), and before
+//	          every git ref: a tip never reaches the destination without what the source holds of it. The settings
+//	          stay the destination's where it holds some. A destination outside §19.11's format2 gate has no store for
+//	          them and refuses the merge. ur/index is no one's content: each store builds its own (§11.14)
 //	mailcfg   the union of the records (addr/, burner/), each source record the destination lacks written
 //	          create-only with versioning on, one both hold keeping the destination's, as mailcfg's records are
 //	          created only if absent (§15.7). A record's first version counts only from its creator (mail_config.go's
@@ -30,6 +34,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -47,6 +52,19 @@ func init() {
 type storageMergeRef struct {
 	name []byte
 	mode protocol.EvsRefMode
+}
+
+// The order a merge carries refs in: git refs last, after the git-lfs objects their tips need, which are files of the
+// ur/lfs ref. A store lists the refs by their ids, so by chance.
+func storageMergeFilesFirst(a, b protocol.EvsRefMode) int {
+	const git = protocol.EvsRefMode_EVS_REF_GIT
+	switch {
+	case a != git && b == git:
+		return -1
+	case a == git && b != git:
+		return 1
+	}
+	return 0
 }
 
 // See the file header's general row.
@@ -94,6 +112,9 @@ func storageMergeGeneral(ctx context.Context, args *StorageMergeArgs) (*StorageM
 		if err != nil {
 			return nil, err
 		}
+		if bytes.Equal(name, EvsIndexRefName) {
+			continue
+		}
 		destinationRefId, err := args.Destination.RefIdOf(ctx, name)
 		if err != nil {
 			return nil, err
@@ -103,6 +124,7 @@ func storageMergeGeneral(ctx context.Context, args *StorageMergeArgs) (*StorageM
 		}
 		refs = append(refs, &storageMergeRef{name: name, mode: mode})
 	}
+	slices.SortStableFunc(refs, func(a, b *storageMergeRef) int { return storageMergeFilesFirst(a.mode, b.mode) })
 	result := &StorageMergeResult{}
 	for _, ref := range refs {
 		if ref.mode == protocol.EvsRefMode_EVS_REF_GIT {
@@ -130,10 +152,10 @@ func storageMergeFilesRef(ctx context.Context, args *StorageMergeArgs, refName [
 		if err != nil {
 			return err
 		}
-		switch outcome {
-		case storageMergeCreated:
+		switch {
+		case outcome == storageMergeCreated:
 			result.Written += 1
-		case storageMergeSame:
+		case outcome == storageMergeSame, bytes.Equal(refName, EvsLfsRefName):
 			result.Kept += 1
 		default:
 			// both changed it: the source's beside the destination's

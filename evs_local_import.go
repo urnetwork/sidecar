@@ -271,13 +271,15 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 		}
 		cuts = append(cuts, cut)
 	}
-	// the objects the imported tip requires that <dir>'s own git-lfs store holds go first (evs_lfs_tipcheck.go)
-	if err := self.uploadLfs(ctx, self.record.Dir, sourceTip, args.StoreExport); err != nil {
-		if fresh && errors.Is(err, ErrEvsImportRefused) {
-			// refused as begin refuses, so the next run takes the source as it stands then, its objects perhaps gone
-			return self.result, errors.Join(err, self.finish(ctx))
+	if !args.StoreExport {
+		// the objects the imported tip requires that <dir>'s own git-lfs store holds go first (evs_lfs_tipcheck.go)
+		if err := self.uploadLfs(ctx, self.record.Dir, sourceTip); err != nil {
+			if fresh && errors.Is(err, ErrEvsImportRefused) {
+				// refused as begin refuses, so the next run takes the source as it stands then, its objects perhaps gone
+				return self.result, errors.Join(err, self.finish(ctx))
+			}
+			return self.result, err
 		}
-		return self.result, err
 	}
 	if err := self.run(ctx, self.record.Target, sourceTip, cuts, 0, 0); err != nil {
 		return self.result, err
