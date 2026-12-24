@@ -470,6 +470,9 @@ type EvsExportedRef struct {
 	// exported trees leave out (DESIGN-DETAILS 16.2.5); none when every change is followed. The ref is not stopped: a
 	// file-mode push keeps the changes its rules allow.
 	Ignored []*EvsExportRefusal
+	// The dropped versions of a file-mode ref exported as plain files because their mode is not known, evs withholding
+	// a dropped small file's entry with it. Each commit's note in refs/notes/ur names them.
+	UnknownModeCount uint64
 	// Whether a mailbox's saved logins were left out of the ref's versions, and how many stand at its newest one
 	// (evs_export_logins.go).
 	LoginsLeftOut bool

@@ -777,7 +777,7 @@ func (self *MailConfig) unfinished(name *mailConfigName) error {
 // for a burner, while its label is live.
 func (self *MailConfig) lookupOf(name *mailConfigName, record *mailConfigRecord) *MailAddressLookup {
 	unknown := &MailAddressLookup{}
-	if record == nil || self.authority == nil || !self.authority.HonorsRecord(record.creatorSidecarId, record.alias, record.mailboxRepoId, self.clock.Now()) {
+	if record == nil || !self.honors(record.creatorSidecarId, record.alias, record.mailboxRepoId, self.clock.Now()) {
 		return unknown
 	}
 	if record.burner != nil {

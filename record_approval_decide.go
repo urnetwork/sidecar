@@ -754,15 +754,7 @@ func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin 
 	if _, _, _, err := self.standing(); err != nil {
 		return err
 	}
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ApprovalCancel{ApprovalId: approvalId.Bytes()})
-	if err != nil {
-		return err
-	}
-	signed, err := self.sidecar.Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, body, nil)
-	if err != nil {
-		return err
-	}
-	storedSigned, err := proto.Marshal(signed)
+	storedSigned, err := self.sidecar.signApprovalCancel(approvalId)
 	if err != nil {
 		return err
 	}

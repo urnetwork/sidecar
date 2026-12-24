@@ -102,6 +102,9 @@ func TestProgramScheduleReviewerProjection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if reviewed, err := programReviewedPageJSON(page, card); err != nil || amount == 0 && reviewed != raw {
+			t.Fatal("ur.io's page and the app's differ", err)
+		}
 		var data struct {
 			Reviewer ProgramStandingReviewer `json:"delivery_reviewer"`
 			Entry    string                  `json:"entry"`

@@ -38,7 +38,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -50,7 +49,9 @@ const (
 	// the checksum's bits: one per 32 bits of E (BIP-39)
 	recoveryCodeChecksumBitCount = 4
 	recoveryWordBitCount         = 11
-	recoverySeedByteCount        = 32
+	// the longest word of the English list
+	recoveryWordMaxByteCount = 8
+	recoverySeedByteCount    = 32
 
 	recoverySignInfo     = "urnetwork-sidecar-v1/recovery-sign"
 	recoveryXwingInfo    = "urnetwork-sidecar-v1/recovery-xwing"
@@ -58,8 +59,8 @@ const (
 )
 
 var (
-	// Not 12 words of the list: a count, a word no list holds, or text that is no words at all. The error never
-	// repeats what was typed.
+	// Not 12 words of the list: a count, a word no list holds (RecoveryCodeWordError says which), or text that is no
+	// words at all. The error never repeats what was typed.
 	ErrRecoveryCodeWords = errors.New("a recovery code is 12 words of the list")
 	// 12 list words whose checksum fails: one is wrong, or two changed places.
 	ErrRecoveryCodeChecksum = errors.New("the recovery code's checksum fails: a word is wrong or out of order")
@@ -70,6 +71,19 @@ var (
 	// Keys that were erased, or key bytes of the wrong shape.
 	ErrRecoveryKeys = errors.New("the recovery keys are erased or malformed")
 )
+
+// The first word that is not on the list, by its place from 1 and never by what was typed. Is ErrRecoveryCodeWords.
+type RecoveryCodeWordError struct {
+	Position int
+}
+
+func (self *RecoveryCodeWordError) Error() string {
+	return fmt.Sprintf("word %d is not on the recovery code's list", self.Position)
+}
+
+func (self *RecoveryCodeWordError) Unwrap() error {
+	return ErrRecoveryCodeWords
+}
 
 // One membership's recovery code: 128 bits a person writes down as 12 words. Held only in the memory of the process
 // that draws or reads it, until Keys or Erase. Not safe for concurrent use.
@@ -91,7 +105,14 @@ func NewRecoveryCode(random io.Reader) (*RecoveryCode, error) {
 // The code a person typed: 12 words of the list, in any case, apart by any white space. A bad checksum refuses at
 // entry (QD-283). The error never repeats the text.
 func ParseRecoveryCode(text string) (*RecoveryCode, error) {
-	words := strings.Fields(strings.ToLower(text))
+	typed := []byte(text)
+	defer clear(typed)
+	return ParseRecoveryCodeBytes(typed)
+}
+
+// ParseRecoveryCode of bytes that the caller clears: no copy of them is left in memory.
+func ParseRecoveryCodeBytes(typed []byte) (*RecoveryCode, error) {
+	words := bytes.Fields(typed)
 	if len(words) != recoveryCodeWordCount {
 		return nil, ErrRecoveryCodeWords
 	}
@@ -100,9 +121,20 @@ func ParseRecoveryCode(text string) (*RecoveryCode, error) {
 	var bits [recoveryCodeByteCount + 1]byte
 	defer clear(bits[:])
 	for i, word := range words {
-		index, ok := wordIndexes[word]
+		var lower [recoveryWordMaxByteCount]byte
+		if len(lower) < len(word) {
+			return nil, &RecoveryCodeWordError{Position: i + 1}
+		}
+		for j, letter := range word {
+			if 'A' <= letter && letter <= 'Z' {
+				letter += 'a' - 'A'
+			}
+			lower[j] = letter
+		}
+		index, ok := wordIndexes[string(lower[:len(word)])]
+		clear(lower[:])
 		if !ok {
-			return nil, ErrRecoveryCodeWords
+			return nil, &RecoveryCodeWordError{Position: i + 1}
 		}
 		for bit := 0; bit < recoveryWordBitCount; bit += 1 {
 			if index&(1<<(recoveryWordBitCount-1-bit)) != 0 {

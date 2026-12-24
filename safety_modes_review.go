@@ -184,7 +184,7 @@ func (self *Sidecar) SetSafetyApprovalSettingsIfCurrent(ctx context.Context, arg
 	}
 	changeMode := safetyApprovalModeChange(review.target, review.store.turnsApprovalsOn)
 	return self.updateSafetyApprovalSettingsAt(ctx, review.scope, review.store, review.place, review.source.observe,
-		review.source.check, withReview,
+		review.source.check, withReview, review.target,
 		func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 			// The CAS holds this read's path head, even when an ignored version stands above the authorized file.
 			if review.predecessor != safetyApprovalVersionOf(config) {

@@ -246,6 +246,8 @@ type testSupportHost struct {
 	spendAction []byte
 	// the requests withdrawn, in order (support_outbox_acts.go's Discard)
 	withdrawn []Id
+	// the requests a stop took back
+	takenBack []Id
 }
 
 // The credential the host holds, which the scan refuses.
@@ -307,6 +309,12 @@ func (self *testSupportHost) supportWithdraw(ctx context.Context, approvalId Id)
 	defer self.stateLock.Unlock()
 	self.withdrawn = append(self.withdrawn, approvalId)
 	return nil
+}
+
+func (self *testSupportHost) supportWithdrawn(approvalId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Contains(self.takenBack, approvalId)
 }
 
 func (self *testSupportHost) Runs() (*RunStore, error) {

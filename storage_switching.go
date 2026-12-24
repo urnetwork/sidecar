@@ -10,14 +10,14 @@
 package sidecar
 
 import (
-	"errors"
 	"fmt"
 )
 
 // The change of stores this Sidecar is in, nil for none: storage_join_transition.go's, on the legs that join one.
 var storageJoinSwitching func(*Sidecar) *StorageSwitchingError
 
-// What a read or a save fails with where this device reaches no store, beside the reasons of a vault.
+// What a read or a save fails with where this device reaches no store, beside the reasons of a vault. Each may be said
+// of a store that was reached too, with more beside it: whether an act was done (actOutcomeUnknown), or its refusal.
 var storageOutOfReach = []error{
 	ErrStorageStoreUnreachable, ErrEvsHolderOffline, ErrGkmUnavailable, errHeadCheckStoreSeal, ErrEvsNoConfig, ErrSidecarActNoAuthority,
 	ErrRecordStreamsUnavailable, errRecordUnrouted, ErrThreadVaultUnavailable, ErrProgramVaultUnavailable, ErrHarnessConfigNoVault,
@@ -25,16 +25,13 @@ var storageOutOfReach = []error{
 
 // err, saying too that this device is changing over to another store, where it is and err comes of reaching none: a
 // *StorageSwitchingError, which RecordVaultWaitingReason names. A reason a vault gives is the change's as well then,
-// since the states it goes by are being replaced. Every other err is answered as it is. Called with no lock held.
+// since the states it goes by are being replaced. Every other err is answered as it is, and so is one that says too that
+// what it failed may have been done or was refused. Called with no lock held; it waits for no network.
 func (self *Sidecar) StorageFailure(err error) error {
-	if err == nil || storageJoinSwitching == nil {
+	if err == nil || storageJoinSwitching == nil || actOutcomeUnknown(err) || actRefused(err) {
 		return err
 	}
-	outOfReach := RecordVaultWaitingReason(err) != ""
-	for _, target := range storageOutOfReach {
-		outOfReach = outOfReach || errors.Is(err, target)
-	}
-	if !outOfReach {
+	if RecordVaultWaitingReason(err) == "" && !errorsIsAny(err, storageOutOfReach) {
 		return err
 	}
 	switching := storageJoinSwitching(self)

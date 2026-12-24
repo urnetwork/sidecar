@@ -170,6 +170,12 @@ func TestHarnessAskPersonAbortRecoveredQuestionPreventsSecondReplay(t *testing.T
 	testHarnessAbortRecoveredQuestion(t, HarnessEventToolExecutionStart, false, false)
 }
 
+// A restart takes a run with an open question up again. One that was stopped while the app was away stays stopped, also
+// after the app was ended and opened again.
+func TestHarnessAskPersonAbortPausedRecoveredQuestion(t *testing.T) {
+	testHarnessAbortRecoveredQuestionWhilePaused(t, "", true, false, true)
+}
+
 func TestHarnessAskPersonAbortDuringRecoveredForegroundCheck(t *testing.T) {
 	testHarnessAbortRecoveredQuestion(t, "", true, true)
 }
@@ -181,6 +187,11 @@ func (self harnessQuestionForegroundFunc) Foreground() bool {
 }
 
 func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType, personWon bool, abortDuringForeground bool) {
+	t.Helper()
+	testHarnessAbortRecoveredQuestionWhilePaused(t, abortEvent, personWon, abortDuringForeground, false)
+}
+
+func testHarnessAbortRecoveredQuestionWhilePaused(t *testing.T, abortEvent HarnessEventType, personWon bool, abortDuringForeground bool, abortPaused bool) {
 	t.Helper()
 	backend, _ := newTestOsBackend(t)
 	instance, _, _ := newTestRunStoreOn(t, backend)
@@ -273,6 +284,9 @@ func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType
 			return false
 		})
 	}
+	if abortPaused {
+		foreground = &harnessTestForeground{}
+	}
 	firstRecovery = newHost(func(agentId Id, event *HarnessEvent) {
 		if event.Type != abortEvent || abortEvent == HarnessEventToolExecutionStart && event.fields.str("toolCallId") != askId {
 			return
@@ -282,7 +296,7 @@ func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType
 			recovering.Abort()
 		}
 	}, foreground)
-	if abortEvent == "" && !abortDuringForeground {
+	if abortEvent == "" && !abortDuringForeground && !abortPaused {
 		firstRecovery.workSlots <- struct{}{}
 		defer func() { <-firstRecovery.workSlots }()
 	}
@@ -295,6 +309,12 @@ func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType
 		case <-foregroundEntered:
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
+		}
+	}
+	if abortPaused {
+		paused := reopened[0].(*harnessAgent)
+		if err := paused.WaitForIdle(ctx); err != nil || paused.lastStopReason != HarnessStopBackgrounded {
+			t.Fatalf("the recovered run did not pause: %s, %v", paused.lastStopReason, err)
 		}
 	}
 	if abortEvent == "" {

@@ -566,7 +566,7 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		cli.printf("Schedule: %s\n", sidecar.HarnessSanitizeLine(page.Schedule.Trigger+" on "+page.Schedule.Runner))
 	}
 	for _, share := range page.Shares {
-		cli.printf("Shared at %s\n", sidecar.HarnessSanitizeLine(share.Host))
+		cli.printf("Shared at %s with %s: %s\n", sidecar.HarnessSanitizeLine(share.Host), urProgramShareWho(share), sidecar.HarnessSanitizeLine(share.ShareId))
 	}
 	cli.printf("Actions: %s\n", strings.Join(page.Actions, ", "))
 	urProgramPrintUnavailable(cli, page.Unavailable)

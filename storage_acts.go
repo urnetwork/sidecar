@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The person's storage acts on this device (§18.5's Storage(); owner decision 816; D-CORE-22, D-SDK-33, D-SDK-34),
 // which `ur storage` reaches through the daemon's storage methods (daemon_storage.go, daemon_storage_pair.go,

@@ -552,7 +552,7 @@ enum EvsDropPhase {
 }
 enum EvsDropRefusal {
   EVS_DROP_REFUSAL_UNSPECIFIED = 0; EVS_DROP_REFUSAL_LOCKED = 1; EVS_DROP_REFUSAL_MISMATCH = 2;
-  EVS_DROP_REFUSAL_VERIFY = 3;
+  EVS_DROP_REFUSAL_VERIFY = 3; EVS_DROP_REFUSAL_UNPROVEN = 4;
 }
 enum EvsDropPreviewState {
   EVS_DROP_PREVIEW_STATE_UNSPECIFIED = 0; EVS_DROP_PREVIEW_QUEUED = 1; EVS_DROP_PREVIEW_RUNNING = 2;
@@ -1128,6 +1128,7 @@ message ProgramShareBody {
   string description = 10;
   int64 created_millis = 11;
   int64 revoked_millis = 12;
+  uint32 audience = 13;  // 1 any URnetwork account, 2 the network's members
 }
 `
 

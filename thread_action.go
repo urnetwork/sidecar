@@ -289,9 +289,10 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		}
 		switch choice.Verb {
 		case ThreadDrop:
-			decision.preview.Lines = append(decision.preview.Lines, "Drop only this thread. The work stays in jj. Restore the thread within 30 days.")
+			decision.preview.note(ThreadNote{Id: ThreadNoteChangeDropped, Count: threadKeptDays(store.Settings().DroppedKept)},
+				"Drop only this thread. The work stays in jj. Restore the thread within 30 days.")
 		case ThreadRestore:
-			decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread")
+			decision.preview.note(ThreadNote{Id: ThreadNoteReopened}, "Reopen this thread")
 		default:
 			return nil, ErrThreadNeedsOwner
 		}

@@ -129,7 +129,7 @@ type GitHostKeySaveArgs struct {
 }
 
 // Makes or takes a key and seals it to this device, and to every device that had the one it replaces.
-func (self *GitHostSetup) SaveKey(ctx context.Context, args *GitHostKeySaveArgs) (*GitHostKeyEntry, error) {
+func (self *GitHostSetup) SaveKey(ctx context.Context, args *GitHostKeySaveArgs) (saved *GitHostKeyEntry, ended error) {
 	if args == nil || !args.Confirmed {
 		return nil, ErrGitHostUnconfirmed
 	}
@@ -161,6 +161,11 @@ func (self *GitHostSetup) SaveKey(ctx context.Context, args *GitHostKeySaveArgs)
 		}
 	}
 
+	defer func() {
+		if ended == nil {
+			self.changed()
+		}
+	}()
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	repoIds, err := self.secretRepos(memberId)
@@ -225,7 +230,7 @@ func (self *GitHostSetup) writeKey(ctx context.Context, repoId Id, record *GitHo
 
 // Removes a key from every device. The repositories it opened are asked again, and the public half still stands at the
 // hosts it was added to, which the caller says.
-func (self *GitHostSetup) RemoveKey(ctx context.Context, confirmed bool, keyId Id) error {
+func (self *GitHostSetup) RemoveKey(ctx context.Context, confirmed bool, keyId Id) (ended error) {
 	if !confirmed {
 		return ErrGitHostUnconfirmed
 	}
@@ -233,6 +238,11 @@ func (self *GitHostSetup) RemoveKey(ctx context.Context, confirmed bool, keyId I
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if ended == nil {
+			self.changed()
+		}
+	}()
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	repoIds, err := self.secretRepos(memberId)

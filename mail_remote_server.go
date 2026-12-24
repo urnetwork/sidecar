@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The receiver's half of remote mail (§15.4's paired mail; D-MAIL-22, D-MCP-41; question storage-plan-remote-mail-subject,
 // QD-1567; STORAGE-814.md T60): POST /mail/v1/remote/<call>, mounted on the island this device holds with
@@ -826,7 +826,7 @@ func (self *MailClient) serveRemoteSend(ctx context.Context, request *mailRemote
 	if request.Reply {
 		sent, err = self.Reply(ctx, &MailReplyArgs{
 			From: args.From, To: args.To, Cc: args.Cc, Bcc: args.Bcc, Subject: args.Subject, Text: args.Text,
-			InReplyTo: args.InReplyTo, References: args.References,
+			InReplyTo: args.InReplyTo, References: args.References, ReplySubject: args.ReplySubject,
 		})
 	} else {
 		sent, err = self.Send(ctx, args)

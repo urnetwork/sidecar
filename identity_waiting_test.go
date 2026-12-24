@@ -1,0 +1,115 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A new device reads the log without the keys of its heads. It waits only once it read the whole log and isn't named
+// there, and it says who can let it in. A device that is named, or was revoked, waits no more.
+func TestADeviceWaitsOnlyWhereTheWholeLogDoesNotNameIt(t *testing.T) {
+	net := newTestConfigNet(t)
+	added := net.device("a new phone", net.ownerMemberId)
+	api := &SidecarApi{}
+	api.SetByJwt(testMemberClientJwt(net.networkId, net.ownerMemberId, nil))
+	client := &ConfigClient{}
+	device := &Sidecar{
+		identity:   &SidecarIdentity{SidecarId: added.sidecarId, NetworkId: net.networkId},
+		lifecycle:  sidecarLifecycle{state: SidecarStateOnline, generation: 1},
+		sidecarApi: api,
+	}
+	device.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: client})
+	told := 0
+	device.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventWaiting {
+			told += 1
+		}
+	})
+	check := func(what string, state SidecarWaitState, by SidecarAdmitter, tells int) {
+		t.Helper()
+		device.tellWaiting()
+		waiting, got := device.Waiting(), SidecarAdmitter("")
+		if waiting.Admission != nil {
+			got = waiting.Admission.By
+		}
+		if waiting.State != state || got != by || told != tells {
+			t.Fatalf("%s: %q by %q, told %d times", what, waiting.State, got, told)
+		}
+	}
+	read := func() { client.unconfirmedTip.Store(net.log.State()) }
+
+	device.tellWaiting()
+	told = 0
+	check("before the log is read", SidecarWaitUnknown, "", 0)
+	read()
+	check("beside the first device", SidecarWaitWaiting, SidecarAdmitterDevice, 1)
+	check("asked again", SidecarWaitWaiting, SidecarAdmitterDevice, 1)
+	client.unconfirmedTip.Store(nil)
+	check("while api serves less than it should", SidecarWaitUnknown, "", 2)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(testConfigRecovery(net.ownerMemberId, "owner")))
+	read()
+	check("with a recovery code too", SidecarWaitWaiting, SidecarAdmitterDevice, 3)
+	if admission := device.Waiting().Admission; !admission.Code || admission.CodeWait != DefaultConfigRecoverySettings().Window {
+		t.Fatalf("the code's way in is %+v", admission)
+	}
+	net.admitDevice(net.owner, added, 0)
+	read()
+	check("let in, its keys on the way", SidecarWaitAdmitted, "", 4)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(added, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	read()
+	check("removed", SidecarWaitRevoked, "", 5)
+	device.identity = nil
+	check("without an identity", SidecarWaitUnknown, "", 6)
+}
+
+// A device of the network says which others its log names, a removed one too. One that only waits says nothing of them.
+func TestOnlyADeviceThatIsInSaysWhichDevicesAreNamed(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	net := world.net
+	removed, waits := net.device("removed", net.ownerMemberId), net.device("waits", net.ownerMemberId)
+	net.admitDevice(net.owner, removed, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	joining, client := &Sidecar{}, &ConfigClient{}
+	client.unconfirmedTip.Store(net.log.State())
+	joining.configFollower.Store(&SidecarConfigFollower{client: client})
+	if named, known := joining.NamesDevice(net.owner.sidecarId); named || known {
+		t.Fatalf("a joining device names the owner's: %t %t", named, known)
+	}
+	member := &Sidecar{}
+	t.Cleanup(member.InstallAuthority(&waitingTestAuthority{SidecarAuthority: world.authority, state: net.log.State()}))
+	for _, test := range []struct {
+		device testConfigDevice
+		named  bool
+	}{{net.owner, true}, {removed, true}, {waits, false}} {
+		if named, known := member.NamesDevice(test.device.sidecarId); named != test.named || !known {
+			t.Errorf("%v: %t %t", test.device.sidecarId, named, known)
+		}
+	}
+}
+
+// An authority over a state this device verified itself.
+type waitingTestAuthority struct {
+	SidecarAuthority
+	state *ConfigState
+}
+
+func (self *waitingTestAuthority) configVerifiedState() *ConfigState {
+	return self.state
+}
+
+// A member of a Team reads who can let their first device in: somebody else's.
+func TestAMembersFirstDeviceWaitsForAnAdmin(t *testing.T) {
+	net := newTestConfigNet(t)
+	member := testConfigId("a new member")
+	net.admitMember(net.owner, member, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	added := net.device("their first phone", member)
+	if admission := newDeviceAdmissionAt(net.log.State(), member, added.sidecarId); admission.By != SidecarAdmitterAdmin || admission.Code || admission.CodeNeeded {
+		t.Fatalf("a member's first device: %+v", admission)
+	}
+	if admission := newDeviceAdmissionAt(net.log.State(), testConfigId("nobody the log names"), added.sidecarId); admission.By != SidecarAdmitterUnknown {
+		t.Fatalf("somebody the log doesn't name: %+v", admission)
+	}
+}

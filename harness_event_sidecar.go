@@ -38,6 +38,8 @@ const (
 	HarnessEventJobUpdate        HarnessEventType = "job_update"
 	HarnessEventJobEnd           HarnessEventType = "job_end"
 	HarnessEventLoop             HarnessEventType = "loop"
+	// a provider chosen for always that is used this once: the person didn't confirm the change of their settings
+	HarnessEventProviderOnce HarnessEventType = "provider_once"
 )
 
 // The work update's agent is in the event envelope. A nil Work clears the goal.
@@ -98,7 +100,7 @@ func (self *HarnessEvent) WithholdWork() *HarnessEvent {
 		}
 		event.fields.set("withheld", true)
 		return event
-	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventSkeleton, HarnessEventPlanCut:
+	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventSkeleton, HarnessEventPlanCut, HarnessEventProviderOnce:
 		event := newHarnessEventOf(self.Type, "withheld", true)
 		event.Agent = self.Agent
 		event.Seq = self.Seq

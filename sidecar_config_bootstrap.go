@@ -31,6 +31,9 @@ import (
 
 const sidecarFirstConfigDraftName = "first_config_draft"
 
+// Whether this build can start a network (StartNetwork).
+const sidecarBootstraps = true
+
 // Each owner's candidate stays private to its sidecar. Its first push includes randomized sealed payload bytes.
 type sidecarFirstConfigDraft struct {
 	RepoId        Id

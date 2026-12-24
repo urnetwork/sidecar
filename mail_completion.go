@@ -240,7 +240,7 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 		wanted, actual := self.draft, effect.content.draft
 		if effect.client != client || action.Kind != SidecarActionMail || wanted == nil || actual == nil ||
 			wanted.From != actual.From || wanted.Subject != actual.Subject || wanted.Text != actual.Text ||
-			wanted.InReplyTo != actual.InReplyTo || !slices.Equal(wanted.References, actual.References) || !slices.Equal(wanted.To, actual.To) ||
+			wanted.InReplyTo != actual.InReplyTo || wanted.ReplySubject != actual.ReplySubject || !slices.Equal(wanted.References, actual.References) || !slices.Equal(wanted.To, actual.To) ||
 			!slices.Equal(wanted.Cc, actual.Cc) || !slices.Equal(wanted.Bcc, actual.Bcc) ||
 			wanted.DraftId != actual.DraftId || !mailDraftFilesEqual(wanted.Files, actual.Files) {
 			return ErrApprovalRefused
@@ -265,8 +265,8 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 		if err != nil {
 			return err
 		}
-		if effect.name.key != self.localPart+"@"+zone.Domain() || config.authority == nil ||
-			!config.authority.HonorsRecord(self.sidecarId, effect.name.alias, self.mailboxId, config.clock.Now()) {
+		if effect.name.key != self.localPart+"@"+zone.Domain() ||
+			!config.mayCreate(effect.name.alias, self.mailboxId) {
 			return ErrMailConfigNoGrant
 		}
 		return config.store.Writable(ctx)

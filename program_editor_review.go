@@ -313,7 +313,7 @@ func (self *Sidecar) saveProgramEditor(ctx context.Context, program *Program, se
 	if err != nil {
 		return Id{}, err
 	}
-	args := &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true}
+	args := &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram}
 	if len(selected) != 0 {
 		receiver, ok := any(args).(interface{ programEditorSelections(map[string]string) })
 		if !ok {

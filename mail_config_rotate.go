@@ -109,7 +109,7 @@ func (self *MailConfig) burnerInfo(label string, record *mailConfigRecord, now t
 		Replying:         record.burner.GetReplying(),
 		CreatedMillis:    record.burner.GetCreated(),
 		CreatorSidecarId: record.creatorSidecarId,
-		Granted:          self.authority != nil && self.authority.HonorsRecord(record.creatorSidecarId, record.alias, record.mailboxRepoId, now),
+		Granted:          self.honors(record.creatorSidecarId, record.alias, record.mailboxRepoId, now),
 		Name:             record.burner.GetName(),
 		Predecessor:      record.burner.GetPredecessor(),
 		Successor:        record.burner.GetSuccessor(),
@@ -286,7 +286,7 @@ func (self *mailConfigRotateBurnerEffect) Run(ctx context.Context, effectKey []b
 	epochWaitCount := 0
 	for index := 0; index < len(names); {
 		name := names[index]
-		if config.authority == nil || !config.authority.HonorsRecord(config.sidecarId, name.alias, held.mailboxRepoId, config.clock.Now()) {
+		if !config.mayCreate(name.alias, held.mailboxRepoId) {
 			refusal = ErrMailConfigNoGrant
 			index += 1
 			continue

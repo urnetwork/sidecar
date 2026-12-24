@@ -22,7 +22,8 @@ func (self *fileEditTestNetwork) activeFileEdits() *fileEditors { return self.re
 // An editor release wakes exactly the requested write. The original
 // deadline and an explicit withdrawal both block a late release.
 func TestFileEditorParkedWriter(t *testing.T) {
-	for _, want := range []HarnessParkedOutcome{HarnessParkedRan, HarnessParkedExpired, HarnessParkedWithdrawn} {
+	const stopped HarnessParkedOutcome = "stopped"
+	for _, want := range []HarnessParkedOutcome{HarnessParkedRan, HarnessParkedExpired, HarnessParkedWithdrawn, stopped} {
 		var effects atomic.Int32
 		tool := harnessLoopTool("write", "", HarnessToolTierWrite, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
 			effects.Add(1)
@@ -40,7 +41,7 @@ func TestFileEditorParkedWriter(t *testing.T) {
 		queued := log.until(t, HarnessEventCallParked)
 		view := queued[len(queued)-1].ParkedCall()
 		limit := DefaultFileEditorSettings().ParkTimeout
-		if view == nil || view.Row != "K-102" || view.ApprovalId != (Id{}) || !view.Expires.Equal(world.clock.Now().Add(limit)) || effects.Load() != 0 {
+		if view == nil || view.Row != "K-102" || view.Need != HarnessNeedFile || view.NeedOf != "notes.md" || view.ApprovalId != (Id{}) || !view.Expires.Equal(world.clock.Now().Add(limit)) || effects.Load() != 0 {
 			t.Fatalf("unprotected write %+v", view)
 		}
 		log.until(t, HarnessEventAgentSettled)
@@ -54,9 +55,13 @@ func TestFileEditorParkedWriter(t *testing.T) {
 		case HarnessParkedExpired:
 			world.clock.Advance(limit)
 		case HarnessParkedWithdrawn:
-			if !world.harness.parked.withdraw(view.AgentId, view.RunId, view.Id, Id{}) {
+			if _, withdrawn := world.harness.parked.withdraw(view.AgentId, view.RunId, view.Id, Id{}); !withdrawn {
 				t.Fatal("parked write could not be withdrawn")
 			}
+		case stopped:
+			// the editor's release would run it, with nobody asked
+			agent.Abort()
+			want = HarnessParkedWithdrawn
 		}
 		network.registry.hold(held, false)
 		resumed := log.until(t, HarnessEventCallResumed)

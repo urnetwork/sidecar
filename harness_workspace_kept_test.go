@@ -7,8 +7,10 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -319,12 +321,27 @@ func TestSidecarWorkspaceOwners(t *testing.T) {
 	}
 }
 
+// Git as a person's shell runs it, its commits made at date, "" for now.
+func testGitShell(t *testing.T, date string, dir string, args ...string) {
+	t.Helper()
+	command := exec.Command("git", append([]string{"-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "-c", "protocol.file.allow=always"}, args...)...)
+	command.Dir = dir
+	command.Env = []string{"HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "LC_ALL=C", "PATH=" + os.Getenv("PATH")}
+	if date != "" {
+		command.Env = append(command.Env, "GIT_COMMITTER_DATE="+date)
+	}
+	if out, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
+	}
+}
+
 // A folder may go only where every commit in it stands somewhere else too: whichever repository in it has one, wherever
 // that is, and whatever names the commit.
 func TestHarnessWorkspaceUnsaved(t *testing.T) {
+	const before = "2020-01-01T00:00:00Z"
 	harness := newHarnessTestWorld(t, nil, nil, nil).harness
 	commit := func(dir string, message string) {
-		gitStock(t, dir, "-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", message)
+		testGitShell(t, "", dir, "commit", "-q", "--allow-empty", "-m", message)
 	}
 	// a repository at name with one commit
 	alone := func(root string, name string) string {
@@ -332,20 +349,34 @@ func TestHarnessWorkspaceUnsaved(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		gitStock(t, dir, "init", "-q", "--initial-branch=main", ".")
+		testGitShell(t, "", dir, "init", "-q", "--initial-branch=main", ".")
 		commit(dir, "Only here")
 		return dir
 	}
-	// a clone at name of a remote that has everything in it, the commit of a tag that no branch reaches among it
-	clone := func(root string, name string) string {
-		remote := alone(t.TempDir(), "remote")
-		gitStock(t, remote, "checkout", "-q", "--detach")
-		commit(remote, "Released")
-		gitStock(t, remote, "tag", "v1")
-		gitStock(t, remote, "checkout", "-q", "main")
-		dir := filepath.Join(root, name)
-		gitStock(t, root, "clone", "-q", remote, dir)
+	// a remote made before any folder, with a tag that no branch reaches
+	remote := func() string {
+		dir := t.TempDir()
+		testGitShell(t, "", dir, "init", "-q", "--initial-branch=main", ".")
+		testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "First")
+		testGitShell(t, "", dir, "checkout", "-q", "--detach")
+		testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Released")
+		testGitShell(t, "", dir, "tag", "v1")
+		testGitShell(t, "", dir, "checkout", "-q", "main")
 		return dir
+	}
+	clone := func(root string, name string) string {
+		dir := filepath.Join(root, name)
+		testGitShell(t, "", root, "clone", "-q", remote(), dir)
+		return dir
+	}
+	// a clone whose lib is a submodule, and lib
+	submodule := func(root string) (string, string) {
+		above := remote()
+		testGitShell(t, "", above, "submodule", "--quiet", "add", remote(), "lib")
+		testGitShell(t, before, above, "commit", "-q", "-m", "Add lib")
+		dir := filepath.Join(root, "app")
+		testGitShell(t, "", root, "clone", "-q", "--recurse-submodules", above, dir)
+		return dir, filepath.Join(dir, "lib")
 	}
 	for _, vector := range []struct {
 		name    string
@@ -353,36 +384,121 @@ func TestHarnessWorkspaceUnsaved(t *testing.T) {
 		make    func(root string)
 	}{
 		{"an empty folder", false, func(root string) {}},
-		{"a repository without a commit", false, func(root string) { gitStock(t, root, "init", "-q", "app") }},
+		{"a repository without a commit", false, func(root string) { testGitShell(t, "", root, "init", "-q", "app") }},
 		{"a clone", false, func(root string) { clone(root, "app") }},
 		{"a branch of its own history that is pushed", false, func(root string) {
 			dir := clone(root, "app")
-			gitStock(t, dir, "checkout", "-q", "--orphan", "pages")
+			testGitShell(t, "", dir, "checkout", "-q", "--orphan", "pages")
 			commit(dir, "Pages")
-			gitStock(t, dir, "push", "-q", "origin", "pages")
+			testGitShell(t, "", dir, "push", "-q", "origin", "pages")
 		}},
 		{"one that isn't", true, func(root string) {
 			dir := clone(root, "app")
-			gitStock(t, dir, "checkout", "-q", "--orphan", "pages")
+			testGitShell(t, "", dir, "checkout", "-q", "--orphan", "pages")
 			commit(dir, "Pages")
-			gitStock(t, dir, "checkout", "-q", "main")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
+		{"a clone's commit that a tag alone names", true, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			commit(dir, "Tagged")
+			testGitShell(t, "", dir, "tag", "mine")
+		}},
+		{"the same with an older date on it", true, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Tagged")
+			testGitShell(t, "", dir, "tag", "mine")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
+		{"the same in a worktree of the clone", true, func(root string) {
+			dir, linked := clone(root, "app"), filepath.Join(root, "linked")
+			testGitShell(t, "", dir, "worktree", "add", "-q", "--detach", linked)
+			testGitShell(t, before, linked, "commit", "-q", "--allow-empty", "-m", "Tagged")
+			testGitShell(t, "", linked, "tag", "mine")
+			testGitShell(t, "", dir, "worktree", "remove", "--force", linked)
+		}},
+		{"the same after the clone stands on a branch again", true, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			commit(dir, "Tagged")
+			testGitShell(t, "", dir, "tag", "-a", "-m", "Mine", "mine")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
 		{"a repository without a remote", true, func(root string) { alone(root, "app") }},
 		{"its tag alone", true, func(root string) {
 			dir := alone(root, "app")
-			gitStock(t, dir, "checkout", "-q", "--detach")
-			gitStock(t, dir, "tag", "v1")
-			gitStock(t, dir, "branch", "-q", "-D", "main")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			testGitShell(t, "", dir, "tag", "v1")
+			testGitShell(t, "", dir, "branch", "-q", "-D", "main")
 		}},
 		{"one in a hidden folder", true, func(root string) { alone(root, ".cache/app") }},
 		{"one in a build folder", true, func(root string) { alone(root, "build/app") }},
 		{"one deep down", true, func(root string) { alone(root, "a/b/c/d/e/f/app") }},
 		{"one inside a clone", true, func(root string) { alone(clone(root, "app"), "deps/lib") }},
+		{"a bare repository", true, func(root string) {
+			testGitShell(t, "", root, "clone", "-q", "--bare", alone(t.TempDir(), "app"), "app.git")
+		}},
+		{"a bare repository without a commit", false, func(root string) { testGitShell(t, "", root, "init", "-q", "--bare", "app.git") }},
+		{"a clone with a submodule", false, func(root string) { submodule(root) }},
+		{"a submodule with a commit of its own", true, func(root string) {
+			_, lib := submodule(root)
+			commit(lib, "In lib")
+		}},
+		{"a submodule with one on another branch", true, func(root string) {
+			_, lib := submodule(root)
+			testGitShell(t, "", lib, "checkout", "-q", "-b", "mine")
+			commit(lib, "In lib")
+			testGitShell(t, "", lib, "checkout", "-q", "--detach", "origin/main")
+		}},
+		{"the same once the submodule's folder went", true, func(root string) {
+			dir, lib := submodule(root)
+			testGitShell(t, "", lib, "checkout", "-q", "-b", "mine")
+			commit(lib, "In lib")
+			testGitShell(t, "", lib, "checkout", "-q", "--detach", "origin/main")
+			testGitShell(t, "", dir, "submodule", "--quiet", "deinit", "-f", "lib")
+		}},
 	} {
 		root := t.TempDir()
+		info, err := os.Stat(root)
+		if err != nil {
+			t.Fatal(err)
+		}
 		vector.make(root)
-		if unsaved := harness.workspaceUnsaved(t.Context(), root); unsaved != vector.unsaved {
+		if unsaved := harness.workspaceUnsaved(t.Context(), root, info.ModTime().Unix()); unsaved != vector.unsaved {
 			t.Errorf("%s: unsaved %v", vector.name, unsaved)
 		}
 	}
+}
+
+// A folder's lock file says when the folder was made, and a start that takes the folder back leaves that as it was.
+func TestHarnessFolderKeepsWhenItWasMade(t *testing.T) {
+	starts := newTestHarnessStarts(t)
+	name := starts.leftover(starts.owners.owner)
+	info, err := os.Stat(filepath.Join(starts.parent, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	take := func(change func(lock *harnessFolderLock)) {
+		t.Helper()
+		_, lock, root, err := takeHarnessFolder(starts.parent, name, starts.owners.owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(lock)
+		if err := errors.Join(lock.write(), root.Close(), lock.release()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	take(func(lock *harnessFolderLock) {
+		if made := info.ModTime().Unix() - lock.madeSeconds(); made < 0 || 1 < made {
+			t.Errorf("the lock file is %d seconds older than the folder", made)
+		}
+		lock.mark.MadeMs = 1_600_000_000_000
+	})
+	take(func(lock *harnessFolderLock) {
+		if lock.madeSeconds() != 1_600_000_000 {
+			t.Errorf("made at %d after it was taken back", lock.madeSeconds())
+		}
+	})
 }

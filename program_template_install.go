@@ -155,7 +155,7 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 		}
 	}
 	if saved == nil {
-		ref, err := store.Put(ctx, &ProgramPutArgs{Program: program, Replaces: replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+		ref, err := store.Put(ctx, &ProgramPutArgs{Program: program, Replaces: replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
 		if err != nil {
 			return nil, err
 		}

@@ -168,6 +168,8 @@ type supportHost interface {
 	supportRecords() (RecordWriter, error)
 	// Withdraws a kind-27 request whose message the person discarded (support_outbox_acts.go).
 	supportWithdraw(ctx context.Context, approvalId Id) error
+	// Whether a kind-27 request was taken back because the run that wrote its message was stopped.
+	supportWithdrawn(approvalId Id) bool
 	holdOpen(ctx context.Context) (held context.Context, release func())
 }
 
@@ -1267,8 +1269,9 @@ func (self *SupportClient) pass() error {
 		}
 		switch item.State {
 		case supportOutboxAwaiting:
-			if self.settings.RetryWindow <= now.Sub(item.windowStart()) {
-				// no decision in the window: not sent, and never sent again but by the person (§16.3)
+			stopped := item.ApprovalId != nil && self.host.supportWithdrawn(*item.ApprovalId)
+			if stopped || self.settings.RetryWindow <= now.Sub(item.windowStart()) {
+				// no decision in the window, or its run was stopped: not sent, and never sent again but by the person (§16.3)
 				self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) { stored.State = supportOutboxGivenUp })
 				self.log.Event(SupportLogCodeSupportMessageGivenUp, SupportLogFieldAttempts(int64(item.Attempts)),
 					SupportLogFieldWaited(now.Sub(time.UnixMilli(item.CreatedMillis))), SupportLogFieldEntry([]byte(item.Entry)))

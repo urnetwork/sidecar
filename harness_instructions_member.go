@@ -1,9 +1,10 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
-// Native access to the member's standing instructions. Each operation uses a
-// single owner: an app's active member replica, or the desktop daemon's
-// standing config follower and attached EVS component, with its identity,
-// verified config pin and vault.
+// Saves of the member's standing instructions, memory and agent defaults. Each
+// operation uses a single owner: the active member replica of an app or of the
+// page's Worker, or the desktop daemon's standing config follower and attached
+// EVS component, with its identity, verified config pin and vault. The checks
+// around each signature and send are the same for all of them.
 
 package sidecar
 
@@ -11,7 +12,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -42,31 +42,13 @@ type HarnessInstructionsSetParams struct {
 	Deadline       *HarnessDeadlineDefaults `json:"deadline,omitempty"`
 }
 
-// The owner of one native read or write of the instructions and how to check it still holds.
+// The owner of one read or write of the instructions and how to check it still holds.
 type harnessInstructionsOwner struct {
 	scope safetyApprovalScope
-	// the daemon's EVS client view, observed outside enrollLock since its getters can wait; nil for an app's replica
+	// the daemon's EVS client view, observed outside enrollLock since its getters can wait; nil for a replica
 	observe func(safetyApprovalScope) error
 	// rechecks the identity, lifetime and authority under enrollLock
 	check func(safetyApprovalScope) error
-}
-
-// Takes the owner this Sidecar reads its member vault through now, as the approvals settings do
-// (safetyApprovalSettingsHere; DESIGN-COMPUTE §33.7's every run, in both modes): its native replica where it runs one
-// (an app's), else the daemon's standing follower and its attached EVS component. A daemon opens no replica.
-func (self *Sidecar) harnessInstructionsOwner() (*harnessInstructionsOwner, error) {
-	if self.MemberReplica() != nil {
-		scope, err := self.safetyApprovalScope()
-		if err != nil {
-			return nil, err
-		}
-		return &harnessInstructionsOwner{scope: scope, check: self.checkSafetyApprovalScope}, nil
-	}
-	scope, err := self.daemonSafetyApprovalScope()
-	if err != nil {
-		return nil, err
-	}
-	return &harnessInstructionsOwner{scope: scope, observe: self.observeDaemonApprovalEvs, check: self.checkDaemonSafetyApprovalScope}, nil
 }
 
 // Checks the owner around sign, which runs under enrollLock between two checks; a nil sign checks once.
@@ -84,22 +66,6 @@ func (self *Sidecar) harnessInstructionsOwnerContext(ctx context.Context, owner 
 	return self.harnessInstructionsContext(ctx, owner.scope.lifetime, owner.scope.instanceChanged, owner.scope.followerChanged)
 }
 
-// Pins a native read to the device's verified owner and committed enrollment.
-func (self *Sidecar) harnessInstructionsReadBinding(ctx context.Context) (*harnessInstructionsReadBinding, error) {
-	owner, err := self.harnessInstructionsOwner()
-	if err != nil {
-		return nil, err
-	}
-	scope := owner.scope
-	readCtx, cancel := self.harnessInstructionsOwnerContext(ctx, owner)
-	return &harnessInstructionsReadBinding{
-		ctx: readCtx, cancel: cancel, sidecarId: scope.identity.SidecarId, state: scope.state, evs: scope.evs,
-		check: func(checkRights func() error) error {
-			return self.withHarnessInstructionsBinding(readCtx, owner, checkRights)
-		},
-	}, nil
-}
-
 // Saves a person-confirmed edit if the same vault still holds the editor's
 // starting text. Empty text clears the key.
 func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHarnessConfigUpdateArgs, vaultId Id, before, text string) error {
@@ -110,7 +76,8 @@ func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHar
 	if err != nil {
 		return err
 	}
-	return self.saveHarnessPreferences(ctx, vaultId, harnessInstructionsAt(change, self.settings.ClockOrReal().Now()))
+	saving := &harnessSaving{save: HarnessSaveInstructions, content: []byte(text)}
+	return self.saveHarnessPreferences(ctx, vaultId, saving, harnessInstructionsAt(change, self.settings.ClockOrReal().Now()))
 }
 
 // Save the two confirmed parallel defaults in the current member vault.
@@ -122,7 +89,15 @@ func (self *Sidecar) SetHarnessParallelDefaults(ctx context.Context, args *Membe
 	if err != nil {
 		return err
 	}
-	return self.saveHarnessPreferences(ctx, vaultId, change)
+	content, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	saving := &harnessSaving{save: HarnessSaveParallel, content: content, needed: func(read *MemberHarnessConfigRead) bool {
+		current, err := harnessParallelDefaultsFromConfig(read)
+		return err != nil || next.raises(*current)
+	}}
+	return self.saveHarnessPreferences(ctx, vaultId, saving, change)
 }
 
 // Save the personal deadline defaults shown by the same member's editor.
@@ -134,11 +109,19 @@ func (self *Sidecar) SetHarnessDeadlineDefaults(ctx context.Context, args *Membe
 	if err != nil {
 		return err
 	}
-	return self.saveHarnessPreferences(ctx, vaultId, change)
+	content, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	saving := &harnessSaving{save: HarnessSaveDeadline, content: content, needed: func(read *MemberHarnessConfigRead) bool {
+		current, err := harnessDeadlineDefaultsFromConfig(read)
+		return err != nil || next.raises(*current)
+	}}
+	return self.saveHarnessPreferences(ctx, vaultId, saving, change)
 }
 
-// Preserve identity, authority and vault across native preferences writes.
-func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, change MemberHarnessConfigChange) error {
+// Preserve identity, authority and vault across preferences writes.
+func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, saving *harnessSaving, change MemberHarnessConfigChange) error {
 	owner, err := self.harnessInstructionsOwner()
 	if err != nil {
 		return err
@@ -158,13 +141,15 @@ func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, cha
 	if !scope.owns(place) {
 		return ErrHarnessConfigUnavailable
 	}
-	if !place.authority.ApprovalCapable(place.sidecarId) {
-		return fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
+	if err := checkHarnessConfigWriter(place.authority, place.sidecarId); err != nil {
+		return err
 	}
 	if place.vaultId != vaultId {
 		return ErrHarnessInstructionsChanged
 	}
-	_, err = self.writeHarnessMemberFile(ctx, owner, store, place, MemberHarnessConfigPath, change)
+	saveCtx, cancel := self.harnessInstructionsOwnerContext(ctx, owner)
+	defer cancel()
+	_, err = self.writeHarnessMemberFile(saveCtx, owner, store, place, MemberHarnessConfigPath, saving, change)
 	return err
 }
 
@@ -175,11 +160,13 @@ func (self *Sidecar) writeHarnessMemory(ctx context.Context, storage *harnessMem
 	if err != nil {
 		return nil, err
 	}
-	return self.writeHarnessMemberFile(ctx, owner, storage.store, storage.place, harnessMemoryPath, change)
+	saveCtx, cancel := self.harnessInstructionsOwnerContext(ctx, owner)
+	defer cancel()
+	return self.writeHarnessMemberFile(saveCtx, owner, storage.store, storage.place, harnessMemoryPath, storage.saving, change)
 }
 
 // Bind every retry and signature to the same owner and config pin.
-func (self *Sidecar) writeHarnessMemberFile(ctx context.Context, owner *harnessInstructionsOwner, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
+func (self *Sidecar) writeHarnessMemberFile(ctx context.Context, owner *harnessInstructionsOwner, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, saving *harnessSaving, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
 	if !owner.scope.owns(place) {
 		return nil, ErrHarnessConfigUnavailable
 	}
@@ -192,7 +179,7 @@ func (self *Sidecar) writeHarnessMemberFile(ctx context.Context, owner *harnessI
 		return nil, err
 	}
 	guard := self.harnessInstructionsWriteGuard(writeCtx, cancel, owner, place.vaultId)
-	return store.updateFileAt(writeCtx, place, path, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	return store.updateFileAt(writeCtx, place, path, saving, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if err := check(); err != nil {
 			return nil, err
 		}

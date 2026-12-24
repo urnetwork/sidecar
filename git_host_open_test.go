@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -327,6 +328,37 @@ func TestGitHostOpenSilentHost(t *testing.T) {
 			}
 			if !errors.Is(err, want) || time.Since(start) != wantAfter {
 				t.Errorf("canceled %v: %v after %v", canceled, err, time.Since(start))
+			}
+		})
+	}
+}
+
+// A host that keeps sending ends with the session's time, however short each wait for it is; one that sends nothing ends
+// with the idle time.
+func TestGitHostConnEnds(t *testing.T) {
+	for _, sends := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			settings := DefaultGitHostSettings()
+			far, near := net.Pipe()
+			defer near.Close()
+			go func() {
+				defer far.Close()
+				for sends {
+					<-time.After(settings.IdleTimeout / 2)
+					if _, err := far.Write([]byte{0}); err != nil {
+						return
+					}
+				}
+				<-t.Context().Done()
+			}()
+			start := time.Now()
+			_, err := io.Copy(io.Discard, newGitHostConn(near, settings))
+			want := settings.IdleTimeout
+			if sends {
+				want = settings.SessionTimeout
+			}
+			if !errors.Is(err, os.ErrDeadlineExceeded) || time.Since(start) != want {
+				t.Errorf("sends %v: %v after %v", sends, err, time.Since(start))
 			}
 		})
 	}
