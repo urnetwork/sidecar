@@ -10,7 +10,7 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 | 2 | [The bundled tools under many agents](#2-the-bundled-tools-under-many-agents-co-182) | CO-182, CO-183 | 2026-12-22 | DESIGN-COMPUTE.md: a new §53, and edits to §7.5, §12.4, §13.4, §21.6, §22.4, §23.4, §25.8, §34.8, §34.17, §35.15 and Appendix K; DESIGN.md §5.9 and §16.7 |
 | 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) |
 | 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-195 | 2026-12-24 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §5.5, §7.7, §7.9, §11.10, §13.7, §13.8, §16, §18.4, §18.5, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) |
-| 5 | [ur.io: "Post-AI Privacy", and real screens on the products stack](#5-urio-post-ai-privacy-and-real-screens-on-the-products-stack-ui-112) | UI-112 to UI-148 | 2026-12-24 | DESIGN-UI.md: ur.io's privacy page, the products page's stack, B18, B25, BR2 and T1; DESIGN.md §15.9 (mail rules); INTEGRATION.md. The slices: [ui-products-slices.html](design/mocks/ui-products-slices.html). For the implementer: [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md) |
+| 5 | [ur.io: "Post-AI Privacy", and real screens on the products stack](#5-urio-post-ai-privacy-and-real-screens-on-the-products-stack-ui-112) | UI-112 to UI-155 | 2026-12-24 | DESIGN-UI.md: ur.io's privacy page, the products page's stack, B18, B25, BR2 and T1; DESIGN.md §15.9 (mail rules); INTEGRATION.md. The slices: [ui-products-slices.html](design/mocks/ui-products-slices.html). For the implementer: [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md) |
 | 6 | [Private model tiers](#6-private-model-tiers-co-196) | CO-196 to CO-201 | 2026-12-24 | DESIGN-COMPUTE.md: a new §56, and edits to §2.8, §4.3, §4.3.1, §5.4, §6.4, §7.12, §11.7, §11.10, §16.4, §23.5 and §47.6; DESIGN-UI.md T1, T3, T4, T49, T62 and a new T73; INTEGRATION.md. **All but §56.7 is in version 1.** For the implementer: [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md) |
 
 ## 1. jj beside git, and one packed store per repo (CO-180)
@@ -1415,6 +1415,20 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 
 > UI-148: ""your own private cloud" please show some devices exiting from other devices on the network" (2026-12-24)
 
+> UI-149: ""your own private cloud" should also show tls ingress to a private device" (2026-12-24)
+
+> UI-150: "i want to name it myapi.bitprecipice.ur.network to show deploying an app or service" (2026-12-24)
+
+> UI-151: "and another myapp.bitprecipice.ur.network" (2026-12-24)
+
+> UI-152: ""your own private cloud" should start "simple to use and scales with you"" (2026-12-24)
+
+> UI-153: "i would like to try the "your own private cloud" network devices and connectivity doing a slight parallax isometric perspective shift as the page scrolls down" (2026-12-24)
+
+> UI-154: "as if the plan the devices sit on is tilting slights as scroll down", and "as scroll down, the perspective should lower onto the plan to look more from the side, and there should be lots of devices and harnesses on the horizon" (2026-12-24)
+
+> UI-155: "the device islands and edges should be flat on the plane on "your own private cloud". they are slightly tilted now" (2026-12-24)
+
 **Status.** Drafted 2026-12-24. The new stack is [ui-products-slices.html](design/mocks/ui-products-slices.html). No site code is changed. The owner has answered the questions put to them; Q-UI-112, 116, 117, 120 and 131 stand on their recommended answers. The implementer's note is [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md).
 
 ### Summary
@@ -1448,7 +1462,7 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 - **Only this document.** The terms and the vulnerability policy keep "Legal" and their own titles.
 - **The policy's source doesn't change** (`ur.io/docs/legal/privacy.md`), so no new "Last modified" date is needed. The heading is page copy, not policy.
 
-### Part B. The stack: its order, and a real screen on each slice (UI-113, UI-118 to UI-148)
+### Part B. The stack: its order, and a real screen on each slice (UI-113, UI-118 to UI-155)
 
 | | Slice | The screen on it | What the visitor sees |
 |---|---|---|---|
@@ -1461,7 +1475,8 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 | **L1** | **IP routing** | BR1, Bridge by device, **moving** | a finger going through the network: the laptop's harnesses, home-server's TLS name, the enclave; then a new enclave made with one tap (UI-127) |
 
 - **The callouts read left to right** (UI-134): L8 on the left, L7 on the right, L6 on the left, and so on in rows of two, with the privacy line last. A card stays within its row, as near its own layer as the row lets it. A tablet lays the same list out in rows of two, and a phone in one column.
-- **The privacy line** is a dashed ring at the foot of the stack, round this device and everything in it, where it was half way up. Every other device has the same ring (UI-132). With L1 open, the devices stand as islands, each in its own ring, joined by sealed links with a padlock on each (UI-133). From each ring one more link leaves, for that device's exit. The desktop, the home server and the enclave leave to a dot in a country's color, the color the app gives it, labeled "Exit Canada" (UI-147). The phone leaves through the desktop, and the laptop through the home server, by a white arrow to that device (UI-148). Both are in the design: a person's own desktop or server can run as an exit (DESIGN §17.9, COMPUTE §30.8).
+- **The privacy line** is a dashed ring at the foot of the stack, round this device and everything in it, where it was half way up. Every other device has the same ring (UI-132). With L1 open, the devices stand as islands, each in its own ring, joined by sealed links with a padlock on each (UI-133). From each ring one more link leaves, for that device's exit. The desktop, the home server and the enclave leave to a dot in a country's color, the color the app gives it, labeled "Exit Canada" (UI-147). The phone leaves through the desktop, and the laptop through the home server, by a white arrow to that device (UI-148). Both are in the design: a person's own desktop or server can run as an exit (DESIGN §17.9, COMPUTE §30.8). Two links come in, in pink with a padlock, to what the person has deployed: an API on the home server, `myapi.bitprecipice.ur.network`, labeled "Your API · TLS ends on your server", and an app on the desktop, `myapp.bitprecipice.ur.network`, labeled "Your app · TLS ends on your desktop" (UI-149 to UI-151). The Bridge screen lists the same names. URnetwork's edge passes each on by its name and holds no key to it.
+- **The horizon** (UI-153, UI-154, a trial). Once the network is open, the page holds it still for a little over one window of scroll. Over that scroll the camera lowers onto the plane the devices sit on, until it looks across it from the side, square to the horizon. Every island and link lies flat on that one plane, its edges level with the horizon, and the person's devices spread out as it turns so that no label covers a link (UI-155). Many more devices, enclaves and harnesses rise behind the person's own, each in its own ring and linked to the next, out to a lit horizon. The other callouts step out, and "Your own private cloud" stays. Scrolling back goes back. With reduced motion there is no hold and the high view stays, and a phone keeps its flat drawing.
 - **L8's callout** is now "Fully auditable and safe", in place of "Every option, in daylight": "A network that encrypts your device’s data end to end across it, and hides who you are from the sites you visit, anywhere in the world. Security rules, on by default, stop what causes problems: bulk mail, torrents and connections to known malware. All of it is open for anyone to audit." (UI-135, UI-140, Q-UI-130). The rules are the connect engine's, on by default since before this entry, on the sender's device and again at the provider: mail on port 25 never leaves and other mail is capped at 60 connections an hour, BitTorrent is dropped, and so is anything to an address on public malware and botnet lists. They read addresses, ports and the first bytes, and decrypt nothing.
 - **L5's callout** keeps its title, "Private models, verified", and says "Private models run in sealed hardware from verified sellers that compete on price. Local models are included, free, and fully run the app’s sandboxes on your own device." (UI-145). The sandboxes are the agents' own workspace and tools (COMPUTE §7.5) and Go apps (entry 4). A phone's browser and the extension run no local model yet, so the sentence says the app.
 - **L7's callout** is now "Flexible routing options", in place of "Routing is a choice": "Tap Connect and it picks the best route for you. Or choose the provider, the mode, a fixed IP, strong anonymization and post-quantum encryption yourself. A team shares one network, with its own rules." The sentence keeps the owner's beginners, pros and teams (UI-136).
@@ -1472,7 +1487,7 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 - **The connect canvas's callout** is now "Trustless model based on encryption", in place of "Watch it assemble": "You don’t have to trust us. By default, the app seals your traffic to the providers that carry it, so our servers can’t read it. Every dot is a real provider: pale while testing, green when added, coral when rejected." (UI-128). The sentence says who needn't be trusted, us, since a provider still sees which sites it connects to. "By default" stays: with Post Quantum Encryption switched off, and always in the browser extension and the web app, our servers can read destinations and packets.
 - **The open source slice** (UI-137). `server`, `sidecar`, `connect`, `sdk`, `android`, `windows`, `apple` and `linux`: 8,542,121 lines on 2026-12-24. The counts are of each repository's `main`: source with its tests and comments, and without generated code, other people's code, test data and files over 1 MB. The motion replays each one's last three commits that grew it, with their real additions and deletions, and ends on today's count. `tools/repo_lines.py` counts and draws it. The plate says "open source" and `github.com/urnetwork`.
 - **The seal** (UI-130, UI-139). "Audited" says by whom, what and when round its edge, "Cure53 · Connect protocol · November 2026", and the callout links to /audit: the owner's rule is that "audited" is only said with its scope (Q-OB-29). The audit covered the connect protocol, data plane, session encryption and peer identity. It didn't cover Burner, Bot or storage's encryption, so the seal stays on this plate. There is no "Made in the USA" seal.
-- **Routing's callout** is now "Your own private cloud" (UI-138), and says "Your devices, enclaves, remote harnesses and TLS endpoints, working as one. Each one is a private island with its own address, and every link between them is encrypted." (UI-127, UI-133).
+- **Routing's callout** is now "Your own private cloud" (UI-138), and says "Simple to use and scales with you. Your devices, enclaves, remote harnesses and TLS endpoints, working as one. Each one is a private island with its own address, and every link between them is encrypted." (UI-127, UI-133, UI-152).
 - **The phone's own tab bar** at the top of the stack takes the approved Bot and Burner icons.
 
 **The rules**
@@ -1515,7 +1530,7 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 
 | Part | Design |
 |---|---|
-| **Each row in Bridge** | The device's name and address, then what is on it: "Codex, Claude Code", "photos.bitprecipice.ur.network", "Enclave". The most used first, and "2 more" where there isn't room |
+| **Each row in Bridge** | The device's name and address, then what is on it: "Codex, Claude Code", "myapi.bitprecipice.ur.network", "Enclave". The most used first, and "2 more" where there isn't room |
 | **A device's page (BR2)** | A new group, Harnesses, over its public names: each with its state, opening it in Bot |
 | **New enclave** | A control under the list. Under its name: the machine, the seller with its pill (entry 6), and the price per hour |
 | **The first time** | It opens T3, as today, with the seller's disclosure to read and accept. No holder is chosen for the person (CO-116) |
