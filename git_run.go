@@ -1123,7 +1123,8 @@ func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 		pushArgs.Branch = strings.TrimPrefix(local, GitBranchPrefix)
 		if found {
 			pushArgs.RemoteBranch = strings.TrimPrefix(remote, GitBranchPrefix)
-		} else if pushArgs.SetUpstream {
+		} else {
+			// as git does: a branch that is named goes to its own name, whatever it tracks
 			pushArgs.RemoteBranch = pushArgs.Branch
 		}
 	}

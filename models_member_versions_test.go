@@ -256,14 +256,14 @@ func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
 	}
 	// ask, which is what counts already, is an answer all the same
 	writeCount := world.vault.writeCount
-	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAsk)); err != nil {
+	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAsk, world.store.turnsApprovalsOn)); err != nil {
 		t.Fatal(err)
 	}
 	if world.vault.writeCount != writeCount+1 {
 		t.Fatal("the answer was not written")
 	}
 	check("after the approvals", true, safetyApprovalModeAsk, true)
-	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAuto)); err != nil {
+	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAuto, world.store.turnsApprovalsOn)); err != nil {
 		t.Fatal(err)
 	}
 	world.store = world.storeOf(t, world.laptop)

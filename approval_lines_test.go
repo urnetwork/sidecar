@@ -246,7 +246,8 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 			lines[line.Name] = line
 		}
 		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions)
-		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview}, render.Kind)
+		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
+			SidecarActionGitRepositoryUse, SidecarActionGitPush}, render.Kind)
 		for _, field := range render.Fields {
 			if field.Name == "uses" || field.Name == "url.host" || strings.HasPrefix(field.Name, "calendar_") || device && slices.Contains([]string{"device_action.title", "device_action.target"}, field.Name) ||
 				device && strings.HasPrefix(field.Name, "device_action.lines[") {
@@ -270,7 +271,7 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 		}
 		if render.Compute != nil {
 			for _, section := range render.Compute.Sections {
-				if section.Name == "device_action.body" && render.Kind == SidecarActionDeliveryReview || render.Kind == SidecarActionCalendarWrite {
+				if section.Name == "device_action.body" && device && render.Kind != SidecarActionTaintedSend || render.Kind == SidecarActionCalendarWrite {
 					continue
 				}
 				line := lines[section.Name]
@@ -360,7 +361,8 @@ func TestApprovalPageSubject(t *testing.T) {
 	for name, want := range map[string]string{
 		"dns_set": "www", "dns_delete": "old", "alias_create": "billing", "alias_delete": "billing", "mail_send": "alice@example.com, bob@example.net",
 		"mail_tls_unauthenticated": "mail.example", "mail_unsubscribe": "list.example", "agent_config_write": "CLAUDE.md",
-		"restore": "scripts/deploy.sh", "tls_publish": "blog.example", "bridge_expose": "", "egress_change": "", "v5_26_service_write": "Notes",
+		"restore": "scripts/deploy.sh", "tls_publish": "blog.example",
+		"git_repository_use_first": "code.example/acme/app", "git_push_replaces": "git.own.example:2222/srv/team/app", "bridge_expose": "", "egress_change": "", "v5_26_service_write": "Notes",
 	} {
 		render := renders[name]
 		if render == nil {
@@ -666,6 +668,10 @@ func TestApprovalMeanings(t *testing.T) {
 		}
 		return action
 	}
+	git := map[string]*protocol.CanonicalAction{}
+	for name, stored := range testGitHostActions(t) {
+		git[name] = stored.Action
+	}
 	said := map[string]bool{}
 	for _, each := range []struct {
 		action  *protocol.CanonicalAction
@@ -719,6 +725,15 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: kind(SidecarActionProgramShare, nil), want: []string{ApprovalNoteDoesShareProgram}},
 		{action: kind(SidecarActionProgramSchedule, nil), want: []string{ApprovalNoteDoesSchedule}},
 		{action: kind(SidecarActionThreadsFinish, nil), want: []string{ApprovalNoteDoesFinishWork}},
+		{action: git["git_repository_use_first"], want: []string{ApprovalNoteDoesGitList}},
+		{action: git["git_repository_use_cloud"], want: []string{ApprovalNoteDoesGitCloud}},
+		{action: git["git_repository_use_again"], want: []string{ApprovalNoteDoesGitSession}},
+		{action: git["git_repository_use_scheduled"], want: []string{ApprovalNoteDoesGitRun}},
+		{action: kind(SidecarActionGitRepositoryUse, nil), want: []string{ApprovalNoteDoesGitUse}},
+		{action: git["git_push_replaces"], want: []string{ApprovalNoteDoesReplaceCommits, ApprovalNoteDoesHostRuns}},
+		{action: git["git_push_again"], want: []string{ApprovalNoteDoesPush, ApprovalNoteDoesPushAgain}},
+		{action: git["git_push_tags"], want: []string{ApprovalNoteDoesDeleteRef, ApprovalNoteDoesMoveTag}},
+		{action: kind(SidecarActionGitPush, nil), want: []string{ApprovalNoteDoesPush}},
 	} {
 		got := []string{}
 		for _, note := range approvalMeaningNotes(&StoredApprovalRequest{Request: &protocol.ApprovalRequest{Version: each.version},

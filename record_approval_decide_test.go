@@ -152,6 +152,80 @@ func (self *testApproverWorld) item(approvalId Id) *SidecarRequestItem {
 	return nil
 }
 
+// The request that waits under id is replaced by one of the same id with another action, as a writer of the log could
+// file it while the person reads; the answer is the new request.
+func (self *testApproverWorld) replace(id Id, action *StoredCanonicalAction) *StoredApprovalRequest {
+	self.t.Helper()
+	fresh := self.put(self.requesterId, action, "")
+	raw := proto.Clone(fresh.Request).(*protocol.ApprovalRequest)
+	actionId := action.ActionId(id)
+	raw.ApprovalId, raw.ActionId = id.Bytes(), actionId[:]
+	stored, err := proto.MarshalOptions{Deterministic: true}.Marshal(raw)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	other, err := ParseStoredApprovalRequest(stored)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.log.stateLock.Lock()
+	defer self.log.stateLock.Unlock()
+	self.log.pending = slices.DeleteFunc(self.log.pending, func(waiting *RecordPendingApproval) bool {
+		return waiting.Request != nil && waiting.Request.ApprovalId() == fresh.ApprovalId()
+	})
+	for _, waiting := range self.log.pending {
+		if waiting.Request != nil && waiting.Request.ApprovalId() == id {
+			waiting.Request = other
+		}
+	}
+	return other
+}
+
+// A decision names the request its host showed. On every host a request with the same id and other bytes, put there
+// after the person looked and before the signature, is refused with its own reason, and so is a decision that names
+// none; the same person's yes to the request as it is now signs that one.
+func TestDecisionNamesTheRequestShown(t *testing.T) {
+	for _, host := range []ApprovalHost{ApprovalHostDaemon, ApprovalHostAppLocal, ApprovalHostAppRemote} {
+		world := newTestApproverWorld(t)
+		approver := world.approver.ForHost(host)
+		shown := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+		items, err := approver.Pending(t.Context())
+		if err != nil || len(items) != 1 || items[0].RequestSha256 != shown.Sha256Hex() || len(items[0].RequestSha256) != 64 {
+			t.Fatalf("host %d lists %+v, %v", host, items, err)
+		}
+		changed := world.replace(shown.ApprovalId(), testApproverDnsSet(t, "198.51.100.8"))
+		if changed.ApprovalId() != shown.ApprovalId() || changed.Sha256Hex() == shown.Sha256Hex() {
+			t.Fatalf("the replacement: %s", changed.ApprovalId())
+		}
+		for _, verdict := range []string{SidecarDecisionApprove, SidecarDecisionDeny} {
+			for _, named := range []string{"", items[0].RequestSha256, strings.ToUpper(changed.Sha256Hex()), changed.Sha256Hex()[:63]} {
+				err := approver.Decide(t.Context(), shown.ApprovalId(), &SidecarRequestDecision{Decision: verdict, RequestSha256: named}, SidecarActConfirmed, nil)
+				if !errors.Is(err, ErrApprovalNotShown) {
+					t.Errorf("host %d, %s naming %q: %v", host, verdict, named, err)
+				}
+			}
+		}
+		if world.decisionCount() != 0 {
+			t.Fatalf("host %d signed %d decisions on a request nobody saw", host, world.decisionCount())
+		}
+		again, err := approver.Pending(t.Context())
+		if err != nil || len(again) != 1 {
+			t.Fatalf("host %d lists again %+v, %v", host, again, err)
+		}
+		if err := approver.Decide(t.Context(), shown.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: again[0].RequestSha256}, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		if decision := world.lastDecision(); !decision.Binds(changed) || decision.Binds(shown) {
+			t.Errorf("host %d signed another request: %+v", host, decision.Decision)
+		}
+	}
+}
+
+// An approval of request as it is now, as a host makes it from the item it showed.
+func testShownApproval(request *StoredApprovalRequest) *SidecarRequestDecision {
+	return &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}
+}
+
 // The decision filed last, parsed.
 func (self *testApproverWorld) lastDecision() *StoredApprovalDecision {
 	self.t.Helper()
@@ -194,7 +268,7 @@ func TestDeviceDecisionSignedAndFiled(t *testing.T) {
 	if item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE || len(item.Decisions) != 2 {
 		t.Fatalf("the item: %+v", item)
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	decision := world.lastDecision()
@@ -211,7 +285,7 @@ func TestDeviceDecisionSignedAndFiled(t *testing.T) {
 	if world.log.decisionLogs[0] != world.vaultId {
 		t.Error("filed in another log than its request's")
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if denial := world.lastDecision(); denial.Decision.GetDecision() != uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY) {
@@ -229,14 +303,13 @@ func TestOwnRequestRefusedAsDevice(t *testing.T) {
 	if item := world.item(request.ApprovalId()); item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
 		t.Errorf("the own request's channel %d", item.Channel)
 	}
-	approve := &SidecarRequestDecision{Decision: SidecarDecisionApprove}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), approve, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalOwnRequest) {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), testShownApproval(request), SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalOwnRequest) {
 		t.Errorf("the own request without presence: %v", err)
 	}
 	refused := func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
 		return nil, errors.New("the person said no")
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), approve, SidecarActConfirmed, refused); !errors.Is(err, ErrSidecarActPresence) {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), testShownApproval(request), SidecarActConfirmed, refused); !errors.Is(err, ErrSidecarActPresence) {
 		t.Errorf("a refused prompt: %v", err)
 	}
 	if world.decisionCount() != 0 {
@@ -248,7 +321,7 @@ func TestOwnRequestRefusedAsDevice(t *testing.T) {
 	row := proto.Clone(world.authority.liveKeys[len(world.authority.liveKeys)-1]).(*bridge.KeyRow)
 	world.authority.stateLock.Unlock()
 	seen := []byte{}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), approve, SidecarActConfirmed, testPresenceCheck(t, key, keyId, &seen)); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), testShownApproval(request), SidecarActConfirmed, testPresenceCheck(t, key, keyId, &seen)); err != nil {
 		t.Fatal(err)
 	}
 	decision := world.lastDecision()
@@ -287,7 +360,7 @@ func TestConfirmMethodRefusedFromMcpAndHook(t *testing.T) {
 	world := newTestApproverWorld(t)
 	request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
 	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
-		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, origin, nil); !errors.Is(err, ErrSidecarActMode) {
+		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, origin, nil); !errors.Is(err, ErrSidecarActMode) {
 			t.Errorf("decide from origin %d: %v", origin, err)
 		}
 		if err := world.approver.Cancel(t.Context(), request.ApprovalId(), origin); !errors.Is(err, ErrSidecarActMode) {
@@ -311,14 +384,14 @@ func TestReadOnlyHostSignsNothing(t *testing.T) {
 	if items, err := world.approver.Pending(t.Context()); err != nil || len(items) != 0 {
 		t.Errorf("a read_only device lists %d, %v", len(items), err)
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalNotEligible) {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalNotEligible) {
 		t.Errorf("a read_only device decided: %v", err)
 	}
 	world.authority.stateLock.Lock()
 	world.authority.sidecars[identity.SidecarId].Row.Capabilities = 0
 	delete(world.authority.consents, [2]Id{identity.SidecarId, world.memberId})
 	world.authority.stateLock.Unlock()
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalNotEligible) {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalNotEligible) {
 		t.Errorf("an unconsented device decided: %v", err)
 	}
 	if world.decisionCount() != 0 {
@@ -330,7 +403,7 @@ func TestReadOnlyHostSignsNothing(t *testing.T) {
 func TestUsesAboveOneNeedsTemplate(t *testing.T) {
 	world := newTestApproverWorld(t)
 	single := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
-	if err := world.approver.Decide(t.Context(), single.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, Uses: 2}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalUses) {
+	if err := world.approver.Decide(t.Context(), single.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: single.Sha256Hex(), Uses: 2}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalUses) {
 		t.Errorf("two uses of one action: %v", err)
 	}
 	template, err := NewCanonicalAction(&protocol.CanonicalAction{Kind: uint32(SidecarActionDnsSet), Scope: true, DnsName: "app.example", DnsType: "A"})
@@ -341,10 +414,10 @@ func TestUsesAboveOneNeedsTemplate(t *testing.T) {
 	if world.item(templated.ApprovalId()).Render.Template != true {
 		t.Error("the template is not shown as one")
 	}
-	if err := world.approver.Decide(t.Context(), templated.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalUses) {
+	if err := world.approver.Decide(t.Context(), templated.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: templated.Sha256Hex()}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalUses) {
 		t.Errorf("one use of a template: %v", err)
 	}
-	if err := world.approver.Decide(t.Context(), templated.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, Uses: 3}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), templated.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: templated.Sha256Hex(), Uses: 3}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if decision := world.lastDecision(); decision.Decision.GetUses() != 3 {
