@@ -346,6 +346,9 @@ func (self *Sidecar) nameStoreRemoval(ctx context.Context, destination StorageSt
 // StorageMigrationRemoval's Keep (the file header's keep row). Each round reads the log and signs what it still lacks,
 // so a run that a kill or a lost answer cut off goes on from there.
 func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageStoreRef, namedAt uint64) error {
+	if err := self.settleStoreNaming(ctx); err != nil {
+		return err
+	}
 	for {
 		identity, state, err := self.storageRemovalState(ctx, destination)
 		if err != nil {
@@ -374,6 +377,24 @@ func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageSt
 			return err
 		}
 	}
+}
+
+// Puts what this device signed while the store's log was stopped for the move into the log, ahead of the last step: the
+// person may have named this device again, which gives the removal up and which only the log tells. An error while a
+// naming of a store indexer still waits; anything else that waits holds the step up no more than it did.
+func (self *Sidecar) settleStoreNaming(ctx context.Context) error {
+	postErr := self.PostPendingStatements(ctx)
+	if postErr == nil {
+		return nil
+	}
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(pendings, (*sidecarPendingStatement).namesStore) {
+		return postErr
+	}
+	return nil
 }
 
 // Leaves devices on islands of their own and ends ephemerals, in one act, and commits what their removal asks of this
