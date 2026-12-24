@@ -3752,7 +3752,7 @@ STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with ow
 
 
 # Preserve the designer's allocation through 934 and the reserved interval above 822.
-INDEX_INTRO += ' Decisions 935 to 1167 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
+INDEX_INTRO += ' Decisions 935 to 1185 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
 for _i, (_n, _question, _answer) in enumerate(INDEX):
     if _n == 57:
         INDEX[_i] = (_n, _question, "Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help.")
@@ -3972,6 +3972,24 @@ INDEX += [
     (1165, 'What can Bridge do on ur.io?', 'It shows devices, what they offer and the rules; then a rule can be added with the passkey. Taken as recommended; not built.'),
     (1166, 'Can mail be turned off for a whole network, and not only on one device?', 'Yes: an admin, in one step, with proof, never an agent. Addresses, logins and mail stay. Taken as recommended; not built.'),
     (1167, 'What does somebody hear before they delete their account, and when is their hosted storage gone?', "Every app says beforehand what is lost. The hosted storage's deletion starts 20 minutes later, keys first, with no way back. Taken as recommended; not joined yet."),
+    (1168, 'What happens to the folder a Bot session works in when the app is closed or killed?', 'An open session keeps it and takes it back on that device. Folders of sessions that are over are deleted at the next start. Taken as recommended; not in the code yet.'),
+    (1169, "What happens to a closed session's folder when its work could not be saved?", 'It stays without a time limit, under “Left open”, with Push and Delete, and the device tries again by itself. Taken as recommended; not in the code yet.'),
+    (1170, 'When somebody deletes their account on a device, what happens to the data on that device?', "That network's data and keys are erased there, once the server has confirmed. Their other devices only offer it. Amended by @@OD:1172@@. Taken as recommended; not in the code yet."),
+    (1171, "May a program that an agent started use the calls of `ur`'s daemon that change the person's devices, keys, mail or tunnel?", "No: twelve more calls need the person's own yes, which is the pressed button or the typed command. One exception: @@OD:1173@@. Taken as recommended; not in the code yet."),
+    (1172, 'Does the app offer an export before it deletes an account?', 'No: nothing opens a sealed copy once the account is gone, and the page says so. A readable export comes later. Taken as recommended; not in the code yet.'),
+    (1173, "May an agent's program sign a machine in anywhere at all?", 'Only an ephemeral machine whose daemon never had a network. Taken as recommended; not in the code yet.'),
+    (1174, "How does a device check a network's log when the old entries are gone?", "By the config head's records, replayed from the genesis. Where an old setting decided, the base decides, and an Owner sees it. No old entry is deleted until every release has the check. Taken as recommended; not in the code yet."),
+    (1175, 'Can a person take back a start over after lost keys?', "Yes, until the network's log shows the new device admitted: the old sealed keys stay until then, and the recovery code or the old pass opens them. Taken as recommended; built, not joined yet."),
+    (1176, 'May a person make a new git repository in URnetwork from the apps and from `ur`?', "Yes, from the Storage page of every app and from `ur`. It is the person's own act; agents are refused in the first version. Taken as recommended; not in the code yet."),
+    (1177, "What may delete a session's folder that holds unsaved work?", 'Only an act the person confirmed on that device: signing out, erasing, deleting the account there, or Delete under “Left open”. Taken as recommended; built, not joined yet, but for “Left open”.'),
+    (1178, "Who may set `ur`'s first pass, and which more calls of its daemon need the person's own yes?", "The first pass takes the person's own yes and the computer's unlock, as a recovery code does, and never works below an agent's program. Four more calls join @@OD:1171@@'s. Taken as recommended; not in the code yet."),
+    (1179, 'What does ur.io ask before it saves what every agent follows?', "The person's passkey, once for each save. Switching memory off, erasing an entry and lowering a limit take none. Taken as recommended; not in the code yet."),
+    (1180, "How does a device that was let in, but lacks the vault's key, open the vault?", "With the person's 12 words, at once, without the 72 hours: another device, or the network's own rule, has let it in already. Taken as recommended; not in the code yet."),
+    (1181, "When an Owner deletes a Team, what happens to the Team's data on the members' devices?", "The device where it was confirmed erases them, once the server has confirmed. Every other member's device only offers it. Taken as recommended; not in the code yet."),
+    (1182, 'What does ur.io/app show in a narrow window?', 'Below 760 px the side menu becomes a rail of icons, 56 px wide, and no page scrolls sideways at 320 px. Taken as recommended; not in the code yet.'),
+    (1183, 'Does ur.io also ask before it saves a mentor, a reviewer or a program?', 'Yes, with the passkey, once for each save. Taking a mentor away, marking a favorite, erasing a program and a save that changes nothing take none. Taken as recommended; not in the code yet.'),
+    (1184, 'What does the plans or credits sheet show after a card payment page was opened in the browser?', 'That payment alone, until the server knows of it, the page has expired, or the person presses “Choose another plan”. Taken as recommended; not in the code yet.'),
+    (1185, "Does ur.io also ask before it saves which models the person's agents use?", 'Yes, with the passkey, once for each save, as for a mentor or a program (@@OD:1183@@). Taken as recommended; not in the code yet.'),
 ]
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
@@ -4021,7 +4039,7 @@ DATES.update({
     1100: '2026-12-23',
     1101: '2026-12-23',
     1102: '2026-12-23',
-    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23', 1145: '2026-12-23', 1146: '2026-12-23', 1147: '2026-12-23', 1148: '2026-12-23', 1149: '2026-12-23', 1150: '2026-12-23', 1151: '2026-12-23', 1152: '2026-12-23', 1153: '2026-12-23', 1154: '2026-12-23', 1155: '2026-12-23', 1156: '2026-12-24', 1157: '2026-12-24', 1158: '2026-12-24', 1159: '2026-12-24', 1160: '2026-12-24', 1161: '2026-12-24', 1162: '2026-12-24', 1163: '2026-12-24', 1164: '2026-12-24', 1165: '2026-12-24', 1166: '2026-12-24', 1167: '2026-12-24',
+    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23', 1145: '2026-12-23', 1146: '2026-12-23', 1147: '2026-12-23', 1148: '2026-12-23', 1149: '2026-12-23', 1150: '2026-12-23', 1151: '2026-12-23', 1152: '2026-12-23', 1153: '2026-12-23', 1154: '2026-12-23', 1155: '2026-12-23', 1156: '2026-12-24', 1157: '2026-12-24', 1158: '2026-12-24', 1159: '2026-12-24', 1160: '2026-12-24', 1161: '2026-12-24', 1162: '2026-12-24', 1163: '2026-12-24', 1164: '2026-12-24', 1165: '2026-12-24', 1166: '2026-12-24', 1167: '2026-12-24', 1168: '2026-12-24', 1169: '2026-12-24', 1170: '2026-12-24', 1171: '2026-12-24', 1172: '2026-12-24', 1173: '2026-12-24', 1174: '2026-12-24', 1175: '2026-12-24', 1176: '2026-12-24', 1177: '2026-12-24', 1178: '2026-12-24', 1179: '2026-12-24', 1180: '2026-12-24', 1181: '2026-12-24', 1182: '2026-12-24', 1183: '2026-12-24', 1184: '2026-12-24', 1185: '2026-12-24',
 })
 DECISION_SOURCES = {
     **{_n: 'DESIGN-COMPUTE.md' for _n in range(935, 1024)},
