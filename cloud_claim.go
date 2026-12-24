@@ -29,35 +29,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// What the cloud says of a stack's server. Nothing in it comes from the stack's record but the last two.
-type CloudStackFacts struct {
-	StackId Id     `json:"stack_id"`
-	Cloud   string `json:"cloud"`
-	// A GCP project or an AWS account number.
-	Account string `json:"account"`
-	Region  string `json:"region"`
-	Zone    string `json:"zone,omitempty"`
-	Name    string `json:"name"`
-	// When the cloud made it, ms since the epoch, 0 where it doesn't say.
-	CreatedMillis int64 `json:"created_ms,omitempty"`
-	// sidecar's own label for this stack as the server carries it, empty where it doesn't.
-	Label       string `json:"label,omitempty"`
-	State       string `json:"state"`
-	MachineType string `json:"machine_type,omitempty"`
-	DataDiskGiB int64  `json:"data_disk_gib,omitempty"`
-	// Which server this is, for the delete that the person confirms: its state and size may change meanwhile.
-	Sha256 string `json:"sha256"`
-	// The device that holds the network's store, where this server may be it.
-	StoreHolderId *Id `json:"store_holder_id,omitempty"`
-	// The device the record says runs on the server, where the network still admits it.
-	AdmittedSidecarId *Id `json:"admitted_sidecar_id,omitempty"`
-
-	// what the cloud answered for the label, and what a delete takes away
-	resources *CloudStackResources
-	// the cloud has deleted it, and only this device's part is left
-	isGone bool
-}
-
 // An adapter that can say what its cloud knows of a stack, under the person's sign-in.
 type CloudFactsAdapter interface {
 	// nil where the cloud holds no server of the stack. A server that lacks the label is answered without one and

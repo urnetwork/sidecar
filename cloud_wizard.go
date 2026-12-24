@@ -453,37 +453,6 @@ func (self *CloudWizard) keepPartial(ctx context.Context, read *CloudStackRead, 
 	return self.args.Stacks.Write(ctx, read, record)
 }
 
-// A copy of record that shares nothing with it.
-func cloneCloudStackRecord(record *CloudStackRecord) *CloudStackRecord {
-	copied := *record
-	copied.Services = slices.Clone(record.Services)
-	copied.Devices = slices.Clone(record.Devices)
-	if record.Resources != nil {
-		resources := *record.Resources
-		resources.Names = map[string]string{}
-		for role, name := range record.Resources.Names {
-			resources.Names[role] = name
-		}
-		copied.Resources = &resources
-	}
-	if record.SidecarId != nil {
-		id := *record.SidecarId
-		copied.SidecarId = &id
-	}
-	if record.ApprovalId != nil {
-		id := *record.ApprovalId
-		copied.ApprovalId = &id
-	}
-	if record.EnclaveId != nil {
-		id := *record.EnclaveId
-		copied.EnclaveId = &id
-	}
-	copied.Bootstrap = bytes.Clone(record.Bootstrap)
-	copied.Nonce = bytes.Clone(record.Nonce)
-	copied.EnclaveAction = bytes.Clone(record.EnclaveAction)
-	return &copied
-}
-
 // Whether two records encode to the same bytes.
 func cloudStackRecordsEqual(a *CloudStackRecord, b *CloudStackRecord) bool {
 	first, err := json.Marshal(a)
