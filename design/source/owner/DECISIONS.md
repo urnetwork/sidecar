@@ -7413,13 +7413,13 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes, over SSH, with keys the person adds, and never with an access token. The app asks the person once for git's name and address, with the network's name and `git@<you>.ur.network` filled in. A section of the settings edits these and the other tools' sign-ins.
     - It amends Q-GIT-2 (QD-1305), which kept the local Harness to repositories stored in URnetwork.
     - Cost: a key on a git host usually opens everything its owner can reach there, so the design has to hold an agent to the repositories the person allows.
-    - Not built (2026-12-23). Until then the app's git reaches repositories stored in URnetwork alone.
+    - In the core (2026-12-24), in no app yet. DESIGN-COMPUTE.md §57 has the design.
 
 1147. **One SSH key for all of a person's devices, or one for each device?**
     - Statement: asked about the SSH key that opens git hosts outside URnetwork (owner decision 1146), the owner chose “One key for all devices” (2026-12-23).
     - Answer: One key, sealed to each of the person's devices, so they add it at a host once.
     - Cost: a lost device had the key, and only the git host can end that. The person then makes a new key and removes the old one at each host. One key for each device would confine the loss to that device.
-    - Not built (2026-12-23).
+    - In the core (2026-12-24), in no app yet. DESIGN-COMPUTE.md §57 has the design.
 
 1148. **What does a person need to start and to use the product?**
     - Statement: told that Burner, Bot and Storage can't be set up from our apps alone, the owner wrote: “we need to fix this so that the product is fully usable from any app - android, ios, mmm/ur.io /app, windows, linux, ur cli” (2026-12-23).
@@ -7490,7 +7490,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes, for a git host the person listed. Only git's SSH may use the port the person typed, and only over the device's own connection, after the page has told the person that the host sees this device's address. Every exit and all other traffic keep the port rule. Loopback, private and link-local addresses stay refused.
     - It extends owner decision 1146.
     - Cost: the git host learns the device's own address, which an exit would have hidden.
-    - Not built (2026-12-24).
+    - In the core (2026-12-24), in no app yet. DESIGN-COMPUTE.md §57 has the design.
 
 1158. **How does somebody on the free plan go on when their only device is lost?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it. It is part of owner decision 1148.
@@ -7683,7 +7683,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: It stays there, as today, until moving it to the person's own devices is built and the person has run it.
     - The rule that free and Pro networks keep their storage themselves applies to new networks first.
-    - Not in the code yet (2026-12-24).
+    - So no grace that ends in deletion starts before the person's own app has finished bringing the log home (§20.7).
+    - The grace's part is built in the server, not joined yet (2026-12-24). The move itself is not built.
 
 1189. **Does a run say when a note it kept couldn't be stored?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7754,3 +7755,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner chose “On the Programs page (Recommended)” (2026-12-24; DESIGN-UI.md's Q-UI-138).
     - Answer: Go apps are a second group on the Programs page, with its own heading, below the programs already there.
     - Not built yet (2026-12-24).
+1202. **Does the export of a mailbox go on past deleted history that may have held a saved login?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No, the export stops and says why. An export leaves saved logins out, also one that was moved out of `vault/`, which it recognizes by what its older versions say. Where that history was deleted, evs no longer serves what a small file held, so a moved login could no longer be recognized and would be written into the export.
+    - It stops before it writes anything, wherever such a version comes from the first push that wrote under `vault/` or from a later one. One older than any login leaves its stub, as in any other repo. Nothing raises a tamper alarm.
+    - What it costs: a person whose mailbox has such history gets no plain git export of it. Burner, the exports of other repos and `ur storage export` go on.
+    - In the core, not joined yet (2026-12-24).
