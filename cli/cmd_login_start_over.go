@@ -1,8 +1,8 @@
 // ur login on a network whose keys this device lost (§5.9's single-network recovery, QD-1764): the terminal's half of
 // what an app's start-over screen does (sdk/sidecar_start_over.go). ur says what is lost before it signs anyone in, asks
 // once on /dev/tty, and has the daemon start the network over as a new device just before the enrollment that needs it.
-// The old device stays admitted until the person revokes it. The daemon refuses the call without that confirmation, and
-// from a harness, as it does every Confirm method.
+// The old device stays admitted until the person revokes it. The daemon refuses the call without that confirmation, as it
+// does every Confirm method's, and from a harness (caller_harness.go).
 
 package main
 
@@ -23,7 +23,8 @@ func init() {
 
 // What identity.start_over acts on: a daemon target that runs Sidecars.
 type urStartOverTarget interface {
-	startOver(ctx context.Context, network string) (*sidecar.SidecarStartOverResult, error)
+	// pid is the caller's, as the daemon read it.
+	startOver(ctx context.Context, network string, pid int) (*sidecar.SidecarStartOverResult, error)
 }
 
 // identity.start_over's reply: the device to revoke.
@@ -31,8 +32,9 @@ type urStartOverReply struct {
 	OldSidecarId sidecar.Id `json:"old_sidecar_id"`
 }
 
-// Starts a hosted network over, the person having confirmed it. The core refuses one whose keys are there.
-func (self *urDaemonNetwork) startOver(ctx context.Context, network string) (*sidecar.SidecarStartOverResult, error) {
+// Starts a hosted network over, the person having confirmed it outside any harness. The core refuses one whose keys are
+// there.
+func (self *urDaemonNetwork) startOver(ctx context.Context, network string, pid int) (*sidecar.SidecarStartOverResult, error) {
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	if self.daemon == nil {
@@ -46,7 +48,12 @@ func (self *urDaemonNetwork) startOver(ctx context.Context, network string) (*si
 	if !ok {
 		return nil, errors.New("no sidecar runs for network " + networkId.String())
 	}
-	return running.StartOverAsNewDevice(ctx, sidecar.SidecarActConfirmed, false)
+	under := self.callerUnderHarness(ctx, pid)
+	result, err := running.StartOverAsNewDevice(ctx, sidecar.SidecarActConfirmed, under)
+	if under && errors.Is(err, sidecar.ErrSidecarActMode) {
+		return nil, errUrCallerUnderHarness
+	}
+	return result, err
 }
 
 // The method over target, when it runs Sidecars.
@@ -63,7 +70,7 @@ func urStartOverMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, params); err != nil || params.Network == "" {
 				return nil, errors.New("a start over names its network")
 			}
-			result, err := starting.startOver(ctx, params.Network)
+			result, err := starting.startOver(ctx, params.Network, urCallPid(call))
 			if err != nil {
 				return nil, err
 			}

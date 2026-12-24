@@ -405,6 +405,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		return self.compileFailed(through, fmt.Errorf("the device role refused the state: %w", err)), 0 < opened
 	}
 	after := self.readDecision()
+	self.noteServedAnchor()
 
 	// 6 release: the record, then what the store no longer needs. A kill before the record leaves a state in force the
 	// Forwarder signs for only after its next compile.

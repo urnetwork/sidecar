@@ -115,7 +115,7 @@ func (self *EnclaveKeeperSettings) terms(next Id, indexer bool) string {
 	if next == (Id{}) {
 		return "Unattended restarts are off."
 	}
-	terms := "The keeper may restart after a provider-confirmed loss or a suspension top-up. It cannot undo a stop. "
+	terms := "The keeper may restart after a provider-confirmed loss or a suspension top-up. It cannot undo a stop. Its keychain stays open while it watches. "
 	if indexer {
 		return terms + fmt.Sprintf("Only permitted machines are eligible, with at most %d new machines each week. Owners and Admins are notified.", self.local.store.settings.KeeperNewMachineMaxPerWeek)
 	}

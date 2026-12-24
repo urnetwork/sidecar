@@ -212,6 +212,7 @@ func (self *evsReseedRun) refDrops(ref *EvsReseedRef) *evsReplayDrops {
 	return self.drops
 }
 
+// The DROPs of ref up to the version the mirror holds, read from its statements as they are asked for.
 func (self *evsReseedRun) newRefDrops(ref *EvsReseedRef) *evsReplayDrops {
 	return &evsReplayDrops{
 		now: self.repo.client.clock.Now(), through: ref.MirrorVersion,

@@ -640,8 +640,11 @@ type Forwarder struct {
 	nameZones []string
 
 	// owned by run alone
-	hintSeen          uint64
-	followWanted      bool
+	hintSeen     uint64
+	followWanted bool
+	// the first of the entries up to the tip that api served while it had not shown its log to be the anchored one, 0
+	// for none (noteServedAnchor)
+	servedFrom        uint64
 	followAt          time.Time
 	followRetryCount  int
 	compileWanted     bool

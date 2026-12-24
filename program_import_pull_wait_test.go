@@ -203,8 +203,11 @@ func (self *testImportPullRepository) protection(_ context.Context, ref string) 
 func (self *testImportPullRepository) branch(_ context.Context, run ProgramImportExecution, ref string, tip EvsGitOid) (*programImportBranch, Id, []string, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if ref != self.held.Branch || tip != self.held.Tip {
+	if ref != self.held.Branch {
 		return nil, Id{}, nil, errProgramPullParked
+	}
+	if tip != self.held.Tip {
+		return nil, Id{}, nil, &programImportBranchMovedError{tip: self.held.Tip}
 	}
 	branch := *self.held
 	branch.Run, branch.Version, branch.Commits = run.RunId, nil, slices.Clone(branch.Commits)
@@ -480,6 +483,79 @@ func TestProgramImportPullOfNewerWork(t *testing.T) {
 	world.approves(card)
 	world.until("opened", func() bool { return !world.waits() })
 	world.host(1, 1, head)
+}
+
+// A process that begins between a push beside a waiting card and the yes to that card knows of neither. The yes still
+// opens nothing and puts the branch as it stands to the person, once, whether they gave it before the process began or
+// after. What they answer to the newer card is the last word: the older yes asks them nothing more.
+func TestProgramImportPullOfNewerWorkAfterARestart(t *testing.T) {
+	for _, name := range []string{"ended before the yes", "approved while it was off", "refused", "newer refused", "pushed once more"} {
+		func() {
+			defer nameTestCase(t, name)()
+			world := newTestImportPullWorld(t)
+			if said := world.push(); said != "" {
+				t.Fatalf("the push said %q", said)
+			}
+			older := world.cards()[0]
+			world.commits("third")
+			if said := world.push(); !strings.HasPrefix(said, "git fetch ") {
+				t.Fatalf("a push beside a waiting card said %q", said)
+			}
+			world.start()
+			commits := 3
+			if name == "approved while it was off" {
+				world.approves(older)
+			}
+			if err := world.pass(); err != nil {
+				t.Fatal(err)
+			}
+			switch name {
+			case "approved while it was off":
+			case "refused":
+				if !world.waits() {
+					t.Fatal("the card of the process before is not waited for")
+				}
+				world.decides(older, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+				world.until("over", func() bool { return !world.waits() })
+				if err := world.pass(); err != nil || world.waits() || len(world.cards()) != 1 {
+					t.Errorf("a refused card left %d cards: %v", len(world.cards()), err)
+				}
+				world.host(0, 0, "")
+				return
+			case "pushed once more":
+				world.commits("fourth")
+				if said := world.push(); !strings.HasPrefix(said, "git fetch ") {
+					t.Fatalf("a push beside the older card said %q", said)
+				}
+				commits = 4
+				world.approves(older)
+			default:
+				if !world.waits() || len(world.cards()) != 1 {
+					t.Fatalf("the card of the process before is not waited for beside %d cards", len(world.cards()))
+				}
+				world.approves(older)
+			}
+			world.until("asked about the newer work", func() bool { return len(world.cards()) == 2 && world.waits() })
+			world.host(0, 0, "")
+			card, head := world.cards()[0], world.tip().String()
+			if asked := importPullAsked(card); asked == nil || asked.NewHead != head || len(asked.Commits) != commits {
+				t.Fatalf("the second card asks for %+v", asked)
+			}
+			pushes := 1
+			if name == "newer refused" {
+				world.decides(card, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+				head, pushes = "", 0
+			} else {
+				world.approves(card)
+			}
+			world.until("over", func() bool { return !world.waits() })
+			world.host(pushes, pushes, head)
+			if err := world.pass(); err != nil || world.waits() || len(world.cards()) != 2 {
+				t.Errorf("a later pass left %d cards: %v", len(world.cards()), err)
+			}
+			world.host(pushes, pushes, head)
+		}()
+	}
 }
 
 // The pause between two tries at a request doubles up to its longest, and a request that is over is forgotten.

@@ -110,7 +110,7 @@ type EvacuatorSettings struct {
 	// worth. Past it the run alarms, since evacuation is then stuck behind what it cannot settle.
 	RunWaitingMinuteCount int
 	// The most kept records' bytes one run spools before it stops taking minutes: 1 GiB of local disk, or 32 MiB of a
-	// browser Worker's memory.
+	// browser's.
 	SpoolByteCount int64
 	// The most kept records' bytes of one repo a run takes before it stops taking minutes, since a repo's
 	// container is built in memory: 64 MiB.
@@ -448,7 +448,7 @@ func (self *Evacuator) Run(ctx context.Context, clusterId string) (*EvacuationRe
 	if err != nil {
 		return nil, err
 	}
-	spool, err := newEvacuateSpool(self.settings.SpoolDirectory)
+	spool, err := newEvacuateSpool(spoolPlace{directory: self.settings.SpoolDirectory, blobs: self.host.Blobs})
 	if err != nil {
 		return nil, err
 	}

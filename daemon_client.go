@@ -73,6 +73,9 @@ type daemonRpcRequest struct {
 	Method      string          `json:"method"`
 	Params      json.RawMessage `json:"params,omitempty"`
 	UrConfirmed bool            `json:"ur_confirmed,omitempty"`
+	// Nobody waits for the answer: an open view's refresh by its own clock (storage_holder_wait.go). Every other request
+	// is taken for a person's.
+	UrUnwaited bool `json:"ur_unwaited,omitempty"`
 }
 
 // A JSON-RPC 2.0 response line.
@@ -184,7 +187,8 @@ func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClient
 
 // Calls method with params, JSON-encoded, and decodes the result into result when it is not nil. confirmed says the
 // person confirmed this call on /dev/tty or in an app's UI (D-CORE-13), which only a control session carries. A
-// refusal is a *DaemonRpcError. ctx's end closes the session, since an answer still on its way cannot be framed.
+// refusal is a *DaemonRpcError. ctx's end closes the session, since an answer still on its way cannot be framed. A ctx
+// of WithoutHolderWait tells the daemon that nobody waits for the answer.
 func (self *DaemonClient) Call(ctx context.Context, method string, params any, confirmed bool, result any) error {
 	return self.CallNotified(ctx, method, params, confirmed, result, nil)
 }
@@ -194,7 +198,7 @@ func (self *DaemonClient) Call(ctx context.Context, method string, params any, c
 func (self *DaemonClient) CallNotified(ctx context.Context, method string, params any, confirmed bool, result any, notified func(method string, params json.RawMessage)) error {
 	self.nextId += 1
 	id := json.RawMessage(strconv.FormatInt(self.nextId, 10))
-	request := &daemonRpcRequest{JsonRpc: "2.0", Id: id, Method: method, UrConfirmed: confirmed}
+	request := &daemonRpcRequest{JsonRpc: "2.0", Id: id, Method: method, UrConfirmed: confirmed, UrUnwaited: holderUnwaited(ctx)}
 	if params != nil {
 		encoded, err := json.Marshal(params)
 		if err != nil {

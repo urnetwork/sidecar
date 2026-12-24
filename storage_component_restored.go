@@ -36,6 +36,39 @@ type storageRestoredStore struct {
 	recovery *StorageRecovery
 	// the export of one whose move an import names, nil for one that takes the place of the store in use
 	imported *storageStateRestored
+	// ends the copy of a restore under way, nil with none. It holds openLock for as long as its export is large, so who
+	// closes or gives up the restored store ends the copy first, and a look at what opens leaves the lock alone
+	stopCopy context.CancelFunc
+}
+
+// Marks a restore's copy as under way, with openLock held, stop ending it: false once the component closed or locked.
+func (self *storageComponent) beginRestoreCopy(stop context.CancelFunc) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || self.networkId == nil {
+		return false
+	}
+	self.restored.stopCopy = stop
+	return true
+}
+
+// The copy beginRestoreCopy marked is over.
+func (self *storageComponent) endRestoreCopy() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.restored.stopCopy = nil
+}
+
+// Ends the copy of a restore under way, if any: storage.state names it unfinished, and the next import goes on.
+func (self *storageComponent) stopRestoreCopy() {
+	stop := func() context.CancelFunc {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.restored.stopCopy
+	}()
+	if stop != nil {
+		stop()
+	}
 }
 
 // What names the directory of the store of genesisSha256: the restored store's own Genesis and that of one that arrived
@@ -93,6 +126,15 @@ func (self *storageComponent) storesFs() (StorageFs, error) {
 // closes it where it names none. One that does not open is tried again at the next reconcile.
 func (self *storageComponent) syncRestored() {
 	if _, confined := self.fs.(storageIndexerVolume); confined || !self.holdsStores() {
+		return
+	}
+	copying := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.restored.stopCopy != nil
+	}()
+	if copying {
+		// nothing of it opens before the copy is whole, and the import looks again then
 		return
 	}
 	self.restored.openLock.Lock()
@@ -190,6 +232,7 @@ func resumeStorageRecoveryInto(recovery **StorageRecovery) func(ctx context.Cont
 
 // Closes the restored store, before the current store opens at its directory, at a lock or as the person gives it up.
 func (self *storageComponent) closeRestored() {
+	self.stopRestoreCopy()
 	self.restored.openLock.Lock()
 	defer self.restored.openLock.Unlock()
 	self.closeRestoredInLock()

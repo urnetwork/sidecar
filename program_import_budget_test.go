@@ -71,6 +71,49 @@ func TestProgramImportMonthlyCharges(t *testing.T) {
 	}
 }
 
+// A message its month does not pay for goes nowhere, and only charges that came to the budget stop the import's machine
+// with it: a stop throws away what the import has not pushed yet.
+func TestProgramImportMessageStopsAtItsBudgetAlone(t *testing.T) {
+	const limit = 20_000_000_000
+	unread, unstopped := errors.New("the month's statement could not be read"), errors.New("the stop failed")
+	for name, test := range map[string]struct {
+		spent   uint64
+		held    uint64
+		limited bool
+		err     error
+		stop    error
+		stops   int
+		want    []error
+	}{
+		"paid":                      {spent: 15_000_000_000, held: 4_999_999_999},
+		"statement not read":        {err: unread, want: []error{unread}},
+		"import moved":              {err: importMoved("its card", nil), want: []error{ErrProgramImportChanged}},
+		"a call under way holds it": {spent: 15_000_000_000, held: 6_000_000_000, want: []error{ErrProgramImportBudget}},
+		"another cap":               {spent: 1, limited: true, want: []error{ErrProgramImportBudget}},
+		"spent":                     {spent: limit, stops: 1, want: []error{ErrProgramImportBudget}},
+		"spent under another cap":   {spent: limit, limited: true, stops: 1, want: []error{ErrProgramImportBudget}},
+		"spent and its stop fails":  {spent: limit, stop: unstopped, stops: 1, want: []error{ErrProgramImportBudget, unstopped}},
+	} {
+		charges, budget := &ProgramImportCharges{HeldNanoUsd: test.held, limited: test.limited}, &ProgramImportBudget{LimitNanoUsd: limit, SpentNanoUsd: test.spent}
+		if test.err != nil {
+			charges, budget = nil, nil
+		}
+		stops := 0
+		err := charges.admitMessage(budget, test.err, func() error {
+			stops++
+			return test.stop
+		})
+		if stops != test.stops || (err == nil) != (len(test.want) == 0) {
+			t.Errorf("%s: the message was answered %v and stopped the import %d times, want %d", name, err, stops, test.stops)
+		}
+		for _, want := range test.want {
+			if !errors.Is(err, want) {
+				t.Errorf("%s: the message was answered %v without %q", name, err, want)
+			}
+		}
+	}
+}
+
 // Incomplete, stale or contradictory authority never gets a first start.
 func TestProgramImportChargesRequireCurrentIdentity(t *testing.T) {
 	for name, change := range map[string]func(*ProgramImportCharges){

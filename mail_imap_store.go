@@ -197,6 +197,8 @@ type MailImapStoreArgs struct {
 	Hlc *MailHlc
 	// This device, which signs every flag op it writes.
 	SidecarId Id
+	// Told the months whose flags the store changed, whose lists kept elsewhere are then out of date. nil tells none.
+	Flagged func(months []MailYearMonth)
 	// The mail component's sealed directory: the UID state goes under its imap/.
 	State SidecarStore
 	// Nil: real time.
@@ -215,6 +217,7 @@ type MailImapStore struct {
 	view      *MailView
 	flags     *MailFlagWriter
 	uids      *mailImapUids
+	flagged   func(months []MailYearMonth)
 	settings  *MailImapSettings
 	// rises at each purge and each flag write here, so a selected session's wait wakes to expunge or to fetch
 	// the change
@@ -257,6 +260,7 @@ func NewMailImapStore(args *MailImapStoreArgs) (*MailImapStore, error) {
 		}),
 		flags:    NewMailFlagWriter(args.Mailbox, args.Hlc, args.SidecarId, storeSettings),
 		uids:     newMailImapUids(state, clockOrReal(args.Clock), settings),
+		flagged:  args.Flagged,
 		settings: settings,
 		revision: NewMonitorValue(uint64(0)),
 
@@ -601,8 +605,23 @@ func (self *MailImapStore) SetFlags(ctx context.Context, folder string, messages
 	if _, err := self.flags.Apply(ctx, writes); err != nil {
 		return err
 	}
-	self.revision.Update(func(revision uint64) uint64 { return revision + 1 })
+	self.noteFlagged(writes)
 	return nil
+}
+
+// Tells of the flag changes written: the sessions that wait on this store, and the host.
+func (self *MailImapStore) noteFlagged(changes []*MailFlagChange) {
+	self.revision.Update(func(revision uint64) uint64 { return revision + 1 })
+	if self.flagged == nil {
+		return
+	}
+	months := []MailYearMonth{}
+	for _, change := range changes {
+		if !slices.Contains(months, change.Month) {
+			months = append(months, change.Month)
+		}
+	}
+	self.flagged(months)
 }
 
 // Moves messages of folder from into folder to, or with move false copies them there (the file header's move row), in
@@ -691,7 +710,7 @@ func (self *MailImapStore) Transfer(ctx context.Context, from string, to string,
 		if _, err := self.flags.Apply(ctx, changes); err != nil {
 			return nil, err
 		}
-		self.revision.Update(func(revision uint64) uint64 { return revision + 1 })
+		self.noteFlagged(changes)
 	}
 	// the move stands whether or not to lists now: a folder that does not only leaves the UIDs it took unnamed
 	snapshot, selectErr := self.Select(ctx, to)
@@ -759,8 +778,13 @@ func (self *MailClient) ImapStore() (*MailImapStore, error) {
 		Groups: func(ctx context.Context, repoId Id) (mailStore, error) {
 			return parts.store(repoId), nil
 		},
-		Hlc:           NewMailHlc(self.clock),
-		SidecarId:     self.sidecarId,
+		Hlc:       NewMailHlc(self.clock),
+		SidecarId: self.sidecarId,
+		Flagged: func(months []MailYearMonth) {
+			for _, month := range months {
+				self.invalidateMonth(mailboxId, month)
+			}
+		},
 		State:         self.store,
 		Clock:         self.clock,
 		StoreSettings: self.settings.Store,
@@ -771,6 +795,21 @@ func (self *MailClient) ImapStore() (*MailImapStore, error) {
 	}
 	self.imapStores[mailboxId] = store
 	return store, nil
+}
+
+// Drops the view's kept month where the mailbox's ingest or a flag change wrote, so the next list reads it afresh, and
+// raises IDLE's hint, which a paired device's poll hears of too (remoteRevision).
+func (self *MailClient) invalidateMonth(repoId Id, month MailYearMonth) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if view := self.views[repoId]; view != nil {
+			view.InvalidateMonth(month)
+		}
+	}()
+	self.invalidateSearchJoin()
+	// a message written here is IDLE's hint (mail_imap.go)
+	self.imapHints.Update(func(revision uint64) uint64 { return revision + 1 })
 }
 
 // IDLE's hint: a revision that rises at each message this device's ingest writes, and a channel that closes at the

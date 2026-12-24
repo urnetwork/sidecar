@@ -38,7 +38,12 @@ func (self *templateAgentTestContainer) Exec(ctx context.Context, spec *EnclaveC
 	command := spec.Argv[len(spec.Argv)-1]
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	process := &testHarnessBashProcess{exited: make(chan struct{})}
+	process := &testHarnessBashProcess{exited: make(chan struct{}), killEnds: true}
+	if slices.Contains(spec.Argv, "-n") {
+		// the shell reads the command's syntax and runs nothing
+		process.exit(0)
+		return process, nil
+	}
 	switch command {
 	case harnessEnvironmentProbe:
 		io.WriteString(spec.Stdout, "go\nLinux\n")
@@ -55,7 +60,7 @@ func (self *templateAgentTestContainer) Exec(ctx context.Context, spec *EnclaveC
 		self.processes = append(self.processes, process)
 		return process, nil
 	}
-	if command != harnessEnvironmentProbe && !slices.Contains(spec.Argv, "-n") {
+	if command != harnessEnvironmentProbe {
 		self.commands = append(self.commands, command)
 		self.folders = append(self.folders, spec.Dir)
 		self.entered = append(self.entered, slices.Clone(spec.Argv))

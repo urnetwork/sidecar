@@ -608,6 +608,31 @@ func TestUrStorageMigrateExportPollsUntilDone(t *testing.T) {
 	}
 }
 
+// An import and its giving up take longer than a call may take: only ur's connection is under CallTimeout.
+func TestUrStorageImportOutlastsTheCallTimeout(t *testing.T) {
+	const callTimeout = 2 * time.Second
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodStorageImport, Confirm: true, Long: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			// it starts after the caller's own timeout did, so the answer comes when that has passed
+			select {
+			case <-time.After(callTimeout + callTimeout/2):
+				return &sidecar.DaemonStorageImportReply{Restored: sidecar.StorageRestoredWords}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for argument, want := range map[string]string{t.TempDir(): "ur login --recover", "--give-up": "deleted"} {
+		cli, stdout, _, stderr := newTestMigrateUrCli(started.socketPath, "y")
+		cli.settings.CallTimeout = callTimeout
+		if code := cli.main(t.Context(), []string{"ur", "storage", "import", argument}); code != urExitOk || !strings.Contains(stdout.String(), want) {
+			t.Errorf("ur storage import %s: %d, %q, %q", argument, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
 // ur storage import asks y/N first: a no and no terminal send nothing; a yes sends the folder confirmed, prints the
 // check, and fails with the daemon's refusal of what is not built.
 func TestUrStorageMigrateImportAsksFirst(t *testing.T) {

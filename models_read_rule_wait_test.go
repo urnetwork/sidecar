@@ -79,6 +79,48 @@ func TestMcpModelReadRuleWaitsForTheHeadsPolicy(t *testing.T) {
 	}
 }
 
+// A model call made between a statement and the policy compiled from it is judged by that policy, and not refused for
+// the moment between (MODEL-9, whose terminal asks as another device's sign-in lands). It fails closed where the policy
+// never comes, and a device without any is refused at once.
+func TestModelCallWaitsForTheHeadsPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	clock := &testReadRuleClock{now: testAttestNow}
+	fixture.core.clock = clock
+	source := &sidecarComputeBlockSource{sidecar: fixture.core}
+	advance := func(connect string) {
+		entry := fixture.extend(connect)
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+	}
+	advance(`{"services":["alpha"]}`)
+	if _, err := fixture.core.ComputePolicy(); !errors.Is(err, ErrComputePolicyUnread) {
+		t.Fatalf("the fixture's head is not ahead of its policy: %v", err)
+	}
+	waits := 0
+	clock.waited = func() {
+		waits += 1
+		if waits == 2 {
+			fixture.compileACL()
+		}
+	}
+	if models, err := source.ComputeNetworkModels(t.Context()); models == nil || err != nil || waits != 2 {
+		t.Fatalf("while the policy was installed: %v, %v after %d waits", models, err, waits)
+	}
+
+	advance(`{"services":["zeta"]}`)
+	clock.waited = nil
+	began := clock.now
+	if models, err := source.ComputeNetworkModels(t.Context()); models != nil || !errors.Is(err, ErrComputePolicyUnread) ||
+		clock.now.Sub(began) != DefaultModelsKeySettings().ReadRuleMovedTimeout {
+		t.Fatalf("a policy that never came: %v, %v after %s", models, err, clock.now.Sub(began))
+	}
+	clock.waited = func() { t.Fatal("a device without a policy waited for one") }
+	fixture.replica.follower.aclEngine = nil
+	if models, err := source.ComputeNetworkModels(t.Context()); models != nil || !errors.Is(err, ErrComputePolicyUnread) {
+		t.Fatalf("a device without a policy: %v, %v", models, err)
+	}
+}
+
 // A launch reviewed between any member's statement and the policy compiled from it is judged by that policy, once it is
 // there, and not refused for the moment between (ENC-4). What the policy says of it stands.
 func TestEnclaveLaunchIsJudgedByTheHeadsPolicy(t *testing.T) {

@@ -545,20 +545,17 @@ func newScrubShare(owner *Sidecar, record *SidecarRecord) *scrubShare {
 
 // Makes the member's `secret` repo for the shared key, which the person's own confirmed decision about a value asked for
 // (redactionListFile.ShareConfirmed): the one statement the pass files, where the evs client has no poster of its own.
+// An id beside an error is of a repo that may stand in the log half made, for the next sync to go on with.
 func (self *Sidecar) createRedactionKeyRepo(ctx context.Context, memberId Id) (Id, error) {
 	client := self.EvsClient()
 	if client == nil {
 		return Id{}, ErrRedactionKeyUnavailable
 	}
-	args := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_SECRET, OwnerMemberId: &memberId, Confirmed: true}
+	args := EvsCreateRepoArgs{OwnerMemberId: &memberId, Confirmed: true}
 	if client.args.FileStatement == nil {
 		args.FileStatement = self.ConfirmedStatements(nil)
 	}
-	repo, err := client.CreateRepo(ctx, args)
-	if err != nil {
-		return Id{}, err
-	}
-	return repo.RepoId(), nil
+	return self.createSecretRepo(ctx, client, args)
 }
 
 // Has the next pass run now. Never blocks.

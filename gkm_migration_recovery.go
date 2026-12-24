@@ -172,12 +172,12 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	receipt := fmt.Sprintf("%s/%d", identity, bindingAt)
 	draftName := gkmMigrationRecoveryDraftName(repoId, identity)
 	if moved {
-		settled, err := self.deliverMovedMigrationRecovery(ctx, repoId, form, key, args, draftName, bindingAt, reusedDigest, receipt == completed, rotate)
+		waiting, err := self.deliverMovedMigrationRecovery(ctx, repoId, form, key, args, draftName, bindingAt, reusedDigest, receipt == completed, rotate)
 		if err != nil {
 			return 0, "", err
 		}
-		if !settled {
-			return waits("the moved wrap is not settled")
+		if waiting != "" {
+			return waits(waiting)
 		}
 		return GkmMigrationDelivered, receipt, nil
 	}
@@ -217,33 +217,34 @@ const gkmMovedRecoveryReplayHeaderByteCount = 1 + 1 + 8
 // A moved wrap can become current again after a different binding retired it. Its exact ciphertext is one
 // sealed replay record, outside the keychain. The pending-to-confirmed change is a single file replacement.
 // A second client in this process must use the same draft even while the upload's outcome is unknown.
-func (self *GkmGroupClient) deliverMovedMigrationRecovery(ctx context.Context, repoId Id, form *gkmVerifiedForm, key *EvsRepoKey, args *GkmRecoveryArgs, draftName string, bindingAt uint64, reusedDigest bool, completed bool, newest *protocol.GenRotate) (bool, error) {
+// waiting says why the wrap does not stand yet, and is empty once it does.
+func (self *GkmGroupClient) deliverMovedMigrationRecovery(ctx context.Context, repoId Id, form *gkmVerifiedForm, key *EvsRepoKey, args *GkmRecoveryArgs, draftName string, bindingAt uint64, reusedDigest bool, completed bool, newest *protocol.GenRotate) (waiting string, err error) {
 	defer lockGkmRepoRecords(repoId)()
 	if err := self.records.checkForgotten(repoId); err != nil {
-		return false, err
+		return "", err
 	}
 	name := draftName + "/moved"
 	byteCount := gkmMovedRecoveryReplayHeaderByteCount + gkmHpkeWrapByteCount
 	replay, err := self.records.read(name, byteCount)
 	if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
-		return false, err
+		return "", err
 	}
 	legacy, err := self.getRecord(draftName)
 	if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
-		return false, err
+		return "", err
 	}
 	if legacy != nil && len(legacy) != gkmHpkeWrapByteCount {
-		return false, fmt.Errorf("%w: a migration recovery draft", ErrGkmMalformed)
+		return "", fmt.Errorf("%w: a migration recovery draft", ErrGkmMalformed)
 	}
 	if replay == nil {
 		sealed := legacy
 		if sealed == nil {
 			if completed {
-				return true, nil
+				return "", nil
 			}
 			sealed, err = SealGkmRecoveryWrap(key, args)
 			if err != nil {
-				return false, err
+				return "", err
 			}
 		}
 		replay = make([]byte, gkmMovedRecoveryReplayHeaderByteCount, byteCount)
@@ -251,31 +252,44 @@ func (self *GkmGroupClient) deliverMovedMigrationRecovery(ctx context.Context, r
 		replay = append(replay, sealed...)
 	}
 	if len(replay) != byteCount || replay[0] != gkmRecordVersion || replay[1] > 1 {
-		return false, fmt.Errorf("%w: a moved recovery replay", ErrGkmMalformed)
+		return "", fmt.Errorf("%w: a moved recovery replay", ErrGkmMalformed)
 	}
 	sealed := replay[gkmMovedRecoveryReplayHeaderByteCount:]
 	if legacy != nil && !bytes.Equal(legacy, sealed) {
-		return false, fmt.Errorf("%w: the moved recovery draft changed", ErrGkmAuthentication)
+		return "", fmt.Errorf("%w: the moved recovery draft changed", ErrGkmAuthentication)
 	}
 	confirmed := replay[1] == 1
 	confirmedAt := binary.BigEndian.Uint64(replay[2:gkmMovedRecoveryReplayHeaderByteCount])
 	if confirmed && bindingAt < confirmedAt {
-		return false, nil
+		return "the wrap stands confirmed at a later binding", nil
 	}
 	if !completed {
 		// A rename may have succeeded before directory sync failed. Commit the exact
 		// replay bytes on every attempt before the service can observe the ciphertext.
 		if err := self.records.write(name, replay); err != nil {
-			return false, err
+			return "", err
 		}
-		accepted, err := self.uploadMovedRecoveryWrap(ctx, repoId, form, key, args, sealed)
-		if err != nil || !accepted {
-			return accepted, err
+		winner, waiting, err := self.uploadMovedRecoveryWrap(ctx, repoId, form, key, args, sealed)
+		if err != nil || waiting != "" {
+			return waiting, err
 		}
-		if reusedDigest {
+		own := bytes.Equal(winner, sealed)
+		if !own {
+			if own, err = self.sentRecoveryRewrap(repoId, form.groupId, key, args, winner); err != nil {
+				return "", err
+			}
+		}
+		if !own && newest.GetGeneration() <= form.generation {
+			// another wrap at the path proves nothing: a recovery read opens the floor once the group turned
+			return "another wrap stands at its path, and the group has not turned since the form", nil
+		}
+		if reusedDigest || !own {
 			shown, err := self.migrationRecoveryFloorShows(ctx, repoId, form, newest, bindingAt)
-			if err != nil || !shown {
-				return false, err
+			if err != nil {
+				return "", err
+			}
+			if !shown {
+				return "a recovery read at the binding does not open the form's generation yet", nil
 			}
 		}
 	}
@@ -285,15 +299,15 @@ func (self *GkmGroupClient) deliverMovedMigrationRecovery(ctx context.Context, r
 		replay[1] = 1
 		binary.BigEndian.PutUint64(replay[2:gkmMovedRecoveryReplayHeaderByteCount], bindingAt)
 		if err := self.records.write(name, replay); err != nil {
-			return false, err
+			return "", err
 		}
 	}
 	if legacy != nil {
 		if err := self.args.Secrets.Delete(draftName); err != nil {
-			return false, err
+			return "", err
 		}
 	}
-	return true, nil
+	return "", nil
 }
 
 // Whether a recovery read at a binding filed twice opens the form's generation: a later generation's wrap answers before
@@ -357,28 +371,35 @@ type gkmMovedRecoveryWriter interface {
 	UploadMovedRecoveryWraps(ctx context.Context, repoId Id, groupId Id, migrationId Id, generation uint64, commitment []byte, batch *protocol.GkmRecoveryWrapBatch) (*protocol.GkmWrapBatchReply, error)
 }
 
-// Stores the exact carried recovery draft without replacing an existing object.
-func (self *GkmGroupClient) uploadMovedRecoveryWrap(ctx context.Context, repoId Id, form *gkmVerifiedForm, key *EvsRepoKey, args *GkmRecoveryArgs, sealed []byte) (bool, error) {
+// Stores the exact carried recovery draft without replacing an existing object: the winner is what then stands
+// at its path, and waiting says why nothing of this move does.
+func (self *GkmGroupClient) uploadMovedRecoveryWrap(ctx context.Context, repoId Id, form *gkmVerifiedForm, key *EvsRepoKey, args *GkmRecoveryArgs, sealed []byte) (winner []byte, waiting string, err error) {
 	api, ok := self.args.Api.(gkmMovedRecoveryWriter)
 	if !ok {
-		return false, nil
+		return nil, "this device's store takes no moved wrap", nil
 	}
 	batch := &protocol.GkmRecoveryWrapBatch{Items: []*protocol.GkmRecoveryWrapItem{{
 		MemberId: args.MemberId.Bytes(), BindingPrefix: args.BindingKeySha256[:gkmDigestPrefixByteCount], Ciphertext: sealed,
 	}}}
 	reply, err := api.UploadMovedRecoveryWraps(ctx, repoId, form.groupId, form.moved.MigrationId, key.Generation(), key.Commitment(), batch)
 	if err != nil {
-		if IsGkmStatus(err, http.StatusConflict) || IsGkmStatus(err, http.StatusForbidden) {
-			return false, nil
+		var refused *GkmError
+		if (IsGkmStatus(err, http.StatusConflict) || IsGkmStatus(err, http.StatusForbidden)) && errors.As(err, &refused) {
+			return nil, fmt.Sprintf("the store refused the moved wrap: %d", refused.Status), nil
 		}
-		return false, err
+		return nil, "", err
 	}
 	if len(reply.GetResults()) != 1 {
-		return false, ErrGkmReplyInvalid
+		return nil, "", ErrGkmReplyInvalid
 	}
 	result := reply.GetResults()[0]
-	return result.GetStatus() == http.StatusCreated ||
-		result.GetStatus() == http.StatusPreconditionFailed && bytes.Equal(result.GetWinner(), sealed), nil
+	switch result.GetStatus() {
+	case http.StatusCreated:
+		return sealed, "", nil
+	case http.StatusPreconditionFailed:
+		return result.GetWinner(), "", nil
+	}
+	return nil, fmt.Sprintf("the store did not take the moved wrap: %d", result.GetStatus()), nil
 }
 
 // The member's own migration recovery wrap uses the normal rebind route and the exact-winner rule.
@@ -404,7 +425,10 @@ func (self *GkmGroupClient) uploadOwnMigrationRecoveryWrap(ctx context.Context, 
 		if bytes.Equal(status.Winner, sealed) {
 			return true, nil
 		}
-		return self.knownMigrationRecoveryWinner(draftName, status.Winner)
+		if known, err := self.knownMigrationRecoveryWinner(draftName, status.Winner); known || err != nil {
+			return known, err
+		}
+		return self.sentRecoveryRewrap(repoId, groupId, key, args, status.Winner)
 	}
 	return false, err
 }
