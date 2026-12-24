@@ -148,6 +148,9 @@ func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 	switch {
 	case network.Config == "":
 		fmt.Fprintf(cli.stdout, "  config:   not followed, so nothing on the network is admitted\n")
+	case network.ConfigChecking != nil:
+		fmt.Fprintf(cli.stdout, "  config:   checking the network's log on this device: %d of %d entries; nothing on the network is admitted before\n",
+			network.ConfigChecking.Done, network.ConfigChecking.Total)
 	case network.Config == string(sidecar.SidecarConfigFollowerStanding):
 		fmt.Fprintf(cli.stdout, "  config:   followed, at position %d\n", network.ConfigPin)
 	case network.ConfigReason != "":

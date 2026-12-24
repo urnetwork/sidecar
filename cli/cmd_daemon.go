@@ -131,6 +131,12 @@ func (self *urStatusReply) lostPassNetworks() []sidecar.Id {
 	return networkIds
 }
 
+// A new device's check of its network's log: how many of its entries it has been through.
+type urConfigChecking struct {
+	Done  uint64 `json:"done"`
+	Total uint64 `json:"total"`
+}
+
 // One hosted network in status: ids and its state, nothing secret.
 type urNetworkStatus struct {
 	NetworkId sidecar.Id  `json:"network_id"`
@@ -150,6 +156,8 @@ type urNetworkStatus struct {
 	Config       string `json:"config,omitempty"`
 	ConfigReason string `json:"config_reason,omitempty"`
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
+	// How far a new device's check of the network's log is, nil outside one.
+	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -206,8 +214,9 @@ type urDaemonTarget interface {
 	lock()
 	// Enrolls into network, a hosted one by name, or, empty, the one urDaemonNetwork.enroll picks.
 	enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error)
-	// Logs the hosted network networkId out, leaving the others running.
-	logout(ctx context.Context, networkId sidecar.Id) error
+	// Logs the hosted network networkId out, leaving the others running. params has what the person who made call said yes
+	// to of the storage here.
+	logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, call *sidecar.DaemonCall) error
 	passSet() (bool, error)
 	changePass(oldPass []byte, newPass []byte) error
 	rotateKeychain(ctx context.Context, pass []byte) error
@@ -381,6 +390,9 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
+			if checking := followerStatus.Checking; checking != nil {
+				networkStatus.ConfigChecking = &urConfigChecking{Done: checking.Done, Total: checking.Total}
+			}
 		}
 		if policies, err := network.Sidecar.ComputePolicyStore(); err == nil {
 			networkStatus.PolicyIgnored = policies.IgnoredOptionalLines()
@@ -593,18 +605,23 @@ func (self *urDaemonNetwork) PairChild(ctx context.Context, childJwt string) (*s
 }
 
 // Logs networkId out (CORE-M2-07) and stops hosting it; the other networks run on.
-func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id) error {
+func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, call *sidecar.DaemonCall) error {
 	running, ok := self.daemon.SidecarForNetwork(networkId)
 	if !ok {
 		return fmt.Errorf("no sidecar runs for network %s", networkId)
 	}
-	if err := running.Logout(ctx); err != nil {
+	args := &sidecar.SidecarLogoutArgs{DeleteStorage: params.DeleteStorage, KeepUnreadableStorage: params.KeepUnreadableStorage}
+	if args.DeleteStorage || args.KeepUnreadableStorage {
+		args.HarnessAncestor = running.HarnessAncestor(ctx, int(call.Hello.PeerPid))
+		args.Origin = sidecar.SidecarActUnconfirmed
+		if call.Confirmed {
+			args.Origin = sidecar.SidecarActConfirmed
+		}
+	}
+	if _, err := running.BeginLogout(ctx, args); err != nil && !errors.Is(err, sidecar.ErrSidecarErasePending) {
 		return err
 	}
-	if err := self.stopHosting(networkId); err != nil {
-		return fmt.Errorf("logged out, and no sidecar runs: %w", err)
-	}
-	return nil
+	return self.finishErase(ctx, running, networkId, "logged out")
 }
 
 // Stops hosting networkId, which its Sidecar holds no more, and leaves an unenrolled Sidecar where it was the last:
@@ -826,7 +843,11 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				return nil, target.logout(ctx, call.NetworkId)
+				params := &urLogoutParams{}
+				if err := decodeUrParams(call, params); err != nil || params.DeleteStorage && params.KeepUnreadableStorage {
+					return nil, errors.New("logout takes a network, and one of delete_storage and keep_unreadable_storage")
+				}
+				return nil, target.logout(ctx, call.NetworkId, params, call)
 			},
 		},
 		{

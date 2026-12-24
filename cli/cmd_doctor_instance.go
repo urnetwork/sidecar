@@ -105,6 +105,9 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 	reason := ""
 	var skew *sidecar.DaemonHelloRefusal
 	if errors.As(statusErr, &skew) && skew.Code == sidecar.DaemonHelloErrorVersionSkew {
+		if skew.InApp {
+			return []urDoctorFinding{urDoctorFailure(urAppOtherReleaseText(skew.Version, self.updater.host.version))}
+		}
 		reason = fmt.Sprintf("The daemon runs %s, this ur is %s.", urReleaseName(skew.Version), self.updater.host.version)
 	} else if statusErr != nil {
 		reason = "The daemon socket did not answer."
@@ -266,6 +269,10 @@ func (self *urDoctor) identity(ctx context.Context) []urDoctorFinding {
 	indexers := &urIndexerDesignationsReply{}
 	if self.query(ctx, urMethodIndexerDesignations, indexers) == nil && len(indexers.StoreNetworks) > 0 {
 		problems = append(problems, urDoctorNote("A network store must move before uninstalling. Run ur storage migrate."))
+	}
+	log := &urAclLogReply{}
+	if self.query(ctx, urMethodAclLog, log) == nil && slices.ContainsFunc(log.Entries, func(entry *urAclLogEntry) bool { return len(entry.Decided) > 0 }) {
+		problems = append(problems, urDoctorNote("The network's saved settings and its log disagree. See ur acl log."))
 	}
 	coverage := &urStatusCoverageReply{}
 	if self.query(ctx, urMethodStatusCoverage, coverage) == nil {

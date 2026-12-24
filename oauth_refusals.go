@@ -29,7 +29,6 @@ package sidecar
 
 import (
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -78,7 +77,7 @@ const (
 )
 
 // An OAuth error value as RFC 6749 writes them, which alone is shown.
-var connectRefusalCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var connectRefusalCodePattern = &lazyRegexp{expression: `^[a-z][a-z0-9_]*$`}
 
 // A sign-in the provider refused (§25.5): its code and the text that names the fix, never the provider's description.
 type ConnectRefusal struct {

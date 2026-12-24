@@ -28,7 +28,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -341,7 +340,7 @@ func RecordCoverageGapParse(gap string) (string, int, bool) {
 }
 
 // ContextBody.agent_label and §16.11's AnnounceWho.
-var recordAgentLabelPattern = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+var recordAgentLabelPattern = &lazyRegexp{expression: `^[a-z0-9-]{1,64}$`}
 
 // One rule check: a refusal naming the field, nil when it holds.
 func recordBodyRule(holds bool, format string, args ...any) error {

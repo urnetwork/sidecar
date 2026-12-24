@@ -60,8 +60,8 @@ const aclRowsMaxAtomCount = 4096
 // §9.4's token per socket name segment.
 const aclSocketTokenByteCount = 16
 
-// The highest AclAction value this code reads, DESIGN-COMPUTE §16.2's ssh; a higher one matches nothing.
-const aclActionMax = protocol.AclAction_ACL_ACTION_SSH
+// The highest AclAction value this code reads, DESIGN-COMPUTE §16.2's attach; a higher one matches nothing.
+const aclActionMax = protocol.AclAction_ACL_ACTION_ATTACH
 
 // The actions a dial or route reach reads (§8.10's contract rule).
 const aclReachActions = 1<<uint32(protocol.AclAction_ACL_ACTION_DIAL) | 1<<uint32(protocol.AclAction_ACL_ACTION_ROUTE)

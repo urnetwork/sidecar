@@ -132,8 +132,8 @@ type GitSettings struct {
 	// GIT-M14-01's stash, tag and grep. The largest reflog read back, refs/stash's: 16 MiB.
 	ReflogByteCount int64
 
-	// The device's packed store (§52.2; git_store.go). The largest pack index read whole: 64 MiB, some two million
-	// objects; a larger one is searched on disk.
+	// The device's packed store (§52.2; git_store.go). The most bytes of pack indexes a store reads whole, together:
+	// 64 MiB, some two million objects; an index past what is left of it is searched on disk.
 	PackIndexCacheByteCount int64
 	// A clone of every path leaves history's file contents to their first read, but for a repo kept offline: false, and
 	// true on a phone (Q-JJ-8).

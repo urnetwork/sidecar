@@ -129,7 +129,7 @@ func (self *MailClient) inboxPreferenceMailbox(right AclEvsRights) (*mailInboxPr
 	if !ok || !state.ConsentedFor(self.sidecarId, memberId) {
 		return nil, ErrMailInboxPreferenceNotConsented
 	}
-	mailboxId, _, ok := mailRepoOfKind(state, protocol.RepoKind_REPO_KIND_MAILBOX, func(repo *protocol.AclRepo) bool {
+	mailboxId, _, ok := repos.standing(state, protocol.RepoKind_REPO_KIND_MAILBOX, func(repo *protocol.AclRepo) bool {
 		return mailRepoOwnedBy(repo, memberId)
 	})
 	if !ok {

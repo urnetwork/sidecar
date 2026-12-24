@@ -15,6 +15,8 @@
 //	provider_key.recheck the free check of a saved key
 //	provider_key.gateway whether another program on this computer may spend from it, through the gateway
 //	provider_key.remove  from every device
+//	provider_key.members whether the network lets its members use keys of their own (provider_key_members.go), and
+//	                     provider_key.members.set, an administrator's switch for it
 //
 // A terminal proves nothing about who types, since an agent can have one of its own, so a caller is refused when a run's
 // harness is among its ancestors, by the run files, and also when a program that harnesses run under is, by its name:
@@ -45,6 +47,9 @@ const (
 	DaemonMethodProviderKeyRecheck = "provider_key.recheck"
 	DaemonMethodProviderKeyGateway = "provider_key.gateway"
 	DaemonMethodProviderKeyRemove  = "provider_key.remove"
+
+	DaemonMethodProviderKeyMembers    = "provider_key.members"
+	DaemonMethodProviderKeySetMembers = "provider_key.members.set"
 )
 
 // A caller that isn't known to be the person's own app or terminal, in the words `ur unlock` refuses with.
@@ -54,7 +59,7 @@ var ErrProviderKeyPersonOnly = errors.New("only the person can see or change the
 // A key's params that don't decode. The text names nothing they held.
 var errProviderKeyDaemonParams = errors.New("the provider key's params do not decode")
 
-// provider_key.list's and provider_key.usage's params.
+// provider_key.list's, provider_key.usage's and provider_key.members's params.
 type DaemonProviderKeyListParams struct {
 	Network string `json:"network,omitempty"`
 }
@@ -98,6 +103,12 @@ type DaemonProviderKeyKeepParams struct {
 type DaemonProviderKeySlugParams struct {
 	Network string `json:"network,omitempty"`
 	Slug    string `json:"slug"`
+}
+
+// provider_key.members.set's params.
+type DaemonProviderKeyMembersParams struct {
+	Network string `json:"network,omitempty"`
+	Allowed bool   `json:"allowed"`
 }
 
 // What the methods stand on.
@@ -202,6 +213,12 @@ func (self *ProviderKeyDaemonArgs) Methods() []*DaemonMethod {
 		}),
 		method(DaemonMethodProviderKeyRemove, true, func() any { return &DaemonProviderKeySlugParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
 			return struct{}{}, sidecar.RemoveProviderKey(ctx, params.(*DaemonProviderKeySlugParams).Slug, SidecarActConfirmed)
+		}),
+		method(DaemonMethodProviderKeyMembers, false, func() any { return &DaemonProviderKeyListParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
+			return sidecar.MemberProviderKeys()
+		}),
+		method(DaemonMethodProviderKeySetMembers, true, func() any { return &DaemonProviderKeyMembersParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
+			return struct{}{}, sidecar.SetMemberProviderKeys(ctx, params.(*DaemonProviderKeyMembersParams).Allowed, SidecarActConfirmed)
 		}),
 	}
 }

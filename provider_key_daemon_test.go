@@ -54,7 +54,7 @@ func TestProviderKeyMethodsAreThePersons(t *testing.T) {
 	for name, test := range tests {
 		args := &ProviderKeyDaemonArgs{UnderHarness: test.under, Processes: testProviderKeyProcesses()}
 		methods := args.Methods()
-		if len(methods) != 11 {
+		if len(methods) != 13 {
 			t.Fatalf("%d methods", len(methods))
 		}
 		for _, method := range methods {
@@ -76,7 +76,7 @@ func TestProviderKeyMethodsAreThePersons(t *testing.T) {
 		if _, err := method.Handler(t.Context(), call); err != errProviderKeyDaemonParams {
 			t.Errorf("%s for the person: %v", method.Name, err)
 		}
-		reads := []string{DaemonMethodProviderKeyList, DaemonMethodProviderKeyUsage, DaemonMethodProviderKeyText, DaemonMethodProviderKeyRecheck}
+		reads := []string{DaemonMethodProviderKeyList, DaemonMethodProviderKeyUsage, DaemonMethodProviderKeyText, DaemonMethodProviderKeyRecheck, DaemonMethodProviderKeyMembers}
 		if method.Confirm == slices.Contains(reads, method.Name) || !method.Network {
 			t.Errorf("%s: confirm %v, network %v", method.Name, method.Confirm, method.Network)
 		}

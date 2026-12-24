@@ -347,8 +347,15 @@ func (self *MailEraser) indexParts(ctx context.Context, index *mailEraseIndex, e
 		return true, ErrMailEraseIndexUnavailable
 	}
 	erasure.Unproven = resumed.Rewrite.Unproven
+	if unreached := resumed.Rewrite.Erasure.Unreached; erasure.Unreached.Before(unreached) {
+		erasure.Unreached = unreached
+	}
 	switch standing := resumed.Rewrite.Erasure; standing.State {
 	case SidecarErasureDone:
+		if !erasure.Unreached.IsZero() {
+			// the index's part is done, a message's isn't
+			return false, nil
+		}
 		*erasure = MailErasure{ErasureId: erasure.ErasureId, MessageIds: erasure.MessageIds, State: MailErasureDone, Fenced: true}
 		return true, nil
 	case SidecarErasureWaiting:

@@ -232,17 +232,17 @@ func (self *testErasureClient) StreamsIndex(ctx context.Context, repoId sidecar.
 	return &testErasureIndexClient{index: self.evs.streamsIndex, sidecarId: self.sidecarId}, nil
 }
 
-func (self *testErasureClient) CardKeys(ctx context.Context, repoId sidecar.Id, paths []string) ([]*sidecar.EvsErasedKey, error) {
-	keys := []*sidecar.EvsErasedKey{}
+func (self *testErasureClient) CardKeys(ctx context.Context, repoId sidecar.Id, erasureId sidecar.Id, note []byte, paths []string) (*sidecar.EvsEraseOlderResult, error) {
+	left := &sidecar.EvsEraseOlderResult{Keys: []*sidecar.EvsErasedKey{}}
 	named := map[sidecar.EvsErasedKey]bool{}
 	for _, version := range self.evs.storedVersions(self.evs.world.t) {
 		if slices.Contains(paths, version.path) && !named[version.key] {
 			named[version.key] = true
 			key := version.key
-			keys = append(keys, &key)
+			left.Keys = append(left.Keys, &key)
 		}
 	}
-	return keys, nil
+	return left, nil
 }
 
 func (self *testErasureClient) CloseCard(ctx context.Context, repoId sidecar.Id, erasureId sidecar.Id, write *sidecar.DirectoryCardWrite, keys []*sidecar.EvsErasedKey) (uint64, error) {
@@ -250,8 +250,8 @@ func (self *testErasureClient) CloseCard(ctx context.Context, repoId sidecar.Id,
 		return 0, err
 	}
 	// evs takes a CLOSURE only if its list names every slot the versions it replaces name
-	owed, _ := self.CardKeys(ctx, repoId, []string{write.Path})
-	for _, key := range owed {
+	owed, _ := self.CardKeys(ctx, repoId, erasureId, nil, []string{write.Path})
+	for _, key := range owed.Keys {
 		if !slices.ContainsFunc(keys, func(listed *sidecar.EvsErasedKey) bool { return *listed == *key }) {
 			return 0, &sidecar.RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_INVALID}
 		}
@@ -900,10 +900,11 @@ func TestDirectoryFormat2ErasureBelowAdminRefused(t *testing.T) {
 		t.Fatalf("the pass below admin: %v", err)
 	}
 	client := &testErasureClient{evs: evs, sidecarId: below.writer.sidecarId}
-	keys, err := client.CardKeys(t.Context(), world.directoryId, []string{sidecar.DirectoryRepoPath(seed.repoId)})
-	if err != nil || len(keys) != 1 {
-		t.Fatalf("the repo file's keys: %v %v", keys, err)
+	left, err := client.CardKeys(t.Context(), world.directoryId, revocation.RequestId, nil, []string{sidecar.DirectoryRepoPath(seed.repoId)})
+	if err != nil || len(left.Keys) != 1 {
+		t.Fatalf("the repo file's keys: %v %v", left, err)
 	}
+	keys := left.Keys
 	_, err = client.CloseCard(t.Context(), world.directoryId, revocation.RequestId, &sidecar.DirectoryCardWrite{
 		PushId: sidecar.NewId(), Path: sidecar.DirectoryRepoPath(seed.repoId), IfVersion: repoVersion, Content: []byte("rewritten"), AuthPin: world.directoryAuth.Tip().Pin(),
 	}, keys)
