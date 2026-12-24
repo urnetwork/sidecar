@@ -23,7 +23,9 @@
 //	          offline. An entry listed as serving whose holder did not answer, as one whose listener comes up again, is
 //	          listed and read again from Storage.Device.ListenRetryInterval on, doubling to Storage.HolderRetryInterval,
 //	          the rhythm at which that holder tries to listen; and so is a store that the person confirmed here and that
-//	          has yet to admit this device, since the person waits for it
+//	          has yet to admit this device, since the person waits for it. A store handed over, and one that a pairing
+//	          or a key vouches for and that has yet to admit this device, take those waits once and then
+//	          Storage.HolderRetryInterval's, doubling to Storage.HolderRetryMaxInterval
 //	read      each live entry marked network is dialed under its own store_genesis (DialStoreHolder) and its log read
 //	          on the pre-admission route, GET /network/config/projection, at most Storage.Device.JoinReadPageCount
 //	          pages in Storage.Device.JoinReadTimeout: the Signed Genesis must hash to the entry's store_genesis and
@@ -295,6 +297,9 @@ type storageJoin struct {
 	// the last wait of the short schedule (storageListenRetry): for a listed store that did not answer, for the admission
 	// of a join that the person confirmed and for a switch that something held up, 0 with none of them; under passLock
 	answerRetry time.Duration
+	// the last wait of the short schedule that a store takes once this device was told of it (toldWait), 0 with none;
+	// under passLock
+	toldRetry time.Duration
 	// the last wait before another try to listen, 0 while it listens, and why the last try failed, "" for none
 	listenRetry  time.Duration
 	listenReason string
@@ -788,6 +793,19 @@ func (self *storageJoin) nextRetry(settings *SidecarStorageSettings, interval ti
 	return min(self.retry, interval)
 }
 
+// The wait before a store that this device was told of is looked at again: one its holder handed over, whose new holder
+// has yet to list it, or one that a pairing or a key vouches for, which has yet to admit this device. The other device is
+// about to act as a rule, and may take days, so the waits start with ListenRetryInterval, doubling to
+// HolderRetryInterval, once, and go on with the long schedule, both anew when a person opens the app here
+// (RefreshStoreJoin). Under passLock.
+func (self *storageJoin) toldWait(settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) time.Duration {
+	if next := storageListenRetry(self.toldRetry, settings, device); self.toldRetry < next {
+		self.toldRetry = next
+		return min(next, device.ListenersListInterval)
+	}
+	return self.nextRetry(settings, device.ListenersListInterval)
+}
+
 // One pass (the file header): on Community, the holder asked again and, with an island in use, a list once one is
 // due. Answers the wait before the next. Nothing here asks api but a person's refresh while the tier is not known: the
 // storage component asks it, and the designation's act.
@@ -810,6 +828,11 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 	forced, askLimits := join.forced, join.askLimits
 	join.forced, join.askLimits = false, false
 	join.stateLock.Unlock()
+	if askLimits {
+		// a person opened the app here, so what this device waits for is looked at soon again
+		join.resetRetry()
+		join.toldRetry = 0
+	}
 	if _, known := self.StorageLimits(); !known && askLimits && self.sidecarApi != nil {
 		if err := self.refreshStorageLimits(ctx, self.sidecarApi); err != nil && ctx.Err() == nil {
 			self.log.Infof("[storage]the join read no limits: %s", err)
@@ -1361,10 +1384,11 @@ func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*Storage
 	}
 	wait := device.ListenersListInterval
 	if moved {
-		// a handoff, or an admission that a pairing or a key brings, is checked again on the long schedule
-		wait = join.nextRetry(settings, device.ListenersListInterval)
+		// a handoff, or an admission that a pairing or a key brings: soon at first, and then on the long schedule
+		wait = join.toldWait(settings, device)
 	} else {
 		join.resetRetry()
+		join.toldRetry = 0
 	}
 	if !unanswered && !admission && chosen == nil {
 		join.answerRetry = 0

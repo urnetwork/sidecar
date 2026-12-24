@@ -328,15 +328,20 @@ func (self *MailRepos) holdsKey(ctx context.Context, repoId Id) (bool, error) {
 	return key != nil, nil
 }
 
-// Whether this device created repo: its sidecar signed the earliest standing admin row, its own.
+// Whether this device created repo.
 func (self *MailRepos) created(repo *protocol.AclRepo) bool {
+	return aclRepoCreatedBy(repo, self.sidecarId)
+}
+
+// Whether sidecarId created repo: the earliest standing admin row, which RepoCreate adds for its signer, is its own.
+func aclRepoCreatedBy(repo *protocol.AclRepo, sidecarId Id) bool {
 	createdAt := mailRepoCreatedAt(repo)
 	for _, admin := range repo.GetAdmins() {
 		if !AclRepoAdminStands(admin) || admin.GetAt() != createdAt {
 			continue
 		}
 		adminId, err := IdFromBytes(admin.GetSidecarId())
-		return err == nil && adminId == self.sidecarId
+		return err == nil && adminId == sidecarId
 	}
 	return false
 }

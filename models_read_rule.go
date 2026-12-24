@@ -29,11 +29,17 @@ func (self *Sidecar) McpModelFloor(ctx context.Context, networkId Id) (ComputeMo
 	if identity == nil || identity.NetworkId != networkId || networkId == (Id{}) {
 		return "", ErrHarnessConfigUnavailable
 	}
+	// The agent is told only that the rule is unknown, and this device's log why.
 	read, err := self.ModelsKey(ctx)
 	if err != nil {
+		self.log.Infof("[models]an agent's read is refused, the member's models are unknown: %v", err)
 		return "", err
 	}
-	return self.settledMcpReadRule(ctx, identity, read, self.settings.ModelsKey)
+	rule, err := self.settledMcpReadRule(ctx, identity, read, self.settings.ModelsKey)
+	if err != nil {
+		self.log.Infof("[models]an agent's read is refused, the network's policy is unknown: %v", err)
+	}
+	return rule, err
 }
 
 // currentMcpReadRule for a read that goes ahead or not by it. Every statement moves the head a moment before its policy

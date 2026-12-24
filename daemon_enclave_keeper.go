@@ -7,7 +7,9 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,7 +25,26 @@ type daemonEnclaveKeeper struct {
 	interval time.Duration
 	passLock sync.Mutex
 	attempts map[Id]daemonEnclaveAttempt
+	// Whether the last whole directory a pass read names this device
+	// as an enclave's keeper. A failed read leaves it as it was.
+	keeps atomic.Bool
+
+	// Held while the record of keeps is read or written.
+	recordLock sync.Mutex
+	// This component's part of the network's keychain, from the first
+	// generation on.
+	secrets SidecarSecrets
+	// Whether the record stands there, nil while that is not known.
+	recorded *bool
+	// A pass of this run told whether it keeps, which stands over the record.
+	told bool
 }
+
+// The record in the keychain that an enclave names this device as its
+// keeper. A computer that starts again with no network, as after a power
+// cut, reads no settings until that is back. Without the record it would
+// lock its keychain ten minutes later, and keep nothing from then on.
+const daemonEnclaveKeeperRecordName = "keeps"
 
 // The caller holds the registry lock. This only registers a component.
 // No provider lookup or settings read runs on the registration path.
@@ -53,8 +74,59 @@ func (self *Daemon) addEnclaveKeeperLocked(network Id, device *Sidecar) error {
 	return nil
 }
 
-// A generation observer with no storage or exposed operations.
+// A generation observer with no exposed operations, and one record of its
+// own (daemonEnclaveKeeperRecordName).
 func (self *daemonEnclaveKeeper) Name() string { return "enclave-keeper" }
+
+// A keeper watches through the night, with nobody at its computer, so
+// the daemon neither locks its keychain nor idles out while an enclave
+// names this device. Every daemon hosts this component, so its mere
+// presence holds nothing. A device that is out of its network keeps
+// nothing, whatever it read last.
+func (self *daemonEnclaveKeeper) Active() bool {
+	return self.keeps.Load() && self.ctx.Err() == nil && !self.device.out()
+}
+
+// Takes up what an earlier run of the daemon recorded, until a pass of
+// this one can tell.
+func (self *daemonEnclaveKeeper) recall(secrets SidecarSecrets) {
+	self.recordLock.Lock()
+	defer self.recordLock.Unlock()
+	self.secrets = secrets
+	if secrets == nil || self.told || self.recorded != nil {
+		return
+	}
+	_, err := secrets.Get(daemonEnclaveKeeperRecordName)
+	if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		return
+	}
+	recorded := err == nil
+	self.recorded = &recorded
+	self.keeps.Store(recorded)
+}
+
+// Takes what a pass read and records a change of it. A record that is not
+// written is tried again at the next pass.
+func (self *daemonEnclaveKeeper) setKeeps(keeps bool) {
+	self.recordLock.Lock()
+	defer self.recordLock.Unlock()
+	self.told = true
+	self.keeps.Store(keeps)
+	if self.secrets == nil || self.recorded != nil && *self.recorded == keeps {
+		return
+	}
+	var err error
+	if keeps {
+		err = self.secrets.Put(daemonEnclaveKeeperRecordName, []byte{1})
+	} else {
+		err = self.secrets.Delete(daemonEnclaveKeeperRecordName)
+	}
+	if err != nil {
+		self.recorded = nil
+		return
+	}
+	self.recorded = &keeps
+}
 
 // The host cannot outlive either its daemon or its component.
 func (self *daemonEnclaveKeeper) Close() { self.cancel() }
@@ -70,6 +142,7 @@ func (self *daemonEnclaveKeeper) Attach(env *SidecarEnv) error {
 		self.ctx.Err() != nil {
 		return ErrDaemonRegistration
 	}
+	self.recall(env.Secrets)
 	ctx, cancel := context.WithCancel(env.Ctx)
 	stop := context.AfterFunc(self.ctx, cancel)
 	identity := env.Identity.clone()
@@ -129,7 +202,13 @@ func (self *daemonEnclaveKeeper) current(ctx context.Context, expected *SidecarI
 		return false
 	}
 	state, err := self.device.verifiedConfigState()
-	if err != nil || state == nil || state.NetworkId() != self.network ||
+	return err == nil && self.stands(state, expected) && self.ctx.Err() == nil && ctx.Err() == nil
+}
+
+// Whether the verified state lets this device keep an enclave: enclaves
+// are on, and it is a member's own device, neither suspended nor parked.
+func (self *daemonEnclaveKeeper) stands(state *ConfigState, expected *SidecarIdentity) bool {
+	if state == nil || state.NetworkId() != self.network ||
 		!state.AuthFeatureOn(AuthFeatureEnclaves) || state.Suspended(expected.SidecarId) || state.Parked(expected.SidecarId) {
 		return false
 	}
@@ -139,7 +218,7 @@ func (self *daemonEnclaveKeeper) current(ctx context.Context, expected *SidecarI
 		return false
 	}
 	acl, err := state.Acl()
-	return err == nil && acl != nil && acl.ConfigSigner(expected.SidecarId, member) && self.ctx.Err() == nil && ctx.Err() == nil
+	return err == nil && acl != nil && acl.ConfigSigner(expected.SidecarId, member)
 }
 
 // One outstanding pass even when a previous generation has not drained.
@@ -160,6 +239,11 @@ func (self *daemonEnclaveKeeper) pass(ctx context.Context, identity *SidecarIden
 	})
 	defer unwatch()
 	if !self.current(ctx, identity) {
+		// Being offline says nothing of the settings. A verified state
+		// that refuses this device ends its keeping.
+		if state, err := self.device.verifiedConfigState(); err == nil && !self.stands(state, identity) {
+			self.setKeeps(false)
+		}
 		return
 	}
 	lifecycle, err := self.device.EnclaveLifecycle()
@@ -178,7 +262,12 @@ func (self *daemonEnclaveKeeper) pass(ctx context.Context, identity *SidecarIden
 		defer client.launchLock.Unlock()
 		return !client.closed && client.launch != nil && client.launch.lifecycle == lifecycle
 	}
-	_ = lifecycle.Housekeep(context.WithValue(ctx, enclaveHousekeepKey{}, &enclaveHousekeepProof{live: live, claim: self.claim}))
+	_ = lifecycle.Housekeep(self.housekeeping(ctx, live))
+}
+
+// The witness of one pass, whose claims and answer are this keeper's.
+func (self *daemonEnclaveKeeper) housekeeping(ctx context.Context, live func() bool) context.Context {
+	return context.WithValue(ctx, enclaveHousekeepKey{}, &enclaveHousekeepProof{live: live, claim: self.claim, keeps: self.setKeeps})
 }
 
 // Revoke and start are separate effects on one incarnation. Hold an

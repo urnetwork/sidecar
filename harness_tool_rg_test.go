@@ -2448,7 +2448,7 @@ func TestHarnessRgWorkspacePartsKeepHiddenValuesHidden(t *testing.T) {
 	}{
 		{argv: []string{"-o", ".{5}"}, rest: "next \n"},
 		{argv: []string{"-o", "key .{8}"}},
-		{argv: []string{"-ob", ".{5}"}, rest: ":next \n"},
+		{argv: []string{"-on", ".{5}"}, rest: "2:next \n"},
 	} {
 		input, err := json.Marshal(map[string][]string{"args": append([]string{"-E"}, append(cell.argv, "key.txt")...)})
 		if err != nil {

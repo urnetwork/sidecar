@@ -55,14 +55,14 @@ func TestAHoldersRefusalOfAPeerItAdmittedIsNoAnswer(t *testing.T) {
 		err        error
 		unanswered bool
 	}{
-		{t.Context(), reader, refusal, true},
-		{t.Context(), reader, &GkmError{Status: http.StatusForbidden}, true},
-		{t.Context(), stranger, refusal, false},
-		{t.Context(), stranger, &GkmError{Status: http.StatusForbidden}, false},
+		{ctx: t.Context(), state: reader, err: refusal, unanswered: true},
+		{ctx: t.Context(), state: reader, err: &GkmError{Status: http.StatusForbidden}, unanswered: true},
+		{ctx: t.Context(), state: stranger, err: refusal, unanswered: false},
+		{ctx: t.Context(), state: stranger, err: &GkmError{Status: http.StatusForbidden}, unanswered: false},
 		// a token that api's gkm refused for good, and a read that succeeded
-		{t.Context(), reader, ErrGkmTokenRefused, false},
-		{t.Context(), reader, nil, false},
-		{ended, reader, refusal, false},
+		{ctx: t.Context(), state: reader, err: ErrGkmTokenRefused, unanswered: false},
+		{ctx: t.Context(), state: reader, err: nil, unanswered: false},
+		{ctx: ended, state: reader, err: refusal, unanswered: false},
 	} {
 		if unanswered := client.repoUnanswered(judged.ctx, judged.state, repoId, judged.err); unanswered != judged.unanswered {
 			t.Errorf("%v, for a reader %t: asked again %t", judged.err, judged.state == reader, unanswered)

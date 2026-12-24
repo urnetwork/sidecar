@@ -123,6 +123,37 @@ func (self *EvsLocalRepo) Git(ctx context.Context, args ...string) ([]byte, erro
 	return self.git.Run(ctx, self.BareDir, args...)
 }
 
+// Fetches refspec of the repository at dir as one pack, whatever its size. git leaves the pack of a fetch that failed
+// half written until a gc weeks later, so on a full disk each try would take what room was made for it: it goes at once.
+func (self *EvsLocalRepo) fetchPack(ctx context.Context, dir string, refspec string) error {
+	err := func() error {
+		self.locks.packLock.RLock()
+		defer self.locks.packLock.RUnlock()
+		_, err := self.Git(ctx, "-c", "fetch.unpackLimit=1", "fetch", "--no-tags", "--quiet", dir, refspec)
+		return err
+	}()
+	if err != nil {
+		self.removePartialPacks()
+	}
+	return err
+}
+
+// Removes every pack a git command left half written in the bare repository. While another writes one nothing goes, and
+// what stays is taken after the next failure, or by git's gc.
+func (self *EvsLocalRepo) removePartialPacks() {
+	if !self.locks.packLock.TryLock() {
+		return
+	}
+	defer self.locks.packLock.Unlock()
+	names, err := filepath.Glob(filepath.Join(self.BareDir, "objects", "pack", "tmp_*"))
+	if err != nil {
+		return
+	}
+	for _, name := range names {
+		os.Remove(name)
+	}
+}
+
 // A mount's stored record. The paths are the layout's, never stored. The store seals it, so the http front's secret
 // rests sealed with the rest of the evs component's state (§5.9).
 type evsMountRecord struct {

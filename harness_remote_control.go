@@ -114,6 +114,8 @@ type harnessRemoteControlView struct {
 	questions map[Id]*HarnessQuestionRequest
 	// Held while the view's own session is dialed again, and never with lock.
 	resuming sync.Mutex
+	// The lost session whose host the last dial for it did not reach, or nil.
+	undialed *HarnessRemoteSession
 }
 
 // Replace every remote dialog id by a local opaque reference. The
@@ -517,20 +519,22 @@ func (self *harnessRemoteControlView) current(ctx context.Context) bool {
 
 // Whether the view may act on its host now. Where only its link is down, an
 // act of its person dials the host again first. Nothing was sent, so nothing
-// is replayed.
+// is replayed. Opening an attached agent again, which attaches and watches, is
+// such an act, and takes up the view's session again too.
 func (self *harnessRemoteControlView) acts(ctx context.Context, operation string) bool {
 	if self.current(ctx) {
 		return true
 	}
 	switch operation {
-	case "manage", "command", "launch", "models", HarnessRpcDeadline:
+	case "manage", "command", "launch", "models", "attach", "watch", HarnessRpcDeadline:
 	default:
 		return false
 	}
 	self.lock.Lock()
-	live := !self.closed && !self.overflow && self.session == nil
+	live := !self.closed && !self.overflow && (self.session == nil || operation == "attach" || operation == "watch")
 	self.lock.Unlock()
-	if !live {
+	if !live || self.away() && !self.down(ctx) {
+		// a host that was just dialed for the view's own session, and not reached, is not dialed twice for one act
 		return false
 	}
 	self.link.host.lock.Lock()
@@ -546,7 +550,8 @@ func (self *harnessRemoteControlView) answered(ctx context.Context) bool {
 	if self.current(ctx) {
 		return true
 	}
-	return self.heldSession() == nil && self.down(ctx)
+	held := self.heldSession()
+	return (held == nil || held.allowed(ctx) || self.cut(ctx, held)) && self.down(ctx)
 }
 
 // Whether the link of a still authorized, open view is down.
@@ -569,13 +574,14 @@ func (self *harnessRemoteControlView) down(ctx context.Context) bool {
 // caller awaits a fresh dial. A lost session lease is terminal. A session
 // whose link was lost is dialed again beside the shared one, so the one the
 // host's absence left behind is let go here: nothing else reads it, and its
-// own end may not have been noticed.
+// own end may not have been noticed. The shared link's end may not have been
+// either, where the session's was found first and its host was not reached.
 func (self *harnessRemoteControlView) reconnecting(ctx context.Context) bool {
 	session := self.heldSession()
 	if ctx.Err() != nil || session != nil && !session.allowed(ctx) && !self.cut(ctx, session) {
 		return false
 	}
-	if !self.down(ctx) {
+	if !self.down(ctx) && !self.away() {
 		return false
 	}
 	if session != nil && self.pack == nil {
@@ -652,6 +658,13 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			return nil, ErrHarnessRpcRefused
 		}
 		row, e := session.SessionAgent(ctx)
+		if e != nil && session.down() && self.acts(ctx, p.Operation) {
+			// the link ended after the view found it up, and this only asks which agent has the run
+			row, e = self.heldSession().SessionAgent(ctx)
+		}
+		if e != nil && self.reconnecting(ctx) {
+			return nil, ErrHarnessRemoteReconnecting
+		}
 		if e != nil || row.Id != self.attached || row.Run.String() != args.Session {
 			return nil, ErrHarnessRpcRefused
 		}
@@ -750,6 +763,10 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		return nil, ErrHarnessRpcRefused
 	}
 	if err != nil {
+		if p.Operation == "watch" && self.reconnecting(ctx) {
+			// the link ended after the view found it up, and a watch does nothing on its host
+			return nil, ErrHarnessRemoteReconnecting
+		}
 		return nil, self.unsent(ctx, err)
 	}
 	if !self.answered(ctx) || self.pack != nil && len(reply.Events)+len(reply.Questions) != 0 && !self.currentPackSession(ctx) {

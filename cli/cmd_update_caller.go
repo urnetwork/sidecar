@@ -7,16 +7,15 @@
 // cannot set; ur update asks the instance's daemon through update.caller, without starting one. And an ancestor named as a
 // harness program in HarnessProcessNames is one: the daemon asked may know nothing of it, since a harness ur is not set up
 // in reports no run, a hook may have found the daemon busy, and the caller picks which instance and network answers. With
-// no daemon answering (none runs, it runs another release, it hosts no network yet, or its keychain is locked, as after
-// ten idle minutes, so its run store is shut) the names decide alone, and then a runtime a harness may run on counts too
-// (HarnessRuntimeNames). An ancestry that cannot be read refuses, the closed reading. --check and --dry-run change nothing
-// and are never refused.
+// no daemon answering (none runs, it runs another release, it hosts no network yet, or its keychain is damaged, lost or
+// locked, as after ten idle minutes, so its run store is shut) the names decide alone, and then a runtime a harness may run
+// on counts too (HarnessRuntimeNames). An ancestry that cannot be read refuses, the closed reading. --check and --dry-run
+// change nothing and are never refused.
 
 package main
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 
@@ -49,7 +48,7 @@ func urUpdateCallerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return &urUpdateCallerResult{HarnessAncestor: true}, nil
 			}
 			under, err := call.Sidecar.HarnessAncestorKnown(ctx, pid)
-			if errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+			if urRunsUnreadable(call.Sidecar, err) {
 				// the runs cannot be told, so nothing is answered and the process names decide
 				return nil, err
 			}

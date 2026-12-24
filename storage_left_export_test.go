@@ -2,21 +2,24 @@
 
 package sidecar
 
-import "io"
+import (
+	"context"
+	"os"
+)
 
-// Writes the lines of what record sealed for logId and evs has not taken, as ExportStorageLeft writes a log left
+// Writes what record sealed for logId and evs has not taken into dir, as ExportStorageLeft writes a log left
 // (storage_left_record_test.go).
-func WriteJournaledRecordForTest(record *SidecarRecord, w io.Writer, logId Id) (int, error) {
+func ExportJournaledRecordForTest(ctx context.Context, record *SidecarRecord, dir string, logId Id) (*StorageLeftExport, error) {
 	entries, err := record.writer.chain.Pending(logId)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	log := &storageLeftLog{entries: entries}
+	log := &storageLeftLog{entries: entries, item: &StorageLeftItem{Kind: StorageLeftKindRecord, RepoId: logId, Count: len(entries)}}
 	defer clearStorageLeftLogs([]*storageLeftLog{log})
-	for _, entry := range entries {
-		if err := record.writeJournaled(w, entry); err != nil {
-			return 0, err
-		}
+	out := &storageLeftExporter{record: func() (*SidecarRecord, error) { return record, nil }, export: &StorageLeftExport{Dir: dir}}
+	if out.root, err = os.OpenRoot(dir); err != nil {
+		return nil, err
 	}
-	return len(entries), nil
+	defer out.root.Close()
+	return out.export, out.run(ctx, nil, []*storageLeftLog{log})
 }

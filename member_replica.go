@@ -79,10 +79,12 @@ var memberReplicaJoinPending func(*Sidecar) bool
 // AwaitStoreClients' refusal, an ErrStorageStoreUnreachable that says so in a person's words alone.
 type storeClientsAwaitedError struct{}
 
+// What a person reads while the change of storage is under way.
 func (self storeClientsAwaitedError) Error() string {
 	return "this device is still changing over to the storage it uses now, try again in a moment"
 }
 
+// The store cannot be reached yet, which is how a caller handles it.
 func (self storeClientsAwaitedError) Unwrap() error {
 	return ErrStorageStoreUnreachable
 }
@@ -524,7 +526,7 @@ func (self *MemberReplica) headReader(genesis *bridge.Genesis) (*EvsConfigHeadRe
 		}
 		return self.heads, nil
 	}
-	self.heads, err = NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: self.evs.Repo(repoId)})
+	self.heads, err = NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: self.evs.Repo(repoId), KeepHeads: true})
 	self.configRepoId = repoId
 	return self.heads, err
 }

@@ -33,12 +33,15 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -706,10 +709,66 @@ type mailRemoteOutcomesResult struct {
 	Record []byte `json:"record,omitempty"`
 }
 
-// changes' reply: a revision that rises at each message the receiver's ingest writes and at each act it takes from
-// a paired device, which a poll compares with the last it saw.
+// changes' reply: a revision that moves at each message the receiver's ingest writes, each flag change and erasure made
+// there and each act it takes from a paired device, and at its restart: a poll compares it with the last it saw.
 type mailRemoteChangesResult struct {
 	Revision uint64 `json:"revision"`
+}
+
+// kept's request: the message reads the paired device keeps.
+type mailRemoteKeptRequest struct {
+	Messages []*mailRemoteKeptMessage `json:"messages"`
+}
+
+// One message as the paired device keeps it: its <yyyymm>/<id>, and the state it was read in.
+type mailRemoteKeptMessage struct {
+	Message string `json:"message"`
+	State   string `json:"state"`
+}
+
+// kept's reply: the messages erased or no longer in the state they were read in, and the revision the receiver was at
+// before it looked.
+type mailRemoteKeptResult struct {
+	Revision uint64   `json:"revision"`
+	Gone     []string `json:"gone"`
+}
+
+// What a message's flags make of it, as a kept read shows it: seen, flagged, in Trash, spam and its labels, less the
+// reports', which no reader of a kept message is shown. Both ends word it alike, and only equality is read.
+func mailRemoteKeptState(flags *MailFlags, spam bool) string {
+	if flags == nil {
+		flags = &MailFlags{}
+	}
+	labels := slices.DeleteFunc(slices.Clone(flags.Labels), func(label string) bool {
+		return label == MailLabelReported || label == MailLabelReportedProvider
+	})
+	hash := sha256.New()
+	fmt.Fprintf(hash, "%t %t %t %t %q", flags.Seen, flags.Flagged, flags.Trash, spam, labels)
+	return hex.EncodeToString(hash.Sum(nil)[:8])
+}
+
+// The state of the message in the reply to a read or a read_message; "" for a reply that does not read, which matches
+// none.
+func mailRemoteReplyState(call string, payload []byte) string {
+	if call == MailRemoteCallRead {
+		read := &mailRemoteReadResult{}
+		if mailRemoteUnjsonReply(payload, read) != nil {
+			return ""
+		}
+		return mailRemoteKeptState(read.Flags, read.Spam)
+	}
+	// MailInboxMessage's own fields, which the page Worker's leg lacks
+	row := &struct {
+		Seen    bool     `json:"seen"`
+		Flagged bool     `json:"flagged"`
+		Trash   bool     `json:"trash"`
+		Labels  []string `json:"labels"`
+		Spam    bool     `json:"spam"`
+	}{}
+	if mailRemoteUnjsonReply(payload, row) != nil {
+		return ""
+	}
+	return mailRemoteKeptState(&MailFlags{Seen: row.Seen, Flagged: row.Flagged, Trash: row.Trash, Labels: row.Labels}, row.Spam)
 }
 
 // lookup's request: an act's kind and canonical bytes as the paired device's gate holds them, and the use's effect

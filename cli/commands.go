@@ -170,6 +170,8 @@ type urSettings struct {
 	Doctor *urDoctorSettings
 	// The bounds of the key ur signup --agent mints (cmd_signup.go).
 	Signup *urSignupSettings
+	// ur logout's review and tries (cmd_logout.go).
+	Logout *urLogoutSettings
 }
 
 // The defaults, a fresh value each call.
@@ -203,6 +205,7 @@ func defaultUrSettings() *urSettings {
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
 		CloudBoot:         defaultCloudBootSettings(),
 		Update:            defaultUrUpdateSettings(),
+		Logout:            defaultUrLogoutSettings(),
 		Doctor:            defaultUrDoctorSettings(),
 		Signup:            defaultUrSignupSettings(),
 	}

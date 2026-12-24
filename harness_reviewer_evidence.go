@@ -284,6 +284,7 @@ func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harness
 		reviewer.judged = true
 		if before != nil {
 			reviewer.checkout, reviewer.request = before.checkout, before.task.Task.Request
+			reviewer.earlierChecks, reviewer.earlierCost = before.spent()
 		}
 		if checkout := self.delivery.checkout; checkout != nil && reviewer.checkout == nil {
 			reviewer.checkout = &harnessReviewCheckout{directory: harnessAttemptSource, tree: checkout.original}

@@ -170,7 +170,7 @@ func (self *ScrubRunFills) fillUrl(rawUrl string, withheld bool) (string, int, [
 	}
 	refusals := []string{}
 	filled := rawUrl
-	for _, location := range redactMarkerPattern.FindAllString(rawUrl, -1) {
+	for _, location := range redactMarkerPattern().FindAllString(rawUrl, -1) {
 		fill, ok := self.fills[location]
 		if !ok {
 			continue
@@ -206,7 +206,7 @@ func (self *ScrubRunFills) FilledKinds(rawUrl string) []string {
 	if err != nil {
 		return kinds
 	}
-	for _, location := range redactMarkerPattern.FindAllString(rawUrl, -1) {
+	for _, location := range redactMarkerPattern().FindAllString(rawUrl, -1) {
 		fill, ok := self.fills[location]
 		if ok && !fill.ambiguous && scrubUrlAllowed(parsed, fill.hosts) && !slices.Contains(kinds, fill.rule) {
 			kinds = append(kinds, fill.rule)
@@ -226,7 +226,7 @@ func ScrubServiceKinds(rawUrl string, settings *ScrubSettings) []string {
 	if err != nil {
 		return kinds
 	}
-	for _, location := range redactMarkerPattern.FindAllStringSubmatch(rawUrl, -1) {
+	for _, location := range redactMarkerPattern().FindAllStringSubmatch(rawUrl, -1) {
 		if kind := location[1]; scrubUrlAllowed(parsed, settings.KindServiceHosts[kind]) && !slices.Contains(kinds, kind) {
 			kinds = append(kinds, kind)
 		}

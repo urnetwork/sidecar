@@ -4,7 +4,8 @@
 // approving another host's request through ur approve <id> and, from M8, an app: the request kind beside CORE-M2-04's
 // authority kinds, whose path ur approve keeps for them, dispatching by kind.
 //
-//	list     RecordApprovals.Pending's requests, each rendered (ApprovalRender) or shown refused where its stored bytes
+//	list     RecordApprovals.Pending's requests, and those another member approved whose rule still wants this one's
+//	         approval (record_approval_quorum.go), each rendered (ApprovalRender) or shown refused where its stored bytes
 //	         do not check; on a device that is no consented, approval-capable device, nothing: a read_only, ephemeral,
 //	         tagged or unconsented device gives no device evidence and shows nothing to sign (D-MCP-14)
 //	decide   after the person's confirmation alone (SidecarActConfirmed: a Confirm method answered on /dev/tty, never
@@ -490,7 +491,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 	if err != nil {
 		return nil, err
 	}
-	pending, err := self.log.Pending(ctx)
+	pending, err := self.waiting(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -547,7 +548,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 
 // The waiting request of approvalId, with the log it is in.
 func (self *ApprovalApprover) find(ctx context.Context, approvalId Id) (*RecordPendingApproval, error) {
-	pending, err := self.log.Pending(ctx)
+	pending, err := self.waiting(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -699,7 +700,15 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	if verdict != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
 		return nil
 	}
-	return self.activateGrant(ctx, authority, waiting.LogId, request, storedSigned)
+	approvals := [][]byte{}
+	if log, ok := self.log.(approverApprovals); ok {
+		approvals = log.approvals(waiting.LogId, approvalId)
+	}
+	if !slices.ContainsFunc(approvals, func(approval []byte) bool { return bytes.Equal(approval, storedSigned) }) {
+		// this device's own, which its reader finds in the log only once it has gone out
+		approvals = append(approvals, storedSigned)
+	}
+	return self.activateGrant(ctx, authority, waiting.LogId, request, approvals)
 }
 
 // Signs terms, a decision's verdict, uses, channel, version and selection, as this device's answer to request at pin,

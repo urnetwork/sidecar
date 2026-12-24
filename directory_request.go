@@ -195,6 +195,10 @@ type DirectoryEndorsement struct {
 	FiledBy DirectoryFiledBy
 	// The decision the caller holds, nil for none.
 	Decision *bridge.Signed
+	// Whether the request filed under the decision of that hash has ended, so that the decision speaks for no ask made
+	// now: it expired or was cancelled, or the access it was approved for is over. One still pending, whose access
+	// stands, or that an approver denied has not.
+	Ended func(decisionSha256 []byte) bool
 }
 
 // What the member's endorsement came to.
@@ -767,6 +771,11 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 		endorsed, err := binding.Endorse(ctx, &DirectoryEndorsement{
 			RequestId: requestId, Action: action, RunId: ask.RunId, AgentId: ask.AgentId, Tainted: ask.Tainted, FiledBy: filedBy,
 			Decision: ask.Decision,
+			Ended: func(decisionSha256 []byte) bool {
+				return slices.ContainsFunc(fold.views, func(view *DirectoryRequestView) bool {
+					return view.Mine && bytes.Equal(view.Request.GetEndorsementSha256(), decisionSha256) && view.ended(nowMillis)
+				})
+			},
 		})
 		if err != nil {
 			return nil, err
@@ -875,15 +884,50 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 	return filed, nil
 }
 
+// Whether nothing of a request stands any more: it expired or was cancelled, or the access it was approved for is over.
+func (self *DirectoryRequestView) ended(nowMillis int64) bool {
+	switch self.State {
+	case DirectoryRequestExpired, DirectoryRequestCancelled:
+		return true
+	case DirectoryRequestApproved:
+		expiresMillis := self.Request.GetGrantExpiresMillis()
+		for _, decision := range self.Decisions {
+			// an approver gives no longer than was asked
+			if at := decision.Decision.GetGrantExpiresMillis(); at != 0 && decision.Eligible && (expiresMillis == 0 || at < expiresMillis) {
+				expiresMillis = at
+			}
+		}
+		return expiresMillis != 0 && expiresMillis <= nowMillis
+	}
+	return false
+}
+
+// A request its approvers have decided, which an ask under its own endorsement answers.
+type DirectoryRequestDecidedError struct {
+	RequestId Id
+	State     DirectoryRequestState
+}
+
+// Names the request and the state its directory reads.
+func (self *DirectoryRequestDecidedError) Error() string {
+	return fmt.Sprintf("%s: the request %s filed under this endorsement reads %s", ErrDirectoryRequestDecided, self.RequestId, self.State)
+}
+
+// Lets errors.Is find ErrDirectoryRequestDecided.
+func (self *DirectoryRequestDecidedError) Unwrap() error {
+	return ErrDirectoryRequestDecided
+}
+
 // The request this sidecar filed under a once-only endorsement, nil for none: an agent that asks again after a lost
-// answer reads the same request, and one its approver has decided takes a new decision of the member's, never this one.
+// answer reads the same request. One that is decided is a *DirectoryRequestDecidedError, and files nothing: the gate
+// asks the member anew once it has ended (DirectoryEndorsement.Ended).
 func (self *DirectoryAccessRequests) endorsedBefore(fold *directoryRequestFold, endorsementSha256 []byte) (*DirectoryRequestFiled, error) {
 	for _, view := range fold.views {
 		if !view.Mine || !bytes.Equal(view.Request.GetEndorsementSha256(), endorsementSha256) {
 			continue
 		}
 		if view.State != DirectoryRequestPending {
-			return nil, fmt.Errorf("%w: the request %s filed under this endorsement reads %s", ErrDirectoryRequestDecided, view.RequestId, view.State)
+			return nil, &DirectoryRequestDecidedError{RequestId: view.RequestId, State: view.State}
 		}
 		return &DirectoryRequestFiled{
 			RequestId:       view.RequestId,

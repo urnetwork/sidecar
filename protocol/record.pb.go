@@ -9632,6 +9632,7 @@ type ThreadBody struct {
 	Found         bool                   `protobuf:"varint,17,opt,name=found,proto3" json:"found,omitempty"`                                     // the end check found it and the agent did not file it (§36.10)
 	Unverified    bool                   `protobuf:"varint,18,opt,name=unverified,proto3" json:"unverified,omitempty"`                           // the check could not decide it (§36.10)
 	DropMs        int64                  `protobuf:"varint,19,opt,name=drop_ms,json=dropMs,proto3" json:"drop_ms,omitempty"`                     // when the person dropped it from a device that does not hold its folder, the drop waiting for that one (K-99); 0 for none
+	Joins         [][]byte               `protobuf:"bytes,20,rep,name=joins,proto3" json:"joins,omitempty"`                                      // the entry ids of the thread's other versions that nothing had replaced, written by devices apart from each other, which this one settles too; a reader from before it goes by replaces alone
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9797,6 +9798,13 @@ func (x *ThreadBody) GetDropMs() int64 {
 		return x.DropMs
 	}
 	return 0
+}
+
+func (x *ThreadBody) GetJoins() [][]byte {
+	if x != nil {
+		return x.Joins
+	}
+	return nil
 }
 
 type ThreadSource struct {
@@ -11485,7 +11493,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\bfixed_in\x18\x0f \x01(\tR\afixedIn\x12\x1f\n" +
 	"\vapproval_id\x18\x10 \x01(\fR\n" +
 	"approvalId\x12-\n" +
-	"\x12disclosure_version\x18\x11 \x01(\rR\x11disclosureVersion\"\xcc\x04\n" +
+	"\x12disclosure_version\x18\x11 \x01(\rR\x11disclosureVersion\"\xe2\x04\n" +
 	"\n" +
 	"ThreadBody\x12\x1b\n" +
 	"\tthread_id\x18\x01 \x01(\fR\bthreadId\x12\x1a\n" +
@@ -11510,7 +11518,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\n" +
 	"unverified\x18\x12 \x01(\bR\n" +
 	"unverified\x12\x17\n" +
-	"\adrop_ms\x18\x13 \x01(\x03R\x06dropMs\"\xd5\x01\n" +
+	"\adrop_ms\x18\x13 \x01(\x03R\x06dropMs\x12\x14\n" +
+	"\x05joins\x18\x14 \x03(\fR\x05joins\"\xd5\x01\n" +
 	"\fThreadSource\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\fR\x05runId\x12\x18\n" +

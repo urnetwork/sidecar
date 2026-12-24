@@ -270,6 +270,7 @@ type SidecarProtocolSettings struct {
 	StreamMaxPeerCreditFraction     float64       // 1/8 per stream
 	PingTimeout                     time.Duration // 15 s without inbound traffic
 	PeerSilenceTimeout              time.Duration // 45 s, before connect's 60 s exit
+	ContractRenewTimeout            time.Duration // 10 s after an unanswered Ping, and again until the bound
 	HeadCheckInterval               time.Duration // 1 h per peer; overdue after 1 h without a consistent result (§6.4)
 	HeadCheckRoundPeerCount         int           // 4 per round: up to 2 of other members, the rest own devices
 	                                              // and agents (§6.4; owner decision 129)
@@ -339,7 +340,7 @@ window   a receiver commits StreamMinWindowByteCount (64 KiB above half of GOMEM
 ```
 
 - **Errors.** Ack errors reset with TRANSFER_FAILED; offsets leave room for a later resume.
-- **Keepalive.** While streams are open, 15 s without inbound traffic sends a Ping, and 45 s resets the peer's streams with PEER_TIMEOUT, before connect's 60 s exit. The same loop rereads, at least every 15 s while streams run, each sidecar peer's admission in this side's state, and this side's own, since a sidecar not itself admitted gets no peer (§5.6): a peer the state has revoked, parked or let expire has its streams reset with REVOKED, and a side the state revokes resets its own sidecar streams with REVOKED, each end at its own wake on its own view of the state, so either may reset first; an edge, which carries no admission, is not reread.
+- **Keepalive.** While streams are open, 15 s without inbound traffic sends a Ping, and 45 s resets the peer's streams with PEER_TIMEOUT, before connect's 60 s exit. A Ping unanswered for 10 s also asks connect for a new contract with the peer (`Client.RenewContract`), and once more 10 s later: the platform that lost its Redis evidence of the pair's open contract drops the pair's messages, both ways and without a word, until a new contract of the pair is created, and connect would ask for one only at its 60 s exit, so without the ask a Redis loss would end streams that §9 keeps up. The same loop rereads, at least every 15 s while streams run, each sidecar peer's admission in this side's state, and this side's own, since a sidecar not itself admitted gets no peer (§5.6): a peer the state has revoked, parked or let expire has its streams reset with REVOKED, and a side the state revokes resets its own sidecar streams with REVOKED, each end at its own wake on its own view of the state, so either may reset first; an edge, which carries no admission, is not reread.
 - **Shared sequence.** A lost pack stalls a peer's streams until resent (300 ms floor; connect/transfer.go:883-923), but ~4 KB carriers already ride a reliable carrier whose blocking dominates (connect/transport_h3_datagram.go:22-41). A pair's 2 MiB resend queue (connect/transfer.go:961) allows about 20 MiB/s at 100 ms RTT (inference), so bulk evs data uses HTTPS.
 
 ### 6.8 Server push (X8)

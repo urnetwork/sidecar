@@ -337,6 +337,15 @@ func (self *ConfigState) chainAt(k uint64) ([sha256.Size]byte, bool) {
 	return self.chains[k-self.chainsFrom], true
 }
 
+// (k, A_k), nil when k is above this state or before what it retains.
+func (self *ConfigState) pinAt(k uint64) *bridge.AuthPin {
+	chain, ok := self.chainAt(k)
+	if !ok {
+		return nil
+	}
+	return &bridge.AuthPin{Version: k, Chain: chain[:]}
+}
+
 // Whether pin lies on this state's chain, at or below its position: an A_k it retains, or a kept base's (n, A_n).
 func (self *ConfigState) OnChain(pin *bridge.AuthPin) bool {
 	if pin == nil || len(pin.GetChain()) != sha256.Size {

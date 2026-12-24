@@ -13,7 +13,8 @@
 //	export   ExportStorageLeft writes it into a new folder that any program reads: a file change's files, a deposit's
 //	         bytes, a git bundle a repo, the record's canonical lines with their bodies (RECORD.md section 9), and
 //	         index.jsonl, a line an item. It is the person's own act, since text leaves the sealed store, and it
-//	         changes nothing here
+//	         changes nothing here. What is kept here exists nowhere else, so one item that does not read, or that the
+//	         folder does not take, stops no other: the index names it with why
 //
 // Everywhere but the http legs and the iOS extension; a git bundle on the desktop legs alone, whose mounts hold it.
 
@@ -62,6 +63,8 @@ type StorageLeftExport struct {
 	// the folder made for it
 	Dir   string
 	Items []*StorageLeftItem
+	// how many files, messages, git pushes and record entries are not in it, each named in the index with why
+	UnwrittenCount int
 }
 
 // The kind of a queued change the queue holds for the store left.
@@ -201,8 +204,9 @@ type storageLeftIndexLine struct {
 }
 
 // Writes what StorageLeft lists into a new folder under dir, an absolute one that exists. Only from the person's own
-// act: ErrSidecarActRefused otherwise. A change whose content does not read is named in the index with why, and the rest
-// is written.
+// act: ErrSidecarActRefused otherwise. A change or a record entry that does not read is named in the index with why, and
+// the rest is written. An error beside an export says that the folder took no more or that ctx ended: the folder, which
+// the error names too, holds what was written until then, with its index.
 func (self *Sidecar) ExportStorageLeft(ctx context.Context, dir string, origin SidecarActOrigin) (*StorageLeftExport, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActRefused
@@ -215,7 +219,7 @@ func (self *Sidecar) ExportStorageLeft(ctx context.Context, dir string, origin S
 	if len(records) == 0 && len(logs) == 0 {
 		return &StorageLeftExport{Items: []*StorageLeftItem{}}, nil
 	}
-	out := &storageLeftExporter{sidecar: self, queue: self.EvsClient().writeQueue(), names: names, export: &StorageLeftExport{}}
+	out := &storageLeftExporter{record: self.Record, queue: self.EvsClient().writeQueue(), names: names, export: &StorageLeftExport{}}
 	if out.export.Dir, err = storageLeftFolder(dir, "kept-"+self.clock.Now().UTC().Format("20060102-150405")); err != nil {
 		return nil, err
 	}
@@ -225,7 +229,10 @@ func (self *Sidecar) ExportStorageLeft(ctx context.Context, dir string, origin S
 	}
 	defer root.Close()
 	out.root = root
-	return out.export, out.run(ctx, records, logs)
+	if err := out.run(ctx, records, logs); err != nil {
+		return out.export, fmt.Errorf("not everything could be written, and what was is in %s: %w", out.export.Dir, err)
+	}
+	return out.export, nil
 }
 
 // Makes dir/name, or the first of its numbered names that is free.
@@ -243,45 +250,23 @@ func storageLeftFolder(dir string, name string) (string, error) {
 
 // One export's run.
 type storageLeftExporter struct {
-	sidecar *Sidecar
-	queue   *evsQueue
-	names   map[string]string
-	root    *os.Root
-	export  *StorageLeftExport
-	index   []*storageLeftIndexLine
+	// this device's record, asked for where a log has entries that stay
+	record func() (*SidecarRecord, error)
+	queue  *evsQueue
+	names  map[string]string
+	root   *os.Root
+	export *StorageLeftExport
+	index  []*storageLeftIndexLine
+	// the first thing the folder did not take
+	unwritten error
 }
 
+// Writes every item and then the index, which names what is not in the folder with why. An error is ctx's end, after which
+// no further item is begun, or the first thing the folder did not take.
 func (self *storageLeftExporter) run(ctx context.Context, records []*evsQueueRecord, logs []*storageLeftLog) error {
-	pushes := map[Id][]*evsQueueRecord{}
-	for i, record := range records {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		self.export.Items = append(self.export.Items, storageLeftItemOf(record, self.names))
-		if record.Kind == EvsQueueKindGit {
-			pushes[record.RepoId] = append(pushes[record.RepoId], record)
-			continue
-		}
-		if err := self.change(i+1, record); err != nil {
-			return err
-		}
-	}
-	for repoId, records := range pushes {
-		if err := self.git(ctx, repoId, records); err != nil {
-			return err
-		}
-	}
-	for _, log := range logs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		self.export.Items = append(self.export.Items, log.item)
-		if err := self.record(log); err != nil {
-			return err
-		}
-	}
-	return self.write("index.jsonl", func(w io.Writer) error {
-		encoder := json.NewEncoder(w)
+	self.items(ctx, records, logs)
+	err := self.write("index.jsonl", func(file *os.File) error {
+		encoder := json.NewEncoder(file)
 		for _, line := range self.index {
 			if err := encoder.Encode(line); err != nil {
 				return err
@@ -289,50 +274,107 @@ func (self *storageLeftExporter) run(ctx context.Context, records []*evsQueueRec
 		}
 		return nil
 	})
+	return errors.Join(ctx.Err(), self.unwritten, err)
 }
 
-// Writes a new file under the folder.
-func (self *storageLeftExporter) write(name string, fill func(w io.Writer) error) error {
-	if err := self.root.MkdirAll(filepath.Dir(filepath.FromSlash(name)), 0o700); err != nil {
-		return err
+// Writes the changes, then the git pushes, then the record entries, until ctx ends.
+func (self *storageLeftExporter) items(ctx context.Context, records []*evsQueueRecord, logs []*storageLeftLog) {
+	pushes := map[Id][]*evsQueueRecord{}
+	for i, record := range records {
+		if ctx.Err() != nil {
+			return
+		}
+		self.export.Items = append(self.export.Items, storageLeftItemOf(record, self.names))
+		if record.Kind == EvsQueueKindGit {
+			pushes[record.RepoId] = append(pushes[record.RepoId], record)
+			continue
+		}
+		self.change(i+1, record)
 	}
-	file, err := self.root.OpenFile(filepath.FromSlash(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	for repoId, records := range pushes {
+		if ctx.Err() != nil {
+			return
+		}
+		self.git(ctx, repoId, records)
+	}
+	for _, log := range logs {
+		if ctx.Err() != nil {
+			return
+		}
+		self.export.Items = append(self.export.Items, log.item)
+		self.entries(ctx, log)
+	}
+}
+
+// What an item's own content failed with, as opposed to the folder it goes to.
+type storageLeftUnread struct {
+	err error
+}
+
+// The words of what the content failed with.
+func (self *storageLeftUnread) Error() string {
+	return self.err.Error()
+}
+
+// Lets errors.Is and errors.As reach what the content failed with.
+func (self *storageLeftUnread) Unwrap() error {
+	return self.err
+}
+
+// Names in line why its item is not in the folder.
+func (self *storageLeftExporter) leftOut(line *storageLeftIndexLine, err error) {
+	line.File, line.Error = "", err.Error()
+	self.export.UnwrittenCount += max(1, line.Count)
+	var unread *storageLeftUnread
+	if !errors.As(err, &unread) && self.unwritten == nil {
+		self.unwritten = err
+	}
+}
+
+// Makes a new file under the folder.
+func (self *storageLeftExporter) create(name string) (*os.File, error) {
+	name = filepath.FromSlash(name)
+	if err := self.root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		return nil, err
+	}
+	return self.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+}
+
+// Writes a new file under the folder, whole or not at all.
+func (self *storageLeftExporter) write(name string, fill func(file *os.File) error) error {
+	file, err := self.create(name)
 	if err != nil {
 		return err
 	}
-	return errors.Join(fill(file), file.Close())
+	if err := errors.Join(fill(file), file.Close()); err != nil {
+		// nothing of it is passed off as the person's text
+		_ = self.root.Remove(filepath.FromSlash(name))
+		return err
+	}
+	return nil
 }
 
 // A change's or a deposit's content, the n-th of the queue's.
-func (self *storageLeftExporter) change(n int, record *evsQueueRecord) error {
-	add := func(name string, file string, content *evsQueueContent) error {
+func (self *storageLeftExporter) change(n int, record *evsQueueRecord) {
+	add := func(name string, file string, content *evsQueueContent) {
 		line := &storageLeftIndexLine{
 			Kind: storageLeftKindOf(record.Kind), RepoId: record.RepoId, Repo: self.names[record.RepoId.String()], Name: name, MadeMs: record.MadeMs,
 		}
 		self.index = append(self.index, line)
 		if content == nil {
 			line.Removed = true
-			return nil
-		}
-		reader, err := self.queue.openContent(record.RepoId, record.QueueId, content)
-		if err != nil {
-			return err
-		}
-		defer reader.Close()
-		err = self.write(file, func(w io.Writer) error {
-			_, err := io.Copy(w, reader)
-			return err
-		})
-		if errors.Is(err, ErrEvsQueueContent) {
-			// not what was kept: nothing of it is passed off as the person's text
-			line.Error = err.Error()
-			return self.root.Remove(filepath.FromSlash(file))
+			return
 		}
 		line.File = file
-		return err
+		if err := self.write(file, func(file *os.File) error { return self.copyContent(file, record, content) }); err != nil {
+			self.leftOut(line, err)
+		}
 	}
 	if record.Kind == EvsQueueKindDeposit {
-		return add("", fmt.Sprintf("messages/%04d.eml", n), record.Body)
+		if record.Body != nil {
+			add("", fmt.Sprintf("messages/%04d.eml", n), record.Body)
+		}
+		return
 	}
 	for i, write := range record.Writes {
 		file := path.Join("files", fmt.Sprintf("%04d", n), write.Path)
@@ -340,19 +382,38 @@ func (self *storageLeftExporter) change(n int, record *evsQueueRecord) error {
 			// a path this system has no file for: the index names it
 			file = path.Join("files", fmt.Sprintf("%04d", n), fmt.Sprintf("unnamed-%d", i+1))
 		}
-		if err := add(write.Path, file, write.Content); err != nil {
-			return err
-		}
+		add(write.Path, file, write.Content)
 	}
-	return nil
+}
+
+// Copies kept content into file; a *storageLeftUnread where it does not read as it was kept.
+func (self *storageLeftExporter) copyContent(file *os.File, record *evsQueueRecord, content *evsQueueContent) error {
+	reader, err := self.queue.openContent(record.RepoId, record.QueueId, content)
+	if err != nil {
+		return &storageLeftUnread{err: err}
+	}
+	defer reader.Close()
+	_, err = io.Copy(file, storageLeftReader{reader: reader})
+	return err
+}
+
+// Marks what reader fails with as the content's own failure.
+type storageLeftReader struct {
+	reader io.Reader
+}
+
+// Reads on, and marks any failure but the content's end.
+func (self storageLeftReader) Read(p []byte) (int, error) {
+	n, err := self.reader.Read(p)
+	if err != nil && err != io.EOF {
+		err = &storageLeftUnread{err: err}
+	}
+	return n, err
 }
 
 // A repo's git pushes, as one bundle.
-func (self *storageLeftExporter) git(ctx context.Context, repoId Id, records []*evsQueueRecord) error {
+func (self *storageLeftExporter) git(ctx context.Context, repoId Id, records []*evsQueueRecord) {
 	file := "git/" + repoId.String() + ".bundle"
-	if err := self.root.MkdirAll("git", 0o700); err != nil {
-		return err
-	}
 	bundler := func() interface {
 		bundleGit(ctx context.Context, path string, records []*evsQueueRecord) (bool, error)
 	} {
@@ -363,52 +424,119 @@ func (self *storageLeftExporter) git(ctx context.Context, repoId Id, records []*
 		})
 		return bundler
 	}()
-	written, reason := false, "no mount of this device holds its commits"
+	written := false
+	var reason error = &storageLeftUnread{err: errors.New("no mount of this device holds its commits")}
 	if bundler != nil {
-		var err error
-		if written, err = bundler.bundleGit(ctx, filepath.Join(self.export.Dir, filepath.FromSlash(file)), records); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			reason = err.Error()
+		if err := self.root.MkdirAll("git", 0o700); err != nil {
+			reason = err
+		} else if written, err = bundler.bundleGit(ctx, filepath.Join(self.export.Dir, filepath.FromSlash(file)), records); err != nil {
+			// git says why, and not whether the folder or the mount failed it
+			reason = &storageLeftUnread{err: err}
 		}
 	}
 	for _, record := range records {
 		line := &storageLeftIndexLine{
 			Kind: StorageLeftKindGit, RepoId: repoId, Repo: self.names[repoId.String()], Name: string(evsQueueRefName(record.RefName)), MadeMs: record.MadeMs,
 		}
+		self.index = append(self.index, line)
 		switch {
 		case record.Git.New == "":
 			line.Removed = true
 		case written:
 			line.File = file
 		default:
-			line.Error = reason
+			self.leftOut(line, reason)
 		}
-		self.index = append(self.index, line)
 	}
-	return nil
 }
 
 // A log's entries as the record's canonical lines with their bodies, as `ur record export` writes them. One whose body
-// no export carries (its reader's rules, RECORD.md sections 6.4 and 9) goes as its header alone.
-func (self *storageLeftExporter) record(log *storageLeftLog) error {
-	record, err := self.sidecar.Record()
-	if err != nil {
-		return err
+// no export carries (its reader's rules, RECORD.md sections 6.4 and 9) goes as its header alone, and one that does not
+// read has a line of the index to itself.
+func (self *storageLeftExporter) entries(ctx context.Context, log *storageLeftLog) {
+	line := func(count int) *storageLeftIndexLine {
+		line := &storageLeftIndexLine{Kind: StorageLeftKindRecord, RepoId: log.item.RepoId, Repo: log.item.Repo, MadeMs: log.item.MadeMs, Count: count}
+		self.index = append(self.index, line)
+		return line
 	}
-	file := "record/" + log.item.RepoId.String() + ".jsonl"
-	self.index = append(self.index, &storageLeftIndexLine{
-		Kind: StorageLeftKindRecord, RepoId: log.item.RepoId, Repo: log.item.Repo, MadeMs: log.item.MadeMs, Count: log.item.Count, File: file,
-	})
-	return self.write(file, func(w io.Writer) error {
-		for _, sealed := range log.entries {
-			if err := record.writeJournaled(w, sealed); err != nil {
-				return err
-			}
+	record, err := self.record()
+	if err != nil {
+		self.leftOut(line(len(log.entries)), &storageLeftUnread{err: err})
+		return
+	}
+	name := "record/" + log.item.RepoId.String() + ".jsonl"
+	file, err := self.create(name)
+	if err != nil {
+		self.leftOut(line(len(log.entries)), err)
+		return
+	}
+	unreadCount := 0
+	count, err := record.writeJournaledEntries(ctx, file, log.entries, func(sealed *RecordSealedEntry, err error) {
+		unreadCount += 1
+		unread := line(1)
+		unread.Name = sealed.EntryId.String()
+		if header, err := sealed.Header(); err == nil {
+			unread.MadeMs = header.Header.GetTimeMillis()
 		}
-		return nil
+		self.leftOut(unread, err)
 	})
+	if err = errors.Join(err, file.Close()); err != nil {
+		self.leftOut(line(len(log.entries)-count-unreadCount), err)
+	}
+	if count == 0 {
+		// what there is to say of its entries the index says
+		_ = self.root.Remove(filepath.FromSlash(name))
+		return
+	}
+	line(count).File = name
+}
+
+// Writes journaled entries' lines into file until ctx ends, and answers how many file holds, each whole. One that does
+// not read is given to unread with a *storageLeftUnread. An error is file's, which ends the writing.
+func (self *SidecarRecord) writeJournaledEntries(ctx context.Context, file *os.File, entries []*RecordSealedEntry, unread func(sealed *RecordSealedEntry, err error)) (int, error) {
+	count := 0
+	for _, sealed := range entries {
+		if ctx.Err() != nil {
+			break
+		}
+		start, err := file.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return count, err
+		}
+		out := &storageLeftWriter{writer: file}
+		unreadErr := self.writeJournaled(out, sealed)
+		if unreadErr == nil {
+			count += 1
+			continue
+		}
+		// the start of a line that stopped is no line
+		if err := file.Truncate(start); err != nil {
+			return 0, errors.Join(out.err, err)
+		}
+		if out.err != nil {
+			return count, out.err
+		}
+		if _, err := file.Seek(start, io.SeekStart); err != nil {
+			return count, err
+		}
+		unread(sealed, &storageLeftUnread{err: unreadErr})
+	}
+	return count, nil
+}
+
+// Keeps what writer fails with, to tell it from a failure of what is written.
+type storageLeftWriter struct {
+	writer io.Writer
+	err    error
+}
+
+// Writes on, and keeps the last failure.
+func (self *storageLeftWriter) Write(p []byte) (int, error) {
+	n, err := self.writer.Write(p)
+	if err != nil {
+		self.err = err
+	}
+	return n, err
 }
 
 // Writes a journaled entry's canonical line, its body opened by the key the journal keeps until the entry is delivered.

@@ -5,11 +5,13 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"testing"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -73,5 +75,71 @@ func TestFollowDirectoryHostsNoneInAPersonalNetwork(t *testing.T) {
 	// hosting anything would ask this Sidecar, which has no identity, for its record, and fail
 	if err := sidecar.FollowDirectory(ctx, &DirectoryHostArgs{Config: world.client(nil)}); err != nil {
 		t.Fatalf("a personal network's wait: %v", err)
+	}
+}
+
+// An agent's ask takes one decision of the member's while the request filed under it stands, however often it is asked,
+// and another once that has ended; a worker's port, sealed anew at each ask, as a repo.
+func TestDirectoryHostAsksTheMemberAnewOnceARequestEnded(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	world.lookups[SidecarActionAccessRequest] = sidecarAccessRequestLookup(nil)
+	world.open()
+	sidecar := newTestApproverWorld(t).sidecar
+	t.Cleanup(sidecar.InstallConfigKeys(&testConfigKeys{key: testConfigSealKey(testActionDetailGeneration)}))
+	t.Cleanup(sidecar.InstallGate(world.gate))
+	host := &directoryHost{sidecar: sidecar}
+	for name, access := range map[string]*DirectoryAccess{
+		"a repo": {
+			Target: &protocol.RequestTarget{RepoId: NewId().Bytes()}, Subject: NewId(), Role: uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER),
+		},
+		"a worker's port": {
+			Target: &protocol.RequestTarget{SidecarId: NewId().Bytes(), TcpPorts: []uint32{8080}}, Subject: NewId(),
+			Role: uint32(protocol.AclAction_ACL_ACTION_DIAL), Ports: []uint32{8080},
+		},
+	} {
+		ended := map[string]bool{}
+		ask := func() (*DirectoryEndorsed, error) {
+			action, detail, err := DirectoryAccessAction(access)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored := &StoredCanonicalAction{}
+			if detail == nil {
+				stored, err = NewCanonicalAction(action)
+			} else {
+				stored, err = sidecar.SealActionDetail(t.Context(), action, detail)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			return host.endorse(t.Context(), &DirectoryEndorsement{
+				RequestId: NewId(), Action: stored, RunId: &world.runId, AgentId: &world.agentId, FiledBy: DirectoryFiledByAgent,
+				Ended: func(decisionSha256 []byte) bool { return ended[string(decisionSha256)] },
+			})
+		}
+		before := map[Id]bool{}
+		for range 3 {
+			_, err := ask()
+			request := world.pendingRequest(err)
+			if before[request.ApprovalId()] {
+				t.Fatalf("%s: a request that ended is asked for under the decision it spent", name)
+			}
+			before[request.ApprovalId()] = true
+			if again := world.pendingRequest(func() error { _, err := ask(); return err }()); again.ApprovalId() != request.ApprovalId() {
+				t.Fatalf("%s: one ask waits for two decisions", name)
+			}
+			world.log.putDecision(request.ApprovalId(), world.approve(request))
+			if err := world.inbox.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			endorsed, err := ask()
+			if err != nil || !endorsed.Once || ended[string(endorsed.DecisionSha256)] {
+				t.Fatalf("%s: endorsed anew: %+v, %v", name, endorsed, err)
+			}
+			if again, err := ask(); err != nil || !bytes.Equal(again.DecisionSha256, endorsed.DecisionSha256) {
+				t.Fatalf("%s: asked again while the request stands: %+v, %v", name, again, err)
+			}
+			ended[string(endorsed.DecisionSha256)] = true
+		}
 	}
 }

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +93,50 @@ func TestApproveBrowserComparesSafetyAndSignsOnlyAfterTerminalYes(t *testing.T) 
 			}
 		default:
 			t.Fatal("missing confirmed control call")
+		}
+	}
+}
+
+// The confirmed act signed its statements and api's answer to them was lost: the person hears that it is signed and goes
+// again, as from the other forms of ur approve, and neither a failure nor an approval that nothing proves yet.
+func TestApproveBrowserSaysASignedActGoesAgain(t *testing.T) {
+	target := sidecar.NewId()
+	lost := fmt.Errorf("%w: %w", sidecar.ErrSidecarActPending, errors.New("sidecar api POST /network/config/delta refused: 502"))
+	results := make(chan error, 3)
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []*sidecar.DaemonMethod{
+			{Name: urMethodBrowserPreview, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				var args urBrowserAdmission
+				if err := decodeUrParams(call, &args); err != nil {
+					return nil, err
+				}
+				return &sidecar.BrowserAdmissionPreview{Terms: args.Terms, SafetyNumber: strings.Repeat("123456", 10), NetworkId: sidecar.NewId(), MemberId: sidecar.NewId()}, nil
+			}},
+			{Name: urMethodBrowserConfirm, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				return newUrBrowserConfirmReply(<-results)
+			}},
+		} {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	for _, row := range []struct {
+		err    error
+		exit   int
+		said   string
+		unsaid string
+	}{
+		{err: lost, exit: urExitOk, said: "signed: the network's answer was lost", unsaid: "approved"},
+		{err: nil, exit: urExitOk, said: "Browser device " + target.String() + " approved.", unsaid: "signed:"},
+		{err: errors.New("the page's request ended"), exit: urExitFailed, unsaid: "approved"},
+	} {
+		results <- row.err
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		exit := cli.main(t.Context(), []string{"ur", "approve", "browser", target.String()})
+		if exit != row.exit || !strings.Contains(stdout.String(), row.said) || strings.Contains(stdout.String(), row.unsaid) {
+			t.Fatalf("%v: exit %d, %q, %q", row.err, exit, stdout, stderr)
 		}
 	}
 }

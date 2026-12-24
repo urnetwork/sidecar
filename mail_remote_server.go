@@ -317,6 +317,16 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, ErrMailClientInvalid
 		}
 		return mailRemoteServeJson(&mailRemoteChangesResult{Revision: self.remoteRevision()}, nil)
+	case MailRemoteCallKept:
+		request := &mailRemoteKeptRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || self.remoteSettings().CacheEntryMaxCount < len(request.Messages) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		result, err := self.remoteKept(ctx, request.Messages)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(result, nil)
 	case MailRemoteCallLookup:
 		request := &mailRemoteLookupRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) {
@@ -776,8 +786,36 @@ func (self *MailClient) noteRemoteServed() {
 	state.served += 1
 }
 
-// The revision changes answers: this device's ingest writes, which IMAP's IDLE hears of too, and the acts it served.
-// A flag change this device's own person makes moves neither, so a paired device sees it at its next list.
+// Which of a paired device's kept messages no longer stand here as it read them: erased, or with other flags. The
+// revision is read first, so a change made meanwhile is found again at the device's next ask.
+func (self *MailClient) remoteKept(ctx context.Context, messages []*mailRemoteKeptMessage) (*mailRemoteKeptResult, error) {
+	result := &mailRemoteKeptResult{Revision: self.remoteRevision(), Gone: []string{}}
+	view, err := self.readView()
+	if err != nil {
+		return nil, err
+	}
+	for _, kept := range messages {
+		if kept == nil {
+			return nil, ErrMailClientInvalid
+		}
+		ref, err := ParseMailMessageRef(kept.Message)
+		if err != nil {
+			return nil, err
+		}
+		entry, err := view.Entry(ctx, ref.Month, ref.Id)
+		absent := errors.Is(err, ErrMailViewEntryAbsent) || errors.Is(err, ErrEvsPathAbsent)
+		if err != nil && !absent {
+			return nil, err
+		}
+		if absent || mailRemoteKeptState(entry.Flags, entry.Spam) != kept.State {
+			result.Gone = append(result.Gone, kept.Message)
+		}
+	}
+	return result, nil
+}
+
+// The revision changes answers: what this device's ingest, flag changes and erasures wrote, which IMAP's IDLE hears of
+// too, and the acts it served.
 func (self *MailClient) remoteRevision() uint64 {
 	ingest := self.imapHints.Value()
 	state := self.remoteState()

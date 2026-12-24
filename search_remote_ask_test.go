@@ -131,25 +131,25 @@ func TestAFallbackThatAskedNoIndexerSaysWhy(t *testing.T) {
 		keep func(t *testing.T, fixture *testSearchRemoteAsker, nas Id)
 		want string
 	}{
-		{"no client generation attached", func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+		{name: "no client generation attached", keep: func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
 			fixture.client.setTransport(nil)
-		}, SearchFallbackOffline},
-		{"a failed identity binding, long after", func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+		}, want: SearchFallbackOffline},
+		{name: "a failed identity binding, long after", keep: func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
 			fixture.transport.failWith(nas, errSearchRemoteAuth)
 			testSearchRemoteNext(t, fixture.search(t, fixture.team.danaVault))
 			fixture.transport.failWith(nas, nil)
 			fixture.clock.advance(time.Hour)
-		}, SearchFallbackUnreachable},
-		{"distrusted", func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+		}, want: SearchFallbackUnreachable},
+		{name: "distrusted", keep: func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
 			if err := fixture.world.state.SetDistrustUntil(nas, fixture.clock.Now().Add(time.Hour)); err != nil {
 				t.Fatal(err)
 			}
-		}, SearchFallbackUnreachable},
-		{"the repo refused a moment ago", func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+		}, want: SearchFallbackUnreachable},
+		{name: "the repo refused a moment ago", keep: func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
 			fixture.client.stateLock.Lock()
 			defer fixture.client.stateLock.Unlock()
 			fixture.client.healthWithLock(nas).refusedUntil[fixture.team.danaVault] = fixture.clock.Now().Add(time.Minute)
-		}, SearchFallbackRefused},
+		}, want: SearchFallbackRefused},
 	} {
 		team := newTestConfigSearchTeam(t)
 		fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)

@@ -9,7 +9,10 @@
 //	tier      api's answer to F's projection read decides it: its 409 local_store marker turns the feed on, kept in
 //	          the store so an api out of reach changes nothing, and a projection api serves turns it off and drops what
 //	          was fed. Off, every reader is api's or gkm's own and the compile takes no paired device: Pro and Team
-//	          unchanged, byte for byte, whatever a role hands, and once api has served the log a page is refused
+//	          unchanged, byte for byte, whatever a role hands, and once api has served the log a page is refused. The
+//	          log api serves then may be another store's, moved up before this device joined it, so the tier's record
+//	          stays, and with it the device's leave to join (ForwarderStoreHeldLocally), until api's log has shown
+//	          itself the anchored one: its Genesis, or an entry of api's the sink stands on (noteServedAnchor)
 //	log       a page's genesis, entries and rows, held at intake as the follow holds api's: the genesis to the
 //	          anchor, the entries this network's, consecutive and chained, the first onto the Forwarder's tip, the
 //	          feed's newest entry or the anchored genesis, or a base (a retention point); each base with its rows,
@@ -582,10 +585,12 @@ func (self *ForwarderCommunity) Community() bool {
 	return self.mode == forwarderCommunityModeOn
 }
 
-// Whether api's last answer kept, for the log store's records follow, is that the network's own devices hold it (the
-// file's tier row). Such a log is one store's, which a device leaves when it joins another store of its network, where a
-// hosted network has one log for good (owner decision 816). A store api never marked, one it serves the log of now and
-// one whose client it refused all answer false.
+// Whether the log store's records follow is one the network's own devices hold (the file's tier row). Such a log is one
+// store's, which a device leaves when it joins another store of its network, where a hosted network has one log for good
+// (owner decision 816). It is judged by the log anchored, never by api's latest answer: after an upgrade api serves the
+// log of whichever store moved up first, which an island still outside it joins, and a component on that island hears of
+// the hosted log before its device does. So api's marker, once kept, answers true until api has served the anchored log
+// itself (anchorServed), a refused client's store included. A store api never marked answers false.
 func ForwarderStoreHeldLocally(store ForwarderStore) (bool, error) {
 	reader, err := store.Open(forwarderCommunityModeName)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
@@ -599,7 +604,38 @@ func ForwarderStoreHeldLocally(store ForwarderStore) (bool, error) {
 	if err := errors.Join(err, reader.Close()); err != nil {
 		return false, err
 	}
-	return string(mode) == forwarderCommunityModeOn, nil
+	return slices.Contains([]string{forwarderCommunityModeOn, forwarderCommunityModeHosted, forwarderCommunityModeRefused}, string(mode)), nil
+}
+
+// Whether api serves a log now that it has not yet shown to be the anchored one, on a store its marker was kept for.
+func (self *ForwarderCommunity) anchorUnserved() bool {
+	if self == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.loadWithLock(); err != nil {
+		return false
+	}
+	return self.mode == forwarderCommunityModeHosted && self.persistedMode != ""
+}
+
+// api serves the anchored log itself: the store moved up whole, which keeps its Genesis, so its network has one log from
+// here on and the store holds no record of a tier, as a hosted network's never does.
+func (self *ForwarderCommunity) anchorServed() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.loadWithLock(); err != nil {
+		return err
+	}
+	if self.mode != forwarderCommunityModeHosted || self.persistedMode == "" {
+		return nil
+	}
+	if err := self.args.Store.Remove(forwarderCommunityModeName); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		return err
+	}
+	self.persistedMode = ""
+	return nil
 }
 
 // Reads the mode and the range once.
@@ -641,8 +677,9 @@ func (self *ForwarderCommunity) writeRangeWithLock() error {
 	return self.records.write(forwarderCommunityRangeName, append(data, chain...))
 }
 
-// Moves the mode to what api answered. Only Community, and its end, is kept in the store, so a Pro or Team network's
-// store holds no record of the feed's; turning off drops every record the feed kept, since api serves the log now.
+// Moves the mode to what api answered. Only Community, and its end until api has served the anchored log
+// (anchorServed), is kept in the store, so a Pro or Team network's store holds no record of the feed's; turning off drops
+// every record the feed kept, since api serves the log now.
 func (self *ForwarderCommunity) setMode(mode string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

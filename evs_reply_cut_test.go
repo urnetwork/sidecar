@@ -69,17 +69,17 @@ func TestEvsReadAsksAgainWhereItsAnswerIsCut(t *testing.T) {
 		not   error
 	}{
 		{name: "whole", count: 1},
-		{name: "in the first frame", cuts: []evsTestCut{{2, dropped}}, count: 2},
-		{name: "in the head", cuts: []evsTestCut{{ends[0] - 1, dropped}}, count: 2},
-		{name: "between two frames of one object", cuts: []evsTestCut{{ends[1], dropped}}, count: 2},
-		{name: "in a middle frame", cuts: []evsTestCut{{ends[1] + 40, dropped}}, count: 2},
-		{name: "before the last frame", cuts: []evsTestCut{{ends[2], dropped}}, count: 2},
-		{name: "in the last frame", cuts: []evsTestCut{{ends[3] - 1, dropped}}, count: 2},
-		{name: "before and after its first byte", cuts: []evsTestCut{{-1, io.EOF}, {ends[1], dropped}, {-1, io.EOF}}, count: 4},
-		{name: "each time", cuts: []evsTestCut{{ends[1], dropped}, {-1, io.EOF}, {ends[2], dropped}, {ends[0], dropped}, {ends[0], dropped}}, count: 4,
+		{name: "in the first frame", cuts: []evsTestCut{{byteCount: 2, err: dropped}}, count: 2},
+		{name: "in the head", cuts: []evsTestCut{{byteCount: ends[0] - 1, err: dropped}}, count: 2},
+		{name: "between two frames of one object", cuts: []evsTestCut{{byteCount: ends[1], err: dropped}}, count: 2},
+		{name: "in a middle frame", cuts: []evsTestCut{{byteCount: ends[1] + 40, err: dropped}}, count: 2},
+		{name: "before the last frame", cuts: []evsTestCut{{byteCount: ends[2], err: dropped}}, count: 2},
+		{name: "in the last frame", cuts: []evsTestCut{{byteCount: ends[3] - 1, err: dropped}}, count: 2},
+		{name: "before and after its first byte", cuts: []evsTestCut{{byteCount: -1, err: io.EOF}, {byteCount: ends[1], err: dropped}, {byteCount: -1, err: io.EOF}}, count: 4},
+		{name: "each time", cuts: []evsTestCut{{byteCount: ends[1], err: dropped}, {byteCount: -1, err: io.EOF}, {byteCount: ends[2], err: dropped}, {byteCount: ends[0], err: dropped}, {byteCount: ends[0], err: dropped}}, count: 4,
 			want: ErrEvsReplyCut, not: ErrEvsReplyInvalid},
-		{name: "by its deadline", cuts: []evsTestCut{{ends[1], context.Canceled}}, count: 1, want: context.Canceled, not: ErrEvsReplyInvalid},
-		{name: "by its store", cuts: []evsTestCut{{ends[2], io.EOF}}, count: 1, want: ErrEvsReplyInvalid, not: ErrEvsReplyCut},
+		{name: "by its deadline", cuts: []evsTestCut{{byteCount: ends[1], err: context.Canceled}}, count: 1, want: context.Canceled, not: ErrEvsReplyInvalid},
+		{name: "by its store", cuts: []evsTestCut{{byteCount: ends[2], err: io.EOF}}, count: 1, want: ErrEvsReplyInvalid, not: ErrEvsReplyCut},
 	}
 	for _, test := range tests {
 		client := newEvsTestClient(t, nil, newEvsTestStore(t)).client

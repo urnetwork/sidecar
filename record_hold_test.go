@@ -272,10 +272,10 @@ func TestRecordOtherHeldStepsAreSaid(t *testing.T) {
 func TestRecordAHoldsReasonHoldsNoSecret(t *testing.T) {
 	const secret = "X-Amz-Signature=5f3c"
 	for _, test := range []struct{ err, want string }{
-		{`Put "https://store.example/seg/1?` + secret + `&x=1": dial tcp: refused`, `Put "https://store.example/seg/1": dial tcp: refused`},
-		{"evs refused:\n  429 EVS_REFUSAL_FOLD_BEHIND", "evs refused: 429 EVS_REFUSAL_FOLD_BEHIND"},
-		{strings.Repeat("é", 200), strings.Repeat("é", 120) + "..."},
-		{"x" + strings.Repeat("é", 200), "x" + strings.Repeat("é", 119) + "..."},
+		{err: `Put "https://store.example/seg/1?` + secret + `&x=1": dial tcp: refused`, want: `Put "https://store.example/seg/1": dial tcp: refused`},
+		{err: "evs refused:\n  429 EVS_REFUSAL_FOLD_BEHIND", want: "evs refused: 429 EVS_REFUSAL_FOLD_BEHIND"},
+		{err: strings.Repeat("é", 200), want: strings.Repeat("é", 120) + "..."},
+		{err: "x" + strings.Repeat("é", 200), want: "x" + strings.Repeat("é", 119) + "..."},
 	} {
 		if got := recordHoldReason(errors.New(test.err), 240); got != test.want {
 			t.Errorf("%q reads %q, want %q", test.err, got, test.want)

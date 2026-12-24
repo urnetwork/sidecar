@@ -545,14 +545,15 @@ type SidecarSearchSettings struct {
 	CompanionAttemptCount int
 	// What bounds a git-mode ref's companion (evs_index_companion.go), each a reading; non-positive bounds nothing but
 	// the first. The versions of a ref past what the index holds that one looks through before it leaves the ref to a
-	// backfill: 4,096. The entries one of its pushes carries, 8 MiB. The names partition a device that may not merge
-	// reads, 32 MiB (§18.4's partition cap).
-	CompanionLogCount       int
+	// backfill: 4,096.
+	CompanionLogCount int
+	// 8 MiB: the entries one of a companion's pushes carries.
 	CompanionBuildByteCount int
+	// 32 MiB: the names partition a device that may not merge reads (§18.4's partition cap).
 	CompanionNamesByteCount int64
-	// The pushes of its own whose journal is lost that a device that may not merge makes up for itself: 64. And how long
-	// a push that no unit holds is left to the process that is journaling it: 30 s.
+	// The pushes of its own whose journal is lost that a device that may not merge makes up for itself: 64.
 	CompanionMissedCount int
+	// 30 s: how long a push that no unit holds is left to the process that is journaling it.
 	CompanionJournalWait time.Duration
 	// A "search more" whose missing all passes this on a metered link waits, reporting waiting=metered and the bytes,
 	// until the host repeats it with AllowMetered: 25 MiB (§18.4's metered row).
@@ -1014,9 +1015,12 @@ type GkmSettings struct {
 	// How many times one run of the pending engine commits again after losing an epoch to another's commit (KF6), or
 	// after gkm refused a header a newer generation outran, which it then took (QD-956): 4.
 	PendingPassCount int
-	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3. A
-	// creation gkm shed counts too.
+	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3.
 	CommitSendCount int
+	// How many times a group's creation is sent while gkm sheds it: 6, over 25 s. A gkm process that wrote nothing in
+	// the last interval of the write budget (§11.13) is given no share while another process writes, and its next
+	// share comes up to three intervals of 5 s after a write asks for one. Non-positive sends it once.
+	CreateShedSendCount int
 	// KF1: how many group ids a creation draws while each is another repo's at the owner marker: 4. Ids are 16
 	// random bytes, so a second draw means a squatter.
 	CreateGroupDrawCount int
@@ -1100,6 +1104,7 @@ func DefaultGkmSettings() *GkmSettings {
 		SeatCount:                    1000,
 		PendingPassCount:             4,
 		CommitSendCount:              3,
+		CreateShedSendCount:          6,
 		CreateGroupDrawCount:         4,
 		AgentRepoFormWait:            3 * time.Second,
 		AgentRepoFormTryCount:        5,

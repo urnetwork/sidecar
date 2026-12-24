@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // The merged index of a ref's head, kept between a run's searches (rg_evs_index.go). Merging reads every shard of the
 // index, tens of megabytes over a large repo, and nothing in it depends on the words asked: without this each search of
 // an agent's run would download the whole index again.

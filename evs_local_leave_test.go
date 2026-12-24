@@ -168,11 +168,59 @@ func TestEvsQueueOfALeftDeviceBringsItsGitPushesAndKeepsTheRest(t *testing.T) {
 					}
 				}
 			}
+			// a change that reads no more stops none of the others, and the index says why it is not there
+			for _, record := range records {
+				if record.Kind != EvsQueueKindDeposit && record.Kind != EvsQueueKindGit {
+					evsTestSpoilQueued(t, queue, record.RepoId, record.Writes[0].Content)
+				}
+			}
+			spoiled := &storageLeftExporter{queue: queue, names: names, export: &StorageLeftExport{Dir: t.TempDir()}}
+			if spoiled.root, err = os.OpenRoot(spoiled.export.Dir); err != nil {
+				t.Fatal(err)
+			}
+			defer spoiled.root.Close()
+			if err := spoiled.run(ctx, records, nil); err != nil || spoiled.export.UnwrittenCount != 1 || len(spoiled.export.Items) != len(want) {
+				t.Fatalf("the export beside a spoiled change is %+v, %v", spoiled.export, err)
+			}
+			if index, err = os.ReadFile(filepath.Join(spoiled.export.Dir, "index.jsonl")); err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range strings.Split(strings.TrimSpace(string(index)), "\n") {
+				item := &storageLeftIndexLine{}
+				if err := json.Unmarshal([]byte(line), item); err != nil {
+					t.Fatal(err)
+				}
+				if item.Kind == StorageLeftKindFile {
+					if item.Error == "" || item.File != "" {
+						t.Errorf("the spoiled change's line is %s", line)
+					}
+					continue
+				}
+				if _, err := os.Stat(filepath.Join(spoiled.export.Dir, filepath.FromSlash(item.File))); err != nil || item.File == "" {
+					t.Errorf("beside the spoiled change %s has no file: %v", line, err)
+				}
+			}
 			// an export changes nothing here: both still wait
 			if status, err := client.QueueStatus(); err != nil || status.Count != len(want) {
 				t.Errorf("the queue holds %+v, %v", status, err)
 			}
 		}(t)
+	}
+}
+
+// Leaves the first sealed chunk of a kept content with a header that does not read, as a power cut can.
+func evsTestSpoilQueued(t *testing.T, queue *evsQueue, repoId Id, content *evsQueueContent) {
+	t.Helper()
+	store, err := queue.client.mirrorCache().repoStore(repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keychain, path, err := store.(*sealedStore).resolve(evsCacheSegmentName(content.Chunks[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBackendFile(keychain.instance.backend, networkFilePath(keychain.networkId, path), []byte("cut")); err != nil {
+		t.Fatal(err)
 	}
 }
 

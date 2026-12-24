@@ -11,7 +11,8 @@
 //	endorse    an agent's request, or a tagged sidecar's, passes §5.4's gate (endorseAccessRequest): the answer is
 //	           approval_pending until the member decides, and the agent asks again. A worker's action seals its ports
 //	           afresh each time, so the ask is matched to the action already filed for its run by what the two open to.
-//	           One decision endorses one request (DirectoryEndorsed.Once)
+//	           One decision endorses one request (DirectoryEndorsed.Once), and the same access asked for once that has
+//	           ended takes another (DirectoryEndorsement.Ended)
 //	decide     a repo's RepoGrant, or its owner's EvsShare, is signed as an act a person confirmed and filed as every
 //	           signed statement is, the same bytes again after a lost answer; a worker's ApprovalDecision is signed as
 //	           an approver's (record_approval_decide.go), for exactly the grant's own subject and end, which the
@@ -221,9 +222,9 @@ func (self *directoryHost) limits(ctx context.Context) (*QuotaLimits, error) {
 
 // DirectoryEndorser over this sidecar's approval gate.
 func (self *directoryHost) endorse(ctx context.Context, endorsement *DirectoryEndorsement) (*DirectoryEndorsed, error) {
-	action := self.filedAccess(endorsement)
+	action := self.filedAccess(ctx, endorsement)
 	outcome, err := self.sidecar.endorseAccessRequest(ctx, action, SidecarRiskNormal, SidecarRiskNormal,
-		endorsement.RunId, endorsement.AgentId, endorsement.Decision)
+		endorsement.RunId, endorsement.AgentId, endorsement.Decision, endorsement.Ended)
 	if err != nil {
 		return nil, err
 	}
@@ -234,9 +235,10 @@ func (self *directoryHost) endorse(ctx context.Context, endorsement *DirectoryEn
 	return &DirectoryEndorsed{Channel: channel, DecisionSha256: decisionSha256, Once: true}, nil
 }
 
-// The action the endorsement is asked with: the one this run and agent already filed for the same access, where its
-// ports are sealed and so differ in their bytes at each ask, else the endorsement's own.
-func (self *directoryHost) filedAccess(endorsement *DirectoryEndorsement) *StoredCanonicalAction {
+// The action the endorsement is asked with: the one this run and agent filed last for the same access, where its ports
+// are sealed and so differ in their bytes at each ask, else the endorsement's own. One whose request has ended is not
+// asked with again: the endorsement's own is sealed to those who decide now.
+func (self *directoryHost) filedAccess(ctx context.Context, endorsement *DirectoryEndorsement) *StoredCanonicalAction {
 	action := endorsement.Action
 	if len(action.Action.GetSealedDetail()) == 0 {
 		return action
@@ -259,9 +261,18 @@ func (self *directoryHost) filedAccess(endorsement *DirectoryEndorsement) *Store
 		if !proto.Equal(clearOf(request.Action), asked) {
 			continue
 		}
-		if filed, err := self.sidecar.OpenActionDetail(request.Action); err == nil && proto.Equal(filed, detail) {
+		if filed, err := self.sidecar.OpenActionDetail(request.Action); err != nil || !proto.Equal(filed, detail) {
+			continue
+		}
+		state, err := gate.args.Ledger.State(request.ApprovalId())
+		if err != nil {
 			return request.Action
 		}
+		actionId := request.Action.ActionId(request.ApprovalId())
+		if approvalUseEnded(ctx, sidecarEndorsementEffect{ended: endorsement.Ended}, state.Outcome(actionId[:])) {
+			return action
+		}
+		return request.Action
 	}
 	return action
 }

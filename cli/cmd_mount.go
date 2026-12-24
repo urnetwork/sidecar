@@ -233,6 +233,7 @@ func (self *urMountHttpReply) print(cli *urCli) {
 		cli.printf("  over http on this computer it is %s, with ur git-credential as git's credential helper\n", self.Url)
 		if self.LanExposed {
 			cli.printf("  another computer reaches it over https on this one's address and the same port and path; its certificate's pin is %s\n", self.Pin)
+			cli.printf("  its git needs post-quantum TLS for that, as with OpenSSL 3.5 or later; one without it, such as a Mac's, goes over ssh\n")
 		}
 	}
 	if self.Problem != "" {

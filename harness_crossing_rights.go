@@ -167,6 +167,7 @@ func (self *harnessCrossingView) changedTo(now *harnessCrossingView) []string {
 	return harnessYesChanged(self.facts(), now.facts())
 }
 
+// A yes fact's bytes for a truth value.
 func harnessYesBool(value bool) []byte {
 	if value {
 		return []byte{1}

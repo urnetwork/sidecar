@@ -438,6 +438,8 @@ func (self *GkmApi) accessScopes() (held bool, changed <-chan struct{}) {
 // What one call presents: its token's scopes, and those of the one retry a refusal of them takes.
 type gkmCallScopes struct {
 	scopes []string
+	// The repo the call is on, nil for a call on none.
+	repoId *Id
 	// The call's repo scope alone at the role the call needs, where scopes is a batch holding a scope on that repo
 	// whose role covers the call's: what a 403 to the batch goes again under where the batch carries a stronger role
 	// there (QD-1179) or the exchange left the batch's scope there out of its token, and what the batch's
@@ -482,9 +484,9 @@ func (self *GkmApi) scopesFor(repoId *Id, role string) (gkmCallScopes, error) {
 	batchRole := self.repoIdRoles[*repoId]
 	if !ok || !gkmRoleCovers(batchRole, role) {
 		// a role the client's state does not give: that one scope, refused as gkm or the exchange refuses it, once
-		return gkmCallScopes{scopes: repoScopes, unverified: true}, nil
+		return gkmCallScopes{scopes: repoScopes, repoId: repoId, unverified: true}, nil
 	}
-	callScopes := gkmCallScopes{scopes: self.batchScopes[batch], stateGives: !self.scopesUnconfirmed, unverified: self.scopesUnconfirmed}
+	callScopes := gkmCallScopes{scopes: self.batchScopes[batch], repoId: repoId, stateGives: !self.scopesUnconfirmed, unverified: self.scopesUnconfirmed}
 	if !slices.Equal(callScopes.scopes, repoScopes) {
 		callScopes.narrowedScopes = repoScopes
 		callScopes.batchScope = GkmRepoScope{RepoId: *repoId, Role: batchRole}.scope()
@@ -511,6 +513,24 @@ func (self *GkmApi) accessBatches() ([][]string, bool) {
 // An id as a path or query names it: 32 lowercase hex characters (QD-442).
 func gkmUrlId(id Id) string {
 	return hex.EncodeToString(id[:])
+}
+
+// The key of a gkm request's repo in its context.
+type gkmCallRepoKey struct{}
+
+// ctx for a request on repoId, nil for one on no repo. A key group's route names its group alone, so a transport that has
+// to tell which store holds the repo reads it here (storage_follow.go).
+func withGkmCallRepo(ctx context.Context, repoId *Id) context.Context {
+	if repoId == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, gkmCallRepoKey{}, *repoId)
+}
+
+// The repo the gkm request of ctx is on, false for none.
+func gkmCallRepo(ctx context.Context) (Id, bool) {
+	repoId, ok := ctx.Value(gkmCallRepoKey{}).(Id)
+	return repoId, ok
 }
 
 // One call to gkm.
@@ -699,7 +719,7 @@ func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) 
 	if call.body != nil {
 		bodyReader = bytes.NewReader(call.body)
 	}
-	request, err := http.NewRequestWithContext(callCtx, call.method, endpoint.baseUrl+call.path, bodyReader)
+	request, err := http.NewRequestWithContext(withGkmCallRepo(callCtx, call.scopes.repoId), call.method, endpoint.baseUrl+call.path, bodyReader)
 	if err != nil {
 		return 0, nil, grantedScopes, fmt.Errorf("gkm %s: a request that does not build", call.route)
 	}
@@ -722,6 +742,8 @@ func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) 
 	}
 	if !endpoint.peerAuthenticated {
 		request.Header.Set("Authorization", "Bearer "+token)
+	} else if call.retry {
+		askStoreAgain(request)
 	}
 	response, err := endpoint.transport.RoundTrip(request)
 	if raw != nil {

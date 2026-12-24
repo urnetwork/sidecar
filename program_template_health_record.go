@@ -42,7 +42,7 @@ func templateFindingCheck(check ProgramTemplateCheck, finding string) string {
 		return name
 	}
 	var issue struct{ FromLinter string }
-	if json.Unmarshal([]byte(finding), &issue) != nil || issue.FromLinter == check.Tool || !templateLinterName.MatchString(issue.FromLinter) {
+	if json.Unmarshal([]byte(finding), &issue) != nil || issue.FromLinter == check.Tool || !templateLinterName().MatchString(issue.FromLinter) {
 		return name
 	}
 	return name + "/" + issue.FromLinter
@@ -52,7 +52,7 @@ func templateFindingCheck(check ProgramTemplateCheck, finding string) string {
 // other check's rule.
 func templateCheckLinter(check ProgramTemplateCheck, rule string) string {
 	linter, found := strings.CutPrefix(rule, templateCheckName(check)+"/")
-	if !found || check.Reader != "golangci" || linter == check.Tool || !templateLinterName.MatchString(linter) {
+	if !found || check.Reader != "golangci" || linter == check.Tool || !templateLinterName().MatchString(linter) {
 		return ""
 	}
 	return linter

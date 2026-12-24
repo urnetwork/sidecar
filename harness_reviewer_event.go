@@ -32,8 +32,9 @@ func (self *harnessDeliveryReviewer) card(result *HarnessReview) *HarnessEvent {
 	if self.budget == nil || self.agent == nil {
 		return event
 	}
-	event.fields.set("checks", self.budget.checks)
-	event.fields.set("runCost", self.budget.cost)
+	checks, cost := self.spent()
+	event.fields.set("checks", checks)
+	event.fields.set("runCost", cost)
 	if attempts := self.agent.amplifier.attempts; 1 < attempts {
 		event.fields.set("attempt", attempts)
 		event.fields.set("attemptCap", self.agent.harness.settings.CheckAttemptCount)
