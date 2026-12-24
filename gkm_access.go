@@ -85,8 +85,9 @@ func (self *GkmGroupClient) CurrentRepoKey(ctx context.Context, repoId Id) (*Evs
 // err, saying too why a person's vault has no key here, where gkm answered that this device has none yet: whether another
 // device of theirs that held it stands. Each of a member's devices files itself as an admin of the vault once it holds
 // the key (record_vault_member.go), so the rows name them. Where they name none the key may be lost, and the recovery
-// code is what helps: a hint alone, since a device that stopped before it filed itself isn't named. Where gkm wasn't
-// reached err stays as it is. The caller holds the group's flow.
+// code is what helps: a hint alone, since a device that stopped before it filed itself isn't named, and given only once
+// a look VaultKeyNoDeviceWait after the first still finds none, since a new vault's maker files itself moments after
+// making it. Where gkm wasn't reached err stays as it is. The caller holds the group's flow.
 func (self *GkmGroupClient) vaultKeyWaiting(repoId Id, err error) error {
 	if !errors.Is(err, ErrGkmKeyMissing) {
 		return err
@@ -106,14 +107,23 @@ func (self *GkmGroupClient) vaultKeyWaiting(repoId Id, err error) error {
 	if len(memberId) == 0 || !bytes.Equal(memberId, repo.GetOwnerMemberId()) {
 		return err
 	}
+	manager := self.manager(repoId)
 	for _, admin := range repo.GetAdmins() {
 		adminId, idErr := IdFromBytes(admin.GetSidecarId())
 		if idErr != nil || adminId == self.args.SidecarId || !AclRepoAdminStands(admin) {
 			continue
 		}
 		if gkmRowStanding(state.SidecarRow(adminId)) {
+			manager.noKeyHolderSince = time.Time{}
 			return fmt.Errorf("%w: %w", ErrRecordVaultKeyWaiting, err)
 		}
+	}
+	now := self.clock.Now()
+	if manager.noKeyHolderSince.IsZero() {
+		manager.noKeyHolderSince = now
+	}
+	if now.Sub(manager.noKeyHolderSince) < self.settings.VaultKeyNoDeviceWait {
+		return fmt.Errorf("%w: %w", ErrRecordVaultKeyWaiting, err)
 	}
 	return fmt.Errorf("%w: %w", ErrRecordVaultKeyNoDevice, err)
 }
