@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"io"
 	"slices"
 	"time"
@@ -260,6 +261,12 @@ func (self *computeTeeBroker) admitInvocation(ctx context.Context, request compu
 	if refusal := guarded.Engine().paymentPause(ctx); refusal != nil {
 		return nil, refusal, self.beforeSend(ctx, op, true)
 	}
+	if limited, ok := self.adapter.(computeTeeSpendAdapter); ok {
+		if err := limited.permitSpend(ctx, op.dispatch()); err != nil {
+			guarded.Engine().log.Warningf("[compute] a Chutes call was refused before it was sent, at no charge: %v", err)
+			return nil, self.capacity(), self.beforeSend(ctx, op, true)
+		}
+	}
 	return &computeTeeInvocation{request: guarded, op: op, call: call}, nil, nil
 }
 
@@ -293,7 +300,8 @@ func (self *computeTeeBroker) invoke(ctx context.Context, admitted *computeTeeIn
 	reply, submitted, err := self.adapter.invoke(ctx, dispatch, deadline, call)
 	// An explicit refusal before submission leaves both holds with the broker. A transport
 	// error or an inconsistent dispatch receipt always requires reconciliation.
-	if err == errComputeTeeRefused && submitted == (computeTeeDispatch{}) && reply == nil {
+	if errors.Is(err, errComputeTeeRefused) && submitted == (computeTeeDispatch{}) && reply == nil {
+		admitted.request.Engine().log.Warningf("[compute] a Chutes call was refused before it was sent, at no charge: %v", err)
 		return nil, self.beforeSend(ctx, op, true)
 	}
 	if err != nil || submitted != dispatch || !request.owns(stream) || reply == nil || reply.Body == nil ||

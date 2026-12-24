@@ -109,8 +109,10 @@ type computeChutesTeeArgs struct {
 	// The signed policy's route for one Chutes model, resolved to its chute_id.
 	route computeTeeRoute
 	// URnetwork's Chutes API key, read at each request from the deployment's vault.
-	apiKey    func(ctx context.Context) (string, error)
-	authorize func(context.Context, *http.Request, []byte) error
+	apiKey func(ctx context.Context) (string, error)
+	// btauth/1's, in place of the API key, and whether its signer signs a call of this cost. Nil for the fallback.
+	authorize func(context.Context, *http.Request, []byte, *ComputeHotkeySpend) error
+	permit    func(context.Context, ComputeHotkeySpend) error
 	canInvoke func(context.Context) bool
 	// The HTTPS transport to Chutes' API; the adapter's client follows no redirect over it.
 	transport http.RoundTripper
@@ -123,7 +125,8 @@ type computeChutesTeeAdapter struct {
 	settings  ComputeChutesTeeSettings
 	pinned    computeTeeRoute
 	apiKey    func(ctx context.Context) (string, error)
-	authorize func(context.Context, *http.Request, []byte) error
+	authorize func(context.Context, *http.Request, []byte, *ComputeHotkeySpend) error
+	permit    func(context.Context, ComputeHotkeySpend) error
 	canInvoke func(context.Context) bool
 	client    *http.Client
 	now       func() time.Time
@@ -149,6 +152,7 @@ func newComputeChutesTeeAdapter(args *computeChutesTeeArgs) (*computeChutesTeeAd
 		pinned:    route,
 		apiKey:    args.apiKey,
 		authorize: args.authorize,
+		permit:    args.permit,
 		canInvoke: args.canInvoke,
 		client: &http.Client{
 			Transport: args.transport,
@@ -163,6 +167,18 @@ func newComputeChutesTeeAdapter(args *computeChutesTeeArgs) (*computeChutesTeeAd
 // See computeTeeAdapter: the route the adapter was bound to.
 func (self *computeChutesTeeAdapter) route() computeTeeRoute {
 	return self.pinned
+}
+
+// See computeTeeSpendAdapter.
+func (self *computeChutesTeeAdapter) permitSpend(ctx context.Context, dispatch computeTeeDispatch) error {
+	if self.permit == nil {
+		return nil
+	}
+	spend := dispatch.spend()
+	if spend == nil {
+		return errComputeChutesRefused
+	}
+	return self.permit(ctx, *spend)
 }
 
 // Chutes' instance list as far as the adapter reads it.
@@ -184,7 +200,7 @@ func (self *computeChutesTeeAdapter) instanceKeys(ctx context.Context, route com
 		return nil, time.Time{}, errComputeChutesRefused
 	}
 	expires := start.Add(self.settings.NonceLifetime)
-	request, err := self.request(ctx, http.MethodGet, route.instances, nil)
+	request, err := self.request(ctx, http.MethodGet, route.instances, nil, nil)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -243,9 +259,10 @@ func (self *computeChutesTeeAdapter) invoke(ctx context.Context, dispatch comput
 		len(call.Envelope) == 0 || ctx.Err() != nil {
 		return nil, none, errComputeChutesRefused
 	}
-	request, err := self.request(ctx, http.MethodPost, self.pinned.invoke, call.Envelope)
+	request, err := self.request(ctx, http.MethodPost, self.pinned.invoke, call.Envelope, dispatch.spend())
 	if err != nil {
-		return nil, none, err
+		// nothing was sent, so the broker keeps both holds and releases them
+		return nil, none, fmt.Errorf("%w: %w", errComputeTeeRefused, err)
 	}
 	request.Header.Set("Content-Type", computeChutesEnvelopeType)
 	request.Header.Set(computeChutesHeaderChuteId, call.ModelId)
@@ -276,8 +293,8 @@ func (self *computeChutesTeeAdapter) invoke(ctx context.Context, dispatch comput
 	return &ComputeInvokeStream{Body: response.Body, RequestId: values[0]}, dispatch, nil
 }
 
-// Send exactly the policy route and body under btauth/1, or under the explicitly approved fallback's API key.
-func (self *computeChutesTeeAdapter) request(ctx context.Context, method string, endpoint sidecar.ComputePolicyTeeEndpoint, body []byte) (*http.Request, error) {
+// Send exactly the policy route and body, for the call spend names or as a read, under btauth/1, or under the explicitly approved fallback's API key.
+func (self *computeChutesTeeAdapter) request(ctx context.Context, method string, endpoint sidecar.ComputePolicyTeeEndpoint, body []byte, spend *ComputeHotkeySpend) (*http.Request, error) {
 	request, err := http.NewRequestWithContext(ctx, method, "https://"+endpoint.Host+endpoint.Path, bytes.NewReader(body))
 	if err != nil || request.URL.Host != endpoint.Host || request.URL.Path != endpoint.Path || request.URL.RawQuery != "" {
 		return nil, errors.New("chutes TEE adapter: the route does not make a request")
@@ -287,7 +304,7 @@ func (self *computeChutesTeeAdapter) request(ctx context.Context, method string,
 		request.ContentLength = 0
 	}
 	if self.authorize != nil {
-		if err := self.authorize(ctx, request, body); err != nil {
+		if err := self.authorize(ctx, request, body, spend); err != nil {
 			return nil, err
 		}
 		return request, nil
