@@ -23,7 +23,7 @@ var (
 	// A host showed another key than the ones pinned for it.
 	ErrGitHostKeyChanged = errors.New("git: the host's key isn't the one known for it; nothing was sent")
 	// A host nobody confirmed a key for: GitHostKeyUnknownError carries the key it showed.
-	ErrGitHostKeyUnknown = errors.New("git: the host's key isn't confirmed yet")
+	ErrGitHostKeyUnknown = errors.New("git: this host isn't set up yet; the person adds it in Settings, Agents, Git and sign-ins")
 )
 
 // The key a host with no pin showed, for the person to compare and confirm. The session ended with it.

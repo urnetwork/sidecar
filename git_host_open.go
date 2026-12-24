@@ -56,6 +56,8 @@ var (
 	ErrGitHostKeyNotTaken = errors.New("git: the host didn't accept the SSH key")
 	// The host could not be reached, or stopped answering.
 	ErrGitHostUnreachable = errors.New("git: the host can't be reached")
+	// The way out doesn't carry the host's port, as SSH's own port 22.
+	ErrGitHostPort = errors.New("git: the host's port can't be reached from here")
 	// The host didn't start the program, or ended it with an error.
 	ErrGitHostRefused = errors.New("git: the host refused")
 )
@@ -176,10 +178,7 @@ func gitHostOpen(ctx context.Context, args *gitHostOpenArgs) (*gitHostSession, e
 	defer cancel()
 	conn, err := args.Dial(connectCtx, dialHost, dialPort)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, ErrGitHostUnreachable
+		return nil, gitHostDialError(ctx, err)
 	}
 	session := &gitHostSession{
 		repository: name, program: args.Program, push: args.Push, conn: &gitHostConn{Conn: conn, idleTimeout: args.Settings.IdleTimeout},

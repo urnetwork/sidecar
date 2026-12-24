@@ -9,6 +9,9 @@
 //	bitbucket.org  bitbucket.org/site/ssh, and support.atlassian.com's "Port 22 is blocked on local network" and
 //	               "Bitbucket Cloud SSH host key rotation - FAQ", which gives altssh.bitbucket.org the same keys
 //
+// They were read in that documentation alone, and no host was asked. Before a release its builder compares each with what
+// the host shows (ssh-keyscan -p 443 of DialHost).
+//
 // Any other host's key is the person's to confirm (git_host_access.go). The table is never changed once made.
 
 package sidecar
