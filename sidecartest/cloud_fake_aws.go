@@ -1,3 +1,5 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
 // A fake of AWS for the AWS adapter's tests (§22.4, owner decision 817, STORAGE-814 T67): the CloudFormation console
 // a quick-create link opens, which checks the link's parameters against the template the release publishes, makes the
 // stack in memory on the Net's clock and answers its Return to the app link, and which makes a further device's small

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The fake store enforces the same token check as a local digest or an
 // EVS version. A second session simulates a restart on another device.

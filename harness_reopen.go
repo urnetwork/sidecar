@@ -50,6 +50,8 @@ type harnessOpenRun struct {
 	SingleAttempt bool   `json:"single_attempt,omitempty"`
 	// Person-approved options survive a restart. An imported tool command cannot supply them.
 	Mentor string `json:"mentor,omitempty"`
+	// The model the person picked in Mentor's place while its plan is at its limit (harness_mentor_limit.go).
+	MentorStandIn string `json:"mentor_stand_in,omitempty"`
 	// The agent's card switches Mentor. A record without it keeps its pairing until the next run.
 	CardMentor              bool           `json:"card_mentor,omitempty"`
 	MentorLabelAcknowledged bool           `json:"mentor_label_acknowledged,omitempty"`
@@ -252,7 +254,7 @@ func (self *harnessStoreOpenRuns) promptProgramUpdate(runId Id, start *ProgramPr
 }
 
 // Keeps the pairing the person last chose, so a reopened run consults no mentor that was turned off.
-func (self *harnessStoreOpenRuns) mentorUpdate(runId Id, mentor string, acknowledged bool) error {
+func (self *harnessStoreOpenRuns) mentorUpdate(runId Id, mentor string, standIn string, acknowledged bool) error {
 	store, err := self.store()
 	if err != nil {
 		return err
@@ -266,7 +268,7 @@ func (self *harnessStoreOpenRuns) mentorUpdate(runId Id, mentor string, acknowle
 	if run.RunId != runId {
 		return fmt.Errorf("%w: the open run changed", ErrHarnessRunInvalid)
 	}
-	run.Mentor, run.MentorLabelAcknowledged = mentor, acknowledged && mentor != ""
+	run.Mentor, run.MentorStandIn, run.MentorLabelAcknowledged = mentor, standIn, acknowledged && mentor != ""
 	_, err = self.putWithLock(store, run)
 	return err
 }
@@ -330,8 +332,9 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	if self.openRuns == nil {
 		return
 	}
+	mentor, standIn := agent.recordedMentor()
 	run := &harnessOpenRun{AgentId: agent.id, Task: agent.spec.Task, Folder: agent.spec.Folder, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
-		Mentor: agent.pairedMentor(), CardMentor: agent.cardMentor, MentorLabelAcknowledged: agent.mentorLabelAcknowledged(), Fallback: agent.spec.Fallback, Test: agent.spec.Test,
+		Mentor: mentor, MentorStandIn: standIn, CardMentor: agent.cardMentor, MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged && mentor != "", Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
 		PromptProgram: agent.promptProgram != nil, FiledProgram: agent.filedProgram}
@@ -361,12 +364,13 @@ func (self *Harness) openRunPromptUpdate(agent *harnessAgent, start *ProgramProm
 // Records the switch on the agent's card with its open run.
 func (self *Harness) openRunMentorUpdate(agent *harnessAgent) {
 	store, ok := self.openRuns.(interface {
-		mentorUpdate(runId Id, mentor string, acknowledged bool) error
+		mentorUpdate(runId Id, mentor string, standIn string, acknowledged bool) error
 	})
 	if !ok {
 		return
 	}
-	if err := store.mentorUpdate(agent.run.Id(), agent.pairedMentor(), agent.mentorLabelAcknowledged()); err != nil {
+	mentor, standIn := agent.recordedMentor()
+	if err := store.mentorUpdate(agent.run.Id(), mentor, standIn, agent.spec.MentorLabelAcknowledged); err != nil {
 		self.log.Warningf("[harness]an open run's mentor was not updated: %v", err)
 	}
 }
@@ -628,8 +632,10 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	toolSet = self.reopenedToolsLoad(ctx, profile, toolCeiling, toolSet, toolsLoad)
 	spec := &HarnessAgentSpec{Name: open.Name, Task: open.Task, Folder: open.Folder, PlanFirst: open.PlanFirst, SingleAttempt: open.SingleAttempt, Mentor: open.Mentor, MentorLabelAcknowledged: open.MentorLabelAcknowledged, Fallback: open.Fallback, Test: open.Test, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
 		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
-	if err := self.addMentor(ctx, spec, resolution, toolSet, skillText); err != nil {
-		return nil, err
+	if spec.Mentor != "" {
+		if err := self.addMentorTool(resolution, toolSet, skillText); err != nil {
+			return nil, err
+		}
 	}
 	runArgs := &HarnessRunArgs{harness: self, RunId: open.RunId, AgentId: open.AgentId, Program: open.Program, AgentName: open.Name, Runs: self.runs, Gate: self.gate,
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId}
@@ -675,6 +681,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		id:           open.AgentId,
 		statusCardId: open.StatusCardId,
 		cardMentor:   open.CardMentor,
+		mentor:       harnessMentor{standIn: open.MentorStandIn},
 		name:         open.Name,
 		spec:         spec,
 		profile:      profile,

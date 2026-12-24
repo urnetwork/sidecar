@@ -15,9 +15,10 @@
 //	          store that sequences the log already, a kill having come before the record of it, reads nothing again
 //	          before api is asked to stop, this device's store judges the run it is to write and writes nothing
 //	          (CheckRunBack), so api never stops for a store that then refuses the log
-//	back      a store that holds another log or does not take this one, a claim another migration holds, or a run that
-//	          does not verify opens the config repo again and leaves the hosted store as it was. Once api has stopped,
-//	          nothing gives it back: the move only goes on
+//	back      a store that holds another log or does not take this one, a claim another migration holds, a run that
+//	          does not verify, or repos that changed since the move listed them, as a local Pro's can, opens the config
+//	          repo again and leaves the hosted store as it was. Once api has stopped, nothing gives it back: the move
+//	          only goes on
 //	paid      the plan is asked for again under the claim. One that came back leaves the hosted store as it is; from
 //	          there the store is recorded as arriving, and a payment later lets the move end, after which the store
 //	          moves up again past api's own tip (storage_migrate_upgrade.go)
@@ -53,13 +54,9 @@ type storageWholeDown struct {
 	log         storageLogReleaser
 }
 
-// Opens both stores of a whole move down; with no source needed, only what the switch asks.
-func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationWholeAccess, error) {
+// Opens both stores of a whole move down into access, which has the switch.
+func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageStoreRef, destination StorageStoreRef, access *StorageMigrationWholeAccess) (*StorageMigrationWholeAccess, error) {
 	whole := &storageWholeDown{sidecar: sidecar, source: source, destination: destination}
-	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(ctx, destination) }}
-	if !sourceNeeded {
-		return access, nil
-	}
 	identity, follower, component := sidecar.currentIdentity(), sidecar.ConfigFollower(), sidecar.storageComponent()
 	if identity == nil || storageMigrateHolder(destination) != identity.SidecarId {
 		return nil, errStorageWholeNotHolder
@@ -116,14 +113,7 @@ func (self *storageWholeDown) handOver(ctx context.Context, migrationId Id, chec
 		}
 		return errors.Join(ErrStorageMigrationHandoverRefused, err)
 	}
-	repos, err := self.sidecar.storageWholeRepos(ctx)
-	if err != nil {
-		return errors.Join(errStorageMigrateRetryPending, err)
-	}
-	if err := check(repos); err != nil {
-		if backErr := self.giveBack(ctx, migrationId, configRepoId); backErr != nil {
-			return errors.Join(errStorageMigrateRetryPending, err, backErr)
-		}
+	if err := self.checkRepos(ctx, migrationId, configRepoId, check); err != nil {
 		return err
 	}
 	err = self.takeLog(ctx, migrationId, configRepoId)
@@ -140,6 +130,23 @@ func (self *storageWholeDown) handOver(ctx context.Context, migrationId Id, chec
 		return errors.Join(errStorageMigrateRetryPending, err, backErr)
 	}
 	return errors.Join(ErrStorageMigrationHandoverRefused, err)
+}
+
+// Has check judge the repos the log names at its newest entry, before its source is asked to stop. Repos that changed
+// since the move listed them say that the log goes on, whatever an earlier run asked of it, so nothing has left the
+// source: the config repo opens again there, and no change to the network's settings waits for the person's next answer.
+func (self *storageWholeDown) checkRepos(ctx context.Context, migrationId Id, configRepoId Id, check func(repos []*SidecarMigrationRepo) error) error {
+	repos, err := self.sidecar.storageWholeRepos(ctx)
+	if err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	if err := check(repos); err != nil {
+		if backErr := self.giveBack(ctx, migrationId, configRepoId); backErr != nil {
+			return errors.Join(errStorageMigrateRetryPending, err, backErr)
+		}
+		return err
+	}
+	return nil
 }
 
 // Stops the config repo under the move's id (the file header's claim row), the move recorded open first.

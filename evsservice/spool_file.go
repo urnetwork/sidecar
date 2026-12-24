@@ -1,8 +1,9 @@
 // The temporary file a run spools bytes in, read back by offset (evacuate_resolve.go, path_map_read_scratch.go,
 // epoch_copy_index.go). A process with a disk has one of the system's (spool_file_os.go). A browser's Worker, whose
-// island runs these jobs too (DESIGN §11.13.1, §18.8), has no temporary directory: its spool is memory
-// (spool_file_js.go). An evacuation run stops taking minutes past defaultSpoolByteCount; an epoch copy's index has no
-// bound of its own and grows with the repo's paths.
+// island runs these jobs too (DESIGN §11.13.1, §18.8), has no temporary directory: its spool is a scratch file on the
+// island's own disk, the origin private file system (spool_file_js.go), so the Worker's memory stays the same however
+// many paths a repo has. A store that keeps no scratch files, a test's, spools in memory. An evacuation run stops
+// taking minutes past defaultSpoolByteCount; an epoch copy's index grows with the repo's paths, on disk everywhere.
 
 package evsservice
 
@@ -10,7 +11,17 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/urnetwork/sidecar"
 )
+
+// Where a run's spools go.
+type spoolPlace struct {
+	// A process with a disk: this directory, the system's temporary one when empty.
+	directory string
+	// The store the run works on, whose disk a browser's Worker spools on.
+	blobs sidecar.BlobStore
+}
 
 // What the spools use of a file. Close removes it.
 type spoolFile interface {
@@ -18,6 +29,46 @@ type spoolFile interface {
 	io.WriterAt
 	Truncate(size int64) error
 	Close() error
+}
+
+// A spool on the store's own disk where it keeps scratch files, in memory where it keeps none.
+func openStoreSpoolFile(blobs sidecar.BlobStore) (spoolFile, error) {
+	store, ok := blobs.(sidecar.BlobScratchStore)
+	if !ok {
+		return &memorySpoolFile{}, nil
+	}
+	file, err := store.OpenScratchFile()
+	if err != nil {
+		return nil, err
+	}
+	return &storeSpoolFile{BlobScratchFile: file}, nil
+}
+
+// A scratch file with a size to set. For one goroutine at a time.
+type storeSpoolFile struct {
+	sidecar.BlobScratchFile
+	size int64
+}
+
+var _ spoolFile = (*storeSpoolFile)(nil)
+
+// See io.WriterAt.
+func (self *storeSpoolFile) WriteAt(bytes []byte, offset int64) (int, error) {
+	count, err := self.BlobScratchFile.WriteAt(bytes, offset)
+	self.size = max(self.size, offset+int64(count))
+	return count, err
+}
+
+// Grows the file, bytes past the old size reading as zeros. No spool shrinks, and a scratch file has no call for it.
+func (self *storeSpoolFile) Truncate(size int64) error {
+	if size < self.size {
+		return errors.New("spool: a scratch file does not shrink")
+	}
+	if size == self.size {
+		return nil
+	}
+	_, err := self.WriteAt([]byte{0}, size-1)
+	return err
 }
 
 // Bytes one page of a memory spool holds.
