@@ -194,6 +194,26 @@ func (self *Sidecar) WaitSettled(ctx context.Context) error {
 	}
 }
 
+// Waits until this Sidecar holds its identity and answers it: at once where it does, at the unlock where its keychain
+// was locked as it started, and once an enrollment or a pairing has landed. A part of a host that needs the identity
+// waits here, whichever of these comes first. ErrSidecarClosed once the Sidecar has closed.
+func (self *Sidecar) AwaitIdentity(ctx context.Context) (*SidecarIdentity, error) {
+	for {
+		// before the identity is read, so the pass that brings it is not missed
+		_, passed := self.passes.Get()
+		if identity := self.Identity(); identity != nil {
+			return identity, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-self.done:
+			return nil, ErrSidecarClosed
+		case <-passed:
+		}
+	}
+}
+
 // The stores on this host holding a readable network credential (D-TRUST-3).
 func (self *Sidecar) hostCredentialStores() []SidecarHostCredentialStore {
 	if self.hostStores == nil {
