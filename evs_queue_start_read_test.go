@@ -1,0 +1,89 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+// The write queue of a device that restarted and has not read its network's log since (config_client_start_read.go).
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+// A key client that waits for the log of its own device before it names a key to write with, as GkmGroupClient does.
+type evsStartReadTestGkm struct {
+	GkmClient
+	awaitStartRead func(ctx context.Context) error
+}
+
+func (self *evsStartReadTestGkm) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	if err := self.awaitStartRead(ctx); err != nil {
+		return nil, err
+	}
+	return self.GkmClient.EnsureWritable(ctx, repoId)
+}
+
+// A device that restarts takes what a person writes before its log is read: with the store's holder away, and with the
+// holder there but the log not to be read to its end yet, whether or not a change was waiting before the restart. No round
+// that ends so counts against a change, however many there are, and once the log is read each lands once and in the order
+// made.
+func TestEvsQueueTakesChangesBeforeARestartReadsItsLog(t *testing.T) {
+	for _, test := range []struct{ holderAway, kept bool }{{true, true}, {true, false}, {false, true}, {false, false}} {
+		world := newTestConfigClientWorld(t)
+		world.publish()
+		settings := DefaultConfigClientSettings()
+		client := world.client(settings)
+		world.caughtUp(client)
+		client.Close()
+
+		writer := newEvsQueueTestWriter(t)
+		writer.commit(t, "out/seed.txt", []byte("seed"))
+		queueIds := []Id{}
+		writer.holder.goAway()
+		if test.kept {
+			queueIds = append(queueIds, writer.queue(t, "out/a.txt", []byte("a"), 1, nil))
+		}
+
+		log, waits := &testAwayProjection{testConfigProjection: world.projection, err: errors.New("a base's head waits for its key")}, ErrConfigStartUnread
+		if test.holderAway {
+			log.err, waits = &EvsHolderOfflineError{HolderId: writer.holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline}, ErrEvsHolderOffline
+		}
+		restarted := world.clientWith(settings, func(args *ConfigClientArgs) { args.Projection = log })
+		defer restarted.Close()
+		// it has been out of reach for longer than a start may take
+		world.clock.Advance(settings.StartReadTimeout)
+		device := &Sidecar{settings: DefaultSidecarSettings(), clock: RealClock{}}
+		device.authorities.authority = &ConfigAuthority{client: restarted}
+		args := writer.test.client.args
+		args.Gkm = &evsStartReadTestGkm{GkmClient: args.Gkm, awaitStartRead: device.awaitStartRead}
+		writer.restart(t)
+		if !test.holderAway {
+			writer.holder.comeBack()
+		}
+
+		queueIds = append(queueIds, writer.queue(t, "out/b.txt", []byte("b"), len(queueIds)+1, nil))
+		evs := writer.test.client
+		for round := range evs.settings.QueueFailureCount + 1 {
+			if err := evs.DeliverQueue(t.Context()); !errors.Is(err, waits) {
+				t.Fatalf("%+v: round %d before the log is read: %v", test, round, err)
+			}
+		}
+		for _, queueId := range queueIds {
+			if entry := writer.entry(t, queueId); entry.State != EvsQueueWaiting {
+				t.Errorf("%+v: before the log is read the change of %q is %s %s", test, entry.Paths, entry.State, entry.Code)
+			}
+		}
+
+		if test.holderAway {
+			writer.holder.comeBack()
+		}
+		log.back.Store(true)
+		if err := restarted.CatchUp(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := evs.DeliverQueue(t.Context()); err != nil {
+			t.Fatalf("%+v: the round once the log is read: %v", test, err)
+		}
+		writer.requireCommittedOnceInOrder(t, queueIds...)
+	}
+}

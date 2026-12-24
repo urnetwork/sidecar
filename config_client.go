@@ -368,6 +368,8 @@ type ConfigClient struct {
 	// when this client started, and whether a follow has read the log to its end since (config_client_start_read.go)
 	startedAt time.Time
 	startRead *MonitorValue[bool]
+	// how many follows have ended, each with what FollowError answers, which a write that waits for startRead looks at
+	followsEnded *MonitorValue[uint64]
 
 	stateLock sync.Mutex
 	// the newest pin this device held, persisted: no restart lands below it
@@ -496,6 +498,7 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		stopped:       NewMonitorValue[*ConfigForkError](nil),
 		startedAt:     clock.Now(),
 		startRead:     NewMonitorValue(false),
+		followsEnded:  NewMonitorValue[uint64](0),
 		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
 	}
 	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
@@ -820,9 +823,14 @@ func (self *ConfigClient) run() {
 
 // Keeps what the last follow ended with (FollowError).
 func (self *ConfigClient) noteFollowed(err error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.followErr = err
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.followErr = err
+	}()
+	if self.followsEnded != nil {
+		self.followsEnded.Update(func(count uint64) uint64 { return count + 1 })
+	}
 }
 
 // What stopped the last follow, nil where it ended well or none has ended yet.
