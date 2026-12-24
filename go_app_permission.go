@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -249,9 +250,9 @@ type goAppVault struct {
 	maxByteCount int
 }
 
-// Whether a path is one the vault keeps for Go apps, for the guard.
-func GoAppProtectedPath(path string) bool {
-	return harnessGuardFamily(path, goAppVaultDirectory)
+// Whether a path of the vault is one it keeps for Go apps, however it is written, for the agents' guards.
+func GoAppProtectedPath(name string) bool {
+	return harnessGuardFamily(name, goAppVaultDirectory) || harnessGuardFamily(path.Clean("/"+name), "/"+goAppVaultDirectory)
 }
 
 func (self *goAppVault) repo() (*EvsRepo, error) {

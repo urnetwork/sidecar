@@ -92,6 +92,7 @@ func harnessParityCorpus() []*harnessParityCase {
 		"drafts", "drafts/", "drafts/synthetic", "draftsheet", "x/drafts",
 		"session-claims", "session-claims/", "session-claims/x", "session-claims/attached/x", "x/session-claims", "session-claims-old",
 		"./session-claims", "/session-claims/x", "x/../session-claims/y", "session-claims/../notes",
+		"go-apps", "go-apps/", "go-apps/files/x", "x/go-apps/files/y", "go-apps-old", "./go-apps", "/go-apps/files/x", "x/../go-apps/y", "go-apps/../notes",
 		"offers", "offers/", "offers/one.json", "offers-old",
 		"vault", "vault/ab", "vault/ab/entry", "vaults", "x/vault",
 		"rcpt", "rcpt/ab", "rcpts", "x/rcpt",
