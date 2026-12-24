@@ -78,7 +78,7 @@ type FileView struct {
 	Sha256  string `json:"sha256"`
 	Summary string `json:"summary"`
 	// The model's name where it isn't in our list and may be the person's own word. A surface shows it by itself and
-	// asks. It is in text only where with_name asked for it.
+	// asks. It is in text only where with_name asked for it. Neither is given to an agent.
 	OwnName string `json:"own_name,omitempty"`
 }
 

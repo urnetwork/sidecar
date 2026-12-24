@@ -187,3 +187,39 @@ func TestServiceTakesOnlyAPersonsActs(t *testing.T) {
 		t.Fatalf("a param of no meaning: %v", err)
 	}
 }
+
+// TUNE-15. An agent may read a result's file, and not the name in it that may be the person's own word: not beside the
+// file, and not by asking for the file with the name.
+func TestServiceKeepsTheOwnNameFromAnAgent(t *testing.T) {
+	world := newTestWorld(t, testMediumIsBetter)
+	world.models.entry.Kind, world.models.entry.Provider, world.models.entry.Model = "key", "workkey", "acme-llama"
+	service := &testService{t: t, target: &sidecar.Sidecar{}, service: NewService(&ServiceArgs{})}
+	service.service.tuners[service.target] = world.tuner
+	started, err := world.tuner.Start(t.Context(), "workkey-acme-llama", Limit{NanoUsd: 100_000_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.stands(started.Id)
+	id := started.Id.String()
+	shown := &FileView{}
+	if err := service.call(MethodFile, &Params{Id: id, WithName: true}, shown, nil); err != nil || shown.OwnName != "acme-llama" || !strings.Contains(shown.Text, "acme-llama") {
+		t.Fatalf("the person sees %+v, %v", shown, err)
+	}
+	for why, change := range map[string]func(call *sidecar.DaemonCall){
+		"under a harness": func(call *sidecar.DaemonCall) { service.underHarness = true },
+		"an mcp call":     func(call *sidecar.DaemonCall) { call.Hello.Mode = sidecar.DaemonModeMcp },
+		"nobody known":    func(call *sidecar.DaemonCall) { call.Hello.PeerPid = 0 },
+	} {
+		service.underHarness = false
+		shown := &FileView{}
+		if err := service.call(MethodFile, &Params{Id: id}, shown, change); err != nil || shown.Text == "" {
+			t.Fatalf("%s: %v", why, err)
+		}
+		if said, err := json.Marshal(shown); err != nil || strings.Contains(string(said), "acme") {
+			t.Errorf("%s: an agent reads %s, %v", why, said, err)
+		}
+		if err := service.call(MethodFile, &Params{Id: id, WithName: true}, nil, change); !errors.Is(err, errPersonOnly) {
+			t.Errorf("%s with the name: %v", why, err)
+		}
+	}
+}

@@ -104,10 +104,11 @@ func (self *Service) tuner(target *sidecar.Sidecar) (*Tuner, error) {
 // The tuning methods over the daemon's Sidecars. underHarness tells whether a call comes from under one of the hosted
 // networks' harness processes; nil reads as if every call did.
 func (self *Service) Methods(underHarness func(ctx context.Context, call *sidecar.DaemonCall) bool) []*sidecar.DaemonMethod {
-	person := func(ctx context.Context, call *sidecar.DaemonCall) bool {
-		return call.Confirmed && call.Hello != nil && call.Hello.Mode == sidecar.DaemonModeControl && call.Hello.PeerPid > 0 &&
-			underHarness != nil && !underHarness(ctx, call)
+	// no agent, as far as this computer can tell
+	outside := func(ctx context.Context, call *sidecar.DaemonCall) bool {
+		return call.Hello != nil && call.Hello.Mode == sidecar.DaemonModeControl && call.Hello.PeerPid > 0 && underHarness != nil && !underHarness(ctx, call)
 	}
+	person := func(ctx context.Context, call *sidecar.DaemonCall) bool { return call.Confirmed && outside(ctx, call) }
 	method := func(name string, confirm bool, handle func(ctx context.Context, call *sidecar.DaemonCall, tuner *Tuner, params *Params) (any, error)) *sidecar.DaemonMethod {
 		return &sidecar.DaemonMethod{Name: name, Network: true, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			if call.Sidecar == nil || confirm && !person(ctx, call) {
@@ -173,7 +174,16 @@ func (self *Service) Methods(underHarness func(ctx context.Context, call *sideca
 			return nil, call.Sidecar.SetHarnessTuned(ctx, params.Model, nil, &sidecar.MemberHarnessConfigUpdateArgs{Origin: sidecar.SidecarActConfirmed})
 		}),
 		one(MethodFile, false, func(ctx context.Context, call *sidecar.DaemonCall, tuner *Tuner, id sidecar.Id, params *Params) (any, error) {
-			return fileView(ctx, tuner, id, params.WithName)
+			agent := !outside(ctx, call)
+			if agent && params.WithName {
+				return nil, errPersonOnly
+			}
+			view, err := fileView(ctx, tuner, id, params.WithName)
+			if err == nil && agent {
+				// a name that may be the person's own word is theirs to see and to send
+				view.OwnName = ""
+			}
+			return view, err
 		}),
 		one(MethodSend, true, func(ctx context.Context, call *sidecar.DaemonCall, tuner *Tuner, id sidecar.Id, params *Params) (any, error) {
 			file, err := fileView(ctx, tuner, id, params.WithName)
