@@ -186,10 +186,24 @@ type ProgramAgentSpend struct {
 	WindowNanoUsd int64
 }
 
+// A listed schedule's State. A reader that meets one it does not know takes it for off, never for active.
+const (
+	ProgramStateActive = "active"
+	// A run waits on a person (ProgramListSchedule.Paused).
+	ProgramStatePaused = "paused"
+	ProgramStateOff    = "off"
+	// Off because of what a device wrote whose right ended before this device checked it (record_unchecked.go):
+	// UncheckedDevice names it, and a new approval turns the schedule on again. A program's and a share's Off is the
+	// same.
+	ProgramStateOffUnchecked = "off_unchecked"
+)
+
 // A schedule as the list shows it, from PROG-M13-11's kind 59.
 type ProgramListSchedule struct {
-	ScheduleId        *Id    `json:"schedule_id,omitempty"`
-	State             string `json:"state,omitempty"`
+	ScheduleId *Id    `json:"schedule_id,omitempty"`
+	State      string `json:"state,omitempty"`
+	// The device whose entry stops it, of state off_unchecked alone.
+	UncheckedDevice   string `json:"unchecked_device,omitempty"`
 	Zone              string `json:"zone,omitempty"`
 	CatchUpMinutes    uint32 `json:"catch_up_minutes"`
 	PauseLimitMinutes uint32 `json:"pause_limit_minutes"`
@@ -224,6 +238,9 @@ type ProgramListShare struct {
 	AudienceNow string `json:"audience_now"`
 	// Its host awaits verification, so nothing answers the link yet.
 	Warning ProgramCommunityServingWarning `json:"warning,omitempty"`
+	// Empty, or ProgramStateOffUnchecked with the device whose entry stops it.
+	State           string `json:"state,omitempty"`
+	UncheckedDevice string `json:"unchecked_device,omitempty"`
 }
 
 // The rows of a program's page for the member's active shares.
@@ -231,7 +248,8 @@ func programListShares(views []*ProgramShareView) []*ProgramListShare {
 	shares := []*ProgramListShare{}
 	for _, view := range views {
 		shares = append(shares, &ProgramListShare{ProgramId: view.ProgramId, ShareId: view.ShareId, Host: view.Host, History: view.History,
-			Created: view.Created, Audience: view.Audience, AudienceNow: view.AudienceNow, Warning: view.Warning})
+			Created: view.Created, Audience: view.Audience, AudienceNow: view.AudienceNow, Warning: view.Warning,
+			State: view.State, UncheckedDevice: view.UncheckedDevice})
 	}
 	return shares
 }
@@ -248,6 +266,9 @@ type ProgramListSources struct {
 	Threads func(ctx context.Context) ([]*ThreadVersion, error)
 	// The member's newest verified definitions, from their own vault alone (ProgramStore.List).
 	Definitions func(ctx context.Context) ([]*ProgramVersion, error)
+	// The programs Definitions leaves out since their newest text was not checked, as Definitions read last. Nil for a
+	// source that has none.
+	Unchecked func(ctx context.Context) ([]*ProgramUncheckedVersion, error)
 	// Every card of the member's agents repo with its status, retired ones too.
 	Agents func(ctx context.Context) ([]*ProgramListAgent, error)
 	// This device's Harness agents.
@@ -303,6 +324,10 @@ type ProgramListRow struct {
 	Schedule *ProgramListSchedule `json:"schedule,omitempty"`
 	// Its status object where the list was asked for it and the agents' cards were read (program_status.go).
 	Status *ProgramStatus `json:"status,omitempty"`
+	// Empty, or ProgramStateOffUnchecked with the device that wrote the newest text: the row shows that text and
+	// no text of the program runs until the person keeps one (ProgramList.Keep).
+	State           string `json:"state,omitempty"`
+	UncheckedDevice string `json:"unchecked_device,omitempty"`
 }
 
 // An agent of no program (§29.5's External).
@@ -402,10 +427,23 @@ type ProgramPage struct {
 	// What its trust allows on this sidecar: run, stop, favorite, export, share, and schedule or trust (§29.9).
 	Actions     []string                 `json:"actions"`
 	Unavailable []ProgramListUnavailable `json:"unavailable"`
+	// The texts the person can keep of a program whose newest was not checked, that one first.
+	Keep []*ProgramPageText `json:"keep,omitempty"`
 	// Its status object, and the plan of the run it shows, its entry agent's: steps, counts and each item list's
 	// failed and blocked items; nil where the agents' cards were not read, or no plan is readable.
 	Status *ProgramStatus     `json:"status,omitempty"`
 	Work   *AgentWorkSnapshot `json:"work,omitempty"`
+}
+
+// One text of a program the person can keep, by its version.
+type ProgramPageText struct {
+	Version Id `json:"version"`
+	// The device it is from, and when that device saved it.
+	SidecarId   Id        `json:"sidecar_id"`
+	Saved       time.Time `json:"saved"`
+	Unchecked   bool      `json:"unchecked,omitempty"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
 }
 
 // An agent Stop could not reach from this device.
@@ -449,6 +487,7 @@ type programListRead struct {
 	problemCounts map[string]int
 	now           time.Time
 	versions      []*ProgramVersion
+	unchecked     []*ProgramUncheckedVersion
 	agents        []*ProgramListAgent
 	local         []*ProgramLocalAgent
 	localFailed   bool
@@ -487,6 +526,11 @@ func (self *ProgramList) read(ctx context.Context, withShares bool) (*programLis
 		return nil, err
 	}
 	read := &programListRead{now: self.now(), versions: versions, unavailable: []ProgramListUnavailable{}}
+	if self.sources.Unchecked != nil {
+		if read.unchecked, err = self.sources.Unchecked(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if self.sources.Threads != nil && !self.tagged() {
 		versions, err := self.sources.Threads(ctx)
 		if err != nil {
@@ -650,6 +694,14 @@ func (self *ProgramList) row(read *programListRead, version *ProgramVersion, age
 		Favorite: program.Favorite, Trusted: program.Trusted, Places: []ProgramListPlace{},
 		Schedule: read.schedules[program.Id], ProblemCount: read.problemCounts[program.Id.String()],
 	}
+	if unchecked := read.uncheckedIn(program.Id); unchecked != nil {
+		row.State, row.UncheckedDevice = ProgramStateOffUnchecked, unchecked.Unchecked.WriterSidecarId.String()
+		if row.Schedule != nil && row.Schedule.State != ProgramStateOff {
+			schedule := *row.Schedule
+			schedule.State, schedule.UncheckedDevice = row.State, row.UncheckedDevice
+			row.Schedule = &schedule
+		}
+	}
 	standing := 0
 	var spend *int64
 	if read.spend != nil {
@@ -743,7 +795,11 @@ func (self *ProgramList) List(ctx context.Context, args *ProgramListArgs) (*Prog
 			strings.Contains(fold.String(program.Description), search)
 	}
 	withStatus := args.Status && read.agentsRead()
-	for _, version := range read.versions {
+	versions := slices.Clone(read.versions)
+	for _, unchecked := range read.unchecked {
+		versions = append(versions, unchecked.Unchecked)
+	}
+	for _, version := range versions {
 		if version == nil || version.Program == nil {
 			continue
 		}
@@ -754,7 +810,7 @@ func (self *ProgramList) List(ctx context.Context, args *ProgramListArgs) (*Prog
 		if wants(ProgramListPartRunning) && 0 < row.AgentsRunning {
 			view.Running = append(view.Running, row)
 		}
-		if wants(ProgramListPartScheduled) && row.Schedule != nil && row.Schedule.State != "off" {
+		if wants(ProgramListPartScheduled) && row.Schedule != nil && row.Schedule.State != ProgramStateOff {
 			view.Scheduled = append(view.Scheduled, row)
 		}
 		if wants(ProgramListPartFavorites) && row.Favorite {
@@ -878,6 +934,10 @@ func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **Prog
 		return nil, err
 	}
 	version := programVersionIn(read.versions, id)
+	unchecked := read.uncheckedIn(id)
+	if version == nil && unchecked != nil {
+		version = unchecked.Unchecked
+	}
 	if version == nil {
 		return nil, ErrProgramNotFound
 	}
@@ -896,14 +956,21 @@ func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **Prog
 		Runs: []*ProgramPageRun{}, Schedule: read.schedules[id], Shares: []*ProgramListShare{},
 		Actions: programActions(program, self.tagged()), Unavailable: read.unavailable,
 	}
-	if !self.tagged() {
-		page.RunsSchedules = self.app != nil && self.app.RunsProgramSchedules()
+	page.Schedule = page.Program.Schedule
+	page.RunsSchedules = !self.tagged() && self.app != nil && self.app.RunsProgramSchedules()
+	if unchecked != nil {
+		page.Actions = []string{"stop"}
+		if !self.tagged() && program.Kind != ProgramKindImport {
+			page.Actions = append(page.Actions, "keep")
+			page.Keep = unchecked.texts()
+		}
+	} else if !self.tagged() {
 		page.TemplateUpdate = program.templateUpdate(version.EntryId)
 		if schedule := page.Schedule; schedule != nil && schedule.ProgramId == program.Id && !schedule.Paused && schedule.WaitsOn == "" && templateDraftIdle(schedule.LastOutcome) && program.canChangeTemplateDrafts() {
 			page.TemplateDrafts = &ProgramTemplateDraftSettings{ProgramId: program.Id, EntryId: version.EntryId, Repository: program.Template.Selection.Repository, Version: program.Template.Version, DraftModel: program.Template.Selection.DraftModel}
 		}
 	}
-	if self.sources.ValidatePick != nil && self.sources.Put != nil && !self.tagged() {
+	if unchecked == nil && self.sources.ValidatePick != nil && self.sources.Put != nil && !self.tagged() {
 		page.Pick = programPickOf(version)
 		if page.Pick != nil && self.sources.AttemptStore == nil {
 			page.Pick.SingleAttempt = nil
@@ -1092,6 +1159,71 @@ func (self *ProgramList) Favorite(ctx context.Context, id Id, favorite bool, con
 	return ref, nil
 }
 
+// The program id among those whose newest text was not checked, nil for none.
+func (self *programListRead) uncheckedIn(id Id) *ProgramUncheckedVersion {
+	for _, unchecked := range self.unchecked {
+		if unchecked.Unchecked.Program.Id == id {
+			return unchecked
+		}
+	}
+	return nil
+}
+
+// The program's texts to keep one of, its newest first.
+func (self *ProgramUncheckedVersion) texts() []*ProgramPageText {
+	texts := []*ProgramPageText{}
+	for _, version := range []*ProgramVersion{self.Unchecked, self.Checked} {
+		if version != nil {
+			texts = append(texts, &ProgramPageText{
+				Version: version.EntryId, SidecarId: version.WriterSidecarId, Saved: time.UnixMilli(version.PushTimeMillis).UTC(),
+				Unchecked: version == self.Unchecked, Name: version.Program.Name, Description: version.Program.Description,
+			})
+		}
+	}
+	return texts
+}
+
+// Saves one text of a program whose newest was not checked, the version ProgramPage.Keep names, again as the person's
+// own, which the program runs from then on. One that was not checked is kept without the trust it says it has, so what
+// runs it is asked for again, and with planModels for each agent on a personal plan (ErrProgramPlanChoice). confirmed as
+// for Favorite. ErrProgramNotFound where the program or the version is no longer among them.
+func (self *ProgramList) Keep(ctx context.Context, id Id, version Id, planModels map[string]string, confirmed bool) (*RecordEntryRef, error) {
+	if self.tagged() {
+		return nil, ErrProgramTaggedSidecar
+	}
+	if !confirmed {
+		return nil, ErrProgramConfirmationRequired
+	}
+	if self.sources.Put == nil || self.sources.Unchecked == nil {
+		return nil, ErrProgramVaultUnavailable
+	}
+	if _, err := self.sources.Definitions(ctx); err != nil {
+		return nil, err
+	}
+	programs, err := self.sources.Unchecked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	unchecked := (&programListRead{unchecked: programs}).uncheckedIn(id)
+	if unchecked == nil {
+		return nil, ErrProgramNotFound
+	}
+	var program Program
+	switch {
+	case unchecked.Unchecked.EntryId == version:
+		program = *unchecked.Unchecked.Program
+		program.Trusted = false
+	case unchecked.Checked != nil && unchecked.Checked.EntryId == version:
+		program = *unchecked.Checked.Program
+	default:
+		return nil, ErrProgramNotFound
+	}
+	return self.sources.Put(ctx, &ProgramPutArgs{
+		Program: &program, Replaces: &version, Source: RecordSourceApprover, Confirmed: true, PlanModels: planModels,
+		NoPending: true, keepsUnchecked: true,
+	})
+}
+
 // Aborts the program's agents this device's Harness runs, and lists those running elsewhere (see the file header).
 // confirmed as for Favorite. ErrProgramNotFound where the member has no definition of id and no agent carries it.
 func (self *ProgramList) Stop(ctx context.Context, id Id, confirmed bool) (*ProgramStopResult, error) {
@@ -1112,7 +1244,7 @@ func (self *ProgramList) Stop(ctx context.Context, id Id, confirmed bool) (*Prog
 		return nil, fmt.Errorf("%w: this device's Harness", ErrComputeComponentUnavailable)
 	}
 	result := &ProgramStopResult{Stopped: []string{}, Elsewhere: []ProgramStopElsewhere{}, Unavailable: read.unavailable}
-	found := programVersionIn(read.versions, id) != nil
+	found := programVersionIn(read.versions, id) != nil || read.uncheckedIn(id) != nil
 	local := map[Id]bool{}
 	for _, agent := range read.local {
 		if agent == nil || agent.Program != id {
@@ -1180,6 +1312,7 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 			return harness.threads.store.List(ctx)
 		},
 		Definitions: store.List,
+		Unchecked:   store.Unchecked,
 		Schedules: func(ctx context.Context) ([]*ProgramListSchedule, error) {
 			schedules, err := self.ProgramSchedules()
 			if err != nil {

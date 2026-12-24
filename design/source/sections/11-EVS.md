@@ -2122,9 +2122,11 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
 settings  a versioned file `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's
           2-character first directory can collide with, at versioning 0 though the store's objects are 1, an inline
           record whose body is EvsLfsSettings {uint32 window_days = 1}, marshaled deterministically and sealed as
-          any file, so it needs no §2.8 row; N is 30 when it is absent or window_days is 0, 1 to 6 read as 7, and 7
-          or more as written; a version counts only if its push's signer held repo admin (§8.8) at its auth pin,
-          else devices alarm and use the newest version such a signer wrote; a prune reads it at its start s, and
+          any file, so it needs no §2.8 row; N is 30 when it was never written, an admin removed it or window_days
+          is 0, 1 to 6 read as 7, and 7 or more as written; a version, a removal among them, counts only if its
+          push's signer held repo admin (§8.8) at its auth pin, else devices alarm and use the newest version such a
+          signer wrote; where versions stand and none of them is found or read, a prune removes nothing, since the
+          window an admin set may be longer than 30 days; a prune reads it at its start s, and
           `ur evs lfs window <days>` writes it, 7 to 365
 ```
 
@@ -2760,7 +2762,9 @@ gc        folds keep up to four folded versions a path, and markers go in 11.7's
           below), and record-class repos follow §16's retention through an admin BASE that re-lists the live set and
           keeps every push statement (11.8's refs table), their expired ciphertext staying, keyless, until a later
           GC, which would delete, 7 d after a BASE, only segments that no entry of its live set and no later version
-          names, by a mark and verify like the drop job's, under holds (owner decision 246); a deposit's version is
+          names, by a mark and verify like the drop job's, under holds (owner decision 246), and that no BASE's word
+          alone may free while a key of theirs stands: a reader takes nothing from a BASE that a removed device signed
+          at a pin no longer retained and reads the files on (evs_base.go); a deposit's version is
           retained until a committed CONSUME removes it, and its segments go 7 d after that once no other version
           names them; no GC takes a segment a retained push introduced, history records included (11.7; owner
           decision 237); taskworker works from the log, the hourly
@@ -3122,7 +3126,11 @@ status    `ur status` reports each repo's coverage: full when every ref is mirro
           dropped content the mirror never held isn't full and names the version its re-seed stops at; an
           unmirrored record-class repo is named, as is a network no indexer mirrors, and each indexer is listed
           with its services and the newest sign of it this device holds (§3.6)
-erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12)
+erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12), but one
+          that nothing says a standing admin signed (its signer removed, and its auth pin older than the states the
+          config retains): the server dropped its keys, so the mirror may hold the last copy. It keeps it, judges
+          the ERASE again at each sync, and asks the person, whose answer stays on this device, as evs takes no
+          second ERASE of a key it dropped; a storage move's copy of its source keeps the same
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
           current head in version order, as reseed records, and last, after every ref's history, the slots; the
@@ -4623,6 +4631,12 @@ erase     at a head at or after its CUT the eraser, which reads the erasure's pr
           was folded again, and each device that held the stream's entries when it applied the ERASE folds the card
           again 10 min after the CUT, a backfill's wait, unless the index already holds it above the list (owner
           decision 461)
+unchecked an ERASE or CUT of a removed device that no reader can vouch for (§16.8) must not become real through an
+          index: until a person has answered for that device, the buckets holding a document it names are neither
+          merged nor rolled up while every other goes on; that document's text is found by no search and handed to
+          no agent; and a run card with such a source waits by itself, the stream's pin going on past it. In
+          a mailbox such an ERASE hides nothing (§15), so its index goes on as if there were none. The record's
+          index isn't connected yet, and whoever connects it builds this first
 bound     an erasure's cost is the index file versions erase lists, not its document count: one message or entry with
           one version is one document per 1 MiB chunk of its text, each chunk in a writer's slot or a large entry,
           then a bucket shard, then all, and a backfill, a late companion push, an absorbed slot or a hold adds

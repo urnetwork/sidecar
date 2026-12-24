@@ -1,0 +1,10 @@
+// mail_rules' implicit fragment (§15.5, §15.8; owner decisions 1151, 1152, 1224): in a network with no document each
+// member sends as and receives for their own addresses, no colleague's, an Owner or Admin holds the groups' addresses
+// and admin's too, and a device asks once to receive mail, until that is taken back. It compiles after the frozen
+// implicit document only once a base turns mail_rules on, so every release compiles the same rows before that base.
+{ "grants": [
+    { "src": ["autogroup:member"], "dst": ["mail:autogroup:self"], "allow": ["send", "listen"] },
+    { "src": ["autogroup:admin"], "dst": ["mail:autogroup:groups"], "allow": ["send", "listen"] } ],
+  "requests": [
+    { "src": ["autogroup:network"], "dst": ["sock:smtp/*"], "allow": ["listen"],
+      "approver": ["autogroup:admin"], "evidence": ["device", "presence"], "maxExpiry": "none" } ] }

@@ -1,7 +1,9 @@
+//go:build ((darwin && (!ios || macos)) || (linux && !android) || windows) && !ios_extension && !sidecar_http && !sidecar_page
+
 // What runs a Go app's file on a desktop and on a cloud computer: wazero, compiled to the computer's own code
-// (DESIGN-COMPUTE.md §58.2, §58.4; CO-194). It lives in the cli's module and ur alone links it. A phone and ur.io run the
-// same file in the browser engine that the device has, and a build of this package for one of them fails by itself
-// (phone.go).
+// (DESIGN-COMPUTE.md §58.2, §58.4; CO-194), for ur and for a desktop app that runs the sidecar in its own process. A phone
+// and ur.io run the same file in the browser engine that the device has. For them, and for a network extension, this
+// package has no file at all, so a build that names it fails; check holds the same for what they link.
 //
 // The file and its host talk by the contract that every engine of the apps keeps (version 1, §58.5):
 //
@@ -27,12 +29,15 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/experimental"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+
+	"golang.org/x/sys/cpu"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -58,6 +63,10 @@ type Settings struct {
 	CompileWorkerCount int
 	// a file that was compiled longer ago than this is compiled anew
 	CompiledKeepTimeout time.Duration
+	// interpret files and ask the system for no executable memory. It is many times slower
+	Interpret bool
+	// an interpreted file that computes longer than this at once is slow, and the core hears it (GoAppEngineRun.Slow)
+	SlowTurnTimeout time.Duration
 }
 
 func DefaultSettings() *Settings {
@@ -68,14 +77,38 @@ func DefaultSettings() *Settings {
 		OutputSecondByteCount: 1024 * 1024,
 		CompileWorkerCount:    max(1, runtime.NumCPU()/2),
 		CompiledKeepTimeout:   30 * 24 * time.Hour,
+		// a Mac's ur is signed with the hardened runtime and may make no memory executable: it holds the person's keys, so
+		// it gets no exception for this. wazero would ask, and what macOS does then differs. An app there has the system's
+		// web engine instead
+		Interpret:       runtime.GOOS == "darwin",
+		SlowTurnTimeout: 2 * time.Second,
 	}
 }
+
+// Whether this computer lets a program compile to its own code: it may not on an unusual processor, or where the system
+// refuses executable memory.
+var canCompile = sync.OnceValue(func() (compiles bool) {
+	defer func() {
+		if recover() != nil {
+			compiles = false
+		}
+	}()
+	if runtime.GOARCH == "amd64" && !cpu.X86.HasSSE41 {
+		return false
+	}
+	ctx := context.Background()
+	return wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigCompiler()).Close(ctx) == nil
+})
 
 // Runs files with wazero. Safe for concurrent use.
 type Engine struct {
 	settings  *Settings
 	directory string
 	cache     wazero.CompilationCache
+	// it interprets, by its settings or since this computer lets nothing be compiled
+	interprets bool
+	// the files that are being compiled, which can outlast their runs
+	compiles sync.WaitGroup
 }
 
 var _ sidecar.GoAppEngine = (*Engine)(nil)
@@ -97,11 +130,13 @@ func New(directory string, settings *Settings) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{settings: settings, directory: directory, cache: cache}, nil
+	return &Engine{settings: settings, directory: directory, cache: cache, interprets: settings.Interpret || !canCompile()}, nil
 }
 
-// Forgets what every run compiled in this process. After the last run.
+// Forgets what every run compiled in this process. After the last run; it waits for a file that is still being compiled
+// for a run that was stopped, since wazero would add it to a cache that is gone.
 func (self *Engine) Close(ctx context.Context) error {
+	self.compiles.Wait()
 	return self.cache.Close(ctx)
 }
 
@@ -121,7 +156,11 @@ func dropCompiled(directory string, before time.Time) {
 // Runs one file until it ends (sidecar.GoAppEngine).
 func (self *Engine) RunGoApp(ctx context.Context, run *sidecar.GoAppEngineRun) (*sidecar.GoAppEnd, error) {
 	pages := min(max(1, run.MaxMemoryByteCount/memoryPageBytes), 65536)
-	config := wazero.NewRuntimeConfig().WithCompilationCache(self.cache).WithMemoryLimitPages(uint32(pages)).WithCloseOnContextDone(true)
+	config := wazero.NewRuntimeConfigCompiler()
+	if self.interprets {
+		config = wazero.NewRuntimeConfigInterpreter()
+	}
+	config = config.WithCompilationCache(self.cache).WithMemoryLimitPages(uint32(pages)).WithCloseOnContextDone(true)
 	host := wazero.NewRuntimeWithConfig(ctx, config)
 	// compiling doesn't listen to ctx, so who waits for this run doesn't wait for that
 	type compiling struct {
@@ -129,7 +168,9 @@ func (self *Engine) RunGoApp(ctx context.Context, run *sidecar.GoAppEngineRun) (
 		err  error
 	}
 	compiled := make(chan *compiling, 1)
+	self.compiles.Add(1)
 	go func() {
+		defer self.compiles.Done()
 		file, err := host.CompileModule(experimental.WithCompilationWorkers(context.WithoutCancel(ctx), self.settings.CompileWorkerCount), run.File)
 		compiled <- &compiling{file: file, err: err}
 	}()
@@ -154,6 +195,9 @@ func (self *Engine) RunGoApp(ctx context.Context, run *sidecar.GoAppEngineRun) (
 	}
 
 	bridge := newBridge(ctx, self.settings, run)
+	if self.interprets && run.Slow != nil {
+		bridge.slow = sync.OnceFunc(run.Slow)
+	}
 	defer bridge.close()
 	if err := bridge.offer(ctx, host, modules); err != nil {
 		return nil, err

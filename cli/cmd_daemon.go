@@ -158,6 +158,8 @@ type urNetworkStatus struct {
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
 	// How far a new device's check of the network's log is, nil outside one.
 	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
+	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
+	Standing *urNetworkStanding `json:"standing,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -394,6 +396,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 				networkStatus.ConfigChecking = &urConfigChecking{Done: checking.Done, Total: checking.Total}
 			}
 		}
+		networkStatus.Standing = newUrNetworkStanding(network.Sidecar)
 		if policies, err := network.Sidecar.ComputePolicyStore(); err == nil {
 			networkStatus.PolicyIgnored = policies.IgnoredOptionalLines()
 		}
@@ -1266,6 +1269,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// its label from api's GET /sidecar/label into the same table at each generation, under the user root, so
 			// `.ur` and git remotes name it from M2 (daemon_labels.go)
 			startUrNetworkLabels(running, nil, log)
+			// the person's Go apps, which run here from now on (daemon_go_apps.go)
+			startUrGoApps(running, stateDirectory, log)
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {

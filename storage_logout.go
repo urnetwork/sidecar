@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Whose the store on this device is, read for a sign-out (owner decision 1187; identity_logout_storage.go). On Community
 // a network's files are on its devices alone, so a sign-out could take the only copy, or everybody's.
@@ -43,7 +43,6 @@ type StorageFsStores interface {
 }
 
 func init() {
-	storageComponentStoresElsewhere = (*storageComponent).storesElsewhere
 	sidecarStoresElsewhere = func(sidecar *Sidecar) func(networkId Id) error {
 		storage := sidecar.storageComponent()
 		if storage == nil {

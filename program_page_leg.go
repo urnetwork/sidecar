@@ -10,6 +10,8 @@
 //	program_run             {program, inputs?}: Run again, in the page's own Harness, from the program's manifest
 //	                        (ProgramRun.Start); a refusal before anything started names its agent or input and why
 //	program_stop            {program}: aborts the program's agents the page's Harness runs (ProgramList.Stop)
+//	program_keep            {program, version, models?}: saves a text of a program whose newest was not checked as the
+//	                        person's own (ProgramList.Keep), one the page's keep list names
 //	program_favorite        {program, favorite}: the star (ProgramList.Favorite)
 //	program_export_review   {program, history?}: T15's sheet (ProgramExport.Review)
 //	program_export          {review}: exactly what that sheet showed, written to memory, which the page Worker hands
@@ -96,6 +98,7 @@ const (
 	ProgramPageOpShow           = "program_show"
 	ProgramPageOpRun            = "program_run"
 	ProgramPageOpStop           = "program_stop"
+	ProgramPageOpKeep           = "program_keep"
 	ProgramPageOpFavorite       = "program_favorite"
 	ProgramPageOpExportReview   = "program_export_review"
 	ProgramPageOpExport         = "program_export"
@@ -378,7 +381,7 @@ func (self *Sidecar) programDevicesForRunner(runner Id) (*ProgramPageDevices, er
 // Whether op is one of the page host's.
 func ProgramPageOperation(op string) bool {
 	switch op {
-	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpFavorite,
+	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpKeep, ProgramPageOpFavorite,
 		ProgramPageOpExportReview, ProgramPageOpExport, ProgramPageOpImportReview, ProgramPageOpImport,
 		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
 		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll, ProgramPageOpShareNarrow,
@@ -394,6 +397,7 @@ var programPageFields = map[string][]string{
 	ProgramPageOpShow:           {"program"},
 	ProgramPageOpRun:            {"program", "inputs"},
 	ProgramPageOpStop:           {"program"},
+	ProgramPageOpKeep:           {"program", "version", "models"},
 	ProgramPageOpFavorite:       {"program", "favorite"},
 	ProgramPageOpExportReview:   {"program", "history"},
 	ProgramPageOpExport:         {"review"},
@@ -801,6 +805,16 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			return nil, err
 		}
 		return list.Stop(ctx, id, true)
+	case ProgramPageOpKeep:
+		id, list, err := self.programAndList(request)
+		if err != nil {
+			return nil, err
+		}
+		version, err := programPageId(request.Version)
+		if err != nil {
+			return nil, err
+		}
+		return list.Keep(ctx, id, version, request.Models, true)
 	case ProgramPageOpFavorite:
 		if request.Favorite == nil {
 			return nil, fmt.Errorf("%w: favorite is required", errProgramPageRequest)

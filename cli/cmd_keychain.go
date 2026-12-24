@@ -32,9 +32,10 @@ func init() {
 		run:     runUrLock,
 	})
 	registerUrCommand(&urCommand{
-		name:    "keychain",
-		usage:   "  ur keychain pass\n  ur keychain rotate\n  ur keychain recovery-rotate [--compromise]\n  ur keychain recovery-bind\n  ur keychain open-vault [--network=<name>]",
-		summary: "change the keychain's pass, rotate its keys, replace the recovery code, bind an existing one, or open your private storage here with it",
+		name: "keychain",
+		usage: "  ur keychain pass\n  ur keychain rotate\n  ur keychain recovery-rotate [--compromise]\n  ur keychain recovery-bind\n  ur keychain open-vault [--network=<name>]\n" +
+			"  ur keychain recover [--network=<name>]\n  ur keychain start-over [--undo] [--network=<name>]",
+		summary: "change the keychain's pass, rotate its keys, replace the recovery code, bind an existing one, open your private storage here with it, or get back into a network whose keys were lost",
 		run:     runUrKeychain,
 	})
 }
@@ -114,6 +115,15 @@ func runUrLock(ctx context.Context, cli *urCli, options docopt.Opts) error {
 func runUrKeychain(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if openVault, _ := options.Bool("open-vault"); openVault {
 		return runUrKeychainOpenVault(ctx, cli, options)
+	}
+	if recovers, _ := options.Bool("recover"); recovers {
+		return runUrKeychainRecover(ctx, cli, options)
+	}
+	if startOver, _ := options.Bool("start-over"); startOver {
+		if urOptionBool(options, "--undo") {
+			return runUrKeychainStartOverUndo(ctx, cli, options)
+		}
+		return runUrKeychainStartOver(ctx, cli, options)
 	}
 	if recoveryBind, _ := options.Bool("recovery-bind"); recoveryBind {
 		return runUrKeychainRecoveryBind(ctx, cli, options)

@@ -34,7 +34,10 @@ type testUrMailClient struct {
 	overErrs []error
 	// an approval every create and remove waits on, while set
 	pending *sidecar.Id
-	status  *sidecar.MailClientStatus
+	// what Status answers once Enable ran, one after another and then the last; none leaves it empty
+	enabledStatuses []*sidecar.MailClientStatus
+	nextStatuses    []*sidecar.MailClientStatus
+	status          *sidecar.MailClientStatus
 }
 
 func (self *testUrMailClient) Enable(ctx context.Context) (*sidecar.MailEnabled, error) {
@@ -44,6 +47,7 @@ func (self *testUrMailClient) Enable(ctx context.Context) (*sidecar.MailEnabled,
 		return nil, self.enableErr
 	}
 	self.enables += 1
+	self.nextStatuses = self.enabledStatuses
 	return &sidecar.MailEnabled{EnabledTime: time.Date(2026, time.November, 14, 9, 0, 0, 0, time.UTC)}, nil
 }
 
@@ -67,6 +71,9 @@ func (self *testUrMailClient) EnableOver(ctx context.Context, repoId sidecar.Id,
 func (self *testUrMailClient) Status(ctx context.Context) (*sidecar.MailClientStatus, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if 0 < len(self.nextStatuses) {
+		self.status, self.nextStatuses = self.nextStatuses[0], self.nextStatuses[1:]
+	}
 	if self.status == nil {
 		return &sidecar.MailClientStatus{}, nil
 	}

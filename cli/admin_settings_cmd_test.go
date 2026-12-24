@@ -186,6 +186,7 @@ func testUrAdminSettingsFeatureShow(pausing []sidecar.Id, admins []sidecar.Id) *
 			{Name: "listeners", Implemented: false, SupportKnown: true, AdminMemberIds: admins},
 			{Name: "enclaves", On: true, Implemented: true, Supported: true, SupportKnown: true, AdminMemberIds: admins},
 			{Name: "implicit_tag_owners", Implemented: true, Supported: true, SupportKnown: true, AdminMemberIds: admins},
+			{Name: "mail_rules", Implemented: true, Supported: true, SupportKnown: true, MayTurnOn: true, AdminMemberIds: admins, PausingKnown: true},
 		},
 	}
 }

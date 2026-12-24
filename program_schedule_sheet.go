@@ -445,7 +445,8 @@ func (self *ProgramSchedules) Unschedule(ctx context.Context, programId Id) (*Pr
 		return nil, ErrProgramNotFound
 	}
 	result := &ProgramUnscheduleResult{ScheduleId: recordIdOf(head.body.GetScheduleId()), ScheduleEntryId: head.entryId}
-	if head.body.GetState() != programScheduleStateOff {
+	// one that an entry not judged stops is turned off by the person's own version, and no longer waits for them
+	if head.body.GetState() != programScheduleStateOff || head.uncheckedWriter != (Id{}) {
 		body := proto.Clone(head.body).(*protocol.ProgramScheduleBody)
 		body.Replaces = head.entryId.Bytes()
 		body.State = programScheduleStateOff
@@ -493,13 +494,16 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 		}
 		switch body.GetState() {
 		case programScheduleStateOff:
-			row.State = "off"
+			row.State = ProgramStateOff
+			if head.uncheckedWriter != (Id{}) {
+				row.State, row.UncheckedDevice = ProgramStateOffUnchecked, head.uncheckedWriter.String()
+			}
 		case programScheduleStatePaused:
-			row.State = "paused"
+			row.State = ProgramStatePaused
 			row.Paused = true
 			row.WaitsOn = body.GetOffReason()
 		case programScheduleStateActive:
-			row.State = "active"
+			row.State = ProgramStateActive
 			activation, err := view.history.activation(head)
 			if err != nil {
 				return nil, err

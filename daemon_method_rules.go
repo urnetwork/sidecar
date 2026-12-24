@@ -172,6 +172,10 @@ const daemonMailOwnWay = "an agent reads and sends mail with its own mail tools"
 
 // The context method's handler runs call in, or why the caller may not call it: see the file header.
 func (self *Daemon) ruledContext(ctx context.Context, method *DaemonMethod, call *DaemonCall) (context.Context, error) {
+	if SidecarProgramCalls(ctx) {
+		// a Go app acts as itself, by its own calls alone (go_app_call.go)
+		return nil, ErrDaemonMethodPersonOnly
+	}
 	rule, ruled := DaemonMethodRuleOf(method.Name)
 	if method.Confirm && daemonAgentConfirms[method.Name] == "" {
 		rule |= methodPersonOnly
@@ -390,6 +394,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"devices.revoke":                    methodConfirm,
 	"devices.revoke.begin":              methodConfirm,
 	"devices.revoke.finish":             methodConfirm,
+	"devices.waiting":                   methodPlain,
 	"directory.announce":                methodConfirm,
 	"directory.approve":                 methodConfirm,
 	"directory.cancel":                  methodPlain,
@@ -489,7 +494,25 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"git_hosts.show":                          methodPlain,
 	"git_repositories.create":                 methodAsksAncestry | methodConfirm,
 	"git_repositories.list":                   methodPlain,
+	"goapps.answer":                           methodConfirm,
+	"goapps.budget":                           methodConfirm,
+	"goapps.build":                            methodAsksAncestry | methodTaints,
+	"goapps.build.cancel":                     methodAsksAncestry,
+	"goapps.build.show":                       methodContent | methodAsksAncestry | methodTaints,
+	"goapps.keep":                             methodPersonOnly,
+	"goapps.list":                             methodContent | methodTaintsFirst | methodPrivateFirst,
+	"goapps.log":                              methodContent | methodTaintsFirst | methodPrivateFirst,
 	"goapps.module":                           methodContent | methodTaints,
+	"goapps.new":                              methodConfirm,
+	"goapps.page":                             methodContent | methodTaintsFirst | methodPrivateFirst,
+	"goapps.places":                           methodPersonOnly,
+	"goapps.resolve":                          methodPlain,
+	"goapps.review":                           methodContent | methodPersonOnly,
+	"goapps.run":                              methodAsksAncestry,
+	"goapps.run_on":                           methodConfirm,
+	"goapps.stop":                             methodAsksAncestry,
+	"goapps.watch":                            methodPlain,
+	"goapps.withdraw":                         methodPersonOnly,
 	"harness.agent":                           methodAsksAncestry,
 	"harness.agents":                          methodContent | methodAsksAncestry,
 	"harness.close":                           methodContent | methodAsksAncestry | methodConfirm,
@@ -666,6 +689,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"members.invite.list":                     methodContent | methodPersonOnly | methodAsksAncestry,
 	"members.join.ask":                        methodAsksAncestry | methodConfirm,
 	"members.join.state":                      methodPlain,
+	"members.joins.read":                      methodPersonOnly | methodAsksAncestry,
 	"members.joins.take":                      methodPersonOnly | methodAsksAncestry,
 	"models.egresses":                         methodPlain,
 	"models.list":                             methodPlain,

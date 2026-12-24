@@ -166,6 +166,11 @@ var failsOnRows = []failsOnRow{
 		plantedTests: []string{"TestLayeringFailsOnTheExtensionLinkingGoapp", "TestLayeringFailsOnThePageWorkerLinkingGoapp"},
 	},
 	{
+		row: "layering", item: "a phone's, a page's or a network extension's leg linking the desktops' engine for Go apps (DESIGN-COMPUTE §58.2; D-WASM-2, D-WASM-8)",
+		rule:         (*repository).goAppEngineLegFindings,
+		plantedTests: []string{"TestLayeringFailsOnAPhoneLinkingTheGoAppEngine"},
+	},
+	{
 		row: "layering", item: "a parent importing its child (R-REPO-5)",
 		rule:         (*repository).parentImportFindings,
 		plantedTests: []string{"TestLayeringFailsOnAParentImportingItsChild"},

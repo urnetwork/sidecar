@@ -262,9 +262,11 @@ type harnessParkedCall struct {
 	cancel    context.CancelFunc
 	threadId  Id
 	executing bool
-	tier      string
-	dialog    *HarnessUiRequest
-	answer    *harnessDialogAnswer
+	// every request the call waited on, the newest last
+	approvalIds []Id
+	tier        string
+	dialog      *HarnessUiRequest
+	answer      *harnessDialogAnswer
 	// It waits for a yes to an outside repository, which the person may put on their list instead: a request that was
 	// withdrawn has the call made again, and the list says whether it runs (git_host_tool.go).
 	repositoryUse bool
@@ -408,6 +410,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn, Need: need, NeedOf: needOf,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
 		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog, human: call.human, tier: call.tier,
+		approvalIds: threadApprovalIds(nil, []Id{parked.ApprovalId}),
 	}
 	if call.run.schedule != nil && parked.Kind == SidecarActionDeliveryReview && call.reviewRequired &&
 		call.review != nil && call.review.review != nil && parked.ApprovalId != (Id{}) {
@@ -528,6 +531,9 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		switch status.State {
 		case ApprovalStatusDenied, ApprovalStatusCancelled:
 			entry.agent.run.emitResolved(approvalId)
+			if status.State == ApprovalStatusCancelled && self.droppedElsewhere(entry) {
+				return
+			}
 			if status.State == ApprovalStatusCancelled && entry.repositoryUse {
 				entry.repositoryUse, entry.withdrawn = false, true
 				if self.remake(ctx, entry) {
@@ -772,6 +778,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			entry.view.ChangedFrom = &was
 		}
 		entry.view.ApprovalId = parked.ApprovalId
+		entry.approvalIds = threadApprovalIds(entry.approvalIds, []Id{parked.ApprovalId})
+		filed := entry.threadId != (Id{})
 		entry.view.WaitingOn = waitingOn
 		entry.view.Need, entry.view.NeedOf = parked.need()
 		if !parked.NotAfter.IsZero() && parked.NotAfter.Before(entry.view.Expires) {
@@ -791,6 +799,10 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s) changed what it would do since the person saw it, "+
 			"so it did not run: it waits on a new approval showing what changed, %s.", entry.toolCall.Id, entry.toolCall.Name,
 			view.WaitingOn), nil, nil)
+		if filed {
+			// its Drop takes the new request back too
+			entry.agent.fileParkedThreads(ctx)
+		}
 		return false
 	case err != nil:
 		if !entry.timer.available() {
@@ -871,13 +883,20 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 // Drops entry from the parked calls.
 func (self *harnessParkedCalls) forget(entry *harnessParkedCall) {
 	self.stateLock.Lock()
-	threadId := entry.threadId
+	threadId, outcome := entry.threadId, entry.view.Outcome
 	delete(self.agents[entry.agent.id], entry.view.Id)
 	if len(self.agents[entry.agent.id]) == 0 {
 		delete(self.agents, entry.agent.id)
 	}
 	self.stateLock.Unlock()
-	self.closeThread(threadId)
+	if outcome == "" || outcome == HarnessParkedChanged {
+		// its agent closed, or the app ends: the request still waits for the person, and so does its thread
+		return
+	}
+	if version := self.closeThread(threadId); version != nil && outcome != HarnessParkedWithdrawn {
+		// a Drop that came while the call ran took nothing back
+		self.dropThread(version)
+	}
 }
 
 // Emits a parked-call event, logging one that does not emit.

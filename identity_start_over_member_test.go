@@ -85,12 +85,10 @@ func (self *startOverTestWorld) requireOtherMemberRefused(t *testing.T) {
 	lost := startOverTestLost(self.sidecar.Status())
 	waiting := startOverTestWaiting(self.sidecar.Status())
 
+	// a pairing makes the new device of a network that waits for one, so there too it is refused for whose it is
 	startOverErr, enrollErr, pairErr := ErrSidecarStartOverNothingLost, ErrSidecarOtherMember, ErrSidecarOtherMember
-	switch {
-	case lost:
+	if lost {
 		startOverErr, enrollErr, pairErr = ErrSidecarOtherMember, ErrSidecarKeystoreLost, ErrSidecarKeystoreLost
-	case waiting:
-		pairErr = ErrSidecarStartOverPending
 	}
 	_, err := self.sidecar.StartOverAsNewDevice(t.Context(), SidecarSignIn{MemberId: other.memberId, ClientId: NewId()}, SidecarActConfirmed, false)
 	requireError(t, err, startOverErr)
@@ -257,6 +255,8 @@ func TestStartOverOfAnUnnamedSidecarNeedsItsOwnClient(t *testing.T) {
 			if enrollment := world.sidecar.Enrollment(); !enrollment.Enrolled || enrollment.MemberId != member.String() {
 				t.Fatalf("the new device: %+v", enrollment)
 			}
+			// the run loop takes the new identity up
+			awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 			world.requireRemovedOnceAdmitted(t)
 		}()
 	}

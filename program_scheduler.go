@@ -101,13 +101,15 @@ func (self *programScheduleCatalog) history() (*programScheduleHistory, error) {
 		return nil, err
 	}
 	history := &programScheduleHistory{heads: heads, entries: map[Id]*programScheduleVersion{}}
-	for _, v := range self.versions {
+	// a version that can only stop its schedule is evidence of nothing
+	line, _ := self.lines()
+	for _, v := range line {
 		if v.writtenMillis <= 0 || v.body.GetLastTimeMillis() < 0 {
 			return nil, ErrProgramStandingHistoryUnproved
 		}
 		history.entries[v.entryId] = v
 	}
-	for _, v := range self.versions {
+	for _, v := range line {
 		previous := history.entries[recordIdOf(v.body.GetReplaces())]
 		if previous != nil && v.body.GetLastTimeMillis() < previous.body.GetLastTimeMillis() {
 			return nil, ErrProgramStandingHistoryUnproved
