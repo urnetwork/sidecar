@@ -83,7 +83,9 @@ type testActWorld struct {
 	registry HarnessOpenRuns
 	tools    map[string]*HarnessToolSpec
 	keeper   HarnessAgent
-	calls    int
+	// the runs of the agents that the keeper launched
+	childRunIds []Id
+	calls       int
 }
 
 func newTestActWorld(t *testing.T) *testActWorld {
@@ -112,7 +114,12 @@ func (self *testActWorld) runId() Id {
 
 func (self *testActWorld) idle() {
 	self.t.Helper()
-	if err := self.keeper.WaitForIdle(self.t.Context()); err != nil {
+	self.idleOf(self.keeper)
+}
+
+func (self *testActWorld) idleOf(agent HarnessAgent) {
+	self.t.Helper()
+	if err := agent.WaitForIdle(self.t.Context()); err != nil {
 		self.t.Fatal(err)
 	}
 }
@@ -120,11 +127,40 @@ func (self *testActWorld) idle() {
 // The person asks for the mail to recipient, and the agent's model calls the tool once. A later answer of the model is only text.
 func (self *testActWorld) ask(recipient string) {
 	self.t.Helper()
+	self.askOf(self.keeper, recipient)
+}
+
+func (self *testActWorld) askOf(agent HarnessAgent, recipient string) {
+	self.t.Helper()
 	self.calls += 1
 	self.router.script(harnessToolsCall([3]string{fmt.Sprintf("call-%d", self.calls), self.tool.Name(), fmt.Sprintf(`{"to":%q}`, recipient)}),
 		harnessTextCall("Here."))
-	harnessPromptIdle(self.t, self.keeper, "Send it to "+recipient)
-	self.idle()
+	harnessPromptIdle(self.t, agent, "Send it to "+recipient)
+	self.idleOf(agent)
+}
+
+// The keeper launches an agent, which nobody has asked for anything yet.
+func (self *testActWorld) launch(name string) HarnessAgent {
+	self.t.Helper()
+	child, err := self.keeper.(*harnessAgent).harness.Launch(self.t.Context(), self.keeper.Id(), &HarnessLaunchSpec{Name: name, Model: harnessTestModel})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if err := self.approval.runs.Create(self.t.Context(), &RunFile{RunId: child.Run().Id(), Harness: HarnessRunHarnessName}); err != nil {
+		self.t.Fatal(err)
+	}
+	self.childRunIds = append(self.childRunIds, child.Run().Id())
+	return child
+}
+
+// The agent as it is after a restart.
+func (self *testActWorld) again(agent HarnessAgent) HarnessAgent {
+	self.t.Helper()
+	found, ok := self.keeper.(*harnessAgent).harness.agentOf(agent.Id())
+	if !ok {
+		self.t.Fatal("the agent is not open")
+	}
+	return found
 }
 
 // The process ends in the moment after its next act: from then on it writes nothing.
@@ -157,11 +193,13 @@ func (self *testActWorld) restart() {
 	}
 	self.t.Cleanup(restart.Close)
 	restart.reviewSettings = harnessTestSingleWorkerSettings
+	registered, _ := self.registry.List()
 	opened, err := restart.Reopen(self.t.Context())
-	if err != nil || len(opened) != 1 || opened[0].Run().Id() != runId {
-		self.t.Fatalf("the session did not go on: %d agents, %v", len(opened), err)
+	at := slices.IndexFunc(opened, func(agent HarnessAgent) bool { return agent.Run().Id() == runId })
+	if err != nil || len(opened) != len(registered) || at < 0 {
+		self.t.Fatalf("the session did not go on: %d agents of %d, %v", len(opened), len(registered), err)
 	}
-	self.keeper = opened[0]
+	self.keeper = opened[at]
 }
 
 func (self *testActWorld) sent() int {
@@ -209,7 +247,10 @@ func (self *testActWorld) wantAsked(evidence protocol.ApprovalEarlierEvidence, i
 		self.t.Fatalf("the person is asked at version %d, without a word of what may have been done", request.GetVersion())
 	}
 	earlier := approvalEarlierActOf(request)
-	began := self.marks(harnessActBegun)
+	began := append(self.marks(harnessActBegun), self.marks(harnessActChild)...)
+	for _, runId := range self.childRunIds {
+		began = append(began, self.marksOf(runId, harnessActBegun)...)
+	}
 	if earlier.Evidence != evidence || earlier.Same != isSame || earlier.SidecarId != self.approval.spend.laptop ||
 		!slices.ContainsFunc(began, func(at int64) bool { return at == request.GetEarlier().GetBeganMillis() }) {
 		self.t.Fatalf("the person is told %+v, want evidence %s, the same act %t; acts began at %v", earlier, evidence, isSame, began)
@@ -236,7 +277,12 @@ func (self *testActWorld) approve(request *StoredApprovalRequest) {
 // When each mark of state was written, in milliseconds.
 func (self *testActWorld) marks(state harnessActState) []int64 {
 	self.t.Helper()
-	nodes, _ := (&harnessTestRunReader{journal: self.journal}).Nodes(self.t.Context(), self.runId())
+	return self.marksOf(self.runId(), state)
+}
+
+func (self *testActWorld) marksOf(runId Id, state harnessActState) []int64 {
+	self.t.Helper()
+	nodes, _ := (&harnessTestRunReader{journal: self.journal}).Nodes(self.t.Context(), runId)
 	at := []int64{}
 	for _, node := range nodes {
 		mark := &harnessActMark{}
@@ -540,7 +586,7 @@ func TestHarnessOpenActsReadFromTheRecord(t *testing.T) {
 			t.Log(c.name)
 			acts := &harnessOpenActs{}
 			acts.restore(runId, c.nodes)
-			open := acts.of(SidecarActionMail, sha256)
+			open := harnessNearestAct(acts.all(), SidecarActionMail, sha256)
 			if c.want == 0 {
 				if open != nil {
 					t.Fatalf("open: %+v", open)
@@ -550,7 +596,7 @@ func TestHarnessOpenActsReadFromTheRecord(t *testing.T) {
 			if open == nil || open.evidence != c.want || open.id != c.act {
 				t.Fatalf("open: %+v, want evidence %s of %s", open, c.want, c.act)
 			}
-			if other := acts.of(SidecarActionDnsSet, sha256); (other != nil) != (c.act == Id{}) {
+			if other := harnessNearestAct(acts.all(), SidecarActionDnsSet, sha256); (other != nil) != (c.act == Id{}) {
 				t.Fatalf("an act of another kind: %+v", other)
 			}
 		}()

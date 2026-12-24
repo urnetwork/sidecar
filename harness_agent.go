@@ -279,6 +279,8 @@ type harnessAgent struct {
 	cacheMiss harnessCacheMissState
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
+	// the root agent of the chain, which keeps its place after a parent closed; the zero Id for a root agent (harness_act_mark.go)
+	rootId Id
 	step   *harnessStepReceipt
 	depth  int
 	// the tools the run's head declares that its set does not hold: a child's parent's, on a form whose tools lead the
@@ -613,6 +615,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 			agent.headExtra = append(agent.headExtra, name)
 		}
 	}
+	if start.parent != nil {
+		agent.rootId = start.parent.treeId()
+	}
 	if newPromptProgram {
 		agent.ordinaryPrompt = true
 		agent.promptProgram = &harnessPromptProgram{}
@@ -908,6 +913,9 @@ func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessP
 	}
 	if err := self.appendNode(ctx, node); err != nil {
 		return fmt.Errorf("the context did not journal, so nothing is sent: %w", err)
+	}
+	if message := entry.Message(); message != nil && self.run != nil {
+		self.run.openActs.recorded(message)
 	}
 	return nil
 }
@@ -1383,6 +1391,7 @@ func (self *harnessAgent) closeAgent() bool {
 	self.harness.viewClosed(self.id)
 	// a launched child's parent hears it exited (harness_launch.go)
 	self.harness.childClosed(self)
+	self.harness.actsClosed(self)
 	// a closed run is not reopened (harness_reopen.go)
 	if self.lease.open() {
 		self.harness.openRunClosed(self)

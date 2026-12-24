@@ -14,11 +14,17 @@
 // the session never gave it up, what it did after its last entry isn't known here at all, so a mark says that this device was away, and
 // every outward act of the new run goes to the person. That ends when the device is revoked, or when the person says so for the session.
 //
+// The runs of one session tree, an agent and the children it launched at any depth, may be asked for the same act one after the other. So
+// each act is held against the open acts of them all. A child's marks are in its own record, and before its first act the root run's
+// record names the child: whoever opens that run again without the child, or goes on with it on another device, takes the child's acts as
+// not known. Once a child closes, its open acts are the root run's.
+//
 // What the core can't know is what the other side did. An act may have been done though its answer was an error or never came, so an open
 // act is one that may have happened, never one that did.
 //
 // A mark holds the act's identity alone, never its text. Not covered: an act that needs no approval doesn't pass the gate and has no mark,
-// and neither has one of a run that an earlier version recorded.
+// and neither has one of a run that an earlier version recorded. A child in an enclave writes a record of its own there, which its root run
+// here doesn't name, and a child that acts for the first time after its root closed is in no record but its own.
 
 package sidecar
 
@@ -55,6 +61,8 @@ const (
 	harnessActSettled harnessActState = "settled"
 	// no act that is known: Device had the session last and never gave it up
 	harnessActAway harnessActState = "away"
+	// no act that is known: the run whose id Act is, a child's, did one or more, and has them in its own record
+	harnessActChild harnessActState = "child"
 )
 
 type harnessActMark struct {
@@ -78,8 +86,10 @@ type harnessActMark struct {
 
 // An act that may already have been done.
 type harnessOpenAct struct {
-	// the zero Id for a mark that doesn't read
+	// the zero Id for a mark that doesn't read, the child's run for what a child did
 	id Id
+	// what a child of the run did, which its own open acts say while the Harness has it
+	isChild bool
 	// 0 where it isn't known, as for a mark that doesn't read or a device that was away: it may be of any kind
 	kind   SidecarActionKind
 	sha256 []byte
@@ -110,6 +120,8 @@ func (self *harnessOpenAct) earlier(sha256 []byte) *ApprovalEarlierAct {
 type harnessOpenActs struct {
 	stateLock sync.Mutex
 	acts      []*harnessOpenAct
+	// begun in this process by a call whose result isn't in the record yet
+	unrecorded []*harnessOpenAct
 }
 
 // Reads the open acts back from the nodes of the run, in the order in which they were written.
@@ -176,6 +188,10 @@ func (self *harnessOpenActs) takeWithLock(mark *harnessActMark, at time.Time) {
 	case harnessActAway:
 		act.evidence, act.began = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY, time.Time{}
 		self.acts = append(self.acts, act)
+	case harnessActChild:
+		self.settleWithLock(mark.Act)
+		act.isChild, act.evidence = true, protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+		self.acts = append(self.acts, act)
 	case harnessActSettled:
 		self.settleWithLock(mark.Act)
 	default:
@@ -183,10 +199,17 @@ func (self *harnessOpenActs) takeWithLock(mark *harnessActMark, at time.Time) {
 	}
 }
 
-// Adds an act of this process that ended uncertain.
 func (self *harnessOpenActs) add(act *harnessOpenAct) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.acts = append(self.acts, act)
+}
+
+// Adds an act of this process that ended uncertain.
+func (self *harnessOpenActs) addUncertain(act *harnessOpenAct) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	act.evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN
 	self.acts = append(self.acts, act)
 }
 
@@ -196,31 +219,76 @@ func (self *harnessOpenActs) settle(id Id) {
 	self.settleWithLock(id)
 }
 
+func (self *harnessOpenActs) has(id Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.acts, func(act *harnessOpenAct) bool { return act.id == id })
+}
+
 func (self *harnessOpenActs) settleWithLock(id Id) {
 	self.acts = slices.DeleteFunc(self.acts, func(act *harnessOpenAct) bool { return act.id == id })
 }
 
-// The open act that an action of this kind and these bytes may repeat, nil for none: the newest with the same bytes, else the newest of the
-// same kind, since an agent that asks again words it anew. After those, one that isn't known: a mark that doesn't read, or whatever a
-// device did that was away.
-func (self *harnessOpenActs) of(kind SidecarActionKind, sha256 []byte) *harnessOpenAct {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	var found, unread, away *harnessOpenAct
-	for _, act := range slices.Backward(self.acts) {
-		switch {
-		case act.isAway():
-			away = cmp.Or(away, act)
-		case act.kind == 0:
-			unread = cmp.Or(unread, act)
-		case act.kind != kind:
-		case bytes.Equal(act.sha256, sha256):
-			return act
-		default:
-			found = cmp.Or(found, act)
+// How near the open act is to an action of this kind and these bytes, 0 for none that it may be: the same bytes come first, then the same
+// kind, since an agent that asks again words it anew. After those, one that isn't known: a mark that doesn't read or what a child did, and
+// last whatever a device did that was away.
+func (self *harnessOpenAct) nearness(kind SidecarActionKind, sha256 []byte) int {
+	switch {
+	case self.isAway():
+		return 1
+	case self.kind == 0:
+		return 2
+	case self.kind != kind:
+		return 0
+	case !bytes.Equal(self.sha256, sha256):
+		return 3
+	}
+	return 4
+}
+
+// Which of acts, oldest first, an action of this kind and these bytes may repeat: the newest of the nearest, nil for none.
+func harnessNearestAct(acts []*harnessOpenAct, kind SidecarActionKind, sha256 []byte) *harnessOpenAct {
+	var found *harnessOpenAct
+	nearest := 0
+	for _, act := range slices.Backward(acts) {
+		if near := act.nearness(kind, sha256); nearest < near {
+			found, nearest = act, near
 		}
 	}
-	return cmp.Or(found, unread, away)
+	return found
+}
+
+// An act begins that a call asked for.
+func (self *harnessOpenActs) begin(act *harnessOpenAct) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if act.call != "" {
+		self.unrecorded = append(self.unrecorded, act)
+	}
+}
+
+// message is in the record, and with it the results of its calls.
+func (self *harnessOpenActs) recorded(message *HarnessPiMessage) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.unrecorded) == 0 {
+		return
+	}
+	callIds := harnessResultsIn(message)
+	self.unrecorded = slices.DeleteFunc(self.unrecorded, func(act *harnessOpenAct) bool { return slices.Contains(callIds, act.call) })
+}
+
+// What is open once the run has ended here: also an act whose call was cut off before its result was written.
+func (self *harnessOpenActs) atClose() []*harnessOpenAct {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	acts := slices.Clone(self.acts)
+	for _, act := range self.unrecorded {
+		if !slices.Contains(acts, act) {
+			acts = append(acts, act)
+		}
+	}
+	return acts
 }
 
 // The devices that were away, each act by its id.
@@ -293,23 +361,139 @@ func (self *HarnessRun) actStep(action *SidecarAction, sha256 []byte, call *Harn
 // What may already have been done, as it stands before the action is presented.
 func (self *harnessActStep) look() *ApprovalEarlierAct {
 	for self.open == nil && self.agent != nil {
-		open := self.run.openActs.of(self.kind, self.sha256)
+		open, isOwn := self.agent.openActFor(self.kind, self.sha256)
 		if open == nil {
 			break
 		}
 		if self.run.isKnownByNow(open) {
-			self.run.openActs.settle(open.id)
+			// nothing is written, since the approvals say it again after a restart
+			for _, agent := range self.agent.sessionAgents() {
+				agent.run.openActs.settle(open.id)
+			}
 			continue
 		}
 		if open.isAway() && self.run.lease.isRevoked(open.deviceId) {
 			// what it did stays unknown, and it can do nothing more
-			self.close(context.Background(), &harnessActMark{Act: open.id, State: harnessActSettled})
-			self.run.openActs.settle(open.id)
+			self.settleOpen(context.Background(), open.id)
 			continue
+		}
+		if !isOwn {
+			// another run's approval, which this one can't retry under
+			other := *open
+			other.approvalId = Id{}
+			open = &other
 		}
 		self.open = open
 	}
 	return self.open.earlier(self.sha256)
+}
+
+// The agents of this one's session tree that the Harness has, itself among them.
+func (self *harnessAgent) sessionAgents() []*harnessAgent {
+	agents := []*harnessAgent{self}
+	self.harness.stateLock.Lock()
+	defer self.harness.stateLock.Unlock()
+	for _, agent := range self.harness.agents {
+		if agent != self && agent.run != nil && agent.treeId() == self.treeId() {
+			agents = append(agents, agent)
+		}
+	}
+	return agents
+}
+
+// The root agent of this one's session tree.
+func (self *harnessAgent) treeId() Id {
+	return cmp.Or(self.rootId, self.id)
+}
+
+// The open act of any run of the session tree that an action of this kind and these bytes may repeat, nil for none, and whether it is this
+// run's own.
+func (self *harnessAgent) openActFor(kind SidecarActionKind, sha256 []byte) (open *harnessOpenAct, isOwn bool) {
+	agents := self.sessionAgents()
+	for _, agent := range agents {
+		acts := slices.DeleteFunc(agent.run.openActs.all(), func(act *harnessOpenAct) bool {
+			// a child that is here says itself what it did
+			return act.isChild && slices.ContainsFunc(agents, func(child *harnessAgent) bool { return child.run.runId == act.id })
+		})
+		act := harnessNearestAct(acts, kind, sha256)
+		if act == nil {
+			continue
+		}
+		if open != nil {
+			near, nearest := act.nearness(kind, sha256), open.nearness(kind, sha256)
+			if near < nearest || near == nearest && !open.began.Before(act.began) {
+				continue
+			}
+		}
+		open, isOwn = act, agent == self
+	}
+	return open, isOwn
+}
+
+// The open act id asks nobody any more, in whichever runs of the session tree have it.
+func (self *harnessActStep) settleOpen(ctx context.Context, id Id) {
+	for _, agent := range self.agent.sessionAgents() {
+		if agent.run.openActs.has(id) {
+			step := &harnessActStep{run: agent.run, agent: agent}
+			step.close(ctx, &harnessActMark{Act: id, State: harnessActSettled})
+			agent.run.openActs.settle(id)
+		}
+	}
+}
+
+// The agent whose run's record names this child's acts, nil for a root agent and once it is closed: then no run here can repeat them.
+func (self *harnessAgent) openRoot() *harnessAgent {
+	if self.rootId == (Id{}) {
+		return nil
+	}
+	root, ok := self.harness.agentOf(self.rootId)
+	if !ok || root.run == nil || root.isClosed() {
+		return nil
+	}
+	return root
+}
+
+// Names this child in the root run's record before its first act.
+func (self *harnessAgent) nameToRoot(ctx context.Context) error {
+	root := self.openRoot()
+	if root == nil || root.run.openActs.has(self.run.runId) {
+		return nil
+	}
+	step := &harnessActStep{run: root.run, agent: root}
+	at, err := step.write(ctx, &harnessActMark{Act: self.run.runId, State: harnessActChild})
+	if err != nil {
+		if root.isClosed() {
+			return nil
+		}
+		return err
+	}
+	root.run.openActs.add(&harnessOpenAct{id: self.run.runId, isChild: true, began: at,
+		evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT})
+	return nil
+}
+
+// A child has closed. Its open acts are the root run's from here on, those among them whose calls it was closed in, and the root's record
+// then has no need to name it. A Harness that closes says nothing, since its runs open again as they were.
+func (self *Harness) actsClosed(child *harnessAgent) {
+	isClosing := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.closed
+	}()
+	root := child.openRoot()
+	if isClosing || root == nil {
+		return
+	}
+	ctx := context.WithoutCancel(root.lifeCtx)
+	if err := root.carryActs(ctx, child.run.openActs.atClose()); err != nil {
+		self.log.Warningf("[harness]a closed child's open acts could not be written: %v", err)
+		return
+	}
+	if root.run.openActs.has(child.run.runId) {
+		step := &harnessActStep{run: root.run, agent: root}
+		step.close(ctx, &harnessActMark{Act: child.run.runId, State: harnessActSettled})
+		root.run.openActs.settle(child.run.runId)
+	}
 }
 
 // Whether the approvals have found out since how an act of uncertain outcome ended, as they do for one that they can look up.
@@ -327,6 +511,10 @@ func (self *harnessActStep) begin(ctx context.Context, approvalId Id) bool {
 	if self.agent == nil {
 		return true
 	}
+	if err := self.agent.nameToRoot(ctx); err != nil {
+		self.run.harness.log.Warningf("[harness]an act was not begun, since its session's record could not name the child: %v", err)
+		return false
+	}
 	mark := &harnessActMark{Act: NewId(), State: harnessActBegun, Kind: uint32(self.kind), Sha256: self.sha256, Call: self.call}
 	// one answer of the person is about one act, and what a device that was away did may be any number of them
 	settles := self.open != nil && !self.open.isAway()
@@ -342,9 +530,12 @@ func (self *harnessActStep) begin(ctx context.Context, approvalId Id) bool {
 		self.run.harness.log.Warningf("[harness]an act was not begun, since its mark could not be written: %v", err)
 		return false
 	}
-	begun.began = at
+	begun.began, begun.evidence = at, protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	self.run.openActs.begin(begun)
 	if settles {
+		// the mark says so for this run
 		self.run.openActs.settle(self.open.id)
+		self.settleOpen(ctx, self.open.id)
 	}
 	self.begun = begun
 	return true
@@ -356,16 +547,14 @@ func (self *harnessActStep) end(ctx context.Context, outcome *SidecarOutcome) {
 	if self.begun == nil {
 		if isFinal && self.open != nil && self.open.approvalId != (Id{}) && bytes.Equal(self.open.sha256, self.sha256) {
 			// a retry under the act's own approval, which answered with how it ended
-			self.close(ctx, &harnessActMark{Act: self.open.id, State: harnessActSettled})
-			self.run.openActs.settle(self.open.id)
+			self.settleOpen(ctx, self.open.id)
 		}
 		return
 	}
 	if isFinal {
 		return
 	}
-	self.begun.evidence = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN
-	self.run.openActs.add(self.begun)
+	self.run.openActs.addUncertain(self.begun)
 	self.close(ctx, &harnessActMark{Act: self.begun.id, State: harnessActUncertain})
 }
 
@@ -374,7 +563,7 @@ func (self *harnessAgent) carryActs(ctx context.Context, acts []*harnessOpenAct)
 	step := &harnessActStep{run: self.run, agent: self}
 	for _, act := range acts {
 		// its call is another run's, whose result never comes here, and its approval another run's too
-		carried := &harnessOpenAct{id: act.id, kind: act.kind, sha256: act.sha256, deviceId: act.deviceId, began: act.began, evidence: act.evidence}
+		carried := &harnessOpenAct{id: act.id, isChild: act.isChild, kind: act.kind, sha256: act.sha256, deviceId: act.deviceId, began: act.began, evidence: act.evidence}
 		if carried.id == (Id{}) {
 			// a mark that doesn't read
 			carried.id = NewId()
@@ -383,6 +572,8 @@ func (self *harnessAgent) carryActs(ctx context.Context, acts []*harnessOpenAct)
 		switch {
 		case act.isAway():
 			mark.State = harnessActAway
+		case act.isChild:
+			mark.State = harnessActChild
 		case act.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN:
 			mark.State = harnessActUncertain
 		}
@@ -433,12 +624,14 @@ func (self *Harness) StopAskingAwayActs(ctx context.Context, agentId Id) error {
 	if !ok {
 		return ErrHarnessAgentUnknown
 	}
-	step := &harnessActStep{run: agent.run, agent: agent}
-	for _, act := range agent.run.openActs.awayActs() {
-		if _, err := step.write(ctx, &harnessActMark{Act: act.id, State: harnessActSettled}); err != nil {
-			return err
+	for _, agent := range agent.sessionAgents() {
+		step := &harnessActStep{run: agent.run, agent: agent}
+		for _, act := range agent.run.openActs.awayActs() {
+			if _, err := step.write(ctx, &harnessActMark{Act: act.id, State: harnessActSettled}); err != nil {
+				return err
+			}
+			agent.run.openActs.settle(act.id)
 		}
-		agent.run.openActs.settle(act.id)
 	}
 	return nil
 }

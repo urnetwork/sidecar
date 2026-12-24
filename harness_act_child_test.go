@@ -1,0 +1,158 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// An act that a child agent did is asked about in the whole session: by the agent that launched it, and by the next child (DESIGN-COMPUTE
+// §7.10, §24.7; harness_act_mark.go).
+
+package sidecar
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+const (
+	testActNoResult  = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	testActUncertain = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN
+	testActAway      = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY
+)
+
+// The person lets the mail go that waits, and the session is asked about it no more, after another restart too.
+func (self *testActWorld) wantSettledBy(request *StoredApprovalRequest, agent HarnessAgent) {
+	self.t.Helper()
+	sent, filed := self.sent(), len(self.requests())
+	self.router.script(harnessTextCall("It went out."))
+	self.approve(request)
+	evsTestAwait(self.t, "the approved mail goes out", func() bool { return self.sent() == sent+1 })
+	self.idleOf(agent)
+	self.restart()
+	self.ask("carol@example.test")
+	self.wantSent(sent+2, "after the person decided")
+	if count := len(self.requests()); count != filed {
+		self.t.Fatalf("%d requests in all, want %d", count, filed)
+	}
+}
+
+// The process ends between a child's act and its record. After the restart the agent that launched the child, or a new child, is asked for
+// the same act under a standing grant.
+func TestHarnessRestartDoesNoActOfAChildTwiceUnasked(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// the child's run isn't opened again, so nothing here says what its act was
+		isLost bool
+		// a new child is asked for the act, and not the root agent
+		byChild bool
+	}{
+		{name: "the root agent"},
+		{name: "a new child", byChild: true},
+		{name: "the root agent, without the child", isLost: true},
+		{name: "a new child, without the first", isLost: true, byChild: true},
+	} {
+		func() {
+			t.Log(c.name)
+			world := newTestActWorld(t)
+			child := world.launch("helper")
+			world.dieAfterAct()
+			world.askOf(child, testActTo)
+			world.wantSent(1, "before the restart")
+			if named, began := world.marks(harnessActChild), world.marksOf(child.Run().Id(), harnessActBegun); len(named) != 1 || len(began) != 1 {
+				t.Fatalf("%d marks name the child, and it has %d of its own, want 1 and 1", len(named), len(began))
+			}
+			if c.isLost {
+				if err := world.registry.Remove(child.Run().Id()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			world.clock.Advance(1)
+			world.restart()
+			agent := world.keeper
+			if c.byChild {
+				agent = world.launch("second helper")
+			}
+			world.askOf(agent, testActTo)
+			world.wantSent(1, "nobody has decided")
+			world.wantSettledBy(world.wantAsked(testActNoResult, !c.isLost), agent)
+		}()
+	}
+}
+
+// A child whose act has its result in the record holds nothing up, while it is open, after a restart and once it is closed.
+func TestHarnessChildsRecordedActHoldsNothingUp(t *testing.T) {
+	world := newTestActWorld(t)
+	child := world.launch("helper")
+	world.askOf(child, testActTo)
+	world.ask(testActTo)
+	world.wantSent(2, "the child is open")
+	world.restart()
+	world.ask(testActTo)
+	world.wantSent(3, "both are open again")
+	world.again(child).Close()
+	world.ask(testActTo)
+	world.wantSent(4, "the child is closed")
+	world.restart()
+	world.ask(testActTo)
+	world.wantSent(5, "the root agent alone is open again")
+	world.wantNobodyAsked("nothing was open")
+}
+
+// A child closes after an act that nobody knows the end of. The act stays open in the session, after a restart too.
+func TestHarnessClosedChildLeavesItsOpenActs(t *testing.T) {
+	for _, isRestart := range []bool{false, true} {
+		func() {
+			t.Logf("restart %t", isRestart)
+			world := newTestActWorld(t)
+			child := world.launch("helper")
+			world.approval.effect.setAnswer(errors.New("the connection broke"))
+			world.askOf(child, testActTo)
+			world.approval.effect.setAnswer(nil)
+			child.Close()
+			if isRestart {
+				world.restart()
+			}
+			sent := world.sent()
+			world.ask(testActTo)
+			world.wantSent(sent, "nobody has decided")
+			world.wantSettledBy(world.wantAsked(testActUncertain, true), world.keeper)
+		}()
+	}
+}
+
+// The question about a device that was away is asked for a child's act too, until the person says that they don't want it any more.
+func TestHarnessChildAsksAboutAnAwayDevice(t *testing.T) {
+	world := newTestActWorld(t)
+	keeper := world.keeper.(*harnessAgent)
+	if err := keeper.carryActs(t.Context(), []*harnessOpenAct{{id: NewId(), deviceId: world.approval.spend.phone, evidence: testActAway}}); err != nil {
+		t.Fatal(err)
+	}
+	child := world.launch("helper")
+	world.askOf(child, testActTo)
+	world.wantSent(0, "nobody has decided")
+	requests := world.requests()
+	if len(requests) != 1 || approvalEarlierActOf(requests[0].Request).Evidence != testActAway {
+		t.Fatalf("%d requests, want one that names the device", len(requests))
+	}
+	if err := keeper.harness.StopAskingAwayActs(t.Context(), child.Id()); err != nil {
+		t.Fatal(err)
+	}
+	world.askOf(child, "bob@example.test")
+	world.wantSent(1, "after the person was asked for the last time")
+}
+
+// An act whose call was cut off before its result was written is open once its run has ended here.
+func TestHarnessOpenActsOfARunThatEnds(t *testing.T) {
+	acts := &harnessOpenActs{}
+	cutOff := &harnessOpenAct{id: NewId(), kind: SidecarActionMail, call: "cut off", evidence: testActNoResult}
+	done := &harnessOpenAct{id: NewId(), kind: SidecarActionMail, call: "done", evidence: testActNoResult}
+	unknown := &harnessOpenAct{id: NewId(), kind: SidecarActionMail, call: "unknown", evidence: testActNoResult}
+	for _, act := range []*harnessOpenAct{cutOff, done, unknown} {
+		acts.begin(act)
+	}
+	acts.addUncertain(unknown)
+	for _, callId := range []string{"done", "another"} {
+		acts.recorded(NewHarnessPiToolResultMessage(callId, "send_mail", nil, nil, false, 1))
+	}
+	if open := acts.atClose(); len(open) != 2 || open[0] != unknown || open[1] != cutOff || unknown.evidence != testActUncertain {
+		t.Fatalf("%d acts are open: %+v", len(open), open)
+	}
+}

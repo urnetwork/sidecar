@@ -309,3 +309,34 @@ func TestSessionAsksAboutASilentDeviceUntilToldNotTo(t *testing.T) {
 		t.Fatalf("%d acts, %d requests after the person was asked for the last time", act.done(), len(tablet.gate.Requests()))
 	}
 }
+
+// The laptop's agent had a child that acted, and gave the session up with its whole run in the record. Nothing on the phone says how far the
+// child came, so the phone's agent does nothing of the kind before the person has decided.
+func TestSessionTakenOverAsksAboutAChildsActs(t *testing.T) {
+	const noResult = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	world := newTestRecordWorld(t)
+	act := &testSessionAct{}
+	laptop, phone := newTestSessionActHost(t, world, act), newTestSessionActHost(t, world, act)
+	agent, err := laptop.harness.NewAgent(t.Context(), &sidecar.HarnessAgentSpec{Model: testSessionContinueModel, Instructions: "Plan the launch."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop.prompt(agent, "Hello.")
+	child, err := laptop.harness.Launch(t.Context(), agent.Id(), &sidecar.HarnessLaunchSpec{Name: "helper", Model: testSessionContinueModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop.ask(child, "Make the alias ada.")
+	if act.done() != 1 {
+		t.Fatalf("the child did %d acts", act.done())
+	}
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	taken := phone.take(agent.Run().Id(), sidecar.Id{})
+	phone.ask(taken, "Is it done?")
+	if act.done() != 1 {
+		t.Fatalf("%d acts, and nobody was asked", act.done())
+	}
+	phone.wantAsked(laptop.device.sidecarId, noResult, false)
+}
