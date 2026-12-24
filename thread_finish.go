@@ -71,6 +71,16 @@ type threadWorkDecision struct {
 
 // What a sheet says where no session can take the work up: what to open, and on which device (§36.12).
 func (self *threadWorkHost) noSession(v *ThreadVersion) string {
+	return fmt.Sprintf("Open Claude Code or another harness with sidecar on %s to finish this", self.holderName(v))
+}
+
+// What a sheet says where the repository's session is open and at another Finish: opening one more would not help.
+func (self *threadWorkHost) sessionBusy(v *ThreadVersion) string {
+	return fmt.Sprintf("The harness on %s is still finishing other work in this repository", self.holderName(v))
+}
+
+// The name of the device that holds the thread's work, as a sheet says it.
+func (self *threadWorkHost) holderName(v *ThreadVersion) string {
 	device := ""
 	if holder := threadHolder(v); holder != (Id{}) && self.drops != nil && self.drops.name != nil {
 		device = HarnessSanitizeLine(self.drops.name(holder))
@@ -78,7 +88,7 @@ func (self *threadWorkHost) noSession(v *ThreadVersion) string {
 	if device == "" {
 		device = "the device holding " + v.Thread.Where.Repository
 	}
-	return fmt.Sprintf("Open Claude Code or another harness with sidecar on %s to finish this", device)
+	return device
 }
 
 // The container that holds v's work, nil for a folder of a device and for a workspace, which EVS holds.
@@ -205,6 +215,10 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		}
 		if errors.Is(err, ErrThreadNoSession) {
 			d.preview.Blocked = host.noSession(v)
+			return nil
+		}
+		if errors.Is(err, ErrThreadSessionBusy) {
+			d.preview.Blocked = host.sessionBusy(v)
 			return nil
 		}
 		if err != nil {

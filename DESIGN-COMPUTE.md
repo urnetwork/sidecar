@@ -14782,6 +14782,9 @@ work      a run with the thread as its task: check, commit, merge by the reposit
           where the open one is busy; with no session open there, the row says "Open Claude Code or another
           harness with sidecar on dana-laptop to finish this", and the thread stays open, nothing waiting on
           it
+          while a Finish of the same repository still holds that session, the sheet waits for it, up to 5
+          seconds, and then says "The harness on dana-laptop is still finishing other work in this
+          repository": a session is open, so opening one is not what helps
 practice  learned from the repository's history and kept for the repository in the person's vault: merge
           commits on the default branch mean `merge --no-ff`, merged pull requests mean a pull request; with
           neither, Finish opens a pull request where the person's connection to the host takes one (§25), and

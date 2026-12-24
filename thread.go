@@ -439,6 +439,9 @@ type ThreadSettings struct {
 	FolderStable time.Duration
 	// How long an attached session idles before its folder is scanned: an hour (§36.8's sessions).
 	SessionIdle time.Duration
+	// How long a Finish's sheet waits for the run that holds the repository's session to give it back, before the sheet
+	// says that the session is still at other work: 5 seconds.
+	SessionReleaseWait time.Duration
 	// Bound on pending session notifications while the scanner is busy reading a repository.
 	SessionQueueCount int
 	// The prose check's openings, lowercased: a sentence of the last paragraph put to the person, ending with a
@@ -503,6 +506,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		FolderInterval:      15 * time.Minute,
 		FolderStable:        time.Hour,
 		SessionIdle:         time.Hour,
+		SessionReleaseWait:  5 * time.Second,
 		FolderRetry:         time.Minute,
 		SessionQueueCount:   128,
 		ProseOpenings: []string{

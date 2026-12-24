@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Only the isolated temporary repository is reachable. No model, shell,
@@ -821,5 +822,76 @@ func checkThreadAttachedOrderedBatch(t *testing.T, name string) {
 	started := driver.starts
 	if h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed) == nil || started != driver.starts || *approvals != 1 {
 		t.Fatal("batch replay")
+	}
+}
+
+// A sheet opened for other work of the repository while a Finish still holds its session: the first row closed on its
+// evidence, and its run checks the merge once more. The sheet waits for the session, and where the run keeps it, it says
+// so and not that the person should open a harness, since one is open.
+func TestThreadAttachedPreviewWhileFinishing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	h, store, first, driver, _ := newThreadAttachedCheckout(t, "folder")
+	clock := newHarnessTestClock()
+	runner := h.threads.work.runner.(*threadAttachedRunner)
+	runner.clock = clock
+	repo := driver.git
+	if _, err := repo.Switch(ctx, "follow", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	threadTestWrite(t, driver.repo, "next", "different\n")
+	if err := repo.Add(ctx, &GitAddArgs{Paths: []string{"next"}}); err != nil {
+		t.Fatal(err)
+	}
+	follow, err := repo.Commit(ctx, &GitCommitArgs{Messages: []string{"change"}, Committer: driver.identity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Switch(ctx, "work", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	second := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "follow", Source: first.Thread.Source,
+		Where: ThreadWhere{Repository: driver.repo, Branch: "follow", Oid: &follow.Oid}})
+	type sheet struct {
+		preview *ThreadPreview
+		err     error
+	}
+	open := func() <-chan sheet {
+		opened := make(chan sheet, 1)
+		go func() {
+			preview, err := h.PreviewThread(ctx, &ThreadChoice{Verb: ThreadFinish, Practice: ThreadFinishMerge, Id: threadReviewId(second.Thread.Id)})
+			opened <- sheet{preview: preview, err: err}
+		}()
+		return opened
+	}
+	var kept sheet
+	var waiting <-chan sheet
+	driver.afterFirst = func() error {
+		if closed, err := store.Get(ctx, first.Thread.Id); err != nil || closed.Thread.State != ThreadStateFinished {
+			return errors.Join(errors.New("the row is not closed before the last check"), err)
+		}
+		opened := open()
+		if err := clock.AwaitTimers(ctx, 1); err != nil {
+			return err
+		}
+		clock.Advance(runner.settings.SessionReleaseWait)
+		kept = <-opened
+		waiting = open()
+		return clock.AwaitTimers(ctx, 1)
+	}
+	choice := &ThreadChoice{Verb: ThreadFinish, Practice: ThreadFinishMerge, Id: threadReviewId(first.Thread.Id)}
+	preview, err := h.PreviewThread(ctx, choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if want := "The harness on the device holding " + driver.repo + " is still finishing other work in this repository"; kept.err != nil ||
+		kept.preview.Blocked != want || kept.preview.Digest != "" {
+		t.Fatalf("a sheet of a session that stays at other work: %+v, %v", kept.preview, kept.err)
+	}
+	if freed := <-waiting; freed.err != nil || freed.preview.Blocked != "" || freed.preview.Plan == nil || len(freed.preview.Plan.Items) != 1 {
+		t.Fatalf("a sheet that waited for the session: %+v, %v", freed.preview, freed.err)
 	}
 }

@@ -57,6 +57,8 @@ type attachedFinishReservation struct {
 	proof                     attachedFinishProof
 	begun, closed             bool
 	stop                      func() bool
+	// closes as the reservation does
+	ended chan struct{}
 }
 
 // Select a single verified checkout observer for this daemon's lifetime.
@@ -136,6 +138,17 @@ func (self *AttachedHarnessHost) finishBinding(ctx context.Context, target attac
 	return nil, empty, errAttachedStale
 }
 
+// The refusal of a session that is open and at another Finish of its repository. ended closes when that run has given the
+// session back.
+type attachedFinishBusy struct {
+	ended <-chan struct{}
+}
+
+// See error.
+func (self *attachedFinishBusy) Error() string {
+	return "finishing"
+}
+
 // The observer owns any stable reservation across repeated previews.
 // Reject an unverified fresh fallback or a redirected repository.
 func (self *AttachedHarnessHost) reserveFinish(ctx context.Context, target attachedFinishTarget) (*attachedFinishReservation, error) {
@@ -147,7 +160,7 @@ func (self *AttachedHarnessHost) reserveFinish(ctx context.Context, target attac
 	}
 	for _, run := range self.finishing {
 		if run.proof.Source.Session == source.Session || run.proof.Session == source.Session {
-			return nil, errAttachedStale
+			return nil, &attachedFinishBusy{ended: run.ended}
 		}
 	}
 	proof, err := self.finishObserver.inspect(ctx, target, source)
@@ -162,7 +175,7 @@ func (self *AttachedHarnessHost) reserveFinish(ctx context.Context, target attac
 	for _, active := range self.finishing {
 		if active.proof.Session == proof.Session {
 			self.releaseFinish(*proof)
-			return nil, errAttachedStale
+			return nil, &attachedFinishBusy{ended: active.ended}
 		}
 	}
 	if proof.Target != target || proof.Source != source || proof.Run == (Id{}) || proof.Directory != source.Directory || proof.Where == "" ||
@@ -171,7 +184,7 @@ func (self *AttachedHarnessHost) reserveFinish(ctx context.Context, target attac
 		return nil, errAttachedStale
 	}
 	reservation := &attachedFinishReservation{Run: proof.Run, Device: source.Device, Session: proof.Session, Directory: proof.Directory, Where: proof.Where,
-		host: self, relay: relay, proof: *proof}
+		host: self, relay: relay, proof: *proof, ended: make(chan struct{})}
 	self.inspections[reservation] = struct{}{}
 	return reservation, nil
 }
@@ -280,6 +293,7 @@ func (self *attachedFinishReservation) closeWithLock() {
 		if self.host.finishing[self.proof.Run] == self {
 			delete(self.host.finishing, self.proof.Run)
 		}
+		close(self.ended)
 		self.host.releaseFinish(self.proof)
 		if self.claim != nil {
 			self.claim.lease.release()
