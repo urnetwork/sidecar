@@ -1177,6 +1177,54 @@ func TestStorageMigrateClashCrossLogRequiresVerifiedRelease(t *testing.T) {
 	}
 }
 
+// Another device makes the network's mailcfg after the detection found none: the log refuses the mover's, which is then
+// asked as the meeting that it is, and any other refusal stays one to retry or skip.
+func TestStorageMigrateClashOfASingletonMadeMeanwhile(t *testing.T) {
+	test := newStorageClashTest(t)
+	mailcfg := test.sourceRepo("mailcfg", protocol.RepoKind_REPO_KIND_MAILCFG, "", 10)
+	notes := test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "", 10)
+	made := test.heldRepo("mailcfg", protocol.RepoKind_REPO_KIND_MAILCFG, "")
+	storageClashTestInboxRows(test)
+	for _, repo := range slices.Concat(test.repos, test.held) {
+		repo.Kind = protocol.RepoKind_REPO_KIND_UNSPECIFIED
+	}
+	test.merges = NewStorageMergeRegistry()
+	test.merges.Register(protocol.RepoKind_REPO_KIND_MAILCFG, func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+		return &StorageMergeResult{Written: 1}, nil
+	})
+	held := []*SidecarMigrationRepo{}
+	migration := &SidecarMigration{MigrationId: test.migrationId, Repos: test.repos, Source: StorageStoreRef{Mode: StorageModeIsland},
+		Destination: &StorageStoreRef{Mode: StorageModeNetwork}}
+	run := &storageMigrationRun{engine: test.engine(), migration: migration, source: test.sourceClient, destination: test.destinationClient,
+		keys: &StorageMigrateKeys{},
+		mergeAccess: &StorageMigrationMergeAccess{
+			Repos:      func(ctx context.Context) ([]*SidecarMigrationRepo, error) { return held, nil },
+			Readmit:    func(ctx context.Context) ([]*StorageMigrateReadmit, error) { return nil, nil },
+			CreateRepo: func(ctx context.Context, migrationId Id, repoId Id) error { return ErrConfigRefused },
+		}}
+	if err := run.detect(t.Context()); err != nil || len(migration.Clashes) != 0 {
+		t.Fatalf("the detection: %+v, %v", migration.Clashes, err)
+	}
+	var raised *storageMigrateClashError
+	if err := run.place(t.Context(), mailcfg); !errors.As(err, &raised) || raised.reason != SidecarMigrationClashRefused {
+		t.Fatalf("a refusal with no other mailcfg in the log: %v", err)
+	}
+
+	held = test.held
+	if err := run.place(t.Context(), notes); !errors.As(err, &raised) || len(migration.Clashes) != 0 {
+		t.Fatalf("a refused repo the network may hold many of: %+v, %v", migration.Clashes, err)
+	}
+	var asked *storageMigrateReopenError
+	if err := run.place(t.Context(), mailcfg); !errors.As(err, &asked) {
+		t.Fatalf("a refusal with another mailcfg in the log: %v", err)
+	}
+	clash := storageClashTestClashOf(t, migration, mailcfg)
+	if clash.Reason != SidecarMigrationClashSingleton || *clash.WithRepoId != made.RepoId || clash.Order != 1 || !clash.Open() ||
+		!slices.Equal(clash.Choices, []SidecarMigrationResolution{SidecarMigrationMerge, SidecarMigrationSkip}) || !migration.openClash() {
+		t.Fatalf("the clash: %+v", clash)
+	}
+}
+
 // Two logs name a member's mailbox, its addresses and its vault each their own: each pair meets as one clash, whose
 // kinds are read from the logs' own rows. The mail and the addresses may merge, the vault where the migration's stores
 // bind its merge and only there, and nothing of the source goes before the destination's log and repo answer with what
