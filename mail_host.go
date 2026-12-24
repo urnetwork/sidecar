@@ -63,6 +63,12 @@ func (self MailHostProfile) ForegroundOnly() bool {
 	return self == MailHostProfileAndroid || self == MailHostProfileIos || self == MailHostProfilePage
 }
 
+// Whether the idle lock ends the host's receiver, as it does a phone's: senders try again later, and the next unlock
+// starts it. A page that receives keeps its keys for as long as it is open, and one that doesn't receive locks as ever.
+func (self MailHostProfile) YieldsToIdleLock() bool {
+	return self == MailHostProfileAndroid || self == MailHostProfileIos
+}
+
 var (
 	// An app host receives only while it is open and is never a mail indexer (owner decision 197): designate an
 	// always-on device, a desktop ur daemon, a NAS or VPS.

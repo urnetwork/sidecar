@@ -370,7 +370,8 @@ func (self *MailClient) Close() {
 }
 
 // Whether mail is on, which keeps a daemon from idling out (§5.8) and its keychain open. A phone's locks all the same:
-// receiving pauses, senders try again later, and the next unlock starts it.
+// receiving pauses, senders try again later, and the next unlock starts it. In a page the listen alone holds the lock off
+// (MailHostProfile.YieldsToIdleLock), since mail may be on for a device elsewhere.
 func (self *MailClient) Active() bool {
 	return !self.Profile().ForegroundOnly() && self.Enabled()
 }
@@ -1031,7 +1032,7 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 	}
 	args := &mailReceiverFactoryArgs{
 		recordsWake:      run.recordsWake,
-		YieldsToIdleLock: self.Profile().ForegroundOnly(),
+		YieldsToIdleLock: self.Profile().YieldsToIdleLock(),
 		Evs:              binding.Evs,
 		Config:           config,
 		Api:              binding.Api,
