@@ -224,7 +224,7 @@ func TestAnsweredRequestTakesNoSecondDecision(t *testing.T) {
 	if item := world.item(approvalId); !item.AnswerUnsent || len(item.Decisions) != 0 {
 		t.Errorf("a request answered here: %+v", item)
 	}
-	if err := world.approver.Decide(t.Context(), approvalId, &SidecarRequestDecision{Decision: SidecarDecisionDeny}); !errors.Is(err, ErrSidecarApprovalAnswered) || world.decisionCount() != 0 {
+	if err := world.approver.Decide(t.Context(), approvalId, &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalAnswered) || world.decisionCount() != 0 {
 		t.Errorf("a second decision: %v, %d filed", err, world.decisionCount())
 	}
 }
