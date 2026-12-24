@@ -7757,6 +7757,6 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1202. **Does the export of a mailbox go on past deleted history that may have held a saved login?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: No, the export stops and says why. An export leaves saved logins out, also one that was moved out of `vault/`, which it recognizes by what its older versions say. Where that history was deleted, evs no longer serves what a small file held, so a moved login could no longer be recognized and would be written into the export.
-    - It stops at such a version under `vault/`, and at any path once the export has met a login. One that comes before any login leaves its stub, as in any other repo. Nothing raises a tamper alarm.
-    - What it costs: a person whose mailbox has such history gets no plain git export of it. The store's own export, a replica and a backup are untouched.
+    - It stops before it writes anything, wherever such a version comes from the first push that wrote under `vault/` or from a later one. One older than any login leaves its stub, as in any other repo. Nothing raises a tamper alarm.
+    - What it costs: a person whose mailbox has such history gets no plain git export of it. Burner, the exports of other repos and `ur storage export` go on.
     - In the core, not joined yet (2026-12-24).
