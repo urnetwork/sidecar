@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The member's harness config store (CACL-M11-01) on a vault and an authority of the test's own: the file's bytes kept
 // through a change, the defaults where nothing reads, the gap where the file does not, the cap, the person's act
