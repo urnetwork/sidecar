@@ -86,6 +86,8 @@ type testMailReceivingWorld struct {
 	// what the component works on, over the gate's policy, and what the mail world bound
 	binding *MailBinding
 	own     *MailBinding
+	// what takes a sender's stream, nil for the receivers' own, which closes it
+	serve func(ctx context.Context, stream *MailReceiverStream)
 }
 
 func newTestMailReceivingWorld(t *testing.T) *testMailReceivingWorld {
@@ -98,6 +100,9 @@ func newTestMailReceivingWorld(t *testing.T) *testMailReceivingWorld {
 			return receivers.newReceiver(func(receiverArgs *MailReceiverArgs) {
 				receiverArgs.Listen = gate.receiverListen(receivers.listener)
 				receiverArgs.Asks, receiverArgs.Settings = args.Asks, args.Settings.Receiver
+				if world.serve != nil {
+					receiverArgs.Serve = world.serve
+				}
 			}), nil, nil
 		},
 	}
