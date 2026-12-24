@@ -71,7 +71,8 @@ type RowReport struct {
 	Replays []*Result
 	// Every run that failed.
 	Failures []*Result
-	// What kept a rule from running, which fails the case as a failure does.
+	// What kept a rule from running, or ended a child process that had answered its runs, as a data race does: each fails
+	// the case as a failure does.
 	Errors []error
 	// What each rule's runs cost.
 	Costs RuleCosts
@@ -395,7 +396,9 @@ func (self *RowReport) checkRules(ctx context.Context, subject *ruleSubject, set
 func (self *RowReport) runAll(ctx context.Context, subject *ruleSubject, child *ruleChildName, twin Builder, runs []*ruleRun, settings *RuleSettings) []*ruleOutcome {
 	outcomes := make([]*ruleOutcome, len(runs))
 	if count := ruleChildCount(settings, child); 1 < count && 1 < len(runs) {
-		outcomes, self.Costs.ChildProcesses = runInChildren(ctx, child, subject.id, runs, count, settings.Processes)
+		var endErrs []error
+		outcomes, self.Costs.ChildProcesses, endErrs = runInChildren(ctx, child, subject.id, runs, count, settings.Processes)
+		self.Errors = append(self.Errors, endErrs...)
 	}
 	twinOf := func() (Builder, error) {
 		if twin == nil {
