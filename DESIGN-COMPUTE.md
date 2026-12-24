@@ -23092,10 +23092,11 @@ So a real gain of 20% is nearly always found, and a true loss of 10 points nearl
 | Local model | free. The limit is a number of runs, and the comparison counts time as the cost |
 
 - **Each paid run is one file in the tuning's ledger** on that computer, sealed as the rest of ur's store is: task, settings, round, result, cost. It is written before the run's first call and at each call, with what the call can cost and then what it did. Its place is the tuning, the settings, the task and the round.
-- **Stop and go on.** Stop ends the running tasks and keeps the ledger. Go on reads it and plays only what is missing, so nothing is paid for twice. A run cut off in the middle is played again; what it cost still counts against the limit. When `ur` ends or the computer restarts, the tuning is paused and says so, and what its open calls could have cost counts as spent.
+- **Stop and go on.** Stop ends the running tasks and keeps the ledger. Go on reads it and plays only what is missing, so a finished run is never paid for twice. What a run cost counts against the limit, also when it was cut off. When `ur` ends or the computer restarts, the tuning is paused and says so, and what its open calls could have cost counts as spent.
+- **A run that was cut off** is played again by itself on a plan and with a free model. On the compute balance and on the person's own key it isn't, where one of its calls may already have been paid. That holds after the person left the app on a phone, after an outage and after a restart. The tuning pauses and says what may have been charged, and only the person's Go on plays that run again ([owner decision 1282](DESIGN.md#od-1282), the lead's; not joined yet, 2026-12-24).
 - **A plan's limit** pauses the tuning until the time the company gave. It then goes on by itself, as long as `ur` ran all the while and nobody pressed Stop. It never moves to something that costs money. A refused key or an empty balance pauses it too, with the reason.
 - **OpenRouter** may serve two calls of one model from different hosts. The result then names it, since a part of the difference can come from that.
-- **A provider's outage** or a dropped connection isn't a failed task. The run is played again, twice at most, and then the tuning pauses.
+- **A provider's outage** or a dropped connection isn't a failed task. Where it surely cost nothing, and on a plan or with a free model, the run is played again, twice at most, and then the tuning pauses. Where a call may have been paid, it pauses at once, as above.
 - **A changed model, Harness or task set** ends a paused tuning. Runs from before and after are never compared. It can be started again.
 
 ### 55.6 The person's own settings
@@ -23218,7 +23219,7 @@ On the model's page, under Settings › Models, in every app:
 | Not tuned | **Tune this model.** "Finds settings that solve more for less." |
 | Start | What pays, "About $16, at most $28, about 2 hours", the limit, **Start** |
 | Running | "84 of about 300 runs · $4.10 of $25 · about 90 minutes left", **Stop** |
-| Paused | "Your ChatGPT plan reached its limit. Goes on at 18:20." or "Stopped. Nothing paid is lost.", **Go on** |
+| Paused | "Your ChatGPT plan reached its limit. Goes on at 18:20." or "Stopped. Nothing paid is lost." Where a run was cut off that may have been paid, it says what may have been charged (words not final). **Go on** |
 | Better | "Better. Solves 34 of 36 tasks as before, for 31% less and in 22% less time. Careful tasks: 17 of 18 solved, 17 of 18 before. A small difference doesn't show in 18 runs." The settings that change, **Use these settings**, **Send to URnetwork** |
 | No better | "No better than the release's settings." or "No better. Careful tasks: 14 of 18 solved, 16 of 18 before.", **Send to URnetwork** |
 | Can't tell yet | "Can't tell yet. 72 more runs could settle it, about $4.", **Go on** |
@@ -23227,8 +23228,8 @@ On the model's page, under Settings › Models, in every app:
 
 - **The careful tasks stand in every result,** in those words, whatever the verdict.
 - **Each result says what it covers:** "Measured on file work without commands." It stands under *better*, *no better* and *can't tell yet*, and in what is sent. Otherwise *better* would promise more than was measured.
-- **It runs in the app itself,** on a computer or a phone, or in `ur` in a terminal ([owner decision 1207](DESIGN.md#od-1207), the lead's, and [owner decision 1226](DESIGN.md#od-1226)). On a phone it runs only while the person is in the app: it pauses as they leave and goes on as they return. ur.io shows the settings in use, takes them back, and runs none: "Tuning runs in the URnetwork app on a computer or phone, and in ur."
-- **On a computer it keeps going** with the window closed, for as long as the app or `ur` runs. Quit pauses it: "Paused when the app closed", and **Go on** takes it up without paying twice. A computer that sleeps pauses it.
+- **It runs in the app itself,** on a computer or a phone, or in `ur` in a terminal ([owner decision 1207](DESIGN.md#od-1207), the lead's, and [owner decision 1226](DESIGN.md#od-1226)). On a phone it runs only while the person is in the app: it pauses as they leave. As they return it goes on by itself, but it waits for Go on where a run that was cut off may already have been paid ([owner decision 1282](DESIGN.md#od-1282)). ur.io shows the settings in use, takes them back, and runs none: "Tuning runs in the URnetwork app on a computer or phone, and in ur."
+- **On a computer it keeps going** with the window closed, for as long as the app or `ur` runs. Quit pauses it: "Paused when the app closed", and **Go on** takes it up without paying again for what is finished. A computer that sleeps pauses it.
 - **One tuning at a time** on a device.
 
 ### 55.10 In a terminal
@@ -23238,7 +23239,7 @@ ur tune models                          which models can be tuned here, what pay
 ur tune <model> --estimate              the cost and time, without starting
 ur tune <model> --limit=25              shows the estimate, asks, and starts; --runs=<n> for a plan or a local model
 ur tune status [<id>]                   where it is; --watch follows it
-ur tune stop <id>, ur tune go <id>      stop, and go on without paying twice
+ur tune stop <id>, ur tune go <id>      stop, and go on; go says first what a run that was cut off may have cost
 ur tune show <id>                       the result, its settings and its numbers
 ur tune use <id>                        asks, then uses the settings on your devices
 ur tune back <model>                    asks, then the release's settings count again
@@ -23281,7 +23282,7 @@ ur tune forget <id>                     removes a tuning and its ledger from thi
 | D-TUNE-2 | A run uses six file tools in a private Harness and folder; no task runs a command, so no container is needed |
 | D-TUNE-3 | Settings are chosen on 12 tasks and judged on 36 others, by the bench's paired comparison with 55.4's numbers, after 3 rounds and again after 6 |
 | D-TUNE-4 | Personal settings are a layer of their own over the signed row, of the tunable fields only (changes R-AMP-7, D-HIMP-14 and §31.14.1's sentence) |
-| D-TUNE-5 | The limit is checked against the worst case before every call; each paid run is one ledger line, never paid twice |
+| D-TUNE-5 | The limit is checked against the worst case before every call; each paid run is one ledger line, never paid twice without the person's Go on ([owner decision 1282](DESIGN.md#od-1282)) |
 | D-TUNE-6 | What is sent is one JSON file of numbers and our own names, shown whole, in the person's own support message |
 | D-TUNE-7 | A claim is repeated on `bench/check` and on tasks written after it, held to the bench's own rule over all of our runs, and ships only signed |
 | D-TUNE-8 | "Held out" means the tasks are newer than the settings; every report names the tasks' date |
@@ -24735,7 +24736,7 @@ Every D- item, 709 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-TUNE-2 | §55 | A run uses six file tools in a private Harness and folder; no task runs a command, so no container is needed. *(proposed; in the core)* |
 | D-TUNE-3 | §55 | Settings are chosen on 12 tasks and judged on 36 others, by the bench's paired comparison with 55.4's numbers, after 3 rounds and again after 6. *(proposed; in the core)* |
 | D-TUNE-4 | §55 | Personal settings are a layer of their own over the signed row, of the tunable fields only (changes R-AMP-7, D-HIMP-14 and §31.14.1's sentence). *(proposed; in the core)* |
-| D-TUNE-5 | §55 | The limit is checked against the worst case before every call; each paid run is one ledger line, never paid twice. *(proposed; in the core)* |
+| D-TUNE-5 | §55 | The limit is checked against the worst case before every call; each paid run is one ledger line, never paid twice without the person's Go on ([owner decision 1282](DESIGN.md#od-1282)). *(proposed; in the core)* |
 | D-TUNE-6 | §55 | What is sent is one JSON file of numbers and our own names, shown whole, in the person's own support message. *(proposed; in the core)* |
 | D-TUNE-7 | §55 | A claim is repeated on `bench/check` and on tasks written after it, held to the bench's own rule over all of our runs, and ships only signed. *(proposed; in the core)* |
 | D-TUNE-8 | §55 | "Held out" means the tasks are newer than the settings; every report names the tasks' date. *(proposed; in the core)* |
