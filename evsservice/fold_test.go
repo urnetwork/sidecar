@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -808,6 +809,104 @@ func TestAnEpochsFoldIsFundedOnceItQueues(t *testing.T) {
 		return
 	}
 	t.Fatalf("%d entries are not folded after %d intervals", pathCount, 3*pathCount)
+}
+
+// A push pays for the folds of each path it changed, so a version declares each of its changes from its commit on:
+// counted once, its credit lapsed down to one entry's, and the fold then waited two intervals an entry (§11.13).
+func TestAPushOfManyPathsKeepsTheCreditOfItsFold(t *testing.T) {
+	const pathCount, entryByteCount, idleIntervalCount = 24, 5, 3
+	world, budget := newEvsWorld(t), newBudgetFixture(t)
+	prices := *world.folder.priceTable
+	prices.CreateByteCount, prices.OverwriteByteCount = entryByteCount, entryByteCount
+	world.folder.priceTable = &prices
+	world.folder.budget = budget.client
+	budget.warm(1000)
+	changes := []*worldChange{}
+	for index := range pathCount {
+		changes = append(changes, world.nextWrite(worldPath(fmt.Sprintf("f%d", index))))
+	}
+	credit := int64(pathCount * entryByteCount)
+	budget.setPools(&WriteBudgetShare{P1ByteCount: 1000})
+	grant, err := budget.client.AdmitP1(t.Context(), "meta-1", connect.NewId(), sidecar.WriteCost{ImmediateByteCount: 63, DeferredByteCount: credit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.push(changes...)
+	world.folder.NoteCommit("meta-1", world.repoId, world.refId, world.head.Head)
+	grant.Close()
+	declared := func() int64 {
+		return budget.report().FundedBacklogByteCounts[sidecar.WriteP2RankFold]
+	}
+	if backlog := declared(); backlog != credit {
+		t.Errorf("a push of %d paths declares %d B, want %d", pathCount, backlog, credit)
+	}
+	// the fold comes intervals after the push, and nothing else pays meanwhile
+	for range idleIntervalCount {
+		budget.interval(0)
+	}
+	if wallet := budget.governor.State().WalletByteCount; wallet != credit {
+		t.Errorf("%d B of the push's %d are left for its fold", wallet, credit)
+	}
+
+	_, finished := world.folder.BackgroundFolds()
+	world.clock.Advance(world.settings.FoldIdleDelay)
+	for range 2 {
+		select {
+		case <-finished:
+		case <-budget.waits:
+			budget.interval(0)
+			continue
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		}
+		break
+	}
+	awaitClosed(t, finished, "the fold its push paid for")
+	if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 1 {
+		t.Errorf("the fold ended at version %d", horizon)
+	}
+	if backlog := declared(); backlog != 0 {
+		t.Errorf("%d B still declared once folded", backlog)
+	}
+}
+
+// Versions the state does not hold the changes of count one each, and a fold of the oldest leaves the changes of the
+// rest (§11.13).
+func TestUnfoldedVersionsCountTheirChanges(t *testing.T) {
+	world := newEvsWorld(t)
+	ref := foldRef{repoId: world.repoId, refId: world.refId}
+	count := func() uint64 {
+		world.folder.stateLock.Lock()
+		defer world.folder.stateLock.Unlock()
+		return world.folder.clusterUnfoldedCounts["meta-1"]
+	}
+	for version, pathCount := range []int{3, 1, 5} {
+		changes := []*worldChange{}
+		for index := range pathCount {
+			changes = append(changes, world.nextWrite(worldPath(fmt.Sprintf("v%d-%d", version, index))))
+		}
+		world.push(changes...)
+	}
+	world.folder.NoteCommit("meta-1", world.repoId, world.refId, world.head.Head)
+	if unfolded := count(); unfolded != 9 {
+		t.Errorf("3, 1 and 5 changes count %d", unfolded)
+	}
+	world.folder.finished(ref, "meta-1", 0, 0, 1)
+	if unfolded := count(); unfolded != 6 {
+		t.Errorf("with the first version folded %d are left", unfolded)
+	}
+	// a head whose window does not decode
+	torn := CloneEvsHead(world.head.Head)
+	torn.Version += 1
+	torn.Window = torn.Window[1:]
+	world.folder.NoteCommit("meta-1", world.repoId, world.refId, torn)
+	if unfolded := count(); unfolded != 3 {
+		t.Errorf("3 versions of unknown changes count %d", unfolded)
+	}
+	world.folder.finished(ref, "meta-1", 0, 1, torn.Version)
+	if unfolded := count(); unfolded != 0 {
+		t.Errorf("%d are left once all are folded", unfolded)
+	}
 }
 
 // FS-58: a directory changed in every version across a page-out keeps its whole listing, its folded table and the

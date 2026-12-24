@@ -2743,8 +2743,9 @@ accounts every 5 s §19.6's loop publishes in {nvb_<set>} B and the allowance T:
 wallet   W, per metadata cluster in {nvb_<set>}, funds the P2 work a P1 admission caused (funded P2); P2 with no payer
          (copies, GC, nightly passes, dry runs, a lapsed credit) is unfunded; each process adds in its 5 s report the
          deferred part it admitted and subtracts the funded P2 it issued; the loop clamps W to the priced cost of the
-         funded backlog the processes report, so the credit of a push that aborts, of a deduplicated retry or of a
-         record evacuation drops lapses; a retry is priced again only for the writes it repeats; a process killed
+         funded backlog the processes report, a ref's folds counting one entry write for each change of its unfolded
+         versions (their window entries' change counts), so the credit of a push that aborts, of a deduplicated retry
+         or of a record evacuation drops lapses; a retry is priced again only for the writes it repeats; a process killed
          before its report loses at most 5 s of credit, whose work then runs as unfunded P2, paid once from A_U; a
          lost {nvb_<set>} restarts W at zero, the backlog unfunded until admissions refill it; priced and measured
          bytes differ only through k, and B, which measured bytes drain, carries any difference into its level and so
