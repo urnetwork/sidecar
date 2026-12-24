@@ -329,11 +329,20 @@ func TestAJoiningDeviceKnowsWhenItReadTheLogToItsEnd(t *testing.T) {
 		}
 	}
 	atTip := func(state *ConfigState) bool { return state != nil && proto.Equal(state.Pin(), net.log.Pin()) }
+	readNow := func(name string, reads bool) {
+		t.Helper()
+		if state, err := client.ReadUnconfirmedState(t.Context()); atTip(state) != reads || (err == nil) != reads {
+			t.Fatalf("%s: read %t, %v", name, state != nil, err)
+		}
+	}
 	await("the log is read", atTip)
+	readNow("a read of its own", true)
 	net.admitMember(net.owner, testConfigId("a later member"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
 	await("api is known to serve less", func(state *ConfigState) bool { return state == nil })
+	readNow("api serving less", false)
 	world.publish()
+	readNow("api serving the rest", true)
 	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
 	await("it serves the rest", atTip)
 	joiner.hold()
