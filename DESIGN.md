@@ -15346,7 +15346,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           made there under its name and a new id, for the store left still holds the old id with its group, keys and
           history; each branch with a push waiting comes first, whole, out of the mount that kept it, as an import
           brings a repository in, and the file changes are applied in the order made. Should the two stores come
-          together again they meet as two repos of one name. What an island cannot take stays on the device: a
+          together again they meet as two repos of one name. A change of the list of what the device listens on ends,
+          for it writes its own again on its island. What an island cannot take stays on the device: a
           deposit and a record entry, each bound to the store left, a change of a mailbox or another repo the network
           makes one of, a tag, and a branch an import refuses. It goes to the store left should that take the device
           back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,

@@ -16,6 +16,8 @@
 //	git      before a repo's files: each branch with a push waiting comes whole, with its history, out of the bare
 //	         repository its mount kept (evs_local_leave.go), and the pushes then end committed. One that cannot, for
 //	         its commits name git-lfs objects this device never had, say, stays
+//	ends     a change of the list each device keeps of what it listens on: every device writes its own again in the store
+//	         it uses, so the one for the store left is of no use to anyone
 //	stays    everything else the queue holds for the store left: a tag, a change of a mailbox or another repo the network
 //	         makes one of, a deposit and a record entry, which is signed for a log the island does not have. They wait,
 //	         are listed and written out for the person (storage_left.go), and are delivered should that store be the
@@ -59,6 +61,15 @@ type evsQueueLeftRepo struct {
 	// its git pushes came over, or never will
 	GitDone bool `json:"git_done,omitempty"`
 }
+
+// What becomes of a repo's changes as the store leaves (the file header's rows).
+type evsQueueLeftFate int
+
+const (
+	evsQueueLeftStays evsQueueLeftFate = iota
+	evsQueueLeftGoes
+	evsQueueLeftEnds
+)
 
 // A git push that waits for the store left and cannot go onto the island: it stays, and no later try would differ.
 var errEvsQueueGitStays = errors.New("evs: a git push stays with the store that left this device")
@@ -110,18 +121,47 @@ func (self *evsQueue) waitingWithLock(store SidecarStore, take func(record *evsQ
 	return records, nil
 }
 
-// Notes the repos whose changes go along as this device leaves the store with genesis (the file header's note row).
-// named answers a repo's name there, and false for a repo that is no general one, whose changes stay.
-func (self *evsQueue) noteLeft(genesis [sha256.Size]byte, named func(repoId Id) (string, bool)) error {
-	self.lock.Lock()
-	defer self.lock.Unlock()
-	store, err := self.store()
+// Notes the repos whose changes go along as this device leaves the store with genesis (the file header's note row), and
+// ends those of no use elsewhere. named answers a repo's name there and what becomes of its changes.
+func (self *evsQueue) noteLeft(genesis [sha256.Size]byte, named func(repoId Id) (string, evsQueueLeftFate)) error {
+	ends, err := func() ([]*evsQueueRecord, error) {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		store, err := self.store()
+		if err != nil {
+			return nil, err
+		}
+		records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool { return evsQueueWaitsFor(record, genesis) })
+		if err != nil {
+			return nil, err
+		}
+		ends := []*evsQueueRecord{}
+		records = slices.DeleteFunc(records, func(record *evsQueueRecord) bool {
+			_, fate := named(record.RepoId)
+			if fate != evsQueueLeftEnds || record.Kind != EvsQueueKindFile || record.Filling || self.foreground[record.QueueId] {
+				return false
+			}
+			ends = append(ends, record)
+			return true
+		})
+		return ends, self.noteLeftWithLock(store, genesis, records, named)
+	}()
 	if err != nil {
 		return err
 	}
-	records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool { return evsQueueWaitsFor(record, genesis) })
-	if err != nil {
-		return err
+	for _, record := range ends {
+		record.State = EvsQueueCommitted
+		if err := self.end(record); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Writes the note of records, those that go along and those that stay.
+func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]byte, records []*evsQueueRecord, named func(repoId Id) (string, evsQueueLeftFate)) error {
+	if len(records) == 0 {
+		return nil
 	}
 	left, err := evsCacheReadJson[evsQueueLeft](store, evsQueueLeftName)
 	if err != nil {
@@ -139,18 +179,15 @@ func (self *evsQueue) noteLeft(genesis [sha256.Size]byte, named func(repoId Id) 
 		left.Names = map[string]string{}
 	}
 	for _, record := range records {
-		name, general := named(record.RepoId)
+		name, fate := named(record.RepoId)
 		if name != "" {
 			left.Names[record.RepoId.String()] = name
 		}
-		if !general || !evsQueueGoesAlong(record, genesis) ||
+		if fate != evsQueueLeftGoes || !evsQueueGoesAlong(record, genesis) ||
 			slices.ContainsFunc(left.Repos, func(repo *evsQueueLeftRepo) bool { return repo.RepoId == record.RepoId }) {
 			continue
 		}
 		left.Repos = append(left.Repos, &evsQueueLeftRepo{RepoId: record.RepoId, Name: name, IslandRepoId: NewEvsRepoId()})
-	}
-	if len(records) == 0 {
-		return nil
 	}
 	return evsCacheWriteJson(store, evsQueueLeftName, left)
 }
@@ -384,10 +421,15 @@ func (self *storageLeaving) noteQueue() error {
 		return nil
 	}
 	genesis, state := self.state.genesisChain, self.state
-	return self.evs.writeQueue().noteLeft(genesis, func(repoId Id) (string, bool) {
-		row := state.Repo(repoId)
-		return self.names[repoId], row != nil && row.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL &&
-			row.GetInbox() == protocol.RepoInbox_REPO_INBOX_NONE
+	return self.evs.writeQueue().noteLeft(genesis, func(repoId Id) (string, evsQueueLeftFate) {
+		fate, row := evsQueueLeftStays, state.Repo(repoId)
+		switch {
+		case row.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS:
+			fate = evsQueueLeftEnds
+		case row.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL && row.GetInbox() == protocol.RepoInbox_REPO_INBOX_NONE:
+			fate = evsQueueLeftGoes
+		}
+		return self.names[repoId], fate
 	})
 }
 

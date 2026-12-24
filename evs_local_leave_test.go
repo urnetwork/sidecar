@@ -82,7 +82,7 @@ func TestEvsQueueOfALeftDeviceBringsItsGitPushesAndKeepsTheRest(t *testing.T) {
 				defer client.stateLock.Unlock()
 				client.localTier = island
 			}()
-			if err := queue.noteLeft(genesis, func(Id) (string, bool) { return "notes", true }); err != nil {
+			if err := queue.noteLeft(genesis, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
 				t.Fatal(err)
 			}
 			ownGenesis := [32]byte{3}
