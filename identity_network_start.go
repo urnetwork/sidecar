@@ -59,6 +59,9 @@ const (
 // The sidecar_id that signed the genesis this device anchored on at its first use.
 const sidecarNetworkStarterName = "network_starter"
 
+// The genesis this device signed and its first push, until both landed (sidecar_config_bootstrap.go).
+const sidecarFirstConfigDraftName = "first_config_draft"
+
 // Where this device stands with its network's log, before any admission.
 type SidecarNetworkStart string
 
@@ -173,11 +176,18 @@ func (self *Sidecar) NetworkStartRefused() bool {
 	return self.networkStartRefusal.Load()
 }
 
-// The store refused this device's genesis, which asking again wouldn't change: the ask is over.
-func (self *Sidecar) refuseNetworkStart() {
+// The store refused this device's genesis, which asking again wouldn't change: the ask is over. Where no log stands,
+// nothing of the genesis landed, and its draft goes first: the next ask signs one for the account as it is then.
+func (self *Sidecar) refuseNetworkStart(logStands bool) {
 	networkId, ask := self.enrolledNetworkId(), self.networkStartAsk()
 	if ask == 0 || networkId == nil {
 		return
+	}
+	if !logStands {
+		if err := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace).Delete(sidecarFirstConfigDraftName); err != nil {
+			// the next ask draws another where the account changed
+			self.log.Warningf("[identity]the refused genesis was not cleared: %s", err)
+		}
 	}
 	self.networkStartRefusal.Store(true)
 	if ask != sidecarNetworkStartReturns {
