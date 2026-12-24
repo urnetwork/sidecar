@@ -67,7 +67,7 @@ func TestADeviceAloneThatStartsOverHasAStorageOfItsOwn(t *testing.T) {
 	api.SetPersonalOwner(networkId, ownerId)
 	defer passTestTime(ctx, net)()
 
-	phone := newTestIsland(t, ctx, net, networkId, "phone")
+	phone := newTestIslandOn(t, ctx, net, networkId, "phone", nil)
 	phone.startNetwork()
 	phone.requireNote("before the loss", phone.writeNote("the old device's"), "the old device's")
 	oldId := phone.running.Identity().SidecarId
@@ -96,7 +96,7 @@ func TestADeviceAloneThatStartsOverHasAStorageOfItsOwn(t *testing.T) {
 	}
 	repoId := phone.writeNote("the new device's")
 
-	old := filepath.Join(phone.directory, networkId.String())
+	old := filepath.Join(phone.directory, "store", networkId.String())
 	for _, when := range []string{"after the start over", "after a restart"} {
 		phone.requireNote(when, repoId, "the new device's")
 		kept := phone.running.KeptStorage()

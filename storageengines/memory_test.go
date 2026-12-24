@@ -63,7 +63,7 @@ func TestAPhonesStorageKeepsLittleInMemory(t *testing.T) {
 	api.SetPersonalOwner(networkId, sidecar.NewId())
 	defer passTestTime(ctx, net)()
 
-	phone := newTestIsland(t, ctx, net, networkId, "phone")
+	phone := newTestIslandOn(t, ctx, net, networkId, "phone", nil)
 	phone.startNetwork()
 	created, err := phone.evs().CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
 	if err != nil {
