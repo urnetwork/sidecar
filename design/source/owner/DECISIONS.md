@@ -8042,7 +8042,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1242. **Does our checkout add tax to a Team’s price?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
-    - Answer: No. The price stays as it is, as with UR Pro. The checkout for compute does add tax.
+    - Answer: No. The price stays as it is, as with UR Pro. The checkout for compute does add tax. The owner confirmed it the same day (1289).
     - If that changes, the checkout, the change of seats and one sentence in every app change together.
     - As the code is today (2026-12-24).
 
@@ -8308,3 +8308,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: A key held on this computer may approve one single act there, but only where the Team’s policy accepts keys, and with the same two prompts as `ur approve`. The app says which of the two is used, the unlock or the key.
     - Not joined yet (2026-12-24).
+
+1289. **Should tax be added on top of a Team’s price at checkout on ur.io?**
+    - Statement: the owner’s own, 2026-12-24: “Price as shown (Recommended)”.
+    - Answer: No. A Team pays exactly the price shown, as with UR Pro, and the page doesn’t say “tax included”. It says “Charged now” and the amount.
+    - By the lead: tax that is owed comes out of that price. Adding it can be turned on later.
+    - It confirms 1242.
