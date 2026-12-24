@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,6 +225,30 @@ func TestHarnessSignOutTakesAnOpenSession(t *testing.T) {
 	owner := (&Sidecar{instance: instance, networkId: &testNetworkId, log: NewNoopLogger()}).workspaceOwners().owner
 	unsaved := starts.unsaved(owner)
 	starts.nextIn(instance, testNetworkId)
+	starts.holdsItsCommit(unsaved)
+}
+
+// A sign-out that api refuses, as one with no connection is, leaves the device in the network: the next start finds the
+// unsaved work as it was, and nothing is marked to go.
+func TestHarnessFailedSignOutKeepsUnsavedWork(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	world.installAuthority(t, nil)
+	networkId := world.sidecar.currentIdentity().NetworkId
+	starts := newTestHarnessStartsOn(t, world.instance, networkId)
+	unsaved := starts.unsaved(starts.device.workspaceOwners().owner)
+
+	world.api.removeRefusal = &testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"}
+	if err := world.sidecar.Logout(t.Context()); err == nil {
+		t.Fatal("a refused removal signed out")
+	}
+	if owners := starts.device.workspaceOwners(); len(owners.erased) != 0 || !owners.networks[owners.owner.Network] {
+		t.Errorf("after the refusal: %+v", owners)
+	}
+	starts.nextIn(world.instance, networkId)
 	starts.holdsItsCommit(unsaved)
 }
 
