@@ -282,20 +282,37 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		}
 		return decision, host.previewPullClose(ctx, decision, choice, place)
 	}
-	if t.Kind == ThreadKindWork && t.What == ThreadWhatChange {
-		// jj alone moves or abandons a change, so the review only puts its thread away
+	if t.Kind == ThreadKindWork && threadKeptElsewhere(t.What) {
 		if choice.Practice != "" || choice.Always {
 			return nil, ErrThreadInvalid
 		}
 		switch choice.Verb {
 		case ThreadDrop:
-			decision.preview.note(ThreadNote{Id: ThreadNoteChangeDropped, Count: threadKeptDays(store.Settings().DroppedKept)},
-				"Drop only this thread. The work stays in jj. Restore the thread within 30 days.")
+			note, line := ThreadNotePullDropped, "Drop only this thread. Restore the thread within 30 days."
+			if t.What == ThreadWhatChange {
+				note, line = ThreadNoteChangeDropped, "Drop only this thread. The work stays in jj. Restore the thread within 30 days."
+			}
+			decision.preview.note(ThreadNote{Id: note, Count: threadKeptDays(store.Settings().DroppedKept)}, line)
 		case ThreadRestore:
 			decision.preview.note(ThreadNote{Id: ThreadNoteReopened}, "Reopen this thread")
 		default:
 			return nil, ErrThreadNeedsOwner
 		}
+		return decision, nil
+	}
+	if t.Kind == ThreadKindWork && t.What == ThreadWhatParkedCall {
+		// its request alone lets the action run, and is answered where requests are; a dropped one comes back only when
+		// the agent asks again
+		switch {
+		case choice.Practice != "" || choice.Always:
+			return nil, ErrThreadInvalid
+		case t.Unverified:
+			return nil, ErrThreadReviewChanged
+		case choice.Verb != ThreadDrop:
+			return nil, ErrThreadNeedsOwner
+		}
+		decision.preview.note(ThreadNote{Id: ThreadNoteActionDropped},
+			"Drop this action. An approval given later does nothing. The agent has to ask again.")
 		return decision, nil
 	}
 	if t.Kind == ThreadKindWork {
@@ -322,9 +339,20 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 	return decision, nil
 }
 
-// The interval is half open. A clock that jumped backwards cannot bring a future close into the review.
+// Whether the review only puts such work's thread away, since the work itself is kept and decided elsewhere: jj alone
+// moves or abandons a change, and what a run left of its own is in the run's record.
+func threadKeptElsewhere(what ThreadWhat) bool {
+	switch what {
+	case ThreadWhatChange, ThreadWhatLaterList, ThreadWhatJobResult, ThreadWhatCheckpoint:
+		return true
+	}
+	return false
+}
+
+// The interval is half open. A clock that jumped backwards cannot bring a future close into the review. A dropped action
+// has nothing to restore: its request was taken back.
 func threadRestorable(t *Thread, now time.Time, settings *ThreadSettings) bool {
-	if t.State != ThreadStateDropped || t.Close == nil {
+	if t.State != ThreadStateDropped || t.Close == nil || t.What == ThreadWhatParkedCall {
 		return false
 	}
 	closed := time.UnixMilli(t.Close.AtMillis)

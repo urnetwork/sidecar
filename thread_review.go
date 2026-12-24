@@ -159,7 +159,9 @@ func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *
 			if !now.Before(cutoff) {
 				return nil
 			}
-			row.RestoreUntilMillis = cutoff.UnixMilli()
+			if threadRestorable(t, now, settings) {
+				row.RestoreUntilMillis = cutoff.UnixMilli()
+			}
 		} else if !now.Before(closed.Add(settings.RecentlyClosed)) {
 			return nil
 		}
