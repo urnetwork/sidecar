@@ -37,12 +37,12 @@ func TestConfirmedAclPublicationRetryKeepsItsCommittedHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := &testConfirmedAclRetryRef{t: t, tip: ConfigHeadTip{Head: head}}
-	client := &ConfigClient{}
+	client := &ConfigClient{args: &ConfigClientArgs{}}
 	client.configLog.Store(net.log)
 	writer := newConfigWriter(t.Context(), &ConfigWriterArgs{Client: client, SidecarId: net.owner.sidecarId, Heads: ref})
 	defer writer.Close()
 	approved := &ConfigHeadTip{Version: 2, Chain: sha256.Sum256([]byte("previewed config head"))}
-	committed := &configWriterPlan{previousN: first.GetVersion(), configVersion: 3, headChain: sha256.Sum256([]byte("confirmed policy"))}
+	committed := &configWriterPlan{previousN: first.GetVersion(), head: head, configVersion: 3, headChain: sha256.Sum256([]byte("confirmed policy"))}
 
 	// Another BASE forced a fresh projection plan after the approved push landed.
 	// A later disjoint head and a different chain at the same version both require fresh consent.

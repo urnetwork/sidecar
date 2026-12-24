@@ -292,6 +292,8 @@ type ingestRun struct {
 	tailStop func() bool
 	// whether the file needs writing
 	dirty bool
+	// the capture under way follows its hook's answer
+	isFollowing bool
 	// The verified folder may be larger than the transcript checkpoint.
 	fileIds      map[string]sidecar.Id
 	fileIdsDirty bool
@@ -414,7 +416,8 @@ func (self *Ingest) store(network McpNetwork) (sidecar.SidecarStore, error) {
 	return network.LocalStore().Directory(ingestDirectoryName, ingestClass)
 }
 
-// Writes the run's state when it changed. The run's lock is held.
+// Writes the run's state when it changed. Once an open one is on the disk, the run's hooks may be answered before their
+// entries (hook_follow.go). The run's lock is held.
 func (self *Ingest) saveRunWithLock(run *ingestRun) {
 	if !run.dirty {
 		return
@@ -423,14 +426,13 @@ func (self *Ingest) saveRunWithLock(run *ingestRun) {
 	if err != nil {
 		return
 	}
-	if run.fileIdsDirty {
-		run.saveFileIdsWithLock(store, self.settings.RestoreManifestByteCount)
-	}
-	if err := run.saveCheckpointWithLock(store, self.settings.IngestStateByteCount); err != nil {
+	if err := run.saveWithLock(store, self.settings.RestoreManifestByteCount, self.settings.IngestStateByteCount); err != nil {
 		self.log.Warningf("[ingest]a run's state was not written: %s", err)
 		return
 	}
-	run.dirty = false
+	if !run.state.Covered {
+		self.server.hooks.followers.noteOpen(restorePointKey{networkId: run.networkId, runId: run.runId})
+	}
 }
 
 // Counts a gap on the run's file, where it occurred, and, for a gap that can hide a change, tells the restore point its
@@ -570,6 +572,8 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	defer self.deliverCardDues(ctx, run)
 	run.runLock.Lock()
 	defer run.runLock.Unlock()
+	run.isFollowing = captured.IsFollowing
+	defer func() { run.isFollowing = false }()
 	defer self.saveRunWithLock(run)
 	self.takeLockedGapsWithLock(ctx, run)
 	self.takeSpoolDropsWithLock(ctx, run)
@@ -688,6 +692,8 @@ type HookCaptured struct {
 	Payload []byte
 	// The network was Locked, so nothing bound.
 	Locked bool
+	// The hook was answered before this (hook_follow.go).
+	IsFollowing bool
 	// The leaf of the hook_event entry the capture sealed for the event, nil where it sealed none or the entry waits in
 	// the spool: what a harness decision on the event cites (RECORD.md section 5.1; MCP-M3-10).
 	EventLeaf []byte

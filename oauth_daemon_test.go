@@ -1196,6 +1196,24 @@ func TestConnectionServicesProjectsVerifiedMetadata(t *testing.T) {
 	fixture.requireJSON(testConnectionServiceJSON)
 }
 
+// A device that connects nothing itself still names what the member's other devices connected: a service of another
+// platform is there, one the network refuses is not.
+func TestConnectionServicesAnywhereNamesAnotherPlatforms(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	services, err := fixture.core.ConnectionServicesAnywhere(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, service := range services {
+		names = append(names, service.Name)
+	}
+	if want := []string{"Zeta", "Other OS", "Alpha"}; !slices.Equal(names, want) {
+		t.Fatalf("named %v, want %v", names, want)
+	}
+}
+
 // Empty catalogues, a signed removal of every available service, and a disabled network are valid empty replies.
 func TestConnectionServicesReturnsAuthorizedEmptyCatalogue(t *testing.T) {
 	fixture := newTestConnectionServiceWorld(t)

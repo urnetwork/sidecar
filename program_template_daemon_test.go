@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,52 @@ func TestProgramTemplateApprovalRender(t *testing.T) {
 		if _, err := NewProgramScheduleAction(approval, nil); err == nil {
 			t.Fatal("accepted widened branch")
 		}
+	}
+}
+
+// An app beside a daemon asks the daemon's device, in a control session, and not from under a harness.
+func TestEnclaveProviderDaemonMethod(t *testing.T) {
+	daemon := newDispatchTestDaemon(t)
+	t.Cleanup(daemon.cancel)
+	settings := DefaultSidecarSettings()
+	underHarness := false
+	method := enclaveProviderMethod(func(context.Context, *DaemonCall) bool { return underHarness }, func(call *DaemonCall, network string) (*Sidecar, error) {
+		if network != "net" {
+			return nil, &DaemonNetworkError{Reason: "unknown"}
+		}
+		return &Sidecar{settings: settings}, nil
+	})
+	if err := daemon.RegisterMethod(method); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(mode string, params string) (string, bool) {
+		response := dispatchTest(daemon, mode, `{"jsonrpc":"2.0","id":1,"method":"`+DaemonMethodEnclaveProvider+`","params":`+params+`}`)
+		if response.Error != nil {
+			return response.Error.Message, false
+		}
+		encoded, err := json.Marshal(response.Result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded), true
+	}
+	if answer, ok := ask(DaemonModeControl, `{"network":"net"}`); !ok || answer != `{"none":true}` {
+		t.Fatal("no provider", answer)
+	}
+	settings.Enclave.Client.Provision = func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error) {
+		t.Fatal("asking opened the provider")
+		return nil, nil, nil
+	}
+	if answer, ok := ask(DaemonModeControl, `{"network":"net"}`); !ok || answer != `{"none":false}` {
+		t.Fatal("a provider", answer)
+	}
+	for _, refused := range [][2]string{{DaemonModeMcp, `{"network":"net"}`}, {DaemonModeHook, `{"network":"net"}`}, {DaemonModeControl, `{"network":"other"}`}, {DaemonModeControl, `{"network":"net","more":1}`}} {
+		if answer, ok := ask(refused[0], refused[1]); ok {
+			t.Fatal("answered", refused, answer)
+		}
+	}
+	underHarness = true
+	if answer, ok := ask(DaemonModeControl, `{"network":"net"}`); ok || !strings.Contains(answer, "person_act") {
+		t.Fatal("answered under a harness", answer)
 	}
 }

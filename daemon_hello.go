@@ -102,6 +102,9 @@ type DaemonHello struct {
 	// The process at the session's other end, as the system reports it: the daemon fills it, never the line, so the
 	// ancestry rules (§16.7) read a pid the caller cannot choose. 0 where the system names none.
 	PeerPid int64 `json:"-"`
+	// When that process started, read as its connection was taken: with the pid it names one process, where the pid
+	// alone may be handed on (daemon_peer.go). 0 where nobody read it, and the pid alone counts.
+	PeerStartMillis int64 `json:"-"`
 }
 
 // The daemon's answer to a hello.

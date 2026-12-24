@@ -27,7 +27,6 @@ type threadArchivePlace struct {
 // The member storage operations needed for authenticated read-back and scoped cleanup.
 type threadArchiveRepo interface {
 	MemberHarnessConfigVault
-	SlotKeysOf(ctx context.Context, refName []byte, paths []string) ([]*EvsErasedKey, error)
 	Erase(ctx context.Context, args *EvsEraseArgs) (*EvsEraseResult, error)
 	ReadErasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error)
 }
@@ -157,43 +156,79 @@ func (self *threadArchiveReceipt) create(ctx context.Context, resolve threadArch
 	return nil
 }
 
-// Authenticate every retained version. Accept only the one creation and optionally our own tombstone.
-func (self *threadArchiveReceipt) history(ctx context.Context, repo threadArchiveRepo) (removed bool, err error) {
-	history, err := repo.History(ctx, &EvsReadArgs{Path: self.path(), Fresh: true})
+// Authenticate this holder's one creation, and answer what stands at the path now. Another device of the vault may write
+// or remove there as often as it likes: its versions are passed over, so none holds up a restore or a removal.
+func (self *threadArchiveReceipt) history(ctx context.Context, repo threadArchiveRepo) (newest *EvsHistoryVersion, err error) {
+	one := func(args *EvsReadArgs) (*EvsHistoryVersion, error) {
+		args.Path, args.Fresh, args.VersionCount = self.path(), true, 1
+		history, err := repo.History(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		if history == nil || history.Path != self.path() || len(history.Versions) != 1 || history.Versions[0] == nil || history.Versions[0].Version == 0 {
+			return nil, ErrThreadVaultUnavailable
+		}
+		return history.Versions[0], nil
+	}
+	if newest, err = one(&EvsReadArgs{}); err != nil {
+		return nil, err
+	}
+	var original *EvsHistoryVersion
+	switch self.Version {
+	case 0:
+		// the creation's answer was lost: it is the path's first version, under whatever was written since
+		original, err = self.first(ctx, repo)
+	case newest.Version:
+		original = newest
+	default:
+		original, err = one(&EvsReadArgs{Version: self.Version})
+	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	if history == nil || history.Path != self.path() || !history.Whole || history.BelowUnknown || len(history.Versions) < 1 || len(history.Versions) > 2 {
-		return false, ErrThreadVaultUnavailable
-	}
-	original := history.Versions[len(history.Versions)-1]
-	if original == nil || !original.Created || original.Removed || original.Ignored || original.Version == 0 ||
+	if !original.Created || original.Removed || original.Ignored ||
 		original.SignerSidecarId != self.Label.Place.Holder || len(original.SlotIds) == 0 || len(original.EntrySha256) != sha256.Size ||
 		self.Version != 0 && self.Version != original.Version {
-		return false, ErrThreadReviewChanged
+		return nil, ErrThreadReviewChanged
 	}
 	if len(self.Slots) != 0 && (!slices.Equal(self.Slots, original.SlotIds) || !bytes.Equal(self.EntrySha256, original.EntrySha256)) {
-		return false, ErrThreadReviewChanged
+		return nil, ErrThreadReviewChanged
 	}
 	seen := map[Id]bool{}
 	for _, slot := range original.SlotIds {
 		if slot == (Id{}) || seen[slot] {
-			return false, ErrThreadVaultUnavailable
+			return nil, ErrThreadVaultUnavailable
 		}
 		seen[slot] = true
 	}
 	self.Slots = slices.Clone(original.SlotIds)
 	self.EntrySha256 = bytes.Clone(original.EntrySha256)
 	self.Version = original.Version
-	if len(history.Versions) == 2 {
-		last := history.Versions[0]
-		if last == nil || !last.Removed || last.Ignored || last.SignerSidecarId != self.Label.Place.Holder || last.Version <= original.Version ||
-			last.Created || len(last.SlotIds) != 0 {
-			return false, ErrThreadReviewChanged
+	return newest, nil
+}
+
+// The path's first version, its history walked a page at a time and none of it kept.
+func (self *threadArchiveReceipt) first(ctx context.Context, repo threadArchiveRepo) (*EvsHistoryVersion, error) {
+	var first *EvsHistoryVersion
+	for args := (&EvsReadArgs{Path: self.path(), Fresh: true}); ; {
+		history, err := repo.History(ctx, args)
+		if err != nil {
+			return nil, err
 		}
-		return true, nil
+		if history == nil || history.Path != self.path() || history.BelowUnknown {
+			return nil, ErrThreadVaultUnavailable
+		}
+		if count := len(history.Versions); 0 < count {
+			first = history.Versions[count-1]
+		}
+		if !history.More() {
+			if first == nil || !history.Whole {
+				return nil, ErrThreadVaultUnavailable
+			}
+			return first, nil
+		}
+		args.After = history
 	}
-	return false, nil
 }
 
 // Read the committed bytes at the very version shown, even in the creating process. No cache-only or
@@ -206,11 +241,11 @@ func (self *threadArchiveReceipt) read(ctx context.Context, resolve threadArchiv
 	if err != nil {
 		return nil, err
 	}
-	removed, err := self.history(ctx, repo)
+	newest, err := self.history(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
-	if removed {
+	if newest.Removed && newest.SignerSidecarId == self.Label.Place.Holder {
 		return nil, ErrThreadNotFound
 	}
 	aead, label, err := self.cipher()
@@ -236,7 +271,16 @@ func (self *threadArchiveReceipt) read(ctx context.Context, resolve threadArchiv
 	return plain, nil
 }
 
-// Only keys of the one verified, fresh checkpoint are eligible. A shared, extra or missing slot refuses.
+// The keys of the one verified, fresh checkpoint: another device's version there keeps its own.
+func (self *threadArchiveReceipt) keys() []*EvsErasedKey {
+	keys := []*EvsErasedKey{}
+	for _, slot := range self.Slots {
+		keys = append(keys, &EvsErasedKey{SlotId: slot, KeyIndex: evsChainSlotKeyIndex})
+	}
+	return keys
+}
+
+// Whether a proof's keys are the checkpoint's. An extra or missing slot refuses.
 func (self *threadArchiveReceipt) matchKeys(keys []*EvsErasedKey) bool {
 	if len(keys) != len(self.Slots) || len(keys) == 0 {
 		return false
@@ -264,37 +308,31 @@ func (self *threadArchiveReceipt) expire(ctx context.Context, resolve threadArch
 	if err != nil {
 		return err
 	}
-	removed, err := self.history(ctx, repo)
+	newest, err := self.history(ctx, repo)
 	if err != nil {
 		return err
 	}
-	keys, err := repo.SlotKeysOf(ctx, nil, []string{self.path()})
-	if err != nil {
-		return err
-	}
-	if !self.matchKeys(keys) {
-		return ErrThreadReviewChanged
-	}
-	if !removed {
-		base := self.Version
-		write := &EvsPathWrite{Path: self.path(), IfBaseVersion: &base, Remove: true}
+	removedVersion := newest.Version
+	if !newest.Removed {
+		write := &EvsPathWrite{Path: self.path(), IfBaseVersion: &newest.Version, Remove: true}
 		committed, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
 		if err != nil {
 			return err
 		}
-		if committed == nil || committed.Version == 0 {
+		if committed == nil || committed.Version == 0 || len(committed.PathVersions) != 1 || committed.PathVersions[0] <= newest.Version {
 			return ErrThreadVaultUnavailable
 		}
+		removedVersion = committed.PathVersions[0]
 	}
 	ctx, repo, err = self.open(ctx, resolve)
 	if err != nil {
 		return err
 	}
-	removed, err = self.history(ctx, repo)
-	if err != nil || !removed {
+	newest, err = self.history(ctx, repo)
+	if err != nil || newest.Version < removedVersion {
 		return errors.Join(err, ErrThreadVaultUnavailable)
 	}
-	req := &EvsEraseArgs{ErasureId: self.Label.Archive, Keys: keys, Complete: true, Note: []byte(self.path())}
+	req := &EvsEraseArgs{ErasureId: self.Label.Archive, Keys: self.keys(), Complete: true, Note: []byte(self.path())}
 	if _, err := repo.Erase(ctx, req); err != nil {
 		return err
 	}

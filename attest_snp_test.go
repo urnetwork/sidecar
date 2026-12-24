@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -845,5 +846,49 @@ func TestSnpMilanNeedsCustody(t *testing.T) {
 	pass, err := guest.verify(guest.expected())
 	if err != nil || pass.Result.GetHolder() != inferTeeCustodian {
 		t.Fatalf("verified custodian %v", err)
+	}
+}
+
+// §4.3.1. A verified machine whose custody evidence is there but not valid is refused at the custody check, by what the
+// evidence says or that it doesn't read, and leaves no pass. The same machine without any evidence passes as an
+// anonymous holder's, and with evidence that reads as its custodian's.
+func TestSnpCustodyThatDoesNotRead(t *testing.T) {
+	read := func(pass *AttestPass, policy *ComputePolicy) *inferTeeCustody {
+		return &inferTeeCustody{chipKind: pass.ChipKind, chipId: pass.ChipId, policy: policy, name: "Synthetic cloud", place: "Lisbon", country: "PT", expires: testAttestNow.Add(time.Minute)}
+	}
+	changed := func(change func(proof *inferTeeCustody)) func(*AttestPass, *ComputePolicy) *inferTeeCustody {
+		return func(pass *AttestPass, policy *ComputePolicy) *inferTeeCustody {
+			proof := read(pass, policy)
+			change(proof)
+			return proof
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		custody func(*AttestPass, *ComputePolicy) *inferTeeCustody
+		holder  string
+		reason  string
+	}{
+		{name: "none", custody: func(*AttestPass, *ComputePolicy) *inferTeeCustody { return nil }, holder: inferTeeAnonymous},
+		{name: "one that reads", custody: read, holder: inferTeeCustodian},
+		{name: "Crimea without a country", custody: changed(func(proof *inferTeeCustody) { proof.country, proof.place = "", "Crimea" }), reason: "sanctions"},
+		{name: "an excluded entity without a country", custody: changed(func(proof *inferTeeCustody) { proof.country, proof.prohibitedEntity = "", true }), reason: "entity"},
+		{name: "cn", custody: changed(func(proof *inferTeeCustody) { proof.country = "cn" }), reason: "the host's evidence doesn't read"},
+		{name: "an empty record", custody: func(*AttestPass, *ComputePolicy) *inferTeeCustody { return &inferTeeCustody{} }, reason: "the host's evidence doesn't read"},
+		{name: "another chip's", custody: changed(func(proof *inferTeeCustody) { proof.chipId = "other" }), reason: "the host's evidence doesn't read"},
+		{name: "one that ended", custody: changed(func(proof *inferTeeCustody) { proof.expires = testAttestNow }), reason: "the host's evidence doesn't read"},
+	} {
+		guest := newTestVerifierSnpWorld(t, newTestSnpKeyHoldingWorld(t))
+		guest.verifier.custody = c.custody
+		pass, err := guest.verify(guest.expected())
+		if c.reason == "" {
+			if err != nil || pass.Result.GetHolder() != c.holder || (pass.custody == nil) != (c.holder == inferTeeAnonymous) {
+				t.Errorf("%s: %v, held by %q", c.name, err, pass.Result.GetHolder())
+			}
+			continue
+		}
+		if err == nil || !slices.Equal(AttestChecksOf(err), []string{AttestTeeCheckCustody}) || !strings.Contains(err.Error(), c.reason) {
+			t.Errorf("%s: %v", c.name, err)
+		}
 	}
 }

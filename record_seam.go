@@ -324,8 +324,10 @@ type RecordStreams interface {
 	DepositRefs(ctx context.Context, repoId Id) ([]*RecordStreamHead, error)
 	// A deposit ref's unconsumed deposits, each given to visit in version order, its batch read for that visit alone:
 	// one batch at a time, never every standing batch at once (owner decision 815). An error visit answers ends the
-	// read with it.
-	ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error
+	// read with it. opens, nil for every deposit, is asked of each just before it opens, with what its push states and
+	// neither batch nor slot: one it leaves is passed over with nothing of it fetched, so a deposit that stands costs
+	// a pass no read.
+	ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, opens func(deposit *RecordStreamDepositVersion) bool, visit func(deposit *RecordStreamDepositVersion) error) error
 	// Commits a CONSUME. A deposit already gone is PATH_CONFLICT, which an ingester takes as consumed.
 	Consume(ctx context.Context, repoId Id, consume *RecordStreamConsume) (*RecordStreamCommit, error)
 	// Commits an ERASE, after which no slot holds its keys. NOTHING_TO_ERASE, recorded, when it names no key a slot
@@ -447,7 +449,7 @@ func (self RecordStreamsUnavailable) DepositRefs(ctx context.Context, repoId Id)
 }
 
 // Refuses.
-func (self RecordStreamsUnavailable) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error {
+func (self RecordStreamsUnavailable) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, opens func(deposit *RecordStreamDepositVersion) bool, visit func(deposit *RecordStreamDepositVersion) error) error {
 	return ErrRecordStreamsUnavailable
 }
 
@@ -505,8 +507,9 @@ type RecordAuthView interface {
 	AtPosition(version uint64) (RecordAuthView, error)
 	// The time_ms of the first log entry after position after, up to this state, that ended the sidecar's right
 	// to write or deposit in repo; false when none did. An ingester holds a deposit declared at an earlier pin to
-	// it (RECORD.md section 5.4's right step).
-	RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool)
+	// it (RECORD.md section 5.4's right step). An error where this state no longer tells one of those positions: no
+	// answer, neither ended nor held.
+	RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool, error)
 	// The identity key the log admits for a sidecar, nil for none. A revoked sidecar keeps it, for what it signed
 	// while admitted.
 	IdentityKey(sidecarId Id) []byte
@@ -557,9 +560,9 @@ func (self RecordAuthUnavailable) AtPosition(version uint64) (RecordAuthView, er
 	return nil, ErrRecordAuthAhead
 }
 
-// Ended at the epoch, so no deposit declared at an earlier pin stands on this state.
-func (self RecordAuthUnavailable) RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool) {
-	return 0, true
+// Ahead of every position, so a deposit waits.
+func (self RecordAuthUnavailable) RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool, error) {
+	return 0, false, ErrRecordAuthAhead
 }
 
 // None.

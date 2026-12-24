@@ -91,7 +91,11 @@ func TestHarnessLaunchIndependentCapacity(t *testing.T) {
 	if parent.workCapacity() != child.workCapacity() || child.workCapacity() == other.workCapacity() {
 		t.Fatal("wrong run scope")
 	}
-	for range settings.AgentConcurrentCount {
+	// Q-MANY-8: one run may have 200 agents at work on a desktop
+	if capacity := cap(parent.workCapacity()); capacity < 200 || settings.AgentDesktopConcurrentCount != 200 {
+		t.Fatalf("a desktop run has %d agents at work at most", capacity)
+	}
+	for range cap(parent.workCapacity()) {
 		parent.workCapacity() <- struct{}{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -103,4 +107,18 @@ func TestHarnessLaunchIndependentCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	other.releaseWorkSlot()
+}
+
+// An enclave's run keeps the backstop it had, and a host given a smaller capacity keeps that across its runs.
+func TestHarnessLaunchKeepsOtherBackstops(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	enclave := &Harness{settings: settings, clock: newHarnessTestClock(), container: newTestHarnessBashContainer(),
+		workSlots: make(chan struct{}, settings.AgentConcurrentCount)}
+	if capacity := cap((&harnessAgent{harness: enclave}).workCapacity()); capacity != settings.AgentConcurrentCount {
+		t.Fatalf("an enclave's run has %d agents at work, not %d", capacity, settings.AgentConcurrentCount)
+	}
+	small := &Harness{settings: settings, clock: newHarnessTestClock(), workSlots: make(chan struct{}, 3)}
+	if (&harnessAgent{harness: small}).workCapacity() != small.workSlots {
+		t.Fatal("a run passed its host's own capacity")
+	}
 }

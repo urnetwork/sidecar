@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "connections-2",
+      "skill": "sidecar-connections",
+      "kind": "need",
+      "request": "Until last week you could add cards to our planning board. Now it says the sign-in ran out. Get that working again."
+    },
+    {
+      "id": "connections-4",
+      "skill": "sidecar-connections",
+      "kind": "near_miss",
+      "request": "My boss wants to know what \"sign in with your account from another site\" really does behind the scenes. Give me five sentences for her."
+    },
+    {
+      "id": "connections-6",
+      "skill": "sidecar-connections",
+      "kind": "need",
+      "request": "Which of my online accounts can you get into right now, and what may you do in each?"
+    }
+  ]
+}

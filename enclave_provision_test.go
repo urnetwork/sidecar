@@ -190,3 +190,23 @@ func TestEnclaveProvisionHostRequiresCurrentBindings(t *testing.T) {
 		t.Fatal("closed client retried provisioning")
 	}
 }
+
+// What an app asks before it offers an install: the answer changes with the setting alone, and asking opens no provider.
+func TestNoEnclaveProvider(t *testing.T) {
+	settings := DefaultSidecarSettings()
+	device := &Sidecar{settings: settings}
+	if !device.NoEnclaveProvider() || !(*Sidecar)(nil).NoEnclaveProvider() || !(&Sidecar{}).NoEnclaveProvider() {
+		t.Fatal("a default device has an enclave provider")
+	}
+	settings.Enclave.Client.Provision = func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error) {
+		t.Fatal("asking opened the provider")
+		return nil, nil, nil
+	}
+	if device.NoEnclaveProvider() {
+		t.Fatal("a provided device says that nobody provides")
+	}
+	settings.Enclave.Client.Provision = nil
+	if !device.NoEnclaveProvider() {
+		t.Fatal("the provider is gone")
+	}
+}

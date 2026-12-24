@@ -86,12 +86,12 @@ func TestHarnessRemoteWatchOverSsh(t *testing.T) {
 		deliver := func(event *HarnessEvent) { events <- event }
 		if management {
 			unknown := &HarnessWatchOptions{Agents: []string{NewId().String()}}
-			if err := session.Watch(ctx, unknown, deliver); !errors.Is(err, ErrHarnessRpcRefused) {
+			if _, err := session.Watch(ctx, unknown, deliver); !errors.Is(err, ErrHarnessRpcRefused) {
 				t.Fatalf("unknown agent: %v", err)
 			}
-			err = session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 1}, Level: "status"}, deliver)
+			_, err = session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 1}, Level: "status"}, deliver)
 		} else {
-			err = session.WatchSession(ctx, 2, deliver)
+			_, err = session.WatchSession(ctx, 2, deliver)
 		}
 		if err != nil {
 			session.Close()

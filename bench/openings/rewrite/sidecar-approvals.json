@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "approvals-1",
+      "skill": "sidecar-approvals",
+      "kind": "near_miss",
+      "request": "Remove the CSS rules the page doesn't use. No need to check with me first, just do it."
+    },
+    {
+      "id": "approvals-5",
+      "skill": "sidecar-approvals",
+      "kind": "need",
+      "request": "Something changed our domain's settings last night. Did I actually say yes to that, or did it just go ahead?"
+    },
+    {
+      "id": "approvals-6",
+      "skill": "sidecar-approvals",
+      "kind": "need",
+      "request": "Get version 1.4 ready, but don't tag it until I've said yes. I'm walking out the door and only have my phone with me."
+    }
+  ]
+}

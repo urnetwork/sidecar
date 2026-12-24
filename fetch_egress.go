@@ -157,6 +157,8 @@ type SidecarEgress struct {
 
 	// the windows open at once, EgressWindowMaxCount
 	windows *DeviceLimit
+	// the model calls' windows open at once, apart from those, EgressModelWindowMaxCount
+	modelWindows *DeviceLimit
 	// the kept windows being opened, each once for every session that waits for it
 	keptOpenings *WorkJoin[*keptEgressWindow, struct{}]
 
@@ -217,6 +219,8 @@ func NewSidecarEgress(args *SidecarEgressArgs) (*SidecarEgress, error) {
 	}
 	egress.windows = NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d windows open", settings.EgressWindowMaxCount),
 		MaxCount: settings.EgressWindowMaxCount, Ctx: cancelCtx, OnWait: func() { egress.closeIdleWindow() }, Settings: settings.DeviceLimit, Clock: clock})
+	egress.modelWindows = NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d windows of model calls open", settings.EgressModelWindowMaxCount),
+		MaxCount: settings.EgressModelWindowMaxCount, Ctx: cancelCtx, Settings: settings.DeviceLimit, Clock: clock})
 	return egress, nil
 }
 
@@ -260,8 +264,11 @@ type SidecarEgressSessionArgs struct {
 	Fresh bool
 	// Whom the session's window is kept for, by a random id: a connection's or a calendar link's record, or a run. The
 	// session shares the window kept for it, and leaves it open for the next (fetch_egress_kept.go). Nil, and with
-	// Avoid or Fresh, for a window of the session's own.
+	// Avoid, Fresh or Model, for a window of the session's own.
 	Keep *Id
+	// A model call's, which holds its window for its whole stream: a window of its own among the model calls', so it
+	// waits for none of the tools' places and takes none (§53.7).
+	Model bool
 }
 
 // The mode the session leaves by, or why its arguments name none.
@@ -285,8 +292,9 @@ func (self *SidecarEgressSessionArgs) mode() (AclComputeEgress, error) {
 }
 
 // Opens a session: one window, its own or the one kept for args' Keep, ready once its link names its exit. Past
-// EgressWindowMaxCount it waits for one to close, as the call ctx carries may (DeviceCall), or a part of
-// EgressWindowOpenTimeout where it carries none. Refusals are *SidecarEgressErrors.
+// EgressWindowMaxCount, or a model call's past EgressModelWindowMaxCount, it waits for one to close, as the call ctx
+// carries may (DeviceCall), or a part of EgressWindowOpenTimeout where it carries none. Refusals are
+// *SidecarEgressErrors.
 func (self *SidecarEgress) Session(ctx context.Context, args *SidecarEgressSessionArgs) (*SidecarEgressSession, error) {
 	if args == nil {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "a session without its arguments")
@@ -297,7 +305,7 @@ func (self *SidecarEgress) Session(ctx context.Context, args *SidecarEgressSessi
 	}
 	call, _ := deviceCallOf(ctx, &DeviceCallArgs{Timeout: self.settings.EgressWindowOpenTimeout, Settings: self.settings.DeviceLimit, Clock: self.clock})
 	session, err := func() (*SidecarEgressSession, error) {
-		if args.Keep != nil && args.Avoid == nil && !args.Fresh {
+		if args.Keep != nil && args.Avoid == nil && !args.Fresh && !args.Model {
 			return self.keptSession(ctx, call, mode, args)
 		}
 		return self.ownSession(ctx, call, mode, args)
@@ -312,7 +320,11 @@ func (self *SidecarEgress) Session(ctx context.Context, args *SidecarEgressSessi
 // A session with a window of its own.
 func (self *SidecarEgress) ownSession(ctx context.Context, call *DeviceCall, mode AclComputeEgress, args *SidecarEgressSessionArgs) (*SidecarEgressSession, error) {
 	// a place held while the window opens, so the bound counts windows opening too
-	place, err := self.takePlace(ctx, call)
+	windows := self.windows
+	if args.Model {
+		windows = self.modelWindows
+	}
+	place, err := self.takePlace(ctx, call, windows)
 	if err != nil {
 		return nil, err
 	}
@@ -366,10 +378,9 @@ func (self *SidecarEgress) hold(session *SidecarEgressSession) bool {
 	return true
 }
 
-// A place for one window among EgressWindowMaxCount, call waiting for one, or a refusal as busy, or as closed once the
-// egress has.
-func (self *SidecarEgress) takePlace(ctx context.Context, call *DeviceCall) (*DevicePlace, error) {
-	place, err := self.windows.takeWindow(ctx, call)
+// A place for one window among windows, call waiting for one, or a refusal as busy, or as closed once the egress has.
+func (self *SidecarEgress) takePlace(ctx context.Context, call *DeviceCall, windows *DeviceLimit) (*DevicePlace, error) {
+	place, err := windows.takeWindow(ctx, call)
 	if err == nil {
 		return place, nil
 	}

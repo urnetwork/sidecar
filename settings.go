@@ -288,13 +288,23 @@ type SidecarKeychainSettings struct {
 	// the owner sets it, and the same bound as IdleExitTimeout. Zero never locks, which a host running
 	// a daemon that must keep serving with no person present sets on purpose.
 	AutoLockTimeout time.Duration `settings:"zero"`
+	// On a phone the idle time runs from the person's last touch or request (SidecarInstance.Use), so what the core reads by
+	// itself, as mail does every few minutes, doesn't prolong it. Elsewhere every read does.
+	AutoLockIgnoresReads bool `settings:"zero"`
+	// How long work that a person started and watches keeps an unlocked keychain open without getting on: 10 min. The
+	// idle time begins then, or a copy whose other device went away would keep the keys in memory for days.
+	HoldProgressTimeout time.Duration
 	// How much a network's log of durable writes holds before its files are synced and it is cut (DESIGN-COMPUTE
 	// §53.2): 16 MiB, a reading. A larger log syncs each file less often and takes longer to replay at a start.
 	LogCheckpointByteCount int64
+	// How many times one writer appends to that log while other writers' syncs keep failing under it, past which the store
+	// is said to have failed: 8, a reading.
+	LogAppendRounds int
 	// When a document kept with its changes beside it is written whole again (state_document.go): once the changes pass
-	// both its own size and 64 KiB, or are 256 files. A start reads every one.
+	// both its own size and 64 KiB, or are DocumentChangeCount files.
 	DocumentChangeByteCount int64
-	DocumentChangeCount     int
+	// The most change files a document keeps beside it before it is written whole again: 256. A start reads every one.
+	DocumentChangeCount int
 }
 
 // The daemon's local IPC (§5.8). §5.4 names sockets, idle exit and a request bound without values, so
@@ -961,6 +971,10 @@ type GkmSettings struct {
 	// form and ladder carry it: 3. Past it the call waits (ErrGkmWait), its draft dropped; non-positive drafts none
 	// again.
 	ReformRedraftCount int
+	// How long the rows must go on naming no other device that held the key of a person's vault before the reason says
+	// so (ErrRecordVaultKeyNoDevice), from the first look that found none: 30 s, past the moments between a vault's
+	// making and its maker's own filing as its admin, which end by themselves. ErrRecordVaultKeyWaiting till then.
+	VaultKeyNoDeviceWait time.Duration
 }
 
 // The desktop daemon's gkm settings, the only source of their defaults.
@@ -1027,6 +1041,7 @@ func DefaultGkmSettings() *GkmSettings {
 		GroupReplyMaxByteCount:       4*1024*1024 + 5,
 		ReformResumeInterval:         15 * time.Minute,
 		ReformRedraftCount:           3,
+		VaultKeyNoDeviceWait:         30 * time.Second,
 	}
 }
 
@@ -1308,8 +1323,11 @@ func DefaultSidecarSettings() *SidecarSettings {
 			PassAttemptCount:      5,
 			PassAttemptInterval:   10 * time.Minute,
 			AutoLockTimeout:       10 * time.Minute,
+			AutoLockIgnoresReads:  sidecarPhoneLeg,
+			HoldProgressTimeout:   10 * time.Minute,
 
 			LogCheckpointByteCount:  16 * 1024 * 1024,
+			LogAppendRounds:         8,
 			DocumentChangeByteCount: 64 * 1024,
 			DocumentChangeCount:     256,
 		},

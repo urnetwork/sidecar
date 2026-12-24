@@ -115,6 +115,10 @@ func newRecoverTestNetOwnedBy(t *testing.T, ownerLabel string) *testConfigNet {
 // the same ConfigState, and the judge and anchor view this task adds.
 type recoverTestAuthority struct {
 	world *recoverTestWorld
+	// what this device read last, until it reads the log again; nil while it follows
+	behind *ConfigState
+	// why it cannot read the log now
+	unread error
 }
 
 var (
@@ -122,9 +126,14 @@ var (
 	_ SidecarStatementJudge     = (*recoverTestAuthority)(nil)
 	_ SidecarRecoveryLogView    = (*recoverTestAuthority)(nil)
 	_ SidecarAuthorityProposals = (*recoverTestAuthority)(nil)
+	_ SidecarRecoveryEndView    = (*recoverTestAuthority)(nil)
+	_ SidecarRecoveryEndView    = (*codeRecoveryAuthority)(nil)
 )
 
 func (self *recoverTestAuthority) state() *ConfigState {
+	if self.behind != nil {
+		return self.behind
+	}
 	return self.world.net.log.State()
 }
 
@@ -200,6 +209,18 @@ func (self *recoverTestAuthority) JudgeStatement(signedBytes []byte) error {
 	return configJudgeStatement(self.world.net.log, signedBytes, self.world.clock.Now())
 }
 
+func (self *recoverTestAuthority) RecoveryEnd(filed *SidecarRecoveryFiled) SidecarRecoveryEnd {
+	return configRecoveryEnd(self.state(), filed, self.world.clock.Now())
+}
+
+func (self *recoverTestAuthority) ReadRecoveryEnd(ctx context.Context, filed *SidecarRecoveryFiled) (SidecarRecoveryEnd, error) {
+	if self.unread != nil {
+		return SidecarRecoveryEndNone, self.unread
+	}
+	self.behind = nil
+	return self.RecoveryEnd(filed), nil
+}
+
 func (self *recoverTestAuthority) RecoveryLog() (*SidecarRecoveryLog, error) {
 	return configRecoveryLog(self.world.net.log)
 }
@@ -242,6 +263,9 @@ func (self *recoverTestApi) RoundTrip(request *http.Request) (*http.Response, er
 		return nil, err
 	}
 	self.posts = append(self.posts, wire.Signed)
+	if answer == "conflict" {
+		return respond(http.StatusConflict, map[string]any{"error": "Not now.", "code": "config_conflict"}), nil
+	}
 	if answer == "down" {
 		return respond(http.StatusServiceUnavailable, map[string]any{"error": "The log is unavailable.", "code": "unavailable"}), nil
 	}
@@ -420,6 +444,8 @@ type recoverTestWorld struct {
 	byJwt     string
 	// at k = 2, the admin's device that cosigns M's binding, nil for none
 	cosigner *testConfigDevice
+	// set before a startDevice that signs in as a new device
+	again string
 
 	instance  *SidecarInstance
 	clock     *identityTestClock
@@ -427,9 +453,11 @@ type recoverTestWorld struct {
 	selfId    Id
 	events    *alarmTestEvents
 	authority *recoverTestAuthority
-	api       *recoverTestApi
-	groups    *recoverTestGroups
-	heads     *recoverTestHeads
+	// the log as a client of the device's own reads it, which stands in for authority; nil for none
+	joining *codeRecoveryAuthority
+	api     *recoverTestApi
+	groups  *recoverTestGroups
+	heads   *recoverTestHeads
 }
 
 // The world on net: M is net's owner when owner is set, a personal network's member or, with a cosigner, an AdminSet
@@ -531,8 +559,8 @@ func (self *recoverTestWorld) startDevice() {
 	defer identityKeys.erase()
 	binding := &SidecarIdentityBinding{
 		NetworkId:  self.net.networkId,
-		SidecarId:  testConfigId("recovering device"),
-		ClientId:   testConfigId("recovering client"),
+		SidecarId:  testConfigId("recovering device" + self.again),
+		ClientId:   testConfigId("recovering client" + self.again),
 		Generation: 1,
 		IssuedAt:   time.UnixMilli(self.net.timeMs),
 	}
@@ -580,8 +608,47 @@ func (self *recoverTestWorld) restart() {
 	self.selfId = sidecar.currentIdentity().SidecarId
 	self.events = &alarmTestEvents{}
 	t.Cleanup(sidecar.AddEventCallback(self.events.add))
-	t.Cleanup(sidecar.InstallAuthority(self.authority))
+	authority := SidecarAuthority(self.authority)
+	if self.joining != nil {
+		authority = self.joining
+	}
+	t.Cleanup(sidecar.InstallAuthority(authority))
 	t.Cleanup(sidecar.InstallRecovery(&SidecarRecoveryArgs{Groups: self.groups, Heads: self.heads}))
+}
+
+// Restarts the device with a client of its own over what projection serves, as one that isn't in yet reads the log.
+func (self *recoverTestWorld) readByClient(projection *testConfigProjection, store *testConfigClientStore) {
+	self.t.Helper()
+	joiner := newTestConfigJoiner(false)
+	settings := DefaultConfigClientSettings()
+	settings.LogSettings, settings.Log = testConfigLogSettings(), NewNoopLogger()
+	client, err := NewConfigClient(self.ctx, &ConfigClientArgs{
+		NetworkId: self.net.networkId, GenesisChain: bridge.GenesisChain(self.net.signedGenesis), Projection: projection,
+		Heads: newTestConfigKeyedHeads(newTestConfigHeadReader(self.net), joiner), Store: store, Gkm: &testConfigGkm{},
+		Joiner: joiner, Clock: self.clock, Settings: settings,
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.t.Cleanup(client.Close)
+	self.joining = &codeRecoveryAuthority{ConfigAuthority: client.Authority()}
+	self.restart()
+}
+
+// Holds the device to a request that stands at end after each of a few looks at the log, neither let in nor removed.
+func (self *recoverTestWorld) mustStayOut(name string, end SidecarRecoveryEnd) {
+	self.t.Helper()
+	for range 3 {
+		_, readErr := self.joining.client.ReadUnconfirmedState(self.ctx)
+		result, err := self.sidecar.Recovery()
+		if err != nil || result == nil || result.Phase != SidecarRecoveryPending || result.Ended != end {
+			self.t.Fatalf("%s: %+v %v, the log's read %v", name, result, err, readErr)
+		}
+		if self.sidecar.admittedBy(self.joining) || self.sidecar.removedBy(self.joining) || slices.Contains(self.groups.calls, "anchor") {
+			self.t.Fatalf("%s: the device takes itself for let in or removed", name)
+		}
+		self.restart()
+	}
 }
 
 // RecoverWithCode with the world's words, as the person types them again.
@@ -867,6 +934,438 @@ func TestARecoveryProposesInTheAdminSetAndWaitsOutTheWindow(t *testing.T) {
 		}
 		if posts := world.api.postsSoFar(t); len(posts) != 1 {
 			t.Errorf("team %v: %d posts", team, len(posts))
+		}
+	}
+}
+
+func (self *recoverTestWorld) veto(proposalId []byte) {
+	self.t.Helper()
+	self.net.mustPost(self.laptop, bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{Header: self.net.header(), ProposalId: proposalId})
+}
+
+// Holds the kept recovery to end, over a restart too.
+func (self *recoverTestWorld) mustHaveEnded(end SidecarRecoveryEnd) {
+	self.t.Helper()
+	for range 2 {
+		result, err := self.sidecar.Recovery()
+		if err != nil || result == nil || result.Phase != SidecarRecoveryPending || result.Ended != end || !result.ActivatesAfter.IsZero() {
+			self.t.Fatalf("ended %q: %+v %v", end, result, err)
+		}
+		self.restart()
+	}
+}
+
+// A request another device stopped gives the next one nothing: that has its own id and its own 72 hours, in which the
+// other devices can stop it again, and the stopped one never takes effect.
+func TestAStoppedRecoveryStartsOverAndCanBeStoppedAgain(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	window := DefaultConfigRecoverySettings().Window
+	refused := func(name string, proposalId []byte) {
+		t.Helper()
+		if verdict := world.net.activate(proposalId); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigRule) {
+			t.Fatalf("%s: %v", name, verdict.Refusal)
+		}
+	}
+	filed := [][]byte{}
+	for round := range 3 {
+		filedAt := world.clock.Now()
+		result := world.mustRecover(SidecarRecoveryPending)
+		if result.Ended != SidecarRecoveryEndNone || slices.ContainsFunc(filed, func(id []byte) bool { return bytes.Equal(id, result.StatementId) }) {
+			t.Fatalf("request %d: %+v", round+1, result)
+		}
+		if waits := result.ActivatesAfter.Sub(filedAt); waits < window || window+time.Minute < waits {
+			t.Fatalf("request %d waits %s", round+1, waits)
+		}
+		filed = append(filed, result.StatementId)
+		// by now the first request's 72 hours are long over
+		world.wait(71 * testConfigHourMs)
+		refused(fmt.Sprintf("request %d after 71 hours", round+1), result.StatementId)
+		if round < 2 {
+			world.veto(result.StatementId)
+			world.mustHaveEnded(SidecarRecoveryVetoed)
+		}
+	}
+	world.wait(testConfigHourMs)
+	refused("the first request", filed[0])
+	refused("the second request", filed[1])
+	if activated := world.net.activate(filed[2]); !activated.Accepted() {
+		t.Fatalf("the third request after 72 hours: %v", activated.Refusal)
+	}
+	world.mustRecover(SidecarRecoveryAnchored)
+}
+
+// The log's newest base carries open requests alone, so a device that was off meanwhile finds no word of its own.
+func TestARecoveryThatABaseDroppedHasEnded(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	first := world.mustRecover(SidecarRecoveryPending)
+	world.foldTo(2)
+	if result, err := world.sidecar.Recovery(); err != nil || result.Ended != SidecarRecoveryEndNone || !result.ActivatesAfter.Equal(first.ActivatesAfter) {
+		t.Fatalf("an open request over a base: %+v %v", result, err)
+	}
+	world.veto(first.StatementId)
+	world.foldTo(3)
+	world.mustHaveEnded(SidecarRecoveryGone)
+	if again := world.mustRecover(SidecarRecoveryPending); again.Ended != SidecarRecoveryEndNone || bytes.Equal(again.StatementId, first.StatementId) {
+		t.Fatalf("the next request: %+v", again)
+	}
+}
+
+// A request whose post never reached api and that api refuses when it goes again is over, whatever code is entered next.
+func TestARecoveryRefusedWhenItsPostGoesAgainHasEnded(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	world.api.answers = []string{"down"}
+	first := world.mustRecover(SidecarRecoveryPending)
+	if first.Entry != nil || first.Ended != SidecarRecoveryEndNone {
+		t.Fatalf("a post without an answer: %+v", first)
+	}
+	oldWords := world.words
+	genesisSha256 := sha256.Sum256(world.net.signedGenesis)
+	world.words = recoverTestWords(t, 0x22)
+	world.bind(world.words, genesisSha256[:])
+	if err := world.sidecar.PostPendingStatements(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.mustHaveEnded(SidecarRecoveryVoided)
+	newWords := world.words
+	world.words = oldWords
+	if _, err := world.recover(); !errors.Is(err, ErrSidecarRecoveryUnbound) {
+		t.Fatalf("the old code: %v", err)
+	}
+	world.words = newWords
+	if again := world.mustRecover(SidecarRecoveryPending); again.Ended != SidecarRecoveryEndNone || bytes.Equal(again.StatementId, first.StatementId) {
+		t.Fatalf("the new code's request: %+v", again)
+	}
+}
+
+// A recovery that another device stopped, that a new code replaced or that ran out says so, over a restart too, and the
+// code can be entered again.
+func TestARecoveryThatEndedCanBeAskedForAgain(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	filed := [][]byte{}
+	file := func() {
+		t.Helper()
+		result := world.mustRecover(SidecarRecoveryPending)
+		if result.Ended != SidecarRecoveryEndNone || result.ActivatesAfter.IsZero() ||
+			slices.ContainsFunc(filed, func(id []byte) bool { return bytes.Equal(id, result.StatementId) }) {
+			t.Fatalf("filing %d: %+v", len(filed)+1, result)
+		}
+		filed = append(filed, result.StatementId)
+		if again := world.mustRecover(SidecarRecoveryPending); !bytes.Equal(again.StatementId, result.StatementId) {
+			t.Fatalf("filing %d went twice", len(filed))
+		}
+		if posts := world.api.postsSoFar(t); len(posts) != len(filed) {
+			t.Fatalf("%d posts for %d filings", len(posts), len(filed))
+		}
+	}
+
+	file()
+	world.veto(filed[0])
+	world.mustHaveEnded(SidecarRecoveryVetoed)
+
+	file()
+	genesisSha256 := sha256.Sum256(world.net.signedGenesis)
+	world.words = recoverTestWords(t, 0x22)
+	world.bind(world.words, genesisSha256[:])
+	world.mustHaveEnded(SidecarRecoveryVoided)
+
+	file()
+	world.wait(8 * 24 * testConfigHourMs)
+	world.mustHaveEnded(SidecarRecoveryExpired)
+
+	file()
+	world.wait(72 * testConfigHourMs)
+	if activated := world.net.activate(filed[3]); !activated.Accepted() {
+		t.Fatalf("the activation: %v", activated.Refusal)
+	}
+	world.mustRecover(SidecarRecoveryAnchored)
+}
+
+// A request that nobody was there to end in its 7 days, the whole way: it says so and never lands, the code asks anew with
+// 72 hours of its own, and that request lets the device in.
+func TestARecoveryThatRanOutIsAskedForAgainAndLetsTheDeviceIn(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	window := DefaultConfigRecoverySettings().Window
+	lands := func(proposalId []byte, landing bool) {
+		t.Helper()
+		verdict := world.net.activate(proposalId)
+		if verdict.Accepted() != landing || !landing && !errors.Is(verdict.Refusal, ErrConfigRule) {
+			t.Fatalf("the activation, which should land %t: %v", landing, verdict.Refusal)
+		}
+	}
+	first := world.mustRecover(SidecarRecoveryPending)
+	world.wait(7*24*testConfigHourMs - 60*1000)
+	if result, err := world.sidecar.Recovery(); err != nil || result.Ended != SidecarRecoveryEndNone {
+		t.Fatalf("a minute before its 7 days ran out: %+v %v", result, err)
+	}
+	world.wait(2 * 60 * 1000)
+	world.mustHaveEnded(SidecarRecoveryExpired)
+	lands(first.StatementId, false)
+
+	askedAt := world.clock.Now()
+	second := world.mustRecover(SidecarRecoveryPending)
+	if second.Ended != SidecarRecoveryEndNone || bytes.Equal(second.StatementId, first.StatementId) || len(world.api.postsSoFar(t)) != 2 {
+		t.Fatalf("the second request: %+v", second)
+	}
+	if waits := second.ActivatesAfter.Sub(askedAt); waits < window || window+time.Minute < waits {
+		t.Fatalf("the second request waits %s", waits)
+	}
+	world.wait(71 * testConfigHourMs)
+	lands(second.StatementId, false)
+	world.wait(testConfigHourMs)
+	lands(first.StatementId, false)
+	lands(second.StatementId, true)
+	world.mustRecover(SidecarRecoveryAnchored)
+	if row := world.row(); row == nil || row.GetRevokedAt() != 0 {
+		t.Fatalf("the device's admission: %v", row)
+	}
+}
+
+// A request that another device stopped stays stopped: a restart, the posts that go again and the end of its window bring
+// nothing back, and nothing new is asked before the code is entered.
+func TestAStoppedRecoveryDoesNotComeBackByItself(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	stopped := world.mustRecover(SidecarRecoveryPending)
+	world.veto(stopped.StatementId)
+	for range 9 {
+		world.mustHaveEnded(SidecarRecoveryVetoed)
+		if err := world.sidecar.PostPendingStatements(world.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if verdict := world.net.activate(stopped.StatementId); verdict.Accepted() {
+			t.Fatal("the stopped request took effect")
+		}
+		world.wait(24 * testConfigHourMs)
+	}
+	if posts := world.api.postsSoFar(t); len(posts) != 1 || world.row() != nil {
+		t.Fatalf("%d posts, the row %v", len(posts), world.row())
+	}
+}
+
+// Api's refusal of a post that goes again says nothing of the first one, whose answer was lost: the request stands in the
+// log, so it isn't over and the code files none beside it.
+func TestARecoveryInTheLogIsNotOverWhenItsPostIsRefused(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	before := world.net.log.State()
+	world.api.answers = []string{"lost", "conflict"}
+	filed := world.mustRecover(SidecarRecoveryPending)
+	if err := world.sidecar.PostPendingStatements(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	stands := func(name string, result *SidecarRecovery, err error) {
+		t.Helper()
+		if err != nil || result.Ended != SidecarRecoveryEndNone || !bytes.Equal(result.StatementId, filed.StatementId) || result.ActivatesAfter.IsZero() {
+			t.Fatalf("%s: %+v %v", name, result, err)
+		}
+		if posts := world.api.postsSoFar(t); len(posts) != 2 || !bytes.Equal(posts[0].GetBody(), posts[1].GetBody()) {
+			t.Fatalf("%s: %d posts", name, len(posts))
+		}
+	}
+	result, err := world.sidecar.Recovery()
+	stands("the request in the log", result, err)
+	result, err = world.recover()
+	stands("the code again", result, err)
+
+	// a device that last read the log before its first post landed looks again before it files another
+	world.authority.behind, world.authority.unread = before, errors.New("the log does not answer")
+	if result, err := world.recover(); !errors.Is(err, world.authority.unread) || !bytes.Equal(result.StatementId, filed.StatementId) {
+		t.Fatalf("a log that does not answer: %+v %v", result, err)
+	}
+	world.authority.unread = nil
+	result, err = world.recover()
+	stands("a device behind the log", result, err)
+
+	world.wait(72 * testConfigHourMs)
+	if activated := world.net.activate(filed.StatementId); !activated.Accepted() {
+		t.Fatalf("the activation: %v", activated.Refusal)
+	}
+	world.mustRecover(SidecarRecoveryAnchored)
+}
+
+// A request that ran out isn't replaced while the log can't be read, over a restart too: the words answer why, nothing is
+// filed and the old request is kept. The same words ask anew once the log answers.
+func TestARecoveryThatRanOutIsKeptWhileTheLogDoesNotAnswer(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	first := world.mustRecover(SidecarRecoveryPending)
+	world.wait(8 * 24 * testConfigHourMs)
+	world.authority.unread = errors.New("the log does not answer")
+	for range 2 {
+		result, err := world.recover()
+		if !errors.Is(err, world.authority.unread) || result == nil || !bytes.Equal(result.StatementId, first.StatementId) {
+			t.Fatalf("the code while the log does not answer: %+v %v", result, err)
+		}
+		if posts := world.api.postsSoFar(t); len(posts) != 1 {
+			t.Fatalf("%d posts", len(posts))
+		}
+		world.mustHaveEnded(SidecarRecoveryExpired)
+	}
+	world.authority.unread = nil
+	second := world.mustRecover(SidecarRecoveryPending)
+	if second.Ended != SidecarRecoveryEndNone || bytes.Equal(second.StatementId, first.StatementId) || len(world.api.postsSoFar(t)) != 2 {
+		t.Fatalf("the code once the log answers: %+v", second)
+	}
+}
+
+// A device that read the log last while its request waited, and was let in since, goes on: its request isn't over.
+func TestARecoveryThatLandedUnseenIsNotAskedForAgain(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	filed := world.mustRecover(SidecarRecoveryPending)
+	world.authority.behind = world.net.log.State()
+	world.wait(72 * testConfigHourMs)
+	if activated := world.net.activate(filed.StatementId); !activated.Accepted() {
+		t.Fatalf("the activation: %v", activated.Refusal)
+	}
+	world.wait(5 * 24 * testConfigHourMs)
+	if result := world.mustRecover(SidecarRecoveryAnchored); !bytes.Equal(result.StatementId, filed.StatementId) || len(world.api.postsSoFar(t)) != 1 {
+		t.Fatalf("the recovery: %+v", result)
+	}
+}
+
+// A device that was let in and removed before its app was opened again: the request is over, and since the log admits no
+// removed identity again, the code asks nothing there. Signed in as a new device, it gets the person in.
+func TestARecoveryOfADeviceRemovedSinceHasEnded(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	filed := world.mustRecover(SidecarRecoveryPending)
+	letIn := func(proposalId []byte) {
+		t.Helper()
+		world.wait(72 * testConfigHourMs)
+		if activated := world.net.activate(proposalId); !activated.Accepted() {
+			t.Fatalf("the activation: %v", activated.Refusal)
+		}
+	}
+	letIn(filed.StatementId)
+	world.net.mustPost(world.laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+		Header: world.net.header(), SidecarId: world.selfId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+	})
+	world.mustHaveEnded(SidecarRecoveryRemoved)
+	if result, err := world.recover(); !errors.Is(err, ErrSidecarRevoked) || result.Ended != SidecarRecoveryRemoved {
+		t.Fatalf("the code on a removed device: %+v %v", result, err)
+	}
+	if posts := world.api.postsSoFar(t); len(posts) != 1 {
+		t.Fatalf("%d posts", len(posts))
+	}
+
+	world.again = ", signed in again"
+	world.startDevice()
+	second := world.mustRecover(SidecarRecoveryPending)
+	letIn(second.StatementId)
+	world.mustRecover(SidecarRecoveryAnchored)
+}
+
+// A server that hides what the log gained, each answer an empty page, only makes the device wait. It takes the pages for
+// the log's end, and still it is neither in nor removed before it saw the entry. Once the request's 7 days are over the
+// words ask again: an owner's second request lands and can never take effect, any other member's is refused, since the
+// first let the device in at once. Either way the device goes by the log as soon as the server shows it.
+func TestAServerThatHidesTheLogOnlyMakesARecoveryWait(t *testing.T) {
+	for _, outcome := range []struct {
+		name    string
+		owner   bool
+		removed bool
+	}{
+		{name: "an owner let in", owner: true},
+		{name: "an owner's device removed since", owner: true, removed: true},
+		{name: "a member let in"},
+		{name: "a member's device removed since", removed: true},
+	} {
+		world := newRecoverTestWorld(t, outcome.owner)
+		projection := newTestConfigProjection(world.net)
+		world.readByClient(projection, newTestConfigClientStore())
+		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
+			t.Fatalf("%s: %v", outcome.name, err)
+		}
+		projection.withhold(world.net.n + 1)
+		filed := world.mustRecover(SidecarRecoveryPending)
+		world.wait(72 * testConfigHourMs)
+		if outcome.owner {
+			if activated := world.net.activate(filed.StatementId); !activated.Accepted() {
+				t.Fatalf("%s: the activation: %v", outcome.name, activated.Refusal)
+			}
+		}
+		if row := world.row(); row == nil || row.GetRevokedAt() != 0 {
+			t.Fatalf("%s: the log did not let the device in", outcome.name)
+		}
+		if outcome.removed {
+			world.net.mustPost(world.laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+				Header: world.net.header(), SidecarId: world.selfId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+			})
+		}
+		projection.publish(world.net)
+		world.mustStayOut(outcome.name+", unseen", SidecarRecoveryEndNone)
+		if result := world.mustRecover(SidecarRecoveryPending); !bytes.Equal(result.StatementId, filed.StatementId) || len(world.api.postsSoFar(t)) != 1 {
+			t.Fatalf("%s: the words while the server hides the log: %+v", outcome.name, result)
+		}
+
+		world.wait(5 * 24 * testConfigHourMs)
+		world.mustStayOut(outcome.name+", past the 7 days", SidecarRecoveryExpired)
+		second, err := world.recover()
+		if posts := world.api.postsSoFar(t); len(posts) != 2 {
+			t.Fatalf("%s: %d posts", outcome.name, len(posts))
+		}
+		last := filed.StatementId
+		if outcome.owner {
+			if err != nil || bytes.Equal(second.StatementId, filed.StatementId) {
+				t.Fatalf("%s: a second request: %+v %v", outcome.name, second, err)
+			}
+			last = second.StatementId
+			world.mustStayOut(outcome.name+", asked again", SidecarRecoveryEndNone)
+		} else {
+			if !errors.Is(err, ErrSidecarActRefused) {
+				t.Fatalf("%s: a second request, which the log refuses: %v", outcome.name, err)
+			}
+			world.mustStayOut(outcome.name+", refused", SidecarRecoveryExpired)
+		}
+
+		projection.publish(world.net)
+		projection.withhold(0)
+		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
+			t.Fatalf("%s: %v", outcome.name, err)
+		}
+		result, err := world.recover()
+		if outcome.removed {
+			if !errors.Is(err, ErrSidecarRevoked) || result.Ended != SidecarRecoveryRemoved {
+				t.Fatalf("%s, shown late: %+v %v", outcome.name, result, err)
+			}
+		} else if err != nil || result.Phase != SidecarRecoveryAnchored || !bytes.Equal(result.StatementId, last) {
+			t.Fatalf("%s, shown late: %+v %v", outcome.name, result, err)
+		}
+		if posts := world.api.postsSoFar(t); len(posts) != 2 {
+			t.Fatalf("%s: %d posts at the end", outcome.name, len(posts))
+		}
+	}
+}
+
+// A server that shows a restarted device no entry at all tells it nothing of its request either, whether the device kept
+// what it read or lost it: it stays out, and the words file nothing over a log that holds no binding of them.
+func TestAServerThatShowsNoEntryLeavesARecoveryWaiting(t *testing.T) {
+	for _, kept := range []bool{false, true} {
+		world := newRecoverTestWorld(t, true)
+		projection, store := newTestConfigProjection(world.net), newTestConfigClientStore()
+		world.readByClient(projection, store)
+		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
+			t.Fatal(err)
+		}
+		world.mustRecover(SidecarRecoveryPending)
+		projection.publish(world.net)
+		world.mustStayOut("a request that waits", SidecarRecoveryEndNone)
+
+		world.joining.client.Close()
+		if !kept {
+			store = newTestConfigClientStore()
+		}
+		projection.withhold(1)
+		world.readByClient(projection, store)
+		world.mustStayOut("a log without an entry", SidecarRecoveryEndNone)
+		world.wait(8 * 24 * testConfigHourMs)
+		world.recover()
+		if posts := world.api.postsSoFar(t); len(posts) != 1 || world.sidecar.admittedBy(world.joining) || world.sidecar.removedBy(world.joining) {
+			t.Fatalf("kept %t: the words over a log without an entry: %d posts", kept, len(posts))
+		}
+
+		projection.withhold(0)
+		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
+			t.Fatalf("kept %t: the log shown again: %v", kept, err)
+		}
+		if second := world.mustRecover(SidecarRecoveryPending); second.Ended != SidecarRecoveryEndNone || len(world.api.postsSoFar(t)) != 2 {
+			t.Fatalf("kept %t: the words once the log is shown again: %+v", kept, second)
 		}
 	}
 }

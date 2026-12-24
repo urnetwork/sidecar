@@ -280,6 +280,51 @@ func TestRecordReaderKeepsAGapAndAFork(t *testing.T) {
 	}
 }
 
+// Two ingesters can split a writer's entries, so a reader can have a later one before the one it extends. What arrives
+// below it then is held to the prev the later one signed, as it would have been had it come first: a rewrite is the
+// fork, and the entry the writer did sign over closes the gap.
+func TestRecordReaderHoldsALateEntryToTheOneThatFollowsIt(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	hand := device.handChain()
+	first := hand.seal("first")
+	second := hand.seal("second")
+	third := hand.seal("third")
+	restored := device.handChain()
+	if _, err := restored.env.Chain.Adopt(world.vaultId, sidecar.RecordChainHead{Seq: first.Seq, Leaf: first.Leaf}); err != nil {
+		t.Fatal(err)
+	}
+	rewritten := restored.seal("second, rewritten")
+	device.pushHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{first, third}, nil)
+	reader := world.newReader(nil, nil)
+	reader.sync(t, world)
+	states := func() map[sidecar.Id]sidecar.RecordEntryState {
+		states := map[sidecar.Id]sidecar.RecordEntryState{}
+		for _, entry := range reader.sync(t, world) {
+			states[entry.EntryId] = entry.State
+		}
+		return states
+	}
+	device.pushHand([]uint64{3}, []*sidecar.RecordSealedEntry{rewritten}, nil)
+	if held := states(); len(held) != 3 || held[rewritten.EntryId] != sidecar.RecordEntryForked || held[third.EntryId] != sidecar.RecordEntryLive {
+		t.Errorf("after the rewrite the states are %v", held)
+	}
+	if reasons := reader.reasons(); !slices.Contains(reasons, sidecar.SidecarRecordAlarmChainFork) {
+		t.Errorf("a rewrite read after the entry that follows it raised %v", reasons)
+	}
+	fourth := hand.seal("fourth")
+	device.pushHand([]uint64{4, 5}, []*sidecar.RecordSealedEntry{second, fourth}, nil)
+	held := states()
+	for _, sealed := range []*sidecar.RecordSealedEntry{first, second, third, fourth} {
+		if held[sealed.EntryId] != sidecar.RecordEntryLive {
+			t.Errorf("the writer's own entry %d is %v", sealed.Seq, held[sealed.EntryId])
+		}
+	}
+	if len(held) != 5 || held[rewritten.EntryId] != sidecar.RecordEntryForked {
+		t.Errorf("after the writer's own the states are %v", held)
+	}
+}
+
 // An entry signed by another key than its writer's, or for another log, is ignored and alarmed: no entry shows.
 func TestRecordReaderRefusesAForgedWriter(t *testing.T) {
 	world := newTestRecordWorld(t)

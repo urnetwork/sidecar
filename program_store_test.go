@@ -233,8 +233,13 @@ func TestProgramStoreDefinitionSnapshotRequiresEveryWriterLink(t *testing.T) {
 		}
 		other.pushHand([]uint64{2}, []*sidecar.RecordSealedEntry{first}, nil)
 		snapshot, err := store.DefinitionSnapshot(t.Context())
-		for _, id := range []sidecar.Id{first.EntryId, second.EntryId} {
-			if entry, ok := record.Reader().Entry(world.vaultId, id); !ok || entry.State != sidecar.RecordEntryLive {
+		// the reader itself marks a late predecessor its successor does not name
+		states := map[sidecar.Id]sidecar.RecordEntryState{first.EntryId: sidecar.RecordEntryLive, second.EntryId: sidecar.RecordEntryLive}
+		if !joins {
+			states[first.EntryId] = sidecar.RecordEntryForked
+		}
+		for id, state := range states {
+			if entry, ok := record.Reader().Entry(world.vaultId, id); !ok || entry.State != state {
 				t.Fatalf("the reader must hold both signed entries before the linkage verdict: %s", id)
 			}
 		}
@@ -1292,7 +1297,7 @@ func TestProgramStoreContinuesAVerifiedDefinitionPastUnrelatedBase(t *testing.T)
 	if saved, err := view.Get(t.Context(), program.Id); err != nil || saved.EntryId != predecessor.EntryId {
 		t.Fatalf("the unrelated note changed the verified program: %+v, %v", saved, err)
 	}
-	if entry, ok := reopened.Reader().Entry(world.vaultId, fork.EntryId); !ok || entry.State != sidecar.RecordEntryLive {
+	if entry, ok := reopened.Reader().Entry(world.vaultId, fork.EntryId); !ok || entry.State != sidecar.RecordEntryForked {
 		t.Fatal("the fixture must expose the incompatible link alongside the pinned entry")
 	}
 	edit := *program
@@ -1305,6 +1310,69 @@ func TestProgramStoreContinuesAVerifiedDefinitionPastUnrelatedBase(t *testing.T)
 	head, err := sidecar.NewRecordChainStore(device.store, device.sidecarId).Head(world.vaultId)
 	if err != nil || head.Seq != predecessor.Seq || head.Leaf != predecessor.Leaf {
 		t.Errorf("the refused write changed the journal head: %+v, %v", head, err)
+	}
+}
+
+// Another entry signed for a seq below the writer's head holds every write on that chain, whether it is read before or
+// after the entry it stands beside and before or after the one that extends it. The program stays readable.
+func TestProgramStoreRefusesAWriteAfterAForkReadInAnyOrder(t *testing.T) {
+	const one, two, three, other = "one", "two", "three", "another two"
+	for _, order := range [][]string{
+		{one, three, two},
+		{one, two, other, three},
+		{one, two, three, other},
+		{one, three, other, two},
+		{one, three, two, other},
+		{one, three, other},
+	} {
+		world := newTestRecordWorld(t)
+		device := world.device(true)
+		record := device.open()
+		store := testOpenProgramStore(t, record)
+		first := testRecordAppend(t, record, testRecordNote(nil, "The start of the writer chain."))
+		testRecordAppend(t, record, testRecordNote(nil, "The link before the program."))
+		program := testVaultProgram()
+		ref := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+		pending, err := sidecar.NewRecordChainStore(device.store, device.sidecarId).Pending(world.vaultId)
+		if err != nil || len(pending) != 3 || pending[2].EntryId != ref.EntryId {
+			t.Fatalf("the pending chain: %d, %v", len(pending), err)
+		}
+		hand := device.handChain()
+		if _, err := hand.env.Chain.Adopt(world.vaultId, sidecar.RecordChainHead{Seq: first.Seq, Leaf: first.Leaf}); err != nil {
+			t.Fatal(err)
+		}
+		entries := map[string]*sidecar.RecordSealedEntry{one: pending[0], two: pending[1], three: pending[2], other: hand.seal("Another second entry.")}
+		if entries[other].Seq != entries[two].Seq || entries[other].Leaf == entries[two].Leaf {
+			t.Fatal("the other entry must stand beside the second")
+		}
+		for index, name := range order {
+			device.pushHand([]uint64{uint64(index + 1)}, []*sidecar.RecordSealedEntry{entries[name]}, nil)
+		}
+		if saved, err := store.Get(t.Context(), program.Id); err != nil || saved.EntryId != ref.EntryId {
+			t.Fatalf("read as %v, the program: %+v, %v", order, saved, err)
+		}
+		edit := *program
+		edit.Favorite = true
+		written, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+			Program: &edit, Replaces: &ref.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
+		})
+		if !slices.Contains(order, other) {
+			if err != nil || written == nil || written.Seq != ref.Seq+1 {
+				t.Errorf("read as %v, a whole chain refused the write: %+v, %v", order, written, err)
+			}
+			continue
+		}
+		if written != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+			t.Errorf("read as %v, a version was written past the fork: %+v, %v", order, written, err)
+		}
+		if written, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+			Program: testVaultProgram(), Source: sidecar.RecordSourceObserved,
+		}); written != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+			t.Errorf("read as %v, a new program was written past the fork: %+v, %v", order, written, err)
+		}
+		if head, err := sidecar.NewRecordChainStore(device.store, device.sidecarId).Head(world.vaultId); err != nil || head.Seq != ref.Seq || head.Leaf != ref.Leaf {
+			t.Errorf("read as %v, the refused writes changed the journal: %+v, %v", order, head, err)
+		}
 	}
 }
 

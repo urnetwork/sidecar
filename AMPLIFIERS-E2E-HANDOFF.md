@@ -56,5 +56,5 @@ The map in 10.5 now has rows for CO-58 to CO-60 and UI-29 to UI-31. The screens 
 
 ## Related work that isn't yours
 
-- **The bench** is the implementation developer's, in its private repository. It needs fakes like yours: share them where you can.
+- **The bench** is the implementation developer's, its tasks in this repository under `bench/` ([owner decision 1137](DESIGN.md#od-1137), 2026-12-23; this note first said a private repository). It needs fakes like yours: share them where you can.
 - **`TestIntegrationMapCoversTheDesign`** (10.9, decision 8) isn't written yet. When it is, the map already covers CO-58 to CO-60 and UI-29 to UI-31.

@@ -14,10 +14,12 @@ func TestHarnessJoinConfirmedDaemon(t *testing.T) {
 	core, devices, name, count, _ := testHarnessRemoteControl(t)
 	testJoinLease(t, devices)
 	person := true
-	method := newHarnessDaemonRemote(func(context.Context, *DaemonCall) bool { return person }, nil, nil).method()
+	remote := newHarnessDaemonRemote(func(context.Context, *DaemonCall) bool { return person }, nil, nil)
+	testHarnessDaemonLinks(remote)
+	method := remote.method()
 	done := make(chan struct{})
 	defer close(done)
-	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: *core.NetworkId(), SessionDone: done, Hello: &DaemonHello{PeerPid: 12}}
+	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: *core.NetworkId(), SessionDone: done, Hello: &DaemonHello{PeerPid: 12, Mode: DaemonModeControl}}
 	request := testJoinParams(t, name, "", "join", map[string]string{"session": devices.agent.run.Id().String()})
 	request.Network = call.Network
 	execute := func() (*HarnessRemoteReply, error) {

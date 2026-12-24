@@ -43,11 +43,28 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		Alarm:                  self.raiseGkmAlarm,
 		SealAllowed:            self.groupSealAllowed(),
 		ReportFork:             self.reportHeadFork,
+		AuthFork:               self.configFork,
 		Settings:               self.settings.Gkm,
 		Clock:                  self.clock,
 		Log:                    self.log,
 		beforeWork:             self.awaitWorkItem,
 	}, nil
+}
+
+// The fork the network's verified log stopped at, nil while it follows and for a hold, which is no fork.
+func (self *Sidecar) configFork() error {
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return nil
+	}
+	client := follower.Client()
+	if client == nil {
+		return nil
+	}
+	if fork := client.Fork(); fork != nil && !fork.Held() {
+		return fork
+	}
+	return nil
 }
 
 // Reads an already-held generation directly from the encrypted keychain. Config callbacks can run inside a

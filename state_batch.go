@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 )
@@ -202,13 +203,32 @@ func (self *SidecarStoreBatch) Commit() error {
 // Writes the files fill puts and removes, durably, as one batch, going round again after another batch's sync failed.
 // Only for files that hold nothing built on a batch still waiting: fill is called again with the same state.
 func CommitSidecarStoreBatch(store SidecarStore, fill func(batch *SidecarStoreBatch)) error {
-	for {
+	return retryStaleSidecarStore(context.Background(), store, func() error {
 		batch := NewSidecarStoreBatch(store)
 		fill(batch)
-		if err := batch.Commit(); !errors.Is(err, ErrSidecarStoreBatchStale) {
+		return batch.Commit()
+	})
+}
+
+// Runs round, which reads the state it builds on and appends, until it answers anything but ErrSidecarStoreBatchStale.
+// A writer goes round again only after another's sync failed, so a store that turns LogAppendRounds of one writer's away
+// is failing: the answer is then ErrSidecarStoreFailed, which sends no caller round once more. ctx's error where it
+// ended before a round.
+func retryStaleSidecarStore(ctx context.Context, store SidecarStore, round func() error) error {
+	// a store with no log turns none away
+	count := 1
+	if sealed, ok := store.(*sealedStore); ok {
+		count = max(count, sealed.instance.settings.LogAppendRounds)
+	}
+	for range count {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := round(); !errors.Is(err, ErrSidecarStoreBatchStale) {
 			return err
 		}
 	}
+	return fmt.Errorf("%w: a sync failed under each of %d appends", ErrSidecarStoreFailed, count)
 }
 
 // The change on its own, durable once this returns nil.

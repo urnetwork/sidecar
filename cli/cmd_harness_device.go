@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -29,21 +30,51 @@ func urHarnessDeviceSelector(opts docopt.Opts) (string, error) {
 	return device, nil
 }
 
-// Only the two operations following tty consent take the confirmed path.
+// Why ur opened no link to a device, by its reason.
+var urHarnessLinkWords = map[string]string{
+	sidecar.HarnessLinkUnlockUnsupported: "ur can't ask for this computer's unlock here, and opens no other device without it",
+	sidecar.HarnessLinkUnlockChanged:     "the device changed while you were asked: try again",
+}
+
+// The words for a reason, "" for one of the unlock's own or a later ur's.
+func urHarnessLinkReason(reason string) string {
+	if words := urHarnessDeniedWords[reason]; words != "" {
+		return words
+	}
+	return urHarnessLinkWords[reason]
+}
+
+// err, with words for a link that ur daemon refused.
+func urHarnessLinkError(err error) error {
+	refused := (*sidecar.DaemonRpcError)(nil)
+	if !errors.As(err, &refused) {
+		return err
+	}
+	refusal, ok := sidecar.HarnessLinkRefusalIn(refused.Message)
+	if !ok {
+		return err
+	}
+	if words := urHarnessLinkReason(refusal.Reason); words != "" {
+		return fmt.Errorf("%s: %w", words, sidecar.ErrHarnessRpcRefused)
+	}
+	return fmt.Errorf("this computer was not unlocked: %w", refusal)
+}
+
+// Only the two operations following tty consent take the confirmed path. Their call has no bound of its own: ur daemon
+// may be asking the person for this computer's unlock meanwhile, and Ctrl-C takes that back.
 func (self *urCli) deviceHarnessCall(ctx context.Context, client urHarnessDeviceClient, network, operation string, request *sidecar.HarnessDeviceRequest, out any) error {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
 	params := &sidecar.HarnessRemoteParams{Network: network, Operation: operation, Body: body}
-	method := sidecar.HarnessDaemonMethodDeviceRead
 	confirmed := operation == sidecar.HarnessDeviceContinue || operation == sidecar.HarnessDeviceManage
 	if confirmed {
-		method = sidecar.HarnessDaemonMethodRemote
+		return urHarnessLinkError(client.Call(ctx, sidecar.HarnessDaemonMethodRemote, params, true, out))
 	}
 	call, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
 	defer cancel()
-	return client.Call(call, method, params, confirmed, out)
+	return client.Call(call, sidecar.HarnessDaemonMethodDeviceRead, params, false, out)
 }
 
 // The display must identify the requested name or exact id.

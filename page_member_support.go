@@ -45,7 +45,7 @@ func (self *Sidecar) logPageApprovalDecision(err error, canceled bool) {
 		errors.Is(err, ErrSidecarApprovalNotEligible), errors.Is(err, ErrSidecarApprovalAuthority),
 		errors.Is(err, ErrSidecarActNoAuthority), errors.Is(err, ErrSidecarActRefused), errors.Is(err, ErrSidecarActPresence),
 		errors.Is(err, ErrBrowserAdmissionConfirmation), errors.Is(err, ErrApprovalSelected),
-		errors.Is(err, ErrApprovalOwnRequest), errors.Is(err, ErrApprovalUnshown),
+		errors.Is(err, ErrApprovalOwnRequest), errors.Is(err, ErrApprovalUnshown), errors.Is(err, ErrApprovalNotShown),
 		errors.Is(err, ErrApprovalDetailSealed), errors.Is(err, ErrApprovalListenName), errors.Is(err, ErrRecordApprovalUnknown):
 		supportLog.Event(SupportLogCodeAppPageApprovalRefused)
 	default:

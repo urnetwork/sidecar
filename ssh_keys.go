@@ -667,7 +667,7 @@ func sshKeyConfigState(client *ConfigClient) *ConfigState {
 	log.stateLock.Lock()
 	defer log.stateLock.Unlock()
 	state := log.State()
-	if state == nil || state.NetworkId() != client.NetworkId() || client.Log() != log || client.startFork.Load() != nil ||
+	if state == nil || state.NetworkId() != client.NetworkId() || client.Log() != log || client.stoppedAtStart() ||
 		client.starting.Load() != nil || client.unconfirmed.Load() != nil || client.ctx.Err() != nil ||
 		log.fork != nil || log.rederive != nil || !client.withheldSince.IsZero() || client.hinted > state.n {
 		return nil

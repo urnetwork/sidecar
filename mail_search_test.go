@@ -423,7 +423,9 @@ type mailSearchTestEngine struct {
 	pages     [][]SearchHit
 	progress  SearchProgress
 	err       error
-	closed    int
+	// a search has no end of its own: after its pages it waits until it is closed
+	endless bool
+	closed  int
 }
 
 func (self *mailSearchTestEngine) search(ctx context.Context, request *SearchRequest) (*SearchStream, error) {
@@ -434,7 +436,11 @@ func (self *mailSearchTestEngine) search(ctx context.Context, request *SearchReq
 	if self.err != nil {
 		return nil, self.err
 	}
-	return NewSearchStream(&mailSearchTestStream{engine: self, pages: slices.Clone(self.pages), progress: self.progress}), nil
+	stream := &mailSearchTestStream{engine: self, pages: slices.Clone(self.pages), progress: self.progress}
+	if self.endless {
+		stream.end = make(chan struct{})
+	}
+	return NewSearchStream(stream), nil
 }
 
 func (self *mailSearchTestEngine) last() *SearchRequest {
@@ -447,21 +453,31 @@ type mailSearchTestStream struct {
 	engine   *mailSearchTestEngine
 	pages    [][]SearchHit
 	progress SearchProgress
+	// closed with the stream, nil for one that ends with its pages
+	end chan struct{}
 }
 
 func (self *mailSearchTestStream) Next() ([]SearchHit, SearchProgress, bool, error) {
 	if len(self.pages) == 0 {
+		if self.end != nil {
+			<-self.end
+			return nil, self.progress, false, context.Canceled
+		}
 		return nil, self.progress, true, nil
 	}
 	page := self.pages[0]
 	self.pages = self.pages[1:]
-	return page, self.progress, len(self.pages) == 0, nil
+	return page, self.progress, len(self.pages) == 0 && self.end == nil, nil
 }
 
 func (self *mailSearchTestStream) Close() {
 	self.engine.stateLock.Lock()
 	defer self.engine.stateLock.Unlock()
 	self.engine.closed += 1
+	if self.end != nil {
+		close(self.end)
+		self.end = nil
+	}
 }
 
 // MailClient.Search asks the bound engine for the member's mailbox, spam and trash as the person asked, on this device

@@ -110,7 +110,8 @@ func TestEnclaveImageDefinitionLint(t *testing.T) {
 	// The container's jj is held to the recipe's own pin before it is unpacked (DESIGN-THIRD-PASS.md 52.3);
 	// TestEvsJjImagePin holds the pin to the newest release tested.
 	lock := read("jj.lock")
-	if !regexp.MustCompile(`^version=([0-9.]+)\nurl=https://github\.com/jj-vcs/jj/releases/download/v[0-9.]+/jj-v[0-9.]+-x86_64-unknown-linux-musl\.tar\.gz\nsha256=[0-9a-f]{64}\n$`).MatchString(lock) {
+	const releases = "https://github.com/jj-vcs/jj/releases/download/"
+	if !regexp.MustCompile(`^version=[0-9.]+\nurl=` + regexp.QuoteMeta(releases) + `v[0-9.]+/jj-v[0-9.]+-x86_64-unknown-linux-musl\.tar\.gz\nsha256=[0-9a-f]{64}\n$`).MatchString(lock) {
 		t.Errorf("the jj pin is not a release's archive and digest: %q", lock)
 	}
 	requires("build.sh", script, `"$(sed -n 's/^sha256=//p' "$recipe/jj.lock")"`, `sha256sum --check --strict "$work/jj.sha256"`,

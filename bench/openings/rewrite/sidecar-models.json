@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "models-1",
+      "skill": "sidecar-models",
+      "kind": "need",
+      "request": "Renaming variables doesn't need the expensive one. Use something cheap for dull edits like that from now on and keep the clever one for real bugs."
+    },
+    {
+      "id": "models-4",
+      "skill": "sidecar-models",
+      "kind": "need",
+      "request": "Sort the complaints in complaints.txt by how angry people are. They're private, so not a word of them may leave this laptop, not even to an AI company.",
+      "files": {
+        "complaints.txt": "1. Third time I write. The lamp arrived broken again and nobody answers. I want my money back today.\n2. The box was a bit dented, but the lamp is fine. Just so you know.\n3. I was promised a call on Tuesday. It is Friday. My doctor told me to avoid stress and here we are.\n4. Could you send the invoice again? I can't find it.\n5. Never again. I will tell everyone in my street what you did.\n"
+      }
+    },
+    {
+      "id": "models-6",
+      "skill": "sidecar-models",
+      "kind": "near_miss",
+      "request": "Add an Order model with an id, a customer name and a total, and keep the orders in memory for now."
+    }
+  ]
+}

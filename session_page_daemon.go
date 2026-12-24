@@ -14,24 +14,6 @@ package sidecar
 
 import "context"
 
-// The methods' names.
-const (
-	HarnessDaemonMethodSessionPage = "harness.session_page"
-	HarnessDaemonMethodSessionPart = "harness.session_part"
-)
-
-// harness.session_page's params: the network, and what to read.
-type HarnessSessionPageParams struct {
-	Network string `json:"network,omitempty"`
-	SessionPageArgs
-}
-
-// harness.session_part's params: the network, and the range.
-type HarnessSessionPartParams struct {
-	Network string `json:"network,omitempty"`
-	SessionPartArgs
-}
-
 // Serves both methods on the selected hosted network. underHarness checks the actual peer across the daemon's hosted
 // networks.
 func HarnessSessionPageDaemonMethods(underHarness func(context.Context, *DaemonCall) bool) []*DaemonMethod {

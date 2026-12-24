@@ -381,6 +381,10 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 	if err != nil {
 		return nil, nil, err
 	}
+	logins, err := newEvsExportLogins(self)
+	if err != nil {
+		return nil, nil, err
+	}
 	keys := newEvsReadKeys(self)
 	state := evsExportState{}
 	// each standing path's names by its token path's bytes, the root's none, and its kind where a row gave one
@@ -418,12 +422,13 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			names = map[string][][]byte{"": {}}
 			kinds = map[string]protocol.EvsEntryKind{}
 			ignoredNames = map[string][][]byte{}
+			logins.clear()
 			tip = nil
 			continue
 		}
 		// a one-part push's record, or a push in parts' every part, a re-seeded push's reseed records included
-		// (QD-818), its changes joined in part order as one push's
-		payload, err := self.pushContent(ctx, head, statement)
+		// (QD-818), its changes joined in part order as one push's. The scan held each entry version evs withheld to a drop
+		payload, err := self.pushContentOf(ctx, head, statement, scan != nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -488,6 +493,7 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 						delete(state, stateKey)
 					}
 				}
+				logins.remove(change.TokenPath)
 				forget(change.TokenPath)
 				continue
 			}
@@ -528,6 +534,22 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 				continue
 			}
 			if len(pathNames) == 0 || bytes.Equal(pathNames[0], []byte(evsExportSkippedDirectory)) {
+				continue
+			}
+			withheld, err := logins.take(change, pathNames, entry, fieldsKey)
+			if errors.Is(err, ErrEvsExport) {
+				return nil, nil, err
+			}
+			if err != nil {
+				self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
+				return nil, nil, err
+			}
+			if withheld {
+				// a login that took a mail file's path leaves none of it there
+				delete(state, evsExportKey(pathNames))
+				if scan != nil {
+					scan.pass(statement, change, entry)
+				}
 				continue
 			}
 			// Keep archive names and bytes out of historical trees too, even after expiry.
@@ -606,5 +628,12 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 	if err := writer.setRef(gitRef, *tip); err != nil {
 		return nil, nil, err
 	}
-	return &EvsExportedRef{GitRef: gitRef, Tip: *tip, Versions: head.Version, Ignored: ignored}, notes, nil
+	exported := &EvsExportedRef{GitRef: gitRef, Tip: *tip, Versions: head.Version, Ignored: ignored}
+	if scan != nil {
+		exported.UnknownModeCount = scan.unknownModeCount
+	}
+	if logins != nil {
+		exported.LoginsLeftOut, exported.Logins = logins.seen, len(logins.standing)
+	}
+	return exported, notes, nil
 }

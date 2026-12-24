@@ -54,6 +54,7 @@ func (self *claudeOverlayPlan) parent(create bool) (*os.Root, error) {
 		if err := root.Mkdir(".claude", 0o700); err != nil {
 			return nil, err
 		}
+		harnessInstallStep(ClaudeGatewaySettingsPath(self.home))
 		info, err = root.Lstat(".claude")
 		if err != nil || !info.IsDir() {
 			return nil, claudeOverlayChanged()

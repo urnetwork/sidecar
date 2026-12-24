@@ -17,6 +17,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/storageengines"
 )
 
 // Only the measured Linux binary registers this command.
@@ -217,7 +218,7 @@ func urEnclaveCloudDeviceSettings(settings *sidecar.SidecarSettings, bootstrap *
 			return nil, nil, sidecar.ErrEnclaveBootRefused
 		}
 		transport.StorageFs = store
-		transport.StorageEngines = urStorageEngines
+		transport.StorageEngines = storageengines.New(settings.Storage)
 		return &device, store, nil
 	default:
 		return nil, nil, sidecar.ErrEnclaveBootRefused

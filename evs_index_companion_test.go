@@ -120,8 +120,9 @@ func (self *testCompanionStore) List(ctx context.Context, refVersion uint64) (*i
 	return self.store.List(ctx, refVersion)
 }
 
-func (self *testCompanionStore) History(ctx context.Context, path string, refVersion uint64) ([]*indexFileVersion, error) {
-	return self.store.History(ctx, path, refVersion)
+func (self *testCompanionStore) Settings(ctx context.Context, path string, refVersion uint64, isAdmin func(file *indexFileVersion) bool,
+	take func(file *indexFileVersion) (bool, error)) (*indexSettingsFound, error) {
+	return self.store.Settings(ctx, path, refVersion, isAdmin, take)
 }
 
 func (self *testCompanionStore) Read(ctx context.Context, file *indexFileVersion) ([]byte, error) {

@@ -138,7 +138,7 @@ func (self *evsMirrorRun) migrationRecords(ctx context.Context, head *EvsVerifie
 	if statement.Statement.Push.GetPartCount() != 0 {
 		spool = newEvsChangeSpool(self.mirror.store.store, budget)
 	}
-	checked, whole, err := self.mirrorRecordsWithin(ctx, head, statement, spool, budget)
+	checked, whole, err := self.mirrorRecordsWithin(ctx, head, statement, spool, budget, false)
 	if err != nil || !whole {
 		spool.close()
 		if err != nil {

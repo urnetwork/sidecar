@@ -1004,6 +1004,11 @@ func (self *EvsRepo) repoKind() (protocol.RepoKind, error) {
 	return repo.GetKind(), err
 }
 
+// The repo's kind, for a caller that says what a repo is before it acts on it.
+func (self *EvsRepo) Kind() (protocol.RepoKind, error) {
+	return self.repoKind()
+}
+
 // Inbox files use deletable slots even though their shared file ref belongs to a general repo.
 func evsRepoSlotKeyed(repo *protocol.AclRepo) bool {
 	return EvsRepoKindRecordClass(repo.GetKind()) || AclRepoIsInbox(repo)
@@ -1460,7 +1465,7 @@ func (self *EvsRepo) readBaseKeys(ctx context.Context, result *evsReadResult, ve
 		}
 		state.LastRecordId = header.RecordId
 	}
-	content, fields, _, err := self.reconstructContent(ctx, result, verified, onRecord)
+	content, fields, _, err := self.reconstructContent(withMailVaultReader(ctx, mailVaultReaderRewrite), result, verified, onRecord)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}

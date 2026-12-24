@@ -587,3 +587,60 @@ func TestNetworkDisclosureReviewRefusesUnrelatedBaseReceipt(t *testing.T) {
 		t.Fatal("the test did not reach base publication with a committed ref")
 	}
 }
+
+// The read-only list holds the texts that the review opens, and says what was acknowledged since.
+func TestNetworkDisclosureListShowsWhatTheReviewShows(t *testing.T) {
+	world := newTestNetworkDisclosureReview(t, false)
+	review, shown := world.open("inference:local", "de-AT")
+	read := func() *ComputeDisclosureView {
+		t.Helper()
+		list, err := world.core.NetworkDisclosureList(t.Context(), "de-AT")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, view := range list.Disclosures {
+			if view.Id == shown.Id {
+				return view
+			}
+		}
+		t.Fatalf("the list does not hold %s", shown.Id)
+		return nil
+	}
+	if view := read(); view.Version != shown.Version || view.Revision != shown.Revision || view.Locale != shown.Locale || view.Summary == "" || view.Network != nil {
+		t.Fatalf("before the acknowledgment the list holds %+v", view)
+	}
+	if _, err := review.AckShown(t.Context(), shown, SidecarActConfirmed, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if view := read(); view.Network == nil || !view.Network.Taken || view.Network.MemberId != world.net.ownerMemberId {
+		t.Fatalf("after the acknowledgment the list holds %+v", view)
+	}
+}
+
+// The network's disclosures are an Owner's and an Admin's to read: another member's device and a revoked one get none.
+func TestNetworkDisclosureListIsForOwnersAndAdmins(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, laptop := net.consentedMember("m")
+	admin := testConfigId("admin")
+	net.admitMember(net.owner, admin, bridge.MemberRole_MEMBER_ROLE_ADMIN)
+	phone, tablet := net.device("admin phone", admin), net.device("admin tablet", admin)
+	net.admitDevice(net.owner, phone, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	net.admitDevice(net.owner, tablet, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(tablet, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	state := net.log.State()
+	for _, test := range []struct {
+		name      string
+		sidecarId Id
+		reads     bool
+	}{
+		{name: "the owner's device", sidecarId: net.owner.sidecarId, reads: true},
+		{name: "an admin's device", sidecarId: phone.sidecarId, reads: true},
+		{name: "an admin's revoked device", sidecarId: tablet.sidecarId},
+		{name: "another member's device", sidecarId: laptop.sidecarId},
+		{name: "a device that is not admitted", sidecarId: testConfigId("nobody")},
+	} {
+		if err := networkDisclosureReader(state, test.sidecarId); (err == nil) != test.reads || (err != nil && !errors.Is(err, ErrNetworkDisclosureRefused)) {
+			t.Errorf("%s: %v", test.name, err)
+		}
+	}
+}

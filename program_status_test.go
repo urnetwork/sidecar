@@ -313,8 +313,8 @@ func TestProgramStatusFromThisDevicesHarness(t *testing.T) {
 		itemsPage.Page.Items[1].Name != "search-ui" {
 		t.Fatalf("items: %+v, %v", itemsPage, err)
 	}
-	failed, err := list.Items(ctx, program.Id, &ProgramItemsArgs{Step: "migrate", State: AgentWorkFailed})
-	if err != nil || len(failed.Page.Items) != 1 || failed.Page.Items[0].Id != "r2" {
+	failed, err := list.Items(ctx, program.Id, &ProgramItemsArgs{Step: "migrate", State: AgentWorkFailed, Cells: 5})
+	if err != nil || len(failed.Page.Items) != 1 || failed.Page.Items[0].Id != "r2" || len(failed.Page.Cells) != 1 {
 		t.Fatalf("failed items: %+v, %v", failed, err)
 	}
 	if _, err := list.Items(ctx, program.Id, &ProgramItemsArgs{}); !errors.Is(err, ErrProgramInvalid) {

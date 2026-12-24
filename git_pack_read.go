@@ -527,6 +527,11 @@ func (self *gitPackSet) outside(ctx context.Context, oid EvsGitOid, depth int) (
 
 // The object at place, read whole and its deltas applied. The content is shared with the set's cache: never written.
 func (self *gitPackSet) object(ctx context.Context, place gitPackPlace, depth int) (*gitPackedObject, error) {
+	return self.objectWithin(ctx, place, depth, self.limits.objectByteCount)
+}
+
+// As object, of at most byteCount bytes, each delta and base on the way too.
+func (self *gitPackSet) objectWithin(ctx context.Context, place gitPackPlace, depth int, byteCount int64) (*gitPackedObject, error) {
 	type link struct {
 		place gitPackPlace
 		delta []byte
@@ -547,8 +552,8 @@ func (self *gitPackSet) object(ctx context.Context, place gitPackPlace, depth in
 		if err != nil {
 			return nil, err
 		}
-		if self.limits.objectByteCount < entry.size {
-			return nil, fmt.Errorf("%w: a packed object of %d bytes, past %d", ErrGitFileTooLarge, entry.size, self.limits.objectByteCount)
+		if byteCount < entry.size {
+			return nil, fmt.Errorf("%w: a packed object of %d bytes, past %d", ErrGitFileTooLarge, entry.size, byteCount)
 		}
 		content, err := place.pack.inflate(entry.dataOffset, entry.size)
 		if err != nil {
@@ -578,9 +583,9 @@ func (self *gitPackSet) object(ctx context.Context, place gitPackPlace, depth in
 	}
 	for at := len(chain) - 1; 0 <= at; at -= 1 {
 		result := &bytes.Buffer{}
-		if _, err := EvsGitDeltaApply(bytes.NewReader(base.content), bytes.NewReader(chain[at].delta), self.limits.objectByteCount, result, DefaultEvsGitDeltaSettings()); err != nil {
+		if _, err := EvsGitDeltaApply(bytes.NewReader(base.content), bytes.NewReader(chain[at].delta), byteCount, result, DefaultEvsGitDeltaSettings()); err != nil {
 			if errors.Is(err, ErrEvsGitDeltaTooLarge) {
-				return nil, fmt.Errorf("%w: a packed object past %d bytes", ErrGitFileTooLarge, self.limits.objectByteCount)
+				return nil, fmt.Errorf("%w: a packed object past %d bytes", ErrGitFileTooLarge, byteCount)
 			}
 			return nil, fmt.Errorf("%w: %s: %v", ErrGitPackCorrupt, chain[at].place.pack.name, err)
 		}

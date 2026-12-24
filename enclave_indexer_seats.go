@@ -209,7 +209,8 @@ func (self *EnclaveIndexerGrant) unseat(ctx context.Context, enclaveId Id) error
 		if err != nil {
 			return errors.Join(ErrEnclaveWithdrawalPending, err)
 		}
-		if _, exists := read.Key("compute", "indexer_grant"); exists || read.Gap != "" {
+		if _, exists := read.Key("compute", "indexer_grant"); exists || read.Gap != "" ||
+			read.Source == MemberHarnessConfigSourceNotReadToEnd {
 			return ErrEnclaveWithdrawalPending
 		}
 		if err := self.Seats.Revoke(ctx, &protocol.RepoRevoke{

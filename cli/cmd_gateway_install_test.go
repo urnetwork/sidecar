@@ -46,6 +46,8 @@ type testUrGatewayDaemon struct {
 	revoked []sidecar.Id
 	listed  []string
 	port    int
+	// Runs before a grant is made, nil for nothing.
+	making func()
 }
 
 func newTestUrGatewayDaemon() *testUrGatewayDaemon {
@@ -120,6 +122,9 @@ func (self *testUrGatewayDaemon) methods() []*sidecar.DaemonMethod {
 			defer self.stateLock.Unlock()
 			switch params.Action {
 			case sidecar.GatewayGrantsActionMake:
+				if self.making != nil {
+					self.making()
+				}
 				label := params.Agent
 				if label == "" {
 					label = params.Harness

@@ -520,7 +520,7 @@ func TestHarnessTurnMeterPinsItsOmissionForAnUntrustedArchivedNode(t *testing.T)
 		plainTool == nil || plainTool.Text() != HarnessUntrustedText("recorded tool result", forged.Text()) {
 		t.Fatalf("the tool-payload and whole-writer trust were conflated: %v, %v, %v", knownTool, foreignTool, plainTool)
 	}
-	call := world.journal.callContext(runId, "")
+	call := world.journal.callContext(runId)
 	var params sessionHarnessCallParams
 	hash, err := SessionRequestSha256Of(after)
 	if err != nil || call == nil || !call.GetExact() || !bytes.Equal(hash[:], call.GetRequestSha256()) ||

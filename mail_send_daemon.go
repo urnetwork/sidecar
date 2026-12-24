@@ -20,6 +20,10 @@
 //	              once a person approves on another approval-capable device (`ur approve <id>`), the same draft sent
 //	              again goes. Not a Confirm method: I-8's approval is the gate's, and the caller's word adds nothing
 //
+// A reply's thread, a draft's id and its files are for the person's own app and commands: check_send and send refuse
+// them from a caller under a harness, or one nobody can name, since an approver sees no thread and the files are the
+// person's.
+//
 // Params are read strictly. A reply carries ids, the addresses the person named, outcome words and numbers, never a
 // key or a token, which the reply walk holds it to (I-7). Addresses and subjects go only between the app and its
 // daemon: nothing here logs one, and no refusal names one (I-13). ur daemon registers the methods (cli's
@@ -31,6 +35,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // The methods.
@@ -42,6 +47,10 @@ const (
 	// A remote-mode app's SidecarMail.Send.
 	DaemonMethodMailSend = "mail.send"
 )
+
+// The longest one mail.send with files takes: 20 min, all that a message takes (MailSendSettings.MessageMaxByteCount)
+// over a line of about 350 kbit/s.
+const daemonMailSendFilesTimeout = 20 * time.Minute
 
 // mail.check_send's and mail.send's params: a draft's fields, as MailSendArgs holds them, and the call's network.
 type DaemonMailDraftParams struct {
@@ -56,6 +65,17 @@ type DaemonMailDraftParams struct {
 	// The subject and the plain-text body, UTF-8.
 	Subject string `json:"subject,omitempty"`
 	Text    string `json:"text,omitempty"`
+	// A reply's thread (MailSendArgs.InReplyTo, References).
+	InReplyTo  string   `json:"in_reply_to,omitempty"`
+	References []string `json:"references,omitempty"`
+	// Its files, each attached to the draft draft_id (MailSendArgs.Files).
+	DraftId *Id              `json:"draft_id,omitempty"`
+	Files   []*MailDraftFile `json:"files,omitempty"`
+}
+
+// Whether it has what only the person's own app may give (the file header).
+func (self *DaemonMailDraftParams) personOnly() bool {
+	return self.InReplyTo != "" || len(self.References) != 0 || self.DraftId != nil || len(self.Files) != 0
 }
 
 // The draft as MailSendArgs, ErrMailSendInvalid where it names no From or no recipient: the rest of its shape is the
@@ -64,7 +84,14 @@ func (self *DaemonMailDraftParams) sendArgs() (*MailSendArgs, error) {
 	if self.From == "" || len(self.To)+len(self.Cc)+len(self.Bcc) == 0 {
 		return nil, fmt.Errorf("%w: a message needs a From and a recipient", ErrMailSendInvalid)
 	}
-	return &MailSendArgs{From: self.From, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text}, nil
+	draftId := Id{}
+	if self.DraftId != nil {
+		draftId = *self.DraftId
+	}
+	return &MailSendArgs{
+		From: self.From, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text,
+		InReplyTo: self.InReplyTo, References: self.References, DraftId: draftId, Files: self.Files,
+	}, nil
 }
 
 // mail.send_result's params.
@@ -151,6 +178,16 @@ type DaemonMailSendBackends struct {
 	Result func(ctx context.Context, sidecar *Sidecar, sendId Id) (*SmtpSendResult, error)
 	// A host's submission of args, *ApprovalPendingError while the gate holds it.
 	Send func(ctx context.Context, sidecar *Sidecar, args *MailSendArgs) (*MailSendResult, error)
+	// Whether the call's process runs under a harness, true where it cannot be named. Nil asks the call's own network.
+	UnderHarness func(ctx context.Context, call *DaemonCall) bool
+}
+
+// A reply's thread, a draft's id or files, from a caller that is not the person's own app.
+var ErrMailSendPersonOnly = errors.New("mail send: a reply's thread and files are for the person's own app")
+
+// The send methods of this daemon: a harness of any network it hosts counts as the caller's.
+func (self *Daemon) MailSendMethods() []*DaemonMethod {
+	return DaemonMailSendMethods(&DaemonMailSendBackends{UnderHarness: programDaemonUnderHarness(self)})
 }
 
 // The daemon's send methods over backends: mail.check_send, mail.send_result and mail.send, each on its call's network
@@ -207,10 +244,17 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 		}
 		return nil
 	}
-	draftOf := func(call *DaemonCall) (*MailSendArgs, error) {
+	underHarness := backends.UnderHarness
+	if underHarness == nil {
+		underHarness = daemonSafetyApprovalUnderHarness
+	}
+	draftOf := func(ctx context.Context, call *DaemonCall) (*MailSendArgs, error) {
 		params := &DaemonMailDraftParams{}
 		if err := decode(call, params); err != nil {
 			return nil, err
+		}
+		if params.personOnly() && (call.Hello == nil || call.Hello.Agent != "" || call.Hello.fromContainer || call.Agent != nil || underHarness(ctx, call)) {
+			return nil, ErrMailSendPersonOnly
 		}
 		return params.sendArgs()
 	}
@@ -219,7 +263,7 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 			Name:    DaemonMethodMailCheckSend,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				args, err := draftOf(call)
+				args, err := draftOf(ctx, call)
 				if err != nil {
 					return nil, err
 				}
@@ -258,9 +302,16 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 			Name:    DaemonMethodMailSend,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				args, err := draftOf(call)
+				args, err := draftOf(ctx, call)
 				if err != nil {
 					return nil, err
+				}
+				if 0 < len(args.Files) {
+					// its files take as long as the line does, which the request's own bound is not for
+					defer daemonPersonWait(ctx)()
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, daemonMailSendFilesTimeout)
+					defer cancel()
 				}
 				result, err := sendOf(ctx, call.Sidecar, args)
 				var pending *ApprovalPendingError

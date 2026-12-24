@@ -31,15 +31,28 @@ func inferTeePlaceRefusal(value string) string {
 	return ""
 }
 
+// Why a host whose evidence is there but not valid is not paid.
+const inferTeeCustodyUnread = "the host's evidence doesn't read"
+
 // A verified name never overrides a prohibited place. The independent
 // licence and entity checks come from the current gate, never the member's
-// location or anything a model or caller put into a prompt.
+// location or anything a model or caller put into a prompt. The country is
+// asked about in the codes of today: one recorded as SU may be Russia, and
+// one recorded as EZ or UN may be anywhere, so it is refused.
+//
+// Evidence without a country, or with text that is no code, is refused too,
+// and never guessed at. What the rest of it says comes first: an excluded
+// place is named whatever the country is. Nil is an anonymous holder.
 func (self *inferTeeCustody) refusal() string {
 	if self == nil {
 		return ""
 	}
-	if reason := inferTeePlaceRefusal(self.country); reason != "" {
-		return reason
+	read := computeResidencyCountry(self.country)
+	countries := computeResidencyCurrent(self.country)
+	for _, country := range countries {
+		if reason := inferTeePlaceRefusal(country); read && reason != "" {
+			return reason
+		}
 	}
 	if reason := inferTeePlaceRefusal(self.place); reason != "" {
 		return reason
@@ -50,5 +63,20 @@ func (self *inferTeeCustody) refusal() string {
 	if self.prohibitedEntity {
 		return "the host is excluded by the entity rule"
 	}
+	if !read {
+		return inferTeeCustodyUnread
+	}
+	if len(countries) == 0 {
+		return "the host's country isn't known"
+	}
 	return ""
+}
+
+// Why a host is refused whose evidence is there but not valid: what it says
+// that excludes the host, else that it doesn't read.
+func (self *inferTeeCustody) unread() string {
+	if reason := self.refusal(); reason != "" {
+		return reason
+	}
+	return inferTeeCustodyUnread
 }

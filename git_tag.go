@@ -151,10 +151,11 @@ func (self *GitRepository) TagCreate(ctx context.Context, args *GitTagArgs) (Evs
 		if message == "" {
 			return EvsGitOid{}, ErrGitTagNoMessage
 		}
-		if args.Committer == nil || args.Committer.ClientId == (Id{}) {
-			return EvsGitOid{}, ErrGitCommitNoCommitter
+		commits, err := self.committerOf(args.Committer)
+		if err != nil {
+			return EvsGitOid{}, err
 		}
-		tagger, err := args.Committer.ident(clockOrReal(self.settings.Clock).Now().Unix())
+		tagger, err := commits.ident(clockOrReal(self.settings.Clock).Now().Unix())
 		if err != nil {
 			return EvsGitOid{}, fmt.Errorf("%w: an agent name git takes as no tagger name", ErrGitCommitNoCommitter)
 		}

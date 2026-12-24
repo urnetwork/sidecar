@@ -1362,8 +1362,8 @@ func (self *DirectoryEvsCards) readCardsOnce(ctx context.Context, repo *EvsRepo,
 	// the head, and the window's statements after the version held: past evs's head cache when a lease's hint named a
 	// newer version (§11.9's cache row), and asked again fresh when the cache served a head below this device's own last
 	// push, as every read's is (evs_read.go's own pushes row), so a card this device wrote reads at once
-	fresh = fresh || afterVersion < self.client.hintedVersion(repoId, refId)
-	reply, objects, err := repo.postReadSeeingOwnPushes(ctx, refId, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: afterVersion, Fresh: fresh}, nil)
+	noticed := afterVersion < self.client.hintedVersion(repoId, refId)
+	reply, objects, err := repo.postReadSeeingOwnPushes(ctx, refId, ask, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: afterVersion, Fresh: fresh}, noticed, nil)
 	if err != nil {
 		return nil, recordEvsRefusal(err)
 	}

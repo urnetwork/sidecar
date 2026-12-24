@@ -238,6 +238,9 @@ func TestNarrowedScopeThatWidensIsRefused(t *testing.T) {
 		{line: "fetch from news.example.com", widen: func(narrowed *sidecar.ProgramStandingNarrowed) {
 			narrowed.Scope.FetchHosts = append(narrowed.Scope.FetchHosts, "news.example.com")
 		}},
+		{line: "git repository code.example/acme/app", widen: func(narrowed *sidecar.ProgramStandingNarrowed) {
+			narrowed.Scope.GitRepositories = append(narrowed.Scope.GitRepositories, "code.example/acme/app")
+		}},
 		{line: "budget $3.00 a run, from $2.00", widen: func(narrowed *sidecar.ProgramStandingNarrowed) {
 			narrowed.RunBudget.Amount = 3_000_000_000
 		}},
@@ -279,8 +282,8 @@ func TestNarrowedScopeThatWidensIsRefused(t *testing.T) {
 	codes := schedule.world.log.codes()
 	if count := len(slices.DeleteFunc(codes, func(code sidecar.SupportLogCode) bool {
 		return code != sidecar.SupportLogCodeProgramsStandingStartNotCovered
-	})); count != 9 {
-		t.Errorf("%d not-covered starts logged for 9 widenings", count)
+	})); count != 10 {
+		t.Errorf("%d not-covered starts logged for 10 widenings", count)
 	}
 }
 

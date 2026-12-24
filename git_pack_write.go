@@ -9,13 +9,19 @@
 //	         half the object, the chain held to PackChainCount; git's rules (builtin/pack-objects.c)
 //	reuse    an object that already stands as a delta on another object being packed is copied as it stands, its bytes
 //	         held to its index's CRC-32, so packing again costs what is new
-//	memory   the objects are read as they are packed: the window's PackTryCount objects, at most PackWindowByteCount,
-//	         are all the content held. An object past PackDeltaObjectByteCount is written whole, streamed. A row of
+//	memory   the objects are read as they are packed: the window's and the one being tried are all the content held,
+//	         with their indexes and deltas at most PackWindowByteCount, room for one more made before it is read. An
+//	         object past PackDeltaObjectByteCount, or a quarter of that budget, is written whole, streamed. A row of
 //	         some 80 bytes stands for each object
+//	parts    where the caller's objects may be read by several at once, the order is cut into up to PackWorkerCount
+//	         parts, each packed by a goroutine of its own into a file of its own with its share of the budget, and the
+//	         files follow each other in the pack: an entry names its base by the distance back to it, which moving a
+//	         whole part does not change. What a share has no room to try is packed first, by one goroutine with the
+//	         whole budget, so no two large objects are ever in memory for two parts. The read-back takes the same parts
 //	check    gitCheckPack reads a written pack back through the reader every command uses, resolving each object and
 //	         hashing it against its oid, before anything it replaces goes
 //
-// A builder is one pack's: not safe for concurrent use.
+// A builder is one pack's: not safe for concurrent use, and it answers once its goroutines have ended.
 
 package sidecar
 
@@ -31,7 +37,9 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"runtime"
 	"slices"
+	"sync"
 )
 
 // One object of an index: its oid, its entry's offset in the pack and its entry's CRC-32.
@@ -137,13 +145,20 @@ type gitPackBuilder struct {
 	read func(ctx context.Context, oid EvsGitOid) (*gitPackedObject, error)
 	// Reads an object as a stream of its size.
 	open func(ctx context.Context, oid EvsGitOid) (*gitPackStream, error)
+	// Writes one part by build into a file, answered open to read and gone once closed; nil packs in one part. With it
+	// read and open are called by several goroutines at once.
+	part func(build func(out io.Writer) error) (io.ReadCloser, error)
 
-	out        *evsCountingWriter
-	rows       []gitPackIndexRow
-	window     []*gitPackCandidate
-	windowSize int64
-	compressor *zlib.Writer
-	compressed bytes.Buffer
+	out    *evsCountingWriter
+	rows   []gitPackIndexRow
+	window []*gitPackCandidate
+	// the bytes the window holds, as gitPackHeldByteCount counts them, and the most it held with the object being tried
+	windowByteCount int64
+	peakByteCount   int64
+	// where each part begins in the pack, none where one goroutine built it all
+	partOffsets []int64
+	compressor  *zlib.Writer
+	compressed  bytes.Buffer
 }
 
 // Packs inputs, no oid twice, into out: the pack's index rows and its trailer.
@@ -153,7 +168,7 @@ func (self *gitPackBuilder) build(ctx context.Context, inputs []*gitPackInput, o
 	buffered := bufio.NewWriterSize(io.MultiWriter(out, digest), 256*1024)
 	self.out = &evsCountingWriter{writer: buffered}
 	self.rows = make([]gitPackIndexRow, 0, len(inputs))
-	self.window, self.windowSize = nil, 0
+	self.window, self.windowByteCount, self.peakByteCount, self.partOffsets = nil, 0, 0, nil
 	header := append([]byte("PACK"), 0, 0, 0, 2)
 	header = binary.BigEndian.AppendUint32(header, uint32(len(inputs)))
 	if _, err := self.out.Write(header); err != nil {
@@ -182,15 +197,14 @@ func (self *gitPackBuilder) build(ctx context.Context, inputs []*gitPackInput, o
 		return cmp.Or(cmp.Compare(a.packType, b.packType), cmp.Compare(a.nameHash, b.nameHash), cmp.Compare(b.size, a.size),
 			bytes.Compare(a.oid[:], b.oid[:]))
 	})
-	for _, input := range fresh {
-		if err := ctx.Err(); err != nil {
-			return nil, sum, err
-		}
-		if err := self.add(ctx, input); err != nil {
-			return nil, sum, err
-		}
+	alone, parts := self.split(fresh)
+	if err := self.addAll(ctx, alone); err != nil {
+		return nil, sum, err
 	}
-	self.window = nil
+	self.window, self.windowByteCount = nil, 0
+	if err := self.addParts(ctx, parts); err != nil {
+		return nil, sum, err
+	}
 	for _, input := range reused {
 		// a base goes before what stands on it
 		chain := []*gitPackInput{}
@@ -216,12 +230,152 @@ func (self *gitPackBuilder) build(ctx context.Context, inputs []*gitPackInput, o
 	return self.rows, sum, nil
 }
 
+// Writes inputs in order.
+func (self *gitPackBuilder) addAll(ctx context.Context, inputs []*gitPackInput) error {
+	for _, input := range inputs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := self.add(ctx, input); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Cuts inputs, in order, into those one goroutine packs with the whole budget and the parts of about the same size that
+// follow, one for each goroutine that takes one: none where one goroutine packs it all.
+func (self *gitPackBuilder) split(inputs []*gitPackInput) ([]*gitPackInput, [][]*gitPackInput) {
+	if self.part == nil || self.settings.PackPartByteCount <= 0 {
+		return inputs, nil
+	}
+	total := int64(0)
+	for _, input := range inputs {
+		total += input.size
+	}
+	count := min(int64(self.settings.PackWorkerCount), int64(runtime.GOMAXPROCS(0)), total/self.settings.PackPartByteCount)
+	if count < 2 {
+		return inputs, nil
+	}
+	share := self.settings.PackWindowByteCount / count
+	alone, shared := []*gitPackInput{}, []*gitPackInput{}
+	total = 0
+	for _, input := range inputs {
+		if gitPackTried(self.settings, input.size, self.settings.PackWindowByteCount) && !gitPackTried(self.settings, input.size, share) {
+			alone = append(alone, input)
+			continue
+		}
+		shared = append(shared, input)
+		total += input.size
+	}
+	parts := [][]*gitPackInput{}
+	start, held := 0, int64(0)
+	for at, input := range shared {
+		held += input.size
+		if int64(len(parts)) < count-1 && total/count <= held {
+			parts = append(parts, shared[start:at+1])
+			start, held = at+1, 0
+		}
+	}
+	if start < len(shared) {
+		parts = append(parts, shared[start:])
+	}
+	return alone, parts
+}
+
+// Packs each part on a goroutine of its own, then takes them in order: see the file header's parts row.
+func (self *gitPackBuilder) addParts(ctx context.Context, parts [][]*gitPackInput) error {
+	if len(parts) == 0 {
+		return nil
+	}
+	partCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	settings := *self.settings
+	settings.PackWindowByteCount /= int64(len(parts))
+	builders, files, errs := make([]*gitPackBuilder, len(parts)), make([]io.ReadCloser, len(parts)), make([]error, len(parts))
+	defer func() {
+		for _, file := range files {
+			if file != nil {
+				file.Close()
+			}
+		}
+	}()
+	wait := sync.WaitGroup{}
+	for at, inputs := range parts {
+		builder := &gitPackBuilder{settings: &settings, read: self.read, open: self.open}
+		builders[at] = builder
+		wait.Go(func() {
+			files[at], errs[at] = self.part(func(out io.Writer) error {
+				buffered := bufio.NewWriterSize(out, 256*1024)
+				builder.out = &evsCountingWriter{writer: buffered}
+				if err := builder.addAll(partCtx, inputs); err != nil {
+					return err
+				}
+				return buffered.Flush()
+			})
+			if errs[at] != nil {
+				cancel()
+			}
+		})
+	}
+	wait.Wait()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, err := range errs {
+		// one that failed stopped the others, whose own is only that
+		if err != nil && !errors.Is(err, context.Canceled) {
+			return err
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	peakByteCount := int64(0)
+	for at, builder := range builders {
+		peakByteCount += builder.peakByteCount
+		start := self.out.count
+		self.partOffsets = append(self.partOffsets, start)
+		copied, err := io.Copy(self.out, files[at])
+		if err != nil {
+			return err
+		}
+		if copied != builder.out.count {
+			return fmt.Errorf("%w: a part of %d bytes where %d were written", ErrGitPackCorrupt, copied, builder.out.count)
+		}
+		for _, input := range parts[at] {
+			input.offset += start
+		}
+		for _, row := range builder.rows {
+			row.offset += start
+			self.rows = append(self.rows, row)
+		}
+	}
+	self.peakByteCount = max(self.peakByteCount, peakByteCount)
+	return nil
+}
+
+// What an object of size bytes takes in memory at most: its content, with the index of its blocks once it stands in the
+// window, 14 bytes for each 16 of it (evs_git_delta.go), and with its best delta and the next before, each under half.
+func gitPackHeldByteCount(size int64) int64 {
+	return 2 * size
+}
+
+// Whether an object of size bytes is tried for a delta within a budget: it, and one as large it is tried against, fit.
+func gitPackTried(settings *GitSettings, size int64, byteCount int64) bool {
+	return 0 < settings.PackTryCount && gitPackDeltaMinByteCount <= size && size <= settings.PackDeltaObjectByteCount &&
+		2*gitPackHeldByteCount(size) <= byteCount
+}
+
 // Writes one object, as a delta on the window's best or whole, and moves the window along.
 func (self *gitPackBuilder) add(ctx context.Context, input *gitPackInput) error {
-	// git tries no object under 50 bytes
-	if input.size < gitPackDeltaMinByteCount || self.settings.PackDeltaObjectByteCount < input.size || self.settings.PackTryCount <= 0 {
+	if !gitPackTried(self.settings, input.size, self.settings.PackWindowByteCount) {
 		return self.addWhole(ctx, input)
 	}
+	for 0 < len(self.window) && self.settings.PackWindowByteCount < self.windowByteCount+gitPackHeldByteCount(input.size) {
+		self.dropOldest()
+	}
+	self.peakByteCount = max(self.peakByteCount, self.windowByteCount+gitPackHeldByteCount(input.size))
 	object, err := self.read(ctx, input.oid)
 	if err != nil {
 		return err
@@ -263,19 +417,19 @@ func (self *gitPackBuilder) add(ctx context.Context, input *gitPackInput) error 
 		return nil
 	}
 	self.window = append(self.window, &gitPackCandidate{input: input, content: object.content})
-	self.windowSize += input.size
-	for self.settings.PackTryCount < len(self.window) || self.settings.PackWindowByteCount < self.windowSize && 1 < len(self.window) {
+	self.windowByteCount += gitPackHeldByteCount(input.size)
+	if self.settings.PackTryCount < len(self.window) {
 		self.dropOldest()
 	}
 	return nil
 }
 
-// The least object a delta is tried for, git's.
+// The least object a delta is tried for: git's.
 const gitPackDeltaMinByteCount = 50
 
 // Drops the window's oldest object.
 func (self *gitPackBuilder) dropOldest() {
-	self.windowSize -= self.window[0].input.size
+	self.windowByteCount -= gitPackHeldByteCount(self.window[0].input.size)
 	self.window[0] = nil
 	self.window = self.window[1:]
 }
@@ -482,8 +636,10 @@ func (self *gitPackEntryReader) ReadByte() (byte, error) {
 }
 
 // Reads a written pack back: its trailer the SHA-1 of its bytes, its index's rows count of them, and every object
-// resolving inside the pack alone to the bytes its oid names.
-func gitCheckPack(ctx context.Context, pack *gitPack, count int, limits gitPackLimits) error {
+// resolving inside the pack alone to the bytes its oid names. What stands from each of partOffsets on, rising, holds its
+// own deltas' bases, so each part is read by a goroutine of its own with its share of the cache, once what stands before
+// the first was read.
+func gitCheckPack(ctx context.Context, pack *gitPack, count int, limits gitPackLimits, partOffsets []int64) error {
 	digest := sha1.New()
 	if _, err := io.Copy(digest, io.NewSectionReader(pack.pack, 0, pack.packByteCount-sha1.Size)); err != nil {
 		return err
@@ -495,8 +651,6 @@ func gitCheckPack(ctx context.Context, pack *gitPack, count int, limits gitPackL
 	if int(pack.count) != count {
 		return fmt.Errorf("%w: %s: %d objects where %d were packed", ErrGitPackCorrupt, pack.name, pack.count, count)
 	}
-	set := newGitPackSet(limits)
-	set.replace([]*gitPack{pack})
 	index := pack.indexReader(limits.indexCacheByteCount)
 	places := make([]gitPackIndexRow, 0, count)
 	for at := range pack.count {
@@ -512,6 +666,29 @@ func gitCheckPack(ctx context.Context, pack *gitPack, count int, limits gitPackL
 	}
 	// in the pack's order, so a chain's bases are still in the cache
 	slices.SortFunc(places, func(a gitPackIndexRow, b gitPackIndexRow) int { return cmp.Compare(a.offset, b.offset) })
+	parts := make([][]gitPackIndexRow, len(partOffsets))
+	for part := len(partOffsets) - 1; 0 <= part; part -= 1 {
+		start, _ := slices.BinarySearchFunc(places, partOffsets[part], func(place gitPackIndexRow, offset int64) int {
+			return cmp.Compare(place.offset, offset)
+		})
+		places, parts[part] = places[:start], places[start:]
+	}
+	if err := gitCheckPlaces(ctx, pack, places, limits); err != nil || len(parts) == 0 {
+		return err
+	}
+	limits.cacheByteCount /= int64(len(parts))
+	errs, wait := make([]error, len(parts)), sync.WaitGroup{}
+	for at, places := range parts {
+		wait.Go(func() { errs[at] = gitCheckPlaces(ctx, pack, places, limits) })
+	}
+	wait.Wait()
+	return errors.Join(errs...)
+}
+
+// Reads the objects at places back, in order: see gitCheckPack.
+func gitCheckPlaces(ctx context.Context, pack *gitPack, places []gitPackIndexRow, limits gitPackLimits) error {
+	set := newGitPackSet(limits)
+	set.replace([]*gitPack{pack})
 	for _, place := range places {
 		if err := ctx.Err(); err != nil {
 			return err

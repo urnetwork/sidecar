@@ -770,7 +770,8 @@ func printUrComputeSpend(cli *urCli, view *sidecar.ComputeSpendView) {
 			if usage == nil {
 				continue
 			}
-			cli.printf("  %s  %s  last 7 days %s  all time %s\n", sidecar.HarnessSanitizeLine(usage.Plan), sidecar.HarnessSanitizeLine(usage.Model), urPlanUsageText(usage.SevenDays), urPlanUsageText(usage.AllTime))
+			cli.printf("  %s  %s  last %d days %s  all time %s\n", sidecar.HarnessSanitizeLine(usage.Plan), sidecar.HarnessSanitizeLine(usage.Model),
+				usage.DayCount, urPlanUsageText(usage.Recent), urPlanUsageText(usage.AllTime))
 		}
 	}
 	for _, service := range view.WithoutCharge {

@@ -10,7 +10,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// Build a public-shaped set without copying any of the private fixtures.
+// Build a public-shaped set without copying any of the bench's fixtures.
 func syntheticTagTasks(t *testing.T) ([]TagFixture, []sidecar.PickerCommitment) {
 	t.Helper()
 	held := make([]TagFixture, 20)

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 // Another user's listener at the path is refused before anything is sent to it.
@@ -59,8 +58,9 @@ func TestDaemonServesAnAppGroupMadeLater(t *testing.T) {
 		}
 		return []string{path}
 	}
+	clock := newTokenTestClock()
 	started := startTestDaemon(t, func(settings *DaemonSettings) {
-		settings.Local.AppGroupLookInterval = time.Millisecond
+		settings.Clock = clock
 	})
 	if paths := started.daemon.ServeAppGroupSockets(); len(paths) != 0 {
 		t.Fatalf("no container yet, and it listens at %v", paths)
@@ -68,14 +68,13 @@ func TestDaemonServesAnAppGroupMadeLater(t *testing.T) {
 	if err := os.Mkdir(container, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
-		client, err := DialDaemon(context.Background(), path, &DaemonHello{Mode: DaemonModeControl, Version: testDaemonVersion})
-		if err == nil {
-			client.Close()
-			return
-		}
-		if end.Before(time.Now()) {
-			t.Fatalf("the new container's socket: %v", err)
-		}
+	clock.awaitArmed(t, 1)
+	clock.Advance(started.daemon.settings.Local.AppGroupLookInterval)
+	// it has looked once it waits for the next look
+	clock.awaitArmed(t, 2)
+	client, err := DialDaemon(context.Background(), path, &DaemonHello{Mode: DaemonModeControl, Version: testDaemonVersion})
+	if err != nil {
+		t.Fatalf("the new container's socket: %v", err)
 	}
+	client.Close()
 }

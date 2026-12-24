@@ -160,6 +160,8 @@ type DaemonTlsPublishReply struct {
 	// saved, unchanged or not_config_writer (TlsSignInRulesSaved and its peers); absent where the call named no routes
 	// or invites.
 	Rules string `json:"rules,omitempty"`
+	// As TlsSignInRulesResult's.
+	RoleRefused bool `json:"role_refused,omitempty"`
 }
 
 // tls.sign_in_state's params.
@@ -315,7 +317,7 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 				if err != nil {
 					return nil, err
 				}
-				reply := &DaemonTlsPublishReply{ApprovalId: result.ApprovalId, Rules: result.Rules}
+				reply := &DaemonTlsPublishReply{ApprovalId: result.ApprovalId, Rules: result.Rules, RoleRefused: result.RoleRefused}
 				if result.Publish != nil {
 					reply.Publish = newDaemonTlsPublishStatus(result.Publish)
 				}

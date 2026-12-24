@@ -124,8 +124,9 @@ func (self *fs138RecoverWorld) open(net *Net, kill bool) (*sidecar.StorageServic
 		Engines: func(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.HttpEngine, error) {
 			return fs128Engine{}, fs128Engine{}, nil
 		},
-		Clock:   net.Clock(),
-		OsClock: fs128OsClock{clock: net.Clock()},
+		HolderId: self.world.OwnerSidecarId,
+		Clock:    net.Clock(),
+		OsClock:  fs128OsClock{clock: net.Clock()},
 		ResumeMigrations: func(ctx context.Context, service *sidecar.StorageService) error {
 			recovery, err := sidecar.ResumeStorageRecovery(ctx, service, self.world.NetworkId(), func(at sidecar.StorageRecoverBarrier, recoveryId sidecar.Id) error {
 				if kill && at == sidecar.StorageRecoverBarrierResume {

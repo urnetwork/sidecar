@@ -50,6 +50,7 @@ func TestHarnessDeviceControl(t *testing.T) {
 	ctx := t.Context()
 	blocked := false
 	server := newHarnessDaemonRemote(func(_ context.Context, call *DaemonCall) bool { return call.Confirmed && !blocked }, nil, nil)
+	testHarnessDaemonLinks(server)
 	read := server.deviceReadMethod(&harnessDaemonSource{underHarness: func(context.Context, *DaemonCall) bool { return blocked }})
 	write := server.method()
 	done := make(chan struct{})
@@ -129,7 +130,8 @@ func TestHarnessDeviceControl(t *testing.T) {
 	}
 	call.Confirmed = false
 	request.Live = true
-	if list, err := run(read, HarnessDeviceList); err != nil || !list.(*RemoteHarnessList).Harnesses[0].Live || count.Load() != 1 {
+	// a link of its own: the person's permission is for their connection's views alone
+	if list, err := run(read, HarnessDeviceList); err != nil || !list.(*RemoteHarnessList).Harnesses[0].Live || count.Load() != 2 {
 		t.Fatal("restricted live read", err)
 	}
 }

@@ -1159,7 +1159,7 @@ func searchAllRemoved(paths []string, removed map[string]bool) bool {
 
 // Takes a snapshot of the ref for a search: the manifest's files and the version table's runs, held until Release so
 // no swap or retirement removes them, with all's usability computed now (7.2.7's all row). ErrSidecarStoreAbsent for a
-// ref with no manifest yet.
+// ref with no manifest yet, ErrEvsIndexSettingsUnread for one whose last round did not reach its settings.
 func (self *SearchSync) Snapshot(repoId Id, refId Id) (*SearchSyncSnapshot, error) {
 	self.stateLock.Lock()
 	ref := self.refs[[2]Id{repoId, refId}]
@@ -1173,6 +1173,10 @@ func (self *SearchSync) Snapshot(repoId Id, refId Id) (*SearchSyncSnapshot, erro
 	}
 	if err := self.load(ref); err != nil {
 		return nil, err
+	}
+	if err := self.lastError(repoId, refId); errors.Is(err, ErrEvsIndexSettingsUnread) {
+		// what it held may be older than an admin's off
+		return nil, ErrEvsIndexSettingsUnread
 	}
 	if ref.args.nonWriter && self.receiptSkipped(repoId, refId) {
 		return nil, errSearchSyncReceipt

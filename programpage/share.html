@@ -14,10 +14,14 @@
 <h1 class="program-share__name"><bdi>{{.Name}}</bdi></h1>
 {{with .Description}}<p class="program-share__description"><bdi>{{.}}</bdi></p>{{end}}
 <dl class="program-share__facts">
-  <dt>Agents</dt><dd>{{.AgentCount}}</dd>
+  {{if not .Import}}<dt>Agents</dt><dd>{{.AgentCount}}</dd>{{end}}
   {{with .SharedAt}}<dt>Shared</dt><dd><time datetime="{{.}}">{{.}}</time></dd>{{end}}
   {{with .NetworkName}}<dt>Shared from</dt><dd><bdi>{{.}}</bdi></dd>{{end}}
 </dl>
+{{- end}}
+
+{{define "sees" -}}
+<p class="program-share__sees">URnetwork carries this site encrypted and never sees this page or the program. It does see your network address, when you connect, how much data passes and which account signs in.</p>
 {{- end}}
 
 {{define "public" -}}
@@ -26,7 +30,9 @@
 <body class="program-share">
 <main class="program-share__main">
 {{template "summary" .}}
-<p class="program-share__sign-in"><a href="/{{.Id}}/graph">Sign in with URnetwork</a> to see how its agents work together and to import it.</p>
+<p class="program-share__sign-in"><a href="/{{.Id}}/graph">Sign in with URnetwork</a> to see {{if .Import}}where it comes from{{else}}how its agents work together{{end}} and to import it.</p>
+{{if .MembersOnly}}<p class="program-share__members">Members only. The account must belong to {{with .NetworkName}}<bdi>{{.}}</bdi>{{else}}the network that shared this{{end}}.</p>{{end}}
+{{template "sees" .}}
 </main>
 </body>
 </html>
@@ -34,13 +40,23 @@
 
 {{define "graph" -}}
 {{template "head" .}}
-<link rel="stylesheet" href="/{{.Id}}/declared_steps.css">
+{{if not .Import}}<link rel="stylesheet" href="/{{.Id}}/declared_steps.css">
 <script src="/{{.Id}}/share.js" defer></script>
-<script src="/{{.Id}}/declared_steps.js" defer></script>
+<script src="/{{.Id}}/declared_steps.js" defer></script>{{end}}
 </head>
 <body class="program-share">
 <main class="program-share__main">
 {{template "summary" .}}
+{{with .Import}}
+<section class="program-share-import" aria-labelledby="program-share-import-heading">
+  <h2 id="program-share-import-heading">Where it comes from</h2>
+  <dl class="program-share__facts">
+    <dt>Source</dt><dd><bdi>{{.Source}}</bdi></dd>
+    <dt>Commit</dt><dd><code>{{.Commit}}</code></dd>
+  </dl>
+  <p>Your app gets this commit and checks its files before it shows them. If they don’t match, the import stops.</p>
+</section>
+{{else}}
 <section class="program-share-graph" aria-labelledby="program-share-graph-heading">
   <h2 id="program-share-graph-heading">Agents</h2>
   <script type="application/json" id="program-share-graph-data">{{.Graph}}</script>
@@ -61,10 +77,12 @@
   {{end}}
 </section>
 {{.Steps}}
+{{end}}
 <p class="program-share__actions">
   <a class="program-share__import" href="/{{.Id}}/program.agentx">Import</a>
   <a class="program-share__download" href="/{{.Id}}/program.agentx?download=1" download>Download</a>
 </p>
+{{template "sees" .}}
 </main>
 </body>
 </html>

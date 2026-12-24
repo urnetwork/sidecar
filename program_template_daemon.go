@@ -18,7 +18,7 @@ func ProgramTemplateDaemonMethods(daemon *Daemon) []*DaemonMethod {
 		return nil
 	}
 	underHarness := programDaemonUnderHarness(daemon)
-	open := func(call *DaemonCall, network string) (*ProgramStanding, error) {
+	device := func(call *DaemonCall, network string) (*Sidecar, error) {
 		id, err := daemon.ResolveNetwork(call.Hello, network)
 		if err != nil {
 			return nil, err
@@ -27,9 +27,35 @@ func ProgramTemplateDaemonMethods(daemon *Daemon) []*DaemonMethod {
 		if !ok {
 			return nil, &DaemonNetworkError{Reason: "unknown", Networks: daemon.hostedNetworkNames()}
 		}
+		return member, nil
+	}
+	open := func(call *DaemonCall, network string) (*ProgramStanding, error) {
+		member, err := device(call, network)
+		if err != nil {
+			return nil, err
+		}
 		return member.ProgramStanding()
 	}
-	return append(programTemplateDaemonMethods(underHarness, open), programTemplateReviewMethods(underHarness, open)...)
+	methods := append(programTemplateDaemonMethods(underHarness, open), programTemplateReviewMethods(underHarness, open)...)
+	return append(methods, enclaveProviderMethod(underHarness, device))
+}
+
+// Whether a template or an import can be installed at all, which an app asks before it offers a review.
+func enclaveProviderMethod(underHarness func(context.Context, *DaemonCall) bool, device func(*DaemonCall, string) (*Sidecar, error)) *DaemonMethod {
+	return &DaemonMethod{Name: DaemonMethodEnclaveProvider, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		params := &EnclaveProviderParams{}
+		if err := programDaemonParams(call, DaemonMethodEnclaveProvider, params); err != nil {
+			return nil, err
+		}
+		if underHarness == nil || underHarness(ctx, call) {
+			return nil, ErrProgramPersonAct
+		}
+		member, err := device(call, params.Network)
+		if err != nil {
+			return nil, err
+		}
+		return &EnclaveProviderAnswer{None: member.NoEnclaveProvider()}, nil
+	}}
 }
 
 // Both steps verify the control session and the caller independently.

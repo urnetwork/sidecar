@@ -34,7 +34,7 @@ Also fixed today: MODES-HANDOFF.md's rule on `context_edit` cited I-7 and I-8. I
 
 | # | Wave | What | In the design | In the code |
 |---|---|---|---|---|
-| 1 | 0 | The bench's paired rule with its extra rounds; pass^3, cost per solved task, results by size and per-call rates; the do-nothing and oracle runs; 20 held-out tasks | §31.4, §18.1 | the bench, in its private repository (not written yet), and its writes into the policy and the manifests |
+| 1 | 0 | The bench's paired rule with its extra rounds; pass^3, cost per solved task, results by size and per-call rates; the do-nothing and oracle runs; 20 held-out tasks | §31.4, §18.1 | the bench: its tasks in this repository under `bench/` ([owner decision 1137](DESIGN.md#od-1137), 2026-12-23; first a private repository), and its writes into the policy and the manifests |
 | 2 | 0 | The probe for each model at each provider; the router sends no Harness run of a model to a provider whose probe failed | §31.4 | the bench; `infer_router.go` |
 | 3 | 1 | Each call checked against the agent's tools and the tool's schema before its tier, approvals and taint, answered with the valid choices in at most 1 KiB | §31.5 | `harness_tools_run.go`, `harness_tool_registry.go` |
 | 4 | 1 | Loops: a note, then a reset to before the loop as a branch of the record, then a `loop` stop; in lean mode only the stop, at 5 | §31.5 | `harness_turn.go`, `harness_record.go` |
@@ -95,6 +95,6 @@ The first release's path grows by about two thirds of a month to one month in M1
 
 ## Not done yet
 
-- The bench itself, in its private repository: its paired rule, the probes, the held-out tasks and the injection tasks are build work.
+- The bench itself, its tasks in this repository under `bench/` ([owner decision 1137](DESIGN.md#od-1137)): its paired rule, the probes, the held-out tasks and the injection tasks are build work.
 - `work_plan` and `work_items` still need their rows in DESIGN-COMPUTE.md §7.5, as before (UI-28's fold).
 - The apps' mockups don't show T28 to T31 yet. DESIGN-UI.md describes them, as it does T25 to T27.

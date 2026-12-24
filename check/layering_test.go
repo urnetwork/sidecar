@@ -105,13 +105,14 @@ func (self *repository) protocolImportFindings(t testing.TB) []string {
 	return findings
 }
 
-// §4.4's one client that links engines (D-REPO-10, D-CORE-21; storage-service): the daemon's storage service runs a
-// held store's evs and gkm in process, which cli's storage engines file builds, and only it, from these packages alone.
-const cliStorageEnginesFile = "cli/storage_engines.go"
+// §4.4's one client that links engines (D-REPO-10, D-CORE-21; storage-service): a device's storage service runs a held
+// store's evs and gkm in process, on a daemon, a phone or ur.io's page Worker alike, which this package builds, and only
+// it, from these packages alone.
+const storageEnginesPackage = "storageengines"
 
-var cliStorageEnginePackages = []string{"evsservice", "evsservice/dropverify", "gkmservice"}
+var storageEnginePackages = []string{"evsservice", "evsservice/dropverify", "gkmservice"}
 
-// §4.4: no client package imports a <svc>service; only server does, and cli's storage engines file its three.
+// §4.4: no client package imports a <svc>service; only server does, and the storage engines package its three.
 func (self *repository) clientEngineImportFindings(t testing.TB) []string {
 	t.Helper()
 	findings := []string{}
@@ -119,10 +120,10 @@ func (self *repository) clientEngineImportFindings(t testing.TB) []string {
 		if clientRuleExempt(file.packageName) {
 			continue
 		}
-		storageEngines := file.packageName == "cli" && self.displayPath(file.path) == cliStorageEnginesFile
+		storageEngines := file.packageName == storageEnginesPackage
 		for _, site := range file.imports() {
 			relative, ours := repositoryRelative(site.importPath)
-			if ours && isEnginePackage(relative) && !(storageEngines && slices.Contains(cliStorageEnginePackages, relative)) {
+			if ours && isEnginePackage(relative) && !(storageEngines && slices.Contains(storageEnginePackages, relative)) {
 				findings = append(findings, findingf("%s:%d: the client package %s imports %s", self.displayPath(file.path), site.line, file.packageName, site.importPath))
 			}
 		}
@@ -135,8 +136,8 @@ func (self *repository) clientEngineImportFindings(t testing.TB) []string {
 // and sidecartest's fakes reach no release, server's included, so an engine leg answers only for
 // that.
 //
-// A cli leg links the storage engines too, but only where nothing in its closure imports one except cli itself, whose
-// syntax rule above holds the import to its storage engines file, and the storage engines themselves.
+// A cli leg links the storage engines too, but only where nothing in its closure imports one except the storage engines
+// package, whose imports the syntax rule above holds to its three, and the three themselves.
 func (self *repository) legEngineFindings(t testing.TB) []string {
 	t.Helper()
 	findings := []string{}
@@ -153,7 +154,7 @@ func (self *repository) legEngineFindings(t testing.TB) []string {
 			if !ours || !clientRuleExempt(relative) {
 				continue
 			}
-			if leg.class == classCli && cliStorageEngineLinked(relative, importers[listed.ImportPath]) {
+			if leg.class == classCli && storageEngineLinked(relative, importers[listed.ImportPath]) {
 				continue
 			}
 			if leg.class != classEngine || !isEnginePackage(relative) {
@@ -223,14 +224,15 @@ func (self *repository) protoHomeFindings(t testing.TB) []string {
 	return findings
 }
 
-// Whether a cli leg links relative only as a storage engine: one of the three, imported by cli and the three alone.
-func cliStorageEngineLinked(relative string, importers []string) bool {
-	if !slices.Contains(cliStorageEnginePackages, relative) || len(importers) == 0 {
+// Whether a cli leg links relative only as a storage engine: one of the three, imported by the storage engines package
+// and the three alone.
+func storageEngineLinked(relative string, importers []string) bool {
+	if !slices.Contains(storageEnginePackages, relative) || len(importers) == 0 {
 		return false
 	}
 	for _, importer := range importers {
 		importerRelative, ours := repositoryRelative(importer)
-		if !ours || (importerRelative != "cli" && !slices.Contains(cliStorageEnginePackages, importerRelative)) {
+		if !ours || (importerRelative != storageEnginesPackage && !slices.Contains(storageEnginePackages, importerRelative)) {
 			return false
 		}
 	}

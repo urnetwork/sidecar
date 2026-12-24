@@ -95,28 +95,29 @@ func (self *Sidecar) runProgramInEnclave(ctx context.Context, version *ProgramVe
 		return nil, err
 	}
 	defer lease.Close()
-	lease.host.lock.Lock()
-	defer lease.host.lock.Unlock()
-	session, err := lease.currentWithLock(ctx)
-	if err != nil || !session.enclaveEntry || session.runList || session.runLaunch || !harnessSponsorPerson(session.codec.link) {
-		return nil, ErrHarnessRpcRefused
-	}
-	current, err := self.ProgramStore()
-	if err != nil {
-		return nil, err
-	}
-	latest, err := current.Get(ctx, args.Program)
-	if err != nil || !entry.matches(latest) {
-		return nil, ErrProgramVersionConflict
-	}
-	cmd, err := entry.command(session.codec.newId())
-	if err != nil {
-		return nil, err
-	}
-	if !args.enclaveAuthorized(ctx) {
-		return nil, ErrProgramConfirmationRequired
-	}
-	response, err := session.call(ctx, cmd, HarnessRpcLaunchAgent)
+	var response *HarnessRpcResponse
+	err = lease.ask(ctx, lease.startTimeout(), func(ctx context.Context, session *HarnessRemoteSession) error {
+		if !session.enclaveEntry || session.runList || session.runLaunch || !harnessSponsorPerson(session.codec.link) {
+			return ErrHarnessRpcRefused
+		}
+		current, err := self.ProgramStore()
+		if err != nil {
+			return err
+		}
+		latest, err := current.Get(ctx, args.Program)
+		if err != nil || !entry.matches(latest) {
+			return ErrProgramVersionConflict
+		}
+		cmd, err := entry.command(session.codec.newId())
+		if err != nil {
+			return err
+		}
+		if !args.enclaveAuthorized(ctx) {
+			return ErrProgramConfirmationRequired
+		}
+		response, err = session.call(ctx, cmd, HarnessRpcLaunchAgent)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

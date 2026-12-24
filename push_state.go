@@ -624,6 +624,9 @@ type pushFeed struct {
 // One Subscribe.
 type pushSubscriber struct {
 	callback PushNoticeFunction
+	// told of each notice before the others are, and of each reconnect (subscribeFirst)
+	first       bool
+	reconnected func()
 }
 
 // A feed over store's kept versions, starting its resync loop, which fetches versions at once, at
@@ -675,13 +678,33 @@ func (self *pushFeed) resync() {
 
 // Asks the loop for a versions refetch at a reconnect, which, unlike resync, also ends a failed
 // refetch's retry wait at once (§6.8). The wait after its refetch fails again doubles from the one it
-// ended.
+// ended. What was hinted while away is gone, so the subscribers told first hear of it before the feed's caller goes on.
 func (self *pushFeed) reconnect() {
+	for _, reconnected := range self.reconnectedFunctions() {
+		reconnected()
+	}
 	self.asks.Update(func(asks pushAsks) pushAsks {
 		asks.askCount += 1
 		asks.reconnectCount += 1
 		return asks
 	})
+}
+
+// What reconnect calls, snapshot under the lock.
+func (self *pushFeed) reconnectedFunctions() []func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	functions := []func(){}
+	for _, subscribers := range []map[string]map[*pushSubscriber]bool{self.topicSubscribers, self.familySubscribers} {
+		for _, topicSubscribers := range subscribers {
+			for subscriber := range topicSubscribers {
+				if subscriber.first {
+					functions = append(functions, subscriber.reconnected)
+				}
+			}
+		}
+	}
+	return functions
 }
 
 // Whether no durable topic is held in alarm: what §8's inbound state reads, failing closed while false
@@ -702,11 +725,22 @@ func (self *pushFeed) version(topic string) uint64 {
 // Subscribes callback to topic: an exact topic, or the family gkm: or evs:, every member of which it
 // hears. remove ends it.
 func (self *pushFeed) subscribe(topic string, callback PushNoticeFunction) (func(), error) {
+	return self.addSubscriber(topic, &pushSubscriber{callback: callback})
+}
+
+// subscribe for an owner of a topic's state, who is told of each notice before every subscriber that subscribe added,
+// so what they do about it finds that owner knowing of it. reconnected is called at each reconnect, before which
+// notices may have been lost. Neither may block.
+func (self *pushFeed) subscribeFirst(topic string, callback PushNoticeFunction, reconnected func()) (func(), error) {
+	return self.addSubscriber(topic, &pushSubscriber{callback: callback, first: true, reconnected: reconnected})
+}
+
+// Adds subscriber to topic, its callback set. remove ends it.
+func (self *pushFeed) addSubscriber(topic string, subscriber *pushSubscriber) (func(), error) {
 	family := topic == PushTopicGkmGroupPrefix || topic == PushTopicEvsPrefix
-	if callback == nil || (!family && PushTopicClassOf(topic) == PushTopicUnknown) {
+	if subscriber.callback == nil || (!family && PushTopicClassOf(topic) == PushTopicUnknown) {
 		return nil, ErrSidecarPushTopic
 	}
-	subscriber := &pushSubscriber{callback: callback}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	subscribers := self.topicSubscribers
@@ -727,20 +761,25 @@ func (self *pushFeed) subscribe(topic string, callback PushNoticeFunction) (func
 	}, nil
 }
 
-// Every subscriber notice reaches, snapshot under the lock.
+// Every subscriber notice reaches, those told first ahead of the rest, snapshot under the lock.
 func (self *pushFeed) subscribersOfWithLock(topic string) []*pushSubscriber {
-	subscribers := []*pushSubscriber{}
-	for subscriber := range self.topicSubscribers[topic] {
-		subscribers = append(subscribers, subscriber)
-	}
-	for _, prefix := range []string{PushTopicGkmGroupPrefix, PushTopicEvsPrefix} {
-		if len(prefix) < len(topic) && topic[:len(prefix)] == prefix {
-			for subscriber := range self.familySubscribers[prefix] {
+	first, subscribers := []*pushSubscriber{}, []*pushSubscriber{}
+	add := func(topicSubscribers map[*pushSubscriber]bool) {
+		for subscriber := range topicSubscribers {
+			if subscriber.first {
+				first = append(first, subscriber)
+			} else {
 				subscribers = append(subscribers, subscriber)
 			}
 		}
 	}
-	return subscribers
+	add(self.topicSubscribers[topic])
+	for _, prefix := range []string{PushTopicGkmGroupPrefix, PushTopicEvsPrefix} {
+		if len(prefix) < len(topic) && topic[:len(prefix)] == prefix {
+			add(self.familySubscribers[prefix])
+		}
+	}
+	return append(first, subscribers...)
 }
 
 // Runs one input through the machine and acts on what it asked: keeps the versions, raises each alarm,

@@ -72,7 +72,7 @@ func (self *EvsRepo) StorageStatus(ctx context.Context, refName []byte) (*EvsSto
 			paths = map[string]*pathBytes{}
 			continue
 		}
-		payload, err := self.pushContent(ctx, head, statement)
+		payload, err := self.pushContentOf(ctx, head, statement, true)
 		if err != nil {
 			return nil, err
 		}
@@ -80,6 +80,10 @@ func (self *EvsRepo) StorageStatus(ctx context.Context, refName []byte) (*EvsSto
 			key := fmt.Sprint(max(1, push.GetPathEpoch()), "/", string(change.TokenPath.Bytes()))
 			if !change.WritesEntry() {
 				delete(paths, key)
+				continue
+			}
+			if change.Elided() {
+				// a dropped small version, whose size evs no longer says: it counts for nothing here
 				continue
 			}
 			entry := &protocol.EvsEntryVersion{}

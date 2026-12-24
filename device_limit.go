@@ -11,7 +11,7 @@
 //	         refused together don't come back together
 //	back     DevicePlace.GiveBack ends a room's place, and undoes a rate's where its call was refused after all: a
 //	         refused call uses nothing
-//	seen     a Harness call's wait is the register's K-141, through Harness.Wait, so its run shows it and its cause
+//	seen     a Harness call's wait is the register's K-143, through Harness.Wait, so its run shows it and its cause
 //
 // Safe for concurrent use: stateLock is never held across a wait.
 
@@ -420,7 +420,7 @@ func (self *DeviceLimit) wait(ctx context.Context, waiter *deviceWaiter, until t
 		return ErrHarnessWaitDeadline
 	}
 	if call, ok := HarnessCallFromContext(ctx); ok && call.run != nil && call.run.harness != nil {
-		return call.run.harness.Wait(ctx, &HarnessWait{Row: "K-141", Cause: HarnessWaitHost, On: "this device's limit of " + self.on, Holds: HarnessWaitHoldsCall,
+		return call.run.harness.Wait(ctx, &HarnessWait{Row: "K-143", Cause: HarnessWaitHost, On: "this device's limit of " + self.on, Holds: HarnessWaitHoldsCall,
 			Deadline: until, RunId: call.run.Id(), AgentId: call.AgentId(), CallId: call.ToolCallId()}, waiter.ready, nil)
 	}
 	expired := make(chan struct{})

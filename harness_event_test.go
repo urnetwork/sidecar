@@ -170,6 +170,8 @@ func TestHarnessSidecarEventsFollowPiUnion(t *testing.T) {
 	built := []*HarnessEvent{
 		NewHarnessApprovalPendingEvent(&HarnessApprovalPending{ApprovalId: approvalId, Kind: "tainted_send",
 			Text: "request: tainted_send", Evidence: []string{"device", "presence"}, Tainted: true}),
+		NewHarnessApprovalPendingEvent(&HarnessApprovalPending{ApprovalId: approvalId, Kind: "dns_set", Text: "request: dns_set",
+			Page: &ApprovalPage{Subject: "www", Finished: true, Uses: 1}}),
 		NewHarnessApprovalResolvedEvent(&HarnessApprovalResolved{ApprovalId: approvalId, State: "approved", Channels: []string{"device"}}),
 		NewHarnessApprovalResolvedEvent(&HarnessApprovalResolved{ApprovalId: approvalId, State: "approved", Channels: []string{"auto"},
 			Auto: &HarnessAutoVerdict{Reason: "nothing_injected", Score: func() *float64 { score := 0.02; return &score }()}}),

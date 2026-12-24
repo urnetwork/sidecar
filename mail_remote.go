@@ -12,7 +12,7 @@
 //	          paired), so the calls go to it. on_receiver: neither, so every call answers *MailOnReceiverError naming
 //	          the receiver where the list shows it (the app resolves its name by client id, the CLI showing a short
 //	          sidecar id; STORAGE-814.md section 7's reading)
-//	calls     the reads (list, list_address, list_selected, read, read_message, unread, aliases, status, coverage,
+//	calls     the reads (list, list_address, list_selected, read, read_message, read_sent, read_sent_picture, open_file, erased, find, unread, aliases, status, coverage,
 //	          changes, lookup) and the acts (flags, alias_create, alias_delete, send): one route each under
 //	          MailRemoteRoutePrefix (mail_remote_wire.go). The apps' calls beside them (D-SDK-41; STORAGE-814.md
 //	          T63): the burners, the vault, the one-time codes, the groups and the people, read and changed through
@@ -55,16 +55,29 @@ const (
 	MailRemoteCallListSelected = "list_selected"
 	MailRemoteCallRead         = "read"
 	MailRemoteCallReadMessage  = "read_message"
-	MailRemoteCallUnread       = "unread"
-	MailRemoteCallFlags        = "flags"
-	MailRemoteCallAliases      = "aliases"
-	MailRemoteCallAliasCreate  = "alias_create"
-	MailRemoteCallAliasDelete  = "alias_delete"
-	MailRemoteCallSend         = "send"
-	MailRemoteCallStatus       = "status"
-	MailRemoteCallCoverage     = "coverage"
-	MailRemoteCallChanges      = "changes"
-	MailRemoteCallLookup       = "lookup"
+	// A message as it was sent, and one picture that came inside it (mail_sent.go): blocks and a copy the receiver makes
+	MailRemoteCallReadSent        = "read_sent"
+	MailRemoteCallReadSentPicture = "read_sent_picture"
+	// Its pictures from the web once the person asks (mail_sent_web.go), which are never cached: a load the receiver
+	// begins, and one picture of it
+	MailRemoteCallLoadPictures      = "load_pictures"
+	MailRemoteCallReadLoadedPicture = "read_loaded_picture"
+	// One of its files, its bytes the reply's body (mail_file.go)
+	MailRemoteCallOpenFile = "open_file"
+	// Which of some messages an erasure names (mail_draft.go)
+	MailRemoteCallErased = "erased"
+	// A search of the receiver's mail (mail_find.go), whose answer is never cached
+	MailRemoteCallFind        = "find"
+	MailRemoteCallUnread      = "unread"
+	MailRemoteCallFlags       = "flags"
+	MailRemoteCallAliases     = "aliases"
+	MailRemoteCallAliasCreate = "alias_create"
+	MailRemoteCallAliasDelete = "alias_delete"
+	MailRemoteCallSend        = "send"
+	MailRemoteCallStatus      = "status"
+	MailRemoteCallCoverage    = "coverage"
+	MailRemoteCallChanges     = "changes"
+	MailRemoteCallLookup      = "lookup"
 	// The record an alias_delete names, read fresh before this device's gate holds the act (mailRemoteCall.deleteAlias):
 	// never cached, since an approval of a removal names the record's head as it stands
 	MailRemoteCallAliasRecord = "alias_record"
@@ -75,6 +88,8 @@ const (
 func mailRemoteCallIsRead(call string) bool {
 	switch call {
 	case MailRemoteCallList, MailRemoteCallListAddress, MailRemoteCallListSelected, MailRemoteCallRead, MailRemoteCallReadMessage,
+		MailRemoteCallReadSent, MailRemoteCallReadSentPicture, MailRemoteCallLoadPictures, MailRemoteCallReadLoadedPicture, MailRemoteCallOpenFile,
+		MailRemoteCallErased, MailRemoteCallFind,
 		MailRemoteCallUnread, MailRemoteCallAliases, MailRemoteCallStatus, MailRemoteCallCoverage:
 		return true
 	}
@@ -179,6 +194,9 @@ type MailRemoteSettings struct {
 	ListingInterval time.Duration
 	// The longest one remote call waits for the receiver's answer.
 	CallTimeout time.Duration
+	// The longest open_file takes, its bytes included: 10 minutes, a 50 MiB file at under 1 Mbit/s. The person can close
+	// its page before.
+	FileTimeout time.Duration
 	// The most bytes of a call's JSON body: a send's text and its envelope (MailSendSettings.TextMaxByteCount plus
 	// room for the rest).
 	RequestMaxByteCount int
@@ -211,6 +229,7 @@ func DefaultMailRemoteSettings() *MailRemoteSettings {
 		PollInterval:          30 * time.Second,
 		ListingInterval:       30 * time.Second,
 		CallTimeout:           30 * time.Second,
+		FileTimeout:           10 * time.Minute,
 		RequestMaxByteCount:   8*1024*1024 + 64*1024,
 		ReplyJsonMaxByteCount: 1024 * 1024,
 		ReplyBodyMaxByteCount: 64 * 1024 * 1024,
@@ -227,7 +246,7 @@ func DefaultMailRemoteSettings() *MailRemoteSettings {
 
 // Whether every value is in range.
 func (self *MailRemoteSettings) valid() bool {
-	return self != nil && 0 < self.PollInterval && 0 < self.ListingInterval && 0 < self.CallTimeout &&
+	return self != nil && 0 < self.PollInterval && 0 < self.ListingInterval && 0 < self.CallTimeout && 0 < self.FileTimeout &&
 		0 < self.RequestMaxByteCount && 0 < self.ReplyJsonMaxByteCount && 0 < self.ReplyBodyMaxByteCount &&
 		0 < self.CacheByteCount && 0 < self.CacheEntryMaxCount && 0 < self.CacheIndexMaxByteCount &&
 		0 < self.EffectKeyMaxByteCount && 0 < self.SmallJsonMaxByteCount && 0 < self.ProverRetryInterval &&

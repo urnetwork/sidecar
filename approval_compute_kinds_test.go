@@ -672,13 +672,13 @@ func TestVersion5RequestTakesApprovalOnceItsRenderShowsIt(t *testing.T) {
 	if item := world.item(calendar.ApprovalId()); !item.Render.Unshown || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
 		t.Errorf("kind 25's item: %v", item.Decisions)
 	}
-	if err := world.approver.Decide(t.Context(), calendar.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalUnshown) {
+	if err := world.approver.Decide(t.Context(), calendar.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: calendar.Sha256Hex()}, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalUnshown) {
 		t.Errorf("kind 25's approval: %v", err)
 	}
 	if world.decisionCount() != 0 {
 		t.Error("an approval of kind 25 was filed")
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Errorf("an approval: %v", err)
 	}
 	for kind := range testComputeActions(t) {

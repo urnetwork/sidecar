@@ -29,16 +29,12 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
-
-// This device may not sign a ServiceSettings: it is no Owner's or Admin's standing, untagged sidecar. Nothing was signed.
-var ErrServiceSettingsSigner = errors.New("only an Owner's or Admin's standing device signs ServiceSettings")
 
 // What ur admin settings changes among the Settings fields: a nil field keeps the head's value.
 type ServiceSettingsChange struct {
@@ -78,19 +74,7 @@ func configServiceSettingsSigner(state *ConfigState, sidecarId Id) error {
 	if state == nil {
 		return ErrSidecarActNoAuthority
 	}
-	row, standing := state.standingSidecar(sidecarId, state.TimeMs())
-	if !standing {
-		return fmt.Errorf("%w: this device is not standing at position %d", ErrServiceSettingsSigner, state.Pin().GetVersion())
-	}
-	memberId, untagged := configRowMember(row)
-	if !untagged {
-		return fmt.Errorf("%w: this device is a tagged sidecar", ErrServiceSettingsSigner)
-	}
-	switch state.Member(memberId).GetRole() {
-	case bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_ADMIN:
-		return nil
-	}
-	return fmt.Errorf("%w: this device's member is no Owner or Admin", ErrServiceSettingsSigner)
+	return configRecordSigner(state, sidecarId, configAdminSignerRole, ErrServiceSettingsSigner)
 }
 
 // The writer the change saves through: ConfigWriter is one.

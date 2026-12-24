@@ -4,16 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Only the synthetic control endpoint supplies list data in these tests.
 type testUrHarnessListTarget struct {
 	testUrDaemonTarget
 	requests chan urHarnessListRequest
+	// an empty list, and what keeps the devices out of it
+	devicesDeniedBy string
 }
 
 // Include untrusted display text and one local agent without opening a link.
@@ -22,6 +26,9 @@ func (self *testUrHarnessListTarget) harnessList(ctx context.Context, call *side
 	case self.requests <- *request:
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+	if self.devicesDeniedBy != "" {
+		return &sidecar.RemoteHarnessList{Harnesses: []*sidecar.RemoteHarnessListEntry{}, NotBuilt: []string{}, DevicesDeniedBy: self.devicesDeniedBy}, nil
 	}
 	return &sidecar.RemoteHarnessList{Harnesses: []*sidecar.RemoteHarnessListEntry{{
 		RemoteHarnessView: sidecar.RemoteHarnessView{Id: "enclave:studio", Name: "studio", Kind: "enclave", State: "running", Reach: "allowed"},
@@ -36,10 +43,10 @@ func TestUrHarnessListCurrentAndLive(t *testing.T) {
 	target := &testUrHarnessListTarget{requests: make(chan urHarnessListRequest, 2)}
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-	if code := cli.main(t.Context(), []string{"ur", "harness", "ls"}); code != urExitOk {
+	if code := cli.main(t.Context(), []string{"ur", "harness", "ls", "--enclave=studio"}); code != urExitOk {
 		t.Fatal(code, stderr.String())
 	}
-	if request := <-target.requests; request != (urHarnessListRequest{}) || strings.Contains(stdout.String(), "\x1b") || !strings.Contains(stdout.String(), "fixture/model") || !strings.Contains(stdout.String(), "local view") {
+	if request := <-target.requests; request != (urHarnessListRequest{Enclave: "studio"}) || strings.Contains(stdout.String(), "\x1b") || !strings.Contains(stdout.String(), "fixture/model") || !strings.Contains(stdout.String(), "local view") {
 		t.Fatal(request, stdout.String())
 	}
 	cli, stdout, stderr = newTestUrCli(daemon.socketPath)
@@ -55,6 +62,22 @@ func TestUrHarnessListCurrentAndLive(t *testing.T) {
 	}
 }
 
+// An empty list says which setting of the network keeps the member's devices out of it, where one does.
+func TestUrHarnessListSaysWhatKeepsDevicesApart(t *testing.T) {
+	for _, deniedBy := range []string{sidecar.RemoteHarnessDeniedByFeature, sidecar.RemoteHarnessDeniedByPolicy, sidecar.HarnessLinkUnlockUnsupported, "a later reason"} {
+		target := &testUrHarnessListTarget{requests: make(chan urHarnessListRequest, 1), devicesDeniedBy: deniedBy}
+		cli, stdout, stderr := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+		if code := cli.main(t.Context(), []string{"ur", "harness", "ls", "--live"}); code != urExitOk {
+			t.Fatal(code, stderr.String())
+		}
+		words := urHarnessLinkReason(deniedBy)
+		if says := strings.Contains(stdout.String(), "can't be opened from here"); says != (words != "") || says != (deniedBy != "a later reason") ||
+			!strings.Contains(stdout.String(), words) {
+			t.Errorf("%s: %q", deniedBy, stdout.String())
+		}
+	}
+}
+
 // The hook interface cannot request the person's metadata.
 func TestUrHarnessListRefusesHook(t *testing.T) {
 	target := &testUrHarnessListTarget{requests: make(chan urHarnessListRequest, 1)}
@@ -62,5 +85,58 @@ func TestUrHarnessListRefusesHook(t *testing.T) {
 	call := &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook}, Params: json.RawMessage(`{"live":true}`)}
 	if _, err := method.Handler(t.Context(), call); !errors.Is(err, sidecar.ErrRemoteHarnessUnavailable) || len(target.requests) != 0 {
 		t.Fatal(err)
+	}
+}
+
+// ur harness ls answers nothing of the person's other devices to a process of an agent that ur knows, on whichever of
+// its networks the agent runs.
+func TestUrHarnessListRefusedToAnAgentsTool(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	world := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(world.Close)
+	listed, err := world.AddSidecarIn("listed", sidecar.Id{0x42}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := world.AddSidecarIn("other-run", sidecar.Id{0x43}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range daemon.HarnessMethods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, device := range []*sidecartest.TestSidecar{listed, other} {
+			if err := daemon.AddSidecar(device.NetworkId(), device.Sidecar()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	list := func() (int, string) {
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		return cli.main(ctx, []string{"ur", "harness", "ls", "--network=" + listed.NetworkId().String()}), stderr.String()
+	}
+	// this world's devices follow no signed configuration, so a person is refused for that and not for who asks
+	if code, said := list(); code == urExitOk || strings.Contains(said, sidecar.ErrHarnessPersonOnly.Error()) {
+		t.Fatalf("a person's call: exit %d, %s", code, said)
+	}
+
+	process, err := sidecar.SystemProcessTable().Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := other.Sidecar().Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runs.Create(ctx, &sidecar.RunFile{RunId: sidecar.NewId(), Harness: "fixture", ProcessId: os.Getpid(),
+		ProcessStartMillis: process.Identity.StartMillis}); err != nil {
+		t.Fatal(err)
+	}
+	if code, said := list(); code == urExitOk || !strings.Contains(said, sidecar.ErrHarnessPersonOnly.Error()) {
+		t.Errorf("an agent's tool: exit %d, %s", code, said)
 	}
 }

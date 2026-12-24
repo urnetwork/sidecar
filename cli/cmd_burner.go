@@ -6,6 +6,8 @@
 //	                                             receivers refuse its mail from then on and the label is never reused
 //	ur burner pause <burner> [--network=<net>]   receivers refuse its mail until resume
 //	ur burner resume <burner> [--network=<net>]
+//	ur burner password <login> [--code | --notes] [--network=<net>]   one login's password, code or notes on the
+//	                                             terminal, after the computer's unlock (burner_password_cmd.go)
 //
 // Creating a burner is an outward action (I-8): it goes through §5.4's gate, and while a person's decision is awaited
 // the command prints ur approve <id> for another approval-capable device and exits 1, as ur id does. Before this
@@ -45,8 +47,9 @@ func init() {
 			"  ur burner ls [--network=<net>]\n" +
 			"  ur burner burn <burner> [--network=<net>]\n" +
 			"  ur burner pause <burner> [--network=<net>]\n" +
-			"  ur burner resume <burner> [--network=<net>]",
-		summary: "create, list, burn and pause the network's burner addresses",
+			"  ur burner resume <burner> [--network=<net>]\n" +
+			"  ur burner password <login> [--code | --notes] [--network=<net>]",
+		summary: "create, list, burn and pause the network's burner addresses, and show a login's password",
 		run:     runUrBurner,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urBurnerMethods)
@@ -257,6 +260,9 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if options["password"] == true {
+		return runUrBurnerPassword(ctx, cli, options)
+	}
 	params := &urBurnerParams{Network: urOptionString(options, "--network")}
 	switch {
 	case options["create"] == true:
@@ -319,5 +325,5 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		return nil
 	}
-	return errors.New("ur burner takes create, ls, burn, pause or resume")
+	return errors.New("ur burner takes create, ls, burn, pause, resume or password")
 }

@@ -12,7 +12,8 @@
 //	          share or storage job (the root's Daemon.Quiet), no Harness run open and no model pull; and once
 //	          RestartTimeout, 24 h, has passed, whatever is open. A rollback before then is a change back, and nothing
 //	          restarts
-//	removed   an auto-spawned daemon of the app's own ur ends at an idle minute once the app is no longer there
+//	removed   an auto-spawned daemon of the app's own ur ends at an idle minute once the app is no longer there; the
+//	          app's unit goes, and its daemon with it once idle (app_daemon_sign_in.go)
 //	now       `ur update --restart now`'s time in the person's state, or `ur app-daemon restart`'s for this instance,
 //	          after this daemon started, restarts it at once
 //	how       a unit-run daemon asks its unit to restart it (unit.go's unitRestartCommand), and where that cannot run it
@@ -22,9 +23,10 @@
 //	          next ur that needs one spawns the new release; a daemon run by hand says once that it keeps its release
 //	          until it is restarted
 //
-// One goroutine per daemon steps both at each WatchInterval and at the daily check's drawn time, on the daemon's clock,
-// and ends with the daemon. Another person's daemon on the computer watches the same stable path and restarts at its
-// own idle minute; until a daemon restarts, a newer ur's `ur status` names both releases (cmd_update_status.go).
+// One goroutine per daemon steps both at each WatchInterval, at the daily check's drawn time and when a ur of another
+// release calls, on the daemon's clock, and ends with the daemon. Another person's daemon on the computer watches the
+// same stable path and restarts at its own idle minute; until a daemon restarts, a newer ur's `ur status` names both
+// releases (cmd_update_status.go).
 
 package main
 
@@ -50,8 +52,12 @@ type urDaemonUpdateArgs struct {
 	AutoSpawned bool
 	// The app's installed ur this daemon runs a copy of (--app-ur), empty for none.
 	AppUr string
+	// The app's switch over what starts the daemon at sign-in, nil for none (app_daemon_sign_in.go).
+	SignIn *urDaemonSignIn
 	// Whether the daemon has had its idle minute of quiet: the root's Daemon.Quiet with the host's runs and transfers.
 	Quiet func(quiet time.Duration) bool
+	// Closed when a ur of another release next calls, which may have asked for a restart just before. Nil for never.
+	OtherVersionHello func() <-chan struct{}
 	// Ends the daemon, with err as its exit's error where it is not nil.
 	Stop func(err error)
 	// Runs a command of the unit's restart, answering its output.
@@ -73,7 +79,7 @@ type urDaemonUpdate struct {
 	stableInfo os.FileInfo
 	// since when the stable path names another file, zero while it names this daemon's
 	changedAt time.Time
-	// an auto-spawned daemon of the app's own ur, which goes with the app, and since when that ur is gone
+	// a daemon of the app's own ur, which goes with the app, and since when that ur is gone
 	followsApp bool
 	removedAt  time.Time
 	// the person's daily check is this daemon's to run
@@ -106,7 +112,7 @@ func newUrDaemonUpdate(cli *urCli, args *urDaemonUpdateArgs) *urDaemonUpdate {
 	}
 	appShipped := args.AppUr != "" || err == nil && urAppShipped(updater.host.goos, executable, updater.settings)
 	job.daily = updater.host.goos == "linux" && !appShipped
-	job.followsApp = appShipped && args.AutoSpawned
+	job.followsApp = appShipped && (args.AutoSpawned || args.SignIn != nil && args.SignIn.appUnit)
 	if err == nil && (updater.host.goos == "linux" || (appShipped && !(updater.host.goos == "windows" && args.Unit))) {
 		job.watchStablePath(executable)
 	}
@@ -177,17 +183,22 @@ func (self *urDaemonUpdate) restartReason(now time.Time) string {
 	return ""
 }
 
-// Why a daemon of the app's ends once the app was removed, empty while it does not: it is idle, and the path has been
-// empty for longer than an update of the app leaves it so.
+// Why an auto-spawned daemon of the app's ends once the app was removed, empty while it does not: it is idle, and the
+// path has been empty for longer than an update of the app leaves it so.
 func (self *urDaemonUpdate) removedReason(now time.Time) string {
 	if self.removedAt.IsZero() {
 		self.removedAt = now
 	}
 	idle := self.updater.settings.RestartIdleTimeout
-	if now.Sub(self.removedAt) < idle || !self.args.Quiet(idle) {
+	if !self.gone(now) || !self.args.AutoSpawned || !self.args.Quiet(idle) {
 		return ""
 	}
 	return fmt.Sprintf("the URnetwork app's ur is gone from %s, and this daemon had its idle minute", self.stablePath)
+}
+
+// Whether the app's ur has been gone for longer than an update of the app leaves it so.
+func (self *urDaemonUpdate) gone(now time.Time) bool {
+	return !self.removedAt.IsZero() && self.updater.settings.RestartIdleTimeout <= now.Sub(self.removedAt)
 }
 
 // Restarts this daemon for reason, as it runs: through its unit, by ending it, or not at all when run by hand.
@@ -223,7 +234,12 @@ func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
 		if reason := self.restartReason(now); reason != "" {
 			self.restart(ctx, reason)
 		}
+		if self.gone(now) {
+			self.args.SignIn.removeGone(ctx)
+		}
 	}
+	// the entry may have been changed outside the app, as in Windows' Task Manager
+	self.args.SignIn.follow()
 	// Keep the schedule on elapsed time even when the computer's wall clock jumps (§45.7).
 	// Add restores the monotonic reading lost by truncating or persisting a drawn minute.
 	scheduleNow := self.startedAt.Add(now.Sub(self.startedAt))
@@ -246,10 +262,16 @@ func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
 // Steps until ctx ends.
 func (self *urDaemonUpdate) run(ctx context.Context) {
 	for {
+		// taken before the step, which then misses no request
+		var otherVersionHello <-chan struct{}
+		if self.args.OtherVersionHello != nil {
+			otherVersionHello = self.args.OtherVersionHello()
+		}
 		next := self.step(ctx)
 		select {
 		case <-ctx.Done():
 			return
+		case <-otherVersionHello:
 		case <-sidecar.ClockAfterAt(self.clock, next):
 		}
 	}
@@ -268,7 +290,7 @@ type urDaemonUpdateRun struct {
 // Starts the update job of runUrDaemon's daemon: the root's quiet and each hosted Harness's runs, beside the model pulls,
 // decide its idle minute, and a restart closes the daemon. None for an ephemeral daemon, whose state is in memory.
 func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon, localInference *urLocalInference,
-	unit bool, autoSpawned bool, ephemeral bool, appUr string, log sidecar.Logger) *urDaemonUpdateRun {
+	signIn *urDaemonSignIn, unit bool, autoSpawned bool, ephemeral bool, appUr string, log sidecar.Logger) *urDaemonUpdateRun {
 	running := &urDaemonUpdateRun{}
 	if ephemeral {
 		return running
@@ -278,6 +300,9 @@ func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon
 		Unit:        unit,
 		AutoSpawned: autoSpawned,
 		AppUr:       appUr,
+		SignIn:      signIn,
+
+		OtherVersionHello: daemon.OtherVersionHello,
 		Quiet: func(quiet time.Duration) bool {
 			return daemon.Quiet(quiet) && !localInference.pulling() && !urDaemonHarnessRunOpen(daemon)
 		},

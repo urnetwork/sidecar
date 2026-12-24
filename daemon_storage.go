@@ -91,7 +91,7 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		return nil
 	}
 	wire := &DaemonStorageState{
-		Mode:            state.Mode,
+		Mode:            state.ShownMode(),
 		Holder:          state.Holder,
 		HolderThis:      state.HolderThis,
 		HolderEnclave:   state.HolderEnclave,

@@ -14,7 +14,7 @@
 //	program.show      {program}: the program's page (ProgramPage), with its status object and its shown run's plan
 //	program.status    {program?}: the program's status object (ProgramStatus), or with none every program's
 //	                  (ProgramStatusView), as the sdk's Programs().Subscribe reads them over a remote backend
-//	program.items     {program, step, run?, state?, search?, cursor?}: a page of one step's items of the program's run
+//	program.items     {program, step, run?, state?, search?, cursor?, cells?}: a page of one step's items of the program's run
 //	                  this device runs (ProgramItemsPage), ur program show --items
 //	program.single_attempt {program, version, single_attempt} on the specified network, confirmed by the person
 //	program.favorite  {program, favorite}: the person's act
@@ -73,7 +73,8 @@ type DaemonProgramStatusParams struct {
 	Program string `json:"program,omitempty"`
 }
 
-// program.items's params: the program, its step, and optionally the run, a state filter, a search and a cursor.
+// program.items's params: the program, its step, and optionally the run, a state filter, a search, a cursor and the
+// most cells to show the whole list as.
 type DaemonProgramItemsParams struct {
 	Network string `json:"network,omitempty"`
 	Program string `json:"program"`
@@ -82,6 +83,7 @@ type DaemonProgramItemsParams struct {
 	State   string `json:"state,omitempty"`
 	Search  string `json:"search,omitempty"`
 	Cursor  string `json:"cursor,omitempty"`
+	Cells   int    `json:"cells,omitempty"`
 }
 
 // program.show's and program.stop's params.
@@ -206,7 +208,10 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 }
 
 // Whether a call's process runs under a harness of any of daemon's hosted networks, the closed reading where the caller
-// cannot be named.
+// cannot be named. A network that lost its keys cannot say which sessions were its own, so while the daemon hosts one
+// every caller reads as a harness's, the person's own app too. For a login's secret that is meant (owner decision
+// 1102): a session of that network may run still, and a program's name does not tell for certain. A method that gives
+// the keys back needs another rule, or nobody could reach it.
 func programDaemonUnderHarness(daemon *Daemon) func(ctx context.Context, call *DaemonCall) bool {
 	return func(ctx context.Context, call *DaemonCall) bool {
 		if call.Hello == nil || call.Hello.PeerPid <= 0 {
@@ -219,6 +224,31 @@ func programDaemonUnderHarness(daemon *Daemon) func(ctx context.Context, call *D
 			}
 		}
 		return false
+	}
+}
+
+// The hosted network whose lost keys are all that has programDaemonUnderHarness say yes to a call, so that a refusal can
+// tell the person of it. A network whose new device is not enrolled yet counts, its old keys being given up. Nil where a
+// network knows the call's process as a harness's, where its ancestry cannot be read, and where no keys are lost. It
+// lets nobody in.
+func programDaemonLostNetwork(daemon *Daemon) func(ctx context.Context, call *DaemonCall) *Id {
+	return func(ctx context.Context, call *DaemonCall) *Id {
+		if call.Hello == nil || call.Hello.PeerPid <= 0 {
+			return nil
+		}
+		var lost *Id
+		for _, network := range daemon.Sidecars() {
+			under, err := network.Sidecar.readHarnessAncestor(ctx, int(call.Hello.PeerPid))
+			switch {
+			case under, processUntold(err):
+				return nil
+			case lost != nil:
+			case network.Sidecar.lostKeys(err):
+				networkId := network.NetworkId
+				lost = &networkId
+			}
+		}
+		return lost
 	}
 }
 
@@ -450,7 +480,7 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			args := &ProgramItemsArgs{Step: params.Step, State: AgentWorkState(params.State), Search: params.Search,
-				Cursor: params.Cursor}
+				Cursor: params.Cursor, Cells: params.Cells}
 			if params.Run != "" {
 				run, err := ParseId(params.Run)
 				if err != nil || run == (Id{}) {

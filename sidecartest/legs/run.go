@@ -70,7 +70,8 @@ type RunSettings struct {
 	ContainerImage string
 	// passed to each binary as -test.run; empty runs every test
 	RunPattern string
-	// extra environment for each binary, as KEY=value. The Node Wasm guest uses GOMAXPROCS=1.
+	// extra environment for each binary, as KEY=value. The Node Wasm guest uses GOMAXPROCS=1
+	// and the collector mode of the page Worker, whatever stands here.
 	Environment []string
 	// how many packages of a leg compile at once. Non-positive means one at a time.
 	CompileConcurrency int
@@ -316,8 +317,10 @@ func runBinary(ctx context.Context, settings *RunSettings, leg *Leg, runnerPath 
 		execScript := filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec_node.js")
 		command = exec.CommandContext(ctx, runnerPath, append([]string{"--stack-size=8192", execScript, binary}, testArguments...)...)
 		command.Env = append(os.Environ(), environment...)
-		// The Go Wasm guest runs on one thread. The last value takes precedence over the host and run settings.
-		command.Env = append(command.Env, "GOMAXPROCS=1")
+		// The Go Wasm guest runs on one thread, and its collector stops the world, as the page Worker's loader sets it
+		// (§18's worker gc). A concurrent cycle ends only when the one goroutine at work lets go, so without it a long
+		// loop fills the 4 GiB of memory. The last value takes precedence over the host and run settings.
+		command.Env = append(command.Env, "GOMAXPROCS=1", "GODEBUG=gcstoptheworld=1")
 	case RunnerContainer:
 		suffix := make([]byte, 4)
 		rand.Read(suffix)

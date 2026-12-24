@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -29,7 +30,9 @@ func TestMailFillOriginRefusesAmbiguousSites(t *testing.T) {
 		t.Fatal("lost an unambiguous origin")
 	}
 	for _, bad := range []*MailFillQuery{nil, {}, {App: true, Origin: "https://shop.example", Max: 1}, {App: true, RpId: "shop.example", Max: 1},
-		{Origin: "https://shop.example", RpId: "shop.example", Max: 1}, {RpId: "com", Max: 1}, {App: true, Max: DefaultMailVaultSettings().FillMaxCount + 1}} {
+		{Origin: "https://shop.example", RpId: "shop.example", Max: 1}, {RpId: "com", Max: 1}, {App: true, Max: DefaultMailVaultSettings().FillMaxCount + 1},
+		{RpId: "shop.example", WithCode: true, Max: 1}, {App: true, Max: 1, Cursor: "next"}, {App: true, Max: 1, Query: "\xff"},
+		{App: true, Max: 1, Query: strings.Repeat("a", DefaultMailVaultSettings().FillQueryMaxByteCount+1)}} {
 		if bad.valid(DefaultMailVaultSettings()) {
 			t.Fatal("accepted a broad or mixed fill query")
 		}
@@ -131,5 +134,135 @@ func TestMailFillRelyingPartyAndBounds(t *testing.T) {
 	}
 	if _, err := device.vault.fillCredential(t.Context(), &MailFillSelection{EntryId: id, Origin: "https://shop.example"}); err == nil {
 		t.Fatal("read an erased credential")
+	}
+}
+
+// Every page of a vault past the bounds, joined: each login is listed once, whichever bound ended a page, also when the
+// entry a page ended at is deleted before the next.
+func TestMailFillPagesListEveryLoginOnce(t *testing.T) {
+	device := newMailVaultTestDevice(t, newMailVaultTestStore(), testMailVaultDeviceId, func(settings *MailVaultSettings) {
+		settings.FillMaxCount = 4
+		settings.FillScanMaxCount = 7
+	})
+	want := map[Id]bool{}
+	for i := range 23 {
+		entry := testMailVaultEntry(fmt.Sprintf("shop@otter-%04d.acme.root.example", i), "synthetic password")
+		entry.Title = fmt.Sprintf("Shop %02d", i)
+		if i%5 != 0 {
+			entry.Totp = nil
+		}
+		stored, err := device.vault.PutVaultEntry(t.Context(), entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := IdFromBytes(stored.GetEntryId())
+		want[id] = i%5 == 0
+	}
+	pages := func(query MailFillQuery, between func(last Id)) (listed []*MailFillLogin, pageCount int) {
+		for {
+			page, err := device.vault.fillLogins(t.Context(), &query)
+			if err != nil || len(page.Logins) > query.Max || page.More != (page.Cursor != "") {
+				t.Fatalf("page %d: %v", pageCount, err)
+			}
+			if !slices.IsSortedFunc(page.Logins, func(a *MailFillLogin, b *MailFillLogin) int { return strings.Compare(a.Title, b.Title) }) {
+				t.Fatal("a page is not in order")
+			}
+			listed = append(listed, page.Logins...)
+			pageCount += 1
+			if !page.More {
+				return listed, pageCount
+			}
+			if pageCount > len(want) || page.Cursor == query.Cursor {
+				t.Fatal("the pages do not end")
+			}
+			if between != nil {
+				last, _ := parseMailVaultEntryName(page.Cursor)
+				between(last)
+			}
+			query.Cursor = page.Cursor
+		}
+	}
+	once := func(listed []*MailFillLogin) map[Id]bool {
+		ids := map[Id]bool{}
+		for _, login := range listed {
+			if ids[login.EntryId] {
+				t.Fatal("a login is listed twice")
+			}
+			ids[login.EntryId] = true
+		}
+		return ids
+	}
+	for _, query := range []MailFillQuery{{App: true, Max: 4}, {Origin: "https://shop.example", Max: 4}} {
+		listed, _ := pages(query, nil)
+		if ids := once(listed); len(ids) != len(want) {
+			t.Fatalf("listed %d of %d", len(ids), len(want))
+		}
+	}
+	// only logins with a code: most pages stop at the scan's bound, some with nothing in them
+	codes, pageCount := pages(MailFillQuery{App: true, WithCode: true, Max: 4}, nil)
+	if ids := once(codes); len(ids) != 5 || pageCount < 4 {
+		t.Fatalf("listed %d logins with a code in %d pages", len(ids), pageCount)
+	}
+	for _, login := range codes {
+		if !want[login.EntryId] || !login.HasTotp {
+			t.Fatal("listed a login without a code")
+		}
+	}
+	// the entry a page ended at is deleted before the next page
+	gone := map[Id]bool{}
+	listed, _ := pages(MailFillQuery{App: true, Max: 4}, func(last Id) {
+		if err := device.vault.DeleteVaultEntry(t.Context(), last); err != nil {
+			t.Fatal(err)
+		}
+		gone[last] = true
+	})
+	left := once(listed)
+	for id := range want {
+		if !left[id] && !gone[id] {
+			t.Fatal("a deleted cursor lost another login")
+		}
+	}
+}
+
+// What the person types narrows by title, username and the sites listed, in any case, and by nothing else.
+func TestMailFillQueryNarrows(t *testing.T) {
+	device := newMailVaultTestDevice(t, newMailVaultTestStore(), testMailVaultDeviceId, nil)
+	for _, login := range []struct{ title, username, url string }{
+		{"Corner Shop", "sam", "https://shop.example/login"},
+		{"Corner Bank", "sam.lee", "https://bank.example"},
+		{"B\u00fccher", "reader", "https://b\u00fccher.example"},
+	} {
+		entry := testMailVaultEntry("shop@otter-4821.acme.root.example", "synthetic password")
+		entry.Title, entry.Username, entry.Urls = login.title, login.username, []string{login.url, "http://hidden.example"}
+		if _, err := device.vault.PutVaultEntry(t.Context(), entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for query, titles := range map[string][]string{
+		"":                {"B\u00fccher", "Corner Bank", "Corner Shop"},
+		"CORNER":          {"Corner Bank", "Corner Shop"},
+		"corner  bank":    {"Corner Bank"},
+		"lee":             {"Corner Bank"},
+		"shop.example":    {"Corner Shop"},
+		"B\u00dcCHER":     {"B\u00fccher"},
+		"xn--bcher-kva":   {"B\u00fccher"},
+		"hidden":          nil,
+		"password":        nil,
+		"otter":           nil,
+		"corner nothing":  nil,
+		"synthetic notes": nil,
+	} {
+		answer, err := device.vault.fillLogins(t.Context(), &MailFillQuery{App: true, Max: 8, Query: query})
+		if err != nil || answer.More {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, login := range answer.Logins {
+			got = append(got, login.Title)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, titles) {
+			t.Fatalf("%q lists %q", query, got)
+		}
 	}
 }

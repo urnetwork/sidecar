@@ -2,7 +2,7 @@
 
 // RecordVault.Ensure (proposed; RECORD-M3-12; plan-RECORD-small-readings#3, QD-218; §11.12's kinds, §16.8's logs
 // table): member M's vault is M's live vault repo whose RepoCreate has the lowest log position, and the first
-// consented, not read_only device of M with an entry to write files that RepoCreate.
+// consented, not read_only device of M to stand files that RepoCreate (record_vault_member.go runs it).
 //
 //	held      a vault the newest verified state names (RecordAuthView.Vault) is the answer, and nothing is filed
 //	file      otherwise only a consented, not read_only device of its own member files (§8.5's consented(d, M), ACL's
@@ -71,13 +71,19 @@ type RecordVaultSettings struct {
 	StateWait time.Duration
 	// How many waits before ErrRecordVaultWait: §8.9 brings a statement to every device within 5 s.
 	StateWaitCount int
+	// How long an enrolled device waits after a failure before it looks at its member's vault again, doubling to
+	// RetryDelayMax (record_vault_member.go).
+	RetryDelay    time.Duration
+	RetryDelayMax time.Duration
 }
 
-// One second at a time, for a minute.
+// One second at a time, for a minute; then again after 5 s, doubling to 5 minutes.
 func DefaultRecordVaultSettings() *RecordVaultSettings {
 	return &RecordVaultSettings{
 		StateWait:      time.Second,
 		StateWaitCount: 60,
+		RetryDelay:     5 * time.Second,
+		RetryDelayMax:  5 * time.Minute,
 	}
 }
 

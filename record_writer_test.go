@@ -292,6 +292,8 @@ type testRecordDevice struct {
 	signProvenance sidecar.RecordAgentSignFunction
 	// the record's randomness, nil for the system's (record_retention_test.go)
 	random io.Reader
+	// the rights it judges by, nil for the world's (record_ingest_unjudged_test.go)
+	auth func() sidecar.RecordAuthView
 
 	stateLock sync.Mutex
 	locked    bool
@@ -387,6 +389,10 @@ func (self *testRecordDevice) open() *sidecar.SidecarRecord {
 // A new life before the direct writer has reconciled its stream.
 func (self *testRecordDevice) cold() *sidecar.SidecarRecord {
 	self.t.Helper()
+	auth := self.auth
+	if auth == nil {
+		auth = func() sidecar.RecordAuthView { return self.world.auth.Tip() }
+	}
 	record, err := sidecar.NewSidecarRecord(&sidecar.SidecarRecordArgs{
 		SidecarId:         self.sidecarId,
 		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(self.key),
@@ -400,7 +406,7 @@ func (self *testRecordDevice) cold() *sidecar.SidecarRecord {
 			self.gaps = append(self.gaps, runId.String()+" "+code)
 		},
 		Streams: self.tap,
-		Auth:    func() sidecar.RecordAuthView { return self.world.auth.Tip() },
+		Auth:    auth,
 		Alarm: func(alarm *sidecar.RecordAlarm) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()

@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -89,6 +90,9 @@ func testNativeHostSyntheticMethods(calls *testNativeHostCalls) []*sidecar.Daemo
 		recorded("synthetic.devicerevoke.preview", false, map[string]string{"plan": "yes"}),
 		recorded("synthetic.secret", false, &sidecar.SidecarEnrollCredential{AuthKey: "ur-authkey-synthetic-secret-value"}),
 		recorded("synthetic.large", false, map[string]string{"blob": strings.Repeat("y", 200*1024)}),
+		{Name: "synthetic.no_vault", Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return nil, fmt.Errorf("%w: %w", sidecar.ErrRecordVaultNotReady, sidecar.ErrThreadVaultUnavailable)
+		}},
 	}
 }
 
@@ -280,6 +284,22 @@ func TestNativeHostRelaysOnlyItsAllowList(t *testing.T) {
 	methods, confirmed := calls.snapshot()
 	if !slices.Equal(methods, []string{"synthetic.read"}) || slices.Contains(confirmed, true) {
 		t.Errorf("the daemon saw %v, confirmed %v", methods, confirmed)
+	}
+}
+
+// The daemon's refusal reaches the extension whole, with the reason an app words for the person.
+func TestNativeHostRelaysTheReasonOfARefusal(t *testing.T) {
+	daemon, _ := startTestNativeHostDaemon(t)
+	stdout, _, code := runTestNativeHost(t, daemon.socketPath, []string{"synthetic.no_vault"},
+		[]string{"chrome-extension://" + testNativeHostChromeId + "/"}, `{"jsonrpc":"2.0","id":1,"method":"synthetic.no_vault"}`)
+	replies := testNativeHostReplies(t, stdout)
+	if code != urExitOk || len(replies) != 1 {
+		t.Fatalf("exit %d, %v", code, replies)
+	}
+	refusal, _ := replies[0]["error"].(map[string]any)
+	data, _ := refusal["data"].(map[string]any)
+	if refusal["code"] != float64(sidecar.DaemonRpcFailed) || data["reason"] != sidecar.RecordVaultWaitingNotReady {
+		t.Errorf("the refusal reads %v", refusal)
 	}
 }
 

@@ -429,7 +429,7 @@ func (self *harnessAgent) commitContextEdit(ctx context.Context, journal harness
 }
 
 // Checks a planned branch before any of it journals: its start hangs from a node of this run that the reader holds as
-// native, every entry it copies is such a node, and it keeps the run's taint and marks.
+// native, every entry it copies is such a node holding its text, and it keeps the run's taint and marks.
 func (self *harnessAgent) checkContextEditBranch(branch *harnessContextEditBranch, byId map[string]*HarnessJournalNode) error {
 	if branch == nil || len(branch.entries) < 2 {
 		return errHarnessContextEditRefused
@@ -449,7 +449,7 @@ func (self *harnessAgent) checkContextEditBranch(branch *harnessContextEditBranc
 			continue
 		}
 		original := byId[node.copyOf]
-		if original == nil || original.RunId != self.run.Id() || original.untrustedAccounting {
+		if original == nil || original.RunId != self.run.Id() || original.untrustedAccounting || original.released {
 			return errHarnessContextEditRefused
 		}
 	}

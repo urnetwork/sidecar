@@ -43,13 +43,13 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urIslandPairMethods)
 }
 
-// The root's island pairing methods over target's daemon.
+// The root's island pairing methods over target's daemon, and an app's setup of a paired receiver as the mail store.
 func urIslandPairMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	devices, ok := target.(urDevicesTarget)
 	if !ok || devices.devicesDaemon() == nil {
 		return nil
 	}
-	return sidecar.DaemonStoragePairMethods(devices.devicesDaemon())
+	return append(sidecar.DaemonStoragePairMethods(devices.devicesDaemon()), devices.devicesDaemon().MailStoreMethods()...)
 }
 
 // A device name that names nothing listed, or more than one.

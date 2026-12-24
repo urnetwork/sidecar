@@ -142,6 +142,9 @@ type SmtpOutboundMessage struct {
 	CreateTime time.Time
 	// The approval's not_after, whence its retry window (§16 D-MCP-11). Zero is no approval.
 	ApprovalNotAfter time.Time
+
+	// A check's alone: the bytes of the message's files, which its Source leaves out.
+	checkByteCount uint64
 }
 
 // The message as a sender reads it: Source, else Message.

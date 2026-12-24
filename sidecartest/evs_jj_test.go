@@ -16,7 +16,9 @@ package sidecartest_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,8 +50,9 @@ func forEachJj(t *testing.T, test func(t *testing.T, jjPath string)) {
 	}
 }
 
-// A world with git-remote-ur whose main holds one commit an admin pushed with git, that admin and a second device.
-func newEvsJjWorld(t *testing.T) (*evsgit.World, *evsgit.Device, *evsgit.Device) {
+// A world with git-remote-ur whose main holds one commit an admin pushed with git: that admin, a second device, and a
+// signal that evs has answered a push since the last one was taken.
+func newEvsJjWorld(t *testing.T) (<-chan struct{}, *evsgit.Device, *evsgit.Device) {
 	t.Helper()
 	binary, err := os.Executable()
 	if err != nil {
@@ -59,13 +62,23 @@ func newEvsJjWorld(t *testing.T) (*evsgit.World, *evsgit.Device, *evsgit.Device)
 	settings.HookCommand = evsGitHookCommand(t)
 	settings.RemoteHelperCommand = []string{binary, "-test.run=^TestEvsGitRemoteHelperProcess$", "--"}
 	world := evsgit.NewWorld(t, settings)
+	answered := make(chan struct{}, 1)
+	world.SetIntercept(nil, func(request *http.Request) error {
+		if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") {
+			select {
+			case answered <- struct{}{}:
+			default:
+			}
+		}
+		return nil
+	})
 	admin, device := world.Device("admin", nil), world.Device("agent one", nil)
 	dir := admin.Clone()
 	admin.Commit(dir, "first", map[string]*string{"README.md": evsgit.Text("hello\n")})
 	if out, ok := admin.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
 		t.Fatalf("the first push: %s", out)
 	}
-	return world, admin, device
+	return answered, admin, device
 }
 
 // A plain jj clone of the device's ur:// remote, committing as someone whose email is their own.
@@ -106,13 +119,12 @@ func evsJjField(device *evsgit.Device, jjPath string, dir string, template strin
 	return strings.TrimSpace(device.MustJj(jjPath, dir, "log", "--no-graph", "-r", "@", "-T", template))
 }
 
-// Waits until reader's own copy of branch is tip, replaying what evs holds.
-func awaitEvsJjRef(t *testing.T, reader *evsgit.Device, branch string, tip string) {
+// Waits until reader's own copy of branch is tip, replaying what evs holds after each push it answers: a push to a
+// sidecar's own ref is taken at once and published by the mount's queue.
+func awaitEvsJjRef(t *testing.T, answered <-chan struct{}, reader *evsgit.Device, branch string, tip string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), sidecartest.Scaled(time.Minute))
 	defer cancel()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
 	for {
 		err := reader.Replay(branch)
 		held := reader.LocalRef("refs/heads/" + branch)
@@ -122,7 +134,7 @@ func awaitEvsJjRef(t *testing.T, reader *evsgit.Device, branch string, tip strin
 		select {
 		case <-ctx.Done():
 			t.Fatalf("%s is %q on another device, not %s: %v", branch, held, tip, err)
-		case <-ticker.C:
+		case <-answered:
 		}
 	}
 }
@@ -130,7 +142,7 @@ func awaitEvsJjRef(t *testing.T, reader *evsgit.Device, branch string, tip strin
 // JJ-5: see the file header.
 func TestEvsJjRoundTrip(t *testing.T) {
 	forEachJj(t, func(t *testing.T, jjPath string) {
-		_, admin, device := newEvsJjWorld(t)
+		answered, admin, device := newEvsJjWorld(t)
 		dir := cloneEvsJj(t, device, jjPath)
 		result := setupEvsJj(t, device, jjPath, dir, device.JjIdentity())
 		if result.Untested != "" {
@@ -141,7 +153,7 @@ func TestEvsJjRoundTrip(t *testing.T) {
 		changeId, first := evsJjField(device, jjPath, dir, "change_id"), evsJjField(device, jjPath, dir, "commit_id")
 		device.MustJj(jjPath, dir, "git", "push", "-c", "@")
 		branch := "ur/" + device.SidecarId.String() + "/" + changeId[:12]
-		awaitEvsJjRef(t, admin, branch, first)
+		awaitEvsJjRef(t, answered, admin, branch, first)
 		// the other device's git log, on its own bare repository
 		log := admin.MustGit(admin.Mount.BareDir, "log", "-1", "--format=raw", first)
 		if !strings.Contains(log, "change-id "+changeId) || !strings.Contains(log, "write the plan") || !strings.Contains(log, "committer agent one <"+device.Email()+">") {
@@ -154,7 +166,7 @@ func TestEvsJjRoundTrip(t *testing.T) {
 			t.Fatalf("the amend made %s of %s", amended, first)
 		}
 		device.MustJj(jjPath, dir, "git", "push", "-b", branch)
-		awaitEvsJjRef(t, admin, branch, amended)
+		awaitEvsJjRef(t, answered, admin, branch, amended)
 		if log := admin.MustGit(admin.Mount.BareDir, "log", "-1", "--format=raw", amended); !strings.Contains(log, "change-id "+changeId) {
 			t.Fatalf("the amended commit lost its change id: %s", log)
 		}
@@ -180,7 +192,7 @@ func TestEvsJjRoundTrip(t *testing.T) {
 // JJ-6: see the file header. The author stays who wrote it.
 func TestEvsJjPushBeforeAndAfterSetup(t *testing.T) {
 	forEachJj(t, func(t *testing.T, jjPath string) {
-		_, admin, device := newEvsJjWorld(t)
+		answered, admin, device := newEvsJjWorld(t)
 		dir := cloneEvsJj(t, device, jjPath)
 		writeEvsJj(t, dir, "a.txt", "one\n")
 		device.MustJj(jjPath, dir, "commit", "-m", "one")
@@ -195,7 +207,7 @@ func TestEvsJjPushBeforeAndAfterSetup(t *testing.T) {
 		}
 		device.MustJj(jjPath, dir, "git", "push", "-c", "@")
 		tip := evsJjField(device, jjPath, dir, "commit_id")
-		awaitEvsJjRef(t, admin, "ur/"+device.SidecarId.String()+"/"+evsJjField(device, jjPath, dir, "change_id.short()"), tip)
+		awaitEvsJjRef(t, answered, admin, "ur/"+device.SidecarId.String()+"/"+evsJjField(device, jjPath, dir, "change_id.short()"), tip)
 		if log := admin.MustGit(admin.Mount.BareDir, "log", "-2", "--format=%ae %ce", tip); strings.Count(log, "someone@example.invalid "+device.Email()) != 2 {
 			t.Fatalf("the commits' authors and committers: %s", log)
 		}
@@ -209,7 +221,7 @@ func TestEvsJjPushBeforeAndAfterSetup(t *testing.T) {
 // JJ-7: see the file header.
 func TestEvsJjAmendedPushToMain(t *testing.T) {
 	forEachJj(t, func(t *testing.T, jjPath string) {
-		_, admin, device := newEvsJjWorld(t)
+		answered, admin, device := newEvsJjWorld(t)
 		dir := cloneEvsJj(t, device, jjPath)
 		setupEvsJj(t, device, jjPath, dir, device.JjIdentity())
 		writeEvsJj(t, dir, "a.txt", "one\n")
@@ -217,7 +229,7 @@ func TestEvsJjAmendedPushToMain(t *testing.T) {
 		device.MustJj(jjPath, dir, "bookmark", "set", "main", "-r", "@")
 		pushed, change := evsJjField(device, jjPath, dir, "commit_id"), evsJjField(device, jjPath, dir, "change_id.short()")
 		device.MustJj(jjPath, dir, "git", "push", "-b", "main")
-		awaitEvsJjRef(t, admin, "main", pushed)
+		awaitEvsJjRef(t, answered, admin, "main", pushed)
 		// jj holds a pushed main immutable and starts a change on top of it, so going back to amend it takes saying so
 		device.MustJj(jjPath, dir, "--ignore-immutable", "edit", "main")
 		writeEvsJj(t, dir, "a.txt", "one, amended\n")
@@ -237,7 +249,7 @@ func TestEvsJjAmendedPushToMain(t *testing.T) {
 			t.Fatalf("main moved to %s", tip)
 		}
 		device.MustJj(jjPath, dir, "git", "push", "-c", change)
-		awaitEvsJjRef(t, admin, "ur/"+device.SidecarId.String()+"/"+change, amended)
+		awaitEvsJjRef(t, answered, admin, "ur/"+device.SidecarId.String()+"/"+change, amended)
 	})
 }
 
@@ -272,7 +284,7 @@ func TestEvsJjSetupRefusesAnOldGit(t *testing.T) {
 func TestEvsJjSetupRefusesGitLfs(t *testing.T) {
 	jjPath := sidecartest.CurrentJj(t)
 	_, admin, device := newEvsJjWorld(t)
-	pointer := "version https://git-lfs.github.com/spec/v1\noid sha256:" + strings.Repeat("ab", 32) + "\nsize 12\n"
+	pointer := string(sidecar.EvsLfsPointerText(make([]byte, sha256.Size), 12))
 	repo := filepath.Join(t.TempDir(), "repo")
 	admin.MustGit(filepath.Dir(repo), "init", "-q", "-b", "main", repo)
 	admin.MustGit(repo, "config", "user.name", "admin")
@@ -296,7 +308,7 @@ func TestEvsJjSetupRefusesGitLfs(t *testing.T) {
 // leaves an untracked file alone until it is added by name (Q-JJ-5).
 func TestEvsJjClone(t *testing.T) {
 	forEachJj(t, func(t *testing.T, jjPath string) {
-		_, admin, device := newEvsJjWorld(t)
+		answered, admin, device := newEvsJjWorld(t)
 		jj := device.OpenJj(jjPath)
 		for _, enclave := range []bool{false, true} {
 			dir := filepath.Join(t.TempDir(), "clone")
@@ -320,7 +332,7 @@ func TestEvsJjClone(t *testing.T) {
 			device.MustJj(jjPath, dir, "file", "track", "notes.txt")
 			device.MustJj(jjPath, dir, "describe", "-m", "notes")
 			device.MustJj(jjPath, dir, "git", "push", "-c", "@")
-			awaitEvsJjRef(t, admin, "ur/"+device.SidecarId.String()+"/"+evsJjField(device, jjPath, dir, "change_id.short()"), evsJjField(device, jjPath, dir, "commit_id"))
+			awaitEvsJjRef(t, answered, admin, "ur/"+device.SidecarId.String()+"/"+evsJjField(device, jjPath, dir, "change_id.short()"), evsJjField(device, jjPath, dir, "commit_id"))
 		}
 	})
 }

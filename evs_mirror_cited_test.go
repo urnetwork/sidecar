@@ -317,10 +317,15 @@ func TestEvsMirrorFirstSyncedAfterADropIsNotWhole(t *testing.T) {
 			t.Fatalf("%s: %+v, %v", what, result, err)
 		}
 		coverage, ref := device.covers(t, device.writer.world)
-		if coverage.Full || ref.Mirrored || ref.DroppedLackingVersion == 0 || ref.MirroredVersion != ref.HeadVersion {
-			t.Errorf("%s: %+v, %v", what, ref, coverage.Reasons)
+		if coverage.Full || ref.Mirrored || ref.DroppedLackingVersion == 0 || ref.MirroredVersion != ref.HeadVersion || len(coverage.DroppedReasons) != 1 {
+			t.Errorf("%s: %+v, %v, %v", what, ref, coverage.Reasons, coverage.DroppedReasons)
 		}
 		stoppedAt = ref.DroppedLackingVersion
+		// once a hash check ran, nothing is left that a person could mend
+		text := evsMirrorCoverageText(coverage.Reasons, coverage.DroppedReasons)
+		if checked := !coverage.CheckedAt.IsZero(); strings.HasPrefix(text, "complete, except for deleted history: ref ") != checked {
+			t.Errorf("%s: checked %t, %q", what, checked, text)
+		}
 		if _, err := device.mirror.Check(t.Context()); err != nil {
 			t.Fatal(err)
 		}

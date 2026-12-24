@@ -57,6 +57,9 @@ func (self *gitLocalObjects) HasGitObject(oid EvsGitOid) bool {
 
 // Fetches the promised blobs among oids: see the file header's fetch row.
 func (self *gitEvsPromisor) fetch(ctx context.Context, store *GitObjectStore, oids []EvsGitOid) error {
+	if gitHostRemote(self.repository.state.Remote) {
+		return self.repository.fetchHostFiles(ctx, store, oids)
+	}
 	locators := []*EvsGitBlobLocator{}
 	for _, oid := range oids {
 		if store.here(oid) {

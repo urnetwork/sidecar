@@ -184,7 +184,7 @@ func defaultUrUpdateSettings() *urUpdateSettings {
 		SelfTestTimeout:          30 * time.Second,
 		CallerTimeout:            5 * time.Second,
 		CallerAncestorDepthCount: 64,
-		HarnessProcessNames:      []string{"claude", "node", "codex", "gemini", "grok", "opencode", "cursor-agent", "agy", "qwen"},
+		HarnessProcessNames:      sidecar.HarnessProgramNames(),
 
 		ClockAheadAllowance:  24 * time.Hour,
 		ClockBehindAllowance: 1 * time.Hour,

@@ -20,6 +20,10 @@ import (
 // These copies live outside the alternate screen and the device's list.
 const urRedactionOutsideConsole = "Earlier main-screen output, terminal logs, multiplexer history, screenshots, and pasted copies may still contain the text."
 
+// Ends every result of a redaction, which never rewrites git history
+// (DESIGN-COMPUTE.md §37.10).
+const urRedactionCommits = "Commits aren't changed. If this text is in one, change the password or key."
+
 // The view owner supplies actions over the daemon and the private
 // presence channel. There is deliberately no ordinary chat callback.
 type urHarnessConsolePrivacy struct {
@@ -150,7 +154,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		for _, caveat := range preview.Caveats {
 			title += "\n" + urRedactionCaveat(caveat)
 		}
-		title += "\nRedact future matches on this device? Earlier history will remain."
+		title += "\nRedact future matches on this device? Earlier history will remain.\n" + urRedactionCommits
 	}
 	next := sidecar.HarnessSanitize(title)
 	if next != self.frame.privateText {
@@ -321,7 +325,8 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 	self.history = nil
 	self.search = urHarnessConsoleSearchResults{}
 	self.query = ""
-	self.endPrivate("Redacted on this device. " + urRedactionOutsideConsole)
+	// the hint is one row, so what the person may have to do comes first
+	self.endPrivate("Redacted on this device. " + urRedactionCommits + " " + urRedactionOutsideConsole)
 }
 
 // Replace the retained bytes too, so resizing or paging up cannot reveal

@@ -541,7 +541,7 @@ func (self *directoryStreams) DepositRefs(ctx context.Context, repoId Id) ([]*Re
 }
 
 // None.
-func (self *directoryStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error {
+func (self *directoryStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, opens func(deposit *RecordStreamDepositVersion) bool, visit func(deposit *RecordStreamDepositVersion) error) error {
 	return nil
 }
 

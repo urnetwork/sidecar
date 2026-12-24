@@ -239,7 +239,7 @@ func TestSessionPackedWorkReopenedHashKeepsSignedPartReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldContext := world.journal.callContext(args.RunId, args.InputNodeId)
+	oldContext := world.journal.callContext(args.RunId)
 	if oldContext == nil || oldContext.GetRenderer() != sessionRendererHarnessWorkParts || !oldContext.GetExact() {
 		t.Fatal("the original call did not use the packed record renderer")
 	}
@@ -303,7 +303,7 @@ func TestSessionPackedWorkReopenedHashKeepsSignedPartReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newContext := reopened.callContext(args.RunId, args.InputNodeId)
+	newContext := reopened.callContext(args.RunId)
 	if newContext == nil || newContext.GetRenderer() != oldContext.GetRenderer() ||
 		!newContext.GetExact() || !bytes.Equal(oldContext.GetRequestSha256(), newContext.GetRequestSha256()) {
 		t.Fatal("reopen changed the committed request hash or lost its renderer")

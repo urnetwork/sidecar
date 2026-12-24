@@ -21,7 +21,13 @@ func (self *EnclaveLauncher) indexerOffer(ctx context.Context, review *EnclaveLa
 	setup := &EnclaveIndexer{
 		DeviceId: review.DeviceId, Clock: self.device.clock, State: self.state,
 		Quote: func(ctx context.Context) (EnclaveIndexerQuote, error) {
-			return host.QuoteIndexer(ctx, review.NetworkId, review.ReserveMonth)
+			quote, err := host.QuoteIndexer(ctx, review.NetworkId, review.ReserveMonth)
+			// the indexer of a network that keeps its own storage holds its store, on Pro without a compute plan
+			// as on Community
+			if limits, known := self.device.StorageLimits(); err == nil && known && limits.Tier == quote.Tier {
+				quote.Tier = storageLimitsStoreTier(limits)
+			}
+			return quote, err
 		},
 	}
 	if mail, ok := self.device.mail.Load().(*MailClient); ok {

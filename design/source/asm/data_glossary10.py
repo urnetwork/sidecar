@@ -51,6 +51,8 @@ assert WORDS <= 5839, ('glossary over 5,839 words', WORDS)
 # Current tiers and storage grace (§§20.4 and 20.7).
 _TIERS = {'Community, Pro, Team': 'Community and Pro store locally. Team adds members and SSO. Every plan supports custom '
                          'domains.',
+ 'current store': "The hosted store on compute plans and Team; otherwise the network store, else the device's "
+                  'island.',
  'lapse': 'A fall to Community without recorded customer cancellation. Only uncharged hosted storage gets 90 days, '
           'versus 30 when chosen.'}
 GLOSSARY = [(term, _TIERS.get(term, meaning), section) for term, meaning, section in GLOSSARY]

@@ -190,6 +190,20 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		return err
 	}
 
+	project := ""
+	if urOptionBool(options, "--project") {
+		cwd, err := cli.cwd()
+		if err != nil {
+			return err
+		}
+		if project, err = filepath.Abs(cwd); err != nil {
+			return err
+		}
+	}
+	if ready, err := urInstallAfterUnfinished(ctx, cli, home, stateDirectory, project, dryRun); err != nil || !ready {
+		return err
+	}
+
 	skills := &urInstallSkills{network: urOptionString(options, "--network")}
 	if !single {
 		if len(names) == 0 && !yes && !dryRun && !urOptionBool(options, "--all") {
@@ -249,7 +263,7 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		}
 		cli.printf("ur's entries are installed in %s as they are: nothing to change\n", harness)
 		cli.printf("%s", exporterNote)
-		urInstallHarnessGatewayDone(cli, harness, gatewayInstall, plan)
+		urInstallHarnessGatewayDone(ctx, cli, harness, gatewayInstall, plan)
 		urInstallHarnessReload(ctx, cli, plan.Telemetry())
 		return nil
 	}
@@ -285,7 +299,7 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 	urInstallTrust(cli, harness, plan.Seal.ProjectDirectory != "")
 	cli.printf("installed in %s; its config is sealed as %s\n", harness, plan.Seal.ConfigSha256)
 	cli.printf("%s", exporterNote)
-	urInstallHarnessGatewayDone(cli, harness, gatewayInstall, plan)
+	urInstallHarnessGatewayDone(ctx, cli, harness, gatewayInstall, plan)
 	urInstallHarnessReload(ctx, cli, plan.Telemetry())
 	return nil
 }
@@ -377,12 +391,13 @@ func urPlanInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare
 	return &urPlannedInstall{plan: plan, gateway: gatewayInstall, exporterNote: exporterNote, changed: changed}, nil
 }
 
-// The gateway's lines once an install stands: nothing for an install without the gateway.
-func urInstallHarnessGatewayDone(cli *urCli, harness string, install *urGatewayInstall, plan *mcp.HarnessInstallPlan) {
+// The gateway's unit and its lines, once an install stands: nothing for an install without the gateway.
+func urInstallHarnessGatewayDone(ctx context.Context, cli *urCli, harness string, install *urGatewayInstall, plan *mcp.HarnessInstallPlan) {
 	gateway := plan.Gateway()
 	if install == nil || gateway == nil {
 		return
 	}
+	install.stand(ctx, cli)
 	for _, line := range install.doneLines(harness, gateway) {
 		cli.printf("%s\n", line)
 	}

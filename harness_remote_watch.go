@@ -5,21 +5,50 @@
 package sidecar
 
 import (
+	"encoding/json"
 	"slices"
 )
 
 // A missing list selects the person's entire remote Harness. An explicit
-// list never expands to new agents. Omitted cursors start at the live edge.
+// list never expands to new agents. Omitted cursors start at the live edge, and 0 at the oldest event the receiver keeps.
 type HarnessWatchOptions struct {
 	Agents []string          `json:"agents,omitempty"`
 	From   map[string]uint64 `json:"from,omitempty"`
 	Level  string            `json:"level,omitempty"`
 }
 
-// Accept the canonical id spelling and no extra origin or authority fields.
-func harnessWatchId(value string) (Id, bool) {
-	id, err := ParseId(value)
-	return id, err == nil && id != (Id{}) && id.String() == value
+// What a success says of the agents a watch has as it begins: the seq each one's events come after, by its id. An asker
+// from 0 is told of the oldest event kept, so a start past 0 says that the agent has earlier events which are gone here:
+// what comes is not the whole. A receiver from an earlier version says nothing, and refuses that instead.
+type harnessWatchStarted struct {
+	Starts map[string]uint64 `json:"starts"`
+}
+
+// The seq that each agent's events come after, as the receiver's success to a watch of opts says it: only of an agent that
+// was asked for, and only past the cursor asked where that is 0. A receiver from an earlier version says nothing, and
+// has every event past the cursors asked, for it would have refused.
+func harnessWatchStarts(data json.RawMessage, opts *HarnessWatchOptions) (starts map[string]uint64, ok bool) {
+	starts = map[string]uint64{}
+	for name, after := range opts.From {
+		starts[name] = after
+	}
+	if len(data) == 0 || string(data) == "null" {
+		return starts, true
+	}
+	var started harnessWatchStarted
+	if json.Unmarshal(data, &started) != nil {
+		return nil, false
+	}
+	for name, start := range started.Starts {
+		if _, ok := harnessWatchId(name); !ok || len(opts.Agents) != 0 && !slices.Contains(opts.Agents, name) {
+			return nil, false
+		}
+		if after := opts.From[name]; after != 0 && start != after {
+			return nil, false
+		}
+		starts[name] = start
+	}
+	return starts, true
 }
 
 // A session's target is established by the receiver, never supplied by

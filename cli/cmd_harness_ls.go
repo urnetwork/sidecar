@@ -1,5 +1,7 @@
 // ur harness ls shows only the current member's targets (§7.10). Opening
-// this view uses local observations unless the person asks for --live.
+// this view uses local observations unless the person asks for --live. The
+// whole list comes from harness.device_read, which ur daemon answers over its
+// own config follower. One enclave and --live need a member replica.
 package main
 
 import (
@@ -16,6 +18,12 @@ import (
 // The terminal's read-only listing. Tool callers use a separate projection
 // that withholds untrusted fields.
 const urHarnessListMethod = "harness.list"
+
+// Which setting of the network keeps the member's devices apart, for a terminal.
+var urHarnessDeniedWords = map[string]string{
+	sidecar.RemoteHarnessDeniedByFeature: "this network has not turned on enclaves, which its devices need to reach each other's agents",
+	sidecar.RemoteHarnessDeniedByPolicy:  "this network's access rules keep your devices apart",
+}
 
 // A blank enclave name selects the entire verified roster. A nonblank
 // selection must match exactly, before any live read.
@@ -103,6 +111,11 @@ func runUrHarnessList(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			(result.Harnesses[0].Id != "device:"+device && result.Harnesses[0].Name != device) {
 			return sidecar.ErrRemoteHarnessUnavailable
 		}
+	} else if request.Enclave == "" && !request.Live {
+		roster := &sidecar.HarnessRemoteParams{Network: request.Network, Operation: sidecar.HarnessDeviceRoster}
+		if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodDeviceRead, roster, false, result); err != nil {
+			return err
+		}
 	} else if err := cli.callDaemon(ctx, urHarnessListMethod, request, false, result); err != nil {
 		return err
 	}
@@ -116,6 +129,9 @@ func runUrHarnessList(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	if len(result.Harnesses) == 0 {
 		cli.printf("No remote harnesses.\n")
+	}
+	if words := urHarnessLinkReason(result.DevicesDeniedBy); words != "" {
+		cli.printf("Your other devices can't be opened from here: %s.\n", words)
 	}
 	for _, row := range result.Harnesses {
 		label := "local view"

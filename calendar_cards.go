@@ -482,7 +482,7 @@ func renderCalendarProposalNotice(event *HarnessEvent) ([]string, error) {
 		return []string{"Calendar event written " + from + " to " + to + ": open it in your calendar app"}, nil
 	case CalendarStateUncertain:
 		return []string{"Calendar event uncertain " + from + " to " + to + ": check your calendar, then answer with " +
-			"ur calendar reconcile " + notice.ApprovalId + " " + strconv.Itoa(*notice.ApprovalIndex) + " --applied, or --send to send it again"}, nil
+			"ur calendar reconcile " + notice.ApprovalId + " " + strconv.Itoa(*notice.ApprovalIndex+1) + " --applied, or --send to send it again"}, nil
 	}
 	return []string{"Proposed calendar event " + from + " to " + to}, nil
 }

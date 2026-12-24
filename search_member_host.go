@@ -561,6 +561,10 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 		repo.receiptSkipped = true
 		return nil
 	}
+	if errors.Is(err, ErrEvsIndexSettingsUnread) {
+		ref.SettingsUnread = true
+		return nil
+	}
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil
 	}

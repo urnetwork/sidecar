@@ -31,6 +31,13 @@ func (self *Sidecar) FileEditorCall(ctx context.Context, method string, args *Fi
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	switch method {
+	case "files.open", "files.save", "files.export", "files.disclose":
+		// not files.status, which an open editor asks by itself
+		held, release := self.holdOpen(ctx)
+		defer release()
+		ctx = held
+	}
 	var err error
 	answer := &FileEditorAnswer{}
 	switch method {

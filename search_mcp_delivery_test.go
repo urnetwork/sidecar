@@ -33,7 +33,7 @@ func TestSearchMcpDocumentOrigin(t *testing.T) {
 	hit := page.Hits[0]
 	pin := SearchSyncPin{Version: 1}
 	pin.Chain[0] = 1
-	if !searchMcpConfirmed(view, hit, page.Coverage, pin) {
+	if !searchMcpConfirmed(view, hit, page.Coverage, pin, false) {
 		t.Fatal("missing match to local coverage")
 	}
 	for _, edit := range []func(*SearchHit){
@@ -51,15 +51,15 @@ func TestSearchMcpDocumentOrigin(t *testing.T) {
 	} {
 		changed := *view
 		edit(&changed)
-		if searchMcpConfirmed(&changed, hit, page.Coverage, pin) {
+		if searchMcpConfirmed(&changed, hit, page.Coverage, pin, false) {
 			t.Fatal("accepted a substituted or unverified view")
 		}
 	}
-	if searchMcpConfirmed(view, hit, nil, pin) {
+	if searchMcpConfirmed(view, hit, nil, pin, false) {
 		t.Fatal("accepted absent coverage")
 	}
 	page.Coverage[0].State = "excluded"
-	if searchMcpConfirmed(view, hit, page.Coverage, pin) {
+	if searchMcpConfirmed(view, hit, page.Coverage, pin, false) {
 		t.Fatal("accepted an excluded ref")
 	}
 	page.Coverage[0].State = "searched"
@@ -68,18 +68,18 @@ func TestSearchMcpDocumentOrigin(t *testing.T) {
 	changed := pin
 	changed.Chain[0]++
 	document := searchMcpDocument{pin: pin, ref: SearchHitRef{Version: 1}}
-	if searchMcpConfirmed(view, hit, page.Coverage, newer) || searchMcpConfirmed(view, hit, page.Coverage, SearchSyncPin{}) ||
+	if searchMcpConfirmed(view, hit, page.Coverage, newer, false) || searchMcpConfirmed(view, hit, page.Coverage, SearchSyncPin{}, false) ||
 		document.covers(changed, 1) || document.covers(newer, 2) || document.covers(pin, 0) ||
-		searchMcpConfirmed(view, hit, append(page.Coverage, page.Coverage[0]), pin) {
+		searchMcpConfirmed(view, hit, append(page.Coverage, page.Coverage[0]), pin, false) {
 		t.Fatal("accepted partial, ambiguous or stale coverage")
 	}
 	hit.Source = "content"
-	if searchMcpConfirmed(view, hit, page.Coverage, pin) {
+	if searchMcpConfirmed(view, hit, page.Coverage, pin, false) {
 		t.Fatal("accepted a content scan")
 	}
 	hit.Source = "index"
 	hit.Indexer = "remote"
-	if searchMcpConfirmed(view, hit, page.Coverage, pin) {
+	if searchMcpConfirmed(view, hit, page.Coverage, pin, false) {
 		t.Fatal("accepted a substituted indexer")
 	}
 }
@@ -97,7 +97,7 @@ func TestSearchMcpDocumentHeldIndex(t *testing.T) {
 			snap:   &SearchSyncSnapshot{sync: engine.args.Sync, ref: &searchSyncRef{args: args}, manifest: &SearchManifest{Root: ".ur-index/i1"}},
 		}
 	}
-	if !searchMcpHeldIndex(engine, ref()) {
+	if !searchMcpHeldIndex(engine, ref(), false) {
 		t.Fatal("missing held local index")
 	}
 	for i, edit := range []func(*searchOpenedRef){
@@ -115,7 +115,7 @@ func TestSearchMcpDocumentHeldIndex(t *testing.T) {
 	} {
 		changed := ref()
 		edit(changed)
-		if searchMcpHeldIndex(engine, changed) {
+		if searchMcpHeldIndex(engine, changed, false) {
 			t.Fatalf("accepted changed index evidence at %d", i)
 		}
 	}
@@ -183,7 +183,7 @@ func TestSearchMcpDocumentRanges(t *testing.T) {
 	current := true
 	bind := func() []byte {
 		t.Helper()
-		page.delivery = searchMcpBind(page, running, networkId, sessionId, func() bool { return current })
+		page.delivery = searchMcpBind(page, page.mcpHits(), running, networkId, sessionId, func() bool { return current })
 		raw, err := json.Marshal(page)
 		if err != nil || page.delivery == nil {
 			t.Fatalf("bind the original result: %v", err)

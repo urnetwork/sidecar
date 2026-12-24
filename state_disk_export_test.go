@@ -35,7 +35,7 @@ func NewDiskWithoutLogForTest(t *testing.T) *DiskForTest {
 	t.Helper()
 	self := NewDiskForTest(t)
 	self.instance.Close()
-	self.instance = openNetworkLogTestInstance(t, struct{ SidecarStoreBackend }{self.disk}, self.keyStore)
+	self.instance = openNetworkLogTestInstance(t, struct{ SidecarStoreBackend }{SidecarStoreBackend: self.disk}, self.keyStore)
 	return self
 }
 
@@ -66,15 +66,29 @@ func (self *DiskForTest) FaultAfter(count int, appliesFirst bool) {
 	self.disk.faultAt, self.disk.faultAppliesFirst = self.disk.steps+count, appliesFirst
 }
 
-// The syncs made so far, those of the network's log and every other, files' and directories'.
+// Has every sync from here fail, or none.
+func (self *DiskForTest) FailSyncs(fails bool) {
+	self.disk.stateLock.Lock()
+	defer self.disk.stateLock.Unlock()
+	self.disk.failsSyncs = fails
+}
+
+// How many times one writer appends under others' failed syncs.
+func (self *DiskForTest) AppendRounds() int {
+	return self.instance.settings.LogAppendRounds
+}
+
+// The syncs made so far of files and directories, those of the network's log and every other.
 func (self *DiskForTest) Syncs() (log int, other int) {
 	self.disk.stateLock.Lock()
 	defer self.disk.stateLock.Unlock()
 	for _, step := range self.disk.trace {
-		switch {
-		case strings.HasPrefix(step, "sync ") && strings.Contains(step, "/log/"):
+		if !strings.HasPrefix(step, "sync ") && !strings.HasPrefix(step, "dirsync ") {
+			continue
+		}
+		if strings.Contains(step+"/", "/"+networkLogName+"/") {
 			log += 1
-		case strings.HasPrefix(step, "sync ") || strings.HasPrefix(step, "dirsync "):
+		} else {
 			other += 1
 		}
 	}
@@ -109,6 +123,19 @@ func (self *DiskForTest) Cut(cut testDiskCut) *DiskForTest {
 	restarted.disk.reboot(cut)
 	restarted.instance = openNetworkLogTestInstance(self.t, restarted.disk, restarted.keyStore)
 	return restarted
+}
+
+// Has the network's log checkpoint itself in the background each time it reaches byteCount.
+func (self *DiskForTest) CheckpointPast(byteCount int64) {
+	self.t.Helper()
+	opened, err := self.Store("record").(*sealedStore).openKeychain()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.instance.settings.LogCheckpointByteCount = byteCount
+	opened.log.stateLock.Lock()
+	defer opened.log.stateLock.Unlock()
+	opened.log.checkpointByteCount = byteCount
 }
 
 // Cuts the network's log now, as its size would have it.

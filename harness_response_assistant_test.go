@@ -43,7 +43,7 @@ func TestHarnessCollectedAssistantOwnsAcceptedStream(t *testing.T) {
 	clock := harness.clock.(*harnessTestClock)
 	beforeWork, beforeCharge := world.workSerial(), world.agent.runCharge()
 	var emissions []HarnessEventType
-	harness.emitLock.Lock()
+	unlock := harness.stamper.lockAgent(world.agent.id)
 	observer := harness.observer
 	harness.observer = func(agentId Id, event *HarnessEvent) {
 		if observer != nil {
@@ -54,7 +54,7 @@ func TestHarnessCollectedAssistantOwnsAcceptedStream(t *testing.T) {
 			emissions = append(emissions, event.Type)
 		}
 	}
-	harness.emitLock.Unlock()
+	unlock()
 	snapshot, err := world.journal.renderSnapshot(&world.renderArgs)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func TestHarnessCollectedAssistantOwnsAcceptedStream(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(live, snapshot.requestBytes()) ||
-			!proto.Equal(world.journal.callContext(world.renderArgs.RunId, ""), snapshot.recordedContext()) {
+			!proto.Equal(world.journal.callContext(world.renderArgs.RunId), snapshot.recordedContext()) {
 			t.Fatalf("attempt %d changed the common native render", i)
 		}
 		attempt.events = []*InferEvent{
@@ -186,9 +186,9 @@ func TestHarnessCollectedAssistantOwnsAcceptedStream(t *testing.T) {
 		calls[1].Entry.Remote.ProviderModelId != "test/model-35b" || world.infer.dispatched() != 2 || world.workSerial() != beforeWork+2 {
 		t.Fatal("the assistants did not come from two distinct real checked Work intervals")
 	}
-	harness.emitLock.Lock()
+	unlock = harness.stamper.lockAgent(world.agent.id)
 	publicEvents := slices.Clone(emissions)
-	harness.emitLock.Unlock()
+	unlock()
 	if len(publicEvents) != 0 || world.agent.runCharge() != beforeCharge {
 		t.Fatalf("the private assembly emitted %v or counted usage", publicEvents)
 	}

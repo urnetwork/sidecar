@@ -99,7 +99,7 @@ var (
 	errMcpMatcher          = NewMcpError(McpCodeUnavailable, "the daemon's credentials cannot be read to check the result: run ur status in your own terminal", true)
 	errMcpTooLarge         = NewMcpError(McpCodeFailed, "the result is too large and names no resource to read it from", false)
 	errMcpFailed           = NewMcpError(McpCodeFailed, "the tool failed", false)
-	errMcpLocked           = NewMcpError(McpCodeFailedPrecondition, "the keychain is locked: run ur unlock in your own terminal", false)
+	errMcpLocked           = NewMcpError(McpCodeFailedPrecondition, "the keychain is locked: only the person can open it, in the URnetwork app or with ur unlock in their own terminal", false)
 	errMcpUnenrolled       = NewMcpError(McpCodeFailedPrecondition, "this device is not enrolled in the network: run ur login in your own terminal", false)
 	errMcpCanceled         = NewMcpError(McpCodeFailed, "the call was canceled", true)
 	// EVS_HOLDER_OFFLINE (§16.5's offline row, D-MCP-36): on Community another device holds the network's store and

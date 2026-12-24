@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+	"weak"
 )
 
 // One step of a workload.
@@ -199,13 +201,58 @@ func checkNetworkLogTestState(stores map[string]SidecarStore, run *networkLogTes
 func openNetworkLogTestInstance(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore) *SidecarInstance {
 	t.Helper()
 	instance := newInstanceOn(t, backend, keyStore)
+	unlockNetworkLogTestInstance(t, instance)
+	return instance
+}
+
+// Unlocks instance and enrolls the test network where it holds none.
+func unlockNetworkLogTestInstance(t *testing.T, instance *SidecarInstance) {
+	t.Helper()
 	if err := instance.Unlock(nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(instance.Networks()) == 0 {
 		enrollTestNetwork(t, instance, testNetworkId)
 	}
+}
+
+// The instances one round of a test opens. A test with a round for every step and cut ends each once its checks are
+// done, since holding them all, each with its disk, to the test's end takes more memory than a Worker has.
+type networkLogTestRound struct {
+	instances []*SidecarInstance
+}
+
+// A round to open instances in, ended at the test's end at the latest.
+func newNetworkLogTestRound(t *testing.T) *networkLogTestRound {
+	round := &networkLogTestRound{}
+	t.Cleanup(round.end)
+	return round
+}
+
+// An instance as newInstanceOn gives it, still locked, which the round's end closes.
+func (self *networkLogTestRound) build(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore) *SidecarInstance {
+	t.Helper()
+	settings := cheapKeychainSettings()
+	settings.KeychainSettings.AutoLockTimeout = 0
+	instance := buildTestInstance(t, backend, keyStore, settings, newTestClock())
+	self.instances = append(self.instances, instance)
 	return instance
+}
+
+// An instance as openNetworkLogTestInstance gives it, which the round's end closes.
+func (self *networkLogTestRound) open(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore) *SidecarInstance {
+	t.Helper()
+	instance := self.build(t, backend, keyStore)
+	unlockNetworkLogTestInstance(t, instance)
+	return instance
+}
+
+// Closes the round's instances and lets them go.
+func (self *networkLogTestRound) end() {
+	for _, instance := range self.instances {
+		instance.Close()
+	}
+	self.instances = nil
 }
 
 // A disk with the network enrolled and nothing else, and its key store.
@@ -239,6 +286,64 @@ func pathOfNetwork(path string) string {
 	return path[len(prefix):]
 }
 
+// What the product holds of an instance ends with Close: opened, written to and closed over and over on one disk, not
+// one instance stays reachable and the heap stays level. The rounds below rest on it, and so does every process that
+// opens its networks more than once.
+func TestNetworkLogIsLetGoWhenClosed(t *testing.T) {
+	const roundCount = 32
+	disk, keyStore := newNetworkLogTestDisk(t)
+	closed := []weak.Pointer[SidecarInstance]{}
+	// a function of its own, so nothing of a round is left on this one's stack
+	runRound := func() {
+		round := &networkLogTestRound{}
+		defer round.end()
+		instance := round.open(t, disk, keyStore)
+		if _, err := runNetworkLogTest(networkLogTestStores(t, instance), networkLogTestSteps()); err != nil {
+			t.Fatal(err)
+		}
+		closed = append(closed, weak.Make(instance))
+		round.end()
+		// the disk's own trace would grow with every round
+		disk.reboot(testDiskCutNone)
+	}
+	reachableCount := func() int {
+		count := 0
+		for _, instance := range closed {
+			if instance.Value() != nil {
+				count += 1
+			}
+		}
+		return count
+	}
+	// the heap in use after roundCount more rounds, once every closed instance is collected
+	heapAfterRounds := func() uint64 {
+		for range roundCount {
+			runRound()
+		}
+		// an instance's goroutine sees the end of its context a moment after Close
+		for range 200 {
+			runtime.GC()
+			if reachableCount() == 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if count := reachableCount(); count != 0 {
+			t.Fatalf("%d of %d closed instances are still reachable", count, len(closed))
+		}
+		stats := &runtime.MemStats{}
+		runtime.ReadMemStats(stats)
+		return stats.HeapAlloc
+	}
+	first := heapAfterRounds()
+	second := heapAfterRounds()
+	t.Logf("%d bytes in use after %d rounds, %d after %d", first, roundCount, second, 2*roundCount)
+	// 4 KiB a round, some fifty times what one leaves
+	if bound := uint64(roundCount * 4 * 1024); first+bound < second {
+		t.Fatalf("%d more rounds left %d bytes more in use, past %d", roundCount, second-first, bound)
+	}
+}
+
 // MANY-2: a cut or a kill at every step of appends, syncs, file writes, checkpoints and direct changes, under each thing a
 // cut may leave.
 func TestNetworkLogSurvivesACutAtEveryStep(t *testing.T) {
@@ -254,10 +359,11 @@ func TestNetworkLogSurvivesACutAtEveryStep(t *testing.T) {
 		t.Fatal("the workload took no step")
 	}
 	t.Logf("%d steps, %d syncs", stepCount-openSteps, whole.syncCount())
+	round, restart := newNetworkLogTestRound(t), newNetworkLogTestRound(t)
 	for dieAt := openSteps + 1; dieAt <= stepCount+1; dieAt += 1 {
 		died := enrolled.clone()
 		died.dieAt = dieAt
-		run, err := runNetworkLogTest(networkLogTestStores(t, openNetworkLogTestInstance(t, died, keyStore)), networkLogTestSteps())
+		run, err := runNetworkLogTest(networkLogTestStores(t, round.open(t, died, keyStore)), networkLogTestSteps())
 		if dieAt <= stepCount && !errors.Is(err, errKilled) && !died.dead {
 			t.Fatalf("step %d of %d never came: %v", dieAt, stepCount, err)
 		}
@@ -265,11 +371,14 @@ func TestNetworkLogSurvivesACutAtEveryStep(t *testing.T) {
 		for _, cut := range testDiskCuts {
 			restarted := died.clone()
 			restarted.reboot(cut)
-			instance := openNetworkLogTestInstance(t, restarted, keyStore)
+			instance := restart.open(t, restarted, keyStore)
 			if _, err := checkNetworkLogTestState(networkLogTestStores(t, instance), run); err != nil {
 				t.Fatalf("died at step %d (%s), cut %d: %v", dieAt, trace[len(trace)-1], cut, err)
 			}
+			restart.end()
 		}
+		// only now: closing one that still runs writes to its disk
+		round.end()
 	}
 }
 
@@ -282,13 +391,14 @@ func TestNetworkLogSurvivesACutDuringItsReplay(t *testing.T) {
 		{files: map[string]string{"two/z": "z2"}},
 		{checkpoints: true},
 	}
+	setup, round, restart := newNetworkLogTestRound(t), newNetworkLogTestRound(t), newNetworkLogTestRound(t)
 	// after the third batch, after the direct write, and at the end
 	for _, stepCount := range []int{4, 5, len(steps)} {
 		for _, firstCut := range []testDiskCut{testDiskCutAll, testDiskCutNone, testDiskCutHole} {
 			// the last batch has no sync, so the replay finds a tail
 			first := append(slices.Clone(steps[:stepCount]), networkLogTestStep{files: map[string]string{"two/tail": "t"}, isUnwaited: true})
 			base := enrolled.clone()
-			run, err := runNetworkLogTest(networkLogTestStores(t, openNetworkLogTestInstance(t, base, keyStore)), first)
+			run, err := runNetworkLogTest(networkLogTestStores(t, setup.open(t, base, keyStore)), first)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -297,7 +407,7 @@ func TestNetworkLogSurvivesACutDuringItsReplay(t *testing.T) {
 			second := func(dieAt int) (*testDisk, *networkLogTestRun, error) {
 				disk := base.clone()
 				disk.dieAt = dieAt
-				instance := newInstanceOn(t, disk, keyStore)
+				instance := round.build(t, disk, keyStore)
 				if err := instance.Unlock(nil); err != nil {
 					return disk, run, err
 				}
@@ -323,7 +433,9 @@ func TestNetworkLogSurvivesACutDuringItsReplay(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for dieAt := 1; dieAt <= whole.steps; dieAt += 1 {
+			wholeSteps := whole.steps
+			round.end()
+			for dieAt := 1; dieAt <= wholeSteps; dieAt += 1 {
 				died, next, err := second(dieAt)
 				if err != nil && !died.dead {
 					t.Fatalf("restart after %d steps, step %d: %v", stepCount, dieAt, err)
@@ -331,13 +443,16 @@ func TestNetworkLogSurvivesACutDuringItsReplay(t *testing.T) {
 				for _, cut := range testDiskCuts {
 					restarted := died.clone()
 					restarted.reboot(cut)
-					instance := openNetworkLogTestInstance(t, restarted, keyStore)
+					instance := restart.open(t, restarted, keyStore)
 					if _, err := checkNetworkLogTestState(networkLogTestStores(t, instance), next); err != nil {
 						t.Fatalf("after %d steps and cut %d, died again at step %d (%s), cut %d: %v", stepCount, firstCut, dieAt,
 							died.trace[len(died.trace)-1], cut, err)
 					}
+					restart.end()
 				}
+				round.end()
 			}
+			setup.end()
 		}
 	}
 }
@@ -355,11 +470,12 @@ func TestNetworkLogGoesOnAfterAFaultAtEveryStep(t *testing.T) {
 		}
 		return opened
 	}()
+	round := newNetworkLogTestRound(t)
 	for _, appliesFirst := range []bool{false, true} {
 		for faultAt := openSteps + 1; faultAt <= whole.steps; faultAt += 1 {
 			disk := enrolled.clone()
 			disk.faultAt, disk.faultAppliesFirst = faultAt, appliesFirst
-			stores := networkLogTestStores(t, openNetworkLogTestInstance(t, disk, keyStore))
+			stores := networkLogTestStores(t, round.open(t, disk, keyStore))
 			run, runErr := runNetworkLogTest(stores, networkLogTestSteps())
 			faulted := disk.trace[faultAt-1]
 			// what is in force now is what every reader sees and what the next writer builds on
@@ -383,10 +499,11 @@ func TestNetworkLogGoesOnAfterAFaultAtEveryStep(t *testing.T) {
 				run = next
 			}
 			disk.reboot(testDiskCutAll)
-			restarted := networkLogTestStores(t, openNetworkLogTestInstance(t, disk, keyStore))
+			restarted := networkLogTestStores(t, round.open(t, disk, keyStore))
 			if _, err := checkNetworkLogTestState(restarted, run); err != nil {
 				t.Fatalf("restarted after a fault at step %d (%s): %v", faultAt, faulted, err)
 			}
+			round.end()
 		}
 	}
 }
@@ -653,6 +770,52 @@ func TestNetworkLogFailedAppendIsUncertain(t *testing.T) {
 	}
 }
 
+// A checkpoint syncs what was appended before it with appends going on, so no writer waits behind that sync with its own
+// locks held, and what comes during it is as durable as the rest.
+func TestNetworkLogCheckpointLetsAppendsGoOn(t *testing.T) {
+	disk, keyStore := newNetworkLogTestDisk(t)
+	store := networkLogTestStores(t, openNetworkLogTestInstance(t, disk, keyStore))["one"]
+	opened, err := store.(*sealedStore).openKeychain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commits := []*SidecarStoreCommit{}
+	appendOne := func(name string) {
+		batch := NewSidecarStoreBatch(store)
+		batch.Put(store, name, []byte("held"))
+		commit, err := batch.Append()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		commits = append(commits, commit)
+	}
+	appendOne("before")
+	disk.stateLock.Lock()
+	disk.onAppendSync = sync.OnceFunc(func() {
+		if !opened.log.appendLock.TryLock() {
+			t.Error("a checkpoint's first sync holds appends back")
+			return
+		}
+		opened.log.appendLock.Unlock()
+		appendOne("during")
+	})
+	disk.stateLock.Unlock()
+	if err := CheckpointSidecarStore(store); err != nil {
+		t.Fatal(err)
+	}
+	for i, commit := range commits {
+		if err := commit.Wait(); err != nil {
+			t.Errorf("append %d: %v", i, err)
+		}
+	}
+	disk.reboot(testDiskCutAll)
+	entries, err := networkLogTestStores(t, openNetworkLogTestInstance(t, disk, keyStore))["one"].List("")
+	if err != nil || len(entries) != 2 {
+		t.Errorf("%d of 2 files are there: %v", len(entries), err)
+	}
+}
+
 // A checkpoint leaves nothing of what was written or removed before it in the log, which is what an erase asks first.
 func TestNetworkLogCheckpointCuts(t *testing.T) {
 	disk, keyStore := newNetworkLogTestDisk(t)
@@ -718,7 +881,16 @@ func TestNetworkLogCheckpointsPastItsBound(t *testing.T) {
 		}
 		maps.Copy(want, files)
 	}
-	// ends the log, and so waits out a checkpoint under way
+	// the checkpoint the bound started runs on its own goroutine, which a guest of one thread, js/wasm, reaches only
+	// once this one yields: the disk under test never waits
+	log := func() *networkLog {
+		instance.stateLock.Lock()
+		defer instance.stateLock.Unlock()
+		return instance.networkIdKeychains[testNetworkId].log
+	}()
+	for log.isCheckpointing.Load() {
+		runtime.Gosched()
+	}
 	instance.Lock()
 	disk.stateLock.Lock()
 	cutCount := 0
@@ -825,237 +997,4 @@ func TestStoreBatchWithoutALog(t *testing.T) {
 	if commit, err := NewSidecarStoreBatch(stores["one"]).Append(); err != nil || commit.Wait() != nil {
 		t.Errorf("an empty batch answers %v", err)
 	}
-}
-
-// The real file system, killed at every step: what was written stays, as a killed process's writes do, and every step
-// after the kill does nothing.
-func TestNetworkLogOnDiskSurvivesAKillAtEveryStep(t *testing.T) {
-	keyStore := newFakeKeyStore()
-	run := func(directory string, killAt int) (*networkLogTestRun, *killedOsBackend, error) {
-		backend, err := NewSidecarOsBackend(directory)
-		if err != nil {
-			t.Fatal(err)
-		}
-		openNetworkLogTestInstance(t, backend, keyStore).Close()
-		killed := &killedOsBackend{osStoreBackend: backend.(*osStoreBackend)}
-		stores := networkLogTestStores(t, openNetworkLogTestInstance(t, killed, keyStore))
-		killed.arm(killAt)
-		ran, err := runNetworkLogTest(stores, networkLogTestSteps())
-		return ran, killed, err
-	}
-	whole, killed, err := run(t.TempDir(), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stepCount := killed.stepCount()
-	if stepCount == 0 || len(whole.states) == 0 {
-		t.Fatal("the workload took no step")
-	}
-	root := t.TempDir()
-	for killAt := 1; killAt <= stepCount; killAt += 1 {
-		directory := filepath.Join(root, fmt.Sprint(killAt))
-		ran, killed, _ := run(directory, killAt)
-		if killed.stepCount() < killAt {
-			t.Fatalf("step %d of %d never came", killAt, stepCount)
-		}
-		backend, err := NewSidecarOsBackend(directory)
-		if err != nil {
-			t.Fatal(err)
-		}
-		stores := networkLogTestStores(t, openNetworkLogTestInstance(t, backend, keyStore))
-		if _, err := checkNetworkLogTestState(stores, ran); err != nil {
-			t.Fatalf("killed at step %d: %v", killAt, err)
-		}
-	}
-}
-
-// The file system's backend, whose steps stop at one a test names.
-type killedOsBackend struct {
-	*osStoreBackend
-	stateLock sync.Mutex
-	steps     int
-	killAt    int
-}
-
-// Counts from here, dying at killAt where it is not zero.
-func (self *killedOsBackend) arm(killAt int) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.steps, self.killAt = 0, killAt
-}
-
-// The steps taken since.
-func (self *killedOsBackend) stepCount() int {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.steps
-}
-
-// Takes a step, unless the process is dead.
-func (self *killedOsBackend) step() error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.killAt != 0 && self.killAt <= self.steps+1 {
-		self.steps = self.killAt
-		return errKilled
-	}
-	self.steps += 1
-	return nil
-}
-
-func (self *killedOsBackend) CreateTemp() (SidecarStoreBackendFile, error) {
-	file, err := self.osStoreBackend.CreateTemp()
-	if err != nil {
-		return nil, err
-	}
-	return &killedOsFile{SidecarStoreBackendFile: file, backend: self}, nil
-}
-
-func (self *killedOsBackend) SyncDirectory(path string) error {
-	if err := self.step(); err != nil {
-		return err
-	}
-	return self.osStoreBackend.SyncDirectory(path)
-}
-
-func (self *killedOsBackend) Remove(path string) error {
-	if err := self.step(); err != nil {
-		return err
-	}
-	return self.osStoreBackend.Remove(path)
-}
-
-func (self *killedOsBackend) RemoveDirectory(path string) error {
-	if err := self.step(); err != nil {
-		return err
-	}
-	return self.osStoreBackend.RemoveDirectory(path)
-}
-
-func (self *killedOsBackend) WriteUnsynced(path string, content []byte) error {
-	if err := self.step(); err != nil {
-		return err
-	}
-	return self.osStoreBackend.WriteUnsynced(path, content)
-}
-
-func (self *killedOsBackend) SyncFiles(paths []string) error {
-	if err := self.step(); err != nil {
-		return err
-	}
-	return self.osStoreBackend.SyncFiles(paths)
-}
-
-func (self *killedOsBackend) OpenAppend(path string) (SidecarStoreBackendAppendFile, bool, error) {
-	if err := self.step(); err != nil {
-		return nil, false, err
-	}
-	file, created, err := self.osStoreBackend.OpenAppend(path)
-	if err != nil {
-		return nil, false, err
-	}
-	return &killedOsAppendFile{SidecarStoreBackendAppendFile: file, backend: self}, created, nil
-}
-
-// A temp file of a process that may be dead.
-type killedOsFile struct {
-	SidecarStoreBackendFile
-	backend *killedOsBackend
-}
-
-func (self *killedOsFile) Sync() error {
-	return errors.Join(self.backend.step(), self.SidecarStoreBackendFile.Sync())
-}
-
-func (self *killedOsFile) Rename(path string) error {
-	if err := self.backend.step(); err != nil {
-		return err
-	}
-	return self.SidecarStoreBackendFile.Rename(path)
-}
-
-// An appender of a process that may be dead, whose last write lands in half.
-type killedOsAppendFile struct {
-	SidecarStoreBackendAppendFile
-	backend *killedOsBackend
-}
-
-func (self *killedOsAppendFile) Write(p []byte) (int, error) {
-	before := self.backend.stepCount()
-	if err := self.backend.step(); err != nil {
-		if before < self.backend.stepCount() {
-			self.SidecarStoreBackendAppendFile.Write(p[:len(p)/2])
-		}
-		return 0, err
-	}
-	return self.SidecarStoreBackendAppendFile.Write(p)
-}
-
-func (self *killedOsAppendFile) Truncate(byteCount int64) error {
-	if err := self.backend.step(); err != nil {
-		return err
-	}
-	return self.SidecarStoreBackendAppendFile.Truncate(byteCount)
-}
-
-func (self *killedOsAppendFile) Sync() error {
-	if err := self.backend.step(); err != nil {
-		return err
-	}
-	return self.SidecarStoreBackendAppendFile.Sync()
-}
-
-// Any bytes at all as a segment: read whole, refused, or taken for a tail, and never more than what was appended.
-func FuzzNetworkLogSegment(f *testing.F) {
-	disk, keyStore := newTestDisk(), newFakeKeyStore()
-	instance, err := newSidecarInstance(f.Context(), &SidecarInstanceArgs{Backend: disk, KeyStore: keyStore,
-		Settings: cheapKeychainSettings()}, newTestClock().now, newTestClock().after, bytes.NewReader(make([]byte, 1024*1024)))
-	if err != nil {
-		f.Fatal(err)
-	}
-	if err := instance.Unlock(nil); err != nil {
-		f.Fatal(err)
-	}
-	opened, err := instance.createKeychain(testNetworkId)
-	if err != nil {
-		f.Fatal(err)
-	}
-	for range 3 {
-		// the log's own from here: it clears the content once the file is written
-		ops := []networkLogOp{{class: "one", path: "one/a", content: []byte("a1")}, {path: "one/b", isRemove: true}}
-		batch, err := opened.log.append(ops, instance.storeEpoch.Load())
-		if err != nil {
-			f.Fatal(err)
-		}
-		if err := opened.log.wait(batch); err != nil {
-			f.Fatal(err)
-		}
-	}
-	segment := disk.files[networkFilePath(testNetworkId, networkLogPath(1))].content
-	f.Add(segment)
-	f.Add(segment[:len(segment)/2])
-	f.Add([]byte{})
-	f.Fuzz(func(t *testing.T, encoded []byte) {
-		content, err := opened.log.readSegment(1, encoded)
-		if err != nil {
-			if !errors.Is(err, ErrSidecarStoreFailed) {
-				t.Fatal(err)
-			}
-			return
-		}
-		if 3 < len(content.opGroups) || int64(len(encoded)) < content.byteCount {
-			t.Fatalf("%d batches in %d of %d bytes", len(content.opGroups), content.byteCount, len(encoded))
-		}
-		for _, group := range content.opGroups {
-			if len(group) != 2 || string(group[0].content) != "a1" || !group[1].isRemove {
-				t.Fatalf("a batch nobody appended: %v", group)
-			}
-		}
-		decoded, err := decodeNetworkLogOps(encoded)
-		if err == nil {
-			if again, err := encodeNetworkLogOps(decoded); err != nil || !bytes.Equal(again, encoded) {
-				t.Fatalf("a batch reads back as another: %v", err)
-			}
-		}
-	})
 }

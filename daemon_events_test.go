@@ -377,6 +377,8 @@ func fullTestSidecarEvent(t *testing.T) SidecarEvent {
 		case reflect.Uint32:
 			// a set of bits, such as AuthFeatures, each value a set the event names
 			field.SetUint(uint64(1 + i%8))
+		case reflect.Bool:
+			field.SetBool(true)
 		case reflect.Pointer:
 			switch field.Type() {
 			case reflect.TypeFor[*Id]():
@@ -430,6 +432,7 @@ var testDaemonEventKeys = map[string][]string{
 	"Count": {"count"}, "VerifiedSince": {"verified_since_ms"}, "RecordAlarm": {"record_alarm"},
 	"BridgeAlarm": {"bridge_alarm"}, "DnsAlarm": {"dns_alarm"}, "CtAlarm": {"ct_alarm"},
 	"MailReceiverAlarm": {"mail_receiver_alarm"}, "AuthFeatures": {"auth_features"}, "DisclosureId": {"disclosure_id"},
+	"IdleLocked": {"idle_locked"},
 }
 
 // Every field an event carries reaches the reply under its key, its times in milliseconds, and the reply shares

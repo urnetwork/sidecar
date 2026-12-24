@@ -549,8 +549,8 @@ func (self *daemonPresenceActs) next(ctx context.Context, call *DaemonCall, kind
 	act, completed, err := func() (*daemonPresenceAct, bool, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		act := self.actIdActs[actId]
-		if act == nil || act.kind != kind || act.networkId != call.NetworkId || act.session != call.SessionDone || act.driving {
+		act := self.waitingActWithLock(call, kind, actId)
+		if act == nil {
 			return nil, false, ErrDaemonPresenceActUnknown
 		}
 		if act.completed {
@@ -589,6 +589,36 @@ func (self *daemonPresenceActs) next(ctx context.Context, call *DaemonCall, kind
 	// the run waits at its hold for exactly this, and the buffer holds it
 	act.answers <- answer
 	return self.await(ctx, act, false), nil
+}
+
+// The act of kind that call may drive on: one of its network and its own session, which no other call drives. Nil for
+// none.
+func (self *daemonPresenceActs) waitingActWithLock(call *DaemonCall, kind string, actId Id) *daemonPresenceAct {
+	act := self.actIdActs[actId]
+	if act == nil || act.kind != kind || act.networkId != call.NetworkId || act.session != call.SessionDone || act.driving {
+		return nil
+	}
+	return act
+}
+
+// Ends act actId unsigned with cause, for a next call of kind that finds the act may not be done any more. It answers
+// ErrDaemonPresenceActUnknown for an act that next would not know.
+func (self *daemonPresenceActs) refuse(call *DaemonCall, kind string, actId Id, cause error) error {
+	act := func() *daemonPresenceAct {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		act := self.waitingActWithLock(call, kind, actId)
+		if act != nil {
+			// no other call takes it before it ends
+			act.driving = true
+		}
+		return act
+	}()
+	if act == nil {
+		return ErrDaemonPresenceActUnknown
+	}
+	act.end(cause)
+	return nil
 }
 
 // Waits, within ctx, for act's next hold or its run's end. A hold leaves the act waiting for its next call, its lapse

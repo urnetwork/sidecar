@@ -48,7 +48,96 @@ var (
 	// No log takes this sidecar's entries now: no author, no vault, or no right there. The writer spools and the
 	// coverage names no_vault.
 	errRecordUnrouted = errors.New("record has no log to write")
+
+	// The person's vault isn't made yet, and this device makes it (record_vault_member.go). The state ends by itself:
+	// within moments of the network's config standing here, or, offline, once the network is reached again.
+	ErrRecordVaultNotReady = errors.New("your private storage is still being set up")
+	// The person's vault isn't made yet, and only another of their devices may make it. The state lasts until one of
+	// their own devices that signs for them, neither read_only nor an enclave, runs.
+	ErrRecordVaultOtherDevice = errors.New("your private storage is set up by another of your devices")
+	// The person's vault is there and its key hasn't been given to this device yet, while another device of theirs that
+	// held it stands (GkmGroupClient.vaultKeyWaiting). The state lasts until one of those runs.
+	ErrRecordVaultKeyWaiting = errors.New("this device waits for the key to your private storage")
+	// The person's vault is there, its key hasn't been given to this device, and no other device of theirs that stands is
+	// known to have held it: a hint for the recovery code and never a reason to erase or start over, since a device that
+	// held the key and stopped before it filed itself as the vault's admin isn't known. For the first 30 s, in which a new
+	// vault's maker files itself, it reads ErrRecordVaultKeyWaiting (GkmSettings.VaultKeyNoDeviceWait), so a page shows
+	// each as it comes. The state lasts until a key comes.
+	ErrRecordVaultKeyNoDevice = errors.New("no other device of yours is known to hold the key to your private storage")
 )
+
+// RecordVaultWaitingReason's answers.
+const (
+	RecordVaultWaitingNotReady    = "vault_not_ready"
+	RecordVaultWaitingOtherDevice = "vault_other_device"
+	RecordVaultWaitingKey         = "vault_key_waiting"
+	RecordVaultWaitingKeyNoDevice = "vault_key_no_device"
+	// No vault's: this device is changing over to another store (Sidecar.StorageFailure).
+	StorageSwitching      = "storage_switching"
+	StorageSwitchingWaits = "storage_switching_waits"
+)
+
+// This device is changing over from the store it used to its network's, and reaches neither until that ends.
+type StorageSwitchingError struct {
+	// The change has gone on for a while (SidecarStorageDeviceSettings.SwitchingWaitsAfter) and the device that holds
+	// the store hasn't answered: it goes on once that device is online.
+	Waits bool
+	// That device, nil while Waits is false.
+	HolderId *Id
+}
+
+// What the person's storage does.
+func (self *StorageSwitchingError) Error() string {
+	if self.Waits {
+		return "your storage is still moving, and waits for the device that holds it"
+	}
+	return "your storage is moving"
+}
+
+// Why err says that the person's vault isn't made yet, isn't open to this device yet, or can't be reached while the
+// storage moves, also where a daemon answered it: empty for any other error.
+func RecordVaultWaitingReason(err error) string {
+	switching := (*StorageSwitchingError)(nil)
+	switch {
+	case errors.As(err, &switching):
+		if switching.Waits {
+			return StorageSwitchingWaits
+		}
+		return StorageSwitching
+	case errors.Is(err, ErrRecordVaultNotReady):
+		return RecordVaultWaitingNotReady
+	case errors.Is(err, ErrRecordVaultOtherDevice):
+		return RecordVaultWaitingOtherDevice
+	case errors.Is(err, ErrRecordVaultKeyWaiting):
+		return RecordVaultWaitingKey
+	case errors.Is(err, ErrRecordVaultKeyNoDevice):
+		return RecordVaultWaitingKeyNoDevice
+	}
+	return ""
+}
+
+// err, naming why the vault of this sidecar's author isn't made yet too, where auth shows that it isn't. A state that
+// isn't here, a sidecar with no author and a vault that refuses this sidecar leave err as it is.
+func recordVaultWaiting(auth RecordAuthView, sidecarId Id, err error) error {
+	creators, ok := auth.(interface{ VaultCreator(Id, Id) bool })
+	if !ok || err == nil {
+		return err
+	}
+	memberId, member := auth.Member(sidecarId)
+	authorId := memberId
+	if !member {
+		if authorId, ok = auth.Sponsor(sidecarId); !ok {
+			return err
+		}
+	}
+	if _, ok := auth.Vault(authorId); ok {
+		return err
+	}
+	if member && creators.VaultCreator(sidecarId, memberId) {
+		return fmt.Errorf("%w: %w", ErrRecordVaultNotReady, err)
+	}
+	return fmt.Errorf("%w: %w", ErrRecordVaultOtherDevice, err)
+}
 
 // Section 6.3's kinds whose Personal column is none.
 var recordKindsTeamOnly = []RecordKind{
@@ -81,7 +170,7 @@ func recordVaultRoute(auth RecordAuthView, sidecarId Id) (*recordRoute, error) {
 	}
 	vaultId, ok := auth.Vault(authorId)
 	if !ok {
-		return nil, fmt.Errorf("%w: the author has no vault", errRecordUnrouted)
+		return nil, recordVaultWaiting(auth, sidecarId, fmt.Errorf("%w: the author has no vault", errRecordUnrouted))
 	}
 	if auth.Consented(vaultId, sidecarId) && auth.Writes(vaultId, sidecarId) {
 		return &recordRoute{logId: vaultId}, nil

@@ -62,8 +62,9 @@ func (self *testIndexHeadStore) List(ctx context.Context, refVersion uint64) (*i
 	return self.indexRefStore.List(ctx, 0)
 }
 
-func (self *testIndexHeadStore) History(ctx context.Context, path string, refVersion uint64) ([]*indexFileVersion, error) {
-	return self.indexRefStore.History(ctx, path, 0)
+func (self *testIndexHeadStore) Settings(ctx context.Context, path string, refVersion uint64, isAdmin func(file *indexFileVersion) bool,
+	take func(file *indexFileVersion) (bool, error)) (*indexSettingsFound, error) {
+	return self.indexRefStore.Settings(ctx, path, 0, isAdmin, take)
 }
 
 // The planned paths under .ur-index/, by path.

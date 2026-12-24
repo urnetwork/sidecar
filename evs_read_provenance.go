@@ -28,7 +28,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"errors"
 
@@ -105,13 +104,7 @@ func (self *evsProvenanceReads) read(ctx context.Context, statement *EvsVerified
 // (evsReadSharing). It stays sealed, so each use opens it with its own keys and checks its signer again.
 func (self *evsProvenanceReads) sealedMetadata(ctx context.Context, statement *EvsVerifiedStatement) ([]byte, error) {
 	read := func(ctx context.Context) ([]byte, error) {
-		// its sealed metadata alone: a push in parts' changes stay on disk, never walked (owner decision 815)
-		content, err := self.repo.pushContentWalked(ctx, self.head, statement)
-		if err != nil {
-			return nil, err
-		}
-		defer content.Close()
-		return bytes.Clone(content.Payload.SealedMetadata), nil
+		return self.repo.pushSealedMetadata(ctx, self.head, statement)
 	}
 	if sharing := self.repo.client.sharing; sharing != nil {
 		return sharing.pushMetadata(ctx, self.repo, self.refId, statement, read)

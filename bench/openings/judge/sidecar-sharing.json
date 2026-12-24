@@ -1,0 +1,29 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "sharing-1",
+      "skill": "sidecar-sharing",
+      "kind": "need",
+      "request": "My sister and I are planning a trip and both keep changing trip/budget.csv. I'm tired of sending it around. We should always be looking at the same one.",
+      "files": {
+        "trip/budget.csv": "what,who pays,amount\ntrain,me,120\nhostel,Lea,210\nfood,both,150\n"
+      }
+    },
+    {
+      "id": "sharing-2",
+      "skill": "sidecar-sharing",
+      "kind": "need",
+      "request": "who besides me can open my reports folder?"
+    },
+    {
+      "id": "sharing-3",
+      "skill": "sidecar-sharing",
+      "kind": "near_miss",
+      "request": "Add buttons under the article that let visitors post it to their own social accounts.",
+      "files": {
+        "article.html": "<!doctype html>\n<title>How we make ink</title>\n<article>\n  <h1>How we make ink</h1>\n  <p>It starts with walnuts.</p>\n</article>\n"
+      }
+    }
+  ]
+}

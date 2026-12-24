@@ -18,6 +18,8 @@
 //	          new or changed resolve row with the member's role and devices, and the rules added and removed
 //	sign      AclSave, only from a person's confirmation (D-CORE-13), and only while the writer's head still holds the
 //	          policy and tables the preview was made on. A native confirmation binds the exact ref version and chain.
+//	who       an Owner's, an Admin's or a Network admin's config writer (§7.5's roles table; CheckAclPolicyWriter), asked
+//	          before a plan and again at the save; an IT admin's runs the tests and reads the change audit
 //
 // A rollback is a save of an older source: a new head at the next config_version, never a lower one (I-16). The change
 // audit is the config repo's signed head history, which AclLog lists from the verified log (QD-555).
@@ -29,6 +31,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -731,8 +734,8 @@ func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve
 }
 
 // Hands a planned head to the writer, which saves it and publishes its base: refused while a test fails, so the head
-// in force stays (D-ACL-9), and while the writer's head no longer holds what the plan stood on (ErrAclSaveStale).
-// Answers the base's pin.
+// in force stays (D-ACL-9), on a device whose member does not change the policy (CheckAclPolicyWriter), and while the
+// writer's head no longer holds what the plan stood on (ErrAclSaveStale). Answers the base's pin.
 func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bridge.AuthPin, error) {
 	if writer == nil || plan == nil || plan.PreviewOnly {
 		return nil, ErrAclSaveUnconfirmed
@@ -744,6 +747,9 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 		state := writer.args.Client.State()
 		if state == nil || !proto.Equal(plan.basePin, state.Pin()) {
 			return nil, fmt.Errorf("%w: the signed network state changed", ErrAclSaveStale)
+		}
+		if err := CheckAclPolicyWriter(state, writer.args.SidecarId); err != nil {
+			return nil, err
 		}
 		for _, path := range aclSaveBasePaths {
 			if !head.sameFile(plan.BaseHead, path) {
@@ -774,6 +780,9 @@ type AclLogEntry struct {
 	TimeMs int64
 	// The config writer that signed the base.
 	SignerSidecarId Id
+	// The records of heads pushed since the entry before that this device's writer left out, their signers not ones who
+	// may sign them (config_records_in_force.go); nil for none, and on every other device. Sidecar.AclLog's alone.
+	LeftOut []*ConfigLeftOutRecord
 }
 
 // The heads the state's log keeps the bases of, oldest first: the change audit over the log's retained window.
@@ -811,7 +820,8 @@ func (self *ConfigClient) aclPolicyWriter() *ConfigWriter {
 	return self.ConfirmedWriter()
 }
 
-// This network's config writer, its verified state and its current head: what a save plans on.
+// This network's config writer, its verified state and its current head: what a save plans on, on a device whose member
+// may save the policy (CheckAclPolicyWriter).
 func (self *Sidecar) aclSaveContext(ctx context.Context, allowPreviewOnly bool) (*ConfigWriter, *ConfigState, *ConfigHeadTip, error) {
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok {
@@ -836,8 +846,8 @@ func (self *Sidecar) aclSaveContext(ctx context.Context, allowPreviewOnly bool) 
 	if state == nil {
 		return nil, nil, nil, ErrAgentPlanNoState
 	}
-	if err := CheckConfigHeadWriter(state, sidecarId); err != nil {
-		return nil, nil, nil, fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, err)
+	if err := CheckAclPolicyWriter(state, sidecarId); err != nil {
+		return nil, nil, nil, err
 	}
 	var tip *ConfigHeadTip
 	var err error
@@ -988,7 +998,19 @@ func (self *Sidecar) AclLog() ([]AclLogEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return AclLog(state), nil
+	entries := AclLog(state)
+	if authority, ok := self.authority().(*ConfigAuthority); ok {
+		for _, record := range authority.client.recordsLeftOut(0) {
+			// the base that first named the head that left it out or one past it, unless the log may no longer keep it
+			i, named := slices.BinarySearchFunc(entries, record.LeftOutVersion, func(entry AclLogEntry, configVersion uint64) int {
+				return cmp.Compare(entry.ConfigVersion, configVersion)
+			})
+			if named || 0 < i && i < len(entries) {
+				entries[i].LeftOut = append(entries[i].LeftOut, record)
+			}
+		}
+	}
+	return entries, nil
 }
 
 // A document's tests over a head's tables and a state, either of which may be nil: a name the head does not hold takes

@@ -78,6 +78,11 @@ type ConfigForkError struct {
 	Entry []byte
 	// What did not hold, ids and positions only (I-13).
 	Reason string
+	// Whether the entry is a base that links and that this reader refused, rather than a second log.
+	RefusedBase bool
+	// The sidecar whose signature a refused base carries, verified at the state it lands on. Nil for any other fork, and
+	// for a base refused before its signature was checked, which proves nothing about the sidecar it names.
+	BaseSignerId *Id
 	// Set on a hold, not a fork (§16.6's hold; acl_compute_features.go): the authorization features the base at N turns
 	// on that this release does not implement. The log stops there as at a fork, so every path the fork stop stops
 	// stops, but nothing forked: no head_alarm is raised, the client raises upgrade_required, and the hold is no
@@ -98,7 +103,11 @@ func (self *ConfigForkError) Error() string {
 	if self.UpgradeRequired != 0 {
 		return fmt.Sprintf("%s at %d: %s (%s)", ErrConfigUpgradeRequired, self.N, self.Reason, self.UpgradeRequired)
 	}
-	return fmt.Sprintf("%s at %d: %s (local %x, remote %x)", ErrConfigFork, self.N, self.Reason, self.LocalChain[:8], self.RemoteChain[:8])
+	reason := self.Reason
+	if self.BaseSignerId != nil {
+		reason = fmt.Sprintf("%s, a base %s signed", reason, *self.BaseSignerId)
+	}
+	return fmt.Sprintf("%s at %d: %s (local %x, remote %x)", ErrConfigFork, self.N, reason, self.LocalChain[:8], self.RemoteChain[:8])
 }
 
 // ErrConfigFork, or for a hold ErrConfigUpgradeRequired, or for a re-derivation's wait ErrConfigRederiving.
@@ -292,11 +301,14 @@ type ConfigLog struct {
 	// entries from the retention point on, kept[i] at position keptFrom + i
 	kept     []*configKeptEntry
 	keptFrom uint64
-	// the rows of the current and previous bases, by rows_sha256
+	// the rows of the current and previous bases, verbatim, by rows_sha256; none in an indexed replay
 	baseRows map[[sha256.Size]byte][]byte
-	// A transient keyless verifier for a retained run already indexed on disk.
-	// Its rows source provides private buffers, and the run owns their storage.
+	// A transient keyless verifier for a run already indexed on disk: another device's log, as a store join reads it.
+	// Its rows source provides private buffers, and the run owns their storage. It retains nothing (Retained).
 	indexedReplay bool
+	// an indexed replay's newest base's rows without their acl, which the next base's log part is compared with
+	// (checkBaseLogPart). They don't hash to that base's rows_sha256, so they are never kept in baseRows.
+	indexedLogRows []byte
 	// guards fork, which the follower records while other goroutines read it through Fork
 	stateLock sync.Mutex
 	// once set, every Apply returns it. The follower alone writes it, under stateLock, so its own reads may skip the
@@ -327,6 +339,8 @@ type configKeptEntry struct {
 	// whether this reader holds the entry's verdict: it judged it, or took it from a base's tail_verdicts. A new
 	// device holds none for the entries its first base folded (DESIGN-DETAILS 5.2.4's V)
 	verdictHeld bool
+	// a base's signer, once its signature verified on the state it lands on
+	baseSignerId *Id
 	// a statement that took effect, as a base re-applies it
 	statement *configStatement
 	// a tick that took effect, and the proposals it activated
@@ -556,7 +570,7 @@ func (self *ConfigLog) stopAtFork(fork *ConfigForkError) error {
 		defer self.stateLock.Unlock()
 		self.fork = fork
 	}()
-	self.log.Errorf("[config]%s fork at %d: %s", self.networkId, fork.N, fork.Reason)
+	self.log.Errorf("[config]%s %v", self.networkId, fork)
 	return fork
 }
 

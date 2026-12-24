@@ -8,7 +8,8 @@
 //	               settings kept as they stand, every reader checking the record's signer at the base naming the head
 //	               (TEAM-M6-10 honors them from M6). Where no general config writer runs, as in the stock ur daemon,
 //	               the writer for confirmed saves files it, its EXACT_HEAD push refusing the save if the head moved
-//	               since it was read (QD-1424). A device that runs neither refuses
+//	               since it was read (QD-1424). A device that runs neither refuses, and so does an IT admin's or a
+//	               Network admin's, before it signs (configServiceSettingsSigner)
 //	keep, searchable  a RetentionPolicy for the coordination and request classes (directory_retention.go's
 //	               SetDirectoryRetention), a directory admin's act
 //	window         the index window is format 2's (RECORD-M10-04; §16.11's Index and search block): refused before it
@@ -71,6 +72,13 @@ func (self *Sidecar) SaveDirectoryServiceSettings(ctx context.Context, change *D
 	writer := authority.client.ConfirmedWriter()
 	if writer == nil {
 		return nil, errors.New("no config writer runs for this network on this device")
+	}
+	state := authority.client.State()
+	if state == nil {
+		return nil, ErrAgentPlanNoState
+	}
+	if err := configServiceSettingsSigner(state, writer.args.SidecarId); err != nil {
+		return nil, err
 	}
 	var filed *protocol.ServiceDirectorySettings
 	_, err := writer.SaveHead(ctx, func(head *ConfigHead) (*ConfigHead, error) {

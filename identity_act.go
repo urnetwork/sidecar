@@ -129,6 +129,8 @@ type sidecarActStatement struct {
 	notAfterMs int64
 	// set on §7.10's stale revocations, which each post and retry re-checks (identity_act_stale.go)
 	stale *sidecarStaleRevocation
+	// whether a device stopped at a fork signs it (signedAtFork)
+	atFork bool
 }
 
 // One act. Construct with Sidecar.newAct.
@@ -200,9 +202,9 @@ func (self *sidecarAct) AddSealed(signedType bridge.SignedType, statement proto.
 	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] {
 		return ErrSidecarActMode
 	}
-	// a reader held at a feature its release lacks signs only what takes rights away (DESIGN-COMPUTE §16.6's hold)
-	if hold := sidecarAuthorityHold(self.authority); hold != nil && !authFeatureHoldSignedTypes[signedType] {
-		return fmt.Errorf("a held sidecar signs no %s until it is updated: %w", signedType, hold)
+	atFork := self.signedAtFork(signedType, statement)
+	if err := self.checkStop(signedType, atFork); err != nil {
+		return err
 	}
 	headerField := statement.ProtoReflect().Descriptor().Fields().ByNumber(1)
 	if headerField == nil || headerField.Kind() != protoreflect.MessageKind ||
@@ -236,6 +238,7 @@ func (self *sidecarAct) AddSealed(signedType bridge.SignedType, statement proto.
 		purpose:    purpose,
 		body:       body,
 		notAfterMs: notAfterMs,
+		atFork:     atFork,
 	})
 	self.countersigned = nil
 	self.evidence = nil
@@ -522,6 +525,9 @@ func (self *sidecarHeldAct) File(ctx context.Context) ([]*bridge.AuthPin, error)
 	if self == nil || self.filed {
 		return nil, ErrSidecarActState
 	}
+	if err := self.act.checkStops(); err != nil {
+		return nil, err
+	}
 	self.filed = true
 	return self.act.file(ctx, self.signedStatements)
 }
@@ -564,6 +570,9 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 		if err := self.Countersign(evidence); err != nil {
 			return nil, err
 		}
+	}
+	if err := self.checkStops(); err != nil {
+		return nil, err
 	}
 	self.ran = true
 

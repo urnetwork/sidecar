@@ -830,7 +830,7 @@ func (self *harnessQuestions) journalQuestionStop(ctx context.Context, native *h
 	// the stop note on the path the model reads next.
 	entry := NewHarnessPiCustomEntry(key, leaf, at, harnessQuestionStopType, data)
 	wait.stopAttemptedKey = key
-	if err := self.harness.journal.Journal(ctx, &HarnessJournalNode{
+	if err := agent.appendNode(ctx, &HarnessJournalNode{
 		RunId: runId, AgentId: agentId, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,
 	}); err != nil {
 		return err

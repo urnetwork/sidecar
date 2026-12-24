@@ -43,9 +43,10 @@ func (self *Sidecar) fileRecorder() (*SidecarRecord, *Redactor, Id, error) {
 		return nil, nil, Id{}, err
 	}
 	writer := record.writer
-	vault, ok := recordProgramVault(writer.auth(), writer.sidecarId)
+	auth := writer.auth()
+	vault, ok := recordProgramVault(auth, writer.sidecarId)
 	if !ok {
-		return nil, nil, Id{}, ErrThreadVaultUnavailable
+		return nil, nil, Id{}, recordVaultWaiting(auth, writer.sidecarId, ErrThreadVaultUnavailable)
 	}
 	spool, err := self.Spool()
 	if err != nil {

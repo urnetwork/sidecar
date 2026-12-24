@@ -17,10 +17,17 @@
 // its journaled bytes; so a writer's crash burns no seq, reuses none and raises no alarm. A file that does not decode
 // is an error, never a fresh chain, since a fresh chain would sign seqs readers already pinned (I-16).
 //
-// The fsync of a journal record is the linearization point, record.chain.fsync, with .before and .after around it,
-// keyed by the log. One log's appends run one at a time through it, since each chains on the one before, and a
-// schedule holding one there stalls only that log's next append and adoption: Head, Pending and Acknowledge go on, and
-// different logs' appends run side by side. Writes of a head file pass record.chain.head the same way.
+// An append goes in two steps (DESIGN-COMPUTE §53.2). Under the log's lock the entry takes its seq, is signed and goes
+// into the network's log after every entry before it; the lock is let go, and the caller waits for the sync that makes
+// it durable, which other writers share (state_batch.go). So the head in memory may name an entry that is not durable
+// yet. Nothing sends one: the writer's queue holds it back until its wait answers (record_batch.go). If the sync fails
+// the entry is gone, the store's epoch moves, and the chain is read from its files again before its next step, so the
+// next entry takes that seq, as after a crash. A store that keeps no log writes the record durably inside the append.
+//
+// The two steps are the linearization point, record.chain.fsync, with .before ahead of the append and .after behind
+// the wait, keyed by the log. A schedule holding one append at .before stalls only that log's next append and adoption:
+// Head, Pending and Acknowledge go on, and different logs' appends run side by side. Writes of a head file pass
+// record.chain.head the same way.
 //
 // One chain store owns its directory: two on one directory would hand out the same seqs, so the record component makes
 // one, and §5.8's lock keeps one process to an instance.
@@ -89,21 +96,23 @@ type RecordChainStore struct {
 }
 
 // One log's chain, under four locks taken in this order. appendLock serializes appends and adoptions, from an append's
-// take through its fsync, so a barrier held there stalls only what must follow it. headLock serializes writes of the
-// head file, so it only rises. loadLock serializes the one load. Each is held across the store's I/O and never while
-// waiting on anything else, and loadLock is released before headLock is taken. stateLock guards the fields below it,
-// never across I/O or a barrier.
+// take until the network's log holds it, so a barrier held there stalls only what must follow it. loadLock serializes
+// loads. headLock serializes writes of the head file, so it only rises, and keeps a load from reading an
+// acknowledgment half made. Each is held across the store's I/O and never while waiting on anything else, and nothing
+// loads while it holds headLock. stateLock guards the fields below it, never across I/O or a barrier.
 type recordChain struct {
 	logId   Id
 	hookKey string
 
 	appendLock sync.Mutex
-	headLock   sync.Mutex
 	loadLock   sync.Mutex
+	headLock   sync.Mutex
 
 	stateLock sync.Mutex
 	loaded    bool
-	head      RecordChainHead
+	// the store's epoch at the load: once it moves, the fields below may name entries a failed sync took back
+	epoch uint64
+	head  RecordChainHead
 	// the head file's own seq, which a compaction or an adoption raises
 	headFileSeq uint64
 	// journal records not yet acknowledged: seq to leaf
@@ -216,17 +225,19 @@ func (self *RecordChainStore) readFile(name string) ([]byte, error) {
 	return content, nil
 }
 
-// Replaces name with content, durably: when this returns nil, a power cut keeps it.
+// Replaces name with content, durably, by a sync other writers may share: when this returns nil, a power cut keeps it.
 func (self *RecordChainStore) writeFile(name string, content []byte) error {
-	writer, err := self.store.Create(name)
-	if err != nil {
-		return err
-	}
-	defer writer.Close()
-	if _, err := writer.Write(content); err != nil {
-		return err
-	}
-	return writer.Commit()
+	return CommitSidecarStoreBatch(self.store, func(batch *SidecarStoreBatch) { batch.Put(self.store, name, content) })
+}
+
+// Takes names away, in order, durably, as writeFile writes them. A file writeFile wrote is removed here, never by the
+// store alone, which would have to cut the network's log first.
+func (self *RecordChainStore) removeFiles(names ...string) error {
+	return CommitSidecarStoreBatch(self.store, func(batch *SidecarStoreBatch) {
+		for _, name := range names {
+			batch.Remove(self.store, name)
+		}
+	})
 }
 
 // Decodes a chain file exactly, refusing a field it does not name.
@@ -316,28 +327,33 @@ type recordChainFiles struct {
 	pendingBodySeqs map[uint64]bool
 }
 
-// Loads the log's chain from its files, once, before any step that writes them, so nothing writes them while they
-// are read.
+// Loads the log's chain from its files before any step that writes them, so nothing writes them while they are read:
+// once, and again after a failed sync took entries back.
 func (self *RecordChainStore) ensureLoaded(chain *recordChain) error {
-	loaded := func() bool {
+	loaded := func(epoch uint64) bool {
 		chain.stateLock.Lock()
 		defer chain.stateLock.Unlock()
-		return chain.loaded
+		return chain.loaded && chain.epoch == epoch
 	}
-	if loaded() {
+	if loaded(SidecarStoreEpoch(self.store)) {
 		return nil
 	}
 	chain.loadLock.Lock()
 	defer chain.loadLock.Unlock()
-	if loaded() {
+	// read under the lock and before the files, so loads only go forward and one a failed sync overtakes is made again
+	epoch := SidecarStoreEpoch(self.store)
+	if loaded(epoch) {
 		return nil
 	}
+	chain.headLock.Lock()
+	defer chain.headLock.Unlock()
 	files, err := self.readChain(chain.logId)
 	if err != nil {
 		return err
 	}
 	chain.stateLock.Lock()
 	defer chain.stateLock.Unlock()
+	chain.epoch = epoch
 	chain.head = files.head
 	chain.headFileSeq = files.headFileSeq
 	chain.pendingSeqLeafs = files.pendingSeqLeafs
@@ -434,7 +450,17 @@ func (self *RecordChainStore) readChain(logId Id) (*recordChainFiles, error) {
 	return &recordChainFiles{head: head, headFileSeq: headFile.Seq, pendingSeqLeafs: pendingSeqLeafs, pendingBodySeqs: pendingBodySeqs}, nil
 }
 
-// The log's chain head: seq 0 for a log this writer has never written.
+// Changes the chain's fields after a batch begun at epoch, unless they were loaded again since: that load read what
+// the batch left.
+func (self *recordChain) publish(epoch uint64, change func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.epoch == epoch {
+		change()
+	}
+}
+
+// The log's chain head, its newest entry durable or on its way there: seq 0 for a log this writer has never written.
 func (self *RecordChainStore) Head(logId Id) (RecordChainHead, error) {
 	chain := self.chain(logId)
 	if err := self.ensureLoaded(chain); err != nil {
@@ -445,22 +471,44 @@ func (self *RecordChainStore) Head(logId Id) (RecordChainHead, error) {
 	return chain.head, nil
 }
 
-// Takes the log's next (seq, prev_sha256), hands them to build, which signs the entry, and journals what it returns
-// with one fsync before returning it. A build or journal failure leaves the head where it was, so the next append
-// takes the same seq; the fsync's success is the entry's linearization point.
-func (self *RecordChainStore) append(logId Id, build func(seq uint64, prev [sha256.Size]byte) (*RecordSealedEntry, error)) (*RecordSealedEntry, error) {
-	chain := self.chain(logId)
-	chain.appendLock.Lock()
-	defer chain.appendLock.Unlock()
-	if err := self.ensureLoaded(chain); err != nil {
-		return nil, err
+// One append to one or more logs' chains, kept or lost whole on a store whose batches are (SidecarStoreIsAtomic): each
+// log's next entries, staged in order, and whatever else its caller puts in the batch. It holds the appendLock of each
+// log it staged an entry for, until the append or an abandon. So whoever stages for several logs at once lets one such
+// append run at a time, as the writer's sealLock does. Not safe for concurrent use.
+type recordChainAppend struct {
+	chains *RecordChainStore
+	batch  *SidecarStoreBatch
+	// the chains whose appendLock it holds, in the order taken
+	staged   []*recordChain
+	logHeads map[Id]RecordChainHead
+	entries  []*RecordSealedEntry
+	// nil until the append
+	commit *SidecarStoreCommit
+}
+
+// Begins an append, before anything it builds on is read.
+func (self *RecordChainStore) beginAppend() *recordChainAppend {
+	return &recordChainAppend{chains: self, batch: NewSidecarStoreBatch(self.store), logHeads: map[Id]RecordChainHead{}}
+}
+
+// Takes the log's next (seq, prev_sha256), after any staged here, hands them to build, which signs the entry, and
+// stages the journal record of what it returns.
+func (self *recordChainAppend) stage(logId Id, build func(seq uint64, prev [sha256.Size]byte) (*RecordSealedEntry, error)) (*RecordSealedEntry, error) {
+	head, ok := self.logHeads[logId]
+	if !ok {
+		chain := self.chains.chain(logId)
+		chain.appendLock.Lock()
+		self.staged = append(self.staged, chain)
+		if err := self.chains.ensureLoaded(chain); err != nil {
+			return nil, err
+		}
+		// only an append or an adoption moves the head, and either holds appendLock
+		head = func() RecordChainHead {
+			chain.stateLock.Lock()
+			defer chain.stateLock.Unlock()
+			return chain.head
+		}()
 	}
-	// only an append or an adoption moves the head, and either holds appendLock
-	head := func() RecordChainHead {
-		chain.stateLock.Lock()
-		defer chain.stateLock.Unlock()
-		return chain.head
-	}()
 	if head.Seq == ^uint64(0) {
 		return nil, fmt.Errorf("%w: the chain has no seq left", ErrRecordSealInvalid)
 	}
@@ -469,14 +517,27 @@ func (self *RecordChainStore) append(logId Id, build func(seq uint64, prev [sha2
 	if err != nil {
 		return nil, err
 	}
+	self.entries = append(self.entries, entry)
 	if entry.Seq != seq || entry.LogId != logId {
 		return nil, fmt.Errorf("%w: built seq %d of another log, for seq %d", ErrRecordSealInvalid, entry.Seq, seq)
 	}
+	content, err := self.chains.encodeJournal(entry)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(content)
+	self.batch.Put(self.chains.store, recordJournalName(logId, seq), content)
+	self.logHeads[logId] = RecordChainHead{Seq: seq, Leaf: entry.Leaf}
+	return entry, nil
+}
+
+// A sealed entry's journal record.
+func (self *RecordChainStore) encodeJournal(entry *RecordSealedEntry) ([]byte, error) {
 	document := &recordJournalDocument{
 		Version:         recordChainFileVersion,
-		LogId:           logId,
+		LogId:           entry.LogId,
 		WriterSidecarId: self.writerSidecarId,
-		Seq:             seq,
+		Seq:             entry.Seq,
 		Leaf:            entry.Leaf[:],
 		EntryId:         entry.EntryId,
 		Signed:          entry.Signed,
@@ -488,8 +549,8 @@ func (self *RecordChainStore) append(logId Id, build func(seq uint64, prev [sha2
 	}
 	if entry.bodyFile != nil {
 		// the sealed body went to its journal-body file as build sealed it: the record names it
-		if entry.bodyFile.name != recordJournalBodyName(logId, seq) || len(entry.SealedBody) != 0 {
-			return nil, fmt.Errorf("%w: a body file for seq %d of another name", ErrRecordSealInvalid, seq)
+		if entry.bodyFile.name != recordJournalBodyName(entry.LogId, entry.Seq) || len(entry.SealedBody) != 0 {
+			return nil, fmt.Errorf("%w: a body file for seq %d of another name", ErrRecordSealInvalid, entry.Seq)
 		}
 		document.SealedBodyByteCount, document.SealedBodySha256 = entry.bodyFile.byteCount, entry.bodyFile.sha256
 	}
@@ -497,25 +558,101 @@ func (self *RecordChainStore) append(logId Id, build func(seq uint64, prev [sha2
 	if err != nil {
 		return nil, fmt.Errorf("record chain: %w", err)
 	}
-	defer clear(content)
-	testHookBarrier("record.chain.fsync.before", chain.hookKey)
-	if err := self.writeFile(recordJournalName(logId, seq), content); err != nil {
-		if entry.bodyFile != nil {
-			// the seq goes again, its body file with it; one left goes at the next load
-			_ = self.store.Remove(entry.bodyFile.name)
-		}
-		return nil, fmt.Errorf("record chain: journal: %w", err)
+	return content, nil
+}
+
+// Puts everything staged in the network's log, in order, and lets the chains go: their next entries follow these. An
+// error leaves each head where it was, so the next append takes the same seqs, and ErrSidecarStoreBatchStale says to
+// build them all again. Nothing is durable before wait.
+func (self *recordChainAppend) append() error {
+	for _, chain := range self.staged {
+		testHookBarrier("record.chain.fsync.before", chain.hookKey)
 	}
-	testHookBarrier("record.chain.fsync.after", chain.hookKey)
-	func() {
-		chain.stateLock.Lock()
-		defer chain.stateLock.Unlock()
-		chain.head = RecordChainHead{Seq: seq, Leaf: entry.Leaf}
-		chain.pendingSeqLeafs[seq] = entry.Leaf
-		if entry.bodyFile != nil {
-			chain.pendingBodySeqs[seq] = true
+	commit, err := self.batch.Append()
+	if err != nil {
+		if !SidecarStoreIsAtomic(self.chains.store) {
+			// some first part of it may be in the files, which say what the chains hold now
+			for _, chain := range self.staged {
+				chain.stateLock.Lock()
+				chain.loaded = false
+				chain.stateLock.Unlock()
+			}
 		}
-	}()
+		self.abandon()
+		return fmt.Errorf("record chain: journal: %w", err)
+	}
+	for _, entry := range self.entries {
+		chain := self.chains.chain(entry.LogId)
+		chain.publish(self.batch.epoch, func() {
+			chain.head = RecordChainHead{Seq: entry.Seq, Leaf: entry.Leaf}
+			chain.pendingSeqLeafs[entry.Seq] = entry.Leaf
+			if entry.bodyFile != nil {
+				chain.pendingBodySeqs[entry.Seq] = true
+			}
+		})
+	}
+	self.commit = commit
+	self.release()
+	return nil
+}
+
+// Lets the chains go with nothing appended, so the same seqs go again, and takes away the body files staged for them.
+// Nothing to do after append, whether it failed or not.
+func (self *recordChainAppend) abandon() {
+	if len(self.staged) == 0 {
+		return
+	}
+	for _, entry := range self.entries {
+		if entry.bodyFile != nil {
+			// still under appendLock, so no other entry has the name; one left goes at the next load
+			_ = self.chains.store.Remove(entry.bodyFile.name)
+		}
+	}
+	self.release()
+}
+
+// Lets the chains go.
+func (self *recordChainAppend) release() {
+	for _, chain := range slices.Backward(self.staged) {
+		chain.appendLock.Unlock()
+	}
+	self.staged = nil
+}
+
+// Returns once every entry appended is durable: the entries' linearization point. After an error none of them is in
+// force, and the chains are read from their files before their next step. The caller holds no lock another writer needs.
+func (self *recordChainAppend) wait() error {
+	if err := self.commit.Wait(); err != nil {
+		return fmt.Errorf("record chain: journal: %w", err)
+	}
+	logIds := []Id{}
+	for _, entry := range self.entries {
+		if !slices.Contains(logIds, entry.LogId) {
+			logIds = append(logIds, entry.LogId)
+			testHookBarrier("record.chain.fsync.after", recordChainIdText(entry.LogId))
+		}
+	}
+	return nil
+}
+
+// One entry's append and its wait. build may be called again, with the same seq or another.
+func (self *RecordChainStore) append(logId Id, build func(seq uint64, prev [sha256.Size]byte) (*RecordSealedEntry, error)) (*RecordSealedEntry, error) {
+	var entry *RecordSealedEntry
+	err := retryStaleSidecarStore(context.Background(), self.store, func() error {
+		appending := self.beginAppend()
+		var err error
+		if entry, err = appending.stage(logId, build); err != nil {
+			appending.abandon()
+			return err
+		}
+		if err := appending.append(); err != nil {
+			return err
+		}
+		return appending.wait()
+	})
+	if err != nil {
+		return nil, err
+	}
 	return entry, nil
 }
 
@@ -523,6 +660,26 @@ func (self *RecordChainStore) append(logId Id, build func(seq uint64, prev [sha2
 // with: what a restarted writer re-sends when it does not know a push's outcome (D-MCP-10). Each holds its key and
 // salt, which the caller clears once it is done with them.
 func (self *RecordChainStore) Pending(logId Id) ([]*RecordSealedEntry, error) {
+	var entries []*RecordSealedEntry
+	err := retryStaleSidecarStore(context.Background(), self.store, func() error {
+		epoch := SidecarStoreEpoch(self.store)
+		var err error
+		entries, err = self.readPending(logId)
+		if SidecarStoreEpoch(self.store) == epoch {
+			return err
+		}
+		// a failed sync took entries back while they were read
+		for _, entry := range entries {
+			entry.Clear()
+		}
+		entries = nil
+		return ErrSidecarStoreBatchStale
+	})
+	return entries, err
+}
+
+// Pending, as the chain stands: a file reads as it was appended, so an entry read here is durable.
+func (self *RecordChainStore) readPending(logId Id) ([]*RecordSealedEntry, error) {
 	chain := self.chain(logId)
 	if err := self.ensureLoaded(chain); err != nil {
 		return nil, err
@@ -612,7 +769,13 @@ func (self *RecordChainStore) PendingLogIds() ([]Id, error) {
 // dropped record holds a seq above the head file's, the head file takes it first, so the head survives the
 // record. A seq the journal does not hold is skipped, so an acknowledgment may repeat.
 func (self *RecordChainStore) Acknowledge(logId Id, seqs []uint64) error {
+	return retryStaleSidecarStore(context.Background(), self.store, func() error { return self.acknowledge(logId, seqs) })
+}
+
+// Acknowledge in one batch, which a sync that fails first turns away.
+func (self *RecordChainStore) acknowledge(logId Id, seqs []uint64) error {
 	chain := self.chain(logId)
+	batch := NewSidecarStoreBatch(self.store)
 	if err := self.ensureLoaded(chain); err != nil {
 		return err
 	}
@@ -638,22 +801,34 @@ func (self *RecordChainStore) Acknowledge(logId Id, seqs []uint64) error {
 	if len(held) == 0 {
 		return nil
 	}
-	if headFileSeq < highest.Seq {
-		if err := self.writeHeadWithLock(chain, highest); err != nil {
+	raisesHead := headFileSeq < highest.Seq
+	if raisesHead {
+		content, err := self.encodeHead(logId, highest)
+		if err != nil {
 			return err
 		}
+		batch.Put(self.store, recordChainHeadName(logId), content)
+		testHookBarrier("record.chain.head.before", chain.hookKey)
 	}
-	// Retire only files actually removed. An interrupted batch must retry every remaining removal before the
-	// writer can drop its plan, including when the same process retries without reloading the journal.
 	for _, seq := range held {
-		if err := self.store.Remove(recordJournalName(logId, seq)); err != nil {
-			return fmt.Errorf("record chain: %w", err)
-		}
-		chain.stateLock.Lock()
+		batch.Remove(self.store, recordJournalName(logId, seq))
+	}
+	// After an error every seq stays pending, whatever a store that writes one file at a time removed: a retry removes
+	// them all again before the writer drops its plan.
+	if err := batch.Commit(); err != nil {
+		return fmt.Errorf("record chain: %w", err)
+	}
+	if raisesHead {
+		testHookBarrier("record.chain.head.after", chain.hookKey)
+	}
+	// the files are gone whatever the epoch did since, and a load waits for headLock
+	chain.stateLock.Lock()
+	defer chain.stateLock.Unlock()
+	for _, seq := range held {
 		delete(chain.pendingSeqLeafs, seq)
 		delete(chain.pendingBodySeqs, seq)
-		chain.stateLock.Unlock()
 	}
+	chain.headFileSeq = max(chain.headFileSeq, highest.Seq)
 	// a record's body file stays for removeBodies, so a committed push sent again still finds its bodies
 	return nil
 }
@@ -670,17 +845,26 @@ func (self *RecordChainStore) removeBodies(logId Id, seqs []uint64) error {
 	return nil
 }
 
-// Writes head as the log's head file, durably, under headLock, so the head file only rises.
-func (self *RecordChainStore) writeHeadWithLock(chain *recordChain, head RecordChainHead) error {
+// The log's head file holding head.
+func (self *RecordChainStore) encodeHead(logId Id, head RecordChainHead) ([]byte, error) {
 	content, err := json.Marshal(&recordChainHeadDocument{
 		Version:         recordChainFileVersion,
-		LogId:           chain.logId,
+		LogId:           logId,
 		WriterSidecarId: self.writerSidecarId,
 		Seq:             head.Seq,
 		Leaf:            head.Leaf[:],
 	})
 	if err != nil {
-		return fmt.Errorf("record chain: %w", err)
+		return nil, fmt.Errorf("record chain: %w", err)
+	}
+	return content, nil
+}
+
+// Writes head as the log's head file, durably, under headLock, so the head file only rises.
+func (self *RecordChainStore) writeHeadWithLock(chain *recordChain, head RecordChainHead) error {
+	content, err := self.encodeHead(chain.logId, head)
+	if err != nil {
+		return err
 	}
 	testHookBarrier("record.chain.head.before", chain.hookKey)
 	if err := self.writeFile(recordChainHeadName(chain.logId), content); err != nil {

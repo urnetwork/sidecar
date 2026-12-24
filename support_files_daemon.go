@@ -23,7 +23,7 @@ func (self *Sidecar) SupportCallerRun(ctx context.Context, pid int) (*RunFile, e
 
 // SupportCallerRun on a run store and a process table.
 func supportCallerRunOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int) (*RunFile, error) {
-	ancestors, err := ProcessAncestors(table, pid, ingest.AncestorDepthCount)
+	ancestors, err := toldProcessAncestors(ctx, table, pid, ingest.AncestorDepthCount)
 	if err != nil {
 		return nil, err
 	}

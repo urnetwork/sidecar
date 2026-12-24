@@ -395,11 +395,7 @@ func configLogAdoptHistoricalDescent(ctx context.Context, cluster sidecar.BlobCl
 	if err != nil {
 		return err
 	}
-	rows := state.Rows()
-	rows.Sidecars = slices.DeleteFunc(rows.Sidecars, func(row *bridge.SidecarRow) bool {
-		return bytes.Equal(row.GetSidecarId(), writer.sidecarId.Bytes())
-	})
-	if err := postBase(rows, nil); err != nil {
+	if err := postBase(state.Rows(), nil); err != nil {
 		return err
 	}
 	read, err := core.Read(ctx, world.NetworkId(), 0)
@@ -410,8 +406,8 @@ func configLogAdoptHistoricalDescent(ctx context.Context, cluster sidecar.BlobCl
 	if err != nil {
 		return fmt.Errorf("adoption did not accept the same history as the hosted descent check: %w", err)
 	}
-	if adopted.State().IdentityKey(writer.sidecarId) != nil || !proto.Equal(adopted.Tip(), read.Tip) {
-		return errors.New("the folded run did not omit the historical writer at its adopted tip")
+	if adopted.State().SidecarRow(writer.sidecarId).GetRevokedAt() == 0 || !proto.Equal(adopted.Tip(), read.Tip) {
+		return errors.New("the historical writer stands at the adopted tip")
 	}
 	historical.Signature[0] ^= 1
 	forged, err := proto.MarshalOptions{Deterministic: true}.Marshal(historical)

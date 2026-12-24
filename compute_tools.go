@@ -265,7 +265,7 @@ func tryComputeSpendForkFree(client *ConfigClient) bool {
 			return false
 		}
 	}
-	return client.startFork.Load() == nil
+	return !client.stoppedAtStart()
 }
 
 // Whether this sidecar is its person's consented device (§9.10, Q-BAL-11; the route's ConsentedDevice): admitted

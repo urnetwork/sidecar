@@ -18,6 +18,9 @@ type configIndexedProjection struct {
 	acl       *protocol.AclRows
 	digest    [sha256.Size]byte
 	byteCount int64
+	// rows' bytes, without the acl and what this reader doesn't interpret: what the next base's log part is compared
+	// with once the state has taken rows over
+	logRows []byte
 }
 
 // Opens a stored projection by the digest named in its base header.
@@ -93,7 +96,11 @@ func decodeIndexedProjection(source BlobSource, digest [sha256.Size]byte, byteCo
 			return nil, err
 		}
 	}
-	return &configIndexedProjection{rows: rows, acl: acl, digest: digest, byteCount: byteCount}, nil
+	logRows, err := proto.Marshal(rows)
+	if err != nil {
+		return nil, err
+	}
+	return &configIndexedProjection{rows: rows, acl: acl, digest: digest, byteCount: byteCount, logRows: logRows}, nil
 }
 
 // Checks the stored length and digest against the base header before decoding any rows.

@@ -133,6 +133,71 @@ func TestReadDropCancelInTheWindowTheTableLacks(t *testing.T) {
 	}
 }
 
+// The repo's first drop, committed a minute ago with its append lost, so the repo has no table yet: a listed version
+// reads drop_pending all the same, and the read makes the append again.
+func TestReadFindsTheFirstDropWhoseAppendWasLost(t *testing.T) {
+	fixture := newDropTestFixture(t, 3)
+	sink := &dropTestSink{failing: true, next: fixture.engine.drops}
+	fixture.engine.deps.Drops = sink
+	plan, history := fixture.dropPlan(false, fixture.listedBelow(4))
+	fixture.commitDrop(plan, 4)
+	fixture.clock.Advance(time.Minute)
+	if err := fixture.host.Redis.Delete(fixture.ctx, []string{HeadCacheKey(fixture.check.repoId)}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.engine.dropIndex = NewDropIndex(fixture.settings.Drop, fixture.engine.records, fixture.engine.locator)
+	sink.stateLock.Lock()
+	sink.failing = false
+	sink.stateLock.Unlock()
+
+	read := readTestOnePath(t, fixture.readX(2))
+	if read.GetState() != protocol.EvsReadPathState_EVS_READ_PATH_DROP_PENDING || !bytes.Equal(read.GetDropId(), history.GetDropId()) {
+		t.Fatalf("a version the first drop lists reads %s", read.GetState())
+	}
+	fixture.awaitStepEights()
+	if entry := fixture.table().Drop(sidecar.Id(history.GetDropId())); entry == nil || entry.State != DropStatePending {
+		t.Fatalf("the read did not make the lost append again: %+v", entry)
+	}
+}
+
+// The repo's first drop, to run at once, with its append lost and still failing: a listed version reads dropped with
+// no inline entry version, its push's record goes with those bytes zeroed, and the kept head reads as itself.
+func TestReadWithholdsWhatTheFirstDropListsWithoutATable(t *testing.T) {
+	fixture := newDropTestFixture(t, 1)
+	both := fixture.plan()
+	xEntry := fixture.check.fileEntry(both, 2, []*protocol.EvsLocator{{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_INLINE), Inline: []byte("x two")}})
+	both.Changes = append(both.Changes, &sidecar.EvsPlannedChange{TokenPath: fixture.x, BaseEntryVersion: 1, EntryVersion: xEntry})
+	fixture.requireCommitted(fixture.push(both), 2)
+	fixture.awaitStepEights()
+	xHash := sha256.Sum256(xEntry)
+	fixture.newest, fixture.hashes[2] = 2, xHash[:]
+	fixture.engine.deps.Drops = &dropTestSink{failing: true, next: fixture.engine.drops}
+	plan, _ := fixture.dropPlan(true, fixture.listedBelow(3))
+	fixture.commitDrop(plan, 3)
+
+	dropped := readTestOnePath(t, fixture.readX(2))
+	if dropped.GetState() != protocol.EvsReadPathState_EVS_READ_PATH_DROPPED || dropped.GetDropVersion() != 3 {
+		t.Errorf("a version the first drop lists reads %s at %d", dropped.GetState(), dropped.GetDropVersion())
+	}
+	if len(dropped.GetVersion().GetEntryVersion()) != 0 {
+		t.Error("a dropped version's inline entry version was served")
+	}
+	if kept := readTestOnePath(t, fixture.readX(3)); kept.GetState() != protocol.EvsReadPathState_EVS_READ_PATH_STATE_UNSPECIFIED || len(kept.GetVersion().GetEntryVersion()) == 0 {
+		t.Errorf("the kept head reads %s", kept.GetState())
+	}
+	reply := fixture.read(fixture.token(fixture.check.signerId), &protocol.EvsReadRequest{
+		RefId: fixture.check.refId.Bytes(), PinVersion: fixture.head().Version(),
+		Pushes: []*protocol.EvsReadPush{{PushId: both.PushId.Bytes(), Version: 2}},
+	})
+	record := []byte{}
+	for _, object := range reply.objects {
+		record = append(record, object.GetBody()...)
+	}
+	if len(record) == 0 || bytes.Contains(record, xEntry) || !bytes.Contains(record, make([]byte, len(xEntry))) {
+		t.Errorf("the record of %d bytes went with the dropped entry version in it", len(record))
+	}
+}
+
 // The DROP's statement and body go once a reply, on its first path naming the drop, and no body goes for a DROP
 // version the request's held_drops names.
 func TestReadDropBodyOnceAndHeld(t *testing.T) {

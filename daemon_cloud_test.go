@@ -323,7 +323,8 @@ func TestCloudDaemonMethodsNeedConfirmation(t *testing.T) {
 		}
 	}
 	slices.Sort(confirmed)
-	want := []string{DaemonMethodCloudCreate, DaemonMethodCloudDelete, DaemonMethodCloudResize, DaemonMethodCloudShare, DaemonMethodCloudStart, DaemonMethodCloudStop}
+	want := []string{DaemonMethodCloudCreate, DaemonMethodCloudDelete, DaemonMethodCloudEnclaveOffers, DaemonMethodCloudRegions, DaemonMethodCloudResize,
+		DaemonMethodCloudShare, DaemonMethodCloudStart, DaemonMethodCloudStop}
 	slices.Sort(want)
 	if !slices.Equal(confirmed, want) {
 		t.Fatalf("confirm methods %v, want %v", confirmed, want)

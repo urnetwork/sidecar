@@ -1159,7 +1159,7 @@ func TestStandingApprovalThroughTheGate(t *testing.T) {
 		Request: request, Disclosures: testStandingDisclosures{"inference:example": "Example runs the model outside any enclave"},
 	})
 	if render.Unshown || !strings.HasPrefix(render.Meaning, "Give program Example standing approval") {
-		t.Fatalf("the approver's card: %q, %v", render.Meaning, render.Compute.Withheld)
+		t.Fatalf("the approver's card: %q\n%s", render.Meaning, render.Text())
 	}
 	if bodies := world.schedules(review.Approval.Schedule.ScheduleId); len(bodies) != 0 {
 		t.Fatalf("%d versions before the approval", len(bodies))

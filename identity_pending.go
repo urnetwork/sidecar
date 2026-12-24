@@ -333,6 +333,7 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 		// pending until a verified route is available, without using the reply as a route.
 		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() &&
 			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
+			self.noteRecoveryPosted(id, 0)
 			if dropErr := self.dropPendingStatement(pending); dropErr != nil {
 				return nil, dropErr
 			}
@@ -353,6 +354,7 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 		}
 		return nil, err
 	}
+	self.noteRecoveryPosted(id, pin.GetVersion())
 	if err := self.dropPendingStatement(pending); err != nil {
 		return nil, err
 	}

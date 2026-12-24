@@ -838,6 +838,33 @@ func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedVie
 	return mask, err
 }
 
+// Whether a committed ERASE names a message: in the mailbox, or in a group's repo that its month, as this device reads it
+// now, refers to.
+func (self *MailView) Erased(ctx context.Context, month MailYearMonth, id Id) (bool, error) {
+	repoIds := []Id{self.args.MailboxId}
+	viewMonth, err := self.month(ctx, month)
+	if err != nil {
+		return false, err
+	}
+	for _, repoId := range viewMonth.sources {
+		if !slices.Contains(repoIds, repoId) {
+			repoIds = append(repoIds, repoId)
+		}
+	}
+	for _, repoId := range repoIds {
+		mask, err := self.readErased(ctx, repoId)
+		if err != nil {
+			return false, err
+		}
+		if mask != nil {
+			if _, erased := mask.erased(id); erased {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // Checks only the previously synced erasure ref, for joins whose query must select no reads.
 func (self *MailView) knownErased(repoId Id, id Id) bool {
 	self.stateLock.Lock()

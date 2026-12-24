@@ -97,6 +97,24 @@ func TestEvsMirrorPlanFollowsTheMirrorDesignations(t *testing.T) {
 	}
 }
 
+// Deleted history never reads as a fault to mend, nor hides one.
+func TestEvsMirrorCoverageTextTellsDeletedHistoryFromAFault(t *testing.T) {
+	for _, test := range []struct {
+		reasons        []string
+		droppedReasons []string
+		want           string
+	}{
+		{want: "full"},
+		{droppedReasons: []string{"d"}, want: "complete, except for deleted history: d"},
+		{reasons: []string{"a", "b"}, want: "partial: a; b"},
+		{reasons: []string{"a"}, droppedReasons: []string{"d"}, want: "partial: a; d"},
+	} {
+		if text := evsMirrorCoverageText(test.reasons, test.droppedReasons); text != test.want {
+			t.Errorf("%q, want %q", text, test.want)
+		}
+	}
+}
+
 func TestEvsMirrorStatusLinesNameWhatIsAndIsNotMirrored(t *testing.T) {
 	test := newEvsMirrorTestNet(t)
 	state := test.net.log.State()

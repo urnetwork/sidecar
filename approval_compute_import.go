@@ -216,8 +216,19 @@ func importRef(ref string) bool {
 
 // The approved runtime network determines whether the private-data crossing rule applies.
 func importReach(egress string) string {
+	return strings.Join(approvalNoteTexts(importReachNotes(egress)), " ")
+}
+
+// What importReach says, each sentence by its id: the import's network, and what it can read.
+func importReachNotes(egress string) []*ApprovalNote {
 	if egress == "none" {
-		return "Runs in its own enclave, with no internet. In this version it can read your files, mail, calendar and history through sidecar, like your other enclaves, and asks before it writes or sends."
+		return []*ApprovalNote{
+			approvalNoteSaying(ApprovalNoteImportOffline, "Runs in its own enclave, with no internet."),
+			approvalNoteSaying(ApprovalNoteImportReadsAll, "In this version it can read your files, mail, calendar and history through sidecar, like your other enclaves, and asks before it writes or sends."),
+		}
 	}
-	return "Runs in its own enclave, with your network's internet, like your other enclaves. In this version it can read your repos and history through sidecar. It asks before it reads your mail, calendar, services or private files, and before it writes or sends."
+	return []*ApprovalNote{
+		approvalNoteSaying(ApprovalNoteImportOnline, "Runs in its own enclave, with your network's internet, like your other enclaves."),
+		approvalNoteSaying(ApprovalNoteImportReadsRepos, "In this version it can read your repos and history through sidecar. It asks before it reads your mail, calendar, services or private files, and before it writes or sends."),
+	}
 }

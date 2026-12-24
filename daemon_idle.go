@@ -26,13 +26,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Whether something keeps this Sidecar's daemon up: a component that serves, or its device standing as an indexer.
-func (self *Sidecar) Busy() bool {
-	if leg, ok := self.leg.(interface{ componentsActive() bool }); ok && leg.componentsActive() {
-		return true
+func init() {
+	sidecarIndexerBusy = func(sidecar *Sidecar) bool {
+		designations, _ := sidecar.IndexerDesignations()
+		return 0 < len(designations)
 	}
-	designations, _ := self.IndexerDesignations()
-	return 0 < len(designations)
 }
 
 // This device holds a Community network's store under its store designation, which goes only with the store's move
@@ -125,6 +123,21 @@ func (self *Sidecar) storeDesignationHolds(designations []SidecarIndexerDesignat
 	return false
 }
 
+// Whether the daemon ends once idle from now on, whatever started it: the host's word where the person's own choice
+// changes while it runs, as the desktop app's "Keep running in the background" does (cli's app_daemon_sign_in.go).
+func (self *Daemon) SetIdleExit(idleExit bool) {
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		changed := self.idleExit != idleExit
+		self.idleExit = idleExit
+		return changed
+	}()
+	if changed {
+		self.touchActivity()
+	}
+}
+
 // Whether the daemon exits now (§5.8): it was spawned by a ur, not run from its unit; IdleExitTimeout is set; no
 // session is open and none has made a request for that long; and nothing keeps it busy.
 func (self *Daemon) ShouldIdleExit() bool {
@@ -133,15 +146,15 @@ func (self *Daemon) ShouldIdleExit() bool {
 }
 
 // When the daemon will have been idle for IdleExitTimeout, and whether it may idle out at all: false for a unit-run
-// daemon, with no timeout, with a session open or during a cloud create.
+// daemon (or SetIdleExit's), with no timeout, with a session open or during a cloud create.
 func (self *Daemon) idleAt() (time.Time, bool) {
 	timeout := self.settings.Local.IdleExitTimeout
-	if !self.settings.AutoSpawned || timeout <= 0 {
+	if timeout <= 0 {
 		return time.Time{}, false
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if 0 < len(self.sessions) || 0 < self.cloudCreateCount {
+	if !self.idleExit || 0 < len(self.sessions) || 0 < self.cloudCreateCount {
 		return time.Time{}, false
 	}
 	return self.lastActivity.Add(timeout), true
@@ -156,8 +169,11 @@ func (self *Daemon) busy() bool {
 			return true
 		}
 	}
-	if self.socketsActive() || self.storageJobsActive() {
-		return true
-	}
-	return self.settings.Busy != nil && self.settings.Busy()
+	return self.ownBusy()
+}
+
+// The daemon's half of busy, which also keeps the keychain of every network it hosts open (§5.9): each Sidecar answers
+// for its own.
+func (self *Daemon) ownBusy() bool {
+	return self.socketsActive() || self.storageJobsActive() || self.settings.Busy != nil && self.settings.Busy()
 }

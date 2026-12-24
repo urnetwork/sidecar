@@ -20,12 +20,14 @@
 //	           (EgressPortAllowed), each as a literal by the device's own net.Dialer, connect's host dialer, the one its
 //	           resolvers' requests take (on Windows bound to the physical interface, so a device's own connections stay
 //	           off a tunnel it provides); no lookup of its own, so nothing rebinds it. The addresses are raced as RFC 8305
-//	           orders them, the first connection kept
+//	           orders them, the first connection kept. One caller's port is another's to decide: an outside git host's
+//	           (git_host_own.go), whose dial shares every row but that one
 //	hosts      a credential only to the hosts the caller lists, https on 443, no redirect followed: the rules of
 //	           ServiceEgressSession, which every call through this dialer passes (oauth_egress.go)
 //	sessions   each owns its resolver, which ends with the session or with the dialer's context; at most
 //	           DirectSessionMaxCount at once, a session past them waiting for one to close as its call may, then refused
-//	           (device_limit.go; DESIGN-THIRD-PASS §53.6)
+//	           (device_limit.go; DESIGN-THIRD-PASS §53.6). Model calls' are counted apart, DirectModelSessionMaxCount
+//	           (§53.7)
 //
 // js has no own-stack dial (ur.io's page Worker reaches the internet only through its connect client), so the js leg
 // builds oauth_egress_direct_js.go's stand-in instead, which refuses every session.
@@ -89,8 +91,9 @@ type ServiceEgressDirect struct {
 	clock      Clock
 	log        Logger
 
-	// the sessions open at once, DirectSessionMaxCount
-	sessions *DeviceLimit
+	// the sessions open at once, DirectSessionMaxCount, and the model calls', DirectModelSessionMaxCount
+	sessions      *DeviceLimit
+	modelSessions *DeviceLimit
 }
 
 var _ ServiceEgressDialer = (*ServiceEgressDirect)(nil)
@@ -104,7 +107,7 @@ func NewServiceEgressDirect(args *ServiceEgressDirectArgs) (*ServiceEgressDirect
 	if settings == nil {
 		settings = DefaultServiceEgressSettings()
 	}
-	if settings.DirectSessionMaxCount <= 0 || settings.DirectResolveTimeout <= 0 || settings.DirectDialTimeout <= 0 ||
+	if settings.DirectSessionMaxCount <= 0 || settings.DirectModelSessionMaxCount <= 0 || settings.DirectResolveTimeout <= 0 || settings.DirectDialTimeout <= 0 ||
 		settings.DirectDialFallbackDelay <= 0 {
 		return nil, errors.New("service egress direct: settings without a session bound, a lookup or dial bound, or a fallback delay")
 	}
@@ -148,6 +151,8 @@ func NewServiceEgressDirect(args *ServiceEgressDirectArgs) (*ServiceEgressDirect
 		log:              log,
 		sessions: NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d direct sessions open", settings.DirectSessionMaxCount),
 			MaxCount: settings.DirectSessionMaxCount, Ctx: ctx, Settings: fetchSettings.DeviceLimit, Clock: clock}),
+		modelSessions: NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d direct sessions of model calls open", settings.DirectModelSessionMaxCount),
+			MaxCount: settings.DirectModelSessionMaxCount, Ctx: ctx, Settings: fetchSettings.DeviceLimit, Clock: clock}),
 	}, nil
 }
 
@@ -238,7 +243,11 @@ func (self *ServiceEgressDirect) open(ctx context.Context, args *ServiceEgressDi
 	if args.Exit != "" || args.ClientId != nil {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "a direct session names no exit")
 	}
-	place, err := self.take(ctx)
+	sessions := self.sessions
+	if args.Model {
+		sessions = self.modelSessions
+	}
+	place, err := self.take(ctx, sessions)
 	if err != nil {
 		return nil, err
 	}
@@ -267,12 +276,13 @@ func (self *ServiceEgressDirect) open(ctx context.Context, args *ServiceEgressDi
 	return session, nil
 }
 
-// One of the dialer's session slots, waited for as the call ctx carries may, or a part of the lookup's and the dial's
-// timeouts where it carries none; refused as busy, or as unavailable once the dialer's context has ended.
-func (self *ServiceEgressDirect) take(ctx context.Context) (*DevicePlace, error) {
+// A place among sessions, the dialer's or its model calls', waited for as the call ctx carries may, or a part of the
+// lookup's and the dial's timeouts where it carries none; refused as busy, or as unavailable once the dialer's context
+// has ended.
+func (self *ServiceEgressDirect) take(ctx context.Context, sessions *DeviceLimit) (*DevicePlace, error) {
 	call, _ := deviceCallOf(ctx, &DeviceCallArgs{Timeout: self.settings.DirectResolveTimeout + self.settings.DirectDialTimeout,
 		Settings: self.fetchSettings.DeviceLimit, Clock: self.clock})
-	place, err := self.sessions.takeWindow(ctx, call)
+	place, err := sessions.takeWindow(ctx, call)
 	if err == nil {
 		return place, nil
 	}
@@ -437,8 +447,8 @@ func (self *serviceEgressDirectSession) resolve(ctx context.Context, host string
 	return self.check.CheckAll(addrs)
 }
 
-// A pinned connection: the port and every address checked, then the race within DirectDialTimeout. Refusals are
-// *SidecarEgressErrors: port_refused, address_refused, timeout, unreachable, egress_unavailable for an ended session.
+// A pinned connection: the port checked, then dialChecked. Refusals are *SidecarEgressErrors: port_refused and
+// dialChecked's.
 func (self *serviceEgressDirectSession) dialPinned(ctx context.Context, port uint16, addrs []netip.Addr) (net.Conn, error) {
 	if self.ended() {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the session has ended")
@@ -446,6 +456,24 @@ func (self *serviceEgressDirectSession) dialPinned(ctx context.Context, port uin
 	if !EgressPortAllowed(port, self.direct.fetchSettings) {
 		return nil, sidecarEgressRefusal(SidecarEgressCodePortRefused, nil, "a port the egress does not dial")
 	}
+	return self.dialChecked(ctx, port, addrs)
+}
+
+// See gitHostOwnSession: dialPinned without its port rule, for an outside git host at the port the person typed.
+func (self *serviceEgressDirectSession) dialGitHost(ctx context.Context, port uint16, addrs []netip.Addr) (net.Conn, error) {
+	if self.ended() {
+		return nil, sidecarServiceEgressError(sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the session has ended"))
+	}
+	connection, err := self.dialChecked(ctx, port, addrs)
+	if err != nil {
+		return nil, sidecarServiceEgressError(err)
+	}
+	return connection, nil
+}
+
+// A pinned connection on a port its caller has checked: every address checked, then the race within DirectDialTimeout.
+// Refusals are *SidecarEgressErrors: address_refused, timeout, unreachable, egress_unavailable for an ended session.
+func (self *serviceEgressDirectSession) dialChecked(ctx context.Context, port uint16, addrs []netip.Addr) (net.Conn, error) {
 	checked, err := self.check.CheckAll(addrs)
 	if err != nil {
 		return nil, err

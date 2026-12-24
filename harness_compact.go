@@ -345,7 +345,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		return "", ErrHarnessApprovalRefused
 	}
 	journal := func(entry *HarnessPiEntry) error {
-		return self.harness.journal.Journal(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry,
+		return self.appendNode(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry,
 			Tainted: trial != nil || self.run.Tainted(), Marks: marks})
 	}
 	if err := journal(request); err != nil {

@@ -461,6 +461,153 @@ func TestStorePruneKeepsWhatItCannotProveUnreached(t *testing.T) {
 	}
 }
 
+// Files past FileByteCount, which a mount's git takes: an upkeep packs, joins and prunes a store that holds them, whole
+// or as a delta, and a worktree that borrows it is refused them as it is refused its own.
+func TestStoreUpkeepTakesLargeFiles(t *testing.T) {
+	ctx := t.Context()
+	for _, packer := range gitStoreTestPackers(t) {
+		clock := &gitStoreTestClock{now: time.Now()}
+		settings := gitStoreTestSettings(clock)
+		settings.FileByteCount, settings.StoreLoosePackCount = 4*1024, 1
+		directory := filepath.Join(t.TempDir(), "store.git")
+		store := gitStoreTestOpen(t, directory, settings)
+		random := rand.New(rand.NewPCG(1, 2))
+		content := []byte{}
+		for len(content) < 64*1024 {
+			content = fmt.Appendf(content, "%x\n", random.Uint64())
+		}
+		write := func(kind string, input string) string {
+			t.Helper()
+			return strings.TrimSpace(gitStockInput(t, directory, input, "hash-object", "-w", "--stdin", "-t", kind))
+		}
+		blobs, commits := []string{}, []string{}
+		for at := range 3 {
+			blobs = append(blobs, write(evsGitBlobKind, fmt.Sprintf("version %d\n%s", at, content)))
+			tree := strings.TrimSpace(gitStockInput(t, directory, "100644 blob "+blobs[at]+"\tlarge.txt\n", "mktree"))
+			commit := "tree " + tree + "\n"
+			for _, parent := range commits[max(0, at-1):] {
+				commit += "parent " + parent + "\n"
+			}
+			commits = append(commits, write(evsGitCommitKind, commit+fmt.Sprintf("author a <a@example.com> %d +0000\ncommitter a <a@example.com> %d +0000\n\none\n", 1700000000+at, 1700000000+at)))
+			gitStock(t, directory, "update-ref", "refs/heads/main", commits[at])
+			if at == 1 {
+				// the two versions in one pack, one a delta of the other
+				gitStock(t, directory, "repack", "-a", "-d", "-q")
+			}
+		}
+		stray := write(evsGitBlobKind, "nothing reaches this\n"+string(content))
+		clock.now = clock.now.Add(settings.StorePruneAge + time.Hour)
+		for range 2 {
+			if _, err := store.upkeep(ctx, &gitStoreUpkeepArgs{packer: packer, prune: true, now: true}); err != nil {
+				t.Fatalf("with git's packer %v: %v", packer != nil, err)
+			}
+		}
+		if packs := store.packs.list(); len(packs) != 1 {
+			t.Fatalf("with git's packer %v: %d packs", packer != nil, len(packs))
+		}
+		held := gitStock(t, directory, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+		if strings.Contains(held, stray) {
+			t.Fatalf("with git's packer %v: what nothing reaches stands", packer != nil)
+		}
+		for _, blob := range blobs {
+			oid, err := evsGitOidDecodeHex([]byte(blob))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(held, blob) {
+				t.Fatalf("with git's packer %v: a large file is gone", packer != nil)
+			}
+			if _, _, err := store.read(ctx, oid); !errors.Is(err, ErrGitFileTooLarge) {
+				t.Fatalf("with git's packer %v: a borrower reads a file past its limit: %v", packer != nil, err)
+			}
+		}
+		gitStock(t, directory, "fsck", "--full", "--strict", "--no-dangling")
+	}
+}
+
+// A file past FileByteCount that a person's own git committed in a worktree goes to the store with the pushed commit
+// that names it, so the command that settles there does not fail.
+func TestStoreSettlesALargeFile(t *testing.T) {
+	ctx := t.Context()
+	settings := DefaultGitSettings()
+	settings.FileByteCount = 4 * 1024
+	directory, dir := filepath.Join(t.TempDir(), "store.git"), t.TempDir()
+	fileSystem, closeFileSystem, err := NewGitOsFileSystem(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFileSystem()
+	repository, err := InitGitRepository(ctx, &GitInitArgs{FileSystem: fileSystem, Settings: settings, Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repository.Close()
+	large := bytes.Repeat([]byte("a large file\n"), 1000)
+	oids := []EvsGitOid{}
+	tip, _, err := gitStoreTestCommit(func(kind string, content []byte) (EvsGitOid, error) {
+		if len(oids) == 0 {
+			content = large
+		}
+		oid, err := repository.objects.unlimited().WriteGitObject(kind, content)
+		oids = append(oids, oid)
+		return oid, err
+	}, nil, "a push", 1700000000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.refs.Set(GitRemotePrefix+"main", tip); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.borrowFrom(directory, dir, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store := gitStoreTestOpen(t, directory, settings)
+	for _, oid := range oids {
+		if held, err := store.has(oid); err != nil || !held || repository.objects.Local(oid) {
+			t.Fatalf("%s: in the store %v, in the worktree %v, %v", oid, held, repository.objects.Local(oid), err)
+		}
+	}
+	gitStock(t, directory, "fsck", "--full", "--strict", "--no-dangling")
+}
+
+// A prune takes what a stopped command left half written once it is past the prune's age by the host's own time, and
+// leaves a new one, which a command laying the store out may be about to name, whatever the settings' clock says.
+func TestStorePruneLeavesNewTemporaries(t *testing.T) {
+	ctx := t.Context()
+	clock := &gitStoreTestClock{now: time.Now()}
+	settings := gitStoreTestSettings(clock)
+	directory := filepath.Join(t.TempDir(), "store.git")
+	store := gitStoreTestOpen(t, directory, settings)
+	if _, _, err := gitStoreTestChain(ctx, store, NewId(), t.TempDir(), "kept", 1); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-settings.StorePruneAge - time.Hour)
+	stands := map[string]bool{}
+	for _, name := range []string{"ur/tmp-old", "ur/tmp-new", "objects/pack/tmp_old", "objects/pack/tmp_new", "objects/pack/pack-old.pack", "objects/pack/pack-new.pack"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte("half"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stands[name] = !strings.Contains(name, "old")
+		if !stands[name] {
+			if err := os.Chtimes(filepath.Join(directory, name), old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	clock.now = clock.now.Add(2 * settings.StorePruneAge)
+	if result, err := store.upkeep(ctx, &gitStoreUpkeepArgs{prune: true, now: true}); err != nil || !result.Pruned {
+		t.Fatalf("the prune: %+v, %v", result, err)
+	}
+	for name, want := range stands {
+		if _, err := os.Lstat(filepath.Join(directory, name)); (err == nil) != want {
+			t.Errorf("%s stands %v, want %v", name, err == nil, want)
+		}
+	}
+}
+
 // The store's lock lets writers share, and a remover waits for those that hold it while those that come after it wait
 // for it, so writers without end never keep a remover out.
 func TestStoreLockServesARemoverInTurn(t *testing.T) {

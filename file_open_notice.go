@@ -169,7 +169,7 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 					return err
 				}
 				node := &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry, Tainted: self.run.Tainted(), Marks: marks, fileEdit: notice}
-				if err := self.harness.journal.Journal(ctx, node); err != nil {
+				if err := self.appendNode(ctx, node); err != nil {
 					return err
 				}
 				tokens := self.entryTokens(entry)

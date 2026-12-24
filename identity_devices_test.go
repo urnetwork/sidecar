@@ -297,6 +297,12 @@ func TestDevicesListsThisMembersSidecars(t *testing.T) {
 	})
 	world.admit(burnerId, world.memberId, 13)
 	world.authority.edit(func() { world.authority.sidecars[burnerId].Ephemeral = true })
+	// each has the member's consent but the other live one, so what keeps the rest from answering approvals is their own
+	world.authority.edit(func() {
+		for _, sidecarId := range []Id{parkedId, revokedId, suspendedId, workerId, burnerId} {
+			world.authority.consents[[2]Id{sidecarId, world.memberId}] = true
+		}
+	})
 	// another member's device and a tagged agent this member sponsors are no devices of its
 	world.admit(NewId(), NewId(), 14)
 	agentId := NewId()
@@ -321,6 +327,9 @@ func TestDevicesListsThisMembersSidecars(t *testing.T) {
 		}
 		if device.ReadOnly != (device.SidecarId == workerId) || device.Ephemeral != (device.SidecarId == burnerId) {
 			t.Errorf("device %s flags: %+v", device.SidecarId, device)
+		}
+		if device.CanApprove != (device.SidecarId == world.selfId) {
+			t.Errorf("device %s answers approvals: %+v", device.SidecarId, device)
 		}
 	}
 

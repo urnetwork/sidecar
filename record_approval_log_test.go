@@ -149,6 +149,9 @@ func TestRecordApprovalsRoundTripInAPersonalNetwork(t *testing.T) {
 	if len(pending) != 1 || pending[0].Refused != nil || pending[0].Request == nil {
 		t.Fatalf("pending: %d", len(pending))
 	}
+	if !pending[0].RaisedAt.Equal(time.UnixMilli(world.clock.Now().UnixMilli())) {
+		t.Errorf("filed at %s, not %s", pending[0].RaisedAt, world.clock.Now())
+	}
 	shown := pending[0].Request
 	if shown.Action.Action.GetDnsValue() != "198.51.100.7" || shown.Request.GetSummary() != "set app.example A 192.0.2.10" {
 		t.Errorf("the approver is shown %q, with summary %q", shown.Action.Action.GetDnsValue(), shown.Request.GetSummary())

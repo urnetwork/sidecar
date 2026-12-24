@@ -40,7 +40,7 @@ Stage: v1 (Team, from M9)
 
 ### smtp-community-sealed-reports: Sealed report copies for Community networks
 Stage: Later
-- **Deferred:** Sealing a Community network's attributed reports to its network mail key, as §14.8 does for Pro and Team (§14.8, §14.16).
+- **Deferred:** Sealing a Community network's attributed reports to its network mail key, as §14.8 does for hosted networks (§14.8, §14.16).
 - **Why:** For a Community network, gkm holds none of its deliveries and api none of its log or rows (owner decision 816). So the intake can neither find the key nor check `holders_shrunk_at`.
 - **Launch instead:** A Community network's reports keep their fields only, and `GET /smtp/reports` returns no sealed copy.
 - **Lost:** A Community network cannot read the raw ARF headers or the aggregate XML of its reports.

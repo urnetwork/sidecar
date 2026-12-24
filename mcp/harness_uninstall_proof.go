@@ -103,9 +103,11 @@ func publishOwnedMetadata(state *os.Root, path string, content []byte) error {
 	if err != nil {
 		return err
 	}
+	harnessInstallStep(path)
 	if err := state.Link(temporary, path); err != nil {
 		return err
 	}
+	harnessInstallStep(path)
 	harnessSyncDirectory(state, harnessSealDirectoryName)
 	return nil
 }

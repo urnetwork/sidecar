@@ -70,6 +70,8 @@ type GitRepository struct {
 	userEmail string
 	// the remote's evs for this command's fetches and lazy blobs (GIT-M13-02), nil until Connect
 	evs *GitEvsArgs
+	// the outside host of a worktree whose remote is one (git_host_remote.go), nil until ConnectHost
+	host *GitHostRemoteArgs
 	// the judge and taint every fetch of this command shares, so one taint covers them all
 	fetchGate *gitFetchGate
 	// its place in the device's store for its repo (git_borrow.go), nil until Connect finds one

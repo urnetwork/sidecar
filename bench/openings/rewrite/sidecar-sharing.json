@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "sharing-4",
+      "skill": "sidecar-sharing",
+      "kind": "need",
+      "request": "Jonas left the company on Friday. Make sure he can't open anything of ours any more."
+    },
+    {
+      "id": "sharing-5",
+      "skill": "sidecar-sharing",
+      "kind": "near_miss",
+      "request": "Both pages have the same menu code in them. Pull it out into one shared file.",
+      "files": {
+        "about.html": "<!doctype html>\n<title>About</title>\n<nav><a href=\"index.html\">Home</a> <a href=\"about.html\">About</a> <a href=\"contact.html\">Contact</a></nav>\n<p>We make pens.</p>\n",
+        "contact.html": "<!doctype html>\n<title>Contact</title>\n<nav><a href=\"index.html\">Home</a> <a href=\"about.html\">About</a> <a href=\"contact.html\">Contact</a></nav>\n<p>Write to us.</p>\n"
+      }
+    },
+    {
+      "id": "sharing-6",
+      "skill": "sidecar-sharing",
+      "kind": "need",
+      "request": "Let my colleague Ines (ines@bluefern.example) read the docs folder. Only read, and only that folder.",
+      "files": {
+        "docs/prices.md": "# Prices\n\n| Pen | Price |\n|---|---|\n| Fine | 14 |\n| Broad | 16 |\n"
+      }
+    }
+  ]
+}

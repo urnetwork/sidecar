@@ -398,6 +398,61 @@ func TestTheWitnessStopHoldsNoRemoveOrRotation(t *testing.T) {
 	}
 }
 
+// A device that was given no key of its person's vault yet says so while another of their devices that held it stands.
+// Where no such device is left it says that instead, once a look half a minute after the first still finds none: the key
+// may be lost, and opening another device wouldn't help. It says neither where gkm is out of reach.
+func TestAVaultsMissingKeyIsNamedWhileAnotherDeviceThatHeldItStands(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(world *gkmFlowWorld)
+		reason string
+	}{
+		{name: "another device that held it stands", change: func(world *gkmFlowWorld) {}, reason: sidecar.RecordVaultWaitingKey},
+		{name: "gkm is out of reach", change: func(world *gkmFlowWorld) { world.store.setDown(true) }},
+		{name: "that device was removed", change: func(world *gkmFlowWorld) { world.revoke(world.a) }, reason: sidecar.RecordVaultWaitingKeyNoDevice},
+		{name: "no other device is known to have held it", change: func(world *gkmFlowWorld) { world.repo.Admins = nil }, reason: sidecar.RecordVaultWaitingKeyNoDevice},
+		{name: "gkm is out of reach and that device was removed", change: func(world *gkmFlowWorld) {
+			world.revoke(world.a)
+			world.store.setDown(true)
+		}},
+		{name: "another person's vault", change: func(world *gkmFlowWorld) { world.repo.OwnerMemberId = sidecar.NewId().Bytes() }},
+	} {
+		world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_VAULT)
+		world.repo.OwnerMemberId = world.memberId.Bytes()
+		world.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: world.a.id.Bytes(), Signer: world.a.id.Bytes(), At: world.a.row.GetAdmittedAt()}}
+		// no KeyPackage, so no other device can give it the key
+		phone := world.admitReader("phone", 0)
+		world.grant(true, phone)
+		for _, device := range world.devices {
+			world.repo.ConsentedSidecarIds = append(world.repo.ConsentedSidecarIds, device.id.Bytes())
+		}
+		c.change(world)
+		world.stateFor()
+		client := world.flows[phone].client
+		waited := time.Duration(0)
+		// the second answer comes with what the first kept of gkm's generations
+		for _, wait := range []time.Duration{0, 29 * time.Second, time.Second} {
+			world.clock.Advance(wait)
+			waited += wait
+			reason := c.reason
+			if reason == sidecar.RecordVaultWaitingKeyNoDevice && waited < 30*time.Second {
+				reason = sidecar.RecordVaultWaitingKey
+			}
+			_, current := client.CurrentRepoKey(world.ctx, world.repoId)
+			_, first := client.RepoKey(world.ctx, world.repoId, 1)
+			_, write := client.EnsureWritable(world.ctx, world.repoId)
+			for call, err := range map[string]error{"CurrentRepoKey": current, "RepoKey": first, "EnsureWritable": write} {
+				if err == nil || sidecar.RecordVaultWaitingReason(err) != reason {
+					t.Errorf("%s, %s after %s: %q for %v", c.name, call, waited, sidecar.RecordVaultWaitingReason(err), err)
+				}
+			}
+			if !errors.Is(current, sidecar.ErrGkmUnavailable) {
+				t.Errorf("%s: %v", c.name, current)
+			}
+		}
+	}
+}
+
 // §11.12's shred: ForgetRepo drops the repo's keys, GenRotates, pins and MLS state, and nothing of the repo answers
 // from the keychain after.
 func TestForgetRepoDropsEveryRecordAndTheGroupsState(t *testing.T) {

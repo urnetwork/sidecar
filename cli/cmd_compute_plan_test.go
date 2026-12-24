@@ -63,6 +63,41 @@ func TestUrComputePlanPricesAndExpiry(t *testing.T) {
 	}
 }
 
+// A plan is free only where it is Community. One the server gave no price for says so, and
+// Team's seats are the answer's.
+func TestUrComputePlanPriceAndSeatsAreTheAnswers(t *testing.T) {
+	stand := newTestUrComputeStand()
+	tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
+	tiers.Plans = []*sidecar.ComputePlan{
+		{Plan: "community", Name: "Community"},
+		{Plan: "network_pro", Name: "Pro"},
+		{Plan: "team", Name: "Team", MonthNanoUsd: 11_000_000_000, IncludedSeats: 4, SeatMonthNanoUsd: 7_000_000_000},
+	}
+	lines := func() []string {
+		cli, out := testUrComputeCli(t, stand)
+		if code := cli.main(t.Context(), []string{"ur", "compute", "plan"}); code != urExitOk {
+			t.Fatalf("plan: %d %s", code, out.stderr.String())
+		}
+		return strings.Split(strings.TrimRight(out.stdout.String(), "\n"), "\n")
+	}
+	has := func(line string, phrases ...string) {
+		t.Helper()
+		for _, phrase := range phrases {
+			if !strings.Contains(line, phrase) {
+				t.Errorf("missing %q in %q", phrase, line)
+			}
+		}
+	}
+	rows := lines()
+	has(rows[0], "Community", "Free")
+	has(rows[1], "Pro", "Price not available")
+	has(rows[2], "Team", "$11 a month", "4 seats, roles and a shared balance, $7 a month for each further seat")
+	tiers.Plans[2].IncludedSeats, tiers.Plans[2].SeatMonthNanoUsd = 0, 0
+	if row := lines()[2]; strings.Contains(strings.ToLower(row), "seat") {
+		t.Errorf("seats the answer lacks: %q", row)
+	}
+}
+
 // Even the old buy spelling honors a subscription's current store.
 func TestUrComputePlanPreservesMarket(t *testing.T) {
 	stand := newTestUrComputeStand()
@@ -79,7 +114,7 @@ func TestUrComputePlanPreservesMarket(t *testing.T) {
 	}
 }
 
-// Q-TIER-34. No reads for 10 GB. Show both prices before a 40 GB
+// Q-TIER-34. No reads for 10 GB. Show both prices, in dollars, before a 40 GB
 // copy and ask for compute once if the balance cannot reserve it.
 func TestUrComputeStorageEstimate(t *testing.T) {
 	stand := newTestUrComputeStand()
@@ -92,7 +127,7 @@ func TestUrComputeStorageEstimate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "insufficient_quota") {
 		t.Fatalf("large: %v", err)
 	}
-	if got := out.stdout.String(); got != "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store\n" {
+	if got := out.stdout.String(); got != "This adds about 40 GB: $1.97 set aside for retention, and $2.00 a month to store\n" {
 		t.Fatalf("estimate %q", got)
 	}
 	calls, _, params := stand.recorded()

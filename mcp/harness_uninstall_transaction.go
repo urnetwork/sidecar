@@ -4,7 +4,6 @@ package mcp
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -398,6 +397,7 @@ func (self *HarnessInstallPlan) resumeOwnedInstall(state, home *os.Root, seal *H
 		} else if err := home.MkdirAll(filepath.Dir(change.path), 0o700); err != nil {
 			return err
 		}
+		harnessInstallStep(change.path)
 		mode := change.newMode
 		if snapshot.info != nil {
 			mode = snapshot.info.Mode().Perm()
@@ -428,12 +428,12 @@ func (self *HarnessInstallPlan) resumeOwnedInstall(state, home *os.Root, seal *H
 			return err
 		}
 	}
-	encoded, err := json.MarshalIndent(self.Seal, "", "  ")
+	encoded, err := encodeHarnessSeal(self.Seal)
 	if err != nil {
 		return err
 	}
 	sealPath := filepath.Join(harnessSealDirectoryName, self.args.Harness+".json")
-	if err := harnessReplaceFile(state, sealPath, append(encoded, '\n'), 0o600); err != nil {
+	if err := harnessReplaceFile(state, sealPath, encoded, 0o600); err != nil {
 		return err
 	}
 	record.Installing = nil

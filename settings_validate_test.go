@@ -280,11 +280,14 @@ func TestEveryNumberMustBePositive(t *testing.T) {
 
 	want := []string{
 		"settings.KeychainSettings.AutoLockTimeout",
+		"settings.LocalSettings.AppGroupLookInterval",
 		"settings.LocalSettings.IdleExitTimeout",
 		"settings.LocalSettings.FirstPort",
 		"settings.Search.CacheByteCount",
 		"settings.Search.AllCacheByteCount",
 		"settings.Search.UnusedAllAge",
+		"settings.Evs.ReadShareByteCount",
+		"settings.Evs.ReadShareValueByteCount",
 		"settings.Evs.CacheByteCount",
 		"settings.Alarms.AdmissionCapTimeout",
 		"settings.Storage.CapByteCount",

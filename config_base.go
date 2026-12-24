@@ -160,6 +160,7 @@ func (self ConfigNoRowsSource) CheckHead(check *ConfigHeadCheck) (*ConfigHeadFac
 func (self *ConfigLog) baseFork(kept *configKeptEntry, format string, a ...any) error {
 	return self.stopAtFork(&ConfigForkError{
 		N: kept.n, RemoteChain: kept.chain, Entry: bytes.Clone(kept.entryBytes), Reason: "base: " + fmt.Sprintf(format, a...),
+		RefusedBase: true, BaseSignerId: kept.baseSignerId,
 	})
 }
 
@@ -206,6 +207,7 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	if _, err := bridge.VerifyBaseKeylessDigest(kept.entry, state.IdentityKey(signerId), rowsDigest[:], rowsByteCount, previousHeader); err != nil {
 		return nil, self.baseFork(kept, "%v", err)
 	}
+	kept.baseSignerId = &signerId
 	// a feature this release lacks holds the log here, and one the rows clear withholds the base (§16.6), before the
 	// head's compile, which a release lacking the feature cannot match
 	if indexed == nil {
@@ -222,7 +224,14 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	}
 
 	facts := &ConfigHeadFacts{}
-	if !self.rowsOnly {
+	if self.rowsOnly {
+		if indexed != nil {
+			rows = indexed.logRows
+		}
+		if err := self.checkBaseLogPart(state, header, rows); err != nil {
+			return nil, self.baseFork(kept, "%v", err)
+		}
+	} else {
 		from := uint64(1)
 		if state.base != nil {
 			from = state.base.header.GetFoldedThrough() + 1
@@ -248,6 +257,10 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 			return nil, err
 		}
 		if err != nil {
+			// the head's compile compares the rows whole; where the log's own part is what was forged, the stop says so
+			if partErr := configCheckLogPart(rows, compileRows); partErr != nil {
+				return nil, self.baseFork(kept, "%v", partErr)
+			}
 			return nil, self.baseFork(kept, "config head: %v", err)
 		}
 		if facts == nil {
@@ -278,6 +291,9 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	if err := self.reapplyTail(next, header.GetFoldedThrough(), kept.n, bits, true); err != nil {
 		return nil, self.baseFork(kept, "%v", err)
 	}
+	if err := configCheckBaseThreshold(state, next.state); err != nil {
+		return nil, self.baseFork(kept, "%v", err)
+	}
 	// the base's own shrinks, which this reader present at n-1 computes again and holds the base to (QD-746)
 	if err := configApplyBaseShrinks(state, next, header); err != nil {
 		return nil, self.baseFork(kept, "%v", err)
@@ -290,8 +306,18 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	if page, ok := rowsSource.(configPrefetchedRowsSource); ok {
 		private = page.private
 	}
-	self.retainBase(result, rows, private)
+	self.retainBase(result, rowsDigest, rows, private)
 	return result, nil
+}
+
+// Refuses, at a reader that opens no head, a base whose rows hold another log part than this log at the base's fold
+// (configCheckLogPart).
+func (self *ConfigLog) checkBaseLogPart(state *ConfigState, header *bridge.ProjectionHeader, rows []byte) error {
+	held, err := self.foldLogRows(state, header)
+	if err != nil {
+		return fmt.Errorf("the rows at folded_through %d: %w", header.GetFoldedThrough(), err)
+	}
+	return configCheckLogPart(rows, held)
 }
 
 // A base entry's Signed and its header, of the one type a base carries.
@@ -409,40 +435,69 @@ func checkConfigLogHead(source ConfigRowsSource, kept []*configKeptEntry, anchor
 // aclRowsKeptAt). The writer folds through this and every full reader checks its compile through it, so every reader
 // drops a row at the same base, and a rows-only reader or a new device takes the rows that already dropped it.
 func (self *ConfigLog) foldRows(state *ConfigState, header *bridge.ProjectionHeader) (*ConfigCompileRows, error) {
-	foldedThrough := header.GetFoldedThrough()
 	if state.base == nil {
 		return configGenesisCompileRows(state.genesis, state.genesisChain), nil
 	}
+	rows, folded, err := self.foldSource(state, header.GetFoldedThrough())
+	if err != nil {
+		return nil, err
+	}
 	var compileRows *ConfigCompileRows
-	if foldedThrough == state.base.header.GetFoldedThrough() {
-		rowsBytes, found := self.baseRows[[sha256.Size]byte(state.base.header.GetRowsSha256())]
-		if !found {
-			return nil, errors.New("the previous base's rows are not kept")
-		}
-		rows := &bridge.ProjectionRows{}
-		if err := proto.Unmarshal(rowsBytes, rows); err != nil {
-			return nil, err
-		}
-		var err error
+	if folded != nil {
+		compileRows = ConfigCompileRowsOf(folded)
+	} else {
 		if compileRows, err = configCompileRowsFromRows(rows); err != nil {
 			return nil, err
 		}
 		compileRows.recoveryBodies = state.base.recoveryBodies
-	} else {
-		chain, ok := state.chainAt(foldedThrough)
-		if !ok {
-			return nil, fmt.Errorf("A_%d is not kept", foldedThrough)
-		}
-		folded, err := state.StateAt(&bridge.AuthPin{Version: foldedThrough, Chain: chain[:]})
-		if err != nil {
-			return nil, err
-		}
-		compileRows = ConfigCompileRowsOf(folded)
 	}
-	retentionPoint := configRetentionPointAt(state.base, foldedThrough)
+	retentionPoint := configRetentionPointAt(state.base, header.GetFoldedThrough())
 	compileRows.Delegations = configKeptDelegationRows(compileRows.Delegations, retentionPoint)
 	compileRows.AclStatements = aclRowsKeptAt(compileRows.AclStatements, retentionPoint)
 	return compileRows, nil
+}
+
+// foldRows without the acl, which can be most of a base and which no reader that opens no head compares
+// (checkBaseLogPart).
+func (self *ConfigLog) foldLogRows(state *ConfigState, header *bridge.ProjectionHeader) (*ConfigCompileRows, error) {
+	if state.base == nil {
+		return configGenesisCompileRows(state.genesis, state.genesisChain), nil
+	}
+	rows, folded, err := self.foldSource(state, header.GetFoldedThrough())
+	if err != nil {
+		return nil, err
+	}
+	if folded != nil {
+		rows = folded.logRows()
+	}
+	compileRows := configCompileLogRows(rows)
+	compileRows.Delegations = configKeptDelegationRows(compileRows.Delegations, configRetentionPointAt(state.base, header.GetFoldedThrough()))
+	return compileRows, nil
+}
+
+// What a base after state's newest one folds through foldedThrough: that base's own rows where the fold did not move,
+// else this reader's state there. The other is nil.
+func (self *ConfigLog) foldSource(state *ConfigState, foldedThrough uint64) (*bridge.ProjectionRows, *ConfigState, error) {
+	if foldedThrough == state.base.header.GetFoldedThrough() {
+		rowsBytes, found := self.baseRows[[sha256.Size]byte(state.base.header.GetRowsSha256())]
+		if self.indexedReplay {
+			rowsBytes, found = self.indexedLogRows, self.indexedLogRows != nil
+		}
+		if !found {
+			return nil, nil, errors.New("the previous base's rows are not kept")
+		}
+		rows := &bridge.ProjectionRows{}
+		if err := proto.Unmarshal(rowsBytes, rows); err != nil {
+			return nil, nil, err
+		}
+		return rows, nil, nil
+	}
+	chain, ok := state.chainAt(foldedThrough)
+	if !ok {
+		return nil, nil, fmt.Errorf("A_%d is not kept", foldedThrough)
+	}
+	folded, err := state.StateAt(&bridge.AuthPin{Version: foldedThrough, Chain: chain[:]})
+	return nil, folded, err
 }
 
 // The state a base's rows give, before the tail re-applies and before the head's facts are held: its rows replace

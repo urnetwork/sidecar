@@ -30,6 +30,8 @@
 //	view      the component's viewer of the network's lists (Viewer, listeners_view.go) takes the bound host's reach
 //	          function and overlay, and this device's own list from the newest build, its entries before the gate; a
 //	          build that moves what this device's own view shows is told to every open view, as a file written is
+//	alone     ViewAlone opens that viewer with no host, for a browser's page, which has no ports and no overlay of its
+//	          own (listeners_view_alone.go); one of the two at a time
 //
 // Nothing of a dump reaches a log but counts (I-13). Safe for concurrent use.
 
@@ -185,6 +187,10 @@ type ListenersComponent struct {
 	// the component's own labels, opened as first needed
 	labels  *ListenersLabels
 	binding *listenersBinding
+	// the view with no host, in place of a binding (ViewAlone); nil for none
+	alone *listenersViewAlone
+	// such a view ended and nothing took its place, so what it showed is not current
+	aloneOver bool
 	// the newest acknowledgment read, nil before the first; closed once the first is
 	ack      *ListenersAck
 	ackReady chan struct{}
@@ -238,15 +244,15 @@ func NewListenersComponent(args *ListenersComponentArgs) (*ListenersComponent, e
 				if binding := component.currentBinding(); binding != nil {
 					return binding.host.Reach
 				}
+				if alone := component.currentAlone(); alone != nil {
+					return alone.reach
+				}
 				return nil
 			},
-			Overlay: func() bool {
-				binding := component.currentBinding()
-				return binding != nil && binding.host.Overlay != nil && binding.host.Overlay()
-			},
-			Own:  component.ownList,
-			Emit: args.Emit,
-			Ask:  args.Ask,
+			Overlay: component.overlayNow,
+			Own:     component.ownList,
+			Emit:    args.Emit,
+			Ask:     args.Ask,
 			DumpOwn: func(ctx context.Context) error {
 				_, err := component.DumpNow(ctx)
 				return err
@@ -359,8 +365,8 @@ func (self *ListenersComponent) currentBinding() *listenersBinding {
 }
 
 // Binds host (the file's bind row) and starts listing; the returned function unbinds it, ending the poll, the publisher
-// and the watch. ErrListenersBound while another host is bound. A refused host is left as it came: nothing of it was
-// started, and its Discoverer is its caller's to close.
+// and the watch. ErrListenersBound while another host is bound, or a view stands alone. A refused host is left as it
+// came: nothing of it was started, and its Discoverer is its caller's to close.
 func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 	if host == nil {
 		return nil, fmt.Errorf("%w: no host", errInvalidSettings)
@@ -397,7 +403,7 @@ func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 		switch {
 		case self.closed:
 			return fmt.Errorf("%w: %s: %w", ErrComputeComponentUnavailable, listenersComponentName, ErrSidecarClosed)
-		case self.binding != nil:
+		case self.binding != nil, self.alone != nil:
 			return ErrListenersBound
 		}
 		if host.Discoverer != nil {
@@ -437,7 +443,7 @@ func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 			supportLog: SupportLogOrNone(self.args.SupportLog),
 		})
 		go self.watch(binding)
-		self.binding = binding
+		self.binding, self.aloneOver = binding, false
 		return nil
 	}()
 	if err != nil {
@@ -471,18 +477,22 @@ func (self *ListenersComponent) unbindOnce(binding *listenersBinding) {
 	<-binding.watchDone
 }
 
-// Unbinds the host, ends the viewer's lease and refuses every later Bind and view: the Sidecar's close.
+// Unbinds the host, ends the viewer's lease and refuses every later Bind and view: the Sidecar's close. Where the view
+// stood alone, its open views are told, and read that it is over.
 func (self *ListenersComponent) Close() {
-	binding := func() *listenersBinding {
+	binding, alone := func() (*listenersBinding, *listenersViewAlone) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closed = true
-		return self.binding
+		return self.binding, self.alone
 	}()
 	if binding != nil {
 		self.unbind(binding)
 	}
 	if self.viewer != nil {
+		if alone != nil {
+			self.endAlone(alone)
+		}
 		self.viewer.close()
 	}
 }

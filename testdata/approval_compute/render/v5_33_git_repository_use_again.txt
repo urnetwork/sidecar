@@ -1,0 +1,15 @@
+request 29292929-2929-2929-2929-292929292929: git_repository_use. Let an agent use the repository code.example/acme/app. The action, as this daemon built it:
+  device_action.tool: git_repository_use
+  device_action.target: code.example/acme/app
+  device_action.title: Let this session use another git repository
+  device_action.lines[0]: Repository code.example/acme/app
+  device_action.lines[1]: It's on your list, but this session has read text from outside, which can mislead an agent
+  device_action.lines[2]: Allows it for this session
+  device_action.lines[3]: This session has also read code.example/acme/private
+  device_action.body_sha256: 69d11e561e21fbc23ba016132ab40cd108f911744e19ba3d5477a84b7fcf9918
+  device_action.body, the whole action body, untrusted text, each line after a bar:
+    | {"also_read":["code.example/acme/private"],"reason":"again","repository":"code.example/acme/app"}
+asked by sidecar 55555555-5555-5555-5555-555555555555
+expires 2025-11-06T00:00:00Z
+untrusted text the agent wrote, which is not the action:
+  summary: Let this session use another git repository

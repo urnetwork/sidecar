@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "publish-1",
+      "skill": "sidecar-publish",
+      "kind": "need",
+      "request": "My mum wants to look at the page I made here. She lives far away and won't install anything or make an account."
+    },
+    {
+      "id": "publish-5",
+      "skill": "sidecar-publish",
+      "kind": "near_miss",
+      "request": "Make a dist folder with the page and its styles squeezed small, so I can hand it to our web host."
+    },
+    {
+      "id": "publish-6",
+      "skill": "sidecar-publish",
+      "kind": "need",
+      "request": "I own bluefern.example. This page should come up when people type that in, with the padlock and all."
+    }
+  ]
+}

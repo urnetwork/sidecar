@@ -163,7 +163,12 @@ func runUrPackChange(ctx context.Context, cli *urCli, options docopt.Opts) error
 			return printUrProgramJson(cli, rows)
 		}
 		for _, row := range rows {
-			cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s  %s/hour", row.Skill.Category, row.Skill.Name, row.Skill.Summary, urProgramBudgetUsd(row.PricePerHour))))
+			text := fmt.Sprintf("%s  %s  %s", row.Skill.Category, row.Skill.Name, row.Skill.Summary)
+			// no price while nobody provides an enclave to get it in
+			if row.PricePerHour != 0 {
+				text += "  " + urProgramBudgetUsd(row.PricePerHour) + "/hour"
+			}
+			cli.printf("%s\n", sidecar.HarnessSanitizeLine(text))
 		}
 		return nil
 	}

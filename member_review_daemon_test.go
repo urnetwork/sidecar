@@ -169,7 +169,7 @@ func TestMemberReviewDaemonPendingApprovals(t *testing.T) {
 	}
 	testHostAsDaemon(t, core)
 	device := net.device("pending approval applicant", net.ownerMemberId)
-	scope, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId)
+	scope, err := core.captureDaemonMemberTeamScope(t.Context(), net.ownerMemberId)
 	if err != nil {
 		t.Fatalf("the daemon's own follower gave no member scope: %v", err)
 	}
@@ -472,7 +472,7 @@ func (self testNoMemberReplica) Close() {}
 func TestMemberTeamScopeRefusesAnotherReplicaForNone(t *testing.T) {
 	core, replica, net, _ := newTestMemberTeamScope(t)
 	testHostAsDaemon(t, core)
-	scope, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId)
+	scope, err := core.captureDaemonMemberTeamScope(t.Context(), net.ownerMemberId)
 	if err != nil || !scope.Current() {
 		t.Fatalf("the daemon's own follower gave no member scope: %v", err)
 	}
@@ -490,7 +490,7 @@ func TestMemberTeamScopeRefusesAnotherReplicaForNone(t *testing.T) {
 		if _, err := core.connectionStatusOwner(); !errors.Is(err, ErrConnectionRefused) {
 			t.Errorf("%s has an owner: %v", name, err)
 		}
-		if captured, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); captured != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		if captured, err := core.captureDaemonMemberTeamScope(t.Context(), net.ownerMemberId); captured != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 			t.Errorf("%s gave a scope: %v", name, err)
 		}
 	}

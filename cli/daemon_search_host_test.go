@@ -17,6 +17,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
+	"github.com/urnetwork/sidecar/storageengines"
 )
 
 // The engine world a hosted daemon's test creates repos in, its exchange catching the gate up to api's tip before it
@@ -32,12 +33,12 @@ func testUrHostedEnginesSettings() *enginenet.EnginesSettings {
 }
 
 // A daemon's settings for a world whose engines stand in for the hosted store: the storage component ur daemon
-// composes (runUrDaemon's urStorageEngines), which asks api for the network's limits at each generation as a daemon
+// composes (runUrDaemon's storageengines), which asks api for the network's limits at each generation as a daemon
 // does, so the device knows its tier. Use it with testUrHostedTier. A device that has no answer yet does not know
 // whether its store is hosted, and holds its history's bodies until it knows (D-CTXH-13; session_cap.go's
 // sessionStoreSelection), so without it a second device reads every history entry withheld.
 func testUrHostedDaemonSettings(settings *sidecar.SidecarSettings) *sidecar.SidecarSettings {
-	settings.Connect.StorageEngines = urStorageEngines
+	settings.Connect.StorageEngines = storageengines.New(settings.Storage)
 	return settings
 }
 

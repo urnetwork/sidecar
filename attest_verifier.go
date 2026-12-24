@@ -558,7 +558,12 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 		ProviderModelId: binding.providerModelId,
 	}
 	if self.custody != nil {
-		if proof := self.custody(pass, policy); proof.valid(pass, policy, now) {
+		if proof := self.custody(pass, policy); proof != nil {
+			if !proof.valid(pass, policy, now) {
+				// never an anonymous holder's: it may say where the machine is
+				refusal.add(AttestTeeCheckCustody, errors.New(proof.unread()))
+				return nil, refusal
+			}
 			pass.custody = proof
 			pass.Result.Holder = inferTeeCustodian
 			pass.Result.Custodian = proof.name + ", " + proof.place

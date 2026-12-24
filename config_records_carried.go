@@ -259,3 +259,16 @@ func (self *Sidecar) CarriedConfigRecords(ctx context.Context) ([]*ConfigCarried
 	}
 	return authority.client.CarriedRecords(ctx)
 }
+
+// Runs save, one of this Sidecar's saves into the network's config head, and answers with its error the records it left
+// out of that head (config_records_in_force.go), empty for none, for the person who saved: a record left out by another
+// save that landed meanwhile is among them.
+func (self *Sidecar) ConfigSaveLeftOut(save func() error) ([]*ConfigLeftOutRecord, error) {
+	authority, ok := self.authority().(*ConfigAuthority)
+	if !ok {
+		return nil, save()
+	}
+	inForce := authority.client.State().Base().GetConfigVersion()
+	err := save()
+	return authority.client.recordsLeftOut(inForce), err
+}

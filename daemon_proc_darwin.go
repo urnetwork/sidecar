@@ -13,6 +13,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// A process whose parent exits is given another.
+const processKeepsExitedParent = false
+
 // The process of pid, from the kernel.
 func systemProcess(pid int) (*ProcessInfo, error) {
 	kinfo, err := unix.SysctlKinfoProc("kern.proc.pid", pid)

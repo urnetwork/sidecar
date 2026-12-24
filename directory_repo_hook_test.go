@@ -133,6 +133,10 @@ func TestSidecarAnnounceCreatedRepoOutsideATeam(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the person's name for a repository is their own note (owner decision 1176): a team that comes later doesn't get it
+	if client.repoDisplayName != nil {
+		t.Error("the directory client is given names for the repos that stand before a directory")
+	}
 	personal := newTestConfigNet(t)
 	client.Bind(nil, func() DirectoryAuthView { return NewDirectoryAuthView(personal.log.State()) })
 	check("no directory")

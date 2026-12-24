@@ -100,6 +100,77 @@ func TestComputeTiersSellerReservesAndAverageGrant(t *testing.T) {
 	}
 }
 
+// The network plans' prices are the server's, asked for each answer: a price that changes
+// shows at once, and one the server has none of is left out, its plan still listed (§48.4).
+func TestComputeTiersNetworkPlansAtTheServersPrices(t *testing.T) {
+	previous := computeNetworkPlans
+	t.Cleanup(func() { computeNetworkPlans = previous })
+	computeNetworkPlans = nil
+	settings := &ComputeNetworkPlanSettings{
+		ProMonthNanoUsd: 6_000_000_000, ProYearNanoUsd: 48_500_000_000,
+		TeamMonthNanoUsd: 11_000_000_000, TeamIncludedSeats: 4, TeamSeatMonthNanoUsd: 7_000_000_000,
+	}
+	RegisterComputeNetworkPlans(func() *ComputeNetworkPlanSettings { return settings })
+	plans := func() map[string]string {
+		public, err := ComputePublicTiersOf(nil, context.Background(), &model.ComputePriceList{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := &struct {
+			Plans []json.RawMessage `json:"plans"`
+		}{}
+		if err := json.Unmarshal(data, answer); err != nil || len(answer.Plans) != 6 {
+			t.Fatalf("plans %s, %v", data, err)
+		}
+		return map[string]string{"community": string(answer.Plans[0]), "network_pro": string(answer.Plans[1]), "team": string(answer.Plans[5])}
+	}
+	check := func(expected map[string]string) {
+		t.Helper()
+		actual := plans()
+		for plan, row := range expected {
+			if actual[plan] != row {
+				t.Errorf("%s:\n got %s\nwant %s", plan, actual[plan], row)
+			}
+		}
+	}
+	check(map[string]string{
+		"community":   `{"plan":"community","name":"Community","month_nano_usd":0}`,
+		"network_pro": `{"plan":"network_pro","name":"Pro","month_nano_usd":6000000000,"year_nano_usd":48500000000}`,
+		"team":        `{"plan":"team","name":"Team","month_nano_usd":11000000000,"included_seats":4,"seat_month_nano_usd":7000000000}`,
+	})
+	settings = &ComputeNetworkPlanSettings{TeamMonthNanoUsd: 12_000_000_000}
+	check(map[string]string{
+		"network_pro": `{"plan":"network_pro","name":"Pro"}`,
+		"team":        `{"plan":"team","name":"Team","month_nano_usd":12000000000}`,
+	})
+	// no source and no answer of it are no price, never the decided ones
+	settings = nil
+	check(map[string]string{"network_pro": `{"plan":"network_pro","name":"Pro"}`, "team": `{"plan":"team","name":"Team"}`})
+	computeNetworkPlans = nil
+	check(map[string]string{"network_pro": `{"plan":"network_pro","name":"Pro"}`, "team": `{"plan":"team","name":"Team"}`})
+}
+
+func TestComputeNetworkPlansTakeOneSource(t *testing.T) {
+	previous := computeNetworkPlans
+	t.Cleanup(func() { computeNetworkPlans = previous })
+	refused := func(plans ComputeNetworkPlans) (refused bool) {
+		defer func() { refused = recover() != nil }()
+		RegisterComputeNetworkPlans(plans)
+		return
+	}
+	computeNetworkPlans = nil
+	if !refused(nil) {
+		t.Error("took no source")
+	}
+	if refused(DefaultComputeNetworkPlanSettings) || !refused(DefaultComputeNetworkPlanSettings) {
+		t.Error("did not take exactly one source")
+	}
+}
+
 // Send request takes a member's own device and the member signed in on ur.io, and nobody a credential alone names.
 func TestComputeRequestCallers(t *testing.T) {
 	var route *ComputeApiRoute

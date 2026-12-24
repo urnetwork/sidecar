@@ -58,6 +58,11 @@ func (self *Sidecar) ProgramPacks() (*ProgramSettings, error) {
 	return &settings, nil
 }
 
+// See programImportNoProvider.
+func (self *programImportOwner) noEnclaveProvider() bool {
+	return self.member.NoEnclaveProvider()
+}
+
 // Recheck the exact enrollment on entry and before releasing any result.
 // The daemon may be closing a previous network on the same process.
 func (self *programImportOwner) readable(ctx context.Context) error {

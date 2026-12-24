@@ -58,6 +58,41 @@ func testDaemonTeamReadParams(core *Sidecar, memberId Id) map[string]any {
 	}
 }
 
+// A lock held at that instant is no answer about the member, so an app that has one yes or no to give asks again, as it
+// does over a core of its own; another member's refusal is an answer.
+func TestDaemonTeamReadSaysBusyForAHeldLock(t *testing.T) {
+	core, net, scope := newTestDaemonTeamReadScope(t, SidecarStateOnline)
+	reads := func(memberId Id) map[string]error {
+		errs := map[string]error{}
+		for _, method := range []*DaemonMethod{DaemonTeamReadScopeMethod(), DaemonTeamReadRolesMethod(), DaemonTeamReadWaitMethod()} {
+			params := testDaemonTeamReadParams(core, memberId)
+			if method.Name != DaemonMethodTeamReadScope {
+				params["chain"] = hex.EncodeToString(scope.state.Pin().GetChain())
+			}
+			_, errs[method.Name] = method.Handler(t.Context(), testDaemonTeamReadCall(t, core, params))
+		}
+		return errs
+	}
+	for name, err := range reads(net.ownerMemberId) {
+		if err != nil {
+			t.Fatalf("%s with no lock held: %v", name, err)
+		}
+	}
+	core.memberReplicaLock.Lock()
+	busy := reads(net.ownerMemberId)
+	core.memberReplicaLock.Unlock()
+	for name, err := range busy {
+		if !errors.Is(err, ErrMemberTeamScopeBusy) {
+			t.Errorf("%s with a lock held: %v", name, err)
+		}
+	}
+	for name, err := range reads(NewId()) {
+		if !errors.Is(err, ErrMemberTeamScopeRefused) || errors.Is(err, ErrMemberTeamScopeBusy) {
+			t.Errorf("%s for another member: %v", name, err)
+		}
+	}
+}
+
 // The daemon's team read answers the selected enrollment's own member with its signed role and the verified pin's chain,
 // unconfirmed, and a new head answers a new chain.
 func TestDaemonTeamReadScopeAnswersTheSignedRoleAndPin(t *testing.T) {

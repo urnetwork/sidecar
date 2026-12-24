@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -116,6 +117,9 @@ func TestEnclaveImageCloudRecipeSelectsTheDistribution(t *testing.T) {
 			t.Errorf("build.sh needs %q", field)
 		}
 	}
+	if runtime.GOOS == "js" {
+		t.Skip("a Worker starts no process: the native legs run the recipe for its refusals")
+	}
 	for _, arguments := range [][]string{
 		{"/nonexistent/input", "/nonexistent/output", "1", "fedora"},
 		{"/nonexistent/input", "/nonexistent/output", "1", "ubuntu", "extra"},
@@ -149,6 +153,9 @@ func testMeasuredCloudUnit(t *testing.T, recipe, cloud string) []byte {
 
 // The default image still uses the original broker unit verbatim.
 func TestEnclaveImageBootUnit(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("a Worker starts no process: the native legs run the recipe's script")
+	}
 	recipe := filepath.Join("enclave", "image")
 	broker, err := os.ReadFile(filepath.Join(recipe, "ur-enclave-boot.service"))
 	if err != nil {

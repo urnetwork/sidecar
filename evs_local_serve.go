@@ -91,6 +91,10 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	if err != nil {
 		return refuseDaemonGit(session.Stream, "ur: "+err.Error())
 	}
+	// asked of a mount that stands too: one of a mailbox made before the refusal holds no file, and must take none
+	if err := self.Repo(repoId).checkMailboxGit(); errors.Is(err, ErrEvsMailboxGit) {
+		return refuseDaemonGit(session.Stream, "ur: "+err.Error())
+	}
 	mount, ok := mounts.Get(repoId)
 	if !ok {
 		// the first use: an implicit mount with no directory and no listener, replayed before it serves

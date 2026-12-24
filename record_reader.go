@@ -478,6 +478,8 @@ type recordReadLog struct {
 	// use a sink, always under syncLock and cleared before unlock.
 	syncLock sync.Mutex
 	payloads *recordPayloadSink
+	// The signatures of the stream being read, checked ahead, under syncLock as payloads is.
+	signatures *recordSignatures
 
 	// the reader's stateLock guards the rest
 	// With an index, pins holds only the local head used by program views.
@@ -700,12 +702,24 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 	slices.SortFunc(heads, func(a *RecordStreamHead, b *RecordStreamHead) int { return a.SidecarId.Cmp(b.SidecarId) })
 	hookKey := recordChainIdText(logId)
 	complete := true
-	func() {
+	// What the last sync found stands while this one runs, since every stream still holds all that sync read, and falls
+	// where this one fails. A private generation is whole only once it is published. What a view reads changes only
+	// where this sync changes it (the file header's search row).
+	published := false
+	notWhole := func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		// what a view reads changes only where this sync changes it (the file header's search row)
 		log.complete = false
-	}()
+	}
+	if payloads != nil {
+		notWhole()
+	} else {
+		defer func() {
+			if !published {
+				notWhole()
+			}
+		}()
+	}
 	testHookBarrier("record.sync.before", hookKey)
 	for _, head := range heads {
 		readVersion := func() uint64 {
@@ -727,6 +741,7 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 			func() {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
+				log.complete = false
 				log.searchChangedWithLock()
 			}()
 			streamId := head.SidecarId
@@ -771,6 +786,11 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 				return staged.walk(ctx, visit)
 			}
 			defer CloseRecordStreamVersions(versions)
+			log.signatures = newRecordSignatures(auth, self.settings.SignatureCheckCount, versions, readVersion)
+			defer func() {
+				log.signatures.close()
+				log.signatures = nil
+			}()
 			for _, version := range versions {
 				ahead, err := visit(version, nil)
 				if err != nil || ahead {
@@ -842,6 +862,7 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 			ordinary = self.ordinarySync
 		}
 		log.complete = complete && (!log.payloadReserved || len(self.syncHooks) == 0)
+		published = true
 		hooks = slices.Clone(self.syncHooks)
 	}); err != nil {
 		return err
@@ -923,8 +944,8 @@ func recordLockContext(ctx context.Context, lock *sync.Mutex) error {
 	}
 }
 
-// The log's streams as read, by stream id, each push a copy, and whether the last sync read every stream to its
-// head: false while a push waits on a pin this state has not reached, or a stream wound back.
+// The log's streams as read, by stream id, each push a copy, and whether the last sync that ended read every stream to
+// its head: false while a push waits on a pin this state has not reached, a stream wound back, or that sync failed.
 func (self *RecordReader) Streams(logId Id) ([]*RecordReadStream, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1176,7 +1197,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			verified, chainId, err = self.verifyMerged(auth, log, streamId, fields, version)
 		} else {
 			arrival := &RecordEntryArrival{StreamSidecarId: streamId, PushPin: version.AuthPin, UnretainedAtHead: self.unretainedAtHead}
-			verified, err = VerifyRecordEntry(auth, log.logId, fields.signed, arrival)
+			verified, err = verifyRecordEntry(auth, log.logId, fields.signed, arrival, log.signatures.of(streamEntry))
 			if errors.Is(err, ErrRecordAuthAhead) {
 				return true, nil
 			}
@@ -1730,7 +1751,7 @@ func verifyRecordMergedEntry(auth RecordAuthView, logId Id, signedBytes []byte, 
 	if len(key) == 0 {
 		return nil, Id{}, fmt.Errorf("%w: no identity key for its writer", ErrRecordEntryRefused)
 	}
-	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key); err != nil {
+	if err := verifyRecordSignature(signed, key); err != nil {
 		return nil, Id{}, fmt.Errorf("%w: its signature: %v", ErrRecordEntryRefused, err)
 	}
 	return &RecordVerifiedHeader{Header: header, Signed: signed, SignedBytes: bytes.Clone(signedBytes)}, entryLogId, nil

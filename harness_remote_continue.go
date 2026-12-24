@@ -317,23 +317,29 @@ func (self *harnessContinueLink) sendConfirmed(ctx context.Context, plan Session
 		return nil, err
 	}
 	defer lease.Close()
-	lease.host.lock.Lock()
-	defer lease.host.lock.Unlock()
-	session, err := lease.currentWithLock(ctx)
-	if err != nil || !session.enclaveEntry || session.runList || session.runLaunch || !harnessSponsorPerson(session.codec.link) {
+	isCurrent := false
+	var reply *HarnessRpcResponse
+	err = lease.ask(ctx, lease.startTimeout(), func(ctx context.Context, session *HarnessRemoteSession) (err error) {
+		isCurrent = true
+		if !session.enclaveEntry || session.runList || session.runLaunch || !harnessSponsorPerson(session.codec.link) {
+			return ErrSessionContinueEnclave
+		}
+		pin := session.codec.link.(*sshDeviceLink).grant.enclave
+		if pin == nil || pin.id != target.EnclaveId || pin.device != target.SidecarId || pin.incarnation != target.Incarnation {
+			return ErrSessionContinueEnclave
+		}
+		if fresh, err := self.LocalTarget(ctx, target.Name); err != nil || fresh != target {
+			return ErrSessionContinueEnclave
+		}
+		if currentCall != nil && !currentCall() {
+			return ErrSessionEnclaveConfirm
+		}
+		reply, err = session.call(ctx, cmd, HarnessRpcContinue)
+		return err
+	})
+	if !isCurrent {
 		return nil, ErrSessionContinueEnclave
 	}
-	pin := session.codec.link.(*sshDeviceLink).grant.enclave
-	if pin == nil || pin.id != target.EnclaveId || pin.device != target.SidecarId || pin.incarnation != target.Incarnation {
-		return nil, ErrSessionContinueEnclave
-	}
-	if fresh, err := self.LocalTarget(ctx, target.Name); err != nil || fresh != target {
-		return nil, ErrSessionContinueEnclave
-	}
-	if currentCall != nil && !currentCall() {
-		return nil, ErrSessionEnclaveConfirm
-	}
-	reply, err := session.call(ctx, cmd, HarnessRpcContinue)
 	if err != nil {
 		return nil, err
 	}

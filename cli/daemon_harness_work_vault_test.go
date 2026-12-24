@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"io"
 	"strings"
 	"testing"
 
@@ -204,18 +203,6 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 		t.Fatalf("the independent reader saw %d pre-restart model calls, want 2", len(before.Calls))
 	}
 
-	store, name, err := sidecar.HarnessVaultTestOpenRunFile(writer, runId)
-	if err != nil {
-		t.Fatal(err)
-	}
-	marker, err := store.Open(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved, err := io.ReadAll(marker)
-	if err := errors.Join(err, marker.Close()); err != nil {
-		t.Fatal(err)
-	}
 	settleWorkUpdates()
 	if err := world.instance.Restart(); err != nil {
 		t.Fatal(err)
@@ -226,30 +213,7 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 	}
 	world.standing(restarted, world.networks[0])
 	writerRecord = prepareWriter(restarted)
-	store, name, err = sidecar.HarnessVaultTestOpenRunFile(restarted, runId)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current, err := store.Open(name); !errors.Is(err, sidecar.ErrSidecarStoreAbsent) {
-		if current != nil {
-			current.Close()
-		}
-		t.Fatalf("the clean fixture restart did not remove its open-run marker: %v", err)
-	}
-	// Preserve the original open-run entry to model an unclean shutdown over
-	// the persisted state. The harness and writer themselves restarted above.
-	output, err := store.Create(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := output.Write(saved); err != nil {
-		output.Close()
-		t.Fatal(err)
-	}
-	if err := errors.Join(output.Commit(), output.Close()); err != nil {
-		t.Fatal(err)
-	}
-
+	// an ordinary stop closes no run: the registry names it still, and nothing here puts it back
 	harness, err = restarted.Harness()
 	if err != nil {
 		t.Fatal(err)

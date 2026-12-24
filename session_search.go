@@ -812,3 +812,10 @@ func sessionSearchGatewayBlocks(blocks []any) ([]string, bool) {
 	}
 	return segments, incomplete
 }
+
+// Checks that the current network and identity still own this record.
+func (self *Sidecar) sessionSearchDeviceMatches(network *Id, device Id) bool {
+	current := self.knownNetworkId()
+	identity := self.Identity()
+	return network != nil && current != nil && *current == *network && identity != nil && identity.SidecarId == device
+}

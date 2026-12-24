@@ -4,8 +4,8 @@
 // commit's tree, parents, committer's time and generation in one sorted file, so a history walk opens it once instead
 // of an object a commit. Stock git reads the same file through a worktree's alternates.
 //
-//	written  by the store's upkeep, whole, where a pack is newer than it: every commit the store's refs reach, so a
-//	         commit's parents are always in it. A history with a commit missing, or one whose time git's 34 bits do not
+//	written  by the store's upkeep, whole, where there is none that reads or packs newer than it hold enough
+//	         (StoreGraphCommitCount): every commit the store's refs reach, so a commit's parents are always in it. A history with a commit missing, or one whose time git's 34 bits do not
 //	         hold, gets none. A prune that takes anything removes it first (dropCommitGraph)
 //	trust    it orders walks and proves nothing: it holds no hash git checks, so what a worktree may read is never told
 //	         from it (git_admission.go), and a commit it names is read, checked and admitted like any other before
@@ -419,26 +419,31 @@ func gitWriteCommitGraph(out io.Writer, nodes []*gitGraphNode) error {
 	return err
 }
 
-// Writes the store's commit-graph where a pack is newer than it, the packing lock held, which a prune takes too.
+// Writes the store's commit-graph where it is due (see the file header), the packing lock held, which a prune takes too.
 func (self *GitStore) writeCommitGraph(ctx context.Context) error {
 	if _, err := self.refresh(); err != nil {
 		return err
 	}
-	newest := time.Time{}
+	graph, err := openGitCommitGraph(self.fileSystem)
+	if err != nil {
+		return err
+	}
+	graphModTime, commitCount := time.Time{}, int64(0)
+	if graph != nil {
+		graphModTime, commitCount = graph.modTime, int64(graph.fanout[255])
+		graph.Close()
+	}
+	newCount := int64(0)
 	for _, pack := range self.packs.list() {
 		modTime, err := self.packModTime(pack)
 		if err != nil {
 			return err
 		}
-		if newest.Before(modTime) {
-			newest = modTime
+		if graphModTime.Before(modTime) {
+			newCount += int64(pack.count)
 		}
 	}
-	info, err := self.fileSystem.Lstat(gitCommitGraphName)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if newest.IsZero() || err == nil && !info.ModTime().Before(newest) {
+	if newCount == 0 || newCount*self.settings.StoreGraphCommitCount < commitCount {
 		return nil
 	}
 	refs, err := self.refs.List(gitRefsPrefix)
@@ -491,32 +496,22 @@ func (self *GitStore) graphCommit(oid EvsGitOid) (*gitGraphCommit, error) {
 	return commit, err
 }
 
-// A commit's parents and committer's time for a history walk, 0 for a time that does not read: from the store's
-// commit-graph where the worktree may read the commit or the graph itself led the walk to it, else read as an object
+// A commit's parents and its committer's time for a history walk (git_history_walk.go), from the store's commit-graph
+// where the worktree may read the commit or the graph itself led the walk to it: false where the walk reads the object
 // (see the file header's trust row).
-func (self *GitObjectStore) HistoryCommit(ctx context.Context, oid EvsGitOid) ([]EvsGitOid, int64, error) {
-	if self.lent != nil && (self.graphNamed[oid] || self.admission.known(oid)) {
-		held, err := self.lent.graphCommit(oid)
-		if err != nil {
-			return nil, 0, err
-		}
-		if held != nil {
-			if self.graphNamed == nil {
-				self.graphNamed = map[EvsGitOid]bool{}
-			}
-			for _, parentOid := range held.parentOids {
-				self.graphNamed[parentOid] = true
-			}
-			return held.parentOids, held.time, nil
-		}
+func (self *GitObjectStore) graphHistory(oid EvsGitOid) ([]EvsGitOid, int64, bool, error) {
+	if self.lent == nil || !self.graphNamed[oid] && !self.admission.known(oid) {
+		return nil, 0, false, nil
 	}
-	view, err := self.ReadCommit(ctx, oid)
-	if err != nil {
-		return nil, 0, err
+	held, err := self.lent.graphCommit(oid)
+	if err != nil || held == nil {
+		return nil, 0, false, err
 	}
-	seconds := int64(0)
-	if view.Commit != nil {
-		seconds = gitGraphTime(view.Commit.Committer)
+	if self.graphNamed == nil {
+		self.graphNamed = map[EvsGitOid]bool{}
 	}
-	return view.ParentOids, seconds, nil
+	for _, parentOid := range held.parentOids {
+		self.graphNamed[parentOid] = true
+	}
+	return held.parentOids, held.time, true, nil
 }

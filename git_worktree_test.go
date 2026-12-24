@@ -219,7 +219,8 @@ func TestCaseFoldCollision(t *testing.T) {
 }
 
 // On a file system that keeps no executable bit, a checkout keeps 100755 from the index and reads it back unchanged; on
-// one that keeps the bit, the file system's bit is read (§13.4's modes row).
+// one that keeps the bit, the file system's bit is read, except on a leg that never reads one, which keeps the index's
+// there too (§13.4's modes row, gitLegHabits).
 func TestModeKeptWithoutExecBit(t *testing.T) {
 	files := []gitTestFile{
 		{path: "run.sh", mode: EvsGitModeExecutable, content: "#!/bin/sh\necho run\n"},
@@ -259,14 +260,19 @@ func TestModeKeptWithoutExecBit(t *testing.T) {
 
 	with := newGitFakeFileSystem(gitFakeHabits{execBit: true, symlinks: true})
 	keeping := gitTestInit(t, with)
-	if !keeping.Worktree().Habits().ExecBit {
-		t.Fatal("the probe missed an executable bit the file system keeps")
+	legExecBit, _ := gitLegHabits()
+	if execBit := keeping.Worktree().Habits().ExecBit; execBit != legExecBit {
+		t.Fatalf("on a file system that keeps an executable bit the probe says %t, want %t on this leg", execBit, legExecBit)
 	}
 	gitTestCheckout(t, keeping, &GitCheckoutArgs{Tree: gitTestTree(t, keeping.Objects(), files)})
 	if info, err := with.Lstat("run.sh"); err != nil || info.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("run.sh was checked out without its bit: %v", err)
 	}
-	// the bit dropped where the file system keeps it reads as a mode change
+	// the bit dropped where the leg reads it is a mode change, and nothing where it does not
+	wantState := GitEntryUnchanged
+	if legExecBit {
+		wantState = GitEntryModified
+	}
 	if err := with.Chmod("run.sh", 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -274,8 +280,8 @@ func TestModeKeptWithoutExecBit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state, err := keeping.Worktree().EntryState(context.Background(), held.Entry("run.sh", 0), nil); err != nil || state != GitEntryModified {
-		t.Fatalf("a dropped bit reads %d, %v", state, err)
+	if state, err := keeping.Worktree().EntryState(context.Background(), held.Entry("run.sh", 0), nil); err != nil || state != wantState {
+		t.Fatalf("a dropped bit reads %d, %v, want %d", state, err, wantState)
 	}
 }
 

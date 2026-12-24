@@ -14,6 +14,7 @@ import (
 
 	operator "github.com/urnetwork/operator-core"
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -137,6 +138,39 @@ func TestComputeCommunityPlanCredentials(t *testing.T) {
 			change(&caller)
 			if refusal := route.authorize(&caller); refusal == nil || refusal.Status != http.StatusForbidden || refusal.Code != ComputeApiRefusalCredentialRefused {
 				t.Errorf("%s at GET %s returned %v", label, path, refusal)
+			}
+		}
+	}
+}
+
+// The plans sheet marks the network's plan by its billing tier: a Pro network that keeps its own storage is on Pro,
+// and a compute plan includes Pro while its payment is retried.
+func TestComputeNetworkPlanIsTheTiersAndNotTheStorages(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		caller ComputeApiCaller
+		level  model.ComputeTierLevel
+		plan   string
+	}{
+		{"Community", ComputeApiCaller{Community: true, NetworkTier: "free"}, 0, "community"},
+		{"Community where api still holds its log", ComputeApiCaller{NetworkTier: "free"}, 0, "community"},
+		{"Pro", ComputeApiCaller{Community: true, NetworkTier: "pro"}, 0, "network_pro"},
+		{"a compute plan", ComputeApiCaller{NetworkTier: "pro"}, model.ComputeTierLevelMini, "network_pro"},
+		{"a compute plan in a payment retry past Pro's grace", ComputeApiCaller{NetworkTier: "free"}, model.ComputeTierLevelUltra, "network_pro"},
+		{"a Team", ComputeApiCaller{NetworkTier: "team", Team: true}, 0, "team"},
+		{"a lapsed Team", ComputeApiCaller{Community: true, NetworkTier: "free", Team: true}, 0, "team"},
+	} {
+		if plan, ok := computeNetworkPlanOf(&c.caller, c.level); !ok || plan != c.plan {
+			t.Errorf("%s: %s, want %s", c.name, plan, c.plan)
+		}
+	}
+	// a tier nobody read, or one of a later server, is no plan: least of all Pro
+	for _, tier := range []string{"", "later"} {
+		for _, team := range []bool{false, true} {
+			for _, level := range []model.ComputeTierLevel{0, model.ComputeTierLevelMini} {
+				if plan, ok := computeNetworkPlanOf(&ComputeApiCaller{NetworkTier: tier, Team: team}, level); ok || plan != "" {
+					t.Errorf("a tier %q with team %t and level %d is the plan %q", tier, team, level, plan)
+				}
 			}
 		}
 	}

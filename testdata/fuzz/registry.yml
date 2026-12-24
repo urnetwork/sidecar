@@ -529,3 +529,19 @@ rows:
     milestone: M16
     targets:
       - {name: FuzzThreadJjState, package: "."}
+
+  - id: network-log
+    spec: "DESIGN-COMPUTE §53.2 (DESIGN-THIRD-PASS.md; D-MANY-1): FuzzNetworkLogSegment, the reader of a network log's segments total on any bytes, refusing without a panic, and giving back no batch that was not appended"
+    owner: CORE-M1-02
+    milestone: M16
+    targets:
+      - {name: FuzzNetworkLogSegment, package: "."}
+
+  - id: git-host
+    spec: "DESIGN-THIRD-PASS.md entry 6, §57 (CO-191): FuzzGitHostAddress, FuzzGitHostRefs and FuzzGitIndexPack, the address of a repository on an outside git host, that host's own list of refs and the pack it sends, each reader total and bounded on any bytes, refusing without a panic, and no address read as another repository than the one it names"
+    owner: GIT-M13-02
+    milestone: M16
+    targets:
+      - {name: FuzzGitHostAddress, package: "."}
+      - {name: FuzzGitHostRefs, package: "."}
+      - {name: FuzzGitIndexPack, package: "."}

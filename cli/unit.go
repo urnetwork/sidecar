@@ -62,6 +62,8 @@ type unitEnv struct {
 	uid int
 	// a Linux host with no graphical session, which needs linger to start the unit at boot
 	headless bool
+	// the person's programs Windows starts at sign-in, nil elsewhere (app_daemon_sign_in.go)
+	runKey urRunKey
 }
 
 // Runs one command of a unit's install or removal, its output to the person's stderr.
@@ -131,7 +133,7 @@ func unitPlanFor(env *unitEnv, instance string, executable string, gatewayPort i
 		socketPath := filepath.Join(configHome, "systemd", "user", socketUnit)
 		plan := &unitPlan{
 			path:           filepath.Join(configHome, "systemd", "user", unit+unitSystemdServiceSuffix),
-			content:        systemdUserUnit(executable, instance),
+			content:        systemdUserUnit(executable, instance, false),
 			install:        [][]string{{"systemctl", "--user", "daemon-reload"}, {"systemctl", "--user", "enable", "--now", unit}},
 			removePaths:    []string{socketPath},
 			uninstall:      [][]string{{"systemctl", "--user", "disable", "--now", socketUnit}, {"systemctl", "--user", "disable", "--now", unit}},
@@ -244,15 +246,20 @@ WantedBy=sockets.target
 `)
 }
 
-// The systemd user unit: the daemon, restarted on failure, as the user.
-func systemdUserUnit(executable string, instance string) []byte {
+// The systemd user unit: the daemon, restarted on failure, as the user. whileThere starts it only while executable is
+// there, for one that a package may take away with the unit left in the person's home.
+func systemdUserUnit(executable string, instance string, whileThere bool) []byte {
+	condition := ""
+	if whileThere {
+		condition = "ConditionFileIsExecutable=" + executable + "\n"
+	}
 	quoted := []string{}
 	for _, argument := range unitDaemonArguments(executable, instance) {
 		quoted = append(quoted, `"`+argument+`"`)
 	}
 	return []byte(`[Unit]
 Description=URnetwork sidecar daemon, instance ` + instance + `
-
+` + condition + `
 [Service]
 Type=simple
 ExecStart=` + strings.Join(quoted, " ") + `

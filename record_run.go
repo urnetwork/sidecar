@@ -126,6 +126,10 @@ type RunFile struct {
 	// The classifier asked in the run, or the person declined one of its actions: every later taint-driven approval in
 	// it, and in its continuations and forks, goes to the person, run_flagged (§27.8). Never cleared.
 	AutoFlagged bool `json:"auto_flagged,omitempty"`
+	// The outside git repositories the person chose for the run and those it opened, and the runs above it, the one
+	// that launched it first (record_run_git_host.go).
+	GitHostRepositories []RunGitHostRepository `json:"git_host_repositories,omitempty"`
+	GitHostRunIds       []Id                   `json:"git_host_run_ids,omitempty"`
 }
 
 // A deep copy.
@@ -135,6 +139,8 @@ func (self *RunFile) clone() *RunFile {
 	cloned.TaintReasons = slices.Clone(self.TaintReasons)
 	cloned.Marks = slices.Clone(self.Marks)
 	cloned.Gaps = slices.Clone(self.Gaps)
+	cloned.GitHostRepositories = slices.Clone(self.GitHostRepositories)
+	cloned.GitHostRunIds = slices.Clone(self.GitHostRunIds)
 	return &cloned
 }
 
@@ -179,6 +185,8 @@ type RunStore struct {
 	untrustedTaintRunIdCounts map[Id]int
 	// runs flagged in this process, set before their file is written: never cleared
 	autoFlaggedRunIds map[Id]bool
+	// the runs of each harness process (record_run_index.go)
+	processIndex *runProcessIndex
 }
 
 // A run store over the network's local store (Sidecar.LocalStore).
@@ -197,6 +205,7 @@ func NewRunStore(localStore SidecarStore, settings *SidecarMcpSettings, clock Cl
 		witnessedRunIds:           map[Id]bool{},
 		untrustedTaintRunIdCounts: map[Id]int{},
 		autoFlaggedRunIds:         map[Id]bool{},
+		processIndex:              newRunProcessIndex(),
 	}, nil
 }
 
@@ -365,8 +374,18 @@ func (self *RunStore) Get(runId Id) (*RunFile, error) {
 	return run, nil
 }
 
-// Writes run whole, durable when this returns: the file and its directory fsynced by Commit.
+// Writes run whole, durable when this returns, and indexes it by its process. The caller holds the run's lock.
 func (self *RunStore) write(run *RunFile) error {
+	if err := self.writeFile(run); err != nil {
+		self.processIndex.unsettle(run.RunId)
+		return err
+	}
+	self.processIndex.set(run)
+	return nil
+}
+
+// Writes run's file, which Commit fsyncs with its directory.
+func (self *RunStore) writeFile(run *RunFile) error {
 	encoded, err := json.Marshal(run)
 	if err != nil {
 		return err
@@ -741,7 +760,12 @@ func (self *RunStore) Sweep(ctx context.Context) (int, error) {
 			if now.Before(time.UnixMilli(run.CoverageMillis).Add(self.settings.RunFileRetention)) {
 				return false, nil
 			}
-			return true, self.store.Remove(runFileName(runId))
+			if err := self.store.Remove(runFileName(runId)); err != nil {
+				self.processIndex.unsettle(runId)
+				return true, err
+			}
+			self.processIndex.remove(runId)
+			return true, nil
 		}()
 		if err != nil {
 			return removedCount, err
