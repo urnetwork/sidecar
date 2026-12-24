@@ -46,8 +46,10 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 	}
 	join.rebinding.Store(true)
 	join.stateLock.Unlock()
+	join.changed()
 	if err := self.keepStorageJoinAnchor(candidate); err != nil {
 		join.rebinding.Store(false)
+		join.changed()
 		self.log.Warningf("[storage]the join anchor was not kept: %s", err)
 		return false
 	}
@@ -143,6 +145,7 @@ func (self *Sidecar) finishStorageJoinTransition(cancelled bool) {
 	join.transition = nil
 	self.finishStoreJoinSealing(cancelled)
 	join.rebinding.Store(false)
+	join.changed()
 	self.memberReplicaChanged()
 }
 

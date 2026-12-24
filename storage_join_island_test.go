@@ -81,6 +81,9 @@ func TestStorageJoinMovesWhatIsSavedWhileItJoins(t *testing.T) {
 			if inUse := device.inUse(); !inUse.Equal(source) || source.Mode != StorageModeIsland {
 				t.Fatalf("%s: the island %+v was asked with %+v in use", c.name, source, inUse)
 			}
+			if !sidecar.StoreJoinStatus().Switching {
+				t.Fatalf("%s: the join's status doesn't say that the storage is moving", c.name)
+			}
 			if c.err != nil {
 				return nil, false, c.err
 			}
@@ -91,11 +94,18 @@ func TestStorageJoinMovesWhatIsSavedWhileItJoins(t *testing.T) {
 			networkId: world.net.networkId, joiningSidecarId: joiner.sidecarId, joiningKeySha256: sha256.Sum256(joiner.publicKey()),
 			Verified: true, Confirmed: true, Admitted: true,
 		}
+		if sidecar.StoreJoinStatus().Switching {
+			t.Fatalf("%s: the storage is moving before the join", c.name)
+		}
 		if sidecar.storageJoinComplete(ctx, candidate) {
 			t.Fatalf("%s: the join completed before its follower stood", c.name)
 		}
 		if asked != 1 || !device.inUse().Equal(StorageStoreRef{Mode: StorageModeNetwork, HolderId: &candidate.HolderId, GenesisSha256: candidate.GenesisSha256}) {
 			t.Fatalf("%s: the island was asked %d times, and %+v is in use", c.name, asked, device.inUse())
+		}
+		// until the joined store's follower stands
+		if !sidecar.StoreJoinStatus().Switching {
+			t.Fatalf("%s: the join's status says too early that the storage moved", c.name)
 		}
 		migrations, err := engine.List()
 		if err != nil || len(migrations) != c.moves {

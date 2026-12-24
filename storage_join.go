@@ -215,8 +215,12 @@ type StorageJoinStatus struct {
 	ListError string
 	// The join that verified, nil before.
 	Joined *StorageJoinCandidate
-	// This device is leaving the store it used and waits for that store's answer to a write it had sent, which a person
-	// sees as the last upload being finished: at most EvsSettings.RequestTimeout.
+	// This device is changing over from the store it used to the joined one, and its clients reach neither until that
+	// ends: a read or a save fails as if the store were out of reach (ErrStorageStoreUnreachable), which a page words as
+	// the storage moving.
+	Switching bool
+	// Within Switching: this device waits for the left store's answer to a write it had sent, which a person sees as the
+	// last upload being finished, at most EvsSettings.RequestTimeout.
 	FinishingWrites bool
 }
 
@@ -412,6 +416,7 @@ func (self *Sidecar) StoreJoinStatus() *StorageJoinStatus {
 		Lists:          join.lists,
 		ListError:      join.listError,
 
+		Switching:       join.rebinding.Load(),
 		FinishingWrites: join.finishingWrites,
 	}
 	if join.joined != nil {
