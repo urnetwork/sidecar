@@ -103,10 +103,10 @@ func (self *SidecarInstance) eraseWorkspacesWithLock(networkId Id) error {
 }
 
 // How a folder names the device this installation is in networkId, "" where it is none. A network being erased has no
-// record any more, and its mark names the device (identity_erase.go).
+// record any more, and its mark names the device, unless it never was one (identity_erase.go).
 func (self *sidecarStateDocument) workspaceDevice(networkId Id) string {
 	for _, erasing := range self.ErasingNetworks {
-		if erasing.NetworkId == networkId {
+		if erasing.NetworkId == networkId && erasing.SidecarId != (Id{}) {
 			return workspaceOwnerName(self.InstanceId, erasing.SidecarId)
 		}
 	}

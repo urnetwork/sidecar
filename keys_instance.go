@@ -371,6 +371,10 @@ func (self *SidecarInstance) commitNetworkRecord(record SidecarNetworkRecord, re
 	}
 	return self.withNetworkRecordChange(record.NetworkId, func() error {
 		edit := func(document *sidecarStateDocument) error {
+			if document.erasesNetwork(record.NetworkId) {
+				// its account was deleted while this enrollment ran, and its keys are going
+				return ErrSidecarErasePending
+			}
 			for _, other := range document.NetworkRecords {
 				if other.NetworkId == record.NetworkId && other.ReplaceRequired && !replace {
 					return ErrSidecarRestored

@@ -70,7 +70,7 @@ func TestErasingANetworkEndsAnOpenSession(t *testing.T) {
 	other := (&Sidecar{instance: instance, networkId: &otherTestNetworkId, log: NewNoopLogger()}).workspaceOwners().owner
 	theirs := starts.unsaved(other)
 
-	if err := instance.markNetworkErase(testNetworkId); err != nil {
+	if err := instance.markNetworkErase(testNetworkId, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := instance.eraseWorkspaces(testNetworkId); err != nil {
@@ -97,7 +97,7 @@ func TestAnEraseCutShortTakesTheFoldersAtTheNextStart(t *testing.T) {
 	enrollTestNetwork(t, instance, otherTestNetworkId)
 	starts := newTestHarnessStartsOn(t, instance, testNetworkId)
 	mine := starts.unsaved(starts.device.workspaceOwners().owner)
-	if err := instance.markNetworkErase(testNetworkId); err != nil {
+	if err := instance.markNetworkErase(testNetworkId, true); err != nil {
 		t.Fatal(err)
 	}
 	instance.Close()

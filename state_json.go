@@ -97,10 +97,11 @@ type sidecarStateDocument struct {
 	ErasingNetworks []sidecarErasingNetwork `json:"erasing_networks,omitempty"`
 }
 
-// A network being erased, and the device this instance was in it, which its record no longer says.
+// A network being erased, and the device this instance was in it, which its record no longer says. An enrollment cut off
+// before it was recorded was no device.
 type sidecarErasingNetwork struct {
 	NetworkId Id `json:"network_id"`
-	SidecarId Id `json:"sidecar_id"`
+	SidecarId Id `json:"sidecar_id,omitzero"`
 }
 
 // Names the networks whose files may be behind, and the version that says so.
@@ -196,7 +197,7 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 	}
 	erasingNetworkIds := map[Id]bool{}
 	for _, erasing := range document.ErasingNetworks {
-		if erasing.NetworkId == (Id{}) || erasing.SidecarId == (Id{}) || erasingNetworkIds[erasing.NetworkId] || networkIds[erasing.NetworkId] {
+		if erasing.NetworkId == (Id{}) || erasingNetworkIds[erasing.NetworkId] || networkIds[erasing.NetworkId] {
 			return nil, errStateJsonFormat
 		}
 		erasingNetworkIds[erasing.NetworkId] = true

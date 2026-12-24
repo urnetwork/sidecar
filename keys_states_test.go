@@ -1241,18 +1241,21 @@ func TestStateDocumentRefusesWhatIsNotOne(t *testing.T) {
 			t.Errorf("%s: err %v", c.name, err)
 		}
 	}
-	erasing := func(networkId Id, sidecarId Id) error {
-		entry := `{"network_id": "` + networkId.String() + `", "sidecar_id": "` + sidecarId.String() + `"}`
+	erasing := func(networkId Id, more string) error {
+		entry := `{"network_id": "` + networkId.String() + `"` + more + `}`
 		_, err := decodeStateDocument([]byte(strings.Replace(string(good), `"version": 1`, `"version": 1, "erasing_networks": [`+entry+`]`, 1)))
 		return err
 	}
-	if err := erasing(NewId(), id); err != nil {
-		t.Errorf("a network being erased beside the recorded one: %v", err)
+	device := `, "sidecar_id": "` + id.String() + `"`
+	for name, more := range map[string]string{"of a device": device, "of an enrollment that was cut off": ""} {
+		if err := erasing(NewId(), more); err != nil {
+			t.Errorf("a network being erased, %s, beside the recorded one: %v", name, err)
+		}
 	}
 	for name, err := range map[string]error{
-		"a recorded network being erased": erasing(id, id),
-		"an erase of no network":          erasing(Id{}, id),
-		"an erase that names no device":   erasing(NewId(), Id{}),
+		"a recorded network being erased": erasing(id, device),
+		"an erase of no network":          erasing(Id{}, device),
+		"an erase with a word too many":   erasing(NewId(), device+`, "surprise": 1`),
 	} {
 		if !errors.Is(err, ErrSidecarStoreFailed) {
 			t.Errorf("%s: err %v", name, err)
