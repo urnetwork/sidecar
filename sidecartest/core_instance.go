@@ -25,6 +25,8 @@ type TestInstanceArgs struct {
 	// Runs on each Sidecar a start makes, the further one an enrollment takes and one per recorded network at a
 	// restart, before it enrolls or comes Online. An error ends that start. Nil for none.
 	Start func(running *sidecar.Sidecar) error
+	// The disk its state is on; nil for one in memory.
+	Backend sidecar.SidecarStoreBackend
 }
 
 // One instance hosting a Sidecar per network (the file's comment).
@@ -50,8 +52,8 @@ type TestInstance struct {
 	closed     bool
 }
 
-// An instance on its own memory backend and key store, unlocked by the key store, hosting no network yet. args may be
-// nil.
+// An instance on its own backend, in memory unless args names one, and its own key store, unlocked by it, hosting no
+// network yet. args may be nil.
 func (self *Net) StartInstance(name string, args *TestInstanceArgs) (*TestInstance, error) {
 	api, err := self.Api()
 	if err != nil {
@@ -67,6 +69,9 @@ func (self *Net) StartInstance(name string, args *TestInstanceArgs) (*TestInstan
 		args:     args,
 		backend:  sidecar.NewSidecarMemoryBackend(),
 		keyStore: sidecar.NewSidecarMemoryKeyStore(),
+	}
+	if args.Backend != nil {
+		testInstance.backend = args.Backend
 	}
 	if err := testInstance.start(); err != nil {
 		return nil, err

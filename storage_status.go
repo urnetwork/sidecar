@@ -82,6 +82,9 @@ type SidecarStorageState struct {
 	Queued int
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
+	// This device's store was restored from an export and is still locked (storage_recover_alone.go), which nobody
+	// starts a network in.
+	HolderRestored bool
 	// Local content outside the current store, which the migration bar shows; 0: no bar.
 	MigrationBytes int64
 	// Migrations listed (5.8's storage.migrations), the bar's count.

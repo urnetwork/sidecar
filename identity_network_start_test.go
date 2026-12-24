@@ -245,9 +245,9 @@ func TestAStoresHolderStartsItsLogOnTheClientItHas(t *testing.T) {
 	if err := running.StartNetwork(ctx, SidecarActConfirmed, world.mint); !errors.Is(err, ErrSidecarNetworkStartStore) || testNetworkStartAsked(running) {
 		t.Fatalf("a device without the store started its log: %v", err)
 	}
-	reachable := false
+	reachable, restored := false, true
 	defer running.RegisterStorageStatusSource("test", func(state *SidecarStorageState) {
-		state.HolderThis, state.HolderReachable = true, reachable
+		state.HolderThis, state.HolderReachable, state.HolderRestored = true, reachable, restored
 	})()
 	if err := running.StartNetwork(ctx, SidecarActConfirmed, world.mint); !errors.Is(err, ErrSidecarNetworkStartStore) {
 		t.Fatalf("a store that isn't open yet took the ask: %v", err)
@@ -256,6 +256,10 @@ func TestAStoresHolderStartsItsLogOnTheClientItHas(t *testing.T) {
 		t.Fatalf("before its store is open the network starts in %q: %t", mode, open)
 	}
 	reachable = true
+	if err := running.StartNetwork(ctx, SidecarActConfirmed, world.mint); !errors.Is(err, ErrSidecarNetworkStartStore) || testNetworkStartAsked(running) {
+		t.Fatalf("a store restored from an export took the ask: %v", err)
+	}
+	restored = false
 	client := running.Identity().ClientId
 	if err := running.StartNetwork(ctx, SidecarActConfirmed, world.mint); err != nil || world.mints != 0 {
 		t.Fatalf("minted %d clients for the device's own store: %v", world.mints, err)

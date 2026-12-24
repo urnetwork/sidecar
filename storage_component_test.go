@@ -267,6 +267,46 @@ func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {
 	}
 }
 
+// Why no store is open can be asked: a browser that keeps none says so, and the next opening that works ends it.
+func TestStorageComponentSaysWhyItsStoreIsNotOpen(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.StorageOpenError(); err != nil {
+		t.Fatalf("a device without the component: %v", err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	disk := component.fs
+	component.fs = &storageRefusingFs{StorageFs: disk}
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+	if err := sidecar.StorageOpenError(); err != nil {
+		t.Fatalf("before its first opening: %v", err)
+	}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if err := sidecar.StorageOpenError(); component.Service() != nil || !errors.Is(err, ErrStorageUnsupported) {
+		t.Fatalf("a disk that keeps no store: %v", err)
+	}
+	component.fs = disk
+	component.reconcile()
+	if err := sidecar.StorageOpenError(); component.Service() == nil || err != nil {
+		t.Fatalf("once it opens: %v", err)
+	}
+}
+
+// A disk that keeps no store, as a browser without a private file system.
+type storageRefusingFs struct {
+	StorageFs
+}
+
+func (self *storageRefusingFs) OpenStorageRoot(string) (StorageRoot, error) {
+	return nil, ErrStorageUnsupported
+}
+
 // D-PROTO-25's restricted sessions follow the mode at each Opened and each limits answer: on for an island and for a
 // network store another device holds, off for Pro and Team; nothing is set while the instance is locked, and the
 // component a host's settings make takes the Sidecar's switch exactly where the build has one.
