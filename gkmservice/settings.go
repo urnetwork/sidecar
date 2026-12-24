@@ -233,8 +233,10 @@ type GkmServiceSettings struct {
 	// this old, to at most LateAskOtherHolderMaxCount of them (§10.6's late wraps: 15 min, 64).
 	LateAskWidenAge            time.Duration
 	LateAskOtherHolderMaxCount int
-	// A recipient's late asks for one generation hint at most once per this per process, as its client asks at most
-	// once a minute (§10.6's late wraps), so a client that asks faster costs the writers nothing more.
+	// A recipient's late asks for one generation hint at most once per this per process, so a client that asks faster
+	// than once a minute (§10.6's late wraps) costs the writers little more. Half the asker's interval, 30 s: the asker
+	// counts its minute from when it asked, so an ask right after one that took longer on its way arrives here less than
+	// a minute after it, and one that was passed over would wait another minute.
 	LateAskHintInterval time.Duration
 	// A drop key with under this left before drop_not_after_ms hints pending to the repo's writers at a drop-key read,
 	// at most once per DropKeyRenewalHintInterval per group and process (QD-065: 7 days, 1 h).
@@ -328,7 +330,7 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 		WrapsReplyMaxCount:         64,
 		LateAskWidenAge:            15 * time.Minute,
 		LateAskOtherHolderMaxCount: 64,
-		LateAskHintInterval:        1 * time.Minute,
+		LateAskHintInterval:        sidecar.DefaultGkmSettings().LateAskInterval / 2,
 		DropKeyRenewalWindow:       7 * 24 * time.Hour,
 		DropKeyRenewalHintInterval: 1 * time.Hour,
 		RecoveryWrapsReplyMaxCount: 4096,

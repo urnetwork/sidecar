@@ -266,6 +266,10 @@ func TestStorageMigrateWaitsWhereTheDestinationRunsOutOfRoom(t *testing.T) {
 			migration.Clashes[0].Reason != SidecarMigrationClashNoRoom || migration.Clashes[0].RepoId != films.RepoId {
 			t.Fatalf("%s left the move as %+v, %v", code, migration, err)
 		}
+		// the wizard names what does not fit
+		if clash := migration.Clashes[0]; clash.Name != "films" || clash.Kind != protocol.RepoKind_REPO_KIND_GENERAL {
+			t.Errorf("%s names the repo that does not fit %q, %s", code, clash.Name, clash.Kind)
+		}
 		// still full, and then with room again
 		migration, err = engine.Resolve(t.Context(), test.migrationId, films.RepoId, SidecarMigrationRetry, SidecarActConfirmed)
 		if err != nil || migration.State != SidecarMigrationClashed || len(migration.Clashes) != 1 {

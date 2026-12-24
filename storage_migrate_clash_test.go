@@ -979,6 +979,59 @@ func TestStorageMigrateWholeGoesOnPastARepoItsStoreNeverHeld(t *testing.T) {
 	}
 }
 
+// A repo that waits for its first key holds nothing either: a whole move goes on without it and asks once more before
+// the stores switch. One whose keys are there, whose device stopped before it said so, is activated and moves as any.
+func TestStorageMigrateWholeGoesOnPastARepoWithNoKeyYet(t *testing.T) {
+	test := newStorageClashTest(t)
+	unkeyed := test.sourceRepo("drafts", protocol.RepoKind_REPO_KIND_GENERAL, "drafts", 1)
+	const waiting, keyed, active = 0, 1, 2
+	state, activations := waiting, 0
+	test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if state == active || !strings.Contains(request.URL.Path, evsUrlId(unkeyed.RepoId)) {
+			test.source.ServeHTTP(writer, request)
+			return
+		}
+		code := protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING
+		if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/activate") {
+			activations += 1
+			if state == keyed {
+				state = active
+				writer.WriteHeader(http.StatusOK)
+				return
+			}
+			code = protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY
+		}
+		evsTestRefuse(writer, &evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: code}})
+	}), newEvsTestStore(t)).client
+	engine := test.engine()
+	test.propose(engine)
+	unkeyed.Admin, unkeyed.Step = true, SidecarMigrationStepNone
+	holder := testConfigId("nas")
+	run := &storageMigrationRun{engine: engine, source: test.sourceClient, destination: test.destinationClient, migration: &SidecarMigration{
+		MigrationId: test.migrationId, Whole: true, LogHandedOver: true, State: SidecarMigrationRunning,
+		Destination: &StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder}, Repos: []*SidecarMigrationRepo{unkeyed},
+	}}
+	if err := run.inventory(t.Context()); err != nil || unkeyed.Step != SidecarMigrationStepInventoried || unkeyed.ObjectCount != 0 {
+		t.Fatalf("counting a repo with no key: %+v, %v", unkeyed, err)
+	}
+	next, err := run.wholeStep(t.Context(), unkeyed)
+	if err != nil || next != SidecarMigrationStepFreed || !unkeyed.Unplaced {
+		t.Fatalf("moving a repo with no key: %s, %+v, %v", next, unkeyed, err)
+	}
+	unkeyed.Step = next
+	if err := run.checkUnplaced(t.Context()); err != nil || !unkeyed.Finished() || activations != 3 {
+		t.Fatalf("asked again, it still has no key: %+v, %v, after %d activations", unkeyed, err, activations)
+	}
+	state = keyed
+	if err := run.checkUnplaced(t.Context()); !errors.Is(err, errStorageMigrateRetryPending) || unkeyed.Finished() || unkeyed.Unplaced || unkeyed.ObjectCount == 0 {
+		t.Fatalf("its key came meanwhile: %+v, %v", unkeyed, err)
+	}
+	state, unkeyed.Step, unkeyed.ObjectCount = keyed, SidecarMigrationStepNone, 0
+	if err := run.inventory(t.Context()); err != nil || unkeyed.Step != SidecarMigrationStepInventoried || unkeyed.ObjectCount == 0 {
+		t.Fatalf("counting a repo whose keys are there: %+v, %v", unkeyed, err)
+	}
+}
+
 func TestStorageMigrateClashDestinationSelectionKeepsTrustedRefs(t *testing.T) {
 	test := newStorageClashTest(t)
 	engine := test.engine()
@@ -2388,6 +2441,17 @@ func TestStorageMigrateStoreAwayAsTheRunOpensPauses(t *testing.T) {
 	engine.args.Client = client
 	if migration, err := engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageClashOpen) || migration.State != SidecarMigrationClashed {
 		t.Fatalf("the resume with the store back: %+v, %v", migration, err)
+	}
+}
+
+// A repo whose keys got no answer from gkm is tried again, so a move whose network goes in that step pauses as it does
+// in any other. A client that has no gkm at all is not.
+func TestStorageMigrateTriesARepoAgainWhereGkmGaveNoAnswer(t *testing.T) {
+	if err := fmt.Errorf("repo %s, toward placed: %w", NewId(), gkmUnanswered("the re-form")); !storageMigrateRetryableRepoError(err) {
+		t.Errorf("a lost answer ends the move: %v", err)
+	}
+	if storageMigrateRetryableRepoError(ErrGkmUnavailable) {
+		t.Error("a client without gkm is asked again")
 	}
 }
 

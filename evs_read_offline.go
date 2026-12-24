@@ -174,6 +174,7 @@ func evsReadOfflineFile(ctx context.Context, repo *EvsRepo, refId Id, args *EvsR
 // absence again, after which the caller looks in the cache once more, which a read meanwhile may have filled.
 func (self *EvsRepo) awaitHolder(ctx context.Context, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool) (*EvsFileInfo, *EvsHolderOfflineError, error) {
 	client := self.client
+	ctx = WithHolderWait(ctx)
 	changed, swapped := client.holderChanged(), client.http.endpointSwapped()
 	info, err := self.readFileOnline(ctx, refId, args, fresh, out, mailSegment)
 	again, ok := EvsHolderOfflineOf(err)

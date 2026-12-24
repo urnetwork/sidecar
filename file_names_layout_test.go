@@ -5,8 +5,12 @@ package sidecar
 
 import (
 	"fmt"
+	"math/rand/v2"
+	"path"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -43,10 +47,15 @@ func TestFileNamesMaskPassesEveryMatch(t *testing.T) {
 	for _, name := range names {
 		folded := fileFoldName(name)
 		mask := fileNameMask(folded.full)
+		layout := &fileNamesLayout{}
+		layout.add(&fileCandidate{file: &FileName{Path: "before.md"}, folded: fileFoldName("before.md")}, -1)
+		layout.add(&fileCandidate{file: &FileName{Path: name}, folded: folded}, -1)
 		for _, word := range append([]string{"q3 notes", "0412 receipt", "rprt", "resume"}, names...) {
 			query := newFileQuery(fileFold(word))
 			if tier, _ := fileNameRank(name, folded, query); tier != 0 && mask&query.mask != query.mask {
 				t.Errorf("the mask holds %q back from %q, which matches at tier %d", name, word, tier)
+			} else if tier != 0 && !query.possible(layout.text(1)) {
+				t.Errorf("the text holds %q back from %q, which matches at tier %d", name, word, tier)
 			}
 		}
 	}
@@ -60,6 +69,128 @@ func TestFileNamesMaskPassesEveryMatch(t *testing.T) {
 			t.Errorf("%q folds to %q, and normalizer 1 gives %q (%v)", text, plain, normalized, err)
 		}
 	}
+}
+
+// A pass reads the folded text of a name before the name itself, and scores an ASCII needle by bytes. Over names and
+// queries of few letters, which nearly match each other in every way, neither changes what a find answers.
+func TestFileNamesTextAndScoreAgreeWithTheName(t *testing.T) {
+	random := rand.New(rand.NewPCG(43, 2))
+	word := func(letters string, most int) string {
+		out := []rune{}
+		for range 1 + random.IntN(most) {
+			out = append(out, []rune(letters)[random.IntN(len([]rune(letters)))])
+		}
+		return string(out)
+	}
+	matched := 0
+	for range 20_000 {
+		name := word("aabB1é/._- ", 12)
+		if name = path.Clean(strings.Trim(name, "/")); name == "." || name == ".." {
+			continue
+		}
+		folded, former := fileFoldName(name), word("ab12", 4)
+		layout := &fileNamesLayout{}
+		layout.add(&fileCandidate{file: &FileName{Path: name, Former: []string{former}}, folded: folded}, -1)
+		query := newFileQuery(fileFold(word("aab1é  ", 6)))
+		tier, _ := fileNameRank(name, folded, query)
+		if formerTier, _ := fileNameRank(former, fileFoldName(former), query); formerTier != 0 || tier != 0 {
+			matched++
+			if !query.possible(layout.text(0)) || layout.masks[0]&query.mask != query.mask {
+				t.Fatalf("a pass holds %q, once %q, back from %q, which it matches at tier %d and %d", name, former, query.text, tier, formerTier)
+			}
+		}
+		if query.plain == "" {
+			continue
+		}
+		for _, one := range [][2]string{{name, folded.full}, {path.Base(name), folded.base}} {
+			want, matches := fileNameScore(one[0], one[1], query.needle)
+			if got, ok := fileNameScorePlain(one[0], one[1], query.plain); got != want || ok != matches {
+				t.Fatalf("%q scores %d (%t) for %q by bytes, and %d (%t) by letters", one[0], got, ok, query.plain, want, matches)
+			}
+		}
+	}
+	if matched < 1000 {
+		t.Fatalf("only %d of the names matched", matched)
+	}
+}
+
+// FILE-2. A find that matches many names makes nothing for those it only counts, so its time stays clear of the
+// collector's however many match.
+func TestFileFindMakesNothingForNamesItOnlyCounts(t *testing.T) {
+	const count = 20_000
+	rows := []*fileCandidate{}
+	for i := range count {
+		name := fmt.Sprintf("data/%03d/entry-%06d.txt", i/1000, i)
+		rows = append(rows, &fileCandidate{file: &FileName{Path: name, Kind: "file", FileId: NewId()}, folded: fileFoldName(name)})
+	}
+	set := newFileNameSet(fileScope{}, "/home/dana/files/", rows...)
+	for _, query := range []string{"entry", "data entry", "etry"} {
+		made := testing.AllocsPerRun(3, func() {
+			out, err := findFileNames(t.Context(), FileFindArgs{Query: query}, DefaultFileFindSettings(), time.Unix(978307200, 0), []*fileNameSet{set}, &fileFindAccess{person: true})
+			if err != nil || len(out.Files) != 20 || out.Remaining != count-20 {
+				t.Fatalf("a find of %q: %+v, %v", query, out, err)
+			}
+		})
+		if count/10 < made {
+			t.Errorf("a find of %q made %.0f objects for %d matches", query, made, count)
+		}
+	}
+}
+
+// FILE-2. A worker that lost its processor in the middle of a pass holds no find up: the find makes the pass itself and
+// answers, each name counted once, while the worker still stands there.
+func TestFileFindWaitsForNoWorker(t *testing.T) {
+	if runtime.GOMAXPROCS(0) < 2 {
+		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(2))
+	}
+	rows := []*fileCandidate{}
+	for i := range 64 {
+		name := fmt.Sprintf("notes-%02d.md", i)
+		rows = append(rows, &fileCandidate{file: &FileName{Path: name, Kind: "file", FileId: NewId()}, folded: fileFoldName(name)})
+	}
+	set := newFileNameSet(fileScope{}, "", rows...)
+	stalled, release := make(chan struct{}), make(chan struct{})
+	var stall sync.Once
+	set.deny = func(string) bool {
+		pcs := make([]uintptr, 32)
+		frames := runtime.CallersFrames(pcs[:runtime.Callers(1, pcs)])
+		for {
+			frame, more := frames.Next()
+			if strings.HasSuffix(frame.Function, ".findFileNames") {
+				// the find's own goroutine goes on once a worker stands still
+				<-stalled
+				return false
+			}
+			if !more {
+				break
+			}
+		}
+		stall.Do(func() {
+			close(stalled)
+			<-release
+		})
+		return false
+	}
+	settings := DefaultFileFindSettings()
+	settings.PassNameCount = 4
+	answered := make(chan string, 1)
+	go func() {
+		out, err := findFileNames(t.Context(), FileFindArgs{Query: "notes"}, settings, time.Unix(978307200, 0), []*fileNameSet{set}, &fileFindAccess{})
+		if err != nil {
+			answered <- err.Error()
+			return
+		}
+		answered <- fmt.Sprintf("%d listed, %d more", len(out.Files), out.Remaining)
+	}()
+	select {
+	case got := <-answered:
+		if got != "20 listed, 44 more" {
+			t.Errorf("the find answered %s", got)
+		}
+	case <-time.After(time.Minute):
+		t.Error("the find waits for the worker")
+	}
+	close(release)
 }
 
 // Names written, moved and removed after a layout was made are found as they are now, and the layout is not made

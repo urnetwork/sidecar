@@ -135,6 +135,25 @@ func TestComputeApiRoutesRefuseUntilRegistered(t *testing.T) {
 	}
 }
 
+// A handler that fails for a reason of the server's own answers internal and nothing of the reason, which goes beside the
+// answer for the server's log; a refusal is the caller's, and carries none.
+func TestComputeApiKeepsWhyAnAnswerIsInternal(t *testing.T) {
+	owner := &ComputeApiCaller{Credential: ComputeApiCredentialNetwork, Role: bridge.MemberRole_MEMBER_ROLE_OWNER}
+	failure := errors.New("the ledger's table is not there")
+	testRegisterComputeApiHandler(t, http.MethodGet, "/compute/balance", func(operator.Env, context.Context, *ComputeApiCaller, *ComputeApiRequest) (any, error) {
+		return nil, failure
+	})
+	answer := testComputeApiRoute(t, http.MethodGet, "/compute/balance").Serve(t.Context(), owner, nil, nil)
+	if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusInternalServerError || code != ComputeApiRefusalInternal ||
+		!errors.Is(answer.Err, failure) || strings.Contains(string(answer.Body), "ledger") {
+		t.Errorf("a failed read answers %d %s, %v", answer.Status, answer.Body, answer.Err)
+	}
+	refused := testComputeApiRoute(t, http.MethodGet, "/compute/balance").Serve(t.Context(), owner, map[string][]string{"unexpected": {"1"}}, nil)
+	if refused.Status != http.StatusBadRequest || refused.Err != nil {
+		t.Errorf("a refusal answers %d, %v", refused.Status, refused.Err)
+	}
+}
+
 // The caller's rights are checked before any handler runs, by §14.3's Auth column: an Auditor never reaches checkout,
 // a Member's tagged sidecar never the spend view, an agent's token never the balance, neither a Member nor an Admin a
 // refund, and a Member never accepts terms; and the callers it lets through reach their handlers.

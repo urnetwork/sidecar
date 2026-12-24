@@ -173,6 +173,9 @@ func (self *StorageService) ServeStream(ctx context.Context, conn net.Conn, peer
 		return nil
 	default:
 		defer conn.Close()
+		if peer.moved {
+			return fmt.Errorf("%w: a store that moved gives no hints", ErrStoragePeerRefused)
+		}
 		return self.serveHints(ctx, conn, peer)
 	}
 }

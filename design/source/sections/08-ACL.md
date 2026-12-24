@@ -618,7 +618,8 @@ directory (one per team network, §16.11; owner decision 171): its admins are it
   directory RepoCreate in a network, and api one outside the team tier (§20.5)
 team_record (one live per team network; owner decision 303): filed, and a RepoDelete of it standing, as
   §7.5 says; api's verifier and readers refuse a second live one in a network, and api one outside the team
-  tier; its admins are its creator and every config writer, as the directory's
+  tier; its admins are its creator and the sidecars a RepoAdmin names, each while not read_only: a config
+  writer is none by being one, unlike in the directory
 authority statement (purpose authority; §7.9's proposal and cosigns):
 AuditOptIn{reader atoms, not_after} | AuditOptOut                  k of n (§7.9)
 

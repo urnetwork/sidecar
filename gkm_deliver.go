@@ -491,7 +491,7 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 		pending := staged.items
 		for sendCount := 0; 0 < len(pending); sendCount += 1 {
 			if client.settings.RotateStageSendCount <= sendCount {
-				return fmt.Errorf("%w: gkm gave no answer for %d deliveries", ErrGkmUnavailable, len(pending))
+				return gkmUnanswered("%d deliveries", len(pending))
 			}
 			var reply *protocol.GkmWrapBatchReply
 			var err error
@@ -975,7 +975,7 @@ func (self *gkmGroupManager) deliverLateOnceInFlow(ctx context.Context, late *gk
 			return 0, &GkmError{Status: int(result.GetStatus())}
 		}
 	}
-	return 0, fmt.Errorf("%w: gkm gave no answer for a late delivery", ErrGkmUnavailable)
+	return 0, gkmUnanswered("a late delivery")
 }
 
 // §10.6's late wraps at a sync, the KeyDelivery resync's answer (KEYS-M2-20): what the asks this device's lost

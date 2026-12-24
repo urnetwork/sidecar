@@ -211,6 +211,13 @@ var storageIslandStoreHandle func(sidecar *Sidecar, ref StorageStoreRef) *Storag
 // nil on a leg with no dialer, whose handle stays unreachable.
 var storageRemoteStoreHandle func(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreHandle
 
+// Puts the store that this device left behind the routes of the hosted handle its clients use, while that store moves up
+// (storage_follow.go); nil on a leg that dials no holder.
+var storageFollowedHandle func(sidecar *Sidecar, handle *StorageStoreHandle)
+
+// Tells the storage join that this device's clients left a network store for the hosted one (storage_follow.go).
+var storageStoreLeft func(sidecar *Sidecar)
+
 // The handle for ref: hosted's for hosted, the device's own service for a store this device holds, the holder's
 // evs/store for a network store another device holds, and an unreachable handle for any store this device cannot
 // reach: another device's island, which admits no other member device's storage calls (§11.13.1's caller row), and
@@ -290,6 +297,9 @@ func (self *Sidecar) activeStoreHandle(ref StorageStoreRef) *StorageStoreHandle 
 		if log, ok := handle.logClient.(*StorageLogClient); ok {
 			log.observeStoreMove = observe
 		}
+	}
+	if active && storageFollowedHandle != nil && storageRefHosted(ref) {
+		storageFollowedHandle(self, handle)
 	}
 	return handle
 }
@@ -577,6 +587,9 @@ type storageStoreTracker struct {
 	// a test's dial of a holder in place of the socket's, nil for the socket's: storage_current_remote.go's
 	// storageRemoteDial, untyped here since this file also builds on the legs that dial no store
 	remoteDial any
+	// what this process knows of the move it followed to the hosted store: storage_follow.go's storageFollow, untyped for the
+	// same reason
+	follow any
 }
 
 // The selected reference, with whether its generation matches the originating request.
@@ -677,6 +690,8 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 		inUse.GenesisSha256 = bytes.Clone(genesisSha256)
 	}
 	changed := initialized && !inUse.Equal(previous)
+	moved := changed && !storageSameStore(previous, inUse)
+	followed, movedUp := storageStoreLeftFor(sidecar, previous, inUse, reason)
 	kept := storageStateStoreRef(inUse)
 	keepSelection := !provisional && (changed || !initialized || wasProvisional) && kept.valid()
 	if sidecar != nil && (keepSelection || wasMoving != moving) {
@@ -688,6 +703,9 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 					begun.GenesisSha256 = bytes.Clone(kept.GenesisSha256)
 				}
 				record.StoreInUse = &kept
+			}
+			if keepSelection && moved {
+				record.StoreFollowed, record.StoreMovedUp = followed, movedUp
 			}
 			record.StoreMoveOpen = moving
 			if !moving {
@@ -712,6 +730,9 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 	self.moving = moving
 	self.provisional = provisional
 	inUse = self.inUse.clone()
+	if storageStoreLeft != nil && (followed != nil || movedUp != nil) {
+		defer storageStoreLeft(sidecar)
+	}
 	atCurrent := self.inUse.Equal(self.current)
 	listeners := make([]storeListenerEntry, len(self.listeners))
 	copy(listeners, self.listeners)
@@ -741,6 +762,46 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 		}
 	}
 	return inUse, atCurrent, nil
+}
+
+// What is kept of the network store a switch to the hosted one leaves: followed where another device holds it, whose move
+// goes on, and movedUp where this device held it and has moved it whole. Neither for any other switch.
+func storageStoreLeftFor(sidecar *Sidecar, previous StorageStoreRef, inUse StorageStoreRef, reason storageSwitchReason) (followed *storageStateStoreRef, movedUp *storageStateMovedUp) {
+	left := storageStateStoreRef(previous.clone())
+	if sidecar == nil || previous.Mode != StorageModeNetwork || !storageRefHosted(inUse) || !left.valid() {
+		return nil, nil
+	}
+	identity := sidecar.currentIdentity()
+	switch {
+	case identity == nil:
+		return nil, nil
+	case *left.HolderId != identity.SidecarId:
+		return &left, nil
+	case reason == storageSwitchComplete && len(left.GenesisSha256) == sha256.Size:
+		return nil, &storageStateMovedUp{Store: left, TimeMs: sidecar.clock.Now().UnixMilli()}
+	}
+	return nil, nil
+}
+
+// Closes the remote stores that are neither in use nor followed.
+func (self *storageStoreTracker) closeStoresLeft() {
+	closing := []storageRemote{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		kept := self.remotes[:0:0]
+		for _, remote := range self.remotes {
+			if remote.serves(self.inUse) {
+				kept = append(kept, remote)
+			} else {
+				closing = append(closing, remote)
+			}
+		}
+		self.remotes = kept
+	}()
+	for _, remote := range closing {
+		remote.close()
+	}
 }
 
 // This Sidecar's tracker, made at first use and dropped with the Sidecar.

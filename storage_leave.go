@@ -19,6 +19,8 @@
 //	keeps    the files in its folders, and the changes of files it holds waiting, which become the island's first
 //	         content (evs_queue_leave.go). It pairs with the others again as any two islands do, once both sides
 //	         compared the numbers
+//	frees    a device that held that store itself, before it went to the one that keeps it, opens it again as a source
+//	         alone, since the jobs that free what went run longer than the move (storage_component_source.go)
 //	merges   what an island it had before had not given to the store left yet, or its person had left there, goes into
 //	         the new island instead, asked for as any merge is (carryLeftMerges)
 
@@ -232,7 +234,9 @@ func (self *Sidecar) selectNewIsland(sidecarId Id, left *ConfigState) error {
 	}
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
 		if record.ownStoreBegun() == nil {
-			record.StoresOwn = append(record.StoresOwn, storageStateOwnStore{Directory: directory, LeftSha256: leftSha256})
+			record.StoresOwn = append(record.StoresOwn, storageStateOwnStore{
+				Directory: directory, LeftSha256: leftSha256, LeftHeld: record.StoreLeft && leftSha256 != nil,
+			})
 		}
 	}); err != nil {
 		return err

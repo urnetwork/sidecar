@@ -296,7 +296,9 @@ type storageJoin struct {
 	// the last wait before another try to listen, 0 while it listens, and why the last try failed, "" for none
 	listenRetry  time.Duration
 	listenReason string
-	transition   *storageJoinTransition
+	// what answers for a store of this device's that moved up (storage_follow.go); under passLock
+	moved      storageMovedListening
+	transition *storageJoinTransition
 	// this device going over to an island of its own, nil for none (storage_leave.go)
 	leaving *storageLeaving
 	// the Genesis of the store in use whose log, read at the island it became, says the store left this device
@@ -410,6 +412,7 @@ func (self *storageJoin) run(ctx context.Context, clock Clock) {
 		defer self.passLock.Unlock()
 		self.listIdentities.close()
 		self.closeNetworkListener()
+		self.moved.close()
 	}()
 	for {
 		sidecar := self.sidecar.Value()
@@ -787,6 +790,12 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	join := self.storageJoin()
 	join.passLock.Lock()
 	defer join.passLock.Unlock()
+	return self.storageFollowPass(ctx, self.storageJoinPassWithLock(ctx))
+}
+
+// storageJoinPass but for the move this device followed or answers for. Under passLock.
+func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration {
+	join := self.storageJoin()
 	join.listIdentities.stopTimer()
 	defer join.armListIdentityExpiry()
 	self.installStorageJoinHolder()
@@ -1031,15 +1040,8 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 		}
 	}
 	join.closeNetworkListener()
-	socket := self.socketComponent()
-	if socket == nil {
-		return &SocketCodeError{Err: ErrSocketUnavailable}
-	}
-	generation, _, _ := socket.current()
-	if generation == nil || generation.identity == nil || generation.identity.NetworkId != service.networkId ||
-		generation.identity.SidecarId != identity.SidecarId ||
-		!bytes.Equal(generation.identity.IdentityPublicKey, identity.IdentityPublicKey) {
-		return errors.New("this device is not connected")
+	if err := self.storageJoinConnected(service.networkId, identity); err != nil {
+		return err
 	}
 	listener, err := NewStorageListener(listenCtx, &StorageListenerArgs{
 		Sidecar: self, Service: service, Mark: SocketStoreAppModeNetwork, StoreGenesis: genesis, Settings: settings,
@@ -1049,6 +1051,21 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 	}
 	join.networkListener = listener
 	join.stopNetworkListener = context.AfterFunc(service.ctx, func() { _ = listener.Close() })
+	return nil
+}
+
+// Whether the socket can register evs/store as identity in networkId now.
+func (self *Sidecar) storageJoinConnected(networkId Id, identity *SidecarIdentity) error {
+	socket := self.socketComponent()
+	if socket == nil {
+		return &SocketCodeError{Err: ErrSocketUnavailable}
+	}
+	generation, _, _ := socket.current()
+	if generation == nil || generation.identity == nil || identity == nil || generation.identity.NetworkId != networkId ||
+		generation.identity.SidecarId != identity.SidecarId ||
+		!bytes.Equal(generation.identity.IdentityPublicKey, identity.IdentityPublicKey) {
+		return errors.New("this device is not connected")
+	}
 	return nil
 }
 

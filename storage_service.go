@@ -716,6 +716,10 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 		http.NotFound(w, request)
 		return
 	}
+	if peer.moved && route.pattern != StorageStoreMigrateRoute {
+		http.Error(w, "the store moved", http.StatusForbidden)
+		return
+	}
 	classified, err := self.classify(peer)
 	switch {
 	case errors.Is(err, ErrStoragePeerRefused):

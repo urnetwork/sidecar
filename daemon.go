@@ -578,7 +578,7 @@ func (self *Daemon) runBounded(handler func(ctx context.Context) (any, error)) (
 		cancel()
 	})
 	defer bound.end()
-	ctx = withDaemonRequestBound(ctx, bound)
+	ctx = WithHolderWait(withDaemonRequestBound(ctx, bound))
 	type outcome struct {
 		result any
 		err    error

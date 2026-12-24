@@ -86,6 +86,9 @@ type SidecarStorageState struct {
 	// Pushes in the write queue, not yet delivered to the holder (§11.11): the quiet sync status, never the migration
 	// bar.
 	Queued int
+	// Changes this device made for a store that left it and its own island could not take in: they stay on it, to read
+	// and to export (storage_left.go).
+	Left int
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
 	// Local content outside the current store, which the migration bar shows; 0: no bar.
@@ -149,13 +152,13 @@ func (self *SidecarStorageState) clone() *SidecarStorageState {
 	return &state
 }
 
-// Whether two states read the same, Queued aside.
+// Whether two states read the same, what the queue counts (Queued, Left) aside.
 func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
 	left, right := *a, *b
-	left.Queued, right.Queued = 0, 0
+	left.Queued, right.Queued, left.Left, right.Left = 0, 0, 0, 0
 	if (left.HolderId == nil) != (right.HolderId == nil) || (left.HolderId != nil && *left.HolderId != *right.HolderId) {
 		return false
 	}
@@ -165,7 +168,7 @@ func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState)
 
 // Whether two states read the same.
 func storageStatesEqual(a *SidecarStorageState, b *SidecarStorageState) bool {
-	return a != nil && b != nil && a.Queued == b.Queued && storageStatesEqualButQueued(a, b)
+	return a != nil && b != nil && a.Queued == b.Queued && a.Left == b.Left && storageStatesEqualButQueued(a, b)
 }
 
 // Fills the fields its track owns into state, which the mode and holder already hold. With no I/O and no Sidecar
@@ -269,7 +272,7 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	}
 	state.Holder = holderName
 	if holderId != nil {
-		if name := self.storageHolderConfigName(*holderId); name != "" {
+		if name := self.storageHolderName(*holderId); name != "" {
 			state.Holder = name
 		}
 	}
@@ -294,6 +297,30 @@ func (self *Sidecar) storageHolderConfigName(holderId Id) string {
 		return authority.ClientNames()[holderId]
 	}
 	return ""
+}
+
+// The name of the store's holder as a person reads it. A config head is read through the holder, so a device that starts
+// while its holder is away holds none, and its person must still read which device to turn on (§11.11's offline row):
+// the name the config last gave is kept in storage.state and answered until a head is held. "" where neither has one.
+func (self *Sidecar) storageHolderName(holderId Id) string {
+	name := self.storageHolderConfigName(holderId)
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return name
+	}
+	kept := record.NamedHolder
+	if name == "" {
+		if kept != nil && kept.SidecarId == holderId {
+			return kept.Name
+		}
+		return ""
+	}
+	if named := (storageStateHolderName{SidecarId: holderId, Name: name}); kept == nil || *kept != named {
+		if err := self.updateStorageStateRecord(func(record *StorageStateRecord) { record.NamedHolder = &named }); err != nil {
+			self.log.Warningf("[storage]the holder's name was not kept: %s", err)
+		}
+	}
+	return name
 }
 
 // Whether this host is a phone, whose island may go into its OS backup.

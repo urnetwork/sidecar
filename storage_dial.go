@@ -15,7 +15,10 @@
 //	                  dial's accept timeout, makes the link offline, and every dial then answers
 //	                  ErrStorageHolderOffline at once while it redials in the background at HolderRetryInterval,
 //	                  doubling to HolderRetryMaxInterval on the link's clock; Retry, at a foreground or the person's
-//	                  retry, redials at once. Any answer from the holder makes it online again
+//	                  retry, redials at once. While somebody waits for an answer (Await), a call of theirs having found
+//	                  the holder away within HolderWaitWindow, it redials as a device tries a store it was just told of:
+//	                  Device.ListenRetryInterval, 1 s, doubling to HolderRetryInterval, and then goes on with the long
+//	                  schedule where that stood. Any answer from the holder makes it online again
 //	KeepHints         the link's one hints stream (§9.9's count): StoreOpen kind 2 streams through the link's dial,
 //	                  read into a holder lane of the device's push feed and reopened on loss, waiting out the
 //	                  link's offline state (storage_hints.go); Retry passes on to it, and Close ends it
@@ -153,7 +156,8 @@ type StorageHolderLinkArgs struct {
 	Dial StorageHolderDial
 	// How long a dial waits for its listener's ACCEPT; 0 is SidecarSocketSettings.DialAcceptTimeout.
 	AcceptTimeout time.Duration
-	// HolderRetryInterval, HolderRetryMaxInterval, StreamCount and StreamIdleTimeout. nil for the defaults.
+	// HolderRetryInterval, HolderRetryMaxInterval, HolderWaitWindow, Device.ListenRetryInterval, StreamCount and
+	// StreamIdleTimeout. nil for the defaults.
 	Settings *SidecarStorageSettings
 	// nil is real time.
 	Clock Clock
@@ -174,8 +178,15 @@ type StorageHolderLink struct {
 	offline   bool
 	// the wait before the next background redial while offline
 	interval time.Duration
+	// when somebody last waited for the holder (Await) and the wait of the short schedule's last step, 0 while it is
+	// not running
+	awaitedAt     time.Time
+	awaitInterval time.Duration
 	// stops the armed redial; nil for none
 	stopRedial func() bool
+	// when the armed redial goes, and whether one is under way, whose end arms the next
+	redialAt  time.Time
+	redialing bool
 	// closed and replaced at each change of offline
 	changed chan struct{}
 	// the one hints stream's dialer (KeepHints), nil for none
@@ -276,15 +287,60 @@ func (self *StorageHolderLink) setOffline(offline bool) {
 		self.stopRedial = nil
 	}
 	self.interval = self.settings.HolderRetryInterval
+	self.awaitInterval = 0
 }
 
-// Arms the next background redial at the interval, then doubles it to the cap. Called with stateLock held.
+// Somebody waits for an answer of the holder, whom a call of theirs just found away: the redials go on the short
+// schedule for HolderWaitWindow from now (the file header). A schedule that runs already goes on where it stands, so
+// asking again and again brings no redial forward. A link that is online has nothing to wait for.
+func (self *StorageHolderLink) Await() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.ctx.Err() != nil || !self.offline || self.settings.HolderWaitWindow <= 0 {
+		return
+	}
+	now := self.clock.Now()
+	running := 0 < self.awaitInterval && now.Sub(self.awaitedAt) < self.settings.HolderWaitWindow
+	self.awaitedAt = now
+	if running {
+		return
+	}
+	self.awaitInterval = 0
+	if wait := self.nextAwaitIntervalWithLock(); !self.redialing && now.Add(wait).Before(self.redialAt) {
+		self.awaitInterval = wait
+		self.armRedialAfterWithLock(wait)
+	}
+}
+
+// The short schedule's wait after awaitInterval. Called with stateLock held.
+func (self *StorageHolderLink) nextAwaitIntervalWithLock() time.Duration {
+	device := self.settings.Device
+	if device == nil {
+		device = DefaultSidecarStorageSettings().Device
+	}
+	return storageListenRetry(self.awaitInterval, self.settings, device)
+}
+
+// Arms the next background redial: on the short schedule while somebody waits, else at the interval, which it then
+// doubles to the cap. Called with stateLock held.
 func (self *StorageHolderLink) armRedialWithLock() {
+	if !self.awaitedAt.IsZero() && self.clock.Now().Sub(self.awaitedAt) < self.settings.HolderWaitWindow {
+		self.awaitInterval = self.nextAwaitIntervalWithLock()
+		self.armRedialAfterWithLock(self.awaitInterval)
+		return
+	}
+	self.awaitInterval = 0
+	wait := self.interval
+	self.interval = min(2*self.interval, self.settings.HolderRetryMaxInterval)
+	self.armRedialAfterWithLock(wait)
+}
+
+// Arms the next background redial after wait, in place of the one armed. Called with stateLock held.
+func (self *StorageHolderLink) armRedialAfterWithLock(wait time.Duration) {
 	if self.stopRedial != nil {
 		self.stopRedial()
 	}
-	wait := self.interval
-	self.interval = min(2*self.interval, self.settings.HolderRetryMaxInterval)
+	self.redialAt = self.clock.Now().Add(wait)
 	self.stopRedial = self.clock.AfterFunc(wait, func() {
 		go self.redial()
 	})
@@ -292,16 +348,25 @@ func (self *StorageHolderLink) armRedialWithLock() {
 
 // A background redial: an http stream's open, closed at once with no request, since any ACCEPT says the holder is back.
 func (self *StorageHolderLink) redial() {
-	if self.ctx.Err() != nil {
+	first := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.ctx.Err() != nil || self.redialing {
+			return false
+		}
+		self.redialing = true
+		return true
+	}()
+	if !first {
 		return
 	}
 	conn, err := self.dialOnce(self.ctx, protocol.StoreOpenKind_STORE_OPEN_HTTP)
 	if err == nil {
 		conn.Close()
-		return
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.redialing = false
 	if self.offline && self.ctx.Err() == nil {
 		self.armRedialWithLock()
 	}
