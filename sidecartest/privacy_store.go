@@ -11,6 +11,11 @@
 // finding, as a file that cannot be opened is, and a tree that cannot be read is one too, so a scan never passes on
 // what it did not read. A pipe, socket or device holds no stored bytes and is listed by name alone.
 //
+// A tree in use changes as it is read: a device removes its scratch files as it works, and a file it renames is there
+// under another name. A file gone between the listing and its opening is therefore neither a finding nor passed over. The
+// tree is listed again, and what the new listing names and the scan has not read as it stands there is read, until
+// every file of a listing was opened. A tree whose files go faster than that is a refused finding (ScanTreeListingCount).
+//
 // Safe for concurrent use.
 
 package sidecartest
@@ -22,6 +27,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
+	"sync"
 )
 
 // Reads the tree under dir at each scan as class: a holder's store (PrivacyClassStore), an export directory
@@ -47,7 +54,7 @@ func (self *PrivacyCapture) AddFs(class PrivacyClass, name string, fsys fs.FS) {
 		return
 	}
 	self.AddSource(func() []*PrivacyItem {
-		return privacyTreeItems(class, name, fsys)
+		return newPrivacyTree(class, name, fsys).items()
 	})
 }
 
@@ -58,42 +65,117 @@ func privacyUnreadItem(class PrivacyClass, source string, err error) *PrivacyIte
 	}}
 }
 
-// The tree's items as they stand: each regular file, opened when the scan reads it, then one item of every name.
-func privacyTreeItems(class PrivacyClass, name string, fsys fs.FS) []*PrivacyItem {
+// One tree as one scan reads it. Safe for concurrent use.
+type privacyTree struct {
+	class PrivacyClass
+	name  string
+	fsys  fs.FS
+
+	stateLock sync.Mutex
+	// by path, each file as it was when the listing it was read from named it
+	readInfos map[string]fs.FileInfo
+	readNames map[string]bool
+	// what the last listing named and was gone when the scan came to it
+	goneSources []string
+}
+
+func newPrivacyTree(class PrivacyClass, name string, fsys fs.FS) *privacyTree {
+	return &privacyTree{class: class, name: name, fsys: fsys, readInfos: map[string]fs.FileInfo{}, readNames: map[string]bool{}}
+}
+
+// What the last listing named is gone.
+func (self *privacyTree) addGone(path string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.readInfos, path)
+	self.goneSources = append(self.goneSources, self.name+" "+path)
+}
+
+// What was gone since the last call, in order.
+func (self *privacyTree) takeGone() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	goneSources := self.goneSources
+	self.goneSources = nil
+	slices.Sort(goneSources)
+	return goneSources
+}
+
+// Whether an earlier listing had the file at path as info has it. One replaced or written since is not the same.
+func (self *privacyTree) hasRead(path string, info fs.FileInfo) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	readInfo, ok := self.readInfos[path]
+	if ok && os.SameFile(readInfo, info) && readInfo.Size() == info.Size() && readInfo.ModTime().Equal(info.ModTime()) {
+		return true
+	}
+	self.readInfos[path] = info
+	return false
+}
+
+// Whether an earlier listing had the name.
+func (self *privacyTree) hasReadName(name string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	hasRead := self.readNames[name]
+	self.readNames[name] = true
+	return hasRead
+}
+
+// The tree as it stands, but for what an earlier listing had alike: each regular file, opened when the scan reads it,
+// then one item of every name.
+func (self *privacyTree) items() []*PrivacyItem {
 	items := []*PrivacyItem{}
 	var names bytes.Buffer
-	err := fs.WalkDir(fsys, ".", func(path string, entry fs.DirEntry, walkErr error) error {
-		source := name + " " + path
+	addName := func(name string) {
+		if !self.hasReadName(name) {
+			names.WriteString(name)
+			names.WriteByte('\n')
+		}
+	}
+	err := fs.WalkDir(self.fsys, ".", func(path string, entry fs.DirEntry, walkErr error) error {
+		source := self.name + " " + path
 		if walkErr != nil {
-			// the tree's top, or a directory it could not list: what is under it was not read
-			items = append(items, privacyUnreadItem(class, source, fmt.Errorf("the tree could not be read there: %w", walkErr)))
+			if path != "." && errors.Is(walkErr, fs.ErrNotExist) {
+				self.addGone(path)
+			} else {
+				// the tree's top, or a directory it could not list: what is under it was not read
+				items = append(items, privacyUnreadItem(self.class, source, fmt.Errorf("the tree could not be read there: %w", walkErr)))
+			}
 			if entry != nil && entry.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
 		if path != "." {
-			names.WriteString(path)
-			names.WriteByte('\n')
+			addName(path)
 		}
 		mode := entry.Type()
 		switch {
 		case entry.IsDir():
 		case mode&fs.ModeSymlink != 0:
-			target, err := fs.ReadLink(fsys, path)
-			if err != nil {
-				items = append(items, privacyUnreadItem(class, source, fmt.Errorf("a symbolic link whose target could not be read: %w", err)))
+			target, err := fs.ReadLink(self.fsys, path)
+			if errors.Is(err, fs.ErrNotExist) {
+				self.addGone(path)
 				return nil
 			}
-			names.WriteString(target)
-			names.WriteByte('\n')
-			items = append(items, privacyUnreadItem(class, source, fmt.Errorf("a symbolic link to %s, which the scan does not follow, so what it points at was not read", target)))
+			if err != nil {
+				items = append(items, privacyUnreadItem(self.class, source, fmt.Errorf("a symbolic link whose target could not be read: %w", err)))
+				return nil
+			}
+			addName(target)
+			items = append(items, privacyUnreadItem(self.class, source, fmt.Errorf("a symbolic link to %s, which the scan does not follow, so what it points at was not read", target)))
 		case mode.IsRegular():
-			item := &PrivacyItem{Class: class, Name: source, Open: func() (io.ReadCloser, error) {
-				return openPrivacyTreeFile(fsys, path)
-			}}
+			item := &PrivacyItem{Class: self.class, Name: source, Open: func() (io.ReadCloser, error) {
+				return openPrivacyTreeFile(self.fsys, path)
+			}, gone: func() {
+				self.addGone(path)
+			}, tree: self}
 			// only the scan's budget reads the size: a file that grows since is still read whole
 			if info, err := entry.Info(); err == nil {
+				if self.hasRead(path, info) {
+					return nil
+				}
 				item.openByteCount = info.Size()
 			}
 			items = append(items, item)
@@ -103,9 +185,9 @@ func privacyTreeItems(class PrivacyClass, name string, fsys fs.FS) []*PrivacyIte
 		return nil
 	})
 	if err != nil {
-		items = append(items, privacyUnreadItem(class, name, fmt.Errorf("the tree could not be walked: %w", err)))
+		items = append(items, privacyUnreadItem(self.class, self.name, fmt.Errorf("the tree could not be walked: %w", err)))
 	}
-	return append(items, &PrivacyItem{Class: class, Name: "names under " + name, Body: names.Bytes()})
+	return append(items, &PrivacyItem{Class: self.class, Name: "names under " + self.name, Body: names.Bytes(), tree: self})
 }
 
 // The file at path, still a regular file: one that became a link or anything else since the walk is refused rather

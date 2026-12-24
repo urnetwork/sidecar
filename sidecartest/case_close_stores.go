@@ -253,7 +253,7 @@ func (self *CaseHeldStores) Read(deviceName string, folder string) {
 			return nil
 		}
 		storeNames = append(storeNames, deviceName)
-		items = append(items, privacyTreeItems(PrivacyClassStore, deviceName+"'s store", os.DirFS(path))...)
+		items = append(items, newPrivacyTree(PrivacyClassStore, deviceName+"'s store", os.DirFS(path)).items()...)
 		return fs.SkipDir
 	})
 	if err != nil {

@@ -12,7 +12,9 @@ package sidecartest
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
+	"io/fs"
 	"math/bits"
 	"runtime"
 	"slices"
@@ -359,6 +361,11 @@ func (self *privacyMatcher) scanItem(item *PrivacyItem, probeByteCount int64, lo
 	}
 	if item.Open != nil {
 		reader, err := item.Open()
+		if err != nil && item.gone != nil && errors.Is(err, fs.ErrNotExist) {
+			// its tree is listed again and read as it stands then (privacyRelistedItems)
+			item.gone()
+			return findings
+		}
 		if err != nil {
 			findings = append(findings, &PrivacyFinding{Needle: item.Name, NeedleKind: privacyNeedleRefused, Class: item.Class, Source: item.Name, Form: "the item could not be opened, so nothing in it was read: " + err.Error()})
 			return findings
