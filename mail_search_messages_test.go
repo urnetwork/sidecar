@@ -9,6 +9,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -179,5 +181,178 @@ func TestMailRemoteSearchesAtTheReceiverAndWhatWasKept(t *testing.T) {
 	}
 	if page := kept(&MailSearchArgs{Text: "482913", IncludeTrash: true}); len(page.Messages) != 1 || !page.Messages[0].Trash {
 		t.Fatalf("a search of Trash too finds %+v", page.Messages)
+	}
+}
+
+// What a paired device kept of a message goes once the receiver erased it or changed its flags, by the app, over IMAP
+// or while the paired device's process was away: the offline search found it as it was read, with its whole text, long
+// after it was moved to Trash or erased. A kept message that still stands stays, whatever else moved.
+func TestMailRemoteForgetsAKeptMessageTheReceiverChanged(t *testing.T) {
+	ctx := context.Background()
+	pair := newMailRemoteTestPair(t)
+	receiver, device := pair.receiver.client, pair.paired.client
+	ref := MailMessageRef{Month: pair.message.Month, Id: pair.message.Id}
+	keep := func() {
+		t.Helper()
+		if _, err := device.ReadMessage(ctx, ref); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := device.Read(ctx, pair.message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func() {
+		t.Helper()
+		if _, ok := device.pollRemoteChanges(ctx); !ok {
+			t.Fatal("the poll answered nothing")
+		}
+	}
+	found := func(trash bool) int {
+		t.Helper()
+		pair.link.set(false, true)
+		defer pair.link.set(true, true)
+		page, err := device.SearchMessages(ctx, &MailSearchArgs{Text: "482913", IncludeTrash: trash})
+		if err != nil || !page.Kept {
+			t.Fatalf("E's search with R away %+v: %v", page, err)
+		}
+		return len(page.Messages)
+	}
+	gone := func(what string) {
+		t.Helper()
+		if count := found(true); count != 0 {
+			t.Errorf("%s: a search with R away finds %d messages", what, count)
+		}
+		if count, _ := device.remoteCache().Usage(); count != 0 {
+			t.Errorf("%s: E keeps %d replies", what, count)
+		}
+	}
+	setTrash := func(trash bool) {
+		t.Helper()
+		if _, err := receiver.SetMessageFlags(ctx, []MailMessageRef{ref}, &MailInboxFlags{Trash: &trash}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// new mail moves the revision, and the kept message stands; so it does at a receiver that restarted
+	keep()
+	ask()
+	pair.receiver.ingest.depositMessage(testMailIngestMessage("Second", "Nothing to see."))
+	pair.receiver.ingestAll(pair.mailboxId)
+	ask()
+	if count := found(false); count != 1 {
+		t.Fatalf("after new mail E finds %d messages, want the one it kept", count)
+	}
+	if receiver.remoteRevision() == pair.receiver.newClient().remoteRevision() {
+		t.Fatal("a receiver that restarted answers the revision it did before")
+	}
+
+	setTrash(true)
+	ask()
+	gone("moved to Trash at R")
+	keep()
+	ask()
+	if plain, all := found(false), found(true); plain != 0 || all != 1 {
+		t.Fatalf("a message read in Trash is found %d times, %d with Trash", plain, all)
+	}
+
+	store, err := receiver.ImapStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := store.Select(ctx, MailImapFolderTrash)
+	if err != nil || len(snapshot.Messages) != 1 {
+		t.Fatalf("R's Trash over IMAP %+v: %v", snapshot, err)
+	}
+	if _, err := store.Transfer(ctx, MailImapFolderTrash, MailImapFolderInbox, snapshot.Messages, true); err != nil {
+		t.Fatal(err)
+	}
+	ask()
+	gone("moved out of Trash over IMAP")
+
+	// E's process ends with a page and the message kept, and R moves the message before the next one's first ask
+	keep()
+	if _, err := device.ListSelected(ctx, nil, &MailListArgs{}); err != nil {
+		t.Fatal(err)
+	}
+	ask()
+	binding, _, err := device.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restart := func() {
+		device = pair.paired.newClient()
+		device.Bind(binding)
+	}
+	restart()
+	ask()
+	if count := found(false); count != 1 {
+		t.Fatalf("a restarted E finds %d messages with nothing moved", count)
+	}
+	restart()
+	setTrash(true)
+	ask()
+	gone("moved to Trash while E's app was closed")
+
+	// a receiver that does not know the call can't say what still stands
+	keep()
+	ask()
+	caller := binding.Remote.(*mailRemoteTestBinding).caller
+	handler := caller.handler
+	caller.handler = http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, "/"+MailRemoteCallKept) {
+			writeMailRemoteError(w, http.StatusNotFound, mailRemoteCodeInvalid)
+			return
+		}
+		handler.ServeHTTP(w, request)
+	})
+	receiver.noteRemoteServed()
+	ask()
+	gone("asked of a receiver on an earlier build")
+	caller.handler = handler
+
+	// erased at R: at the next ask, or as E opens it before one
+	erase := func() {
+		t.Helper()
+		pair.receiver.ingest.repo.erase(NewId(), mailErasureNote([]mailErasedMessage{{Month: ref.Month, MessageId: ref.Id}}, nil))
+		if err := (&mailClientPurge{client: receiver}).PurgeMail(ctx, pair.mailboxId, []Id{ref.Id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep()
+	erase()
+	if _, err := device.ReadMessage(ctx, ref); !errors.Is(err, ErrMailViewEntryAbsent) {
+		t.Fatalf("E opens a message R erased: %v", err)
+	}
+	gone("opened after R erased it")
+}
+
+// The next ask after an erasure at the receiver takes what the paired device kept of the message.
+func TestMailRemoteForgetsAKeptMessageTheReceiverErased(t *testing.T) {
+	ctx := context.Background()
+	pair := newMailRemoteTestPair(t)
+	device := pair.paired.client
+	if _, err := device.ReadMessage(ctx, MailMessageRef{Month: pair.message.Month, Id: pair.message.Id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := device.pollRemoteChanges(ctx); !ok {
+		t.Fatal("the first poll answered nothing")
+	}
+	if count, _ := device.remoteCache().Usage(); count != 1 {
+		t.Fatalf("E keeps %d replies of the message it read", count)
+	}
+	pair.receiver.ingest.repo.erase(NewId(), mailErasureNote([]mailErasedMessage{{Month: pair.message.Month, MessageId: pair.message.Id}}, nil))
+	if err := (&mailClientPurge{client: pair.receiver.client}).PurgeMail(ctx, pair.mailboxId, []Id{pair.message.Id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := device.pollRemoteChanges(ctx); !ok {
+		t.Fatal("the second poll answered nothing")
+	}
+	if count, _ := device.remoteCache().Usage(); count != 0 {
+		t.Fatalf("E keeps %d replies of a message R erased", count)
+	}
+	pair.link.set(false, true)
+	page, err := device.SearchMessages(ctx, &MailSearchArgs{Text: "482913", IncludeTrash: true})
+	if err != nil || len(page.Messages) != 0 {
+		t.Fatalf("E's search with R away finds %+v: %v", page, err)
 	}
 }

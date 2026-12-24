@@ -961,21 +961,6 @@ func (self *mailClientPurge) PurgeMail(ctx context.Context, repoId Id, messageId
 	return nil
 }
 
-// Drops the view's kept month where the mailbox's ingest wrote, so the next list reads it afresh, and raises IDLE's
-// hint.
-func (self *MailClient) invalidateMonth(repoId Id, month MailYearMonth) {
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if view := self.views[repoId]; view != nil {
-			view.InvalidateMonth(month)
-		}
-	}()
-	self.invalidateSearchJoin()
-	// a message written here is IDLE's hint (mail_imap.go)
-	self.imapHints.Update(func(revision uint64) uint64 { return revision + 1 })
-}
-
 // Whether policy grants this device the receiver's listen on smtp/25/mx at the installed state.
 func (self *MailClient) mayReceive(binding *MailBinding) bool {
 	if seams := self.seams(); seams != nil && seams.mayReceive != nil {
