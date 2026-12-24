@@ -8,9 +8,9 @@
 //	          it is kept, printed or downloaded
 //	floor     a statement below the highest version a verified one named, or that version's signed earlier than the one
 //	          verified, is refused, "GitHub sent an older release statement than one already seen"
-//	tag       SHA256SUMS and every signature file of this build's release keys (cmd_update_keys.go), each capped, by
+//	tag       SHA256SUMS and both its signature files (cmd_update_keys.go), each capped, by
 //	          the statement's exact tag, v<version>, so a release published meanwhile never mixes two releases' files
-//	signed    every signature over the sums must verify, and the sums must list the statement's exact bytes
+//	signed    both signatures over the sums must verify, and the sums must list the statement's exact bytes
 //	keep      only then does the person's update state keep the version as the floor, the statement's signed and
 //	          expires times and its hash. A check that is refused keeps when it was and why, in ur's own words
 //	file      the archive or package an install needs, from the same tag, by its size in the statement and its line in
@@ -480,11 +480,7 @@ func (self *urUpdater) checkWith(ctx context.Context, running urUpdateVersion, s
 // Fetches the sums and signatures of version's own tag and verifies them and statementData, answering the sums. Its
 // errors do not name version: nobody signed it before they verify.
 func (self *urUpdater) verifyStatement(ctx context.Context, version urUpdateVersion, statementData []byte) (map[string]string, error) {
-	keys, err := self.host.releaseKeys(self.settings)
-	if err != nil {
-		return nil, err
-	}
-	listed, err := urReleaseVerifySums(ctx, self.settings, keys, func(ctx context.Context, name string, limit int64) ([]byte, bool, error) {
+	listed, err := urReleaseVerifySums(ctx, self.settings, self.host.releaseKeys, func(ctx context.Context, name string, limit int64) ([]byte, bool, error) {
 		return self.fetchOptional(ctx, self.settings.releaseFileUrl(version, name), name, limit)
 	})
 	if err != nil {

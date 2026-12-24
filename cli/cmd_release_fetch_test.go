@@ -46,7 +46,7 @@ func TestReleaseFetchWritesTheCheckedRelease(t *testing.T) {
 	if code != 0 || stdout != testUpdateNew+"\n" {
 		t.Fatalf("ur release fetch: %d %q %q", code, stdout, stderr)
 	}
-	want := []string{"SHA256SUMS", "SHA256SUMS.mldsa", "SHA256SUMS.sig", "ur-release.json", archive}
+	want := []string{"SHA256SUMS", "SHA256SUMS.sig", "SHA256SUMS.sigs", "ur-release.json", archive}
 	slices.Sort(want)
 	if names := testReleaseFetchNames(t, directory); !slices.Equal(names, want) {
 		t.Errorf("wrote %q, want %q", names, want)
@@ -76,7 +76,7 @@ func TestReleaseFetchRefusalsLeaveNothing(t *testing.T) {
 		"no release": {code: urReleaseFetchExitNone, words: "no release of ur is published yet", spoil: func(world *testUpdateWorld, release *testUpdateRelease) {
 			world.github.markLatest("")
 		}},
-		"signed by another pair": {code: urExitFailed, words: "refused", spoil: func(world *testUpdateWorld, release *testUpdateRelease) {
+		"signed by other keys": {code: urExitFailed, words: "refused", spoil: func(world *testUpdateWorld, release *testUpdateRelease) {
 			world.release(testUpdateNew, 2, testUpdateStart, false)
 		}},
 		"a changed file": {code: urExitFailed, words: archive, spoil: func(world *testUpdateWorld, release *testUpdateRelease) {

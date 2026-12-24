@@ -6,8 +6,8 @@
 //	ur release fetch <dir> [<file>...]
 //
 //	check     cmd_update_check.go's, with the person's floor: a release older than one seen before is refused
-//	write     <dir>, which must not exist, holding ur-release.json, SHA256SUMS, its signatures, the key statements the
-//	          release carries, and each named file, downloaded by its signed size
+//	write     <dir>, which must not exist, holding ur-release.json, SHA256SUMS, its signatures and each named file,
+//	          downloaded by its signed size
 //	verify    ur release verify's check over what was written, and only then the directory gets its name
 //
 // It prints the release's version alone, so a script can read it. Its exit is 3 while no release is published, 1 for any
@@ -60,10 +60,6 @@ func (self *urUpdater) fetchRelease(ctx context.Context, directory string, files
 			return "", fmt.Errorf("refused: ur %s's ur-release.json lists no size for %s", version.text, name)
 		}
 	}
-	keys, err := self.host.releaseKeys(self.settings)
-	if err != nil {
-		return "", err
-	}
 	if err := os.MkdirAll(filepath.Dir(directory), 0o755); err != nil {
 		return "", err
 	}
@@ -73,37 +69,25 @@ func (self *urUpdater) fetchRelease(ctx context.Context, directory string, files
 	}
 	defer os.RemoveAll(work)
 	// what the check read, kept as it was sent; the verification below reads it again from the disk
-	write := func(name string, limit int64, required bool) (bool, error) {
+	write := func(name string, limit int64) error {
 		data, found, err := self.fetchOptional(ctx, self.settings.releaseFileUrl(version, name), name, limit)
 		if err != nil {
-			return false, err
+			return err
 		}
 		if !found {
-			if required {
-				return false, fmt.Errorf("refused: the release has no %s", name)
-			}
-			return false, nil
+			return fmt.Errorf("refused: the release has no %s", name)
 		}
-		return true, os.WriteFile(filepath.Join(work, name), data, 0o644)
+		return os.WriteFile(filepath.Join(work, name), data, 0o644)
 	}
-	if _, err := write(urUpdateStatementName, self.settings.StatementByteCount, true); err != nil {
+	if err := write(urUpdateStatementName, self.settings.StatementByteCount); err != nil {
 		return "", err
 	}
-	if _, err := write(urReleaseSumsName, self.settings.SumsByteCount, true); err != nil {
+	if err := write(urReleaseSumsName, self.settings.SumsByteCount); err != nil {
 		return "", err
 	}
-	for _, name := range keys.signatureNames() {
-		if _, err := write(name, self.settings.SignatureByteCount, true); err != nil {
+	for _, name := range urReleaseSignatureNames() {
+		if err := write(name, self.settings.SignatureByteCount); err != nil {
 			return "", err
-		}
-	}
-	for number := urReleaseKeyPairNumber + 1; number <= urReleaseKeyPairNumber+self.settings.KeyStatementCount; number += 1 {
-		found, err := write(urReleaseKeyStatementName(number), self.settings.KeyStatementByteCount, false)
-		if err != nil {
-			return "", err
-		}
-		if !found {
-			break
 		}
 	}
 	for _, name := range files {
@@ -117,7 +101,7 @@ func (self *urUpdater) fetchRelease(ctx context.Context, directory string, files
 			return "", err
 		}
 	}
-	verified, err := urReleaseVerifyDirectory(ctx, self.settings, work, keys)
+	verified, err := urReleaseVerifyDirectory(ctx, self.settings, work, self.host.releaseKeys)
 	if err != nil {
 		return "", err
 	}

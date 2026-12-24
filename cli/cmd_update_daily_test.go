@@ -110,7 +110,7 @@ func TestUpdateDailyChecksOnceADayAtADrawnMinute(t *testing.T) {
 		count := testUpdateStatementReads(world.github.recorded())
 		asked := world.github.askedPaths()
 		if count == 1 {
-			// Only the first check reads the signatures, sums and key statements.
+			// Only the first check reads the sums and signatures.
 			initialDownloads[world] = len(asked) - 1
 		} else if len(asked) != count+initialDownloads[world] {
 			t.Fatalf("a repeat check read more than the statement: %v", asked)

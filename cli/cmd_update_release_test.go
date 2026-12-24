@@ -1,6 +1,6 @@
 // What ur update takes from GitHub's releases of the sidecar repository, and what it keeps (cmd_update_check.go; owner
-// decision 1149): nothing of a release before its signatures verify, whichever of the two choices of keys signs it.
-// Every key is a throwaway one made here.
+// decision 1149): nothing of a release before its signatures verify. Every key is a throwaway
+// one made here.
 
 package main
 
@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/mldsa"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -36,26 +35,25 @@ func (self *testUpdateWorld) stateBytes() []byte {
 func TestUpdateKeepsNothingOfAnUnsignedRelease(t *testing.T) {
 	file := func(name string) string { return testUpdateFilePath(testUpdateLater, name) }
 	forge := map[string]func(world *testUpdateWorld, seen *testUpdateRelease, forged *testUpdateRelease){
-		"signed by another pair": func(world *testUpdateWorld, seen *testUpdateRelease, forged *testUpdateRelease) {},
+		"signed by other keys": func(world *testUpdateWorld, seen *testUpdateRelease, forged *testUpdateRelease) {},
 		"with no signatures": func(world *testUpdateWorld, seen *testUpdateRelease, forged *testUpdateRelease) {
 			world.github.remove(file("SHA256SUMS.sig"))
-			world.github.remove(file("SHA256SUMS.mldsa"))
+			world.github.remove(file("SHA256SUMS.sigs"))
 		},
-		"with one signature of the real pair": func(world *testUpdateWorld, seen *testUpdateRelease, forged *testUpdateRelease) {
-			world.github.put(file("SHA256SUMS.sig"), releaseTestSshsig(t, world.pair(1).rsa, "ur-release", forged.sums))
+		"with one signature of the real keys": func(world *testUpdateWorld, seen *testUpdateRelease, forged *testUpdateRelease) {
+			sig, sigs := (&testUpdateKeys{ed25519: world.keys(1).ed25519, mldsa: world.keys(2).mldsa}).sign(t, forged.sums)
+			world.github.put(file("SHA256SUMS.sig"), sig)
+			world.github.put(file("SHA256SUMS.sigs"), sigs)
 		},
 		"with no sums": func(world *testUpdateWorld, seen *testUpdateRelease, forged *testUpdateRelease) {
 			world.github.remove(file("SHA256SUMS"))
 		},
 		"with an older release's signed sums": func(world *testUpdateWorld, seen *testUpdateRelease, forged *testUpdateRelease) {
 			world.publish(seen, 1)
-			for _, name := range []string{"SHA256SUMS", "SHA256SUMS.sig", "SHA256SUMS.mldsa"} {
+			for _, name := range []string{"SHA256SUMS", "SHA256SUMS.sig", "SHA256SUMS.sigs"} {
 				world.github.put(file(name), world.github.files[testUpdateFilePath(seen.version, name)])
 			}
 			world.github.markLatest(testUpdateLater)
-		},
-		"with a key statement nobody signed": func(world *testUpdateWorld, seen *testUpdateRelease, forged *testUpdateRelease) {
-			world.github.put(file("release-keys-2.json"), []byte(`{"n": 2, "`+testUpdateLater+`": 1}`))
 		},
 	}
 	check := map[string]func(world *testUpdateWorld) string{
@@ -249,7 +247,7 @@ func TestUpdateReadsOneReleaseByItsTag(t *testing.T) {
 		t.Fatalf("%d %q %q", code, stdout, stderr)
 	}
 	want := []string{"/releases/latest/download/ur-release.json"}
-	for _, name := range []string{"SHA256SUMS", "SHA256SUMS.sig", "SHA256SUMS.mldsa", "release-keys-2.json", testUpdateArchiveName(testUpdateNew)} {
+	for _, name := range []string{"SHA256SUMS", "SHA256SUMS.sig", "SHA256SUMS.sigs", testUpdateArchiveName(testUpdateNew)} {
 		want = append(want, testUpdateFilePath(testUpdateNew, name))
 	}
 	if asked := world.github.askedPaths(); !slices.Equal(asked, want) {
@@ -279,136 +277,6 @@ func TestUpdateAddresses(t *testing.T) {
 	}
 }
 
-// The app update keys, made here, and the signatures factury/release writes with them.
-type testUpdateAppKeys struct {
-	ed25519 ed25519.PrivateKey
-	mldsa   *mldsa.PrivateKey
-}
-
-func newTestUpdateAppKeys(t *testing.T) *testUpdateAppKeys {
-	t.Helper()
-	_, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &testUpdateAppKeys{ed25519: private, mldsa: mldsaKey}
-}
-
-// The keys as a build that chose them would hold them.
-func (self *testUpdateAppKeys) pinned() *urAppReleaseKeys {
-	return &urAppReleaseKeys{keys: releasesig.Keys{
-		Ed25519: []ed25519.PublicKey{self.ed25519.Public().(ed25519.PublicKey)},
-		MlDsa87: []*mldsa.PublicKey{self.mldsa.PublicKey()},
-	}}
-}
-
-// SHA256SUMS.sig and SHA256SUMS.sigs over sums.
-func (self *testUpdateAppKeys) sign(t *testing.T, sums []byte) ([]byte, []byte) {
-	t.Helper()
-	edSignature := ed25519.Sign(self.ed25519, sums)
-	mldsaSignature, err := self.mldsa.Sign(nil, sums, &mldsa.Options{Context: releasesig.ReleaseContext})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return []byte(base64.StdEncoding.EncodeToString(edSignature) + "\n"), releasesig.RenderSigs([]releasesig.SigLine{
-		{Name: releasesig.Ed25519Name, KeyId: releasesig.KeyId(releasesig.Ed25519Name, self.ed25519.Public().(ed25519.PublicKey)), Signature: edSignature},
-		{Name: releasesig.MlDsa87Name, KeyId: releasesig.KeyId(releasesig.MlDsa87Name, self.mldsa.PublicKey().Bytes()), Signature: mldsaSignature},
-	})
-}
-
-// The other choice of keys, behind the same interface: with the keys our apps' updates are signed with, ur updates from
-// a release both sign, and refuses one with either missing, made by another key, or another product's list.
-func TestUpdateWithTheAppUpdateKeys(t *testing.T) {
-	keys, other := newTestUpdateAppKeys(t), newTestUpdateAppKeys(t)
-	file := func(name string) string { return testUpdateFilePath(testUpdateNew, name) }
-	setUp := func() (*testUpdateWorld, *testUpdateRelease) {
-		world := newTestUpdateWorld(t, testUpdateOld)
-		world.installScript(testUpdateOld)
-		world.host.releaseKeys = func(settings *urUpdateSettings) (urReleaseKeys, error) { return keys.pinned(), nil }
-		release := world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
-		world.github.remove(file("SHA256SUMS.mldsa"))
-		sig, sigs := keys.sign(t, release.sums)
-		world.github.put(file("SHA256SUMS.sig"), sig)
-		world.github.put(file("SHA256SUMS.sigs"), sigs)
-		return world, release
-	}
-	world, _ := setUp()
-	code, stdout, stderr := world.update(&testTty{lines: []string{"y"}})
-	if code != urExitOk || !strings.Contains(stdout, "ur is "+testUpdateNew+" now") {
-		t.Fatalf("signed by both: %d %q %q", code, stdout, stderr)
-	}
-	if state := world.readState(); state.Floor != testUpdateNew {
-		t.Fatalf("the floor is %q", state.Floor)
-	}
-
-	for name, spoil := range map[string]func(world *testUpdateWorld, release *testUpdateRelease){
-		"no SHA256SUMS.sigs": func(world *testUpdateWorld, release *testUpdateRelease) { world.github.remove(file("SHA256SUMS.sigs")) },
-		"no SHA256SUMS.sig":  func(world *testUpdateWorld, release *testUpdateRelease) { world.github.remove(file("SHA256SUMS.sig")) },
-		"no ML-DSA-87 signature": func(world *testUpdateWorld, release *testUpdateRelease) {
-			_, sigs := keys.sign(t, release.sums)
-			lines := strings.SplitAfter(string(sigs), "\n")
-			world.github.put(file("SHA256SUMS.sigs"), []byte(lines[0]+lines[1]))
-		},
-		"another ML-DSA-87 key": func(world *testUpdateWorld, release *testUpdateRelease) {
-			_, sigs := (&testUpdateAppKeys{ed25519: keys.ed25519, mldsa: other.mldsa}).sign(t, release.sums)
-			world.github.put(file("SHA256SUMS.sigs"), sigs)
-		},
-		"another Ed25519 key": func(world *testUpdateWorld, release *testUpdateRelease) {
-			sig, sigs := (&testUpdateAppKeys{ed25519: other.ed25519, mldsa: keys.mldsa}).sign(t, release.sums)
-			world.github.put(file("SHA256SUMS.sig"), sig)
-			world.github.put(file("SHA256SUMS.sigs"), sigs)
-		},
-		"another product's list": func(world *testUpdateWorld, release *testUpdateRelease) {
-			sums := []byte(strings.Repeat("a", 64) + "  URnetwork-" + testUpdateNew + "-windows-x64.msi\n")
-			sig, sigs := keys.sign(t, sums)
-			world.github.put(file("SHA256SUMS"), sums)
-			world.github.put(file("SHA256SUMS.sig"), sig)
-			world.github.put(file("SHA256SUMS.sigs"), sigs)
-		},
-		"an older release's list": func(world *testUpdateWorld, release *testUpdateRelease) {
-			sums := []byte(strings.ReplaceAll(string(release.sums), testUpdateNew, testUpdateOld))
-			sums = []byte(strings.Replace(string(sums), releaseTestSum(release.statement), strings.Repeat("b", 64), 1))
-			sig, sigs := keys.sign(t, sums)
-			world.github.put(file("SHA256SUMS"), sums)
-			world.github.put(file("SHA256SUMS.sig"), sig)
-			world.github.put(file("SHA256SUMS.sigs"), sigs)
-		},
-	} {
-		world, release := setUp()
-		spoil(world, release)
-		code, _, stderr := world.update(&testTty{lines: []string{"y"}})
-		if code != urExitFailed || !strings.Contains(stderr, "refused") || world.readState().Floor != "" || len(world.runner.sudoSteps()) != 0 {
-			t.Errorf("%s: %d %q", name, code, stderr)
-		}
-	}
-
-	// ur release verify asks the same keys, and names the commit the release was built from
-	world, release := setUp()
-	directory := t.TempDir()
-	for path, content := range world.github.files {
-		writeReleaseTestFile(t, filepath.Join(directory, filepath.Base(path)), content)
-	}
-	verify := func() (int, string) {
-		cli, stdout, stderr := newTestUrCli("")
-		cli.settings.Update, cli.updateHost = world.settings, world.host
-		code := cli.main(context.Background(), []string{"ur", "release", "verify", directory})
-		return code, stdout.String() + stderr.String()
-	}
-	code, output := verify()
-	if code != urExitOk || !strings.Contains(output, "Ed25519 signature good") || !strings.Contains(output, "ML-DSA-87 signature good") ||
-		!strings.Contains(output, "built from github.com/urnetwork/sidecar at "+testUpdateCommit) || !strings.Contains(output, "release verified") {
-		t.Fatalf("ur release verify: %d %s", code, output)
-	}
-	writeReleaseTestFile(t, filepath.Join(directory, "ur-release.json"), append(release.statement, ' '))
-	if code, output := verify(); code != urExitFailed || strings.Contains(output, "built from") || strings.Contains(output, "release verified") {
-		t.Fatalf("a changed statement: %d %s", code, output)
-	}
-}
-
 // The environment's release: factury/release's TestUrUpdaterOwnCode names a folder with what its ur channel published
 // and the public keys that signed it, and ur's own updater must take it. Skipped where it names none.
 func TestUpdatePublishedRelease(t *testing.T) {
@@ -427,11 +295,11 @@ func TestUpdatePublishedRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := &urAppReleaseKeys{keys: releasesig.Keys{Ed25519: []ed25519.PublicKey{public.Ed25519}, MlDsa87: []*mldsa.PublicKey{mldsaKey}}}
+	keys := releasesig.Keys{Ed25519: []ed25519.PublicKey{public.Ed25519}, MlDsa87: []*mldsa.PublicKey{mldsaKey}}
 
 	world := newTestUpdateWorld(t, "2026.1.1-1")
 	world.installScript("2026.1.1-1")
-	world.host.releaseKeys = func(settings *urUpdateSettings) (urReleaseKeys, error) { return keys, nil }
+	world.host.releaseKeys = keys
 	data, err := os.ReadFile(filepath.Join(directory, "ur-release.json"))
 	if err != nil {
 		t.Fatal(err)

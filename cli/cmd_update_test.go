@@ -10,19 +10,19 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/mldsa"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect/releasesig"
 	"github.com/urnetwork/sidecar"
 )
 
@@ -118,25 +118,48 @@ func TestUpdateRefusesAnythingButBothSignatures(t *testing.T) {
 		spoil func(world *testUpdateWorld, release *testUpdateRelease)
 		want  string
 	}{
-		{"no ML-DSA-87 signature", func(world *testUpdateWorld, release *testUpdateRelease) {
-			world.github.remove(file("SHA256SUMS.mldsa"))
-		}, "the release has no SHA256SUMS.mldsa; its sums and every signature are required"},
-		{"no RSA signature", func(world *testUpdateWorld, release *testUpdateRelease) {
+		{"no SHA256SUMS.sigs", func(world *testUpdateWorld, release *testUpdateRelease) {
+			world.github.remove(file("SHA256SUMS.sigs"))
+		}, "the release has no SHA256SUMS.sigs; its sums and both signature files are required"},
+		{"no SHA256SUMS.sig", func(world *testUpdateWorld, release *testUpdateRelease) {
 			world.github.remove(file("SHA256SUMS.sig"))
-		}, "the release has no SHA256SUMS.sig"},
+		}, "the release has no SHA256SUMS.sig;"},
 		{"no sums", func(world *testUpdateWorld, release *testUpdateRelease) {
 			world.github.remove(file("SHA256SUMS"))
 		}, "the release has no SHA256SUMS;"},
-		{"an RSA signature another key made", func(world *testUpdateWorld, release *testUpdateRelease) {
-			world.github.put(file("SHA256SUMS.sig"), releaseTestSshsig(t, world.pair(2).rsa, "ur-release", release.sums))
-		}, "not signed by both release keys"},
+		{"no ML-DSA-87 signature", func(world *testUpdateWorld, release *testUpdateRelease) {
+			_, sigs := world.keys(1).sign(t, release.sums)
+			lines := strings.SplitAfter(string(sigs), "\n")
+			world.github.put(file("SHA256SUMS.sigs"), []byte(lines[0]+lines[1]))
+		}, "ed25519 good, ml-dsa-87 missing"},
+		{"an ML-DSA-87 signature another key made", func(world *testUpdateWorld, release *testUpdateRelease) {
+			_, sigs := (&testUpdateKeys{ed25519: world.keys(1).ed25519, mldsa: world.keys(2).mldsa}).sign(t, release.sums)
+			world.github.put(file("SHA256SUMS.sigs"), sigs)
+		}, "ed25519 good, ml-dsa-87 missing"},
 		{"an ML-DSA-87 signature under another context", func(world *testUpdateWorld, release *testUpdateRelease) {
-			signature, err := world.pair(1).mldsa.Sign(nil, release.sums, &mldsa.Options{Context: "ur-release-other"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			world.github.put(file("SHA256SUMS.mldsa"), []byte("ml-dsa-87 ur-release "+base64.StdEncoding.EncodeToString(signature)+"\n"))
-		}, "not signed by both release keys"},
+			_, sigs := world.keys(1).signWithin(t, release.sums, "ur-release-other")
+			world.github.put(file("SHA256SUMS.sigs"), sigs)
+		}, "ed25519 good, ml-dsa-87 bad"},
+		{"an Ed25519 signature another key made", func(world *testUpdateWorld, release *testUpdateRelease) {
+			sig, sigs := (&testUpdateKeys{ed25519: world.keys(2).ed25519, mldsa: world.keys(1).mldsa}).sign(t, release.sums)
+			world.github.put(file("SHA256SUMS.sig"), sig)
+			world.github.put(file("SHA256SUMS.sigs"), sigs)
+		}, "ed25519 bad, ml-dsa-87 good"},
+		{"another product's list", func(world *testUpdateWorld, release *testUpdateRelease) {
+			sums := []byte(strings.Repeat("a", 64) + "  URnetwork-" + testUpdateNew + "-windows-x64.msi\n")
+			world.github.put(file("SHA256SUMS"), sums)
+			sig, sigs := world.keys(1).sign(t, sums)
+			world.github.put(file("SHA256SUMS.sig"), sig)
+			world.github.put(file("SHA256SUMS.sigs"), sigs)
+		}, "SHA256SUMS lists no archive of ur"},
+		{"an older release's list", func(world *testUpdateWorld, release *testUpdateRelease) {
+			older := world.release(testUpdateOld, 1, testUpdateStart.Add(-2*time.Hour), false)
+			world.github.put(file("SHA256SUMS"), older.sums)
+			sig, sigs := world.keys(1).sign(t, older.sums)
+			world.github.put(file("SHA256SUMS.sig"), sig)
+			world.github.put(file("SHA256SUMS.sigs"), sigs)
+			world.github.markLatest(testUpdateNew)
+		}, "ur-release.json is not the one the release's signed SHA256SUMS lists"},
 		{"a statement the sums do not list", func(world *testUpdateWorld, release *testUpdateRelease) {
 			world.github.put(file("ur-release.json"), append(slices.Clone(release.statement), ' '))
 		}, "ur-release.json is not the one the release's signed SHA256SUMS lists"},
@@ -147,8 +170,7 @@ func TestUpdateRefusesAnythingButBothSignatures(t *testing.T) {
 			world.github.put(file(name), tampered)
 		}, "does not match its signed sum"},
 		{"an attacker's published key and sums signed by it", func(world *testUpdateWorld, release *testUpdateRelease) {
-			world.github.put(file("release-key.pub"), releaseTestRsaLine(t, world.pair(2).rsa))
-			world.github.put(file("release-key.mldsa"), releaseTestMldsaLine(world.pair(2).mldsa))
+			world.github.put(file("RELEASE-KEY.pub"), []byte(base64.StdEncoding.EncodeToString(world.keys(2).public().Ed25519[0])+"\n"))
 			world.publish(release, 2)
 		}, "not signed by both release keys"},
 	}
@@ -166,7 +188,7 @@ func TestUpdateRefusesAnythingButBothSignatures(t *testing.T) {
 			t.Errorf("%s: the refusal changed something: %v", testCase.name, world.runner.sudoSteps())
 		}
 		for _, path := range world.github.requestPaths() {
-			if strings.HasPrefix(filepath.Base(path), "release-key.") {
+			if strings.HasPrefix(filepath.Base(path), "RELEASE-KEY") {
 				t.Errorf("%s: ur read %s, a key a release publishes", testCase.name, path)
 			}
 		}
@@ -543,74 +565,6 @@ func TestUpdateOtherInstallsAreNamed(t *testing.T) {
 	}
 }
 
-// UPD-7: a newer pair is trusted only through key statements read in order, each under the pair before it; a broken
-// or withheld statement stops the update; a ur built with the newest pair refuses the sums an older one signs.
-func TestUpdateKeyStatementsReadInOrder(t *testing.T) {
-	setUp := func() *testUpdateWorld {
-		world := newTestUpdateWorld(t, testUpdateOld)
-		world.installScript(testUpdateOld)
-		world.github.put(testUpdateFilePath(testUpdateNew, "release-keys-2.json"), world.keyStatement(2))
-		world.github.put(testUpdateFilePath(testUpdateNew, "release-keys-3.json"), world.keyStatement(3))
-		world.release(testUpdateNew, 3, testUpdateStart.Add(-time.Hour), false)
-		return world
-	}
-
-	world := setUp()
-	code, stdout, stderr := world.update(nil, "--check")
-	if code != urUpdateExitNewer {
-		t.Fatalf("sums by pair 3 through statements 2 and 3: %d %q %q", code, stdout, stderr)
-	}
-	keys := []string{}
-	for _, path := range world.github.askedPaths() {
-		if strings.HasPrefix(path, testUpdateFilePath(testUpdateNew, "release-keys-")) {
-			keys = append(keys, filepath.Base(path))
-		}
-	}
-	if !slices.Equal(keys, []string{"release-keys-2.json", "release-keys-3.json", "release-keys-4.json"}) {
-		t.Fatalf("the statements were read as %v", keys)
-	}
-	if code, stdout, _ := world.update(&testTty{lines: []string{"y"}}); code != urExitOk || !strings.Contains(stdout, "ur is "+testUpdateNew+" now") {
-		t.Fatalf("the update under pair 3: %d %q", code, stdout)
-	}
-
-	// statement 3 with one of its four signatures broken
-	world = setUp()
-	statement := &urUpdateKeyStatement{}
-	if err := json.Unmarshal(world.keyStatement(3), statement); err != nil {
-		t.Fatal(err)
-	}
-	statement.Signatures.PreviousMldsa = string(releaseTestMldsaSignature(t, world.pair(2).mldsa, []byte("other bytes")))
-	broken, _ := json.Marshal(statement)
-	world.github.put(testUpdateFilePath(testUpdateNew, "release-keys-3.json"), broken)
-	code, _, stderr = world.update(nil, "--check")
-	if code != urExitFailed || !strings.Contains(stderr, "the key statement release-keys-3.json: pair 2's signatures over it") {
-		t.Fatalf("a broken statement: %d %q", code, stderr)
-	}
-
-	// statement 2 withheld: pair 3's sums are refused
-	world = setUp()
-	world.github.remove(testUpdateFilePath(testUpdateNew, "release-keys-2.json"))
-	code, _, stderr = world.update(nil, "--check")
-	if code != urExitFailed || !strings.Contains(stderr, "signed by release keys this ur can't reach from its own") {
-		t.Fatalf("a withheld statement: %d %q", code, stderr)
-	}
-
-	// statements 2 and 3 out, sums still by pair 1: only the newest pair reached signs
-	world = setUp()
-	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
-	if code, _, stderr := world.update(nil, "--check"); code != urExitFailed || !strings.Contains(stderr, "pair 3") {
-		t.Fatalf("sums by pair 1 past pair 3: %d %q", code, stderr)
-	}
-
-	// a ur built with pair 3 refuses the sums pair 1 signs
-	world = setUp()
-	world.pinned = 3
-	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
-	if code, _, stderr := world.update(nil, "--check"); code != urExitFailed || !strings.Contains(stderr, "not signed by both release keys of pair 3") {
-		t.Fatalf("pair 1's sums under a pair 3 build: %d %q", code, stderr)
-	}
-}
-
 // UPD-10: only the person updates ur: an agent and root are refused, and --yes with no terminal goes on only where
 // sudo -n needs no password; with neither, ur update checks and says, changing nothing.
 func TestUpdateOnlyThePersonUpdates(t *testing.T) {
@@ -675,8 +629,7 @@ func TestUpdateDownloadsStopAtTheirCaps(t *testing.T) {
 		{"ur-release.json", "ur-release.json passed its limit of 64 KiB"},
 		{"SHA256SUMS", "SHA256SUMS passed its limit of 1 MiB"},
 		{"SHA256SUMS.sig", "SHA256SUMS.sig passed its limit of 16 KiB"},
-		{"SHA256SUMS.mldsa", "SHA256SUMS.mldsa passed its limit of 16 KiB"},
-		{"release-keys-2.json", "release-keys-2.json passed its limit of 64 KiB"},
+		{"SHA256SUMS.sigs", "SHA256SUMS.sigs passed its limit of 16 KiB"},
 	} {
 		world := newTestUpdateWorld(t, testUpdateOld)
 		world.installScript(testUpdateOld)
@@ -753,16 +706,33 @@ func TestUpdateCheckNamesNoOne(t *testing.T) {
 	}
 }
 
-// --self-test passes only where this build's pins parse.
-func TestUpdateSelfTestChecksThePins(t *testing.T) {
+// A release signed by the spare keys alone passes: today's keys can be put aside without a new ur first. ur is built
+// with the keys our apps' updaters are, a source build too.
+func TestUpdateTakesTheSpareKeys(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.host.releaseKeys = world.keys(1).public(world.keys(2))
+	world.release(testUpdateNew, 2, testUpdateStart.Add(-time.Hour), false)
+	if code, stdout, stderr := world.update(&testTty{lines: []string{"y"}}); code != urExitOk || !strings.Contains(stdout, "ur is "+testUpdateNew+" now") {
+		t.Fatalf("signed by the spares: %d %q %q", code, stdout, stderr)
+	}
+
+	keys := newUrUpdateHost().releaseKeys
+	if len(keys.Ed25519) != 2 || len(keys.MlDsa87) != 2 || !reflect.DeepEqual(keys, releasesig.ReleaseKeys) {
+		t.Fatalf("ur is built with %d Ed25519 and %d ML-DSA-87 keys, not the release keys", len(keys.Ed25519), len(keys.MlDsa87))
+	}
+}
+
+// --self-test passes only where ur is a plain file in its folder.
+func TestUpdateSelfTest(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
 	if code, stdout, _ := world.update(nil, "--self-test"); code != urExitOk || !strings.Contains(stdout, "self-test passed") {
-		t.Fatalf("with pins: %d %q", code, stdout)
+		t.Fatalf("a script install: %d %q", code, stdout)
 	}
-	world.host.releaseKeys = urOfflineReleaseKeysBuiltIn
-	if code, _, stderr := world.update(nil, "--self-test"); code != urExitFailed || !strings.Contains(stderr, "pins no RSA release key") {
-		t.Fatalf("a source build's: %d %q", code, stderr)
+	world.host.executable = func() (string, error) { return world.settings.ScriptLibDirectory, nil }
+	if code, _, stderr := world.update(nil, "--self-test"); code != urExitFailed || !strings.Contains(stderr, "is not a plain file") {
+		t.Fatalf("a folder: %d %q", code, stderr)
 	}
 }
 

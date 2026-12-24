@@ -433,12 +433,9 @@ func (self *urUpdater) selfTestThrough(ctx context.Context, link string, version
 	return nil
 }
 
-// `ur update --self-test`, run by the update on a new release through its link: this build's release keys parse, and
-// the folder it runs from holds it as a plain file.
+// `ur update --self-test`, run by the update on a new release through its link: the new ur starts, which it does only
+// where its release keys parse, and the folder it runs from holds it as a plain file.
 func (self *urUpdater) selfTest() error {
-	if _, err := self.host.releaseKeys(self.settings); err != nil {
-		return err
-	}
 	executable, err := self.host.executable()
 	if err != nil {
 		return err

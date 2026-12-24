@@ -1,6 +1,6 @@
 // ur update's test world (DESIGN-COMPUTE §45; UPDATES-E2E-HANDOFF.md's harness, in one process): a stand-in
-// for GitHub's releases of the sidecar repository, an httptest server recording every request; the test release key
-// pairs 1 to 3, made here; releases published with them; an install laid out under a temporary folder; and a runner that stands in
+// for GitHub's releases of the sidecar repository, an httptest server recording every request; release keys
+// made here and releases published with them; an install laid out under a temporary folder; and a runner that stands in
 // for sudo and the package tools. The runner runs install, tar, ln, mv and rm for real, without sudo, and only on
 // paths under the test's own folders, so the switch's renames are the system's; a package manager's install is
 // recorded, never run. Every key is a throwaway one made here, and no request leaves the loopback.
@@ -12,9 +12,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/mldsa"
-	"crypto/rsa"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -33,11 +34,8 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
+	"github.com/urnetwork/connect/releasesig"
 )
-
-// The third pair's RSA key; the first two are cmd_release_verify_test.go's.
-var testUpdateThirdRsaKey = sync.OnceValue(func() *rsa.PrivateKey { return newReleaseTestRsaKey(4096) })
 
 // The time the tests' world starts at.
 var testUpdateStart = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
@@ -45,36 +43,53 @@ var testUpdateStart = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 // The commit the tests' releases say they were built from.
 const testUpdateCommit = "0123456789abcdef0123456789abcdef01234567"
 
-// A test release key pair.
-type testUpdatePair struct {
-	number int
-	rsa    *rsa.PrivateKey
-	mldsa  *mldsa.PrivateKey
+// A test's release keys, one of each kind, and the signatures factury/release writes with them.
+type testUpdateKeys struct {
+	ed25519 ed25519.PrivateKey
+	mldsa   *mldsa.PrivateKey
 }
 
-func newTestUpdatePair(t *testing.T, number int) *testUpdatePair {
+func newTestUpdateKeys(t *testing.T) *testUpdateKeys {
 	t.Helper()
-	rsaKey := map[int]func() *rsa.PrivateKey{1: releaseTestRsaKey, 2: releaseTestOtherRsaKey, 3: testUpdateThirdRsaKey}[number]
+	_, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testUpdatePair{number: number, rsa: rsaKey(), mldsa: mldsaKey}
+	return &testUpdateKeys{ed25519: private, mldsa: mldsaKey}
 }
 
-func (self *testUpdatePair) sshKey(t *testing.T) ssh.PublicKey {
+// The keys as a build holds them, each of others' as another key of its kind, as a spare is.
+func (self *testUpdateKeys) public(others ...*testUpdateKeys) releasesig.Keys {
+	public := releasesig.Keys{}
+	for _, keys := range append([]*testUpdateKeys{self}, others...) {
+		public.Ed25519 = append(public.Ed25519, keys.ed25519.Public().(ed25519.PublicKey))
+		public.MlDsa87 = append(public.MlDsa87, keys.mldsa.PublicKey())
+	}
+	return public
+}
+
+// SHA256SUMS.sig and SHA256SUMS.sigs over sums.
+func (self *testUpdateKeys) sign(t *testing.T, sums []byte) ([]byte, []byte) {
 	t.Helper()
-	key, err := ssh.NewPublicKey(&self.rsa.PublicKey)
+	return self.signWithin(t, sums, releasesig.ReleaseContext)
+}
+
+// The same with the ML-DSA-87 signature made within another context.
+func (self *testUpdateKeys) signWithin(t *testing.T, sums []byte, within string) ([]byte, []byte) {
+	t.Helper()
+	edSignature := ed25519.Sign(self.ed25519, sums)
+	mldsaSignature, err := self.mldsa.Sign(nil, sums, &mldsa.Options{Context: within})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return key
-}
-
-// The pair as a build pins it.
-func (self *testUpdatePair) pinned(t *testing.T) *urUpdateKeyPair {
-	t.Helper()
-	return &urUpdateKeyPair{number: self.number, rsaKeys: []ssh.PublicKey{self.sshKey(t)}, mldsaKey: self.mldsa.PublicKey()}
+	return []byte(base64.StdEncoding.EncodeToString(edSignature) + "\n"), releasesig.RenderSigs([]releasesig.SigLine{
+		{Name: releasesig.Ed25519Name, KeyId: releasesig.KeyId(releasesig.Ed25519Name, self.ed25519.Public().(ed25519.PublicKey)), Signature: edSignature},
+		{Name: releasesig.MlDsa87Name, KeyId: releasesig.KeyId(releasesig.MlDsa87Name, self.mldsa.PublicKey().Bytes()), Signature: mldsaSignature},
+	})
 }
 
 // A stand-in for GitHub's releases: a release's file at /releases/download/v<version>/<name>, served whole, or past its
@@ -260,11 +275,11 @@ func testUpdateArchive(t *testing.T, version string, broken bool) []byte {
 	return buffer.Bytes()
 }
 
-// The test's world: the stand-ins, the pairs, the install, the runner and the clock.
+// The test's world: the stand-ins, the release keys, the install, the runner and the clock.
 type testUpdateWorld struct {
 	t        *testing.T
 	github   *testUpdateServer
-	pairs    map[int]*testUpdatePair
+	signers  map[int]*testUpdateKeys
 	root     string
 	cache    string
 	state    string
@@ -274,8 +289,6 @@ type testUpdateWorld struct {
 	clock    time.Time
 	apiTime  time.Time
 	apiKnown bool
-	// the pair this ur pins
-	pinned int
 	// the cli's environment
 	environment map[string]string
 	harness     bool
@@ -287,12 +300,11 @@ func newTestUpdateWorld(t *testing.T, running string) *testUpdateWorld {
 	world := &testUpdateWorld{
 		t:           t,
 		github:      newTestUpdateServer(t),
-		pairs:       map[int]*testUpdatePair{1: newTestUpdatePair(t, 1)},
+		signers:     map[int]*testUpdateKeys{},
 		root:        t.TempDir(),
 		cache:       filepath.Join(t.TempDir(), "update"),
 		state:       t.TempDir(),
 		clock:       testUpdateStart,
-		pinned:      1,
 		environment: map[string]string{},
 		euid:        1000,
 	}
@@ -324,10 +336,8 @@ func newTestUpdateWorld(t *testing.T, running string) *testUpdateWorld {
 		run:            world.runner.run,
 		stateDirectory: func(cli *urCli) (string, error) { return world.state, nil },
 		cacheDirectory: func(cli *urCli) (string, error) { return world.cache, nil },
-		releaseKeys: func(settings *urUpdateSettings) (urReleaseKeys, error) {
-			return newUrOfflineReleaseKeys(world.pairs[world.pinned].pinned(t), settings), nil
-		},
-		apiTime: func(ctx context.Context) (time.Time, bool) { return world.apiTime, world.apiKnown },
+		releaseKeys:    world.keys(1).public(),
+		apiTime:        func(ctx context.Context) (time.Time, bool) { return world.apiTime, world.apiKnown },
 		underHarness: func(ctx context.Context, cli *urCli, settings *urUpdateSettings) (bool, error) {
 			return world.harness, nil
 		},
@@ -354,12 +364,12 @@ func (self *testUpdateServer) recorded() []*http.Request {
 	return slices.Clone(self.requests)
 }
 
-// The pair of number, made on first use.
-func (self *testUpdateWorld) pair(number int) *testUpdatePair {
-	if self.pairs[number] == nil {
-		self.pairs[number] = newTestUpdatePair(self.t, number)
+// The keys of the given number, made on first use. This world's ur holds number 1's.
+func (self *testUpdateWorld) keys(number int) *testUpdateKeys {
+	if self.signers[number] == nil {
+		self.signers[number] = newTestUpdateKeys(self.t)
 	}
-	return self.pairs[number]
+	return self.signers[number]
 }
 
 // Where this ur's executable resolves: the release in use of a script install, or a package's /usr/bin/ur.
@@ -433,7 +443,7 @@ func (self *testUpdateWorld) snapshot() map[string]string {
 	return files
 }
 
-// Publishes version's release, signed by the pair numbered signer at signed, and marks it Latest: its statement, sums,
+// Publishes version's release, signed by the keys numbered signer at signed, and marks it Latest: its statement, sums,
 // signatures, archives and packages. broken makes its ur exit at start.
 func (self *testUpdateWorld) release(version string, signer int, signed time.Time, broken bool) *testUpdateRelease {
 	self.t.Helper()
@@ -481,42 +491,17 @@ func (self *testUpdateWorld) sums(release *testUpdateRelease, statement []byte) 
 	return []byte(strings.Join(lines, "\n") + "\n")
 }
 
-// Puts release on the stand-in and marks it Latest, its sums signed by the pair numbered signer.
+// Puts release on the stand-in and marks it Latest, its sums signed by the keys numbered signer.
 func (self *testUpdateWorld) publish(release *testUpdateRelease, signer int) {
 	self.t.Helper()
-	pair := self.pair(signer)
 	files := maps.Clone(release.files)
 	files["ur-release.json"] = release.statement
 	files["SHA256SUMS"] = release.sums
-	files["SHA256SUMS.sig"] = releaseTestSshsig(self.t, pair.rsa, "ur-release", release.sums)
-	files["SHA256SUMS.mldsa"] = releaseTestMldsaSignature(self.t, pair.mldsa, release.sums)
+	files["SHA256SUMS.sig"], files["SHA256SUMS.sigs"] = self.keys(signer).sign(self.t, release.sums)
 	for name, content := range files {
 		self.github.put(testUpdateFilePath(release.version, name), content)
 	}
 	self.github.markLatest(release.version)
-}
-
-// The key statement announcing the pair numbered next, signed by the pair before it and by its own.
-func (self *testUpdateWorld) keyStatement(next int) []byte {
-	self.t.Helper()
-	previous := self.pair(next - 1)
-	pair := self.pair(next)
-	body := urUpdateKeyStatementBody(next, pair.sshKey(self.t), pair.mldsa.PublicKey())
-	statement, err := json.Marshal(&urUpdateKeyStatement{
-		Number: next,
-		Rsa:    string(releaseTestRsaLine(self.t, pair.rsa)),
-		Mldsa:  strings.TrimSuffix(string(releaseTestMldsaLine(pair.mldsa)), "\n"),
-		Signatures: urUpdateKeyStatementSignatures{
-			PreviousRsa:   string(releaseTestSshsig(self.t, previous.rsa, "ur-release", body)),
-			PreviousMldsa: string(releaseTestMldsaSignature(self.t, previous.mldsa, body)),
-			Rsa:           string(releaseTestSshsig(self.t, pair.rsa, "ur-release", body)),
-			Mldsa:         string(releaseTestMldsaSignature(self.t, pair.mldsa, body)),
-		},
-	})
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	return statement
 }
 
 // One ur update with args, its exit code and what it printed; tty answers the question, nil for no terminal.

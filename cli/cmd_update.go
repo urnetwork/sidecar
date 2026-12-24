@@ -7,8 +7,8 @@
 //	                             check failed
 //	ur update --dry-run          the preview, every step as it would run, and nothing done, with no sudo
 //	ur update --rollback [--yes] a script install back to the kept previous release, after one question
-//	ur update --self-test        what the update runs on a new release once its link moved: this build's pinned release
-//	                             keys parse, and its folder holds itself
+//	ur update --self-test        what the update runs on a new release once its link moved: it starts, and its folder
+//	                             holds itself
 //	ur update --restart now      after the check and any update, the person's daemons restart at once, whatever is
 //	                             open, instead of at their idle minute (45.8, D-UPD-9)
 //	ur update --daily on|off     this person's daily check (45.10, D-UPD-11); on is refused while /etc/ur/update.json
@@ -47,6 +47,7 @@ import (
 
 	"github.com/docopt/docopt-go"
 
+	"github.com/urnetwork/connect/releasesig"
 	"github.com/urnetwork/sidecar"
 )
 
@@ -70,13 +71,8 @@ type urUpdateSettings struct {
 	SumsByteCount int64
 	// Each signature's cap before it is verified: 16 KiB (D-UPD-17).
 	SignatureByteCount int64
-	// Each key statement's cap before it is verified: 64 KiB (D-UPD-17).
-	KeyStatementByteCount int64
-	// The most key statements one check reads past this build's pair: 64, far past a rotation a year; a chain longer
-	// than this stops the check, which names it.
-	KeyStatementCount int
 
-	// How long one read of a statement, the sums, a signature or a key statement may take: 1 min.
+	// How long one read of a statement, the sums or a signature may take: 1 min.
 	FileTimeout time.Duration
 	// How long one archive or package download may take: 30 min, a release on a slow link.
 	ArtifactTimeout time.Duration
@@ -167,11 +163,9 @@ func defaultUrUpdateSettings() *urUpdateSettings {
 	return &urUpdateSettings{
 		ReleasesBaseUrl: "https://github.com/urnetwork/sidecar/releases",
 
-		StatementByteCount:    64 * 1024,
-		SumsByteCount:         1024 * 1024,
-		SignatureByteCount:    16 * 1024,
-		KeyStatementByteCount: 64 * 1024,
-		KeyStatementCount:     64,
+		StatementByteCount: 64 * 1024,
+		SumsByteCount:      1024 * 1024,
+		SignatureByteCount: 16 * 1024,
 
 		FileTimeout:              1 * time.Minute,
 		ArtifactTimeout:          30 * time.Minute,
@@ -250,8 +244,8 @@ type urUpdateHost struct {
 	// This person's update state and download folders: $XDG_STATE_HOME/ur and $XDG_CACHE_HOME/ur/update on Linux.
 	stateDirectory func(cli *urCli) (string, error)
 	cacheDirectory func(cli *urCli) (string, error)
-	// The release keys this build checks with (cmd_update_keys.go). An error in a source build, which pins none.
-	releaseKeys func(settings *urUpdateSettings) (urReleaseKeys, error)
+	// The public keys a release is checked with (cmd_update_keys.go): releasesig.ReleaseKeys, a source build's too.
+	releaseKeys releasesig.Keys
 	// The api's time from a recent reply (§45.7). Nil selects the instance's running daemon.
 	apiTime func(ctx context.Context) (time.Time, bool)
 	// Whether a harness process is among this process's ancestors (cmd_update_caller.go). An error refuses.
@@ -288,9 +282,7 @@ func newUrUpdateHost() *urUpdateHost {
 			}
 			return filepath.Join(directory, "ur", "update"), nil
 		},
-		// The two offline keys of owner decisions 821 and 822, which no build pins. Owner decision 1149 replaces them
-		// with cmd_update_keys_app.go's.
-		releaseKeys:  urOfflineReleaseKeysBuiltIn,
+		releaseKeys:  releasesig.ReleaseKeys,
 		underHarness: urUpdateUnderHarness,
 		daemonsLine:  urUpdateDaemonsLine,
 		random:       rand.Int64N,
