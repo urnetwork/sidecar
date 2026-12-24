@@ -42,7 +42,10 @@ base="$HOME/ur.base"
 if [ -n "${GITHUB_BASE_REF:-}" ]; then
   rm -rf "$base"; git worktree prune
   git worktree add --detach "$base" "origin/$GITHUB_BASE_REF" > /dev/null 2>&1
-  if [ -d node_modules ] && [ ! -e "$base/node_modules" ]; then ln -s "$PWD/node_modules" "$base/node_modules"; fi
+  if [ -d node_modules ] && [ ! -e "$base/node_modules" ] &&
+    git diff --quiet "origin/$GITHUB_BASE_REF" HEAD -- package.json package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock bun.lock; then
+    ln -s "$PWD/node_modules" "$base/node_modules"
+  fi
   git show "origin/$GITHUB_BASE_REF:` + templateQuarantinePath + `" > "$HOME/ur.quarantine" 2> /dev/null || : > "$HOME/ur.quarantine"
   git show "origin/$GITHUB_BASE_REF:` + templateApprovedPath + `" > "$HOME/ur.approved" 2> /dev/null || : > "$HOME/ur.approved"
   case "${UR_TITLE:-}" in
@@ -114,7 +117,7 @@ ur_suite() {
   : > "$HOME/ur.before"
   if [ -n "${GITHUB_BASE_REF:-}" ]; then
     # what the base's own run came to is its own affair: its tests are what counts here
-    (cd "$base" && { "$@" > "$HOME/ur.out" 2> /dev/null || true; } && ur_tests "$form" "$report") | LC_ALL=C sort -u > "$HOME/ur.before" || true
+    (cd "$base" && : > "$HOME/ur.out" && ur_tools > /dev/null 2>&1 && { "$@" > "$HOME/ur.out" 2> /dev/null || true; } && ur_tests "$form" "$report") | LC_ALL=C sort -u > "$HOME/ur.before" || true
   fi
   awk -v code="$code" -v found="$found" -v today="$(date -u +%Y-%m-%d)" -v home="$HOME" '
     function field(line, name,  text) {

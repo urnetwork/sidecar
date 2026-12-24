@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,6 +198,31 @@ exit 0`
 		if passed || !strings.Contains(output, "failed: "+c.id+"\n") {
 			t.Errorf("%s broken: passed %v with %s", name, passed, output)
 		}
+	}
+}
+
+// The base's copy runs under the tools its own lockfile names, so a change that moves them still answers for its tests.
+func TestTemplateGateRunsTheBaseUnderItsOwnTools(t *testing.T) {
+	base := map[string]string{"mise.lock": "go 1.28\n", "go.txt": "1.28\n", "results.txt": "pass TestAdd\npass TestTotal\n"}
+	change := map[string]string{"mise.lock": "go 1.27\n", "go.txt": "1.27\n", "results.txt": "pass TestAdd\n"}
+	gate := newTemplateTestGate(t, base, change)
+	for _, version := range []string{"1.27", "1.28"} {
+		file := filepath.Join(gate.home, "tools", version, "go")
+		tool := `#!/bin/sh
+if [ "$(cat go.txt)" != ` + version + ` ]; then echo "go: go.mod requires another go" >&2; exit 1; fi
+` + templateTestGoTool + "\n"
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(tool), 0o755)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mise := `case "$*" in
+"install --locked") ;;
+bin-paths) echo "$HOME/tools/$(sed 's/go //' mise.lock)" ;;
+*) exit 64 ;;
+esac`
+	output, passed := gate.run(t, templateTestGoCheck(), "mise", mise, "GITHUB_BASE_REF=main")
+	if passed || strings.Contains(output, "::warning") || !strings.Contains(output, "lost: acme/store.TestTotal\n") {
+		t.Fatalf("a change of the toolchain that loses a test: passed %v with %s", passed, output)
 	}
 }
 
