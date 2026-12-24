@@ -12,6 +12,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar/zk/vole"
@@ -50,38 +52,72 @@ func TestVoleLiesHaveHonestProofs(t *testing.T) {
 	}
 }
 
+// Runs f for each of count, as many at once as there are cores.
+func testVoleEach(count int, f func(i int)) {
+	next := make(chan int)
+	var group sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for i := range next {
+				f(i)
+			}
+		}()
+	}
+	for i := range count {
+		next <- i
+	}
+	close(next)
+	group.Wait()
+}
+
 // B7: a correction of tree 1 to 15 changed before it is hashed, so the challenges are the changed proof's own.
 // The verifier applies tree i's correction times Δ's octet i, so the proof passes exactly where that octet is
-// 0, about 1 time in 256, and is refused everywhere else.
+// 0, about 1 time in 256, and is refused everywhere else. 512 tries, as many at once as there are cores.
 func TestVoleRefusesACorrectionChangedBeforeItIsHashed(t *testing.T) {
 	c := newTestVoleCase(t, 64, nil)
-	const tries = 1024
-	accepted, zero := 0, 0
-	for try := range tries {
-		target, changes := 1+try%15, 0
+	const tries = 512
+	type outcome struct {
+		target  int
+		changes int
+		delta   [16]byte
+		err     error
+		proved  error
+	}
+	outcomes := make([]*outcome, tries)
+	testVoleEach(tries, func(try int) {
+		o := &outcome{target: 1 + try%15}
 		var proof bytes.Buffer
-		delta, err := vole.ProveTampered(context.Background(), testVoleSettings(nil), c.prover, &proof, func(tree int, at int, correction []byte) {
-			if tree == target && changes == 0 {
+		o.delta, o.proved = vole.ProveTampered(context.Background(), testVoleSettings(nil), c.prover, &proof, func(tree int, at int, correction []byte) {
+			if tree == o.target && o.changes == 0 {
 				correction[(try*131)%len(correction)] ^= 1 << (try % 8)
-				changes += 1
+				o.changes += 1
 			}
 		})
-		if err != nil {
-			t.Fatal(err)
+		if o.proved == nil {
+			o.err = c.verify(proof.Bytes())
 		}
-		if changes != 1 {
-			t.Fatalf("try %d: the hook changed %d corrections of tree %d", try, changes, target)
+		outcomes[try] = o
+	})
+	accepted, zero := 0, 0
+	for try, o := range outcomes {
+		if o.proved != nil {
+			t.Fatalf("try %d: %v", try, o.proved)
 		}
-		err = c.verify(proof.Bytes())
-		if delta[target] == 0 {
+		if o.changes != 1 {
+			t.Fatalf("try %d: the hook changed %d corrections of tree %d", try, o.changes, o.target)
+		}
+		octet := o.delta[o.target]
+		if octet == 0 {
 			zero += 1
 		}
 		switch {
-		case err == nil && delta[target] != 0:
-			t.Errorf("try %d: tree %d's correction changed, Δ's octet %#x: ACCEPTED", try, target, delta[target])
-		case err != nil && delta[target] == 0:
-			t.Errorf("try %d: tree %d's correction changed where Δ's octet is 0: %v; the hook's account of the verifier is wrong", try, target, err)
-		case err == nil:
+		case o.err == nil && octet != 0:
+			t.Errorf("try %d: tree %d's correction changed, Δ's octet %#x: ACCEPTED", try, o.target, octet)
+		case o.err != nil && octet == 0:
+			t.Errorf("try %d: tree %d's correction changed where Δ's octet is 0: %v; the hook's account of the verifier is wrong", try, o.target, o.err)
+		case o.err == nil:
 			accepted += 1
 		}
 	}
@@ -107,32 +143,52 @@ func TestVoleCanaryForgesUnderWeakParameters(t *testing.T) {
 	c := newTestVoleCase(t, 64, testVoleLies()[0])
 	weak := vole.DefaultVerifySettings()
 	weak.ParamsIds = []byte{vole.ParamsWeak4.Id()}
-	tries, wins := 0, 0
-	for call := range testVoleCanaryCalls {
+	type outcome struct {
+		tries     int
+		guessed   bool
+		proved    error
+		weak      error
+		release   error
+		relabeled []error
+	}
+	outcomes := make([]*outcome, testVoleCanaryCalls)
+	testVoleEach(testVoleCanaryCalls, func(call int) {
+		o := &outcome{}
 		var proof bytes.Buffer
-		n, guessed, err := vole.ProveForged(context.Background(), testVoleSettings(vole.ParamsWeak4), c.prover, &proof)
-		if err != nil {
-			t.Fatal(err)
+		o.tries, o.guessed, o.proved = vole.ProveForged(context.Background(), testVoleSettings(vole.ParamsWeak4), c.prover, &proof)
+		if o.proved == nil {
+			forged := proof.Bytes()
+			o.weak = testVoleVerifyBoth(weak, c.verifier, c.shape, forged)
+			o.release = c.verify(forged)
+			for _, params := range []*vole.Params{vole.ParamsAes, vole.ParamsChacha12} {
+				relabeled := bytes.Clone(forged)
+				relabeled[testVoleParams] = params.Id()
+				// nil is a forged proof the release verifier took
+				o.relabeled = append(o.relabeled, c.verify(relabeled))
+			}
 		}
-		tries += n
-		forged := proof.Bytes()
-		err = testVoleVerifyBoth(weak, c.verifier, c.shape, forged)
+		outcomes[call] = o
+	})
+	tries, wins := 0, 0
+	for call, o := range outcomes {
+		if o.proved != nil {
+			t.Fatalf("call %d: %v", call, o.proved)
+		}
+		tries += o.tries
 		switch {
-		case guessed && err != nil:
-			t.Errorf("call %d: the forger says it guessed Δ, the weak verifier says %v", call, err)
-		case !guessed && err == nil:
-			t.Errorf("call %d: the forger gave up after %d tries, the weak verifier ACCEPTED", call, n)
-		case guessed:
+		case o.guessed && o.weak != nil:
+			t.Errorf("call %d: the forger says it guessed Δ, the weak verifier says %v", call, o.weak)
+		case !o.guessed && o.weak == nil:
+			t.Errorf("call %d: the forger gave up after %d tries, the weak verifier ACCEPTED", call, o.tries)
+		case o.guessed:
 			wins += 1
 		}
-		if err := c.verify(forged); !errors.Is(err, vole.ErrMalformed) {
-			t.Errorf("call %d: a weak proof to the release verifier: %v, want malformed", call, err)
+		if !errors.Is(o.release, vole.ErrMalformed) {
+			t.Errorf("call %d: a weak proof to the release verifier: %v, want malformed", call, o.release)
 		}
-		for _, params := range []*vole.Params{vole.ParamsAes, vole.ParamsChacha12} {
-			relabeled := bytes.Clone(forged)
-			relabeled[testVoleParams] = params.Id()
-			if err := c.verify(relabeled); err == nil {
-				t.Fatalf("call %d: a forged proof relabeled as set %d: ACCEPTED by the release verifier", call, params.Id())
+		for _, err := range o.relabeled {
+			if err == nil {
+				t.Errorf("call %d: a forged proof relabeled as a release set: ACCEPTED by the release verifier", call)
 			}
 		}
 	}

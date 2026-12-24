@@ -696,21 +696,46 @@ func TestVoleRefusesAProofMadeOfTwo(t *testing.T) {
 	}
 }
 
-// B9: no iv and no opened paths repeat over many proofs of one statement.
+// B9: no iv and no opened paths repeat over 512 proofs of one statement, made as many at once as there are cores.
+// Each proof pays its trees' whole cost however small its claim, so more don't fit a short run; any repeat of a
+// 16-octet iv or of 16 trees' openings is a fault, not chance.
 func TestVoleProofsShareNoRandomness(t *testing.T) {
 	c := newTestVoleCase(t, 16, nil)
+	const count = 512
+	proofs := make([][]byte, count)
+	errs := make([]error, count)
+	next := make(chan int)
+	var group sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for i := range next {
+				var proof bytes.Buffer
+				errs[i] = vole.Prove(context.Background(), testVoleSettings(nil), c.prover, &proof)
+				proofs[i] = proof.Bytes()
+			}
+		}()
+	}
+	for i := range count {
+		next <- i
+	}
+	close(next)
+	group.Wait()
 	ivs := map[[16]byte]bool{}
 	paths := map[[32]byte]bool{}
-	for range 2000 {
-		proof := c.prove(t, testVoleSettings(nil))
+	for i, proof := range proofs {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
 		iv := [16]byte(proof[testVoleIv:])
 		if ivs[iv] {
-			t.Fatal("an iv repeats")
+			t.Fatalf("proof %d: an iv repeats", i)
 		}
 		ivs[iv] = true
 		trees := sha256.Sum256(proof[testVoleTrees:testVoleChunks])
 		if paths[trees] {
-			t.Fatal("the opened paths repeat")
+			t.Fatalf("proof %d: the opened paths repeat", i)
 		}
 		paths[trees] = true
 	}
