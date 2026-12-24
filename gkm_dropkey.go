@@ -110,6 +110,9 @@ func (self *GkmGroupClient) DropKey(ctx context.Context, repoId Id) (*GkmDropKey
 // that already holds the repo's generations as a reader takes them as a reader does.
 func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, state GkmAuthView) (*gkmHeldGeneration, error) {
 	client := self.client
+	if err := self.startRecordsLog(state); err != nil {
+		return nil, err
+	}
 	pins, err := client.repoPins(self.repoId)
 	switch {
 	case err == nil && 0 < pins.generation:
@@ -204,11 +207,6 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 	})
 	if err != nil {
 		return nil, err
-	}
-	if pins.generation == 0 {
-		if err := self.startRecordsLog(state); err != nil {
-			return nil, err
-		}
 	}
 	held := &gkmHeldGeneration{generation: newest, poisoned: verdict.Refused}
 	if err := client.putHeldGeneration(self.repoId, held); err != nil {

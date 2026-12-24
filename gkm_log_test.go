@@ -349,6 +349,28 @@ func TestTheFirstGenerationOfARepoNamesItsLog(t *testing.T) {
 	}
 }
 
+// A depositor whose generation is of another log than its state's is told so. Nothing forked, so no fork is reported
+// where the other log serves another statement at its number.
+func TestADepositorsGenerationStaysInItsLog(t *testing.T) {
+	world, depositor := newGkmDropWorld(t)
+	second := world.log.Tip()
+	if _, err := depositor.client.DropKey(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	world.followOtherLog(6, 5)
+	other := world.generation(second, world.a, world.gen1, sidecar.GkmCauseRequest, nil)
+	generations := world.store.groupGenerations[world.groupId]
+	world.store.groupGenerations[world.groupId] = append(generations[:1:1], other.signed)
+	for range 2 {
+		if _, err := depositor.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+			t.Errorf("a deposit in the other log: %v", err)
+		}
+	}
+	if len(depositor.forks) != 0 || len(depositor.alarms) != 1 || otherLogAlarms(depositor) != 1 {
+		t.Errorf("the forks and alarms: %+v %+v", depositor.forks, depositor.alarms)
+	}
+}
+
 // A first generation that failed its checks leaves its key and pins nothing: it tells the log of records that name none
 // as a pinned one does, so no rotation at another log is made past it.
 func TestAPoisonedFirstGenerationTellsItsLog(t *testing.T) {
