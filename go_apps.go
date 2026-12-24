@@ -328,6 +328,11 @@ func (self *GoApps) SetHost(host *GoAppsHost) {
 	}
 }
 
+// Ends as the Sidecar closes, and with it every run: how long the host's engine and builder are needed.
+func (self *GoApps) Context() context.Context {
+	return self.ctx
+}
+
 // Ends every run here, as the app closes.
 func (self *GoApps) close() {
 	self.cancel()
