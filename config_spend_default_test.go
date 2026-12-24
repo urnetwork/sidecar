@@ -4,6 +4,7 @@ package sidecar
 // reader that can't judge a spend holds no verdict that would make the next honest base look forged.
 
 import (
+	"crypto/sha256"
 	"errors"
 	"testing"
 	"time"
@@ -214,5 +215,52 @@ func TestAReaderWithoutTheSpendCheckLeavesTheGrantsEndOpen(t *testing.T) {
 	}
 	if net.reaches(log) {
 		t.Error("the grant that was ended reaches past the base")
+	}
+}
+
+// An access statement after an approval left open may have its authority from that approval, as a tagged device's that
+// creates a repo. So a refusal by its own rule is open too, until the next base. A statement on who may administer the
+// network rests on no approval, and past the base nothing is open.
+func TestAReaderWithoutTheSpendCheckHoldsNoLaterRefusalOfAnAccessStatement(t *testing.T) {
+	net, grantAt := newTestSpentGrantNet(t)
+	refuse := func(signedType bridge.SignedType, body proto.Message) uint64 {
+		t.Helper()
+		verdict := net.post(net.laptop, signedType, body)
+		if verdict.Accepted() {
+			t.Fatalf("%s took effect", signedType)
+		}
+		return verdict.Pin.GetVersion()
+	}
+	endOf := func(label string) uint64 {
+		t.Helper()
+		grantId := sha256.Sum256([]byte(label))
+		return refuse(bridge.SignedType_SIGNED_GRANT_REVOKE, &bridge.GrantRevoke{Header: net.header(), GrantId: grantId[:]})
+	}
+	accessAt := endOf("no such grant")
+	adminAt := refuse(bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{Header: net.header(), MemberId: NewId().Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_ADMIN})
+	net.push(net.baseOverGrant(grantAt))
+	laterAt := endOf("nor this one")
+
+	settings := testConfigLogSettings()
+	settings.AclSpendCheck = nil
+	log, err := net.replay(settings, adminAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept := log.keptEntry(accessAt); kept.verdictHeld || kept.verdict.Accepted() || !errors.Is(kept.verdict.Refusal, ErrAclSpendCheckUnbuilt) {
+		t.Errorf("an access statement refused after an open approval: %+v", kept)
+	}
+	if kept := log.keptEntry(adminAt); !kept.verdictHeld || kept.verdict.Accepted() {
+		t.Errorf("an admission nobody may sign: %+v", kept)
+	}
+	for _, entryBytes := range net.entries[adminAt:] {
+		if _, err := log.Apply(entryBytes, net.source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []uint64{accessAt, laterAt} {
+		if kept := log.keptEntry(n); !kept.verdictHeld || kept.verdict.Accepted() {
+			t.Errorf("the refusal at %d once the base was read: %+v", n, kept)
+		}
 	}
 }
