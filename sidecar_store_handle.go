@@ -645,10 +645,10 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 		self.stateLock.Unlock()
 		return previous.clone(), false, ErrStorageMoveUnnamed
 	}
-	// Current can come back to the sealed network store after startup resolves its holder.
-	// That refresh has no new Genesis and must keep the selected store's verified digest.
+	// Current can come back to the sealed network store, or to this device's island, after startup resolves its holder.
+	// That refresh has no new Genesis and must keep the selected store's verified digest, which names its directory.
 	if initialized && reason == storageSwitchRefresh && genesisSha256 == nil &&
-		previous.Mode == StorageModeNetwork && nextCurrent.Mode == StorageModeNetwork &&
+		previous.Mode == nextCurrent.Mode && (previous.Mode == StorageModeNetwork || previous.Mode == StorageModeIsland) &&
 		storageSameStore(previous, nextCurrent) && len(nextCurrent.GenesisSha256) == 0 &&
 		len(previous.GenesisSha256) == sha256.Size {
 		nextGenesis = bytes.Clone(previous.GenesisSha256)

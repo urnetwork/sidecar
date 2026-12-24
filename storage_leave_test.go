@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"net/http"
 	"testing"
 )
 
@@ -72,6 +73,64 @@ func TestAnUnfinishedMergeGoesIntoTheIslandOfALeftDevice(t *testing.T) {
 		migration, err := engine.Get(kept.MigrationId)
 		if err != nil || migration.State != kept.State || !storageMoveSameRef(migration.Destinations[0], kept.Destinations[0]) {
 			t.Errorf("a merge that does not go along is %+v, %v", migration, err)
+		}
+	}
+}
+
+// A device that left the network's store starts again on the island it began, with its Genesis and so its directory: at
+// once, before api answers, and after the answer, whether or not the last mode kept is the store's it left.
+func TestADeviceThatLeftStartsAgainOnItsOwnIsland(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	phoneId, laptopId := NewId(), NewId()
+	first := newTestStorageSidecar(t, instance, phoneId)
+	community := newTestSidecarApi(t, answerWith(http.StatusOK, "{\"tier\":\"free\",\"limits\":{}}"))
+	left := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &laptopId, GenesisSha256: storageCurrentTestGenesis("the store that left it")}
+	kept := storageStateStoreRef(left)
+	if err := first.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId, record.StoreInUse = string(StorageModeNetwork), &laptopId, &kept
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, inUse := first.StorageStoreRefs(); !inUse.Equal(left) {
+		t.Fatalf("the store it uses first: %+v", inUse)
+	}
+	if err := first.selectNewIsland(phoneId, nil); err != nil {
+		t.Fatal(err)
+	}
+	own := first.SetCurrentStoreGenesis(storageCurrentTestGenesis("its own island"))
+	if !storageCurrentTestIs(own, StorageModeIsland, &phoneId) || len(own.GenesisSha256) == 0 {
+		t.Fatalf("the island it began: %+v", own)
+	}
+	record, err := first.storageStateRecord()
+	if err != nil || record.LastMode != string(StorageModeIsland) || record.LastHolderId == nil || *record.LastHolderId != phoneId {
+		t.Fatalf("the last mode kept: %+v, %v", record, err)
+	}
+	directory := record.storeDirectoryGenesis(own.GenesisSha256)
+	if len(directory) == 0 {
+		t.Fatal("the island has no directory of its own")
+	}
+	for _, stale := range []bool{false, true} {
+		if stale {
+			// as a device kept it that left before the last mode went along
+			if err := first.updateStorageStateRecord(func(record *StorageStateRecord) {
+				record.LastMode, record.LastHolderId = string(StorageModeNetwork), &laptopId
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		again := newTestStorageSidecar(t, instance, phoneId)
+		if _, inUse := again.StorageStoreRefs(); !inUse.Equal(own) {
+			t.Fatalf("started again with no answer, stale %t: %+v", stale, inUse)
+		}
+		if err := again.refreshStorageLimits(t.Context(), community); err != nil {
+			t.Fatal(err)
+		}
+		current, inUse := again.StorageStoreRefs()
+		if !inUse.Equal(own) || !current.Equal(own) {
+			t.Fatalf("started again and answered, stale %t: Current %+v, InUse %+v", stale, current, inUse)
+		}
+		if record, err := again.storageStateRecord(); err != nil || !bytes.Equal(record.storeDirectoryGenesis(inUse.GenesisSha256), directory) {
+			t.Fatalf("its directory, stale %t: %+v, %v", stale, record, err)
 		}
 	}
 }
