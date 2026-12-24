@@ -386,6 +386,11 @@ func TestKeptStorageGoesOnlyByThePersonsAct(t *testing.T) {
 		{name: "failed", at: "at the kept store", act: func(world *testNetworkEraseWorld) error {
 			return world.sidecar.DeleteKeptStorage(t.Context(), world.networkId, SidecarActConfirmed, false)
 		}},
+		{name: "its account deleted with the app closed", act: func(world *testNetworkEraseWorld) error {
+			world.reopen(t, nil).Close()
+			return EraseSidecarState(t.Context(), &SidecarInstanceArgs{Backend: world.instance.backend, KeyStore: newFakeKeyStore(), Settings: cheapKeychainSettings()},
+				t.TempDir(), world.networkId, SidecarSignIn{}, SidecarActConfirmed)
+		}},
 		{name: "its account deleted", act: func(world *testNetworkEraseWorld) error {
 			return world.sidecar.EraseDeletedNetwork(t.Context(), world.networkId, SidecarActConfirmed, false)
 		}},
