@@ -223,6 +223,38 @@ func TestSignMemberRevokeSignsOnlyThePlanThatWasShown(t *testing.T) {
 	}
 }
 
+// Two admins remove two people at the same moment. The first removal leaves two admins, so the second would no longer
+// wait for another admin's signature: it isn't what its person was shown any more, and nothing is signed. A removal
+// that the first leaves as it was is signed.
+func TestSignMemberRevokeBesideAnotherAdminsRemoval(t *testing.T) {
+	team := newTestConfigTeam(t)
+	member, _ := team.consentedMember("leaving too")
+	sidecar, authority, deltaApi, _ := newTestMemberRemoveSidecar(t, team.testConfigNet)
+	ctx := context.Background()
+	shownAdmin, shownMember := testMemberRevokePlanId(t, sidecar, team.adminC.memberId), testMemberRevokePlanId(t, sidecar, member)
+
+	verdict, proposalId := team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: team.header(), MemberId: team.adminB.memberId.Bytes()})
+	if !verdict.Accepted() || !team.cosign(team.adminC, proposalId).Accepted() || team.log.State().Member(team.adminB.memberId) != nil {
+		t.Fatalf("the first removal: %+v", verdict)
+	}
+	if k, n := team.log.State().Threshold(); k != 1 || n != 2 {
+		t.Fatalf("after it %d of %d sign", k, n)
+	}
+	authority.setState(team.log.State())
+	if _, err := sidecar.SignMemberRevoke(ctx, team.adminC.memberId, shownAdmin, SidecarActConfirmed, nil); !errors.Is(err, ErrMemberPlanChanged) {
+		t.Errorf("the second admin's removal: %v", err)
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements posted", len(posts))
+	}
+	if _, err := sidecar.SignMemberRevoke(ctx, member, shownMember, SidecarActConfirmed, nil); err != nil {
+		t.Errorf("the removal of somebody else: %v", err)
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 1 {
+		t.Fatalf("%d statements posted", len(posts))
+	}
+}
+
 // Each thing that a plan says is part of its id, and the position that it was read at is not.
 func TestAMemberRevokePlansIdIsWhatItDoes(t *testing.T) {
 	first, second := NewId(), NewId()
