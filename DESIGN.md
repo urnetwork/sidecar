@@ -15715,13 +15715,19 @@ repos     every repo the held log names is listed again at the start and once mo
           clash open with its reason, and nothing moved. The mover stays an admin afterwards, as the log that goes
           on says. A repo the log names and the store never held, its device cut off between the RepoCreate and the
           place, has nothing to move and holds up no move: its device resumes the creation at the new store. The old
-          store is asked for it once more before the switch, and one there by then moves. A repo the mover has read
+          store is asked for it once more before the switch, and one there by then moves. A move that is paused or cut
+          off between that question and the switch asks again when it goes on. An old store that gives no answer holds
+          up the switch until it does, but for a hosted one whose grace has ended. A repo the mover has read
           before and the store no longer holds is a loss, which stops the move
 log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
           lost leaves it stopped, and the same run goes again: two sequencers never append to one log
 back      an adoption api refuses while it holds none of the run gives the log back at the tip it stopped at, and the
-          migration waits as it did before its start. Once api holds the run, the move only goes on
+          migration waits as it did before its start. Once api holds the run, the move only goes on. A tip handed over
+          alone leaves no trace in what api holds, and api refuses it a second time once the plan has fallen again or
+          its log admits the device no longer. Where api's log goes on past that tip it was handed over. Else the held
+          log goes on only where api holds no log any more, or has answered its stop at the tip
+          (POST /network/config/release), which it refuses while it sequences the log
 order     a repo's history is read to the mover's mirror while the store still takes pushes. Then the repo is cut,
           its arrival reserved and bound to the frozen source's generation floor and group forms, its key objects
           copied, its last history copied, and it is verified by its objects' hashes, activated and freed. Its
@@ -15772,9 +15778,9 @@ log       api takes no entry since the plan ended. Its log is read whole, verifi
           api has stopped at that tip for good (POST /network/config/release, §7.9's downgrade row). Before it asks
           for the stop, the mover has its own store judge the run as it would to write it, writing nothing, so api
           never stops for a store that then refuses the log
-back      another move's claim, a store that keeps another log or does not take this one, or a run that does not
-          verify opens the config repo again and leaves the hosted store as it was. An answer that was lost keeps the
-          claim, and the same move goes on. Once api has stopped nothing gives the store back: a failure to write the
+back      another move's claim, a store that keeps another log or does not take this one, a run that does not verify,
+          or repos that changed since the move listed them, as a local Pro's can, opens the config repo again and
+          leaves the hosted store as it was. An answer that was lost keeps the claim, and the same move goes on. Once api has stopped nothing gives the store back: a failure to write the
           run waits, says so and is tried again
 keys      no device can freeze the hosted key service, so it answers a stopped repo's key objects only once every
           write admitted before the stop has landed or never will: repo/'s 5 s cache bound and the store's 10 s for
@@ -15826,9 +15832,10 @@ log       the mover reads the log whole and verifies it from its Genesis. Its ho
           config_tip_moved, goes on and is read again. The mover's store judges the run before the stop is asked for,
           as in a move down. Only a stopped log is written to the mover's store, which continues it, so no two
           holders sequence it
-back      before the stop, another move's claim, a run that does not verify or that the mover's store does not take, or
-          a log that names another device by then opens the config repo again and nothing moved. After it the move
-          only goes on
+back      before the stop, another move's claim, a run that does not verify or that the mover's store does not take, a
+          log that names another device by then, or repos that changed since the move listed them open the config repo
+          again and nothing moved, so the network's settings change while a new repo waits for its answer. After it
+          the move only goes on
 place     the store arrives at store/<network_id>-<g8>/, its directory for good, beside the mover's own island, which
           stays what it was. A device whose island founded the store has it back in its own store directory, where it
           stands stopped, continued with what its holder appended
