@@ -32,6 +32,20 @@ type templateMachineReport struct {
 	// tests this one report shows both failed and passed.
 	ids   map[string]string
 	flaky map[string]bool
+	// Every mutant a mutation tool reported, ignored ones too.
+	mutants []templateMutant
+	// What the runner says of a failed test, and of any test its property library speaks of, and the inputs that library
+	// says a property was run on (program_template_prove.go).
+	said  map[string]string
+	drawn map[string]templateDrawn
+}
+
+// Adds to what the report says of a test.
+func (self *templateMachineReport) says(name, text string) {
+	if self.said == nil {
+		self.said = map[string]string{}
+	}
+	self.said[name] += text
 }
 
 // Notes the gate's id of a test, and whether the report shows it failed and passed. Called before test adds it.
@@ -211,7 +225,7 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 				if err := self.test(key, event.Action == "pass", event.Action == "skip"); err != nil {
 					return err
 				}
-			case "pause", "cont", "output", "bench":
+			case "output", "pause", "cont", "bench":
 			default:
 				return errTemplateReport
 			}
@@ -240,9 +254,15 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 		if err != nil {
 			return err
 		}
+		self.drawn = suite.drawn()
 		for _, test := range cases {
 			if test.Name == "" {
 				return errTemplateReport
+			}
+			for _, fault := range []*templateTestFault{test.Failure, test.Error} {
+				if fault != nil {
+					self.says(test.Class+"/"+test.Name, fault.Message+"\n"+fault.Text)
+				}
 			}
 			ran := test.Failure == nil && test.Flaky == nil && test.Rerun == nil && test.Error == nil
 			self.known(test.Class+"/"+test.Name, test.Class+"."+test.Name, ran && test.Skipped == nil, ran && test.Skipped != nil, test.Flaky != nil)
@@ -299,7 +319,7 @@ func templateRunnerReport(reader string, data []byte, exit int) (*templateMachin
 			}
 			report := &templateMachineReport{findings: findings}
 			if mutants, err := templateReadMutants(reader, data); err == nil {
-				report.score = templateMutantScore(mutants)
+				report.score, report.mutants = templateMutantScore(mutants), mutants
 			}
 			return report, nil
 		}
@@ -400,6 +420,37 @@ func templateFindingWords(value any) any {
 		}
 	}
 	return value
+}
+
+// Which findings of the base are gone from the finished work, and whether every one of the work's is one of them. One
+// that stands at its own line is itself, and only what is left over may have moved by some lines: of two alike in a
+// file, the one whose line is still named was not the one fixed.
+func templateGoneFindings(before, after []string) ([]bool, bool) {
+	stands, moved := map[string]int{}, map[string]int{}
+	for _, finding := range after {
+		stands[finding]++
+	}
+	gone := make([]bool, len(before))
+	for i, finding := range before {
+		if gone[i] = stands[finding] == 0; !gone[i] {
+			stands[finding]--
+		}
+	}
+	for finding, count := range stands {
+		moved[templateFindingKey(finding)] += count
+	}
+	for i, finding := range before {
+		if key := templateFindingKey(finding); gone[i] && moved[key] != 0 {
+			moved[key]--
+			gone[i] = false
+		}
+	}
+	for _, count := range moved {
+		if count != 0 {
+			return gone, false
+		}
+	}
+	return gone, true
 }
 
 // Compare multisets of findings and exact base suite names. An additional

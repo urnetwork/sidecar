@@ -188,10 +188,21 @@ func (self *templateRun) proposal() string {
 	if self.template.Id != "properties" {
 		return ""
 	}
-	languages := map[string]bool{}
+	languages, uncounted := map[string]bool{}, map[string]string{}
 	for _, check := range self.checks {
-		if check.Whole && !self.suites[templateCheckName(check)] {
+		switch {
+		case !check.Whole || self.suites[templateCheckName(check)]:
+		case self.prover() != nil && !templateCountsDraws(check):
+			// no property there could ever count, and no agent is paid for one
+			uncounted[check.Language] = check.Tool
+		default:
 			languages[check.Language] = true
+		}
+	}
+	for _, language := range slices.Sorted(maps.Keys(uncounted)) {
+		if places := templateShapes(self.guard.base, map[string]bool{language: true}, self.settings.TemplateProposalMaxCount); len(places) != 0 {
+			self.notes = append(self.notes, ProgramTemplateRunNote{Kind: ProgramTemplateNoteUnmeasured, Rule: uncounted[language], Place: places[0].file,
+				Text: fmt.Sprintf("No property asked for in %s, %d without one: %s doesn't report how many inputs it discards", language, len(places), uncounted[language])})
 		}
 	}
 	shapes := templateShapes(self.guard.base, languages, self.settings.TemplateProposalMaxCount)

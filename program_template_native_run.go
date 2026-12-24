@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -135,12 +136,25 @@ func (self *programTemplateNativeRun) RegressionFailures(ctx context.Context, ba
 	return failed, nil
 }
 
-// The evidence beyond the checks that a template's own rule asks of a fix (§41.14 to §41.19). Guardrails asks for none.
-// The others' needs what this runner has no way to observe yet, a CI host's runs or a tool's replay of one mutant, and a
-// fix without it is never called finished: the run says so and its findings stand.
+// Why no fix of the CI gate's can be finished here (§41.15). Its proof is the repository's own CI, ended green on the
+// very commit of the fix. A run finishes its work, and has it judged, before the person's tap lets the first of it
+// leave, so the host has no run of that commit to read yet, and one of any other commit proves nothing of it.
+const templateNoCiRun = "the repository's CI has to pass on the fixed commit first, and it runs on none before the person lets its branch leave"
+
+// See templateProofWorkspace.
+func (self *programTemplateNativeRun) unproved() string {
+	if self.checkout.Template == "ci-gate" {
+		return templateNoCiRun
+	}
+	return ""
+}
+
+// The evidence beyond the checks that a template's own rule asks of a fix (§41.14 to §41.19). Guardrails asks for none,
+// and the run itself collects the others' (program_template_prove.go) but for a CI host's finished run, without which
+// no fix of the gate's is ever called finished.
 func (self *programTemplateNativeRun) FinishEvidence(ctx context.Context, base, candidate map[string]string) (ProgramTemplateFinishEvidence, error) {
 	if self.checkout.Template != "guardrails" {
-		return ProgramTemplateFinishEvidence{}, templateRefusal(nil, "This template's fixes need evidence that the agents' enclave can't collect yet, so nothing was finished.")
+		return ProgramTemplateFinishEvidence{}, templateRefusal(nil, "Nothing was finished: %s.", cmp.Or(self.unproved(), "the run itself collects this template's evidence"))
 	}
 	return ProgramTemplateFinishEvidence{}, ctx.Err()
 }
