@@ -957,6 +957,12 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		more, last, err := self.applyProjection(ctx, log, projection)
 		if err = projection.finish(err); err != nil {
 			self.uncover()
+			if errors.Is(err, ErrGkmAuthAhead) && log != nil && after < log.Pin().GetVersion() {
+				// A removal and the base after it came in one page: the base's head is sealed under the key the removal
+				// brought, which the key client judges by the entries it was handed, and it is handed a page's as the
+				// page ends. It has them now, so the rest of the page is read again, at a newer pin each time.
+				continue
+			}
 			return err
 		}
 		if !more {

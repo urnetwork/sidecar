@@ -1143,3 +1143,79 @@ func TestConfigAuthorityAnswersFromTheState(t *testing.T) {
 		t.Error("the pin")
 	}
 }
+
+// A head whose key came at an entry the key client was not handed yet: withheld as evs_config_head.go withholds it.
+type testConfigPinnedHeads struct {
+	next ConfigHeadReader
+	gkm  *testConfigGkm
+	// the entry the key of every head past readable is pinned to
+	pin      uint64
+	readable uint64
+	// how many reads were withheld
+	withheldCount int
+}
+
+func (self *testConfigPinnedHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	if self.readable < configVersion && self.gkm.newest() < self.pin {
+		self.withheldCount += 1
+		return nil, fmt.Errorf("%w: the head's files: %w: pin %d", ErrConfigHeadUnavailable, ErrGkmAuthAhead, self.pin)
+	}
+	return self.next.ReadConfigHead(ctx, configVersion, configHeadSha256)
+}
+
+// The newest position the client was handed, 0 before the first.
+func (self *testConfigGkm) newest() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.positions) == 0 {
+		return 0
+	}
+	return self.positions[len(self.positions)-1]
+}
+
+// One CatchUp takes a page that holds a removal and the base whose head is sealed under the key the removal brought. One
+// whose key is pinned past everything api serves still answers that it waits, having read the head once more for the
+// entries the page brought and no more.
+func TestConfigClientCatchesUpThroughAKeyItsOwnPageBrought(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		pinPast       uint64
+		withheldCount int
+		waits         bool
+	}{
+		{name: "pinned to the removal", pinPast: 1, withheldCount: 1},
+		{name: "pinned past the log", pinPast: 3, withheldCount: 2, waits: true},
+	} {
+		world := newTestConfigClientWorld(t)
+		net := world.net
+		member, _ := net.consentedMember("m")
+		net.fold(net.owner, net.n, 2)
+		world.publish()
+		heads := &testConfigPinnedHeads{next: world.heads, gkm: world.gkm, readable: 2, pin: net.n + c.pinPast}
+		client := world.clientWith(nil, func(args *ConfigClientArgs) { args.Heads = heads })
+		ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
+		defer cancel()
+		if err := client.CatchUp(ctx); err != nil {
+			t.Fatalf("%s: the start: %v", c.name, err)
+		}
+		held := net.n
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: member.Bytes()})
+		net.fold(net.owner, net.n, 3)
+		if net.n != held+2 {
+			t.Fatalf("%s: the removal and its base are %d entries", c.name, net.n-held)
+		}
+		world.publish()
+
+		err := client.CatchUp(ctx)
+		if c.waits != errors.Is(err, ErrGkmAuthAhead) || !c.waits && err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		want := net.n
+		if c.waits {
+			want = held + 1
+		}
+		if position := client.State().Pin().GetVersion(); position != want || heads.withheldCount != c.withheldCount {
+			t.Fatalf("%s: caught up to %d of %d, the head withheld %d times", c.name, position, want, heads.withheldCount)
+		}
+	}
+}
