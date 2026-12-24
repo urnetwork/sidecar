@@ -1041,7 +1041,7 @@ func mailSendWriteMessage(out io.Writer, args *MailSendArgs, row NetworkLabelRow
 	header("MIME-Version", "1.0")
 	boundary := ""
 	if 0 < len(args.Files) {
-		boundary = mailSendBoundary(messageId)
+		boundary = mailSendMixedBoundary(messageId)
 		message.WriteString(mailSendMultipartHeader(boundary))
 	}
 	header("Content-Type", "text/plain; charset=utf-8")
