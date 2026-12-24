@@ -582,6 +582,33 @@ func TestAttachedNewSessionEndIsTold(t *testing.T) {
 	}
 }
 
+// The person opens the closed session again while a run's result still waits for
+// the store: the session's new registration leaves the run to the result.
+func TestAttachedNewSessionResultAfterReopen(t *testing.T) {
+	beside := newTestAttachedBeside(t)
+	run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	beside.pass(t)
+	clock := newHarnessTestClock()
+	clock.now = beside.host.clock.Now()
+	beside.host.clock = clock
+	beside.starter.opened[0].events = []*AttachedNewSessionEvent{{Kind: "done", Text: "Ninety."}}
+	beside.world.writeRefused[beside.world.laptop] = true
+	beside.pass(t)
+	beside.host.stateLock.Lock()
+	beside.host.forget("session")
+	beside.host.sessions["session"] = &attachedHostSession{session: beside.session.session, relay: beside.relay, hook: beside.session.hook}
+	beside.host.stateLock.Unlock()
+	clear(beside.world.writeRefused)
+	beside.next(t, false)
+	if card := beside.cardOf(t, run); card.finished() || len(beside.host.ended) != 1 {
+		t.Fatalf("the run whose result waits reads %+v with %d kept", card, len(beside.host.ended))
+	}
+	clock.Advance(beside.local.agents.settings.WatchRetryWait)
+	if card := beside.cardOf(t, run); card.State != "finished" || card.Result != "Ninety." || len(beside.host.ended) != 0 {
+		t.Fatalf("the run then reads %+v with %d kept", card, len(beside.host.ended))
+	}
+}
+
 // A model policy that refuses the harness meanwhile ends a run at work in its
 // own session by name, though it can't be told at once, and not one whose
 // result was already there.

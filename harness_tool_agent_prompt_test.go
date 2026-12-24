@@ -119,3 +119,95 @@ func TestAgentPromptFromTaintedRunIsKind24(t *testing.T) {
 		t.Error("a prompt within this Harness became outward")
 	}
 }
+
+// An agent's prompt, wait and stop touch one key whether they give its name or its id, so in one batch a later one of
+// them waits for an earlier one. Two waits still run at once, and so do a prompt and a wait for different agents
+// (§34.6's agent row).
+func TestAgentPromptKeysItsAgentAsWaitAndStopDo(t *testing.T) {
+	world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), nil)
+	lead := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	helper := world.agent(t, &HarnessAgentSpec{Name: "helper"})
+	world.agent(t, &HarnessAgentSpec{Name: "other"})
+	keysOf := func(name string, args string) []HarnessToolKey {
+		t.Helper()
+		tool, _, ok := world.harness.Tools().Tool(name, HarnessProfileLocal)
+		if !ok {
+			t.Fatalf("no tool %s", name)
+		}
+		return harnessCallKeys(tool, []byte(args))
+	}
+	byName, byId := `{"agent":"helper"}`, `{"agent":"`+helper.Id().String()+`"}`
+	prompts := []string{`{"agent":"helper","text":"check the tests"}`, `{"agent":"` + helper.Id().String() + `","text":"check the tests"}`}
+	for _, args := range prompts {
+		prompt := keysOf(HarnessToolAgentPrompt, args)
+		if len(prompt) != 1 || prompt[0].Kind != "agent" || prompt[0].Name != helper.Id().String() || !prompt[0].Writes {
+			t.Errorf("%s touches %v, want a write of agent:%s", args, prompt, helper.Id())
+		}
+		for _, sample := range []struct {
+			tool  string
+			args  string
+			waits bool
+		}{
+			{tool: HarnessToolAgentWait, args: byName, waits: true},
+			{tool: HarnessToolAgentWait, args: byId, waits: true},
+			{tool: HarnessToolAgentWait, args: `{"agents":["other","helper"],"mode":"all"}`, waits: true},
+			{tool: HarnessToolAgentStop, args: byName, waits: true},
+			{tool: HarnessToolAgentStop, args: byId, waits: true},
+			{tool: HarnessToolAgentPrompt, args: prompts[0], waits: true},
+			{tool: HarnessToolAgentWait, args: `{"agent":"other"}`},
+			{tool: HarnessToolAgentStop, args: `{"agent":"other"}`},
+			{tool: HarnessToolAgentPrompt, args: `{"agent":"other","text":"check the tests"}`},
+		} {
+			keys := keysOf(sample.tool, sample.args)
+			for _, calls := range [][2][]HarnessToolKey{{prompt, keys}, {keys, prompt}} {
+				queue := &harnessKeyQueue{}
+				queue.reserveCall(lead.Id(), calls[0], "earlier")
+				if later := queue.reserveCall(lead.Id(), calls[1], "later"); (len(later.earlier) != 0) != sample.waits {
+					t.Errorf("%s %s beside %s: a call touching %v waits for %d calls touching %v, want a wait %t", sample.tool, sample.args, args,
+						calls[1], len(later.earlier), calls[0], sample.waits)
+				}
+			}
+		}
+	}
+	if _, conflict := harnessCallsConflict(keysOf(HarnessToolAgentWait, byName), keysOf(HarnessToolAgentWait, byId)); conflict {
+		t.Error("two waits for one agent conflict")
+	}
+	// no agent of this Harness: the name it was called by
+	if keys := keysOf(HarnessToolAgentPrompt, `{"agent":"builder","text":"check the tests"}`); len(keys) != 1 || keys[0].Name != "builder" || !keys[0].Writes {
+		t.Errorf("a prompt to an agent elsewhere touches %v, want a write of agent:builder", keys)
+	}
+}
+
+// A model that prompts an idle helper and waits for it in the same response reads the answer to that prompt, not the
+// one the helper gave before it.
+func TestAgentWaitAfterAPromptInOneBatchReadsTheNewAnswer(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessLaunchTestWorld(t, router, nil)
+	lead := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	// the helper's first answer wakes the lead, which reads it as a message
+	router.script(harnessTextCall("the first answer"), harnessTextCall("Read."))
+	helper, err := world.harness.Launch(t.Context(), lead.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel, Instructions: "read the notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	harnessAwaitFamily(t, helper, lead)
+
+	router.script(harnessToolsCall(
+		[3]string{"prompt", HarnessToolAgentPrompt, `{"agent":"helper","text":"now check the tests"}`},
+		[3]string{"wait", HarnessToolAgentWait, `{"agent":"helper"}`},
+	), harnessTextCall("the second answer"), harnessTextCall("Done."))
+	if err := lead.Prompt(t.Context(), "Have the helper check the tests.", nil); err != nil {
+		t.Fatal(err)
+	}
+	harnessAwaitFamily(t, helper, lead)
+	requests := harnessRequestsOf(router, lead)
+	results := ""
+	for _, message := range requests[len(requests)-1].Messages {
+		if message.Role == InferRoleTool {
+			results += message.Text() + "\n"
+		}
+	}
+	if strings.Count(results, "the second answer") != 1 || strings.Contains(results, "the first answer") {
+		t.Errorf("the wait after the prompt answered:\n%s", results)
+	}
+}

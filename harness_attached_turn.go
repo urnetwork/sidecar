@@ -116,46 +116,72 @@ func (self *AttachedHarnessHost) working(ctx context.Context, vault *attachedVau
 }
 
 // Only the active task can finish. An adapter reports only its final
-// message and stop reason. No later event can reopen this turn.
+// message and stop reason. No later event can reopen this turn. No error means
+// the end is the host's to tell, now or at a later poll.
 func (self *AttachedHarnessHost) Complete(ctx context.Context, relay *AttachedHarnessRelay, name, path string, id AgentThreadId, text, reason, limit string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.completeWithLock(ctx, relay, name, path, id, text, reason, limit)
 }
 
-// Seal a terminal answer under the same lock as the attempted handoff.
+// Seal a terminal answer under the same lock as the attempted handoff. The run
+// is found in memory and its end kept, so a thread that can't be read or written
+// now loses no result, and no later turn of the session answers for the run.
 func (self *AttachedHarnessHost) completeWithLock(ctx context.Context, relay *AttachedHarnessRelay, name, path string, id AgentThreadId, text, reason, limit string) error {
-	vault, session, held, card, _, err := self.active(ctx, relay, name, path)
-	if err != nil {
-		return err
-	}
-	if held == nil || id != held.opening.Message.Thread || reason == "withdrawn" {
+	session, held := self.running(relay, name, id)
+	if held == nil || session.session.Path != path || held.key != session.key() || self.eligible == nil || reason == "withdrawn" {
 		return errAttachedStale
 	}
-	_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: reason, Limit: limit}, AgentMessageId{})
-	if err == nil {
-		self.release(session, id)
+	if vault, err := self.vault(); err == nil && attachedPolicyRefusal(session.session.Harness, self.eligible(ctx, vault, relay)) {
+		// the policy ends the run, by its own name and with no result
+		return errAttachedStale
 	}
-	return err
+	self.endWithLock(ctx, session, held, &AgentAttachedRun{Text: &text, StopReason: reason, Limit: limit})
+	return nil
 }
 
-// Finish task with the turn it ran in, whose hook did not stay for the next.
-// A stop that came first is what ended it. A follow-up has no hook to go to, so
-// it ends unanswered with the run. An app server reports its own turns' ends.
-func (self *AttachedHarnessHost) EndTurn(ctx context.Context, relay *AttachedHarnessRelay, name string, task AgentThreadId, text string) error {
-	route, err := self.Route(ctx, relay, name)
-	if err != nil {
-		return err
+// The relay's session and the task it works on now, from memory alone, nil where
+// it works on another or none.
+func (self *AttachedHarnessHost) running(relay *AttachedHarnessRelay, name string, task AgentThreadId) (*attachedHostSession, *attachedReservation) {
+	session := self.sessions[name]
+	if session == nil || relay == nil || session.relay != relay {
+		return nil, nil
 	}
-	if route.Path == "app-server" || task == (AgentThreadId{}) || route.Active != task {
+	held := session.tasks[task]
+	if held == nil || !held.inSession() {
+		return nil, nil
+	}
+	return session, held
+}
+
+// Finish task with the turn it ran in, whose hook did not stay for the next, or
+// had no route to one. A stop that came first is what ended a turn that is done.
+// A follow-up has no hook to go to, so it ends unanswered with the run. An app
+// server reports its own turns' ends.
+func (self *AttachedHarnessHost) EndTurn(ctx context.Context, relay *AttachedHarnessRelay, name string, task AgentThreadId, text, reason, limit string) error {
+	// a policy that stands against the session ends the run first, by its name; a
+	// route that can't be read, as while the store is away, still ends the turn
+	_, refused := self.Route(ctx, relay, name)
+	self.stateLock.Lock()
+	session, held := self.running(relay, name, task)
+	path := ""
+	if held != nil {
+		path = session.session.Path
+	}
+	self.stateLock.Unlock()
+	switch path {
+	case "":
+		return refused
+	case "app-server":
 		return nil
 	}
-	reason := "done"
-	// a control that cannot be read or answered leaves the result as it is
-	if action, err := self.Control(ctx, relay, name, route.Path, true); err == nil && action != nil && action.Op == "stop" {
-		reason = "stopped"
+	if reason == "done" {
+		// a control that cannot be read or answered leaves the result as it is
+		if action, err := self.Control(ctx, relay, name, path, true); err == nil && action != nil && action.Op == "stop" {
+			reason = "stopped"
+		}
 	}
-	return self.Complete(ctx, relay, name, route.Path, task, text, reason, "")
+	return self.Complete(ctx, relay, name, path, task, text, reason, limit)
 }
 
 // An adapter may report a single permission without supplying any answer.
