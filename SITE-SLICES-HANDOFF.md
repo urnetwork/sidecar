@@ -11,7 +11,7 @@ Two changes to ur.io. The privacy page and the products page both open with "Pos
 | 1 | The privacy page's heading and badge | `main` | nothing. **Start now** |
 | 2 | The title, and the new order: models, mail, storage, SDK, routing, under the app's three layers. No enclaves, TLS edge or harnesses | `ui-parity/site-products` | nothing |
 | 3 | The part that puts a screen on a plate | the same | nothing |
-| 4 | Four slices that move: the models, mail, storage and routing | the same | step 3's component. Mail can't ship before Burner has its rules and "Done with this login" (parts C and F), nor the models before Q-UI-123 is answered, nor storage before the app searches at each letter (Q-UI-124) and finds files by mail (part E), nor routing before Bridge has part D (Q-UI-126) |
+| 4 | Four slices that move: the models, mail, storage and routing | the same | step 3's component. Mail can't ship before Burner has its rules and "Done with this login" (parts C and F), nor the models before entry 6's tier page is live (Q-UI-123), nor storage before the app searches at each letter (Q-UI-124) and finds files by mail (part E), nor routing before Bridge has part D (Q-UI-126) |
 | 5 | The open source slice, with its counting script in the site's build | the same | step 3's component |
 | 6 | The check that keeps the slices equal to the app | the same | step 3 |
 
