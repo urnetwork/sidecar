@@ -429,14 +429,28 @@ func harnessTunedViews(ctx context.Context, router InferRouter, tuned map[string
 // The person's own act: the row for the model from now on, nil for the release's settings again.
 func (self *Sidecar) SetHarnessTuned(ctx context.Context, model string, row *HarnessTunedRow, args *MemberHarnessConfigUpdateArgs) error {
 	if row != nil {
-		entry, err := self.HarnessTunedEntry(ctx, model)
-		if err != nil {
+		if err := self.HarnessTunedFits(ctx, model, row); err != nil {
 			return err
 		}
-		if row.stale(entry) != "" {
-			return fmt.Errorf("%w: they no longer fit this model", ErrHarnessTunedInvalid)
-		}
 	}
+	return self.SetHarnessTunedElsewhere(ctx, model, row, args)
+}
+
+// ErrHarnessTunedInvalid for settings that no longer fit the model as this device's list has it.
+func (self *Sidecar) HarnessTunedFits(ctx context.Context, model string, row *HarnessTunedRow) error {
+	entry, err := self.HarnessTunedEntry(ctx, model)
+	if err != nil {
+		return err
+	}
+	if row.stale(entry) != "" {
+		return fmt.Errorf("%w: they no longer fit this model", ErrHarnessTunedInvalid)
+	}
+	return nil
+}
+
+// SetHarnessTuned for settings that another computer of the person measured, and found to fit there: the model may be
+// one of a key on that computer, which is in no list here.
+func (self *Sidecar) SetHarnessTunedElsewhere(ctx context.Context, model string, row *HarnessTunedRow, args *MemberHarnessConfigUpdateArgs) error {
 	store, err := self.MemberHarnessConfig()
 	if err != nil {
 		return err
