@@ -7684,7 +7684,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: It stays there, as today, until moving it to the person's own devices is built and the person has run it.
     - The rule that free and Pro networks keep their storage themselves applies to new networks first.
     - So no grace that ends in deletion starts before the person's own app has finished bringing the log home (§20.7).
-    - The grace's part is built in the server, not joined yet (2026-12-24). The move itself is not built.
+    - The server's part is built, not joined yet (2026-12-24): such a network keeps its hosted functions, and the grace waits for the move. The move itself is not built.
 
 1189. **Does a run say when a note it kept couldn't be stored?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
