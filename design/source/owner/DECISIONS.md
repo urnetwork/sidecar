@@ -7429,7 +7429,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Keys: the two with which factury/release already signs the apps' releases, an Ed25519 key kept in a file and an ML-DSA-87 key in the chip of the Mac that makes the releases. `ur update` installs only what both have signed. A person confirms each release on that Mac. The same keys sign the statement that names the cloud images.
     - It amends owner decisions 264 and 820, by which the signed sums and the pointer to the newest release are on ur.io. It also replaces the two offline keys of 264, 821's answer 6 and 822, which were never made.
     - Cost: one person with that Mac can release alone, where the two offline keys would have taken two people.
-    - Open: the old release key was also to certify the key that signs the compute policy (DESIGN-COMPUTE.md §5.4). The owner was asked about `ur`'s releases, so that certificate still needs an offline key, which doesn't exist yet. Whether it stays that way is a separate question.
+    - Open: the old release key was also to certify the key that signs the compute policy (DESIGN-COMPUTE.md §5.4). The owner was asked about `ur`'s releases, so that certificate still needed an offline key, which doesn't exist. Owner decision 1199 answers it: the same two keys.
     - Not built (2026-12-23), except that the full build on this release's branch already makes `ur`. Until its design is written, §§4.10 and 4.12 and DESIGN-COMPUTE.md §45 describe the way it was.
 
 1150. **May ur.io/app receive a person's mail?**
@@ -7729,3 +7729,16 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Each section goes live only once it is true of the running servers. D to H go live with sending, which is in this release (1195).
     - If code changes what a section says, the text is corrected, and the owner sees the old and the new words before it goes live. Counsel may read it alongside (1196).
     - None of it is live yet (2026-12-24).
+
+1199. **Who vouches for the compute policy?**
+    - Statement: asked which key should vouch for the signed list of model and cloud computer providers, and told that it needs signing at least every 90 days, about weekly in practice, the owner chose “The app releases' keys (Recommended)” (2026-12-24).
+    - Answer: The two keys that sign the apps' and `ur`'s releases (1149) vouch for the compute policy (DESIGN-COMPUTE.md §5.4). They take the place of the offline two-person key and of the four holders with hardware tokens, none of which was ever made.
+    - It answers what 1149 left open, and changes CO-42's answer to Q-ATTEST-4.
+    - Cost: the owner can sign alone on the release Mac, and whoever controls that Mac could point people's work at a wrong provider.
+    - Not built yet (2026-12-24), so every build still refuses every compute policy.
+
+1200. **What signs a release?**
+    - Statement: “all release signings need to be done by the factury/release/main.go tool” (2026-12-24).
+    - Answer: factury/release makes every signature a release needs: the apps' and `ur`'s (1149).
+    - The lead's reading, not the owner's words: this covers the compute policy too (1199), since the same keys sign it.
+    - Not built yet for `ur` and the compute policy (2026-12-24).
