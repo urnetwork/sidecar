@@ -66,6 +66,8 @@ type StorageExportReader struct {
 	// path-epoch sources. Set before the reader is handed out.
 	isChecked    bool
 	sourcedCount int
+	// The export's log at its tip, once checked. Read-only.
+	state *ConfigState
 
 	cursorLock sync.Mutex
 	// the list, open where the last page ended, for the page after it
@@ -195,7 +197,8 @@ func (self *StorageExportReader) Objects(ctx context.Context, visit func(object 
 }
 
 // The objects the list names under keyPrefix after the key after: see StorageExportObjects. Each page reads on where
-// the page before it ended, so paging through the list reads it once.
+// the page before it ended, so paging through the list reads it once. The page that reaches the list's end holds the
+// whole list to the manifest, as Objects does.
 func (self *StorageExportReader) List(ctx context.Context, keyPrefix string, after string, limit int) (objects []*StorageObject, next string, more bool, err error) {
 	if limit <= 0 {
 		return nil, "", false, fmt.Errorf("a list limit of %d", limit)
@@ -227,6 +230,11 @@ func (self *StorageExportReader) List(ctx context.Context, keyPrefix string, aft
 		if object == nil {
 			object, err = cursor.list.Next()
 			if err == io.EOF {
+				// a list changed since the whole check: what a restore wrote by it is never marked restored
+				if err := cursor.list.Check(self.manifest); err != nil {
+					cursor.file.Close()
+					return nil, "", false, err
+				}
 				break
 			}
 			if err != nil {
@@ -442,7 +450,7 @@ func (self *StorageExportReader) verify(ctx context.Context, check *StorageExpor
 	if err := VerifyStorageExportManifest(self.signed, state.IdentityKey(signerId)); err != nil {
 		return err
 	}
-	self.isChecked, self.sourcedCount = true, repos.sourcedCount
+	self.isChecked, self.sourcedCount, self.state = true, repos.sourcedCount, state
 	return nil
 }
 
