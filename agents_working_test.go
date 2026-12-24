@@ -1,0 +1,399 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+)
+
+// The member's phone, which watches whether an agent is at work, and a Harness of its own.
+type testAgentsWorking struct {
+	t      *testing.T
+	ctx    context.Context
+	world  *testAgentCardsWorld
+	clock  *harnessTestClock
+	laptop *AgentsClient
+	phone  *AgentsClient
+	watch  *agentsWorkingWatch
+	told   chan bool
+	passed chan struct{}
+
+	stateLock sync.Mutex
+	// each ask for the agents, and how many of the next ones fail
+	readCount int
+	failCount int
+	local     []*ProgramLocalAgent
+	// the Harness's event, nil while nothing hears it
+	event func()
+}
+
+// The laptop's builder is at work, by the state it last wrote.
+func newTestAgentsWorking(t *testing.T) *testAgentsWorking {
+	t.Helper()
+	env := newTestAgentsPersonStateEnv(t)
+	return &testAgentsWorking{t: t, ctx: env.ctx, world: env.world, clock: env.world.timers, laptop: env.writer, phone: env.reader,
+		told: make(chan bool, 64), passed: make(chan struct{}, 1)}
+}
+
+func (self *testAgentsWorking) start() {
+	self.t.Helper()
+	self.watch = newAgentsWorkingWatch(&agentsWorkingArgs{
+		ctx: self.ctx,
+		client: func() (*AgentsClient, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.readCount += 1
+			if 0 < self.failCount {
+				self.failCount -= 1
+				return nil, ErrAgentsUnavailable
+			}
+			return self.phone, nil
+		},
+		local: func() ([]*ProgramLocalAgent, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.local, nil
+		},
+		followLocal: func(changed func()) (func(), error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.event = changed
+			return func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				self.event = nil
+			}, nil
+		},
+		sidecarId: func() Id { return self.world.phone },
+		clock:     self.clock,
+		settings:  defaultAgentsWorkingSettings(),
+		changed:   func(working bool) { self.told <- working },
+		passed: func() {
+			select {
+			case self.passed <- struct{}{}:
+			default:
+			}
+		},
+	})
+	self.t.Cleanup(self.watch.Close)
+}
+
+// The next answer told, which must be want. A round without one moves the clock on, past what a read waits for.
+func (self *testAgentsWorking) await(want bool) {
+	self.t.Helper()
+	for {
+		select {
+		case working := <-self.told:
+			if working != want {
+				self.t.Fatalf("told %t for %t", working, want)
+			}
+			return
+		case <-self.passed:
+			self.clock.Advance(500 * time.Millisecond)
+		case <-self.ctx.Done():
+			self.t.Fatalf("not told %t", want)
+		}
+	}
+}
+
+// Runs the rounds that are owed until the watch waits for nothing but timerCount deadlines.
+func (self *testAgentsWorking) settle(timerCount int) {
+	self.t.Helper()
+	for self.ctx.Err() == nil {
+		self.clock.Advance(2 * time.Second)
+		time.Sleep(time.Millisecond)
+		self.watch.stateLock.Lock()
+		owed := self.watch.agentsPart.due || self.watch.localPart.due || self.watch.runsPart.due || 0 < len(self.watch.wake)
+		self.watch.stateLock.Unlock()
+		if !owed && self.clock.TimerCount() == timerCount {
+			return
+		}
+	}
+	self.t.Fatalf("the watch did not come to rest: %d timers", self.clock.TimerCount())
+}
+
+func (self *testAgentsWorking) requireQuiet() {
+	self.t.Helper()
+	select {
+	case working := <-self.told:
+		self.t.Fatalf("told %t", working)
+	default:
+	}
+}
+
+func (self *testAgentsWorking) reads() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.readCount
+}
+
+func (self *testAgentsWorking) write(client *AgentsClient, name AgentName, state AgentState) {
+	self.t.Helper()
+	status := &AgentStatus{State: state, Updated: self.world.now()}
+	if err := client.WriteStatus(self.ctx, &AgentStatusWrite{Name: name, Status: status}); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// Another device's agent, a session of another harness among them, is at work while the state it last wrote is working.
+func TestAgentsWorkingFollowsTheStateAnAgentWrote(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	env.start()
+	env.await(true)
+	for _, state := range []AgentState{AgentStateWaiting, AgentStateIdle, AgentStateBlocked} {
+		env.write(env.laptop, "builder", state)
+		env.await(false)
+		env.write(env.laptop, "builder", AgentStateWorking)
+		env.await(true)
+	}
+
+	// one of two that ends leaves the other
+	if _, err := env.laptop.Register(env.ctx, &AgentRegisterArgs{Name: "tester", Harness: "claude", Model: "opus"}); err != nil {
+		t.Fatal(err)
+	}
+	env.write(env.laptop, "tester", AgentStateWorking)
+	env.settle(1)
+	env.write(env.laptop, "builder", AgentStateIdle)
+	env.settle(1)
+	env.requireQuiet()
+	env.write(env.laptop, "tester", AgentStateIdle)
+	env.await(false)
+}
+
+// Nothing is read while nothing changes, and a state that nobody wrote again ends at a quarter of an hour, unread.
+func TestAgentsWorkingReadsOnlyAtAChange(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	wroteAt := env.world.now()
+	env.start()
+	env.await(true)
+	env.settle(1)
+	readCount := env.reads()
+	edge := wroteAt.Add(DefaultProgramSettings().StatusStaleAfter)
+	env.clock.Advance(edge.Sub(env.clock.Now()) - time.Nanosecond)
+	time.Sleep(10 * time.Millisecond)
+	env.requireQuiet()
+	env.clock.Advance(time.Nanosecond)
+	env.await(false)
+	if got := env.reads(); got != readCount {
+		t.Fatalf("read %d times while nothing changed", got-readCount)
+	}
+	if err := env.clock.AwaitTimers(env.ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.clock.TimerCount(); got != 0 {
+		t.Fatalf("%d timers with nothing to wait for", got)
+	}
+}
+
+// This device's Harness speaks for its own agents, at once: also for one that it ended, whose last status says otherwise.
+func TestAgentsWorkingOfThisDevicesHarness(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	env.write(env.laptop, "builder", AgentStateIdle)
+	fix, err := env.phone.Register(env.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0", Model: "local-gemma"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := env.phone.Card(env.ctx, fix.Name)
+	if err != nil || card == nil || card.Card == nil {
+		t.Fatal(err)
+	}
+	agentId := card.Card.AgentId
+	env.start()
+	env.settle(0)
+	env.requireQuiet()
+
+	say := func(agents ...*ProgramLocalAgent) {
+		t.Helper()
+		env.stateLock.Lock()
+		env.local = agents
+		event := env.event
+		env.stateLock.Unlock()
+		if event == nil {
+			t.Fatal("the Harness isn't heard")
+		}
+		event()
+	}
+	at := func(state AgentState) *ProgramLocalAgent {
+		return &ProgramLocalAgent{AgentId: agentId, Name: "fix", Running: state == AgentStateWorking,
+			Measured: &AgentWorkMember{AgentId: agentId, Reachable: true, Busy: state}}
+	}
+	readCount := env.reads()
+	say(at(AgentStateWorking))
+	env.await(true)
+	say(at(AgentStateWaiting))
+	env.await(false)
+	if got := env.reads(); got != readCount {
+		t.Fatalf("the agents' files were read %d times for the Harness's own events", got-readCount)
+	}
+
+	say(at(AgentStateWorking))
+	env.await(true)
+	env.write(env.phone, "fix", AgentStateWorking)
+	env.settle(1)
+	say()
+	env.await(false)
+	env.settle(1)
+	env.requireQuiet()
+}
+
+// A run that another device's session took counts from its start there to its end, and while it says something.
+func TestAgentsWorkingCountsARunInAnotherHarness(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	env.write(env.laptop, "builder", AgentStateIdle)
+	me, err := env.laptop.RegisterMe(env.ctx, &AgentRegisterMeArgs{Harness: "ur 1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.laptop.Register(env.ctx, &AgentRegisterArgs{Name: "fix", Harness: "claude", Model: "opus"}); err != nil {
+		t.Fatal(err)
+	}
+	send := func() *AgentSendResult {
+		t.Helper()
+		sent, err := testAttachedVault(t, env.phone).postPerson(env.ctx, "fix", nil, &AgentAttachedRun{Op: "request",
+			Offer: agentCardIdText(env.world.laptop) + "/session", Model: "harness/claude/claude-opus-5-5", Effort: "max", Task: "read"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent
+	}
+	answer := func(sent *AgentSendResult, run *AgentAttachedRun) {
+		t.Helper()
+		prepared, err := env.laptop.prepareSend(env.ctx, &AgentSendArgs{From: "fix", To: me.Name, Thread: sent.Message.Thread,
+			ThreadRepoId: sent.RepoId}, false, AgentMessageKindRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared.message.Run = run
+		id, err := NewAgentMessageId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := env.laptop.landPrepared(env.ctx, prepared, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	words := "done"
+	env.start()
+	env.settle(0)
+	first := send()
+	env.settle(0)
+	env.requireQuiet()
+	answer(first, &AgentAttachedRun{Op: "started", Path: "hook"})
+	env.await(true)
+	answer(first, &AgentAttachedRun{Op: "progress", State: "waiting", Tool: "bash"})
+	env.await(false)
+	answer(first, &AgentAttachedRun{Op: "progress", State: "working", Tool: "bash"})
+	env.await(true)
+	answer(first, &AgentAttachedRun{Op: "result", Text: &words, StopReason: "end_turn"})
+	env.await(false)
+
+	// a session whose device went away says nothing more
+	second := send()
+	answer(second, &AgentAttachedRun{Op: "started", Path: "hook"})
+	env.await(true)
+	env.settle(1)
+	env.clock.Advance(DefaultProgramSettings().StatusStaleAfter)
+	env.await(false)
+}
+
+// A read that fails is tried again, later each time; what was read before stands until it grows old.
+func TestAgentsWorkingTriesAgain(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	env.failCount = 6
+	env.start()
+	startedAt := env.clock.Now()
+	for _, wait := range []time.Duration{1, 2, 4, 8, 16, 30} {
+		if err := env.clock.AwaitTimers(env.ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		readCount := env.reads()
+		env.clock.Advance(wait*time.Second - time.Nanosecond)
+		time.Sleep(5 * time.Millisecond)
+		if got := env.reads(); got != readCount {
+			t.Fatalf("asked again before %d s", wait)
+		}
+		env.clock.Advance(time.Nanosecond)
+		for env.reads() == readCount && env.ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	env.await(true)
+	if waited := env.clock.Now().Sub(startedAt); waited < 61*time.Second || 70*time.Second < waited {
+		t.Fatalf("the agents were read after %s", waited)
+	}
+	env.settle(1)
+	env.stateLock.Lock()
+	env.failCount = 1
+	env.stateLock.Unlock()
+	env.write(env.laptop, "builder", AgentStateIdle)
+	env.await(false)
+}
+
+// A closed watch leaves no subscription, no timer and no ear at the Harness, and says nothing more.
+func TestAgentsWorkingCloseLeavesNothing(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	env.start()
+	env.await(true)
+	env.settle(1)
+	env.watch.Close()
+	if got := env.world.watcherCount(env.world.agentsRepo().repoId); got != 0 {
+		t.Fatalf("%d subscriptions left", got)
+	}
+	if got := env.clock.TimerCount(); got != 0 {
+		t.Fatalf("%d timers left", got)
+	}
+	env.stateLock.Lock()
+	heard := env.event != nil
+	env.stateLock.Unlock()
+	if heard {
+		t.Fatal("the Harness is still heard")
+	}
+	env.write(env.laptop, "builder", AgentStateIdle)
+	env.requireQuiet()
+}
+
+// A repo that takes no subscription is read again after the longest wait, and asked again.
+func TestAgentsWorkingWithoutASubscription(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	var stateLock sync.Mutex
+	refused := true
+	repo := env.phone.args.Repo
+	env.phone.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAgentsUnsubscribed{agentsRepoWithSubscriber: repo(repoId).(agentsRepoWithSubscriber), refused: func() bool {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			return refused
+		}}
+	}
+	env.start()
+	env.await(true)
+	env.write(env.laptop, "builder", AgentStateIdle)
+	stateLock.Lock()
+	refused = false
+	stateLock.Unlock()
+	env.await(false)
+	env.settle(0)
+	env.write(env.laptop, "builder", AgentStateWorking)
+	env.await(true)
+}
+
+type agentsRepoWithSubscriber interface {
+	AgentsRepoAccess
+	agentsRepoSubscriber
+}
+
+type testAgentsUnsubscribed struct {
+	agentsRepoWithSubscriber
+	refused func() bool
+}
+
+func (self *testAgentsUnsubscribed) Subscribe(ctx context.Context, args *EvsSubscribeArgs) (*EvsSubscription, error) {
+	if self.refused() {
+		return nil, errors.New("synthetic: no lease")
+	}
+	return self.agentsRepoWithSubscriber.Subscribe(ctx, args)
+}
