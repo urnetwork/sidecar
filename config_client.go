@@ -350,9 +350,9 @@ type ConfigClient struct {
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
-	// the hold authlog/ named at construction, whose base the kept log ends below, nil for none and once a follow read
-	// the log to its end past it: Fork answers it, so nothing acts on the old state, while the follows go on to that
-	// base, where the log itself holds again and upgrade_required is raised
+	// the hold authlog/ named at construction, whose base the kept log ends below, nil for none and once a follow applied
+	// the log past that base: Fork answers it, so nothing acts on the old state, while the follows go on to that base,
+	// where the log itself holds again and upgrade_required is raised
 	keptHold atomic.Pointer[ConfigForkError]
 	// the Genesis this client trusts, once a start or the store read it: whose config repo a joining device's key client
 	// is asked about
@@ -368,6 +368,8 @@ type ConfigClient struct {
 	// when this client started, and whether a follow has read the log to its end since (config_client_start_read.go)
 	startedAt time.Time
 	startRead *MonitorValue[bool]
+	// how many follows have ended, each with what FollowError answers, which a write that waits for startRead looks at
+	followsEnded *MonitorValue[uint64]
 
 	stateLock sync.Mutex
 	// the newest pin this device held, persisted: no restart lands below it
@@ -496,6 +498,7 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		stopped:       NewMonitorValue[*ConfigForkError](nil),
 		startedAt:     clock.Now(),
 		startRead:     NewMonitorValue(false),
+		followsEnded:  NewMonitorValue[uint64](0),
 		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
 	}
 	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
@@ -820,9 +823,14 @@ func (self *ConfigClient) run() {
 
 // Keeps what the last follow ended with (FollowError).
 func (self *ConfigClient) noteFollowed(err error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.followErr = err
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.followErr = err
+	}()
+	if self.followsEnded != nil {
+		self.followsEnded.Update(func(count uint64) uint64 { return count + 1 })
+	}
 }
 
 // What stopped the last follow, nil where it ended well or none has ended yet.
@@ -1005,8 +1013,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		if !more {
 			self.checkWithheld(last)
 			self.checkRollback(last.Tip)
-			// read to its end with no hold: the base the kept one names is none of this log's now
-			self.keptHold.Store(nil)
+			self.endKeptHold()
 			self.cover(last)
 			self.rejudgeBridgeBodies()
 			return nil
@@ -1015,6 +1022,15 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 	// the page budget ended the follow with more to read: the published prefix is verified, not complete
 	self.uncover()
 	return nil
+}
+
+// Drops the hold a restart kept once this log has applied an entry at or past its base with no hold of its own: the base
+// there is another. A store that serves less, as one that lags does, says nothing of that base. Under followLock.
+func (self *ConfigClient) endKeptHold() {
+	hold, log := self.keptHold.Load(), self.configLog.Load()
+	if hold != nil && log != nil && hold.N <= log.Pin().GetVersion() {
+		self.keptHold.Store(nil)
+	}
 }
 
 // Ends the coverage until a follow's terminal page mints it again.

@@ -18,12 +18,14 @@ import (
 // A log whose store is out of reach until it is back.
 type testAwayProjection struct {
 	*testConfigProjection
+	// what a read answers meanwhile
+	err  error
 	back atomic.Bool
 }
 
 func (self *testAwayProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	if !self.back.Load() {
-		return nil, errors.New("the store is away")
+		return nil, self.err
 	}
 	return self.testConfigProjection.ReadConfigProjection(ctx, after)
 }
@@ -147,7 +149,7 @@ func TestConfigClientStartWritesNothingBeforeItsStoreAnswers(t *testing.T) {
 	client := world.client(settings)
 	world.caughtUp(client)
 	client.Close()
-	away := &testAwayProjection{testConfigProjection: world.projection}
+	away := &testAwayProjection{testConfigProjection: world.projection, err: errors.New("the store is away")}
 	restarted := world.clientWith(settings, func(args *ConfigClientArgs) { args.Projection = away })
 	defer restarted.Close()
 	device := &Sidecar{settings: DefaultSidecarSettings(), clock: RealClock{}}
@@ -167,5 +169,39 @@ func TestConfigClientStartWritesNothingBeforeItsStoreAnswers(t *testing.T) {
 	}
 	if err := <-waited; err != nil {
 		t.Fatalf("a write once the log was read: %v", err)
+	}
+}
+
+// Where the store's holder is known to be away, a write waits for nobody: it is told so at once, which is what puts it in
+// the queue, and the first write once the holder is back has the log read before it goes on.
+func TestConfigClientStartWriteLearnsThatTheHolderIsAway(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	world.publish()
+	settings := DefaultConfigClientSettings()
+	client := world.client(settings)
+	world.caughtUp(client)
+	client.Close()
+	holderId := testConfigId("the holder")
+	away := &testAwayProjection{testConfigProjection: world.projection, err: &EvsHolderOfflineError{HolderId: holderId, Holder: "nas", Err: ErrStorageHolderOffline}}
+	restarted := world.clientWith(settings, func(args *ConfigClientArgs) { args.Projection = away })
+	defer restarted.Close()
+	device := &Sidecar{settings: DefaultSidecarSettings(), clock: RealClock{}}
+	device.authorities.authority = &ConfigAuthority{client: restarted}
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	// the world's clock stands still, so a wait for StartReadTimeout would never end
+	for range 2 {
+		if offline, ok := EvsHolderOfflineOf(device.awaitStartRead(ctx)); !ok || offline.HolderId != holderId {
+			t.Fatalf("a write with the holder away: %+v, %v", offline, ctx.Err())
+		}
+	}
+	// a write long after the start asks once more, so the one made as the holder is back goes through
+	world.clock.Advance(settings.StartReadTimeout + time.Second)
+	if err := device.awaitStartRead(ctx); !errors.Is(err, ErrEvsHolderOffline) {
+		t.Fatalf("a write long after the start: %v", err)
+	}
+	away.back.Store(true)
+	if err := device.awaitStartRead(ctx); err != nil {
+		t.Fatalf("the first write once the holder is back: %v", err)
 	}
 }
