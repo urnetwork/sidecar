@@ -998,7 +998,8 @@ func (self *searchRemoteSearch) recheckPins() []searchRemoteMergeKey {
 
 // A failure the transport answered: a timeout reads offline; RESOURCE_EXHAUSTED busy, skipped at least its
 // retry_after_ms; the identity binding failing alarms and drops the indexer; a fresh Hello without bit 0 alarms and
-// skips it, so that one still starting or updated is asked again; PERMISSION_DENIED and UNIMPLEMENTED refused; a lost session offline; anything else unreachable.
+// skips it, so that one still starting or updated is asked again; PERMISSION_DENIED and UNIMPLEMENTED refused; a lost
+// session offline; anything else unreachable.
 func (self *searchRemoteSearch) failOnError(leg *searchRemoteLeg, err error) []searchRemoteMergeKey {
 	client := self.client
 	if errors.Is(err, errSearchRemoteAuth) {
