@@ -503,7 +503,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"listeners.view":                          methodPlain,
 	"listeners.watch":                         methodPlain,
 	"lock":                                    methodPlain,
-	"logout":                                  methodPlain,
+	"logout":                                  methodPersonOnly,
 	"mail.block":                              methodAsksAncestry | methodConfirm,
 	"mail.check_send":                         methodPlain,
 	"mail.codes":                              methodSecret | methodPersonOnly | methodConfirm,

@@ -8,8 +8,9 @@
 //	          version's path and of its push, an untrusted one of which taints the run first
 //	whole     an export, a mount, a git session and git's credential ask it of the repo before anything else: a session
 //	          serves what is on the disk already, which no read opens, so it taints where any ref the mount follows holds
-//	          a version that would (EvsGitRef.Trusted)
-//	writes    WritePaths, Import, Delete and Restore ask it before they send
+//	          a version that would (EvsGitRef.Trusted), at its start and again at its end
+//	writes    WritePaths asks it of each path before it sends; Import, Delete, Restore and git's push ask it of the repo as
+//	          a whole, which it refuses of a mailbox and of the vault, whose rows go by path
 //
 // Unlike the vault's gate (mail_vault_gate.go) it judges a caller, not a file, so ur's own reads during a guarded call
 // pass only where their content never reaches the caller: the readers withoutEvsContentGuard names, which
@@ -31,13 +32,15 @@ type evsContentUse int
 const (
 	// Shows its name, versions, size or times.
 	evsContentName evsContentUse = iota + 1
-	// Gives its content; of the repo as a whole, an export's, which asks of each path as well.
+	// Gives its content; of the repo as a whole, an export's, which asks of each path as well where it goes on.
 	evsContentRead
 	// Gives every file of the repo with no path asked of later: a git session's, a mount's. The refs it serves are
 	// git-mode ones, on which no mail, vault file or inbox stands.
 	evsContentWhole
 	// Writes it.
 	evsContentWrite
+	// Gives the content of a version whose read names no path, as one that asks by token alone.
+	evsContentUnnamed
 )
 
 // The guard. Safe for concurrent use.
@@ -90,7 +93,11 @@ func (self *EvsRepo) admitVersion(ctx context.Context, result *evsReadResult, ve
 	if read := result.pathOf(verified); read != nil {
 		path = read.path
 	}
-	if err := guard.admitContent(ctx, self, evsContentRead, path); err != nil {
+	use := evsContentRead
+	if path == "" {
+		use = evsContentUnnamed
+	}
+	if err := guard.admitContent(ctx, self, use, path); err != nil {
 		return err
 	}
 	if guard.contentTainted() || self.trustsVersion(ctx, result, verified) {

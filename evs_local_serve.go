@@ -130,8 +130,14 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 		if err := mount.taintCaller(sessionCtx); err != nil {
 			return refuseDaemonGit(session.Stream, "ur: this repo holds what an untrusted push brought, and the caller's run could not be marked before it is read")
 		}
-		// a replay beside the session may have brought an untrusted push between that and git's reading of the refs
-		defer mount.taintCaller(sessionCtx)
+		// a replay beside the session may have brought an untrusted push between that and git's reading of the refs. The
+		// client has often ended by then, and what it was given stays with its run: the guard taints by the ancestors it
+		// read at the session's start
+		defer func() {
+			if err := mount.taintCaller(sessionCtx); err != nil {
+				self.log.Warningf("[evs]the run behind a git session of repo %s was not tainted at the session's end: %v", repoId, err)
+			}
+		}()
 		// upload-pack starts git pack-objects. Search the configured git directory first,
 		// without inheriting the daemon's PATH or using the host's system attributes.
 		path := mount.git.Path()
