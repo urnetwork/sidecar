@@ -341,6 +341,23 @@ func (self *harnessViewLog) beginWatch(agentId Id, seq uint64, after uint64) (st
 	return &harnessWatchStart{after: after, next: after}, true
 }
 
+// Begins a watch of the agent from now on, seq being the agent's now, and keeps its events from then on. Where one of
+// requests, those that wait on the person, was said before now, the watch begins with the oldest of them that is kept: one
+// who comes later can answer it too.
+func (self *harnessViewLog) beginNow(agentId Id, seq uint64, requests []*HarnessUiRequest) (after uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ring := self.ringWithLock(agentId, seq)
+	after = seq
+	for _, request := range requests {
+		standing, ok := ring.standing[harnessViewRequestPrefix+request.Id]
+		if ok && ring.journal.oldestAfter() < standing.seq {
+			after = min(after, standing.seq-1)
+		}
+	}
+	return after
+}
+
 // Whether the agent closed and seq was its last event, so that a watch that has it is owed nothing more.
 func (self *harnessViewLog) endedAt(agentId Id, seq uint64) bool {
 	self.stateLock.Lock()
@@ -388,6 +405,9 @@ func harnessViewStub(event *HarnessEvent, byteCount int) []byte {
 	return encoded
 }
 
+// What the id begins with that a dialog's request holds by.
+const harnessViewRequestPrefix = "request "
+
 // What event says that holds until another ends it: the id it holds by, empty for none, whether it ends what held, and
 // whether it waits on the person.
 func harnessViewStandingOf(event *HarnessEvent) (id string, ends bool, waits bool) {
@@ -411,9 +431,9 @@ func harnessViewStandingOf(event *HarnessEvent) (id string, ends bool, waits boo
 		// one whose effect changed goes back to the person, and waits still
 		return "parked " + call.Id.String(), event.Type == HarnessEventCallResumed && call.Outcome != HarnessParkedChanged, false
 	case HarnessEventUiRequest:
-		return named("request ", "id"), false, true
+		return named(harnessViewRequestPrefix, "id"), false, true
 	case HarnessEventUiResponse:
-		return named("request ", "id"), true, false
+		return named(harnessViewRequestPrefix, "id"), true, false
 	case HarnessEventJobStart, HarnessEventJobUpdate:
 		return named("job ", "job"), false, false
 	case HarnessEventJobEnd:

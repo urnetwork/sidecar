@@ -73,6 +73,43 @@ func TestHarnessWatchBeginsAtTheOldestKept(t *testing.T) {
 	}
 }
 
+// A watch from now on begins with the oldest dialog that still waits on the person, and past the last event where none does
+// or the log has let go of it.
+func TestHarnessWatchFromNowHasWhatWaits(t *testing.T) {
+	view, agentId, _, _ := testWatchLog(t, 16)
+	seq := uint64(0)
+	say := func(event *HarnessEvent) {
+		seq += 1
+		event.Agent, event.Seq = agentId.String(), seq
+		view.add(agentId, event)
+	}
+	one, two := &HarnessUiRequest{Id: "one", Method: HarnessUiConfirm}, &HarnessUiRequest{Id: "two", Method: HarnessUiConfirm}
+	check := func(what string, want uint64, requests ...*HarnessUiRequest) {
+		t.Helper()
+		if after := view.beginNow(agentId, seq, requests); after != want {
+			t.Errorf("%s: it begins after %d of %d, want %d", what, after, seq, want)
+		}
+	}
+	say(NewHarnessAgentStartEvent())
+	say(NewHarnessAgentStartEvent())
+	check("nothing waits", 2)
+	check("one is about to be said", 2, one)
+	say(NewHarnessUiRequestEvent(one))
+	say(NewHarnessAgentStartEvent())
+	say(NewHarnessUiRequestEvent(two))
+	check("two wait", 2, one, two)
+	check("the first is answered, and not said to be", 4, two)
+	say(NewHarnessUiResponseEvent(&HarnessUiResponse{Id: "one", Cancelled: true}))
+	check("the first is said to be answered", 4, one, two)
+	for range 16 {
+		say(NewHarnessAgentStartEvent())
+	}
+	check("it is gone from the log", seq, two)
+	if after := view.beginNow(NewId(), 40, []*HarnessUiRequest{two}); after != 40 {
+		t.Errorf("an agent whose events were not kept begins after %d", after)
+	}
+}
+
 // What is dropped once a watch has begun was already taken with its start: all of the log may go, and nothing is missed.
 func TestHarnessWatchBacklogOutlivesTheLog(t *testing.T) {
 	view, agentId, add, seqNow := testWatchLog(t, 4)
