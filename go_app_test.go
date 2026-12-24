@@ -479,7 +479,11 @@ func TestGoAppPublishTaintsBeforeItOpens(t *testing.T) {
 		t.Errorf("answering what waits for an approval: %v", err)
 	}
 	device.decide("tls/443/api", ApprovalStatusApproved)
-	view := device.awaitState(GoAppStateRunning)
+	view := (*GoAppRunView)(nil)
+	world.await("the name", func() bool { view = device.view(); return len(view.Names) != 0 })
+	if view.State != GoAppStateRunning {
+		t.Errorf("it publishes and is %s", view.State)
+	}
 	if reasons := live.run.harness.TaintReasons(); !slices.Equal(reasons, []RunTaintReason{RunTaintServesOutside}) {
 		t.Errorf("it is tainted by %v", reasons)
 	}
@@ -856,14 +860,23 @@ func TestGoAppQuestionIsAnsweredFromAnotherDevice(t *testing.T) {
 func TestGoAppWithdrawnPermissionEndsIt(t *testing.T) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
+	published := make(chan struct{}, 1)
 	device.build(goAppTestSource, func(program *goAppTestProgram) int {
-		program.call("tls.listen", map[string]any{"address": "tls/443/api"}, "").want(t, "publishing", 0)
+		answer := program.call("tls.listen", map[string]any{"address": "tls/443/api"}, "")
+		select {
+		case published <- struct{}{}:
+			answer.want(t, "publishing", 0)
+		default:
+			// the second run's, which nobody answers
+			answer.want(t, "publishing without an answer", GoAppCodeClosed)
+		}
 		<-program.ctx.Done()
 		return 0
 	})
 	device.run()
 	device.answer("tls/443/api", &GoAppAnswer{Access: GoAppAccessAllow, Audience: TlsPublishAudienceMembers, DurationMillis: time.Hour.Milliseconds()})
 	device.decide("tls/443/api", ApprovalStatusApproved)
+	world.await("the publish to be over", func() bool { return len(published) == 1 })
 	world.await("the grant to be noted", func() bool {
 		page, err := device.apps.Page(t.Context(), world.key)
 		return err == nil && len(page.Permissions) == 1 && len(page.Permissions[0].GrantId) != 0
@@ -1064,6 +1077,7 @@ func TestGoAppPageSaysWhyNothingIsBuiltHere(t *testing.T) {
 	host := world.host()
 	host.Builder = builder
 	device := world.addDevice("browser", host)
+	world.storage.put("notes-api/go.mod", "module notes.example\n", device.id, &EvsPushProvenance{})
 	for _, code := range []string{"", GoAppCannotBuildTools, GoAppCannotBuildEngine} {
 		builder.cannotBuild = code
 		page, err := device.apps.Page(t.Context(), world.key)
