@@ -5,9 +5,10 @@
 // its ancestors: a run's on any network this daemon hosts, since a harness may run under another one than the call
 // names, or one named as a harness program.
 //
-// A locked or lost keychain keeps its network's runs from being read, and a lost network is what a start over is for, so
-// there the process names decide, a runtime a harness may run on among them, as they do for ur update with no daemon
-// answering (cmd_update_caller.go). Anything else that cannot be read refuses, the closed reading.
+// A locked, lost or damaged keychain keeps its network's runs from being read. A lost network is what a start over is for,
+// and one damaged network must not hold the person to every other one. So there the process names decide, a runtime a
+// harness may run on among them, as they do for ur update with no daemon answering (cmd_update_caller.go). Anything else
+// that cannot be read refuses, the closed reading.
 
 package main
 
@@ -39,7 +40,7 @@ func urCallerUnderHarness(ctx context.Context, hosted []sidecar.DaemonNetwork, t
 	for _, network := range hosted {
 		under, err := network.Sidecar.HarnessAncestorKnown(ctx, pid)
 		switch {
-		case urRunsUnreadable(err):
+		case urRunsUnreadable(network.Sidecar, err):
 			answered = false
 		case err != nil || under:
 			return true
@@ -49,8 +50,9 @@ func urCallerUnderHarness(ctx context.Context, hosted []sidecar.DaemonNetwork, t
 	return err != nil || urUpdateHarnessNamed(ancestors, urUpdateHarnessNames(settings, answered))
 }
 
-// Whether err, HarnessAncestorKnown's, says that the network's runs cannot be told either way: its keychain is locked or
-// lost, or it has none yet.
-func urRunsUnreadable(err error) bool {
-	return errors.Is(err, sidecar.ErrSidecarStoreLocked) || errors.Is(err, sidecar.ErrSidecarKeystoreLost)
+// Whether err, running's HarnessAncestorKnown's, says that the network's runs cannot be told either way: its keychain is
+// locked, lost or does not open, or it has none yet. A run file that does not open in an open keychain is none of these.
+func urRunsUnreadable(running *sidecar.Sidecar, err error) bool {
+	return errors.Is(err, sidecar.ErrSidecarStoreLocked) || errors.Is(err, sidecar.ErrSidecarKeystoreLost) ||
+		errors.Is(err, sidecar.ErrSidecarStoreFailed) && running.Status().State == sidecar.SidecarStateLocked
 }
