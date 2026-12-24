@@ -487,6 +487,15 @@ type EvsDrop struct {
 	Paths  []string
 }
 
+// Why a pending drop past its time has not started, for a person; "" for a drop with nothing to explain. evs came to
+// this DROP late, and what it keeps does not show whether the drop already ran, so it deletes nothing until it does.
+func (self *EvsDrop) WaitText() string {
+	if self.Status.GetState() == protocol.EvsDropState_EVS_DROP_PENDING && self.Status.GetReason() == protocol.EvsDropRefusal_EVS_DROP_REFUSAL_UNPROVEN {
+		return "it waits: the server can't tell whether this drop already ran, so it deletes nothing for now"
+	}
+	return ""
+}
+
 // What Drops is asked.
 type EvsDropsArgs struct {
 	// The ref whose drops are named; nil is main.

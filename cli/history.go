@@ -107,12 +107,14 @@ type urHistoryReply struct {
 	Drops []*urHistoryDrop `json:"drops,omitempty"`
 }
 
-// One drop as ur history drops lists it: ids, its state, its window's end and the paths this device names.
+// One drop as ur history drops lists it: ids, its state, why it waits past its window's end if evs says so, that end and
+// the paths this device names.
 type urHistoryDrop struct {
 	DropId      string   `json:"drop_id"`
 	RefId       string   `json:"ref_id"`
 	Version     uint64   `json:"version"`
 	State       string   `json:"state"`
+	Wait        string   `json:"wait,omitempty"`
 	NotBeforeMs int64    `json:"not_before_ms"`
 	FreedBytes  uint64   `json:"freed_bytes"`
 	Paths       []string `json:"paths,omitempty"`
@@ -166,13 +168,16 @@ func urHistoryDropsOf(drops []*sidecar.EvsDrop) ([]*urHistoryDrop, []string) {
 		}
 		listed = append(listed, &urHistoryDrop{
 			DropId: hex.EncodeToString(status.GetDropId()), RefId: hex.EncodeToString(status.GetRefId()), Version: status.GetVersion(),
-			State: string(state), NotBeforeMs: status.GetNotBeforeMs(), FreedBytes: status.GetFreedBytes(), Paths: drop.Paths,
+			State: string(state), Wait: drop.WaitText(), NotBeforeMs: status.GetNotBeforeMs(), FreedBytes: status.GetFreedBytes(), Paths: drop.Paths,
 		})
 		line := fmt.Sprintf("drop %s at ref version %d: %s", hex.EncodeToString(status.GetDropId()), status.GetVersion(), state)
 		if state == sidecar.SidecarDropPending {
 			line += ", until " + time.UnixMilli(status.GetNotBeforeMs()).UTC().Format("2006-01-02 15:04:05Z")
 		}
 		lines = append(lines, line)
+		if text := drop.WaitText(); text != "" {
+			lines = append(lines, "  "+text)
+		}
 		for _, path := range drop.Paths {
 			lines = append(lines, "  "+path)
 		}
