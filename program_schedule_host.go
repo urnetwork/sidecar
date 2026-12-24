@@ -1,8 +1,10 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
-// A desktop daemon owns one local schedule monitor for each enrolled
-// network. The verified host supplies current model eligibility and
-// personal notices. A page, tool or remote control request cannot start it.
+// A computer owns one local schedule monitor for each enrolled network:
+// its daemon's (program_schedule_host_daemon.go), or that of a Mac app that
+// runs its Sidecar itself. The verified host supplies current model
+// eligibility and personal notices. A page, tool or remote control request
+// cannot start it.
 package sidecar
 
 import (
@@ -31,23 +33,15 @@ type ProgramScheduleHost struct {
 	Report     func(ProgramScheduleNotice)
 }
 
-// The registration shares the daemon lifetime. An absent policy
-// or unhosted network arms nothing.
-func (self *Daemon) HostProgramSchedules(networkId Id, host *ProgramScheduleHost) (func(), error) {
-	if self == nil || self.ctx == nil || self.ctx.Err() != nil || networkId == (Id{}) ||
-		host == nil || host.CheckModel == nil || host.Report == nil {
+// Hosts the schedules that name this device for as long as lifetime
+// lasts and hosted holds. An absent policy arms nothing.
+func (self *Sidecar) hostProgramSchedules(lifetime context.Context, networkId Id, host *ProgramScheduleHost, hosted func() bool) (func(), error) {
+	if self == nil || lifetime == nil || lifetime.Err() != nil || networkId == (Id{}) ||
+		host == nil || host.CheckModel == nil || host.Report == nil || self.ConfigFollower() == nil {
 		return nil, ErrProgramScheduleRefused
 	}
-	local, ok := self.SidecarForNetwork(networkId)
-	if !ok || local == nil || local.ConfigFollower() == nil {
-		return nil, ErrProgramScheduleRefused
-	}
-	return local.AddComponent(&programScheduleComponent{
-		lifetime: self.ctx, network: networkId, local: local, host: *host,
-		hosted: func() bool {
-			current, ok := self.SidecarForNetwork(networkId)
-			return ok && current == local
-		},
+	return self.AddComponent(&programScheduleComponent{
+		lifetime: lifetime, network: networkId, local: self, host: *host, hosted: hosted,
 	})
 }
 
