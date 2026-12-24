@@ -274,6 +274,23 @@ func aclSaveEncode(message proto.Message) ([]byte, error) {
 	return proto.MarshalOptions{Deterministic: true}.Marshal(message)
 }
 
+// The tags a document names, as its tags file holds them. An enclave's tags are the ids its admission carries, which no
+// writer draws (config_enclave.go), so a rule, budget or exit that names one means that enclave.
+func aclSaveTagTable(previous *protocol.ConfigAtomTable, names map[string]bool, random io.Reader) (*protocol.ConfigAtomTable, error) {
+	table, err := aclSaveAtomTable(previous, names, random)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range table.Atoms {
+		if row.Name == "enclave" {
+			row.AtomId = EnclaveTagAtom().Bytes()
+		} else if enclaveId, enclave := aclImplicitTagEnclaveId(row.Name); enclave {
+			row.AtomId = EnclaveIdTagAtom(enclaveId).Bytes()
+		}
+	}
+	return table, nil
+}
+
 // The atom table a document's names make from the head's: each name its id, a new one drawn, in name order.
 func aclSaveAtomTable(previous *protocol.ConfigAtomTable, names map[string]bool, random io.Reader) (*protocol.ConfigAtomTable, error) {
 	held := map[string][]byte{}
@@ -447,7 +464,7 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 		}
 	}
 	names := aclSaveNamesOf(policy)
-	tags, err := aclSaveAtomTable(previousTags, names.tags, random)
+	tags, err := aclSaveTagTable(previousTags, names.tags, random)
 	if err != nil {
 		return nil, err
 	}
