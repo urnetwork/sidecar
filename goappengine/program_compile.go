@@ -11,9 +11,24 @@ import (
 	"time"
 )
 
-// How many bytes the engine allocates for each byte of a file that it compiles, by a measurement of Go's compiler. It
-// tells nobody how far it is, so the allocations of this process since the start do, as an estimate.
-const compileAllocationFactor = 24
+// The engine tells nobody how far it is with a file, so the allocations of this process since the start do, as an
+// estimate. By two measurements of Go's compiler that agree: the bytes allocated for each byte of the file, and the
+// thousandths of the time that had gone by then. For another file the pace is uneven, and still only goes up.
+var compilePace = []struct{ allocated, progress float64 }{
+	{0, 0}, {2.3, 50}, {4.2, 140}, {4.9, 250}, {7.2, 320}, {11.3, 380}, {12.2, 460}, {13.1, 630}, {20.3, 680}, {21.2, 700},
+	{22.2, 840}, {22.6, 940}, {27.3, 990},
+}
+
+// The thousandths, up to 990, for so many bytes allocated.
+func compileProgress(allocated uint64, fileByteCount int) int64 {
+	perByte := float64(allocated) / float64(max(1, fileByteCount))
+	for i, point := range compilePace[1:] {
+		if before := compilePace[i]; perByte < point.allocated {
+			return int64(before.progress + (perByte-before.allocated)/(point.allocated-before.allocated)*(point.progress-before.progress))
+		}
+	}
+	return int64(compilePace[len(compilePace)-1].progress)
+}
 
 // The heap's own limit is the whole process's, so what sets it while a file is compiled takes turns.
 var heapLimitLock sync.Mutex
@@ -53,8 +68,8 @@ type allocationWatch struct {
 	gone chan struct{}
 }
 
-// Sets progress to the thousandths of expected bytes that this process has allocated since now, up to 990.
-func watchAllocations(expected int64, progress *atomic.Int64) *allocationWatch {
+// Sets progress by what this process allocates from now on (compileProgress).
+func watchAllocations(fileByteCount int, progress *atomic.Int64) *allocationWatch {
 	read := func() uint64 {
 		samples := []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}
 		metrics.Read(samples)
@@ -73,7 +88,7 @@ func watchAllocations(expected int64, progress *atomic.Int64) *allocationWatch {
 			case <-watch.done:
 				return
 			case <-ticker.C:
-				progress.Store(min(990, int64(float64(read()-started)*1000/float64(max(1, expected)))))
+				progress.Store(compileProgress(read()-started, fileByteCount))
 			}
 		}
 	}()
