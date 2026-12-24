@@ -259,16 +259,21 @@ func TestProviderKeyUsdTyped(t *testing.T) {
 	}
 }
 
-// Silence of the provider's is told as such, and a refusal as an error.
+// Silence of the provider's is told as such, and a refusal as one, each with its words; any other error stays an error.
 func TestProviderKeyCheckViews(t *testing.T) {
-	view, err := providerKeyCheckView(nil, &ProviderKeyError{Fault: ProviderKeyFaultServer, Provider: ProviderKeyAnthropic, Status: 529})
-	if err != nil || view.Check != ProviderKeyCheckUnchecked || !strings.Contains(view.Unanswered, "529") || view.Models == nil {
+	source := &ProviderKeySource{Provider: ProviderKeyAnthropic}
+	view, err := providerKeyCheckView(nil, &ProviderKeyError{Fault: ProviderKeyFaultServer, Provider: ProviderKeyAnthropic, Status: 529, Text: "overloaded"}, source)
+	if err != nil || view.Check != ProviderKeyCheckUnchecked || !strings.Contains(view.Unanswered, "529") || view.Models == nil || view.Fault != ProviderKeyFaultServer || view.ProviderText != "overloaded" {
 		t.Errorf("a provider that failed: %+v %v", view, err)
 	}
-	if view, err := providerKeyCheckView(nil, &ProviderKeyError{Fault: ProviderKeyFaultRefused}); view != nil || !errors.Is(err, ErrProviderKeyRefused) {
+	view, err = providerKeyCheckView(nil, &ProviderKeyError{Fault: ProviderKeyFaultRefused, Text: "invalid key"}, source)
+	if err != nil || view.Check != "" || view.Unanswered != "" || view.Refused != "the provider doesn't take your Anthropic key" || view.Fault != ProviderKeyFaultRefused || view.ProviderText != "invalid key" || view.Models == nil {
 		t.Errorf("a refused key: %+v %v", view, err)
 	}
-	if view, err := providerKeyCheckView(&ProviderKeyChecked{Check: ProviderKeyCheckPassed}, nil); err != nil || view.Unanswered != "" || view.Models == nil {
+	if view, err := providerKeyCheckView(nil, ErrProviderKeyNotFound, source); view != nil || err != ErrProviderKeyNotFound {
+		t.Errorf("an error that is no answer: %+v %v", view, err)
+	}
+	if view, err := providerKeyCheckView(&ProviderKeyChecked{Check: ProviderKeyCheckPassed}, nil, source); err != nil || view.Unanswered != "" || view.Refused != "" || view.Models == nil {
 		t.Errorf("a key that passed: %+v %v", view, err)
 	}
 }

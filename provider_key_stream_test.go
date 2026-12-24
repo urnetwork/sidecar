@@ -322,11 +322,12 @@ func TestProviderKeyStreamCountsAFailedAnswer(t *testing.T) {
 func TestProviderKeyStreamErrorHidesTheKey(t *testing.T) {
 	stream := testProviderKeyEvents(`{"type":"error","error":{"type":"authentication_error","message":"Incorrect API key provided: ` + testProviderKeyCanary[:8] + `***WXYZ. Also ` + testProviderKeyCanary + ` was refused."}}`)
 	_, _, err := testProviderKeyRead(t, testProviderKeyCall(ProviderKeyAnthropic, InferEffortHigh, testProviderKeyAsk()), stream, nil)
-	if !errors.Is(err, ErrProviderKeyRefused) || testProviderKeyShows(err.Error(), testProviderKeyCanary) || strings.Contains(err.Error(), "WXYZ") {
-		t.Errorf("the error is %v", err)
+	answered := (*ProviderKeyError)(nil)
+	if !errors.Is(err, ErrProviderKeyRefused) || !errors.As(err, &answered) {
+		t.Fatalf("the error is %v", err)
 	}
-	if !strings.Contains(err.Error(), "Incorrect API key provided") {
-		t.Errorf("the words that say what happened are gone: %v", err)
+	if words := answered.Text.Shown(); testProviderKeyShows(words, testProviderKeyCanary) || strings.Contains(words, "WXYZ") || !strings.Contains(words, "Incorrect API key provided") {
+		t.Errorf("the words are %q", words)
 	}
 }
 

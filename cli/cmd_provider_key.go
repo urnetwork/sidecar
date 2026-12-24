@@ -18,6 +18,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -352,6 +353,10 @@ func (self *urProviderKeys) add(ctx context.Context, options docopt.Opts) error 
 		return err
 	}
 	if connected.Key == nil {
+		self.said(&connected.ProviderKeyAnswer)
+		if connected.Refused != "" {
+			return fmt.Errorf("the key wasn't saved: %s", sidecar.HarnessSanitizeLine(connected.Refused))
+		}
 		why := sidecar.HarnessSanitizeLine(connected.Unanswered)
 		if err := self.confirm(fmt.Sprintf("The key wasn't checked: %s. Save it unchecked?", why)); err != nil {
 			return err
@@ -361,6 +366,7 @@ func (self *urProviderKeys) add(ctx context.Context, options docopt.Opts) error 
 			return err
 		}
 		if connected.Key == nil {
+			self.said(&connected.ProviderKeyAnswer)
 			return errors.New("the key wasn't saved")
 		}
 	}
@@ -372,6 +378,14 @@ func (self *urProviderKeys) add(ctx context.Context, options docopt.Opts) error 
 	}
 	self.cli.printf("Set a limit at %s too. That one is exact.\n", reader)
 	return nil
+}
+
+// The provider's own words beside answer's, on the person's terminal alone: they may quote what was sent, so they are in
+// no error.
+func (self *urProviderKeys) said(answer *sidecar.ProviderKeyAnswer) {
+	if words := sidecar.HarnessSanitizeLine(answer.ProviderText.Shown()); words != "" {
+		fmt.Fprintf(self.cli.stderr, "The provider says: %s\n", words)
+	}
 }
 
 // One try at connecting draft.
@@ -474,8 +488,9 @@ func (self *urProviderKeys) models(ctx context.Context, slug string) error {
 			*sidecar.ProviderKeyCheckView
 		}{key, checked})
 	}
-	if checked.Unanswered != "" {
-		self.cli.printf("no list: %s\n", sidecar.HarnessSanitizeLine(checked.Unanswered))
+	if why := cmp.Or(checked.Unanswered, checked.Refused); why != "" {
+		self.said(&checked.ProviderKeyAnswer)
+		self.cli.printf("no list: %s\n", sidecar.HarnessSanitizeLine(why))
 	}
 	for _, model := range key.Models {
 		self.model("*", model.Id, model.Window, model.Price)

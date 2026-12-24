@@ -95,17 +95,48 @@ func (self *ProviderKeyPriceEntered) price(day string) *ProviderKeyPrice {
 
 // What a free check says to the person.
 type ProviderKeyCheckView struct {
+	// Empty for a key its provider refused.
 	Check  ProviderKeyCheckState `json:"check"`
 	Models []*ProviderKeyListed  `json:"models"`
-	// Why the provider gave no word on the key, in words with nothing of the key in them; empty where it did.
-	Unanswered string `json:"unanswered,omitempty"`
+	ProviderKeyAnswer
 }
 
-// What connecting a key ended with: the key as it stands, or why the provider gave no word on it. Then nothing was kept,
-// and the person may save it unchecked (ProviderKeyDraft.Unchecked).
+// How a check ended that didn't pass: not answered, or refused. Empty where it passed.
+type ProviderKeyAnswer struct {
+	// Why the provider gave no word on the key.
+	Unanswered string `json:"unanswered,omitempty"`
+	// What its word was: it doesn't take the key, or doesn't let it be used.
+	Refused string `json:"refused,omitempty"`
+	// Which of the two kinds of answer it was, where there was one, for the apps' own words.
+	Fault ProviderKeyFault `json:"fault,omitempty"`
+	// What it said, for the person's screen.
+	ProviderText ProviderWords `json:"provider_text,omitempty"`
+}
+
+// err as the answer of source's provider; false for an error that is none.
+func providerKeyAnswerOf(err error, source *ProviderKeySource) (*ProviderKeyAnswer, bool) {
+	answer := &ProviderKeyAnswer{}
+	answered := (*ProviderKeyError)(nil)
+	if errors.As(err, &answered) {
+		answer.Fault, answer.ProviderText = answered.Fault, answered.Text
+	}
+	switch {
+	case providerKeyUnanswered(err):
+		answer.Unanswered = err.Error()
+	case answered != nil && source != nil:
+		name, _ := providerKeyWords(source)
+		answer.Refused = providerKeyInferError(err, "", name, time.Time{}).Message
+	default:
+		return nil, false
+	}
+	return answer, true
+}
+
+// What connecting a key ended with: the key as it stands, or why it doesn't. Then nothing was kept, and the person may save
+// one its provider gave no word on unchecked (ProviderKeyDraft.Unchecked).
 type ProviderKeyConnected struct {
-	Key        *ProviderKeyView `json:"key"`
-	Unanswered string           `json:"unanswered,omitempty"`
+	Key *ProviderKeyView `json:"key"`
+	ProviderKeyAnswer
 }
 
 // Changes choices to what the person chose for a key of provider, with the list its check gave.
@@ -173,6 +204,11 @@ func (self *ProviderKeyChoice) apply(choices *ProviderKeyChoices, provider strin
 // The draft as the store takes it.
 func (self *ProviderKeyDraft) saveArgs(confirmed bool) *ProviderKeySaveArgs {
 	return &ProviderKeySaveArgs{Confirmed: confirmed, Provider: self.Provider, Label: self.Label, Address: self.Address, Workspace: self.Workspace, Key: self.Key}
+}
+
+// Whose key the draft holds, for the words that name it.
+func (self *ProviderKeyDraft) source() *ProviderKeySource {
+	return &ProviderKeySource{Provider: self.Provider, Label: self.Label, Address: self.Address}
 }
 
 // Checks draft, keeps it and what the person chose for it, and answers what stands then.
@@ -310,13 +346,18 @@ func (self *Sidecar) ProviderKeyText(ctx context.Context, provider string, local
 	return view, nil
 }
 
-// What a check answers the person: an error only for what the provider's silence doesn't explain.
-func providerKeyCheckView(checked *ProviderKeyChecked, err error) (*ProviderKeyCheckView, error) {
+// What a check of source's key answers the person: an error only for what neither the provider's answer nor its silence is.
+func providerKeyCheckView(checked *ProviderKeyChecked, err error, source *ProviderKeySource) (*ProviderKeyCheckView, error) {
 	if err != nil {
-		if providerKeyUnanswered(err) {
-			return &ProviderKeyCheckView{Check: ProviderKeyCheckUnchecked, Models: []*ProviderKeyListed{}, Unanswered: err.Error()}, nil
+		answer, ok := providerKeyAnswerOf(err, source)
+		if !ok {
+			return nil, err
 		}
-		return nil, err
+		view := &ProviderKeyCheckView{Models: []*ProviderKeyListed{}, ProviderKeyAnswer: *answer}
+		if answer.Unanswered != "" {
+			view.Check = ProviderKeyCheckUnchecked
+		}
+		return view, nil
 	}
 	return &ProviderKeyCheckView{Check: checked.Check, Models: append([]*ProviderKeyListed{}, checked.Models...)}, nil
 }
@@ -330,7 +371,8 @@ func (self *Sidecar) CheckProviderKey(ctx context.Context, draft *ProviderKeyDra
 	if draft == nil {
 		return nil, ErrProviderKeyUnconfirmed
 	}
-	return providerKeyCheckView(store.CheckTyped(ctx, draft.saveArgs(origin == SidecarActConfirmed)))
+	checked, err := store.CheckTyped(ctx, draft.saveArgs(origin == SidecarActConfirmed))
+	return providerKeyCheckView(checked, err, draft.source())
 }
 
 // Connects draft's key, or replaces the one that stands for its slug (ProviderKeyStore.Connect).
@@ -339,9 +381,14 @@ func (self *Sidecar) ConnectProviderKey(ctx context.Context, draft *ProviderKeyD
 	if err != nil {
 		return nil, err
 	}
+	if draft == nil {
+		return nil, ErrProviderKeyUnconfirmed
+	}
 	entry, err := store.Connect(ctx, draft, origin == SidecarActConfirmed)
-	if err != nil && providerKeyUnanswered(err) && ctx.Err() == nil {
-		return &ProviderKeyConnected{Unanswered: err.Error()}, nil
+	if err != nil && ctx.Err() == nil {
+		if answer, ok := providerKeyAnswerOf(err, draft.source()); ok {
+			return &ProviderKeyConnected{ProviderKeyAnswer: *answer}, nil
+		}
 	}
 	view, err := self.providerKeyActed(ctx, entry, err)
 	if err != nil {
@@ -391,7 +438,8 @@ func (self *Sidecar) RecheckProviderKey(ctx context.Context, slug string) (*Prov
 	if err != nil {
 		return nil, err
 	}
-	return providerKeyCheckView(store.CheckSaved(ctx, entry.RepoId))
+	checked, err := store.CheckSaved(ctx, entry.RepoId)
+	return providerKeyCheckView(checked, err, entry.Source)
 }
 
 // Removes slug's key from every device. It still works at its provider until the person deletes it there.

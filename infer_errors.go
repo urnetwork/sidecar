@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // A pause affects paid requests only, on every device including the web build.
@@ -105,9 +106,32 @@ type InferError struct {
 	// disclosure_required: the disclosure and its current version.
 	DisclosureId      string `json:"disclosure_id,omitempty"`
 	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
-	// What the provider of a person's own key said, for that person's screen alone: untrusted text, already without
-	// anything of the key (providerKeyErrorText). Never part of Message or Error, which a model may read.
-	ProviderText string `json:"provider_text,omitempty"`
+	// What the provider of a person's own key said. Never part of Message or Error, which a model may read.
+	ProviderText ProviderWords `json:"provider_text,omitempty"`
+}
+
+// What a provider said about a call on a person's own key: untrusted text, already without anything of the key
+// (providerKeyErrorText), that may still quote what the person sent. It goes to their own session and screen and nowhere
+// else, by Shown or as JSON. Formatted, as in a log line, an error's text or a panic's value, it is only that a provider
+// said something. It stands in exported fields alone, since fmt asks no method of an unexported one's value.
+type ProviderWords string
+
+// That there are words, and none of them.
+func (self ProviderWords) String() string {
+	if self == "" {
+		return ""
+	}
+	return "[a provider's words]"
+}
+
+// String under every verb and flag, those that would show the value as Go code or as bytes too.
+func (self ProviderWords) Format(state fmt.State, verb rune) {
+	_, _ = io.WriteString(state, self.String())
+}
+
+// The words, for the screen or the session of the person who made the call.
+func (self ProviderWords) Shown() string {
+	return string(self)
 }
 
 // The code and why.

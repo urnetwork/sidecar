@@ -514,8 +514,9 @@ func TestProviderKeyErrorTextHoldsNoKey(t *testing.T) {
 	online, desktop := newTestProviderKeyOnline(t, nil)
 	online.serve("api.anthropic.com", testProviderKeyAnswer(http.StatusUnauthorized, fmt.Sprintf(`{"error":{"type":"authentication_error","message":"no such key: %s***%s","metadata":{"sent":"%s"}}}`, key[:9], key[len(key)-4:], key)))
 	_, err := desktop.keys.CheckTyped(t.Context(), testProviderKeySave(key))
-	if err == nil || testProviderKeyShows(err.Error(), key) || strings.Contains(err.Error(), "WXYZ") || !strings.Contains(err.Error(), "no such key: [removed]") {
-		t.Errorf("the check's error: %v", err)
+	answered := (*ProviderKeyError)(nil)
+	if !errors.As(err, &answered) || answered.Text != "no such key: [removed]" {
+		t.Errorf("the check's error: %+v", answered)
 	}
 }
 

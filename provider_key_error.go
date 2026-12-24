@@ -10,8 +10,8 @@
 // request_refused, with Anthropic's own words.
 //
 // The words may hold a part of the key: OpenAI's 401 repeats the first and last characters of the one it was sent. So no
-// text of an answer is kept, logged or shown before providerKeyErrorText has taken out every word that shares anything
-// with the key or was shortened with stars or dots. Nothing else of an answer is ever kept: OpenRouter's metadata quotes
+// text of an answer is kept or shown before providerKeyErrorText has taken out every word that shares anything with the key
+// or was shortened with stars or dots, and what is left may still quote the person, so it is never logged (ProviderWords). Nothing else of an answer is ever kept: OpenRouter's metadata quotes
 // the prompt.
 //
 // Functions here are safe for concurrent use.
@@ -77,16 +77,13 @@ type ProviderKeyError struct {
 	// How long the provider asks to wait; 0 where it didn't say.
 	RetryAfter time.Duration
 	// The provider's own words, cleaned (providerKeyErrorText); empty for none.
-	Text string
+	Text ProviderWords
 }
 
-// The fault, the status and the cleaned words.
+// The fault and the status. The provider's words may quote what the person sent, and an error's text reaches logs, so they
+// are Text's alone.
 func (self *ProviderKeyError) Error() string {
-	text := fmt.Sprintf("%s: %s answered %d", self.Fault, self.Provider, self.Status)
-	if self.Text != "" {
-		text += ": " + self.Text
-	}
-	return text
+	return fmt.Sprintf("%s: %s answered %d", self.Fault, self.Provider, self.Status)
 }
 
 // ErrProviderKeyRefused for a key the provider doesn't take.
@@ -161,7 +158,7 @@ func judgeProviderKeyAnswer(provider string, status int, header http.Header, con
 	body := parseProviderKeyErrorBody(content)
 	codes := body.codes()
 	has := func(code string) bool { return slices.Contains(codes, code) }
-	judged := &ProviderKeyError{Provider: provider, Status: status, Text: providerKeyErrorText(body.Message, key)}
+	judged := &ProviderKeyError{Provider: provider, Status: status, Text: ProviderWords(providerKeyErrorText(body.Message, key))}
 	if status/100 == 2 {
 		if len(codes) == 0 && body.Message == "" {
 			return nil

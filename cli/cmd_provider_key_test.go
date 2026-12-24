@@ -28,6 +28,7 @@ type testUrProviderKeyStand struct {
 	accepted  bool
 	// what a connect answers in place of the key while it isn't asked to save it unchecked
 	unanswered string
+	refused    string
 	calls      []string
 	params     []json.RawMessage
 }
@@ -66,7 +67,10 @@ func (self *testUrProviderKeyStand) answer(call *sidecar.DaemonCall, name string
 			return nil, errors.New("not the typed key")
 		}
 		if self.unanswered != "" && !params.Unchecked {
-			return &sidecar.ProviderKeyConnected{Unanswered: self.unanswered}, nil
+			return &sidecar.ProviderKeyConnected{ProviderKeyAnswer: sidecar.ProviderKeyAnswer{Unanswered: self.unanswered}}, nil
+		}
+		if self.refused != "" {
+			return &sidecar.ProviderKeyConnected{ProviderKeyAnswer: sidecar.ProviderKeyAnswer{Refused: self.refused, Fault: sidecar.ProviderKeyFaultRefused, ProviderText: "invalid \x1b[31mkey"}}, nil
 		}
 		return &sidecar.ProviderKeyConnected{Key: testUrProviderKeyView()}, nil
 	case sidecar.DaemonMethodProviderKeyUsage:
@@ -223,6 +227,20 @@ func TestUrProviderKeyAddUnchecked(t *testing.T) {
 		if json.Unmarshal(params[len(params)-1], last) != nil || last.Unchecked != (tries == 2) || !last.Choice.NoLimit {
 			t.Errorf("%s: the last try isn't what the person said", answer)
 		}
+	}
+}
+
+// A key the provider refuses isn't saved and nothing asks to save it unchecked: the person reads our words and, beside
+// them, the provider's, without what could move their terminal.
+func TestUrProviderKeyAddRefusedByProvider(t *testing.T) {
+	stand := &testUrProviderKeyStand{accepted: true, refused: "the provider doesn't take your Anthropic key"}
+	code, out, shown := stand.run(t, []string{"yes", "yes"}, "add", "anthropic", "--no-limit")
+	names, _ := stand.acts()
+	if code == urExitOk || !slices.Equal(names, []string{sidecar.DaemonMethodProviderKeyConnect}) || strings.Contains(shown, "unchecked") {
+		t.Errorf("exit %d, %q: %s", code, names, shown)
+	}
+	if !strings.Contains(out, "the provider doesn't take your Anthropic key") || !strings.Contains(out, "The provider says: invalid") || strings.Contains(out, "\x1b") {
+		t.Errorf("the person reads %q", out)
 	}
 }
 
