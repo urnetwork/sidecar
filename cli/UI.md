@@ -234,6 +234,15 @@ ur id rm <name> [--network=<net>]
   record, its repo's admin, adds or removes anyone.
 - `ls` names an address whose creator's grant is gone as one no receiver takes, since a record outlives no grant.
 
+## ur account
+
+```
+ur account                                     the ur.io pages for what only ur.io does
+```
+
+- `ur account` prints addresses and opens nothing: profile, sessions, API keys, the sites that charge you, and deleting
+  the account. The server takes these only from a person's own sign-in, which `ur` never holds.
+
 ## ur mail (§15.6, §15.15)
 
 ```text
