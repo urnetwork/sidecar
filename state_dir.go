@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 )
 
 // The name of an instance when neither --instance nor UR_INSTANCE gives one (§5.9).
@@ -30,6 +32,23 @@ const (
 	keychainWrapName    = "keychain.wrap"
 	keychainRecordsName = "keychain.ur"
 )
+
+// A place under store/ for one store of networkId's own: <network_id> for the first, <network_id>-<sidecar_id> for one that
+// a later device started beside it (SidecarNetworkRecord.StorePlaceId). An erase of the network takes each by its prefix.
+func storePlaceName(networkId Id, placeId Id) string {
+	if placeId == (Id{}) {
+		return networkId.String()
+	}
+	return networkId.String() + "-" + placeId.String()
+}
+
+// Which of names, directories under store/, are networkId's and not at inUse's places.
+func networkStoreNamesOf(names []string, networkId Id, inUse []Id) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		return name != networkId.String() && !strings.HasPrefix(name, networkId.String()+"-") ||
+			slices.ContainsFunc(inUse, func(placeId Id) bool { return name == storePlaceName(networkId, placeId) })
+	})
+}
 
 // Inside net/<network_id>: the scratch directory, files no restart reads, a blob's chunks and a
 // push's parts in flight among them (state_store.go's scratch stores). They are sealed as any file

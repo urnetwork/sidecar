@@ -14,9 +14,11 @@ import (
 // run stays active until its terminal record, which the runner's next wake
 // writes for a run that ended with its process (program_schedule_interrupted.go).
 const (
-	ProgramScheduleRunning       = "running"
-	ProgramScheduleCompleted     = "completed"
-	ProgramScheduleStopped       = "stopped"
+	ProgramScheduleRunning   = "running"
+	ProgramScheduleCompleted = "completed"
+	ProgramScheduleStopped   = "stopped"
+	// The run ended with its process and is not repeated. No failure of the program's.
+	ProgramScheduleInterrupted   = "interrupted"
 	ProgramSchedulePausedTimeout = "paused_timeout"
 	ProgramScheduleSkippedLate   = "skipped_late"
 	ProgramScheduleSkippedBusy   = "skipped_running"
@@ -166,7 +168,7 @@ func (self *programScheduleHistory) usage(program Id, now time.Time, ended func(
 		for v := head; v != nil; v = self.entries[recordIdOf(v.body.GetReplaces())] {
 			id := recordIdOf(v.body.GetLastRunId())
 			switch v.body.GetLastOutcome() {
-			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
+			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
 				if id == (Id{}) {
 					return 0, false, ErrProgramStandingHistoryUnproved
 				}

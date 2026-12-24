@@ -97,11 +97,13 @@ type checkSettings struct {
 	sidecarHttpMissByteCount int64
 	// set when a Gn-in has recorded the sidecar_http leg's slip past its goal (§18.10)
 	sidecarHttpGoalSlipRecorded bool
-	// §18.10 (owner decision 794): the sidecar_page js leg's gate, its main's stripped size in bytes, which is the size
-	// spike's measured stripped size (sidecarPageSpikePath) plus sidecarPageGateMarginPercent, rounded up; the spike's
-	// own record holds it (TestPageLegGateIsTheSpikePlusItsMargin). sidecarHttpMissByteCount stays the extension's
-	// Worker's.
+	// §18.10 (owner decision 794): the sidecar_page js leg's gate, in bytes, for its main as a release serves it, stripped
+	// and packed (sdk's js/cmd/packwasm). It is the size spike's measured stripped size (sidecarPageSpikePath) plus
+	// sidecarPageGateMarginPercent, rounded up; the spike's own record holds it (TestPageLegGateIsTheSpikePlusItsMargin).
+	// sidecarHttpMissByteCount stays the extension's Worker's.
 	sidecarPageMaxByteCount int64
+	// how many data segments a browser takes, the same in V8, SpiderMonkey and JavaScriptCore
+	sidecarPageMaxSegmentCount int
 	// §18.10: how far past the spike's measured stripped size the gate sits, in percent of it
 	sidecarPageGateMarginPercent int64
 	// the linker flags the page leg's gate and its spike build its main with, stripped as §18.10 measures it
@@ -260,6 +262,7 @@ func defaultCheckSettings() *checkSettings {
 
 		// Full ur.io page Worker measured after integration (§18.10, owner decision 794, QD-2252).
 		sidecarPageMaxByteCount:       151136471,
+		sidecarPageMaxSegmentCount:    100000,
 		sidecarPageGateMarginPercent:  10,
 		sidecarPageLinkerFlags:        "-s -w",
 		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",

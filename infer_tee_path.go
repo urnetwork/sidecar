@@ -43,7 +43,7 @@
 //
 // Errors map onto §6.6's: tee_unverified for any failure of §5's checks, the signed transport or the envelope;
 // capacity, held and insufficient_quota from the broker's refusals and the provider's status; context_length for a body
-// past its bound. An instance that answers 429 moves the call to the next instance of the same selection, in the call's
+// past its bound. An instance at capacity (429, 503 or 529) moves the call to the next one of the same selection, in the call's
 // verified pairs, up to CapacityMoveCount further tries, each sealed afresh to its own verified key and one-use nonce,
 // and then the call ends capacity (§6.6). No failure moves the call to an instance the selection did not verify,
 // another route, model or provider, or another path (R-INFER-3, D-TEEP-4).
@@ -211,6 +211,9 @@ type inferTeeRelayedAnswer struct {
 	// The provider's status and headers.
 	StatusCode int
 	Header     http.Header
+	// Whether the broker says that the provider refused the call, or that it never went out: nothing ran, nothing is
+	// charged, and StatusCode is why.
+	Refused bool
 	// The answer as the provider sealed it, the broker's own frames taken out. Close unblocks a Read; the path closes it.
 	Body io.ReadCloser
 	// The broker's charge from the provider's clear usage (§6.6's ur_usage), ready once Body has been read to its end;
@@ -553,6 +556,9 @@ func inferTeeTaken(err error) error {
 	return taken
 }
 
+// The status some serving stacks answer at capacity with, which net/http does not name.
+const inferTeeStatusOverloaded = 529
+
 // The instance a send went to answered at capacity, before any of its answer reached the caller: the call may move to
 // the next instance of its selection.
 var errInferTeeInstanceBusy = errors.New("the TEE instance answered at capacity")
@@ -576,6 +582,13 @@ func (self *inferTeePath) plan(ctx context.Context, call *InferCall) (*inferTeeP
 	half, err := self.halves(call.Entry.Provider, self.settings)
 	if err != nil {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalProvider, err)
+	}
+	if forms, ok := half.(InferProviderForms); ok {
+		// which of the provider's forms the call takes is the signed policy's word
+		if half = forms.Form(scope.envelope); half == nil {
+			return nil, inferTeeRefuse(SupportLogTeeRefusalProvider,
+				newInferError(InferErrorTeeUnverified, "the provider's half has no envelope of the format the signed TEE transport pins"))
+		}
 	}
 	envelope := half.Envelope()
 	if envelope == nil || envelope.Id() != scope.envelope {
@@ -605,6 +618,7 @@ func (self *inferTeePath) plan(ctx context.Context, call *InferCall) (*inferTeeP
 	request, err := half.BuildRequest(&InferProviderRequestArgs{
 		Call:            &saltedCall,
 		ProviderModelId: scope.providerModelId,
+		ServedModel:     scope.servedModel,
 		EffortParameter: effortParameter,
 		CacheSaltLine:   saltLine,
 		CacheRoutingKey: routingKey,
@@ -750,7 +764,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	capture := inferTeeWaitCaptureOf(ctx)
 	capture.begin(call, plan)
 	relayed, err := self.broker.Invoke(ctx, invoke)
-	invocation.taken = !inferTeeInvokeRefused(err)
+	invocation.taken = !inferTeeInvokeRefused(err) && (relayed == nil || !relayed.Refused)
 	if err != nil {
 		return inferTeeBrokerRefusal(ctx, call, SupportLogTeeRefusalInvoke, err, plan.verifier.clock.Now())
 	}
@@ -769,7 +783,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	}
 	switch relayed.StatusCode {
 	case http.StatusOK:
-	case http.StatusTooManyRequests:
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, inferTeeStatusOverloaded:
 		return errInferTeeInstanceBusy
 	default:
 		return inferTeeRefuse(SupportLogTeeRefusalAnswerStatus, inferDirectStatusError(call, relayed.StatusCode))
@@ -788,9 +802,14 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 		Header:          relayed.Header,
 		Body:            reader,
 		ProviderModelId: scope.providerModelId,
+		ServedModel:     scope.servedModel,
+		Request:         call.Request,
 	}, emit)
 	if ctx.Err() != nil {
 		return inferErrorOf(ctx.Err())
+	}
+	if ended := reader.ended(); ended != nil {
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerError, ended)
 	}
 	if reader.failed() {
 		return inferTeeRefuse(SupportLogTeeRefusalAnswerSealing,
@@ -807,7 +826,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	}
 	// the model pin: an opened answer that names a model names the one the policy pins, which its half also holds
 	// before emitting anything where its answer arrives whole
-	if end.ServedModelId != "" && end.ServedModelId != scope.providerModelId {
+	if end.ServedModelId != "" && !scope.serves(end.ServedModelId) {
 		return inferTeeRefuse(SupportLogTeeRefusalAnswerError,
 			newInferError(InferErrorTeeUnverified, "the answer names another model than the one the signed policy pins"))
 	}
@@ -831,7 +850,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 		}
 	} else {
 		charge := self.finish(call, plan, relayed, end.Usage, emit)
-		if end.Complete && end.ServedModelId == scope.providerModelId && ctx.Err() == nil {
+		if end.Complete && scope.serves(end.ServedModelId) && ctx.Err() == nil {
 			capture.end(call, plan, charge, end.Usage)
 		}
 	}
@@ -902,6 +921,18 @@ func (self *inferTeeOpenedReader) Read(out []byte) (int, error) {
 		}
 	}
 	return count, err
+}
+
+// The error the envelope gave as the provider's own word that the call failed (Chutes' e2e_error); nil for none, and for
+// an answer that stopped opening.
+func (self *inferTeeOpenedReader) ended() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var ended *InferError
+	if errors.As(self.openErr, &ended) {
+		return ended
+	}
+	return nil
 }
 
 // Whether a read of the opened answer failed.

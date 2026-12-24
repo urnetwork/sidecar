@@ -57,6 +57,7 @@ func (self *GitHostPush) pageLines() []*ApprovalLine {
 	return said.lines
 }
 
+// The lines of one ref under name: the branch or the tag, what becomes of it, and the commits it had and gets.
 func (self *GitHostRefUpdate) pageLines(said *approvalBodyLines, name string) {
 	branch, isBranch := strings.CutPrefix(self.Ref, gitHostBranchPrefix)
 	if isBranch {
@@ -71,7 +72,8 @@ func (self *GitHostRefUpdate) pageLines(said *approvalBodyLines, name string) {
 	}
 	change := self.change()
 	said.word(ApprovalLineRefChange, name+".change", change, strings.ReplaceAll(change, "_", " "))
-	for _, commit := range []struct{ id, name, oid string }{{ApprovalLineCommitNow, ".old_oid", self.Old}, {ApprovalLineCommitAfter, ".now_oid", self.New}} {
+	for _, commit := range []struct{ id, name, oid string }{
+		{id: ApprovalLineCommitNow, name: ".old_oid", oid: self.Old}, {id: ApprovalLineCommitAfter, name: ".now_oid", oid: self.New}} {
 		if commit.oid != "" {
 			said.add(commit.id, name+commit.name, &ApprovalNoteValue{Id: commit.id, Kind: ApprovalValueCode, Text: commit.oid})
 		}
