@@ -780,7 +780,7 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: git["git_repository_use_scheduled"], want: []string{ApprovalNoteDoesGitRun}},
 		{action: kind(SidecarActionGitRepositoryUse, nil), want: []string{ApprovalNoteDoesGitUse}},
 		{action: git["git_push_replaces"], want: []string{ApprovalNoteDoesReplaceCommits, ApprovalNoteDoesHostRuns}},
-		{action: git["git_push_again"], want: []string{ApprovalNoteDoesPush, ApprovalNoteDoesPushAgain}},
+		{action: git["git_push_again"], want: []string{ApprovalNoteDoesPush, ApprovalNoteDoesHostRuns, ApprovalNoteDoesPushAgain}},
 		{action: git["git_push_tags"], want: []string{ApprovalNoteDoesDeleteRef, ApprovalNoteDoesMoveTag}},
 		{action: kind(SidecarActionGitPush, nil), want: []string{ApprovalNoteDoesPush}},
 	} {
