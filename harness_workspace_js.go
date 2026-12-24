@@ -99,7 +99,8 @@ func (self *Harness) SendKeptPush(ctx context.Context, name string, directory st
 	return nil, ErrHarnessKeptNotFound
 }
 
-func (self *Harness) UnsavedSessionCount(ctx context.Context) (int, error) {
+// See HarnessKept: none here.
+func (self *Harness) KeptFolderCount(ctx context.Context) (int, error) {
 	return 0, nil
 }
 

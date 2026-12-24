@@ -158,6 +158,23 @@ func (self *testHarnessStarts) hold(name string) func() {
 	return func() { lock.release() }
 }
 
+// Marks a folder as on its way out, as an app that ended while it was being removed leaves it.
+func (self *testHarnessStarts) goes(name string) {
+	self.t.Helper()
+	parent, err := os.OpenRoot(self.parent)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer parent.Close()
+	lock, err := lockHarnessFolder(parent, name)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if err := errors.Join(lock.read(), lock.goes(), lock.release()); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
 // The commit of an unsaved leftover is still there.
 func (self *testHarnessStarts) holdsItsCommit(name string) {
 	self.t.Helper()
