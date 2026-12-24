@@ -154,6 +154,9 @@ type urSettings struct {
 	// How often ur storage export asks its job again while it runs, the daemon answering at once (storage.export): 1 s,
 	// a line a second at most. Non-positive asks again at once.
 	StorageExportPollInterval time.Duration
+	// How long ur storage restore waits, right after a sign-in too, for the daemon to know this computer's storage: 1
+	// min, past the plan's read and a store's opening on a slow disk (cmd_storage_restore.go).
+	StorageRestoreStateWait time.Duration
 	// How long one of ur storage migrate's events calls asks the daemon to wait for a storage event while a migration
 	// moves: the daemon's own cap, SidecarLocalSettings.EventWaitTimeout's 25 s, under CallTimeout
 	// (cmd_storage_migrate.go). Non-positive polls without waiting.
@@ -195,6 +198,7 @@ func defaultUrSettings() *urSettings {
 		HarnessEventsWait:         sidecar.DefaultHarnessSettings().DaemonViewWait,
 		CalendarListWindow:        7 * 24 * time.Hour,
 		StorageExportPollInterval: 1 * time.Second,
+		StorageRestoreStateWait:   1 * time.Minute,
 		// the daemon's own cap on an events wait, so the two have one default
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
 		CloudBoot:         defaultCloudBootSettings(),

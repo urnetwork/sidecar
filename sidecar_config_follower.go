@@ -880,9 +880,9 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 
 // Whether this device starts the log of a store in mode that answers none. An app's device does only as its person
 // asked (StartNetwork); `ur`'s does on its own client, and on a paired one where it holds its own Community store, whose
-// log takes its Genesis from any client (D-TEAM-34).
+// log takes its Genesis from any client (D-TEAM-34), unless it waits for its person's export (NetworkStartHeld).
 func (self *SidecarConfigFollower) bootstraps(mode StorageMode) bool {
-	if self.args.BootstrapFirstOwner && (mode == StorageModeIsland || !self.sidecar.Paired()) {
+	if self.args.BootstrapFirstOwner && (mode == StorageModeIsland || !self.sidecar.Paired()) && !self.sidecar.NetworkStartHeld() {
 		return true
 	}
 	return self.sidecar.startsNetwork(mode)

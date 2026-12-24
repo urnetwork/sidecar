@@ -195,6 +195,8 @@ type urEnrollParams struct {
 	Network        string `json:"network,omitempty"`
 	// What an invite's link vouches for, which the network's log has to chain to.
 	Anchor *urEnrollAnchor `json:"anchor,omitempty"`
+	// The person has an export to restore here, so nothing starts new storage (SidecarEnrollCredential.HoldsStart).
+	HoldsStart bool `json:"holds_start,omitempty"`
 }
 
 // sidecar.SidecarEnrollAnchor over the control socket.
@@ -841,6 +843,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					Replace:        params.Replace,
 					DeclaresEgress: params.DeclaresEgress,
 					FirstEphemeral: call.UnderHarness(ctx),
+					HoldsStart:     params.HoldsStart,
 				}
 				if anchor := params.Anchor; anchor != nil {
 					credential.Anchor = &sidecar.SidecarEnrollAnchor{GenesisSha256: anchor.GenesisSha256, HeadVersion: anchor.HeadVersion, HeadChain: anchor.HeadChain}

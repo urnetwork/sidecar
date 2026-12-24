@@ -59,6 +59,14 @@ func TestUrStatusTellsAWaitingDeviceItsWayIn(t *testing.T) {
 			standing: &urNetworkStanding{State: waits, By: sidecar.SidecarAdmitterDevice},
 			says:     []string{"no safety number yet, so there's nothing to compare"}, never: []string{"Its safety number:"},
 		},
+		"restored from an export": {
+			standing: &urNetworkStanding{State: waits, SafetyNumber: testUrSafetyNumber, By: sidecar.SidecarAdmitterCode, Code: true, Restored: true},
+			says:     []string{"your storage is restored and waiting. ur storage restore says"}, never: []string{"ur login --recover", "safety number"},
+		},
+		"waits for an export": {
+			standing: &urNetworkStanding{State: sidecar.SidecarWaitNoFirstDevice, AwaitsExport: true},
+			says:     []string{"ur storage restore <dir>", "ur storage restore --start-new"}, never: []string{"safety number"},
+		},
 		"let in":          {standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted}, never: []string{"waiting:"}},
 		"removed":         {standing: &urNetworkStanding{State: sidecar.SidecarWaitRevoked}, never: []string{"waiting:"}},
 		"no first device": {standing: &urNetworkStanding{State: sidecar.SidecarWaitNoFirstDevice}, never: []string{"waiting:"}},
