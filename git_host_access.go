@@ -1,12 +1,13 @@
 //go:build !ios_extension && !sidecar_http
 
 // What a person allowed on outside git hosts (DESIGN-THIRD-PASS.md entry 6, §57; CO-191): the repositories their agents
-// may use, each with the SSH key that opens it, and the keys of hosts they confirmed. It is one record of the person's,
-// written by their own acts alone, where no agent's tool reaches (harness_guard.go's secret row). A record that doesn't
-// read, of a newer format or with a field this build doesn't know, is refused whole, so nothing in it that narrows is
+// may use, each with the SSH key that opens it, and the keys of hosts they confirmed. Each row is a file of its own in a
+// repo of the person's (git_host_setup.go), so that who wrote a row is known of that row alone, and is written by the
+// person's own acts, where no agent's tool reaches (harness_guard.go's secret row). A row that doesn't read, of a newer
+// format or with a field this build doesn't know, refuses its repository or its host, so nothing in it that narrows is
 // ever passed over.
 //
-// A record is its reader's: never changed once read.
+// A row is its reader's: never changed once read.
 
 package sidecar
 
@@ -19,71 +20,75 @@ import (
 	"slices"
 )
 
-// The record's format.
+// The rows' format.
 const gitHostAccessFormat = 1
 
-// A list that doesn't read: every outside repository is refused until it does.
-var ErrGitHostAccessInvalid = errors.New("git: the list of allowed repositories can't be read")
+// A row that doesn't read: what it is about is refused until it does.
+var ErrGitHostAccessInvalid = errors.New("git: what was allowed here can't be read")
 
 // One repository the person allowed.
 type GitHostRepository struct {
+	Format int `json:"format"`
 	// The address as the person allowed it, whose path the host is sent.
 	Address GitHostAddress `json:"address"`
-	// The key that opens it.
+	// The key that opens it (GitHostKeyRecord), by its repo.
 	KeyId Id `json:"key_id"`
 	// Whether agents on the person's cloud computers may use it too, where what they read can reach the internet.
 	CloudComputers bool `json:"cloud_computers,omitempty"`
+	// When the person allowed it, in Unix milliseconds by the writing device's clock.
+	AllowedMs int64 `json:"allowed_ms"`
 }
 
 // The keys the person confirmed for a host that isn't in the release's table.
 type GitHostConfirmed struct {
+	Format int `json:"format"`
 	// The host, with its port where its addresses name one.
-	HostName string          `json:"host"`
-	Pins     []GitHostKeyPin `json:"keys"`
+	HostName    string          `json:"host"`
+	Pins        []GitHostKeyPin `json:"keys"`
+	ConfirmedMs int64           `json:"confirmed_ms"`
 }
 
-// The record.
+// What the person allowed, as far as it was asked for: every row, or those of one address.
 type GitHostAccess struct {
-	Format       int                  `json:"format"`
-	Repositories []*GitHostRepository `json:"repositories"`
-	Hosts        []*GitHostConfirmed  `json:"hosts"`
+	Repositories []*GitHostRepository
+	Hosts        []*GitHostConfirmed
 }
 
-// Reads a record, refusing one that doesn't hold.
-func ParseGitHostAccess(content []byte, settings *GitHostSettings) (*GitHostAccess, error) {
-	access := &GitHostAccess{}
-	decoder := json.NewDecoder(bytes.NewReader(content))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(access); err != nil {
-		return nil, ErrGitHostAccessInvalid
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return nil, ErrGitHostAccessInvalid
-	}
-	if err := access.check(settings); err != nil {
+// Reads a repository's row, refusing one that doesn't hold.
+func ParseGitHostRepository(content []byte, settings *GitHostSettings) (*GitHostRepository, error) {
+	repository := &GitHostRepository{}
+	if err := parseGitHostRow(content, repository); err != nil {
 		return nil, err
 	}
-	return access, nil
+	if repository.Format != gitHostAccessFormat || !repository.Address.valid(settings) || repository.KeyId == (Id{}) {
+		return nil, fmt.Errorf("%w: a repository's row", ErrGitHostAccessInvalid)
+	}
+	return repository, nil
 }
 
-// Whether every row holds and stands once.
-func (self *GitHostAccess) check(settings *GitHostSettings) error {
-	if self.Format != gitHostAccessFormat || settings.RepositoryCount < len(self.Repositories) || settings.HostCount < len(self.Hosts) {
+// Reads a host's row, refusing one that doesn't hold.
+func ParseGitHostConfirmed(content []byte, settings *GitHostSettings) (*GitHostConfirmed, error) {
+	host := &GitHostConfirmed{}
+	if err := parseGitHostRow(content, host); err != nil {
+		return nil, err
+	}
+	address := gitHostNameAddress(host.HostName+"/a", settings)
+	if host.Format != gitHostAccessFormat || address == nil || address.HostName() != host.HostName || len(host.Pins) == 0 || settings.HostPinCount < len(host.Pins) ||
+		slices.ContainsFunc(host.Pins, func(pin GitHostKeyPin) bool { return !gitHostPinValid(pin) }) {
+		return nil, fmt.Errorf("%w: a host's row", ErrGitHostAccessInvalid)
+	}
+	return host, nil
+}
+
+// content's one JSON object of into's fields, and nothing else.
+func parseGitHostRow(content []byte, into any) error {
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(into); err != nil {
 		return ErrGitHostAccessInvalid
 	}
-	names := map[string]bool{}
-	for _, repository := range self.Repositories {
-		if repository == nil || !repository.Address.valid(settings) || repository.KeyId == (Id{}) || names[repository.Address.Name()] {
-			return fmt.Errorf("%w: a repository's row", ErrGitHostAccessInvalid)
-		}
-		names[repository.Address.Name()] = true
-	}
-	hostNames := map[string]bool{}
-	for _, host := range self.Hosts {
-		if host == nil || hostNames[host.HostName] || len(host.Pins) == 0 || slices.ContainsFunc(host.Pins, func(pin GitHostKeyPin) bool { return !gitHostPinValid(pin) }) {
-			return fmt.Errorf("%w: a host's row", ErrGitHostAccessInvalid)
-		}
-		hostNames[host.HostName] = true
+	if _, err := decoder.Token(); err != io.EOF {
+		return ErrGitHostAccessInvalid
 	}
 	return nil
 }

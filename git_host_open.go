@@ -78,8 +78,8 @@ func (self *GitHostAskError) Unwrap() error {
 type gitHostAuthority interface {
 	// Nil where outside hosts may be used, ErrGitHostOff where the team turned them off. Any other error refuses too.
 	Allowed(ctx context.Context) error
-	// The person's list.
-	Access(ctx context.Context) (*GitHostAccess, error)
+	// The person's list, at least its rows for the address and its host.
+	Access(ctx context.Context, address *GitHostAddress) (*GitHostAccess, error)
 	// Opens a key of the list to sign one handshake; release ends its use.
 	Signer(ctx context.Context, keyId Id) (signer ssh.Signer, release func(), err error)
 }
@@ -122,7 +122,7 @@ func gitHostPermitted(ctx context.Context, args *gitHostOpenArgs) (*GitHostRepos
 	if err := args.Authority.Allowed(ctx); err != nil {
 		return nil, nil, err
 	}
-	access, err := args.Authority.Access(ctx)
+	access, err := args.Authority.Access(ctx, address)
 	if err != nil {
 		return nil, nil, err
 	}

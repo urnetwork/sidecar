@@ -131,12 +131,17 @@ func (self *GitHostAddress) HostName() string {
 	return self.Host
 }
 
-// A repository's name read back (GitHostAddress.Name).
+// Whether name is one GitHostAddress.Name gives.
 func gitHostNameHolds(name string, settings *GitHostSettings) bool {
+	return gitHostNameAddress(name, settings) != nil
+}
+
+// An address of the repository of that name, whose path may lack what the name leaves out; nil for no such name.
+func gitHostNameAddress(name string, settings *GitHostSettings) *GitHostAddress {
 	address := &GitHostAddress{User: gitHostDefaultUser}
 	host, path, found := strings.Cut(name, "/")
 	if !found {
-		return false
+		return nil
 	}
 	if user, rest, named := strings.Cut(host, "@"); named {
 		address.User, host = user, rest
@@ -144,10 +149,13 @@ func gitHostNameHolds(name string, settings *GitHostSettings) bool {
 	if bare, port, named := strings.Cut(host, ":"); named {
 		number, err := strconv.Atoi(port)
 		if err != nil || number < 1 {
-			return false
+			return nil
 		}
 		host, address.Port = bare, number
 	}
 	address.Host, address.Path = host, path
-	return address.valid(settings) && address.Name() == name
+	if !address.valid(settings) || address.Name() != name {
+		return nil
+	}
+	return address
 }

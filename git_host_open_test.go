@@ -288,7 +288,7 @@ func TestGitHostOpenSilentHost(t *testing.T) {
 			far, near := net.Pipe()
 			defer far.Close()
 			go io.Copy(io.Discard, far)
-			authority := &testGitHostAuthority{access: &GitHostAccess{Format: gitHostAccessFormat, Repositories: []*GitHostRepository{
+			authority := &testGitHostAuthority{access: &GitHostAccess{Repositories: []*GitHostRepository{
 				{Address: GitHostAddress{User: "git", Host: "code.example", Path: "acme/app.git"}, KeyId: NewId()},
 			}}}
 			start := time.Now()
@@ -330,41 +330,64 @@ func TestGitHostSessionCanceled(t *testing.T) {
 	}
 }
 
-// A list reads whole or not at all.
-func TestParseGitHostAccess(t *testing.T) {
+// A row reads whole or not at all.
+func TestParseGitHostRows(t *testing.T) {
 	settings := DefaultGitHostSettings()
 	keyId := NewId()
-	access := &GitHostAccess{Format: gitHostAccessFormat, Repositories: []*GitHostRepository{
-		{Address: GitHostAddress{User: "git", Host: "code.example", Path: "acme/app.git"}, KeyId: keyId, CloudComputers: true},
-		{Address: GitHostAddress{User: "git", Host: "git.own.example", Port: 2222, Path: "/srv/app"}, KeyId: keyId},
-	}, Hosts: []*GitHostConfirmed{{HostName: "git.own.example:2222", Pins: []GitHostKeyPin{testGitHostPin(newTestGitHostKey(t).PublicKey())}}}}
-	content, err := json.Marshal(access)
+	content, err := json.Marshal(&GitHostRepository{Format: gitHostAccessFormat, KeyId: keyId, CloudComputers: true,
+		Address: GitHostAddress{User: "git", Host: "code.example", Path: "acme/app.git"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	read, err := ParseGitHostAccess(content, settings)
+	read, err := ParseGitHostRepository(content, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repository := read.Repository("code.example/acme/app"); repository == nil || !repository.CloudComputers || repository.KeyId != keyId {
+	access := &GitHostAccess{Repositories: []*GitHostRepository{read}}
+	if repository := access.Repository("code.example/acme/app"); repository == nil || !repository.CloudComputers || repository.KeyId != keyId {
 		t.Fatalf("%+v", repository)
 	}
-	if read.Repository("code.example/acme/app.git") != nil || read.Repository("code.example/Acme/app") != nil || read.Repository("") != nil {
+	if access.Repository("code.example/acme/app.git") != nil || access.Repository("code.example/Acme/app") != nil || access.Repository("") != nil {
 		t.Fatal("a name that isn't on the list was found")
 	}
 	text := string(content)
 	for name, changed := range map[string]string{
-		"nothing": "", "a cut record": text[:len(text)-1], "two records": text + text, "a newer format": strings.Replace(text, `"format":1`, `"format":2`, 1),
+		"nothing": "", "a cut row": text[:len(text)-1], "two rows": text + text, "a newer format": strings.Replace(text, `"format":1`, `"format":2`, 1),
 		"a field of a newer build":  strings.Replace(text, `"cloud_computers":true`, `"cloud_computers":true,"read_only":true`, 1),
 		"a path out of the grammar": strings.Replace(text, "acme/app.git", "acme/../app.git", 1), "a quote in a path": strings.Replace(text, "acme/app.git", "acme/app'", 1),
-		"one repository twice": strings.Replace(text, `"host":"git.own.example","port":2222,"path":"/srv/app"`, `"host":"code.example","path":"/acme/app"`, 1),
-		"no key":               strings.Replace(text, keyId.String(), Id{}.String(), 1), "a pin of no known type": strings.Replace(text, "ssh-ed25519", "ssh-dss", 1),
-		"null": "null", "a null row": `{"format":1,"repositories":[null]}`,
+		"no key": strings.Replace(text, keyId.String(), Id{}.String(), 1), "null": "null",
 	} {
 		if changed == text {
 			t.Fatalf("%s: the vector changed nothing", name)
 		}
-		if _, err := ParseGitHostAccess([]byte(changed), settings); !errors.Is(err, ErrGitHostAccessInvalid) {
+		if _, err := ParseGitHostRepository([]byte(changed), settings); !errors.Is(err, ErrGitHostAccessInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	pin := testGitHostPin(newTestGitHostKey(t).PublicKey())
+	if content, err = json.Marshal(&GitHostConfirmed{Format: gitHostAccessFormat, HostName: "git.own.example:2222", Pins: []GitHostKeyPin{pin}}); err != nil {
+		t.Fatal(err)
+	}
+	host, err := ParseGitHostConfirmed(content, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access = &GitHostAccess{Hosts: []*GitHostConfirmed{host}}
+	if pins := access.pins("git.own.example:2222"); len(pins) != 1 || pins[0] != pin || access.pins("git.own.example") != nil {
+		t.Fatalf("%+v", pins)
+	}
+	text = string(content)
+	for name, changed := range map[string]string{
+		"nothing": "", "a newer format": strings.Replace(text, `"format":1`, `"format":2`, 1), "a pin of no known type": strings.Replace(text, "ssh-ed25519", "ssh-dss", 1),
+		"no pin": strings.Replace(text, `"keys":[`, `"keys":[],"others":[`, 1), "a host that is no name": strings.Replace(text, "git.own.example:2222", "git.own.example/x:2222", 1),
+		"a user before it":     strings.Replace(text, "git.own.example:2222", "root@git.own.example:2222", 1),
+		"an address in digits": strings.Replace(text, "git.own.example:2222", "192.0.2.1", 1), "null": "null",
+	} {
+		if changed == text {
+			t.Fatalf("%s: the vector changed nothing", name)
+		}
+		if _, err := ParseGitHostConfirmed([]byte(changed), settings); !errors.Is(err, ErrGitHostAccessInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

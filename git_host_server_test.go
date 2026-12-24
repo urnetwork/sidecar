@@ -161,7 +161,8 @@ func (self *testGitHostServer) dial(ctx context.Context, host string, port int) 
 }
 
 func (self *testGitHostServer) serve(netConn net.Conn) {
-	config := &ssh.ServerConfig{PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+	// a host takes no SHA-1 signature
+	config := &ssh.ServerConfig{PublicKeyAuthAlgorithms: []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSASHA512}, PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 		fingerprint := ssh.FingerprintSHA256(key)
 		self.note("offer " + fingerprint)
 		self.stateLock.Lock()
@@ -308,7 +309,7 @@ func (self *testGitHostAuthority) Allowed(ctx context.Context) error {
 	return self.allowedErr
 }
 
-func (self *testGitHostAuthority) Access(ctx context.Context) (*GitHostAccess, error) {
+func (self *testGitHostAuthority) Access(ctx context.Context, address *GitHostAddress) (*GitHostAccess, error) {
 	return self.access, self.accessErr
 }
 
@@ -372,7 +373,7 @@ func newTestGitHostWorld(t *testing.T, paths ...string) *testGitHostWorld {
 	server := newTestGitHostServer(t)
 	hosts := testGitHosts()
 	hosts[0].HostKeys = []GitHostKeyPin{testGitHostPin(server.hostKey.PublicKey())}
-	authority := &testGitHostAuthority{signer: newTestGitHostKey(t), access: &GitHostAccess{Format: gitHostAccessFormat}}
+	authority := &testGitHostAuthority{signer: newTestGitHostKey(t), access: &GitHostAccess{}}
 	keyId := NewId()
 	for _, path := range paths {
 		server.repository(path)

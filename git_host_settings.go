@@ -19,9 +19,22 @@ type GitHostSettings struct {
 	PathPartCount     int
 	PathPartByteCount int
 
-	// The most repositories, and the most hosts a person confirmed, one member's list keeps.
+	// The longest file or text a person's own SSH key is read from, and the shortest RSA key taken.
+	KeyByteCount int
+	RsaBitCount  int
+
+	// The most repositories, and the most hosts a person confirmed, one member's list keeps; the most keys confirmed for
+	// one host; and the longest row.
 	RepositoryCount int
 	HostCount       int
+	HostPinCount    int
+	RowByteCount    int
+	// The most of a person's SSH keys, the longest name of one, and the longest name and email of the person themselves.
+	KeyCount            int
+	KeyNameByteCount    int
+	PersonNameByteCount int
+	// How often a change that lost to another device's is decided again.
+	WriteRetryCount int
 
 	// Whether a run that has read anything untrusted asks the person before it opens a repository it hasn't opened yet,
 	// although the repository is on their list (Q-GITH-1).
@@ -46,6 +59,7 @@ type GitHostSettings struct {
 
 	// The most refs one push updates, and the commits and files its card names; the longest of an agent's texts there.
 	PushRefCount      int
+	PushAttemptCount  int
 	PushCommitCount   int
 	PushFileCount     int
 	PushLineByteCount int
@@ -57,8 +71,16 @@ func DefaultGitHostSettings() *GitHostSettings {
 		PathByteCount:        512,
 		PathPartCount:        20,
 		PathPartByteCount:    255,
+		KeyByteCount:         16 * 1024,
+		RsaBitCount:          3072,
 		RepositoryCount:      1000,
 		HostCount:            100,
+		HostPinCount:         8,
+		RowByteCount:         16 * 1024,
+		KeyCount:             16,
+		KeyNameByteCount:     64,
+		PersonNameByteCount:  254,
+		WriteRetryCount:      3,
 		AskAgainInTaintedRun: true,
 		ConnectTimeout:       30 * time.Second,
 		IdleTimeout:          2 * time.Minute,
@@ -71,6 +93,7 @@ func DefaultGitHostSettings() *GitHostSettings {
 		PackWorkByteCount:    32 * 1024 * 1024 * 1024,
 		MessageByteCount:     2 * 1024,
 		PushRefCount:         50,
+		PushAttemptCount:     20,
 		PushCommitCount:      20,
 		PushFileCount:        10,
 		PushLineByteCount:    200,
