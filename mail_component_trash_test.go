@@ -17,6 +17,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -36,7 +37,13 @@ type mailTrashTestWorld struct {
 
 func newMailTrashTestWorld(t *testing.T) *mailTrashTestWorld {
 	t.Helper()
-	world := &mailTrashTestWorld{mailClientTestWorld: newMailClientTestWorld(t), erase: newMailEraseTestWorld(t)}
+	return newMailTrashTestWorldOf(t, newMailEraseTestWorld(t))
+}
+
+// The same with the mailbox on erase.
+func newMailTrashTestWorldOf(t *testing.T, erase *mailEraseTestWorld) *mailTrashTestWorld {
+	t.Helper()
+	world := &mailTrashTestWorld{mailClientTestWorld: newMailClientTestWorld(t), erase: erase}
 	world.ingest = world.erase.mailIngestTestWorld
 	world.mailboxId = world.enable()
 	world.erases = map[Id]*mailEraseTestWorld{world.mailboxId: world.erase}
@@ -195,6 +202,14 @@ func TestMailComponentMakesAConsentedDeviceTheMailboxesAdmin(t *testing.T) {
 		return world.repos.fixture.device(world.member, first.Bytes())
 	}()
 	world.repos.rebuild()
+	// the mailbox's row lists the device as consented, as the log has it from the entry that admits the device
+	rows := world.repos.fixture.rows
+	listed, changed := world.repos.state().listConsentedOwnerDevices(rows.Repos)
+	if !changed {
+		t.Fatal("the mailbox lists the second device already")
+	}
+	rows.Repos = listed
+	world.repos.rebuild()
 	world.store = newMailClientFixtureStore(t)
 	world.restart()
 
@@ -290,6 +305,189 @@ func TestMailComponentGoesOnBesideAnErasureWithAPartLeft(t *testing.T) {
 	}
 	if last := world.events[len(world.events)-1].Erasure; last.State != SidecarErasureDone {
 		t.Errorf("day 32, the event: %+v", last)
+	}
+}
+
+// What Status says of the trash.
+func (self *mailTrashTestWorld) told() *MailTrashStatus {
+	self.t.Helper()
+	status, err := self.client.Status(self.t.Context())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return status.Trash
+}
+
+// How many lines the log holds with text in them.
+func (self *mailTrashTestWorld) logged(text string) int {
+	count := 0
+	for _, line := range self.log.snapshot() {
+		if strings.Contains(line, text) {
+			count += 1
+		}
+	}
+	return count
+}
+
+// In a format-2 mailbox an erasure whose index file does not read ends short with no time to try again. The next day's
+// trash goes all the same, and the person is told of the message left, across a restart too, until its erasure ends.
+func TestMailComponentGoesOnBesideAnErasureThatIsNotProven(t *testing.T) {
+	index := newMailEraseIndexTestWorld(t)
+	world := newMailTrashTestWorldOf(t, index.mailEraseTestWorld)
+	world.eraserOf = func(repoId Id, args *MailEraserArgs) *MailEraser {
+		eraser, _ := index.format2Eraser(args.SidecarId, args.Journal, nil)
+		return eraser
+	}
+	ids := world.erase.ingestMessages("Not proven", "Later", "Kept")
+	index.holdIndexFile()
+	index.unproven = true
+	world.setTrash(world.client, true, ids[0])
+	world.advance(testMailTrashDay)
+	world.setTrash(world.client, true, ids[1])
+
+	world.advance(29 * testMailTrashDay)
+	if wait := world.pass(); wait != 0 || !slices.Equal(testMailIdsSorted(world.erase.rowIds()...), testMailIdsSorted(ids[1:]...)) || index.completeCount() != 0 {
+		t.Fatalf("day 30: the next look in %s, %d rows, %d complete; %v", wait, len(world.erase.rowIds()), index.completeCount(), world.log.snapshot())
+	}
+	want := &MailTrashStatus{UnerasedCount: 1}
+	if told := world.told(); told == nil || *told != *want {
+		t.Fatalf("day 30, told: %+v", told)
+	}
+	world.restart()
+	if wait := world.pass(); wait != 0 {
+		t.Fatalf("a restart the same day: the next look in %s", wait)
+	}
+	if told := world.told(); told == nil || *told != *want {
+		t.Fatalf("after a restart the same day, told: %+v", told)
+	}
+	index.unproven = false
+	world.advance(testMailTrashDay)
+	if wait := world.pass(); wait != 0 || !slices.Equal(world.erase.rowIds(), ids[2:]) {
+		t.Fatalf("day 31: the next look in %s, %d rows; %v", wait, len(world.erase.rowIds()), world.log.snapshot())
+	}
+	if told := world.told(); told != nil || index.completeCount() != 2 {
+		t.Errorf("day 31, told: %+v, %d complete", told, index.completeCount())
+	}
+	if count := world.logged("could not be erased whole"); count != 1 {
+		t.Errorf("%d lines of the message left: %v", count, world.log.snapshot())
+	}
+}
+
+// A change that waits in this device's queue leaves its own month, and a due message of a later one goes. After three
+// days of looks the person is told that the trash is not emptied, since when and why, though the app starts again
+// before each look, and once the change is delivered it is over.
+func TestMailComponentTellsATrashThatStandsStill(t *testing.T) {
+	world := newMailTrashTestWorld(t)
+	store := &mailTrashQueuedTestStore{mailEraseTestStore: world.erase.eraseStore}
+	world.eraserOf = func(repoId Id, args *MailEraserArgs) *MailEraser {
+		return newMailEraser(repoId, store, world.erase.repo, args)
+	}
+	ids := world.erase.ingestMessages("Trashed", "Kept")
+	earlier := testMailTrashEarlierMonth(t, world.erase)
+	world.setTrash(world.client, true, ids[0])
+	world.advance(29 * testMailTrashDay)
+	if wait := world.pass(); wait != 0 {
+		t.Fatalf("day 29: the next look in %s; %v", wait, world.log.snapshot())
+	}
+	emptied := world.erase.clock.now
+	store.queued = []string{MailFlagPath(earlier, 0)}
+	for day := 30; day < 33; day += 1 {
+		world.advance(testMailTrashDay)
+		world.restart()
+		if wait := world.pass(); wait != world.client.settings.TrashRetryInterval || !slices.Equal(world.erase.rowIds(), ids[1:]) {
+			t.Fatalf("day %d: the next look in %s, %d rows; %v", day, wait, len(world.erase.rowIds()), world.log.snapshot())
+		}
+		if told := world.told(); told != nil {
+			t.Fatalf("day %d, told: %+v", day, told)
+		}
+	}
+	world.advance(testMailTrashDay)
+	world.pass()
+	if told := world.told(); told == nil || told.Left != MailTrashLeftQueued || told.SinceTime.UnixMilli() != emptied.UnixMilli() || told.UnerasedCount != 0 {
+		t.Fatalf("day 33, told: %+v, want since %s", told, emptied)
+	}
+	world.advance(world.client.settings.TrashRetryInterval)
+	world.pass()
+	if count := world.logged("not emptied since"); count != 1 {
+		t.Errorf("%d lines of the trash that stands still: %v", count, world.log.snapshot())
+	}
+	store.queued = nil
+	world.advance(world.client.settings.TrashRetryInterval)
+	if wait := world.pass(); wait != 0 {
+		t.Fatalf("after the delivery: the next look in %s; %v", wait, world.log.snapshot())
+	}
+	if told := world.told(); told != nil {
+		t.Errorf("after the delivery, told: %+v", told)
+	}
+}
+
+// An open erasure of a month that does not read is left, and the other months' trash goes on beside it.
+func TestMailComponentGoesOnBesideAnErasureOfAMonthThatDoesNotRead(t *testing.T) {
+	world := newMailTrashTestWorld(t)
+	ids := world.erase.ingestMessages("Trashed", "Kept")
+	earlier := testMailTrashEarlierMonth(t, world.erase)
+	// an erasure of a message of the earlier month, cut off after its first ERASE, whose i/ segment does not parse
+	slotId := NewEvsSlotId()
+	world.erase.eraseStore.holdSlot(slotId)
+	note := mailErasureNote([]mailErasedMessage{{MessageId: NewId(), Month: earlier}}, nil)
+	if err := world.erase.eraseStore.Erase(t.Context(), &EvsEraseArgs{ErasureId: NewId(), Keys: []*EvsErasedKey{{SlotId: slotId}}, Note: note}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.erase.eraseStore.Write(t.Context(), []*mailStoreWrite{{Path: MailIndexPath(earlier, 0), Content: []byte{0x0a, 0x7f, 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	world.setTrash(world.client, true, ids[0])
+	world.advance(30 * testMailTrashDay)
+	if wait := world.pass(); wait != world.client.settings.TrashRetryInterval || !slices.Equal(world.erase.rowIds(), ids[1:]) {
+		t.Fatalf("day 30: the next look in %s, %d rows; %v", wait, len(world.erase.rowIds()), world.log.snapshot())
+	}
+	world.advance(3 * testMailTrashDay)
+	world.pass()
+	if told := world.told(); told == nil || told.Left != MailTrashLeftUnreadable {
+		t.Errorf("day 33, told: %+v; %v", told, world.log.snapshot())
+	}
+}
+
+// A phone whose clock is ahead is told so at the first look, since only the person can set it, and one that is offline
+// not before three days of looks nor as the app starts.
+func TestMailComponentTellsAClockAheadAtOnceAndAPhoneOfflineLater(t *testing.T) {
+	phone := newMailTrashTestPhone(t)
+	phone.ask()
+	phone.setAhead(40 * testMailTrashDay)
+	phone.pass()
+	if told := phone.told(); told == nil || told.Left != MailTrashLeftClock {
+		t.Fatalf("the clock ahead, told: %+v; %v", told, phone.log.snapshot())
+	}
+	phone.setAhead(0)
+	phone.restart()
+	phone.ask()
+	if wait := phone.pass(); wait != 0 {
+		t.Fatalf("set right: the next look in %s; %v", wait, phone.log.snapshot())
+	}
+	if told := phone.told(); told != nil {
+		t.Fatalf("set right, told: %+v", told)
+	}
+
+	phone.online = false
+	for day := range 4 {
+		phone.advance(testMailTrashDay)
+		phone.start()
+		phone.pass()
+		if told := phone.told(); told != nil {
+			t.Fatalf("offline day %d, as the app starts, told: %+v", day, told)
+		}
+	}
+	phone.advance(phone.client.settings.TrashRetryInterval)
+	phone.pass()
+	if told := phone.told(); told == nil || told.Left != MailTrashLeftOffline {
+		t.Fatalf("offline for days, told: %+v; %v", told, phone.log.snapshot())
+	}
+	phone.online = true
+	phone.ask()
+	phone.advance(phone.client.settings.TrashRetryInterval)
+	phone.pass()
+	if told := phone.told(); told != nil {
+		t.Errorf("online again, told: %+v; %v", told, phone.log.snapshot())
 	}
 }
 

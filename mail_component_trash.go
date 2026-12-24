@@ -16,7 +16,10 @@
 //	resume   a due repo's open erasures are finished first (MailEraser.Resume), with this device's journal of those cut
 //	         off before their first ERASE. A shred that failed, that was cut off or whose erasure waits keeps no time, so it
 //	         goes on at the next start, or here after TrashRetryInterval, or at the time the erasure names if later. One
-//	         left with a part that evs doesn't show is tried again with the next day's, and the trash goes on beside it
+//	         that ends short with no time to try again, as where evs doesn't show a part of it, is tried again with the
+//	         next day's, and the trash goes on beside it
+//	still    a trash that is not emptied, and messages that could not be erased whole, are told to the person who looks
+//	         into Trash and in the log, with the reason (mail_trash_status.go)
 //	dates    a trash is dated by our server's time where it is known, and one that a clock ahead dated counts its days
 //	         from this device's first look at it, as every trash does where the network's own devices hold its storage
 //	         (mail_trash_dates.go). Until api told who holds it, no trash is judged, and the next look comes soon
@@ -125,6 +128,7 @@ func (self *MailClient) passTrash(ctx context.Context, retryTimes map[Id]time.Ti
 		return 0
 	}
 	shredTimes := self.trashShredTimes()
+	self.followTrashNotes(repoIds, shredTimes)
 	wait := time.Duration(0)
 	for _, repoId := range repoIds {
 		now := self.clock.Now()
@@ -132,12 +136,13 @@ func (self *MailClient) passTrash(ctx context.Context, retryTimes map[Id]time.Ti
 			continue
 		}
 		if !now.Before(retryTimes[repoId]) {
-			waiting, err := self.shredRepoTrash(ctx, binding, parts, authority, repoId)
+			waiting, unerasedCount, err := self.shredRepoTrash(ctx, binding, parts, authority, repoId)
 			if ctx.Err() != nil {
 				return 0
 			}
 			if err == nil && waiting == nil {
 				delete(retryTimes, repoId)
+				self.noteTrashEmptied(repoId, now, unerasedCount)
 				shredTime := mailTrashShredTime{deviceTime: now}
 				if binding.ServerTime != nil {
 					shredTime.serverTime, _ = binding.ServerTime()
@@ -153,11 +158,8 @@ func (self *MailClient) passTrash(ctx context.Context, retryTimes map[Id]time.Ti
 			retryInterval := self.settings.TrashRetryInterval
 			if errors.Is(err, ErrMailTrashStorageUnsure) {
 				retryInterval = min(retryInterval, mailTrashStorageWait)
-			} else if errors.Is(err, ErrMailTrashClockUnsure) {
-				self.log.Infof("[mail]trash %s: nothing erased: %v", repoId, err)
-			} else if err != nil && !errors.Is(err, context.Canceled) {
-				self.log.Warningf("[mail]trash %s: not all erased yet: %v", repoId, err)
 			}
+			self.noteTrashLeft(repoId, waiting, err)
 			now = self.clock.Now()
 			retryTimes[repoId] = now.Add(retryInterval)
 			if waiting != nil && retryTimes[repoId].Before(waiting.NextTry) {
@@ -191,12 +193,13 @@ func (self *MailClient) trashRepoIds(state *AclState, authority MailEraseAuthori
 }
 
 // One repo's open erasures finished and its trash shredded, as one work item: the erasure that ended it short of done,
-// waiting for its allowance or for another device's turn, nil where none did.
-func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding, parts mailClientParts, authority MailEraseAuthority, repoId Id) (*MailErasure, error) {
+// waiting for its allowance or for another device's turn, nil where none did, and how many messages it could not erase
+// whole. An open erasure of a month that does not read is passed over as such a month is, its error returned at the end.
+func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding, parts mailClientParts, authority MailEraseAuthority, repoId Id) (*MailErasure, int, error) {
 	if self.sidecar != nil {
 		release, err := self.sidecar.awaitWorkItem(ctx)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		defer release()
 		itemCtx, stop := self.sidecar.untilWorkPauses(ctx)
@@ -205,11 +208,11 @@ func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding
 	}
 	journal, err := self.store.Directory(mailTrashJournalDirectoryPrefix+repoId.String(), "")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	dates, err := self.store.Directory(mailTrashDatesDirectoryPrefix+repoId.String(), "")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	eraser, err := parts.eraser(repoId, &MailEraserArgs{
 		SidecarId: self.sidecarId, Authority: authority, Purge: &mailTrashPurge{client: self}, Journal: journal, TrashDates: dates, Clock: self.clock,
@@ -224,7 +227,7 @@ func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	// a call ends at its first erasure that holds up the next
 	unfinished := func(erasures []*MailErasure) *MailErasure {
@@ -233,12 +236,12 @@ func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding
 		}
 		return nil
 	}
-	resumed, err := eraser.Resume(ctx)
-	if err != nil {
-		return nil, err
+	resumed, unread := eraser.Resume(ctx)
+	if unread != nil && !mailTrashMonthUnread(unread) {
+		return nil, 0, unread
 	}
 	if erasure := unfinished(resumed); erasure != nil {
-		return erasure, nil
+		return erasure, 0, nil
 	}
 	shred, err := eraser.ShredTrash(ctx)
 	if shred != nil {
@@ -246,10 +249,18 @@ func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding
 			self.invalidateMonth(repoId, month)
 		}
 	}
-	if err != nil {
-		return nil, err
+	if err = errors.Join(err, unread); err != nil {
+		return nil, 0, err
 	}
-	return unfinished(shred.Erasures), nil
+	unerasedIds := map[Id]bool{}
+	for _, erasure := range slices.Concat(resumed, shred.Erasures) {
+		if erasure.State != MailErasureDone {
+			for _, messageId := range erasure.MessageIds {
+				unerasedIds[messageId] = true
+			}
+		}
+	}
+	return unfinished(shred.Erasures), len(unerasedIds) + shred.Refused, nil
 }
 
 // This device's copies of erased messages (MailLocalPurge): the messages agents just read, and IMAP's names of them
