@@ -117,6 +117,20 @@ func (self *Sidecar) storageRemovalLeaves(state *ConfigState, keeperId Id) []*Si
 	return leaves
 }
 
+// leaves, each that has no name now with the one recorded holds for it: a daemon that starts again reads the log before
+// it reads any name, and a review that calls two devices "a device with no name" tells the person nothing.
+func storageRemovalNamed(leaves []*SidecarMigrationLeave, recorded []*SidecarMigrationLeave) []*SidecarMigrationLeave {
+	for _, leave := range leaves {
+		if leave.Name != "" {
+			continue
+		}
+		if i := slices.IndexFunc(recorded, func(each *SidecarMigrationLeave) bool { return each.SidecarId == leave.SidecarId }); 0 <= i {
+			leave.Name = recorded[i].Name
+		}
+	}
+	return leaves
+}
+
 // Records the store indexer's removal, pending (the file header's propose row): the network's store goes back into the
 // island of this device, wherever it is held now. An act of the person's alone. A repeat answers the one recorded.
 func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActOrigin) (*SidecarMigration, error) {
@@ -227,7 +241,7 @@ func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identi
 			continue
 		}
 		standing = migration
-		if leaves := self.storageRemovalLeaves(state, identity.SidecarId); !slices.EqualFunc(leaves, migration.Leaves, func(a *SidecarMigrationLeave, b *SidecarMigrationLeave) bool {
+		if leaves := storageRemovalNamed(self.storageRemovalLeaves(state, identity.SidecarId), migration.Leaves); !slices.EqualFunc(leaves, migration.Leaves, func(a *SidecarMigrationLeave, b *SidecarMigrationLeave) bool {
 			return *a == *b
 		}) {
 			if err := engine.refreshRemoval(migration.MigrationId, leaves); err != nil {

@@ -101,3 +101,20 @@ func TestStoreRemovalsLastStepIsTriedAgainOrGivenUp(t *testing.T) {
 		t.Errorf("the last step ran for the namings at %d", steps.kept)
 	}
 }
+
+// A daemon that starts again counts the devices a removal leaves before it can read their names: each keeps the name the
+// review had, a new name replaces it, and a device that joined since is named once its name is read.
+func TestStoreRemovalKeepsTheNamesItsReviewHad(t *testing.T) {
+	phoneId, tabletId, newId := testConfigId("phone"), testConfigId("tablet"), testConfigId("new")
+	recorded := []*SidecarMigrationLeave{{SidecarId: phoneId, Name: "phone"}, {SidecarId: tabletId, Name: "tablet"}}
+	leaves := storageRemovalNamed([]*SidecarMigrationLeave{{SidecarId: phoneId}, {SidecarId: tabletId, Name: "kitchen"}, {SidecarId: newId}}, recorded)
+	want := []SidecarMigrationLeave{{SidecarId: phoneId, Name: "phone"}, {SidecarId: tabletId, Name: "kitchen"}, {SidecarId: newId}}
+	if len(leaves) != len(want) {
+		t.Fatalf("%d devices, not %d", len(leaves), len(want))
+	}
+	for i, leave := range leaves {
+		if *leave != want[i] {
+			t.Errorf("device %d is %+v, not %+v", i, *leave, want[i])
+		}
+	}
+}
