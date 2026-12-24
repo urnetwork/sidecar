@@ -348,7 +348,7 @@ func TestReleaseBuildsACommandBesideCli(t *testing.T) {
 	for _, entry := range entries {
 		built = append(built, entry.Name())
 	}
-	if !slices.Equal(built, []string{"cli", "unlock"}) {
+	if !slices.Equal(built, []string{"unlock", "ur"}) {
 		t.Errorf("cli's module builds %q", built)
 	}
 }
@@ -360,7 +360,7 @@ func TestRulesFireOnAReleaseTree(t *testing.T) {
 	fixture.write("mail_planted.go", "package sidecar\n\nimport _ \"@module@/mcp\"\n")
 	fixture.write("mcp/mcp.go", "package mcp\n")
 	fixture.write("protocol/bridge/planted.go", "package bridge\n\nimport _ \"@module@/protocol\"\n")
-	fixture.write("cli/planted.go", "package main\n\nimport _ \"@module@/evsservice\"\n")
+	fixture.write("cli/planted.go", "package cli\n\nimport _ \"@module@/evsservice\"\n")
 	fixture.write("evsservice/engine.go", "package evsservice\n")
 	fixture.write("evsservice/testhook.go", "//go:build !sidecar_testhooks\n\npackage evsservice\n\nfunc testHookSecret(kind string, secret []byte) {\n\tprintln(kind)\n}\n\nfunc testHookBarrier(name string, key string) {}\n")
 	fixture.write("evsservice/testhook_enabled.go", "//go:build sidecar_testhooks\n\npackage evsservice\n\nimport \"@module@\"\n\nfunc testHookSecret(kind string, secret []byte) {\n\tsidecar.TestHookSecret(kind, secret)\n}\n\nfunc testHookBarrier(name string, key string) {\n\tsidecar.TestHookBarrier(name, key)\n}\n")

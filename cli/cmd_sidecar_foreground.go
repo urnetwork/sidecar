@@ -2,7 +2,7 @@
 
 // Desktop apps report their lifecycle and read the role's admission state over control (AN-3).
 
-package main
+package cli
 
 import "github.com/urnetwork/sidecar"
 

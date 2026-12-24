@@ -1,7 +1,7 @@
 // ur memory against a fake store (cmd_memory.go): what it shows of a note an agent wrote, and that each change names
 // what the person was shown, after a yes alone.
 
-package main
+package cli
 
 import (
 	"context"

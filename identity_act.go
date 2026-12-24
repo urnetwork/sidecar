@@ -148,8 +148,13 @@ type sidecarAct struct {
 	// set by CountersignedBytes and Countersign
 	countersigned []byte
 	presence      bool
-	evidence      *bridge.WebAuthnEvidence
-	ran           bool
+	// asked once the check passed and right before the first signature, nil for nothing to ask: what the person confirmed
+	// may no longer hold by then, and an error signs nothing
+	ready func() error
+	// how long its statements last, 0 for StatementTimeout
+	lifetime time.Duration
+	evidence *bridge.WebAuthnEvidence
+	ran      bool
 	// each statement's Signed bytes once Run signed them, in act order
 	signed [][]byte
 }
@@ -318,9 +323,14 @@ func (self *sidecarAct) proposalId(index int) []byte {
 	if index < 0 || len(self.statements) <= index || self.statements[index].signedType != bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL {
 		return nil
 	}
+	return self.statementId(index)
+}
+
+// The id the log knows the act's statement at index by, a proposal's proposal_id among them.
+func (self *sidecarAct) statementId(index int) []byte {
 	statement := self.statements[index]
-	proposalId := bridge.SignedBytesSha256(statement.purpose, statement.signedType, statement.body)
-	return proposalId[:]
+	statementId := bridge.SignedBytesSha256(statement.purpose, statement.signedType, statement.body)
+	return statementId[:]
 }
 
 // A statement's expiry uses the sequencer's clock. Its HTTP Date was reached by the time the response arrived,
@@ -340,7 +350,11 @@ func (self *Sidecar) statementNotAfterMs() int64 {
 
 // Uses the sidecar's expiry policy for each statement header the act prepares.
 func (self *sidecarAct) notAfterMs() int64 {
-	return self.sidecar.statementNotAfterMs()
+	notAfterMs := self.sidecar.statementNotAfterMs()
+	if 0 < self.lifetime {
+		notAfterMs = min(notAfterMs, self.sidecar.statementTime().Add(self.lifetime).UnixMilli())
+	}
+	return notAfterMs
 }
 
 // The statement digests in act order, which an act's tree hashes.
@@ -553,18 +567,26 @@ func (self *sidecarHeldAct) Signed() [][]byte {
 	return self.act.Signed()
 }
 
+// A Go app's call files what is this device's own and nothing else, whatever origin the act was made with.
+func (self *sidecarAct) programMaySign(ctx context.Context) error {
+	if !SidecarProgramCalls(ctx) {
+		return nil
+	}
+	for _, statement := range self.statements {
+		if !sidecarOwnResourceTypes[statement.signedType] {
+			return ErrSidecarActMode
+		}
+	}
+	return nil
+}
+
 // Run's first half: the check where the log covers the act, then each statement signed, nothing kept or posted.
 func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([]*sidecarPendingStatement, error) {
 	if len(self.statements) == 0 || self.ran {
 		return nil, ErrSidecarActState
 	}
-	if SidecarProgramCalls(ctx) {
-		// a Go app's call files what is this device's own and nothing else, whatever origin the act was made with
-		for _, statement := range self.statements {
-			if !sidecarOwnResourceTypes[statement.signedType] {
-				return nil, ErrSidecarActMode
-			}
-		}
+	if err := self.programMaySign(ctx); err != nil {
+		return nil, err
 	}
 	if self.countersigned == nil {
 		if _, _, err := self.CountersignedBytes(); err != nil {
@@ -592,6 +614,11 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 		}
 		if err := self.Countersign(evidence); err != nil {
+			return nil, err
+		}
+	}
+	if self.ready != nil {
+		if err := self.ready(); err != nil {
 			return nil, err
 		}
 	}

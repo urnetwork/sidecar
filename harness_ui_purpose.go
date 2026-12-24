@@ -58,6 +58,10 @@ type HarnessUiFacts struct {
 	ResetAtMs int64  `json:"reset_at_ms,omitempty"`
 	// the revision of the plan under review
 	PlanRevision uint64 `json:"plan_revision,omitempty"`
+	// the settings to confirm, each with the value that counts until then and why it waits
+	Settings []*MemberHarnessConfigUnconfirmed `json:"settings,omitempty"`
+	// the device whose settings aren't used since it was removed, the newest where there are several
+	SettingsDevice *Id `json:"settings_device,omitempty"`
 	// the paid models, in the order of the options
 	Prices []HarnessUiPrice `json:"prices,omitempty"`
 }

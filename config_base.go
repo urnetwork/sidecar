@@ -110,6 +110,13 @@ type ConfigHeadCheck struct {
 	// CheckConfigBase calls, an error being ErrConfigHeadMismatch's fork, or ErrConfigHeadUnavailable's wait. Nil
 	// checks no ledger: a reader with no BridgeBodyJudge.
 	BridgeFoldCheck func(head *ConfigHead) error
+
+	// A_b, the digest of the base itself, for what a client remembers of a head it checked: a second base may name the
+	// same head beside other rows.
+	baseChain [sha256.Size]byte
+	// Without Previous, for a reader that opens the head: applies the head's records from the Genesis on and holds the
+	// base's rows to what they give (config_records_replay.go). Nil checks the chain alone.
+	records *configRecordsReplay
 }
 
 // What the head check found.
@@ -128,6 +135,8 @@ type ConfigHeadFacts struct {
 	// SHA-256 of the Signed BridgeBlock readers hold from this base on (configBridgeBlockRecordHeld), nil for none: what
 	// the state the base gives holds, which a block's refusal never forks (D-BRIDGE-16; QD-1205)
 	bridgeBlockRecordSha256 []byte
+	// what a start took from the base's rows, for the people who may act on it (ConfigBaseDecided)
+	decided []*ConfigBaseDecided
 }
 
 // Where a ConfigLog takes a base's rows and its config head's check from. A full reader's source opens the config
@@ -252,6 +261,7 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 			CompileRows:     compileRows,
 			GenesisChain:    state.genesisChain,
 			BridgeFoldCheck: self.bridgeFoldCheck(state, header),
+			baseChain:       kept.chain,
 		})
 		if errors.Is(err, ErrConfigHeadUnavailable) {
 			return nil, err

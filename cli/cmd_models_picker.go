@@ -1,5 +1,5 @@
 // Render per-task recommendations and require consent before changing a saved choice.
-package main
+package cli
 
 import (
 	"context"

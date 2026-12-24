@@ -35,11 +35,11 @@ func (self *Sidecar) tellWaiting() {}
 
 // Browser children read the signed genesis their network serves. Only the native
 // standalone owner's follower can publish a candidate when the log is empty.
-func (self *SidecarConfigFollower) trustFirstOwnerGenesis(_ context.Context, source *storageFirstUse, served []byte, readErr error) error {
+func (self *SidecarConfigFollower) trustFirstOwnerGenesis(_ context.Context, source *storageFirstUse, projection *ConfigProjection, readErr error) error {
 	if readErr != nil {
 		return readErr
 	}
-	return self.trustFirstUseGenesis(source, served, nil)
+	return self.trustFirstUseGenesis(source, projection.SignedGenesis, nil)
 }
 
 // HTTP members only read the record. The bound receipt and erasure readers share the follower’s authority.

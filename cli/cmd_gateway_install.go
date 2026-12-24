@@ -23,7 +23,7 @@
 //
 // Every step goes through the instance's daemon, which it starts where none runs, as every control call does.
 
-package main
+package cli
 
 import (
 	"context"

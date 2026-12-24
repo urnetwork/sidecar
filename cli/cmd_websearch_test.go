@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur web-search (cmd_websearch.go; SRCH-M13-11): the daemon's asks put to the person on /dev/tty once, search:parallel
 // acknowledged by CTRUST's flow before the search is asked again; refused without a terminal, and shown nothing where

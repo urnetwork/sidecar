@@ -2,7 +2,7 @@
 // this view uses local observations unless the person asks for --live. The
 // whole list comes from harness.device_read, which ur daemon answers over its
 // own config follower. One enclave and --live need a member replica.
-package main
+package cli
 
 import (
 	"context"
@@ -19,10 +19,11 @@ import (
 // that withholds untrusted fields.
 const urHarnessListMethod = "harness.list"
 
-// Which setting of the network keeps the member's devices apart, for a terminal.
+// What keeps the member's devices apart, for a terminal.
 var urHarnessDeniedWords = map[string]string{
 	sidecar.RemoteHarnessDeniedByFeature: "this network has not turned on enclaves, which its devices need to reach each other's agents",
 	sidecar.RemoteHarnessDeniedByPolicy:  "this network's access rules keep your devices apart",
+	sidecar.RemoteHarnessDeniedByDevice:  "one of the devices is suspended, removed or not let in yet",
 }
 
 // A blank enclave name selects the entire verified roster. A nonblank

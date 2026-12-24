@@ -72,6 +72,8 @@ var (
 	ErrGitStoreBusy = errors.New("git: the device's store for this repo is busy; run the command again")
 	// A directory where the store should be that is no bare repository.
 	ErrGitStoreInvalid = errors.New("git: the device's store for this repo does not read")
+	// The disk, or the person's quota on it, has no room for what a command writes.
+	ErrGitDiskFull = errors.New("git: the disk is full")
 )
 
 // A bare repository as a file system whose .git/ is the repository itself, so the readers of a worktree's .git

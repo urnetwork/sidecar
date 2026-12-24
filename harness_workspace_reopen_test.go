@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One installation's Harness over its starts: what stands between them is its registry, its record and the directory
@@ -134,6 +136,21 @@ func (self *testHarnessStarts) unsaved(owner harnessWorkspaceOwner) string {
 	gitStock(self.t, self.parent, "clone", "-q", remote, work)
 	gitStock(self.t, work, "-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", "Only here")
 	return name
+}
+
+// Holds a folder as a process that works in it does, until what it answers is called.
+func (self *testHarnessStarts) hold(name string) func() {
+	self.t.Helper()
+	parent, err := os.OpenRoot(self.parent)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer parent.Close()
+	lock, err := lockHarnessFolder(parent, name)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return func() { lock.release() }
 }
 
 // The commit of an unsaved leftover is still there.
@@ -468,6 +485,16 @@ func TestHarnessErasedRunLeaves(t *testing.T) {
 	for _, view := range []*SessionRunView{{}, {Nodes: []*SessionReadNode{node(RecordEntryErased), node(RecordEntryDeferred)}}} {
 		if _, err := harnessNodesFromSessionView(view, NewId()); errors.Is(err, errHarnessRunErased) {
 			t.Errorf("a run of %d nodes counts as erased", len(view.Nodes))
+		}
+	}
+	held := &SessionReadNode{Body: &protocol.SessionEntryBody{}}
+	for _, c := range []struct {
+		other      *SessionReadNode
+		isPartGone bool
+	}{{other: held, isPartGone: true}, {other: node(RecordEntryDeferred)}, {other: &SessionReadNode{Body: held.Body, Invalid: ErrSessionNodeInvalid}}} {
+		view := &SessionRunView{Nodes: []*SessionReadNode{node(RecordEntryErased), c.other}}
+		if _, err := harnessNodesFromSessionView(view, NewId()); !errors.Is(err, ErrHarnessReopenUnread) || errors.Is(err, errHarnessRunPartGone) != c.isPartGone {
+			t.Errorf("a run whose other node is %+v: %v", c.other, err)
 		}
 	}
 

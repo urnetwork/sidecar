@@ -77,6 +77,10 @@ const (
 	InferQuotaReasonHeld = "held"
 )
 
+// Why a call is held where it is not the balance, as the broker's refusal names it: the network's own open calls fill
+// its share of what URnetwork pays the provider in a day, so one of them has to end first (owner decision 1266).
+const InferHeldNetworkCalls = "network_calls"
+
 // disclosure_required's reasons (§2.8).
 const (
 	// No acknowledgment covers the disclosure's current version, or its previous one within the grace, and no person is
@@ -104,6 +108,8 @@ type InferError struct {
 	Model string `json:"model,omitempty"`
 	// insufficient_quota's reason; disclosure_required's; model_refused's rule, where a rule refused.
 	Reason string `json:"reason,omitempty"`
+	// Reason held: what holds the call where it is not the balance (InferHeldNetworkCalls); empty for the balance's holds.
+	HeldBy string `json:"held_by,omitempty"`
 	// insufficient_quota's budget and its period (day, month or run), where a budget ran out.
 	Budget string `json:"budget,omitempty"`
 	Period string `json:"period,omitempty"`

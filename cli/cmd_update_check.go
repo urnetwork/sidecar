@@ -40,7 +40,7 @@
 // was built from, its files, each one's size in bytes by its name, and two RFC 3339 times. build's ursums writes the
 // first four and the release channel adds the times when it signs.
 
-package main
+package cli
 
 import (
 	"context"

@@ -119,6 +119,9 @@ func evsGitSealCommit(ctx context.Context, objects EvsGitObjectSource, oid EvsGi
 		parentTree = &parentTreeOid
 	}
 	changes, raw, err := EvsGitCommitChanges(ctx, objects, parentTree, treeOid)
+	if errors.Is(err, ErrEvsGitTreeTooLarge) {
+		return nil, nil, fmt.Errorf("%w: commit %x: %w", ErrEvsGitUpdateInvalid, oid[:], err)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

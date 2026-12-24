@@ -1,5 +1,5 @@
 // The reader, the active restriction and the existing mail switch all precede the one install approval.
-package main
+package cli
 
 import (
 	"strings"

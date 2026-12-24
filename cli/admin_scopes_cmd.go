@@ -18,7 +18,7 @@
 // admin_carried_cmd.go): the bindings stand under that signer, as every reader holds them, until an Owner or Admin
 // files another record; a device that could not read the head's records now says so.
 
-package main
+package cli
 
 import (
 	"context"

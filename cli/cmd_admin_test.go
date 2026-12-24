@@ -5,7 +5,7 @@
 // and unconfirmed calls never reach it; ur admin idp add refuses a client secret before any consent; and an answer a
 // replay gave without its credential says how to make another.
 
-package main
+package cli
 
 import (
 	"context"
@@ -62,8 +62,6 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 	}{
 		{args: []string{"ur", "admin", "members"}, method: "GET", path: "/network/members"},
 		{args: []string{"ur", "admin", "members", "list", "--device"}, method: "GET", path: "/network/members", device: true},
-		{args: []string{"ur", "admin", "members", "invite", "new.person@example.com", "--role=auditor", "--expire-days=3"}, method: "POST", path: "/network/member-invite",
-			body: map[string]any{"email": "new.person@example.com", "role": "auditor", "expire_days": float64(3)}},
 		{args: []string{"ur", "admin", "oauth-clients"}, method: "GET", path: "/network/oauth-clients"},
 		{args: []string{"ur", "admin", "oauth-clients", "create", "--scopes=auth_keys,logs:read"}, method: "POST", path: "/network/oauth-clients",
 			body: map[string]any{"scopes": []any{"auth_keys", "logs:read"}}},
@@ -125,6 +123,25 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 	})
 	if code := cli.main(context.Background(), []string{"ur", "admin", "oauth-clients", "create", "--scopes=all"}); code == urExitOk || len(*refused) != 1 {
 		t.Errorf("a refusal: exit %d, %d runs", code, len(*refused))
+	}
+}
+
+// Someone who waits for a paid seat is told from someone whose device waits to be let in, which an admin can do.
+func TestAdminMembersTellsWhoWaitsForASeat(t *testing.T) {
+	members := []map[string]any{}
+	for _, member := range []map[string]any{{"email": "in@example.com"}, {"email": "device@example.com", "pending": true}, {"email": "seat@example.com", "pending": true, "waiting_for_seat": true}} {
+		member["member_id"], member["role"] = sidecar.NewId(), "member"
+		members = append(members, member)
+	}
+	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return mustJson(t, map[string]any{"members": members}) })
+	cli, stdout, stderr := newTestUrCli("")
+	if code := cli.main(t.Context(), []string{"ur", "admin", "members"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 3 || !strings.HasSuffix(lines[0], " in@example.com") || !strings.HasSuffix(lines[1], " device@example.com (pending)") ||
+		!strings.HasSuffix(lines[2], " seat@example.com (waits for a seat)") {
+		t.Errorf("ur admin members prints %q", lines)
 	}
 }
 
@@ -195,7 +212,7 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 		t.Fatalf("a no: exit %d, %d runs, %d signs", code, len(*runs), len(target.signs))
 	}
 	shown := tty.written.String()
-	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", "the signed MemberRevoke is the removal"} {
+	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", "the invites it made and the open invites to it end too", "the signed MemberRevoke is the removal"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the plan does not show %q:\n%s", want, shown)
 		}

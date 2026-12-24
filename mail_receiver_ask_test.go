@@ -18,12 +18,14 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A listen gate world whose network holds no document: its rules and requests are the implicit document's, and its
-// owner, an admin, decides.
+// A listen gate world whose network holds no document: its rules and requests are the implicit document's and
+// mail_rules', and its owner, an admin, decides.
 func newTestDefaultPolicyGateWorld(t *testing.T) *testListenGateWorld {
 	t.Helper()
 	world := newTestListenGateWorld(t)
-	implicit := newAclCompileWorld("default policy").compile(t)
+	policy := newAclCompileWorld("default policy")
+	policy.authFeatures = AuthFeatureMailRules
+	implicit := policy.compile(t)
 	world.net.withAclRows(func(rows *protocol.AclRows) {
 		rows.Rules, rows.Requests, rows.EvidenceDefault = implicit.GetRules(), implicit.GetRequests(), implicit.GetEvidenceDefault()
 	})

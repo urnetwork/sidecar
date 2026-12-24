@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur approvals (DESIGN-COMPUTE §27.10, §27.11; SAFE-M13-10): the person's one switch for automatic approvals and their
 // acknowledgment of approvals:auto, as the daemon reads them from the member's vault (approvals.settings), and the
@@ -225,6 +225,10 @@ func runUrApprovalsHistory(ctx context.Context, cli *urCli, network string, opti
 	}
 	if !history.Complete {
 		cli.printf("this device has not read the whole vault yet, so the history may lack decisions\n")
+	}
+	if 0 < history.UncheckedCount {
+		cli.printf("%d more automatic decisions could not be checked: the device that wrote them was removed before this one read them\n",
+			history.UncheckedCount)
 	}
 	return nil
 }

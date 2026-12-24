@@ -15,6 +15,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -38,8 +39,11 @@ type testMemberConfigVault struct {
 	versions []*testMemberConfigVersion
 	// the pin the next versions are signed at
 	authVersion uint64
-	// the rounds History and ReadHead took
+	// the rounds History and ReadHead took; reads of a walk come side by side
+	roundLock  sync.Mutex
 	roundCount int
+	// what a read of a version answers in place of its bytes
+	gone map[uint64]error
 	// the sidecar each write is signed by
 	writer Id
 	// runs once, before the next write lands: another device's write in between
@@ -119,7 +123,12 @@ func testVaultHistory(versions []*EvsHistoryVersion, args *EvsReadArgs) *EvsHist
 func (self *testMemberConfigVault) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	for _, version := range self.versions {
 		if version.version == args.Version && !version.removed {
+			self.roundLock.Lock()
 			self.roundCount += 1
+			self.roundLock.Unlock()
+			if err := self.gone[version.version]; err != nil {
+				return nil, err
+			}
 			if _, err := out.Write(version.data); err != nil {
 				return nil, err
 			}
@@ -192,10 +201,10 @@ func (self *testMemberConfigAuthority) ConfigWriter(sidecarId Id, memberId Id) b
 	return found && owner == memberId && self.consented[sidecarId] && !self.enclaves[sidecarId]
 }
 
-// A device of the member that isn't consented is one they removed.
-func (self *testMemberConfigAuthority) ConfigWriterRemoved(sidecarId Id, memberId Id) bool {
+// Whether or not it still counts.
+func (self *testMemberConfigAuthority) OwnDevice(sidecarId Id, memberId Id) bool {
 	owner, found := self.members[sidecarId]
-	return found && owner == memberId && !self.consented[sidecarId] && !self.enclaves[sidecarId]
+	return found && owner == memberId && !self.enclaves[sidecarId]
 }
 
 func (self *testMemberConfigAuthority) ApprovalCapable(sidecarId Id) bool {

@@ -288,9 +288,10 @@ func harnessTunedFromConfig(config *MemberHarnessConfigRead) map[string]*Harness
 	for model, data := range rows {
 		row := &HarnessTunedRow{}
 		if json.Unmarshal(data, row) == nil && row.valid() {
+			counts := config.writer != nil && config.writer(row.Device)
 			switch {
-			case !config.isPassedOver() && config.writer != nil && config.writer(row.Device):
-			case config.passedOverRemoved, config.writerRemoved != nil && config.writerRemoved(row.Device):
+			case counts && !config.isPassedOver():
+			case config.isOwnPassedOver, !counts && config.owned != nil && config.owned(row.Device):
 				row.unowned = HarnessTunedStaleDevice
 			default:
 				row.unowned = HarnessTunedStaleOther

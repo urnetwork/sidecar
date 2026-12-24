@@ -282,6 +282,10 @@ func (self *Harness) saveKept(ctx context.Context, sweep *harnessFolderSweep, na
 			errs = append(errs, errThreadWorkAlone)
 		}
 	}
+	if slices.ContainsFunc(errs, func(err error) bool { return !harnessKeptStuck(err) }) {
+		// the next try has something left to do, if only the thread that names what was pushed
+		return false, errs
+	}
 	removed, err := self.removeSaved(ctx, workspace)
 	if err != nil {
 		errs = append(errs, err)

@@ -13,8 +13,9 @@ import (
 func TestOnlyDeviceFollowsTheLog(t *testing.T) {
 	net := newTestConfigNet(t)
 	device := &Sidecar{
-		identity:  &SidecarIdentity{SidecarId: net.owner.sidecarId, NetworkId: net.networkId},
-		lifecycle: sidecarLifecycle{state: SidecarStateOnline, generation: 1},
+		identity:       &SidecarIdentity{SidecarId: net.owner.sidecarId, NetworkId: net.networkId},
+		lifecycle:      sidecarLifecycle{state: SidecarStateOnline, generation: 1},
+		eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)](),
 	}
 	tier := func(limits *QuotaLimits) {
 		device.storage.limits.networkId, device.storage.limits.limits = &net.networkId, limits
