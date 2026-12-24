@@ -8,11 +8,13 @@
 //	         erases once it has read the server's answer, with the network id that answer names. Another device learns of
 //	         it from its own token's refusal (SidecarReasonNetworkDeleted), shows it, and erases only when the person
 //	         says so there: whoever got into the account and deleted it must not reach the copies on every device
-//	mark     first, in one write of sidecar.json, the network's record goes and its id joins erasing_network_ids. From
-//	         there no start opens the network again, and each start of the instance goes on with what is left
+//	mark     first, in one write of sidecar.json, the network's record goes and erasing_networks names it, with the device
+//	         this instance was in it. From there no start opens the network again, and each start of the instance goes on
+//	         with what is left
 //	stop     the network's generation and the store this device serves end, and nothing of either writes again
-//	files    keychain.wrap first, so what a kill leaves is ciphertext without its key; then the network's own directories,
-//	         each by the network's exact id, so another network of the instance is never touched
+//	files    keychain.wrap first, so what a kill leaves is ciphertext without its key; then everything a sign-out takes, the
+//	         way it takes it (forgetNetworkWithLock); then the network's own directories outside net/, each by the network's
+//	         exact id, so another network of the instance is never touched
 //	unmark   last, once every directory is gone durably
 //
 // The folders a person opened from the network's repos are theirs, outside the instance's state, and stay.
@@ -125,12 +127,25 @@ func (self *SidecarInstance) markNetworkErase(networkId Id) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		document.NetworkRecords = slices.DeleteFunc(document.NetworkRecords, func(record SidecarNetworkRecord) bool {
-			return record.NetworkId == networkId
-		})
-		if !slices.Contains(document.ErasingNetworkIds, networkId) {
-			document.ErasingNetworkIds = append(document.ErasingNetworkIds, networkId)
+		if document.erasesNetwork(networkId) {
+			return nil
 		}
+		erasing := sidecarErasingNetwork{NetworkId: networkId}
+		if i := document.retainedNetworkIndex(networkId); 0 <= i {
+			// a network that waits for its replacement device has no record of its own
+			erasing.SidecarId = document.RetainedNetworks[i].OldSidecarId
+		}
+		document.NetworkRecords = slices.DeleteFunc(document.NetworkRecords, func(record SidecarNetworkRecord) bool {
+			if record.NetworkId != networkId {
+				return false
+			}
+			erasing.SidecarId = record.SidecarId
+			return true
+		})
+		if erasing.SidecarId == (Id{}) {
+			return ErrSidecarNoIdentity
+		}
+		document.ErasingNetworks = append(document.ErasingNetworks, erasing)
 		return nil
 	})
 }
@@ -154,16 +169,6 @@ func (self *SidecarInstance) finishNetworkEraseWithLock(networkId Id) error {
 }
 
 func (self *SidecarInstance) eraseNetworkWithLock(networkId Id) error {
-	opened := func() *keychain {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		opened := self.networkIdKeychains[networkId]
-		delete(self.networkIdKeychains, networkId)
-		return opened
-	}()
-	if opened != nil {
-		opened.close()
-	}
 	// the key first: whatever a kill leaves of the rest, nothing here opens it
 	wrapPath := keychainWrapPath(networkId)
 	self.forgetWrap(wrapPath)
@@ -173,7 +178,7 @@ func (self *SidecarInstance) eraseNetworkWithLock(networkId Id) error {
 	if err := self.backend.SyncDirectory(wrapPath); err != nil {
 		return err
 	}
-	if err := self.removeNetworkDirectoryWithLock(networkId); err != nil {
+	if err := self.forgetNetworkWithLock(networkId); err != nil {
 		return err
 	}
 	if retained, ok := self.retainedStartOverNetwork(networkId); ok {
@@ -189,12 +194,13 @@ func (self *SidecarInstance) eraseNetworkWithLock(networkId Id) error {
 		}
 	}
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		is := func(id Id) bool { return id == networkId }
 		document.RetainedNetworks = slices.DeleteFunc(document.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
-			return is(retained.NetworkId)
+			return retained.NetworkId == networkId
 		})
-		document.ErasingNetworkIds = slices.DeleteFunc(document.ErasingNetworkIds, is)
-		document.setLogged(slices.DeleteFunc(document.LoggedNetworkIds, is))
+		document.ErasingNetworks = slices.DeleteFunc(document.ErasingNetworks, func(erasing sidecarErasingNetwork) bool {
+			return erasing.NetworkId == networkId
+		})
+		document.setLogged(slices.DeleteFunc(document.LoggedNetworkIds, func(id Id) bool { return id == networkId }))
 		return nil
 	})
 }
@@ -208,8 +214,8 @@ func (self *SidecarInstance) resumeNetworkErases() {
 	}
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
-	for _, networkId := range slices.Clone(document.ErasingNetworkIds) {
-		if err := self.finishNetworkEraseWithLock(networkId); err != nil {
+	for _, erasing := range slices.Clone(document.ErasingNetworks) {
+		if err := self.finishNetworkEraseWithLock(erasing.NetworkId); err != nil {
 			self.log.Warningf("[identity]a deleted account's network is not all erased yet: %s", err)
 		}
 	}

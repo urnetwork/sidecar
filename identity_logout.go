@@ -142,13 +142,19 @@ type sidecarLogoutDirectoryBackend interface {
 
 // Wipes network networkId from this instance: its open keychain closed, net/<network_id>/ removed (the whole directory
 // where the backend can, else every file in it), and its sidecar.json record dropped, so a later enrollment there is a
-// first one (§5.9). Only Logout calls this, after api has removed the client.
+// first one (§5.9). Only Logout calls this, after api has removed the client; the erase of a deleted account's network
+// (identity_erase.go) has no client to remove and calls forgetNetworkWithLock.
 func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	if err := self.stateError(); err != nil {
 		return err
 	}
+	return self.forgetNetworkWithLock(networkId)
+}
+
+// See forgetNetwork. An erase of a deleted account's network goes on with it at a start too, before anything is unlocked.
+func (self *SidecarInstance) forgetNetworkWithLock(networkId Id) error {
 	var opened *keychain
 	func() {
 		self.stateLock.Lock()
@@ -159,8 +165,15 @@ func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	if opened != nil {
 		opened.close()
 	}
-	if err := self.removeNetworkDirectoryWithLock(networkId); err != nil {
-		return err
+	if backend, ok := self.backend.(sidecarLogoutDirectoryBackend); ok {
+		self.forgetWrap(keychainWrapPath(networkId))
+		if err := backend.removeLogoutNetworkDirectory(networkId); err != nil {
+			return err
+		}
+	} else {
+		if err := self.removeTreeWithLock(networkDirectoryPath(networkId) + "/"); err != nil {
+			return err
+		}
 	}
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
 		document.NetworkRecords = slices.DeleteFunc(document.NetworkRecords, func(record SidecarNetworkRecord) bool {
@@ -168,14 +181,4 @@ func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 		})
 		return nil
 	})
-}
-
-// Removes net/<network_id>/, the whole directory where the backend can, else every file in it.
-func (self *SidecarInstance) removeNetworkDirectoryWithLock(networkId Id) error {
-	backend, ok := self.backend.(sidecarLogoutDirectoryBackend)
-	if !ok {
-		return self.removeTreeWithLock(networkDirectoryPath(networkId) + "/")
-	}
-	self.forgetWrap(keychainWrapPath(networkId))
-	return backend.removeLogoutNetworkDirectory(networkId)
 }

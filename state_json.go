@@ -94,7 +94,13 @@ type sidecarStateDocument struct {
 	// The networks whose files may be behind their logs or their documents' changes (state_document.go).
 	LoggedNetworkIds []Id `json:"logged_network_ids,omitempty"`
 	// The networks of deleted accounts this instance is erasing, none of them in NetworkRecords (identity_erase.go).
-	ErasingNetworkIds []Id `json:"erasing_network_ids,omitempty"`
+	ErasingNetworks []sidecarErasingNetwork `json:"erasing_networks,omitempty"`
+}
+
+// A network being erased, and the device this instance was in it, which its record no longer says.
+type sidecarErasingNetwork struct {
+	NetworkId Id `json:"network_id"`
+	SidecarId Id `json:"sidecar_id"`
 }
 
 // Names the networks whose files may be behind, and the version that says so.
@@ -120,7 +126,7 @@ func (self *sidecarStateDocument) clone() *sidecarStateDocument {
 	clone.PassAttemptMillis = slices.Clone(self.PassAttemptMillis)
 	clone.RetainedNetworks = slices.Clone(self.RetainedNetworks)
 	clone.LoggedNetworkIds = slices.Clone(self.LoggedNetworkIds)
-	clone.ErasingNetworkIds = slices.Clone(self.ErasingNetworkIds)
+	clone.ErasingNetworks = slices.Clone(self.ErasingNetworks)
 	return &clone
 }
 
@@ -128,6 +134,13 @@ func (self *sidecarStateDocument) clone() *sidecarStateDocument {
 func (self *sidecarStateDocument) retainedNetworkIndex(networkId Id) int {
 	return slices.IndexFunc(self.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
 		return retained.NetworkId == networkId
+	})
+}
+
+// Whether networkId is marked for erasing.
+func (self *sidecarStateDocument) erasesNetwork(networkId Id) bool {
+	return slices.ContainsFunc(self.ErasingNetworks, func(erasing sidecarErasingNetwork) bool {
+		return erasing.NetworkId == networkId
 	})
 }
 
@@ -182,11 +195,11 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 		networkIds[record.NetworkId] = true
 	}
 	erasingNetworkIds := map[Id]bool{}
-	for _, networkId := range document.ErasingNetworkIds {
-		if networkId == (Id{}) || erasingNetworkIds[networkId] || networkIds[networkId] {
+	for _, erasing := range document.ErasingNetworks {
+		if erasing.NetworkId == (Id{}) || erasing.SidecarId == (Id{}) || erasingNetworkIds[erasing.NetworkId] || networkIds[erasing.NetworkId] {
 			return nil, errStateJsonFormat
 		}
-		erasingNetworkIds[networkId] = true
+		erasingNetworkIds[erasing.NetworkId] = true
 	}
 	retainedNetworkIds := map[Id]bool{}
 	for _, retained := range document.RetainedNetworks {

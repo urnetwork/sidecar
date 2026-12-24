@@ -167,6 +167,80 @@ func TestErasingADeletedNetworkTakesAllOfItAndNothingElse(t *testing.T) {
 	}
 }
 
+// One device in two networks, a person's own and a Team, both running: ending either leaves the other as it was. It
+// stays online on its own keys, its store never closes, and the next start opens it.
+func TestErasingOneOfTwoNetworksLeavesTheOtherRunning(t *testing.T) {
+	world := newTestNetworkEraseWorld(t)
+	platform, api := newTestSidecarPlatform(), newTestEnrollApi(t)
+	second := newTestRunningSidecar(t, world.instance, nil, testSidecarSettings(platform))
+	second.sidecarApi.setTransport(api)
+	second.hostStores = func() []SidecarHostCredentialStore { return nil }
+	store := &testStoreComponent{testComponent: newTestComponent("store"), platform: platform, called: NewMonitorValue(0)}
+	if _, err := second.AddComponent(store); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Enroll(t.Context(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()}); err != nil {
+		t.Fatal(err)
+	}
+	platform.connected.Set(true)
+	awaitSidecarStatus(t, second, atStatus(SidecarStateOnline, 1))
+	identity := second.Identity()
+	if identity.NetworkId == world.networkId {
+		t.Fatal("want two networks")
+	}
+	if err := world.instance.secrets(identity.NetworkId, "test").Put("kept", []byte("the other network's")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, wrong := range []*Sidecar{world.sidecar, second} {
+		// each Sidecar ends its own network and no other's, whichever id it is handed
+		other := identity.NetworkId
+		if wrong == second {
+			other = world.networkId
+		}
+		if err := wrong.EraseDeletedNetwork(t.Context(), other, SidecarActConfirmed, false); !errors.Is(err, ErrSidecarEraseOtherNetwork) {
+			t.Fatalf("an erase of another network than its own: %v", err)
+		}
+	}
+	calls := len(store.awaitCalls(t, 1))
+	if err := world.sidecar.EraseDeletedNetwork(t.Context(), world.networkId, SidecarActConfirmed, false); err != nil {
+		t.Fatal(err)
+	}
+	world.assertOwn(t, false)
+
+	intact := func(instance *SidecarInstance) {
+		t.Helper()
+		records := instance.Networks()
+		if len(records) != 1 || records[0].NetworkId != identity.NetworkId || records[0].SidecarId != identity.SidecarId {
+			t.Fatalf("the records left: %+v", records)
+		}
+		kept, err := instance.secrets(identity.NetworkId, "test").Get("kept")
+		if err != nil || string(kept) != "the other network's" {
+			t.Errorf("the other network's file reads %q, %v", kept, err)
+		}
+		record, err := loadSidecarIdentity(instance.secrets(identity.NetworkId, sidecarCoreSecretsNamespace))
+		if err != nil {
+			t.Fatalf("the other network's keys: %v", err)
+		}
+		record.keys.erase()
+	}
+	intact(world.instance)
+	if status := second.Status(); status.State != SidecarStateOnline || status.Generation != 1 {
+		t.Errorf("the other network's Sidecar is %+v", status)
+	}
+	if now := len(store.awaitCalls(t, calls)); now != calls {
+		t.Errorf("the other network's store heard %d calls, had heard %d", now, calls)
+	}
+	if err := second.CloseAndWait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	reopened := world.reopen(t, nil)
+	if err := reopened.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	intact(reopened)
+}
+
 // A device that stops after the mark never opens the network again: the next start erases it before anything runs. One
 // whose files do not go keeps the mark, start after start, its key gone the first time, until they do.
 func TestAnEraseCutShortGoesOnAtTheNextStart(t *testing.T) {

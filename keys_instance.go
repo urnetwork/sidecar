@@ -329,7 +329,7 @@ func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult
 // Whether networkId is marked for erasing (identity_erase.go), so something of it may still be here.
 func (self *SidecarInstance) networkErasePending(networkId Id) bool {
 	document := self.currentDocument()
-	return document != nil && slices.Contains(document.ErasingNetworkIds, networkId)
+	return document != nil && document.erasesNetwork(networkId)
 }
 
 // The receipt at the latest local commit, if one exists for the network.
