@@ -15,9 +15,10 @@
 //	          store that sequences the log already, a kill having come before the record of it, reads nothing again
 //	          before api is asked to stop, this device's store judges the run it is to write and writes nothing
 //	          (CheckRunBack), so api never stops for a store that then refuses the log
-//	back      a store that holds another log or does not take this one, a claim another migration holds, or a run that
-//	          does not verify opens the config repo again and leaves the hosted store as it was. Once api has stopped,
-//	          nothing gives it back: the move only goes on
+//	back      a store that holds another log or does not take this one, a claim another migration holds, a run that
+//	          does not verify, or repos that changed since the move listed them, as a local Pro's can, opens the config
+//	          repo again and leaves the hosted store as it was. Once api has stopped, nothing gives it back: the move
+//	          only goes on
 //	paid      the plan is asked for again under the claim. One that came back leaves the hosted store as it is; from
 //	          there the store is recorded as arriving, and a payment later lets the move end, after which the store
 //	          moves up again past api's own tip (storage_migrate_upgrade.go)
