@@ -576,6 +576,10 @@ type Harness struct {
 	agents           map[Id]*harnessAgent
 	closed           bool
 	closeDone        chan struct{}
+	// the sessions that other devices took, followed until followCtx ends with the Harness (harness_session_moved.go)
+	followCtx    context.Context
+	followCancel context.CancelFunc
+	followers    sync.WaitGroup
 }
 
 // A Harness over args. Its tools are built for it from their registrations.
@@ -643,6 +647,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		agents:          map[Id]*harnessAgent{},
 		hostSet:         make(chan struct{}),
 	}
+	harness.followCtx, harness.followCancel = context.WithCancel(context.Background())
 	liveCheck, err := NewScrubLiveCheck(args.Redactions, nil, cryptorand.Reader)
 	if err != nil {
 		return nil, err
@@ -896,6 +901,7 @@ func (self *Harness) Close() {
 	}
 	self.stateLock.Unlock()
 	defer close(done)
+	self.followCancel()
 	// after closed is set, so no agent's start listens again
 	self.unlistenSupport()
 	self.threads.close()
@@ -903,6 +909,7 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.followers.Wait()
 	self.kept.close()
 	if self.leftNetwork() {
 		self.sweepWorkspaces(context.Background())
