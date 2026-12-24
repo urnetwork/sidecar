@@ -4,6 +4,7 @@
 // testdata/mutations/table.md is the other half: there a witness is broken and each check must refuse it.
 //
 //	mutate -out <directory> [-for 9m] [-workers 3] [-only <group or file>] [-aside <tests>] [-tags sidecar_testhooks]
+//	       [-package voleattack]
 //	mutate -out <directory> -rules
 //
 // Run it in smtpproof/. A run that -for ends leaves what it measured in the directory, and the next goes on
@@ -13,6 +14,10 @@
 //
 // -aside leaves out tests that take longer than a run may, separated by commas, and the report names them. What
 // it then lists as not noticed is what the other tests didn't notice.
+//
+// -package names another package of the module whose tests judge the mutations, relative to smtpproof/:
+// voleattack holds the attacks on the proof system, so `-package voleattack -only "proof system"` measures what
+// they notice of zk/vole. A measurement directory belongs to one package.
 //
 // A circuit is also held by its digest and its size, which notice any change and say nothing of what it
 // broke. Those tests run last, and what they alone noticed is counted apart: once a circuit is changed on
@@ -86,10 +91,12 @@ type measurement struct {
 	settings  *mutateSettings
 	directory string
 	module    string
-	binary    string
-	deadline  time.Time
-	workers   int
-	aside     []string
+	// The package whose tests run, relative to module: "." for smtpproof's own.
+	pkg      string
+	binary   string
+	deadline time.Time
+	workers  int
+	aside    []string
 
 	// The digests of the sources and of the tests that were measured.
 	Sources string                   `json:"sources"`
@@ -112,10 +119,11 @@ func main() {
 	only := flag.String("only", "", "a group or a file to measure alone")
 	tags := flag.String("tags", "", "build tags of the test binary")
 	aside := flag.String("aside", "", "tests to leave out, separated by commas")
+	pkg := flag.String("package", ".", "the package whose tests judge the mutations, relative to smtpproof/")
 	rulesOnly := flag.Bool("rules", false, "write the rules and their tests from what the directory holds, and run nothing")
 	flag.Parse()
 	if *out == "" || flag.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "usage: mutate -out <directory> [-rules] [-for <duration>] [-workers <count>] [-only <group or file>] [-aside <tests>] [-tags <tags>]")
+		fmt.Fprintln(os.Stderr, "usage: mutate -out <directory> [-rules] [-for <duration>] [-workers <count>] [-only <group or file>] [-aside <tests>] [-tags <tags>] [-package <dir>]")
 		os.Exit(64)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -127,13 +135,13 @@ func main() {
 		}
 		return
 	}
-	if err := measure(ctx, *out, *limit, *workers, *only, *aside, *tags); err != nil {
+	if err := measure(ctx, *out, *limit, *workers, *only, *aside, *tags, *pkg); err != nil {
 		fmt.Fprintf(os.Stderr, "mutate: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func measure(ctx context.Context, out string, limit time.Duration, workers int, only string, aside string, tags string) error {
+func measure(ctx context.Context, out string, limit time.Duration, workers int, only string, aside string, tags string, pkg string) error {
 	directory, err := filepath.Abs(out)
 	if err != nil {
 		return err
@@ -141,6 +149,10 @@ func measure(ctx context.Context, out string, limit time.Duration, workers int, 
 	module, err := os.Getwd()
 	if err != nil {
 		return err
+	}
+	pkg = filepath.Clean(pkg)
+	if filepath.IsAbs(pkg) || strings.HasPrefix(pkg, "..") {
+		return fmt.Errorf("-package %s: not a package of the module", pkg)
 	}
 	if err := os.MkdirAll(filepath.Join(directory, "sources"), 0o755); err != nil {
 		return err
@@ -150,7 +162,7 @@ func measure(ctx context.Context, out string, limit time.Duration, workers int, 
 		return err
 	}
 	self := &measurement{
-		settings: defaultMutateSettings(), directory: directory, module: module, binary: filepath.Join(directory, "mutated.test"), workers: workers,
+		settings: defaultMutateSettings(), directory: directory, module: module, pkg: pkg, binary: filepath.Join(directory, "mutated.test"), workers: workers,
 		Tests: map[string]*testRun{}, Results: map[string]*mutantResult{}, Missed: map[string][]string{},
 		noticed: map[string]map[string]int{},
 		aside:   strings.FieldsFunc(aside, func(r rune) bool { return r == ',' }),
@@ -158,7 +170,7 @@ func measure(ctx context.Context, out string, limit time.Duration, workers int, 
 	if 0 < limit {
 		self.deadline = time.Now().Add(limit)
 	}
-	digest, suite, err := sourcesDigest(module, tags)
+	digest, suite, err := sourcesDigest(module, tags, pkg)
 	if err != nil {
 		return err
 	}
@@ -234,14 +246,22 @@ func writeRules(out string) error {
 	return os.WriteFile(filepath.Join(out, "rules.md"), []byte(report), 0o644)
 }
 
-// The digests of the sources and of the tests: smtpproof's own files and every other group's.
-func sourcesDigest(module string, tags string) (string, string, error) {
+// The digests of the sources and of the tests: smtpproof's own files, every other group's, and the judging
+// package's where it is another.
+func sourcesDigest(module string, tags string, pkg string) (string, string, error) {
 	sources := sha256.New()
 	suite := sha256.New()
-	fmt.Fprintf(sources, "%s\n%s\n", tags, switchTemplate)
+	fmt.Fprintf(sources, "%s\n%s\n%s\n", tags, switchTemplate, pkg)
 	names, err := filepath.Glob(filepath.Join(module, "*.go"))
 	if err != nil {
 		return "", "", err
+	}
+	if pkg != "." {
+		judging, err := filepath.Glob(filepath.Join(module, pkg, "*.go"))
+		if err != nil {
+			return "", "", err
+		}
+		names = append(names, judging...)
 	}
 	for _, group := range mutatedGroups {
 		if group.dir == "" {
@@ -308,7 +328,7 @@ func (self *measurement) build(ctx context.Context, copies map[string]string, ta
 	if err := writeJson(overlay, map[string]any{"Replace": copies}); err != nil {
 		return err
 	}
-	command := exec.CommandContext(ctx, "go", "test", "-c", "-overlay", overlay, "-tags", tags, "-o", self.binary, ".")
+	command := exec.CommandContext(ctx, "go", "test", "-c", "-overlay", overlay, "-tags", tags, "-o", self.binary, "./"+filepath.ToSlash(self.pkg))
 	command.Dir = self.module
 	output, err := command.CombinedOutput()
 	if err != nil {
@@ -328,7 +348,7 @@ func (self *measurement) run(ctx context.Context, tests []string, mutantId int, 
 		quoted = append(quoted, regexp.QuoteMeta(test))
 	}
 	command := exec.CommandContext(ctx, self.binary, "-test.v", "-test.failfast", "-test.run", "^("+strings.Join(quoted, "|")+")$", "-test.timeout", timeout.String())
-	command.Dir = self.module
+	command.Dir = filepath.Join(self.module, self.pkg)
 	command.Env = append(os.Environ(), "SMTPPROOF_MUTANT="+strconv.Itoa(mutantId), "SMTPPROOF_REACHED="+reached)
 	output, err := command.CombinedOutput()
 	return string(output), err
@@ -377,7 +397,7 @@ func forEach[T any](workers int, late func() bool, items []T, work func(item T) 
 // Runs every test alone with every mutation off: what it takes, and which mutations it comes to.
 func (self *measurement) mapTests(ctx context.Context) error {
 	command := exec.CommandContext(ctx, self.binary, "-test.list", "^(Test|Fuzz)")
-	command.Dir = self.module
+	command.Dir = filepath.Join(self.module, self.pkg)
 	listed, err := command.Output()
 	if err != nil {
 		return err
