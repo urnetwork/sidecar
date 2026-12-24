@@ -165,14 +165,14 @@ func TestHarnessNewDeviceKeepsUnsavedWork(t *testing.T) {
 	}
 }
 
-// A context that ends once it was asked a number of times.
+// A context that ends once over says so.
 type testCutContext struct {
 	context.Context
-	asks int
+	over func() bool
 }
 
 func (self *testCutContext) Err() error {
-	if self.asks -= 1; self.asks < 0 {
+	if self.over() {
 		return context.Canceled
 	}
 	return nil
@@ -206,7 +206,7 @@ func TestHarnessSignOutTakesEveryFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	starts.kill(starts.world.harness)
-	starts.world.harness.sweepWorkspacesOf(&testCutContext{Context: t.Context(), asks: 1}, true)
+	starts.world.harness.sweepWorkspacesOf(&testCutContext{Context: t.Context(), over: func() bool { return count() < 3 }}, true)
 	if standing := count(); standing != 2 {
 		t.Fatalf("%d folders stand after the cut", standing)
 	}
