@@ -12,7 +12,37 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
+
+// What a page says of a text's value, each part of which has to stand there: an amount by its number, a time without its
+// seconds, an id as the app writes ids, and a place it reaches without the word that says what kind of place it is.
+func testApprovalSaidParts(value string) []string {
+	if first, second, ok := strings.Cut(value, " ("); ok {
+		if amount, ok := strings.CutSuffix(second, " nano-USD)"); ok && strings.HasPrefix(first, "$") {
+			return []string{amount}
+		}
+		if at, err := time.Parse(time.RFC3339, strings.TrimSuffix(second, ")")); err == nil && strconv.FormatInt(at.Unix(), 10) == first {
+			return []string{strings.TrimSuffix(second, ")")}
+		}
+	}
+	for _, prefix := range []string{"ip:", "dns:", "sock:"} {
+		if place, ok := strings.CutPrefix(value, prefix); ok {
+			return []string{place}
+		}
+	}
+	named, reached := strings.CutPrefix(value, "sidecar:")
+	first, port, _ := strings.Cut(named, ":")
+	id, err := hex.DecodeString(first)
+	if err != nil || len(id) != recordIdByteCount || port != "" && !reached {
+		return []string{value}
+	}
+	parts := []string{recordIdOf(id).String()}
+	if port != "" {
+		parts = append(parts, port)
+	}
+	return parts
+}
 
 // Every finished kind is worded, a calendar write with its cards alone, and no other kind; and each value the text shows
 // of a worded request stands in a line, a note or a card.
@@ -43,9 +73,14 @@ func TestApprovalPageWorded(t *testing.T) {
 			said = append(said, strings.ReplaceAll(line.Text(), "\n", ", "))
 			for _, value := range line.Values {
 				said = append(said, value.Text, strconv.FormatInt(value.Number, 10))
+				if value.Kind == ApprovalValueCode {
+					// an id for support alone stands as the text has it
+					said = append(said, testApprovalSaidParts(value.Text)...)
+				}
 			}
 		}
-		device := slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview}, render.Kind)
+		device := slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
+			SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if device && (field.Name == "device_action.title" || field.Name == "device_action.target" || strings.HasPrefix(field.Name, "device_action.lines[")) {
 				// English around values, which TestApprovalLinesOfDeviceActions finds on the body's lines
@@ -54,16 +89,16 @@ func TestApprovalPageWorded(t *testing.T) {
 			if field.Name == "uses" && field.Value == strconv.Itoa(int(page.Uses)) {
 				continue
 			}
-			// the page has an amount as its number, and an id as the app writes ids
-			wants := []string{field.Value}
-			if _, amount, ok := strings.Cut(field.Value, " ("); ok && strings.HasSuffix(amount, " nano-USD)") {
-				wants = append(wants, strings.TrimSuffix(amount, " nano-USD)"))
+			parts := []string{}
+			for _, value := range strings.Split(field.Value, ", ") {
+				parts = append(parts, testApprovalSaidParts(value)...)
 			}
-			if id, err := hex.DecodeString(field.Value); err == nil && len(id) == recordIdByteCount {
-				wants = append(wants, recordIdOf(id).String())
+			if slices.Equal(parts, strings.Split(field.Value, ", ")) {
+				// nothing the page writes in its own way
+				parts = []string{field.Value}
 			}
-			if !slices.ContainsFunc(said, func(text string) bool {
-				return slices.ContainsFunc(wants, func(want string) bool { return text != "" && strings.Contains(text, want) })
+			if slices.ContainsFunc(parts, func(want string) bool {
+				return !slices.ContainsFunc(said, func(text string) bool { return text != "" && strings.Contains(text, want) })
 			}) {
 				t.Errorf("%s: the text alone says %s: %q", name, field.Name, field.Value)
 			}
