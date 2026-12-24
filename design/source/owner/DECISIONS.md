@@ -7774,8 +7774,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1203. **What happens to hosted storage after a Team's or a compute plan's credits run out, while the network can't move it home?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: It isn't deleted 30 days after the credits ran out for as long as the network has no way to move its storage home. It turns read-only, as Q-TIER-22 has it, and URnetwork carries the cost until the move exists.
-    - It extends 1188 to these networks. Once the move exists, the 30 days of DESIGN-COMPUTE.md §48.11 hold as the owner decided them.
-    - Not built yet (2026-12-24).
+    - It extends 1188 to these networks. Once the move exists, each network has the 30 days of DESIGN-COMPUTE.md §48.11 from that day, or from its suspension if that is later, with every warning.
+    - Built, not joined yet (2026-12-24). The privacy page's words for it are 1236.
 
 1204. **May a person sign out of a device that can't leave the network?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -7819,7 +7819,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1211. **Is Cathedral in this release?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
-    - Answer: This release's server build has Cathedral switched on. It serves nothing until its gate is recorded, its key is in the config and the signed compute policy names it.
+    - Answer: This release's server build has Cathedral switched on. It serves nothing until its key is in the vault and the signed compute policy names it. Those are steps of setting it up. They are no provider gate, since the owner has said that enclaves are not gated (DESIGN-COMPUTE.md's CO-143).
 
 1212. **What else does the computer's own unlock approve?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -7852,14 +7852,15 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: The owner signs up to 35 daily tickets at one sitting on the release Mac, where 14 were planned. A daily job on that Mac publishes one a day.
     - It replaces the 14 days of DESIGN-COMPUTE.md §5.4 and the separate host for unreleased tickets of CO-42.
     - What the owner was told: the Mac has to be on at least every other day. If the tickets run out, or the Mac is off for more than two days, remote models and cloud computers stop for everybody. Somebody who holds back the removal of a provider could keep it in use for up to 35 days.
-    - Built but for the 35 days, which the code still holds at 14 (2026-12-24). No ticket is signed yet.
+    - Built but for the 35 days, which are being built with 1217's part; until they join, the code holds 14 (2026-12-24). No ticket is signed yet.
 
 1217. **May the builder sign too?**
     - Statement: asked when the signatures that the build makes itself should move into factury/release, the owner said (2026-12-24): “the builder can also sign. the builder can sign the model provider list too. i should have said me or the builder”.
     - Answer: A release signing is made by the owner, with factury/release, or by the builder, the machine that runs the full build with its keys. So the signatures of the apps, and `ur`'s for Apple and Windows, stay in the build, and nothing moves.
     - The builder may sign the compute policy and its daily tickets too, so they needn't wait for the owner. The owner's monthly sitting stays possible (1216).
     - It changes 1200 and 1216. The reading is the lead's, and the owner was told it.
-    - The builder's signing of the policy isn't built yet (2026-12-24).
+    - How the builder does it: one ticket each night, for 72 hours, and none ahead; and the policy again, unchanged, when 30 days or less are left. A change to the policy needs the owner. DESIGN-COMPUTE.md §5.4 has the whole of it.
+    - The builder's signing of the policy is being built (2026-12-24).
 
 1218. **Do the App Store's Mac app, the Flatpak and the AppImage work alone?**
     - Statement: told that these three can't run `ur` because their sandbox forbids it, and that alone they have no Burner, Bot or Storage, the owner chose “Build the service in now” (2026-12-24).
@@ -7917,12 +7918,15 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Every desktop app runs the sidecar inside itself and starts no `ur`: Windows, the Linux app as deb, rpm, Arch package, AppImage and Flatpak, and both Mac apps.
     - What the owner was told: mail and the Bot run only while the app runs. “Keep running in the background” keeps the app itself running, in the tray or the menu bar. `ur` stays a separate download. The release waits for this rebuild.
     - It amends 493 and 1098, §18.4 and DESIGN-UI.md's D-UI-50, and settles how 1218 is done.
-    - Open: what happens where the person's own `ur` runs on the same computer, and whether the engine for local models stays a program of its own on desktops (DESIGN-COMPUTE.md §6.5).
+    - What happens where the person's own `ur` runs on the same computer is 1228. Open: whether the engine for local models stays a program of its own on desktops (DESIGN-COMPUTE.md §6.5).
     - Not built yet (2026-12-24).
 
 1228. **How do a desktop app and the person's own `ur` share one computer?**
-    - Statement: 1227 left it open. The lead has a proposal for Windows and Linux, which is being checked in the code.
-    - Answer: Not settled yet (2026-12-24). For the Mac see 1231.
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: On Windows, and on Linux as a package or an AppImage, one computer is one device. The app holds the same lock and serves the same control socket as `ur daemon`, so an installed `ur` talks to the app while the app runs.
+    - Where the person's own `ur` daemon already runs and is of the app's release, the app attaches to it and starts nothing. One of another release is refused, in words that say what to update.
+    - The Flatpak and both Mac apps are devices of their own, with their own folders and keys (1231).
+    - Settled by reading the code. It hasn't been run, and it isn't built yet (2026-12-24).
 
 1229. **Is there a second switch to keep the sidecar running in the background?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -7940,7 +7944,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1231. **Do the Mac apps keep their sandbox?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: Yes, both the App Store's and the one that ur.io gives out, as today. The sandbox keeps the app out of `ur`'s files, so a `ur` that the person installed on the same Mac is a device of its own.
-    - The Bot in a Mac app reaches the app's own folder and the folders the person picks. A program that it starts there, such as `git` or a shell, doesn't reach the picked folders, by Apple's rules.
+    - The sandbox takes nothing from the Bot. On no device does it work in the person's own repositories or folders: each run has a folder of its own inside the app.
+    - What a Mac app lacks beside `ur`: Claude Code and Codex can't hand their sessions to it, and the person's own git and jj can't use it. For those they install `ur`.
     - Not built yet (2026-12-24).
 
 1232. **How does `ur` learn which phone waits to be let in?**
@@ -7954,3 +7959,17 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It changes how 1230 says why.
     - The lead's reading: without the service nothing asks for a password. The administrator's password is asked once, in the wizard, after the person presses Install. Every other password prompt follows directly on the person's own press, never on an agent's request or on a page that opens.
     - Not built yet (2026-12-24).
+
+1234. **May four finished changes go to the main branch of the Android app?**
+    - Statement: the owner chose “Yes, push to main (Recommended)” (2026-12-24). It was for that one push alone.
+    - Answer: They went to the main branch of urnetwork/android that day. No released app has them yet, so no page and no release note calls them out before one does.
+
+1235. **Does the web search's provider need a written agreement before the signed list may name it?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No. DESIGN-COMPUTE.md's CO-27 says that Parallel needs no enterprise agreement, so `parallel` joins the names that a production compute policy may carry. A name there opens nothing by itself.
+    - Not built yet (2026-12-24).
+
+1236. **May the privacy page's sentence on storage that a balance can't pay for change?**
+    - Statement: shown the approved sentence and a new one, since the old one would tell people that we delete storage which we now keep, the owner chose “Yes, use the new one (Recommended)” (2026-12-24). They were told that URnetwork pays for storage that people can't move.
+    - Answer: “If your compute balance can no longer pay for the storage, it becomes read-only. We keep it for as long as our apps offer no way to move it to your own devices. Once they do, we delete it no sooner than 30 days after that, or 30 days after it became read-only if that is later, and only once we have warned you by email.”
+    - It takes the place of one sentence of 1198's text and follows 1203. It goes live only once the running servers do this.
