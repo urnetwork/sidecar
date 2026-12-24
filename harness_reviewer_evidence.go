@@ -14,6 +14,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -283,7 +284,7 @@ func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harness
 		// the prompt's delivery is behind it, so the item is reviewed as it is kept (reviewLater)
 		reviewer.judged = true
 		if before != nil {
-			reviewer.checkout, reviewer.request = before.checkout, before.task.Task.Request
+			reviewer.checkout, reviewer.request = before.checkout, before.asked()
 			reviewer.earlierChecks, reviewer.earlierCost = before.spent()
 		}
 		if checkout := self.delivery.checkout; checkout != nil && reviewer.checkout == nil {
@@ -301,6 +302,25 @@ func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harness
 	if tree, err := harnessCheckoutOid(raw); err == nil {
 		reviewer.checkout = &harnessReviewCheckout{directory: self.reviewDirectory(), tree: tree}
 	}
+}
+
+// Starts the reviewer of a wake's turns, before being the reviewer of the turns ahead of them. Where the run has made a
+// delivery, an item that lands in them changes that one, so it is reviewed on its own, against what the person asked:
+// the turns' own answer is to the wake.
+func (self *harnessAgent) followDelivery(before *harnessDeliveryReviewer) {
+	reviewer := self.reviewer
+	if reviewer == nil || self.template != nil {
+		return
+	}
+	reviewer.judged, reviewer.follows = false, self.delivery.checkpoint != ""
+	if reviewer != before && before != nil && reviewer.follows {
+		reviewer.request = before.asked()
+	}
+}
+
+// What the person asked, whose words the task holds but for a later item's or a wake's turns.
+func (self *harnessDeliveryReviewer) asked() string {
+	return cmp.Or(self.request, self.task.Task.Request)
 }
 
 // Back from a later item's copy to the prompt's own files, where the work to check is the delivery again: the person's

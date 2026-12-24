@@ -107,7 +107,11 @@ func TestEvsConfigHeadIsKeptOverARestartWhileTheStoreIsAway(t *testing.T) {
 	if entries, err := keptStore.List(""); err != nil || len(entries) != DefaultEvsConfigHeadSettings().KeptHeadCount {
 		t.Errorf("%d heads are kept, %v", len(entries), err)
 	}
+	reader, _ = start(true)
+	if _, err := reader.ReadConfigHead(ctx, version, chain[:]); err != nil {
+		t.Fatal(err)
+	}
 	reader, holder = start(true)
 	holder.goAway()
-	refused("a head two bases passed", reader, version, chain)
+	refused("a head two bases passed, looked back at since", reader, version, chain)
 }

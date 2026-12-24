@@ -320,8 +320,10 @@ func (self *mailRemoteCall) changes(ctx context.Context) (uint64, error) {
 // receiver is away (searchKept). What the receiver did not get to answer is asked again at the next ask. One that does
 // not know the call, on an earlier build, can say nothing of them, so they go.
 func (self *mailRemoteCall) settleMessages(ctx context.Context, cache *MailRemoteCache, revision uint64) {
-	unsettled := cache.unsettledMessages(revision)
-	for reads := range slices.Chunk(unsettled, self.client.remoteSettings().KeptCheckMessageCount) {
+	asks := slices.Collect(slices.Chunk(cache.unsettledMessages(revision), self.client.remoteSettings().KeptCheckMessageCount))
+	for 0 < len(asks) {
+		reads := asks[0]
+		asks = asks[1:]
 		kept := &mailRemoteKeptRequest{Messages: []*mailRemoteKeptMessage{}}
 		messages := []string{}
 		for _, read := range reads {
@@ -344,11 +346,28 @@ func (self *mailRemoteCall) settleMessages(ctx context.Context, cache *MailRemot
 			return
 		}
 		if err != nil {
-			// a month the receiver cannot read holds up its own messages alone
+			// a month the receiver cannot read holds up its own messages alone: those of several are asked again by month
+			asks = append(mailRemoteUnsettledMonths(reads), asks...)
 			continue
 		}
 		cache.settleMessages(reads, result.Gone, result.Revision)
 	}
+}
+
+// reads, which are in their messages' order, a month at a time; nil where they are of one month.
+func mailRemoteUnsettledMonths(reads []*mailRemoteUnsettled) [][]*mailRemoteUnsettled {
+	months, of := [][]*mailRemoteUnsettled{}, ""
+	for _, read := range reads {
+		month, _, _ := strings.Cut(read.message, "/")
+		if len(months) == 0 || month != of {
+			months, of = append(months, nil), month
+		}
+		months[len(months)-1] = append(months[len(months)-1], read)
+	}
+	if len(months) < 2 {
+		return nil
+	}
+	return months
 }
 
 // A send through the receiver (MailClient.Send): see the file header's send row.

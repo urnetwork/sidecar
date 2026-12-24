@@ -334,3 +334,39 @@ func TestConfigClientAsksAHolderAgainBeforeAHintAlarms(t *testing.T) {
 		t.Fatalf("api that ends below a hint: %d withheld alarms, withheld since %v", raised, direct.WithheldSince())
 	}
 }
+
+// What the log lacks is told only at its end: never from a device's store whose log ends below this device's own, or
+// below what a hint named, though neither alarms yet, and still from an older one that names no tip.
+func TestConfigClientNewestStateIsTheLogsEnd(t *testing.T) {
+	world := newTestConfigRollbackWorld(t)
+	client := world.clientWith(nil, func(args *ConfigClientArgs) {
+		args.Projection = &testConfigHolderProjection{reader: args.Projection}
+	})
+	world.caughtUp(client)
+	tip := world.net.n
+	newest := func(why string, want error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
+		defer cancel()
+		state, err := client.newestState(ctx)
+		if !errors.Is(err, want) || want == nil && (state == nil || state.n != tip) {
+			t.Errorf("%s: %v, want %v", why, err, want)
+		}
+	}
+	newest("the whole log", nil)
+	world.projection.endBefore(tip)
+	newest("a store below this device's log", ErrConfigClientWithheld)
+	world.projection.endBefore(0)
+	newest("the store at its end again", nil)
+	func() {
+		world.projection.stateLock.Lock()
+		defer world.projection.stateLock.Unlock()
+		world.projection.tipUnnamed = true
+	}()
+	newest("an older store, which names no tip", nil)
+	client.noteHint(tip + 1)
+	newest("a store below a hint", ErrConfigClientWithheld)
+	if !client.WithheldSince().IsZero() {
+		t.Error("the hint alarmed at once")
+	}
+}

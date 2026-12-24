@@ -734,23 +734,26 @@ func (self *ConfigClient) CatchUp(ctx context.Context) error {
 // The verified state once a follow found nothing after it, neither served nor named by a hint or a held pin: a row it
 // lacks then, the log does not hold. An error where that can't be told, as while a device's store lags its team.
 func (self *ConfigClient) newestState(ctx context.Context) (*ConfigState, error) {
-	named := func() uint64 {
+	// the newest position named, and whether what the holder serves ends below it or below this device's own log
+	named := func() (uint64, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return max(self.hinted, self.floor.GetVersion())
+		return max(self.hinted, self.floor.GetVersion()), !self.withheldSince.IsZero() || !self.rollbackSince.IsZero()
 	}
 	for {
-		before, known := self.State(), named()
+		before := self.State()
+		known, _ := named()
 		if err := self.CatchUp(ctx); err != nil {
 			return nil, err
 		}
-		state, newest := self.State(), named()
+		state := self.State()
+		newest, withheld := named()
 		switch {
 		case state == nil:
 			return nil, ErrAgentPlanNoState
 		case before == nil || before.n < state.n || known < newest:
 			// a follow reads so many pages at most, and what was named since it read is the next one's
-		case state.n < newest || !self.WithheldSince().IsZero():
+		case state.n < newest || withheld:
 			return nil, ErrConfigClientWithheld
 		default:
 			return state, nil
