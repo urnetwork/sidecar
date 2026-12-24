@@ -35,6 +35,43 @@ type InferKeyModel struct {
 	WindowAssumed bool `json:"window_assumed,omitempty"`
 }
 
+// What a listing for an agent says of the person's keys: that their models exist, and which can't be used now. Neither
+// whose key it is, nor its price, its limit or what stopped it (DESIGN-THIRD-PASS §56.12).
+func (self *InferModelsListing) hideKeys() {
+	hidden := func(entry *InferModelsEntry) *InferModelsEntry {
+		if entry == nil || entry.Kind != InferCatalogKindKey {
+			return entry
+		}
+		clone := *entry
+		clone.Key = nil
+		if clone.Unavailable != "" {
+			clone.Unavailable = providerKeyUnavailableToAgent
+		}
+		return &clone
+	}
+	for i, entry := range self.Entries {
+		self.Entries[i] = hidden(entry)
+	}
+	if self.Picker == nil {
+		return
+	}
+	for i, row := range self.Picker.Rows {
+		if row == nil || row.Worker == nil || row.Worker.Kind != InferCatalogKindKey && (row.Mentor == nil || row.Mentor.Kind != InferCatalogKindKey) {
+			continue
+		}
+		clone := *row
+		clone.Worker, clone.Mentor = hidden(row.Worker), hidden(row.Mentor)
+		clone.Price, clone.Privacy = "On the person's own key", ""
+		if clone.Disabled != "" {
+			clone.Disabled = providerKeyUnavailableToAgent
+		}
+		self.Picker.Rows[i] = &clone
+	}
+}
+
+// Why a key's model is greyed, as an agent hears it.
+const providerKeyUnavailableToAgent = "This model can't be used now."
+
 // A copy.
 func (self *InferKeyModel) clone() *InferKeyModel {
 	if self == nil {

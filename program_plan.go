@@ -155,7 +155,7 @@ func scheduledKeyError(err error) error {
 	case InferErrorKeyRefused, InferErrorKeyRegion, InferErrorModelUnavailable:
 		return ErrScheduledKeyEnded
 	case InferErrorModelRefused:
-		if failure.Reason == inferRefusedRuleKeyPriceUnknown {
+		if failure.Reason == inferRefusedRuleKeyPriceUnknown || failure.Reason == inferRefusedRuleKeyNoLimit {
 			return ErrScheduledKeyUnbounded
 		}
 		return ErrScheduledKeyEnded

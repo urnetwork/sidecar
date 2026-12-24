@@ -56,6 +56,15 @@ func (self *ComputePolicy) providerKeysOff(settings *AttestSettings) ([]string, 
 	return line.Off, nil
 }
 
+// ComputePolicyStore.ProviderKeyAllowed on this Sidecar's store; without one nothing is known, so no key is used.
+func (self *Sidecar) providerKeyAllowed(provider string) error {
+	policies, err := self.ComputePolicyStore()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrProviderKeyPolicyUnread, err)
+	}
+	return policies.ProviderKeyAllowed(provider)
+}
+
 // Nil where a person's own key of provider may be used under what this device has verified: see the file header.
 func (self *ComputePolicyStore) ProviderKeyAllowed(provider string) error {
 	if err := func() error {

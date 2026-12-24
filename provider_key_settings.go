@@ -48,6 +48,12 @@ type ProviderKeySettings struct {
 	// The most tokens one answer may take where neither the request, the provider nor the person said: 8,192, a quarter of
 	// the window an unknown model is taken to have.
 	MaxOutputAssumed int
+	// A call: 45 s until its connection stands, past the 20 s an exit that is away is waited for; then 10 minutes without a
+	// byte, since a model that thinks may say nothing for minutes and a hold stands meanwhile; and a minute in all waited
+	// where the provider has too many requests and says how long to wait (§56.7).
+	ConnectTimeout    time.Duration
+	AnswerIdleTimeout time.Duration
+	BusyWaitMax       time.Duration
 	// A call's answer: one event at most 8 MiB, since the last one of Responses repeats the whole answer; the whole stream
 	// at most 64 MiB; and its tool calls, 128, each with at most 1 MiB of arguments, as a direct provider's.
 	AnswerEventMaxByteCount         int
@@ -91,6 +97,9 @@ func DefaultProviderKeySettings() *ProviderKeySettings {
 
 		WindowAssumed:                   32_768,
 		MaxOutputAssumed:                8192,
+		ConnectTimeout:                  45 * time.Second,
+		AnswerIdleTimeout:               10 * time.Minute,
+		BusyWaitMax:                     time.Minute,
 		AnswerEventMaxByteCount:         8 * 1024 * 1024,
 		AnswerMaxByteCount:              64 * 1024 * 1024,
 		AnswerToolCallMaxCount:          128,

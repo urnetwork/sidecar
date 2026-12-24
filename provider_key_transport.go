@@ -27,6 +27,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"strconv"
 )
@@ -61,6 +62,11 @@ type providerKeyRequest struct {
 	body []byte
 	// whether the answer is a stream of events
 	stream bool
+	// Runs once the exit is open and the addresses are checked, right before the connection is made: an error is the
+	// request's, and nothing was sent. Nil runs nothing.
+	ready func(ctx context.Context) error
+	// Runs once the connection stands, after which the provider may have the request. Nil runs nothing.
+	leaving func()
 }
 
 // Sends request and answers with the response, whose body the caller closes, which closes its connection and its
@@ -103,6 +109,15 @@ func (self *providerKeyClient) send(ctx context.Context, request *providerKeyReq
 			return nil, providerKeyAddressRefusal(ProviderKeyAddressCodePrivate, "the name answers an address that isn't public")
 		}
 		return nil, self.failure(ctx, err, "the name has no address through this exit")
+	}
+	if request.ready != nil {
+		if err := request.ready(ctx); err != nil {
+			window.Close()
+			return nil, err
+		}
+	}
+	if request.leaving != nil {
+		out = out.WithContext(httptrace.WithClientTrace(out.Context(), &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { request.leaving() }}))
 	}
 	response, err := self.transport(window, addrs).RoundTrip(out)
 	if err != nil {

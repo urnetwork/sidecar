@@ -151,6 +151,15 @@ func (self *ProviderKeyDefinition) RuleSlug() string {
 	return self.Id + providerKeySlugSuffix
 }
 
+// The slug a network's list of providers names for a model whose provider's slug is slug: the slug itself, but customkey
+// for every address a person entered, whatever they called it.
+func computeRuleProvider(slug string) string {
+	if !ProviderKeySlug(slug) || slices.ContainsFunc(providerKeyDefinitions, func(definition *ProviderKeyDefinition) bool { return definition.RuleSlug() == slug }) {
+		return slug
+	}
+	return ProviderKeyCustom + providerKeySlugSuffix
+}
+
 // The disclosure of the key whose models carry slug: a listed provider's own, and custom's for every address.
 func providerKeyDisclosureIdOfSlug(slug string) string {
 	for _, definition := range providerKeyDefinitions {

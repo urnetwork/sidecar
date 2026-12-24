@@ -46,10 +46,18 @@ const (
 	inferRefusedRuleKeyUnread = "key_unread"
 	// The key has a limit, and nobody has said what the model costs.
 	inferRefusedRuleKeyPriceUnknown = "price_unknown"
+	// Nobody watches the run, and the key has no limit.
+	inferRefusedRuleKeyNoLimit = "no_limit"
+	// The address's name leads to no public address now.
+	inferRefusedRuleKeyAddress = "address"
 )
 
-// The key has a monthly limit and the model no price, so nothing can hold the call to the limit.
-var ErrProviderKeyPriceUnknown = errors.New("price_unknown: enter the model's price, or take the key's limit away")
+var (
+	// The key has a monthly limit and the model no price, so nothing can hold the call to the limit.
+	ErrProviderKeyPriceUnknown = errors.New("price_unknown: enter the model's price, or take the key's limit away")
+	// A run nobody watches spends only up to an amount its person set (§56.10).
+	ErrProviderKeyNoLimit = errors.New("no_limit: a run nobody watches needs a monthly limit on the key")
+)
 
 // What err, which ended or refused a call to model on the key named keyName ("your Anthropic key"), is to the call's
 // caller. now turns a provider's wait into a time.
@@ -62,6 +70,7 @@ func providerKeyInferError(err error, model string, keyName string, now time.Tim
 		answered   *ProviderKeyError
 		limit      *ProviderKeyLimitError
 		disclosure *DisclosureRequiredError
+		exit       *ModelEgressUnavailable
 	)
 	switch {
 	case errors.As(err, &inferError):
@@ -93,6 +102,12 @@ func providerKeyInferError(err error, model string, keyName string, now time.Tim
 	case errors.Is(err, ErrProviderKeyPolicyUnread), errors.Is(err, ErrProviderKeyUnadmitted), errors.Is(err, ErrProviderKeyMeterUnreadable), errors.Is(err, ErrProviderKeyDevice),
 		errors.Is(err, ErrProviderKeyDisclosureNotPersonal):
 		return answer(InferErrorModelRefused, inferRefusedRuleKeyUnread, "this device can't tell whether it may use %s", keyName)
+	case errors.Is(err, ErrProviderKeyNoLimit):
+		return answer(InferErrorModelRefused, inferRefusedRuleKeyNoLimit, "nobody watches this run, so %s needs a monthly limit first", keyName)
+	case errors.Is(err, ErrProviderKeyAddress):
+		return answer(InferErrorModelRefused, inferRefusedRuleKeyAddress, "the address of %s can't be used: its name leads to no public address now", keyName)
+	case errors.As(err, &exit):
+		return answer(InferErrorEgressUnavailable, "", "%s", exit)
 	case errors.Is(err, ErrProviderKeyUnreachable):
 		return answer(InferErrorEngineFailed, "", "the provider of %s could not be reached", keyName)
 	}

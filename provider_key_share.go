@@ -165,11 +165,13 @@ func (self *providerKeySpending) hold(ctx context.Context, entry *ProviderKeyEnt
 	if err := self.hear(ctx, entry.RepoId); err != nil {
 		return Id{}, err
 	}
-	var limit *int64
-	if !entry.Choices.NoLimit {
-		limit = &entry.Choices.LimitNanoUsd
-	}
-	return self.meter.hold(entry.RepoId, limit, worstNanoUsd)
+	return self.meter.hold(entry.RepoId, entry.Choices.limit(), worstNanoUsd)
+}
+
+// A ProviderKeyLimitError where a call of at most worstNanoUsd doesn't fit entry's month by what this device knows now.
+// Nothing is held and nobody is asked.
+func (self *providerKeySpending) fits(entry *ProviderKeyEntry, worstNanoUsd int64) error {
+	return self.meter.fits(entry.RepoId, entry.Choices.limit(), worstNanoUsd)
 }
 
 // Reads the others' totals where they are due. Only the meter's own failure and the end of ctx are errors.

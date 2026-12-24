@@ -429,7 +429,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if start.parent != nil {
 		personal = start.parent.programPlans
 	}
-	if ProgramPlanModel(spec.Model) && (personal != nil || start.parent != nil || spec.Program != nil) && personal[spec.Name] != spec.Model {
+	if ProgramPlanModel(spec.Model) && (personal != nil || start.parent != nil || spec.Program != nil) && personal[spec.Name] != spec.Model &&
+		!self.childMayUseKey(ctx, start.parent, spec.Model) {
 		return nil, ErrProgramPlanChoice
 	}
 	if list := self.liveCheck.activeList(); list != nil && list.settings.Environment != nil {
@@ -1243,7 +1244,10 @@ func (self *harnessAgent) SetModel(model string) error {
 
 // SetModel, naming who changed the model.
 func (self *harnessAgent) setModel(model string, changedBy string) error {
-	if ProgramPlanModel(model) && (self.programPlans != nil || self.parent != nil) && self.programPlans[self.spec.Name] != model {
+	// a child outside a program takes a key's model where its person picks it
+	picked := programKeyModel(model) && self.programPlans == nil && self.spec.Program == nil &&
+		(changedBy == HarnessModelChangedByPerson || changedBy == HarnessModelChangedByFailureChoice)
+	if ProgramPlanModel(model) && (self.programPlans != nil || self.parent != nil) && self.programPlans[self.spec.Name] != model && !picked {
 		return ErrProgramPlanChoice
 	}
 	if self.run != nil && self.run.schedule != nil && self.run.schedule.models[self.spec.Name] != model {

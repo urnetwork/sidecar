@@ -231,15 +231,36 @@ func (self *providerKeyMeterState) month(repoId Id, name string) *providerKeyMet
 	return self.Months[index]
 }
 
+// What refuses a call of at most worstNanoUsd in month against limitNanoUsd, nil for no limit; nil where it fits.
+func (self *providerKeyMeterMonth) refusal(limitNanoUsd *int64, worstNanoUsd int64, endsMs int64) error {
+	spent, held := self.spent()
+	if limitNanoUsd == nil || providerKeyAmountSum(providerKeyAmountSum(spent, held), worstNanoUsd) <= *limitNanoUsd {
+		return nil
+	}
+	return &ProviderKeyLimitError{LimitNanoUsd: *limitNanoUsd, SpentNanoUsd: spent, HeldNanoUsd: held, WorstNanoUsd: worstNanoUsd, EndsMs: endsMs}
+}
+
+// A ProviderKeyLimitError where a call of at most worstNanoUsd doesn't fit the key's month now. Nothing is held.
+func (self *providerKeyMeter) fits(repoId Id, limitNanoUsd *int64, worstNanoUsd int64) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	name, endsMs := providerKeyMonth(self.clock.Now())
+	for _, month := range self.state.Months {
+		if month.RepoId == repoId && month.Month == name {
+			return month.refusal(limitNanoUsd, worstNanoUsd, endsMs)
+		}
+	}
+	return (&providerKeyMeterMonth{}).refusal(limitNanoUsd, worstNanoUsd, endsMs)
+}
+
 // Holds a call's most against limitNanoUsd, nil for no limit, and answers what names the hold.
 func (self *providerKeyMeter) hold(repoId Id, limitNanoUsd *int64, worstNanoUsd int64) (Id, error) {
 	call := NewId()
 	err := self.change(func(state *providerKeyMeterState) (bool, error) {
 		name, endsMs := providerKeyMonth(self.clock.Now())
 		month := state.month(repoId, name)
-		spent, held := month.spent()
-		if limitNanoUsd != nil && *limitNanoUsd < providerKeyAmountSum(providerKeyAmountSum(spent, held), worstNanoUsd) {
-			return false, &ProviderKeyLimitError{LimitNanoUsd: *limitNanoUsd, SpentNanoUsd: spent, HeldNanoUsd: held, WorstNanoUsd: worstNanoUsd, EndsMs: endsMs}
+		if refusal := month.refusal(limitNanoUsd, worstNanoUsd, endsMs); refusal != nil {
+			return false, refusal
 		}
 		month.Holds = append(month.Holds, &providerKeyMeterHold{Call: call, AmountNanoUsd: max(0, worstNanoUsd)})
 		return true, nil

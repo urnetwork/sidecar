@@ -258,7 +258,7 @@ func urGatewayModels(harness string, settings *sidecar.InferModelsSettings, list
 // The entry of listing that answers name, nil for none this device may use.
 func urGatewayCatalogEntry(listing *sidecar.InferModelsListing, name string) *sidecar.InferModelsEntry {
 	for _, entry := range listing.Entries {
-		if entry != nil && entry.Kind != sidecar.InferCatalogKindAttached && entry.Attached == nil && entry.Unavailable == "" && slices.Contains(entry.Names, name) {
+		if entry != nil && entry.Kind != sidecar.InferCatalogKindAttached && entry.Kind != sidecar.InferCatalogKindKey && entry.Attached == nil && entry.Unavailable == "" && slices.Contains(entry.Names, name) {
 			return entry
 		}
 	}
@@ -290,7 +290,9 @@ func urGatewayTierChoices(listing *sidecar.InferModelsListing, settings *sidecar
 	allow := &sidecar.GatewayGrant{Models: settings.Allow}
 	choices := []string{}
 	for _, entry := range listing.Entries {
-		if entry == nil || entry.Kind == sidecar.InferCatalogKindAttached || entry.Attached != nil || entry.Unavailable != "" || !entry.Tools {
+		// the gateway answers for no model of a person's own key
+		if entry == nil || entry.Kind == sidecar.InferCatalogKindAttached || entry.Kind == sidecar.InferCatalogKindKey || entry.Attached != nil ||
+			entry.Unavailable != "" || !entry.Tools {
 			continue
 		}
 		if settings.TeeOnly && entry.Kind != sidecar.InferCatalogKindLocal && !entry.Label.Tee() {

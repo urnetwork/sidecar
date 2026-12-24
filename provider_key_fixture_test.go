@@ -78,6 +78,8 @@ type testProviderKeyNet struct {
 	exits []*ServiceExit
 	// what each window left by, zero for this device
 	left []Id
+	// runs as a window opens, before it is used; nil for nothing
+	opening func()
 }
 
 func newTestProviderKeyNet(t testing.TB) *testProviderKeyNet {
@@ -186,13 +188,17 @@ func (self *testProviderKeyNet) dialed() []string {
 // See providerKeyStoreArgs.Egress: this device's own way, or auto where the test gives exits.
 func (self *testProviderKeyNet) egress(ctx context.Context, slug string, held *ServiceExit, keep providerKeyKeepExit) (ServiceEgressDialSession, error) {
 	choice := ModelEgressDevice
-	func() {
+	opening := func() func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if 0 < len(self.exits) {
 			choice = ModelEgressAuto
 		}
+		return self.opening
 	}()
+	if opening != nil {
+		opening()
+	}
 	return openProviderKeyExit(ctx, nil, choice, held, keep, func(ctx context.Context, pin *ServiceExit) (ServiceEgressDialSession, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

@@ -189,11 +189,7 @@ func (self *ProviderKeyDefinition) acknowledged(ctx context.Context, check *Comp
 // and the person said yes to its text. Held before a key is checked or saved; a call holds the same two rules beside the
 // ones for its model.
 func (self *Sidecar) providerKeyAdmit(ctx context.Context, definition *ProviderKeyDefinition) error {
-	policies, err := self.ComputePolicyStore()
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrProviderKeyPolicyUnread, err)
-	}
-	if err := policies.ProviderKeyAllowed(definition.Id); err != nil {
+	if err := self.providerKeyAllowed(definition.Id); err != nil {
 		return err
 	}
 	check, err := self.ComputeDisclosureCheck()

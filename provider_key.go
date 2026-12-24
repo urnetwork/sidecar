@@ -514,6 +514,14 @@ func (self *ProviderKeyPrice) words() string {
 	return amount(self.InputNanoUsdPerMillion) + " in / " + amount(self.OutputNanoUsdPerMillion) + " out per M"
 }
 
+// The limit a call is held to, nil for none.
+func (self *ProviderKeyChoices) limit() *int64 {
+	if self.NoLimit {
+		return nil
+	}
+	return &self.LimitNanoUsd
+}
+
 // The limit as an amount, with none as the most an amount holds, for a comparison of two limits.
 func (self *ProviderKeyChoices) limitNanoUsd() int64 {
 	if self.NoLimit {

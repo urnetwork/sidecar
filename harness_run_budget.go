@@ -208,6 +208,9 @@ func harnessRunBudgetUnsent(failure *InferError) bool {
 	if failure == nil {
 		return false
 	}
+	if failure.unspent {
+		return true
+	}
 	switch failure.Code {
 	case InferErrorInsufficientQuota, InferErrorModelRefused, InferErrorDisclosureRequired, InferErrorServiceModel,
 		InferErrorTeeUnverified:

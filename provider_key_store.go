@@ -1026,6 +1026,18 @@ func (self *ProviderKeyOpened) Clear() {
 	self.key = nil
 }
 
+// ErrProviderKeyWaitingForDevice where entry's key has no copy sealed to this device yet. Nothing is opened.
+func (self *ProviderKeyStore) copied(entry *ProviderKeyEntry) error {
+	me, err := self.sealer.host.self()
+	if err != nil {
+		return err
+	}
+	if entry.record == nil || entry.record.Key == nil || entry.record.Key.Entry(me.SidecarId) == nil {
+		return ErrProviderKeyWaitingForDevice
+	}
+	return nil
+}
+
 // repoId's key opened for one call: ErrProviderKeyTypeAgain and ErrProviderKeyRefused for an entry no call may use
 // (ProviderKeyEntry.Usable). A free check may open a refused one, by recheck.
 func (self *ProviderKeyStore) Open(ctx context.Context, repoId Id, recheck bool) (*ProviderKeyOpened, error) {
