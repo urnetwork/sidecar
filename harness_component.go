@@ -575,6 +575,7 @@ type HarnessComponent struct {
 
 var _ SidecarComponent = (*HarnessComponent)(nil)
 var _ SidecarActiveComponent = (*HarnessComponent)(nil)
+var _ SidecarWorkingComponent = (*HarnessComponent)(nil)
 
 // harness.
 func (self *HarnessComponent) Name() string {
@@ -593,6 +594,11 @@ func (self *HarnessComponent) Close() {
 // Whether the Harness holds an open run.
 func (self *HarnessComponent) Active() bool {
 	return self.harness.Active()
+}
+
+// See SidecarWorkingComponent.
+func (self *HarnessComponent) Working() bool {
+	return self.harness.Working()
 }
 
 // The person's thread store as the Harness reaches it on a Sidecar (DESIGN-COMPUTE §36.5): one store over the record,

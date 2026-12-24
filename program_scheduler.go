@@ -11,7 +11,8 @@ import (
 )
 
 // Outcome values in the existing kind 59 last_outcome field. A claimed
-// run stays active until its terminal record, even across a daemon restart.
+// run stays active until its terminal record, which the runner's next wake
+// writes for a run that ended with its process (program_schedule_interrupted.go).
 const (
 	ProgramScheduleRunning       = "running"
 	ProgramScheduleCompleted     = "completed"
@@ -135,8 +136,8 @@ func (self *programScheduleHistory) activation(head *programScheduleVersion) (*p
 
 // Account for the program across all of this member's schedules, and
 // keep the UTC date independent of the display or trigger time zone.
-func (self *programScheduleHistory) permitted(program Id, now time.Time, dailyLimit int) (string, error) {
-	count, busy, err := self.usage(program, now)
+func (self *programScheduleHistory) permitted(program Id, now time.Time, dailyLimit int, ended func(*programScheduleVersion) bool) (string, error) {
+	count, busy, err := self.usage(program, now, ended)
 	if err != nil {
 		return "", err
 	}
@@ -151,7 +152,9 @@ func (self *programScheduleHistory) permitted(program Id, now time.Time, dailyLi
 
 // Count each unique claim at its signed start time, across all schedules
 // for one program. A skip while a run is busy leaves that run active.
-func (self *programScheduleHistory) usage(program Id, now time.Time) (int, bool, error) {
+// A claim that ended says so of its run counts as a start, and keeps
+// nothing busy. Nil says it of none.
+func (self *programScheduleHistory) usage(program Id, now time.Time, ended func(*programScheduleVersion) bool) (int, bool, error) {
 	counts := map[Id]bool{}
 	active := false
 	day := now.UTC()
@@ -172,7 +175,7 @@ func (self *programScheduleHistory) usage(program Id, now time.Time) (int, bool,
 				if id == (Id{}) {
 					return 0, false, ErrProgramStandingHistoryUnproved
 				}
-				active = active || !finished[id]
+				active = active || !finished[id] && (ended == nil || !ended(v))
 				written := time.UnixMilli(v.writtenMillis).UTC()
 				// Walk newest to oldest. A later approval may have copied the
 				// running row, so the earliest claim determines its UTC day.
