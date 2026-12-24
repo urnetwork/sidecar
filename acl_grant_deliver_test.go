@@ -11,6 +11,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -255,6 +257,43 @@ func TestPollTakesTheApprovalAnActivationEmbeds(t *testing.T) {
 	}
 }
 
+// A device that stopped after it filed its approval, or whose activation the network refused, files the activation once
+// its logs are read again, a restart included, and no more once the network's log holds the grant.
+func TestApprovedGrantIsActivatedAfterARestart(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		world := newTestQuorumWorld(t)
+		world.states.rule.count = 1
+		request := world.put(world.requesterId, testDeliverPublish(t, world.requesterId), "")
+		posted := 0
+		if refused {
+			world.api.answers = []string{"refused"}
+			if err := world.approve(request); !errors.Is(err, ErrApprovalNotActivated) {
+				t.Fatalf("a refused activation: %v", err)
+			}
+			posted = 1
+		} else {
+			// a log that says nothing of its approvals files the decision alone, as a device that stopped there did
+			stopped := NewApprovalApprover(world.sidecar, world.log)
+			if err := stopped.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if counts := world.activations(); len(counts) != posted {
+			t.Fatalf("refused %t: before the restart the activations' approvals are %v", refused, counts)
+		}
+		watch := newGrantActivationWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, nil })
+		if left, err := watch.round(t.Context()); left || err != nil || len(world.activations()) != posted+1 {
+			t.Fatalf("refused %t: after the restart: left %t, %v, %v", refused, left, err, world.activations())
+		}
+		grantId := AclGrantId(request.ApprovalId(), request.Action.PayloadSha256())
+		world.states.grantIds = [][]byte{grantId[:]}
+		again := newGrantActivationWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, nil })
+		if left, err := again.round(t.Context()); left || err != nil || len(world.activations()) != posted+1 {
+			t.Errorf("refused %t: with the grant held: left %t, %v, %v", refused, left, err, world.activations())
+		}
+	}
+}
+
 // A requester that reads its member's vault finds no admin's decision there, which is in the team record. It takes the
 // approval from the activation its network's log holds.
 func TestPollTakesAnActivationWhileItsOwnLogHoldsNoDecision(t *testing.T) {
@@ -278,5 +317,72 @@ func TestPollTakesAnActivationWhileItsOwnLogHoldsNoDecision(t *testing.T) {
 	}
 	if err := world.gate.Authorize(t.Context(), world.action(stored), nil); err != nil || world.effect.runCount != 1 {
 		t.Errorf("the next call: %v, the effect ran %d times", err, world.effect.runCount)
+	}
+}
+
+// The approver fixture's clock, which notes each wait that is set and never ends one.
+type testActivationClock struct {
+	*identityTestClock
+	// the waits set and not stopped
+	waits map[int]time.Duration
+	count int
+}
+
+func (self *testActivationClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	self.count += 1
+	number := self.count
+	self.waits[number] = timeout
+	return func() bool {
+		delete(self.waits, number)
+		return true
+	}
+}
+
+// An activation the network goes on refusing is filed again by the running device, after a wait that doubles up to its
+// limit, and with nothing asked in between; no more once the log holds the grant or the request has expired.
+func TestRefusedActivationIsFiledAgain(t *testing.T) {
+	for _, expires := range []bool{false, true} {
+		world := newTestQuorumWorld(t)
+		world.states.rule.count = 1
+		mcpSettings := world.sidecar.settings.Mcp
+		mcpSettings.ApprovalActivateRetryWait, mcpSettings.ApprovalActivateRetryLimit = 10*time.Minute, 15*time.Minute
+		clock := &testActivationClock{identityTestClock: world.sidecar.clock.(*identityTestClock), waits: map[int]time.Duration{}}
+		world.sidecar.clock = clock
+		request := world.put(world.requesterId, testDeliverPublish(t, world.requesterId), "")
+		world.api.answers = []string{"refused", "refused", "refused", "refused"}
+		if err := world.approve(request); !errors.Is(err, ErrApprovalNotActivated) {
+			t.Fatalf("a refused activation: %v", err)
+		}
+		watch := newGrantActivationWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, nil })
+		round := func(name string, posted int, waits ...time.Duration) {
+			t.Helper()
+			left, err := watch.round(t.Context())
+			if left || err != nil || len(world.activations()) != posted {
+				t.Fatalf("expires %t, %s: left %t, %v, %d posts, want %d", expires, name, left, err, len(world.activations()), posted)
+			}
+			if got := slices.Collect(maps.Values(clock.waits)); !slices.Equal(got, waits) {
+				t.Fatalf("expires %t, %s: the next round is after %v, want %v", expires, name, got, waits)
+			}
+		}
+		round("the first round", 2, 10*time.Minute)
+		clock.advance(10*time.Minute - time.Second)
+		round("before its wait has passed", 2, time.Second)
+		clock.advance(time.Second)
+		round("after its wait", 3, 15*time.Minute)
+		clock.advance(10 * time.Minute)
+		round("before the longest wait has passed", 3, 5*time.Minute)
+		clock.advance(5 * time.Minute)
+		round("after the longest wait", 4, 15*time.Minute)
+		if expires {
+			// the request's hour is over, and its log lists it no more
+			world.log.stateLock.Lock()
+			world.log.pending = nil
+			world.log.stateLock.Unlock()
+		} else {
+			grantId := AclGrantId(request.ApprovalId(), request.Action.PayloadSha256())
+			world.states.grantIds = [][]byte{grantId[:]}
+		}
+		clock.advance(15 * time.Minute)
+		round("with nothing owed", 4)
 	}
 }
