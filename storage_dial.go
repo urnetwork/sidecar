@@ -176,6 +176,8 @@ type StorageHolderLink struct {
 
 	stateLock sync.Mutex
 	offline   bool
+	// how many dials the holder answered: a dial that fails knows by it whether one was answered since it began
+	answers uint64
 	// the wait before the next background redial while offline
 	interval time.Duration
 	// when somebody last waited for the holder (Await) and the wait of the short schedule's last step, 0 while it is
@@ -253,24 +255,56 @@ func (self *StorageHolderLink) Dial(ctx context.Context, kind protocol.StoreOpen
 	return self.dialOnce(ctx, kind)
 }
 
-// A dial whatever the link's state, which moves it as the answer says.
+// A dial whatever the link's state, which moves it as the answer says. A device whose network comes back has dials under
+// way that began while it was gone, and they fail after the holder answered a newer one. Such a failure says nothing of
+// the holder now, so it leaves the link as it is, and the dial is made once more for its caller.
 func (self *StorageHolderLink) dialOnce(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
-	conn, err := self.dial(ctx, kind)
-	switch {
-	case err == nil:
-		self.setOffline(false)
-		return conn, nil
-	case storageHolderAway(err):
-		self.setOffline(true)
-		return nil, fmt.Errorf("%w: %w", ErrStorageHolderOffline, err)
+	for again := false; ; again = true {
+		answers := self.answerCount()
+		conn, err := self.dial(ctx, kind)
+		switch {
+		case err == nil:
+			self.noteAnswer()
+			return conn, nil
+		case !storageHolderAway(err):
+			return nil, err
+		}
+		if stands := self.noteAway(answers); stands || again || ctx.Err() != nil {
+			return nil, fmt.Errorf("%w: %w", ErrStorageHolderOffline, err)
+		}
 	}
-	return nil, err
 }
 
-// Moves the link's state, arming the first redial as it goes offline and resetting the interval as it comes back.
-func (self *StorageHolderLink) setOffline(offline bool) {
+// How many dials the holder answered.
+func (self *StorageHolderLink) answerCount() uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.answers
+}
+
+// The holder answered a dial: the link is online.
+func (self *StorageHolderLink) noteAnswer() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.answers += 1
+	self.setOfflineWithLock(false)
+}
+
+// A dial that began after answers answers found the holder away: the link is offline, unless the holder answered since.
+// Whether it had not.
+func (self *StorageHolderLink) noteAway(answers uint64) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.answers != answers {
+		return false
+	}
+	self.setOfflineWithLock(true)
+	return true
+}
+
+// Moves the link's state, arming the first redial as it goes offline and resetting the interval as it comes back. Called
+// with stateLock held.
+func (self *StorageHolderLink) setOfflineWithLock(offline bool) {
 	if self.ctx.Err() != nil || self.offline == offline {
 		return
 	}

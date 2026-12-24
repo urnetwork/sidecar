@@ -2391,7 +2391,8 @@ file      a person erases one file, standing or removed, of a general repo's sha
           resuming it, until a person erases the path again; and where the removal never committed nothing is done.
           Until then only that device can list it, and erasing the path again finishes it from any admin's. A file
           written again holds back only content that still stands: once the erasure's ERASE committed, a try rewrites
-          the index files that hold the erased versions, leaves the new file as it is, and ends the erasure. The
+          the index files that hold the erased versions, leaves the new file as it is, and ends the erasure, as it
+          does where the new file was erased since. The
           ERASE's erasure_note, and the DROP's, the one DROP that carries one, name in sealed metadata the ref, that
           version, the removal's ref version and the path, by which every reader lists the erasure with the drop's
           state: rewriting until evs reports the drop done, stalled where a lock refused it; a DROP whose note names a
@@ -3123,6 +3124,8 @@ receipt   a segment PUT (?push=P) that stores the segment (If-None-Match, its id
 existing  if the segment exists (412), evs HEADs it (one HDD operation, only on re-uploads) and answers a receipt
           with its LastModified as upload_ms, or 409 SEGMENT_STALE when that is over 23 h old: the client re-seals
           the chain under a new key and nonce, so a new segment id
+          In a repo that is arriving a receipt of any age stands: a migration's mover sends each segment as its source
+          has it, and orphan GC passes over a repo that is neither active nor deleted
 push      the push request (step 3) and each part carry one receipt per new segment, unsigned and outside the
           statement; check h: each receipt's mac is valid, for this repo, its uploader is the push's signer, and
           upload_ms is under 24 h old by evs's clock; parts are checked at part time, and their records keep their
@@ -3700,6 +3703,10 @@ keys      repos keep their ids and keys: each moved repo's readers under the des
           earlier filing's wraps at later generations, which a recovery read takes first: there the moved key's wrap
           waits until the group's newest generation is signed at or past the filing in force, whose own wrap is
           sealed to it and whose ladder opens the moved key.
+          A device's own client of the store may file its member's re-wrap (10.8) of the arrived key before the move
+          does, at the same path. It keeps the bytes that it sent, and the move, which takes that record over with
+          the device's keys, counts them as its wrap. Another wrap there, which the move can't know, counts once the
+          group turned past the form at that filing or later, as above.
           While the objects land and while the source frees them, both
           stores still resolve the group and serve less than a device pins, which is no rollback: such a device asks
           again with 10.14's pinned read, refused 503 by a store that does not hold the repo whole, and neither

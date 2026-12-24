@@ -455,6 +455,7 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		StreamMaxPeerCreditFraction:      0.125,
 		PingTimeout:                      15 * time.Second,
 		PeerSilenceTimeout:               45 * time.Second,
+		ContractRenewTimeout:             10 * time.Second,
 		HeadCheckInterval:                1 * time.Hour,
 		HeadCheckRoundPeerCount:          4,
 		HeadCheckRoundOtherMemberCount:   2,

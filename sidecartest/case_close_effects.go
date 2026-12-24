@@ -403,6 +403,9 @@ type CaseRecordEntry struct {
 	// What it records: a run, an approval, a receipt, an erasure.
 	Kind string
 	Key  string
+	// The kind MayHold takes it by, where only some of its kind come on their own time: a device's own RepoAdmin of its
+	// member's mailbox. Empty is Kind.
+	MayKind string
 	// Whose it is, where a record may hold one for each on its own time: a member's vault. Empty is the record's own.
 	Of string
 	// Checks the entry's evidence: its signature, its proof, its counted statement. nil is an entry with none, which
@@ -525,8 +528,9 @@ func (self *CaseRecords) read(ctx context.Context) (*CaseReading, error) {
 		names := []string{}
 		took := map[[2]string]bool{}
 		for _, entry := range entries {
-			of := [2]string{entry.Kind, entry.Of}
-			if reason, ok := mayReasons[entry.Kind]; ok && !took[of] && !slices.Contains(wantNames, entry.name()) {
+			mayKind := cmp.Or(entry.MayKind, entry.Kind)
+			of := [2]string{mayKind, entry.Of}
+			if reason, ok := mayReasons[mayKind]; ok && !took[of] && !slices.Contains(wantNames, entry.name()) {
 				// one, and the next is held to the case like any other
 				took[of] = true
 				reading.Note("on its own time, "+entry.name(), reason)

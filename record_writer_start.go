@@ -258,6 +258,10 @@ func newSidecarRecord(args *SidecarRecordArgs, newReader recordReaderFactory) (*
 // first call to SessionJournal, so the writer needs a gate from the moment it is created.
 var recordSidecarHistoryRoom func(*Sidecar, Id) int64
 
+// Has the session component check soon whether the bodies that an earlier process held back may leave; nil on a leg that
+// has none.
+var recordSidecarBodiesHeld func(*Sidecar)
+
 // Installed on compute legs by the pass that shares the person's redactions with their other devices (scrub_share.go):
 // what SidecarRecord.sharing holds.
 var recordSidecarSharing func(*Sidecar, *SidecarRecord) any
@@ -386,5 +390,15 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 	self.records.recordPublished = true
 	self.records.record = record
 	self.recordHolds.Store(args.holds)
+	if recordSidecarBodiesHeld != nil {
+		held, err := record.writer.holdsBodies()
+		if err != nil {
+			self.log.Warningf("[record]the bodies held back did not list: %s", err)
+		}
+		if held {
+			// beside this call, which the session component makes in turn as it is built
+			go recordSidecarBodiesHeld(self)
+		}
+	}
 	return record, nil
 }

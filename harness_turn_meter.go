@@ -546,8 +546,7 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	settled.MentorConsults = mentor.consults
 	settled.MentorNanoUsd = mentor.chargeNanoUsd
 	if self.reviewer != nil && self.reviewer.budget != nil {
-		settled.ReviewerChecks = self.reviewer.budget.checks
-		settled.ReviewerNanoUsd = self.reviewer.budget.cost
+		settled.ReviewerChecks, settled.ReviewerNanoUsd = self.reviewer.spent()
 	}
 	if self.amplifier.attempts > 1 {
 		settled.Attempt = self.amplifier.attempts

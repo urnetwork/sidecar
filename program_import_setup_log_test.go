@@ -191,7 +191,7 @@ func TestProgramImportSetupFailedPage(t *testing.T) {
 		t.Fatal("a Retry of another page", err)
 	}
 	// it fails again, and the page's Retry is a new one
-	if _, err := settings.ControlPack(ctx, retry, true); !errors.Is(err, context.DeadlineExceeded) || len(host.broker) != approvals+1 {
+	if _, err := settings.ControlPack(ctx, retry, true); !errors.Is(err, ErrHarnessWaitDeadline) || len(host.broker) != approvals+1 {
 		t.Fatal("a Retry asked for no approval", err)
 	}
 	if again := page(); again.Live.Actions[0].Review == retry.Review {

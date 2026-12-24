@@ -964,6 +964,31 @@ func TestCaseCloseRecordHoldsWhatTheCaseStatesThoughItMayComeOnItsOwnTime(t *tes
 	}
 }
 
+// Of the approvals a record holds, only the one a device files of itself may come on its own time.
+func TestCaseCloseRecordTakesOnlySomeOfAKindOnTheirOwnTime(t *testing.T) {
+	verified := func(ctx context.Context) error { return nil }
+	own := &CaseRecordEntry{Kind: "approval", Key: "by phone", MayKind: "approval of itself", Of: "phone", Verify: verified}
+	tablets := &CaseRecordEntry{Kind: "approval", Key: "by tablet", MayKind: "approval of itself", Of: "tablet", Verify: verified}
+	other := &CaseRecordEntry{Kind: "approval", Key: "by phone", Verify: verified}
+	for _, check := range []struct {
+		name    string
+		entries []*CaseRecordEntry
+		wants   []string
+	}{
+		{"one of each device", []*CaseRecordEntry{own, tablets}, nil},
+		{"two of one device", []*CaseRecordEntry{own, own}, []string{"holds [approval by phone], want []"}},
+		{"another approval", []*CaseRecordEntry{other}, []string{"holds [approval by phone], want []"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckRecord, func(caseClose *CaseClose) {
+			record := caseClose.Records().Add("vault", func(ctx context.Context) ([]*CaseRecordEntry, error) { return check.entries, nil })
+			record.HoldsNothing("nobody decides anything")
+			record.MayHold("approval of itself", "a device approves itself once it is seated")
+			caseClose.TurnOn(CaseCheckRecord)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
 func TestCaseCloseRecordHoldsNothingOnlyWhereTheCaseSaysWhy(t *testing.T) {
 	verified := func(ctx context.Context) error { return nil }
 	run := &CaseRecordEntry{Kind: "run", Key: "1", Verify: verified}
