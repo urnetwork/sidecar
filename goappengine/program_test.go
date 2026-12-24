@@ -340,6 +340,38 @@ func TestProgramsLoadIsStopped(t *testing.T) {
 	}
 }
 
+// Whoever frees the space while the program is being compiled neither fails that nor leaves half a file.
+func TestProgramsKeptCodeIsRemovedInACompile(t *testing.T) {
+	directory := t.TempDir()
+	program, readCount := newTestProgram(t, directory, func(settings *ProgramSettings) { settings.IdleTimeout = 10 * time.Millisecond })
+	loaded := make(chan error, 1)
+	go func() { loaded <- program.Load(t.Context(), nil) }()
+	for running := true; running; {
+		select {
+		case err := <-loaded:
+			if err != nil {
+				t.Errorf("the load: %v", err)
+			}
+			running = false
+		default:
+			if err := program.RemoveKept(); err != nil {
+				t.Errorf("the removal: %v", err)
+				running = false
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	program.held.Wait()
+	for _, path := range testKeptFiles(t, directory) {
+		if strings.HasSuffix(path, unfinishedSuffix) {
+			t.Errorf("left %q", path)
+		}
+	}
+	if end, err := program.Run(t.Context(), &ProgramRun{Arguments: []string{"tool", "fail"}}); err != nil || end.ExitCode != 2 || *readCount != 2 {
+		t.Errorf("afterwards: %+v, %v, read %d times", end, err, *readCount)
+	}
+}
+
 func TestProgramNeedsFreeMemory(t *testing.T) {
 	if _, err := freeMemory(); err != nil {
 		t.Skipf("this system isn't asked: %v", err)

@@ -36,6 +36,9 @@ var (
 	errProgramStopped = errors.New("the program was stopped")
 )
 
+// What wazero's cache writes a file under until it is whole.
+const unfinishedSuffix = ".tmp"
+
 type ProgramSettings struct {
 	// one run's memory, and beside it one run's files, what it is given included
 	MaxMemoryByteCount int64
@@ -194,9 +197,18 @@ func (self *Program) KeptByteCount() int64 {
 	return byteCount
 }
 
-// Removes the machine code from the disk. The next load makes it again. A program that is loaded goes on in memory.
+// Removes the machine code from the disk. The next load makes it again. A program that is loaded goes on in memory, and one
+// that is being compiled goes on too and is kept: its file is written under another name, which this leaves alone.
 func (self *Program) RemoveKept() error {
-	return os.RemoveAll(self.args.Directory)
+	return filepath.WalkDir(self.args.Directory, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry.Type().IsRegular() && !strings.HasSuffix(path, unfinishedSuffix) {
+			err = os.Remove(path)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	})
 }
 
 // Runs the program until it exits. An error means that it didn't run or was ended: by ctx, its time or a fault that a
@@ -446,7 +458,7 @@ func (self *Program) compile(ctx context.Context, loaded *loadedProgram, file []
 // Removes what a process that ended in the middle left of its writing. A folder belongs to one process at a time.
 func dropUnfinished(directory string) {
 	_ = filepath.WalkDir(directory, func(path string, entry os.DirEntry, err error) error {
-		if err == nil && entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".tmp") {
+		if err == nil && entry.Type().IsRegular() && strings.HasSuffix(path, unfinishedSuffix) {
 			_ = os.Remove(path)
 		}
 		return nil
