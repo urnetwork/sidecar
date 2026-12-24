@@ -43,7 +43,7 @@ func (self *EvsGitReceiver) reserveGit(ctx context.Context, refId Id, journal *E
 		if err := queue.loadWithLock(); err != nil {
 			return err
 		}
-		if online != nil && queue.pendingBySource[*source] != 0 {
+		if online != nil && queue.pendingBySource[source.GenesisSha256] != 0 {
 			return errEvsQueueEnqueued
 		}
 		store, err := queue.store()
@@ -100,7 +100,7 @@ func (self *evsQueue) gitRecord(repoId Id, refId Id, journal *EvsJournalRef, upd
 	if err != nil {
 		return nil, err
 	}
-	if record.Source == nil || journal.Source == nil || *record.Source != *journal.Source {
+	if record.Source == nil || journal.Source == nil || !record.Source.sameStore(*journal.Source) {
 		return nil, errEvsQueueStoreChanged
 	}
 	if record.Kind != EvsQueueKindGit || record.Git == nil || record.Git.RefId != refId ||
@@ -246,7 +246,7 @@ func (self *evsQueue) gitPrefix(first *evsQueueRecord, journal *EvsJournalRef) (
 		if err != nil {
 			return nil, err
 		}
-		if r.Source == nil || *r.Source != *first.Source {
+		if r.Source == nil || !r.Source.sameStore(*first.Source) {
 			continue
 		}
 		if r.Kind != EvsQueueKindGit || r.Git == nil || r.Git.RefId != first.Git.RefId ||
@@ -340,7 +340,7 @@ func (self *EvsGitReceiver) deliverGit(ctx context.Context, first *evsQueueRecor
 	if err != nil {
 		return false, err
 	}
-	if source == nil || *source != *first.Source {
+	if source == nil || !first.Source.sameStore(*source) {
 		return false, errEvsQueueStoreChanged
 	}
 	if err := self.recoverGitTransfer(ctx, refId, source); err != nil {
@@ -469,7 +469,7 @@ func (self *EvsGitReceiver) releaseGit(ctx context.Context, online *evsQueueOnli
 			return err
 		}
 		delete(queue.foreground, record.QueueId)
-		queue.pendingBySource[*record.Source]--
+		queue.pendingBySource[record.Source.GenesisSha256]--
 		follow = !current.Git.retired()
 		return nil
 	})
@@ -738,7 +738,7 @@ func (self *EvsGitSyncEngine) transferGit(from Id, original *EvsJournalRef, to I
 		if err != nil {
 			return true, err
 		}
-		if record.Source == nil || *record.Source != *original.Source {
+		if record.Source == nil || !record.Source.sameStore(*original.Source) {
 			return true, errEvsQueueStoreChanged
 		}
 		if record.QueueId != u.Queue.Id || record.RepoId != self.mount.RepoId || record.Kind != EvsQueueKindGit ||

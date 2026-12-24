@@ -386,7 +386,7 @@ func (self *RecordEvsStreams) bindReceiptStore(ctx context.Context) (context.Con
 
 // Refuses to replay an attempt whose original remote store cannot be proved.
 func (self *recordEvsJournal) checkSource(source *evsCacheStoreRef) error {
-	if (self.Source == nil) != (source == nil) || (source != nil && *self.Source != *source) {
+	if (self.Source == nil) != (source == nil) || (source != nil && !self.Source.sameStore(*source)) {
 		return errEvsQueueStoreChanged
 	}
 	return nil

@@ -288,6 +288,47 @@ func TestEvsQueueKeepsAnOnlineAttemptAtItsOriginalStore(t *testing.T) {
 	}
 }
 
+// A store that moved whole keeps its Genesis, and what waits for it goes to the device that holds it now, in the order
+// made: a change queued while the old holder was away, and one that the old holder refused as moved, which goes again
+// as it is and does not wait out the time in which a lost answer could still show.
+func TestEvsQueueFollowsAStoreThatMovedWhole(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		moved bool
+	}{
+		{name: "queued while the old holder was away"},
+		{name: "refused as moved by the old holder", moved: true},
+	} {
+		func() {
+			defer nameTestCase(t, tc.name)()
+			writer := newEvsQueueTestWriter(t)
+			writer.commit(t, "notes.txt", []byte("committed"))
+			refusal := &evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED}}
+			if tc.moved {
+				writer.server.stateLock.Lock()
+				writer.server.pushRefusals = append(writer.server.pushRefusals, refusal)
+				writer.server.stateLock.Unlock()
+			} else {
+				writer.holder.goAway()
+			}
+			firstId := writer.queue(t, "notes.txt", []byte("written as the store moved"), 1, nil)
+			writer.restart(t)
+
+			writer.holder.holderId = evsTestId("the next holder")
+			writer.hold(t)
+			writer.holder.goAway()
+			// the path's newest change is still the one made before the move
+			secondId := writer.queue(t, "notes.txt", []byte("written after it"), 2, func(args *EvsWriteArgs) { args.IfQueued = &firstId })
+			writer.holder.comeBack()
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatalf("delivery to the store's next holder: %v", err)
+			}
+			writer.requireCommittedOnceInOrder(t, firstId, secondId)
+			writer.requireRead(t, "notes.txt", []byte("written after it"))
+		}()
+	}
+}
+
 // A deposit whose caller runs out of time while the holder is silent answers that it waits, since its kept record
 // delivers it: a caller told that it failed would deposit it again.
 func TestEvsQueueKeepsADepositItsCallerRanOutOfTimeFor(t *testing.T) {

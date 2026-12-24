@@ -450,7 +450,7 @@ func (self *evsQueue) conflict(ctx context.Context, repo *EvsRepo, record *evsQu
 func (self *evsQueue) landedVersion(successor *evsQueueRecord, queueId Id, path string) (uint64, bool, error) {
 	record, err := self.endedRecord(queueId)
 	if err != nil || record == nil || record.State != EvsQueueCommitted || record.Source == nil || successor.Source == nil ||
-		*record.Source != *successor.Source || record.RepoId != successor.RepoId ||
+		!record.Source.sameStore(*successor.Source) || record.RepoId != successor.RepoId ||
 		!bytes.Equal(evsQueueRefName(record.RefName), evsQueueRefName(successor.RefName)) || successor.Seq <= record.Seq {
 		return 0, false, err
 	}
