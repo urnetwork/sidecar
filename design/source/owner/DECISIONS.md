@@ -7540,3 +7540,41 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - A preservation hold changes neither the day nor what the person sees. It keeps only what can't be read any more (owner decisions 133 and 184).
     - Accounts deleted before this existed are counted first. Their storage is deleted only on the operator's word, given with the exact number.
     - Not joined yet (2026-12-24).
+
+1168. **What happens to the folder a Bot session works in when the app is closed or killed?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: A session that is still open keeps its folder, and takes it back when it is opened again on that device. Folders left over from sessions that are over are deleted at the next start.
+    - The folder belongs to the device where it stands. A device that takes the session over starts with an empty one and says so.
+    - Not in the code yet (2026-12-24).
+
+1169. **What happens to a closed session's folder when its work could not be saved?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: It stays, with no time limit. The person finds it under “Left open”, with Push, where the work belongs on a git host outside URnetwork, and Delete. When the device is online again it saves the work by itself. It is never deleted without a word.
+    - Closing the app or stopping `ur`'s daemon in the ordinary way ends no open session.
+    - Not in the code yet (2026-12-24).
+
+1170. **When somebody deletes their account on a device, what happens to the data on that device?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: That network's data and keys are erased from the device too, only once the server has confirmed the deletion. Other networks on the device stay.
+    - The person's other devices erase nothing by themselves. They say that the account is gone, and offer “Erase from this device”.
+    - It adds to owner decision 1167. As first taken it offered an export before the deletion; owner decision 1172 took that out.
+    - Not in the code yet (2026-12-24).
+
+1171. **May a program that an agent started use the calls of `ur`'s daemon that change the person's devices, keys, mail or tunnel?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: No. Twelve more calls need the person's own yes and are refused to a program below an agent's: `logout`, `enroll`, `pair`, `id.rm`, `mail.enable`, `evs.rekey.start`, `burner.rotate`, `burner.pause`, `tun.down`, `tun.up`, `keys.rotate` and `keychain.rotate`.
+    - Pressing the button, or typing the command, is the yes. No new question appears. Servers that nobody sits at go on working.
+    - Why: an agent's shell could sign the computer out and wipe its keys, and what only that computer held would be gone.
+    - Owner decision 1173 has the one exception.
+    - Not in the code yet (2026-12-24).
+
+1172. **Does the app offer an export before it deletes an account?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: No, and the person's other devices don't either. An exported copy is sealed, and nothing opens it once the account and its keys are gone. The page says instead: “Save what you want to keep first. An exported copy stays encrypted, and nothing can open it once the account is gone.”
+    - It amends owner decision 1170. An export that a person can read, with mail, logins, files and sessions in common formats, is a task of its own for later. Then the offer comes back.
+    - Not in the code yet (2026-12-24).
+
+1173. **May an agent's program sign a machine in anywhere at all?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: In one case, the exception to owner decision 1171. `ur connect --token-file <path> --ephemeral` may sign a machine in below an agent's program where `ur`'s daemon has no network and never had one, and only as an ephemeral device. A cloud agent's machine starts that way (owner decision 49).
+    - Not in the code yet (2026-12-24).
