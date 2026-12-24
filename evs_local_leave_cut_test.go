@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -125,6 +126,79 @@ func TestEvsQueueOfALeftDeviceKeepsABranchWhoseLfsObjectIsNowhere(t *testing.T) 
 	left.leave(t)
 	if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
 		t.Errorf("taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+}
+
+// The mounts of a left device whose git cannot bring any branch over yet.
+type evsTestWaitingMounts struct {
+	*EvsMounts
+}
+
+func (self *evsTestWaitingMounts) carryGit(ctx context.Context, islandRepoId Id, records []*evsQueueRecord) error {
+	return errEvsQueuePending
+}
+
+// A repo whose branch cannot come over yet keeps its own files waiting with it, and no other repo's.
+func TestEvsQueueOfALeftDeviceBringsOtherReposPastAWaitingBranch(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.holder.goAway()
+	change := writer.queue(t, "notes.txt", []byte("a line"), 1, nil)
+	client, genesis := writer.test.client, writer.holder.genesis
+	queue := client.writeQueue()
+	mounts, err := NewEvsMounts(client, t.TempDir(), evsTestGitRunner(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		client.localTier = &evsTestWaitingMounts{EvsMounts: mounts}
+	}()
+	if err := queue.noteLeft(genesis, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
+		t.Fatal(err)
+	}
+	// another repo's push, made before the change
+	store, err := queue.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := evsCacheReadJson[evsQueueLeft](store, evsQueueLeftName)
+	if err != nil || len(left.Repos) != 1 {
+		t.Fatalf("the note is %+v, %v", left, err)
+	}
+	waitingId := evsTestId("a repo whose branch waits")
+	left.Repos = slices.Insert(left.Repos, 0, &evsQueueLeftRepo{RepoId: waitingId, IslandRepoId: NewEvsRepoId()})
+	if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.keep(&evsQueueRecord{
+		Version: evsQueueRecordVersion, QueueId: NewId(), Seq: 1 << 20, Kind: EvsQueueKindGit, RepoId: waitingId,
+		RefName: EvsMainRefName, Git: &evsQueueGit{}, Source: &evsCacheStoreRef{GenesisSha256: genesis}, State: EvsQueueWaiting,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	own := StorageEndpoint{Url: "https://evs.example", Transport: &evsTestTransport{handler: writer.server}, PeerAuthenticated: true}
+	if err := client.SetStoreEndpoint(own); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		taken, err := queue.takeLeft(t.Context(), [32]byte{3}, func(_ context.Context, repo *evsQueueLeftRepo) error {
+			if repo.RepoId != waitingId {
+				// the world's one repo stands in for the island's
+				repo.IslandRepoId = writer.world.repoId
+			}
+			return nil
+		})
+		if taken || !errors.Is(err, errEvsQueuePending) {
+			t.Fatalf("with a branch waiting the queue is taken %t, %v", taken, err)
+		}
+		if entry := writer.entry(t, change); entry.State != EvsQueueCommitted {
+			t.Fatalf("the other repo's change is %+v", entry)
+		}
+	}
+	if left, err = evsCacheReadJson[evsQueueLeft](store, evsQueueLeftName); err != nil || len(left.Repos) != 1 || left.Repos[0].RepoId != waitingId || left.Repos[0].GitDone {
+		t.Errorf("the note keeps %+v, %v", left, err)
 	}
 }
 
