@@ -175,7 +175,7 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 	mailOff := mcpMailSwitchCheck(ctx, call) != nil
 	var visible func(context.Context, *sidecar.SearchHitRef) bool
 	if host, ok := network.(*mcpSidecarNetwork); ok && host.Sidecar != nil {
-		visible = host.Sidecar.AgentSearchVisible
+		visible = host.Sidecar.AgentSearchVisible()
 	}
 	return &sidecar.SearchToolEnv{
 		Visible:     visible,
