@@ -191,7 +191,7 @@ func TestAgentSendInTaintedHarnessRunFilesKind24(t *testing.T) {
 			spec = candidate
 		}
 	}
-	tool := &harnessAgentsTool{spec: spec, tools: tools, skill: skill, callSends: map[*HarnessCall]*AgentTaintedSend{}}
+	tool := &harnessAgentsTool{spec: spec, tools: tools, skill: skill}
 	call := NewHarnessCall(&HarnessCallArgs{Run: run, AgentName: "alice", Profile: HarnessProfileLocal, ToolCallId: "call_1", ToolName: AgentToolSend})
 	args := []byte(`{"thread":"` + thread.String() + `","body":"the mail says hello"}`)
 	if tier := tool.RunTier(call, args); tier != HarnessToolTierOutward {

@@ -5,10 +5,7 @@
 // any other, and this device restores the import, whose harness reads it there.
 package sidecar
 
-import (
-	"context"
-	"sync"
-)
+import "context"
 
 // The starts one Harness's sends ask for. Nil on a device that hosts no imports.
 type harnessImportWakes struct {
@@ -20,10 +17,6 @@ type harnessImportWakes struct {
 	start func(ctx context.Context, call *HarnessCall, name string) (*HarnessAuthorizeRequest, error)
 	// Has the device restore what was started.
 	look func()
-
-	stateLock sync.Mutex
-	// each call that asked for a start, from its before-hook to its Execute
-	calls map[*HarnessCall]bool
 }
 
 // The name of the stopped import whose enclave that is, else empty.
@@ -40,30 +33,16 @@ func (self *harnessImportWakes) request(ctx context.Context, call *HarnessCall, 
 	if err != nil {
 		return nil, err
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.calls == nil {
-		self.calls = map[*HarnessCall]bool{}
-	}
-	self.calls[call] = true
+	call.importWake = true
 	return request, nil
 }
 
 // Whether call asked for a start and it was made, or why it was not. The device then restores the import at once.
 func (self *harnessImportWakes) woken(call *HarnessCall) (bool, error) {
-	if self == nil {
+	if self == nil || !call.importWake {
 		return false, nil
 	}
-	asked := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		asked := self.calls[call]
-		delete(self.calls, call)
-		return asked
-	}()
-	if !asked {
-		return false, nil
-	}
+	call.importWake = false
 	if call.Outcome() == nil {
 		return false, ErrHarnessToolUngated
 	}
