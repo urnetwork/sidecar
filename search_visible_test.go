@@ -158,16 +158,16 @@ func TestSearchProgressReadWhole(t *testing.T) {
 		progress SearchProgress
 		whole    bool
 	}{
-		"nothing in its breadth":  {SearchProgress{}, true},
-		"one ref by its index":    {covered(func(*SearchRepoCoverage) {}), true},
-		"its older shards too":    {covered(func(coverage *SearchRepoCoverage) { coverage.All, coverage.AllTotal = SearchAllCurrent, 2 }), true},
-		"the config left out":     {SearchProgress{Excluded: []SearchExclusion{{RepoId: NewId(), Reason: SearchExcludedNoIndex}}}, true},
-		"older shards not usable": {covered(func(coverage *SearchRepoCoverage) { coverage.All, coverage.AllTotal = SearchAllStale, 2 }), false},
-		"older shards on the way": {covered(func(coverage *SearchRepoCoverage) { coverage.All, coverage.AllTotal = SearchAllFetching, 2 }), false},
-		"a scan, its index off":   {covered(func(coverage *SearchRepoCoverage) { coverage.State = SearchExcludedIndexOff }), false},
-		"a ref not built":         {SearchProgress{Excluded: []SearchExclusion{{RepoId: NewId(), Reason: SearchExcludedUnbuilt}}}, false},
-		"a deposit-only repo":     {SearchProgress{Excluded: []SearchExclusion{{RepoId: NewId(), Reason: SearchExcludedDepositOnly}}}, false},
-		"a partition too broad":   {SearchProgress{TooBroad: true}, false},
+		"nothing in its breadth":  {progress: SearchProgress{}, whole: true},
+		"one ref by its index":    {progress: covered(func(*SearchRepoCoverage) {}), whole: true},
+		"its older shards too":    {progress: covered(func(coverage *SearchRepoCoverage) { coverage.All, coverage.AllTotal = SearchAllCurrent, 2 }), whole: true},
+		"the config left out":     {progress: SearchProgress{Excluded: []SearchExclusion{{RepoId: NewId(), Reason: SearchExcludedNoIndex}}}, whole: true},
+		"older shards not usable": {progress: covered(func(coverage *SearchRepoCoverage) { coverage.All, coverage.AllTotal = SearchAllStale, 2 }), whole: false},
+		"older shards on the way": {progress: covered(func(coverage *SearchRepoCoverage) { coverage.All, coverage.AllTotal = SearchAllFetching, 2 }), whole: false},
+		"a scan, its index off":   {progress: covered(func(coverage *SearchRepoCoverage) { coverage.State = SearchExcludedIndexOff }), whole: false},
+		"a ref not built":         {progress: SearchProgress{Excluded: []SearchExclusion{{RepoId: NewId(), Reason: SearchExcludedUnbuilt}}}, whole: false},
+		"a deposit-only repo":     {progress: SearchProgress{Excluded: []SearchExclusion{{RepoId: NewId(), Reason: SearchExcludedDepositOnly}}}, whole: false},
+		"a partition too broad":   {progress: SearchProgress{TooBroad: true}, whole: false},
 	} {
 		if whole := test.progress.readWhole(); whole != test.whole {
 			t.Errorf("%s: whole %t", name, whole)
