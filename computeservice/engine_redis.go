@@ -17,8 +17,8 @@
 //
 // Each family's row in §2.8's list (I-18), as metadata_list.yml's store fields name them and fields.yml's guard reads
 // them: {cmp_} (holds and unsettled charges), {cmpd_} and {cmpp_} compute-1; the budget counters {cmp_}:b: compute-6;
-// {cmpk_} compute-2 (QD-1367); {cmpe_} compute-4; {cmpc_} compute-9; {cmpr_}, {cmps} and {cmpa} compute-10; {cmpo}
-// compute-11.
+// {cmpk_} compute-2 (QD-1367); {cmpe_} compute-4; {cmpc_} and {cmpv} compute-9; {cmpr_}, {cmps} and {cmpa} compute-10;
+// {cmpo} compute-11.
 
 package computeservice
 
@@ -80,6 +80,16 @@ func ComputeDirectPendingRedisKey(hotkey []byte) string {
 // This hour's search outcome counts by class, across all networks (§21.8): {cmpo}.
 func ComputeSearchOutcomesRedisKey() string {
 	return "{cmpo}"
+}
+
+// The compute policy a server process holds, its state file (§5.4, policy_holder.go): {cmpv}.
+func ComputePolicyRedisKey() string {
+	return "{cmpv}"
+}
+
+// The highest policy version any server process has seen, which only rises (§5.4): {cmpv}:v.
+func ComputePolicyVersionRedisKey() string {
+	return "{cmpv}:v"
 }
 
 // Direct calls in flight, nonce to hash and hold, and the nonces K_P used in the last 15 seconds (§6.6), by K_P's
