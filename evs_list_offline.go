@@ -12,20 +12,24 @@
 //	         device's pins as a cached read is (evs_read_offline.go's cachedPinsMatch): the same store and holder, the
 //	         erasure ref's pin unmoved since it was listed (an ERASE this device has since learned of refuses it), the
 //	         ref's pin at or past its head and not lowered by a reseed, and the directory's read record still naming the
-//	         entry it was listed at; and listed at or past the version this device's own newest push to the ref
-//	         committed at (evsClientEpochs.committedVersion), so it is never stale by this device's own writes while
-//	         the client runs. A path kept as absent, or one with no listing of its own whose parent's listing so
+//	         entry it was listed at. A path kept as absent, or one with no listing of its own whose parent's listing so
 //	         held shows no such name, is absent, ErrEvsPathAbsent, as of the later of the two. Anything else
 //	         answers EVS_HOLDER_OFFLINE at once, never waiting: a listing the cache cannot give is the holder's
 //	         to give
-//	queued   over it lie this device's own waiting changes of the repo and ref for the store it reaches now, by
+//	own      over it lie the files this device's own pushes wrote and removed since it was listed, in the order they
+//	         committed, by the queued row's rule, so it is never stale by this device's own writes while the client
+//	         runs, and a push to one directory leaves another's listing to be read. The client remembers the newest
+//	         EvsSettings.OwnChangeCount of a ref's (evsClientEpochs.ownChangesAfter); a listing made before a push it
+//	         does not remember, or before one whose paths it was not told, as a deposit's consumption, is the holder's
+//	         to give
+//	queued   over them lie this device's own waiting changes of the repo and ref for the store it reaches now, by
 //	         evs_queue_read.go's rule (a foreground change's excepted): a name whose path's newest queued change writes
 //	         it is a file row, one it removes is gone, and a waiting write below a name makes that name a directory row.
 //	         A listing asked by ref id lays none over it, the queue keeping its changes by ref name
 //
 // EvsListing.Offline names the holder, since when it is away and when the listing was made. What such a listing may
 // not show, accepted (QD-1886): what other devices pushed since it was listed, and, after a restart, a push of this
-// device's own made after it was listed, the committed version being the running client's alone. A write held to what
+// device's own made after it was listed, what is remembered of its pushes being the running client's alone. A write held to what
 // it showed (its IfVersion, a creation's empty history) meets PATH_CONFLICT at delivery. A DROP never takes a name from
 // a head, so a listing has no drop check. A listing asked fresh, by version or with its files' settings is the
 // holder's alone (evs_list.go).
@@ -130,6 +134,13 @@ func evsListOfflineCached(ctx context.Context, repo *EvsRepo, refId Id, args *Ev
 	if base == nil {
 		return nil, offline
 	}
+	own, ok := client.epochs.ownChangesAfter(repo.repoId, refId, base.listing.HeadVersion)
+	if !ok {
+		return nil, offline
+	}
+	for _, change := range own {
+		evsLayListedChange(base.rows, args.Path, change.path, change.remove)
+	}
 	if err := repo.layQueuedRows(args, base.rows); err != nil {
 		return nil, err
 	}
@@ -232,11 +243,33 @@ func (self *EvsRepo) heldListing(refId Id, path string, store evsCacheStoreRef) 
 	if ok, err := self.cachedPinsMatch(refId, listing.pinView(), listing.readRecord()); err != nil || !ok {
 		return nil, err
 	}
-	if listing.HeadVersion < client.epochs.committedVersion(self.repoId, refId) {
-		// listed before a push of this device's own committed: stale by what this device itself wrote
-		return nil, nil
-	}
 	return listing, nil
+}
+
+// Lays one change of a file, its write or its removal, over the rows of the directory listed; a change elsewhere leaves
+// them.
+func evsLayListedChange(rows map[string]*EvsListEntry, directory string, path string, remove bool) {
+	rest := path
+	if directory != "" {
+		below := false
+		if rest, below = strings.CutPrefix(path, directory+"/"); !below {
+			return
+		}
+	}
+	name, _, below := strings.Cut(rest, "/")
+	switch {
+	case name == "":
+	case below && !remove:
+		if rows[name] == nil {
+			rows[name] = &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY}
+		}
+	case below:
+		// a removal below a name leaves the name: what else stands under it the listing cannot say
+	case remove:
+		delete(rows, name)
+	default:
+		rows[name] = &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE}
+	}
 }
 
 // Lays this device's waiting changes of the listing's repo and ref over rows (the file header's queued row).
@@ -277,20 +310,7 @@ func (self *EvsRepo) layQueuedRows(args *EvsReadArgs, rows map[string]*EvsListEn
 				return fmt.Errorf("%w: a queued change that does not write its path", ErrEvsQueueInvalid)
 			}
 			write := record.Writes[index]
-			name, _, below := strings.Cut(path[len(prefix):], "/")
-			switch {
-			case name == "":
-			case below && !write.Remove:
-				if rows[name] == nil {
-					rows[name] = &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY}
-				}
-			case below:
-				// a removal below a name leaves the name: what else stands under it the listing cannot say
-			case write.Remove:
-				delete(rows, name)
-			default:
-				rows[name] = &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE}
-			}
+			evsLayListedChange(rows, args.Path, path, write.Remove)
 		}
 	}
 	return nil
