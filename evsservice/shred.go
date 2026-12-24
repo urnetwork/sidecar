@@ -301,19 +301,17 @@ func (self *evsShredRun) run(ctx context.Context) (EvsShredOutcome, error) {
 	if ok, err := self.step(ctx, "gkm", func() error { return self.deps.ShredGroup(ctx, self.cluster, self.repoId, self.final) }); !ok {
 		return EvsShredStale, err
 	}
-	// step 4
+	// step 4; no line of the log says that a repo is held, here or in step 5 (owner decision 184)
 	held, until, err := self.held(ctx, object)
 	if err != nil {
 		return 0, err
 	}
 	if held {
-		self.log.Infof("[evs] repo %s: shred stopped under a hold, keys gone, ciphertext kept", sidecar.EvsKeyId(self.repoId))
 		return EvsShredHeld, self.queue(ctx, self.final, until)
 	}
 	// step 5, each DELETE on step 4's read held to its bound
 	if ok, err := self.step(ctx, "families", func() error { return self.deleteFamilies(ctx) }); !ok {
 		if errors.Is(err, errShredHeld) {
-			self.log.Infof("[evs] repo %s: shred stopped under a hold placed during its deletes, keys gone, ciphertext kept", sidecar.EvsKeyId(self.repoId))
 			return EvsShredHeld, self.queue(ctx, self.final, self.heldUntil)
 		}
 		return EvsShredStale, err
