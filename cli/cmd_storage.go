@@ -43,7 +43,7 @@ func init() {
 			"  ur storage restore [<dir>] [--device] [--network=<name>]",
 			"  ur storage restore --start-new [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
-			"  ur storage kept [delete <network_id>]",
+			"  ur storage kept [delete <id>]",
 		}, "\n"),
 		summary: "show where the network's content lives, cap, export or restore the store this device holds, set this device's cache, or move the store",
 		run:     runUrStorage,

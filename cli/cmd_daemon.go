@@ -152,9 +152,11 @@ type urNetworkStatus struct {
 	Generation int64 `json:"generation,omitempty"`
 	// Its keys are lost here, and the pass set before that opens it (SidecarInstance.PassOpensLostNetworks): unlock takes it.
 	LostPassOpens bool `json:"lost_pass_opens,omitempty"`
-	// Its old devices that a start over kept here and that can still come back, the newest first
-	// (keychain.start_over.take_back).
+	// The devices kept here beside the one in place that can come back, the newest first (keychain.start_over.take_back).
 	KeptDevices []sidecar.DaemonKeptDevice `json:"kept_devices,omitempty"`
+	// Why none of them can come back now: take_back_shared, take_back_machines, take_back_admitted or take_back_unchecked
+	// (Sidecar.DaemonTakeBackState).
+	TakeBackState string `json:"take_back_state,omitempty"`
 	// The network's config follower (daemon_config.go): standing, waiting, or refused and why, and the log position it
 	// verified. Empty where the daemon runs none.
 	Config       string `json:"config,omitempty"`
@@ -171,6 +173,26 @@ type urNetworkStatus struct {
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
 	// The optional lines of the compute policy that this build ignores, by name (attest_policy_optional.go).
 	PolicyIgnored []string `json:"policy_ignored,omitempty"`
+	// The network's first record and what an app's set-up page asks beside it (setNetworkStart): "" while its log was not
+	// read yet, absent, asked, return or started.
+	NetworkStart string `json:"network_start,omitempty"`
+	// The sidecar_id of the device that started it, where this one anchored on its first use.
+	NetworkStarter string `json:"network_starter,omitempty"`
+	// The hash of the person's recovery code that counts now, in hex; none; or "" while that isn't known here.
+	RecoveryKeyHash string `json:"recovery_key_hash,omitempty"`
+	// Where the first record would go: hosted, own, or "" while the plan isn't known or the store takes no log now.
+	NetworkStartStore string `json:"network_start_store,omitempty"`
+	// What is lost with this device alone: access, store, or "" for nothing known.
+	OnlyDevice string `json:"only_device,omitempty"`
+	// The server refused the first record this device last asked for.
+	NetworkStartRefused bool `json:"network_start_refused,omitempty"`
+	// Where this device stands with the network's log (sidecar.SidecarWaiting): no_first_device, waiting, admitted or
+	// revoked, and "" while that isn't known; who can let it in; and whether a recovery code is its way in.
+	WaitState    string `json:"wait_state,omitempty"`
+	WaitBy       string `json:"wait_by,omitempty"`
+	WaitRecovers bool   `json:"wait_recovers,omitempty"`
+	// It is set up and can't tell yet where it stands.
+	LogUnread bool `json:"log_unread,omitempty"`
 }
 
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
@@ -401,7 +423,9 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			// one whose Sidecar has not looked since the keys came back says nothing of them
 			LostPassOpens: status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
 			KeptDevices:   network.Sidecar.DaemonKeptDevices(),
+			TakeBackState: network.Sidecar.DaemonTakeBackState(),
 		}
+		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
 		}

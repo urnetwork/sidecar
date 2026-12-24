@@ -214,7 +214,7 @@ func TestDaemonCloudSignInIsThePersonsAlone(t *testing.T) {
 		}
 	}
 	refuse("unconfirmed", person, cloud.params(), false, "-32001")
-	refuse("an mcp session", cloud.daemon.Dial(sidecar.DaemonModeMcp, ""), cloud.params(), true, "-32001")
+	refuse("a hook's session", cloud.daemon.Dial(sidecar.DaemonModeHook, ""), cloud.params(), true, "-32001")
 	refuse("an agent's session", cloud.daemon.Dial(sidecar.DaemonModeControl, "claude"), cloud.params(), true, sidecar.ErrDaemonCloudSignInPersonOnly.Error())
 	cloud.underHarness.Store(true)
 	refuse("a harness's process", person, cloud.params(), true, sidecar.ErrDaemonCloudSignInPersonOnly.Error())
