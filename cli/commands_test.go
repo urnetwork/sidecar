@@ -75,11 +75,14 @@ func startTestUrDaemon(t *testing.T, directory string, register func(daemon *sid
 func startTestUrDaemonWith(t *testing.T, directory string, processes sidecar.ProcessTable, register func(daemon *sidecar.Daemon)) *testUrDaemon {
 	t.Helper()
 	socketPath := filepath.Join(directory, "s")
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Ingest.Processes = sidecartest.ProcessesFrom(os.Getpid())
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance:       "test",
 		StateDirectory: directory,
 		SocketPath:     socketPath,
-		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Local:          settings.LocalSettings,
+		Ingest:         settings.Ingest,
 		Version:        sidecar.Version,
 		Processes:      processes,
 		// a handler that keeps its params fails in every test here

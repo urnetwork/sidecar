@@ -200,6 +200,9 @@ func writeGatewayAuthRefusal(writer http.ResponseWriter, request *http.Request, 
 	writer.Write(encoded)
 }
 
+// A harness run's process asked for a token that would not be its own run's.
+var ErrGatewayTokenNotOwn = errors.New("an agent's shell gets a gateway token for its own run alone: ask the person to run this in their own terminal")
+
 // gateway.token's params.
 type GatewayTokenParams struct {
 	Harness string `json:"harness"`
@@ -224,6 +227,12 @@ type GatewayTokenReply struct {
 // never goes to a port the daemon does not hold; a run handle where the caller's ancestry, which the daemon reads from
 // its socket's peer, names the grant's harness process, unbound otherwise (gateway_bind.go).
 func (self *GatewayServer) MintToken(ctx context.Context, hello *DaemonHello, params *GatewayTokenParams) (*GatewayTokenReply, error) {
+	return self.mintToken(ctx, hello, params, false)
+}
+
+// MintToken for a caller that is a harness run's process, where ownRun: its token is a handle of its own run, whatever
+// it says of a terminal, and there is none where no run is found to bind.
+func (self *GatewayServer) mintToken(ctx context.Context, hello *DaemonHello, params *GatewayTokenParams, ownRun bool) (*GatewayTokenReply, error) {
 	if status := self.Status(); !status.Serving {
 		return nil, fmt.Errorf("%w: %s", ErrGatewayNotServing, status.Reason)
 	}
@@ -239,8 +248,11 @@ func (self *GatewayServer) MintToken(ctx context.Context, hello *DaemonHello, pa
 		return nil, err
 	}
 	var handle *GatewayRunHandle
-	if !params.Interactive && hello != nil {
+	if (!params.Interactive || ownRun) && hello != nil {
 		handle = self.harnessHandle(ctx, network, grant.Harness, int(hello.PeerPid))
+	}
+	if ownRun && handle == nil {
+		return nil, ErrGatewayTokenNotOwn
 	}
 	token, record, err := store.Mint(ctx, grant.GrantId, handle)
 	if err != nil {

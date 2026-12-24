@@ -68,6 +68,8 @@ func newTestDaemonMailStoreWorld(t *testing.T) *testDaemonMailStoreWorld {
 	t.Helper()
 	world := newPresenceActTestWorld(t)
 	world.addAppKey(t, bridge.SignedType_SIGNED_INDEXER_SET)
+	// the setup's own judge of callers is the one under test
+	withoutTestDaemonRules(t)
 	setup := &testDaemonMailStoreSetup{sidecar: world.sidecar, owner: true, receiver: NewId()}
 	for _, method := range (&daemonMailStore{
 		daemon:       world.daemon,
