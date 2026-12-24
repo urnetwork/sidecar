@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -214,6 +215,32 @@ func TestEvsQueueOfALeftDeviceWaitsForAMountNotOpened(t *testing.T) {
 		if err := unopened.carryGit(t.Context(), evsTestId("the island's repo"), []*evsQueueRecord{{RepoId: repoId}}); !errors.Is(err, want) {
 			t.Errorf("the pushes of %s: %v, want %v", repoId, err, want)
 		}
+	}
+}
+
+// A replay whose pack git could not finish leaves nothing of it, so a full disk is not filled again at every try. The
+// mount's folder has a name that a file pattern would read as its own.
+func TestEvsReplayLeavesNoHalfWrittenPack(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	mount := publisher.mount.repo
+	bareDir := filepath.Join(t.TempDir(), "work [old]", "repo.git")
+	if err := os.MkdirAll(filepath.Dir(bareDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	evsTestGit(t, filepath.Dir(bareDir), "init", "-q", "--bare", bareDir)
+	mount.BareDir = bareDir
+	store, err := newEvsLocalReplayStore(t.Context(), mount, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	// a pack of one object that ends before it
+	if err := store.indexPack(t.Context(), bytes.NewReader([]byte("PACK\x00\x00\x00\x02\x00\x00\x00\x01"))); !errors.Is(err, ErrEvsGitFailed) {
+		t.Fatalf("a pack cut short: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(bareDir, "objects", "pack"))
+	if err != nil || len(entries) != 0 {
+		t.Errorf("git's pack folder holds %v, %v", entries, err)
 	}
 }
 
