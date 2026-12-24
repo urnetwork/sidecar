@@ -173,11 +173,16 @@ func (self *testMemberVaultWorld) during(what string, act func() error) {
 func (self *testMemberVaultWorld) vaults(running *sidecar.Sidecar) map[sidecar.Id][]sidecar.Id {
 	self.t.Helper()
 	vaults := map[sidecar.Id][]sidecar.Id{}
-	config := running.MemberReplica().Config()
-	if config == nil {
+	// a device of ur daemon opens no replica
+	follower := running.ConfigFollower()
+	if follower == nil {
 		return vaults
 	}
-	acl, err := config.State().Acl()
+	state := follower.VerifiedState()
+	if state == nil {
+		return vaults
+	}
+	acl, err := state.Acl()
 	if err != nil {
 		self.t.Fatal(err)
 	}
