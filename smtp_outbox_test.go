@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // The outbox on prover hosts (SMTP-M9-09), on testSenderWorld's MX world with one member mailbox the hosts share:
 // FS-123's phone half, a phone's entry picked by the rendezvous hash for a host under the cap, left as deferred, and
