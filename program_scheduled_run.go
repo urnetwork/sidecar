@@ -48,6 +48,8 @@ type ProgramScheduler struct {
 	RunnerId   Id
 	// Recheck the active device, host leg and Community reach on each wake.
 	Eligible func(context.Context, Id) error
+	// Whether a device was removed from the network. Nil says it of none.
+	removed func(Id) bool
 	// Read the committed decision and return the exact canonical kind 29 bytes.
 	Decision func(context.Context, Id) ([]byte, error)
 	// Run through the terminal outcome, once: its error is what it failed with.
@@ -291,7 +293,7 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	if expected != head.entryId {
 		return nil, nil, ErrProgramStandingHistoryUnproved
 	}
-	outcome, err := view.history.permitted(recordIdOf(body.GetProgramId()), now, settings.ScheduleRunDayMaxCount, self.interrupted)
+	outcome, err := view.history.permitted(recordIdOf(body.GetProgramId()), now, settings.ScheduleRunDayMaxCount, self.over)
 	if err != nil {
 		return nil, nil, err
 	}

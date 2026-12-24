@@ -80,6 +80,14 @@ func (self *ProgramScheduler) interrupted(claim *programScheduleVersion) bool {
 	return bytes.Equal(claim.body.GetRunnerSidecarId(), self.RunnerId[:]) && !self.Standing.runs.has(recordIdOf(claim.body.GetLastRunId()))
 }
 
+// Whether a claim keeps its program busy no more, though no outcome was recorded:
+// its run ended with its process here, or its device was removed from the
+// network and can record nothing any more. A device that is only offline may
+// still run it.
+func (self *ProgramScheduler) over(claim *programScheduleVersion) bool {
+	return self.interrupted(claim) || self.removed != nil && self.removed(recordIdOf(claim.body.GetRunnerSidecarId()))
+}
+
 // Records the outcome of the schedule's last run where it ended without one,
 // before the next occurrence is looked at: how it ended, where this process
 // saw that and couldn't record it. The due time stays the claim's, so
