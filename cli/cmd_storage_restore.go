@@ -14,7 +14,7 @@
 //
 // The words are read from the terminal alone, with echo off, never argv, the environment or stdin.
 
-package main
+package cli
 
 import (
 	"context"

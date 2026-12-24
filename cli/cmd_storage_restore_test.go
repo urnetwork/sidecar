@@ -4,7 +4,7 @@
 // from where the restore stands, and every refusal says what to do. The daemon's own handlers run on a real store in
 // storageengines/restore_alone_daemon_test.go.
 
-package main
+package cli
 
 import (
 	"bytes"
