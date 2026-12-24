@@ -68,6 +68,9 @@ type harnessKept struct{}
 
 func (self *harnessKept) close() {}
 
+// See close.
+func (self *harnessKept) wake(harness *Harness) {}
+
 // The session that leaves a folder.
 type harnessFolderSession struct {
 	RunId   Id

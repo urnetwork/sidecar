@@ -100,13 +100,7 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 
 // The run is idle. A failure leaves the original workspace in place for recovery, including when a
 // repository has independent branches or stashes that a snapshot of the checked-out files cannot carry.
-func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) (err error) {
-	defer func() {
-		if err != nil && outcome == harnessRunEnds {
-			// the device tries again by itself (harness_kept.go)
-			self.harness.kept.wake(self.harness)
-		}
-	}()
+func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) error {
 	if self.profile == HarnessProfileLocal && (outcome == harnessRunCut || self.harness.threads == nil) {
 		// there is nowhere to save it, so its own files say whether it is saved already
 		if self.harness.workspaceUnsaved(context.Background(), self.workspace.HostPath(), self.workspace.lock.madeSeconds()) {
