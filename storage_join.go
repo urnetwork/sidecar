@@ -21,7 +21,8 @@
 //	          Storage.Device.ListenersListInterval while it runs. An entry marked island is never taken for the store,
 //	          and with no entry marked network live, or none whose log verified, the join shows the store indexer
 //	          offline. An entry listed as serving whose holder did not answer, as one whose listener comes up again, is
-//	          listed and read again from Storage.HolderRetryInterval on, doubling to HolderRetryMaxInterval
+//	          listed and read again from Storage.Device.ListenRetryInterval on, doubling to Storage.HolderRetryInterval,
+//	          the rhythm at which that holder tries to listen
 //	read      each live entry marked network is dialed under its own store_genesis (DialStoreHolder) and its log read
 //	          on the pre-admission route, GET /network/config/projection, at most Storage.Device.JoinReadPageCount
 //	          pages in Storage.Device.JoinReadTimeout: the Signed Genesis must hash to the entry's store_genesis and
@@ -291,6 +292,8 @@ type storageJoin struct {
 	listIdentities      storageJoinListCache
 	networkListener     *StorageListener
 	stopNetworkListener func() bool
+	// the last wait for a listed store that did not answer, 0 where each did (storageListenRetry); under passLock
+	answerRetry time.Duration
 	// the last wait before another try to listen, 0 while it listens, and why the last try failed, "" for none
 	listenRetry  time.Duration
 	listenReason string
@@ -970,12 +973,17 @@ func (self *Sidecar) storageJoinServe(ctx context.Context, settings *SidecarStor
 
 // The wait before the next try to listen (ListenRetryInterval). Under passLock.
 func (self *storageJoin) nextListenRetry(settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) time.Duration {
+	self.listenRetry = storageListenRetry(self.listenRetry, settings, device)
+	return self.listenRetry
+}
+
+// The wait after one of last, 0 for none yet: ListenRetryInterval, doubling to HolderRetryInterval.
+func storageListenRetry(last time.Duration, settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) time.Duration {
 	most := settings.HolderRetryInterval
 	if most <= 0 {
 		most = DefaultSidecarStorageSettings().HolderRetryInterval
 	}
-	self.listenRetry = min(max(2*self.listenRetry, device.ListenRetryInterval), most)
-	return self.listenRetry
+	return min(max(2*last, device.ListenRetryInterval), most)
 }
 
 // Advertises the open network store under the Genesis its sequencer verified. Closed stores and islands
@@ -1287,7 +1295,7 @@ func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*Storage
 	join := self.storageJoin()
 	// what the person decided while the reads ran stands over what they saw
 	join.stateLock.Lock()
-	waiting := false
+	waiting, unanswered := false, false
 	var chosen *StorageJoinCandidate
 	holderIds := slices.SortedFunc(func(yield func(Id) bool) {
 		for holderId := range kept {
@@ -1304,9 +1312,10 @@ func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*Storage
 		} else if !candidate.Confirmed && join.confirmed[genesisSha256] {
 			candidate.Confirmed = true
 		}
-		if candidate.MovedTo != nil || candidate.unanswered && !candidate.Declined {
+		if candidate.MovedTo != nil {
 			waiting = true
 		}
+		unanswered = unanswered || candidate.unanswered && !candidate.Declined
 		if !candidate.Verified || candidate.Declined {
 			continue
 		}
@@ -1332,12 +1341,19 @@ func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*Storage
 		join.resetRetry()
 		return device.ListenersListInterval
 	}
+	wait := device.ListenersListInterval
 	if chosen != nil || waiting {
-		// a pending switch, an admission, a handoff, or a holder that did not answer is checked again soon
-		return join.nextRetry(settings, device.ListenersListInterval)
+		// a pending switch, an admission, or a handoff is checked again soon
+		wait = join.nextRetry(settings, device.ListenersListInterval)
+	} else {
+		join.resetRetry()
 	}
-	join.resetRetry()
-	return device.ListenersListInterval
+	if !unanswered {
+		join.answerRetry = 0
+		return wait
+	}
+	join.answerRetry = storageListenRetry(join.answerRetry, settings, device)
+	return min(wait, join.answerRetry)
 }
 
 // This device's own store's Genesis hash and verified state, its island's while it holds one; nil for none, or for a

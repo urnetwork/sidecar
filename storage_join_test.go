@@ -2106,8 +2106,8 @@ func TestStorageJoinMismatchDeclines(t *testing.T) {
 	}
 }
 
-// A store listed as serving whose holder does not answer, its listener coming up again, is asked again at the holder's
-// retry interval and is found then; one whose log refuses this device is asked at the list's own interval.
+// A store listed as serving whose holder does not answer, its listener coming up again, is asked again in the rhythm in
+// which the holder tries to listen and is found then; one whose log refuses this device is asked at the list's own interval.
 func TestStorageJoinAsksAStoreThatDidNotAnswerAgainSoon(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
 	joiner := world.net.device("joining phone", world.net.ownerMemberId)
@@ -2115,13 +2115,13 @@ func TestStorageJoinAsksAStoreThatDidNotAnswerAgainSoon(t *testing.T) {
 	world.store.publish(world.net)
 	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
 	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
-	settings, bounds := device.sidecar.storageJoinSettings()
+	_, bounds := device.sidecar.storageJoinSettings()
 	asked := func() time.Duration {
 		device.sidecar.storageJoin().signal(true)
 		return device.sidecar.storageJoinPass(t.Context())
 	}
 
-	for _, want := range []time.Duration{settings.HolderRetryInterval, 2 * settings.HolderRetryInterval} {
+	for _, want := range []time.Duration{bounds.ListenRetryInterval, 2 * bounds.ListenRetryInterval} {
 		if wait := asked(); wait != want {
 			t.Fatalf("a store that did not answer is asked again in %v, not %v", wait, want)
 		}
