@@ -177,6 +177,28 @@ func TestMigrateTakesFormat2HistoryIntoAHeldStoreWithFormat2Off(t *testing.T) {
 	}
 }
 
+// A mover that comes back days later with nothing of its first try sends every segment again as its source has it, and evs
+// answers what it holds as it answers a new one, though past the age at which a writer seals anew: in the arriving repo
+// alone, which orphan GC leaves be, and never in one at rest.
+func TestMigrateTakesASegmentAgainDaysLater(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	segment := testSegment(fixture.check.repoId, 4096, 73)
+	segmentId := sha256.Sum256(segment)
+	path := "/segments/" + hex.EncodeToString(segmentId[:]) + "?push=" + sidecar.EvsKeyId(testId("a push of the source's"))
+	upload := func() *httptest.ResponseRecorder {
+		return fixture.requestOn(fixture.engine, http.MethodPut, path, fixture.token(fixture.adminId, "admin"), segment)
+	}
+	fixture.arriving()
+	for range 2 {
+		if uploaded := upload(); uploaded.Code != http.StatusOK {
+			t.Fatalf("the mover's upload: %d %s", uploaded.Code, refusalOf(t, uploaded).GetCode())
+		}
+		fixture.clock.Advance(25 * time.Hour)
+	}
+	fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
+	requireRefusal(t, upload(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
+}
+
 // The take row keeps the quota gate (owner decision 816): at the storage limit a migration's push that adds payload is
 // refused as the push route refuses it, refusing nothing, while a recovery's re-seed of the same statement passes at
 // the limit (QD-084).

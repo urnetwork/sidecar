@@ -15028,6 +15028,8 @@ receipt   a segment PUT (?push=P) that stores the segment (If-None-Match, its id
 existing  if the segment exists (412), evs HEADs it (one HDD operation, only on re-uploads) and answers a receipt
           with its LastModified as upload_ms, or 409 SEGMENT_STALE when that is over 23 h old: the client re-seals
           the chain under a new key and nonce, so a new segment id
+          In a repo that is arriving a receipt of any age stands: a migration's mover sends each segment as its source
+          has it, and orphan GC passes over a repo that is neither active nor deleted
 push      the push request (step 3) and each part carry one receipt per new segment, unsigned and outside the
           statement; check h: each receipt's mac is valid, for this repo, its uploader is the push's signer, and
           upload_ms is under 24 h old by evs's clock; parts are checked at part time, and their records keep their
