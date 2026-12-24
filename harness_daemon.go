@@ -103,6 +103,9 @@ type HarnessAgentParams struct {
 	// only narrows what the agent may spend (harness_run_budget.go). An open agent keeps its own: one named with
 	// another is refused, its budget raised only by kind 21.
 	RunBudgetUsd string `json:"run_budget_usd,omitempty"`
+	// The outside git repositories the person chooses for a new session, by name (harness_git_host.go). From the person
+	// alone, as the mentor is.
+	GitRepositories []string `json:"git_repositories,omitempty"`
 }
 
 // harness.agent's reply.
@@ -527,7 +530,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
-				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" {
+				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" || 0 < len(params.GitRepositories) {
 					if !person(ctx, call) {
 						return nil, ErrHarnessPersonOnly
 					}
@@ -566,7 +569,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					}
 				}
 				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
+					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback,
+					GitHostRepositories: params.GitRepositories})
 				if err != nil {
 					return nil, err
 				}

@@ -703,6 +703,13 @@ func (self *SidecarInstance) ConfirmNewDevice() error {
 	if err := self.backend.SyncDirectory(unlockWrapPath); err != nil {
 		return err
 	}
+	if document := self.currentDocument(); document != nil {
+		// the folders its agents left name the old id, and what isn't saved in them is still the person's
+		former := workspaceOwnerName(document.InstanceId, Id{})
+		if err := self.nameWorkspacesWithLock(former, func(document *sidecarWorkspacesDocument) *[]string { return &document.Former }); err != nil {
+			return err
+		}
+	}
 	instanceId := NewId()
 	err := self.editDocumentWithLock(func(document *sidecarStateDocument) error {
 		document.InstanceId = instanceId

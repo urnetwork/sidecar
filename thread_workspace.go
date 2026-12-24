@@ -91,7 +91,14 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 
 // The run is idle. A failure leaves the original workspace in place for recovery, including when a
 // repository has independent branches or stashes that a snapshot of the checked-out files cannot carry.
-func (self *harnessAgent) closeThreadWorkspace() error {
+func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) error {
+	if outcome == harnessRunCut && self.profile == HarnessProfileLocal {
+		// there is no network to save it in, so its own files say whether it is saved already
+		if self.harness.workspaceUnsaved(context.Background(), self.workspace.HostPath()) {
+			return self.workspace.keep()
+		}
+		return self.workspace.Remove()
+	}
 	if self.harness.threads == nil || self.profile != HarnessProfileLocal {
 		return self.workspace.Remove()
 	}
@@ -111,7 +118,7 @@ func (self *harnessAgent) closeThreadWorkspace() error {
 		}
 	}
 	if held != nil {
-		return errors.Join(fmt.Errorf("work retained locally: %w", held), self.workspace.closeWorkspace(false))
+		return errors.Join(fmt.Errorf("work retained locally: %w", held), self.workspace.keep())
 	}
 	return self.workspace.Remove()
 }
@@ -179,6 +186,9 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 	}
 	if !save {
 		return nil
+	}
+	if gitHostRemote(repo.Remote()) {
+		return ErrGitHostUnpushed
 	}
 	remote, err := ParseGitRemoteUrl(repo.Remote())
 	if err != nil {
