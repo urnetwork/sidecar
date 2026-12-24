@@ -46,10 +46,13 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 			continue
 		}
 		switch {
-		case held.started && held.extra != nil && held.extra.session != nil:
-			self.endWithLock(ctx, row, held, attachedPolicyEnding(cause))
+		case held.started && held.extra != nil && held.extra.session == nil:
+			// its session is still opening, so it is refused below as one that waits
+			self.release(row, held.opening.Message.Thread)
 		case held.started:
-			failed = errors.Join(failed, self.endRefused(ctx, vault, row, held, cause))
+			// A run already started keeps its turn in the harness. Its asker waits on
+			// nothing, and no later turn, begun under another policy, answers for it.
+			self.endWithLock(context.WithoutCancel(ctx), row, held, attachedPolicyEnding(cause))
 			if held.extra == nil && row.codex != nil && row.session.Path == "app-server" {
 				row.codex.leaving = true
 			}
@@ -81,32 +84,6 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 		failed = errors.Join(failed, self.refuse(ctx, vault, row, card, cause))
 	}
 	return failed
-}
-
-// A run already started keeps its turn in the harness. End its thread, where a
-// policy is the cause, and forget it here, so that its asker waits on nothing
-// and no later turn, begun under another policy, can answer for it.
-func (self *AttachedHarnessHost) endRefused(ctx context.Context, vault *attachedVault, row *attachedHostSession, held *attachedReservation, cause error) error {
-	var failed error
-	if refusal, blocked := errors.AsType[*AttachedModelRefusal](cause); blocked {
-		failed = held.end(ctx, vault, refusal.Error())
-	}
-	self.release(row, held.opening.Message.Thread)
-	return failed
-}
-
-// Ends the thread of a run its session worked on, with no result and the
-// reason it stopped. The thread is this device's own answer, so it is written
-// even as the hook that brought the end gives up.
-func (self *attachedReservation) end(ctx context.Context, vault *attachedVault, reason string) error {
-	ctx = context.WithoutCancel(ctx)
-	card, _, err := self.latest(ctx, vault)
-	if err != nil || card.finished() || !card.started {
-		return err
-	}
-	text := ""
-	_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: reason}, AgentMessageId{})
-	return err
 }
 
 // A run that its session left behind, kept until its thread says how it ended.

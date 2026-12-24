@@ -331,6 +331,82 @@ func TestAttachedStartUndelivered(t *testing.T) {
 	}
 }
 
+// A device's repo whose store took one more write and then answers nothing, the
+// answer to that write among it.
+type testAttachedLostAnswerRepo struct {
+	AgentsRepoAccess
+	landed func()
+	away   func() bool
+}
+
+func (self *testAttachedLostAnswerRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
+	if self.away() {
+		return nil, errTestAttachedOffline
+	}
+	result, err := self.AgentsRepoAccess.WritePaths(ctx, args)
+	if err == nil {
+		self.landed()
+	}
+	if self.away() {
+		return nil, errTestAttachedOffline
+	}
+	return result, err
+}
+
+func (self *testAttachedLostAnswerRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if self.away() {
+		return nil, errTestAttachedOffline
+	}
+	return self.AgentsRepoAccess.History(ctx, args)
+}
+
+// A task whose start landed and which was not handed over ends in words however
+// that came about: the answer to the start was lost with the network, the
+// session's claim or its binding was lost as it was written. The asking device
+// reads that it started, so nothing else could tell it.
+func TestAttachedStartLandedUndelivered(t *testing.T) {
+	for _, lost := range []string{"answer", "claim", "binding"} {
+		d := newTestAttachedDispatch(t)
+		away, landed := false, false
+		repo := d.local.agents.args.Repo
+		d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+			return &testAttachedLostAnswerRepo{AgentsRepoAccess: repo(repoId), away: func() bool { return away }, landed: func() {
+				if landed {
+					return
+				}
+				landed = true
+				switch lost {
+				case "answer":
+					away = true
+				case "claim":
+					d.local.vaultId = testConfigId("lost")
+				case "binding":
+					d.allowed = false
+				}
+			}}
+		}
+		if task, err := d.host.Next(t.Context(), d.relay, "session", "hook", true); task != nil || err == nil {
+			t.Fatalf("%s: a task whose start failed was handed over: %+v, %v", lost, task, err)
+		}
+		if card := d.card(t); !landed || !card.started || card.finished() != (lost == "binding") {
+			t.Fatalf("%s: with its start landed %t the run reads %+v", lost, landed, card)
+		}
+		away = false
+		// the host's next pass
+		d.host.Next(t.Context(), d.relay, "session", "hook", false)
+		d.host.pollNewSessions(t.Context(), d.session)
+		if card := d.card(t); card.State != "stopped" || card.Stopped != "failed" || card.Result != "" {
+			t.Fatalf("%s: the undelivered run reads %+v", lost, card)
+		}
+		if waiting, err := d.local.agents.outboxList(); err != nil || len(waiting) != 0 || len(d.session.tasks) != 0 || len(d.host.ended) != 0 {
+			t.Fatalf("%s: %d messages wait, %v, and %d runs are held", lost, len(waiting), err, len(d.session.tasks)+len(d.host.ended))
+		}
+		if len(d.origins) != 1 {
+			t.Fatalf("%s: the task was taken %d times", lost, len(d.origins))
+		}
+	}
+}
+
 // The result of a turn whose thread can't be read or written as it ends is kept
 // and told once it can be, or by the session's end. The turns after it answer for
 // nothing. A result longer than a message holds is cut to fit.
