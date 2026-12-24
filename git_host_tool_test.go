@@ -154,6 +154,20 @@ func TestGitToolOutsideHost(t *testing.T) {
 	}
 }
 
+// A person who puts the repository on their list themselves, instead of saying yes, withdraws the request: the call that
+// waits goes on by the list, and nothing of theirs was answered for them.
+func TestGitToolOutsideHostAddedInstead(t *testing.T) {
+	world, person, _ := newTestGitHostTool(t)
+	person.says = func(SidecarActionKind, string) bool {
+		access := person.world.authority.access
+		access.Repositories = append(access.Repositories, &GitHostRepository{Address: GitHostAddress{User: "git", Host: "code.example", Path: "acme/private.git"}, KeyId: access.Repositories[0].KeyId})
+		return false
+	}
+	if text, details := world.git("clone", "git@code.example:acme/private.git"); details.ExitCode != 0 || len(person.cards) != 1 {
+		t.Fatalf("%s\n%q", text, person.cards)
+	}
+}
+
 // An agent that a repository misled can't get to another: each way it writes the address asks the person, their no
 // opens nothing, and the host is never dialed for it. Their yes is for that repository alone.
 func TestGitToolOutsideHostOtherRepository(t *testing.T) {

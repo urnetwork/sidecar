@@ -368,7 +368,8 @@ func (self *GitHostSetup) RemoveNamedHost(ctx context.Context, confirmed bool, t
 
 // Puts a repository on the person's list by the address they typed, or gives one that is there another key. A zero
 // keyId keeps its key, else takes the one its host's other repositories use, else the only one. A host nobody confirmed
-// is refused, so nothing stands on the list that couldn't be opened.
+// is refused, so nothing stands on the list that couldn't be opened. It is the person's own act, no answer to a request:
+// what waits on this device for the same repository is withdrawn, and goes on by the list.
 func (self *GitHostSetup) AllowAddress(ctx context.Context, confirmed bool, text string, keyId Id) error {
 	if !confirmed {
 		return ErrGitHostUnconfirmed
@@ -393,5 +394,11 @@ func (self *GitHostSetup) AllowAddress(ctx context.Context, confirmed bool, text
 			return err
 		}
 	}
-	return self.SetRepository(ctx, confirmed, address, keyId, held != nil && held.CloudComputers)
+	if err := self.SetRepository(ctx, confirmed, address, keyId, held != nil && held.CloudComputers); err != nil {
+		return err
+	}
+	if self.added != nil {
+		self.added(ctx, address.Name())
+	}
+	return nil
 }

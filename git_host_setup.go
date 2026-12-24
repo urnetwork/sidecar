@@ -110,6 +110,8 @@ type gitHostSetupArgs struct {
 	Network gitRepositoryNetwork
 	// The name and email a page fills in for a person who set none, nil where there is nothing to offer; nil offers none.
 	Suggest func(ctx context.Context) *GitPerson
+	// Hears that the person put the repository of that name on their list themselves; nil for nobody.
+	Added func(ctx context.Context, name string)
 	// Nil reads crypto/rand.
 	Random io.Reader
 }
@@ -130,6 +132,7 @@ type GitHostSetup struct {
 	names      func() map[Id]string
 	network    gitRepositoryNetwork
 	suggest    func(ctx context.Context) *GitPerson
+	added      func(ctx context.Context, name string)
 	random     io.Reader
 
 	// one new repository at a time on this device
@@ -152,7 +155,7 @@ func newGitHostSetup(args *gitHostSetupArgs) (*GitHostSetup, error) {
 	}
 	setup := &GitHostSetup{
 		sealer: gitHostKeySealer(args.Sealer), repos: args.Repos, settings: args.Settings, hosts: args.Hosts, allowed: args.Allowed, dial: args.Dial, dialOwn: args.DialOwn, ownAllowed: args.OwnAllowed,
-		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, names: args.Names, network: args.Network, suggest: args.Suggest, random: args.Random, opened: map[*gitHostKeyOpened]bool{},
+		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, names: args.Names, network: args.Network, suggest: args.Suggest, added: args.Added, random: args.Random, opened: map[*gitHostKeyOpened]bool{},
 	}
 	if setup.settings == nil {
 		setup.settings = DefaultGitHostSettings()

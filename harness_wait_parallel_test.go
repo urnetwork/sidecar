@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -294,6 +295,56 @@ func TestHarnessParallelParkedApproval(t *testing.T) {
 	log.until(t, HarnessEventAgentSettled)
 	if presentations, reserves := approval.gate.counts(); presentations != 2 || reserves != 1 || approval.effect.count() != 1 || len(world.router.made()) != 3 {
 		t.Fatalf("%d presentations %d reserves %d effects", presentations, reserves, approval.effect.count())
+	}
+}
+
+// A request to use an outside repository that was withdrawn has the waiting call made again: it runs where the person put
+// the repository on their list themselves, and is refused where they didn't.
+func TestHarnessParkedRepositoryUseWithdrawn(t *testing.T) {
+	for _, listed := range []bool{true, false} {
+		approval := newHarnessApprovalWorld(t, nil)
+		stored, err := NewGitRepositoryUseAction(&GitRepositoryUse{Repository: "code.example/acme/app", Reason: GitHostAskFirst})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := &HarnessAuthorizeRequest{Kind: SidecarActionGitRepositoryUse, Action: stored, PolicyRisk: SidecarRiskHigh, AgentAskedRisk: SidecarRiskHigh, Uses: 1, Effect: approval.effect}
+		added := atomic.Bool{}
+		spec := harnessTestSpec(&harnessTestTool{name: "held", tier: HarnessToolTierWrite,
+			execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+				call, _ := HarnessCallFromContext(ctx)
+				if !added.Load() {
+					if _, err := call.Run().Authorize(ctx, request); err != nil {
+						return nil, err
+					}
+				}
+				return &HarnessToolResult{Text: "cloned"}, nil
+			}}, false, HarnessProfileLocal)
+		world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{spec.Name: spec}, &HarnessArgs{Gate: approval.gate, Approvals: approval.approvals})
+		approval.gate.runs = world.runs
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		world.router.script(harnessToolsCall([3]string{"clone", spec.Name, "{}"}), harnessTextCall("waiting"), harnessTextCall("complete"))
+		harnessPromptIdle(t, agent, "clone it")
+		started := log.until(t, HarnessEventCallParked)
+		view := started[len(started)-1].ParkedCall()
+		log.until(t, HarnessEventAgentSettled)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		added.Store(listed)
+		approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusCancelled)
+		ended := log.until(t, HarnessEventCallResumed)
+		want := HarnessParkedRefused
+		if listed {
+			want = HarnessParkedRan
+		}
+		if event := ended[len(ended)-1].ParkedCall(); event == nil || event.Outcome != want {
+			t.Errorf("listed %v: %+v", listed, event)
+		}
+		log.until(t, HarnessEventAgentSettled)
+		if _, reserves := approval.gate.counts(); reserves != 0 || approval.effect.count() != 0 {
+			t.Errorf("listed %v: an approval nobody gave was used", listed)
+		}
 	}
 }
 

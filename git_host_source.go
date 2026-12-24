@@ -16,6 +16,7 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"errors"
 	"runtime"
 )
 
@@ -57,6 +58,7 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 		Names:   sidecar.deviceNames,
 		Network: &gitRepositorySidecarNetwork{sidecar: sidecar},
 		Suggest: sidecar.suggestedGitPerson,
+		Added:   sidecar.withdrawRepositoryUses,
 		Poke: func() {
 			if keeper, err := sidecar.DeviceSealKeeper(); err == nil {
 				keeper.Poke()
@@ -75,6 +77,46 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 		sidecar.registerEffectLookup(SidecarActionGitRepositoryUse, gitRepositoryUseLookup(setup.Access), true),
 		sidecar.registerEffectLookup(SidecarActionGitPush, gitHostPushLookup(setup.openApproved), true))
 	return setup, nil
+}
+
+// Withdraws this device's own requests to put a repository on the person's list, once they did so themselves: an agent
+// that waits for the answer looks at the list again (gitHostCall.permit). A computer's unlock approves nothing that
+// lasts, so for a person who has only a computer this is the way to say yes (§57.4). What can't be withdrawn waits on.
+func (self *Sidecar) withdrawRepositoryUses(ctx context.Context, name string) {
+	approver, err := self.ApprovalApprover()
+	if err == nil {
+		err = approver.cancelRepositoryUses(ctx, name)
+	}
+	if err != nil && ctx.Err() == nil {
+		// a repository's name may be in the error, so it is not said (I-13)
+		self.log.Warningf("[git]a request for a repository that was added since was not withdrawn")
+	}
+}
+
+// Cancels each waiting request of this device's to put the repository of that name on the list, by the person's
+// confirmed act.
+func (self *ApprovalApprover) cancelRepositoryUses(ctx context.Context, name string) error {
+	_, identity, _, err := self.standing()
+	if err != nil {
+		return err
+	}
+	pending, err := self.log.Pending(ctx)
+	if err != nil {
+		return err
+	}
+	errs := []error{}
+	for _, waiting := range pending {
+		if waiting.Request == nil || recordIdOf(waiting.Request.Request.GetRequesterSidecarId()) != identity.SidecarId ||
+			SidecarActionKind(waiting.Request.Action.Action.GetKind()) != SidecarActionGitRepositoryUse {
+			continue
+		}
+		use, err := parseGitRepositoryUse(waiting.Request.Action.Action.GetDeviceAction())
+		if err != nil || use.Repository != name || use.Reason != GitHostAskFirst {
+			continue
+		}
+		errs = append(errs, self.Cancel(ctx, waiting.Request.ApprovalId(), SidecarActConfirmed))
+	}
+	return errors.Join(errs...)
 }
 
 // This Sidecar's setup, or an error wrapping ErrComputeComponentUnavailable that says why there is none.

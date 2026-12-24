@@ -13,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A push as a card shows it, with everything a card can name.
@@ -60,6 +63,59 @@ func testGitHostActions(t *testing.T) map[string]*StoredCanonicalAction {
 		keep(name, stored, err)
 	}
 	return actions
+}
+
+// Where this device takes no yes, the page of a repository that isn't on the list says that the person can add it, and
+// that of no other request does: no setting answers one of those.
+func TestApprovalPageInstead(t *testing.T) {
+	for name, action := range testGitHostActions(t) {
+		page := RenderApprovalRequest(&StoredApprovalRequest{Request: &protocol.ApprovalRequest{Uses: 1}, Action: action}).Page()
+		if name != "git_repository_use_first" {
+			if page.Instead != nil {
+				t.Errorf("%s: %+v", name, page.Instead)
+			}
+			continue
+		}
+		if page.Instead == nil || page.Instead.Id != ApprovalNoteInsteadGitList || !strings.Contains(page.Instead.Text, "add the repository yourself in Settings") {
+			t.Errorf("%s: %+v", name, page.Instead)
+		}
+	}
+}
+
+// Adding a repository by hand withdraws this device's own requests for it, and leaves every other one: another
+// repository's, one that asks for a session alone, a push, and another device's.
+func TestWithdrawRepositoryUses(t *testing.T) {
+	world := newTestApproverWorld(t)
+	own := world.sidecar.currentIdentity().SidecarId
+	put := func(requester Id, use *GitRepositoryUse) *StoredApprovalRequest {
+		action, err := NewGitRepositoryUseAction(use)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return world.put(requester, action, "")
+	}
+	const name = "code.example/acme/app"
+	waits := put(own, &GitRepositoryUse{Repository: name, Reason: GitHostAskFirst})
+	readMore := put(own, &GitRepositoryUse{Repository: name, Reason: GitHostAskFirst, AlsoRead: []string{"code.example/acme/private"}})
+	put(own, &GitRepositoryUse{Repository: "code.example/acme/private", Reason: GitHostAskFirst})
+	put(own, &GitRepositoryUse{Repository: name, Reason: GitHostAskAgain})
+	put(world.requesterId, &GitRepositoryUse{Repository: name, Reason: GitHostAskFirst})
+	world.put(own, testGitHostActions(t)["git_push_adds"], "")
+	if err := world.approver.cancelRepositoryUses(t.Context(), name); err != nil {
+		t.Fatal(err)
+	}
+	cancelled := []Id{}
+	for _, stored := range world.log.cancels {
+		signed := &bridge.Signed{}
+		body := &protocol.ApprovalCancel{}
+		if err := errors.Join(proto.Unmarshal(stored, signed), proto.Unmarshal(signed.GetBody(), body)); err != nil {
+			t.Fatal(err)
+		}
+		cancelled = append(cancelled, recordIdOf(body.GetApprovalId()))
+	}
+	if !slices.Equal(cancelled, []Id{waits.ApprovalId(), readMore.ApprovalId()}) || world.decisionCount() != 0 {
+		t.Errorf("%d withdrawn, %d decided", len(cancelled), world.decisionCount())
+	}
 }
 
 // The page's lines of the two kinds: what is taken away in words of ours, what an agent or somebody else wrote marked,
