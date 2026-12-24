@@ -690,6 +690,9 @@ type ForwardingWitness struct {
 	// Whether Pin is §6.4's witnessed pin, not only this sidecar's verified one.
 	Witnessed bool
 	Fork      bool
+	// The base the full reading refused, where that is the fork: a component that compiled from it, or past it, drops
+	// what it holds. Nil for any other fork.
+	Refused *bridge.AuthPin
 	// Why a setup is due, which an app's run reads beside the hint.
 	SetupDue ForwardingSetupReason
 }
@@ -700,11 +703,19 @@ func (self *Sidecar) ForwardingWitness(networkId Id) (*ForwardingWitness, error)
 	if err != nil {
 		return nil, err
 	}
+	var fork *ConfigForkError
+	if forks, ok := setup.sources.Config.(interface{ Fork() *ConfigForkError }); ok {
+		fork = forks.Fork()
+	}
 	state := setup.sources.Config.State()
 	if state == nil {
+		if fork != nil {
+			// a start that refused its base verified nothing, and the component may stand on that base
+			return &ForwardingWitness{Pin: &bridge.AuthPin{}, Fork: true, Refused: refusedBasePin(fork)}, nil
+		}
 		return nil, fmt.Errorf("%w: no verified state", ErrForwardingSetupUnavailable)
 	}
-	witness := &ForwardingWitness{Pin: proto.Clone(state.Pin()).(*bridge.AuthPin)}
+	witness := &ForwardingWitness{Pin: proto.Clone(state.Pin()).(*bridge.AuthPin), Fork: fork != nil, Refused: refusedBasePin(fork)}
 	self.headCheckStatuses.stateLock.Lock()
 	headCheck := self.headCheckStatuses.status
 	self.headCheckStatuses.stateLock.Unlock()
@@ -713,13 +724,18 @@ func (self *Sidecar) ForwardingWitness(networkId Id) (*ForwardingWitness, error)
 			witness.Pin, witness.Witnessed = pin, true
 		}
 	}
-	if forks, ok := setup.sources.Config.(interface{ Fork() *ConfigForkError }); ok && forks.Fork() != nil {
-		witness.Fork = true
-	}
 	record, err := self.loadForwardingSetupRecord(setup)
 	if err != nil {
 		return nil, err
 	}
 	witness.SetupDue = self.forwardingDue(setup, state, record, identity)
 	return witness, nil
+}
+
+// The position and digest of the base fork refused, nil where fork is none or another kind.
+func refusedBasePin(fork *ConfigForkError) *bridge.AuthPin {
+	if fork == nil || !fork.RefusedBase {
+		return nil
+	}
+	return &bridge.AuthPin{Version: fork.N, Chain: bytes.Clone(fork.RemoteChain[:])}
 }

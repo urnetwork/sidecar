@@ -7,6 +7,11 @@
 // h) from now, and never past its maxExpiry (30 days) from now; §13.9's tier caps on publishes are the publish gate's
 // (TLS-M5-22, QUOTA), not this one's.
 //
+// A rule whose maxExpiry is none lets a grant have no end: it stands until it is revoked, its subject is removed or its
+// rule leaves the document. An end is a time everywhere it is stored, so such a grant's is a time in the year 2200
+// (AclGrantNoEnd), and every reader compares it as any other; what shows an end asks AclGrantHasNoEnd first. The
+// implicit document gives it for mail's listen alone (owner decision 1152).
+//
 // A CanonicalAction shows api its grant fields in clear (QD-064), so grant_dst holds only ids and public names, one
 // string per destination, in §8.4's resource grammar with every id 32 lowercase hex digits:
 //
@@ -69,6 +74,27 @@ const (
 	aclRequestDefaultExpiryMs = int64(60 * 60 * 1000)
 	aclRequestMaxExpiryMs     = int64(30 * 24 * 60 * 60 * 1000)
 )
+
+// What maxExpiry none is, in a parsed rule and its row: a grant's longest, which reaches past the year 2200 from any day
+// of this century's, and is within what a time.Duration holds.
+const AclMaxExpiryNone = 250 * 365 * 24 * time.Hour
+
+// The year whose times are the ends of grants that have none, its first millisecond and its count of them.
+const (
+	aclGrantNoEndMs     = int64(7_258_118_400_000)
+	aclGrantNoEndYearMs = int64(365 * 24 * 60 * 60 * 1000)
+)
+
+// The end to ask for a grant with no end, first asked at askTime. Two asks are two requests, so each has a time of its
+// own in the year: a grant that was revoked is asked for again by another action than the one its decision is spent on.
+func AclGrantNoEnd(askTime time.Time) time.Time {
+	return time.UnixMilli(aclGrantNoEndMs + max(askTime.UnixMilli(), 0)%aclGrantNoEndYearMs).UTC()
+}
+
+// Whether a grant's end, in unix milliseconds, says that it has none: 0 as a document's rule has it, or AclGrantNoEnd's.
+func AclGrantHasNoEnd(endMs int64) bool {
+	return endMs == 0 || aclGrantNoEndMs <= endMs
+}
 
 // One grant a subject asks for, as a requests rule judges it.
 type AclGrantAsk struct {

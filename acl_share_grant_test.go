@@ -145,9 +145,9 @@ func aclShareGrantGate(t *testing.T, networks ...*aclShareGrantNet) *AclContract
 	return gate
 }
 
-// The implicit document's shares rule, its third requests rule after four grants (§8.5).
+// The implicit document's shares rule, its third requests rule after five grants (§8.5).
 func aclTestImplicitSharesRule() Id {
-	return aclImplicitRuleId(6)
+	return aclImplicitRuleId(7)
 }
 
 const aclTestDeviceChannel = protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE
@@ -407,8 +407,8 @@ func TestAclShareGrantNamingAnotherNetworkFailsClosed(t *testing.T) {
 	if _, _, err := y.check(t, approve(y, y.outbound(t, sharesRule, y.laptop, y.networkId)), y.laptop); !errors.Is(err, ErrConfigAuthority) || !errors.Is(err, ErrAclRequestNoMatch) {
 		t.Errorf("a share with the network itself: %v", err)
 	}
-	// and a share is taken by no rule whose src names no network: the directory's reach rule, the implicit document's last
-	directory := y.inbound(t, aclImplicitRuleId(7), y.laptop, y.ownerDevice, x.networkId)
+	// and a share is taken by no rule whose src names no network: the directory's reach rule
+	directory := y.inbound(t, aclImplicitRuleId(8), y.laptop, y.ownerDevice, x.networkId)
 	if _, _, err := y.check(t, approve(y, directory), y.laptop); !errors.Is(err, ErrConfigAuthority) || !errors.Is(err, ErrAclRequestNoMatch) {
 		t.Errorf("a share under the directory's rule: %v", err)
 	}

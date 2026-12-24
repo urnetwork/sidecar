@@ -179,7 +179,7 @@ func newTestMailSenderRun(t *testing.T, prover SmtpProver, factory func() (*Mail
 		t.Fatal(err)
 	}
 	client.enabledLocally = false
-	client.setNetworkEnabled(true)
+	setTestMailNetworkEnabled(client, true)
 	return &testMailSenderRun{world: world, client: client, run: run, binding: binding}
 }
 

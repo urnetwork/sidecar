@@ -120,6 +120,10 @@ type ConfigFirstHead struct {
 	Commit func(ctx context.Context, push *ConfigHeadPush) error
 }
 
+// The log begins with this device's genesis, and didn't take the base that came with it: another base 1 of this device
+// may stand there, from an earlier try whose answer was lost.
+var errConfigOwnGenesisStands = errors.New("this device's genesis stands")
+
 // What BootstrapNetwork came to.
 type ConfigBootstrapResult struct {
 	// The genesis that won, this device's or another's, verbatim, and A_0, which every device of the network trusts.
@@ -266,7 +270,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		}
 		// this device's genesis holds entry 0, so its base 1 is entry 1: retrying the same base answers it
 		if pin, publishErr = args.Publisher.PublishConfigBase(ctx, base); publishErr != nil {
-			return nil, publishErr
+			return nil, fmt.Errorf("%w: %w", errConfigOwnGenesisStands, publishErr)
 		}
 	}
 

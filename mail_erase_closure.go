@@ -4,6 +4,9 @@
 // message of the erasure, one CLOSURE writes the segment again without those rows, a whole checkpoint under a fresh
 // key, and one ERASE then destroys the replaced chain's keys, the slot of every version the path retained before it.
 //
+//	older    a busy segment has more versions than one ERASE takes keys of. The older ones' go first, a portion an
+//	         ERASE (evs_erase_versions.go), so the CLOSURE and the ERASE after it name the standing chain's and at
+//	         most a portion more
 //	rows     a part takes out only its own erasure's rows, so each erasure completes by its own last part whatever
 //	         other erasures of the repo do, and a segment two erasures list is re-keyed by each
 //	conflict another writer's append lands under a part: the CLOSURE meets 409 on the segment, and the part reads it
@@ -96,10 +99,12 @@ func mailSegmentWithout(segment []byte, month MailYearMonth, messages []mailEras
 // completing it where mayComplete says nothing else of it is left unproven. Fills erasure with where it stands: done
 // once every part ran, but rewriting where no ERASE may say complete.
 func (self *MailEraser) rewrite(ctx context.Context, erasure *MailErasure, segments []*mailEraseSegment, messages []mailErasedMessage, mayComplete bool) error {
+	// the ones whose older versions evs doesn't show
+	skipped := []*mailEraseSegment{}
 	left := func(from int) {
-		erasure.SegmentsLeft = len(segments) - from
-		erasure.BytesLeft = 0
-		for _, segment := range segments[from:] {
+		standing := slices.Concat(skipped, segments[from:])
+		erasure.SegmentsLeft, erasure.BytesLeft = len(standing), 0
+		for _, segment := range standing {
 			erasure.BytesLeft += segment.byteCount
 		}
 	}
@@ -110,6 +115,18 @@ func (self *MailEraser) rewrite(ctx context.Context, erasure *MailErasure, segme
 			erasure.State = MailErasureWaiting
 			erasure.NextTry = self.clock.Now().Add(wait)
 			erasure.Finish = mailEraseFinish(erasure.NextTry, erasure.BytesLeft, self.settings.ClosureFloorByteCountPerDay)
+			return nil
+		}
+		if errors.Is(err, ErrEvsSlotKeysIncomplete) {
+			// its rows stay until evs shows the versions below them; the other segments go
+			self.noteUnreached(erasure)
+			skipped = append(skipped, segment)
+			mayComplete = false
+			continue
+		}
+		if errors.Is(err, ErrEvsEraseOutrun) {
+			// the next call takes what was written meanwhile
+			erasure.State = MailErasureRewriting
 			return nil
 		}
 		if err != nil {
@@ -137,6 +154,7 @@ func (self *MailEraser) rewrite(ctx context.Context, erasure *MailErasure, segme
 // Pairs a segment's CLOSURE with the ERASE of its replaced chain. False means the listed row disappeared first.
 func (self *MailEraser) part(ctx context.Context, erasureId Id, segment mailErasedSegment, messages []mailErasedMessage, complete bool) (bool, error) {
 	path := MailIndexPath(segment.Month, segment.N)
+	end := &evsEraseEnd{}
 	for attempt := 0; ; attempt += 1 {
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -156,7 +174,7 @@ func (self *MailEraser) part(ctx context.Context, erasureId Id, segment mailEras
 			// re-checkpointed already: a CLOSURE whose ERASE did not follow is Resume's
 			return false, nil
 		}
-		keys, err := self.pathKeys(ctx, path)
+		keys, err := self.olderKeys(ctx, erasureId, segment, end)
 		if err != nil {
 			return false, err
 		}
@@ -180,6 +198,22 @@ func (self *MailEraser) part(ctx context.Context, erasureId Id, segment mailEras
 		testHookBarrier("mail.erase.keys.after", "")
 		return err == nil, err
 	}
+}
+
+// Destroys the keys of segment's older versions down to a portion, and answers those left: the standing version's, and
+// the ones the ERASE after its CLOSURE takes with them. end is where the part's erasure ends.
+func (self *MailEraser) olderKeys(ctx context.Context, erasureId Id, segment mailErasedSegment, end *evsEraseEnd) ([]*EvsErasedKey, error) {
+	walk := self.pathWalk(MailIndexPath(segment.Month, segment.N), newEvsErasedStretches(erasureId, self.sidecarId, self.store.Erasures))
+	walk.end = end
+	portions := newMailErasePortions(self.store, func(keys []*EvsErasedKey, stretch *evsErasedStretch) error {
+		testHookBarrier("mail.erase.older.before", "")
+		err := self.store.Erase(ctx, &EvsEraseArgs{
+			ErasureId: erasureId, Keys: keys, Note: mailErasureNote(nil, []mailErasedSegment{segment}), stretch: stretch,
+		})
+		testHookBarrier("mail.erase.older.after", "")
+		return err
+	})
+	return portions.older(ctx, []*evsEraseWalk{walk})
 }
 
 // mailEraseStore over EvsRepo. Safe for concurrent use.

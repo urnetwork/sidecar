@@ -6,8 +6,10 @@
 //
 //	record    each attempt's push id, statement hash, base version and chain, old and new tips and time, written
 //	          atomically and fsynced before the POST, so a kill between the POST and its answer leaves it here
-//	answer    the push's own answer resolves its attempts: committed, or refused by evs, they are dropped
-//	resolve   the next fetch or push resolves what an answer did not (GitRepository.resolveJournal): the head read
+//	answer    the push's own answer resolves its attempts. Refused by evs, they are dropped. Committed, they stay until the
+//	          fetch after the push has the worktree's replay state past them, so where a kill, a full disk or a lost link
+//	          comes between, the next push fetches its own commit first and isn't refused for a tip it doesn't know
+//	resolve   the next fetch or push resolves what an answer did not (GitRepository.judgeJournal): the head read
 //	          fresh; an attempt's push id at its base + 1, walked from its base chain, is committed (another statement
 //	          hash under it alarms); the head past its base with another push there is dead, since the tip CAS lets it
 //	          commit never; a head still at its base is pending, which status names, until the statement's own time
@@ -237,11 +239,46 @@ func (self *GitRepository) PendingPushes() ([]*GitJournalAttempt, error) {
 	return self.journal().read()
 }
 
-// Resolves every attempt the journal holds against the remote's history (see the file header's resolve row),
-// dropping the committed and the dead, and answers what it found; nothing for an empty journal.
+// Drops the attempts resolutions found dead, and every attempt of a ref one of whose attempts they found committed.
+func (self *gitPushJournal) settle(resolutions []*GitJournalResolution) error {
+	if len(resolutions) == 0 {
+		return nil
+	}
+	attempts, err := self.read()
+	if err != nil {
+		return err
+	}
+	kept := []*GitJournalAttempt{}
+	for _, attempt := range attempts {
+		if !slices.ContainsFunc(resolutions, func(resolution *GitJournalResolution) bool {
+			if resolution.Outcome == GitJournalCommitted {
+				return resolution.Attempt.RefId == attempt.RefId
+			}
+			return resolution.Outcome == GitJournalDead && resolution.Attempt.PushId == attempt.PushId
+		}) {
+			kept = append(kept, attempt)
+		}
+	}
+	if len(kept) == len(attempts) {
+		return nil
+	}
+	return self.write(kept)
+}
+
+// Judges the journal's attempts and drops the committed and the dead, for a push no fetch follows.
 func (self *GitRepository) resolveJournal(ctx context.Context) ([]*GitJournalResolution, error) {
-	journal := self.journal()
-	attempts, err := journal.read()
+	resolutions, err := self.judgeJournal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return resolutions, self.journal().settle(resolutions)
+}
+
+// Resolves every attempt the journal holds against the remote's history (see the file header's resolve row) and answers
+// what it found; nothing for an empty journal. The caller settles them, once the worktree holds what it takes of a
+// committed one.
+func (self *GitRepository) judgeJournal(ctx context.Context) ([]*GitJournalResolution, error) {
+	attempts, err := self.journal().read()
 	if err != nil || len(attempts) == 0 {
 		return nil, err
 	}
@@ -276,17 +313,10 @@ func (self *GitRepository) resolveJournal(ctx context.Context) ([]*GitJournalRes
 			settled[resolution.Attempt.RefId] = true
 		}
 	}
-	kept := []*GitJournalAttempt{}
 	for _, resolution := range resolutions {
 		if resolution.Outcome == GitJournalPending && settled[resolution.Attempt.RefId] {
 			resolution.Outcome = GitJournalDead
 		}
-		if resolution.Outcome == GitJournalPending {
-			kept = append(kept, resolution.Attempt)
-		}
-	}
-	if err := journal.write(kept); err != nil {
-		return nil, err
 	}
 	return resolutions, nil
 }

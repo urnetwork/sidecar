@@ -279,6 +279,8 @@ type SidecarErasure struct { // §11.12's erasure as its eraser's device, or a d
 	                      // done: every key destroyed; stalled: no device that may finish it is running
 	ObjectsLeft int64     // rekey objects not yet re-keyed (§11.13's wait row)
 	BytesLeft   int64     // their closure bytes
+	Unreached   time.Time // the last try that couldn't read a path's oldest versions: what evs showed is
+	                      // destroyed, and a part is left until evs shows it; zero: none (unreached_ms)
 	NextTry     time.Time // the last 429's retry_after_ms; zero when none waits
 	Finish      time.Time // §11.13's bound from BytesLeft, the allowance and the turns; zero below the limit
 }
@@ -489,6 +491,8 @@ type MemberDevice struct { // Devices(): this member's admitted sidecars, this o
 	State      string    // live, pending (suspended while its revocation awaits cosigns), parked, stale (§10.9
 	                     // removed its leaf as stale from every group this device is a leaf of that seated it,
 	                     // at least one) or revoked
+	RevokeReason string  // why a revoked one was: lost, removed, compromise, unpaired or reaped; empty for one
+	                     // that stands, and where the log doesn't say
 	AdmittedAt time.Time
 	LastChange time.Time // its newest leaf change in a group this device is a leaf of, its credential's
 	                     // not_after less 90 days in that group's tree (§10.9); zero: none seen
@@ -662,6 +666,7 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 - *Only this device uses it.* The storage is removed at sign-out. Before that, the page names what is lost for good and takes a separate yes. Without a terminal that yes is `ur logout --delete-storage`.
 - *Others use it.* Sign-out is refused until the storage is moved or those devices are removed. A move that isn't finished refuses too.
 - *It can't be read.* Signing out goes ahead, and the storage is left on the device, never deleted. A sign-in there to the same network finds it again. In a browser, "Also remove this browser" refuses with Try again while the storage can't be read, since nothing would open it later. Signing out with that switch off leaves everything there.
+- *The device can't leave the network (owner decision 1204; not built yet, 2026-12-24).* It is offline, others use its storage, that storage is being moved, its keys are gone or locked, or it was removed. The apps then still offer “Sign out and leave it here”: keys and storage stay on the device, and the next sign-in there finds them. Moving the storage first stays the way to take the device out of the network.
 - *A sign-in that merely ended* removes nothing. An agent's shell can't sign out at all.
 
 **Erasing a deleted account's network from a device (owner decisions 1170, 1172, 1177, 1181; in the core and in `ur`; no app has the page yet, 2026-12-24).** This is another act than a sign-out, which leaves the store that the network's other devices may still read. It takes everything the device keeps of the network, its store included.
@@ -672,7 +677,7 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 - *What isn't saved goes too.* Before the person confirms, they are to read how many sessions hold work that stands nowhere else, and how many couldn't be checked, by the rule that keeps a folder at a start (DESIGN-COMPUTE.md §7.5). That count is not joined yet.
 - *On `ur`.* `ur erase [--network=<name>]` asks on the terminal first. It refuses a network whose account isn't known here to be deleted and names `ur logout`, the command for an account that stands. `ur doctor` names `ur erase` once the account is gone.
 
-**What the approval of a new device shows (owner decision 1190; not in the code yet, 2026-12-24).** It shows the name the device gave and the member's address, both marked as what the request says. Neither proves who is asking, so the safety number (below) stays what the person compares.
+**What the approval of a new device shows (owner decision 1190; not in the code yet, 2026-12-24).** It shows the name the device gave and the member's address, both marked as what the request says. Neither proves who is asking, so the safety number (below) stays what the person compares. For `ur` to approve a phone, our server gets a small route that only reads and lists the caller's own devices that wait to be let in (owner decision 1232; not built yet).
 
 | Path | Credential (used once, then erased) | Client |
 |---|---|---|

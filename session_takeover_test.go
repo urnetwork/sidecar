@@ -163,10 +163,11 @@ func (self *testSessionActHost) ask(agent sidecar.HarnessAgent, text string) {
 	self.prompt(agent, text)
 }
 
-// Goes on with run here, after silentId had it last without giving it up, the zero Id for a holder that did.
-func (self *testSessionActHost) take(runId sidecar.Id, silentId sidecar.Id) sidecar.HarnessAgent {
+// Goes on with run here, after silentId had it last without giving it up, the zero Id for a holder that did. Where silentRunIds are given it
+// gave up all others.
+func (self *testSessionActHost) take(runId sidecar.Id, silentId sidecar.Id, silentRunIds ...sidecar.Id) sidecar.HarnessAgent {
 	self.t.Helper()
-	self.continues.SetSilentHolderForTest(silentId)
+	self.continues.SetSilentHolderForTest(silentId, silentRunIds...)
 	continued, err := self.continues.Continue(self.t.Context(), &sidecar.SessionContinueSpec{RunId: runId})
 	if err != nil {
 		self.t.Fatal(err)
@@ -307,5 +308,156 @@ func TestSessionAsksAboutASilentDeviceUntilToldNotTo(t *testing.T) {
 	tablet.ask(onTablet, "Make the alias ada now.")
 	if act.done() != 1 || len(tablet.gate.Requests()) != 1 {
 		t.Fatalf("%d acts, %d requests after the person was asked for the last time", act.done(), len(tablet.gate.Requests()))
+	}
+}
+
+// The laptop's agent had a child that acted. The phone goes on with the agent's session, and the child's own record says whether its act
+// has a result.
+func TestSessionTakenOverAsksAboutAChildsActs(t *testing.T) {
+	const noResult = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	for _, stays := range []bool{false, true} {
+		func() {
+			t.Log("the act's result is in the record", stays)
+			world := newTestRecordWorld(t)
+			act := &testSessionAct{}
+			laptop, phone := newTestSessionActHost(t, world, act), newTestSessionActHost(t, world, act)
+			agent, err := laptop.harness.NewAgent(t.Context(), &sidecar.HarnessAgentSpec{Model: testSessionContinueModel, Instructions: "Plan the launch."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			laptop.prompt(agent, "Hello.")
+			child, err := laptop.harness.Launch(t.Context(), agent.Id(), &sidecar.HarnessLaunchSpec{Name: "helper", Model: testSessionContinueModel})
+			if err != nil {
+				t.Fatal(err)
+			}
+			act.set(func() {
+				if err := laptop.record.Flush(t.Context()); err != nil {
+					t.Error(err)
+				}
+				if !stays {
+					laptop.device.tap.setDown(true)
+				}
+			})
+			laptop.ask(child, "Make the alias ada.")
+			act.set(nil)
+			if act.done() != 1 {
+				t.Fatalf("the child did %d acts", act.done())
+			}
+			if err := laptop.record.Flush(t.Context()); (err == nil) != stays {
+				t.Fatalf("the laptop's record: %v", err)
+			}
+			phone.ask(phone.take(agent.Run().Id(), sidecar.Id{}), "Is it done?")
+			if stays {
+				if act.done() != 2 || len(phone.gate.Requests()) != 0 {
+					t.Fatalf("%d acts, %d requests: nothing is open, so the grant covers it", act.done(), len(phone.gate.Requests()))
+				}
+				return
+			}
+			if act.done() != 1 {
+				t.Fatalf("%d acts, and nobody was asked", act.done())
+			}
+			phone.wantAsked(laptop.device.sidecarId, noResult, true)
+		}()
+	}
+}
+
+// The laptop's agent was closed, so its session was given up, and its child works on there. The child's record says that its act is done, and
+// not what it does next, so the phone's agent acts on no standing grant.
+func TestSessionTakenOverAsksAboutAChildThatWorksOn(t *testing.T) {
+	const isAway = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY
+	world := newTestRecordWorld(t)
+	act := &testSessionAct{}
+	laptop, phone := newTestSessionActHost(t, world, act), newTestSessionActHost(t, world, act)
+	agent, err := laptop.harness.NewAgent(t.Context(), &sidecar.HarnessAgentSpec{Model: testSessionContinueModel, Instructions: "Plan the launch."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop.prompt(agent, "Hello.")
+	child, err := laptop.harness.Launch(t.Context(), agent.Id(), &sidecar.HarnessLaunchSpec{Name: "helper", Model: testSessionContinueModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop.ask(child, "Make the alias ada.")
+	agent.Close()
+	if act.done() != 1 {
+		t.Fatalf("the child did %d acts", act.done())
+	}
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	onPhone := phone.take(agent.Run().Id(), laptop.device.sidecarId, child.Run().Id())
+	phone.ask(onPhone, "Make the alias ada.")
+	if act.done() != 1 {
+		t.Fatalf("%d acts, and nobody was asked", act.done())
+	}
+	phone.wantAsked(laptop.device.sidecarId, isAway, false)
+
+	if err := phone.harness.StopAskingAwayActs(t.Context(), onPhone.Id()); err != nil {
+		t.Fatal(err)
+	}
+	phone.ask(onPhone, "Make the alias ada now.")
+	if act.done() != 2 || len(phone.gate.Requests()) != 1 {
+		t.Fatalf("%d acts, %d requests after the person was asked for the last time", act.done(), len(phone.gate.Requests()))
+	}
+}
+
+// The agent of a fork, or of a clone, knows as little as one that takes the session what the other device did since, unless that one gave
+// the session up.
+func TestSessionForkAsksAboutADeviceThatMayHaveActed(t *testing.T) {
+	const isAway = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY
+	for _, c := range []struct {
+		act        sidecar.SessionContinueAct
+		isReleased bool
+	}{
+		{act: sidecar.SessionContinueActFork}, {act: sidecar.SessionContinueActFork, isReleased: true},
+		{act: sidecar.SessionContinueActClone}, {act: sidecar.SessionContinueActClone, isReleased: true},
+	} {
+		func() {
+			isReleased := c.isReleased
+			t.Log(c.act, "the laptop gave the session up", isReleased)
+			world := newTestRecordWorld(t)
+			act := &testSessionAct{}
+			laptop, phone := newTestSessionActHost(t, world, act), newTestSessionActHost(t, world, act)
+			agent, err := laptop.harness.NewAgent(t.Context(), &sidecar.HarnessAgentSpec{Model: testSessionContinueModel, Instructions: "Plan the launch."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			laptop.prompt(agent, "Hello.")
+			if err := laptop.record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			silentId := laptop.device.sidecarId
+			if isReleased {
+				silentId = sidecar.Id{}
+			}
+			phone.continues.SetSilentHolderForTest(silentId)
+			plan, err := phone.continues.Plan(t.Context(), &sidecar.SessionContinueSpec{RunId: agent.Run().Id()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := &sidecar.SessionContinueSpec{RunId: agent.Run().Id(), Act: c.act}
+			if c.act == sidecar.SessionContinueActFork {
+				spec.At = plan.NodeId.String()
+			}
+			forked, err := phone.continues.Continue(t.Context(), spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			onPhone, ok := phone.harness.Agent(forked.AgentId)
+			if !ok {
+				t.Fatal("the phone has no agent")
+			}
+			phone.ask(onPhone, "Make the alias ada.")
+			if isReleased {
+				if act.done() != 1 || len(phone.gate.Requests()) != 0 {
+					t.Fatalf("%d acts, %d requests: the laptop gave the session up", act.done(), len(phone.gate.Requests()))
+				}
+				return
+			}
+			if act.done() != 0 {
+				t.Fatalf("%d acts, and nobody was asked", act.done())
+			}
+			phone.wantAsked(laptop.device.sidecarId, isAway, false)
+		}()
 	}
 }

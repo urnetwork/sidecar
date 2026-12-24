@@ -255,11 +255,15 @@ func build(goRoot string, folders *buildFolders, nativeTargets []string, sums ma
 	if err := writeTree(copyDirectory, copyFiles); err != nil {
 		return nil, err
 	}
-	overlayPath, changedFiles, err := writeLibraryOverlay(goRoot, changesOf("library"), filepath.Join(workDirectory, "library"))
+	changedFiles, err := changedLibraryFiles(goRoot, changesOf("library"))
 	if err != nil {
 		return nil, err
 	}
 	if nameHashes["library-changes"], err = hashTree(changedFiles); err != nil {
+		return nil, err
+	}
+	libraryRoot := filepath.Join(workDirectory, "goroot")
+	if err := writeLibraryRoot(goRoot, changedFiles, libraryRoot); err != nil {
 		return nil, err
 	}
 
@@ -283,20 +287,20 @@ func build(goRoot string, folders *buildFolders, nativeTargets []string, sums ma
 		}
 		manifest.NativeTools = append(manifest.NativeTools, manifestNativeTool{Goos: goos, Goarch: goarch, manifestFile: file})
 	}
-	if manifest.Packages, err = buildLibrary(goRoot, overlayPath, "", "std", outputDirectory); err != nil {
+	if manifest.Packages, err = buildLibrary(libraryRoot, "", "std", outputDirectory); err != nil {
 		return nil, err
 	}
 	// the standard library alone has a committed hash: the bridge's package changes with sidecar's own source
 	nameHashes["library"] = hashPackages(manifest.Packages)
 	if folders.bridge != "" {
-		bridge, err := buildBridge(goRoot, overlayPath, folders.bridge, workDirectory, outputDirectory, manifest.Packages)
+		bridge, err := buildBridge(libraryRoot, folders.bridge, workDirectory, outputDirectory, manifest.Packages)
 		if err != nil {
 			return nil, err
 		}
 		manifest.Packages = append(manifest.Packages, bridge)
 	}
 	if folders.driver != "" {
-		driver, err := buildDriver(goRoot, overlayPath, folders.driver, outputDirectory)
+		driver, err := buildDriver(libraryRoot, folders.driver, outputDirectory)
 		if err != nil {
 			return nil, err
 		}
@@ -360,10 +364,10 @@ func buildTool(goRoot string, copyDirectory string, goos string, goarch string, 
 
 // Builds the driver's program for ur.io as Go apps are built: for wasip1 with the runtime we ship, which gives the web
 // engine back while it waits. It is a package of the repository that this is run in.
-func buildDriver(goRoot string, overlayPath string, driverDirectory string, outputDirectory string) (manifestFile, error) {
+func buildDriver(libraryRoot string, driverDirectory string, outputDirectory string) (manifestFile, error) {
 	const file = "go-build.wasm"
 	outputPath := filepath.Join(outputDirectory, file)
-	command := goCommand(goRoot, driverDirectory, "wasip1", "wasm", "build", "-trimpath", "-buildvcs=false", "-overlay", overlayPath,
+	command := goCommand(libraryRoot, driverDirectory, "wasip1", "wasm", "build", "-trimpath", "-buildvcs=false",
 		"-buildmode=c-shared", "-ldflags=-s -w -buildid=", "-o", outputPath, ".")
 	if err := command.Run(); err != nil {
 		return manifestFile{}, commandError(command, err)

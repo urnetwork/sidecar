@@ -101,7 +101,7 @@ func TestCopyIsTheCommittedOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, changedFiles, err := writeLibraryOverlay(goRoot, changesOf("library"), filepath.Join(t.TempDir(), "library"))
+	changedFiles, err := changedLibraryFiles(goRoot, changesOf("library"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,6 +139,46 @@ func TestCopyIsTheCommittedOne(t *testing.T) {
 		if copyFiles[filePath] == nil {
 			t.Errorf("the copy has no %s", filePath)
 		}
+	}
+}
+
+// The library is built from a copy of the release with our changes, wherever the release lies, the module cache included.
+func TestLibraryRootIsTheReleaseWithTheChanges(t *testing.T) {
+	goRoot, err := selectedGoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedFiles, err := changedLibraryFiles(goRoot, changesOf("library"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	libraryRoot := filepath.Join(t.TempDir(), "goroot")
+	if err := writeLibraryRoot(goRoot, changedFiles, libraryRoot); err != nil {
+		t.Fatal(err)
+	}
+	listed := func(root string, format string, pattern string) string {
+		command := goCommand(root, "", "wasip1", "wasm", "list", "-f", format, pattern)
+		output, err := command.Output()
+		if err != nil {
+			t.Fatal(commandError(command, err))
+		}
+		return string(output)
+	}
+	// a folder of the release with tests alone is no package of the library
+	const packageFiles = `{{if .GoFiles}}{{.ImportPath}} {{len .GoFiles}} {{len .SFiles}} {{.Imports}}{{end}}`
+	release, library := listed(goRoot, packageFiles, "std"), listed(libraryRoot, packageFiles, "std")
+	releaseLines, libraryLines := strings.Split(release, "\n"), strings.Split(library, "\n")
+	for i, line := range libraryLines {
+		// the changed package has one file more
+		if len(releaseLines) != len(libraryLines) || (line != releaseLines[i] && !strings.HasPrefix(line, "runtime ")) {
+			t.Fatalf("the library lists %d packages and the release %d, the first other one %q", len(libraryLines), len(releaseLines), line)
+		}
+	}
+	if len(libraryLines) < 100 {
+		t.Errorf("only %d packages", len(libraryLines))
+	}
+	if runtimeFiles := listed(libraryRoot, `{{.Dir}} {{.GoFiles}}`, "runtime"); !strings.HasPrefix(runtimeFiles, libraryRoot) || !strings.Contains(runtimeFiles, " host_wasip1.go ") {
+		t.Errorf("the runtime is %s", runtimeFiles)
 	}
 }
 

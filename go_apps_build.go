@@ -54,12 +54,30 @@ type goAppBuilding struct {
 	// closed once it is over
 	done  chan struct{}
 	shown GoAppBuild
+	// the agent's run that asked for it, zero for the person
+	runId Id
 }
 
 // A Go app's source as it stood when it was read.
 type goAppSource struct {
 	files []*GoAppSourceFile
 	bytes goAppFiles
+	// a file of it came from outside the network's own people, or from a run that read such a file
+	untrusted bool
+}
+
+// Whether what a build of it answers can hold somebody else's words: a fault quotes the source it is in, and one in a
+// module quotes that. Only a module that go.mod requires is fetched, as an agent adds none.
+func (self *goAppSource) quotesOutside() bool {
+	if self.untrusted {
+		return true
+	}
+	for line := range strings.Lines(string(self.bytes["go.mod"])) {
+		if strings.HasPrefix(strings.TrimSpace(line), "require") {
+			return true
+		}
+	}
+	return false
 }
 
 func (self *goAppSource) list() []*GoAppSourceFile {
@@ -98,6 +116,10 @@ func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*
 	if repo == nil {
 		return nil, ErrGoAppUnavailable
 	}
+	deviceId, _, err := self.parts.thisDevice()
+	if err != nil {
+		return nil, err
+	}
 	source := &goAppSource{files: []*GoAppSourceFile{}, bytes: goAppFiles{}}
 	byteCount := 0
 	var read func(within string) error
@@ -131,6 +153,7 @@ func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*
 			}
 			byteCount += len(content)
 			source.bytes[name] = content
+			source.untrusted = source.untrusted || harnessEvsTrust(info, deviceId) == harnessDesignTrustUntrusted
 			source.files = append(source.files, &GoAppSourceFile{Path: name, Version: goAppEvsVersion(info), Sha256: goAppSha256(content), ByteCount: int64(len(content))})
 		}
 		return nil
@@ -149,8 +172,9 @@ func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*
 }
 
 // Builds a Go app, in the background: Follow tells of it, and the page shows it. addModules first adds the modules of
-// packages that go.mod has none for, which is the person's to ask. agent is nil for the person. A build that is out
-// already goes on.
+// packages that go.mod has none for, which is the person's to ask. agent is nil for the person; its run is tainted
+// first where the build's answer can hold words from outside. A build that is out already goes on, and an agent is
+// refused where that one isn't its own.
 func (self *GoApps) Build(ctx context.Context, key string, addModules bool, agent *GoAppAgentRun) error {
 	if err := goAppPersonCalls(ctx); err != nil {
 		return err
@@ -170,23 +194,35 @@ func (self *GoApps) Build(ctx context.Context, key string, addModules bool, agen
 	if err != nil {
 		return err
 	}
+	runId := Id{}
+	if agent != nil {
+		runId = agent.Run.Id()
+		if source.quotesOutside() {
+			if err := agent.Run.Taint(ctx, RunTaintUntrustedData); err != nil {
+				return err
+			}
+		}
+	}
 	_, toolsByteCount := builder.GoAppToolchain()
 	buildCtx, cancel := context.WithCancel(self.ctx)
-	building := &goAppBuilding{cancel: cancel, done: make(chan struct{}), shown: GoAppBuild{Phase: GoAppPhaseModules, ToolsByteCount: toolsByteCount}}
+	building := &goAppBuilding{cancel: cancel, done: make(chan struct{}), runId: runId, shown: GoAppBuild{Phase: GoAppPhaseModules, ToolsByteCount: toolsByteCount}}
 	if 0 < toolsByteCount {
 		building.shown.Phase = GoAppPhaseTools
 	}
-	began := func() bool {
+	began, own := func() (bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if out := self.keyBuilds[key]; out != nil && out.shown.Phase != "" {
-			return false
+			return false, out.runId == runId
 		}
 		self.keyBuilds[key] = building
-		return true
+		return true, true
 	}()
 	if !began {
 		cancel()
+		if agent != nil && !own {
+			return goAppRefusal(GoAppRefusedNotAllowed, "somebody else builds this Go app now", nil)
+		}
 		return nil
 	}
 	self.notify(key, false)
@@ -329,6 +365,36 @@ func (self *GoApps) CancelBuild(ctx context.Context, key string) error {
 	return nil
 }
 
+// Ends the agent's own build and no other.
+func (self *GoApps) CancelBuildForAgent(ctx context.Context, key string, agent *GoAppAgentRun) error {
+	if err := goAppPersonCalls(ctx); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	building := self.keyBuilds[key]
+	self.stateLock.Unlock()
+	if building == nil || agent == nil || building.runId != agent.Run.Id() {
+		return goAppRefusal(GoAppRefusedGone, "this agent builds no such Go app", nil)
+	}
+	building.cancel()
+	return nil
+}
+
+// How the build that the agent asked for goes, or ended. Its run was tainted before it began, where that was due.
+func (self *GoApps) BuildForAgent(ctx context.Context, key string, agent *GoAppAgentRun) (*GoAppBuild, error) {
+	if err := goAppPersonCalls(ctx); err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	building := self.keyBuilds[key]
+	if building == nil || agent == nil || building.runId != agent.Run.Id() {
+		return nil, goAppRefusal(GoAppRefusedGone, "this agent built no such Go app", nil)
+	}
+	shown := building.shown
+	return &shown, nil
+}
+
 func (self *GoApps) isBuilding(key string) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -358,6 +424,12 @@ func (self *GoApps) buildOf(key string) *GoAppBuild {
 		_, shown.ToolsByteCount = self.host.Builder.GoAppToolchain()
 	}
 	return shown
+}
+
+// Says that what the host's builder answers of its toolchain has changed, so that a page that shows it reads it again.
+// The builder may call it from any goroutine but the one that asked it.
+func (self *GoApps) BuilderChanged() {
+	self.notify("", false)
 }
 
 // How a file of the source differs from the one that the file before was built from.
@@ -402,7 +474,13 @@ func (self *GoApps) Review(ctx context.Context, key string) (*GoAppReview, error
 	if err != nil {
 		return nil, err
 	}
-	return self.review(ctx, record)
+	review, err := self.review(ctx, record)
+	if err != nil {
+		return nil, err
+	}
+	// after the digest, which a device's new name doesn't change
+	review.Permissions = self.shownPermissions(ctx, &GoAppGrants{Permissions: review.Permissions})
+	return review, nil
 }
 
 func (self *GoApps) review(ctx context.Context, record *goAppRecord) (*GoAppReview, error) {

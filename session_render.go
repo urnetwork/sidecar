@@ -30,7 +30,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"sync"
 
@@ -46,7 +45,7 @@ var (
 )
 
 // A renderer's id: harness-<version> or gateway-<api>-<version> (§24.5's CallContext.renderer).
-var sessionRendererIdPattern = regexp.MustCompile(`^(harness-[1-9][0-9]*|gateway-[a-z][a-z0-9_]*-[1-9][0-9]*)$`)
+var sessionRendererIdPattern = &lazyRegexp{expression: `^(harness-[1-9][0-9]*|gateway-[a-z][a-z0-9_]*-[1-9][0-9]*)$`}
 
 // One node of a call's context as a renderer reads it.
 type SessionRenderItem struct {

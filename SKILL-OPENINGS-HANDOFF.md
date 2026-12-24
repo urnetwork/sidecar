@@ -1,6 +1,8 @@
 # Handoff to the implementation developer: skills, opened and helping
 
-*2026-12-23. For the developer who builds the eval suite's worker and the harness bench. The design is entry 3 of [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#3-skills-opened-and-helping-co-184), to become DESIGN-COMPUTE.md §54. No code has changed. Line numbers are at 160ad8e79.*
+*2026-12-23. For the developer who builds the eval suite's worker and the harness bench. The design is entry 3 of [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#3-skills-opened-and-helping-co-184), to become DESIGN-COMPUTE.md §54. Line numbers are at 160ad8e79.*
+
+**Step 1 is built (2026-12-24).** The detector and the opening check are in the code, and [DESIGN-COMPUTE.md §54](DESIGN-COMPUTE.md#54-skills-opened-and-helping) says how they work, which governs where this note differs. Still to do in step 1: the run on real models, one pair first, and new descriptions where a skill misses the goal. Steps 2 to 4 are as they were.
 
 ## In short
 
@@ -8,12 +10,12 @@ A model decides for itself whether to open a skill. Today we measure whether a s
 
 | Step | What | Design | Waits for |
 |---|---|---|---|
-| 1 | Detect an opening, and run the opening check on our own 14 skills | §54.2, §54.4 | nothing: **start now**, it runs before launch |
+| 1 | Detect an opening, and run the opening check on our own 14 skills | §54.2, §54.4 | built; its real runs come before launch |
 | 2 | Openings in the eval suite and the bench, with the verdict *rarely opened* | §54.3 | the third pass |
 | 3 | Drafts that see which practice runs failed, and whose commands are run first | §54.5 | the third pass, and Q-SKO-2 |
 | 4 | A first skill for a library the person names | §54.6 | steps 2 and 3, and Q-SKO-3 |
 
-**Only step 1 is approved.** The owner decided Q-SKO-1 on 2026-12-23 (CO-186): the opening check runs before launch. Build it on the recommended answers to Q-SKO-5 (a missed goal is fixed and holds no release) and Q-SKO-6 (the six pairs), which are still open. Run one pair first and report what it cost before running the other five: all six are estimated at about $177. Don't start steps 3 or 4 on the recommendation alone: step 3 refines Q-HIMP-5, which the owner decided.
+**Only step 1 is approved.** The owner decided Q-SKO-1 on 2026-12-23 (CO-186): the opening check runs before launch. Build it on the recommended answers to Q-SKO-5 (a missed goal is fixed and holds no release) and Q-SKO-6 (the six pairs), which are still open. Run one pair first and report what it cost before running the other five. This note estimated all six at about $177; by the check's own measure they come to about $88. Don't start steps 3 or 4 on the recommendation alone: step 3 refines Q-HIMP-5, which the owner decided.
 
 ## Read first
 
@@ -57,8 +59,8 @@ A model decides for itself whether to open a skill. Today we measure whether a s
 | Harness | In its transcript |
 |---|---|
 | Claude Code | a `tool_use` block named `Skill` whose `input.skill` is the name, or a `Read` of its SKILL.md, with a result that isn't an error |
-| Codex | an item with `status: "completed"` whose `command` names `.agents/skills/<name>/SKILL.md` |
-| sidecar's Harness | `skill_read` with the name, or `ur skills read <name>`, answered |
+| Codex | **Corrected 2026-12-24:** any tool's answer in its rollout file that holds the skill's text. This note first said an item with `status: "completed"` whose `command` names the file, as `codex exec --json` prints it. That also counts a cut answer, and misses a command that failed after it had printed the text |
+| sidecar's Harness | `skill_read` with the name, answered, or an answer that holds the text. `ur skills read <name>` isn't built |
 | Any, through MCP | the `ur` server's `skill_read` with the name, answered |
 
 The Claude Code and Codex rows start from acumen's detector (`src/acumen/runner.py`, `_skill_fired`, at 6ef2513). It counts a `Skill` call without checking its result; ours checks. Confirm both against a real transcript of each pinned release before relying on them.
@@ -80,5 +82,5 @@ The Claude Code and Codex rows start from acumen's detector (`src/acumen/runner.
 ## Done when
 
 - SKO-1 to SKO-9 in entry 3 pass. SKO-1, SKO-4 and SKO-5 gate step 1; SKO-2, SKO-3 and SKO-9 gate step 2; SKO-6 and SKO-7 gate step 3; SKO-8 gates step 4.
-- Step 1 has also run once for real, and its report gives each skill's rate on each pair and what the first pair cost. No rate has been measured yet, so nobody knows how our skills do today.
+- Step 1 has also run once for real, and its report gives each skill's rate on each pair and what the first pair cost. No pair has been run in full yet (2026-12-24), so nobody knows how our skills do today.
 - Every skill that missed the goal has a new description, judged on the requests its writer didn't see.
