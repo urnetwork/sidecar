@@ -51,7 +51,10 @@ type ProviderKeyView struct {
 	// where that isn't known, and when it ends.
 	Month        string `json:"month"`
 	SpentNanoUsd *int64 `json:"spent_nano_usd"`
-	EndsMs       int64  `json:"ends_ms"`
+	// How much of it is calls on this device that ended while their cost couldn't be written, each at the most it could
+	// cost; 0 for none. It is written, at the real cost, with the next call's.
+	UnsettledNanoUsd int64 `json:"unsettled_nano_usd"`
+	EndsMs           int64 `json:"ends_ms"`
 	// The text the person says yes to, its version now, and whether they did.
 	DisclosureId           string `json:"disclosure_id"`
 	DisclosureVersion      uint32 `json:"disclosure_version,omitempty"`
@@ -156,8 +159,8 @@ func (self *Sidecar) ProviderKeyViews(ctx context.Context) ([]*ProviderKeyView, 
 		view := providerKeyViewOf(entry, identity.SidecarId)
 		view.Month, view.EndsMs = providerKeyMonth(store.clock.Now())
 		if spending != nil {
-			if month, spent, err := spending.month(ctx, entry.RepoId); err == nil && month == view.Month {
-				view.SpentNanoUsd = &spent
+			if month, spent, unsettled, err := spending.month(ctx, entry.RepoId); err == nil && month == view.Month {
+				view.SpentNanoUsd, view.UnsettledNanoUsd = &spent, unsettled
 			}
 		}
 		if check != nil && view.DisclosureId != "" {

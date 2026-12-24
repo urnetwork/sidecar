@@ -7,6 +7,8 @@
 //	         nothing is sent
 //	settle   after it: the hold goes and what the call cost stays, in the month it was held in
 //	release  a call that never left the device costs nothing
+//	unsettled a call that ended while the file couldn't be written stands at its most, and is shown so, until the next
+//	         write settles it at its cost
 //	restart  a hold found at the start is a call this device lost sight of, so it settles at its most
 //
 // The counts are this device's own, in its sealed store, written before the caller goes on, so a restart resets nothing.
@@ -123,11 +125,14 @@ type providerKeyMeter struct {
 
 	stateLock sync.Mutex
 	state     *providerKeyMeterState
+	// the calls that ended while the file couldn't be written, with what each cost: they stand at their most until the
+	// next write, or the next start
+	unsettled map[Id]int64
 }
 
 // The meter its store holds, empty where it holds none, every hold in it settled at its most.
 func newProviderKeyMeter(args *providerKeyMeterArgs) (*providerKeyMeter, error) {
-	meter := &providerKeyMeter{store: args.Store, settings: args.Settings, clock: clockOrReal(args.Clock)}
+	meter := &providerKeyMeter{store: args.Store, settings: args.Settings, clock: clockOrReal(args.Clock), unsettled: map[Id]int64{}}
 	state, err := meter.load()
 	if err != nil {
 		return nil, err
@@ -178,7 +183,8 @@ func (self *providerKeyMeter) load() (*providerKeyMeterState, error) {
 	return state, nil
 }
 
-// Runs edit on a copy of the state, writes it where edit says it changed, and only then lets it count.
+// Runs edit on a copy of the state, writes it where edit says it changed, and only then lets it count. What ended before
+// and couldn't be written goes with it.
 func (self *providerKeyMeter) change(edit func(state *providerKeyMeterState) (bool, error)) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -190,8 +196,11 @@ func (self *providerKeyMeter) change(edit func(state *providerKeyMeterState) (bo
 	if err := json.Unmarshal(content, state); err != nil {
 		return err
 	}
+	for call, cost := range self.unsettled {
+		state.settle(call, cost)
+	}
 	changed, err := edit(state)
-	if err != nil || !changed {
+	if err != nil || !changed && len(self.unsettled) == 0 {
 		return err
 	}
 	// a month long over says nothing about a limit; what a key cost in all is read from the record
@@ -218,6 +227,7 @@ func (self *providerKeyMeter) change(edit func(state *providerKeyMeterState) (bo
 		return err
 	}
 	self.state = state
+	clear(self.unsettled)
 	return nil
 }
 
@@ -271,20 +281,51 @@ func (self *providerKeyMeter) hold(repoId Id, limitNanoUsd *int64, worstNanoUsd 
 	return call, nil
 }
 
-// Ends a hold with what its call cost, 0 for one that never left. One that isn't there was settled already.
-func (self *providerKeyMeter) settle(call Id, costNanoUsd int64) error {
-	return self.change(func(state *providerKeyMeterState) (bool, error) {
-		for _, month := range state.Months {
-			index := slices.IndexFunc(month.Holds, func(hold *providerKeyMeterHold) bool { return hold.Call == call })
-			if index < 0 {
-				continue
-			}
-			month.Holds = slices.Delete(month.Holds, index, index+1)
-			month.OwnNanoUsd = providerKeyAmountSum(month.OwnNanoUsd, max(0, costNanoUsd))
-			return true, nil
+// Ends call's hold in state with what the call cost, false where there is none.
+func (self *providerKeyMeterState) settle(call Id, costNanoUsd int64) bool {
+	for _, month := range self.Months {
+		index := slices.IndexFunc(month.Holds, func(hold *providerKeyMeterHold) bool { return hold.Call == call })
+		if index < 0 {
+			continue
 		}
-		return false, nil
+		month.Holds = slices.Delete(month.Holds, index, index+1)
+		month.OwnNanoUsd = providerKeyAmountSum(month.OwnNanoUsd, max(0, costNanoUsd))
+		return true
+	}
+	return false
+}
+
+// Ends a hold with what its call cost, 0 for one that never left. One that isn't there was settled already. Where it can't
+// be written the hold stands, and is tried again with the next write.
+func (self *providerKeyMeter) settle(call Id, costNanoUsd int64) error {
+	err := self.change(func(state *providerKeyMeterState) (bool, error) {
+		return state.settle(call, costNanoUsd), nil
 	})
+	if err != nil {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.unsettled[call] = max(0, costNanoUsd)
+	}
+	return err
+}
+
+// What the calls on the key that ended this month and couldn't be written count as now, each at the most it could cost.
+func (self *providerKeyMeter) unsettledOf(repoId Id) int64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	name, _ := providerKeyMonth(self.clock.Now())
+	unsettled := int64(0)
+	for _, month := range self.state.Months {
+		if month.RepoId != repoId || month.Month != name {
+			continue
+		}
+		for _, hold := range month.Holds {
+			if _, found := self.unsettled[hold.Call]; found {
+				unsettled = providerKeyAmountSum(unsettled, hold.AmountNanoUsd)
+			}
+		}
+	}
+	return unsettled
 }
 
 // Keeps what another device said it spent on the key in the month, the most it ever said.

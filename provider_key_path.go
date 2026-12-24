@@ -172,7 +172,7 @@ func (self *providerKeyPathRequest) send(ctx context.Context) error {
 	}
 	defer func() {
 		if err := admitted.spending.settle(entry.RepoId, hold, cost); err != nil {
-			// it stays held at its most, and settles so at the next start
+			// it stays held at its most, which the key's page shows, until the next write
 			self.path.log.Warningf("[provider-key]a call's cost was not counted for %s: %s", entry.RepoId, err)
 		}
 	}()

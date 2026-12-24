@@ -51,6 +51,69 @@ func testProviderKeyTwoPrices() *ProviderKeyPrice {
 	}
 }
 
+// A store that can't be written for a while.
+type testProviderKeyStuckStore struct {
+	*testDnsMemoryStore
+	stuck bool
+}
+
+func (self *testProviderKeyStuckStore) Create(name string) (SidecarStoreWriter, error) {
+	if self.stuck {
+		return nil, errors.New("the disk is full")
+	}
+	return self.testDnsMemoryStore.Create(name)
+}
+
+// A call whose cost can't be written stands at its most: the month the person sees has it and says how much isn't
+// settled, and the limit counts it. The next write settles it at its cost. Where this device stops first, it settles at
+// its most.
+func TestProviderKeyCostNotWritten(t *testing.T) {
+	clock := &testProviderKeyMeterClock{current: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)}
+	store := &testProviderKeyStuckStore{testDnsMemoryStore: newTestDnsMemoryStore()}
+	meter := newTestProviderKeyMeter(t, store, clock)
+	repoId, limit := NewId(), int64(200)
+	_, _, desktop, _ := newTestProviderKeyWorld(t, nil)
+	spending := newProviderKeySpending(t.Context(), desktop.keys, meter)
+	t.Cleanup(spending.close)
+	spending.heardAt[repoId] = spending.clock.Now()
+	shown := func(what string, want int64, wantUnsettled int64) {
+		t.Helper()
+		if _, spent, unsettled, err := spending.month(t.Context(), repoId); err != nil || spent != want || unsettled != wantUnsettled {
+			t.Errorf("%s: %d spent, %d of it not settled, %v", what, spent, unsettled, err)
+		}
+	}
+	hold := func(most int64) Id {
+		t.Helper()
+		call, err := meter.hold(repoId, &limit, most)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return call
+	}
+	first, running := hold(100), hold(50)
+	shown("two calls run", 0, 0)
+	store.stuck = true
+	if err := meter.settle(first, 30); err == nil {
+		t.Fatal("settled on a full disk")
+	}
+	shown("one ended", 100, 100)
+	if err := meter.fits(repoId, &limit, 51); err == nil {
+		t.Error("the limit doesn't count it")
+	}
+	kept := &testDnsMemoryStore{files: map[string][]byte{}}
+	for name, content := range store.files {
+		kept.files[name] = slices.Clone(content)
+	}
+	store.stuck = false
+	if err := meter.settle(running, 5); err != nil {
+		t.Fatal(err)
+	}
+	shown("the other ended too", 35, 0)
+	if _, own, _ := newTestProviderKeyMeter(t, kept, clock).now(repoId); own != 150 {
+		t.Errorf("after a stop before the next write: %d", own)
+	}
+}
+
 // Each kind of token at its own price, the whole call at the second set once its input passes it, and never less than
 // the exact amount.
 func TestProviderKeyCost(t *testing.T) {
@@ -298,7 +361,7 @@ func TestProviderKeySpendingTrustsOnlyItsWriter(t *testing.T) {
 		spending.stateLock.Lock()
 		clear(spending.heardAt)
 		spending.stateLock.Unlock()
-		if got, spent, err := spending.month(ctx, entry.RepoId); err != nil || got != name || spent != want {
+		if got, spent, _, err := spending.month(ctx, entry.RepoId); err != nil || got != name || spent != want {
 			t.Errorf("%s: %s %d %v", what, got, spent, err)
 		}
 	}

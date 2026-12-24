@@ -151,6 +151,10 @@ func TestUrProviderKeyList(t *testing.T) {
 	if code != urExitOk || json.Unmarshal([]byte(out), &views) != nil || len(views) != 1 || views[0].Slug != "anthropickey" || views[0].LimitNanoUsd != 20_000_000_000 {
 		t.Errorf("exit %d: %s", code, out)
 	}
+	stand.views[0].UnsettledNanoUsd = 40_000_000
+	if code, out, _ = stand.run(t, nil); code != urExitOk || !strings.Contains(out, "about $1.84 used, $0.04 of it not confirmed yet") {
+		t.Errorf("exit %d: %s", code, out)
+	}
 	stand.views[0].SpentNanoUsd = nil
 	stand.views[0].State = sidecar.ProviderKeyViewTypeAgain
 	stand.views[0].Unconfirmed = &sidecar.ProviderKeyUnconfirmedView{ProviderKeyLimitView: sidecar.ProviderKeyLimitView{NoLimit: true}, SavedMs: 7}

@@ -222,6 +222,9 @@ func (self *urProviderKeys) print(view *sidecar.ProviderKeyView) {
 	models := "1 model"
 	if len(view.Models) != 1 {
 		models = strconv.Itoa(len(view.Models)) + " models"
+		if 0 < view.UnsettledNanoUsd {
+			used += ", " + urProgramUsd(view.UnsettledNanoUsd) + " of it not confirmed yet"
+		}
 	}
 	self.cli.printf("%s  %s  %s in %s, %s  %s\n", sidecar.HarnessSanitizeLine(view.Slug), urProviderKeyReader(view), used, view.Month, urProviderKeyLimitWords(view.ProviderKeyLimitView), models)
 	again := "ur provider-key add " + view.Provider

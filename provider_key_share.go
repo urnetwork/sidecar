@@ -256,11 +256,13 @@ func (self *providerKeySpending) share(repoId Id) {
 	}
 }
 
-// This month's name and what the key cost in it on every device this one heard of, for the screens.
-func (self *providerKeySpending) month(ctx context.Context, repoId Id) (string, int64, error) {
+// This month's name and what the key cost in it on every device this one heard of, for the screens, and how much of that
+// is calls here that ended and couldn't be written, at the most they could cost.
+func (self *providerKeySpending) month(ctx context.Context, repoId Id) (name string, spentNanoUsd int64, unsettledNanoUsd int64, err error) {
 	if err := self.hear(ctx, repoId); err != nil {
 		return "", 0, err
 	}
 	name, _, spent := self.meter.now(repoId)
-	return name, spent, nil
+	unsettled := self.meter.unsettledOf(repoId)
+	return name, providerKeyAmountSum(spent, unsettled), unsettled, nil
 }
