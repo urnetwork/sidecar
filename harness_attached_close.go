@@ -41,7 +41,7 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 	}
 	var failed error
 	for _, held := range row.tasks {
-		if held.extra != nil && held.extra.ending != nil {
+		if held.ending != nil {
 			// it ended before the policy did, and its thread is still to say how
 			continue
 		}
@@ -214,9 +214,9 @@ func (self *AttachedHarnessHost) tellEnd(ctx context.Context, vault *attachedVau
 	if next := self.sessions[run.session.session.Session]; !card.started && next != nil && next != run.session {
 		return nil
 	}
-	if card.started && run.held.extra != nil && run.held.extra.ending != nil {
-		// a run in a session of its own had ended before, and only its thread did not say so yet
-		return vault.replyEnding(ctx, card, run.held.extra)
+	if card.started && run.held.ending != nil {
+		// it had ended before its session did, and only its thread did not say so yet
+		return vault.replyEnding(ctx, card, run.held)
 	}
 	over := &AgentAttachedRun{Op: "refused", Code: attachedSessionClosed, Reason: "The session closed before it reached this task."}
 	receipt := AgentMessageId{}

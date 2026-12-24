@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -330,6 +331,74 @@ func TestAttachedStartUndelivered(t *testing.T) {
 	}
 }
 
+// The result of a turn whose thread can't be read or written as it ends is kept
+// and told once it can be, or by the session's end. The turns after it answer for
+// nothing. A result longer than a message holds is cut to fit.
+func TestAttachedResultKeptUntilTold(t *testing.T) {
+	for _, away := range []string{"writes", "reads", "hook", "closed"} {
+		d := newTestAttachedDispatch(t)
+		if err := d.host.publish(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		task := d.next(t, true)
+		if task == nil {
+			t.Fatal("missing delivery")
+		}
+		repo := d.local.agents.args.Repo
+		ctx, leave := context.WithCancel(t.Context())
+		defer leave()
+		switch away {
+		case "writes", "closed":
+			d.world.writeRefused[d.world.laptop] = true
+		case "reads":
+			d.local.agents.args.Repo = func(Id) AgentsRepoAccess { return nil }
+		case "hook":
+			leave()
+		}
+		if err := d.host.EndTurn(ctx, d.relay, "session", task.Thread, "the report", "done", ""); err != nil {
+			t.Fatalf("%s: %v", away, err)
+		}
+		if card := d.card(t); card.finished() || len(d.session.tasks) != 1 || d.relay.RunningTask(d.host.queue, "session") != (AgentThreadId{}) {
+			t.Fatalf("%s: with its thread away the run reads %+v and %d are held", away, card, len(d.session.tasks))
+		}
+		if err := d.host.Complete(t.Context(), d.relay, "session", "hook", task.Thread, "the person's own turn", "done", ""); err == nil {
+			t.Fatalf("%s: a later turn answered for the run", away)
+		}
+		if action, err := d.host.Control(t.Context(), d.relay, "session", "hook", true); action != nil || err != nil {
+			t.Fatalf("%s: a run that ended took %+v, %v", away, action, err)
+		}
+		d.host.pollNewSessions(t.Context(), d.session)
+		d.local.agents.args.Repo = repo
+		clear(d.world.writeRefused)
+		if away == "closed" {
+			if err := d.host.CloseRelay(t.Context(), d.relay); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			d.host.pollNewSessions(t.Context(), d.session)
+		}
+		if card := d.card(t); card.State != "finished" || card.Stopped != "done" || card.Result != "the report" {
+			t.Fatalf("%s: the run then reads %+v", away, card)
+		}
+		if waiting, err := d.local.agents.outboxList(); err != nil || len(waiting) != 0 || len(d.session.tasks) != 0 {
+			t.Fatalf("%s: %d messages wait, %v, and %d runs are held", away, len(waiting), err, len(d.session.tasks))
+		}
+	}
+
+	d := newTestAttachedDispatch(t)
+	task := d.next(t, true)
+	if task == nil {
+		t.Fatal("missing delivery")
+	}
+	long := strings.Repeat("a", d.local.agents.settings.BodyByteCount+1)
+	if err := d.host.Complete(t.Context(), d.relay, "session", "hook", task.Thread, long, "done", ""); err != nil {
+		t.Fatal(err)
+	}
+	if card := d.card(t); card.State != "finished" || card.Result == "" || !strings.HasPrefix(long, card.Result) {
+		t.Fatalf("the run with a long result reads %s with %d bytes", card.State, len(card.Result))
+	}
+}
+
 // A task ends with the turn it ran in, though the turn's hook stayed for no
 // other: the asking device reads the result, or that its stop ended the run, and
 // the task behind it keeps its place. A turn some other task ran in ends nothing.
@@ -363,7 +432,7 @@ func TestAttachedTurnEndsWithoutItsHook(t *testing.T) {
 		}
 		end := func(task AgentThreadId) {
 			t.Helper()
-			if err := d.host.EndTurn(ctx, d.relay, "session", task, "checked"); err != nil {
+			if err := d.host.EndTurn(ctx, d.relay, "session", task, "checked", "done", ""); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -30,11 +30,16 @@ type attachedReservation struct {
 	resumed bool
 	// The run starts, or runs, in a session of its own (§34.11), and why.
 	extra *attachedNewSession
+	// How the run ended, until its thread says so, and the id of the message that
+	// says it, one however often it is tried. The first end is the run's.
+	ending   *AgentAttachedRun
+	endingId AgentMessageId
 }
 
-// Whether the run is the open session's own turn.
+// Whether the run is the open session's own turn. One that ended is not, though
+// its thread is still to say how, so no later turn answers for it.
 func (self *attachedReservation) inSession() bool {
-	return self.started && self.extra == nil
+	return self.started && self.extra == nil && self.ending == nil
 }
 
 // What the adapter receives after the request was admitted. Text is
@@ -549,7 +554,7 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 		if held.inSession() {
 			return nil, nil
 		}
-		if !held.queued && held.extra == nil {
+		if !held.started && !held.queued && held.extra == nil {
 			return self.begin(ctx, vault, session, held)
 		}
 	}
