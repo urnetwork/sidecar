@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"sync"
@@ -97,7 +98,7 @@ func TestComputeOverrunReadThatFailedIsRepeated(t *testing.T) {
 		repeats bool
 	}{{status: http.StatusServiceUnavailable, repeats: true}, {status: http.StatusForbidden}} {
 		var stateLock sync.Mutex
-		status := step.status
+		status, chargeId := step.status, NewId()
 		reads := make(chan struct{}, 8)
 		transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
 			"GET /compute/balance": func(*http.Request, []byte) (int, string) {
@@ -110,7 +111,8 @@ func TestComputeOverrunReadThatFailedIsRepeated(t *testing.T) {
 				if status != http.StatusOK {
 					return status, `{"code":"synthetic"}`
 				}
-				return status, `{"can_answer":true,"providers":[{"provider":"saygm","state":"in_use","open":true,"revision":1,"count":1}],"overruns":[]}`
+				return status, fmt.Sprintf(`{"providers":[{"provider":"saygm","state":"in_use","open":true,"revision":1,"count":1}],"overruns":[{"charge_id":%q,`+
+					`"provider":3,"catalog_id":"saygm-synthetic","binding_budget":"agent_day","amount_nano_usd":2,"overrun_nano_usd":1,"settle_time_ms":1795000000000}]}`, chargeId)
 			},
 		})
 		instance, network := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore()), NewId()
