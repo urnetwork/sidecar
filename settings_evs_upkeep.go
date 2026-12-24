@@ -123,9 +123,9 @@ type RecordIndexSettings struct {
 	// How long a start that cannot read the network's state yet waits to look again for the logs it writes: 5 s, a
 	// reading. Positive.
 	LookInterval time.Duration
-	// How long a device that stops, or an app that leaves the foreground, stays for the index files its streams owe: 3 s,
+	// How long a device that stops, or an app that leaves the foreground, stays to send its record's entries and index files: 3 s,
 	// within the few seconds a phone leaves an app that is no longer seen, a reading. What is left waits for the next
-	// start, which owes every log a build. Positive.
+	// start, which replays the journal and owes every log a build. Positive.
 	FlushTimeout time.Duration
 }
 

@@ -27,12 +27,80 @@ func openTestRecordIndexFlush(t *testing.T, policy SidecarForegroundSettings) (l
 		return true, false, ctx.Err()
 	}
 	schedule.push(RecordKindToolCall, "a")
-	record := &SidecarRecord{}
+	record := &SidecarRecord{writer: &recordWriter{}}
 	record.setIndexing(schedule.host)
+	setTestSidecarRecord(local, record)
+	return local, clock, entered, release, built
+}
+
+// Makes record the one local runs.
+func setTestSidecarRecord(local *Sidecar, record *SidecarRecord) {
 	local.records.stateLock.Lock()
 	defer local.records.stateLock.Unlock()
 	local.records.record = record
-	return local, clock, entered, release, built
+}
+
+// A daemon that stops, and an app that leaves the foreground, send the entries that wait (RECORD.md 5.3's deposits row):
+// no loop runs here to send them later.
+func TestSidecarStopSendsTheRecordsWaitingEntries(t *testing.T) {
+	for _, leaves := range []bool{false, true} {
+		local, _, _, _ := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: leaves})
+		awaitSidecarStatus(t, local, atStatus(SidecarStateOnline, 1))
+		world := newTestRecordIngestWorld(t, 1024)
+		record := world.record(t, newEvsTestStore(t))
+		if err := record.Ingester().Ingest(t.Context(), world.logId); err != nil {
+			t.Fatal(err)
+		}
+		if count := len(world.streams.pushes); count != 0 {
+			t.Fatalf("%d pushes went before the stop", count)
+		}
+		setTestSidecarRecord(local, record)
+		if leaves {
+			local.SetForeground(false)
+			awaitForegroundGenerationStopped(t, local)
+		} else {
+			ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+			defer cancel()
+			if err := local.CloseAndWait(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		world.checkPushed(t, 0)
+	}
+}
+
+// A push of the record's loop that gets no answer holds the stop for FlushTimeout and no longer, and its entries wait.
+func TestSidecarStopGivesUpOnTheRecordsWaitingEntries(t *testing.T) {
+	local, _, _, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{})
+	awaitSidecarStatus(t, local, atStatus(SidecarStateOnline, 1))
+	world := newTestRecordIngestWorld(t, 1024)
+	record := world.record(t, newEvsTestStore(t))
+	if err := record.Ingester().Ingest(t.Context(), world.logId); err != nil {
+		t.Fatal(err)
+	}
+	setTestSidecarRecord(local, record)
+	record.writer.pumpLock.Lock()
+	defer record.writer.pumpLock.Unlock()
+	closed := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+	defer cancel()
+	flushTimeout := DefaultRecordIndexSettings().FlushTimeout
+	go func() { closed <- local.CloseAndWait(ctx) }()
+	for testAwait(t, clock.armed, "the stop to stay for the push") != flushTimeout {
+	}
+	clock.Advance(flushTimeout - time.Nanosecond)
+	select {
+	case err := <-closed:
+		t.Fatalf("the stop gave the push up before its time: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	clock.Advance(time.Nanosecond)
+	if err := testAwait(t, closed, "the sidecar to close"); err != nil {
+		t.Fatal(err)
+	}
+	if count := len(world.streams.pushes); count != 0 {
+		t.Errorf("%d pushes went under the loop's lock", count)
+	}
 }
 
 // A daemon that stops pushes the index files its record owes first, in the generation it stops (15.2.9's when row).
