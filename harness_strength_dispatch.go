@@ -134,7 +134,7 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	if self.effortChangeOnly(ctx, previous, selection) {
 		cacheBreak = InferCacheBreakSettingChange
 	}
-	inBand := previous != selection.Name && cacheBreak == InferCacheBreakSettingChange && self.harness.apiForm(selection).changesSettingsInBand()
+	inBand := previous != selection.Name && cacheBreak == InferCacheBreakSettingChange && self.harness.apiForm(selection).changesEffortInBand(selection.Entry)
 	if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
 		return err
 	}

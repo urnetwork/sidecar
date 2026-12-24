@@ -41,15 +41,18 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 	}
 	var failed error
 	for _, held := range row.tasks {
-		if held.extra != nil && held.extra.ending != nil {
+		if held.ending != nil {
 			// it ended before the policy did, and its thread is still to say how
 			continue
 		}
 		switch {
-		case held.started && held.extra != nil && held.extra.session != nil:
-			self.endWithLock(ctx, row, held, attachedPolicyEnding(cause))
+		case held.started && held.extra != nil && held.extra.session == nil:
+			// its session is still opening, so it is refused below as one that waits
+			self.release(row, held.opening.Message.Thread)
 		case held.started:
-			failed = errors.Join(failed, self.endRefused(ctx, vault, row, held, cause))
+			// A run already started keeps its turn in the harness. Its asker waits on
+			// nothing, and no later turn, begun under another policy, answers for it.
+			self.endWithLock(context.WithoutCancel(ctx), row, held, attachedPolicyEnding(cause))
 			if held.extra == nil && row.codex != nil && row.session.Path == "app-server" {
 				row.codex.leaving = true
 			}
@@ -83,32 +86,6 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 	return failed
 }
 
-// A run already started keeps its turn in the harness. End its thread, where a
-// policy is the cause, and forget it here, so that its asker waits on nothing
-// and no later turn, begun under another policy, can answer for it.
-func (self *AttachedHarnessHost) endRefused(ctx context.Context, vault *attachedVault, row *attachedHostSession, held *attachedReservation, cause error) error {
-	var failed error
-	if refusal, blocked := errors.AsType[*AttachedModelRefusal](cause); blocked {
-		failed = held.end(ctx, vault, refusal.Error())
-	}
-	self.release(row, held.opening.Message.Thread)
-	return failed
-}
-
-// Ends the thread of a run its session worked on, with no result and the
-// reason it stopped. The thread is this device's own answer, so it is written
-// even as the hook that brought the end gives up.
-func (self *attachedReservation) end(ctx context.Context, vault *attachedVault, reason string) error {
-	ctx = context.WithoutCancel(ctx)
-	card, _, err := self.latest(ctx, vault)
-	if err != nil || card.finished() || !card.started {
-		return err
-	}
-	text := ""
-	_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: reason}, AgentMessageId{})
-	return err
-}
-
 // A run that its session left behind, kept until its thread says how it ended.
 type attachedEndedRun struct {
 	session *attachedHostSession
@@ -140,6 +117,11 @@ func (self *AttachedHarnessHost) leaveTasks(row *attachedHostSession) bool {
 		self.release(row, id)
 	}
 	return left
+}
+
+// Whether a run is among those, its thread still to say how it ended.
+func (self *AttachedHarnessHost) leftBehind(id AgentThreadId) bool {
+	return slices.ContainsFunc(self.ended, func(run *attachedEndedRun) bool { return run.held.opening.Message.Thread == id })
 }
 
 // Ends the runs that sessions left behind, now or, where the vault cannot be
@@ -214,9 +196,9 @@ func (self *AttachedHarnessHost) tellEnd(ctx context.Context, vault *attachedVau
 	if next := self.sessions[run.session.session.Session]; !card.started && next != nil && next != run.session {
 		return nil
 	}
-	if card.started && run.held.extra != nil && run.held.extra.ending != nil {
-		// a run in a session of its own had ended before, and only its thread did not say so yet
-		return vault.replyEnding(ctx, card, run.held.extra)
+	if card.started && run.held.ending != nil {
+		// it had ended before its session did, and only its thread did not say so yet
+		return vault.replyEnding(ctx, card, run.held)
 	}
 	over := &AgentAttachedRun{Op: "refused", Code: attachedSessionClosed, Reason: "The session closed before it reached this task."}
 	receipt := AgentMessageId{}

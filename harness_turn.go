@@ -746,6 +746,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				}
 				if !retry {
 					self.finishMemory(ctx)
+					if self.reviewer != nil && self.template == nil {
+						self.reviewer.judged = true
+					}
 				}
 				hasMoreToolCalls = retry
 			}
@@ -778,6 +781,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 			}
 			self.pinReviewCheckout(ctx, before)
+		} else if self.reviewer != nil {
+			// the turns this starts end in a delivery of their own
+			self.reviewer.judged = false
 		}
 		self.progress = harnessProgress{}
 		self.startThreadCheck()

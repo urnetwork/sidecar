@@ -53,13 +53,16 @@ type FileEditorSettings struct {
 	NoticeSyncTimeout time.Duration
 	// Versions of a file looked through for such a save. Default 16.
 	NoticeVersionCount int
+	// Such saves an agent keeps while their file's store is away, past which only the newest of each file and device
+	// stay. Default 256.
+	NoticeWaitingSaveCount int
 	// How long a name of the person's own editor a card shows.
 	OpenInByteCount int
 }
 
 // The limits set by §39.14 to §39.17.
 func DefaultFileEditorSettings() *FileEditorSettings {
-	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 12 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, CardLeadTierCount: 2, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096, NoticeSyncTimeout: 2 * time.Second, NoticeVersionCount: 16, OpenInByteCount: 64}
+	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 12 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, CardLeadTierCount: 2, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096, NoticeSyncTimeout: 2 * time.Second, NoticeVersionCount: 16, NoticeWaitingSaveCount: 256, OpenInByteCount: 64}
 }
 
 // Only editable, valid utf-8 can be written back.
