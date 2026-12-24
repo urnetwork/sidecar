@@ -68,8 +68,9 @@ func (self *AclState) consentSignerCounts(signer []byte, memberId Id, position u
 		return false
 	}
 	signerState := self.sidecarState(signerId)
-	if !aclConfigSignerAdmission(signerState) || signerState.memberId != memberId || !signerState.hasConsent ||
-		position <= signerState.consentedAt {
+	if signerState == nil || !signerState.former && !aclConfigSignerAdmission(signerState) || signerState.readOnly ||
+		signerState.memberId != memberId || !signerState.hasConsent || position <= signerState.consentedAt ||
+		signerState.former && signerState.facts.Row.GetLiveSince() <= position {
 		return false
 	}
 	return !self.view.CascadeVoids(signer, position)
@@ -137,7 +138,7 @@ func (self *AclState) replayConsent() {
 	firstDevices := map[Id]int32{}
 	for i := range self.sidecars {
 		sidecar := &self.sidecars[i]
-		if !sidecar.valid || sidecar.tagged || sidecar.ephemeral || sidecar.readOnly || sidecar.paired {
+		if !sidecar.former && (!sidecar.valid || sidecar.paired) || sidecar.tagged || sidecar.ephemeral || sidecar.readOnly {
 			continue
 		}
 		first, found := firstDevices[sidecar.memberId]
@@ -154,8 +155,9 @@ func (self *AclState) replayConsent() {
 	events := []aclConsentEvent{}
 	for i := range self.sidecars {
 		sidecar := &self.sidecars[i]
-		// a paired device (bit 5) is consented for no one, so it signs no clause either (D-ACL-29)
-		if !sidecar.valid || sidecar.tagged || sidecar.ephemeral || sidecar.paired {
+		// a paired device (bit 5) is consented for no one, so it signs no clause either (D-ACL-29); one that was a
+		// member device before the pairing keeps the consent it had then, for what it signed then alone
+		if !sidecar.former && (!sidecar.valid || sidecar.paired) || sidecar.tagged || sidecar.ephemeral {
 			continue
 		}
 		row := sidecar.facts.Row
@@ -170,6 +172,10 @@ func (self *AclState) replayConsent() {
 		}
 		if 0 < len(row.GetAdmissionSigners()) {
 			events = append(events, aclConsentEvent{sidecarIndex: index, position: admittedAt, clause: aclConsentScoped})
+			if liveSince := row.GetLiveSince(); !sidecar.paired && admittedAt < liveSince {
+				// admitted again to the store that had left it on an island of its own
+				events = append(events, aclConsentEvent{sidecarIndex: index, position: liveSince, clause: aclConsentScoped})
+			}
 		}
 		// every confirmation the history keeps, not only the newest of each kind (QD-1208)
 		for _, confirmation := range row.GetConfirmations() {
@@ -216,7 +222,7 @@ func (self *AclState) judgeShares() {
 // §8.5's consented(d, M) now, M being the member d's admission names: the replayed consent, d admitted and
 // neither revoked, ephemeral nor parked, and its member still a member.
 func (self *AclState) sidecarConsented(sidecar *aclSidecarState) bool {
-	return sidecar.hasConsent && sidecar.valid && !sidecar.tagged && !sidecar.ephemeral && !sidecar.parked &&
+	return sidecar.hasConsent && sidecar.valid && !sidecar.paired && !sidecar.tagged && !sidecar.ephemeral && !sidecar.parked &&
 		!sidecar.revoked && !sidecar.memberGone
 }
 

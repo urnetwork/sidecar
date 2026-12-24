@@ -501,22 +501,72 @@ func configSidecarAdmitTargets(state *ConfigState, statement *configStatement) C
 	return admission.targets()
 }
 
-// Whether a verified row can be considered for one of §7.9's two same-key transitions. A parked,
+// Whether a verified row can be considered for one of §7.9's same-key transitions. A parked,
 // tagged or expired device, a missing identity or a malformed admission never allows a replacement.
-func configPairedAdmissionRow(row *bridge.SidecarRow, sidecarId Id) bool {
+func configSameKeyAdmissionRow(row *bridge.SidecarRow, sidecarId Id) bool {
 	_, member := configRowMember(row)
 	return member && bytes.Equal(row.GetSidecarId(), sidecarId.Bytes()) &&
-		row.GetCapabilities() == configCapabilityPaired && !row.GetEphemeral() && row.GetNotAfter() == 0 &&
+		!row.GetEphemeral() && row.GetNotAfter() == 0 &&
 		len(row.GetSponsor()) == 0 && len(row.GetDelegationId()) == 0 &&
-		row.GetAdmittedAt() != 0 && row.GetLiveSince() >= row.GetAdmittedAt() && row.GetParkedAt() == 0 &&
+		row.GetLiveSince() >= row.GetAdmittedAt() && row.GetParkedAt() == 0 &&
 		(row.GetRevokedAt() != 0 || row.GetRevokeReason() == 0) &&
 		row.GetIdentityAlg() == configIdentityAlgDouble && len(row.GetIdentityKeySha256()) == bridge.SigningKeyHashSize
 }
 
-// A missing reason on an older revoked row does not identify an unpairing.
+// A paired admission's row, one that replaced a member device's own admission included (configFormerMemberDevice), which
+// keeps the invited bit its consent was replayed from.
+func configPairedAdmissionRow(row *bridge.SidecarRow, sidecarId Id) bool {
+	capabilities := row.GetCapabilities()
+	if configFormerMemberDevice(row) {
+		capabilities &^= configCapabilityFormer
+	}
+	return configSameKeyAdmissionRow(row, sidecarId) && capabilities == configCapabilityPaired && row.GetLiveSince() != 0
+}
+
+// The capabilities a member device's row keeps under the pairing that replaces its admission: whether it came by an
+// invitation, which its member's consents rest on (acl_consent.go).
+const configCapabilityFormer = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
+
+// Whether a paired row is of a device that was this log's member device before: the store left it on an island of its
+// own (SidecarRevokeReason UNPAIRED), and it paired again. Its row keeps where and by whom it was first admitted, since
+// what it signed then stands, and LiveSince says where the pairing began; an ordinary pairing begins at its admission. A
+// pairing whose suspension was lifted reads the same, and nothing rests on it: a paired device signs no entry.
+func configFormerMemberDevice(row *bridge.SidecarRow) bool {
+	return configRowPaired(row) && row.GetAdmittedAt() < row.GetLiveSince()
+}
+
+// The position from which the row's present admission stands: a replaced admission's row keeps the first one's.
+func configAdmissionSince(row *bridge.SidecarRow) uint64 {
+	return max(row.GetAdmittedAt(), row.GetLiveSince())
+}
+
+// A device whose store became an island of its own again: a pairing that ended, or a member device the store indexer
+// left when it took the store into its island (configStoreLeavesDevice). A missing reason on an older revoked row does
+// not identify one.
 func configUnpairedAdmission(row *bridge.SidecarRow, sidecarId Id) bool {
-	return configPairedAdmissionRow(row, sidecarId) && row.GetLiveSince() < row.GetRevokedAt() &&
+	return configSameKeyAdmissionRow(row, sidecarId) && (configPairedAdmissionRow(row, sidecarId) || configLeftMemberDevice(row)) &&
+		row.GetLiveSince() < row.GetRevokedAt() &&
 		row.GetRevokeReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED
+}
+
+// Whether the row is of a member device the store indexer left (configStoreLeavesDevice), its own admission not
+// replaced since.
+func configLeftMemberDevice(row *bridge.SidecarRow) bool {
+	return configRowMemberDevice(row) && row.GetRevokedAt() != 0 &&
+		row.GetRevokeReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED
+}
+
+// Whether these signers may leave a member device on an island of its own: one of them is the store indexer, which has
+// the store and keeps it as its own island (§11.13.1's move back into one device's island; D-TEAM-35). Anyone else
+// who may revoke the device removes it instead.
+func (self *ConfigState) configStoreLeavesDevice(signers []ConfigSigner, row *bridge.SidecarRow) bool {
+	if !configRowMemberDevice(row) {
+		return false
+	}
+	indexer, ok := self.StoreIndexer()
+	return ok && !bytes.Equal(row.GetSidecarId(), indexer.SidecarId.Bytes()) && slices.ContainsFunc(signers, func(signer ConfigSigner) bool {
+		return signer.Kind == ConfigSignerSidecar && signer.SidecarId == indexer.SidecarId
+	})
 }
 
 // A fresh admission must refer to the pair (or its unpairing) on this chain. This check runs again at
@@ -524,14 +574,13 @@ func configUnpairedAdmission(row *bridge.SidecarRow, sidecarId Id) bool {
 // its other restrictions still apply, including the Owner signature for pairing.
 func (self *ConfigState) canAdmitSidecar(admit *protocol.SidecarAdmit, admission *configAdmission) bool {
 	id := admission.sidecarId
-	if bytes.Equal(self.genesis.GetOwnerSidecarId(), id.Bytes()) {
-		return false
-	}
 	row := self.sidecars[id]
 	if row == nil {
-		return true
+		return !bytes.Equal(self.genesis.GetOwnerSidecarId(), id.Bytes())
 	}
-	if !configPairedAdmissionRow(row, id) || row.GetLiveSince() > self.n || admission.tagged || admission.ephemeral ||
+	left := configLeftMemberDevice(row)
+	if !left && !configPairedAdmissionRow(row, id) || !configSameKeyAdmissionRow(row, id) ||
+		row.GetLiveSince() > self.n || admission.tagged || admission.ephemeral ||
 		admit.GetNotAfter() != 0 || !self.IdentityKeyMatches(id, admit.GetIdentityPublicKey()) ||
 		admit.GetIdentityAlg() != row.GetIdentityAlg() {
 		return false
@@ -542,12 +591,20 @@ func (self *ConfigState) canAdmitSidecar(admit *protocol.SidecarAdmit, admission
 		return false
 	}
 	at := admit.GetHeader().GetAt().GetVersion()
+	if (left || configFormerMemberDevice(row)) && memberId != admission.memberId {
+		// the row keeps what this member's device signed before, so it stays that member's
+		return false
+	}
 	if admit.GetCapabilities() == configCapabilityPaired {
 		// Only a later pairing may lift an explicit unpairing. Never turn a full admission into a pair.
 		return configUnpairedAdmission(row, id) && row.GetRevokedAt() <= at && memberId == admission.memberId
 	}
+	if left {
+		// a device left on an island of its own joins the network's store again as it did the first time
+		return configUnpairedAdmission(row, id) && row.GetRevokedAt() <= at && admit.GetCapabilities()&^configKnownCapabilities == 0
+	}
 	// The ordinary member admission at a join replaces a standing bit-5 admission under the same key.
-	return row.GetRevokedAt() == 0 && row.GetRevokeReason() == 0 && row.GetAdmittedAt() <= at &&
+	return row.GetRevokedAt() == 0 && row.GetRevokeReason() == 0 && configAdmissionSince(row) <= at &&
 		admit.GetCapabilities()&^configKnownCapabilities == 0
 }
 
@@ -578,7 +635,7 @@ func (self *ConfigState) checkAdmissionPosition(admit *protocol.SidecarAdmit, ad
 		return false
 	}
 	paired := then.sidecars[id]
-	if paired.GetAdmittedAt() != row.GetAdmittedAt() || !bytes.Equal(paired.GetMemberId(), row.GetMemberId()) {
+	if configAdmissionSince(paired) != configAdmissionSince(row) || !bytes.Equal(paired.GetMemberId(), row.GetMemberId()) {
 		return false
 	}
 	prior, held := then.communityStoreIndexerAt(then.timeMs)
@@ -770,6 +827,15 @@ func configApplySidecarAdmit(next *configStateBuilder, statement *configStatemen
 		row.ConfirmSigner, row.ConfirmedAt = bytes.Clone(prior.GetConfirmSigner()), prior.GetConfirmedAt()
 		row.OwnerConfirmSigner, row.OwnerConfirmedAt = bytes.Clone(prior.GetOwnerConfirmSigner()), prior.GetOwnerConfirmedAt()
 		row.Cascades = slices.Clone(prior.GetCascades())
+		if configLeftMemberDevice(prior) || configFormerMemberDevice(prior) {
+			// what the device signed while it was this log's member device still stands, so its row keeps where and by
+			// whom it was admitted then; LiveSince is where the present admission begins
+			row.AdmittedAt, row.AdmittedTimeMs = prior.GetAdmittedAt(), prior.GetAdmittedTimeMs()
+			row.Capabilities |= prior.GetCapabilities() & configCapabilityFormer
+			for _, signer := range prior.GetAdmissionSigners() {
+				row.AdmissionSigners = append(row.AdmissionSigners, bytes.Clone(signer))
+			}
+		}
 	}
 	for _, signer := range statement.signers {
 		rowsSigner := signer.RowsSigner()
@@ -847,10 +913,12 @@ func configCheckSidecarRevoke(state *ConfigState, statement *configStatement) er
 	switch revoke.GetReason() {
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED:
-		// §7.9's unpair row: a bit-5 admission's alone, read as removed; it rotates nothing, the device having held no
-		// key (config_leaves.go's MayCommit, gkm_holders.go)
-		if !configRowPaired(row) || revoke.GetHeader().GetAt().GetVersion() < row.GetAdmittedAt() {
-			return fmt.Errorf("%w: unpaired names no paired admission", ErrConfigRule)
+		// §7.9's unpair row, read as removed: a bit-5 admission's, which rotates nothing, the device having held no key
+		// (config_leaves.go's MayCommit, gkm_holders.go); or a member device's, which the store indexer leaves on an
+		// island of its own as it takes the store into one, and whose keys rotate as any removed device's do
+		if !(configRowPaired(row) || state.configStoreLeavesDevice(statement.signers, row)) ||
+			revoke.GetHeader().GetAt().GetVersion() < configAdmissionSince(row) {
+			return fmt.Errorf("%w: unpaired names no paired admission, nor a device its store indexer leaves", ErrConfigRule)
 		}
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED:
 		if !row.GetEphemeral() {
@@ -965,7 +1033,8 @@ func configApplySidecarRevoke(next *configStateBuilder, statement *configStateme
 		return fmt.Errorf("%w: no such sidecar", ErrConfigRule)
 	}
 	if revoke.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED &&
-		(!configRowPaired(row) || revoke.GetHeader().GetAt().GetVersion() < row.GetAdmittedAt()) {
+		(!(configRowPaired(row) || next.snapshot().configStoreLeavesDevice(statement.signers, row)) ||
+			revoke.GetHeader().GetAt().GetVersion() < configAdmissionSince(row)) {
 		return fmt.Errorf("%w: unpaired no longer names this pairing", ErrConfigRule)
 	}
 	if revoke.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
