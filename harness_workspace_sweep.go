@@ -180,6 +180,10 @@ func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {
 	if sweep == nil {
 		return
 	}
+	if erasedOnly {
+		// a folder that something works in is passed over
+		self.kept.interrupt()
+	}
 	count, err := sweep.run(ctx)
 	if err != nil && ctx.Err() == nil {
 		// a path may be in the error, so it is not said (I-13)
@@ -188,9 +192,7 @@ func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {
 	if 0 < count {
 		self.foldersRemoved(ctx)
 	}
-	if !erasedOnly {
-		self.kept.wake(self)
-	}
+	self.kept.wake(self)
 }
 
 // The outside repositories' stores that stood for removed folders alone go too.

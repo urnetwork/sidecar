@@ -101,7 +101,7 @@ func (self *Harness) keptPush(ctx context.Context, name string, directory string
 	}
 	ctx, cancel := context.WithTimeout(ctx, harnessKeptSettingsOr(self.settings.Kept).ActTimeout)
 	defer cancel()
-	workspace, leave, err := self.openKept(sweep, name)
+	ctx, workspace, leave, err := self.openKept(ctx, sweep, name)
 	if err != nil {
 		return nil, err
 	}

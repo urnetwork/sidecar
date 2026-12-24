@@ -101,14 +101,14 @@ func (self *harnessAgent) closeThreadWorkspace(outcome harnessCloseOutcome) (err
 			self.harness.kept.wake(self.harness)
 		}
 	}()
-	if outcome == harnessRunCut && self.profile == HarnessProfileLocal {
-		// there is no network to save it in, so its own files say whether it is saved already
+	if self.profile == HarnessProfileLocal && (outcome == harnessRunCut || self.harness.threads == nil) {
+		// there is nowhere to save it, so its own files say whether it is saved already
 		if self.harness.workspaceUnsaved(context.Background(), self.workspace.HostPath(), self.workspace.lock.madeSeconds()) {
 			return self.workspace.keep(self.folderSession())
 		}
 		return self.workspace.Remove()
 	}
-	if self.harness.threads == nil || self.profile != HarnessProfileLocal {
+	if self.profile != HarnessProfileLocal {
 		return self.workspace.Remove()
 	}
 	store := self.harness.threads.store

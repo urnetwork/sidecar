@@ -17,10 +17,17 @@ import (
 	"sync"
 )
 
+// One act in a kept folder: a save by the device, or what a person asked for.
+type harnessKeptAct struct {
+	cancel context.CancelFunc
+	// Closed once the act left the folder.
+	done chan struct{}
+}
+
 // The Harness's own part: which folders it is at now, and what its saves came to.
 type harnessKept struct {
 	stateLock sync.Mutex
-	busy      map[string]bool
+	acts      map[string]*harnessKeptAct
 	// The folders whose save was refused for good, by name: another try would end the same.
 	stuck map[string]bool
 	// Ends the saves with the Harness; nil while none waits, and closed once they ended.
@@ -31,31 +38,35 @@ type harnessKept struct {
 	again chan struct{}
 }
 
-// Takes a folder for one act: false while another one has it.
-func (self *harnessKept) take(name string) bool {
+// Takes a folder for one act, whose context ends as the Harness needs the folder: false while another act has it.
+func (self *harnessKept) take(ctx context.Context, name string) (context.Context, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.busy[name] {
-		return false
+	if self.closed || self.acts[name] != nil {
+		return ctx, false
 	}
-	if self.busy == nil {
-		self.busy = map[string]bool{}
+	if self.acts == nil {
+		self.acts = map[string]*harnessKeptAct{}
 	}
-	self.busy[name] = true
-	return true
+	ctx, cancel := context.WithCancel(ctx)
+	self.acts[name] = &harnessKeptAct{cancel: cancel, done: make(chan struct{})}
+	return ctx, true
 }
 
 func (self *harnessKept) leave(name string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	delete(self.busy, name)
+	act := self.acts[name]
+	delete(self.acts, name)
+	act.cancel()
+	close(act.done)
 }
 
 // Whether a folder is in an act now, and whether its save was refused for good.
 func (self *harnessKept) state(name string) (bool, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.busy[name], self.stuck[name]
+	return self.acts[name] != nil, self.stuck[name]
 }
 
 func (self *harnessKept) setStuck(name string, stuck bool) {
@@ -90,14 +101,34 @@ func (self *harnessKept) wake(harness *Harness) {
 	go harness.saveKeptFolders(ctx, self.done, self.again)
 }
 
-// Ends the saves, and waits until they did.
+// Ends the saves and every act, and waits until each left its folder. None begins after it.
 func (self *harnessKept) close() {
-	self.stateLock.Lock()
-	self.closed = true
-	cancel, done := self.cancel, self.done
-	self.stateLock.Unlock()
-	if cancel != nil {
-		cancel()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.closed = true
+	}()
+	self.interrupt()
+}
+
+// Ends the saves and every act that are under way, and waits until each left its folder: the person erases what the
+// folders hold. A wake begins the saves anew.
+func (self *harnessKept) interrupt() {
+	waits := func() []chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		waits := []chan struct{}{}
+		if self.cancel != nil {
+			self.cancel()
+			waits = append(waits, self.done)
+		}
+		for _, act := range self.acts {
+			act.cancel()
+			waits = append(waits, act.done)
+		}
+		return waits
+	}()
+	for _, done := range waits {
 		<-done
 	}
 }
@@ -105,6 +136,14 @@ func (self *harnessKept) close() {
 // Saves what can be saved, again after each wait while something is left that a later try may save.
 func (self *Harness) saveKeptFolders(ctx context.Context, done chan struct{}, again chan struct{}) {
 	defer close(done)
+	defer func() {
+		self.kept.stateLock.Lock()
+		defer self.kept.stateLock.Unlock()
+		if self.kept.done == done && self.kept.cancel != nil {
+			self.kept.cancel()
+			self.kept.cancel = nil
+		}
+	}()
 	settings := harnessKeptSettingsOr(self.settings.Kept)
 	wait := settings.RetryFirst
 	for ctx.Err() == nil {
@@ -179,7 +218,7 @@ func harnessKeptStuck(err error) bool {
 // Saves one folder's repositories, and removes the folder once nothing in it stands there alone. Where it stays: why, for
 // each part of it.
 func (self *Harness) saveKept(ctx context.Context, sweep *harnessFolderSweep, name string) (bool, []error) {
-	workspace, leave, err := self.openKept(sweep, name)
+	ctx, workspace, leave, err := self.openKept(ctx, sweep, name)
 	if err != nil {
 		return false, []error{err}
 	}
@@ -230,10 +269,12 @@ func (self *Harness) removeSaved(ctx context.Context, workspace *harnessWorkspac
 }
 
 // Opens a kept folder for one act, until leave: ErrHarnessKeptNotFound for one that isn't there, isn't kept, or isn't
-// ours, ErrHarnessKeptBusy while something else is at it. What its lock file says stays.
-func (self *Harness) openKept(sweep *harnessFolderSweep, name string) (*harnessWorkspace, func(), error) {
-	if !self.kept.take(name) {
-		return nil, nil, ErrHarnessKeptBusy
+// ours, ErrHarnessKeptBusy while something else is at it. What its lock file says stays. The act goes on in the context
+// it answers.
+func (self *Harness) openKept(ctx context.Context, sweep *harnessFolderSweep, name string) (context.Context, *harnessWorkspace, func(), error) {
+	ctx, taken := self.kept.take(ctx, name)
+	if !taken {
+		return ctx, nil, nil, ErrHarnessKeptBusy
 	}
 	args := self.workspaceArgs()
 	hostPath, lock, root, err := openHarnessFolder(args.parent(), name, func(lock *harnessFolderLock) error {
@@ -253,10 +294,10 @@ func (self *Harness) openKept(sweep *harnessFolderSweep, name string) (*harnessW
 		case errors.Is(err, fs.ErrNotExist):
 			err = ErrHarnessKeptNotFound
 		}
-		return nil, nil, err
+		return ctx, nil, nil, err
 	}
 	workspace := openedHarnessWorkspace(args, hostPath, root, lock)
-	return workspace, func() {
+	return ctx, workspace, func() {
 		// nothing where it was removed
 		workspace.closeWorkspace(false)
 		self.kept.leave(name)
@@ -445,7 +486,7 @@ func (self *Harness) DeleteKeptFolder(ctx context.Context, name string, origin S
 	if sweep == nil {
 		return ErrHarnessKeptNotFound
 	}
-	workspace, leave, err := self.openKept(sweep, name)
+	ctx, workspace, leave, err := self.openKept(ctx, sweep, name)
 	if err != nil {
 		return err
 	}
