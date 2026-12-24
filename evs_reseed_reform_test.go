@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -37,13 +38,23 @@ import (
 // hanging on the world's fake clock.
 type evsReseedReformClock struct {
 	*sidecartest.FakeClock
+	// more waits than any test takes: past it a retry waits for a time that never comes, and would never end
+	waitLimit int
+
 	stateLock sync.Mutex
 	waits     []time.Duration
+}
+
+func newEvsReseedReformClock(clock *sidecartest.FakeClock) *evsReseedReformClock {
+	return &evsReseedReformClock{FakeClock: clock, waitLimit: 100_000}
 }
 
 func (self *evsReseedReformClock) After(timeout time.Duration) <-chan time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.waitLimit <= len(self.waits) {
+		panic(fmt.Sprintf("evs re-form clock: %d waits, and its time stands until the world's clock moves", len(self.waits)))
+	}
 	self.waits = append(self.waits, timeout)
 	fired := make(chan time.Time, 1)
 	fired <- self.Now()
@@ -84,7 +95,7 @@ func newEvsReseedReformTest(t *testing.T) *evsReseedReformTest {
 		t:             t,
 		world:         world,
 		oldStatements: slices.Clone(world.store.groupGenerations[world.oldGroupId]),
-		evsClock:      &evsReseedReformClock{FakeClock: world.clock},
+		evsClock:      newEvsReseedReformClock(world.clock),
 		activatedAt:   -1,
 	}
 	world.loseSite()
