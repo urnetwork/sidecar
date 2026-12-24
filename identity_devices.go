@@ -13,6 +13,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"time"
@@ -79,6 +80,35 @@ func (self *Sidecar) devicesReady() (*SidecarIdentity, error) {
 		return nil, ErrSidecarDevicesPrecondition
 	}
 	return identity, nil
+}
+
+// The devices this member set up that api says wait to be let in, newest first, less each the log names already: what a
+// person picks one of for OpenDeviceAdmission. None on a device that is not in itself, and on a tagged one, which has
+// no member. Errors are Devices' and api's.
+func (self *Sidecar) WaitingDevices(ctx context.Context) ([]*SidecarWaitingDevice, error) {
+	identity, err := self.devicesReady()
+	if err != nil {
+		return nil, err
+	}
+	authority := self.authority()
+	if authority == nil {
+		return nil, ErrSidecarActNoAuthority
+	}
+	if own := authority.Admission(identity.SidecarId); own == nil || own.Row == nil || 0 < len(own.TagIds) {
+		return []*SidecarWaitingDevice{}, nil
+	}
+	devices, err := self.sidecarApi.Waiting(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// the log may have moved while api answered
+	if authority = self.authority(); authority == nil {
+		return nil, ErrSidecarActNoAuthority
+	}
+	return slices.DeleteFunc(devices, func(device *SidecarWaitingDevice) bool {
+		return device.SidecarId == identity.SidecarId ||
+			sidecarAdmissionSettled(authority, &sidecarApprovalRecord{Kind: SidecarApprovalAdmission, SidecarId: &device.SidecarId})
+	}), nil
 }
 
 // This member's admitted sidecars, this one first, then by admission position and id. ErrSidecarDevicesPrecondition

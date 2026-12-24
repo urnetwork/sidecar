@@ -208,6 +208,21 @@ ur login --device [--network=<name>] [--replace]
   key alone, and nothing ur prints holds the token or the device code.
 - An issuer that offers no device sign-in is refused, naming it.
 
+## ur devices and ur approve device (§5.6; decision 1232)
+
+```text
+ur devices                          the member's devices that are in, this one first, then the ones that wait
+ur approve device <sidecar_id>      lets in a phone or a computer of the same member that waits
+```
+
+- A device that was set up and that no device let in yet is listed as `waits to be let in, set up <time>`, under the
+  name it says it has. The server lists these for the member's own devices alone. Without the server the rest is listed
+  still, and a line on stderr says that these can't be.
+- `ur approve device` asks on /dev/tty, never through MCP. It prints the safety number, to be compared with the one the
+  waiting device shows, the name it says it has, and what a yes gives: a device of the person's own like this one.
+- Nothing tells a browser's page from a computer here, so it also names `ur approve browser <sidecar_id>`, which asks
+  with the page's own access.
+
 ## ur id (§15.8)
 
 A network's mail addresses, thin over the daemon's mail component. §15.8 gives `ur id create <name>`, `ur id
