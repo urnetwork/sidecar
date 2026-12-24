@@ -43,6 +43,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
+	"github.com/urnetwork/sidecar/tuning"
 )
 
 // The control methods ur's commands call (§5.8). Each name is a reading: §5.8 names the mode, not the methods.
@@ -190,6 +191,8 @@ type urDaemonNetwork struct {
 	localInference *urLocalInference
 	// each network's zone watch (daemon_dns.go)
 	dnsWatchSettings *sidecar.DnsWatchComponentSettings
+	// the instance's tunings, of which one runs at a time (cmd_tune.go), nil for a target with none
+	tuning *tuning.Service
 	// a running Sidecar on the instance's store of networkId, nil for one not enrolled yet
 	start func(networkId *sidecar.Id) (*sidecar.Sidecar, error)
 	// ends a Sidecar the daemon no longer hosts
@@ -773,6 +776,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 
 	var localInference *urLocalInference
 	gatewayBusy := urDaemonGatewayBusy(gateway)
+	tunes := newUrTuning(stateDirectory)
+	defer tunes.Close()
 	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
@@ -784,7 +789,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		// settings name, which each network's label refresh files its label under too (daemon_labels.go)
 		LabelRoot: settings.UserRoot,
 		Busy: func() bool {
-			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy())
+			return localInference.pulling() || tunes.Busy() || (gatewayBusy != nil && gatewayBusy())
 		},
 		BeforeUnlock: func() { localInference.closePulls() },
 		Log:          log,
@@ -879,7 +884,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		defer localInference.close()
 	}
 	network := &urDaemonNetwork{supportLog: settings.SupportLog, log: log, instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
-		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference}
+		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, tuning: tunes}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
 		if err != nil {
@@ -1147,7 +1152,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// DESIGN-COMPUTE §45.10's daily check, and §45.8's restart at the idle minute once ur update put another release at
 	// ur's stable path, which ends the daemon for its unit or the next ur to start again (daemon_update.go)
-	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, signIn, unit, autoSpawned, ephemeral, appUr, log)
+	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, tunes, signIn, unit, autoSpawned, ephemeral, appUr, log)
 	defer update.stop()
 	// an interrupt or a terminate ends the run, which Accept alone would not see
 	stopOnSignal := context.AfterFunc(ctx, daemon.Close)

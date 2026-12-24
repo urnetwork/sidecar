@@ -190,10 +190,10 @@ func TestUrModelsListsLabelsAndLines(t *testing.T) {
 		args []string
 		want sidecar.InferModelsFilter
 	}{
-		{args: []string{"--local"}, want: sidecar.InferModelsFilter{Local: true}},
-		{args: []string{"--harness"}, want: sidecar.InferModelsFilter{Harness: true}},
-		{args: []string{"--tee"}, want: sidecar.InferModelsFilter{Tee: true}},
-		{args: []string{"--provider=chutes"}, want: sidecar.InferModelsFilter{Provider: "chutes"}},
+		{args: []string{"--local"}, want: sidecar.InferModelsFilter{Local: true, Tuned: true}},
+		{args: []string{"--harness"}, want: sidecar.InferModelsFilter{Harness: true, Tuned: true}},
+		{args: []string{"--tee"}, want: sidecar.InferModelsFilter{Tee: true, Tuned: true}},
+		{args: []string{"--provider=chutes"}, want: sidecar.InferModelsFilter{Provider: "chutes", Tuned: true}},
 	} {
 		if code := cli.main(context.Background(), append([]string{"ur", "models"}, c.args...)); code != urExitOk {
 			t.Fatalf("ur models %v: %d", c.args, code)
