@@ -695,6 +695,62 @@ func TestReenrollKeepsSidecarId(t *testing.T) {
 	}
 }
 
+// A re-enrollment whose removal of the old client api leaves unanswered keeps that removal, with the old client's own
+// token, until api answers it: it holds neither the new generation nor a queued write, and a refusal of the old token
+// ends it.
+func TestReenrollRemovesTheOldClientOnceApiAnswers(t *testing.T) {
+	for _, answer := range []*testApiRefusal{nil, {status: http.StatusUnauthorized, code: "unauthorized"}} {
+		world := newTestEnrollWorld(t)
+		refuse := func(refusal *testApiRefusal) {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.removeRefusal = refusal
+		}
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.platform.connected.Set(true)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+		first := world.sidecar.currentIdentity()
+		firstClient := world.platform.awaitOpened(t, 1)
+		world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+		<-firstClient.closed
+
+		refuse(&testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"})
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+		if err := world.sidecar.postQueuedRevocations(t.Context()); err != nil {
+			t.Fatalf("the old client's removal held the write queue: %v", err)
+		}
+		removes, err := world.sidecar.pendingRemoves()
+		if err != nil || len(removes) != 1 || removes[0].id != first.ClientId.String() {
+			t.Fatalf("%d removals kept while api answers none: %v", len(removes), err)
+		}
+		if network, client, ok := sidecarJwtClient(removes[0].replacedByJwt); !ok || network != first.NetworkId || client != first.ClientId {
+			t.Fatal("the kept removal does not hold the old client's own token")
+		}
+
+		refuse(answer)
+		if left, err := world.sidecar.postPendingRemoves(t.Context()); err != nil || left != 0 {
+			t.Fatalf("%d removals stay once api answers: %v", left, err)
+		}
+		if removes, err := world.sidecar.pendingRemoves(); err != nil || len(removes) != 0 {
+			t.Fatalf("%d removals kept once api answered: %v", len(removes), err)
+		}
+		removed := func() []Id {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			return slices.Clone(world.api.removed)
+		}()
+		if answer == nil && !slices.Equal(removed, []Id{first.ClientId}) || answer != nil && len(removed) != 0 {
+			t.Fatalf("removed %v, want the first client %s once api takes it", removed, first.ClientId)
+		}
+	}
+}
+
 // An ephemeral enrollment needs a keychain in memory: refused before anything is sent where a disk would hold it,
 // and on a memory backend nothing reaches a file.
 func TestEphemeralWritesNoFile(t *testing.T) {
