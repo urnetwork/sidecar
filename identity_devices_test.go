@@ -198,6 +198,8 @@ func newRevokeTestWorld(t *testing.T) *revokeTestWorld {
 	t.Helper()
 	sidecar, instance, _ := newIdentityTestSidecar(t)
 	sidecar.instance = instance
+	// before the authority: installing one starts work that reads it
+	sidecar.ctx = t.Context()
 	sidecar.clock = newIdentityTestClock()
 	deltaApi := &testDeltaApi{}
 	api, err := newSidecarApi(sidecar.settings, deltaApi, sidecar.clock.Now)
