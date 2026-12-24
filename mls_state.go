@@ -645,6 +645,29 @@ func (self *mlsStateStore) draft(groupId Id, suite *mlsCipherSuite, settings *ml
 	if err != nil {
 		return nil, err
 	}
+	staged, err := mlsDecodeDraftHeader(header)
+	if err != nil {
+		return nil, err
+	}
+	if !want(staged) {
+		return nil, nil
+	}
+	if staged.next, err = mlsReadGroupState(reader, suite, settings, credentialValidator); err != nil {
+		return nil, err
+	}
+	if err := mlsReadStateEnd(reader); err != nil {
+		staged.next.erase()
+		return nil, err
+	}
+	if staged.next.epoch() != staged.baseEpoch+1 || !bytes.Equal(staged.next.groupId(), groupId.Bytes()) {
+		staged.next.erase()
+		return nil, fmt.Errorf("%w: a draft not of its group's next epoch", errMlsStateFormat)
+	}
+	return staged, nil
+}
+
+// A draft's staged commit as its header holds it, without its next epoch.
+func mlsDecodeDraftHeader(header []byte) (*mlsStagedState, error) {
 	decoder, err := mlsStateDecoder(header)
 	if err != nil {
 		return nil, err
@@ -671,20 +694,6 @@ func (self *mlsStateStore) draft(groupId Id, suite *mlsCipherSuite, settings *ml
 	}
 	if len(staged.welcome) == 0 {
 		staged.welcome = nil
-	}
-	if !want(staged) {
-		return nil, nil
-	}
-	if staged.next, err = mlsReadGroupState(reader, suite, settings, credentialValidator); err != nil {
-		return nil, err
-	}
-	if err := mlsReadStateEnd(reader); err != nil {
-		staged.next.erase()
-		return nil, err
-	}
-	if staged.next.epoch() != staged.baseEpoch+1 || !bytes.Equal(staged.next.groupId(), groupId.Bytes()) {
-		staged.next.erase()
-		return nil, fmt.Errorf("%w: a draft not of its group's next epoch", errMlsStateFormat)
 	}
 	return staged, nil
 }
