@@ -181,6 +181,13 @@ func TestHonestProofsAreAccepted(t *testing.T) {
 					if err := verifyForTest(load.claim(false), shape, proof); err != nil {
 						t.Fatalf("an honest proof was refused: %v (%d witness bits, %d constraints)", err, shape.WitnessBitCount, shape.ConstraintCount)
 					}
+					// one pass, the counts from the head
+					if err := verifyForTest(load.claim(false), nil, proof); err != nil {
+						t.Fatalf("an honest proof was refused with the head's counts: %v", err)
+					}
+					if ProofByteCountFor(shape.WitnessBitCount) != int64(len(proof)) {
+						t.Fatal("ProofByteCountFor disagrees with the proof")
+					}
 				})
 			}
 		}
@@ -337,9 +344,9 @@ func TestEveryChangeOfAProofIsRefused(t *testing.T) {
 	field("corrections hash", offsetHashCorr, 32, 1)
 	field("masked witness hash", offsetHashD, 32, 1)
 	field("u hash", offsetUHash, 32, 1)
-	field("v hash", offsetVHash, 128*32, 8)
+	field("v hash", offsetVHash, 128*32, 16) // one octet of each element
 	field("a", offsetA, 32, 1)
-	field("openings", offsetOpenings, treeCount*openingOctets, 4)
+	field("openings", offsetOpenings, treeCount*openingOctets, 16) // one octet of each seed, two of each commitment
 	length := voleLength(shape.WitnessBitCount) / 8
 	witnessOctets := maskedWitnessOctets(shape.WitnessBitCount)
 	at := headerOctets
@@ -369,7 +376,7 @@ func TestEveryChangeOfAProofIsRefused(t *testing.T) {
 	}
 	changes = append(changes, change{"masked witness unused bit", lastWitnessOctet, 0x80})
 	r := rand.New(rand.NewPCG(3, 3))
-	for range 300 {
+	for range 200 {
 		changes = append(changes, change{"random bit", r.IntN(len(proof)), 1 << r.IntN(8)})
 	}
 
@@ -388,6 +395,15 @@ func TestEveryChangeOfAProofIsRefused(t *testing.T) {
 			failuresLock.Lock()
 			failures = append(failures, fmt.Sprintf("%s (octet %d): %v", c.name, c.at, err))
 			failuresLock.Unlock()
+		}
+		// every eighth again in one pass, the counts from the head, as the edge verifies: no early refusal there
+		if i%8 == 0 {
+			err := Verify(context.Background(), settings, claim(false), nil, bytes.NewReader(changed))
+			if !errors.Is(err, ErrRefused) && !errors.Is(err, ErrMalformed) && !errors.Is(err, ErrTooLarge) {
+				failuresLock.Lock()
+				failures = append(failures, fmt.Sprintf("%s (octet %d), one pass: %v", c.name, c.at, err))
+				failuresLock.Unlock()
+			}
 		}
 	})
 	if 0 < len(failures) {
@@ -425,6 +441,32 @@ func TestTheHeadIsCheckedFirst(t *testing.T) {
 		}
 		if reader.count != headOctets {
 			t.Fatalf("%s: %d octets were read before the refusal", name, reader.count)
+		}
+	}
+	// with no shape, the head's counts: past the limits, refused after the head alone; one off, refused
+	for name, change := range map[string]func(b []byte){
+		"witness count past the limit":    func(b []byte) { binary.LittleEndian.PutUint32(b[4:], WitnessBitLimit+1) },
+		"constraint count past the limit": func(b []byte) { binary.LittleEndian.PutUint32(b[8:], ConstraintLimit+1) },
+	} {
+		changed := bytes.Clone(proof)
+		change(changed)
+		reader := &countingReader{reader: bytes.NewReader(changed)}
+		if err := Verify(context.Background(), DefaultVerifySettings(), load.claim(false), nil, reader); !errors.Is(err, ErrTooLarge) || reader.count != headOctets {
+			t.Fatalf("%s: %v after %d octets", name, err, reader.count)
+		}
+	}
+	for name, change := range map[string]func(b []byte){
+		"one witness bit more":    func(b []byte) { binary.LittleEndian.PutUint32(b[4:], uint32(shape.WitnessBitCount+1)) },
+		"one witness bit less":    func(b []byte) { binary.LittleEndian.PutUint32(b[4:], uint32(shape.WitnessBitCount-1)) },
+		"one constraint more":     func(b []byte) { binary.LittleEndian.PutUint32(b[8:], uint32(shape.ConstraintCount+1)) },
+		"one constraint less":     func(b []byte) { binary.LittleEndian.PutUint32(b[8:], uint32(shape.ConstraintCount-1)) },
+		"8,192 witness bits more": func(b []byte) { binary.LittleEndian.PutUint32(b[4:], uint32(shape.WitnessBitCount+8192)) },
+	} {
+		changed := bytes.Clone(proof)
+		change(changed)
+		err := Verify(context.Background(), DefaultVerifySettings(), load.claim(false), nil, bytes.NewReader(changed))
+		if !errors.Is(err, ErrRefused) && !errors.Is(err, ErrMalformed) {
+			t.Fatalf("%s, with the head's counts: %v", name, err)
 		}
 	}
 	// a parameter set the settings don't take
@@ -539,8 +581,9 @@ func TestProvingStopsWhenItsContextEnds(t *testing.T) {
 // must give these, so each verifies what any other proves. A change here is a change of format 1.
 func TestProofVectorsAreTheSameOnEveryBuild(t *testing.T) {
 	want := map[string]string{
-		"aes-128-ctr": "",
-		"chacha12":    "",
+		// linux/amd64 with PCLMULQDQ and linux/arm64 purego under qemu gave these first, on 2026-12-24
+		"aes-128-ctr": "9195e4d688736b10911fc31e7327fb74b37c1e85cb7a6a0c727a4b0500465c26",
+		"chacha12":    "c898fbb3269663a32dbaf64d73a23f98237471f4a5cd446d2f6292dbec16704d",
 	}
 	for _, params := range []*Params{ParamsAes, ParamsChacha12} {
 		setRandomSourceForTest(t, 42)

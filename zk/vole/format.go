@@ -79,6 +79,15 @@ func (self *Shape) ProofByteCount() int64 {
 	return proofByteCount(self.WitnessBitCount)
 }
 
+// The exact length of a proof of witnessBitCount bits, for a caller that verifies with the shape from the proof's head;
+// -1 below 0 or past WitnessBitLimit.
+func ProofByteCountFor(witnessBitCount int) int64 {
+	if witnessBitCount < 0 || WitnessBitLimit < witnessBitCount {
+		return -1
+	}
+	return proofByteCount(witnessBitCount)
+}
+
 func voleLength(witnessBitCount int) int {
 	return (witnessBitCount + tailBits + lengthQuantum - 1) / lengthQuantum * lengthQuantum
 }
@@ -136,30 +145,27 @@ func (self *header) encode() []byte {
 }
 
 // The head, the first 32 octets, checked before anything else is read: format, a parameter set the verifier takes,
-// reserved octets 0, and the counts the verifier's own shape gave.
-func decodeHead(b []byte, shape *Shape, paramsIds []byte) (*Params, error) {
+// reserved octets 0. Returns the counts it names, which the caller checks against its shape or its limits.
+func decodeHead(b []byte, paramsIds []byte) (params *Params, witnessBitCount int, constraintCount int, err error) {
 	if b[0] != format || b[2] != 0 || b[3] != 0 || binary.LittleEndian.Uint32(b[12:]) != 0 {
-		return nil, ErrMalformed
+		return nil, 0, 0, ErrMalformed
 	}
-	params, err := ParamsFor(b[1])
+	params, err = ParamsFor(b[1])
 	if err != nil {
-		return nil, ErrMalformed
+		return nil, 0, 0, ErrMalformed
 	}
 	accepted := false
 	for _, id := range paramsIds {
 		accepted = accepted || id == params.id
 	}
 	if !accepted {
-		return nil, ErrMalformed
+		return nil, 0, 0, ErrMalformed
 	}
-	if int64(binary.LittleEndian.Uint32(b[4:])) != int64(shape.WitnessBitCount) || int64(binary.LittleEndian.Uint32(b[8:])) != int64(shape.ConstraintCount) {
-		return nil, ErrMalformed
-	}
-	return params, nil
+	return params, int(binary.LittleEndian.Uint32(b[4:])), int(binary.LittleEndian.Uint32(b[8:])), nil
 }
 
-func decodeHeader(b []byte, params *Params, shape *Shape) *header {
-	self := &header{params: params, witnessBitCount: shape.WitnessBitCount, constraintCount: shape.ConstraintCount}
+func decodeHeader(b []byte, params *Params, witnessBitCount int, constraintCount int) *header {
+	self := &header{params: params, witnessBitCount: witnessBitCount, constraintCount: constraintCount}
 	copy(self.iv[:], b[16:32])
 	copy(self.delta[:], b[offsetDelta:])
 	copy(self.correctionsHash[:], b[offsetHashCorr:])
@@ -188,8 +194,9 @@ func deltaOf(params *Params, chall3 *[32]byte) (delta [16]byte) {
 	return
 }
 
-// The first challenge: everything the prover is bound to before the VOLE check's keys.
-func firstChallenge(params *Params, claim *Claim, witnessBitCount int, constraintCount int, opDigest *[32]byte, iv *[16]byte, commitmentsHash *[32]byte, correctionsHash *[32]byte) [32]byte {
+// The first challenge: everything the prover is bound to before the VOLE check's keys. The circuit's constraints are
+// fixed by its name and statement; the digest of its calls joins the last challenge, after the verifier's one run.
+func firstChallenge(params *Params, claim *Claim, witnessBitCount int, constraintCount int, iv *[16]byte, commitmentsHash *[32]byte, correctionsHash *[32]byte) [32]byte {
 	return newTranscript(labelChall1).
 		field([]byte{format}).
 		field([]byte{params.id}).
@@ -197,7 +204,6 @@ func firstChallenge(params *Params, claim *Claim, witnessBitCount int, constrain
 		field(claim.Statement).
 		uint32Field(uint32(witnessBitCount)).
 		uint32Field(uint32(constraintCount)).
-		field(opDigest[:]).
 		field(iv[:]).
 		field(commitmentsHash[:]).
 		field(correctionsHash[:]).
@@ -212,6 +218,7 @@ func secondChallenge(chall1 *[32]byte, uHash *[2]gf, vHash *[128][2]gf, witnessH
 	return newTranscript(labelChall2).field(chall1[:]).field(gfsBytes(uHash[0], uHash[1])).field(v).field(witnessHash[:]).sum()
 }
 
-func thirdChallenge(chall2 *[32]byte, a *[2]gf) [32]byte {
-	return newTranscript(labelChall3).field(chall2[:]).field(gfsBytes(a[0], a[1])).sum()
+// Δ's challenge, with the digest of the run's calls: the verifier's own, from the run it checks the proof with.
+func thirdChallenge(chall2 *[32]byte, a *[2]gf, opDigest *[32]byte) [32]byte {
+	return newTranscript(labelChall3).field(chall2[:]).field(gfsBytes(a[0], a[1])).field(opDigest[:]).sum()
 }
