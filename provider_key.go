@@ -223,9 +223,11 @@ func (self *ProviderKeyRecord) Marshal() ([]byte, error) {
 	return json.Marshal(self)
 }
 
-// See deviceSealFormerRecord.
+// See deviceSealFormerRecord. The kept exit goes too: a device that is the person's no more may have picked it, and
+// whoever runs an exit sees when a key is used and how much.
 func (self *ProviderKeyRecord) formerHolder(holder Id) {
 	self.FormerSidecarIds = providerKeyFormerWith(self.FormerSidecarIds, holder)
+	self.Exit = nil
 }
 
 // ids with id as its latest, each once and at most providerKeyFormerMaxCount.

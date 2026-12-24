@@ -163,7 +163,7 @@ func (self *ProviderKeyStore) CheckSaved(ctx context.Context, repoId Id) (*Provi
 	if err := self.admit(ctx, ProviderKeyDefinitionOf(entry.Source.Provider)); err != nil {
 		return nil, err
 	}
-	checked, err := self.client(entry.Source, entry.record.Exit).check(ctx, self.clock, opened.Key())
+	checked, err := self.client(entry.Source, entry).check(ctx, self.clock, opened.Key())
 	var keepErr error
 	if err == nil {
 		keepErr = self.Checked(ctx, repoId, entry.Generation, checked.Check)
@@ -174,37 +174,4 @@ func (self *ProviderKeyStore) CheckSaved(ctx context.Context, repoId Id) (*Provi
 		self.log.Warningf("[provider-key]what the check of %s found was not kept: %s", repoId, keepErr)
 	}
 	return checked, err
-}
-
-// What sends the requests of source's key, by the exit chosen for its slug, or exit where the key keeps one.
-func (self *ProviderKeyStore) client(source *ProviderKeySource, exit *ServiceExit) *providerKeyClient {
-	client := newProviderKeyClient(self.settings, source.endpoint(), func(ctx context.Context) (ServiceEgressDialSession, error) {
-		return self.egress(ctx, source.Slug(), exit.clone())
-	})
-	if self.roots != nil {
-		client.roots = self.roots
-	}
-	return client
-}
-
-// Opens the window of one request of slug's key on this Sidecar: the person's choice for that slug, which is this
-// device until they change it, as a plan's is (§30.8, D-OWN-10). An enclave can't be the exit: it reaches only the hosts
-// its own policy names, and no address it dials could be checked here.
-func (self *Sidecar) providerKeyEgress(ctx context.Context, slug string, exit *ServiceExit) (ServiceEgressDialSession, error) {
-	read, err := self.ModelsKey(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if read == nil || read.Unreadable {
-		return nil, ErrServiceEgressUnavailable
-	}
-	choice := read.Key.ModelEgressFor(slug, true)
-	switch kind, _, _ := choice.parts(); kind {
-	case "enclave":
-		return nil, &ModelEgressUnavailable{Choice: choice}
-	case "auto":
-	default:
-		exit = nil
-	}
-	return self.ModelEgressDialer().open(ctx, &modelEgressRequest{provider: slug, choice: choice, plan: true, pin: exit})
 }

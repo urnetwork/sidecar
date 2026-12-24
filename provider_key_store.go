@@ -97,8 +97,9 @@ type providerKeyStoreArgs struct {
 	// Whether a key of the provider may be used here at all: no verified policy took the provider away, and the person
 	// said yes to its disclosure. Nil refuses every key.
 	Admit func(ctx context.Context, definition *ProviderKeyDefinition) error
-	// Opens the window one request of slug's key leaves by, exit being the one the key keeps, nil for none.
-	Egress func(ctx context.Context, slug string, exit *ServiceExit) (ServiceEgressDialSession, error)
+	// Opens the window one request of slug's key leaves by (provider_key_exit.go): held is the exit the key keeps, nil for
+	// none, and keep writes another in its place, nil for a key that isn't saved.
+	Egress func(ctx context.Context, slug string, held *ServiceExit, keep providerKeyKeepExit) (ServiceEgressDialSession, error)
 	// Nil for the platform's certificate authorities.
 	Roots *x509.CertPool
 	// Nil reads real time.
@@ -120,7 +121,7 @@ type ProviderKeyStore struct {
 	privateSuffixes func(ctx context.Context) ([]string, error)
 	defaults        func(source *ProviderKeySource) []*ProviderKeyModel
 	admit           func(ctx context.Context, definition *ProviderKeyDefinition) error
-	egress          func(ctx context.Context, slug string, exit *ServiceExit) (ServiceEgressDialSession, error)
+	egress          func(ctx context.Context, slug string, held *ServiceExit, keep providerKeyKeepExit) (ServiceEgressDialSession, error)
 	roots           *x509.CertPool
 	clock           Clock
 	log             Logger
@@ -173,7 +174,7 @@ func newProviderKeyStore(args *providerKeyStoreArgs) (*ProviderKeyStore, error) 
 		store.admit = func(ctx context.Context, definition *ProviderKeyDefinition) error { return ErrProviderKeyUnadmitted }
 	}
 	if store.egress == nil {
-		store.egress = func(ctx context.Context, slug string, exit *ServiceExit) (ServiceEgressDialSession, error) {
+		store.egress = func(ctx context.Context, slug string, held *ServiceExit, keep providerKeyKeepExit) (ServiceEgressDialSession, error) {
 			return nil, ErrServiceEgressUnavailable
 		}
 	}
@@ -883,12 +884,28 @@ func (self *ProviderKeyStore) Checked(ctx context.Context, repoId Id, generation
 	})
 }
 
-// Keeps exit as the one the key's calls leave by under auto egress, nil to let the next call choose.
-func (self *ProviderKeyStore) KeepExit(ctx context.Context, repoId Id, generation uint64, exit *ServiceExit) error {
-	return self.changeRecord(ctx, repoId, generation, func(record *ProviderKeyRecord, nowMs int64) bool {
-		record.Exit = exit.clone()
+// Keeps next as the one exit the key's calls leave by under auto egress, nil for none, where the key still has previous,
+// and answers the exit it has then: another device's where that one was first. ErrProviderKeyNotFound for a key that was
+// typed again or removed meanwhile.
+func (self *ProviderKeyStore) KeepExit(ctx context.Context, repoId Id, generation uint64, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error) {
+	var kept *ServiceExit
+	found := false
+	err := self.changeRecord(ctx, repoId, generation, func(record *ProviderKeyRecord, nowMs int64) bool {
+		found, kept = true, record.Exit.clone()
+		same := (record.Exit == nil) == (previous == nil) && (previous == nil || record.Exit.ClientId == previous.ClientId)
+		if !same || record.Exit == nil && next == nil {
+			return false
+		}
+		record.Exit, kept = next.clone(), next.clone()
 		return true
 	})
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, ErrProviderKeyNotFound
+	}
+	return kept, nil
 }
 
 // Writes provider-key.json as change leaves it, where the key is still of generation; a write that lost reads again and

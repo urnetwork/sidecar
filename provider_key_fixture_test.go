@@ -74,6 +74,10 @@ type testProviderKeyNet struct {
 	open  int
 	// what opening a window answers, nil to open it
 	openErr error
+	// the exits a window under auto takes, in turn, the last staying; empty for windows of this device's own
+	exits []*ServiceExit
+	// what each window left by, zero for this device
+	left []Id
 }
 
 func newTestProviderKeyNet(t testing.TB) *testProviderKeyNet {
@@ -179,25 +183,49 @@ func (self *testProviderKeyNet) dialed() []string {
 	return slices.Clone(self.dials)
 }
 
-// See providerKeyStoreArgs.Egress.
-func (self *testProviderKeyNet) egress(ctx context.Context, slug string, exit *ServiceExit) (ServiceEgressDialSession, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.openErr != nil {
-		return nil, self.openErr
-	}
-	self.slugs = append(self.slugs, slug)
-	self.open += 1
-	return &testProviderKeyWindow{net: self}, nil
+// See providerKeyStoreArgs.Egress: this device's own way, or auto where the test gives exits.
+func (self *testProviderKeyNet) egress(ctx context.Context, slug string, held *ServiceExit, keep providerKeyKeepExit) (ServiceEgressDialSession, error) {
+	choice := ModelEgressDevice
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if 0 < len(self.exits) {
+			choice = ModelEgressAuto
+		}
+	}()
+	return openProviderKeyExit(ctx, nil, choice, held, keep, func(ctx context.Context, pin *ServiceExit) (ServiceEgressDialSession, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.openErr != nil {
+			return nil, self.openErr
+		}
+		exit := pin
+		if exit == nil && 0 < len(self.exits) {
+			exit = self.exits[0]
+			if 1 < len(self.exits) {
+				self.exits = self.exits[1:]
+			}
+		}
+		window := &testProviderKeyWindow{net: self}
+		if exit != nil {
+			window.exit = *exit
+		}
+		self.slugs = append(self.slugs, slug)
+		self.left = append(self.left, window.exit.ClientId)
+		self.open += 1
+		return window, nil
+	})
 }
 
 // One window of the test's internet, which checks nothing: what it is given to dial is what the caller checked.
 type testProviderKeyWindow struct {
-	net    *testProviderKeyNet
+	net *testProviderKeyNet
+	// zero for this device's own way
+	exit   ServiceExit
 	closed bool
 }
 
-func (self *testProviderKeyWindow) Exit() (Id, string) { return Id{}, "" }
+func (self *testProviderKeyWindow) Exit() (Id, string) { return self.exit.ClientId, self.exit.Country }
 
 func (self *testProviderKeyWindow) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	self.net.stateLock.Lock()
