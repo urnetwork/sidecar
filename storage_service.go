@@ -78,7 +78,8 @@ const (
 	// evs and gkm: a peer the store admits, and an unadmitted client, whose authenticator gives it its own member's
 	// recovery wraps at gkm alone; every scope is the engines' to check.
 	StorageRouteScoped StorageRouteAccess = iota + 1
-	// The log's routes, including the paired joiner's projection and own signed admission only.
+	// The log's routes, including the paired joiner's projection and own signed admission only, and the projection alone
+	// for a device the store left.
 	StorageRoutePreAdmission
 	// POST /evs/v1/store/pair: any client of the network, a paired device's unpair and reach included.
 	StorageRoutePairing
@@ -95,9 +96,10 @@ func (self StorageRouteAccess) allows(class StoragePeerClass) bool {
 	case StorageRouteScoped:
 		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerAgentsVault
 	case StorageRoutePreAdmission:
-		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerJoining
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerJoining || class == StoragePeerLeft
 	case StorageRoutePairing:
-		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerMemberDevice || class == StoragePeerPaired
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerMemberDevice || class == StoragePeerPaired ||
+			class == StoragePeerLeft
 	case StorageRoutePairedMail:
 		return class == StoragePeerPaired
 	case StorageRouteDriver:

@@ -292,6 +292,10 @@ type storageJoin struct {
 	listenRetry  time.Duration
 	listenReason string
 	transition   *storageJoinTransition
+	// this device going over to an island of its own, nil for none (storage_leave.go)
+	leaving *storageLeaving
+	// the Genesis of the store in use whose log, read at the island it became, says the store left this device
+	takenBack []byte
 	// when the move the tier asks for was last looked for (offerTierMove), zero for not under this tier
 	tierMoveOfferedAt time.Time
 	rebinding         atomic.Bool
@@ -834,6 +838,12 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 		}
 		return join.nextRetry(settings, interval)
 	}
+	if join.leaving != nil || known && tier == storageTierCommunity && self.networkStoreLeft() {
+		if !self.leaveNetworkStore(ctx) {
+			return join.nextRetry(settings, interval)
+		}
+		join.resetRetry()
+	}
 	switch {
 	case !known:
 		// Discovery waits for the tier. A verified selection already saved by a join can still be restored.
@@ -901,12 +911,20 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 			_ = self.RetryStoreHolder(retryCtx)
 			cancel()
 		}
+		if wait, asked := self.askStoreTakenBack(ctx, settings, device); asked {
+			return min(wait, interval)
+		}
 		join.resetRetry()
 		return interval
 	}
-	return self.storageJoinWhenDue(forced, func() time.Duration {
+	taken := self.takeQueueLeft(ctx)
+	wait := self.storageJoinWhenDue(forced, func() time.Duration {
 		return self.storageJoinBundleWait(self.storageJoinList(ctx, settings, device))
 	})
+	if !taken {
+		return min(wait, join.nextRetry(settings, interval))
+	}
+	return wait
 }
 
 // Runs list where forced or its time asks for one, and answers the wait before the next. Under passLock.
@@ -970,7 +988,11 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 	service, network := component.service, component.network
 	component.stateLock.Unlock()
 	if service == nil || !network || service.ctx.Err() != nil {
-		join.closeNetworkListener()
+		if join.networkListener != nil {
+			join.closeNetworkListener()
+			// a store that became this device's island lists itself as one now that the network's listing ended
+			component.followerStanding()
+		}
 		return nil
 	}
 

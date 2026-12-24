@@ -761,6 +761,9 @@ func urStorageWhatMovesLines(migration *sidecar.DaemonStorageMigration) []string
 		to = []string{urStorageStoreText(*migration.Destination)}
 	}
 	lines := []string{fmt.Sprintf("what moves (%s): from %s to %s", migration.Reason, urStorageStoreText(migration.Source), strings.Join(to, " or "))}
+	for _, line := range migration.Notice {
+		lines = append(lines, "  "+line)
+	}
 	short := 0 <= migration.RoomByteCount && migration.RoomByteCount < migration.ByteCount
 	for _, repo := range migration.Repos {
 		line := fmt.Sprintf("  %s, %s", urStorageRepoName(repo), urStorageSizeText(repo.ByteCount))

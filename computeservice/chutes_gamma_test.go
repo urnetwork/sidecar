@@ -285,3 +285,84 @@ func TestChutesGammaConcurrentHoldsPageOnCapacity(t *testing.T) {
 		t.Fatalf("pages %d refusals %d holds %d units %d", pages.Load(), refusals, count, exposure.heldUnits)
 	}
 }
+
+// K_P's signer signs what the adapter sends Chutes in gamma, its balance read, a pinned model's instance list and the
+// post of a sealed call, to the reviewed service hotkey alone. Nothing else is signed for Chutes, and a caller that may
+// only read has the balance and no call.
+func TestSignerSignsChutesRelayedCalls(t *testing.T) {
+	w := newTestTeeRelay(t)
+	api := newTestChutesGamma(t)
+	provider := api.provider(t, w)
+	clock := sidecartest.NewFakeClock(w.now)
+	settings := DefaultGammaSignerSettings()
+	signer, err := NewGammaHotkeySigner(GammaHotkeySignerArgs{
+		TreasuryConfig: api.config, Policy: func() *sidecar.ComputePolicy { return w.policy }, Clock: clock,
+		NonceMaxSkew: DefaultComputeBrokerSettings().DirectNonceMaxSkew, MessageMaxByteCount: settings.MessageMaxByteCount,
+		Bindings: map[ComputeProviderId]GammaBtauthBinding{ComputeProviderIdChutes: {
+			PublicKey: api.account, Scheme: ComputeBtauthSchemeEd25519,
+			MaxSignatures: settings.MaxSignatures, MaxReads: settings.MaxReads, RateWindow: settings.RateWindow,
+			Sign: func(ctx context.Context, message []byte) ([]byte, error) {
+				return api.SignBtauth(ctx, ComputeProviderIdChutes, message)
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.args.HotkeySigner = signer
+	if balance, err := provider.Balance(t.Context()); err != nil || balance != 12_345_000 {
+		t.Fatalf("balance %d: %v", balance, err)
+	}
+	if keys, err := provider.InstanceKeys(t.Context(), w.pinned.modelId); err != nil || len(keys) != 1 {
+		t.Fatalf("keys %+v: %v", keys, err)
+	}
+	stream, err := provider.Invoke(t.Context(), &ComputeInvoke{ModelId: w.pinned.modelId, InstanceId: "first", E2eNonce: "same", Envelope: []byte("sealed")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream.Body.Close()
+	if api.signed != 3 {
+		t.Fatalf("%d signatures, want 3", api.signed)
+	}
+
+	message := func(method string, target string, body string, receiver GammaAccountId) []byte {
+		t.Helper()
+		digest := sha256.Sum256([]byte(body))
+		message, err := computeBtauthMessage(ComputeBtauthSchemeEd25519, method, target, digest[:], clock.Now().UnixNano(), api.account.Ss58(), receiver.Ss58())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return message
+	}
+	list, invoke := w.pinned.instances.Path, w.pinned.invoke.Path
+	for name, refused := range map[string][]byte{
+		"another receiver's call":    message(http.MethodPost, invoke, "sealed", GammaAccountId{10}),
+		"another receiver's balance": message(http.MethodGet, computeChutesGammaBalancePath, "", GammaAccountId{10}),
+		"a model the policy omits":   message(http.MethodGet, list+"-other", "", api.service),
+		"a list with a body":         message(http.MethodGet, list, "a body", api.service),
+		"a post to the list":         message(http.MethodPost, list, "sealed", api.service),
+		"a get of the invoke route":  message(http.MethodGet, invoke, "", api.service),
+		"a call without a TEE":       message(http.MethodPost, "/v1/chat/completions", "sealed", api.service),
+		"a balance with a query":     message(http.MethodGet, computeChutesGammaBalancePath+"?hotkey="+api.account.Ss58(), "", api.service),
+	} {
+		if signature, err := signer.SignBtauth(t.Context(), ComputeProviderIdChutes, refused); signature != nil || !errors.Is(err, GammaSignerPolicyRefused) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	for name, call := range map[string][]byte{"its list": message(http.MethodGet, list, "", api.service), "its invoke": message(http.MethodPost, invoke, "sealed", api.service)} {
+		if signature, err := signer.SignAccountRead(t.Context(), ComputeProviderIdChutes, call); signature != nil || !errors.Is(err, GammaSignerPolicyRefused) {
+			t.Fatalf("a caller that may only read had %s signed: %v", name, err)
+		}
+	}
+	// the policy drops Chutes: no call more, and what stands there is still read
+	w.policy.Providers = nil
+	if _, err := signer.SignBtauth(t.Context(), ComputeProviderIdChutes, message(http.MethodPost, invoke, "sealed", api.service)); !errors.Is(err, GammaSignerPolicyRefused) {
+		t.Fatalf("a call after the policy dropped Chutes: %v", err)
+	}
+	if _, err := signer.SignAccountRead(t.Context(), ComputeProviderIdChutes, message(http.MethodGet, computeChutesGammaBalancePath, "", api.service)); err != nil {
+		t.Fatalf("the balance after the policy dropped Chutes: %v", err)
+	}
+	if api.signed != 4 {
+		t.Fatalf("%d signatures, want 4: a refused message reached the key", api.signed)
+	}
+}

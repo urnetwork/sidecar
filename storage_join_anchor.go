@@ -182,6 +182,18 @@ func (self *Sidecar) readStorageJoinAnchor(identity *SidecarIdentity, genesisSha
 // live authenticated store must supply the exact current pin and admission before the follower starts.
 func (follower *SidecarConfigFollower) joinedStoreStartupAnchor(ref StorageStoreRef) (*SidecarAnchor, error) {
 	sidecar := follower.sidecar
+	if sidecar.beginsOwnIsland(ref) {
+		if err := follower.beginOwnIsland(); err != nil {
+			return nil, err
+		}
+		begun, err := sidecar.refreshCurrentStore()
+		if err != nil {
+			return nil, err
+		}
+		if ref = begun; len(ref.GenesisSha256) != sha256.Size {
+			return nil, ErrStorageStoreUnreachable
+		}
+	}
 	anchor, err := sidecar.storageLogAnchor(ref)
 	if anchor != nil || err != nil {
 		return anchor, err

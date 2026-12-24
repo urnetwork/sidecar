@@ -29,9 +29,11 @@
 //	          readable
 //	older     a build from before the reservation compiles rows without field 3, so it fails the compile check of the
 //	          base that turns a feature on and goes no further, before any entry uses the feature
-//	update    the hold lives in memory alone, so an updated build resumes where its kept log stopped, below the base,
-//	          and applies that base as any reader does, its rows checked against its head's compile, before it judges
-//	          on; a build whose kept log holds a base it did not implement, a faulty one, re-derives from the newest
+//	restart   authlog/ names the hold beside the log it ends below, so a held device that restarts, or whose keychain
+//	          is locked and opened, still seals nothing before its first follow meets the base again (ConfigClient)
+//	update    a build that implements the features takes no kept hold, so it resumes where its kept log stopped, below
+//	          the base, and applies that base as any reader does, its rows checked against its head's compile, before it
+//	          judges on; a build whose kept log holds a base it did not implement, a faulty one, re-derives from the newest
 //	          base it keeps and writes nothing until its next base's rows and tail verdicts agree (ConfigClient)
 //
 // AuthFeaturesImplemented is this build's identifier set, never a tunable: a feature's owner registers it from its own
@@ -354,17 +356,21 @@ func configCheckBaseAuthFeatures(state *ConfigState, rowsBytes []byte, implement
 	return nil
 }
 
+// The hold at base n, which turns on lacking, features this release does not implement.
+func newConfigHold(n uint64, lacking AuthFeature) *ConfigForkError {
+	return &ConfigForkError{
+		N:               n,
+		Reason:          fmt.Sprintf("the base turns on %s, which this release does not implement", lacking),
+		UpgradeRequired: lacking,
+	}
+}
+
 // Holds the log at the base kept, which turns on lacking, features this release does not implement (§16.6's hold):
 // the fork stop with UpgradeRequired set, so every later entry is refused as at a fork and every path the stop stops
 // stops, logged as a warning, never a fork's error, and alarmed by the client as upgrade_required, never head_alarm.
 func (self *ConfigLog) holdAtBase(kept *configKeptEntry, lacking AuthFeature) error {
-	hold := &ConfigForkError{
-		N:               kept.n,
-		RemoteChain:     kept.chain,
-		Entry:           append([]byte{}, kept.entryBytes...),
-		Reason:          fmt.Sprintf("the base turns on %s, which this release does not implement", lacking),
-		UpgradeRequired: lacking,
-	}
+	hold := newConfigHold(kept.n, lacking)
+	hold.RemoteChain, hold.Entry = kept.chain, append([]byte{}, kept.entryBytes...)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

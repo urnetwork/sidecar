@@ -77,12 +77,31 @@ type StorageStateRecord struct {
 	// The Genesis digest of each store that arrived here whole from another device, whose directory is its own for good,
 	// beside the island this device founded (storage_migrate_whole_across.go).
 	StoresBeside [][]byte `json:"stores_beside,omitempty"`
+	// Each island this device began of its own once the network's store left it, the newest last, in a directory drawn
+	// before its Genesis was made (storage_leave.go).
+	StoresOwn []storageStateOwnStore `json:"stores_own,omitempty"`
 	// The network store this device held went whole to the device its log names: it stays open to give what is left of
 	// it and to say where it went, and it is no store in use (storage_migrate_whole_across.go).
 	StoreLeft bool `json:"store_left,omitempty"`
 	// The hosted log this device's clients still use was seen to stop with the plan, so a plan that comes back needs an
 	// Owner's device to hand it back to api (storage_log_handback.go).
 	HostedLogStopped bool `json:"hosted_log_stopped,omitempty"`
+}
+
+// An island begun beside the store this device founded at its first use.
+type storageStateOwnStore struct {
+	// What names its directory, as a Genesis's digest names a store's that arrived here: 32 random bytes.
+	Directory []byte `json:"directory"`
+	// Its Genesis digest, empty until this device made it.
+	GenesisSha256 []byte `json:"genesis_sha256,omitempty"`
+}
+
+// The island of this device's own whose Genesis is still to be made, nil for none.
+func (self *StorageStateRecord) ownStoreBegun() *storageStateOwnStore {
+	if self == nil || len(self.StoresOwn) == 0 || len(self.StoresOwn[len(self.StoresOwn)-1].GenesisSha256) != 0 {
+		return nil
+	}
+	return &self.StoresOwn[len(self.StoresOwn)-1]
 }
 
 // The store an export brought back, as storage.state keeps it, from before its first object for as long as the store
@@ -178,6 +197,12 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	for _, genesisSha256 := range self.StoresBeside {
 		record.StoresBeside = append(record.StoresBeside, bytes.Clone(genesisSha256))
 	}
+	record.StoresOwn = nil
+	for _, own := range self.StoresOwn {
+		record.StoresOwn = append(record.StoresOwn, storageStateOwnStore{
+			Directory: bytes.Clone(own.Directory), GenesisSha256: bytes.Clone(own.GenesisSha256),
+		})
+	}
 	if self.Format2 != nil {
 		format2 := *self.Format2
 		record.Format2 = &format2
@@ -256,7 +281,10 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 	record := &StorageStateRecord{}
 	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
 		(record.StoreInUse != nil && !record.StoreInUse.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) ||
-		slices.ContainsFunc(record.StoresBeside, func(genesisSha256 []byte) bool { return len(genesisSha256) != sha256.Size }) {
+		slices.ContainsFunc(record.StoresBeside, func(genesisSha256 []byte) bool { return len(genesisSha256) != sha256.Size }) ||
+		slices.ContainsFunc(record.StoresOwn, func(own storageStateOwnStore) bool {
+			return len(own.Directory) != sha256.Size || len(own.GenesisSha256) != 0 && len(own.GenesisSha256) != sha256.Size
+		}) {
 		return nil, fmt.Errorf("%w: storage.state does not decode", ErrSidecarStoreFailed)
 	}
 	return record, nil

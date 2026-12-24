@@ -19,6 +19,11 @@
 // every kept entry after it judged again under this release's rules, and nothing acts on it until the network's next
 // base confirms it (ConfigLog's re-derivation's wait). A file from before the field names none.
 //
+// It names the hold the log stood at too, the base and the features that release lacked (§16.6's hold). The kept log
+// ends below that base, so without it a restart, as an unlocked keychain's, would stand and seal on the old state until
+// its first follow read the base again. A restart of a release that lacks one of them still answers the hold from the
+// start (keptHold); one that implements them all, the update, has none.
+//
 // A joining device (QD-817) keeps its rows-only log here until a base is confirmed, so its pin holds across a restart
 // as any pin it held does. A restart that still holds no generation of the config repo restores it rows-only, as the
 // rows-only pass it was; one whose keychain took a generation meanwhile restores the entries as a full reader, every
@@ -66,6 +71,9 @@ type configClientDocument struct {
 	VerifiedHeads []*configClientHeadRecord `json:"verified_heads,omitempty"`
 	// the authorization features the release that wrote the file implemented (§16.6's update row)
 	AuthFeatures uint32 `json:"auth_features,omitempty"`
+	// the base the log is held at and the features it turns on that the release lacked, 0 where no hold stands
+	HoldAt    uint64 `json:"hold_at,omitempty"`
+	HoldLacks uint32 `json:"hold_lacks,omitempty"`
 
 	// A save borrows the log's entry slice under followLock.
 	kept []*configKeptEntry
@@ -143,6 +151,9 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 		SignedGenesis: log.signedGenesis,
 		Pin:           &sidecarConfigPinReply{N: state.n, Chain: bytes.Clone(state.chain[:])},
 		AuthFeatures:  uint32(log.authFeatures),
+	}
+	if hold := self.Fork(); hold.lacksFeatures() {
+		document.HoldAt, document.HoldLacks = hold.N, uint32(hold.UpgradeRequired)
 	}
 	first := 0
 	if self.settings.RetainFullTail {
@@ -281,6 +292,11 @@ func (self *ConfigClient) restoreFromStore() error {
 			defer self.stateLock.Unlock()
 			self.floor = &bridge.AuthPin{Version: document.Pin.N, Chain: bytes.Clone(document.Pin.Chain)}
 		}()
+	}
+	if lacking := AuthFeature(document.HoldLacks) &^ AuthFeaturesImplemented(); lacking != 0 {
+		// this release still lacks what the held base turns on: nothing acts on the log below it meanwhile
+		self.keptHold.Store(newConfigHold(document.HoldAt, lacking))
+		self.stopped.Set(self.Fork())
 	}
 	for _, record := range document.VerifiedHeads {
 		if record == nil || len(record.ConfigHeadSha256) != sha256.Size {

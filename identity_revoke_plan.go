@@ -447,6 +447,10 @@ func deviceRevokeConfirmationItems(authority SidecarAuthority, memberId Id, held
 	items := []DeviceRevokeItem{}
 	for sidecarId, admission := range admissions {
 		for _, confirmation := range admission.Row.GetConfirmations() {
+			if kind := confirmation.GetKind(); kind == configRecordAdmitted || kind == configRecordLeft {
+				// where the device was admitted before, no confirmation
+				continue
+			}
 			signerId, err := IdFromBytes(confirmation.GetSigner())
 			if err != nil {
 				continue

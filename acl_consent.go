@@ -59,6 +59,22 @@ type aclConsentEvent struct {
 	signer []byte
 }
 
+// A consent that ended with the entry by which the network's store left the device.
+type aclConsentSpan struct {
+	from  uint64
+	until uint64
+}
+
+// Whether a consent of the sidecar's stood once the entry at position was applied.
+func (self *aclSidecarState) consentedAsOf(position uint64) bool {
+	if self.hasConsent && self.consentedAt <= position {
+		return true
+	}
+	return slices.ContainsFunc(self.formerConsents, func(span aclConsentSpan) bool {
+		return span.from <= position && position < span.until
+	})
+}
+
 // Whether a sidecar_id signer was M's config_signer at position as the replay can tell it (DESIGN-COMPUTE §16.6;
 // acl_compute_predicates.go): its row's half, an untagged device of M neither read_only nor ephemeral with no bit 3, and
 // consented before position, with what it signed there outside every cascade.
@@ -68,8 +84,8 @@ func (self *AclState) consentSignerCounts(signer []byte, memberId Id, position u
 		return false
 	}
 	signerState := self.sidecarState(signerId)
-	if !aclConfigSignerAdmission(signerState) || signerState.memberId != memberId || !signerState.hasConsent ||
-		position <= signerState.consentedAt {
+	if signerState == nil || !signerState.former && !aclConfigSignerAdmission(signerState) || signerState.readOnly ||
+		signerState.memberId != memberId || position == 0 || !signerState.consentedAsOf(position-1) {
 		return false
 	}
 	return !self.view.CascadeVoids(signer, position)
@@ -109,14 +125,17 @@ func (self *AclState) consentEventHolds(event aclConsentEvent) bool {
 		return true
 	case aclConsentInvited:
 		// the admitting device's signature must stand outside every cascade
-		for _, signer := range row.GetAdmissionSigners() {
-			if !self.view.CascadeVoids(signer, event.position) {
+		for at, signer := range configRowAdmissions(row) {
+			if at == event.position && !self.view.CascadeVoids(signer, event.position) {
 				return true
 			}
 		}
 		return false
 	case aclConsentScoped:
-		for _, signer := range row.GetAdmissionSigners() {
+		for at, signer := range configRowAdmissions(row) {
+			if at != event.position {
+				continue
+			}
 			if self.consentSignerCounts(signer, sidecar.memberId, event.position) ||
 				self.recoverySignerCounts(signer, sidecar.memberId, event.position) {
 				return true
@@ -137,7 +156,7 @@ func (self *AclState) replayConsent() {
 	firstDevices := map[Id]int32{}
 	for i := range self.sidecars {
 		sidecar := &self.sidecars[i]
-		if !sidecar.valid || sidecar.tagged || sidecar.ephemeral || sidecar.readOnly || sidecar.paired {
+		if !sidecar.former && (!sidecar.valid || sidecar.paired) || sidecar.tagged || sidecar.ephemeral || sidecar.readOnly {
 			continue
 		}
 		first, found := firstDevices[sidecar.memberId]
@@ -154,8 +173,9 @@ func (self *AclState) replayConsent() {
 	events := []aclConsentEvent{}
 	for i := range self.sidecars {
 		sidecar := &self.sidecars[i]
-		// a paired device (bit 5) is consented for no one, so it signs no clause either (D-ACL-29)
-		if !sidecar.valid || sidecar.tagged || sidecar.ephemeral || sidecar.paired {
+		// a paired device (bit 5) is consented for no one, so it signs no clause either (D-ACL-29); one that was a
+		// member device before the pairing keeps the consent it had then, for what it signed then alone
+		if !sidecar.former && (!sidecar.valid || sidecar.paired) || sidecar.tagged || sidecar.ephemeral {
 			continue
 		}
 		row := sidecar.facts.Row
@@ -170,6 +190,12 @@ func (self *AclState) replayConsent() {
 		}
 		if 0 < len(row.GetAdmissionSigners()) {
 			events = append(events, aclConsentEvent{sidecarIndex: index, position: admittedAt, clause: aclConsentScoped})
+			for at := range configRowAdmissions(row) {
+				if admittedAt < at && events[len(events)-1].position != at {
+					// admitted again to the store that had left it on an island of its own
+					events = append(events, aclConsentEvent{sidecarIndex: index, position: at, clause: aclConsentScoped})
+				}
+			}
 		}
 		// every confirmation the history keeps, not only the newest of each kind (QD-1208)
 		for _, confirmation := range row.GetConfirmations() {
@@ -193,10 +219,20 @@ func (self *AclState) replayConsent() {
 		if sidecar.hasConsent {
 			continue
 		}
-		if self.consentEventHolds(event) {
-			sidecar.hasConsent = true
-			sidecar.consentedAt = event.position
+		until, member := configRowMemberSpan(sidecar.facts.Row, event.position)
+		if last := len(sidecar.formerConsents) - 1; !member || until != 0 && 0 <= last && sidecar.formerConsents[last].until == until {
+			// signed for a device that was no member device then, or consented in that time already
+			continue
 		}
+		if !self.consentEventHolds(event) {
+			continue
+		}
+		if until != 0 {
+			sidecar.formerConsents = append(sidecar.formerConsents, aclConsentSpan{from: event.position, until: until})
+			continue
+		}
+		sidecar.hasConsent = true
+		sidecar.consentedAt = event.position
 	}
 }
 
@@ -216,7 +252,7 @@ func (self *AclState) judgeShares() {
 // §8.5's consented(d, M) now, M being the member d's admission names: the replayed consent, d admitted and
 // neither revoked, ephemeral nor parked, and its member still a member.
 func (self *AclState) sidecarConsented(sidecar *aclSidecarState) bool {
-	return sidecar.hasConsent && sidecar.valid && !sidecar.tagged && !sidecar.ephemeral && !sidecar.parked &&
+	return sidecar.hasConsent && sidecar.valid && !sidecar.paired && !sidecar.tagged && !sidecar.ephemeral && !sidecar.parked &&
 		!sidecar.revoked && !sidecar.memberGone
 }
 
@@ -241,7 +277,8 @@ func (self *AclState) ConsentedForBeforeRemoval(sidecarId Id, memberId Id, authP
 		return false
 	}
 	switch sidecar.facts.Row.GetRevokeReason() {
-	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED:
 		// signed on the state at authPosition, so where the next entry would stand
 		return self.consentSignerCounts(sidecarId.Bytes(), memberId, authPosition+1)
 	default:

@@ -193,20 +193,22 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             joins nothing, and a refusal is shown and signs in nowhere; so is a join that waits for a seat (20.9),
             after which the person signs the device in with ur login, from the Team, and an admin lets it in
   app       an app accepts a link with the person's own sign-in, posting the bearer alone, and keeps the whole link in
-            its device's secret store under one item, urnetwork-sidecar-v1/team-joins, one link a Team, at most 16 and
-            none longer than 30 days, the time the inviting device keeps the join secret past the invite's end: the
-            person's sign-in then goes to the Team, whose own sidecar enrolls next, and the app may stop between any two
-            of these. That enrollment, a child of the app's device client or a daemon's pairing the app hands the link
-            to (5.8), joins by it, and the app erases it once the device is bound. A refused or cut enrollment keeps it,
-            and a store that is locked or fails refuses the enrollment, so no device that holds an invite falls back to
-            trust on first use. The answer says whether the link was kept; where it was not, the person opens it again,
-            which api answers the same. Until the join is approved the app shows its device's safety number, a daemon's
-            read by login.admission for the Team it paired in
-  join      the device takes its anchor from the fragment (5.6), so another genesis is refused, and posts the
-            invite's id and the join MAC beside its first binding (5.15). A sign-in that is no Team member's, a
-            device already enrolled, an ephemeral one, an ephemeral key's client and any credential but an auth key or
-            an app's child of its own device client are refused. api takes a join only from a lasting, untagged client of the member who accepted that invite,
-            or showed it last, so one person's invite, and the role it names, joins no other's device
+            its device's secret store under one item, urnetwork-sidecar-v1/team-joins, one link a person and Team, at
+            most 16 and none longer than 30 days, the time the inviting device keeps the join secret past the invite's
+            end: the person's sign-in then goes to the Team, whose own sidecar enrolls next, and the app may stop
+            between any two of these. That enrollment, a child of the app's device client or a daemon's pairing the app
+            hands the link to (5.8), joins by it, and the app erases it once the device is bound, or, stopped before it
+            could, when it next shows where the device stands. A refused or cut enrollment keeps it, and a store that
+            is locked or fails refuses the enrollment, so no device that holds an invite falls back to trust on first
+            use. The answer says whether the link was kept; where it was not, the person opens it again, which api
+            answers the same. Until the join is approved the app shows its device's safety number, a daemon's read by
+            login.admission for the Team it paired in
+  join      the device takes its anchor from the fragment (5.6), so another genesis is refused, and posts the invite's
+            id and the join MAC beside its first binding (5.15). A sign-in that is no Team member's, a device already
+            enrolled, an ephemeral one, an ephemeral key's client and any credential but an auth key or an app's child
+            of its own device client are refused. api takes a join only from a lasting, untagged client of the member
+            who accepted that invite, or showed it last, so one person's invite, and the role it names, joins no
+            other's device
   admit     api names the device to the Team's Owners and Admins (5.15). Only the inviting device holds the join
             secret, so it alone verifies the MAC and asks its person, with the new device's safety number, whatever
             self_admit says; the approval signs a MemberAdmit for a member the log does not hold, then the
@@ -826,7 +828,7 @@ sealed  u64be(g) || nonce (24 random B) || XChaCha20-Poly1305(K, nonce, pt, aad)
 
 **Enclave readers (QD-1890, QD-2124, owner decision 817).** Register `enclaves` with `acl_compute_implicit_enclaves.hujson`. Only a network with both `enclaves` and `compute_policy` active and no explicit document gains the implicit `compute:enclave` create rule for `autogroup:member`. Require the current untagged device of the personal network’s owner or a Team member, live permission, the signed shape restrictions and matching local rule, the applicable floor (QD-2123), disclosure and outward approval. Check spend, SSH, tag claims and administration separately. The rule grants none of them (DESIGN-COMPUTE §§16.5–16.6). Before shipping cloud enclaves at M8, verify that api, gates and evs enforce bit-3 admissions, claimed tags, `IndexerSet.enclave_id` and SSH-purpose `KeyRegister`. Verify that mxedge routes by SNI and reads no authorization log. Existing networks need a base that turns the feature on. FS-145 with test hooks alone cannot establish product admission.
 
-**Authorization features** (owner decisions 744, 750, 770, 775; DESIGN-COMPUTE.md §16.6). `ServiceSettings.auth_features` (field 11) and `ProjectionSettings.auth_features` (field 3), reserved with the hold before the first release a user runs, name the authorization features a network has turned on, `compute_policy`, `enclaves`, `agent_repos`, `listeners` and `implicit_tag_owners`, which `ServiceSettings`' and `ProjectionSettings`' fences carry as bits, as config.proto and auth.proto declare them: `agent_repos` 1, `compute_policy` 2, `listeners` 4, `enclaves` 8 and `implicit_tag_owners` 16. The first head sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` without an admin prompt (QD-1672). Keep personal approvals and disclosures. For a later format requiring activation an Owner or Admin confirms the change, effective at the first base whose head sets it. The API refuses a base any serving gate cannot read; bits only accumulate; the implicit document's rules a feature adds compile in only once it is on, and before it every reader refuses the feature's entries alike. Where a reader otherwise refuses an entry it cannot read and moves past it, a reader without a feature the head sets holds at that base, publishing, sealing, committing, wrapping, admitting and approving nothing, and raises `upgrade_required`, a `SidecarEvent` kind beside `head_alarm`, resuming there once updated; one that judged past it re-derives from a verified base. Later formats retain their own activation rules. §6.8’s `core` state names the features each gate and sidecar implements.
+**Authorization features** (owner decisions 744, 750, 770, 775; DESIGN-COMPUTE.md §16.6). `ServiceSettings.auth_features` (field 11) and `ProjectionSettings.auth_features` (field 3), reserved with the hold before the first release a user runs, name the authorization features a network has turned on, `compute_policy`, `enclaves`, `agent_repos`, `listeners` and `implicit_tag_owners`, which `ServiceSettings`' and `ProjectionSettings`' fences carry as bits, as config.proto and auth.proto declare them: `agent_repos` 1, `compute_policy` 2, `listeners` 4, `enclaves` 8 and `implicit_tag_owners` 16. The first head sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` without an admin prompt (QD-1672). Keep personal approvals and disclosures. For a later format requiring activation an Owner or Admin confirms the change, effective at the first base whose head sets it. The API refuses a base any serving gate cannot read; bits only accumulate; the implicit document's rules a feature adds compile in only once it is on, and before it every reader refuses the feature's entries alike. Where a reader otherwise refuses an entry it cannot read and moves past it, a reader without a feature the head sets holds at that base, publishing, sealing, committing, wrapping, admitting and approving nothing, and raises `upgrade_required`, a `SidecarEvent` kind beside `head_alarm`, resuming there once updated; the hold is kept in authlog/ beside the log it ends, so a held device that restarts, or whose locked keychain is opened, seals nothing before it has read that base again; one that judged past it re-derives from a verified base. Later formats retain their own activation rules. §6.8’s `core` state names the features each gate and sidecar implements.
 
 **Enclave admission (QD-1533, QD-1243).** Under `enclaves` a named member's `config_signer` device may propose an agents' enclave's bit-3 SidecarAdmit with proposal kind 5. Require one cosign from an Owner's, Admin's or IT admin's device, never the incarnation. The enclave rule still checks both signatures. A sidecar registers its own SSH key under key purpose 3. This purpose is distinct from its member's SSHSIG key (2).
 
@@ -1219,7 +1221,8 @@ message SidecarRow {
                                                  //   Missing on an older revoked row, which cannot be lifted.
 }
 message ConfirmationRow {
-  uint32 kind = 1;                   // 1 AdmissionConfirm, 2 OwnerConfirm
+  uint32 kind = 1;                   // 1 AdmissionConfirm, 2 OwnerConfirm, 3 an admission, by its signer, 4 the
+                                     //   entry by which the store left the device (§11.13.1's store_removed)
   bytes signer = 2;
   uint64 at = 3;
   bool lifted_park = 4;              // the device was parked when it landed
@@ -1693,7 +1696,12 @@ handoff    a migration that moves a whole store (§11.12: a designation's seedin
            destination judges each copied statement's pin against that log; then the config and each repo move
            (§11.13.1); a device follows that answer only to the holder that the store's designation, or for
            the hosted store its tier, names; after a removal to one device, the other devices bootstrap
-           islands, their write queues their content. They end unpaired. Neither the removal wizard
+           islands, their queued file changes their first content. They end unpaired: the device that keeps
+           the store signs a SidecarRevoke of reason unpaired for each as the store indexer, before it
+           retires its designation, which revokes a full member device only there and with an ordinary
+           revocation's authority. The row keeps its first admission and, by kinds 3 and 4, when the device
+           was in the store, so what it signed then stands and its member's consent ends with the leave;
+           coming back needs a fresh one. Neither the removal wizard
            nor a new island's Genesis installs a bit-5 admission. To restore reach, pair again using
            the ordinary comparison on both devices (pair, D-TEAM-42, QD-1682).
 merge      a migration into a store with a log of its own (an island into the network store or the hosted
