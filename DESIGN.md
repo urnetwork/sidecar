@@ -15433,9 +15433,12 @@ move      moving store to another indexer, or removing the store indexer, moves 
           for it writes its own again on its island. What an island cannot take stays on the device: a
           deposit and a record entry, each bound to the store left, a change of a mailbox or another repo the network
           makes one of, a tag, and a branch an import refuses, as one whose files need a git-lfs object that
-          neither the device nor its island holds, or one whose history the device no longer holds whole. Any other
+          neither the device, the checkout its mount names included, nor its island holds, one whose branch on the
+          island went another way or keeps files, or one whose history the device no longer holds whole: an object
+          that the branch itself reaches is gone or broken, whatever else git finds amiss. Any other
           failure of git, on a full disk or where a command was cut off, say, is no refusal: the branch is tried
-          again until it comes, and only the file changes of its own repo wait behind it. The fetch out of the
+          again until it comes, and only the file changes of its own repo wait behind it. A branch that the island
+          went on from meanwhile has come. The fetch out of the
           mount has no bound while git says something new: it ends after GitCommandTimeout of silence, and each
           that ends so gives the next twice as long, up to GitFetchSilentMaxTimeout. Until a repo's branches are
           there its file changes wait, and storage.status and `ur status` name it with why: its branches are on

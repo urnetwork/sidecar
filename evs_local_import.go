@@ -277,7 +277,7 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	}
 	if !args.StoreExport {
 		// the objects the imported tip requires that <dir>'s own git-lfs store holds go first (evs_lfs_tipcheck.go)
-		if err := self.uploadLfs(ctx, self.record.Dir, sourceTip); err != nil {
+		if err := self.uploadLfs(ctx, append([]string{self.record.Dir}, args.LfsDirs...), sourceTip); err != nil {
 			if fresh && errors.Is(err, ErrEvsImportRefused) {
 				// refused as begin refuses, so the next run takes the source as it stands then, its objects perhaps gone
 				return self.result, errors.Join(err, self.finish(ctx))

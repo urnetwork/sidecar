@@ -5,11 +5,12 @@
 // `ur evs import` brings any repository in (evs_local_import.go), with every commit under its own oid.
 //
 //	branch   main first, then each other branch with a push waiting, at the tip its mount has: one import a branch,
-//	         which a stop resumes. A branch the island's repo has at that tip is done, one the last push deleted has
-//	         nothing to bring
-//	stays    a branch the import refuses for good (ErrEvsImportRefused, a step past a push's bounds, git-lfs objects
-//	         neither this device nor the island holds) and one whose history this mount no longer holds whole: the
-//	         pushes of its repo wait on, and are written out for the person (storage_left.go)
+//	         which a stop resumes. A branch the island's repo has at that tip, or that went on from there while another
+//	         branch waited, is done, one the last push deleted has nothing to bring
+//	stays    a branch the import refuses for good (ErrEvsImportRefused, as where the island's branch went another way or
+//	         keeps files, a step past a push's bounds, git-lfs objects past the store's bound or that neither this device,
+//	         the checkout its mount names included, nor the island holds) and one whose history this mount no longer holds
+//	         whole: the pushes of its repo wait on, and are written out for the person (storage_left.go)
 //	later    a full disk, a git command its time bound or the system ended, and any other failure of git while the
 //	         branch's history is whole here, say nothing of the branch, nor does a mount its record names that this
 //	         start has not opened: the next pass goes on from there
@@ -107,11 +108,16 @@ func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch [
 	if has {
 		return abandon()
 	}
-	_, err = to.Import(ctx, &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch})
+	args := &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch}
+	if self.Dir != "" {
+		args.LfsDirs = []string{self.Dir}
+	}
+	_, err = to.Import(ctx, args)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	stays := errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsImportStepBound) || errors.Is(err, ErrEvsLfsObjectsMissing)
+	stays := errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsImportStepBound) || errors.Is(err, ErrEvsLfsObjectsMissing) ||
+		errors.Is(err, ErrEvsFileTooLarge)
 	if !stays && evsGitRefused(err) {
 		damaged, checkErr := self.damaged(ctx, name, *tip)
 		if checkErr != nil {

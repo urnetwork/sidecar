@@ -144,6 +144,42 @@ func TestEvsQueueOfALeftDeviceKeepsABranchWhoseLfsObjectIsNowhere(t *testing.T) 
 	}
 }
 
+// The git-lfs objects that the checkout a mount names holds go over with its branch, since this device holds them. A
+// broken copy is none, and one past the store's bound is never taken, so the branch stays.
+func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		content  string
+		maxBytes int64
+		stays    int
+	}{
+		{name: "held", content: "a large object"},
+		{name: "a broken copy", content: "a large abject", stays: 1},
+		{name: "past the store's bound", content: "a large object", maxBytes: 1, stays: 1},
+	} {
+		importing := newEvsTestLfsImport(t, 0)
+		pointer, oid := evsTestLfsPointerOf(importing.content)
+		left := newEvsTestLeftPush(t, map[string]string{".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer}, importing.publisher)
+		left.leave(t)
+		if c.maxBytes != 0 {
+			importing.publisher.writer.test.client.settings.LfsObjectMaxByteCount = c.maxBytes
+		}
+		checkout := t.TempDir()
+		folder := filepath.Join(checkout, ".git", "lfs", "objects", oid.String()[0:2], oid.String()[2:4])
+		if err := errors.Join(os.MkdirAll(folder, 0o700), os.WriteFile(filepath.Join(folder, oid.String()), []byte(c.content), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		left.receiver.mount.Dir = checkout
+		if taken, stays, err := left.take(t); err != nil || !taken || stays != c.stays {
+			t.Errorf("%s: taken %t, %v, and %d pushes stay", c.name, taken, err, stays)
+		}
+		newest, err := NewEvsLfsStore(importing.publisher.writer.repo).Newest(t.Context(), []EvsLfsOid{oid}, true)
+		if err != nil || newest[0].Present() != (c.stays == 0) {
+			t.Errorf("%s: the island's object is %+v, %v", c.name, newest, err)
+		}
+	}
+}
+
 // The mounts of a left device whose git cannot bring any branch over yet.
 type evsTestWaitingMounts struct {
 	*EvsMounts
