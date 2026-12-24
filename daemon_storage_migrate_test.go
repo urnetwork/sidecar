@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"weak"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -81,15 +80,9 @@ func listDaemonStorageMigration(t *testing.T, methods map[string]*DaemonMethod, 
 func installDaemonStorageMigrateEngine(t *testing.T, sidecar *Sidecar, engine *StorageMigrationEngine) {
 	t.Helper()
 	engine.enrollment = sidecar.migrationEnrollment()
-	key := weak.Make(sidecar)
-	storageMigrationEnginesLock.Lock()
-	storageMigrationEngines[key] = engine
-	storageMigrationEnginesLock.Unlock()
-	t.Cleanup(func() {
-		storageMigrationEnginesLock.Lock()
-		delete(storageMigrationEngines, key)
-		storageMigrationEnginesLock.Unlock()
-	})
+	sidecar.migrationEngine.lock.Lock()
+	sidecar.migrationEngine.value = engine
+	sidecar.migrationEngine.lock.Unlock()
 	if sidecar.StorageMigrations() != engine {
 		t.Fatal("the test engine was not installed")
 	}

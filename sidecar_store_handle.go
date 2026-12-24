@@ -34,7 +34,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"runtime"
 	"slices"
 	"sync"
 	"weak"
@@ -744,25 +743,14 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 	return inUse, atCurrent, nil
 }
 
-var (
-	storeTrackersLock sync.Mutex
-	storeTrackers     = map[weak.Pointer[Sidecar]]*storageStoreTracker{}
-)
-
 // This Sidecar's tracker, made at first use and dropped with the Sidecar.
 func (self *Sidecar) storeTracker() *storageStoreTracker {
-	key := weak.Make(self)
-	storeTrackersLock.Lock()
-	defer storeTrackersLock.Unlock()
-	tracker, ok := storeTrackers[key]
+	self.storeTracking.lock.Lock()
+	defer self.storeTracking.lock.Unlock()
+	tracker, ok := self.storeTracking.value.(*storageStoreTracker)
 	if !ok {
-		tracker = &storageStoreTracker{sidecar: key}
-		storeTrackers[key] = tracker
-		runtime.AddCleanup(self, func(key weak.Pointer[Sidecar]) {
-			storeTrackersLock.Lock()
-			delete(storeTrackers, key)
-			storeTrackersLock.Unlock()
-		}, key)
+		tracker = &storageStoreTracker{sidecar: weak.Make(self)}
+		self.storeTracking.value = tracker
 	}
 	return tracker
 }

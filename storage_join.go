@@ -79,7 +79,6 @@ import (
 	"io"
 	"maps"
 	"net"
-	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -348,32 +347,21 @@ type storageJoin struct {
 	observedHosted bool
 }
 
-var (
-	storageJoinsLock sync.Mutex
-	storageJoins     = map[weak.Pointer[Sidecar]]*storageJoin{}
-)
-
 // This Sidecar's join, made at first use and dropped with the Sidecar.
 func (self *Sidecar) storageJoin() *storageJoin {
-	key := weak.Make(self)
-	storageJoinsLock.Lock()
-	defer storageJoinsLock.Unlock()
-	join, ok := storageJoins[key]
+	self.storageJoining.lock.Lock()
+	defer self.storageJoining.lock.Unlock()
+	join, ok := self.storageJoining.value.(*storageJoin)
 	if !ok {
 		join = &storageJoin{
-			sidecar:    key,
+			sidecar:    weak.Make(self),
 			changes:    NewMonitorValue[uint64](0),
 			wake:       make(chan struct{}, 1),
 			candidates: map[Id]*StorageJoinCandidate{},
 			confirmed:  map[[sha256.Size]byte]bool{},
 			declined:   map[[sha256.Size]byte]bool{},
 		}
-		storageJoins[key] = join
-		runtime.AddCleanup(self, func(key weak.Pointer[Sidecar]) {
-			storageJoinsLock.Lock()
-			delete(storageJoins, key)
-			storageJoinsLock.Unlock()
-		}, key)
+		self.storageJoining.value = join
 	}
 	return join
 }
