@@ -613,7 +613,7 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 			request.Refuse(refusal)
 			return
 		}
-		signature, err = signer.SignBtauth(request.Ctx, providerId, message)
+		signature, err = signer.SignBtauth(request.Ctx, providerId, message, &ComputeHotkeySpend{RequestId: opKey, NanoUsd: declared})
 		testHookBarrier(BarrierComputeDirectSignAfter, barrierKey)
 	}
 	var signed *computeBtauthSigned

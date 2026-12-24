@@ -41,6 +41,7 @@ import (
 	"sync"
 	"time"
 
+	operator "github.com/urnetwork/operator-core"
 	"gopkg.in/yaml.v3"
 )
 
@@ -139,16 +140,26 @@ type ComputeHotkey struct {
 	Scheme string
 }
 
+// What one call may cost: the request its reservation stands under in the account's records, and that reservation.
+type ComputeHotkeySpend struct {
+	RequestId operator.Id
+	NanoUsd   int64
+}
+
 // K_P's signer (§10.5): GAMMA's GammaHotkeySigner (GAMMA-M12-03), which holds each provider's spending hotkey on the
-// computeservice hosts alone, never on a device, and signs a btauth/1 message the broker made and nothing else, at a
-// capped rate. ComputeEngineDeps.HotkeySigner gives it; with none, every direct authorization is refused capacity, so
-// nothing is held or signed. Safe for concurrent use.
+// computeservice hosts alone, never on a device, and signs a btauth/1 message the broker made and nothing else, within
+// a limit a call and a limit a day. ComputeEngineDeps.HotkeySigner gives it; with none, every direct authorization is
+// refused capacity, so nothing is held or signed. Safe for concurrent use. No error names a key or a message.
 type ComputeHotkeySigner interface {
 	// provider's K_P: an error where this deployment holds none for it.
 	Hotkey(provider ComputeProviderId) (*ComputeHotkey, error)
+	// Whether the signer would sign the call spend reserves: an error says which limit it passes. Asked once the
+	// reservation stands and before a stream opens, so a refused call costs nobody anything.
+	Permit(ctx context.Context, provider ComputeProviderId, spend ComputeHotkeySpend) error
 	// The signature over message, a btauth/1 message whose sender line is provider's K_P, as its scheme signs: the raw
-	// bytes, which X-Bittensor-Signature writes as 0x and lowercase hex. An error names no key or message.
-	SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte) ([]byte, error)
+	// bytes, which X-Bittensor-Signature writes as 0x and lowercase hex. spend is the call it pays for, signed once and
+	// only within the limits, or nil for a read, which costs nothing.
+	SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte, spend *ComputeHotkeySpend) ([]byte, error)
 }
 
 // The six headers for message's fields and signature, as the device sends them.

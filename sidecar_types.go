@@ -119,6 +119,8 @@ type Sidecar struct {
 	// Forwarding's setup for the app's VPN component, which a host installs (bridge_setup_forward.go). Held as any, as
 	// search is: the forwarding leg sets up nothing.
 	forwardingSetup atomic.Value
+	// The enclaves in the person's own cloud that only this process can still finish (sidecar_unfinished_enclaves.go).
+	unfinishedEnclaves sidecarUnfinishedEnclaves
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
