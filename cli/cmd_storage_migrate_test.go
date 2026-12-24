@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -683,6 +684,63 @@ func TestUrStorageMigrateImportAsksFirst(t *testing.T) {
 	given := &sidecar.DaemonStorageImportParams{}
 	if err := json.Unmarshal(calls[len(calls)-1].params, given); err != nil || !given.GiveUp || given.Dir != "" {
 		t.Fatalf("giving it up asked %+v", calls[len(calls)-1])
+	}
+}
+
+// An import of an export, and a write of what is left, that take longer than a call may take still end well: the daemon's
+// methods have no request bound, and only ur's connection is under CallTimeout (DESIGN 5.8's RequestTimeout; HOME-6).
+func TestUrStorageImportAndLeftOutlastTheCallTimeout(t *testing.T) {
+	// the context of ur's newest connection, which ends as CallTimeout does
+	var connecting atomic.Pointer[context.Context]
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range slices.Concat(sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageLeftMethods(daemon)) {
+			var ended any
+			switch method.Name {
+			case sidecar.DaemonMethodStorageImport:
+				ended = &sidecar.DaemonStorageImportReply{Import: &sidecar.DaemonStorageImportCheck{}, Restored: sidecar.StorageRestoredWords}
+			case sidecar.DaemonMethodStorageLeftExport:
+				ended = &sidecar.DaemonStorageLeftReply{Dir: "kept-synthetic"}
+			case sidecar.DaemonMethodStorageLeft:
+				ended = &sidecar.DaemonStorageLeftReply{Items: []*sidecar.DaemonStorageLeftItem{{Kind: "message", Count: 1}}}
+			default:
+				continue
+			}
+			if long := method.Name != sidecar.DaemonMethodStorageLeft; method.Long != long {
+				t.Errorf("%s is long: %t", method.Name, method.Long)
+			}
+			// the method as it ships, but for the network this daemon does not host and its work
+			method.Network = false
+			long := method.Long
+			method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				if !long {
+					return ended, nil
+				}
+				select {
+				case <-(*connecting.Load()).Done():
+					return ended, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	for _, c := range []struct{ part, says string }{
+		{part: "import", says: "ur login --recover"},
+		{part: "left", says: "written into kept-synthetic"},
+	} {
+		cli, stdout, _, stderr := newTestMigrateUrCli(started.socketPath, "y")
+		cli.settings.CallTimeout = 2 * time.Second
+		dial := cli.dialDaemon
+		cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+			connecting.Store(&ctx)
+			return dial(ctx, socketPath, hello)
+		}
+		if code := cli.main(t.Context(), []string{"ur", "storage", c.part, t.TempDir()}); code != urExitOk || !strings.Contains(stdout.String(), c.says) {
+			t.Errorf("ur storage %s: %d, %q, %q", c.part, code, stdout.String(), stderr.String())
+		}
 	}
 }
 

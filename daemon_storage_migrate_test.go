@@ -103,7 +103,7 @@ func TestDaemonStorageMigrateMethodsAreRegisteredPlainAndConfirm(t *testing.T) {
 	}
 	for name, confirm := range want {
 		method := methods[name]
-		if method == nil || method.Confirm != confirm || !method.Network {
+		if method == nil || method.Confirm != confirm || !method.Network || method.Long != (name == DaemonMethodStorageImport) {
 			t.Errorf("%s: %+v", name, method)
 		}
 	}

@@ -495,7 +495,8 @@ func DaemonStorageMigrateMethods(daemon *Daemon) []*DaemonMethod {
 			Name:    DaemonMethodStorageImport,
 			Network: true,
 			Confirm: true,
-			Long:    true,
+			// every object is read before the first is restored, and a check cut short starts over at the next import
+			Long: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonStorageImportParams{}
 				if err := decodeDaemonStorageParams(call, params); err != nil {
