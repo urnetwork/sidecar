@@ -916,9 +916,11 @@ const (
 // rows, the entries and last the Genesis, reloads the verifier, which must
 // reach the run's tip, and commits the checkpoint. A restore with no descent
 // proof must keep the store's config head. A retry of the same run after a
-// kill at any step finishes it. An arriving log goes into a store with no log
-// or the same one arriving, whose tip may have moved on since a kill, and
-// leaves the arriving mark standing, as any write to an arriving log does.
+// kill at any step finishes it. An arriving log goes into a store with no log,
+// the same one arriving, whose tip may have moved on since a kill, or the same
+// one that went to another holder, and leaves the arriving mark standing, as
+// any write to an arriving log does. Such a copy is dropped first where it ends
+// before what its holder still keeps (dropCopiedLog).
 func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, mode configAdoptMode) error {
 	restore := mode == configAdoptRestore
 	if run == nil || run.state == nil || run.state.NetworkId() != id || sha256.Sum256(run.genesis) != run.genesisSum {
@@ -945,15 +947,20 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 		return err
 	}
 	checkpoint := network.checkpoint
-	if checkpoint.Moved != nil {
+	if checkpoint.Moved != nil && mode != configAdoptArriving {
 		return checkpoint.refusal()
 	}
+	// a log that this store holds as a copy of its holder's
+	copied := mode == configAdoptArriving && (checkpoint.Arriving != nil || checkpoint.Moved != nil)
 	if checkpoint.Floor != nil && !restore {
 		return configSequencerRestoreRequired()
 	}
-	tip := run.Tip()
-	if checkpoint.Writing != nil && !equalConfigAdoptionPin(checkpoint.Writing, tip) &&
-		(mode != configAdoptArriving || checkpoint.Arriving == nil || !run.onChain(checkpoint.Writing)) {
+	tip, first := run.Tip(), uint64(0)
+	if 0 < len(run.entries) {
+		first = run.entries[0].position
+	}
+	if writing := checkpoint.Writing; writing != nil && !equalConfigAdoptionPin(writing, tip) &&
+		(!copied || (first <= writing.GetVersion() && !run.onChain(writing))) {
 		return ErrConfigAdoptDisagrees
 	}
 	if !run.onChain(checkpoint.Floor) {
@@ -968,7 +975,7 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 	if !fresh && err != nil {
 		return err
 	}
-	if (fresh && run.from != nil) || (!fresh && mode == configAdoptArriving && checkpoint.Arriving == nil) {
+	if (fresh && run.from != nil) || (!fresh && mode == configAdoptArriving && !copied) {
 		return ErrConfigAdoptDisagrees
 	}
 	var have *bridge.AuthPin
@@ -980,6 +987,16 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 			return ErrConfigAdoptDisagrees
 		}
 		have = network.log.Pin()
+		if copied && have.GetVersion() < first {
+			fresh, have = true, nil
+		}
+	}
+	if copied && fresh {
+		if err := self.dropCopiedLog(ctx, network, first, tip); err != nil {
+			return err
+		}
+	}
+	if !fresh {
 		if tip.GetVersion() < have.GetVersion() || !run.onChain(have) {
 			return ErrConfigAdoptDisagrees
 		}
@@ -1080,7 +1097,40 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 			return err
 		}
 	}
-	return self.checkpointWrite(ctx, network, ConfigSequencerCheckpoint{Committed: tip, Arriving: checkpoint.Arriving})
+	return self.checkpointWrite(ctx, network, ConfigSequencerCheckpoint{Committed: tip, Arriving: checkpoint.Arriving, Moved: checkpoint.Moved})
+}
+
+// Removes a copied log that ends before first, the first position its holder
+// still keeps, or was cut half written before there: the Genesis, then every
+// entry, oldest first, so that a run cut in between finds a log that starts
+// too early again. Leaves one whose entries all lie in the run as it is. The
+// rows go by retention. tip is recorded as being written before the first
+// delete, so nobody reads what is left.
+func (self *ConfigSequencer) dropCopiedLog(ctx context.Context, network *configSequencerNetwork, first uint64, tip *bridge.AuthPin) error {
+	keys := []string{ConfigEntryKey(network.id, 0)}
+	early := false
+	if err := self.walkPositions(ctx, network.id, 0, func(n uint64) (bool, error) {
+		early = early || n < first
+		keys = append(keys, ConfigEntryKey(network.id, n))
+		return !early, nil
+	}); err != nil || !early {
+		return err
+	}
+	checkpoint := network.checkpoint
+	checkpoint.Writing, checkpoint.Arriving = tip, tip
+	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
+		return err
+	}
+	network.clearVerifier()
+	for _, key := range keys {
+		if err := self.cluster.Delete(ctx, key); err != nil && !errors.Is(err, ErrBlobNotFound) {
+			return err
+		}
+		if err := self.barrier(ctx, "adopt.dropped", network.id, tip.GetVersion()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Creates the run's objects past what the store holds: each base's rows

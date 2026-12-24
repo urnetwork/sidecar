@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -83,7 +84,12 @@ func (self *logHandoffWorld) open(cluster sidecar.BlobCluster, control *sidecart
 
 // The old holder's routes as the stream serves them to peerId under key.
 func (self *logHandoffWorld) client(peerId sidecar.Id, key []byte) *sidecar.StorageLogClient {
-	settings := configLogTestHolder(self.world.OwnerSidecarId())
+	return self.clientOf(self.source, self.world.OwnerSidecarId(), peerId, key)
+}
+
+// The routes of log, held by thisId, as the stream serves them to peerId under key.
+func (self *logHandoffWorld) clientOf(log *sidecar.ConfigSequencer, thisId sidecar.Id, peerId sidecar.Id, key []byte) *sidecar.StorageLogClient {
+	settings := configLogTestHolder(thisId)
 	settings.HandoffTo = func(_ context.Context, holderId sidecar.Id) (sidecar.Id, error) {
 		self.askCount += 1
 		if holderId != self.startedTo || holderId == (sidecar.Id{}) {
@@ -91,7 +97,7 @@ func (self *logHandoffWorld) client(peerId sidecar.Id, key []byte) *sidecar.Stor
 		}
 		return self.migrationId, nil
 	}
-	routes := sidecar.NewConfigLogRoutes(self.source, self.world.NetworkId(), settings)
+	routes := sidecar.NewConfigLogRoutes(log, self.world.NetworkId(), settings)
 	peer := &sidecar.StoragePeer{
 		NetworkId: self.world.NetworkId(), ClientId: sidecar.NewId(), SidecarId: peerId, IdentityPublicKey: key, Class: sidecar.StoragePeerAdmitted,
 	}
@@ -131,6 +137,31 @@ func (self *logHandoffWorld) appendAt(holder *sidecar.ConfigSequencer) error {
 		self.world.SetTip(pin)
 	}
 	return err
+}
+
+// Two bases at holder that fold what stands before them, and the retention pass a month later: the log starts at the
+// first of the two.
+func (self *logHandoffWorld) prune(holder *sidecar.ConfigSequencer) {
+	self.t.Helper()
+	ctx, id := self.t.Context(), self.world.NetworkId()
+	first := self.log(holder).Tip.GetVersion() + 1
+	for range 2 {
+		state, err := holder.State(ctx, id)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		rows, err := proto.MarshalOptions{Deterministic: true}.Marshal(state.Rows())
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		if _, err := self.world.PostFold(sidecartest.ConfigSequencerAdmission{Core: holder}, rows); err != nil {
+			self.t.Fatal(err)
+		}
+	}
+	retention, err := holder.Retain(ctx, id, self.world.Clock().Now().Add(31*24*time.Hour), nil)
+	if err != nil || retention.Point != first || retention.DeletedCount == 0 {
+		self.t.Fatalf("the retention pass: %+v %v, want entries from %d", retention, err, first)
+	}
 }
 
 // Whether holder takes an append, told without one landing: a log that would take it refuses this one for its rule.
@@ -267,6 +298,112 @@ func TestLogHandoffResumesAfterAKillAtEveryStep(t *testing.T) {
 	}
 }
 
+// A log that arrived whole, or was cut half written, and then waited past the month its old holder keeps folded entries
+// for: the old holder starts later than the copy ends, and the copy is dropped and written whole, also over a kill in
+// the middle of the drop.
+func TestLogHandoffStartsAnewWhereTheOldHolderPruned(t *testing.T) {
+	killed := errors.New("killed")
+	for _, cut := range []bool{false, true} {
+		world := newLogHandoffWorld(t)
+		ctx, id := t.Context(), world.world.NetworkId()
+		stopAt := func(stop string) func(string) error {
+			return func(name string) error {
+				if name == stop {
+					return killed
+				}
+				return nil
+			}
+		}
+		if cut {
+			world.destination = world.open(world.destinationCluster, world.destinationControl, stopAt("adopt.written"))
+			if _, err := world.takeOver(); err == nil {
+				t.Fatal("not killed")
+			}
+			// the Genesis is written last, and the last entry right before it
+			for _, position := range []uint64{0, world.projection.Tip.GetVersion()} {
+				if err := world.destinationCluster.Delete(ctx, sidecar.ConfigEntryKey(id, position)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		} else {
+			world.startedTo = sidecar.Id{}
+			if _, err := world.takeOver(); !errors.Is(err, sidecar.ErrConfigHandoffNotStarted) {
+				t.Fatalf("with no move started: %v", err)
+			}
+			world.startedTo = world.takerId
+		}
+		world.prune(world.source)
+		args := world.args()
+		args.Floor = world.log(world.source).Tip
+
+		world.destination = world.open(world.destinationCluster, world.destinationControl, stopAt("adopt.dropped"))
+		if _, err := world.destination.TakeOverLog(ctx, id, args); err == nil {
+			t.Fatalf("cut %t: the drop was not killed", cut)
+		}
+		world.destination = world.open(world.destinationCluster, world.destinationControl, nil)
+		if world.appends(world.destination) {
+			t.Fatalf("cut %t: a half-dropped copy takes an append", cut)
+		}
+		if _, err := world.destination.TakeOverLog(ctx, id, args); err != nil {
+			t.Fatalf("cut %t: %v", cut, err)
+		}
+		world.checkHandedOver()
+	}
+}
+
+// A store that gave its log away takes it back, whether the holder since then still keeps the entries that this store
+// ends with or not. Until that holder has stopped, this store goes on naming it.
+func TestLogHandoffBackToAStoreThatGaveItsLogAway(t *testing.T) {
+	for _, pruned := range []bool{false, true} {
+		world := newLogHandoffWorld(t)
+		ctx, id, ownerId := t.Context(), world.world.NetworkId(), world.world.OwnerSidecarId()
+		if _, err := world.takeOver(); err != nil {
+			t.Fatal(err)
+		}
+		world.checkHandedOver()
+		if pruned {
+			world.prune(world.destination)
+		}
+		args := world.args()
+		args.Source = world.clientOf(world.destination, world.takerId, ownerId, world.world.OwnerIdentityPublicKey())
+		args.Floor = world.log(world.destination).Tip
+
+		world.startedTo = sidecar.Id{}
+		if _, err := world.source.TakeOverLog(ctx, id, args); !errors.Is(err, sidecar.ErrConfigHandoffNotStarted) {
+			t.Fatalf("pruned %t, with no move started: %v", pruned, err)
+		}
+		world.source = world.open(world.sourceCluster, world.sourceControl, nil)
+		var refusal *sidecar.ConfigSequencerError
+		if err := world.appendAt(world.source); !errors.As(err, &refusal) || refusal.Code != "local_store_moved" || refusal.Holder != world.takerId {
+			t.Fatalf("pruned %t, before the holder stopped: %v", pruned, err)
+		}
+		if err := world.appendAt(world.destination); err != nil {
+			t.Fatalf("pruned %t, the holder's own append: %v", pruned, err)
+		}
+
+		world.startedTo = ownerId
+		if _, err := world.source.TakeOverLog(ctx, id, args); err != nil {
+			t.Fatalf("pruned %t: %v", pruned, err)
+		}
+		if !world.appends(world.source) || world.appends(world.destination) {
+			t.Fatalf("pruned %t, appends: the store that has it back %t, the other %t", pruned, world.appends(world.source), world.appends(world.destination))
+		}
+		if moved, err := world.source.HandedOff(ctx, id); err != nil || moved != nil {
+			t.Fatalf("pruned %t, the store that has it back names a holder: %+v %v", pruned, moved, err)
+		}
+		if moved, err := world.destination.HandedOff(ctx, id); err != nil || moved == nil || moved.HolderId != ownerId {
+			t.Fatalf("pruned %t, where the log went: %+v %v", pruned, moved, err)
+		}
+		tip := world.log(world.destination).Tip
+		if !proto.Equal(world.log(world.source).Tip, tip) {
+			t.Fatalf("pruned %t: the log came back at another tip", pruned)
+		}
+		if err := world.appendAt(world.source); err != nil {
+			t.Fatalf("pruned %t, the next entry: %v", pruned, err)
+		}
+	}
+}
+
 // The old holder stops for the device its person moves the store to, and for nobody else.
 func TestLogHandoffStopsForTheMovesDeviceAlone(t *testing.T) {
 	world := newLogHandoffWorld(t)
@@ -340,5 +477,11 @@ func TestLogHandoffTakesOnlyTheDevicesOwnLog(t *testing.T) {
 	}
 	if state, err := world.takeOver(); err != nil || state.Pin().GetVersion() != world.projection.Tip.GetVersion()+1 || world.askCount != 0 {
 		t.Fatalf("over a store's own log: %v, %d asks", err, world.askCount)
+	}
+	// but not where the device verified another log, which another holder then has
+	for name, args := range map[string]*sidecar.ConfigLogTakeOverArgs{"another Genesis": otherGenesis, "a fork": fork, "another entry at its tip": shorter} {
+		if _, err := world.destination.TakeOverLog(ctx, id, args); !errors.Is(err, sidecar.ErrConfigHandoffLog) || world.askCount != 0 {
+			t.Fatalf("over a store's own log, %s: %v, %d asks", name, err, world.askCount)
+		}
 	}
 }
