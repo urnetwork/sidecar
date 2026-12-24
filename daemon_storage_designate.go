@@ -4,8 +4,10 @@
 // Confirm method an app's SetStoreIndexer reaches in remote mode, and `ur storage` could, which designates the Community
 // network's store indexer by an IndexerSet with store, signed by this daemon's device (DesignateIndexerSidecar):
 //
-//	params  {network, subject, enclave}: subject, a sidecar_id this network's verified state admits, "" for this
-//	        daemon's own device; enclave, the network's indexer enclave's enclave_id in place of a subject
+//	params  {network, subject, enclave, remove}: subject, a sidecar_id this network's verified state admits, "" for this
+//	        daemon's own device; enclave, the network's indexer enclave's enclave_id in place of a subject; remove, with
+//	        neither, the store indexer's removal: the network's store goes back into this daemon's own island
+//	        (ProposeStoreRemoval), a move that waits for the person to read and start it (storage.migrate)
 //	answer  storage.status's reply after the act, or {refusal: {code: STORAGE_REFUSED, message}} where the signer
 //	        refuses the designation before anything is signed: Pro or Team, the tier not known yet, a signer that is
 //	        no Owner's device, a subject that is no admitted, standing, persistent and unpaired daemon, an indexer
@@ -33,6 +35,8 @@ type DaemonStorageDesignateParams struct {
 	Subject string `json:"subject,omitempty"`
 	// The network's indexer enclave's enclave_id, in place of a subject.
 	Enclave string `json:"enclave,omitempty"`
+	// The store indexer's removal, with no subject and no enclave.
+	Remove bool `json:"remove,omitempty"`
 }
 
 // Designates the store indexer for params as the person confirmed it (origin): storage.designate's act
@@ -40,6 +44,13 @@ type DaemonStorageDesignateParams struct {
 func (self *Sidecar) DesignateStoreIndexer(ctx context.Context, params *DaemonStorageDesignateParams, origin SidecarActOrigin) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActRefused
+	}
+	if params.Remove {
+		if params.Subject != "" || params.Enclave != "" {
+			return errDaemonStorageParams
+		}
+		_, err := self.ProposeStoreRemoval(ctx, origin)
+		return err
 	}
 	var subjectId, enclaveId *Id
 	if params.Subject != "" {

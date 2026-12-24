@@ -7940,7 +7940,8 @@ message SidecarRow {
                                                  //   Missing on an older revoked row, which cannot be lifted.
 }
 message ConfirmationRow {
-  uint32 kind = 1;                   // 1 AdmissionConfirm, 2 OwnerConfirm
+  uint32 kind = 1;                   // 1 AdmissionConfirm, 2 OwnerConfirm, 3 an admission, by its signer, 4 the
+                                     //   entry by which the store left the device (§11.13.1's store_removed)
   bytes signer = 2;
   uint64 at = 3;
   bool lifted_park = 4;              // the device was parked when it landed
@@ -8414,7 +8415,12 @@ handoff    a migration that moves a whole store (§11.12: a designation's seedin
            destination judges each copied statement's pin against that log; then the config and each repo move
            (§11.13.1); a device follows that answer only to the holder that the store's designation, or for
            the hosted store its tier, names; after a removal to one device, the other devices bootstrap
-           islands, their write queues their content. They end unpaired. Neither the removal wizard
+           islands, their queued file changes their first content. They end unpaired: the device that keeps
+           the store signs a SidecarRevoke of reason unpaired for each as the store indexer, before it
+           retires its designation, which revokes a full member device only there and with an ordinary
+           revocation's authority. The row keeps its first admission and, by kinds 3 and 4, when the device
+           was in the store, so what it signed then stands and its member's consent ends with the leave;
+           coming back needs a fresh one. Neither the removal wizard
            nor a new island's Genesis installs a bit-5 admission. To restore reach, pair again using
            the ordinary comparison on both devices (pair, D-TEAM-42, QD-1682).
 merge      a migration into a store with a log of its own (an island into the network store or the hosted
@@ -15283,9 +15289,10 @@ move      moving store to another indexer, or removing the store indexer, moves 
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach
           requires pairing again (§7.9's handoff, QD-1682). The island starts empty except for the write
-          queue, which becomes that island's content: in the same migration the island takes each repo its queue
-          writes from the device's cache, as a merge takes a repo (a boundary included), and applies the queue there,
-          the repo keeping its id, so a later move of it back meets 11.12's same-id rule
+          queue's file changes, which become its first content: each general repo the queue writes is made there
+          under its name and a new id, for the store left still holds the old id with its group, keys and history,
+          and the changes are applied in the order made. Should the two stores come together again they meet as two
+          repos of one name. A git push, a deposit or a record entry stays queued for the store left
 ```
 
 **The holder's roles** (D-EVS-74):
@@ -15703,7 +15710,34 @@ switch    the mover takes its store into use once every repo is freed or left be
           and to say where it went
 ```
 
-Not built, and refused as an incomplete migration: the first move of an island whole into another device's new store, and a removal's move into one device's island (§11.12).
+**The network store back into one device's island** (D-EVS-77, D-TEAM-36, QD-1682; `store_removed`):
+
+```text
+asked     on the device that will keep the store, by an Owner's confirmed act: `ur indexer rm --store`, or an app's
+          SetStoreIndexer with neither id. It proposes the move and signs nothing. The keeper is an Owner's own
+          consented daemon: never a phone, an app's host, a paired device or an enclave
+refused   while a tagged server or agent stands in the store, for an island admits its person's devices alone; under a
+          compute plan; and where the store's log asks for more than this one signature
+review    `ur storage migrate` and the wizard say it in the same words (StoreRemovalNotice, the migration's notice):
+          what moves and from where, that the old store stays until the keeper has checked every object, what each
+          other device keeps and loses, and where everything stored so far stays readable
+start     signs the keeper as the network's store indexer, unless it is that already, and moves the store to it as any
+          whole move to another device does. At every moment before the last step the log names a well-formed network
+          store, so a stop or a give-up leaves every device a store that it reads and writes
+last      once the store is in use at the keeper and the old one is freed, the keeper signs the leave of every other
+          member device, a SidecarRevoke of reason unpaired, then the retire of its own designation, and then uses the
+          store as its island. A stop between any two goes on from the log alone. A keeper that holds the store
+          already moves nothing and does this step alone
+give up   any device that may name a store indexer names one: the removal ends as an ordinary move of the store
+left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
+          before. What it had signed in the store left stands there. That store's holder answers it one read, the log
+          up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
+          it finds the island that lists the store's Genesis and believes only a log that continues its own pin
+back      by the ordinary pairing alone. An admission by an Admin gives a left device no consent of its member's
+          (§7.9's consent row): the member consents again
+```
+
+Not built, and refused as an incomplete migration: the first move of an island whole into another device's new store (§11.12).
 
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
@@ -24530,8 +24564,9 @@ func (self *SidecarStorage) SetStoreIndexer(sidecarId *Id, enclaveId *Id, callba
 	// app's own included, or enclaveId the network's indexer enclave (DESIGN-COMPUTE.md §11.10), only on a provider
 	// that reattaches a persistent volume to each incarnation; with no store indexer yet it files the IndexerSet with
 	// store, this device's island seeding the network store as its first migration; with one, it lists the store's
-	// move to that subject, and with neither set the store indexer's removal, migrations whose Start signs the
-	// designations and names any destination (§11.13.1); STORAGE_REFUSED for any other subject, as no app, browser,
+	// move to that subject, and with neither set the store indexer's removal, which this device, a ur daemon, keeps
+	// the store of; migrations whose Start signs the designations (§11.13.1), a removal's Notice saying what each
+	// device keeps and loses; STORAGE_REFUSED for any other subject, as no app, browser,
 	// ephemeral or read_only sidecar holds the network store
 func (self *SidecarStorage) Export(dir string, callback SidecarResultCallback) // the store this device holds, sealed,
 	// with its manifest (§11.13.1's export), into dir: a path the core opens (a daemon's host), else a folder the
@@ -24668,6 +24703,8 @@ type SidecarMigration struct { // json in the C ABI and js; §11.13.1's migratio
 	                                   // destination's config
 	GraceEndMillis  int64  // a downgrade's or a lapse's, as Status gives it
 	Code            string // failed: a STORAGE_ or EVS_ code
+	Notice          string // store_removed: what moves, what each device keeps and loses and what stays readable, a
+	                       // line each, in the words ur storage migrate prints
 }
 type SidecarMigrationRepo struct { // json in the C ABI and js: the wizard's inventory row
 	RepoId    *Id

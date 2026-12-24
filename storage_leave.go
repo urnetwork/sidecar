@@ -6,6 +6,9 @@
 //	when     a pass of the storage join finds this device's verified state of the store in use holding its own admission
 //	         left (SidecarRevoke, reason unpaired) while its clients still use that store, on Community and with no move
 //	         of this device's open
+//	away     a device that was off, or whose holder went on before it read that far, finds the holder silent: it looks for
+//	         the island that lists the store's Genesis and reads there the log to its own end, which an island answers a
+//	         device it left (StoragePeerLeft). The log is the one it followed, so only what continues its own pin counts
 //	what     a new island, never one this device had before: the store it founded may be the very one that went, and what
 //	         an older one held went into the network's. Its directory is drawn first and kept in storage.state
 //	         (StoresOwn), then the clients are rebuilt on it, and its follower makes its Genesis as a first use does,
@@ -13,17 +16,20 @@
 //	         record), so the enrollment's anchor stays that of the store this device founded
 //	order    the directory, the store in use, the Genesis with its anchor before it: a stop between any two leaves what
 //	         the next start goes on from, by storage.state alone
-//	keeps    the files in its folders, and the changes it holds waiting (evs_queue_leave.go). It pairs with the others
-//	         again as any two islands do, once both sides compared the numbers
+//	keeps    the files in its folders, and the changes of files it holds waiting, which become the island's first
+//	         content (evs_queue_leave.go). It pairs with the others again as any two islands do, once both sides
+//	         compared the numbers
 
 package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -32,6 +38,11 @@ import (
 type storageLeaving struct {
 	identity *SidecarIdentity
 	follower *SidecarConfigFollower
+	// the store left, whose queued changes go along: its verified state, its repos' names and its client
+	state *ConfigState
+	names map[Id]string
+	evs   *EvsClient
+
 	start    func() error
 	selected bool
 	started  bool
@@ -45,12 +56,76 @@ func (self *Sidecar) networkStoreLeft() bool {
 		*inUse.HolderId == identity.SidecarId || len(inUse.GenesisSha256) != sha256.Size {
 		return false
 	}
-	state, err := self.verifiedConfigState()
-	if err != nil || !storageJoinStateOf(state, inUse) {
-		return false
+	if bytes.Equal(self.storageJoin().takenBack, inUse.GenesisSha256) {
+		return true
 	}
-	row := state.SidecarRow(identity.SidecarId)
-	return row != nil && configLeftMemberDevice(row) && configUnpairedAdmission(row, identity.SidecarId)
+	state, err := self.verifiedConfigState()
+	return err == nil && storageJoinStateOf(state, inUse) && storeLeftDevice(state, identity.SidecarId)
+}
+
+// Whether state says its store left sidecarId on an island of its own.
+func storeLeftDevice(state *ConfigState, sidecarId Id) bool {
+	row := state.SidecarRow(sidecarId)
+	return row != nil && configLeftMemberDevice(row) && configUnpairedAdmission(row, sidecarId)
+}
+
+// The network store of another device's that this device uses, and how long its holder has not answered, nil for one
+// that does.
+func (self *Sidecar) silentNetworkStore() (StorageStoreRef, *time.Duration) {
+	inUse, initialized, provisional := self.storageJoinTracked()
+	identity := self.currentIdentity()
+	if identity == nil || !initialized || provisional || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil ||
+		*inUse.HolderId == identity.SidecarId || len(inUse.GenesisSha256) != sha256.Size {
+		return StorageStoreRef{}, nil
+	}
+	remote := self.storageRemoteInUse()
+	if remote == nil {
+		return StorageStoreRef{}, nil
+	}
+	return inUse, remote.silentFor()
+}
+
+// Looks for the island a silent holder's store became (the file header's away row), and answers the wait before the next
+// look; false where the holder answers. What a look finds the next pass acts on.
+func (self *Sidecar) askStoreTakenBack(ctx context.Context, settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) (time.Duration, bool) {
+	inUse, silentFor := self.silentNetworkStore()
+	identity, networkId := self.currentIdentity(), self.NetworkId()
+	if silentFor == nil || identity == nil || networkId == nil {
+		return 0, false
+	}
+	defaults := DefaultSidecarStorageSettings()
+	least := cmp.Or(max(settings.HolderRetryInterval, 0), defaults.HolderRetryInterval)
+	most := max(least, cmp.Or(max(settings.HolderRetryMaxInterval, 0), defaults.HolderRetryMaxInterval))
+	wait := min(max(least, *silentFor), most)
+	readCtx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
+	defer cancel()
+	candidates, err := self.islandPairingCandidates(readCtx)
+	if err != nil {
+		if ctx.Err() == nil {
+			self.log.Infof("[storage]whether a silent holder took the network's storage back is not known yet: %s", err)
+		}
+		return wait, true
+	}
+	for _, candidate := range candidates {
+		if candidate.SidecarId == identity.SidecarId || !bytes.Equal(candidate.StoreGenesis, inUse.GenesisSha256) {
+			continue
+		}
+		verified, err := self.storageJoinRead(readCtx, *networkId, &SocketListenerInfo{
+			SidecarId: candidate.SidecarId, AppMode: SocketStoreAppModeIsland, StoreGenesis: bytes.Clone(candidate.StoreGenesis),
+		}, settings, device)
+		if err != nil {
+			self.log.Infof("[storage]the island a silent holder's store became did not answer: %s", err)
+			continue
+		}
+		if state, err := self.verifiedConfigState(); err != nil || !verified.state.OnChain(state.Pin()) || !storeLeftDevice(verified.state, identity.SidecarId) {
+			continue
+		}
+		join := self.storageJoin()
+		join.takenBack = bytes.Clone(inUse.GenesisSha256)
+		join.signal(false)
+		break
+	}
+	return wait, true
 }
 
 // Goes over to an island of this device's own, a step further each time; true once its follower stands on it.
@@ -72,7 +147,10 @@ func (self *Sidecar) leaveNetworkStore(ctx context.Context) bool {
 			self.log.Warningf("[storage]the host cannot rebuild its clients for a store of this device's own")
 			return false
 		}
-		join.leaving = &storageLeaving{identity: identity, follower: follower}
+		leaving := &storageLeaving{identity: identity, follower: follower, evs: self.EvsClient()}
+		leaving.state, _ = self.verifiedConfigState()
+		leaving.names, _ = self.RepoNames()
+		join.leaving = leaving
 		join.rebinding.Store(true)
 		join.listIdentities.close()
 		self.pauseStoreJoinSealing()
@@ -88,6 +166,10 @@ func (self *Sidecar) leaveNetworkStore(ctx context.Context) bool {
 		leaving.start = start
 	}
 	if !leaving.selected {
+		if err := leaving.noteQueue(); err != nil {
+			self.log.Warningf("[storage]the changes this device holds waiting could not be noted for its own store: %v", err)
+			return false
+		}
 		if err := self.selectNewIsland(leaving.identity.SidecarId); err != nil {
 			self.log.Warningf("[storage]this device's own store was not taken into use: %v", err)
 			return false
@@ -117,7 +199,7 @@ func (self *Sidecar) leaveNetworkStore(ctx context.Context) bool {
 // Ends the going over, with its sealing, and wakes what follows the store.
 func (self *Sidecar) finishLeaving(cancelled bool) {
 	join := self.storageJoin()
-	join.leaving = nil
+	join.leaving, join.takenBack = nil, nil
 	self.finishStoreJoinSealing(cancelled)
 	join.rebinding.Store(false)
 	self.memberReplicaChanged()

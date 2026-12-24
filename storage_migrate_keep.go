@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The network's store back into one device's island (§11.13.1's move row; owner decision 816; QD-1682): the store
 // indexer's removal, which the person asks for on the computer that will keep the store.
 //
@@ -18,7 +20,7 @@
 //	         a server or an agent's enclave stands, which can have no island, and where the network's rules want more
 //	         than this device's signature to remove another
 //
-// On every leg: the words and the engine's part. The leg that holds stores runs it (storage_migrate_keep_access.go).
+// The device's own part, what each step signs and judges, is storage_migrate_keep_access.go's.
 
 package sidecar
 
@@ -28,7 +30,7 @@ import (
 	"fmt"
 )
 
-// What a store removal needs beside the whole move, set by the leg that holds stores.
+// What a store removal needs beside the whole move.
 type StorageMigrationRemoval struct {
 	// Has the network's log name destination's holder, this device, its store indexer, once, and answers the position of
 	// that designation: namedAt again while it stands, 0 for one not named by this removal yet.
@@ -36,17 +38,6 @@ type StorageMigrationRemoval struct {
 	// Leaves every other device, retires the designation and has this device's clients use the store as its island, from
 	// any point it stopped at. errStorageRemovalGivenUp where another designation than namedAt's stands.
 	Keep func(ctx context.Context, destination StorageStoreRef, namedAt uint64) error
-}
-
-// The removal's steps a Sidecar runs, set by the leg that holds stores; nil elsewhere.
-var storageMigrationRemoval func(held func() (*Sidecar, error)) *StorageMigrationRemoval
-
-// The engine's removal steps for the Sidecar held answers, nil on a leg with none.
-func storageMigrationRemovalOf(held func() (*Sidecar, error)) *StorageMigrationRemoval {
-	if storageMigrationRemoval == nil {
-		return nil
-	}
-	return storageMigrationRemoval(held)
 }
 
 // A store indexer was designated since the removal's own designation: the store stays the network's.

@@ -1221,7 +1221,8 @@ message SidecarRow {
                                                  //   Missing on an older revoked row, which cannot be lifted.
 }
 message ConfirmationRow {
-  uint32 kind = 1;                   // 1 AdmissionConfirm, 2 OwnerConfirm
+  uint32 kind = 1;                   // 1 AdmissionConfirm, 2 OwnerConfirm, 3 an admission, by its signer, 4 the
+                                     //   entry by which the store left the device (§11.13.1's store_removed)
   bytes signer = 2;
   uint64 at = 3;
   bool lifted_park = 4;              // the device was parked when it landed
@@ -1695,7 +1696,12 @@ handoff    a migration that moves a whole store (§11.12: a designation's seedin
            destination judges each copied statement's pin against that log; then the config and each repo move
            (§11.13.1); a device follows that answer only to the holder that the store's designation, or for
            the hosted store its tier, names; after a removal to one device, the other devices bootstrap
-           islands, their write queues their content. They end unpaired. Neither the removal wizard
+           islands, their queued file changes their first content. They end unpaired: the device that keeps
+           the store signs a SidecarRevoke of reason unpaired for each as the store indexer, before it
+           retires its designation, which revokes a full member device only there and with an ordinary
+           revocation's authority. The row keeps its first admission and, by kinds 3 and 4, when the device
+           was in the store, so what it signed then stands and its member's consent ends with the leave;
+           coming back needs a fresh one. Neither the removal wizard
            nor a new island's Genesis installs a bit-5 admission. To restore reach, pair again using
            the ordinary comparison on both devices (pair, D-TEAM-42, QD-1682).
 merge      a migration into a store with a log of its own (an island into the network store or the hosted

@@ -26,25 +26,23 @@ const (
 	storageRemovalRefusedMore = "the network's rules want another Owner's or Admin's signature, or a check of the person's presence, to leave a device out of its storage, which this move cannot ask for"
 )
 
-// Gives the engine the removal's steps on this leg.
-func init() {
-	storageMigrationRemoval = func(held func() (*Sidecar, error)) *StorageMigrationRemoval {
-		return &StorageMigrationRemoval{
-			Name: func(ctx context.Context, destination StorageStoreRef, namedAt uint64) (uint64, error) {
-				sidecar, err := held()
-				if err != nil {
-					return 0, err
-				}
-				return sidecar.nameStoreRemoval(ctx, destination, namedAt)
-			},
-			Keep: func(ctx context.Context, destination StorageStoreRef, namedAt uint64) error {
-				sidecar, err := held()
-				if err != nil {
-					return err
-				}
-				return sidecar.keepStoreRemoval(ctx, destination, namedAt)
-			},
-		}
+// The removal's steps of the Sidecar held answers.
+func storageMigrationRemovalOf(held func() (*Sidecar, error)) *StorageMigrationRemoval {
+	return &StorageMigrationRemoval{
+		Name: func(ctx context.Context, destination StorageStoreRef, namedAt uint64) (uint64, error) {
+			sidecar, err := held()
+			if err != nil {
+				return 0, err
+			}
+			return sidecar.nameStoreRemoval(ctx, destination, namedAt)
+		},
+		Keep: func(ctx context.Context, destination StorageStoreRef, namedAt uint64) error {
+			sidecar, err := held()
+			if err != nil {
+				return err
+			}
+			return sidecar.keepStoreRemoval(ctx, destination, namedAt)
+		},
 	}
 }
 
