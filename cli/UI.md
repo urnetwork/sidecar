@@ -332,7 +332,8 @@ ur mail unblock <sender> [--network=<net>]
   who gets it. Mail to an address outside the network waits for an approval; `ur` waits with it, the message goes out
   once it is given, and Ctrl-C takes it back. A recipient that got nothing makes the command exit 1. A message to the
   internet that no computer has sent yet is shown as not sent.
-- `reply` goes to the message's Reply-To, else to its sender, from the address it arrived at, and quotes it. Where the
+- `reply` goes to the message's Reply-To, else to its sender, from the address it arrived at, quotes it and names it and
+  the messages before it (In-Reply-To, References), so that the answer lands in the same conversation. Where the
   Reply-To isn't the sender's own address, the question names both first: "The sender is X, but asks for answers at Y."
   Mail to a category can't be answered: an answer from another address would tell its sender who the person is.
 - `delete` asks nothing, since `--undo` takes it back, but like every change it needs a terminal.

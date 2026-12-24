@@ -10,7 +10,8 @@
 // written twice; Ctrl-C takes it back.
 //
 // An answer starts as the apps start one: to the message's Reply-To, else to its sender, from the address it arrived at,
-// with its text quoted below. Where the Reply-To isn't the sender's own address, the question names both. Mail to a category can't be answered, since an answer from any other address would tell its
+// with its text quoted below, and in its conversation. Where the Reply-To isn't the sender's own address, the question
+// names both. Mail to a category can't be answered, since an answer from any other address would tell its
 // sender who the person is.
 
 package main
@@ -121,7 +122,43 @@ func urMailReplyOf(message *sidecar.MailInboxRead) (*sidecar.DaemonMailDraftPara
 	if len(subject) < 3 || !strings.EqualFold(subject[:3], "Re:") {
 		subject = strings.TrimSpace("Re: " + subject)
 	}
-	return &sidecar.DaemonMailDraftParams{From: message.ReplyFrom, To: to, Subject: subject}, nil
+	draft := &sidecar.DaemonMailDraftParams{From: message.ReplyFrom, To: to, Subject: subject}
+	draft.InReplyTo, draft.References = urMailThreadOf(message, sidecar.DefaultMailSendSettings())
+	return draft, nil
+}
+
+// The message ids of a header field's value (RFC 5322 section 3.6.4) that a send may name, in order.
+func urMailMessageIds(settings *sidecar.MailSendSettings, values []string) []string {
+	ids := []string{}
+	for _, value := range values {
+		for _, part := range strings.Split(value, "<")[1:] {
+			id, _, closed := strings.Cut(part, ">")
+			id = strings.TrimSpace(id)
+			if closed && len(id) <= settings.MessageIdMaxByteCount && strings.Contains(id, "@") &&
+				!strings.ContainsFunc(id, func(r rune) bool { return r <= ' ' || '~' < r }) && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+// The conversation that an answer to message joins: the message's own id, and those before it, oldest first. Of a long
+// one the first stays, by which a conversation is found, and the last. A message without an id has none.
+func urMailThreadOf(message *sidecar.MailInboxRead, settings *sidecar.MailSendSettings) (inReplyTo string, references []string) {
+	own := urMailMessageIds(settings, urMailHeader(message, "Message-ID"))
+	if len(own) == 0 {
+		return "", nil
+	}
+	before := urMailMessageIds(settings, urMailHeader(message, "References"))
+	if len(before) == 0 {
+		before = urMailMessageIds(settings, urMailHeader(message, "In-Reply-To"))
+	}
+	before = slices.DeleteFunc(before, func(id string) bool { return id == own[0] })
+	if over := len(before) - settings.ReferenceMaxCount; 0 < over {
+		before = slices.Delete(before, 1, 1+over)
+	}
+	return own[0], before
 }
 
 // The addresses of the first of fields that holds any, each once. A value that doesn't read counts as none.
@@ -303,6 +340,7 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 	err = call(ctx, sidecar.DaemonMethodMailOnApprovalSend, &sidecar.DaemonMailOnApprovalSendParams{
 		DaemonMailOnApprovalParams: sidecar.DaemonMailOnApprovalParams{MemberReviewScope: *scope, WhenApproved: true},
 		From:                       draft.From, To: draft.To, Cc: draft.Cc, Bcc: draft.Bcc, Subject: draft.Subject, Text: draft.Text,
+		InReplyTo: draft.InReplyTo, References: draft.References,
 	}, true, reply)
 	if err != nil {
 		return urMailSendError(err)

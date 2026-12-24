@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -753,6 +754,59 @@ func TestUrMailReplySaysWhoAsksForTheAnswer(t *testing.T) {
 	}
 	if len(sends.sent()) != 0 {
 		t.Errorf("%d answers went out without a yes", len(sends.sent()))
+	}
+}
+
+// An answer names the message it answers and those before it, so that it lands in the same conversation. Of a long one
+// the first and the last go along, and an id that no header may carry doesn't.
+func TestUrMailReplyJoinsTheConversation(t *testing.T) {
+	long, kept := []string{}, []string{"m0@sender.example"}
+	for i := range 25 {
+		long = append(long, fmt.Sprintf("<m%d@sender.example>", i))
+		if 5 < i {
+			kept = append(kept, fmt.Sprintf("m%d@sender.example", i))
+		}
+	}
+	cases := []struct {
+		name       string
+		headers    map[string]string
+		inReplyTo  string
+		references []string
+	}{
+		{name: "the first message", headers: map[string]string{"Message-ID": "<b@sender.example>"}, inReplyTo: "b@sender.example"},
+		{
+			name: "a later one", headers: map[string]string{"Message-ID": "<c@sender.example>", "In-Reply-To": "<b@sender.example>", "References": "<a@sender.example> <b@sender.example>"},
+			inReplyTo: "c@sender.example", references: []string{"a@sender.example", "b@sender.example"},
+		},
+		{
+			name: "one with no References", headers: map[string]string{"Message-ID": "<c@sender.example>", "In-Reply-To": "<b@sender.example>"},
+			inReplyTo: "c@sender.example", references: []string{"b@sender.example"},
+		},
+		{name: "a long one", headers: map[string]string{"Message-ID": "<last@sender.example>", "References": strings.Join(long, " ")}, inReplyTo: "last@sender.example", references: kept},
+		{
+			name: "ids no header may carry", headers: map[string]string{
+				"Message-ID": "<c@sender.example>", "References": "<a@sender.example> <caf\u00e9@sender.example> <nowhere> <" + strings.Repeat("x", 256) + "@sender.example> <a@sender.example> <c@sender.example> <cut@sender",
+			}, inReplyTo: "c@sender.example", references: []string{"a@sender.example"},
+		},
+		{name: "a message with no id", headers: map[string]string{"References": "<a@sender.example>"}},
+	}
+	sends := &testUrMailSends{outcomes: []string{"queued"}}
+	client := newTestUrMailTerminalClient()
+	cli, terminal := startTestUrMailTerminal(t, client, sends.methods(), slices.Repeat([]string{"y"}, len(cases))...)
+	headers := client.inbox.read.Headers
+	for i, testCase := range cases {
+		client.inbox.read.Headers = slices.Clone(headers)
+		for name, value := range testCase.headers {
+			client.inbox.read.Headers = append(client.inbox.read.Headers, &sidecar.MailInboxHeader{Name: name, Value: value})
+		}
+		cli.stdin = strings.NewReader("Thanks\n")
+		if code := testUrRun(cli, "mail", "reply", client.inbox.read.Id); code != urExitOk {
+			_, stderr := terminal.output()
+			t.Fatalf("%s: exit %d, %q", testCase.name, code, stderr)
+		}
+		if sent := sends.sent()[i]; sent.InReplyTo != testCase.inReplyTo || !slices.Equal(sent.References, testCase.references) {
+			t.Errorf("%s: answers %q after %v", testCase.name, sent.InReplyTo, sent.References)
+		}
 	}
 }
 
