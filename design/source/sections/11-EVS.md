@@ -2214,9 +2214,12 @@ DESIGN-COMPUTE.md's three kinds (owner decisions 744, 747, 770; DESIGN-COMPUTE.m
 ```text
 push      POST .../slots/delete (admin) commits an ERASE push on the repo's `erasure` ref (shared, file mode, creates
           only, admin writers): its statement binds erased_sha256 over [(slot id, key index)], its payload lists them,
-          and its sealed metadata's erasure_note says what they covered: the erasure's id (16 B) | complete (1 B, 1
-          when this push ends the erasure) | the caller's bytes, a record's SealedNote or mail's documents, naming
-          each document whose last key it destroys (reconcile, below); it changes nothing on the ref, a creates-only
+          and its sealed metadata's erasure_note says what they covered: the erasure's id (16 B) | flags (1 B, 1
+          when this push ends the erasure, 2 where a stretch follows) | the stretch, a path and the versions of it
+          whose every key is gone (closure, below) | the caller's bytes, a record's SealedNote or mail's documents,
+          naming each document whose last key it destroys (reconcile, below); a reader that doesn't know a flag
+          refuses the note as a missing feature, with the repo and "update ur", and never as damage
+          (EVS-FORMAT.md's erasure notes); it changes nothing on the ref, a creates-only
           push of no change (owner decision 384); evs reads the named slots in step 4, refuses one naming no key they
           still hold (409 NOTHING_TO_ERASE, once recorded, 11.8), commits it (steps 4-7), then rewrites each named
           slot object without those keys (If-Match, its origin kept) before answering 200, under a preservation
@@ -2227,15 +2230,22 @@ push      POST .../slots/delete (admin) commits an ERASE push on the repo's `era
           ref named each of its keys, looking back from the head over at most
           EvsSettings.CompletionLookbackCount ERASEs (1,024), and the newest such ERASE of each key carries
           no COMPLETION, else 409 NOTHING_TO_ERASE, recorded; an unflagged ERASE keeps the rule above;
-          readers refuse an ERASE whose flag and note's complete byte disagree, take a completion as
+          readers refuse an ERASE whose flag and note's complete flag disagree, take a completion as
           completing its erasure only where an earlier ERASE of its erasure id named each key it names, and
           read it as destroying nothing (owner decision 658); a network's ERASE, CUT and CLOSURE pushes past
           60 a minute queue as P1, their slot rewrites staying P0 (11.13)
 closure   the erasing device names every key of the entry's representations: each retained version's slot keys,
-          from a walk of the path's history taken as whole only where its last version is 1 or a creation below
-          which evs answered nothing, the walk neither ending at BelowUnknown nor cut at
-          EvsSettings.HistoryVersionCount, since a path first created by a ref's Nth push starts at version N
-          (11.7), any other walk refusing the list, so the erasure fails closed (owner decision 642);
+          from a walk of the path's history, a page at a time however many versions it has, taken as whole only
+          where its last version is 1 or a creation below which evs answered nothing, and never where it ends at
+          BelowUnknown, since a path first created by a ref's Nth push starts at version N (11.7), so nothing
+          says complete on less (owner decision 642); the keys go newest first, in portions of at most
+          EvsSettings.ErasePortionKeyCount an ERASE (256), older versions' before a CLOSURE or a removal, each
+          portion's note naming the stretch of versions whose keys are gone, below which any device goes on, once
+          the path's history shows both its ends, and only the last saying complete; a call takes the versions that
+          stood when its walk of a path began and at most one portion of those written since, the next call taking
+          the rest, so a writer who never stops neither holds a call up nor keeps a version; where evs doesn't show
+          the oldest versions, an erasure that has begun destroys what evs shows, nothing says complete, each later
+          try reads again, and it holds up no other erasure;
           each derived-field chain (§15.7's i/ segment holding the message's IndexEntry, and each search-index file
           holding the entry's postings, 11.14), which it first re-checkpoints without the entry under a fresh
           object key by a CLOSURE push, then lists the old chain's keys; and an unconsumed deposit's slot (the
@@ -2346,8 +2356,8 @@ reconcile an erasure resumes from evs's state, not one device's memory: its CUTs
           CLOSURE's payload lists it), then the remaining pairs; a duplicate CLOSURE gets 409 and a duplicate ERASE
           NOTHING_TO_ERASE, both counted done; an erasure that committed nothing, or whose ERASEs all found their
           keys already gone, as the erasure ref confirms, never began and lists nothing, and its device's journal
-          retries it; `ur status` and §5.4's erasure event show each one's state, what is left and its next turn
-          (11.13's wait)
+          retries it; `ur status` and §5.4's erasure event show each one's state, what is left, its next turn
+          (11.13's wait) and, where a part couldn't be reached, when that was last tried
 retention a record-class BASE or retention expiry erases keys as above; export renders an erased or expired entry
           as a stub {token path, entry hash, erased}, the blob `ur-erased <token path hex> <entry hash hex>\n`
           under its entry version's mode, a git-mode ref's erased blob included, whose commits from the first
@@ -3716,7 +3726,7 @@ settings  <root>/settings, a versioned IndexSettings (files and format, below); 
           settings; a read goes at most EvsSettings.HistoryVersionCount versions down (1,000), the next going on
           below them, and until one reaches an admin's version or the path's first the index is off and
           `ur evs index status` says settings_unread, a device never taking the defaults for it; an admin's
-          version that doesn't read as settings is passed over with index_malformed; absent,
+          version that doesn't read as settings is passed over, with index_malformed at each read; absent,
           the index is on, with 30-day windows; `ur evs index on|off|window <days>` writes every root's settings in
           a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock
 files     every other index file is versionless, versioning 2 (11.7), whatever the repo's versioning rules say
