@@ -675,7 +675,7 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 - *What isn't saved goes too.* Before the person confirms, they are to read how many sessions hold work that stands nowhere else, and how many couldn't be checked, by the rule that keeps a folder at a start (DESIGN-COMPUTE.md §7.5). That count is not joined yet.
 - *On `ur`.* `ur erase [--network=<name>]` asks on the terminal first. It refuses a network whose account isn't known here to be deleted and names `ur logout`, the command for an account that stands. `ur doctor` names `ur erase` once the account is gone.
 
-**What the approval of a new device shows (owner decision 1190; not in the code yet, 2026-12-24).** It shows the name the device gave and the member's address, both marked as what the request says. Neither proves who is asking, so the safety number (below) stays what the person compares.
+**What the approval of a new device shows (owner decision 1190; not in the code yet, 2026-12-24).** It shows the name the device gave and the member's address, both marked as what the request says. Neither proves who is asking, so the safety number (below) stays what the person compares. For `ur` to approve a phone, our server gets a small route that only reads and lists the caller's own devices that wait to be let in (owner decision 1232; not built yet).
 
 | Path | Credential (used once, then erased) | Client |
 |---|---|---|

@@ -7231,7 +7231,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Settings on Windows, on Linux and in the Mac app that ur.io gives out has "Keep running in the background". It is off at first. On, the app's `ur daemon` starts when the person signs in to the computer and does not end when idle, as after `ur install-daemon`. It outlives an update of the app and goes with the app's package. A unit that the person installed from their own `ur` is shown and left alone. The App Store's app, a Flatpak and an AppImage carry no `ur` that stays in place, so they do not show it. Where a person first schedules a program, the page may point to it. Amends nothing: 5.8's units stay the person's own.
     - Cost: a process of the person's that runs whenever they are signed in, which is why it is theirs to turn on.
     - Not taken: always on once the app is installed; and no switch, `ur install-daemon` in a terminal staying the only way.
-    - Amended by 1226 and 1227 (2026-12-24): every desktop app runs the sidecar inside itself. The switch then keeps the app itself running, in the tray or the menu bar, and the App Store's app, a Flatpak and an AppImage are no longer left out for want of a `ur`.
+    - Amended by 1226 and 1227 (2026-12-24): every desktop app runs the sidecar inside itself. The switch then keeps the app itself running, in the tray or the menu bar, and the App Store's app, a Flatpak and an AppImage are no longer left out for want of a `ur`. By 1229 it is the app's own switch for starting at sign-in, and there is no second one.
     - Raised by: the desktop apps' daemon, 2026-12-23.
 
 1099. **Does a send or a new address in a desktop app finish by itself once it is approved?**
@@ -7918,4 +7918,39 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - What the owner was told: mail and the Bot run only while the app runs. “Keep running in the background” keeps the app itself running, in the tray or the menu bar. `ur` stays a separate download. The release waits for this rebuild.
     - It amends 493 and 1098, §18.4 and DESIGN-UI.md's D-UI-50, and settles how 1218 is done.
     - Open: what happens where the person's own `ur` runs on the same computer, and whether the engine for local models stays a program of its own on desktops (DESIGN-COMPUTE.md §6.5).
+    - Not built yet (2026-12-24).
+
+1228. **How do a desktop app and the person's own `ur` share one computer?**
+    - Statement: 1227 left it open. The lead has a proposal for Windows and Linux, which is being checked in the code.
+    - Answer: Not settled yet (2026-12-24). For the Mac see 1231.
+
+1229. **Is there a second switch to keep the sidecar running in the background?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No. Where the app already has a switch that starts it at the person's sign-in, hidden in the tray, that one is enough. On Windows it is “Launch URnetwork on system startup”, and closing the window hides the app already. The row gets one line: mail arrives and the Bot works only while URnetwork runs. Linux and the Mac follow the same rule, with one switch.
+    - It amends 1098 and 1227, whose “Keep running in the background” this switch takes the place of.
+    - Not built yet (2026-12-24).
+
+1230. **May some acts stay unavailable in the AppImage and the Flatpak where our Linux service isn't installed?**
+    - Statement: told that these acts ask for the computer's password first, that the prompt comes from a small helper that needs administrator rights to install, and that the AppImage and the Flatpak can't install it themselves, the owner chose “Yes, and say why (Recommended)” (2026-12-24).
+    - Answer: On a computer without our Linux service these acts stay unavailable in the two apps: showing a saved password, using a passkey, approving what an agent on that computer asks for, and making a recovery code. The app says why and names the ways out, to install the service or to use another device.
+    - The helper comes with the deb, rpm and Arch packages, and is being added to the install archive.
+    - Changed by 1233 the same day: the app offers the install itself.
+    - Not built yet (2026-12-24).
+
+1231. **Do the Mac apps keep their sandbox?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: Yes, both the App Store's and the one that ur.io gives out, as today. The sandbox keeps the app out of `ur`'s files, so a `ur` that the person installed on the same Mac is a device of its own.
+    - The Bot in a Mac app reaches the app's own folder and the folders the person picks. A program that it starts there, such as `git` or a shell, doesn't reach the picked folders, by Apple's rules.
+    - Not built yet (2026-12-24).
+
+1232. **How does `ur` learn which phone waits to be let in?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: From a small route on our server that only reads. It lists the caller's own devices that wait to be let in, so that `ur` can name one and approve it.
+    - Not built yet (2026-12-24).
+
+1233. **What does the Linux app do while our service isn't installed?**
+    - Statement: the owner said (2026-12-24): “there needs to be a banner on linux app that says the service needs to be installed if it's not installed. tapping the banner should go through the install wizard. we should not prompt randomly for passwords. instead if the user hits an action that requires the service, move the banner into a dialog to foreground it and let the user do the install. this is the same approach the web app mmm/ur.io /app uses on the connect screen with the extension”.
+    - Answer: While the service isn't installed, the Linux app shows a banner that says so, and tapping it opens the install wizard. An act that needs the service brings the banner to the front as a dialog, from which the person installs it.
+    - It changes how 1230 says why.
+    - The lead's reading: without the service nothing asks for a password. The administrator's password is asked once, in the wizard, after the person presses Install. Every other password prompt follows directly on the person's own press, never on an agent's request or on a page that opens.
     - Not built yet (2026-12-24).
