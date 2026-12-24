@@ -101,7 +101,8 @@ func (self *goAppRun) evsPlace(args *goAppEvsArgs, write bool, isList bool) (*go
 			return nil, err
 		}
 	}
-	if place.path == "" && !isList {
+	// a file is named, and never by its folder alone
+	if !isList && (place.path == "" || strings.Trim(args.Path, "/.") == "") {
 		return nil, errGoAppPath
 	}
 	name := "/" + asked

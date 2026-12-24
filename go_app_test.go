@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -194,13 +195,50 @@ func TestGoAppReachesOnlyWhatItWasGiven(t *testing.T) {
 	}
 }
 
+// What a Go app keeps beside its source is no source: it is in no build, and the source is still what the file was built
+// from. What a //go:embed names is, a file in a folder that it names too.
+func TestGoAppDataBesideTheSourceIsNoSource(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	for name, content := range map[string]string{
+		"notes-api/web/page.html": "page", "notes-api/web/more/style.css": "style", "notes-api/words.txt": "words", "notes-api/lib/lib.go": "package lib\n\n//go:embed data/*.txt \"a b.txt\"\nvar data embed.FS\n",
+		"notes-api/lib/data/x.txt": "x", "notes-api/lib/a b.txt": "a b", "notes-api/lib/data/x.csv": "no source", "notes-api/data/x.txt": "no source", "notes-api/README.md": "no source",
+	} {
+		world.storage.put(name, content, device.id, &EvsPushProvenance{})
+	}
+	source := goAppTestSource + "//go:embed all:web\n//go:embed words.txt\nvar files embed.FS\n"
+	device.build(source, func(program *goAppTestProgram) int {
+		program.call("evs.write", map[string]any{"path": "notes/a.txt"}, "one").want(t, "writing", 0)
+		return 0
+	})
+	device.run()
+	device.answer("notes", &GoAppAnswer{Access: GoAppAccessReadWrite})
+	device.awaitState(GoAppStateFinished)
+	page, err := device.apps.Page(t.Context(), world.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, file := range page.Source {
+		names = append(names, file.Path)
+	}
+	if want := []string{"go.mod", "go.sum", "lib/a b.txt", "lib/data/x.txt", "lib/lib.go", "main.go", "web/more/style.css", "web/page.html", "words.txt"}; !slices.Equal(names, want) || page.Build.SourceMoved {
+		t.Errorf("the source is %q, not %q, and moved is %v", names, want, page.Build.SourceMoved)
+	}
+	world.storage.put("notes-api/words.txt", "other words", device.id, &EvsPushProvenance{})
+	if page, err = device.apps.Page(t.Context(), world.key); err != nil || !page.Build.SourceMoved {
+		t.Errorf("an embedded file changed, and the page doesn't say so: %v", err)
+	}
+}
+
 // WASM-5: after a rebuild with one line changed nothing that was allowed before counts, until the person keeps it with
 // the changed source before them; and a review that is out of date runs nothing.
 func TestGoAppRebuiltFileAsksAgain(t *testing.T) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
+	writeCount := atomic.Int64{}
 	write := func(program *goAppTestProgram) int {
-		program.call("evs.write", map[string]any{"path": "notes/" + program.run.Sha256[:8]}, "x").want(t, "writing", 0)
+		program.call("evs.write", map[string]any{"path": fmt.Sprintf("notes/%d", writeCount.Add(1))}, "x").want(t, "writing", 0)
 		return 0
 	}
 	first := device.build(goAppTestSource, write)
@@ -275,6 +313,9 @@ func TestGoAppConfirmsNothing(t *testing.T) {
 		"Log":          func() error { _, _, err := apps.Log(ctx, world.key, nil, "", 0, 10); return err },
 		"Resolve":      func() error { _, err := apps.Resolve(ctx, world.key); return err },
 		"Build":        func() error { return apps.Build(ctx, world.key, false, nil) },
+		"PrepareBuild": func() error { return apps.PrepareBuild(ctx, world.key) },
+		"KeptCount":    func() error { _, err := apps.CompilerKeptByteCount(ctx); return err },
+		"RemoveKept":   func() error { return apps.RemoveCompilerKept(ctx) },
 		"CancelBuild":  func() error { return apps.CancelBuild(ctx, world.key) },
 		"Review":       func() error { _, err := apps.Review(ctx, world.key); return err },
 		"Run":          func() error { return apps.Run(ctx, world.key, "", nil) },
@@ -306,9 +347,14 @@ func TestGoAppConfirmsNothing(t *testing.T) {
 	for name, value := range bridge.SignedType_value {
 		signedType := bridge.SignedType(value)
 		act := &sidecarAct{statements: []*sidecarActStatement{{signedType: signedType}}}
-		_, err := act.sign(ctx, nil)
+		err := act.programMaySign(ctx)
 		if own := sidecarOwnResourceTypes[signedType]; own == errors.Is(err, ErrSidecarActMode) {
 			t.Errorf("signing %s as a program: %v", name, err)
+		}
+		if err != nil {
+			if _, err := act.sign(ctx, nil); !errors.Is(err, ErrSidecarActMode) {
+				t.Errorf("signing %s as a program: %v", name, err)
+			}
 		}
 		signed += 1
 	}

@@ -553,18 +553,26 @@ func (self *sidecarHeldAct) Signed() [][]byte {
 	return self.act.Signed()
 }
 
+// A Go app's call files what is this device's own and nothing else, whatever origin the act was made with.
+func (self *sidecarAct) programMaySign(ctx context.Context) error {
+	if !SidecarProgramCalls(ctx) {
+		return nil
+	}
+	for _, statement := range self.statements {
+		if !sidecarOwnResourceTypes[statement.signedType] {
+			return ErrSidecarActMode
+		}
+	}
+	return nil
+}
+
 // Run's first half: the check where the log covers the act, then each statement signed, nothing kept or posted.
 func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([]*sidecarPendingStatement, error) {
 	if len(self.statements) == 0 || self.ran {
 		return nil, ErrSidecarActState
 	}
-	if SidecarProgramCalls(ctx) {
-		// a Go app's call files what is this device's own and nothing else, whatever origin the act was made with
-		for _, statement := range self.statements {
-			if !sidecarOwnResourceTypes[statement.signedType] {
-				return nil, ErrSidecarActMode
-			}
-		}
+	if err := self.programMaySign(ctx); err != nil {
+		return nil, err
 	}
 	if self.countersigned == nil {
 		if _, _, err := self.CountersignedBytes(); err != nil {
