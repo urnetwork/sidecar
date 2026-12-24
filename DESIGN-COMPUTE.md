@@ -14568,7 +14568,9 @@ apart     two devices that change a thread before each has seen the other's vers
           side stands over what the other only saw, a drop that waits for its holder included, a close stands
           over what is still open, and of two decisions the later, by when each was made: what a scan or a
           settling version wrote since makes none later, and a Finish that stopped, or work found gone or back,
-          stands over no decision of the person's; the work reads as the device that looked last found it. The next
+          stands over no decision of the person's; where the clock of one of two decisions is told wrong, by the
+          store that took it long before its time or by a version its device had read, which names a later one, a
+          drop that waits stands over no other; the work reads as the device that looked last found it. The next
           version written names both and settles them, and the sheet of a decision writes that version before the
           person decides on it
 read      every device of the person's and their enclaves read the list, on Community from the network's
