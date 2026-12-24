@@ -866,6 +866,29 @@ func TestReplacedRemoveKeptUnderTheStatementsPrefixEnds(t *testing.T) {
 	}
 }
 
+// A replaced client's record that does not read holds up no removal that a revocation waits for.
+func TestUnreadReplacedRemoveHoldsUpNoRevocation(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestRunningGeneration(world.sidecar, 1)
+	<-world.sidecar.runningGeneration().pendingDone
+	secrets := world.sidecar.currentCoreSecrets()
+	if err := secrets.Put(sidecarPendingReplacedPrefix+NewId().String(), []byte{sidecarPendingRemoveVersion + 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.keepPendingRemove(&sidecarPendingRemove{id: "statement", signed: []byte("a synthetic statement")}); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := world.sidecar.postPendingRemoves(t.Context()); left != 0 || !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("%d removals stay beside the record that does not read: %v", left, err)
+	}
+	if removes, err := world.sidecar.pendingRemoves(); err != nil || len(removes) != 0 {
+		t.Fatalf("%d removals of revocations stay: %v", len(removes), err)
+	}
+}
+
 // An ephemeral enrollment needs a keychain in memory: refused before anything is sent where a disk would hold it,
 // and on a memory backend nothing reaches a file.
 func TestEphemeralWritesNoFile(t *testing.T) {
