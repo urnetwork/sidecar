@@ -370,10 +370,10 @@ func TestMlsStateWritesNoPlaintext(t *testing.T) {
 	}
 	state := groups[0].(*mlsRealGroup).state
 	secrets := map[string][]byte{
-		"exporter_secret": state.exporterSecret,
-		"init_secret":     state.initSecret,
-		"a leaf key":      state.tree.leafNode(state.ownLeaf()).encryptionKey[:64],
-		"a credential":    state.tree.leafNode(state.ownLeaf()).credential.urMlsCredential[:48],
+		"exporter_secret":    state.exporterSecret,
+		"init_secret":        state.initSecret,
+		"a leaf key":         state.tree.leafNode(state.ownLeaf()).encryptionKey[:64],
+		"a credential":       state.tree.leafNode(state.ownLeaf()).credential.urMlsCredential[:48],
 		"the signature seed": state.signatureKey.Seed(),
 	}
 	for path, content := range backendSnapshot(t, backend) {
