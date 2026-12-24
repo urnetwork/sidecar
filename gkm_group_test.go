@@ -231,6 +231,42 @@ func TestCreateGroupDrawsAnotherIdWhenTheMarkerIsTaken(t *testing.T) {
 	}
 }
 
+// gkm's gate behind the state that the form names answers 503, which refuses nothing: the creation goes again with its
+// bytes for as long as an entry may take to reach the gate (§8.9's 5 s), and no longer.
+func TestCreateGroupRidesOutAGateBehindItsState(t *testing.T) {
+	for _, c := range []struct {
+		refusalCount int
+		sentCount    int
+		isMade       bool
+	}{{refusalCount: 2, sentCount: 3, isMade: true}, {refusalCount: 100, sentCount: 6}} {
+		world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+		a := world.flows[world.a]
+		world.store.refuseTimes("CreateGroup", http.StatusServiceUnavailable, c.refusalCount)
+		pendingCount := len(world.clock.PendingTimers())
+		done := make(chan error, 1)
+		go func() {
+			_, err := a.client.CreateGroup(world.ctx, world.createArgs())
+			done <- err
+		}()
+		err := func() error {
+			for range c.sentCount - 1 {
+				if err := world.clock.AwaitTimers(world.ctx, pendingCount+1); err != nil {
+					return err
+				}
+				world.clock.Advance(sidecar.DefaultGkmSettings().ReadRetryWait)
+			}
+			return <-done
+		}()
+		gkmError, refused := sidecar.GkmErrorOf(err)
+		if c.isMade != (err == nil) || !c.isMade && (!refused || gkmError.Status != http.StatusServiceUnavailable) {
+			t.Errorf("after %d refusals: %v", c.refusalCount, err)
+		}
+		if sent := world.store.callCount("CreateGroup"); sent != c.sentCount || c.isMade != (len(world.store.groupOwnerRepoIds) == 1) {
+			t.Errorf("after %d refusals: %d creations sent, %d groups formed", c.refusalCount, sent, len(world.store.groupOwnerRepoIds))
+		}
+	}
+}
+
 // A v0 agent can form its own repo once its creation grants it admin. Ordinary write
 // access cannot sign the form. The creator keeps its first key and stages deliveries for the other readers.
 func TestCreateGroupByAgentRequiresFormationAuthority(t *testing.T) {

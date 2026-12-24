@@ -364,8 +364,8 @@ func (self *gkmGroupManager) draftCreate(ctx context.Context, state GkmAuthView,
 	return &gkmCreateDraft{groupId: groupId, repoKey: bytes.Clone(key.repoKey), request: request}, nil
 }
 
-// Step 3: POST /gkm/groups with the draft's bytes, sent again while its answer is lost. taken says the owner marker
-// holds another repo.
+// Step 3: POST /gkm/groups with the draft's bytes, sent again while its answer is lost, and for ExchangeScopeWaitTimeout
+// while gkm answers what refuses nothing, its 429 or 503. taken says the owner marker holds another repo.
 func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDraft) (taken bool, err error) {
 	client := self.client
 	request := &protocol.GkmGroupCreateRequest{}
@@ -376,7 +376,9 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDra
 		// An interrupted older draft can still file its original signed form and generation.
 		request.GenWrap, request.SealedGroupInfo, request.CipherSuite = nil, nil, 0
 	}
-	for sendCount := 0; sendCount < max(1, client.settings.CommitSendCount); sendCount += 1 {
+	// when an answer that refuses nothing ends the creation, from the first such
+	var waitEnd time.Time
+	for sendCount := 0; sendCount < max(1, client.settings.CommitSendCount); {
 		err := client.args.Api.CreateGroup(ctx, self.repoId, request)
 		gkmError, refused := GkmErrorOf(err)
 		switch {
@@ -384,6 +386,23 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDra
 			return false, nil
 		case refused && gkmError.Status == http.StatusConflict:
 			return true, nil
+		case refused && gkmError.RefusesNothing():
+			// gkm's gate may not hold the log yet as far as this device's state, which the form names: §8.9's 5 s
+			now := client.clock.Now()
+			if waitEnd.IsZero() {
+				waitEnd = now.Add(client.settings.ExchangeScopeWaitTimeout)
+			}
+			wait := gkmError.RetryAfter
+			if wait <= 0 {
+				wait = client.settings.ReadRetryWait
+			}
+			if wait <= 0 || waitEnd.Before(now.Add(wait)) {
+				return false, err
+			}
+			if err := client.wait(ctx, wait); err != nil {
+				return false, err
+			}
+			continue
 		case refused:
 			return false, err
 		case ctx.Err() != nil:
@@ -394,6 +413,7 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDra
 			return false, err
 		}
 		// unknown: every write of the request is an If-None-Match create that equal bytes resume, so it goes again
+		sendCount += 1
 	}
 	return false, fmt.Errorf("%w: the group's creation %w", ErrGkmUnavailable, errAnswerLost)
 }
