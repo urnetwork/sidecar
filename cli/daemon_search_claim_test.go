@@ -26,7 +26,7 @@ func TestDaemonMcpSearchAgentsOpensAnotherDevicesVaultClaim(t *testing.T) {
 	writerId, readerId := writer.Identity().SidecarId, reader.Identity().SidecarId
 	member := world.networks[0].Owner().MemberId
 
-	vault := world.memberVault(engines).awaitVault(writer, reader)
+	vault := world.awaitVault(engines, writer, reader)
 	writerPin := writer.ConfigFollower().Client().Pin()
 	if _, err := reader.ConfigFollower().Client().WaitFor(world.ctx, writerPin.GetVersion()); err != nil {
 		t.Fatal(err)
