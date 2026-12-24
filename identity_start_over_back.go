@@ -233,8 +233,8 @@ func (self *Sidecar) unadmittedReplacement(ctx context.Context, networkId Id) (*
 }
 
 // nil if the verified state doesn't name newSidecarId admitted, now or before a revocation, nor oldSidecarId revoked, or
-// if there is no log left to name them, and if the new device has no machine that would be left alone. oldSidecarId is
-// zero while it is not known yet.
+// if there is no log left to name them, and if the new device has no machine that would be left alone. An authority that
+// can't say whether there is one stops the act too. oldSidecarId is zero while it is not known yet.
 func (self *Sidecar) requireTakeBackAllowed(networkId Id, newSidecarId Id, oldSidecarId Id) error {
 	if self.lifecycleState() == SidecarStateRevoked {
 		return ErrSidecarRevoked
@@ -253,8 +253,20 @@ func (self *Sidecar) requireTakeBackAllowed(networkId Id, newSidecarId Id, oldSi
 		return ErrSidecarStartOverRevoked
 	}
 	// the network's own log, which another device started, stays with the machines in it
-	if foundedAlone(authority, newSidecarId) && hasTaggedDevices(authority) {
-		return ErrSidecarStartOverMachines
+	if foundedAlone(authority, newSidecarId) {
+		reader, ok := authority.(interface {
+			hasTaggedDevices() (tagged bool, read bool)
+		})
+		if !ok {
+			return ErrSidecarStartOverUnchecked
+		}
+		tagged, read := reader.hasTaggedDevices()
+		if !read {
+			return ErrSidecarStartOverUnchecked
+		}
+		if tagged {
+			return ErrSidecarStartOverMachines
+		}
 	}
 	return self.requireNoCloudComputers(networkId)
 }
@@ -272,29 +284,23 @@ func (self *Sidecar) requireNoCloudComputers(networkId Id) error {
 	return nil
 }
 
-// Whether a server or an agents' cloud computer stands in authority's log. An ephemeral device without a tag, a browser's
-// page for one, is no machine to stop: it ends by itself.
-func hasTaggedDevices(authority SidecarAuthority) bool {
-	reader, ok := authority.(interface{ hasTaggedDevices() bool })
-	return ok && reader.hasTaggedDevices()
-}
-
-// See hasTaggedDevices.
-func (self *ConfigAuthority) hasTaggedDevices() bool {
+// ConfigState.hasTaggedDevices of the log as this authority has read it.
+func (self *ConfigAuthority) hasTaggedDevices() (tagged bool, read bool) {
 	return self.client.State().hasTaggedDevices()
 }
 
-// See hasTaggedDevices. False for no state.
-func (self *ConfigState) hasTaggedDevices() bool {
+// Whether a server or an agents' cloud computer stands in the log. An ephemeral device without a tag, a browser's page
+// for one, is no machine to stop: it ends by itself. read is false while no state was read, which says nothing of either.
+func (self *ConfigState) hasTaggedDevices() (tagged bool, read bool) {
 	if self == nil {
-		return false
+		return false, false
 	}
 	for _, row := range self.sidecars {
 		if len(row.GetTagIds()) != 0 && configAdmissionStands(row, self.TimeMs()) {
-			return true
+			return true, true
 		}
 	}
-	return false
+	return false, true
 }
 
 // Stops what runs of a new device whose record is out, and removes the client that its files here name, one an

@@ -412,6 +412,42 @@ func TestTakingAStartOverBackLeavesNoMachineBehind(t *testing.T) {
 	world.requireBack(t)
 }
 
+// An authority of a later build that says whose log it reads, and nothing of the machines in it.
+type takeBackUntellingAuthority struct {
+	SidecarAuthority
+	founderId Id
+}
+
+func (self *takeBackUntellingAuthority) foundedAlone(sidecarId Id) bool {
+	return self.founderId == sidecarId
+}
+
+// Where nobody can say whether the new device's own log names a server, the act waits as it does for an unread log: a log
+// not read, and an authority that doesn't answer at all.
+func TestTakingAStartOverBackInDoubtOfMachines(t *testing.T) {
+	world := newStartedOverTestWorld(t, true)
+	newSidecarId := world.sidecar.Identity().SidecarId
+	authority := world.install(t)
+	authority.founderId.Store(&newSidecarId)
+	world.onCommunity(nil)
+	authority.admit(newSidecarId, 0)
+	authority.taggedUnread.Store(true)
+	requireError(t, world.takeBack(t, world.code()), ErrSidecarStartOverUnchecked)
+	world.requireStillReplaced(t, newSidecarId)
+
+	remove := world.sidecar.InstallAuthority(&takeBackUntellingAuthority{SidecarAuthority: authority.testActAuthority, founderId: newSidecarId})
+	requireError(t, world.takeBack(t, world.code()), ErrSidecarStartOverUnchecked)
+	world.requireStillReplaced(t, newSidecarId)
+	remove()
+
+	authority.taggedUnread.Store(false)
+	defer world.sidecar.InstallAuthority(authority)()
+	if err := world.takeBack(t, world.code()); err != nil {
+		t.Fatal(err)
+	}
+	world.requireBack(t)
+}
+
 // Why the act waits: brought back past the new device's cloud computer, the old one lists none and holds no key that
 // could stop it.
 func TestTheOldDeviceKnowsNoCloudComputerOfTheNewOne(t *testing.T) {
@@ -502,8 +538,8 @@ func TestADeviceIsAloneInItsOwnLog(t *testing.T) {
 	require("with an ephemeral one", true)
 	requireTagged := func(when string, want bool) {
 		t.Helper()
-		if got := net.log.State().hasTaggedDevices(); got != want {
-			t.Errorf("%s: a tagged device: %t, want %t", when, got, want)
+		if got, read := net.log.State().hasTaggedDevices(); got != want || !read {
+			t.Errorf("%s: a tagged device: %t, read %t, want %t", when, got, read, want)
 		}
 	}
 	requireTagged("with an ephemeral one", false)
@@ -523,8 +559,8 @@ func TestADeviceIsAloneInItsOwnLog(t *testing.T) {
 	later := net.device("a later program of theirs", net.ownerMemberId)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(later, nil, true, net.timeMs+testConfigHourMs, 0))
 	requireTagged("with one past its end", false)
-	if (*ConfigState)(nil).hasTaggedDevices() {
-		t.Error("a tagged device in no log")
+	if tagged, read := (*ConfigState)(nil).hasTaggedDevices(); tagged || read {
+		t.Errorf("no log says %t, read %t", tagged, read)
 	}
 }
 

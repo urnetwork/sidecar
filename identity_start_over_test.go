@@ -287,10 +287,12 @@ type startOverTestAuthority struct {
 	founderId atomic.Pointer[Id]
 	// a server or a cloud computer is in the log
 	tagged atomic.Bool
+	// the log can't say whether one is
+	taggedUnread atomic.Bool
 }
 
-func (self *startOverTestAuthority) hasTaggedDevices() bool {
-	return self.tagged.Load()
+func (self *startOverTestAuthority) hasTaggedDevices() (tagged bool, read bool) {
+	return self.tagged.Load(), !self.taggedUnread.Load()
 }
 
 func (self *startOverTestAuthority) foundedAlone(sidecarId Id) bool {
