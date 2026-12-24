@@ -46,6 +46,14 @@ func newTestMemberVaultWorld(t *testing.T) (*testMemberVaultWorld, *sidecar.Side
 // newTestMemberVaultWorld, whose first device opens its replica with open, as the host it stands for does.
 func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context.Context) (*sidecar.MemberReplica, error)) (*testMemberVaultWorld, *sidecar.Sidecar) {
 	t.Helper()
+	world, first := newTestMemberVaultNetwork(t)
+	world.openBy(first, open)
+	return world, first
+}
+
+// The network, and its first device, whose replica isn't open yet.
+func newTestMemberVaultNetwork(t *testing.T) (*testMemberVaultWorld, *sidecar.Sidecar) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
@@ -67,9 +75,7 @@ func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context
 	if err := instance.Restart(); err != nil {
 		t.Fatal(err)
 	}
-	first = instance.Sidecar(world.networkId)
-	world.openBy(first, open)
-	return world, first
+	return world, instance.Sidecar(world.networkId)
 }
 
 // A device with a store of its own, enrolled in the network and not admitted yet.
@@ -277,10 +283,21 @@ func (self *testUrFollowWorld) member(engines *enginenet.Engines, pace int, limi
 }
 
 // The vault that the first network's owner has once devices of theirs stand, which make it and become its admins by themselves. A test that
-// made one of its own would have a second, whose writer files to the other.
+// made one of its own would have a second, whose writer files to the other. It takes writes.
 func (self *testUrFollowWorld) awaitVault(engines *enginenet.Engines, devices ...*sidecar.Sidecar) sidecar.Id {
 	self.t.Helper()
-	return self.member(engines, 5, 2*time.Minute).awaitVault(devices...)
+	member := self.member(engines, 5, 2*time.Minute)
+	vaultId := member.awaitVault(devices...)
+	evs, err := urDaemonEvsClient(devices[0])
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	// its maker is its admin from the first statement on, before it has a key and takes a write
+	member.await("the vault takes writes", func() (bool, string) {
+		active, err := evs.Repo(vaultId).Activated(self.ctx)
+		return active, fmt.Sprint(err)
+	})
+	return vaultId
 }
 
 // How many refs the vault has, through clients of the store opened for this alone.

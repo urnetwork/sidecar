@@ -156,7 +156,6 @@ func harnessKeptSettingsOr(settings *HarnessKeptSettings) *HarnessKeptSettings {
 // The daemon's methods for them, private to the network's person, for ur and the desktop apps.
 const (
 	DaemonMethodKeptList   = "kept.list"
-	DaemonMethodKeptCount  = "kept.count"
 	DaemonMethodKeptDelete = "kept.delete"
 	// Reads what a push would do, and does it.
 	DaemonMethodKeptPush = "kept.push"
@@ -176,6 +175,4 @@ type DaemonKeptReply struct {
 	Refusal *GitHostRefusal  `json:"refusal,omitempty"`
 	Kept    *HarnessKept     `json:"kept,omitempty"`
 	Push    *HarnessKeptPush `json:"push,omitempty"`
-	// Of the sessions here, how many hold work that a sign-out on this device deletes.
-	Count int `json:"count,omitempty"`
 }

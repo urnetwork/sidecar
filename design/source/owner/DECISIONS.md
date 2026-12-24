@@ -7949,7 +7949,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner said (2026-12-24): “windows should also bundle the ur service liek the other apps”, and then: “i mean the windows app should link ur services like the othe rapops, it should not launch a separate program”.
     - Answer: The Windows app runs the sidecar inside itself, linked into it as in the phones' apps, and starts no `ur`.
     - It amends 493 and 1098, §18.4 and DESIGN-UI.md's D-UI-50. When it was said, only the phones' apps had the sidecar linked in. The other desktops followed by 1227.
-    - Not built yet (2026-12-24).
+    - In the core and the sdk, joined, with no test run yet. The Windows app's own part isn't joined (2026-12-24).
 
 1227. **Do the Linux apps and the Mac app that ur.io gives out work the same way?**
     - Statement: told that these too start `ur` as a program of its own, the owner chose “Yes, all desktop apps (Recommended)” (2026-12-24).
@@ -7957,14 +7957,14 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - What the owner was told: mail and the Bot run only while the app runs. “Keep running in the background” keeps the app itself running, in the tray or the menu bar. `ur` stays a separate download. The release waits for this rebuild.
     - It amends 493 and 1098, §18.4 and DESIGN-UI.md's D-UI-50, and settles how 1218 is done.
     - What happens where the person's own `ur` runs on the same computer is 1228. 1251 settles whether the engine for local models stays a program of its own.
-    - Not built yet (2026-12-24).
+    - For Windows and Linux in the core and the sdk, joined, with no test run yet. The apps' own parts and the Mac's aren't joined (2026-12-24).
 
 1228. **How do a desktop app and the person's own `ur` share one computer?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: On Windows, and on Linux as a package or an AppImage, one computer is one device. The app holds the same lock and serves the same control socket as `ur daemon`, so an installed `ur` talks to the app while the app runs.
     - Where the person's own `ur` daemon already runs and is of the app's release, the app attaches to it and starts nothing. One of another release is refused, in words that say what to update.
     - The Flatpak and both Mac apps are devices of their own, with their own folders and keys (1231).
-    - Settled by reading the code. It hasn't been run, and it isn't built yet (2026-12-24).
+    - Settled by reading the code. It is in the core and the sdk, joined, and hasn't been run (2026-12-24).
 
 1229. **Is there a second switch to keep the sidecar running in the background?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -8067,7 +8067,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: Never: not at the same seller, at no other, and not with the person’s own key. The person presses Retry, and is told first that the call may have been paid. Calls that surely cost nothing are repeated as before, and so is a call on a subscription, which isn’t paid by the call. A summary that was lost counts as one that may have been paid.
     - A run that nobody attends doesn’t end. It keeps its place and its work, gives its work slot back, and holds the question for 7 days: one day in an enclave, or a schedule’s pause limit if that ends sooner. Then it ends as stopped, with its work kept.
-    - It changes the rows Retry and Model failure of DESIGN-COMPUTE.md §7.4, and K-17.
+    - It changes the rows Retry and Model failure of DESIGN-COMPUTE.md §7.4, and K-17. It holds for a tuning’s runs too (1282).
     - Written, not tested and not joined yet (2026-12-24).
 
 1247. **What does a device do with a word in the policy that it doesn’t know?**
@@ -8219,7 +8219,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1273. **When does the Bot say “Nothing left behind”?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: Only when it is true of the folders on this device too. While the device keeps a folder with unsaved work, the indicator says “Unsaved work”. Where the folders can’t be read, it says so.
-    - It is a condition of the first release. Not joined yet (2026-12-24).
+    - The words are “Unsaved work” and “Couldn’t check for unsaved work” (DESIGN-UI.md, T1).
+    - It is a condition of the first release. Written in the core and the sdk, in no app yet. Not tested and not joined yet (2026-12-24).
 
 1274. **Do the forms of Git and sign-ins and of Unsaved work stand as built?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
@@ -8256,3 +8257,19 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: The way back waits, with the ordinary answer that the store is busy. It never says why, as 184 asks.
     - Minutes of the write batches that wait only for a hold don’t count toward the 1,440 waiting minutes that a run of the hourly evacuation passes over, so a hold on one network holds up no other’s.
     - Moving storage home is switched off today, so nobody meets this yet. Not joined yet (2026-12-24).
+
+1280. **How do large files in config reach the hosts?**
+    - Statement: the owner’s own, 2026-12-24. Asked whether warp may change for the model files (1278): “Yes, change warp (Recommended)”. Then: “warp can simply hard link between conifg versions of hte sam file”.
+    - Answer: warp’s config updater copies a large file in small pieces, and a file that didn’t change between two versions of config is a hard link to the one the host has. So an unchanged model reaches each host only once.
+    - It is written and tested on a branch of its own. Nothing of it is pushed or deployed before the owner says so.
+    - Being built (2026-12-24).
+
+1281. **May three groups of our own tests run on the computer where this work is done?**
+    - Statement: the owner’s own, 2026-12-24: “Yes, run all three (Recommended)”.
+    - Answer: Yes, as often as the work needs them: the release script’s test for `ur`, the packaging tests with the uninstall script, which use stand-in programs, and the tests for folders that are kept after a session. They delete only made-up data in temporary folders of their own, and they send, install and publish nothing.
+
+1282. **Is a tuning’s run that may already have been paid played again by itself?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No, 1246 holds for a tuning’s runs too. On the compute balance and on the person’s own key, a run with a call that may have been paid isn’t played again by itself, neither after the person left the app on a phone nor after an outage. The tuning pauses, says what may have been charged, and waits for Go on.
+    - On a plan and with a free model it goes on by itself, as in 1207.
+    - Not joined yet (2026-12-24).

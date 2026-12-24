@@ -51,9 +51,7 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 	if err != nil {
 		return nil, err
 	}
-	// an earlier try made the branch, and its push may have arrived without this worktree's knowing
-	again := head.Symbolic == target
-	if !again {
+	if head.Symbolic != target {
 		tip, err := self.refs.ResolveHead()
 		if err != nil {
 			return nil, err
@@ -65,7 +63,6 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 		if existing != nil && (tip == nil || *existing != *tip) {
 			return nil, ErrGitBranchExists
 		}
-		again = existing != nil
 		if existing == nil && tip != nil {
 			if err := self.refs.Update(target, *tip, nil); err != nil {
 				return nil, err
@@ -87,13 +84,15 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 			return nil, err
 		}
 	}
-	if again {
-		// a branch the server doesn't have is no error here
+	push := &GitPushArgs{Branch: branch, RemoteBranch: branch, RunTainted: args.RunTainted, AgentId: args.Source.AgentId}
+	pushed, err := self.Push(ctx, push)
+	if errors.Is(err, ErrGitPushRejected) {
+		// the server has the branch and this worktree didn't know: an earlier try's push arrived, and the fetch after it didn't
 		if _, err := self.Fetch(ctx, []string{branch}); err != nil {
 			return nil, err
 		}
+		pushed, err = self.Push(ctx, push)
 	}
-	pushed, err := self.Push(ctx, &GitPushArgs{Branch: branch, RemoteBranch: branch, RunTainted: args.RunTainted, AgentId: args.Source.AgentId})
 	if err != nil {
 		return nil, err
 	}
