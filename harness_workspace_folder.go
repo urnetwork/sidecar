@@ -286,28 +286,6 @@ func statHarnessFolder(parent *os.Root, name string) (fs.FileInfo, error) {
 	return info, nil
 }
 
-// What the lock file of that name's folder in parent says, read without the lock, which whoever works in the folder has.
-func readHarnessFolderMark(parent *os.Root, name string) (*harnessFolderMark, error) {
-	lockName := name + harnessWorkspaceLockSuffix
-	info, err := parent.Lstat(lockName)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || !harnessFolderOurs(info) {
-		return nil, fs.ErrNotExist
-	}
-	file, err := parent.Open(lockName)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	lock := &harnessFolderLock{file: file}
-	if err := lock.read(); err != nil {
-		return nil, err
-	}
-	return &lock.mark, nil
-}
-
 // Takes a folder back whose name owner's sealed record holds, so whatever its lock file says, which is written anew but
 // for when the folder was made. Its own root is answered open.
 func takeHarnessFolder(parentPath string, name string, owner harnessWorkspaceOwner) (string, *harnessFolderLock, *os.Root, error) {
