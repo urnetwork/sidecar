@@ -75,8 +75,8 @@ func TestRegexpsCompileAtFirstUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		// a directory of a module of its own is not this one's
-		if _, err := os.Stat(filepath.Join(entry.Name(), "go.mod")); entry.IsDir() && err != nil {
+		// a directory of a module of its own is not this one's, and sidecartest is linked by tests alone
+		if _, err := os.Stat(filepath.Join(entry.Name(), "go.mod")); entry.IsDir() && err != nil && entry.Name() != "sidecartest" {
 			directories = append(directories, entry.Name())
 		}
 	}
