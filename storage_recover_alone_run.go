@@ -7,9 +7,10 @@
 //	Check    replaces a check before it, and what that found
 //	Restore  the export that was checked last. A refusal keeps it, so that the words can be entered again
 //	Cancel   ends what runs. A check leaves nothing; a restore stops as a kill would stop it, and goes on with Restore
-//	GiveUp   removes what a stopped restore wrote (storage_recover_alone_stopped.go)
+//	GiveUp   removes what a stopped restore wrote (storage_recover_alone_stopped.go). A checked export stays
 //	Standing all of it in one answer, for a page or a command. What a stopped restore left is counted once
-//	close    with the Sidecar: ends what runs and waits for it
+//	still    ends what runs or works on the disk, waits for it, and lets nothing begin: at the store's lock, at the
+//	         Sidecar's close, and while a sign-out lands (identity_logout_storage.go)
 //
 // The 12 words come in with Restore and go out with it: nothing here keeps them, or anything made of them.
 
@@ -88,15 +89,19 @@ type StorageRestoreAloneStanding struct {
 type StorageRestoreAloneRun struct {
 	sidecar   *Sidecar
 	callbacks *CallbackList[func()]
-	// held by whoever works on the disk of a stopped restore, or restores
+	// held by whoever works on the disk of a stopped restore, or restores (holdDisk)
 	disk chan struct{}
 	// what a stopped restore left, nil while nobody looked. Guarded by disk
 	unfinished *StorageRestoreAloneUnfinished
 
 	stateLock sync.Mutex
 	closed    bool
-	running   *storageRestoreAloneRunning
-	state     StorageRestoreAloneRunState
+	// how many keep it still
+	stillCount int
+	// ends what holds the disk, nil while nobody does
+	endDisk context.CancelFunc
+	running *storageRestoreAloneRunning
+	state   StorageRestoreAloneRunState
 	// the export of state.Export
 	offer  *StorageImportOffer
 	toldAt time.Time
@@ -156,19 +161,35 @@ func (self *StorageRestoreAloneRun) Standing(ctx context.Context) (*StorageResto
 	return standing, nil
 }
 
-// Waits for the disk, until release.
-func (self *StorageRestoreAloneRun) holdDisk(ctx context.Context) (release func(), err error) {
+// Waits for the disk, until release. held is ctx, and ends too where the work has to (still).
+func (self *StorageRestoreAloneRun) holdDisk(ctx context.Context) (held context.Context, release func(), err error) {
 	select {
 	case self.disk <- struct{}{}:
-		return func() { <-self.disk }, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
+	held, cancel := context.WithCancel(ctx)
+	release = func() {
+		self.stateLock.Lock()
+		self.endDisk = nil
+		self.stateLock.Unlock()
+		cancel()
+		<-self.disk
+	}
+	self.stateLock.Lock()
+	refused := self.closed || 0 < self.stillCount
+	self.endDisk = cancel
+	self.stateLock.Unlock()
+	if refused {
+		release()
+		return nil, nil, ErrSidecarClosed
+	}
+	return held, release, nil
 }
 
 // What a stopped restore left, counted once. ErrStorageRecoveryAbsent where none stopped.
 func (self *StorageRestoreAloneRun) stopped(ctx context.Context) (*StorageRestoreAloneUnfinished, error) {
-	release, err := self.holdDisk(ctx)
+	ctx, release, err := self.holdDisk(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -181,22 +202,47 @@ func (self *StorageRestoreAloneRun) stopped(ctx context.Context) (*StorageRestor
 	return self.unfinished, nil
 }
 
-// Removes what a stopped restore wrote, and lets the checked export go: see StorageRestoreAloneGiveUp.
+// Removes what a stopped restore wrote: see StorageRestoreAloneGiveUp. An export that was checked can be restored then.
 func (self *StorageRestoreAloneRun) GiveUp(ctx context.Context, origin SidecarActOrigin) error {
 	if self.State().Act == StorageRestoreAloneActRestore {
 		return ErrStorageRestoreAloneRuns
 	}
-	release, err := self.holdDisk(ctx)
+	ctx, release, err := self.holdDisk(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
+	if self.State().Act == StorageRestoreAloneActRestore {
+		// it began while this waited, and waits for the disk now
+		return ErrStorageRestoreAloneRuns
+	}
 	self.unfinished = nil
 	if err := self.sidecar.StorageRestoreAloneGiveUp(ctx, origin); err != nil {
 		return err
 	}
-	self.LetGo()
+	self.gaveUp()
 	return nil
+}
+
+// The checked export needs its whole room again, and what refused it for the stopped restore's sake is over.
+func (self *StorageRestoreAloneRun) gaveUp() {
+	self.stateLock.Lock()
+	offer, export := self.offer, self.state.Export
+	self.stateLock.Unlock()
+	if offer != nil {
+		renewed := *export
+		if room, err := self.sidecar.storageRestoreAloneRoom(offer, 0); err == nil {
+			renewed.Room = room
+		}
+		export = &renewed
+	}
+	self.stateLock.Lock()
+	if self.offer == offer {
+		self.state.Export = export
+	}
+	self.state.ErrAct, self.state.Err = StorageRestoreAloneActNone, nil
+	self.stateLock.Unlock()
+	self.tell()
 }
 
 // Checks the export in what the person picked, whole, and writes nothing: see StorageImport. It goes on after this returns.
@@ -278,7 +324,7 @@ func (self *StorageRestoreAloneRun) RestoreExport(ctx context.Context, exportId 
 	}
 	begun := StorageRestoreAloneRunState{Act: StorageRestoreAloneActRestore, Phase: phase, Export: export}
 	err = self.begin(StorageRestoreAloneActRestore, begun, func(ctx context.Context, running *storageRestoreAloneRunning) error {
-		release, err := self.holdDisk(ctx)
+		ctx, release, err := self.holdDisk(ctx)
 		if err != nil {
 			code.Erase()
 			return err
@@ -309,7 +355,7 @@ func (self *StorageRestoreAloneRun) begin(act StorageRestoreAloneAct, begun Stor
 	previous := self.running
 	refusal := error(nil)
 	switch {
-	case self.closed:
+	case self.closed, 0 < self.stillCount:
 		refusal = ErrSidecarClosed
 	case self.state.Act == StorageRestoreAloneActRestore:
 		refusal = ErrStorageRestoreAloneRuns
@@ -454,21 +500,56 @@ func (self *StorageRestoreAloneRun) dropOffer(offer *StorageImportOffer) {
 	offer.Reader.Close()
 }
 
+// Ends what runs or works on the disk, and waits for it. Nothing begins until release. ended says whether anything did.
+func (self *StorageRestoreAloneRun) still() (release func(), ended bool) {
+	self.stateLock.Lock()
+	self.stillCount += 1
+	running := self.running
+	ended = self.state.Act != StorageRestoreAloneActNone || self.endDisk != nil
+	if running != nil {
+		running.cancel()
+	}
+	if self.endDisk != nil {
+		self.endDisk()
+	}
+	self.stateLock.Unlock()
+	if running != nil {
+		<-running.done
+	}
+	// whoever takes the disk from now on gives it back at once
+	self.disk <- struct{}{}
+	<-self.disk
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.stillCount -= 1
+	}, ended
+}
+
+// The store is locked: what runs ends. Where the network ended here too, nothing of what was checked or counted stays for
+// whoever signs in next.
+func (self *StorageRestoreAloneRun) locked(networkEnded bool) {
+	release, _ := self.still()
+	defer release()
+	if networkEnded {
+		self.forget()
+	}
+}
+
+// Lets go of the export and of what a stopped restore left. With the run still.
+func (self *StorageRestoreAloneRun) forget() {
+	self.disk <- struct{}{}
+	self.unfinished = nil
+	<-self.disk
+	self.LetGo()
+}
+
 // Ends what runs, waits for it and lets the export go. Nothing begins after it.
 func (self *StorageRestoreAloneRun) close() {
 	self.stateLock.Lock()
 	self.closed = true
-	running := self.running
 	self.stateLock.Unlock()
-	if running != nil {
-		running.cancel()
-		<-running.done
-	}
-	self.stateLock.Lock()
-	offer := self.offer
-	self.offer, self.state.Export = nil, nil
-	self.stateLock.Unlock()
-	if offer != nil {
-		offer.Reader.Close()
-	}
+	release, _ := self.still()
+	defer release()
+	self.forget()
 }

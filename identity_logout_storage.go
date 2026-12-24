@@ -86,6 +86,37 @@ func (self *SidecarLogoutStorage) refusal(args *SidecarLogoutArgs) error {
 // Reads what networkId's stores on this device hold and who uses them. Nil on a leg that can hold none.
 var sidecarLogoutStorage func(ctx context.Context, sidecar *Sidecar, networkId Id) (*SidecarLogoutStorage, error)
 
+// Ends the restore of an export that runs on sidecar and lets none begin until release (storage_recover_alone_run.go).
+// ended says whether one ran. Nil on a leg that can hold no store.
+var sidecarLogoutStorageStill func(sidecar *Sidecar) (release func(), ended bool)
+
+// The storage of a sign-out that args agrees to, with no restore beside it until release. One that finished while the
+// sign-out lands would leave a store that waits for this device, which is gone then. A restore that ends here goes on
+// after the next sign-in, or is given up. A sign-out that is refused before that ends none.
+func (self *Sidecar) agreedLogoutStorage(ctx context.Context, networkId Id, args *SidecarLogoutArgs) (storage *SidecarLogoutStorage, release func(), err error) {
+	read := func() error {
+		if storage, err = self.logoutStorage(ctx, networkId); err != nil {
+			return err
+		}
+		return storage.refusal(args)
+	}
+	if err := read(); err != nil {
+		return nil, nil, err
+	}
+	if sidecarLogoutStorageStill == nil {
+		return storage, func() {}, nil
+	}
+	release, ended := sidecarLogoutStorageStill(self)
+	if ended {
+		// it may have finished just before
+		if err := read(); err != nil {
+			release()
+			return nil, nil, err
+		}
+	}
+	return storage, release, nil
+}
+
 // What a sign-out would mean for the storage on this device, to show before the person decides. ErrSidecarNoIdentity
 // when nothing is enrolled, and ErrSidecarStartOverPending while the network waits for its new device, when a sign-out is
 // refused whatever the person says of the storage.

@@ -57,6 +57,13 @@ func init() {
 		}
 		return storage.logoutStorage(ctx, networkId)
 	}
+	sidecarLogoutStorageStill = func(sidecar *Sidecar) (release func(), ended bool) {
+		storage := sidecar.storageComponent()
+		if storage == nil || storage.restoreRun == nil {
+			return func() {}, false
+		}
+		return storage.restoreRun.still()
+	}
 }
 
 // The store at the directory's name can't be read for a sign-out now.

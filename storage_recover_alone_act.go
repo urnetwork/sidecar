@@ -85,8 +85,8 @@ func (self *Sidecar) StorageRestoreAlone(ctx context.Context, offer *StorageImpo
 	}
 	err = storage.restoreAlone(ctx, identity.NetworkId, func(backend *StorageBackend) error {
 		recoveryId := NewId()
-		// a run this device began goes on under its id
-		if record, err := readStorageRecovery(ctx, backend, identity.NetworkId); err == nil && record.Alone.equal(alone) {
+		// a run that these words began goes on under its id
+		if record, err := readStorageRecovery(ctx, backend, identity.NetworkId); err == nil && record.Alone.sameWords(alone) {
 			recoveryId = record.RecoveryId
 		} else if err != nil && !errors.Is(err, ErrStorageRecoveryAbsent) {
 			return err

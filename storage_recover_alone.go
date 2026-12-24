@@ -71,7 +71,12 @@ func (self *StorageRecoverAlone) equal(other *StorageRecoverAlone) bool {
 	if self == nil || other == nil {
 		return self == other
 	}
-	return self.SidecarId == other.SidecarId && self.MemberId == other.MemberId && bytes.Equal(self.KeySha256, other.KeySha256)
+	return self.SidecarId == other.SidecarId && self.sameWords(other)
+}
+
+// Whether both name the same member and code.
+func (self *StorageRecoverAlone) sameWords(other *StorageRecoverAlone) bool {
+	return self != nil && other != nil && self.MemberId == other.MemberId && bytes.Equal(self.KeySha256, other.KeySha256)
 }
 
 // What an export's log says of itself, for the person to read before the restore.
