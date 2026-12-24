@@ -254,6 +254,9 @@ func (self *gitHostPushMaker) runs(ctx context.Context, before *EvsGitOid, after
 		return nil, err
 	}
 	changed := []string{}
+	// each side's tree is held to what a worktree's may hold
+	tallies := []*evsGitTreeTally{newGitTreeTally(self.repository.settings), newGitTreeTally(self.repository.settings)}
+	read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return self.repository.objects.ReadTree(ctx, oid) }
 	var walk func(prefix string, oldTree *EvsGitOid, newTree *EvsGitOid) error
 	walk = func(prefix string, oldTree *EvsGitOid, newTree *EvsGitOid) error {
 		if err := ctx.Err(); err != nil {
@@ -268,16 +271,20 @@ func (self *gitHostPushMaker) runs(ctx context.Context, before *EvsGitOid, after
 			if tree == nil {
 				continue
 			}
-			entries, err := self.repository.objects.ReadTree(ctx, *tree)
+			tally := tallies[side]
+			opened, err := tally.openTrees(len(prefix), read, tree)
 			if err != nil {
 				return err
 			}
-			for _, entry := range entries {
+			defer tally.leave()
+			for _, entry := range opened[0] {
+				name := string(entry.Name)
 				held := files
 				if EvsGitCanonMode(entry.Mode) == EvsGitModeDirectory {
 					held = folders
+				} else if err := tally.file(len(prefix) + len(name)); err != nil {
+					return err
 				}
-				name := string(entry.Name)
 				if held[name] == nil {
 					held[name] = &sides{}
 				}
@@ -408,7 +415,7 @@ func (self *gitHostPushMaker) inputs(ctx context.Context, named []EvsGitOid, bou
 	// each oid seen, and whether the host has it
 	seen := map[EvsGitOid]bool{}
 	inputs := []*gitPackInput{}
-	add := func(oid EvsGitOid, name string) error {
+	add := func(oid EvsGitOid, nameHash uint32) error {
 		kind, size, content, err := objects.OpenGitObject(ctx, oid)
 		if err != nil {
 			return err
@@ -418,11 +425,14 @@ func (self *gitHostPushMaker) inputs(ctx context.Context, named []EvsGitOid, bou
 		if err != nil {
 			return err
 		}
-		inputs = append(inputs, &gitPackInput{oid: oid, packType: packType, size: size, nameHash: gitPackNameHash([]byte(name))})
+		inputs = append(inputs, &gitPackInput{oid: oid, packType: packType, size: size, nameHash: nameHash})
 		return nil
 	}
-	var walk func(tree EvsGitOid, prefix string, held bool) error
-	walk = func(tree EvsGitOid, prefix string, held bool) error {
+	// each tree is read once, and of a path the walk keeps its name hash alone
+	tally := newGitTreeOnceTally(self.repository.settings)
+	read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return objects.ReadTree(ctx, oid) }
+	var walk func(tree EvsGitOid, prefixHash uint32, held bool) error
+	walk = func(tree EvsGitOid, prefixHash uint32, held bool) error {
 		if _, again := seen[tree]; again {
 			return nil
 		}
@@ -431,19 +441,21 @@ func (self *gitHostPushMaker) inputs(ctx context.Context, named []EvsGitOid, bou
 		}
 		seen[tree] = held
 		if !held {
-			if err := add(tree, prefix); err != nil {
+			if err := add(tree, prefixHash); err != nil {
 				return err
 			}
 		}
-		entries, err := objects.ReadTree(ctx, tree)
+		opened, err := tally.openTrees(0, read, &tree)
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
+		defer tally.leave()
+		for _, entry := range opened[0] {
 			switch EvsGitCanonMode(entry.Mode) {
 			case EvsGitModeGitlink:
 			case EvsGitModeDirectory:
-				if err := walk(entry.Oid, prefix+string(entry.Name)+"/", held); err != nil {
+				folderHash := gitPackNameHashFrom(gitPackNameHashFrom(prefixHash, entry.Name), []byte{'/'})
+				if err := walk(entry.Oid, folderHash, held); err != nil {
 					return err
 				}
 			default:
@@ -455,7 +467,7 @@ func (self *gitHostPushMaker) inputs(ctx context.Context, named []EvsGitOid, bou
 				if held || objects.Promised(entry.Oid) {
 					continue
 				}
-				if err := add(entry.Oid, prefix+string(entry.Name)); err != nil {
+				if err := add(entry.Oid, gitPackNameHashFrom(prefixHash, entry.Name)); err != nil {
 					return err
 				}
 			}
@@ -477,7 +489,7 @@ func (self *gitHostPushMaker) inputs(ctx context.Context, named []EvsGitOid, bou
 				return nil, err
 			}
 			if !held {
-				if err := add(oid, ""); err != nil {
+				if err := add(oid, 0); err != nil {
 					return nil, err
 				}
 			}
@@ -488,7 +500,7 @@ func (self *gitHostPushMaker) inputs(ctx context.Context, named []EvsGitOid, bou
 			if err != nil {
 				return nil, err
 			}
-			if err := walk(treeOid, "", held); err != nil {
+			if err := walk(treeOid, 0, held); err != nil {
 				return nil, err
 			}
 		}

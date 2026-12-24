@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Only the controlling terminal receives raw keys. A terminal without this capability takes a numbered answer.
-package main
+package cli
 
 import "context"
 

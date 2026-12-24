@@ -178,6 +178,8 @@ type goAppRun struct {
 	readMinute    int64
 	readFolders   map[string]bool
 	publishDenied bool
+	// the engine interprets it, and that took long
+	slow bool
 }
 
 var (

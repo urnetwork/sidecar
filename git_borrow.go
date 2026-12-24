@@ -12,6 +12,11 @@
 //	         command that only reads makes no store and enrolls nothing
 //	enroll   the first command that writes gives the worktree an id (.git/ur/store), names the store in
 //	         .git/objects/info/alternates, so stock git opens the worktree, and registers what the worktree reaches
+//	refill   where the store did not know a worktree enrolled before and lacks some of its history (it was lost and made
+//	         anew), every ref the worktree fetched or pushed is kept as lacking, whatever command found that. The next
+//	         fetch of each replays it from its first version, reading only what does not stand, and only then is it
+//	         registered and struck off. Until then nothing prunes what the worktree reaches of it, and what is missing
+//	         ends no prune (git_store_gc.go)
 //	fetch    the store takes what a fetch brings, under its shared lock: the objects stand and are durable, then the
 //	         worktree's tips are registered, then its replay states and refs move (git_fetch.go)
 //	settle   at the end of a command that writes, the worktree's own objects that its pushed tips reach go to the
@@ -34,6 +39,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
@@ -58,6 +64,9 @@ type gitBorrowState struct {
 	Directory string `json:"directory"`
 	// The pushed tips last settled, in hex, so a command after which none moved settles nothing.
 	Settled []string `json:"settled,omitempty"`
+	// The refs whose history the store lacked when it did not know the worktree, each until a fetch brought it again: a
+	// replay state by its ref's id, a remote-tracking ref by its name. See the file header's refill row.
+	Refill []string `json:"refill,omitempty"`
 }
 
 // The repository's place in its store, nil for a repository that borrows none.
@@ -72,9 +81,6 @@ type gitBorrow struct {
 	state *gitBorrowState
 	// Its id where it was enrolled before, at another directory; the zero Id for none.
 	movedFrom Id
-	// The store did not know the worktree and lacks some of its history: the next fetch replays from the first
-	// version, reading only what does not stand.
-	refill bool
 }
 
 // Reads the enrollment, nil for none.
@@ -322,6 +328,11 @@ func (self *GitRepository) replayTips() ([]EvsGitOid, error) {
 	if err != nil {
 		return nil, err
 	}
+	return gitReplayStateTips(states), nil
+}
+
+// Every tip states passed, as replayTips answers them.
+func gitReplayStateTips(states map[Id]*EvsGitReplayState) []EvsGitOid {
 	tips := []EvsGitOid{}
 	for _, state := range states {
 		for _, tip := range []*EvsGitOid{state.Tip, state.LastTip} {
@@ -342,25 +353,67 @@ func (self *GitRepository) replayTips() ([]EvsGitOid, error) {
 		again := seen[tip]
 		seen[tip] = true
 		return again
-	}), nil
+	})
 }
 
-// The tips evs holds as this worktree knows them: its replays', and its remote-tracking refs'.
-func (self *GitRepository) pushedTips() ([]EvsGitOid, error) {
-	tips, err := self.replayTips()
+// The tips evs holds as this worktree knows them: its replays', and its remote-tracking refs', but for those of the
+// refs in without, named as gitBorrowState.Refill names them.
+func (self *GitRepository) pushedTips(without []string) ([]EvsGitOid, error) {
+	states, err := self.readReplayStates()
 	if err != nil {
 		return nil, err
 	}
+	tips := gitReplayStateTips(gitStatesWithout(states, without))
 	tracked, err := self.refs.List(GitRemotePrefix)
 	if err != nil {
 		return nil, err
 	}
 	for _, ref := range tracked {
-		if !slices.Contains(tips, ref.Oid) {
+		if !slices.Contains(without, ref.Name) && !slices.Contains(tips, ref.Oid) {
 			tips = append(tips, ref.Oid)
 		}
 	}
 	return tips, nil
+}
+
+// states but for those of the refs in without, by their ids.
+func gitStatesWithout(states map[Id]*EvsGitReplayState, without []string) map[Id]*EvsGitReplayState {
+	left := maps.Clone(states)
+	maps.DeleteFunc(left, func(refId Id, _ *EvsGitReplayState) bool { return slices.Contains(without, refId.String()) })
+	return left
+}
+
+// Every ref the worktree has pushed history of, as gitBorrowState.Refill names them.
+func (self *GitRepository) pushedRefs() ([]string, error) {
+	states, err := self.readReplayStates()
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for refId := range states {
+		names = append(names, refId.String())
+	}
+	slices.Sort(names)
+	tracked, err := self.refs.List(GitRemotePrefix)
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range tracked {
+		names = append(names, ref.Name)
+	}
+	return names, nil
+}
+
+// Notes that a fetch brought the store all that these refs' history has, once the worktree's own files name it.
+func (self *GitRepository) refilled(names []string) error {
+	state := self.borrow.state
+	left := slices.DeleteFunc(slices.Clone(state.Refill), func(name string) bool { return slices.Contains(names, name) })
+	if len(left) == len(state.Refill) {
+		return nil
+	}
+	// the next settle registers what is whole now
+	state.Refill, state.Settled = left, nil
+	return self.writeBorrowState()
 }
 
 // Takes the store for a command that writes: opened, made where none stands, its shared lock held until release, the
@@ -429,22 +482,29 @@ func (self *GitRepository) enroll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	pushed, err := self.pushedTips()
+	pushed, err := self.pushedTips(nil)
 	if err != nil {
 		return err
 	}
+	self.borrow.state.Refill = nil
 	if kept != nil {
 		// a copy of a worktree, or one the store forgot or was made anew under
 		stands, err := self.historyStands(ctx, pushed)
 		if err != nil {
 			return err
 		}
-		self.borrow.refill = !stands
+		if !stands {
+			if self.borrow.state.Refill, err = self.pushedRefs(); err != nil {
+				return err
+			}
+			pushed = nil
+		}
 	}
-	if err := self.registerPushed(ctx, pushed); err != nil {
+	// what the store lacks is kept before the store knows the worktree, so no command between forgets it
+	if err := self.writeBorrowState(); err != nil {
 		return err
 	}
-	if err := self.writeBorrowState(); err != nil {
+	if err := self.registerPushed(ctx, pushed); err != nil {
 		return err
 	}
 	if movedFrom := self.borrow.movedFrom; movedFrom != (Id{}) {
@@ -532,7 +592,8 @@ func (self *GitRepository) registerTips(tips []EvsGitOid) error {
 	return store.register(id, worktree, registered)
 }
 
-// Registers pushed as what the worktree reaches, with what it registered before, those another reaches left out.
+// Registers those of pushed the store holds as what the worktree reaches, with what it registered before, those another
+// reaches left out. A root that is missing would end every prune.
 func (self *GitRepository) registerPushed(ctx context.Context, pushed []EvsGitOid) error {
 	id, err := ParseId(self.borrow.state.Id)
 	if err != nil {
@@ -543,7 +604,17 @@ func (self *GitRepository) registerPushed(ctx context.Context, pushed []EvsGitOi
 	if err != nil {
 		return err
 	}
-	tips, err := gitLeastTips(ctx, self.objects.admission.open, append(registered, pushed...), self.settings.StoreTipWalkCount)
+	standing := registered
+	for _, tip := range pushed {
+		held, err := store.has(tip)
+		if err != nil {
+			return err
+		}
+		if held {
+			standing = append(standing, tip)
+		}
+	}
+	tips, err := gitLeastTips(ctx, self.objects.admission.open, standing, self.settings.StoreTipWalkCount)
 	if err != nil {
 		return err
 	}
@@ -638,7 +709,7 @@ func (self *GitRepository) settle(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	pushed, err := self.pushedTips()
+	pushed, err := self.pushedTips(nil)
 	if err != nil {
 		return err
 	}
@@ -664,12 +735,9 @@ func (self *GitRepository) settle(ctx context.Context) error {
 	// the worktree's own objects a walk from the tips meets, each after the one that led to it
 	own := []EvsGitOid{}
 	seen := map[EvsGitOid]bool{}
-	queue := slices.Clone(pushed)
-	for at := 0; at < len(queue); at += 1 {
-		oid := queue[at]
-		if seen[oid] {
-			continue
-		}
+	queue := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return seen[oid] }, pushed...)
+	for 0 < queue.count() {
+		oid := queue.takeFirst()
 		seen[oid] = true
 		if !self.objects.Local(oid) {
 			continue
@@ -686,7 +754,7 @@ func (self *GitRepository) settle(ctx context.Context) error {
 			return err
 		}
 		own = append(own, oid)
-		queue = append(queue, names...)
+		queue.push(names...)
 	}
 	// what an object names goes before it, so whatever stands in the store has all it names, even where this stops
 	copied := own[:0:0]
@@ -714,7 +782,12 @@ func (self *GitRepository) settle(ctx context.Context) error {
 	if err := writer.Finish(ctx); err != nil {
 		return err
 	}
-	if err := self.registerPushed(ctx, pushed); err != nil {
+	// a ref whose history the store lacks is registered by the fetch that brings it
+	whole, err := self.pushedTips(self.borrow.state.Refill)
+	if err != nil {
+		return err
+	}
+	if err := self.registerPushed(ctx, whole); err != nil {
 		return err
 	}
 	if err := self.promises.settle(self.objects.here); err != nil {

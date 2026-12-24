@@ -21,6 +21,7 @@ type recordPinSession interface {
 	leave()
 	load(ctx context.Context, reader *RecordReader, auth RecordAuthView, log *recordReadLog) error
 	version(index *recordPinIndex, stream Id) (uint64, error)
+	heads(ctx context.Context, index *recordPinIndex, writerIds map[Id]bool) (map[Id]RecordChainHead, error)
 	pin(ctx context.Context, reader *RecordReader, log *recordReadLog) error
 	close() error
 }

@@ -186,7 +186,7 @@ func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 	want := map[string][]string{
 		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "member_review_daemon.go", "member_team_scope.go"},
 		"memberTeamFollower":           {"member_team_scope.go"},
-		"safetyApprovalSourceHere":     {"member_review_daemon.go", "safety_modes.go", "safety_modes_review.go"},
+		"safetyApprovalSourceHere":     {"member_review_daemon.go", "safety_modes_native.go"},
 	}
 	found := map[string]map[string]bool{}
 	for goFile, file := range parseRootFiles(t) {

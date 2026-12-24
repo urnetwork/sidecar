@@ -33,6 +33,9 @@ var (
 	// Past §5.4's attempts in its interval, of the pass and of a recovery code together, whether or not this one was
 	// right.
 	ErrSidecarPassLimited = errors.New("too many wrong attempts")
+	// A caller that may not open a keychain (DaemonCall.MayOpenKeychain) asked to.
+	ErrDaemonUnlockRefused = errors.New(
+		"only the person can open the keychain, and under an agent or an editor ur can't tell the two apart: use the URnetwork app, or ur unlock in an ordinary terminal")
 )
 
 // A confirmation of a new device with no loss to confirm, which changes nothing: only a loss may go

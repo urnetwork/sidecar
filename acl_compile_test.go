@@ -47,6 +47,8 @@ type aclCompileWorld struct {
 	routes     []*BridgeLedgerRule
 	headTimeMs int64
 	position   uint64
+	// the authorization features the head turns on, none unless a test sets them
+	authFeatures AuthFeature
 	// The config repo a test names in the view's Genesis, zero for none: no rows hold its row (QD-719).
 	configRepoId Id
 }
@@ -200,6 +202,7 @@ func (self *aclCompileWorld) input() *AclCompileInput {
 		Bridge: self.statements.GetBridge(),
 		// none is the empty ledger, not a head's to read
 		BridgeRoutes: append([]*BridgeLedgerRule{}, self.routes...),
+		AuthFeatures: self.authFeatures,
 	}
 }
 

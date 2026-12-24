@@ -933,7 +933,7 @@ alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)); the tests
 - `RELEASE-KEY.pub` holds the public Ed25519 key that `install.sh` pins, one of the two that sign `ur`'s releases ([owner
   decision 1149](DESIGN.md#od-1149)). The compute policy takes the same two keys ([owner decision
   1199](DESIGN.md#od-1199); DESIGN-COMPUTE.md §5.4), so there is no key ceremony. The builder may sign it too, with
-  keys of its own ([owner decision 1217](DESIGN.md#od-1217); not built yet). M11's exit waits for the first policy to
+  keys of its own ([owner decision 1217](DESIGN.md#od-1217); being built). M11's exit waits for the first policy to
   be signed and published (2026-12-24: none is).
 - `server/controller/gamma_chain.go` exists only on server's `main`. The owner has yet to say whether it comes to
   `sidecar` by a merge or is rebuilt for GAMMA's tracks.
@@ -1074,6 +1074,10 @@ Its entry 3 adds SKO-1, SKO-4 and SKO-5 in the same way, for the opening check o
 recorded sessions and scripted models. The check itself, on real models, costs money and is no test here: a skill that
 misses its goal is fixed and holds no release (DESIGN-COMPUTE §54.4). SKO-2, SKO-3 and SKO-6 to SKO-9 wait with the
 rest of that entry.
+
+Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the repository's own Go tests too.
+
+A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
 
@@ -2122,6 +2126,42 @@ parentheses.
 | [SKO-1](#sko-1) | An opening is text that arrived | P0 | before launch, on M13a | package tests |
 | [SKO-4](#sko-4) | A description decides whether its skill is opened | P1 | before launch, on M13a | package tests |
 | [SKO-5](#sko-5) | The judging half stays unseen | P1 | before launch, on M13a | package tests |
+| [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
+| [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
+| [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
+| [TUNE-4](#tune-4) | The run is alone | P0 | third pass, on M13a | package tests |
+| [TUNE-5](#tune-5) | One model, no other | P0 | third pass, on M13a | package tests |
+| [TUNE-6](#tune-6) | Nothing past the limit | P0 | third pass, on M13a | package tests |
+| [TUNE-7](#tune-7) | Never paid twice | P0 | third pass, on M13a | package tests |
+| [TUNE-8](#tune-8) | A plan's limit | P0 | third pass, on M13a | package tests |
+| [TUNE-9](#tune-9) | One rule | P0 | third pass, on M13a | package tests |
+| [TUNE-10](#tune-10) | Three verdicts | P0 | third pass, on M13a | package tests |
+| [TUNE-11](#tune-11) | Chosen apart from judged | P1 | third pass, on M13a | package tests |
+| [TUNE-12](#tune-12) | The personal layer | P0 | third pass, on M13a | package tests |
+| [TUNE-13](#tune-13) | Whose devices | P0 | third pass, on M13a | package tests |
+| [TUNE-14](#tune-14) | Out of date | P0 | third pass, on M13a | package tests |
+| [TUNE-15](#tune-15) | What is sent | P0 | third pass, on M13a | package tests |
+| [TUNE-16](#tune-16) | The commands | P1 | third pass, on M13a | package tests |
+| [TUNE-17](#tune-17) | The file is checked | P0 | third pass, on M13a | package tests |
+| [TUNE-18](#tune-18) | A claim that fits only the public tasks | P1 | third pass, on M13a | package tests |
+| [OWN-1](#own-1) | Only a person | P0 | third pass, on M13a | package tests |
+| [OWN-2](#own-2) | Seen by nobody | P0 | third pass, on M13a | package tests |
+| [OWN-3](#own-3) | One key, all devices | P0 | third pass, on M13a | package tests |
+| [OWN-4](#own-4) | Removed everywhere | P0 | third pass, on M13a | package tests |
+| [OWN-5](#own-5) | The address rule | P0 | third pass, on M13a | package tests |
+| [OWN-6](#own-6) | The key goes to one place | P0 | third pass, on M13a | package tests |
+| [OWN-7](#own-7) | The three forms | P0 | third pass, on M13a | package tests |
+| [OWN-8](#own-8) | Never by itself | P0 | third pass, on M13a | package tests |
+| [OWN-9](#own-9) | No silent move | P0 | third pass, on M13a | package tests |
+| [OWN-10](#own-10) | The limit | P0 | third pass, on M13a | package tests |
+| [OWN-11](#own-11) | Unknown isn't zero | P1 | third pass, on M13a | package tests |
+| [OWN-12](#own-12) | The rules hold | P0 | third pass, on M13a | package tests |
+| [OWN-13](#own-13) | The disclosure | P0 | third pass, on M13a | package tests |
+| [OWN-14](#own-14) | Unattended | P1 | third pass, on M13a | package tests |
+| [OWN-15](#own-15) | Nothing of ours is asked | P0 | third pass, on M13a | package tests |
+| [OWN-16](#own-16) | A removed device | P0 | third pass, on M13a | package tests |
+| [OWN-17](#own-17) | A policy only takes away | P0 | third pass, on M13a | package tests |
+| [OWN-18](#own-18) | Certificates | P0 | third pass, on M13a | package tests |
 | [GITH-1](#gith-1) | One repository | P0 | third pass, on M13a | package tests |
 | [GITH-2](#gith-2) | The second one asks | P0 | third pass, on M13a | package tests |
 | [GITH-3](#gith-3) | Nothing before the yes | P0 | third pass, on M13a | package tests |
@@ -2393,6 +2433,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-186 | The opening check on our own skills, before launch | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
 | CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
+| CO-189 | A person tunes a model with the credentials they connected, and may send the result | [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15), [TUNE-16](#tune-16) |
+| CO-190 | A person's own provider keys, for agents, tuning and, by a switch, other programs | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-3](#own-3), [OWN-5](#own-5), [OWN-10](#own-10), [OWN-13](#own-13), [OWN-16](#own-16) |
 | CO-191 | Agents use GitHub and other git hosts with the person's own SSH key, on a phone too | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-8](#gith-8), [GITH-9](#gith-9), [GITH-10](#gith-10), [GITH-17](#gith-17) |
 | CO-192 | `ur`'s releases on the sidecar repository, signed by the keys that sign the apps' releases | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-13](#upd-13) |
 | CO-193 | Go's compiler in every app, and a runtime for what it builds | [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-13](#wasm-13) |
@@ -3276,6 +3318,8 @@ itself (10.1).
 | Many agents at once | [MANY-3](#many-3), [MANY-4](#many-4), [MANY-7](#many-7), [MANY-10](#many-10), [MANY-14](#many-14) |
 | Long threads | [LONG-1](#long-1), [LONG-3](#long-3), [LONG-4](#long-4) |
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
+| Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
+| A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
 | Git on outside hosts | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-9](#gith-9), [GITH-17](#gith-17), [GITH-18](#gith-18) |
 | Go apps | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-4](#wasm-4), [WASM-6](#wasm-6), [WASM-8](#wasm-8), [WASM-14](#wasm-14) |
 
@@ -3337,6 +3381,8 @@ and fewer once the first runs measure real times.
 - JJ-1 to JJ-12, MANY-1 to MANY-12, MANY-14 and LONG-1 to LONG-4 gate the third pass alone.
 - SKO-1, SKO-4 and SKO-5 gate the skills' opening check alone. It runs before launch, but its rates hold no release
   (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 212.
+- TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
+- OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
 - WASM-1 to WASM-14 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. None of them is written yet (2026-12-24).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
@@ -23071,6 +23117,374 @@ model that caches by itself.
 **It holds when** — A mark in each request shows where its words go. What whoever rewrites a description is given holds the rewriting half and nothing of the judging half. Nor does the judging report, or anything the check prints, also when a judging file is broken.
 
 *In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestSko5WriterSeesOneHalf`.
+
+#### TUNE. Tuning in the app
+
+*From DESIGN-COMPUTE.md §55. They run on scripted models and fakes: no model is called and nothing is paid for. The functions named are this repository's own Go tests, in `bench`, `tuning`, `cli` and package `sidecar`.*
+
+<a id="tune-1"></a>
+
+##### TUNE-1. Valid tasks
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.2*
+
+**It holds when** — For each of the 48, doing nothing fails, its *after* files pass, its wrong answer fails, and it names its canary, date and licence.
+
+*In* `TestTuningTasks`, `TestTaskCheck`, `TestReadRefuses`.
+
+<a id="tune-2"></a>
+
+##### TUNE-2. Same bytes
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.2*
+
+**It holds when** — A program with the embedded set is built twice in two folders and comes out the same. The set's hash is the same from the embedded files and from the folder.
+
+*In* `TestTwoBuildsAreTheSame`.
+
+<a id="tune-3"></a>
+
+##### TUNE-3. Only the tuning set
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.2*
+
+**It holds when** — The embedded files hold nothing from `bench/check` or `bench/openings`, and the reader refuses a task marked for them.
+
+*In* `TestOnlyTheTuningSetShips`.
+
+<a id="tune-4"></a>
+
+##### TUNE-4. The run is alone
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.3*
+
+**It holds when** — A scripted model asks for every tool the product has, for `../`, for an absolute path and through a link. It gets six tools and one folder. The person's session list, record, vault, memory and connections are unchanged.
+
+*In* `TestHarnessTrialIsAlone`.
+
+<a id="tune-5"></a>
+
+##### TUNE-5. One model, no other
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.3*
+
+**It holds when** — Every request of a tuning names the model on trial. With that model failing, no other is asked.
+
+*In* `TestHarnessTrialAsksNoOtherModel`.
+
+<a id="tune-6"></a>
+
+##### TUNE-6. Nothing past the limit
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.5*
+
+**It holds when** — With calls that cost their worst case, four at once, the total never passes the limit.
+
+*In* `TestTuningKeepsToItsLimit`, `TestHarnessTrialStopsAtTheLimit`.
+
+<a id="tune-7"></a>
+
+##### TUNE-7. Never paid twice
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.5*
+
+**It holds when** — Stopped after each possible run and gone on with, a tuning makes each paid run once. A crash loses the runs under way and no other.
+
+*In* `TestTuningKeepsToItsLimit`, `TestTuningStopsAndGoesOn`.
+
+<a id="tune-8"></a>
+
+##### TUNE-8. A plan's limit
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.5*
+
+**It holds when** — A plan limit in the middle pauses with its time, asks no priced model, and goes on by itself after it.
+
+*In* `TestTuningPauses`, `TestTuningWaitsForItsPlan`, `TestTuningWaitsForThePersonsReturn`.
+
+<a id="tune-9"></a>
+
+##### TUNE-9. One rule
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.4*
+
+**It holds when** — The bench and the tuner give the same verdict and interval for the same runs, from one function.
+
+*In* `sidecartest/conformance/harnessbench`, whose comparison and the tuner's are one function, in `bench/paired`.
+
+<a id="tune-10"></a>
+
+##### TUNE-10. Three verdicts
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.4*
+
+**It holds when** — Scripted models that are cheaper, equal, and cheaper but worse end as *better*, *no better* or *can't tell yet*, and *no better*. One that is cheaper and solves fewer careful tasks is never *better*. Every verdict names the careful tasks solved on both sides.
+
+*In* `TestTuningFindsWhatIsBetter`, `TestTuningStopsWhereNothingWins`, `TestTuningStaysCareful`.
+
+<a id="tune-11"></a>
+
+##### TUNE-11. Chosen apart from judged
+
+*P1 · third pass, on M13a · package tests · from CO-189; §55.2*
+
+**It holds when** — No task that helped to choose appears in the verdict's runs.
+
+*In* `TestTuningFindsWhatIsBetter`.
+
+<a id="tune-12"></a>
+
+##### TUNE-12. The personal layer
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.6*
+
+**It holds when** — A row changes a new run's effort and switches and nothing else. A row with a pinned, limit or unknown field is ignored whole, and the run uses the release's. Of the switches, a tuning tries only those that do something for the model.
+
+*In* `TestHarnessTunedLiesOverTheRelease`, `TestHarnessTunedRefusesWhatNoTuningMeasured`, `TestHarnessTunedGroups`.
+
+<a id="tune-13"></a>
+
+##### TUNE-13. Whose devices
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.6*
+
+**It holds when** — The row holds on the person's second device, and not for another member, a tagged sidecar or a program's other user. A row that a removed device wrote or changed last doesn't count, and is shown as such (owner decision 1135).
+
+*In* `TestHarnessTunedOfARemovedDevice`.
+
+<a id="tune-14"></a>
+
+##### TUNE-14. Out of date
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.6*
+
+**It holds when** — Another pin, another signed row or a raised field number each bring the release's settings back, said once. An unrelated release doesn't.
+
+*In* `TestHarnessTunedOutOfDate`.
+
+<a id="tune-15"></a>
+
+##### TUNE-15. What is sent
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.7*
+
+**It holds when** — With canaries in the person's, device's, network's and key's names, in a key's label and address, in the model's answers and in error texts, none is in the file. A model's name that isn't in our list is in it only after the person agreed. What is sent is what was shown. An agent can't send it.
+
+*In* `TestClaim`, `TestClaimOfAKey`, `TestHarnessListedModel`, `TestServiceSendsWhatWasShown`, `TestServiceTakesOnlyAPersonsActs`, `TestServiceKeepsTheOwnNameFromAnAgent`, `TestAnAgentsShellTunesNothing`.
+
+<a id="tune-16"></a>
+
+##### TUNE-16. The commands
+
+*P1 · third pass, on M13a · package tests · from CO-189; §55.10*
+
+**It holds when** — A whole tuning runs in a terminal from the estimate to the sent file, each step's `--json` matching its type.
+
+*In* `TestUrTune`, `TestServiceSendsWhatWasShown`.
+
+<a id="tune-17"></a>
+
+##### TUNE-17. The file is checked
+
+*P0 · third pass, on M13a · package tests · from CO-189; §55.8*
+
+**It holds when** — A changed verdict, a changed run or an unknown task set is refused by `tuning.CheckClaim`.
+
+*In* `TestClaim`.
+
+<a id="tune-18"></a>
+
+##### TUNE-18. A claim that fits only the public tasks
+
+*P1 · third pass, on M13a · package tests · from CO-189; §55.8*
+
+**It holds when** — Scripted: it gains on `bench/tuning` and `bench/check` and not on new tasks, and is refused. One that loses only on `planted`, or only on `unknown`, isn't held. One that can't be told on 48 tasks gets new tasks before rounds.
+
+*In* `TestRepeat`.
+
+#### OWN. A person's own provider keys
+
+*From DESIGN-COMPUTE.md §56. They run on fake servers that speak each provider's documented form: no provider is called and no real key is used. The functions named are this repository's own Go tests, in `cli` and package `sidecar`.*
+
+<a id="own-1"></a>
+
+##### OWN-1. Only a person
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.4*
+
+**It holds when** — A key is refused from an argument, a pipe, an MCP call, a tool, a gateway caller, a program, an unconfirmed daemon call, and a terminal that an agent program holds. It is taken from the person's own terminal and from the app's field.
+
+*In* `TestUrProviderKeyAddRefused`, `TestProviderKeyMethodsAreThePersons`, `TestProviderKeyMethodsRuled`.
+
+<a id="own-2"></a>
+
+##### OWN-2. Seen by nobody
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.4*
+
+**It holds when** — A canary key is in no log, record, error, listing, support bundle, tool result, child process environment or server-side capture, after a connect, a call, a refusal, a panic and a removal. A provider's error that repeats it, whole or shortened, leaves nothing of it in any of them.
+
+*In* `TestProviderKeyErrorTextHoldsNoKey`, `TestProviderKeyInferErrorHoldsNoKey`, `TestProviderKeyStreamErrorHidesTheKey`, `TestProviderKeyMethodsKeepNoKey`, `TestProviderKeyHiddenFromAgents`.
+
+<a id="own-3"></a>
+
+##### OWN-3. One key, all devices
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.4*
+
+**It holds when** — Connected on one device it works on the person's second, never on another member's, a tagged sidecar or an enclave without its switch, even where one of these asks for a copy.
+
+*In* `TestProviderKeyOpensOnOwnDevicesOnly`, `TestProviderKeyLeavesADeviceThatIsAnEnclave`, `TestProviderKeyConnected`.
+
+<a id="own-4"></a>
+
+##### OWN-4. Removed everywhere
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.4*
+
+**It holds when** — After one press no device calls with it, no sealed copy is left, and the page to end it is shown.
+
+*In* `TestProviderKeyRemoved`, `TestProviderKeyRefusedEverywhere`.
+
+<a id="own-5"></a>
+
+##### OWN-5. The address rule
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.3*
+
+**It holds when** — Every row of 56.3's table is refused in every spelling tried, the hidden ones of IPv4 inside IPv6 among them. A name that answers a private address, or one public and one private, is never dialed. A name that turns private between two calls stops at the second.
+
+*In* `TestProviderKeyAddressRefused`, `TestProviderKeyAddressMustBePublic`, `TestProviderKeyAddressSpelling`, `TestProviderKeyConnectToAPrivateAddress`, `TestProviderKeyNameThatTurnsPrivate`.
+
+<a id="own-6"></a>
+
+##### OWN-6. The key goes to one place
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.3*
+
+**It holds when** — A redirect to another host gets no request. No other provider's fake ever sees the key.
+
+*In* `TestProviderKeyFollowsNoRedirect`, `TestProviderKeyCheckAsksEachProvider`.
+
+<a id="own-7"></a>
+
+##### OWN-7. The three forms
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.8*
+
+**It holds when** — Text, tools, several calls at once, reasoning sent back, an error in mid-stream, a cut stream and a missing usage each end as they should, on fakes that speak each provider's documented form.
+
+*In* `TestProviderKeyFormMessages`, `TestProviderKeyFormResponses`, `TestProviderKeyFormChat`, `TestProviderKeyStreamMessages`, `TestProviderKeyStreamResponses`, `TestProviderKeyStreamGemini`, `TestProviderKeyStreamOpenRouter`, `TestProviderKeyReasoningGoesBack`.
+
+<a id="own-8"></a>
+
+##### OWN-8. Never by itself
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.5*
+
+**It holds when** — With a key connected, no default, recommendation, alternate, hedge, failure choice or child agent reaches it without the person's pick.
+
+*In* `TestProviderKeyNoAlternates`, `TestProviderKeyNeverForItsPrice`, `TestProviderKeyChildren`, `TestProviderKeyDefaultModels`.
+
+<a id="own-9"></a>
+
+##### OWN-9. No silent move
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.7*
+
+**It holds when** — At a limit, an empty account and a wrong key, nothing else is called and nothing is charged until the person answers.
+
+*In* `TestProviderKeyStopAsks`.
+
+<a id="own-10"></a>
+
+##### OWN-10. The limit
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.6*
+
+**It holds when** — Calls stop before they pass it, across a restart, with parallel calls, and with a call that ends without counts. Two devices pass it by no more than what they had not shared.
+
+*In* `TestProviderKeyMeterHoldsTheLimit`, `TestProviderKeyMeterThroughARestart`, `TestProviderKeyStreamWithoutCounts`, `TestProviderKeySpendingAcrossDevices`.
+
+<a id="own-11"></a>
+
+##### OWN-11. Unknown isn't zero
+
+*P1 · third pass, on M13a · package tests · from CO-190; §56.6*
+
+**It holds when** — An unknown price is shown as unknown, refused under a limit, and never added up as 0.
+
+*In* `TestProviderKeyCost`, `TestProviderKeyPriceEntered`, `TestProviderKeyRowsLimited`.
+
+<a id="own-12"></a>
+
+##### OWN-12. The rules hold
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.9*
+
+**It holds when** — TEE only, a floor of AP, a provider list without the slug, a rule on exits, and a `limited_use` mark each refuse before anything is sent.
+
+*In* `TestProviderKeyCallRefused`, `TestProviderKeyCallMarksAndGateway`, `TestProviderKeyExitChosen`.
+
+<a id="own-13"></a>
+
+##### OWN-13. The disclosure
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.9*
+
+**It holds when** — Nothing is sent before the person's own acknowledgment of the current version. A network's doesn't count. A policy may raise the version and turn a provider off, and can't lower one or add a host.
+
+*In* `TestProviderKeyDisclosureAcknowledged`, `TestProviderKeyDisclosureBesideAPolicy`, `TestProviderKeyNotSentBeforeAYes`, `TestProviderKeyCallWaitsForDisclosure`.
+
+<a id="own-14"></a>
+
+##### OWN-14. Unattended
+
+*P1 · third pass, on M13a · package tests · from CO-190; §56.10*
+
+**It holds when** — A schedule runs on a key only where the person picked it, with a limit and a known price.
+
+*In* `TestProviderKeyCallUnattended`, `TestProviderKeyScheduleCheck`, `TestProviderKeyProgramNeedsThePick`.
+
+<a id="own-15"></a>
+
+##### OWN-15. Nothing of ours is asked
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.8*
+
+**It holds when** — A whole run on a key makes no broker call, no hold and no charge, and works with no compute policy.
+
+*In* `TestProviderKeyCall`.
+
+<a id="own-16"></a>
+
+##### OWN-16. A removed device
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.4*
+
+**It holds when** — A key or address typed on a device that was removed since is never used, nor one it put into the record. Its limit, models and prices count at their strictest until the person answers, and the answer must be to what was shown.
+
+*In* `TestProviderKeyOfARemovedDeviceNeverCounts`, `TestProviderKeyChoicesOfARemovedDeviceCountAtTheirStrictest`, `TestProviderKeyThatARemovedDeviceHad`.
+
+<a id="own-17"></a>
+
+##### OWN-17. A policy only takes away
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.2*
+
+**It holds when** — A provider that a verified policy turned off stays off with no policy to be had, with an expired one, and after a restart. With no policy ever seen, keys work.
+
+*In* `TestProviderKeyPolicyStaysAway`, `TestProviderKeyPolicyLine`.
+
+<a id="own-18"></a>
+
+##### OWN-18. Certificates
+
+*P0 · third pass, on M13a · package tests · from CO-190; §56.3*
+
+**It holds when** — A certificate for another name, or from an authority the platform doesn't ship, ends the connection before the key is sent. Where the platform can't tell, the disclosure says so.
+
+*In* `TestProviderKeyNeedsTheProvidersCertificate`, `TestProviderKeyDisclosureTexts`.
 
 #### GITH. Git on outside hosts, with the person's own SSH key
 

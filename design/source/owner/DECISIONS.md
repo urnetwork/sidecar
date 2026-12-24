@@ -5894,6 +5894,7 @@ From 2026-11-25 to 2026-11-27 the owner designed the apps' and ur.io's UI with a
 922. **The store's Team subscription is three seats, Team's first three seats costing one seat's price: $10 a month or $80 a year, three seats included (UI-16, 2026-11-26).**
     - Statement: "The app store team sub should be a 3 seat team sub. Teams pricing is the first 3 seats are charged at the cost of 1 seat. So the price of the intial sub is still $10/month or $80/year, but 3 seats are included."
     - Answer: §20.4's Team price and §20.9's subscriptions: a Team subscription covers the first three seats for $10 a month or $80 a year, on Stripe through ur.io or as the three-seat subscription the App Store and Google Play sell, and each further seat costs $10 a month or $80 a year, as owner decision 911's plans answer priced a seat, bought on the web through Stripe; one price in every region (owner decision 930), each seat on GitHub's model (owner decision 929). Decided ahead of its code: Team's checkout as built prices a base and graduated seats over five included ones.
+    - Built since, and not live yet (2026-12-24).
     - Cost: a three-seat team's first year earns $80 where owner decision 27's base earned $1,200; a Team in each store's catalog beside Pro.
     - Not taken: two seats charged as one (owner decision 921); owner decision 911's first answers, a one-seat minimum and a single-seat store subscription; owner decision 27's $100 a month for five billable seats, then $20 a seat.
     - Raised by the owner (UI-16), revising UI-15. It supersedes owner decision 921 and owner decision 27's Team price.
@@ -5943,6 +5944,7 @@ From 2026-11-25 to 2026-11-27 the owner designed the apps' and ur.io's UI with a
 929. **Team seats follow GitHub's model: when someone joins and every paid seat is taken, the join waits until an admin approves one more seat, paid up front for the rest of the billing period; a seat stays paid until an admin removes it, which lowers the bill from the next renewal with no refund (the owner, 2026-11-26).**
     - Statement: Asked how Team seats are billed, since DESIGN-UI.md sold three seats in advance while this design billed members active in the last 30 days afterwards, the owner answered first "Bill active members afterwards", then, mid-answer: "Wait ask billing again. When a new seat is added, it has to be paid up front. The admin has to approve the new charge." Asked again with that rule, the owner added: "This is the github or slack model. I want to adopt it." Asked between the two: "GitHub: seat stays until removed (Recommended)".
     - Answer: §20.5's seats and §20.9's billing. The subscription includes the first three seats. When someone joins and every paid seat is taken, the join waits until a member whose role holds billing approves one more seat, charged at once for the rest of the billing period; the seat stays paid until such a member removes it, which lowers the bill from the next renewal with no refund. Members whose every role is Auditor or Billing admin take no seat, nor do agents and tagged clients. A team the stores bill buys its further seats on the web through Stripe. It replaces billing by the members active in the last 30 days (owner decision 515), and seats leave Stripe's meters. Decided ahead of its code.
+    - Built since, and not live yet (2026-12-24).
     - Cost: a seat purchase, its approval and a join that waits on it; a prorated charge at each added seat; a removed seat paid to the period's end.
     - Not taken: the first answer, billing active members afterwards, which owner decision 515 had built on; Slack's model, which credits a removed seat.
     - Raised by the outbound plan's question on the seat-billing conflict (mmm/outbound/PLAN.md section 7). It supersedes owner decision 515 and amends owner decision 92: seats are paid up front, while overage stays post-paid.
@@ -7340,26 +7342,61 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Built in the core on 2026-12-23, as the device's own check: other devices don't check the signer's role yet (§8.8).
     - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
 
+1129. **Does an agent's search for other agents pass on document ids, as its search of the person's own data does?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes. `search_agents` has the same proof as `search` (DESIGN-COMPUTE.md's QD-2160): this device's own index proves the 32 hex digits of a hit's `doc.key`, and nothing else is let through by it.
+    - Reason: such an id is random, and about four in five read as a secret. So most answers were refused.
+    - Built; no released app has it (2026-12-24).
+
+1130. **May an app take the pass where the computer's key store can't be opened?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Yes, on the page that says it is locked, and only where the key store was tried and couldn't open and a pass is set. `ur unlock` tries the key store first and asks for a pass only then (§5.9).
+    - The core and `ur` are built; no released app has it (2026-12-24).
+
 1131. **May somebody end the access of an application they approved?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes. A person sees the applications they approved and can end each one. In a team, Owners and Admins see and can end every member's.
     - Removing a member ends the applications they approved, and so does a role that may no longer approve any.
     - Built in the server, not joined yet (2026-12-24). No app or page shows the list yet.
 
+1132. **How is a document id proved that no signed index carries?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: By this device making the id again. A record entry's or a run card's id is a keyed hash of its place and its name, and this device holds the key (§11.14's doc_key). It compares all 16 bytes (DESIGN-COMPUTE.md's QD-2160). Whoever writes an entry can't choose them.
+    - Built; no released app has it (2026-12-24).
+
+1133. **When does `ur` say that its key is lost?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Only when the store that holds the key was reached, was open and has no such entry. In every other case it is locked. `ur` notes beside its key file which store that is, and nothing else (§5.9).
+    - Reason: on Linux, `ur` started without the desktop's session looked in its key file, found nothing, and offered a new device in place of the one the person still had.
+    - Cost: where one account uses two desktops with a keyring each, the key reads as lost in the second. A computer whose key is in neither store stays locked, and only a pass opens it.
+    - Built; no released app has it (2026-12-24).
+
+1134. **Who opens the desktop's own keyring dialog?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Only the person, by a press in the app or by `ur unlock` in a terminal. No start, timer, agent or request of its own does. `ur` never sees the keyring's password (§5.9).
+    - The core and `ur` are built; no released app has it (2026-12-24).
+
+1135. **What counts of the settings that a removed device wrote?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: The setting counts at the strictest of these, until the person answers: the default, the newest version that still counts, and every version passed over that could be read. Where the reading stopped at its limit, the first use asks, and a run that nobody attends waits in Needs you. The person's answer ends the question.
+    - Reason: a removed device's versions stop counting (QD-1392). Without this, a limit that it had set would fall back to the default, and whoever holds a lost phone could write a looser one.
+    - What a removed device wrote of a person's own provider key or of a tuning's settings follows its own rule (DESIGN-COMPUTE.md §56.4, §55.6).
+    - The rule for settings is written and not joined yet. Those of §55 and §56 are in the core (2026-12-24).
+
 1136. **May people connect their own provider API keys?**
     - Statement: asked whether people may connect their own provider API key, for example Anthropic's, OpenAI's or that of a provider of open models, for tuning runs only, the owner chose “Yes, for agents too” (2026-12-23). Asked the same day whether other agent programs, such as Claude Code or Codex, may use such a key through the gateway, they chose “Yes, off at first”.
     - Answer: Yes. Tuning runs may use such a key, and so may the person's own agents. Another agent program may use it through the gateway once the person turns that on, with one switch for each program and computer. That the key must have a monthly limit for it is the design's rule, not the owner's words.
     - It changes Q-GW-4 (DESIGN-COMPUTE.md §8.12), which kept a person's own API keys out,. A Google AI plan still never goes through the gateway: this answer is about API keys.
     - Cost: a run on such a key doesn't go through the compute balance, so URnetwork earns nothing on it.
-    - Not built (2026-12-23). Its design is entry 5 of DESIGN-THIRD-PASS.md (CO-190), to become DESIGN-COMPUTE.md §56. Limits, Teams, enclaves and which other providers count are that entry's proposals, not the owner's words.
+    - In the core and in `ur provider-key`, in no released app (2026-12-24). Its design is DESIGN-COMPUTE.md §56 (CO-190). Limits, Teams, enclaves and which other providers count are that section's proposals, not the owner's words.
 
 1137. **Where do the bench's tasks live?**
     - Statement: the owner first chose “New private GitHub repo”, then asked “won't the bench need to be bundled into the sdk tho to run on user devices?” and decided: “if so the repo needs to be public. I prefer we just keep them at sidecar/bench” (2026-12-23). The same day: “if they are bundled into the app they have to be public since the app requires reprodicible open source”.
     - Answer: In this repository under `bench/`, in the open: every task that measures a model, a setting or a skill, with its fixtures, keys and checkers. The held-out tasks and the requests of the skills' opening check are among them. There is no private repository for them.
     - It changes: DESIGN-COMPUTE.md §18.1, which kept them private so that no model trains on them, with §31.4, §31.14.1, §31.15, §40.6 and §40.12; and DESIGN-THIRD-PASS.md's 54.4.
     - What stays: nothing is tuned on the held-out tasks, in `bench/check/`. Whoever rewrites a skill's description doesn't read `bench/openings/judge/`, a model included.
-    - Cost: tasks in the open can be trained on, so a good result on them alone proves little. A report names its tasks' version and date. A tuned setting is also tried on tasks written after it was made, and those then join `bench/check/`. How many comes from a simulation on made-up runs, not from the owner: 12 new tasks at first, one of each kind, together with the 36 of `bench/check/`, in 3 rounds. If that can't tell, 24 more at a time, up to 84 new ones (DESIGN-THIRD-PASS.md 55.8).
-    - In the repository so far (2026-12-23): the opening requests. The tasks to tune on and the held-out ones are still to be written.
+    - Cost: tasks in the open can be trained on, so a good result on them alone proves little. A report names its tasks' version and date. A tuned setting is also tried on tasks written after it was made, and those then join `bench/check/`. How many comes from a simulation on made-up runs, not from the owner: 12 new tasks at first, one of each kind, together with the 36 of `bench/check/`, in 3 rounds. If that can't tell, 24 more at a time, up to 84 new ones (DESIGN-COMPUTE.md §55.8).
+    - In the repository so far (2026-12-24): the opening requests and the 48 tasks to tune on. The held-out ones are still to be written.
 
 1138. **Does the web app send a person on a computer to the desktop app?**
     - Statement: “when on mac, the user can still use the web app. the app should suggest to install the desktop app, but allow the user to use the web app if they don't want the desktop. there should be a "remember my choice" to stop asking about using the desktop app and accep tthe previous choice” (2026-12-23). Asked whether Windows and Linux do the same, the owner chose “Yes, all three”.
@@ -7391,7 +7428,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It carries out R-HARN-13 and amends QD-2094. DESIGN-COMPUTE.md §7.10 holds the rules.
     - Reason: today a session ends 30 to 90 seconds after the network goes, and none starts without it. One left open on a laptop can't be continued on the phone.
     - Cost: a network that lets nothing through looks the same as no network. So a revoked device whose connection is blocked can go on with a model on the device, with nothing going outward by itself.
-    - Not built (2026-12-23).
+    - Built in the core in part (2026-12-24). An act approved without a network still waits, a new agent still needs the network to start, and an idle session isn't given up yet.
     - Raised by the build (the tp-session track), 2026-12-23.
 
 1143. **What does ur.io's privacy page say about the Services form?**
@@ -7774,21 +7811,22 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1203. **What happens to hosted storage after a Team's or a compute plan's credits run out, while the network can't move it home?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: It isn't deleted 30 days after the credits ran out for as long as the network has no way to move its storage home. It turns read-only, as Q-TIER-22 has it, and URnetwork carries the cost until the move exists.
-    - It extends 1188 to these networks. Once the move exists, the 30 days of DESIGN-COMPUTE.md §48.11 hold as the owner decided them.
-    - Not built yet (2026-12-24).
+    - It extends 1188 to these networks. Once the move exists, each network has the 30 days of DESIGN-COMPUTE.md §48.11 from that day, or from its suspension if that is later, with every warning.
+    - Built, not joined yet (2026-12-24). The privacy page's words for it are 1236.
 
 1204. **May a person sign out of a device that can't leave the network?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: Yes. Where the device can't leave the network, the apps still offer “Sign out and leave it here”. That is so when it is offline, when others use its storage, while that storage is being moved, when its keys are gone or locked, and when it was removed.
     - Its keys and its storage stay on the device, and the next sign-in there finds them.
     - It widens 1187, by which such a sign-out was refused.
-    - Not built yet (2026-12-24).
+    - The device stays one of the person's devices then, and nothing on it is deleted. DESIGN-UI.md's D-UI-151 has the words.
+    - Written for Android and its sdk, not tested and not joined yet (2026-12-24). `ur logout` has no such choice.
 
 1205. **Does buying a Team in a store end the person's compute plan?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: No. The Team gets a subscription group of its own in the App Store and on Google Play, “URnetwork Team”, so buying it never ends a compute plan.
     - Cost: somebody who has UR Pro from a store pays for both until they end Pro. The app says so before the purchase.
-    - Not built yet (2026-12-24).
+    - The products' names and what the purchase does are built (2026-12-24). No store has the products yet.
 
 1206. **How does ur.io's page program stay under its size limit?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -7798,8 +7836,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1207. **Where can a tuning run?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
-    - Answer: On a computer, as the entry had it (DESIGN-THIRD-PASS.md's entry 4, 55.9), and also on a phone, as long as its app is open. ur.io shows the settings in use and runs none.
-    - Not built yet (2026-12-24).
+    - Answer: On a computer, as the entry on tuning had it, and also on a phone, as long as its app is open. ur.io shows the settings in use, takes them back, and runs none. DESIGN-COMPUTE.md §55.9 has it.
+    - In the core, in no released app (2026-12-24).
 
 1208. **How does a person start a new Go app?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -7819,7 +7857,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1211. **Is Cathedral in this release?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
-    - Answer: This release's server build has Cathedral switched on. It serves nothing until its gate is recorded, its key is in the config and the signed compute policy names it.
+    - Answer: This release's server build has Cathedral switched on. It serves nothing until its key is in the vault and the signed compute policy names it. Those are steps of setting it up. They are no provider gate, since the owner has said that enclaves are not gated (DESIGN-COMPUTE.md's CO-143).
 
 1212. **What else does the computer's own unlock approve?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -7852,14 +7890,15 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: The owner signs up to 35 daily tickets at one sitting on the release Mac, where 14 were planned. A daily job on that Mac publishes one a day.
     - It replaces the 14 days of DESIGN-COMPUTE.md §5.4 and the separate host for unreleased tickets of CO-42.
     - What the owner was told: the Mac has to be on at least every other day. If the tickets run out, or the Mac is off for more than two days, remote models and cloud computers stop for everybody. Somebody who holds back the removal of a provider could keep it in use for up to 35 days.
-    - Built but for the 35 days, which the code still holds at 14 (2026-12-24). No ticket is signed yet.
+    - Built but for the 35 days, which are being built with 1217's part; until they join, the code holds 14 (2026-12-24). No ticket is signed yet.
 
 1217. **May the builder sign too?**
     - Statement: asked when the signatures that the build makes itself should move into factury/release, the owner said (2026-12-24): “the builder can also sign. the builder can sign the model provider list too. i should have said me or the builder”.
     - Answer: A release signing is made by the owner, with factury/release, or by the builder, the machine that runs the full build with its keys. So the signatures of the apps, and `ur`'s for Apple and Windows, stay in the build, and nothing moves.
     - The builder may sign the compute policy and its daily tickets too, so they needn't wait for the owner. The owner's monthly sitting stays possible (1216).
     - It changes 1200 and 1216. The reading is the lead's, and the owner was told it.
-    - The builder's signing of the policy isn't built yet (2026-12-24).
+    - How the builder does it: one ticket each night, for 72 hours, and none ahead; and the policy again, unchanged, when 30 days or less are left. A change to the policy needs the owner. DESIGN-COMPUTE.md §5.4 has the whole of it.
+    - The builder's signing of the policy is being built (2026-12-24).
 
 1218. **Do the App Store's Mac app, the Flatpak and the AppImage work alone?**
     - Statement: told that these three can't run `ur` because their sandbox forbids it, and that alone they have no Burner, Bot or Storage, the owner chose “Build the service in now” (2026-12-24).
@@ -7882,7 +7921,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1221. **Do the forms of the page Git and sign-ins stand?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: Yes. The eight forms, D-UI-115 to D-UI-122 of DESIGN-UI.md, stand as they were proposed. The owner can change each by itself.
-    - Not built yet (2026-12-24).
+    - Written for Android, where the pages compile. None of their tests has run, and no released app has them (2026-12-24).
 
 1222. **Does the page on `ur` say “36×”?**
     - Statement: told that the number is calculated and that nobody has measured it, the owner chose “Show it as projected” (2026-12-24).
@@ -7917,12 +7956,15 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Every desktop app runs the sidecar inside itself and starts no `ur`: Windows, the Linux app as deb, rpm, Arch package, AppImage and Flatpak, and both Mac apps.
     - What the owner was told: mail and the Bot run only while the app runs. “Keep running in the background” keeps the app itself running, in the tray or the menu bar. `ur` stays a separate download. The release waits for this rebuild.
     - It amends 493 and 1098, §18.4 and DESIGN-UI.md's D-UI-50, and settles how 1218 is done.
-    - Open: what happens where the person's own `ur` runs on the same computer, and whether the engine for local models stays a program of its own on desktops (DESIGN-COMPUTE.md §6.5).
+    - What happens where the person's own `ur` runs on the same computer is 1228. 1251 settles whether the engine for local models stays a program of its own.
     - Not built yet (2026-12-24).
 
 1228. **How do a desktop app and the person's own `ur` share one computer?**
-    - Statement: 1227 left it open. The lead has a proposal for Windows and Linux, which is being checked in the code.
-    - Answer: Not settled yet (2026-12-24). For the Mac see 1231.
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: On Windows, and on Linux as a package or an AppImage, one computer is one device. The app holds the same lock and serves the same control socket as `ur daemon`, so an installed `ur` talks to the app while the app runs.
+    - Where the person's own `ur` daemon already runs and is of the app's release, the app attaches to it and starts nothing. One of another release is refused, in words that say what to update.
+    - The Flatpak and both Mac apps are devices of their own, with their own folders and keys (1231).
+    - Settled by reading the code. It hasn't been run, and it isn't built yet (2026-12-24).
 
 1229. **Is there a second switch to keep the sidecar running in the background?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -7940,7 +7982,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1231. **Do the Mac apps keep their sandbox?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: Yes, both the App Store's and the one that ur.io gives out, as today. The sandbox keeps the app out of `ur`'s files, so a `ur` that the person installed on the same Mac is a device of its own.
-    - The Bot in a Mac app reaches the app's own folder and the folders the person picks. A program that it starts there, such as `git` or a shell, doesn't reach the picked folders, by Apple's rules.
+    - The sandbox takes nothing from the Bot. On no device does it work in the person's own repositories or folders: each run has a folder of its own inside the app.
+    - What a Mac app lacks beside `ur`: Claude Code and Codex can't hand their sessions to it, and the person's own git and jj can't use it. For those they install `ur`.
     - Not built yet (2026-12-24).
 
 1232. **How does `ur` learn which phone waits to be let in?**
@@ -7953,4 +7996,269 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: While the service isn't installed, the Linux app shows a banner that says so, and tapping it opens the install wizard. An act that needs the service brings the banner to the front as a dialog, from which the person installs it.
     - It changes how 1230 says why.
     - The lead's reading: without the service nothing asks for a password. The administrator's password is asked once, in the wizard, after the person presses Install. Every other password prompt follows directly on the person's own press, never on an agent's request or on a page that opens.
+    - DESIGN-UI.md's D-UI-152 says how. Written, not built and not tested yet (2026-12-24).
+
+1234. **May four finished changes go to the main branch of the Android app?**
+    - Statement: the owner chose “Yes, push to main (Recommended)” (2026-12-24). It was for that one push alone.
+    - Answer: They went to the main branch of urnetwork/android that day. No released app has them yet, so no page and no release note calls them out before one does.
+
+1235. **Does the web search's provider need a written agreement before the signed list may name it?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No. DESIGN-COMPUTE.md's CO-27 says that Parallel needs no enterprise agreement, so `parallel` joins the names that a production compute policy may carry. A name there opens nothing by itself.
     - Not built yet (2026-12-24).
+
+1236. **May the privacy page's sentence on storage that a balance can't pay for change?**
+    - Statement: shown the approved sentence and a new one, since the old one would tell people that we delete storage which we now keep, the owner chose “Yes, use the new one (Recommended)” (2026-12-24). They were told that URnetwork pays for storage that people can't move.
+    - Answer: “If your compute balance can no longer pay for the storage, it becomes read-only. We keep it for as long as our apps offer no way to move it to your own devices. Once they do, we delete it no sooner than 30 days after that, or 30 days after it became read-only if that is later, and only once we have warned you by email.”
+    - It takes the place of one sentence of 1198's text and follows 1203. It goes live only once the running servers do this.
+
+1237. **May the change to the raw log export go to the main branch of urnetwork/sdk?**
+    - Statement: the owner chose “Yes, push to main (Recommended)” (2026-12-24). It was for that one push alone.
+    - Answer: It went there that day. No released app has it yet, so no page and no release note calls it out before one does.
+
+1238. **Do the Mac apps start scheduled programs too?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Yes, both of them, while the app runs. The parts that the Mac build left out go in.
+    - Written and not compiled yet (2026-12-24).
+
+1239. **Does ur.io’s /app get a script policy of its own?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Yes, the one that 794 asks for: no inline script and nobody else’s script on the pages that hold the key frame. Apple’s sign-in works there without Apple’s own script.
+    - Until it stands, the pages for members stay off.
+    - Not joined yet (2026-12-24).
+
+1240. **Can `ur` make a Team?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: No. Making a Team stays an act on the web page, since it is done once and can’t be undone. `ur` prints the link and goes on by itself once the Team exists. Everything else of a Team can be done from `ur`, with `ur admin team`.
+    - `ur admin team` is being written (2026-12-24).
+
+1241. **Do the default policies carry the new mail rules?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Only as an authorization feature, `mail_rules`, that a new network turns on at its start. The implicit document goes back to the bytes that every earlier build compiled. In a network made before, everything goes on as it was until an Owner or an Admin turns the feature on, once.
+    - Reason: every device compiles each base again and stops at one that it compiles otherwise.
+    - Refused: a changed implicit document, with the networks of earlier builds made anew.
+    - Price: one more bit in the format. Every server runs this release before an app that makes networks goes out.
+    - It settles how 1223’s and 1224’s rules reach a network. Written, not joined yet (2026-12-24).
+
+1242. **Does our checkout add tax to a Team’s price?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: No. The price stays as it is, as with UR Pro. The checkout for compute does add tax.
+    - If that changes, the checkout, the change of seats and one sentence in every app change together.
+    - As the code is today (2026-12-24).
+
+1243. **Are Chutes’ models sold in this release?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: The server’s part gets built for this release: switched on by its configuration, with the payment’s settings and signer and a check of the account and its costs. Its gate stays closed until one real call by the owner has confirmed the form.
+    - engy, SayGM and Partner P stay out until each has agreed in writing.
+    - Written, not joined yet (2026-12-24).
+
+1244. **Do repairs to the core go to the main branch ahead of the release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: Replaced by 1248 the same day.
+
+1245. **What becomes of the storage when a device on the free plan lost its keys and starts over?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Where another device of the person holds the storage, the new device joins it. Where the lost device was the only one, the new device starts a storage of its own beside the old one and never writes into the old one.
+    - The old storage stays until the person takes the start over back (1175) or deletes it by a confirmed act (1177). Taking it back shows both and merges nothing by itself.
+    - For now, taking it back is refused once the new device has stored anything, since that would be lost.
+    - Written, not joined yet (2026-12-24).
+
+1246. **Is a model call that may already have been paid repeated by itself?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Never: not at the same seller, at no other, and not with the person’s own key. The person presses Retry, and is told first that the call may have been paid. Calls that surely cost nothing are repeated as before, and so is a call on a subscription, which isn’t paid by the call. A summary that was lost counts as one that may have been paid.
+    - A run that nobody attends doesn’t end. It keeps its place and its work, gives its work slot back, and holds the question for 7 days: one day in an enclave, or a schedule’s pause limit if that ends sooner. Then it ends as stopped, with its work kept.
+    - It changes the rows Retry and Model failure of DESIGN-COMPUTE.md §7.4, and K-17.
+    - Written, not tested and not joined yet (2026-12-24).
+
+1247. **What does a device do with a word in the policy that it doesn’t know?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: It asks for an update, keeps the last policy that it could read, and still applies removals.
+    - So the Team’s switch for approvals by a computer’s unlock (1209) needs no authorization feature: no released version reads the policy.
+    - Not joined yet (2026-12-24).
+
+1248. **Does a repair to the core need a push of its own before the release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: No. No released version contains the sidecar core (checked 2026-12-24). Repairs come with the first release that does, and it waits for them.
+    - It replaces 1244.
+
+1249. **Which models does somebody have who has no computer and no provider account?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: The ones that run on the device. The list of these models is filled for this release, for phones and desktops, Gemma 4 first. The engine in the browser comes in a later version.
+    - Reason: otherwise that person would have had no model on any plan.
+    - Our api has to serve the files before the release, from config (1278). Chutes is charged by the token counts in its answer (1243).
+    - Not finished (2026-12-24).
+
+1250. **Does every way of signing out ask the same question?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Yes, in every app: also This device on the Sessions page, and switching networks. It asks when storage or unsaved work on the device would be deleted or left there. With nothing to lose there is no question.
+    - Written in the sdk, not compiled yet (2026-12-24).
+
+1251. **Do the desktop apps ship the engine for local models as a program of its own?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: On Windows x64 and Linux, yes: `ur-engine` stands beside the app. It is confined, holds no key, starts only while a person uses a local model that they downloaded, and ends with the app. Both Mac apps, like the phones, run the model with LiteRT-LM’s framework inside the app. Windows on arm64 has no engine.
+    - The services themselves stay inside the app (1226, 1227). The owner’s words there were “it should not launch a separate program”, about the services. They were told of this program, and that a no means no local models on Windows and Linux in this release.
+    - Not joined yet (2026-12-24).
+
+1252. **How do Go apps run under the installed `ur` on a Mac?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: In the interpreter, which is slower. `ur` doesn’t take the entitlement for unsigned executable memory. The one for JIT may come later, if wazero can work with it.
+    - The Mac apps use the system’s web engine, as the iPhone’s app does (read in the code, not run).
+    - Written, not joined yet (2026-12-24).
+
+1253. **Do the Linux and Windows apps carry the Go compiler and library?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: Yes, inside the app, so that nothing is downloaded at first use. ur.io downloads them at the first build, after asking.
+    - Not joined yet (2026-12-24).
+
+1254. **May the new mail proof find the DKIM lines by a keyed hash?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Yes, in place of an exact comparison. It takes about a sixth off the work for each message, and a cheater gains nothing. An honest message can be refused, with a chance of about one in a trillion for each header line. It is then proved again with a new key before anything is sent.
+    - Only once the exact form has passed everything end to end.
+    - Not built yet (2026-12-24).
+
+1255. **What does somebody see of storage that another person left on a device?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: That there is one, its size and since when, and no name. Only the person whose storage it is can delete it, after signing in on that device. This holds in every app.
+    - Not joined yet (2026-12-24).
+
+1256. **What happens after a scheduled run fails?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: It ends that time only, and the next one runs. The failed time is never tried again. The page shows the last failure, and the first of several in a row brings one notice. A reason that won’t go away by itself pauses the schedule.
+    - Not joined yet (2026-12-24).
+
+1257. **Who turns mail on again after it was turned off for the whole network?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Only an Owner or an Admin, by the same act that turned it off (1166). The first time stays as it is.
+    - Not joined yet (2026-12-24).
+
+1258. **How do the Windows and Linux apps run the Go compiler?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: As a wasm file inside the app, and start no compiler program. The installed `ur` keeps a native one beside it.
+    - If its measured speed is bad, the owner is asked before this changes.
+    - Not joined yet (2026-12-24).
+
+1259. **Whose word moves the keys when one storage’s log is merged into another?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: That of a device which the old log too allowed to form that repository’s group, or of the device itself where it runs the move.
+    - Nothing calls the merge until this is read and tested.
+    - Not built yet (2026-12-24).
+
+1260. **Does a desktop app ask before Quit while an agent works?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: No, on no desktop. Only the answer being written is lost. At the next start the session says that it stopped when the app closed, with Go on.
+    - One exception: while a cloud enclave is being made, the desktop apps ask first, because it can’t be finished afterwards and may go on costing money in the person’s cloud account. The Mac asks only from the moment the enclave has proved itself until it is let in. At the next start an unfinished enclave is shown, with Delete, on phones too.
+    - Not joined yet (2026-12-24).
+
+1261. **How long is hosted storage charged after the credits ran out?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: For the 30 days that its reserve pays, and no longer, also while it waits for its deletion. So no debt builds up that the next top-up would pay first.
+    - It adds to 1203. Written, not joined yet (2026-12-24).
+
+1262. **May another page reach into a window of ur.io/app?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: No. ur.io/app sends `Cross-Origin-Opener-Policy: same-origin-allow-popups`.
+    - It joins only once every sign-in, paying, the extension and links into /app were tried in a browser with it. Not joined yet (2026-12-24).
+
+1263. **What does a device do with keys that a statement brings over from another log?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Until merging two storages is built, it refuses every such statement that it didn’t make itself. Once the merge is wired, 1259 takes the place of this.
+    - Not joined yet (2026-12-24).
+
+1264. **What does an app say when the network needs a newer version?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Every app and `ur` show a line that stays, with the way to update. What still works stays usable.
+    - Reason: a version that goes out without the line can never say it later.
+    - It is a condition of the first release. Not joined yet (2026-12-24).
+
+1265. **Can the F-Droid build of the Android app build Go apps?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Not at first. It runs, shows and edits them, and says that it can’t build them, so that F-Droid’s build still matches ours byte for byte. The APK on our own release page is the same build. The compiler may come later as a checked download.
+    - The description and the release notes say so. They also say that Google Play’s version can’t take its place without removing the app, since it is signed with another key.
+    - Not joined yet (2026-12-24).
+
+1266. **How much of a day’s limit may one network’s open calls to private models hold?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and told the owner, who can change it.
+    - Answer: At most 5 percent of the day’s limit in dollars, and always at least one call.
+    - Not joined yet (2026-12-24).
+
+1267. **Does the first release wait for private vaults whose making was cut off?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Yes. Where the first device is lost between making the private vault and making its key, the storage must not stay shut for good.
+    - Not joined yet (2026-12-24).
+
+1268. **How do Chutes’ answers reach the device?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Streamed, since only then does Chutes tell the token counts that we are billed for. The device refuses broken, doubled and unfinished answers, and runs a tool call only after a complete one. The signed provider list names the form in use.
+    - A piece left out in the middle can’t be noticed for certain. So no text claims that nobody can change an answer.
+    - Not joined yet (2026-12-24).
+
+1269. **Who asks for the computer’s own unlock where there is no `ur`?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: The desktop app itself, on Windows, Linux and the Mac (1151). What the unlock can’t approve by the rules is said before the person tries.
+    - It is a condition of the first release. Not joined yet (2026-12-24).
+
+1270. **How does ur.io’s page program get smaller still?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: The packing step (1206) also shortens Go’s line tables, and one shared sort takes the place of many: about 9.6 MB together. Function names are left out, 4 MB more, only if the measured total needs it. No feature goes.
+    - Each release keeps the unpacked file, so that errors can be read.
+    - Not joined yet (2026-12-24).
+
+1271. **Where can a person bring an export back with the 12 words?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: In every app and with `ur`, not on ur.io alone. It extends 1158.
+    - It is a condition of the first release. Not joined yet (2026-12-24).
+
+1272. **May a desktop app approve this computer’s own lasting requests?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Yes: this computer’s lasting requests, shares and templates, with a key held on it, as `ur`’s terminal does. The system asks each time, and an agent’s program must not be able to ask or to answer.
+    - On Windows and Linux it asks twice: the unlock with our words and the short code, then the key. On a Mac it asks once, since its prompt can show our words. On Linux without our helper only Deny, another device and the install wizard are offered.
+    - Approval keys of the kind RS256 are accepted from the first release on, since many Windows computers can make no other.
+    - What remains: a person who confirms both without reading.
+    - Not joined yet (2026-12-24).
+
+1273. **When does the Bot say “Nothing left behind”?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Only when it is true of the folders on this device too. While the device keeps a folder with unsaved work, the indicator says “Unsaved work”. Where the folders can’t be read, it says so.
+    - It is a condition of the first release. Not joined yet (2026-12-24).
+
+1274. **Do the forms of Git and sign-ins and of Unsaved work stand as built?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Yes, D-UI-115 to D-UI-122 of DESIGN-UI.md are accepted as built. Nobody has shown them to the owner one by one.
+    - It confirms 1221.
+
+1275. **Does an app that was killed get its own session back in the first release?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Yes. An app that was killed while it held a session goes on with that session when it is opened again (DESIGN-COMPUTE.md §7.10). It joins together with the change that closes an agent whole.
+    - Written, not joined yet (2026-12-24).
+
+1276. **What does signing out on a computer do to it?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Where the app runs the services itself, on Windows, on Linux and in both Mac apps, Sign out asks the same question as on a phone (1250). The computer then leaves the network, and nothing of the person goes on running there.
+    - Where the person's own installed `ur` runs them, the computer stays in the network. The question says that everything stays here, and how to take the computer out.
+    - It is a condition of the first release, as part of 1250. Not joined yet (2026-12-24).
+
+1277. **Where does a person see and take back what they allowed for good?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and told the owner, who can change it.
+    - Answer: In one list, in every app under Settings, Approvals, and in `ur`. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. No app has such a list today.
+    - “Always finish work in this repository” ends by itself, as its text promises. The core has to hold it to that.
+    - Until the list is there, a key held on this computer (1272) approves only what already has a place to take it back: shared links, schedules and repositories.
+    - It is a condition of the first release. Not built yet (2026-12-24).
+
+1278. **Where do the models that run on a device come from?**
+    - Statement: the owner’s own, 2026-12-24. Asked whether an app may take a model’s file from Hugging Face while our storage lacks it: “the models will be served from our api, and will be versioned in config/all”. Then: “Go ahead and download the models into config now”.
+    - Answer: From our api alone. No app and no `ur` asks Hugging Face for a model’s file.
+    - The files stand in config as a dated version, `all/models/<version>/`, with `manifest.json` and `LICENSE` beside them, and the api serves them from there. That form is the lead’s reading of the owner’s words.
+    - It changes D-INFER-12 and QD-1409 of DESIGN-COMPUTE.md, and where 1249’s files are held.
+    - The code still has the earlier way (2026-12-24).
+
+1279. **What happens when storage moves back to our servers while a legal hold keeps its old copy there?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: The way back waits, with the ordinary answer that the store is busy. It never says why, as 184 asks.
+    - Minutes of the write batches that wait only for a hold don’t count toward the 1,440 waiting minutes that a run of the hourly evacuation passes over, so a hold on one network holds up no other’s.
+    - Moving storage home is switched off today, so nobody meets this yet. Not joined yet (2026-12-24).
+
+1280. **How do large files in config reach the hosts?**
+    - Statement: the owner’s own, 2026-12-24. Asked whether warp may change for the model files (1278): “Yes, change warp (Recommended)”. Then: “warp can simply hard link between conifg versions of hte sam file”.
+    - Answer: warp’s config updater copies a large file in small pieces, and a file that didn’t change between two versions of config is a hard link to the one the host has. So an unchanged model reaches each host only once.
+    - It is written and tested on a branch of its own. Nothing of it is pushed or deployed before the owner says so.
+    - Being built (2026-12-24).

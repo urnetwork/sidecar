@@ -5,7 +5,7 @@
 // processes alone (gateway_run_peer_linux.go); macOS's lsof names this user's processes holding either end
 // (gateway_run_peer_darwin.go); another system names none, so the runner refuses every call there, failing closed.
 
-package main
+package cli
 
 import (
 	"bufio"

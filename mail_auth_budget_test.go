@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js
+//go:build !sidecar_http
 
 // MAIL-M7-07's budget on FakeMailZone and a fake clock (FS-121's dns row): 65 lookups send 64 queries and refuse one
 // as a bound; 9 at once keep 8 in flight; priorities hold under contention; 30 s cut what is in flight and what

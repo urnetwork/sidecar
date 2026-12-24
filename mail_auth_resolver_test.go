@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js
+//go:build !sidecar_http
 
 // MAIL-M7-07's resolver and stub on FakeMailZone and a fake clock: answers in mox's shapes, a 4.9 s answer kept and a
 // 5.1 s one temperror, each key answered once a message, every bad reply temperror and never kept, and the stub's
@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mjl-/adns"
+	moxdns "github.com/mjl-/mox/dns"
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/urnetwork/sidecar"
@@ -26,7 +26,7 @@ import (
 
 // Whether err is mox's not found, and whether its temporary.
 func testMailDnsErrorKind(err error) (notFound bool, temporary bool) {
-	var dnsError *adns.DNSError
+	var dnsError *moxdns.DNSError
 	if !errors.As(err, &dnsError) {
 		return false, false
 	}

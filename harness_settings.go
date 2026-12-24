@@ -132,6 +132,9 @@ type HarnessSettings struct {
 	// The retries insufficient_quota with reason held takes, each at the time the broker gives (§6.6, §9.7), before the
 	// run reports the error: 3. Non-positive reports it at once.
 	HeldRetryCount int
+	// How long a call its network's own open calls hold is tried again, each time at the time the broker gives, before
+	// the run reports it (owner decision 1266): 15 minutes, past the longest call. Non-positive reports it at once.
+	HeldCallsWait time.Duration
 
 	// §7.4's compaction. The context compacts when its tokens pass the model's window less the reserve, the lesser of
 	// CompactionReserveTokenCount and CompactionReserveFraction of the window: 16,384 tokens and a quarter, so a
@@ -234,6 +237,8 @@ type HarnessSettings struct {
 	// §34.5's wait helper: the most runs whose waits the Harness keeps for their meters and cards, 256, the run first
 	// seen dropped first once none of its waits is open. Below 1 keeps one.
 	WaitRunCount int
+	// How often a run no one attends looks whether the person confirmed their model settings, at least a second. 30 s.
+	SettingsPollInterval time.Duration
 	// A completed wait longer than this appears in the run result. Non-positive uses the default.
 	LongWaitThreshold time.Duration
 	// §34.6's parked calls (D-PAR-2): whether a call that needs the person parks, answering at once while the agent
@@ -243,6 +248,10 @@ type HarnessSettings struct {
 	// A confirmation, disclosure or connection request waits up to 24 hours.
 	// An approval with its own not_after uses that deadline instead.
 	ParkedCallTimeout time.Duration
+	// How long a run nobody watches waits for the person after a call that may have been paid, before it ends: 7 days, as
+	// an outward action whose review failed (K-139). A scheduled run waits no longer than its own pause limit, and a run in
+	// an enclave, which costs while it waits, no longer than ParkedCallTimeout.
+	LostCallTimeout time.Duration
 	// The most calls one agent holds parked at once: 64. A call past it holds its agent on approval_pending, as with
 	// ParkCalls off, so a runaway loop of parked calls cannot grow without bound.
 	ParkedCallCount int
@@ -479,6 +488,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		RetryCount:                   3,
 		RetryBase:                    2 * time.Second,
 		HeldRetryCount:               3,
+		HeldCallsWait:                15 * time.Minute,
 		HedgeSampleCount:             50,
 		HedgeHistoryCount:            200,
 		HedgeDelay:                   30 * time.Second,
@@ -535,9 +545,11 @@ func DefaultHarnessSettings() *HarnessSettings {
 		Kept:                    DefaultHarnessKeptSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 		WaitRunCount:            256,
+		SettingsPollInterval:    30 * time.Second,
 		LongWaitThreshold:       2 * time.Minute,
 		ParkCalls:               true,
 		ParkedCallTimeout:       24 * time.Hour,
+		LostCallTimeout:         7 * 24 * time.Hour,
 		ParkedCallCount:         64,
 		ParkedResultByteCount:   50 * 1024,
 

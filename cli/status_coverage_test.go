@@ -1,7 +1,7 @@
 // `ur status`'s coverage section (EVSB-M2-19): each hosted network's lines printed as the daemon gives them, a network
 // whose coverage cannot be read named unknown, and a daemon with no mirrors saying so rather than showing coverage.
 
-package main
+package cli
 
 import (
 	"context"

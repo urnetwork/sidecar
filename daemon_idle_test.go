@@ -167,6 +167,7 @@ func TestRetireIndexerSignsEachDesignation(t *testing.T) {
 // Auto-lock closes a daemon's keychain behind an app's open session, and its next request opens it again without a
 // person. After ur lock none does (§5.9).
 func TestARequestOpensAKeychainThatTheIdleTimeClosed(t *testing.T) {
+	withoutTestDaemonRules(t)
 	sidecar, clock, _, _ := newIdleLockSidecar(t)
 	started := startTestDaemon(t, calledFrom("urnetwork", "systemd"))
 	networkId := *sidecar.NetworkId()
@@ -215,6 +216,7 @@ func calledFrom(name string, parents ...string) func(settings *DaemonSettings) {
 // Whatever ur unlock wouldn't open for doesn't open it by asking either: a harness's shell, an agent, a hook, or a
 // process that can't be read. The person's own terminal does.
 func TestOnlyThePersonsRequestOpensAKeychain(t *testing.T) {
+	withoutTestDaemonRules(t)
 	for _, test := range []struct {
 		name     string
 		mode     string
@@ -261,6 +263,7 @@ func TestOnlyThePersonsRequestOpensAKeychain(t *testing.T) {
 // A daemon that nobody signed in to yet, on a computer left alone for longer than the idle time: the login that then
 // comes finds its Sidecar open, as a hosted network's request does.
 func TestARequestOpensTheKeychainThatWaitsForALogin(t *testing.T) {
+	withoutTestDaemonRules(t)
 	clock := newTestClock()
 	instance := openTestInstance(t, NewSidecarMemoryBackend(), newFakeKeyStore(), idleLockSettings(), clock)
 	if err := instance.Unlock(nil); err != nil {
@@ -296,6 +299,7 @@ func TestARequestOpensTheKeychainThatWaitsForALogin(t *testing.T) {
 // An app that is open looks at the daemon by itself. That opens nothing, and both the status and the event say that the
 // idle time locked it, so the app leaves its page as it is.
 func TestAQuietRequestIsNoUse(t *testing.T) {
+	withoutTestDaemonRules(t)
 	sidecar, clock, _, _ := newIdleLockSidecar(t)
 	started := startTestDaemon(t, calledFrom("urnetwork"))
 	networkId := *sidecar.NetworkId()

@@ -1,7 +1,7 @@
 // ur release verify's round trip and refusals (§4.10; owner decision 1149), over a release as the updater tests'
 // stand-in publishes it. Every key is a throwaway one made here.
 
-package main
+package cli
 
 import (
 	"crypto/sha256"

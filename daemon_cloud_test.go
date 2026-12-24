@@ -70,6 +70,9 @@ type testCloudDaemonWorld struct {
 	vmId      Id
 	vmSafety  string
 	clock     *testCloudClock
+	// the member's vault of stack records and who counts there
+	vault     *testEnclaveVault
+	authority *testMemberConfigAuthority
 }
 
 // The world (the type's comment).
@@ -159,7 +162,7 @@ func newTestCloudDaemonWorldWith(t *testing.T, adapters func(world *testCloudDae
 		t.Fatal(err)
 	}
 	credentials := NewCloudCredentialStore(sidecar.currentCoreSecrets())
-	world := &testCloudDaemonWorld{revokeTestWorld: revoke, transport: transport, minter: minter, vmId: vmId, vmSafety: safety, clock: clock}
+	world := &testCloudDaemonWorld{revokeTestWorld: revoke, transport: transport, minter: minter, vmId: vmId, vmSafety: safety, clock: clock, vault: vault, authority: authority}
 	wizard, err := NewCloudWizard(&CloudWizardArgs{
 		Sidecar: sidecar, Adapters: adapters(world, keyring, credentials, clock.Now), Stacks: stacks, Keyring: keyring,
 		Credentials: credentials, Minter: minter, Now: clock.Now, Wait: clock.Wait,
@@ -328,8 +331,8 @@ func TestCloudDaemonMethodsNeedConfirmation(t *testing.T) {
 		}
 	}
 	slices.Sort(confirmed)
-	want := []string{DaemonMethodCloudCreate, DaemonMethodCloudDelete, DaemonMethodCloudEnclaveOffers, DaemonMethodCloudRegions, DaemonMethodCloudResize,
-		DaemonMethodCloudShare, DaemonMethodCloudSignIn, DaemonMethodCloudStart, DaemonMethodCloudStop}
+	want := []string{DaemonMethodCloudCreate, DaemonMethodCloudDelete, DaemonMethodCloudEnclaveOffers, DaemonMethodCloudForget, DaemonMethodCloudRegions,
+		DaemonMethodCloudResize, DaemonMethodCloudShare, DaemonMethodCloudSignIn, DaemonMethodCloudStart, DaemonMethodCloudStop}
 	slices.Sort(want)
 	if !slices.Equal(confirmed, want) {
 		t.Fatalf("confirm methods %v, want %v", confirmed, want)

@@ -376,6 +376,9 @@ const (
 	HarnessStopCheckFailed = "check_failed"
 	// The model failed and the person chose nothing more, or no one was attached to choose.
 	HarnessStopError = "error"
+	// A call that may have been paid was lost in a run nobody watched, and nobody came to say whether to make it again
+	// (harness_failure.go).
+	HarnessStopLostCall = "lost_call"
 	// A none model waits for a disclosure no attached person acknowledged (§2.8): the reason names it.
 	HarnessStopDisclosureRequired = "disclosure_required"
 	// The app left the foreground and the agent paused at an item boundary (§6.5, §20.7).

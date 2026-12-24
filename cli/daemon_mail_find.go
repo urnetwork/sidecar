@@ -2,7 +2,7 @@
 // app on a daemon that is paired with the mail receiver has no other way to it. An agent searches as it did, through
 // its own tools. What is searched for is not logged.
 
-package main
+package cli
 
 import (
 	"context"

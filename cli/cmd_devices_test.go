@@ -4,7 +4,7 @@
 // here answers the devices methods as a test scripts them and records each call; the root's own handlers are tested
 // in daemon_devices_test.go, and through a real daemon and Sidecar in sidecartest's FS-98 schedules.
 
-package main
+package cli
 
 import (
 	"context"
@@ -12,9 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -33,8 +35,10 @@ type testUrDevices struct {
 	stateLock sync.Mutex
 	calls     []*testUrDevicesCall
 	list      *sidecar.DaemonDevicesListReply
+	waiting   *sidecar.DaemonDevicesWaitingReply
 	preview   *sidecar.DaemonDevicesPreviewReply
 	revoke    *sidecar.DaemonDevicesRevokeReply
+	keep      sidecar.DaemonDevicesKeepReply
 	proposal  *sidecar.DaemonDevicesProposalReply
 	cosign    *sidecar.DaemonDevicesCosignReply
 }
@@ -50,7 +54,14 @@ func (self *testUrDevices) methods() []*sidecar.DaemonMethod {
 	}
 	return []*sidecar.DaemonMethod{
 		method(sidecar.DaemonMethodDevicesList, false, func() any { return self.list }),
+		{Name: sidecar.DaemonMethodDevicesWaiting, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			if self.waiting == nil {
+				return nil, errors.New("a synthetic failure")
+			}
+			return self.waiting, nil
+		}},
 		method(sidecar.DaemonMethodDevicesPreview, false, func() any { return self.preview }),
+		method(sidecar.DaemonMethodDevicesKeep, false, func() any { return &self.keep }),
 		method(sidecar.DaemonMethodDevicesRevoke, true, func() any { return self.revoke }),
 		method(sidecar.DaemonMethodDevicesProposal, false, func() any { return self.proposal }),
 		method(sidecar.DaemonMethodDevicesCosign, true, func() any { return self.cosign }),
@@ -100,22 +111,58 @@ func testDevicesPlan(deviceId sidecar.Id, keyIds ...string) *sidecar.DaemonDevic
 	return plan
 }
 
-// ur devices prints each device a line, this one first as the daemon lists them.
+// ur devices prints each device a line, this one first as the daemon lists them, and the removed ones of which something
+// is still being saved or was not kept.
 func TestDevicesListsEachDevice(t *testing.T) {
-	thisId, phoneId := sidecar.NewId(), sidecar.NewId()
+	thisId, phoneId, oldId, lostId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	devices := &testUrDevices{list: &sidecar.DaemonDevicesListReply{Devices: []*sidecar.DaemonDevice{
 		{SidecarId: thisId, This: true, State: sidecar.MemberDeviceLive, AdmittedAtMs: 1_800_000_000_000},
 		{SidecarId: phoneId, Name: "phone", State: sidecar.MemberDevicePending, ReadOnly: true},
-	}}}
+	}, Saving: []sidecar.Id{oldId}, NotKept: []sidecar.Id{lostId}}}
 	daemon := startTestDevicesDaemon(t, devices)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 	if code := cli.main(context.Background(), []string{"ur", "devices"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if len(lines) != 2 || !strings.HasPrefix(lines[0], thisId.String()) || !strings.Contains(lines[0], "this device") ||
+	if len(lines) != 4 || lines[2] != "what is kept of removed device "+oldId.String()+" is still being saved" ||
+		!strings.HasPrefix(lines[3], "the notes and settings of removed device "+lostId.String()+" were not kept") {
+		t.Fatalf("the list: %q", stdout.String())
+	}
+	if !strings.HasPrefix(lines[0], thisId.String()) || !strings.Contains(lines[0], "this device") ||
 		!strings.Contains(lines[0], "admitted 2027-01-15T08:00:00Z") || !strings.HasPrefix(lines[1], phoneId.String()+"  phone  pending, read-only") {
 		t.Errorf("the list: %q", stdout.String())
+	}
+}
+
+// The devices that wait to be let in follow the ones that are in, with what ur approve device takes. A name is what the
+// device says, so no control character of it reaches the terminal. Without the server the rest is listed still.
+func TestDevicesListsWhatWaits(t *testing.T) {
+	thisId, phoneId, tabletId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	devices := &testUrDevices{
+		list: &sidecar.DaemonDevicesListReply{Devices: []*sidecar.DaemonDevice{{SidecarId: thisId, This: true, State: sidecar.MemberDeviceLive}}},
+		waiting: &sidecar.DaemonDevicesWaitingReply{Devices: []*sidecar.SidecarWaitingDevice{
+			{SidecarId: phoneId, DeviceName: "Pocket\x1b[2Jphone\nphone", CreateTime: time.UnixMilli(1_800_000_000_000)},
+			{SidecarId: tabletId, CreateTime: time.UnixMilli(1_800_000_000_000)},
+		}},
+	}
+	daemon := startTestDevicesDaemon(t, devices)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "devices"}); code != urExitOk || stderr.Len() != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 4 || !strings.HasPrefix(lines[0], thisId.String()) || !strings.HasPrefix(lines[1], phoneId.String()+"  ") ||
+		!strings.HasSuffix(lines[1], "  waits to be let in, set up 2027-01-15T08:00:00Z") || strings.Contains(stdout.String(), "\x1b") ||
+		!strings.HasPrefix(lines[2], tabletId.String()+"  -  waits") || !strings.Contains(lines[3], "ur approve device <sidecar_id>") {
+		t.Errorf("the list: %q", stdout.String())
+	}
+
+	devices.waiting = nil
+	stdout.Reset()
+	if code := cli.main(context.Background(), []string{"ur", "devices"}); code != urExitOk || !strings.HasPrefix(stdout.String(), thisId.String()) ||
+		strings.Contains(stdout.String(), "ur approve device") || !strings.Contains(stderr.String(), "can't be listed now") {
+		t.Errorf("without the server: exit %d: %q %q", code, stdout.String(), stderr.String())
 	}
 }
 
@@ -128,11 +175,11 @@ func TestRevokeNeedsTty(t *testing.T) {
 	plan := testDevicesPlan(phoneId, keptKeyId, goneKeyId)
 	devices := &testUrDevices{
 		preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan},
-		revoke:  &sidecar.DaemonDevicesRevokeReply{Position: 41, RevokedKeyIds: []string{goneKeyId}},
+		revoke:  &sidecar.DaemonDevicesRevokeReply{Position: 41, RevokedKeyIds: []string{goneKeyId}, VaultRead: true},
 	}
 	daemon := startTestDevicesDaemon(t, devices)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-	args := []string{"ur", "devices", "revoke", phoneId.String(), "--keep-key=" + keptKeyId}
+	args := []string{"ur", "devices", "revoke", phoneId.String(), "--still-have", "--keep-key=" + keptKeyId}
 
 	// no terminal: stdin's yes counts for nothing
 	cli.stdin = strings.NewReader("yes\n")
@@ -150,7 +197,7 @@ func TestRevokeNeedsTty(t *testing.T) {
 	}
 	// the plan was on the terminal before the question
 	shown := tty.written.String()
-	if !strings.Contains(shown, phoneId.String()) || !strings.Contains(shown, "as lost") || !strings.Contains(shown, keptKeyId+" (presence), entry 8: kept") ||
+	if !strings.Contains(shown, phoneId.String()) || !strings.Contains(shown, "as an ordinary removal") || !strings.Contains(shown, keptKeyId+" (presence), entry 8: kept") ||
 		!strings.Contains(shown, goneKeyId+" (presence), entry 8: revoked with the device") || !strings.Contains(shown, "authenticator") {
 		t.Errorf("the terminal showed %q", shown)
 	}
@@ -171,12 +218,71 @@ func TestRevokeNeedsTty(t *testing.T) {
 	if params.PlanId != plan.PlanId || len(params.RevokeKeyIds) != 1 || params.RevokeKeyIds[0] != goneKeyId {
 		t.Errorf("the confirmed call: %+v", params)
 	}
-	if !strings.Contains(stdout.String(), "revoked at entry 41") || !strings.Contains(stdout.String(), "key "+goneKeyId+" revoked") {
+	if !strings.Contains(stdout.String(), "revoked at entry 41") || !strings.Contains(stdout.String(), "key "+goneKeyId+" revoked") ||
+		strings.Contains(stdout.String(), "vault was not read") {
 		t.Errorf("the result: %q", stdout.String())
 	}
 	// a key the device never registered is no key to keep
-	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String(), "--keep-key=" + strings.Repeat("ef", 32)}); code != urExitFailed {
+	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String(), "--still-have", "--keep-key=" + strings.Repeat("ef", 32)}); code != urExitFailed {
 		t.Errorf("an unknown --keep-key: exit %d", code)
+	}
+}
+
+// ur never picks how a device goes: with neither flag the terminal asks whether the person still has it, only a yes or a
+// no counts, a no asks since when, and with no terminal the command names both flags. The daemon hears nothing before
+// the answer.
+func TestRevokeAsksWhetherThePersonStillHasTheDevice(t *testing.T) {
+	phoneId := sidecar.NewId()
+	devices := &testUrDevices{preview: &sidecar.DaemonDevicesPreviewReply{Plan: testDevicesPlan(phoneId)}}
+	daemon := startTestDevicesDaemon(t, devices)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	args := []string{"ur", "devices", "revoke", phoneId.String()}
+	cli.stdin = strings.NewReader("yes\nyes\n")
+	if code := cli.main(context.Background(), args); code != urExitFailed ||
+		!strings.Contains(stderr.String(), "--still-have") || !strings.Contains(stderr.String(), "--compromise") {
+		t.Fatalf("with no terminal: exit %d: %q", code, stderr.String())
+	}
+	if code := cli.main(context.Background(), append(slices.Clone(args), "--still-have", "--compromise")); code != urExitFailed {
+		t.Errorf("both flags: exit %d", code)
+	}
+	tty := &testTty{}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	for _, answer := range []string{"", "maybe"} {
+		tty = &testTty{lines: []string{answer, "yes", "yes"}}
+		if code := cli.main(context.Background(), args); code != urExitFailed {
+			t.Errorf("%q: exit %d", answer, code)
+		}
+	}
+	if calls := devices.callsOf(sidecar.DaemonMethodDevicesPreview); len(calls) != 0 {
+		t.Fatalf("%d plans were asked for before an answer", len(calls))
+	}
+
+	tty = &testTty{lines: []string{"yes", "n"}}
+	if code := cli.main(context.Background(), args); code != urExitOk {
+		t.Fatalf("one the person still has: exit %d: %q", code, stderr.String())
+	}
+	tty = &testTty{lines: []string{"no", "2027-01-15T08:00:00Z", "n"}}
+	if code := cli.main(context.Background(), args); code != urExitOk {
+		t.Fatalf("one that is gone: exit %d: %q", code, stderr.String())
+	}
+	calls := devices.callsOf(sidecar.DaemonMethodDevicesPreview)
+	if len(calls) != 2 {
+		t.Fatalf("%d plans", len(calls))
+	}
+	for i, expected := range []sidecar.DaemonDevicesPreviewParams{
+		{Device: phoneId.String(), Reason: sidecar.DeviceRevokeLost},
+		{Device: phoneId.String(), Reason: sidecar.DeviceRevokeCompromise, LostAtMs: 1_800_000_000_000},
+	} {
+		params := sidecar.DaemonDevicesPreviewParams{}
+		if err := json.Unmarshal(calls[i].params, &params); err != nil {
+			t.Fatal(err)
+		}
+		if params != expected {
+			t.Errorf("plan %d was asked for as %+v", i, params)
+		}
+	}
+	if calls := devices.callsOf(sidecar.DaemonMethodDevicesRevoke); len(calls) != 0 {
+		t.Errorf("%d signing calls after a no", len(calls))
 	}
 }
 
@@ -187,10 +293,10 @@ func TestRevokeWithoutPresenceRevokesNoKey(t *testing.T) {
 	plan.Presence = false
 	devices := &testUrDevices{preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan}, revoke: &sidecar.DaemonDevicesRevokeReply{Position: 12}}
 	daemon := startTestDevicesDaemon(t, devices)
-	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 	tty := &testTty{lines: []string{"y"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
-	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String()}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String(), "--still-have"}); code != urExitOk {
 		t.Fatalf("exit %d: %q", code, stderr.String())
 	}
 	params := &sidecar.DaemonDevicesRevokeParams{}
@@ -200,6 +306,64 @@ func TestRevokeWithoutPresenceRevokesNoKey(t *testing.T) {
 	}
 	if !strings.Contains(tty.written.String(), "no key is revoked") {
 		t.Errorf("the terminal showed %q", tty.written.String())
+	}
+	// the removal did not wait for the vault
+	if !strings.Contains(stdout.String(), "your vault was not read before the removal") {
+		t.Errorf("the result: %q", stdout.String())
+	}
+}
+
+// Where the removal would leave notes or settings behind, the person says whether to keep them: only a yes or a no is an
+// answer, the answer goes with the removal, and what was not kept is named. Nobody is asked about a device removed as
+// compromised.
+func TestRevokeAsksWhetherToKeepNotesAndSettings(t *testing.T) {
+	phoneId := sidecar.NewId()
+	plan := testDevicesPlan(phoneId)
+	devices := &testUrDevices{
+		preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan},
+		keep:    sidecar.DaemonDevicesKeepReply{ConfigMs: 1_800_000_000_000},
+		revoke: &sidecar.DaemonDevicesRevokeReply{
+			Position: 12, VaultRead: true, Kept: &sidecar.DaemonDeviceRevokeKept{Config: true, SetAgain: []string{"approvals", "models.allow"}},
+		},
+	}
+	daemon := startTestDevicesDaemon(t, devices)
+	revoke := func(answers ...string) (string, string, *sidecar.DaemonDevicesRevokeParams) {
+		t.Helper()
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: answers}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		args := []string{"ur", "devices", "revoke", phoneId.String()}
+		if plan.Reason == sidecar.DeviceRevokeCompromise {
+			args = append(args, "--compromise", "--since=17")
+		}
+		if code := cli.main(context.Background(), args); code != urExitOk {
+			t.Fatalf("exit %d: %q", code, stderr.String())
+		}
+		calls := devices.callsOf(sidecar.DaemonMethodDevicesRevoke)
+		params := &sidecar.DaemonDevicesRevokeParams{}
+		if err := json.Unmarshal(calls[len(calls)-1].params, params); err != nil {
+			t.Fatal(err)
+		}
+		return tty.written.String(), stdout.String(), params
+	}
+	shown, printed, params := revoke("", "maybe", "y", "yes")
+	if strings.Count(shown, "Keep the notes and settings from") != 3 || !strings.Contains(shown, "2027-01-15T08:00:00Z") {
+		t.Errorf("the terminal showed %q", shown)
+	}
+	if !params.Keep || !strings.Contains(printed, "notes were not kept") || strings.Contains(printed, "settings were not kept") ||
+		!strings.Contains(printed, "to set again: approvals\n") || !strings.Contains(printed, "to set again: models.allow\n") {
+		t.Errorf("a yes: keep %t, %q", params.Keep, printed)
+	}
+	devices.revoke.Kept = &sidecar.DaemonDeviceRevokeKept{Saving: true}
+	if _, printed, _ = revoke("y", "yes"); !strings.Contains(printed, "still being saved") || strings.Contains(printed, "not kept") {
+		t.Errorf("while it is saved: %q", printed)
+	}
+	if _, printed, params = revoke("n", "yes"); params.Keep || strings.Contains(printed, "kept") || strings.Contains(printed, "to set again") {
+		t.Errorf("a no: keep %t, %q", params.Keep, printed)
+	}
+	plan.Reason, plan.SinceN = sidecar.DeviceRevokeCompromise, 17
+	if shown, _, params = revoke("yes"); params.Keep || strings.Contains(shown, "Keep the notes") {
+		t.Errorf("a compromised device: keep %t, %q", params.Keep, shown)
 	}
 }
 
@@ -317,7 +481,7 @@ func TestRevokePrintsRefusalsAndTheProposal(t *testing.T) {
 	devices.revoke = &sidecar.DaemonDevicesRevokeReply{Refusal: &sidecar.DaemonDeviceRefusal{Code: sidecar.DeviceRevokeCodeCancelled}}
 	devices.stateLock.Unlock()
 	stderr.Reset()
-	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String()}); code != urExitFailed ||
+	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String(), "--still-have"}); code != urExitFailed ||
 		!strings.Contains(stderr.String(), "REVOKE_CANCELLED") {
 		t.Fatalf("a refused presence check: exit %d: %q", code, stderr.String())
 	}
@@ -326,7 +490,7 @@ func TestRevokePrintsRefusalsAndTheProposal(t *testing.T) {
 	devices.revoke = &sidecar.DaemonDevicesRevokeReply{ProposalId: proposalId}
 	devices.stateLock.Unlock()
 	tty = &testTty{lines: []string{"yes"}}
-	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String()}); code != urExitOk ||
+	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String(), "--still-have"}); code != urExitOk ||
 		!strings.Contains(stdout.String(), "authority_pending") || !strings.Contains(stdout.String(), "ur approve "+proposalId) {
 		t.Fatalf("at k = 2: exit %d: %q %q", code, stdout.String(), stderr.String())
 	}
@@ -359,7 +523,7 @@ func TestApproveProposalCosignsOnTheTerminal(t *testing.T) {
 		t.Fatalf("a no: exit %d, %d cosigns", code, len(devices.callsOf(sidecar.DaemonMethodDevicesCosign)))
 	}
 	shown := tty.written.String()
-	if !strings.Contains(shown, "revoke device - "+phoneId.String()+" of member "+memberId.String()+" as lost") || !strings.Contains(shown, proposerId) ||
+	if !strings.Contains(shown, "revoke device - "+phoneId.String()+" of member "+memberId.String()+" as an ordinary removal") || !strings.Contains(shown, proposerId) ||
 		!strings.Contains(shown, "suspended while the proposal waits") || !strings.Contains(shown, "2027-01-15T08:00:00Z") {
 		t.Errorf("the terminal showed %q", shown)
 	}
@@ -456,7 +620,9 @@ func TestDevicesSigningMethodsAreConfirmOnly(t *testing.T) {
 	for _, method := range urDevicesMethods(target) {
 		confirm[method.Name] = method.Confirm
 	}
-	readers := []string{sidecar.DaemonMethodDevicesList, sidecar.DaemonMethodDevicesPreview, sidecar.DaemonMethodDevicesProposal}
+	readers := []string{
+		sidecar.DaemonMethodDevicesList, sidecar.DaemonMethodDevicesPreview, sidecar.DaemonMethodDevicesKeep, sidecar.DaemonMethodDevicesProposal,
+	}
 	signers := []string{
 		sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign,
 		sidecar.DaemonMethodDevicesRevokeBegin, sidecar.DaemonMethodDevicesRevokeFinish,
@@ -531,7 +697,7 @@ func TestUrDevicesRevokeLandsInTheLog(t *testing.T) {
 		t.Fatalf("ur devices: %q", stdout.String())
 	}
 	before := admission.Tip().GetVersion()
-	args := []string{"ur", "devices", "revoke", phone.SidecarId.String()}
+	args := []string{"ur", "devices", "revoke", phone.SidecarId.String(), "--still-have"}
 	cli.stdin = strings.NewReader("yes\n")
 	if code := cli.main(context.Background(), args); code != urExitFailed {
 		t.Fatalf("with no terminal: exit %d", code)
@@ -545,13 +711,13 @@ func TestUrDevicesRevokeLandsInTheLog(t *testing.T) {
 	if admission.Tip().GetVersion() != before || !admission.Admitted(phone) {
 		t.Fatalf("the log moved from %d to %d before a yes on the terminal", before, admission.Tip().GetVersion())
 	}
-	if shown := tty.written.String(); !strings.Contains(shown, "Revoke device - "+phone.SidecarId.String()+" as lost") {
+	if shown := tty.written.String(); !strings.Contains(shown, "Revoke device - "+phone.SidecarId.String()+" as an ordinary removal") {
 		t.Errorf("the terminal showed %q", shown)
 	}
 	// its own revocation is refused before any question
 	tty = &testTty{lines: []string{"yes"}}
 	stderr.Reset()
-	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", laptop.Device.SidecarId.String()}); code != urExitFailed ||
+	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", laptop.Device.SidecarId.String(), "--still-have"}); code != urExitFailed ||
 		!strings.Contains(stderr.String(), "REVOKE_SELF") || tty.written.Len() != 0 {
 		t.Errorf("this device's own revocation: exit %d: %q", code, stderr.String())
 	}
@@ -593,7 +759,7 @@ func TestUrApproveProposalRevokesAtK2(t *testing.T) {
 	cli, stdout, stderr := newTestUrCli(laptop.SocketPath)
 	tty := &testTty{lines: []string{"yes"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
-	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phone.SidecarId.String()}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phone.SidecarId.String(), "--still-have"}); code != urExitOk {
 		t.Fatalf("ur devices revoke: exit %d: %q", code, stderr.String())
 	}
 	world.Settle()

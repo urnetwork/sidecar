@@ -265,11 +265,10 @@ func (self *RecordReader) approvalNoticeRequests(logId Id) (map[Id]*approvalNoti
 	if log.payloadReserved {
 		return nil, errRecordPayloadMode
 	}
-	entries := log.ordered
-	for _, entry := range entries {
+	for _, entry := range log.ordered {
 		approvalNoticeTakeRequest(requests, entry)
 	}
-	for _, entry := range entries {
+	for _, entry := range log.shownWithLock() {
 		approvalNoticeTakeAnswer(requests, entry)
 	}
 	return requests, nil

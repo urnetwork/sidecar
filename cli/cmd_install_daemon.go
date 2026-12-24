@@ -16,7 +16,7 @@
 // size, offers `ur storage export`, and deletes nothing until the person confirms the loss on /dev/tty; a no, or a
 // network whose storage cannot be read, stops it with everything kept.
 
-package main
+package cli
 
 import (
 	"context"

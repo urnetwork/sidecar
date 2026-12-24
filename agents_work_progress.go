@@ -154,7 +154,7 @@ func (self AgentWorkProgress) end(plan *agentWorkSnapshot, stopReason string, at
 	switch stopReason {
 	case HarnessStopBackgrounded:
 		return self
-	case HarnessStopAborted:
+	case HarnessStopAborted, HarnessStopLostCall:
 		outcome = AgentWorkOutcomeStopped
 	case HarnessStopError, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed, HarnessStopSessionNotAsked:
 		outcome = AgentWorkOutcomeFailed

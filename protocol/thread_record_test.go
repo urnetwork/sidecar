@@ -26,7 +26,7 @@ func TestThreadBodyFieldsKeepTheirNumbers(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "ThreadWhere", 1, protowire.MaxValidNumber, []string{
 		"1 repository string", "2 branch string", "3 paths repeated string", "4 pull_request string",
 		"5 message string", "6 oid bytes", "7 count uint32", "8 worktree string", "9 at_risk bool",
-		"10 refs_read_ms int64", "11 fingerprint bytes",
+		"10 refs_read_ms int64", "11 fingerprint bytes", "12 approval_ids repeated bytes",
 	})
 	testComputeMessageFields(t, testRecordProtoPath, "ThreadClose", 1, protowire.MaxValidNumber, []string{
 		"1 by uint32", "2 at_ms int64", "3 evidence uint32", "4 text string", "5 who string",

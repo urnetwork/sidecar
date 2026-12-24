@@ -225,7 +225,7 @@ func testInstallTree(t *testing.T, root string) map[string]string {
 			if err != nil {
 				return err
 			}
-			tree[relative] = "link to " + target
+			tree[relative] = "link to " + strings.ReplaceAll(target, root, "<home>")
 		case info.IsDir():
 			tree[relative] = "directory " + info.Mode().String()
 		default:

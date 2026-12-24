@@ -227,9 +227,7 @@ func TestHarnessDaemonWorkRecoversEmptyGap(t *testing.T) {
 		current.Activity == nil || current.Activity.Busy != AgentStateIdle {
 		t.Fatalf("caught-up read: %+v", current)
 	}
-	if err := agent.SteerAs(t.Context(), HarnessPersonOrigin(), "Look for duplicates."); err != nil {
-		t.Fatal(err)
-	}
+	agent.Steer("Look for duplicates.")
 	live := &HarnessEventsReply{}
 	if err := person.call(method, params, live); err != nil {
 		t.Fatal(err)

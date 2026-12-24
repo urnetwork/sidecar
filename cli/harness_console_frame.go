@@ -1,6 +1,6 @@
 // Lays out native console frames from supplied Harness events and view state.
 
-package main
+package cli
 
 import (
 	"context"

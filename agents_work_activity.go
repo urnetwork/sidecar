@@ -21,6 +21,8 @@ const (
 	AgentWorkAttentionHarnessPrompt  AgentWorkAttentionKind = "harness_prompt"
 	AgentWorkAttentionPlanLimit      AgentWorkAttentionKind = "plan_limit"
 	AgentWorkAttentionPausedSchedule AgentWorkAttentionKind = "paused_schedule"
+	// The person's model settings, which every model call waits for (harness_settings_confirm.go).
+	AgentWorkAttentionSettings AgentWorkAttentionKind = "settings"
 )
 
 // A target the person's view can open. The contents of the request stay with

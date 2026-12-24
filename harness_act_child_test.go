@@ -178,7 +178,7 @@ func (self *testActWorld) setChildAway(childRunId Id, deviceId Id, isAway bool) 
 // The person lets the mail of the newest request go, which must tell of evidence on deviceId.
 func (self *testActWorld) wantAnswered(deviceId Id, evidence protocol.ApprovalEarlierEvidence, isSame bool) {
 	self.t.Helper()
-	requests, sent := self.requests(), self.sent()
+	requests := self.requests()
 	if len(requests) == 0 || self.approval.status(requests[len(requests)-1].ApprovalId()) != ApprovalStatusPending {
 		self.t.Fatalf("no request waits for the person, of %d", len(requests))
 	}

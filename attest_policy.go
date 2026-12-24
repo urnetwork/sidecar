@@ -41,7 +41,6 @@ import (
 	"fmt"
 	"io"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -113,12 +112,12 @@ var (
 // its list); a locale, a BCP 47 tag of letters, digits and hyphens; a register a profile replays, an RTMR or a vTPM
 // PCR; an advisory, a vendor's id such as INTEL-SA-00837; a host, lowercase DNS labels.
 var (
-	computePolicyDisclosureIdPattern = regexp.MustCompile(`^[a-z]+:[a-z0-9]+(-[a-z0-9]+)*$`)
-	computePolicyLocalePattern       = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
-	computePolicyRegisterPattern     = regexp.MustCompile(`^(rtmr[0-3]|pcr([0-9]|1[0-9]|2[0-3]))$`)
-	computePolicyWordPattern         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]*$`)
-	computePolicyHostPattern         = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
-	computePolicyPathPattern         = regexp.MustCompile(`^/[A-Za-z0-9._~/{}-]*$`)
+	computePolicyDisclosureIdPattern = &lazyRegexp{expression: `^[a-z]+:[a-z0-9]+(-[a-z0-9]+)*$`}
+	computePolicyLocalePattern       = &lazyRegexp{expression: `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`}
+	computePolicyRegisterPattern     = &lazyRegexp{expression: `^(rtmr[0-3]|pcr([0-9]|1[0-9]|2[0-3]))$`}
+	computePolicyWordPattern         = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._:/+-]*$`}
+	computePolicyHostPattern         = &lazyRegexp{expression: `^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`}
+	computePolicyPathPattern         = &lazyRegexp{expression: `^/[A-Za-z0-9._~/{}-]*$`}
 )
 
 // §5.4's policy, as verified. The JSON names are the format's; Document and Signature give the verified bytes.
@@ -275,9 +274,9 @@ type ComputePolicyProvider struct {
 	// The signed transport for remote TEE inference (§6.6): the endpoints, binding scheme, envelope, invoke headers and
 	// invoke route the TEE path (infer_tee_path.go) takes for the provider's models, from here alone. Optional: a line
 	// without it leaves the provider's TEE models refused tee_unverified. A build before the one that reads it refuses a
-	// policy carrying it whole (the strict rule in the file header), so the pipeline signs it only once a sitting sets
-	// ComputePolicyBuildSettings.TeeTransportSignable, when the release that reads it is the oldest in use (QD-1794):
-	// readers first.
+	// policy carrying it whole (the strict rule in the file header), so the pipeline signs it only while
+	// ComputePolicyBuildSettings.TeeTransportSignable is on, as it is since no release reads a policy without it
+	// (QD-1794, readers first).
 	Transport *ComputePolicyTeeTransport `json:"transport,omitempty"`
 }
 

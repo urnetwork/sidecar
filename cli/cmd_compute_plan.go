@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -156,6 +156,10 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if review == nil {
 			return errors.New("the current tier price or network is unavailable")
 		}
+		sale := &urComputeSale{network: network, plans: plans, args: &sidecar.ComputeCheckoutArgs{Tier: tier}}
+		if may, err := sale.mayOpen(ctx, cli); !may {
+			return err
+		}
 		prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? A prorated invoice may be charged immediately.", review.NetworkId.String(), tier.Name(), urComputeCredits(review.MonthNanoUsd))
 		confirmed, err := confirmOnTty(cli, prompt)
 		if err != nil {
@@ -164,7 +168,7 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if !confirmed {
 			return errors.New("subscription change declined")
 		}
-		return urComputeCheckout(ctx, cli, network, &sidecar.ComputeCheckoutArgs{Tier: tier}, review)
+		return urComputeCheckout(ctx, cli, sale, review)
 	}
 	if on, _ := options["--json"].(bool); on {
 		return printUrComputeJson(cli, plans)

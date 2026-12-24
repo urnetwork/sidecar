@@ -242,7 +242,7 @@ func TestPolicyBuilderProductionReleaseRefusesUnapprovedIdentity(t *testing.T) {
 	if _, err := production([]string{"teetest", "directtest"}).CheckSignable(document); err != nil {
 		t.Fatalf("approved identities were refused: %v", err)
 	}
-	if approved := ComputePolicyProductionApprovedIdentities(); !slices.Equal(approved, []string{"chutes", "cathedral", "gcp", "aws"}) {
+	if approved := ComputePolicyProductionApprovedIdentities(); !slices.Equal(approved, []string{"chutes", "cathedral", "gcp", "aws", "parallel"}) {
 		t.Fatalf("this build approves %q; each name waits for the owner's decision on its terms", approved)
 	}
 	// this build's own list, by an enclave's disclosure, which every one of these names can have
@@ -258,6 +258,19 @@ func TestPolicyBuilderProductionReleaseRefusesUnapprovedIdentity(t *testing.T) {
 		if _, err := production(nil).CheckSignable(enclaveNamed(slug)); err != nil {
 			t.Errorf("%s was refused: %v", slug, err)
 		}
+	}
+	// web search's provider, as a policy names it
+	searchNamed := func(slug string) []byte {
+		changes := testAttestFirstChanges()
+		changes.Providers, changes.Direct = nil, nil
+		changes.Disclosures = []*ComputePolicyDisclosureChange{{Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure("search:"+slug, 1, 0, 14, "search one")}}
+		return build(changes)
+	}
+	if _, err := production(nil).CheckSignable(searchNamed("parallel")); err != nil {
+		t.Errorf("web search's provider was refused: %v", err)
+	}
+	if _, err := production(nil).CheckSignable(searchNamed("parallel2")); !errors.Is(err, errComputePolicyProductionIdentity) || !strings.Contains(err.Error(), "parallel2") {
+		t.Errorf("an unknown search provider: %v; want an unapproved identity refusal", err)
 	}
 	for _, slug := range []string{"partner-p", "partnerp", "engy", "saygm", "hippius", "lium", "chutes2", "unknown"} {
 		_, err := production(nil).CheckSignable(enclaveNamed(slug))

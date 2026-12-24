@@ -1,5 +1,5 @@
 // The stock daemon and member search bindings use each hosted network's own verified keys and view.
-package main
+package cli
 
 import (
 	"bytes"

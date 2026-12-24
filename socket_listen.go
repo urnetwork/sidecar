@@ -142,6 +142,11 @@ type SocketListenSettings struct {
 	// listen whatever this asks. Only tls/ and smtp/ ask a grant, so another name refuses a non-zero one, and negative
 	// is refused.
 	Expires time.Duration
+	// In place of Expires, the grant's end itself, for a caller that keeps the end it asked beside its own state, as the
+	// mail receiver does (mail_receiver_ask.go): the listen asked again after a restart is the same request, so one
+	// that waits is not filed twice and a decision made meanwhile is found. A grant so asked that ended before its end,
+	// a revoked one, is not asked again: ErrAclGrantEnded beside ErrSocketDenied. Zero asks by Expires.
+	ExpiresAt time.Time
 	// The listener doesn't count as at work (SocketComponent.Active): the idle lock ends it, as it does a phone's mail
 	// receiver.
 	YieldsToIdleLock bool
@@ -922,12 +927,13 @@ func (self *SocketComponent) PolicyChanged() {
 }
 
 // The key a listen's action is kept under (SocketComponent.listenActions): its name, the weight its request binds and
-// the lifetime it asks, 0 for the rule's default, so a listen asking another lifetime files its own request rather than
-// presenting one filed for another.
+// the lifetime it asks, 0 for the rule's default, or the end it asks where its caller keeps that (ExpiresAt), so a
+// listen asking another files its own request rather than presenting one filed for another.
 type socketListenActionKey struct {
-	name    string
-	weight  int32
-	expires time.Duration
+	name      string
+	weight    int32
+	expires   time.Duration
+	expiresMs int64
 }
 
 // The effect of a listen no requests rule takes: a standing grant passes it under an empty key, with nothing to do, and
@@ -996,11 +1002,15 @@ func (self *SocketComponent) socketListenAction(ctx context.Context, generation 
 	}
 	weight := self.format.DefaultWeight
 	expires := time.Duration(0)
+	expiresMs := int64(0)
 	if settings != nil {
 		if settings.Weight != 0 {
 			weight = settings.Weight
 		}
 		expires = settings.Expires
+		if !settings.ExpiresAt.IsZero() {
+			expiresMs = settings.ExpiresAt.UnixMilli()
+		}
 	}
 	subject := generation.identity.SidecarId
 	now := self.clock.Now()
@@ -1008,7 +1018,10 @@ func (self *SocketComponent) socketListenAction(ctx context.Context, generation 
 	detail := &SidecarActionDetail{SocketName: name, Weight: int32(weight)}
 	base := &protocol.CanonicalAction{Kind: uint32(SidecarActionListen)}
 	ask := &AclGrantRequest{Subject: subject, GrantDst: []string{grantDst}, GrantAllow: []string{socketListenGrantAllow}}
-	if 0 < expires {
+	switch {
+	case expiresMs != 0:
+		ask.ExpiresMs = expiresMs
+	case 0 < expires:
 		// an absolute expiry, which the match holds to the rule's maxExpiry
 		ask.ExpiresMs = now.Add(expires).UnixMilli()
 	}
@@ -1016,9 +1029,14 @@ func (self *SocketComponent) socketListenAction(ctx context.Context, generation 
 	var effect SidecarEffect
 	switch {
 	case err == nil:
+		if expiresMs != 0 && grants.grantEnded(stored, detail, nil, nil, now) {
+			// asked with the end its caller kept, this is the very action whose grant was revoked: asking it afresh is
+			// the caller's to choose, by another end
+			return nil, fmt.Errorf("%w: %w", &SocketCodeError{Err: ErrSocketDenied}, ErrAclGrantEnded)
+		}
 		// the action its request was filed with, given up once the grant its decision activated no longer stands, since
 		// that spent decision would answer done to it (the file header); this listen binds no run and no agent
-		stored = self.listenActions.Keep(socketListenActionKey{name: name, weight: int32(weight), expires: expires}, stored, now,
+		stored = self.listenActions.Keep(socketListenActionKey{name: name, weight: int32(weight), expires: expires, expiresMs: expiresMs}, stored, now,
 			func(kept *StoredCanonicalAction) bool {
 				return grants.grantEnded(kept, detail, nil, nil, now)
 			})
@@ -1085,6 +1103,9 @@ func (self *SocketComponent) listenGrantExpires(action *SidecarAction) time.Time
 		if _, stands := grants.priorGrant(stored, action.Detail, action.RunId, action.AgentId, self.clock.Now()); !stands {
 			return time.Time{}
 		}
+	}
+	if AclGrantHasNoEnd(stored.Action.GetExpiresMillis()) {
+		return time.Time{}
 	}
 	return time.UnixMilli(stored.Action.GetExpiresMillis()).UTC()
 }
@@ -1193,7 +1214,9 @@ func socketListenArgs(format *SocketFormatSettings, sockets *SidecarSocketSettin
 		return nil, fmt.Errorf("%w: too many ALPN ids or too long a protocol", errSocketRegistrationInvalid)
 	case settings.Expires < 0:
 		return nil, fmt.Errorf("%w: an expiry is a time from now", errSocketRegistrationInvalid)
-	case settings.Expires != 0 && !socketNamespaceProvidesService(namespace):
+	case !settings.ExpiresAt.IsZero() && settings.Expires != 0:
+		return nil, fmt.Errorf("%w: a listen asks its grant's length or its end, not both", errSocketRegistrationInvalid)
+	case (settings.Expires != 0 || !settings.ExpiresAt.IsZero()) && !socketNamespaceProvidesService(namespace):
 		return nil, fmt.Errorf("%w: only a tls/ or smtp/ listen asks a grant, and so an expiry", errSocketRegistrationInvalid)
 	}
 	return args, nil
@@ -1325,7 +1348,7 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 	// an outward name goes through §5.4's gate first (I-8), except §13.9's system publish, whose receiver's approved
 	// smtp/25/mx listen grant stands in for its tls/ grants and their approval (socket_admission.go)
 	if systemPublish {
-		if settings.Expires != 0 {
+		if settings.Expires != 0 || !settings.ExpiresAt.IsZero() {
 			// it asks no grant of its own, so nothing would bear the expiry
 			return nil, fmt.Errorf("%w: the system publish asks no grant, and so no expiry", errSocketRegistrationInvalid)
 		}
@@ -1335,7 +1358,7 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 	}
 	// a share host likewise: the member's consent stands in at the service, and the share server's word here
 	if programShare != nil {
-		if settings.Expires != 0 {
+		if settings.Expires != 0 || !settings.ExpiresAt.IsZero() {
 			return nil, fmt.Errorf("%w: a share host asks no grant, and so no expiry", errSocketRegistrationInvalid)
 		}
 		if args.AppMode != socketListenDefaultTlsAppMode {

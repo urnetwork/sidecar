@@ -1,6 +1,6 @@
 // ur bridge devices, share, unshare and discovery parse as §17.11's rows write them, and print what the daemon lists.
 
-package main
+package cli
 
 import (
 	"bytes"

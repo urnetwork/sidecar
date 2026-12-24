@@ -93,6 +93,10 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		}
 	}
 	self.threadCheck = harnessThreadCheck{}
+	if !input.wake {
+		// a new prompt is new work, which a wake of the same run is not
+		self.lostSummary = nil
+	}
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
 	}
@@ -249,6 +253,10 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 // Emits agent_end and agent_settled with the run's end, keeping the run's last assistant message and stop reason for
 // agent_wait (harness_launch.go).
 func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMessage, end *harnessRunEnd) {
+	if end.stopReason == HarnessStopError && ctx.Err() != nil {
+		// a stop wins: what its ended context made fail, as the prompt's own entry, is no failure of the run
+		end = self.aborted()
+	}
 	if end.stopReason != HarnessStopBackgrounded && self.delivery.laterActive != 0 {
 		if err := self.finishLater(context.WithoutCancel(ctx), "", true); err != nil {
 			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
@@ -1115,8 +1123,8 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		if observed != nil {
 			*observed = winner.observed
 		}
+		move = route.notice(winner)
 		if winner.hedge || winner.selection.Name != resolution.Name {
-			move = route.moveNotice(winner.hedge, winner.selection.Entry.Provider, resolution.Entry.Provider)
 			resolution = winner.selection
 			model = resolution.Name
 			stream.model, stream.provider = model, resolution.Entry.Provider
@@ -1257,9 +1265,23 @@ func (self *harnessAgent) journalAside(message *HarnessPiMessage) {
 // The response of one turn: the call, its retries, compaction and the failure choice (harness_failure.go). Answers the
 // message, or the run's end where the turn cannot go on.
 func (self *harnessAgent) respond(ctx context.Context) (*HarnessPiMessage, *harnessRunEnd) {
-	if err := self.compactIfDue(ctx); err != nil {
+	for {
+		err := self.compactIfDue(ctx)
+		if err == nil {
+			break
+		}
 		if ctx.Err() != nil {
 			return nil, self.aborted()
+		}
+		if lost := inferMaybeChargedOf(err); lost != nil {
+			again, end := self.failureChoice(ctx, lost)
+			if end != nil {
+				return nil, end
+			}
+			if again {
+				self.lostSummary = nil
+			}
+			continue
 		}
 		return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: fmt.Sprintf("compaction failed: %v", err)}
 	}

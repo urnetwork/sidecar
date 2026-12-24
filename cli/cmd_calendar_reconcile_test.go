@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur calendar reconcile (cmd_calendar_reconcile.go; MAILCAL-M13-07): the person's answer asked on /dev/tty before the
 // Confirm method calendar.reconcile goes, applied or send, its approval sent as given and its event, counted from 1, by index; no terminal or a no

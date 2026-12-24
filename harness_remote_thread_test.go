@@ -170,6 +170,10 @@ func TestHarnessManagementThreadOverSsh(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
+	// at work, so that what comes is queued and starts no run
+	world.agent.stateLock.Lock()
+	world.agent.running = true
+	world.agent.stateLock.Unlock()
 	id := registration.AgentId
 	testHarnessAtWork(world.agent)
 	if _, err := session.ManageAgent(ctx, id, HarnessRpcSteer, "review the patch"); err != nil {

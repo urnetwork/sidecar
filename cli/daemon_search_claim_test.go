@@ -1,6 +1,6 @@
 //go:build sidecar_e2e
 
-package main
+package cli
 
 import (
 	"bytes"

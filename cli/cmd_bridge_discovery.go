@@ -20,7 +20,7 @@
 // share, unshare and unhide are the person's acts: the daemon takes them only from control with ur's confirmation, and
 // refuses them under a harness process. Names and addresses reach the person's terminal alone.
 
-package main
+package cli
 
 import (
 	"context"

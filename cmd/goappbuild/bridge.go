@@ -32,6 +32,14 @@ func importedFetch(id uint32, pointer unsafe.Pointer, byteCount uint32)
 //go:noescape
 func importedTool(id uint32, pointer unsafe.Pointer, byteCount uint32)
 
+//go:wasmimport ur.build kept
+//go:noescape
+func importedKept(id uint32, pointer unsafe.Pointer, byteCount uint32)
+
+//go:wasmimport ur.build keep
+//go:noescape
+func importedKeep(id uint32, pointer unsafe.Pointer, byteCount uint32)
+
 //go:wasmimport ur.build end
 //go:noescape
 func importedEnd(id uint32, pointer unsafe.Pointer, byteCount uint32)
@@ -54,6 +62,16 @@ func buildFetch(id uint32, request []byte) {
 
 func buildTool(id uint32, request []byte) {
 	importedTool(id, unsafe.Pointer(unsafe.SliceData(request)), uint32(len(request)))
+	runtime.KeepAlive(request)
+}
+
+func buildKept(id uint32, request []byte) {
+	importedKept(id, unsafe.Pointer(unsafe.SliceData(request)), uint32(len(request)))
+	runtime.KeepAlive(request)
+}
+
+func buildKeep(id uint32, request []byte) {
+	importedKeep(id, unsafe.Pointer(unsafe.SliceData(request)), uint32(len(request)))
 	runtime.KeepAlive(request)
 }
 

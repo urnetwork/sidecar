@@ -130,6 +130,18 @@ func DefaultComputeAssurance() *ComputeAssurance {
 	}
 }
 
+// Why a network's list of providers refuses a remote provider, by the slug its models carry, "" where it doesn't: the
+// list admits every one, or by name, and no provider key of a member's own where it says so (§56.9).
+func computeProvidersRefusal(providers []string, provider string) string {
+	switch {
+	case ProviderKeySlug(provider) && slices.Contains(providers, AclComputeNoProviderKeys):
+		return "the network doesn't let its members use provider keys of their own"
+	case !slices.Contains(providers, computeEveryProvider) && !slices.Contains(providers, computeRuleProvider(provider)):
+		return "its provider is not among the network's allowed providers"
+	}
+	return ""
+}
+
 // Whether a model of label from provider passes the floor, the person's tee_only and the providers list: Refusal
 // gives no reason.
 func (self *ComputeAssurance) Admits(provider string, label ComputeLabel) bool {
@@ -157,10 +169,8 @@ func (self *ComputeAssurance) Refusal(provider string, label ComputeLabel) strin
 		return fmt.Sprintf("below the assurance floor %s that tee_only sets", floor)
 	case !label.Meets(floor):
 		return fmt.Sprintf("below the network's assurance floor %s", floor)
-	case !slices.Contains(self.Providers, computeEveryProvider) && !slices.Contains(self.Providers, computeRuleProvider(provider)):
-		return "its provider is not among the network's allowed providers"
 	}
-	return ""
+	return computeProvidersRefusal(self.Providers, provider)
 }
 
 // Why no remote model passes, for a list that holds none: the floor and the providers it asks for.

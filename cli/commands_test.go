@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -107,6 +107,30 @@ func startTestUrDaemonWith(t *testing.T, directory string, processes sidecar.Pro
 	return started
 }
 
+// A daemon that hosts a test's Sidecars and never runs, so it answers no call. Closed at the test's end.
+func newTestUrHostingDaemon(t *testing.T) *sidecar.Daemon {
+	t.Helper()
+	directory := shortTestDirectory(t)
+	settings := sidecar.DefaultSidecarSettings()
+	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
+		Instance:       "test",
+		StateDirectory: directory,
+		SocketPath:     filepath.Join(directory, "s"),
+		Local:          settings.LocalSettings,
+		Ingest:         settings.Ingest,
+		Version:        sidecar.Version,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		daemon.Close()
+		// Run gives it back, and this daemon never ran
+		daemon.ReleaseLock()
+	})
+	return daemon
+}
+
 // A terminal that answers the lines a test gives it, recording what ur wrote to it.
 type testTty struct {
 	stateLock sync.Mutex
@@ -161,6 +185,10 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	cli.spawnDaemon = func(args []string) error { return errors.New("nothing spawns in this test") }
 	cli.getenv = func(name string) string { return "" }
 	cli.settings.SpawnRetryInterval = time.Millisecond
+	cli.settings.MailReceivingWait = 0
+	cli.settings.MailReceivingInterval = time.Millisecond
+	// one read: a test whose daemon reads a log waits for it itself
+	cli.settings.LoginStandingTimeout = 0
 	// no test reads the embedded host table or dials a host it names
 	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error { return errors.New("no service urls in this test") }
 	cli.hostList = func() (*sidecar.SidecarHostList, error) { return nil, errors.New("no host table in this test") }
@@ -346,7 +374,7 @@ type testUrDaemonTarget struct {
 	// a key store holds the key, so no pass is needed
 	keyStoreOpens bool
 	keyStoreWait  osKeyStoreWait
-	passSet       bool
+	passIsSet     bool
 	retryAfter    time.Duration
 	// The key store's dialog: a call is told on shown, and waits for the answer. Nil shows none.
 	shown      chan struct{}
@@ -386,7 +414,7 @@ func (self *testUrDaemonTarget) unlock(pass []byte) error {
 func (self *testUrDaemonTarget) lock() {}
 
 func (self *testUrDaemonTarget) keyStoreStanding() (osKeyStoreKind, osKeyStoreWait, bool) {
-	return "", self.keyStoreWait, self.passSet && !self.keyStoreOpens
+	return "", self.keyStoreWait, self.passIsSet && !self.keyStoreOpens
 }
 
 func (self *testUrDaemonTarget) passRetryAfter() time.Duration {
@@ -486,7 +514,7 @@ func startTestControlDaemon(t *testing.T, target urDaemonTarget, hostStores func
 // ur unlock reads the pass from the terminal alone: what stdin holds never reaches the daemon, and with no terminal
 // it refuses rather than read stdin.
 func TestPassNeverFromStdin(t *testing.T) {
-	target := &testUrDaemonTarget{passSet: true, keyStoreWait: osKeyStoreWaitFailed}
+	target := &testUrDaemonTarget{passIsSet: true, keyStoreWait: osKeyStoreWaitFailed}
 	daemon := startTestUnlockDaemon(t, target, "bash")
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	cli.stdin = strings.NewReader("stdin-pass\n")
@@ -548,7 +576,7 @@ func TestUnlockByTheKeyStoreAsksNoPass(t *testing.T) {
 // or a store that failed otherwise. Status answers while it asks, and a caller who leaves takes the dialog away.
 func TestUnlockShowsTheKeyStoresDialogForAPressAlone(t *testing.T) {
 	newTarget := func(wait osKeyStoreWait) *testUrDaemonTarget {
-		return &testUrDaemonTarget{keyStoreWait: wait, passSet: true, retryAfter: 90 * time.Second, shown: make(chan struct{}, 2), answers: make(chan bool)}
+		return &testUrDaemonTarget{keyStoreWait: wait, passIsSet: true, retryAfter: 90 * time.Second, shown: make(chan struct{}, 2), answers: make(chan bool)}
 	}
 	for _, row := range []struct {
 		name, parent string
@@ -572,19 +600,25 @@ func TestUnlockShowsTheKeyStoresDialogForAPressAlone(t *testing.T) {
 	target := newTarget(osKeyStoreWaitClosed)
 	daemon := startTestUnlockDaemon(t, target, "bash")
 	cli, _, _ := newTestUrCli(daemon.socketPath)
+	// the dialog stands and its caller was told so, before anybody answers it or leaves
 	press := func(ctx context.Context) chan error {
+		t.Helper()
 		answered := make(chan error, 1)
+		told := make(chan string, 1)
 		go func() {
-			told := false
-			err := urCallDaemonFollowing(ctx, cli, urMethodUnlock, &urPassParams{Dialog: true}, false, nil, func(method string, params json.RawMessage) {
-				told = method == urNotificationKeyStoreDialog
+			answered <- urCallDaemonFollowing(ctx, cli, urMethodUnlock, &urPassParams{Dialog: true}, false, nil, func(method string, params json.RawMessage) {
+				told <- method
 			})
-			if !told {
-				t.Error("the caller wasn't told of the dialog")
-			}
-			answered <- err
 		}()
 		<-target.shown
+		select {
+		case method := <-told:
+			if method != urNotificationKeyStoreDialog {
+				t.Errorf("the caller was told of %q", method)
+			}
+		case <-time.After(urTestTimeout):
+			t.Fatal("the caller wasn't told of the dialog")
+		}
 		return answered
 	}
 	first := press(context.Background())
@@ -677,7 +711,7 @@ func TestLoginDropsOauthToken(t *testing.T) {
 		}
 		return dial(ctx, socketPath, hello)
 	}
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		return "ur-authkey-synthetic", func() {
 			dropped = true
 			oauthToken = ""

@@ -104,6 +104,7 @@ type fakeGcpInstance struct {
 	body        map[string]any
 	zone        string
 	status      string
+	created     time.Time
 	machineType string
 	labels      map[string]string
 	metadata    []map[string]string
@@ -777,7 +778,7 @@ func (self *FakeGcp) insertInstanceWithLock(request *http.Request, zone string, 
 		}
 	}
 	vm := &fakeGcpInstance{
-		body: body, zone: zone, status: "RUNNING", machineType: fakeGcpLast(fmt.Sprint(body["machineType"])),
+		body: body, zone: zone, status: "RUNNING", created: self.args.Clock.Now(), machineType: fakeGcpLast(fmt.Sprint(body["machineType"])),
 		labels: labels, metadata: metadata, fingerprint: fakeGcpFingerprint(metadata),
 	}
 	self.instances[name] = vm
@@ -797,23 +798,34 @@ func fakeGcpFingerprint(items []map[string]string) string {
 // The instance as instances.get answers it.
 func (self *FakeGcp) instanceBodyWithLock(name string, vm *fakeGcpInstance) map[string]any {
 	return map[string]any{
-		"name":        name,
-		"zone":        "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/zones/" + vm.zone,
-		"status":      vm.status,
-		"machineType": "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/zones/" + vm.zone + "/machineTypes/" + vm.machineType,
-		"labels":      vm.labels,
-		"metadata":    map[string]any{"fingerprint": vm.fingerprint, "items": vm.metadata},
+		"name":              name,
+		"zone":              "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/zones/" + vm.zone,
+		"status":            vm.status,
+		"creationTimestamp": vm.created.Format(time.RFC3339),
+		"machineType":       "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/zones/" + vm.zone + "/machineTypes/" + vm.machineType,
+		"labels":            vm.labels,
+		"metadata":          map[string]any{"fingerprint": vm.fingerprint, "items": vm.metadata},
 	}
 }
 
-// The aggregated list, filtered by one label as labels.<key>=<value>; only the project's owner may list.
+// Labels the VM anew, as the person may in the console.
+func (self *FakeGcp) SetInstanceLabels(name string, labels map[string]string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if vm, ok := self.instances[name]; ok {
+		vm.labels = labels
+	}
+}
+
+// The aggregated list, filtered by one label as labels.<key>=<value> or by name=<name>; only the project's owner may list.
 func (self *FakeGcp) aggregatedWithLock(call *fakeGcpRequest) *http.Response {
 	if !self.allowedWithLock(call.principal, "compute.instances.list", "projects/"+self.args.Project) {
 		return fakeGcpError(call.request, http.StatusForbidden, "PERMISSION_DENIED")
 	}
 	filter := call.query.Get("filter")
 	key, value, ok := strings.Cut(strings.TrimPrefix(filter, "labels."), "=")
-	if filter != "" && (!ok || !strings.HasPrefix(filter, "labels.")) {
+	isName := strings.HasPrefix(filter, "name=")
+	if filter != "" && !isName && (!ok || !strings.HasPrefix(filter, "labels.")) {
 		return fakeGcpError(call.request, http.StatusBadRequest, "INVALID_ARGUMENT")
 	}
 	items := map[string]any{}
@@ -824,7 +836,7 @@ func (self *FakeGcp) aggregatedWithLock(call *fakeGcpRequest) *http.Response {
 	sort.Strings(names)
 	for _, name := range names {
 		vm := self.instances[name]
-		if filter != "" && vm.labels[key] != value {
+		if isName && name != value || filter != "" && !isName && vm.labels[key] != value {
 			continue
 		}
 		scope := "zones/" + vm.zone
