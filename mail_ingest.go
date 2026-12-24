@@ -469,6 +469,8 @@ type MailIngestArgs struct {
 	Waits func() bool
 	// Nil is real time.
 	Clock Clock
+	// What dates the flags a pass writes, a blocked sender's trash (MailClient.flagClock); nil is Clock.
+	FlagClock Clock
 	// Nil logs nothing.
 	Log Logger
 	// Nil takes DefaultMailIngestSettings.
@@ -550,8 +552,12 @@ func newMailIngestor(repoId Id, repo mailIngestRepo, store mailStore, args *Mail
 	if log == nil {
 		log = NewNoopLogger()
 	}
+	flagClock := args.FlagClock
+	if flagClock == nil {
+		flagClock = args.Clock
+	}
 	return &MailIngestor{
-		blockFlags: NewMailFlagWriter(store, NewMailHlc(args.Clock), args.SidecarId, storeSettings),
+		blockFlags: NewMailFlagWriter(store, NewMailHlc(flagClock), args.SidecarId, storeSettings),
 		repoId:     repoId,
 		sidecarId:  args.SidecarId,
 		root:       args.Root,

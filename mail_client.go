@@ -109,6 +109,14 @@ type MailBinding struct {
 	Gate MailConfigGate
 	// The mail routes, which *SidecarApi answers.
 	Api MailApi
+	// The time now by our server's clock (SidecarApi.serverTime), false before its first answer: what a flag is dated by
+	// where it is known (MailClient.flagClock), and what the trash's shred judges by (MailEraserArgs.ServerTime). Nil
+	// knows none, and shreds no trash.
+	ServerTime func() (time.Time, bool)
+	// Whether the mail repos stand in our servers' storage, or in the network's own, and false for known until api told
+	// it since the app started (Sidecar.mailStorageHosted): whose clock dated what is in trash
+	// (MailEraserArgs.HostedStorage). Nil knows nothing, and shreds no trash.
+	HostedStorage func() (hosted bool, known bool)
 	// Whether a mail indexer stands for the network (§7.9's IndexerSet for mail, §15.6); nil reads unknown.
 	MailIndexer func() (bool, error)
 	// §7.9's verified config, which the designations and team_mail are read from (mail_indexer.go); nil leaves the
@@ -180,6 +188,9 @@ type mailClientParts interface {
 	repos(args *MailReposArgs) *MailRepos
 	ingestor(repoId Id, args *MailIngestArgs) (*MailIngestor, error)
 	groupRefs(groupId, mailboxId Id) (*MailGroupRefs, error)
+	eraser(repoId Id, args *MailEraserArgs) (*MailEraser, error)
+	// The newest push time this device has verified in the repo, zero for none.
+	pushTime(repoId Id) time.Time
 	// Calls wake, which never blocks, at each change of the repo's refs until stop, as an ingestor's watch does
 	// (mailIngestRepo.Watch); an error where no watch stands.
 	watch(ctx context.Context, repoId Id, wake func()) (stop func(), err error)
@@ -217,6 +228,17 @@ func (self *mailEvsClientParts) groupRefs(groupId, mailboxId Id) (*MailGroupRefs
 func (self *mailEvsClientParts) ingestor(repoId Id, args *MailIngestArgs) (*MailIngestor, error) {
 	args.Repo = self.evs.Repo(repoId)
 	return NewMailIngestor(args)
+}
+
+// See mailClientParts.
+func (self *mailEvsClientParts) pushTime(repoId Id) time.Time {
+	return self.evs.newestPushTime(repoId)
+}
+
+// The repo's eraser.
+func (self *mailEvsClientParts) eraser(repoId Id, args *MailEraserArgs) (*MailEraser, error) {
+	args.Repo = self.evs.Repo(repoId)
+	return NewMailEraser(args)
 }
 
 // A subscription to every ref of the repo, as its ingestor holds one.

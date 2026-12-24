@@ -35,6 +35,7 @@ import (
 	"reflect"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -200,6 +201,8 @@ type EvsClient struct {
 	// (evs_epoch_read.go), under their own lock
 	refEpochs map[evsRefKey]*evsRefEpoch
 	epochs    *evsClientEpochs
+	// each repo's newest push time that a read verified (evs_push_time.go)
+	repoIdPushTimes map[Id]time.Time
 	// how far each index settings path was walked, an *indexSettingsWalks on the legs with an index
 	// (evs_index_settings_walk.go), nil until the first read
 	indexSettings any
@@ -244,6 +247,8 @@ type EvsClient struct {
 	// the drop engine's state on the legs that drop, an *evsDropClient made on first use (evs_drop_push.go): the
 	// completed dry runs DropHistory may name, the DROP index hook, and the checked DROP bodies this device keeps
 	drops any
+	// each mail repo's erasure lock, a *sync.Mutex by repo id, which this device's erasers of it share (mail_erase.go)
+	mailEraseLocks sync.Map
 }
 
 // A creating push's 412 GATE_CLOSED as the sender keeps it for its ref: the refused statement's auth pin and
