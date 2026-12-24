@@ -333,7 +333,8 @@ func (self *SidecarApi) isApiOrigin(requestUrl string) bool {
 // 1 s low, far inside §7.4's window. An answer with no Date, or one that is not an HTTP-date, as a
 // page Worker's fetch hides it unless api exposes it, changes nothing.
 func (self *SidecarApi) keepApiClock(response *http.Response, sentAt time.Time, receivedAt time.Time) {
-	roundTrip := receivedAt.Sub(sentAt)
+	// by the wall clock, as the monotonic one leaves out a sleep that api's reading may lie on either side of
+	roundTrip := receivedAt.Round(0).Sub(sentAt.Round(0))
 	if roundTrip < 0 || self.settings.ApiClockMaxRoundTrip < roundTrip {
 		return
 	}
@@ -460,12 +461,13 @@ type sidecarApiBeforeSendKey struct{}
 // failure before any answer is the transport's error, named by the route and without the url.
 //
 // One request, except where a proof was refused for its iat (§7.4, QD-757): a request carrying a
-// proof, refused as api refuses a proof, whose refusal's Date moved the api's clock at least
-// ApiClockRetryShift from the reading the proof was signed by, is sent once more, with a new proof
-// signed by the newer reading. A refusal that moved the clock less was not for iat, or cannot be
+// proof, refused as api refuses a proof, is sent once more, with a new proof, where that proof's iat
+// would lie at least ApiClockRetryShift from the refused one's. Either the refusal's Date moved the
+// api's clock from the reading the proof was signed by, or the proof grew old on its way, as it does in
+// a laptop that slept before api had it. A refusal that leaves iat nearer was not for iat, or cannot be
 // mended by signing again, and stands; so does the second request's answer, whatever it is.
 func (self *SidecarApi) send(ctx context.Context, request *sidecarApiRequest) ([]byte, error) {
-	signedOffset := self.currentApiClockOffset()
+	signedTime := self.apiNow()
 	responseBody, err := self.sendOnce(ctx, request)
 	if err == nil || !request.dpop {
 		return responseBody, err
@@ -474,15 +476,13 @@ func (self *SidecarApi) send(ctx context.Context, request *sidecarApiRequest) ([
 	if !errors.As(err, &apiErr) || !isSidecarApiProofRefusal(apiErr) {
 		return nil, err
 	}
-	shift := self.currentApiClockOffset() - signedOffset
-	if shift < 0 {
-		shift = -shift
-	}
+	// by the wall clock, which iat is signed by: the monotonic clock stands still while a device sleeps
+	shift := self.apiNow().Round(0).Sub(signedTime.Round(0)).Abs()
 	if shift < self.settings.ApiClockRetryShift {
 		return nil, err
 	}
 	if self.log.V(1).Enabled() {
-		self.log.Infof("[api]%s: the proof was signed %s off the api's clock, signing once more\n", request.route, shift)
+		self.log.Infof("[api]%s: the proof was signed %s from the api's time now, signing once more\n", request.route, shift)
 	}
 	testHookBarrier("api.send.iat_retry", request.operation)
 	return self.sendOnce(ctx, request)

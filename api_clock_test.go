@@ -263,6 +263,31 @@ func TestProofSignedOnAStaleOffsetIsSignedOnceMore(t *testing.T) {
 	}
 }
 
+// A proof that grew old on its way, as in a laptop that slept before api had it, is signed once more at each route,
+// though the refusal's round trip is too long for its Date to be kept and no clock moved.
+func TestProofThatGrewOldOnItsWayIsSignedOnceMore(t *testing.T) {
+	for i := range 3 {
+		world := newTestApiClockWorld(t, 0)
+		proofCall := world.proofCalls()[i]
+		slept := 2 * time.Hour
+		world.arrive = func(requestIndex int) {
+			if requestIndex == 0 {
+				world.advance(slept)
+			}
+		}
+		if err := proofCall.call(); err != nil {
+			t.Errorf("%s: %v", proofCall.name, err)
+		}
+		proofs := world.seenProofs()
+		if len(proofs) != 2 || time.Duration(proofs[1].Iat-proofs[0].Iat)*time.Second != slept || proofs[0].Jti == proofs[1].Jti {
+			t.Errorf("%s: proofs %+v", proofCall.name, proofs)
+		}
+		if offset := world.api.currentApiClockOffset(); offset != 0 {
+			t.Errorf("%s: offset %s after a round trip of %s", proofCall.name, offset, slept)
+		}
+	}
+}
+
 // A proof refused while the refusal's Date moves the api's clock less than ApiClockRetryShift was not
 // refused for its iat: the request is not sent again, and the refusal is the call's.
 func TestProofRefusalThatMovesNoClockIsNotSentAgain(t *testing.T) {
