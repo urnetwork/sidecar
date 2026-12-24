@@ -47,6 +47,28 @@ func EraseSidecarState(ctx context.Context, args *SidecarInstanceArgs, workspace
 	return err
 }
 
+// Goes on with the erase of networkId that a sign-out or a deletion marked in the state behind args, where no Sidecar runs
+// of it: a phone's, whose person may not sign in again. Nothing that has no mark is touched. ended says whether this state
+// is in networkId no more, so false where it was never marked. ErrSidecarErasePending, wrapping what failed, while
+// something is left; workspaceDirectory and the keys as EraseSidecarState has them.
+func ResumeSidecarStateErase(ctx context.Context, args *SidecarInstanceArgs, workspaceDirectory string, networkId Id) (ended bool, err error) {
+	// opening it goes on with every erase that is marked
+	instance, err := NewSidecarInstance(ctx, args)
+	if err != nil {
+		return false, err
+	}
+	defer instance.Close()
+	if _, ok := instance.recordedOwner(networkId); ok {
+		return false, nil
+	}
+	workspacesErr := instance.removeErasedWorkspaces(ctx, workspaceDirectory)
+	err = instance.FinishNetworkErase(networkId)
+	if workspacesErr != nil {
+		err = errors.Join(ErrSidecarErasePending, workspacesErr, err)
+	}
+	return true, err
+}
+
 // Removes the folders workspaces.json says the person had erased, as a Harness of this instance would.
 func (self *SidecarInstance) removeErasedWorkspaces(ctx context.Context, workspaceDirectory string) error {
 	owners := (&Sidecar{instance: self, log: self.log}).workspaceOwners()

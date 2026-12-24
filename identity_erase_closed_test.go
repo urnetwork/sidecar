@@ -87,3 +87,50 @@ func TestErasingAStateThatNobodyHasOpen(t *testing.T) {
 		t.Errorf("after the erase the state records %v", networks)
 	}
 }
+
+// A sign-out whose app was killed goes on by itself, though its person may never open the state again: with the mark, all of
+// that network goes. Without one, as where the kill came first, nothing does.
+func TestGoingOnWithAnEraseThatWasMarked(t *testing.T) {
+	world := newTestNetworkEraseWorld(t)
+	starts := newTestHarnessStarts(t)
+	otherNetworkId := NewId()
+	enrollTestNetwork(t, world.instance, otherNetworkId)
+	mine := starts.unsaved(world.sidecar.workspaceOwners().owner)
+	world.reopen(t, nil).Close()
+	resume := func(networkId Id) (bool, error) {
+		backend, err := NewSidecarOsBackend(world.directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ResumeSidecarStateErase(t.Context(), &SidecarInstanceArgs{Backend: backend, KeyStore: newFakeKeyStore(), Settings: cheapKeychainSettings()}, starts.parent, networkId)
+	}
+	for range 2 {
+		if ended, err := resume(world.networkId); ended || err != nil {
+			t.Fatalf("with no mark: %t %v", ended, err)
+		}
+		world.assertOwn(t, true)
+		starts.holdsItsCommit(mine)
+	}
+
+	// what a kill leaves right after the marks
+	instance := world.reopen(t, nil)
+	if err := instance.eraseWorkspaces(world.networkId); err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.markNetworkErase(world.networkId, true); err != nil {
+		t.Fatal(err)
+	}
+	instance.Close()
+	for range 2 {
+		if ended, err := resume(world.networkId); !ended || err != nil {
+			t.Fatalf("with the mark: %t %v", ended, err)
+		}
+		world.assertOwn(t, false)
+		if starts.stands(mine) {
+			t.Error("a session's folder of the ended network stayed")
+		}
+	}
+	if ended, err := resume(otherNetworkId); ended || err != nil {
+		t.Fatalf("another network: %t %v", ended, err)
+	}
+}
