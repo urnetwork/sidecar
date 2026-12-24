@@ -113,7 +113,7 @@ func TestApproveBrowserSaysASignedActGoesAgain(t *testing.T) {
 				return &sidecar.BrowserAdmissionPreview{Terms: args.Terms, SafetyNumber: strings.Repeat("123456", 10), NetworkId: sidecar.NewId(), MemberId: sidecar.NewId()}, nil
 			}},
 			{Name: urMethodBrowserConfirm, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				return newUrBrowserConfirmReply(<-results)
+				return newUrAdmissionConfirmReply(<-results)
 			}},
 		} {
 			if err := daemon.RegisterMethod(method); err != nil {
