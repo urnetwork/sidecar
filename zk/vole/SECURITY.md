@@ -54,7 +54,6 @@ The intended properties:
      - the circuit name;
      - the statement bytes;
      - ℓ and t;
-     - the digest of the circuit's calls;
      - the iv;
      - the hash of all 4,096 leaf commitments;
      - the hash of the corrections.
@@ -67,7 +66,7 @@ The intended properties:
    - The mask is a VOLE over F at positions [L − 384, L − 256), built from the column blocks as Σ_c x^c·block_c.
    - The prover sends a_0 and a_1.
 5. **Opening.**
-   - Δ is the first 16 octets of chall_3 = H(chall_2, a_0, a_1).
+   - Δ is the first 16 octets of chall_3 = H(chall_2, a_0, a_1, the digest of the circuit's calls).
    - Octet i of Δ is the leaf of tree i that stays hidden. For each tree, the prover sends the 8 sibling seeds on the path to that leaf and the hidden leaf's commitment.
 6. **The verifier**:
    - rebuilds every other leaf;
@@ -159,7 +158,11 @@ limits every build enforces: WitnessBitLimit = 2^25 and ConstraintLimit = 2^26.
 **The circuit's calls.**
 
 - A circuit whose calls depended on a witness value would give the prover and the verifier different constraint systems.
-- Both sides hash the sequence of calls (`opDigest`), one nibble per call with each constant's bit, into chall_1. The verifier compares its own sequence with the shape's.
+- Both sides hash the sequence of calls (`opDigest`), one nibble per call with each constant's bit, into chall_3. The verifier uses its own run's digest there, so a proof made from another run gets another Δ. With a shape from Measure, the verifier also compares its run's digest with the shape's.
+- The digest is in chall_3, not chall_1, so that a verifier can take ℓ and t from the proof's head and run Define once. This doesn't weaken anything:
+  - chall_1 already binds the circuit name, the statement bytes and both counts. Define's calls are a function of the name and statement alone (plan/PROOF-V2.md section 1), so the constraints are fixed before any challenge.
+  - The verifier refuses unless its one run used exactly the head's counts. It refuses as soon as the run asks for more.
+  - The digest is a second binding of everything the circuit took from its statement. It makes a run whose calls depend on a witness value fail, whichever challenge it sits in.
 - A prover whose run differs from its witness run is stopped with errDiverged, and a proof made from another run is refused (`TestACircuitThatBranchesOnItsWitnessIsRefused`).
 - This adds to the proof system's statement; it doesn't take anything from it.
 
@@ -205,22 +208,24 @@ The simulator is FAEST's:
 
 ## 7. Malformed and oversized proofs
 
-Before reading, the verifier allocates nothing whose size comes from the proof. Every size comes from the verifier's
-own shape and is checked against its limits first.
+The verifier allocates nothing whose size comes from the proof beyond the limits it was given. Every size comes either
+from its own shape or from the head's counts after they are checked against those limits.
 
 | Stage | What happens |
 |---|---|
 | Before reading | A shape over `VerifySettings` or the package limits gives ErrTooLarge. |
-| After the 32-octet head | Format, reserved octets, parameter set, and both counts against the shape: any difference is ErrMalformed (`TestTheHeadIsCheckedFirst` checks no more was read). |
-| After the 6,832-octet header | Any bit of Δ beyond the set's (only the test build's weak set has fewer than 128) is ErrMalformed. |
+| After the 32-octet head | Format, reserved octets and parameter set wrong: ErrMalformed. Counts unlike the shape's: ErrMalformed. With no shape, counts over the limits: ErrTooLarge. `TestTheHeadIsCheckedFirst` checks that no more was read. |
+| After the 6,832-octet header | Any bit of Δ beyond the set's is ErrMalformed (only the test build's weak set has fewer than 128). |
 | The tree rebuild | 16·255 SHA-256 calls, fixed. |
+| With a shape, right after the rebuild | chall_3 is computed from the header and the shape's op digest. A header that doesn't give its own Δ is refused before any leaf is expanded. A forger can't pass this without knowing Δ, and the end makes the same check anyway. |
 | The chunks | Read one at a time into fixed buffers. A stream that ends early is ErrMalformed where it ends. |
+| The circuit's run | With no shape, an input or a constraint beyond the head's counts stops the run with ErrRefused. |
 
-Verify reads exactly `shape.ProofByteCount()` octets. Refusing a longer stream is the caller's: it knows the exact length
-before reading.
+Verify reads exactly `ProofByteCountFor(ℓ)` octets, ℓ being the shape's or the head's count. Refusing a longer stream is
+the caller's: it knows the exact length before reading.
 
-A proof whose bits are wrong past the head can only be found wrong by doing the work. That work is bounded by the shape,
-which the edge's limits bound, so a forged proof costs the verifier no more than an honest one of the same size.
+Wrong bits in the chunks, and with no shape anywhere past the head, can only be found by doing the work. That work is
+bounded by the limits, so a forged proof costs the verifier no more than an honest one of the size it names.
 
 ## 8. For the review, in order
 

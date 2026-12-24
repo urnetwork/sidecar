@@ -14,9 +14,12 @@ import (
 // circuit the rest of the chunks are read the same way. Accepted only if every check holds: the stream's two hashes, the
 // counts and op digest against the shape, the VOLE check on every column, QuickSilver's equation, and chall_3 = Δ.
 //
-// Nothing is allocated by a number the proof names: the shape gives every size, and the head must agree with it. Verify
-// reads exactly shape.ProofByteCount() octets and never past them; refusing a longer stream is the caller's, who frames
-// it. A stream that ends early is ErrMalformed.
+// With a shape, the head must name its counts. With none, the counts come from the head, refused past the settings'
+// limits before anything more is read, and the circuit's one run must use exactly them: that saves Measure's run of
+// Define, and is as sound, since chall_1 binds the counts and the statement, and chall_3 the digest of the verifier's
+// own run. Nothing is allocated by a number past those limits. Verify reads exactly ProofByteCountFor(the witness count)
+// octets and never past them; refusing a longer stream is the caller's, who frames it. A stream that ends early is
+// ErrMalformed.
 
 type VerifySettings struct {
 	// The parameter sets accepted: by default both of format 1.
@@ -39,16 +42,18 @@ func DefaultVerifySettings() *VerifySettings {
 	}
 }
 
-// Nil only for a proof of the claim. shape is Measure's for this claim, or a cached one: a shape that isn't this claim's
-// is refused at the end.
+// Nil only for a proof of the claim. shape is Measure's for this claim, a cached one (a shape that isn't this claim's is
+// refused at the end), or nil to take the counts from the proof's head.
 func Verify(ctx context.Context, settings *VerifySettings, claim *Claim, shape *Shape, proof io.Reader) (err error) {
 	if err := checkClaim(claim); err != nil {
 		return err
 	}
-	if shape == nil || shape.WitnessBitCount < 0 || shape.ConstraintCount < 0 {
+	witnessBitMaxCount := min(settings.WitnessBitMaxCount, WitnessBitLimit)
+	constraintMaxCount := min(settings.ConstraintMaxCount, ConstraintLimit)
+	if shape != nil && (shape.WitnessBitCount < 0 || shape.ConstraintCount < 0) {
 		return ErrMalformed
 	}
-	if min(settings.WitnessBitMaxCount, WitnessBitLimit) < shape.WitnessBitCount || min(settings.ConstraintMaxCount, ConstraintLimit) < shape.ConstraintCount {
+	if shape != nil && (witnessBitMaxCount < shape.WitnessBitCount || constraintMaxCount < shape.ConstraintCount) {
 		return ErrTooLarge
 	}
 	defer recoverAbort(&err)
@@ -58,14 +63,20 @@ func Verify(ctx context.Context, settings *VerifySettings, claim *Claim, shape *
 	if _, err := io.ReadFull(proof, headerBytes[:headOctets]); err != nil {
 		return ErrMalformed
 	}
-	params, err := decodeHead(headerBytes, shape, settings.ParamsIds)
+	params, witnessBitCount, constraintCount, err := decodeHead(headerBytes, settings.ParamsIds)
 	if err != nil {
 		return err
+	}
+	if shape != nil && (witnessBitCount != shape.WitnessBitCount || constraintCount != shape.ConstraintCount) {
+		return ErrMalformed
+	}
+	if witnessBitMaxCount < witnessBitCount || constraintMaxCount < constraintCount {
+		return ErrTooLarge
 	}
 	if _, err := io.ReadFull(proof, headerBytes[headOctets:]); err != nil {
 		return ErrMalformed
 	}
-	h := decodeHeader(headerBytes, params, shape)
+	h := decodeHeader(headerBytes, params, witnessBitCount, constraintCount)
 	for bit := params.deltaBits; bit < 128; bit++ {
 		if h.delta[bit/8]>>(bit%8)&1 != 0 {
 			// a set with fewer bits of Δ than 128 (only the test build has one) fixes the rest to 0
@@ -74,7 +85,6 @@ func Verify(ctx context.Context, settings *VerifySettings, claim *Claim, shape *
 	}
 	delta := gfOf(h.delta[:])
 
-	witnessBitCount := shape.WitnessBitCount
 	length := voleLength(witnessBitCount) / 8
 	maskedWitnessLength := maskedWitnessOctets(witnessBitCount)
 
@@ -93,8 +103,16 @@ func Verify(ctx context.Context, settings *VerifySettings, claim *Claim, shape *
 	})
 	gen.reset()
 	commitmentsHash := hashCommitments(&commitments)
-	chall1 := firstChallenge(params, claim, witnessBitCount, shape.ConstraintCount, &shape.opDigest, &h.iv, &commitmentsHash, &h.correctionsHash)
+	chall1 := firstChallenge(params, claim, witnessBitCount, constraintCount, &h.iv, &commitmentsHash, &h.correctionsHash)
 	chall2 := secondChallenge(&chall1, &h.uHash, &h.vHash, &h.witnessHash)
+	// With a shape the op digest is known now, and so is chall_3: a header that doesn't give its own Δ is refused before
+	// any leaf is expanded. The end makes the same check in every case.
+	if shape != nil {
+		chall3 := thirdChallenge(&chall2, &h.a, &shape.opDigest)
+		if deltaOf(params, &chall3) != h.delta {
+			return ErrRefused
+		}
+	}
 	voleKeys := challengeKeys(labelVoleKeys, &chall1)
 	batchKeys := challengeKeys(labelBatchKeys, &chall2)
 	combineKeys := challengeKeys(labelCombineKeys, &chall2)
@@ -147,7 +165,7 @@ func Verify(ctx context.Context, settings *VerifySettings, claim *Claim, shape *
 		ops:             newOpDigest(),
 		pace:            pace,
 		witnessBitCount: witnessBitCount,
-		constraintLimit: shape.ConstraintCount,
+		constraintLimit: constraintCount,
 		delta:           delta,
 		source:          nextChunk,
 		chi:             [2]fixed{newFixed(batchKeys[0]), newFixed(batchKeys[1])},
@@ -158,8 +176,9 @@ func Verify(ctx context.Context, settings *VerifySettings, claim *Claim, shape *
 	}
 
 	refused := false
-	refused = refused || verifyRun.next != witnessBitCount || verifyRun.constraintCount != shape.ConstraintCount
-	refused = refused || verifyRun.ops.sum() != shape.opDigest
+	refused = refused || verifyRun.next != witnessBitCount || verifyRun.constraintCount != constraintCount
+	opDigest := verifyRun.ops.sum()
+	refused = refused || shape != nil && opDigest != shape.opDigest
 	refused = refused || correctionsHash.sum() != h.correctionsHash || witnessHash.sum() != h.witnessHash
 	if witnessBitCount%8 != 0 && maskedWitnessLast>>(witnessBitCount%8) != 0 {
 		return ErrMalformed
@@ -176,7 +195,7 @@ func Verify(ctx context.Context, settings *VerifySettings, claim *Claim, shape *
 	value = value.xor(mul(combineKeys[1], verifyRun.acc[1].xor(mul(verifyRun.linear[1], delta))))
 	value = value.xor(hasher.maskVole())
 	refused = refused || value != h.a[0].xor(mul(h.a[1], delta))
-	chall3 := thirdChallenge(&chall2, &h.a)
+	chall3 := thirdChallenge(&chall2, &h.a, &opDigest)
 	refused = refused || deltaOf(params, &chall3) != h.delta
 	if refused {
 		return ErrRefused

@@ -13,12 +13,12 @@ import (
 //  0. Define runs to find the witness, its counts and its op digest; a witness that fails a constraint stops here, before
 //     any randomness is drawn or any octet written.
 //  1. Fresh trees; every leaf expanded over the VOLE's length gives u (tree 0's sum), the 15 corrections u_i + u, and the
-//     columns, kept if the memory setting allows. chall_1 binds the claim, the counts, the op digest, the iv, the leaf
-//     commitments and the corrections' hash.
+//     columns, kept if the memory setting allows. chall_1 binds the claim, the counts, the iv, the leaf commitments and
+//     the corrections' hash.
 //  2. The VOLE check: u's hash and each column's, under chall_1's keys, and the QuickSilver mask's VOLE. chall_2 binds
 //     them with the masked witness's hash.
-//  3. Define runs again with tags; each constraint goes into the two batches under chall_2's keys. Δ = chall_3 opens all
-//     but one leaf a tree.
+//  3. Define runs again with tags; each constraint goes into the two batches under chall_2's keys. Δ = chall_3, which
+//     also binds the op digest, opens all but one leaf a tree.
 //  4. The header, then each chunk's masked witness and corrections.
 //
 // Columns not kept are expanded again for steps 2, 3 and 4. Randomness is crypto/rand's, unless a test replaced it.
@@ -58,7 +58,7 @@ func Prove(ctx context.Context, settings *ProveSettings, claim *Claim, out io.Wr
 // The test build's ways into the prover (testhook_enabled.go); nil in every release path.
 type proveHooks struct {
 	// The forger: from step 3's batched errors, picks a and Δ.
-	choose func(a0 gf, a1 gf, e gf, chall2 *[32]byte, params *Params) (a [2]gf, delta [16]byte)
+	choose func(a0 gf, a1 gf, e gf, chall2 *[32]byte, opDigest *[32]byte, params *Params) (a [2]gf, delta [16]byte)
 	// Changes a correction of tree 1 to 15 at octet at of the vectors, wherever it is made, before it is hashed or sent.
 	correction func(tree int, at int, correction []byte)
 }
@@ -147,7 +147,7 @@ func prove(ctx context.Context, settings *ProveSettings, claim *Claim, out io.Wr
 	}
 	h.witnessHash = newTranscript(labelWitness).field(maskedWitness).sum()
 	commitmentsHash := trees.commitmentsHash()
-	chall1 := firstChallenge(params, claim, witnessBitCount, constraintCount, &opDigest, &h.iv, &commitmentsHash, &h.correctionsHash)
+	chall1 := firstChallenge(params, claim, witnessBitCount, constraintCount, &h.iv, &commitmentsHash, &h.correctionsHash)
 
 	// Each later step's columns: kept, or expanded again.
 	var keptColumnsView [128][]byte
@@ -213,10 +213,10 @@ func prove(ctx context.Context, settings *ProveSettings, claim *Claim, out io.Wr
 	a1 := mul(combineKeys[0], proveRun.acc[0][1]).xor(mul(combineKeys[1], proveRun.acc[1][1])).xor(uMask)
 	if hooks != nil && hooks.choose != nil {
 		e := mul(combineKeys[0], proveRun.errorAcc[0]).xor(mul(combineKeys[1], proveRun.errorAcc[1]))
-		h.a, h.delta = hooks.choose(a0, a1, e, &chall2, params)
+		h.a, h.delta = hooks.choose(a0, a1, e, &chall2, &opDigest, params)
 	} else {
 		h.a = [2]gf{a0, a1}
-		chall3 := thirdChallenge(&chall2, &h.a)
+		chall3 := thirdChallenge(&chall2, &h.a, &opDigest)
 		h.delta = deltaOf(params, &chall3)
 	}
 	for i := range treeCount {
