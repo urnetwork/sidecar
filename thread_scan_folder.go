@@ -154,9 +154,9 @@ func (self *threadScan) alone(own []EvsGitOid, tags []GitRef, remotes []EvsGitOi
 	return len(outside), err
 }
 
-// What the scans read by themselves, or what isn't the person's: the branches, the tags, the stash, what fetches brought,
-// what jj keeps for itself, the changes it dropped among it (thread_jj_scan.go reads the others), and what a store keeps
-// for all of its worktrees (git_store.go), which stays when one of them goes.
+// What the scans read by themselves, or what isn't the person's: the branches, the tags, what fetches brought, what jj
+// keeps for itself, the changes it dropped among it (thread_jj_scan.go reads the others), and what a store keeps for all
+// of its worktrees (git_store.go), which stays when one of them goes. The stash is one more (otherRefs).
 var threadReadRefs = []string{GitBranchPrefix, GitTagPrefix, "refs/remotes/", "refs/prefetch/", "refs/jj/", "refs/ur/"}
 
 // The commits that refs of any other name hold: notes, and what a tool or an agent named by itself.
