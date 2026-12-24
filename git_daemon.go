@@ -357,7 +357,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		}
 		result := GitRun(ctx, runArgs)
 		recordGitDaemonTransfer(transferNetwork, fallbackSupportLog, parsed.Command, result.ExitCode)
-		stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, settings.OutputByteCount)
+		stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, settings.OutputByteCount, nil)
 		return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
 	}
 	status := func(ctx context.Context, call *DaemonCall) (any, error) {

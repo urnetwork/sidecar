@@ -622,6 +622,13 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	// a result past the model's cap keeps its whole text, and the member names the view the turn sends
 	// (harness_tool_result.go)
 	cut := self.resultCapOf(ctx, result)
+	if cut != nil {
+		// the check of a model call reads the view alone, which would show a value's beginning where it is cut
+		if checked := self.run.checkedText(result.text); checked != result.text {
+			result.text = checked
+			cut = self.resultCapOf(ctx, result)
+		}
+	}
 	messageOf := func(withDetails bool) *HarnessPiMessage {
 		message := result.message(timestampMs, withDetails)
 		message.readResult = result.readResult

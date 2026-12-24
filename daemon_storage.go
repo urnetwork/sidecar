@@ -94,6 +94,8 @@ type DaemonStorageState struct {
 	CacheCapBytes  int64  `json:"cache_cap_bytes,omitempty"`
 	Queued         int    `json:"queued,omitempty"`
 	Left           int    `json:"left,omitempty"`
+	MovingRepo     string `json:"moving_repo,omitempty"`
+	MovingWait     string `json:"moving_wait,omitempty"`
 	// an import's loss: when its export was taken, and what later versions this device keeps aside and what it no longer
 	// holds (SidecarStorageState.ImportExport)
 	ImportExportMs  int64  `json:"import_export_ms,omitempty"`
@@ -153,6 +155,8 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		ImportExportMs:  daemonStorageMs(state.ImportExport),
 		ImportKept:      state.ImportKept,
 		ImportUnkept:    state.ImportUnkept,
+		MovingRepo:      state.MovingRepo,
+		MovingWait:      state.MovingWait,
 		HolderReachable: state.HolderReachable,
 		MigrationBytes:  state.MigrationBytes,
 		Migrations:      state.Migrations,

@@ -169,7 +169,7 @@ func (self *harnessThreads) keepWorkspace(agent *harnessAgent) bool {
 // Recheck at cleanup, independently of the model. Only the registered git tool's client,
 // its ordinary listing rules, and an explicit write grant allow the run's open branch.
 func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, store HarnessThreads) error {
-	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings(), Evs: self.threadScanEvs()})
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings(), Evs: self.threadScanEvs(), Words: threadScanWords(store, nil)})
 	if err != nil {
 		return err
 	}

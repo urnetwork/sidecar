@@ -964,6 +964,20 @@ func (self *RedactionList) windowCandidatesWithLock(data []byte) []scrubCandidat
 	return candidates
 }
 
+// The bytes of the longest value a window finds. The caller holds stateLock and has loaded.
+func (self *RedactionList) longestWithLock() int {
+	longest := 0
+	for _, windows := range self.windows {
+		for length := range windows {
+			longest = max(longest, length)
+		}
+	}
+	for length := range self.variables {
+		longest = max(longest, length)
+	}
+	return longest
+}
+
 // Whether data[start:end] has no letter or digit on either side.
 func scrubStandsAlone(data []byte, start int, end int) bool {
 	alnum := func(b byte) bool {

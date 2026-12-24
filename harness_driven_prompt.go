@@ -58,8 +58,9 @@ type harnessDrivenAct struct {
 	contents string
 }
 
-// The prompt for one permission. answer gets whether the person allowed this one act, and where not, why.
-func newHarnessDrivenPermission(id string, act *harnessDrivenAct, answer func(allowed bool, why string) error) *harnessDrivenAsk {
+// The prompt for one permission. check reads what the card shows the start of whole first, since a value the person hid
+// shows in a part of it as none. answer gets whether the person allowed this one act, and where not, why.
+func newHarnessDrivenPermission(id string, act *harnessDrivenAct, check func(text string) string, answer func(allowed bool, why string) error) *harnessDrivenAsk {
 	ask := &harnessDrivenAsk{id: id, answer: func(resolution *HarnessQuestionResolution, refused string) error {
 		if resolution == nil {
 			return answer(false, refused)
@@ -82,11 +83,11 @@ func newHarnessDrivenPermission(id string, act *harnessDrivenAct, answer func(al
 		return ask
 	}
 	if act.contents != "" {
-		shown += harnessDrivenContents(act.contents, harnessQuestionPreviewByteCount-len(shown))
+		shown += harnessDrivenContents(check(act.contents), harnessQuestionPreviewByteCount-len(shown))
 	}
 	ask.questions = []HarnessQuestion{{
 		Header:   "Permission",
-		Question: harnessDrivenCut(harnessDrivenLine(act.wants), harnessDrivenQuestionCharCount),
+		Question: harnessDrivenCut(harnessDrivenLine(check(act.wants)), harnessDrivenQuestionCharCount),
 		Options: []HarnessQuestionOption{
 			harnessDrivenAllow: {Label: "Allow once", Description: "Lets it do exactly this, this once.", Preview: shown},
 			harnessDrivenDeny:  {Label: "Deny", Description: "Nothing is done, and it's told so."},
@@ -192,7 +193,7 @@ type harnessDrivenOption struct {
 
 // The prompt for the harness's own questions. answer gets, for each of them, the labels the person picked as the
 // harness wrote them, or the words they typed; nil, with why, where nobody answered or the card can't show them.
-func newHarnessDrivenQuestions(id string, asked []harnessDrivenQuestion, answer func(answers [][]string, why string) error) *harnessDrivenAsk {
+func newHarnessDrivenQuestions(id string, asked []harnessDrivenQuestion, check func(text string) string, answer func(answers [][]string, why string) error) *harnessDrivenAsk {
 	ask := &harnessDrivenAsk{id: id, answer: func(resolution *HarnessQuestionResolution, refused string) error {
 		if resolution == nil {
 			return answer(nil, refused)
@@ -214,24 +215,24 @@ func newHarnessDrivenQuestions(id string, asked []harnessDrivenQuestion, answer 
 	}}
 	for _, one := range asked {
 		question := HarnessQuestion{
-			Header:      harnessDrivenCut(harnessDrivenLine(cmp.Or(strings.TrimSpace(one.header), "Question")), harnessDrivenHeaderCharCount),
-			Question:    harnessDrivenCut(harnessDrivenLine(one.question), harnessDrivenQuestionCharCount),
+			Header:      harnessDrivenCut(harnessDrivenLine(check(cmp.Or(strings.TrimSpace(one.header), "Question"))), harnessDrivenHeaderCharCount),
+			Question:    harnessDrivenCut(harnessDrivenLine(check(one.question)), harnessDrivenQuestionCharCount),
 			MultiSelect: one.multi,
 		}
 		for _, option := range one.options {
-			label := harnessDrivenLine(option.label)
+			label := harnessDrivenLine(check(option.label))
 			if key := harnessQuestionLabelKey(label); strings.EqualFold(key, "Other") || strings.EqualFold(key, "Approve") {
 				// a card keeps both words for its own use
 				label = "Choose: " + label
 			}
 			label = harnessDrivenCut(label, harnessDrivenLabelCharCount)
 			preview := ""
-			if text := harnessDrivenContents(option.preview, harnessQuestionPreviewByteCount); strings.TrimSpace(option.preview) != "" {
+			if text := harnessDrivenContents(check(option.preview), harnessQuestionPreviewByteCount); strings.TrimSpace(option.preview) != "" {
 				preview = strings.TrimPrefix(text, "\n")
 			}
 			question.Options = append(question.Options, HarnessQuestionOption{
 				Label:       label,
-				Description: harnessDrivenCut(harnessDrivenLine(cmp.Or(strings.TrimSpace(option.description), label)), harnessDrivenDescriptionCharCount),
+				Description: harnessDrivenCut(harnessDrivenLine(check(cmp.Or(strings.TrimSpace(option.description), label))), harnessDrivenDescriptionCharCount),
 				Preview:     preview,
 			})
 		}

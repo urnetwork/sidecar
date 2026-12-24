@@ -457,6 +457,9 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if left := state.Left - state.ImportKept; 0 < left {
 		lines = append(lines, fmt.Sprintf("left over:  %s made for the storage that left this device, which its own cannot take: ur storage left shows them", urStorageChangesText(left)))
 	}
+	if text := urStorageMovingText(state); text != "" {
+		lines = append(lines, "coming:     "+text)
+	}
 	if state.Clearable {
 		lines = append(lines, "note:       this browser may clear this island with its site data")
 	}
