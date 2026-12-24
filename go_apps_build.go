@@ -39,8 +39,10 @@ type GoAppBuild struct {
 	Phase      string `json:"phase,omitempty"`
 	DoneCount  int64  `json:"done_count,omitempty"`
 	TotalCount int64  `json:"total_count,omitempty"`
-	// what the first build here brings before it starts
-	ToolsByteCount int64         `json:"tools_byte_count,omitempty"`
+	// what the first build here brings before it starts, below zero while that isn't known
+	ToolsByteCount int64 `json:"tools_byte_count,omitempty"`
+	// why nothing can be built on this device, GoAppCannotBuildEngine or GoAppCannotBuildTools
+	CannotBuild    string        `json:"cannot_build,omitempty"`
 	Faults         []*GoAppFault `json:"faults,omitempty"`
 	MissingModules []string      `json:"missing_modules,omitempty"`
 	ErrorText      string        `json:"error_text,omitempty"`
@@ -422,6 +424,9 @@ func (self *GoApps) buildOf(key string) *GoAppBuild {
 		*shown = building.shown
 	} else if self.host.Builder != nil {
 		_, shown.ToolsByteCount = self.host.Builder.GoAppToolchain()
+	}
+	if limit, ok := self.host.Builder.(GoAppBuilderLimit); ok && shown.Phase == "" {
+		shown.CannotBuild = limit.GoAppCannotBuild()
 	}
 	return shown
 }

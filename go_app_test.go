@@ -925,6 +925,22 @@ func TestGoAppBuildWithFaultsKeepsTheLastFile(t *testing.T) {
 	}
 }
 
+// Why nothing can be built on this device is on the page while no build is out.
+func TestGoAppPageSaysWhyNothingIsBuiltHere(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	builder := &goAppTestBuilder{}
+	host := world.host()
+	host.Builder = builder
+	device := world.addDevice("browser", host)
+	for _, code := range []string{"", GoAppCannotBuildTools, GoAppCannotBuildEngine} {
+		builder.cannotBuild = code
+		page, err := device.apps.Page(t.Context(), world.key)
+		if err != nil || page.Build.CannotBuild != code {
+			t.Errorf("the page has %+v, not %q: %v", page, code, err)
+		}
+	}
+}
+
 // The log keeps the newest within its limit, cuts a line without an end, and says when something is missing.
 func TestGoAppLogKeepsTheNewest(t *testing.T) {
 	instance, _, clock := newTestRunStoreOn(t, NewSidecarMemoryBackend())
