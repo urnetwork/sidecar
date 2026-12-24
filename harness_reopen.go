@@ -757,6 +757,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		toolsLoad:             toolsLoad,
 	}
 	agent.workspaceRef.finish = agent.closeThreadWorkspace
+	agent.mentor.consults, agent.mentor.chargeNanoUsd = harnessRestoreConsults(originals)
 	if open.Planning != nil {
 		agent.planning = harnessPlanning{required: true, revision: open.Planning.Revision}
 	}

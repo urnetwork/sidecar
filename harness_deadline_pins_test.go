@@ -245,3 +245,17 @@ func TestHarnessRestartKeepsThePlansWaitForGo(t *testing.T) {
 		}
 	}
 }
+
+// The mentor's consults and their cost are the run's, over a restart too: its cap does not start again.
+func TestHarnessRestartCountsTheMentorsConsults(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh))
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{OpenRuns: newHarnessTestOpenRuns()})
+	agent := world.agent(t, &HarnessAgentSpec{Mentor: "engy-mentor-high"}).(*harnessAgent)
+	router.script(harnessTextCall("Finished."), harnessTextCall("PASS"))
+	testPinsPrompt(t, agent, "Plan the week.")
+	consults, cost := agent.mentor.consults, agent.mentor.chargeNanoUsd
+	reopened := testPinsRestart(t, world, map[string]*HarnessToolSpec{}, nil, nil)
+	if consults != 1 || cost == 0 || reopened.mentor.consults != consults || reopened.mentor.chargeNanoUsd != cost {
+		t.Fatalf("the reopened run has spent %d consults and %d, want %d and %d", reopened.mentor.consults, reopened.mentor.chargeNanoUsd, consults, cost)
+	}
+}
