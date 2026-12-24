@@ -432,8 +432,9 @@ func testCommunityPutShare(t *testing.T, world *testStandingWorld, body *protoco
 }
 
 // A serving device registers every host its readable active shares name, an island's host among them, from the
-// store or, while the holder is away, from its cache; a revoked share, a share whose line forks and one that changes
-// host register nothing.
+// store or, while the holder is away, from its cache; a revoked share, a share whose line forks into two that say
+// different things and one that changes host register nothing. Two devices that narrow a share apart leave it served, to
+// the members.
 func TestProgramCommunityShareHostsFromTheCache(t *testing.T) {
 	world := newTestStandingWorld(t)
 	away := testCommunityAway(world)
@@ -447,14 +448,21 @@ func TestProgramCommunityShareHostsFromTheCache(t *testing.T) {
 	if err != nil || islandHost == networkHost {
 		t.Fatalf("hosts %q and %q, %v", islandHost, networkHost, err)
 	}
-	share := func(host string, replaces *sidecar.Id, shareId []byte, revoked int64) sidecar.Id {
+	put := func(host string, replaces *sidecar.Id, shareId []byte, change func(body *protocol.ProgramShareBody)) sidecar.Id {
 		body := &protocol.ProgramShareBody{
-			ShareId: shareId, ProgramId: world.program.Id.Bytes(), Host: host, Piece: 1, CreatedMillis: 1, RevokedMillis: revoked,
+			ShareId: shareId, ProgramId: world.program.Id.Bytes(), Host: host, Piece: 1, CreatedMillis: 1,
 		}
 		if replaces != nil {
 			body.Replaces = replaces.Bytes()
 		}
+		change(body)
 		return testCommunityPutShare(t, world, body)
+	}
+	share := func(host string, replaces *sidecar.Id, shareId []byte, revoked int64) sidecar.Id {
+		return put(host, replaces, shareId, func(body *protocol.ProgramShareBody) { body.RevokedMillis = revoked })
+	}
+	audience := func(audience uint32) func(body *protocol.ProgramShareBody) {
+		return func(body *protocol.ProgramShareBody) { body.Audience = audience }
 	}
 	newShareId := func() []byte { return sidecar.NewId().Bytes() }
 	// an island's share, gathered into the network's store, and a share made there: both answer
@@ -466,24 +474,49 @@ func TestProgramCommunityShareHostsFromTheCache(t *testing.T) {
 	revokedId := newShareId()
 	revokedFirst := share("programs-revoked", nil, revokedId, 0)
 	share("programs-revoked", &revokedFirst, revokedId, 2)
-	// a share whose line forks: two versions replace its first
+	// a share whose line forks: two versions replace its first and do not say the same share
 	forkedId := newShareId()
 	forkedFirst := share("programs-forked1", nil, forkedId, 0)
 	share("programs-forked1", &forkedFirst, forkedId, 0)
-	share("programs-forked1", &forkedFirst, forkedId, 0)
+	put("programs-forked1", &forkedFirst, forkedId, func(body *protocol.ProgramShareBody) { body.Description = "Another." })
+	// a share with any URnetwork account that two devices narrowed apart, and one nothing narrowed
+	narrowedId, wideId := newShareId(), newShareId()
+	narrowedFirst := put("programs-narrow01", nil, narrowedId, audience(sidecar.ProgramShareAudienceAnyone))
+	put("programs-narrow01", &narrowedFirst, narrowedId, audience(sidecar.ProgramShareAudienceTeam))
+	put("programs-narrow01", &narrowedFirst, narrowedId, audience(sidecar.ProgramShareAudienceTeam))
+	put("programs-wide0001", nil, wideId, audience(sidecar.ProgramShareAudienceAnyone))
 	// a share whose later version names another host
 	movedId := newShareId()
 	movedFirst := share("programs-moved01", nil, movedId, 0)
 	share("programs-moved02", &movedFirst, movedId, 0)
 	// a host that is no share host
 	share("mta-sts", nil, newShareId(), 0)
-	want := []string{islandHost, networkHost}
+	want := []string{islandHost, networkHost, "programs-narrow01", "programs-wide0001"}
 	slices.Sort(want)
 	hosts, err := world.store.CommunityShareHosts(t.Context())
 	if err != nil || hosts.FromCache || !slices.Equal(hosts.Hosts, want) {
 		t.Fatalf("the hosts from the store: %+v, %v, want %v", hosts, err, want)
 	}
+	requireAudiences := func(label string) {
+		t.Helper()
+		shares, err := world.store.CommunityShares(t.Context())
+		if err != nil || len(shares.Shares) != len(want) {
+			t.Fatalf("the shares %s: %+v, %v", label, shares, err)
+		}
+		for _, share := range shares.Shares {
+			// every share but one is the members', the two that name no audience among them
+			want := sidecar.ProgramShareAudienceTeam
+			if bytes.Equal(share.Body.GetShareId(), wideId) {
+				want = sidecar.ProgramShareAudienceAnyone
+			}
+			if share.Audience != want {
+				t.Errorf("%s, the share on %s is for audience %d, want %d", label, share.Body.GetHost(), share.Audience, want)
+			}
+		}
+	}
+	requireAudiences("from the store")
 	away.away.Store(true)
+	requireAudiences("while the holder is away")
 	cached, err := world.store.CommunityShareHosts(t.Context())
 	if err != nil || !cached.FromCache || !slices.Equal(cached.Hosts, want) {
 		t.Fatalf("the hosts while the holder is away: %+v, %v", cached, err)
