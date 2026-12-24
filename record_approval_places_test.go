@@ -46,9 +46,12 @@ func TestApprovedCountsTheAnswersOfEveryLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := func(kind RecordKind, writer Id, seq uint64, body []byte) *RecordReadEntry {
-		entry := testNoticeProjectionRow(kind, writer, seq, body)
-		entry.Header.Header.ActionId = request.Request.GetActionId()
-		return entry
+		return &RecordReadEntry{
+			EntryId: Id{byte(seq)}, State: RecordEntryLive, Body: body,
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+				Kind: uint32(kind), WriterSidecarId: writer.Bytes(), Seq: seq, ActionId: request.Request.GetActionId(),
+			}},
+		}
 	}
 	reader := NewRecordReader(&RecordReaderArgs{SidecarId: ownId, Auth: func() RecordAuthView { return auth }})
 	approvals := &RecordApprovals{
