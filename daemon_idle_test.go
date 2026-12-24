@@ -258,6 +258,41 @@ func TestOnlyThePersonsRequestOpensAKeychain(t *testing.T) {
 	}
 }
 
+// A daemon that nobody signed in to yet, on a computer left alone for longer than the idle time: the login that then
+// comes finds its Sidecar open, as a hosted network's request does.
+func TestARequestOpensTheKeychainThatWaitsForALogin(t *testing.T) {
+	clock := newTestClock()
+	instance := openTestInstance(t, NewSidecarMemoryBackend(), newFakeKeyStore(), idleLockSettings(), clock)
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	sidecar := newTestRunningSidecar(t, instance, nil, testSidecarSettings(newTestSidecarPlatform()))
+	started := startTestDaemon(t, calledFrom("ur", "bash"))
+	started.daemon.SetWaitingSidecar(sidecar)
+	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.pairable", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		return sidecar.checkPairable() == nil, nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	awaitTimer(t, clock)
+	passIdleTime(clock)
+	awaitState(t, instance, SidecarInstanceLocked)
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateLocked })
+	var ready bool
+	if err := client.Call(context.Background(), "synthetic.pairable", nil, false, &ready); err != nil {
+		t.Fatal(err)
+	}
+	if !ready {
+		t.Fatal("the login found the keychain locked")
+	}
+	// it joined a network, and closed: no request waits for it
+	started.daemon.SetWaitingSidecar(nil)
+	if len(started.daemon.runningSidecars()) != 0 {
+		t.Fatal("the daemon still holds it")
+	}
+}
+
 // An app that is open looks at the daemon by itself. That opens nothing, and both the status and the event say that the
 // idle time locked it, so the app leaves its page as it is.
 func TestAQuietRequestIsNoUse(t *testing.T) {

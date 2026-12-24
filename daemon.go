@@ -132,6 +132,8 @@ type Daemon struct {
 	localListeners map[*DaemonLocalListener]bool
 	// the Sidecar of each network hosted (daemon_networks.go)
 	networkIdSidecars map[Id]*Sidecar
+	// the Sidecar in no network, which the next login takes; nil for none (daemon_networks.go)
+	waitingSidecar *Sidecar
 	// what ends each hosted network's question whether the daemon is at work
 	removeBusyChecks map[Id]func()
 	// An explicitly provisioned native network may have a keeper.
@@ -382,9 +384,9 @@ func (self *Daemon) closeSession(conn net.Conn) {
 func (self *Daemon) useKeychains(hello *DaemonHello) {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Local.RequestTimeout)
 	defer cancel()
-	for _, network := range self.Sidecars() {
-		if !network.Sidecar.touchOpen() && self.mayOpenKeychains(hello) {
-			network.Sidecar.Use(ctx)
+	for _, sidecar := range self.runningSidecars() {
+		if !sidecar.touchOpen() && self.mayOpenKeychains(hello) {
+			sidecar.Use(ctx)
 		}
 	}
 }
