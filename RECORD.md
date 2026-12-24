@@ -671,7 +671,7 @@ Source `approver` means a person's act at a device: a decision, or a command con
 
 ### 6.4 Bodies
 
-**Open threads (QD-1922, QD-1929, QD-1960).** Kind 61 is one version of a thread. Only the person's daemon or sdk writes it, sealed in their own vault stream in either mode. It never goes through `record_append`, a deposit or a team projection. Journal it directly. A spooled draft has no entry id for a successor. Keep the filing run's taint and resolve versions by section 5.5's newest rule.
+**Open threads (QD-1922, QD-1929, QD-1960).** Kind 61 is one version of a thread. Only the person's daemon or sdk writes it, sealed in their own vault stream in either mode. It never goes through `record_append`, a deposit or a team projection. Journal it directly. A spooled draft has no entry id for a successor. Keep the filing run's taint. The newest version is the one no other names in replaces or joins; where two devices left two, DESIGN-COMPUTE.md 36.5's apart row makes one thread of them.
 
 `ThreadBody.what` has the following values (DESIGN-COMPUTE.md 36.5 to 36.10 and 42.15).
 
@@ -960,6 +960,9 @@ message ThreadBody {                        // thread (second pass, entry 4)
   bool unverified = 18;                     // the check could not decide it
   int64 drop_ms = 19;                       // when the person dropped it from a device that does not hold its folder,
                                             // the drop waiting for that one (K-99); 0 for none
+  repeated bytes joins = 20;                // the entry ids of the thread's other versions that nothing had
+                                            // replaced, written by devices apart from each other, which this one
+                                            // settles too; a reader from before it goes by replaces alone
 }
 
 message ThreadSource {

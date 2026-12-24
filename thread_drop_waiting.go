@@ -66,6 +66,11 @@ func (self *threadWorkHost) carryDrops(ctx context.Context) error {
 			// a later decision of the person's may not have come yet
 			return errors.Join(pending, syncErr)
 		}
+		// the scan here and the drop there may have parted (thread_join.go)
+		if version, err = store.settle(ctx, version); err != nil {
+			pending = errors.Join(pending, err)
+			continue
+		}
 		pending = errors.Join(pending, self.carryDrop(ctx, store, versions, version))
 	}
 	return pending
