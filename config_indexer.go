@@ -639,6 +639,9 @@ type IndexerDesignation struct {
 
 	// DesignateIndexer's: the caller's host is an app's, where search is refused.
 	appHost bool
+	// A store removal's own naming (storage_migrate_keep_access.go): told the designation's nonce before anything of it
+	// is kept or posted, and with an error nothing is. Nil for a person's designation.
+	signs func(nonce []byte) error
 }
 
 // A store designation the signer refuses before anything is signed (STORAGE_REFUSED at storage.designate): the
@@ -938,7 +941,20 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 			return err
 		}
 	}
-	_, err = act.Run(ctx, check)
+	held, err := act.Hold(ctx, check)
+	if err != nil {
+		return err
+	}
+	if designation.signs != nil {
+		signed := &protocol.IndexerSet{}
+		if err := proto.Unmarshal(act.statements[0].body, signed); err != nil {
+			return err
+		}
+		if err := designation.signs(signed.GetHeader().GetNonce()); err != nil {
+			return err
+		}
+	}
+	_, err = held.File(ctx)
 	return err
 }
 

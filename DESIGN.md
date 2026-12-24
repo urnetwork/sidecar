@@ -15922,6 +15922,9 @@ last      once the store is in use at the keeper and the old one has given its r
 give up   any device that may name a store indexer names one: the removal ends as an ordinary move of the store. While
           the store's log is on its way it takes no statement, so the keeper's own naming is signed and waits, and the
           keeper sends it ahead of the last step, which waits for it
+          The removal goes on under its own naming alone, whose nonce it keeps before the post, so a stop right after it
+          takes no later naming of a person's for its own. A removal nobody has started goes with
+          any naming made since it was asked for
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:

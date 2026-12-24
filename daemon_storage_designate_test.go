@@ -263,6 +263,47 @@ func TestStoreDesignationMovesToAnOwnersOwnDeviceAlone(t *testing.T) {
 	}
 }
 
+// An Owner's device of a network whose store holder holds, and what hears its statements.
+func newStoreDesignationTest(t *testing.T) (*Sidecar, *testDeltaApi, testConfigDevice, testConfigDevice) {
+	t.Helper()
+	sidecar, actAuthority, deltaApi := newActTestSidecar(t)
+	t.Cleanup(sidecar.InstallConfigKeys(&testConfigKeys{key: testConfigSealKey(1)}))
+	// the store in use stays api's, which hears the statements here
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	sidecar.RefreshCurrentStore()
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	net := newTestConfigNet(t)
+	signer := net.device("the person's desktop", net.ownerMemberId)
+	signer.sidecarId = sidecar.currentIdentity().SidecarId
+	holder, next := net.device("holder", net.ownerMemberId), net.device("next holder", net.ownerMemberId)
+	for _, device := range []testConfigDevice{signer, holder, next} {
+		net.admitDevice(net.owner, device, 0)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	t.Cleanup(sidecar.InstallAuthority(&storageJoinTestAuthority{testActAuthority: actAuthority, state: net.log.State()}))
+	return sidecar, deltaApi, holder, next
+}
+
+// A naming of the store that waits for the log goes there before a removal names this device: while it cannot, the
+// removal signs none of its own and is tried again, for the one that waits may be a person's newer word, or its own.
+func TestStoreRemovalSendsTheNamingThatWaitsFirst(t *testing.T) {
+	sidecar, deltaApi, _, next := newStoreDesignationTest(t)
+	deltaApi.answersNext("lost", "lost")
+	if err := sidecar.DesignateStoreHolder(t.Context(), &next.sidecarId, nil, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	selfId := sidecar.currentIdentity().SidecarId
+	keeps := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &selfId}
+	_, err := sidecar.nameStoreRemoval(t.Context(), keeps, StorageRemovalNaming{}, func([]byte) error {
+		t.Error("the removal signs a naming while another waits")
+		return nil
+	})
+	posts := deltaApi.postsSoFar()
+	if !errors.Is(err, errStorageMigrateRetryPending) || len(posts) != 2 || !bytes.Equal(posts[0], posts[1]) {
+		t.Fatalf("a removal behind a naming that waits: %v after %d posts", err, len(posts))
+	}
+}
+
 // Naming the next store indexer ends the standing one's store in the same confirmed act, after the new one is named:
 // a holder that ran services keeps them, sealed anew, and one that ran none is retired.
 func TestStoreDesignationEndsTheOldHoldersStore(t *testing.T) {

@@ -30,12 +30,12 @@ const (
 // The removal's steps of the Sidecar held answers.
 func storageMigrationRemovalOf(held func() (*Sidecar, error)) *StorageMigrationRemoval {
 	return &StorageMigrationRemoval{
-		Name: func(ctx context.Context, destination StorageStoreRef, namedAt uint64) (uint64, error) {
+		Name: func(ctx context.Context, destination StorageStoreRef, naming StorageRemovalNaming, signs func(nonce []byte) error) (uint64, error) {
 			sidecar, err := held()
 			if err != nil {
 				return 0, err
 			}
-			return sidecar.nameStoreRemoval(ctx, destination, namedAt)
+			return sidecar.nameStoreRemoval(ctx, destination, naming, signs)
 		},
 		Keep: func(ctx context.Context, destination StorageStoreRef, namedAt uint64) error {
 			sidecar, err := held()
@@ -205,8 +205,9 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 }
 
 // The removal recorded here that still stands, nil for none (the file header's give up row): one no one started goes
-// with the designation it was proposed under, and one that named this device goes on as an ordinary move once a person
-// names the device again, whether it moves by then or waits to be started once more.
+// with the designation it was proposed under, whichever device the next one names, and one whose start began to name
+// this device goes on as an ordinary move once a person names the device again, whether it moves by then or waits to be
+// started once more.
 func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identity *SidecarIdentity, inUse StorageStoreRef, state *ConfigState) (*SidecarMigration, error) {
 	recorded, err := engine.List()
 	if err != nil {
@@ -224,7 +225,7 @@ func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identi
 		}
 		indexer, named := state.StoreIndexer()
 		here := named && indexer.SidecarId == identity.SidecarId
-		if here && migration.namedAgain(indexer.At) {
+		if here && migration.namedAgain(indexer) {
 			if err := engine.giveUpRemoval(migration.MigrationId); err != nil {
 				return nil, err
 			}
@@ -234,7 +235,8 @@ func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identi
 			standing = migration
 			continue
 		}
-		designated := migration.StoreProposedAt < indexer.At && (!here || migration.removesStoreHere())
+		naming := migration.storeNaming()
+		designated := migration.StoreProposedAt < indexer.At && !(here && naming.stands(indexer))
 		if !named || designated || inUse.Mode != StorageModeNetwork || storageMigrateHolder(inUse) != storageMigrateHolder(migration.Source) {
 			if err := engine.withdrawMigration(migration); err != nil {
 				return nil, err
@@ -309,8 +311,12 @@ func (self *Sidecar) storageRemovalState(ctx context.Context, destination Storag
 	return identity, state, nil
 }
 
-// StorageMigrationRemoval's Name.
-func (self *Sidecar) nameStoreRemoval(ctx context.Context, destination StorageStoreRef, namedAt uint64) (uint64, error) {
+// StorageMigrationRemoval's Name. What this device signed and the log has not taken yet goes first: a naming of the
+// removal's own, which is not signed twice, or a person's since, which gives the removal up.
+func (self *Sidecar) nameStoreRemoval(ctx context.Context, destination StorageStoreRef, naming StorageRemovalNaming, signs func(nonce []byte) error) (uint64, error) {
+	if err := self.settleStoreNaming(ctx); err != nil {
+		return 0, errors.Join(errStorageMigrateRetryPending, err)
+	}
 	identity, state, err := self.storageRemovalState(ctx, destination)
 	if err != nil {
 		return 0, err
@@ -318,17 +324,13 @@ func (self *Sidecar) nameStoreRemoval(ctx context.Context, destination StorageSt
 	if err := self.storageRemovalRefusal(state, identity); err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrStorageMigrationIncomplete, err)
 	}
-	indexer, named := state.StoreIndexer()
-	here := named && indexer.SidecarId == identity.SidecarId
-	switch {
-	case here && (namedAt == 0 || namedAt == indexer.At):
-		return indexer.At, nil
-	case here:
-		return 0, errStorageRemovalGivenUp
-	case namedAt != 0 || !named:
-		return 0, errStorageWholeNotNamed
+	if at, err := naming.at(state, identity.SidecarId); err != nil || at != 0 {
+		return at, err
 	}
-	if err := self.DesignateStoreHolder(ctx, nil, nil, SidecarActConfirmed, nil); err != nil {
+	if err := self.designateStoreHolder(ctx, &IndexerDesignation{signs: func(nonce []byte) error {
+		naming.Nonce = bytes.Clone(nonce)
+		return signs(nonce)
+	}}, nil); err != nil {
 		if errors.Is(err, ErrSidecarActPending) {
 			return 0, errors.Join(errStorageMigrateRetryPending, err)
 		}
@@ -337,10 +339,11 @@ func (self *Sidecar) nameStoreRemoval(ctx context.Context, destination StorageSt
 	if _, state, err = self.storageRemovalState(ctx, destination); err != nil {
 		return 0, err
 	}
-	if indexer, named = state.StoreIndexer(); !named || indexer.SidecarId != identity.SidecarId {
-		return 0, errStorageWholeNotNamed
+	at, err := naming.at(state, identity.SidecarId)
+	if err == nil && at == 0 {
+		err = errStorageWholeNotNamed
 	}
-	return indexer.At, nil
+	return at, err
 }
 
 // StorageMigrationRemoval's Keep (the file header's keep row). Each round reads the log and signs what it still lacks,
@@ -379,8 +382,9 @@ func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageSt
 	}
 }
 
-// Puts what this device signed while the store's log was stopped for the move into the log, ahead of the last step: the
-// person may have named this device again, which gives the removal up and which only the log tells. An error while a
+// Puts what this device signed and the log has not taken yet into the log, ahead of the removal's naming and of its last
+// step: the person may have named this device again, while the store's log was stopped for the move, say, which gives the
+// removal up and which only the log tells. An error while a
 // naming of a store indexer still waits; anything else that waits holds the step up no more than it did.
 func (self *Sidecar) settleStoreNaming(ctx context.Context) error {
 	postErr := self.PostPendingStatements(ctx)
