@@ -320,6 +320,8 @@ func (self *SmtpProverHost) takeRecorded(ctx context.Context, keySet []byte, sui
 		return false, nil
 	}
 	measure := record.Measure
+	// the prover before the host, so that no send the host admits finds the prover unmeasured
+	self.args.Prover.TakeMeasure(&measure)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.measure = &measure

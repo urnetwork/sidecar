@@ -261,6 +261,9 @@ type SmtpProver interface {
 	// Proves at idle what a part costs this host, and holds later sends to it. It takes seconds to
 	// minutes, and fails where no keys are loaded.
 	Measure(ctx context.Context) (*SmtpProverMeasure, error)
+	// Takes what an earlier Measure of this same device found under the key set and suites ready now, in place of
+	// proving a unit again. Without either, SendSmtp refuses with ErrSmtpProverUnmeasured.
+	TakeMeasure(measure *SmtpProverMeasure)
 	// The id of the key set this host would prove under now: the newest pinned set with a ready family.
 	// Empty when no family is ready, and then the host only queues (D-SMTP-18).
 	KeySet() []byte
