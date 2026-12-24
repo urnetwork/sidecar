@@ -1110,7 +1110,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
   <h1>ur.io: the new<br>sections</h1>
   <p>The site's header becomes Products, Install, CLI, Burner and Bot, and Agents moves to the footer (UI-1 in DESIGN-UI.md). Below: the three new pages, each in a laptop-width window with the new header; the footer; the web app's Burner and Bot sections, where the pages' buttons lead on a computer; and on a phone, the Burner page, the menu and the web app, which refers people to the apps (UI-7). Products shows the new plans (Q-UI-19) and links to Services, which now leads with deployments for teams, sold by contract (UI-18; mmm/outbound/PLAN.md Q-SVC-8); Install keeps its page (Q-UI-20).</p>
   <p class="meta">Sample data. Companion: ui-app.html (the apps' five tabs and the questions). Each page must also be checked at a phone, a 13-inch laptop and a 24-inch monitor (mmm/DESIGNSTYLE.md "Supported form factors"); these frames show the laptop width.</p>
-  <nav class="toc" aria-label="Sections"><a href="#w-products">Products page</a><a href="#w-services">Services page</a><a href="#w-cli">CLI page</a><a href="#w-install">Install guide</a><a href="#w-burner">Burner page</a><a href="#w-bot">Bot page</a><a href="#w-footer">Footer</a><a href="#w-app-burner">Web app: Burner</a><a href="#w-app-bot">Web app: Bot</a><a href="#w-consent">Site sign-in</a><a href="#w-shared">Shared program</a><a href="#w-names">Network names</a><a href="#w-mobile">On a phone</a></nav>
+  <nav class="toc" aria-label="Sections"><a href="#w-products">Products page</a><a href="#w-services">Services page</a><a href="#w-cli">CLI page</a><a href="#w-install">Install guide</a><a href="#w-burner">Burner page</a><a href="#w-bot">Bot page</a><a href="#w-footer">Footer</a><a href="#w-app-computer">Before the web app</a><a href="#w-app-burner">Web app: Burner</a><a href="#w-app-bot">Web app: Bot</a><a href="#w-consent">Site sign-in</a><a href="#w-shared">Shared program</a><a href="#w-names">Network names</a><a href="#w-mobile">On a phone</a></nav>
 </div>
 <!-- ============================== PRODUCTS PAGE ============================== -->
 <section class="gal" id="w-products">
@@ -1145,7 +1145,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
         <ul>
           <li><svg class="i"><use href="#i-check"/></svg>Everything in Community, plus WireGuard profiles and a SOCKS proxy</li>
           <li><svg class="i"><use href="#i-check"/></svg>10 TiB of data a month, plus 30 GiB a day</li>
-          <li><svg class="i"><use href="#i-check"/></svg>100 GB of hosted, encrypted, versioned storage</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Encrypted, versioned storage on your own devices</li>
           <li><svg class="i"><use href="#i-check"/></svg>More mail sent a day and more public names</li>
         </ul>
         <span class="s-btn pbtn">Go Pro</span>
@@ -1170,7 +1170,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
   </div>
   <div class="s-foot"></div>
 </div></div>
-<p class="note"><b>Notes.</b> The plans and prices are the owner's (the answer to Q-UI-19 and UI-16): Team's first three seats for one seat's price, $10 a month or $80 a year, then $10 a month or $80 a year a seat; storage of 100 GB on Pro, hosted. Community's storage is on the person's own devices, with no number (UI-24; DESIGN.md owner decision 816), in place of the 100 MB first given. Community's and Pro's data, prices and VPN features are today's site's (mmm/outbound/PLAN.md Q-OB-20): every account's 30 GiB a day (config/all/pro.yml), Pro's 10 TiB a month on top of it, and WireGuard profiles and the SOCKS proxy on Pro alone, so the line under the title no longer says every plan gets every privacy feature. Enterprise now names team deployments sold by contract, and its See services and the Team card's Add a deployment link to the Services page (Q-SVC-8); services are paid add-ons, each under its own contract, and Team includes none (Q-SVC-1). The other per-plan caps (mail sent a day, public names) stay DESIGN.md §20.4's; per-use addresses are unlimited on every plan (Q-UI-23) until its track takes the new plans (DESIGN-UI.md, "What this changes in other documents"); whether a team's caps are pooled is Q-UI-40.</p>
+<p class="note"><b>Notes.</b> The plans and prices are the owner's (the answer to Q-UI-19 and UI-16): Team's first three seats for one seat's price, $10 a month or $80 a year, then $10 a month or $80 a year a seat; Community's storage is on the person's own devices, with no number (UI-24; DESIGN.md owner decision 816), in place of the 100 MB first given, and since CO-125 (2026-12-15) so is Pro's, in place of 100 GB hosted. The compute plans, which came later, are in ui-products-compute.html. Community's and Pro's data, prices and VPN features are today's site's (mmm/outbound/PLAN.md Q-OB-20): every account's 30 GiB a day (config/all/pro.yml), Pro's 10 TiB a month on top of it, and WireGuard profiles and the SOCKS proxy on Pro alone, so the line under the title no longer says every plan gets every privacy feature. Enterprise now names team deployments sold by contract, and its See services and the Team card's Add a deployment link to the Services page (Q-SVC-8); services are paid add-ons, each under its own contract, and Team includes none (Q-SVC-1). The other per-plan caps (mail sent a day, public names) stay DESIGN.md §20.4's; per-use addresses are unlimited on every plan (Q-UI-23) until its track takes the new plans (DESIGN-UI.md, "What this changes in other documents"); whether a team's caps are pooled is Q-UI-40.</p>
 </section>
 
 <!-- ============================== SERVICES PAGE ============================== -->
@@ -1254,12 +1254,12 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
   </div>
   <div class="s-foot"></div>
 </div></div>
-<p class="note"><b>Notes.</b> The page follows mmm/outbound/PLAN.md Q-SVC-1 to Q-SVC-8, from the owner's request in UI-18. Services are paid add-ons, each under its own contract, and Team includes none (Q-SVC-1). Each contract has a written scope and one fixed price, half at signing and half when an agreed pass-or-fail check passes, with no hourly billing; no price is shown, since prices are quoted per contract and published only after the first five (Q-SVC-2). The five services are Q-SVC-3's, each offered once the feature it relies on has shipped; hosting comes in the first release, with "Sign in with URnetwork" opened to people outside the team (Q-SVC-4; the owner). "Wherever they are" is Q-SVC-6's "global": the team's own machines, and exits from servers it runs, with no URnetwork regions, dedicated addresses or data residency. The install inquiry claims no install bundle (Q-SVC-7). Our people never join a customer's network (Q-SVC-5). The support line is Q-OB-21's. The check, the runbook and the list of what our servers see are the guided setup's (Q-SVC-10). The Embed section is today's page word for word (mmm/ur.io/react/src/pages/Services.jsx; en.json's <span class="mono">services</span> keys), under today's hero heading and line. The form keeps the page's address and <span class="mono">POST /services/contact-sales</span>; its type selector and team fields need a server change, and "Build URnetwork into my product" keeps today's fields (monthly active users and the monthly data budget). No competitor is named, and the header gets no Services link yet.</p>
+<p class="note"><b>Notes.</b> The page follows mmm/outbound/PLAN.md Q-SVC-1 to Q-SVC-8, from the owner's request in UI-18. Services are paid add-ons, each under its own contract, and Team includes none (Q-SVC-1). Each contract has a written scope and one fixed price, half at signing and half when an agreed pass-or-fail check passes, with no hourly billing; no price is shown, since prices are quoted per contract and published only after the first five (Q-SVC-2). The five services are Q-SVC-3's, each offered once the feature it relies on has shipped; hosting comes in the first release, with "Sign in with URnetwork" opened to people outside the team (Q-SVC-4; the owner). "Wherever they are" is Q-SVC-6's "global": the team's own machines, and exits from servers it runs, with no URnetwork regions, dedicated addresses or data residency. The install inquiry claims no install bundle (Q-SVC-7). Our people never join a customer's network (Q-SVC-5). The support line is Q-OB-21's. The check, the runbook and the list of what our servers see are the guided setup's (Q-SVC-10). The Embed section is today's page word for word (mmm/ur.io/react/src/pages/Services.jsx; en.json's <span class="mono">services</span> keys), under today's hero heading and line. The form keeps the page's address and <span class="mono">POST /services/contact-sales</span>; its type selector and team fields need a server change, which goes live before the page (DESIGN-UI.md D-UI-103), and "Build URnetwork into my product" alone keeps today's fields (monthly active users and the monthly data budget). No competitor is named, and the header gets no Services link yet.</p>
 </section>
 
 <!-- ============================== CLI PAGE ============================== -->
 <section class="gal" id="w-cli">
-<header><h2>CLI page · ur.io/cli</h2><p>Get more from your AI (UI-33): the headline and the owner's nine points, the first with the model picker's number, projected until the bench measures it, and the second with none (Q-UI-109, CO-90; COMPUTE §40.16); the install box; the technical features as boxes, as README.md's Services are, each pointing to its docs; how admins give a team the CLI; and at the bottom the way into the docs, where the commands live (UI-2).</p></header>
+<header><h2>CLI page · ur.io/cli</h2><p>Get more from your AI (UI-33): the headline and the owner's nine points, the first with the model picker's number, projected until the bench measures it, and the second with none (Q-UI-109, CO-90; COMPUTE §40.16); the install box; the technical features as boxes, as README.md's Services are, each pointing to its docs; how admins give a team the CLI; and at the bottom the way into the docs, where the commands live (UI-2). This is the finished page: the number, "Zero waits", "No work left behind" and "Secrets stay secret" stay off it until they are proven (DESIGN-UI.md D-UI-105).</p></header>
 <div class="browser"><div class="bar"><i></i><i></i><i></i><span class="url"><svg class="i"><use href="#i-lock"/></svg>ur.io/cli</span><span class="sp"></span></div>
 <div class="site">
   <div class="s-head" data-on="cli"></div>
@@ -1274,7 +1274,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
 <pre>curl -fsSL https://ur.io/app/install.sh | sh
 ur setup</pre>
         </div>
-        <p class="under">install.sh checks both release signatures before it installs anything. Prefer a package? Find the .pkg, .deb, .rpm and .zip in the <a href="#w-install">install guide</a>.</p>
+        <p class="under">install.sh checks the release's signature and every file's checksum before it installs anything. Prefer a package? Find the .pkg, .deb, .rpm and .zip in the <a href="#w-install">install guide</a>.</p>
       </div>
     </div>
     <div class="s-sec">
@@ -1284,7 +1284,7 @@ ur setup</pre>
         <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-route"/></svg></span><div class="lab" style="color:var(--s-mag)">No lock-in</div><h3>Zero lock-in</h3><p>Mix and match any model and coordinate across machines, including private inference in verified hardware.</p></div>
         <div class="fc"><span class="fic yel"><svg class="i"><use href="#i-lock"/></svg></span><div class="lab" style="color:var(--s-yel)">Privacy</div><h3>Zero extra charge for privacy</h3><p>End-to-end encryption tools built in: file storage, email, private models.</p></div>
         <div class="fc"><span class="fic coral"><svg class="i"><use href="#i-globe"/></svg></span><div class="lab" style="color:#ff8a7a">Speed</div><h3>Instant results</h3><p>Continuously deploy and support users, from your own machines to a public HTTPS name.</p></div>
-        <div class="fc"><span class="fic lime"><svg class="i"><use href="#i-note"/></svg></span><div class="lab" style="color:var(--s-lime)">Records</div><h3>Full audit trail</h3><p>Every action is logged in your encrypted storage for review and compliance.</p></div>
+        <div class="fc"><span class="fic lime"><svg class="i"><use href="#i-note"/></svg></span><div class="lab" style="color:var(--s-lime)">Records</div><h3>Full audit trail</h3><p>Runs, changes and approvals are logged in your encrypted storage for review and compliance.</p></div>
         <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-clock"/></svg></span><div class="lab" style="color:var(--s-mag)">On time</div><h3>Zero waits</h3><p>Maximum parallel scheduler keeps deliveries on time.</p></div>
         <div class="fc"><span class="fic blue"><svg class="i"><use href="#i-branch"/></svg></span><div class="lab" style="color:var(--s-blue)">Follow-through</div><h3>No work left behind</h3><p>Open questions and unmerged work stay in view until you finish or drop them.</p></div>
         <div class="fc"><span class="fic coral"><svg class="i"><use href="#i-key"/></svg></span><div class="lab" style="color:#ff8a7a">Secrets</div><h3>Secrets stay secret</h3><p>Sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history.</p></div>
@@ -1299,7 +1299,7 @@ ur setup</pre>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px"><span class="lab" style="color:var(--s-ink);min-width:230px">Models</span><span class="fc" style="padding:8px 14px;border-radius:999px">OpenAI</span><span class="fc" style="padding:8px 14px;border-radius:999px">Grok</span><span class="fc" style="padding:8px 14px;border-radius:999px">Antigravity</span><span class="fc" style="padding:8px 14px;border-radius:999px">Claude*</span><span class="s-lead" style="font-size:13px;margin:0">* API plans only</span></div>
         </details>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px"><span class="lab" style="color:var(--s-ink);min-width:230px">Enclaves</span><span class="fc" style="padding:8px 14px;border-radius:999px">AWS</span><span class="fc" style="padding:8px 14px;border-radius:999px">GCP</span></div>
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px"><span class="lab" style="color:var(--s-ink);min-width:230px">Private decentralized infrastructure</span><span class="fc" style="padding:8px 14px;border-radius:999px">Cathedral · confidential enclaves</span><span class="fc" style="padding:8px 14px;border-radius:999px">engy · decentralized inference</span></div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px"><span class="lab" style="color:var(--s-ink);min-width:230px">Private decentralized infrastructure</span><span class="fc" style="padding:8px 14px;border-radius:999px">Cathedral · enclaves</span><span class="fc" style="padding:8px 14px;border-radius:999px">engy · decentralized inference</span><span class="s-lead" style="font-size:13px;margin:0">Cathedral: URnetwork and Cathedral can run commands inside.</span></div>
       </div>
     </div>
     <div class="s-sec">
@@ -1411,7 +1411,7 @@ ur setup</pre>
 <h1>Install ur</h1>
 <nav class="install-links" aria-label="Install guide"><a href="#install-linux">Linux</a><a href="#install-packages">Packages</a><a href="#install-update">Update</a><a href="#install-remove">Uninstall</a><a href="#w-cli">Back to CLI</a></nav>
 <h2 id="install-linux">Linux</h2>
-<p>Run the installer as yourself. It checks both release signatures against the pinned RSA-4096 and ML-DSA-87 keys, then installs the command and the engine together.</p>
+<p>Run the installer as yourself. It checks the release's signature against the pinned key and every file's checksum, prints the fingerprints of both release keys for you to compare, then installs the command and the engine together.</p>
 <pre>curl -fsSL https://ur.io/app/install.sh | sh
 ur setup</pre>
 <h2 id="install-packages">Packages</h2>
@@ -1482,9 +1482,9 @@ irm https://ur.io/app/uninstall.ps1 | iex</pre>
       <p class="s-lead">Not a promise to look away: the parts of URnetwork that carry your mail never hold a key that opens it.</p>
       <div class="fgrid">
         <div class="fc"><span class="fic lime"><svg class="i"><use href="#i-lock"/></svg></span><h3>Fully encrypted</h3><p>Every message is sealed on your device before it's stored, and it stays sealed wherever it's kept. Our servers never hold a key that opens it.</p></div>
-        <div class="fc"><span class="fic blue"><svg class="i"><use href="#i-server"/></svg></span><h3>Your device is the mail server</h3><p>The sender's connection ends on your phone, your computer or your own secure enclave, never on our servers. Your device checks the sender, files the message and seals it.</p></div>
+        <div class="fc"><span class="fic blue"><svg class="i"><use href="#i-server"/></svg></span><h3>Your device is the mail server</h3><p>The sender's encrypted session ends on your phone, your computer or your own secure enclave, never on our servers. Our edge passes it on and sees the sending server, your network's name, the time and the size. Your device checks the sender, files the message and seals it.</p></div>
         <div class="fc"><span class="fic yel"><svg class="i"><use href="#i-search"/></svg></span><h3>Full search</h3><p>Search every inbox and category at once, typos and partial words included. Recent mail answers on your phone; older mail is searched on your indexer and the answer comes back sealed to you.</p></div>
-        <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-key"/></svg></span><h3>A password manager, built in</h3><p>Each category has its own address and inbox, and keeps a password, a passkey and a one-time code for each site that uses it. Make Burner your password manager to fill them anywhere. Rotate a password, or the address itself, in one tap; the old one stays in the notes with its date, and the mail stays in the inbox.</p></div>
+        <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-key"/></svg></span><h3>A password manager, built in</h3><p>Each category has its own address and inbox, and keeps a password, a passkey and a one-time code for each site that uses it. On Android, Burner fills them in once you turn that on. On iPhone and iPad you copy passwords and codes from the app. Rotate a password and the old one stays in the notes with its date. Rotate the address and a new one takes over, while the old one goes on receiving until it ends.</p></div>
       </div>
     </div>
     <div class="s-sec">
@@ -1492,7 +1492,7 @@ irm https://ur.io/app/uninstall.ps1 | iex</pre>
       <p class="s-lead">The same internet mail everyone uses, with the decryption moved to your side of the line.</p>
       <div class="flow">
         <div class="node"><div class="k">Sender</div><b>Their mail server</b><span>Sends to your ur.network address over TLS, as to any address.</span></div>
-        <div class="node edge"><div class="k">URnetwork</div><b>The mail edge</b><span>Sees which host the mail is for and sealed bytes. Holds no key and keeps no message.</span></div>
+        <div class="node edge"><div class="k">URnetwork</div><b>The mail edge</b><span>Passes sealed bytes on. Sees the sending server, your network's name, the time and the size. Holds no key and keeps no message.</span></div>
         <div class="node you"><div class="k">You</div><b>Your device or indexer</b><span>The TLS session ends here. It checks the sender, files the message and seals it to you.</span></div>
         <div class="node you"><div class="k">You</div><b>Your phone and computers</b><span>Read, search and reply. Every stored copy stays sealed.</span></div>
       </div>
@@ -1508,7 +1508,7 @@ irm https://ur.io/app/uninstall.ps1 | iex</pre>
   </div>
   <div class="s-foot"></div>
 </div></div>
-<p class="note"><b>Notes.</b> UI-2: "as many addresses as you want" replaces "one address for life"; inboxes and per-use addresses are unlimited on every plan (Q-UI-23). The flow follows DESIGN §15.4 (the edge routes by SNI and holds no TLS key) and §15.6 (indexers, sender retries). "Open Burner" goes to ur.io/app/burner through sign-in on a computer, and to the app or its store on a phone (Q-UI-2, UI-7). The claims stay within the owner directive: no URnetwork component sees mail in plaintext; an indexer enclave is the person's own receiver (DESIGN-COMPUTE §11.10). Stored mail lives on the person's own devices on Community, or on their indexer enclave's provider disk where they make it the store indexer, and in hosted storage on Pro and Team, sealed in every case (UI-24; DESIGN.md owner decision 816), which "Fully encrypted" says.</p>
+<p class="note"><b>Notes.</b> UI-2: "as many addresses as you want" replaces "one address for life"; inboxes and per-use addresses are unlimited on every plan (Q-UI-23). The flow follows DESIGN §15.4 (the edge routes by SNI and holds no TLS key) and §15.6 (indexers, sender retries). "Open Burner" goes to ur.io/app/burner through sign-in on a computer, and to the app or its store on a phone (Q-UI-2, UI-7). The claims stay within the owner directive: no URnetwork component sees mail in plaintext; an indexer enclave is the person's own receiver (DESIGN-COMPUTE §11.10). Stored mail lives on the person's own devices on Community and Pro, or on their indexer enclave's provider disk where they make it the store indexer, and in hosted storage on the compute plans and Team (CO-125), sealed in every case (UI-24; DESIGN.md owner decision 816), which "Fully encrypted" says.</p>
 </section>
 
 <!-- ============================== BOT PAGE ============================== -->
@@ -1522,7 +1522,7 @@ irm https://ur.io/app/uninstall.ps1 | iex</pre>
       <div>
         <span class="s-kick mag">Bot</span>
         <h1 class="s-h1">A private<br>bot that<br>remembers</h1>
-        <p class="s-sub">Your chats and your agents' work follow you from device to device, on Pro or once your devices are paired, stored so only your devices can read them. Run models on your own device for free, or larger ones on a provider's TEE hardware, search the web, and give your agents encrypted enclaves of their own.</p>
+        <p class="s-sub">Your chats and your agents' work follow you from device to device, with a compute plan, on a team, or once your devices are paired, stored so only your devices can read them. Run models on your own device for free, or larger ones on a provider's TEE hardware, search the web, and give your agents encrypted enclaves of their own.</p>
         <div class="s-cta"><span class="s-btn">Open Bot<svg class="i"><use href="#i-arrow"/></svg></span><span class="s-btn o">Install the CLI</span></div>
         <p class="s-hint">On a computer, opens Bot at ur.io/app/bot; on a phone, the app. Or run <span class="mono" style="color:var(--s-white)">ur harness</span> in a terminal.</p>
       </div>
@@ -1590,11 +1590,11 @@ irm https://ur.io/app/uninstall.ps1 | iex</pre>
         <div class="e"><span class="tm">10:37</span><span class="aa" style="background:#ffb38a">RB</span><span class="x">Started by limiter-fix on build1 to review the change</span></div>
       </div>
     </div>
-    <div class="band mag"><h2 class="s-h2">Open Bot</h2><p>In your browser, the apps or your terminal; your agents and chats follow you between them, on Pro or once your devices are paired.</p><div class="s-cta"><span class="s-btn">Open Bot<svg class="i"><use href="#i-arrow"/></svg></span><span class="s-btn o">Install the CLI</span></div></div>
+    <div class="band mag"><h2 class="s-h2">Open Bot</h2><p>In your browser, the apps or your terminal; your agents and chats follow you between them, with a compute plan, on a team, or once your devices are paired.</p><div class="s-cta"><span class="s-btn">Open Bot<svg class="i"><use href="#i-arrow"/></svg></span><span class="s-btn o">Install the CLI</span></div></div>
   </div>
   <div class="s-foot"></div>
 </div></div>
-<p class="note"><b>Notes.</b> The headline is "A private bot that remembers" (mmm/outbound/PLAN.md Q-OB-17). UI-1 asked for "a fully private bot", but the table below doesn't support it: only a local model keeps a prompt on the device. For the same reason the features' heading says what Bot does, in place of "Private at every step". What Bot remembers is DESIGN-COMPUTE §7.7 and §24.7's: chats live in encrypted storage and continue on the person's other devices. The subline's and the closing band's "on Pro or once your devices are paired" is the owner's (DESIGN-UI.md Q-UI-83; DESIGN.md owner decision 816's answer 26): on Community, paired devices reach each other's agents (DESIGN-UI.md ST18, T2), and a store indexer gathers every device's chats into one storage. The section "Your own data, organized on your device" is Q-OB-25's, on the owner's view in UI-19: Bot's agents read the person's mail (DESIGN-COMPUTE §23) and files in encrypted storage with the model the person picks, and with a local model none of it leaves the device. Each of its claims waits for the release in which local models read the person's mail and files. UI-2 widens "Agents talk in the open" to every agent action, visible only to the person; in a team network, admins also read actions and approvals (DESIGN R-KEYS-9; Q-UI-24). The table follows DESIGN-COMPUTE §2.3 and §4.3's labels (local; a TEE at AP, where the provider company is inside the boundary; none). Browsers run local models on desktops with WebGPU (CO-47, CO-48). Web search, titled "Web search without an account" (Q-OB-18), is DESIGN-COMPUTE §21's: Parallel's keyless gateway, which Vercel hosts, paid per search, $0.012, with no URnetwork server in the query's path (UI-17). Parallel and Vercel read each search; what stays private is who asked.</p>
+<p class="note"><b>Notes.</b> The headline is "A private bot that remembers" (mmm/outbound/PLAN.md Q-OB-17). UI-1 asked for "a fully private bot", but the table below doesn't support it: only a local model keeps a prompt on the device. For the same reason the features' heading says what Bot does, in place of "Private at every step". What Bot remembers is DESIGN-COMPUTE §7.7 and §24.7's: chats live in encrypted storage and continue on the person's other devices. The subline and the closing band say "with a compute plan, on a team, or once your devices are paired" (DESIGN-UI.md Q-UI-83). The owner chose "on Pro or once your devices are paired" (DESIGN.md owner decision 816's answer 26) and later took hosted storage out of Pro (CO-125), so the words changed with it: on Community and Pro, paired devices reach each other's agents (DESIGN-UI.md ST18, T2), and a store indexer gathers every device's chats into one storage. The section "Your own data, organized on your device" is Q-OB-25's, on the owner's view in UI-19: Bot's agents read the person's mail (DESIGN-COMPUTE §23) and files in encrypted storage with the model the person picks, and with a local model none of it leaves the device. Each of its claims waits for the release in which local models read the person's mail and files. UI-2 widens "Agents talk in the open" to every agent action, visible only to the person; in a team network, admins also read actions and approvals (DESIGN R-KEYS-9; Q-UI-24). The table follows DESIGN-COMPUTE §2.3 and §4.3's labels (local; a TEE at AP, where the provider company is inside the boundary; none). Browsers run local models on desktops with WebGPU (CO-47, CO-48). Web search, titled "Web search without an account" (Q-OB-18), is DESIGN-COMPUTE §21's: Parallel's keyless gateway, which Vercel hosts, paid per search, $0.012, with no URnetwork server in the query's path (UI-17). Parallel and Vercel read each search; what stays private is who asked.</p>
 </section>
 
 <!-- ============================== FOOTER ============================== -->
@@ -1603,9 +1603,22 @@ irm https://ur.io/app/uninstall.ps1 | iex</pre>
 <div class="browser"><div class="bar"><i></i><i></i><i></i><span class="url"><svg class="i"><use href="#i-lock"/></svg>ur.io</span><span class="sp"></span></div>
 <div class="site"><div class="s-foot"></div></div></div>
 </section>
+<!-- ============================== WEB APP: ON A COMPUTER ============================== -->
+<section class="gal" id="w-app-computer">
+<header><h2>Before the web app on a computer · ur.io/app</h2><p>On a Mac, Windows or Linux computer this page comes before the web app (UI-117, Q-UI-131; DESIGN-UI.md D-UI-114). It names the reader's own system; a Mac is shown. "Use the web app" opens the address the person came for. "Remember my choice" is not ticked: without it the next visit asks again, with it this browser never does. A row in Settings forgets the answer. The window's width changes nothing, and phones and tablets get M3 instead.</p></header>
+<div class="browser"><div class="bar"><i></i><i></i><i></i><span class="url"><svg class="i"><use href="#i-lock"/></svg>ur.io/app</span><span class="sp"></span></div>
+<div class="site"><div style="max-width:620px;margin:0 auto;padding:96px 24px 120px;text-align:left">
+  <span class="s-hint" style="margin:0">ur.io/app</span>
+  <h1 class="s-h1" style="font-size:64px;margin:16px 0 24px;text-transform:none">URnetwork for Mac</h1>
+  <p class="s-sub" style="margin:0;font-size:18px">The Mac app connects your whole computer to URnetwork. The web app connects only this browser.</p>
+  <label style="display:flex;align-items:center;gap:12px;margin:32px 0 20px;font-size:16px"><input type="checkbox" style="width:20px;height:20px;margin:0"> Remember my choice</label>
+  <div class="s-cta" style="justify-content:flex-start;margin:0"><span class="s-btn">Get the Mac app</span><span class="s-btn o">Use the web app</span></div>
+  <p class="s-hint" style="margin-top:28px;font-size:16px">Already have it? <u>Open URnetwork</u></p>
+</div></div></div>
+</section>
 <!-- ============================== WEB APP: BURNER ============================== -->
 <section class="gal" id="w-app-burner">
-<header><h2>Web app: Burner · ur.io/app/burner</h2><p>Where "Open Burner" lands on a computer. The web app's sidebar takes the same five sections as the apps (Q-UI-22); it has no phone layout, and on a phone it refers people to the apps (UI-7, M3). On a wide window Burner is a mail client in three panes: inboxes and categories, the list, and the open message; a category opens its login in the third pane.</p></header>
+<header><h2>Web app: Burner · ur.io/app/burner</h2><p>Where "Open Burner" lands on a computer. The web app's sidebar takes the same five sections as the apps (Q-UI-22); it has no phone layout, and on a phone it refers people to the apps (UI-7, M3). On a Mac, Windows or Linux computer the page above comes first (UI-117). On a wide window Burner is a mail client in three panes: inboxes and categories, the list, and the open message; a category opens its login in the third pane.</p></header>
 <div class="browser"><div class="bar"><i></i><i></i><i></i><span class="url"><svg class="i"><use href="#i-lock"/></svg>ur.io/app/burner</span><span class="sp"></span></div>
 <div class="wa">
   <aside class="wa-side">
@@ -1788,9 +1801,10 @@ FAIL  3 of 20 runs</pre></div>
     <span class="s-kick blue">Studio · Visitors pay if they choose</span>
     <h3>Sign in to docs.<wbr>studio.<wbr>ur.network</h3>
     <p>Studio changed hands 26 days ago. Check that you recognize the network before continuing.</p>
-    <p>The site will learn your account, network ID and name, and which client you use to sign in.</p>
+    <p>The site will learn your account ID, and your network’s ID and name.</p>
     <label><input type="checkbox"><span>Pay for your own data on docs.<wbr>studio.<wbr>ur.network</span></label>
-    <p class="sc-note">If you agree, your data balance pays for traffic to and from this site while you’re connected. Closing the page stops charges. Revoke permission in Connected apps. If you decline or your balance runs out, the site pays.</p>
+    <p class="sc-note">If you agree:<br><b>Who pays</b> Your network, from its data balance.<br><b>How much</b> All traffic to and from this site while you’re connected. There is no limit. Close the page to stop it.<br><b>To whom</b> URnetwork, for carrying the traffic. Studio receives nothing.<br><b>How long</b> Each time you visit, until you end this permission on ur.io, under Account › Connected apps.</p>
+    <p class="sc-note">If you don’t agree, or your balance runs out, the site pays.</p>
     <button type="button" class="s-btn">Sign in</button> <button class="sc-cancel" type="button">Cancel</button>
     <output>Studio pays for your traffic.</output>
     <p><a href="ui-app.html#n6">Report this name</a></p>
@@ -1798,18 +1812,19 @@ FAIL  3 of 20 runs</pre></div>
   <article class="sc-case" id="w-consent-required">
     <span class="s-kick blue">Studio · Visitors pay</span>
     <h3>Sign in to media.<wbr>studio.<wbr>ur.network</h3>
-    <p>This site receives your account, network ID and name, and the client signing in.</p>
+    <p>The site will learn your account ID, and your network’s ID and name.</p>
     <label><input type="checkbox"><span>Pay for your own data on media.<wbr>studio.<wbr>ur.network · Required</span></label>
-    <p class="sc-note">Your data balance pays for traffic in both directions while connected. Close the page to stop charges. Revoke permission in Connected apps. You need to agree to enter.</p>
+    <p class="sc-note">If you agree:<br><b>Who pays</b> Your network, from its data balance.<br><b>How much</b> All traffic to and from this site while you’re connected. There is no limit. Close the page to stop it.<br><b>To whom</b> URnetwork, for carrying the traffic. Studio receives nothing.<br><b>How long</b> Each time you visit, until you end this permission on ur.io, under Account › Connected apps.</p>
+    <p class="sc-note">You need to agree to enter.</p>
     <button type="button" class="s-btn" disabled>Sign in and pay for my data</button> <button class="sc-cancel" type="button">Cancel</button>
-    <output data-consent-state>Agree to pay to continue.</output>
-    <details><summary>When your balance is empty</summary><p>Add data before entering this site.</p><span class="s-btn">Top up</span></details>
+    <output data-consent-state></output>
+    <details><summary>When your balance is empty</summary><p>You can agree and sign in now. The site opens once you add data.</p><span class="s-btn">Top up</span></details>
     <p><a href="ui-app.html#n6">Report this name</a></p>
   </article>
   <article class="sc-case" id="w-consent-off">
     <span class="s-kick blue">Studio · Site pays</span>
     <h3>Sign in to forum.<wbr>studio.<wbr>ur.network</h3>
-    <p>The site will receive your account, network ID and name, and which client you sign in with. Studio pays for your traffic.</p>
+    <p>The site will learn your account ID, and your network’s ID and name. Studio pays for your traffic.</p>
     <button type="button" class="s-btn">Sign in</button> <button class="sc-cancel" type="button">Cancel</button>
     <output>Studio pays for your traffic.</output>
     <p><a href="ui-app.html#n6">Report this name</a></p>
@@ -1828,8 +1843,8 @@ FAIL  3 of 20 runs</pre></div>
     const required = card.id === 'w-consent-required';
     const choice = () => {
       button.disabled = required && !box.checked;
-      result.textContent = button.disabled ? 'Agree to pay to continue.' :
-        box?.checked ? 'Sign in and pay for my data' : 'Studio pays for your traffic.';
+      result.textContent = button.disabled ? '' :
+        box?.checked ? 'Your data balance pays for your traffic.' : 'Studio pays for your traffic.';
     };
     choice();
     box?.addEventListener('change', choice);
@@ -2036,7 +2051,7 @@ FAIL  3 of 20 runs</pre></div>
     </div>
   </div>
   <i class="home"></i>
-</div></div><figcaption><b><span class="id">M3</span>The web app on a phone</b>ur.io/app has no phone layout. Any of its addresses, ur.io/app/burner among them, shows this page on a phone and sends people to the app's store, or opens the app where it's installed (UI-7).</figcaption></figure>
+</div></div><figcaption><b><span class="id">M3</span>The web app on a phone</b>ur.io/app has no phone layout. Any of its addresses, ur.io/app/burner among them, shows this page on a phone and sends people to the app's store, or opens the app where it's installed (UI-7). The platform decides, never the window's width (DESIGN-UI.md D-UI-106): a computer's narrow window gets the <a href="#w-app-computer">page before the web app</a>, never this one.</figcaption></figure>
 </div>
 </section>
 <section class="qs" id="questions">
@@ -2047,12 +2062,12 @@ FAIL  3 of 20 runs</pre></div>
 <div class="qgrid">
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-1</span><span class="qt">Does Docs stay in ur.io's header?</span></div><div class="qa"><b>Decided, as recommended:</b> No. The header holds exactly the five sections named. Docs stays in the footer's Explore column, where it is today, and the CLI page links to it; Agents stays in the footer's Product column.</div><div class="qr">site header, footer</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-2</span><span class="qt">Where does the Burner page's Open Burner land?</span></div><div class="qa"><b>Decided:</b> on a computer, ur.io/app/burner, the web app's Burner section, through sign-in where needed (the existing <span class="mono">?auth&amp;next=</span> path), with Get the app beside it; on a phone, the app, or its store if it isn't installed (UI-7).</div><div class="qr">Burner page, web app</div></div>
-  <div class="qc done"><div class="qh"><span class="qid">Q-UI-19</span><span class="qt">Does the Products page change?</span></div><div class="qa"><b>Decided:</b> three plans, Community, Pro and Team. Team gives each seat about Pro's caps, and adds team management, RBAC, custom sign-in and a custom domain. Its first three seats cost one seat's price, $10 a month or $80 a year together, and each further seat is $10 a month or $80 a year (UI-16). Community includes encrypted, versioned storage on the person's own devices, with no number (UI-24), in place of the 100 MB first given, and Pro 100 GB, hosted. Enterprise is named as custom services, linking to the services page.</div><div class="qr">Products</div></div>
+  <div class="qc done"><div class="qh"><span class="qid">Q-UI-19</span><span class="qt">Does the Products page change?</span></div><div class="qa"><b>Decided:</b> three plans, Community, Pro and Team. Team gives each seat about Pro's caps, and adds team management, RBAC, custom sign-in and a custom domain. Its first three seats cost one seat's price, $10 a month or $80 a year together, and each further seat is $10 a month or $80 a year (UI-16). Community includes encrypted, versioned storage on the person's own devices, with no number (UI-24), in place of the 100 MB first given, and Pro 100 GB, hosted. Since CO-125 (2026-12-15) Pro's storage is on the person's own devices as well. Enterprise is named as custom services, linking to the services page.</div><div class="qr">Products</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-20</span><span class="qt">Does the Install page change?</span></div><div class="qa"><b>Decided:</b> Install stays as it is. The CLI installs from the CLI page alone, whose packages (.pkg, .deb, .rpm, .zip) are in the docs' install guide. <i>(Recommended was: It lists the apps as today and adds the CLI's install box beside the desktop downloads, linking to the CLI page.)</i></div><div class="qr">Install</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-22</span><span class="qt">The web app's sections?</span></div><div class="qa"><b>Decided, as recommended:</b> ur.io/app takes the same five sections in its sidebar, with Leaderboard moving into Account. It has no phone layout: on a phone, every ur.io/app address refers people to the apps (UI-7).</div><div class="qr">web app</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-23</span><span class="qt">"As many addresses as you want" (UI-2), while DESIGN §20.4 caps active per-use addresses?</span></div><div class="qa"><b>Decided:</b> lift the caps: unlimited per-use addresses on every plan, as well as unlimited inboxes. DESIGN.md's track drops <span class="mono">mail_burners_active</span> (10 / 500 / none); whether <span class="mono">mail_burner_creates_per_day</span> stays as a pace limit is Q-UI-41. <i>(Recommended was: Keep the line: inboxes are unlimited on every plan (DESIGN R-MAIL-3). Per-use addresses stay capped at 10 active on Community and 500 on Pro, which Products lists by plan (Q-UI-19); a new category past the cap waits until one is burned. The other way is lifting the cap, which DESIGN keeps as an abuse bound and a reason for Pro.)</i></div><div class="qr">Burner page; B1, B8</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-24</span><span class="qt">"Only visible to you" (UI-2) in a team network?</span></div><div class="qa"><b>Decided, as recommended:</b> One line under that section says so: in a team, the team's admins also see agents' actions and approvals (DESIGN R-KEYS-9), and a team's visible audit reader may read sessions. For a personal network the headline holds as written.</div><div class="qr">Bot page</div></div>
-  <div class="qc done"><div class="qh"><span class="qid">Q-UI-34</span><span class="qt">On a phone, does "Open" open the app when it's installed?</span></div><div class="qa"><b>Decided, as recommended:</b> Yes: the button is an app link (a universal link on iOS, an app link on Android) that opens the app at that tab where it's installed and the store page where it isn't. The platform decides: iPhones, iPads and Android devices, which run the app, get the app; every other browser gets the web app, whatever its width (UI-7).</div><div class="qr">M1, M3</div></div>
+  <div class="qc done"><div class="qh"><span class="qid">Q-UI-34</span><span class="qt">On a phone, does "Open" open the app when it's installed?</span></div><div class="qa"><b>Decided, as recommended:</b> Yes: the button is an app link (a universal link on iOS, an app link on Android) that opens the app at that tab where it's installed and the store page where it isn't. The platform decides: iPhones, iPads and Android devices, which run the app, get the app; every other browser gets the web app, whatever its width (UI-7), on a Mac, Windows or Linux computer after the page that suggests the desktop app (UI-117).</div><div class="qr">M1, M3</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-35</span><span class="qt">Which stores does the phone page offer?</span></div><div class="qa"><b>Decided, as recommended:</b> On iPhone and iPad, the App Store. On Android, Google Play, with "Other ways to install" leading to F-Droid, the Solana dApp Store and the APK on GitHub, as the Install page lists them.</div><div class="qr">M1, M3</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-40</span><span class="qt">Team caps are per seat (Q-UI-19): pooled across the team, or held per person?</span></div><div class="qa"><b>Decided, as recommended:</b> Pooled: a team's caps are the per-seat caps times its seats, shared by everyone, as DESIGN's quotas are kept per network (§20.4); an admin sees the team's use against the total.</div><div class="qr">Products</div></div>
 </div>

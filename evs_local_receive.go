@@ -6,9 +6,9 @@
 //
 //	pre-receive    refuses the whole push, printing why, for an update of a ref outside refs/heads/ and refs/tags/;
 //	               one bringing a new commit (8.2.3's C) whose committer is no client of this sidecar, printing
-//	               both config values and naming `ur evs import`; and a new commit or tree that is not canonical, a
-//	               tree the reader refuses or a blob past ReceiveBlobMaxByteCount, §11.19's 2 GiB. It reads the
-//	               quarantined objects.
+//	               git's and jj's commands for both config values and naming `ur evs import`; and a new commit or
+//	               tree that is not canonical, a tree the reader refuses or a blob past ReceiveBlobMaxByteCount,
+//	               §11.19's 2 GiB. It reads the quarantined objects.
 //	proc-receive   git's protocol, version 1 and no atomic, each update answered on its own, ReceiveRefCount at once
 //
 //	a shared ref   refused before any evs write as `ng <r> <reason>`: a name only branches and tags reach, a reserved
@@ -184,8 +184,12 @@ func (self *EvsGitReceiver) preReceive(ctx context.Context, session *EvsGitRecei
 					found = string(decoded.Committer)
 				}
 				label := session.Mount.AgentLabel
+				// jj reads none of git's committer settings, so its own commands stand beside them
+				jj := EvsJjSettingsOf(&EvsJjIdentity{ClientId: identity.ClientId, SidecarId: identity.SidecarId, AgentLabel: label})
 				return refuse("%s: %v\n  its committer is %s\n  this sidecar's is: git config committer.name '%s' and git config committer.email '%s'\n"+
-					"  history by others goes in with ur evs import", gitRef, err, found, label, SidecarCommitterEmail(identity.ClientId))
+					"  in jj: %s and %s\n  or ur jj setup, which also restates the changes already made\n"+
+					"  history by others goes in with ur evs import", gitRef, err, found, label, SidecarCommitterEmail(identity.ClientId),
+					jj[0].Command(), jj[1].Command())
 			}
 			for _, change := range sealed.GetChanges() {
 				if len(change.GetGitOid()) == 0 || change.GetMode() == EvsGitModeGitlink {

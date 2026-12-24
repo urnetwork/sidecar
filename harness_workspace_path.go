@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"time"
 )
 
 var (
@@ -33,6 +34,9 @@ type harnessWorkspaceArgs struct {
 	Clock Clock
 	// The most it may hold, files and worktrees together.
 	CapByteCount int64
+	// How often a directory's count and names read its whole tree again; non-positive never does by time. Unread in
+	// the browser, where nothing writes behind the workspace.
+	RecountInterval time.Duration
 }
 
 // A path held to its form, as the root names it: its components joined by /, "." for the root itself. Refuses `..`,

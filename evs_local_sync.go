@@ -243,7 +243,7 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 			}
 		}
 		if err := self.maybeGc(ctx); err != nil && ctx.Err() == nil {
-			self.client.log.Warningf("[evs]git gc of repo %s: %v", repoId, err)
+			self.client.log.Warningf("[evs]git store upkeep of repo %s: %v", repoId, err)
 		}
 	}
 }
@@ -349,6 +349,11 @@ func (self *EvsGitSyncEngine) Replay(ctx context.Context, refId Id) error {
 // pin, or from the mount's own state above it (evsWalkTrail).
 func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo uint64, replaying map[Id]bool) (*EvsGitRef, error) {
 	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	// each time, and not at the mount alone: a repo mounted before its kind was known gives nothing until it is, and a
+	// mailbox nothing at all
+	if err := self.repo.checkMailboxGit(); err != nil {
+		return nil, err
+	}
 	if err := self.checkJournalSource(ctx, refId); err != nil {
 		return nil, err
 	}
@@ -1549,8 +1554,10 @@ func (self *evsGitReplayRun) flush(ctx context.Context) error {
 	return nil
 }
 
-// Runs git gc on the mount, M held exclusively, at most once each GcMinInterval, once its loose objects or packs
-// pass their thresholds (DESIGN-DETAILS 8.2.11).
+// Packs and prunes the mount's bare repository, M held exclusively, at most once each GcMinInterval, once its loose
+// objects or packs pass their thresholds (DESIGN-DETAILS 8.2.11), and joins large packs whatever their number. It is the
+// device's store of its repo, so its upkeep is the store's, which knows what each worktree that borrows it reaches and
+// the blobs it defers (git_store_gc.go); `git gc` knows neither. A store a command holds now is left to the next round.
 func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 	now := self.clock.Now()
 	due := func() bool {
@@ -1575,7 +1582,9 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 			counts[name] = count
 		}
 	}
-	if counts["count"] <= self.settings.GcLooseObjectCount && counts["packs"] <= self.settings.GcPackCount {
+	settings := *self.client.gitSettings()
+	passed := self.settings.GcLooseObjectCount < counts["count"] || self.settings.GcPackCount < counts["packs"]
+	if !passed && gitLargePackCount(self.mount.BareDir, settings.StoreJoinByteCount) < 2 {
 		return nil
 	}
 	release, err := self.mount.locks.LockUpkeepExclusive(ctx)
@@ -1583,8 +1592,23 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	prune := "--prune=" + strconv.FormatInt(int64(self.settings.GcPruneAge/time.Second), 10) + ".seconds.ago"
-	if _, err := self.mount.Git(ctx, "gc", "--quiet", prune); err != nil {
+	settings.StoreLoosePackCount, settings.StorePackCount, settings.StorePruneAge = self.settings.GcLooseObjectCount, self.settings.GcPackCount, self.settings.GcPruneAge
+	settings.StoreLockTimeout = 0
+	store, err := openGitStore(self.mount.BareDir, &settings)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	_, err = store.upkeep(ctx, &gitStoreUpkeepArgs{packer: self.mount.git.packStore, prune: passed, now: passed})
+	switch {
+	case errors.Is(err, ErrGitStoreBusy):
+		return nil
+	case errors.Is(err, ErrGitStoreUnproven):
+		self.client.log.Warningf("[evs]a mount's git store kept what it could not prove unreached")
+	case err != nil:
+		return err
+	}
+	if _, err := self.mount.Git(ctx, "pack-refs", "--all", "--prune"); err != nil {
 		return err
 	}
 	self.stateLock.Lock()

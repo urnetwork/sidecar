@@ -3,7 +3,8 @@
 // A bundled git repository (DESIGN-COMPUTE §13.4, D-GIT-1; GIT-M13-01): a worktree and its .git, in git's own on-disk
 // layout, so stock git can open a full clone on a desktop for debugging:
 //
-//	.git/HEAD, .git/refs/{heads,tags,remotes/origin}, .git/objects (loose objects only), .git/index (version 2),
+//	.git/HEAD, .git/refs/{heads,tags,remotes/origin}, .git/objects (its own objects, loose, and in info/alternates the
+//	device's store its pushed history is read from, git_borrow.go), .git/index (version 2),
 //	.git/config (gitWriteConfig's clean form), and nothing that runs: no hooks directory, no info/attributes
 //	.git/ur/  this git's own state, which stock git passes over: the file system's habits, the porcelain's state
 //	          (its one remote and the branches' upstreams, the sparse prefix), and GIT-M13-02's replay states and
@@ -62,13 +63,17 @@ type GitRepository struct {
 	objects    *GitObjectStore
 	refs       *GitRefs
 	worktree   *GitWorktree
-	state      *gitRepositoryState
-	userName   string
-	userEmail  string
+	// the blobs evs holds that no fetch read yet (git_promised.go)
+	promises  *gitPromisorTable
+	state     *gitRepositoryState
+	userName  string
+	userEmail string
 	// the remote's evs for this command's fetches and lazy blobs (GIT-M13-02), nil until Connect
 	evs *GitEvsArgs
 	// the judge and taint every fetch of this command shares, so one taint covers them all
 	fetchGate *gitFetchGate
+	// its place in the device's store for its repo (git_borrow.go), nil until Connect finds one
+	borrow *gitBorrow
 }
 
 // What a new repository is made with.
@@ -221,9 +226,11 @@ func OpenGitRepository(ctx context.Context, args *GitOpenArgs) (*GitRepository, 
 // Builds the store, its promisor, the refs and the worktree over the file system.
 func (self *GitRepository) wire(habits *GitWorktreeHabits) {
 	self.objects = newGitObjectStore(self.fileSystem, self.settings)
-	self.objects.promisor = &gitEvsPromisor{repository: self, table: self.promisorTable()}
+	self.promises = newGitPromisorTable(self.fileSystem, self.settings)
+	self.objects.promisor = &gitEvsPromisor{repository: self, table: self.promises}
 	self.refs = newGitRefs(self.fileSystem, self.settings)
 	self.worktree = newGitWorktree(self.fileSystem, self.settings, self.objects, habits)
+	self.worktree.clones = &gitCloneSources{directories: self.cloneDirectories, settings: self.settings}
 }
 
 // The object store.

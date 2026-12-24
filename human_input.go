@@ -42,10 +42,12 @@ type HumanDestination struct {
 
 // The complete call as shown by the host. It contains only stand-ins.
 type HumanInputRequest struct {
-	RequestId   Id                `json:"request_id"`
-	DeviceId    Id                `json:"device_id"`
-	RunId       Id                `json:"run_id"`
-	AgentId     Id                `json:"agent_id"`
+	RequestId Id `json:"request_id"`
+	DeviceId  Id `json:"device_id"`
+	RunId     Id `json:"run_id"`
+	AgentId   Id `json:"agent_id"`
+	// The agent's name, which the dialog says it by: "" for a call of no agent's.
+	AgentName   string            `json:"agent_name,omitempty"`
 	Tool        string            `json:"tool"`
 	Task        string            `json:"task"`
 	Call        string            `json:"call"`
@@ -329,6 +331,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		if request.Task == "" {
 			request.Task = call.humanTask()
 		}
+		request.AgentName = call.AgentName()
 		if call.human != nil {
 			pending = call.human
 			call.human = nil

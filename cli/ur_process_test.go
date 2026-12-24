@@ -15,7 +15,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -30,12 +32,36 @@ const testUrProcessApiVariable = "UR_TEST_PROCESS_API"
 
 const testUrProcessApiServe = "serve"
 
+// The end of such a ur's daemon: with it, the daemon has one more file to write once its Sidecars have closed, and writes
+// it when the pipe at this path, which it reads, is closed.
+const testUrProcessClosingVariable = "UR_TEST_PROCESS_CLOSING"
+
+// How long such a ur waits for a daemon that still closes, a duration: ur's own without it.
+const testUrProcessCloseTimeoutVariable = "UR_TEST_PROCESS_CLOSE_TIMEOUT"
+
+// The file a daemon with testUrProcessClosingVariable writes last, in its state.
+const testUrLastWriteName = "last-write"
+
+// Has such a ur's daemon run this command once it has the instance's lock, a child that outlives it when it is killed.
+const testUrProcessChildVariable = "UR_TEST_PROCESS_CHILD"
+
+// A file that such a ur and the daemons it starts, which have no stdio, add what they say on stderr to.
+const testUrProcessErrorsVariable = "UR_TEST_PROCESS_ERRORS"
+
 const testUrClosedAddress = "127.0.0.1:1"
 
 // Runs args as a ur of version: main's own ur, but for the services it reaches, a faster watch of its release, the app's
 // own path, which is wherever a folder named urnetwork holds it, and no service manager.
 func runTestUrProcess(version string, args []string) int {
 	sidecar.Version = version
+	if path := os.Getenv(testUrProcessErrorsVariable); path != "" {
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return 1
+		}
+		defer file.Close()
+		os.Stderr = file
+	}
 	api := os.Getenv(testUrProcessApiVariable)
 	if api == "" {
 		api = "http://" + testUrClosedAddress
@@ -62,17 +88,81 @@ func runTestUrProcess(version string, args []string) int {
 			return errors.New("no service manager in this test")
 		}
 	}
+	if timeout, err := time.ParseDuration(os.Getenv(testUrProcessCloseTimeoutVariable)); err == nil {
+		cli.settings.CloseTimeout = timeout
+	}
+	if path := os.Getenv(testUrProcessClosingVariable); path != "" {
+		cli.beforeDaemonUnlock = func(stateDirectory string) {
+			if err := writeTestUrLast(stateDirectory, path); err != nil {
+				fmt.Fprintf(os.Stderr, "the last write failed: %s\n", err)
+			}
+		}
+	}
 	ctx, cancel := urSignalContext()
 	defer cancel()
+	if command := os.Getenv(testUrProcessChildVariable); command != "" && slices.Contains(args, "daemon") {
+		go startTestUrChild(ctx, cli, command)
+	}
 	return cli.main(ctx, args)
 }
 
-// What the served api says of itself on its first line of stdout: where it is, and one signed-in device of a network.
+// Runs command, a shell's, once this process's daemon has the lock.
+func startTestUrChild(ctx context.Context, cli *urCli, command string) {
+	stateDirectory, err := cli.stateDirectory("default")
+	for err == nil {
+		held, probeErr := sidecar.DaemonLockHeld(stateDirectory)
+		if held {
+			err = exec.Command("/bin/sh", "-c", command).Start()
+			break
+		}
+		err = probeErr
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(cli.settings.SpawnRetryInterval):
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "the test's child did not start: %s\n", err)
+	}
+}
+
+// Writes a file through the daemon's own store, begun before the pipe at path is read and put in its place after.
+func writeTestUrLast(stateDirectory string, path string) error {
+	backend, err := sidecar.NewSidecarOsBackend(stateDirectory)
+	if err != nil {
+		return err
+	}
+	file, err := backend.CreateTemp()
+	if err != nil {
+		return err
+	}
+	defer file.Discard()
+	if _, err := io.WriteString(file, testUrLastWriteName); err != nil {
+		return err
+	}
+	pipe, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer pipe.Close()
+	if _, err := io.Copy(io.Discard, pipe); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	return file.Rename(testUrLastWriteName)
+}
+
+// What the served api says of itself on its first line of stdout: where it is, and one signed-in device of each of two
+// members of a team.
 type testUrApiAnswer struct {
-	Url         string     `json:"url"`
-	NetworkId   sidecar.Id `json:"network_id"`
-	ClientId    sidecar.Id `json:"client_id"`
-	ByClientJwt string     `json:"by_client_jwt"`
+	Url              string     `json:"url"`
+	NetworkId        sidecar.Id `json:"network_id"`
+	ClientId         sidecar.Id `json:"client_id"`
+	ByClientJwt      string     `json:"by_client_jwt"`
+	OtherByClientJwt string     `json:"other_by_client_jwt"`
 }
 
 // Serves sidecartest's api on a loopback port until stdin ends.
@@ -93,7 +183,8 @@ func serveTestUrApi() int {
 		settings.AuthOrigin = settings.Origin
 		api := sidecartest.NewFakeApi(context.Background(), clock, faults, nil, cluster, settings)
 		answer := &testUrApiAnswer{Url: settings.Origin, NetworkId: sidecar.NewId(), ClientId: sidecar.NewId()}
-		answer.ByClientJwt = api.DeviceToken(answer.NetworkId, answer.ClientId)
+		answer.ByClientJwt = api.MemberDeviceToken(answer.NetworkId, answer.ClientId, sidecar.NewId(), sidecar.NewId())
+		answer.OtherByClientJwt = api.MemberDeviceToken(answer.NetworkId, sidecar.NewId(), sidecar.NewId(), sidecar.NewId())
 		line, err := json.Marshal(answer)
 		if err != nil {
 			return err

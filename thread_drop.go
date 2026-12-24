@@ -22,6 +22,9 @@ type ThreadDropFile struct {
 	Name  string `json:"name"`
 	Size  int64  `json:"size"`
 	State string `json:"state"`
+	// State by name, one of threadDropChange's values, and whether the change is that the file went. An app words it (T37)
+	Change  string `json:"change,omitempty"`
+	Deleted bool   `json:"deleted,omitempty"`
 }
 
 // The inventory the person is approving. Restore also shows its original deadline.
@@ -210,7 +213,8 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 		if choice.Verb != ThreadDrop {
 			return ErrThreadNoSession
 		}
-		d.preview.Lines = append(d.preview.Lines, "Drop waits for "+holderName, "Review the current inventory on that device before removal.")
+		d.preview.note(ThreadNote{Id: ThreadNoteDropWaits, Text: holderName},
+			"Drop waits for "+holderName, "Review the current inventory on that device before removal.")
 		d.preview.Loss = &ThreadDropPreview{Holder: holderName, Repository: t.Where.Repository}
 		return nil
 	}
@@ -242,7 +246,7 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 		if err := drops.files.restorable(ctx, t, op.snapshot); err != nil {
 			return err
 		}
-		d.preview.Lines = append(d.preview.Lines, "Restore on "+holderName+" without replacing any existing work")
+		d.preview.note(ThreadNote{Id: ThreadNoteRestores, Text: holderName}, "Restore on "+holderName+" without replacing any existing work")
 	} else {
 		for _, entry := range j {
 			if entry.Receipt.Label.Thread == t.Id && !entry.Receipt.Restored && entry.Phase != "retired" {
@@ -261,7 +265,7 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 			return err
 		}
 		op.journal.Receipt.Label = threadArchiveLabel{Place: place, Thread: t.Id, Revision: v.EntryId, Inventory: sha256.Sum256(op.raw)}
-		d.preview.Lines = append(d.preview.Lines,
+		d.preview.note(ThreadNote{Id: ThreadNoteArchived, Text: holderName, Count: threadKeptDays(drops.settings.DroppedKept)},
 			"Archive first. Ignored files are excluded.",
 			"Restore requires this same device and its protected local key ("+holderName+").",
 			"Losing this device or key can permanently lose this work. Restore ends 30 days after removal.")
@@ -288,9 +292,10 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 	for _, file := range loss.Files {
 		d.preview.Lines = append(d.preview.Lines, fmt.Sprintf("%s  %s  %d bytes", file.State, file.Name, file.Size))
 	}
-	d.preview.Lines = append(d.preview.Lines, fmt.Sprintf("Archive uses %d bytes before encryption and padding", len(op.raw)))
+	d.preview.note(ThreadNote{Id: ThreadNoteArchiveBytes, Count: int64(len(op.raw))},
+		fmt.Sprintf("Archive uses %d bytes before encryption and padding", len(op.raw)))
 	if choice.Backlog != "" && t.Where.PullRequest != "" {
-		d.preview.Lines = append(d.preview.Lines, "The pull request will stay open. Close it on its host.")
+		d.preview.note(ThreadNote{Id: ThreadNotePullOpen}, "The pull request will stay open. Close it on its host.")
 		return nil
 	}
 	return nil

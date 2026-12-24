@@ -161,7 +161,7 @@ func (self *programImportDraft) service(ctx context.Context, call ServiceCall) (
 		return nil, errProgramPullParked
 	}
 	env := &ServiceToolEnv{AgentId: self.execution.AgentId, RunId: self.execution.RunId, Tainted: func() bool { return true }, CountsTainted: true}
-	if err := component.admit(env, judgment.call, false); err != nil {
+	if _, err := component.hold(env, judgment.call, false); err != nil {
 		return nil, errProgramPullParked
 	}
 	return &serviceWriteEffect{component: component, env: env, judgment: judgment, arguments: args}, nil

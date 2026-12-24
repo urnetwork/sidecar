@@ -116,7 +116,7 @@ func TestUrComputePlanPreservesMarket(t *testing.T) {
 	}
 }
 
-// Q-TIER-34. No reads for 10 GB. Show both prices before a 40 GB
+// Q-TIER-34. No reads for 10 GB. Show both prices, in dollars, before a 40 GB
 // copy and ask for compute once if the balance cannot reserve it.
 func TestUrComputeStorageEstimate(t *testing.T) {
 	stand := newTestUrComputeStand()
@@ -129,7 +129,7 @@ func TestUrComputeStorageEstimate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "insufficient_quota") {
 		t.Fatalf("large: %v", err)
 	}
-	if got := out.stdout.String(); got != "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store\n" {
+	if got := out.stdout.String(); got != "This adds about 40 GB: $1.97 set aside for retention, and $2.00 a month to store\n" {
 		t.Fatalf("estimate %q", got)
 	}
 	calls, _, params := stand.recorded()

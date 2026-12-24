@@ -107,7 +107,7 @@ type sshRunDaemon struct {
 func (self *sshRunDaemon) actor(ctx context.Context, call *DaemonCall, chain []ProcessIdentity) (Id, bool) {
 	if self == nil || self.hosted == nil || self.bound == nil || call == nil || call.Hello == nil ||
 		call.SessionDone == nil || call.Hello.Mode != DaemonModeControl || call.Hello.fromContainer || call.Confirmed ||
-		call.Sidecar == nil || call.NetworkId == (Id{}) || len(chain) == 0 || int64(chain[0].Pid) != call.Hello.PeerPid || ctx.Err() != nil {
+		call.Sidecar == nil || call.NetworkId == (Id{}) || len(chain) == 0 || !call.Hello.PeerIs(chain[0]) || ctx.Err() != nil {
 		return Id{}, false
 	}
 	pid := chain[0].Pid

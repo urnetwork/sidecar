@@ -125,6 +125,13 @@ type SidecarInstance struct {
 	// Native private record claims under stateLock. Each attempt owns its
 	// network's durable record prefix until its completion channel closes.
 	recordStoreClaims map[Id]<-chan struct{}
+
+	// What writes each document whole that may have changes, under stateLock (state_document.go).
+	documentFolds map[storeDocumentFold]func() error
+
+	// Moves when a failed sync takes back batches a network's log held (SidecarStoreEpoch). One for every network, since
+	// it moves so seldom.
+	storeEpoch atomic.Uint64
 }
 
 // Reads sidecar.json and sweeps a kill's temp files. An instance that cannot read its state comes back
@@ -161,6 +168,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 		state:              NewMonitorValue(SidecarInstanceLocked),
 		networkIdKeychains: map[Id]*keychain{},
 		durableWrapPaths:   map[string]bool{},
+		documentFolds:      map[storeDocumentFold]func() error{},
 	}
 	self.touch()
 	if err := self.loadDocument(); err != nil {
@@ -294,6 +302,13 @@ func (self *SidecarInstance) Networks() []SidecarNetworkRecord {
 	return slices.Clone(document.NetworkRecords)
 }
 
+// Who asks for an act on this device, as a host's own sign-in names it: the member (SidecarTokenMemberId) and the client
+// the sign-in holds. The client proves the person of a sidecar enrolled under it that names nobody.
+type SidecarSignIn struct {
+	MemberId Id
+	ClientId Id
+}
+
 // What the person can use to find the old device in the network's device list.
 type SidecarStartOverResult struct {
 	NetworkId    Id
@@ -306,7 +321,7 @@ func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult
 	var pending []SidecarStartOverResult
 	if document := self.currentDocument(); document != nil {
 		for _, retained := range document.RetainedNetworks {
-			if !retained.ReplacementCommitted {
+			if document.awaitsNewDevice(retained.NetworkId) {
 				pending = append(pending, SidecarStartOverResult{NetworkId: retained.NetworkId, OldSidecarId: retained.OldSidecarId})
 			}
 		}
@@ -326,8 +341,8 @@ func (self *SidecarInstance) retainedStartOverNetwork(networkId Id) (sidecarReta
 
 // Whether the live tree holds at most an interrupted enrollment.
 func (self *SidecarInstance) startOverPending(networkId Id) bool {
-	retained, ok := self.retainedStartOverNetwork(networkId)
-	return ok && !retained.ReplacementCommitted
+	document := self.currentDocument()
+	return document != nil && document.awaitsNewDevice(networkId)
 }
 
 // Records a network, the last step of an enrollment (CORE-M1-09). From here a lost key for this network
@@ -480,6 +495,11 @@ func (self *SidecarInstance) keychainWithLock(networkId Id) (*keychain, error) {
 	}
 	// A write goes under the newest root, which must outlive what goes under it.
 	if err := self.requireDurableWrapWithLock(keychainWrapPath(networkId), wrap.encode()); err != nil {
+		opened.close()
+		return nil, err
+	}
+	// a kill's writes reach their files before any store reads one
+	if err := opened.log.replay(); err != nil {
 		opened.close()
 		return nil, err
 	}
@@ -647,49 +667,19 @@ func (self *SidecarInstance) createKeychainWithLock(networkId Id) (*keychain, er
 		return nil, err
 	}
 	opened := newKeychain(self, networkId, map[uint64][]byte{1: root}, 1)
+	// one an earlier enrollment's removal left is under a root that is gone
+	if err := opened.log.removeSegments(); err != nil {
+		opened.close()
+		return nil, err
+	}
 	self.cacheKeychain(opened)
 	return opened, nil
 }
 
-// The person confirmed re-enrollment as a new device after a loss of U (D-CORE-15). Only Lost allows
-// this: a Locked or Failed store deletes nothing. Everything under the lost U goes, and so does the
-// old instance id, so no item of the old key store can be read as this one's. Identity is recorded until
-// the last step, so a kill here is still a loss, and the person confirms again.
-func (self *SidecarInstance) ConfirmNewDevice() error {
-	self.operationLock.Lock()
-	defer self.operationLock.Unlock()
-	if self.state.Value() != SidecarInstanceLost {
-		return errNothingLost
-	}
-	if err := self.removeTreeWithLock(networkTreeName + "/"); err != nil {
-		return err
-	}
-	self.forgetWrap(unlockWrapPath)
-	if err := self.backend.Remove(unlockWrapPath); err != nil {
-		return err
-	}
-	if err := self.backend.SyncDirectory(unlockWrapPath); err != nil {
-		return err
-	}
-	instanceId := NewId()
-	err := self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		document.InstanceId = instanceId
-		document.MachineIdHash = stateMachineIdHash(instanceId, self.machineId)
-		document.NetworkRecords = []SidecarNetworkRecord{}
-		document.PassAttemptMillis = nil
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	self.state.Set(SidecarInstanceLocked)
-	return nil
-}
-
-// Retains a lost network after the trusted host checked the person's confirmation. Use the Sidecar's
-// StartOverAsNewDevice entry for its lifecycle and confirmation checks.
-func (self *SidecarInstance) ConfirmNewNetworkDevice(networkId Id) error {
-	_, err := self.confirmNewNetworkDevice(networkId, self.ctx.Err)
+// Retains a lost network after the trusted host checked the person's confirmation, for the person whose it is. Use the
+// Sidecar's StartOverAsNewDevice entry for its lifecycle and confirmation checks.
+func (self *SidecarInstance) ConfirmNewNetworkDevice(networkId Id, signIn SidecarSignIn) error {
+	_, err := self.confirmNewNetworkDevice(networkId, signIn, self.ctx.Err)
 	return err
 }
 
@@ -734,11 +724,11 @@ func (self *SidecarInstance) Hold() func() {
 func (self *SidecarInstance) Lock() {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
-	self.lockWithLock()
+	self.lockWithLock(false)
 }
 
-// See Lock.
-func (self *SidecarInstance) lockWithLock() {
+// See Lock. Answers the networks it closed, with every log cut that would be where isEnd says the instance closes.
+func (self *SidecarInstance) lockWithLock(isEnd bool) []Id {
 	var keychains []*keychain
 	func() {
 		self.stateLock.Lock()
@@ -753,18 +743,27 @@ func (self *SidecarInstance) lockWithLock() {
 		}
 		self.networkIdKeychains = map[Id]*keychain{}
 	}()
+	networkIds := []Id{}
 	for _, opened := range keychains {
+		if isEnd {
+			opened.log.end()
+		}
 		opened.close()
+		networkIds = append(networkIds, opened.networkId)
 	}
 	if self.state.Value() == SidecarInstanceOpen {
 		self.state.Set(SidecarInstanceLocked)
 	}
+	return networkIds
 }
 
-// Ends auto-lock and locks. Safe to call again.
+// Ends auto-lock and locks, leaving the state as an older version reads it. Safe to call again.
 func (self *SidecarInstance) Close() {
 	self.cancel()
-	self.Lock()
+	self.foldDocuments()
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	self.forgetLoggedWithLock(self.lockWithLock(true))
 }
 
 // How long until an open keychain has been idle for AutoLockTimeout. A hold counts as use, for a full
@@ -787,7 +786,7 @@ func (self *SidecarInstance) run() {
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[keys]auto-lock after %v idle", self.settings.AutoLockTimeout)
 			}
-			self.lockWithLock()
+			self.lockWithLock(false)
 		}
 	}
 	for {

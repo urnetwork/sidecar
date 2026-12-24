@@ -357,6 +357,7 @@ func serviceHarnessEnv(call *HarnessCall) *ServiceToolEnv {
 		readback:     &call.readback,
 		AgentId:      call.AgentId(),
 		RunId:        run.Id(),
+		Allowance:    run.Allowance(),
 		Tainted:      run.Tainted,
 		TaintReasons: run.TaintReasons,
 		Taint: func(ctx context.Context) error {

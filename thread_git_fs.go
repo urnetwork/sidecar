@@ -38,6 +38,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 var (
@@ -77,6 +78,17 @@ type threadGitFileSystem struct {
 	linked []*threadGitFileSystem
 }
 
+// The files of the worktree at worktreePath with nothing opened yet.
+func newThreadGitFileSystem(worktreePath string, settings *ThreadScanSettings) *threadGitFileSystem {
+	self := &threadGitFileSystem{worktreePath: worktreePath, settings: settings}
+	self.packs = newGitPackSet(gitPackLimits{
+		chainCount: settings.DeltaChainCount, cacheByteCount: settings.PackCacheByteCount, indexCacheByteCount: settings.PackCacheByteCount,
+		objectByteCount: max(settings.Git.FileByteCount, int64(settings.Git.ObjectByteCount)),
+	})
+	self.packs.base = self.looseObject
+	return self
+}
+
 // Opens the repository whose worktree is at worktreePath: its `.git` a directory, or a file naming its gitdir.
 func openThreadGitFileSystem(worktreePath string, settings *ThreadScanSettings) (*threadGitFileSystem, error) {
 	worktreePath = filepath.Clean(worktreePath)
@@ -84,19 +96,15 @@ func openThreadGitFileSystem(worktreePath string, settings *ThreadScanSettings) 
 	if err != nil {
 		return nil, err
 	}
-	self := &threadGitFileSystem{worktreePath: worktreePath, worktree: worktree, settings: settings}
-	self.packs = newGitPackSet(gitPackLimits{
-		chainCount: settings.DeltaChainCount, cacheByteCount: settings.PackCacheByteCount, indexCacheByteCount: settings.PackCacheByteCount,
-		objectByteCount: max(settings.Git.FileByteCount, int64(settings.Git.ObjectByteCount)),
-	})
-	self.packs.base = self.looseObject
+	self := newThreadGitFileSystem(worktreePath, settings)
+	self.worktree = worktree
 	gitDirPath, err := threadGitDirOf(worktree, worktreePath, settings)
 	if err != nil {
 		self.Close()
 		return nil, err
 	}
 	self.gitDirPath = gitDirPath
-	if self.gitDir, err = os.OpenRoot(gitDirPath); err != nil {
+	if self.gitDir, err = threadOpenFolder(gitDirPath); err != nil {
 		self.Close()
 		return nil, err
 	}
@@ -114,9 +122,43 @@ func openThreadGitFileSystem(worktreePath string, settings *ThreadScanSettings) 
 		}
 		self.commonPath = filepath.Clean(common)
 	}
-	if self.common, err = os.OpenRoot(self.commonPath); err != nil {
+	if self.common, err = threadOpenFolder(self.commonPath); err != nil {
 		self.Close()
 		return nil, err
+	}
+	return self, nil
+}
+
+// Opens the folder at path, which a repository's own files may name. os.OpenRoot alone waits on a pipe there.
+func threadOpenFolder(path string) (*os.Root, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: syscall.ENOTDIR}
+	}
+	return os.OpenRoot(path)
+}
+
+// Opens a folder of files over the git directory at gitDirPath that holds their commits, as a jj workspace is
+// (thread_jj.go). One that names a common directory elsewhere is refused.
+func openThreadGitFileSystemOver(worktreePath string, gitDirPath string, settings *ThreadScanSettings) (*threadGitFileSystem, error) {
+	self := newThreadGitFileSystem(filepath.Clean(worktreePath), settings)
+	self.gitDirPath, self.commonPath = gitDirPath, gitDirPath
+	var err error
+	for _, opened := range []struct {
+		root **os.Root
+		path string
+	}{{root: &self.worktree, path: self.worktreePath}, {root: &self.gitDir, path: gitDirPath}, {root: &self.common, path: gitDirPath}} {
+		if *opened.root, err = threadOpenFolder(opened.path); err != nil {
+			self.Close()
+			return nil, err
+		}
+	}
+	if _, err := self.gitDir.Lstat("commondir"); !errors.Is(err, fs.ErrNotExist) {
+		self.Close()
+		return nil, errors.Join(fmt.Errorf("%w: a git directory over another", ErrGitNoRepository), err)
 	}
 	return self, nil
 }
@@ -423,7 +465,7 @@ func (self *threadGitFileSystem) openAlternates(root *os.Root, name string, dire
 		if self.settings.AlternateCount <= len(self.alternates) {
 			return fmt.Errorf("%w: more than %d alternates", ErrThreadScanPack, self.settings.AlternateCount)
 		}
-		alternate, err := os.OpenRoot(line)
+		alternate, err := threadOpenFolder(line)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}

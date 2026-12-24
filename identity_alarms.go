@@ -4,6 +4,8 @@
 //
 //	admission_alarm      on member M's devices, every admission under M none of them signed, recovery-key ones
 //	                     included; approval_pending beside it for one M has not consented
+//	approval_pending     on each device whose signature an AdminSet member's new device still waits for, its
+//	                     admission's proposal (identity_admission_signing.go)
 //	recovery_rebind      on each of M's devices, every RecoveryRebind of M it did not itself sign, another device of
 //	                     M's included, and each binding of M a cascade voids
 //	recovery_window      on every member device, while an authority statement with a recovery-key signature is
@@ -104,6 +106,10 @@ type sidecarApprovalRecord struct {
 	IdentityPublicKey []byte                 `json:"identity_public_key,omitempty"`
 	Capabilities      uint32                 `json:"capabilities,omitempty"`
 	Browser           *BrowserAdmissionTerms `json:"browser,omitempty"`
+	// an admission proposal's, from the verified state at each read (openApprovals), never kept: the signatures that
+	// count so far, and whether this device's member's is one
+	signatureCount int
+	signed         bool
 }
 
 // The persisted record.
@@ -291,6 +297,8 @@ type sidecarAlarmFacts struct {
 	// per sidecar an entry admits under this device's member: whether none of the member's other devices signed it,
 	// and whether the member has not consented to it
 	admissions map[Id]*sidecarAlarmAdmissionFacts
+	// the item of an admission proposal the entry carried that this device's member may cosign, nil for none
+	proposed *sidecarApprovalRecord
 }
 
 // One admission's facts.
@@ -343,6 +351,9 @@ func (self *Sidecar) applyAlarmEntry(authority SidecarAuthority, entry *SidecarA
 		return
 	}
 	facts := sidecarReadAlarmFacts(authority, identity, entry)
+	if facts.memberDevice {
+		facts.proposed = self.admissionProposedAt(authority, entry)
+	}
 	events := []SidecarEvent{}
 	err := func() error {
 		self.alarms.stateLock.Lock()
@@ -414,6 +425,10 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 			itemId := sidecarApprovalItemId(SidecarApprovalRecoveryRebind, subject, n)
 			record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryRebind, SidecarId: signerId, MemberId: &memberId, Position: n, RaisedAtMs: nowMs})
 		}
+	}
+
+	if item := facts.proposed; item != nil {
+		events = append(events, SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: item.SidecarId, ApprovalId: &item.ItemId})
 	}
 
 	for _, voided := range entry.VoidedBindings {

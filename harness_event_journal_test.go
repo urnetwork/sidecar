@@ -60,11 +60,21 @@ func TestHarnessViewLogJournalCursorDoesNotWrap(t *testing.T) {
 	settings := DefaultHarnessSettings()
 	settings.DaemonViewEventCount = 0
 	view = newHarnessViewLog(settings)
+	// as the daemon's does, which tells a view what became of an agent that closed
+	view.keepAll()
 	view.add(agentId, event)
 	view.close(agentId)
 	read = view.read(agentId, math.MaxUint64-1, 1, 1024)
 	if len(read.events) != 0 || !read.gap || read.resumeAfter != math.MaxUint64 || !read.resumeClosed {
 		t.Fatalf("reading a closed view after eviction: %+v", read)
+	}
+
+	// a log that nobody reads lets go of an agent as it closes
+	view = newHarnessViewLog(settings)
+	view.add(agentId, event)
+	view.close(agentId)
+	if read = view.read(agentId, math.MaxUint64-1, 1, 1024); len(read.events) != 0 || read.known {
+		t.Fatalf("reading an agent that closed with nobody reading: %+v", read)
 	}
 }
 

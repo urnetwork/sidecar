@@ -193,7 +193,7 @@ func (self *reviewBudgetInvocation) verify(ctx context.Context, call *InferCall,
 func (self *BudgetLedger) checkReviewHold(ctx context.Context, invocation *reviewBudgetInvocation) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if ctx.Err() != nil || invocation.charge.budget.closed.Load() || invocation.charge.epoch.Load() != invocation.epoch || self.runBudgetRetired || self.runBudgetNeedsCommit || len(invocation.limits) == 0 {
+	if ctx.Err() != nil || invocation.charge.budget.closed.Load() || invocation.charge.epoch.Load() != invocation.epoch || self.runBudgetRetired || self.runBudgetNeedsCommit || len(invocation.limits) == 0 || self.refreshWithLock() != nil {
 		return ErrBudgetExceeded
 	}
 	now := self.clock.Now()

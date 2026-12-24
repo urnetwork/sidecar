@@ -4,10 +4,16 @@
 // R-MANY-2, R-MANY-3): identical work in flight is joined (WorkJoin), and a verified file and a push's sealed metadata
 // are kept in memory after it.
 //
-//	head     a request for a ref's head and paths that is not fresh is joined by an identical one: the same pin, paths
-//	         and held drops, and the same version this device's own pushes hold reads to (evsClientEpochs.ownFloor), so
-//	         a read begun before an own push is never joined after it. Nothing of it is kept: every call still reads a
-//	         head. A fresh request is never joined, since it asks for what evs holds from that moment on
+//	head     a request for a ref's head and paths is joined by an identical one, the same pin, paths and held drops,
+//	         of a caller that knows the same of the ref (evsReadKnown). So a read never joins one begun before this
+//	         device's own push, before a notice that the ref may have moved (evs_hint.go's joined row), or before
+//	         another read raised the pin its answer is judged against. Nothing of it is kept: every call still reads a
+//	         head. A caller that asks fresh joins nothing, since it asks for what evs holds from that moment on
+//	own      a caller has all it would have had of a request of its own, at most EvsSettings.ReadJoinTimeout later
+//	         (WorkJoin's own row). It leaves another's work once evs has sent nothing of its answer for that long, as
+//	         when the device has changed networks since. It takes no failure of it but a refusal that is evs's judgment
+//	         of the request (evsSharesRefusal): a 503 that ended a read after its few tries is no answer to a write's
+//	         plan, which asks for as long as a push does (evsWritePlanningKey). It then asks for itself
 //	file     a version's content, by repo, ref, path, version, commit and its entry's bytes. A caller comes here only
 //	         with the version the head it just verified names, so a version no head names is never served. A version
 //	         with a slot is read alone: an ERASE destroys a slot's key and moves no ref head, so nothing a caller has
@@ -32,6 +38,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net/http"
 	"sync"
 
 	"google.golang.org/protobuf/proto"
@@ -61,6 +68,8 @@ type evsSharedKey struct {
 	name     string
 	owner    *evsHttp
 	endpoint *evsHttpEndpoint
+	// for a head, what its callers know of the ref
+	known evsReadKnown
 }
 
 // Sealed objects as bytes that need no closing. Nobody writes them.
@@ -101,13 +110,30 @@ type evsReadShares struct {
 
 // A client's shared reads, nothing in flight or kept.
 func newEvsReadShares(client *EvsClient) *evsReadShares {
+	clock, joinTimeout := client.clock, client.settings.ReadJoinTimeout
 	return &evsReadShares{
 		client:  client,
 		kept:    newSearchDecodedCache(client.settings.ReadShareByteCount),
-		replies: NewWorkJoin[evsSharedKey, *evsSharedReply](),
-		files:   NewWorkJoin[evsSharedKey, *evsSharedFile](),
-		pushes:  NewWorkJoin[evsSharedKey, []byte](),
+		replies: NewWorkJoinWithin[evsSharedKey, *evsSharedReply](clock, joinTimeout, evsSharesRefusal),
+		files:   NewWorkJoinWithin[evsSharedKey, *evsSharedFile](clock, joinTimeout, evsSharesRefusal),
+		pushes:  NewWorkJoinWithin[evsSharedKey, []byte](clock, joinTimeout, evsSharesRefusal),
 	}
+}
+
+// Whether err is evs's judgment of a request, the same for whoever sends it: a 4xx but a 401 and a 429. A 503, an answer
+// cut short or a request that got none says nothing of the next one.
+func evsSharesRefusal(err error) bool {
+	refusal, ok := EvsErrorOf(err)
+	return ok && 400 <= refusal.Status && refusal.Status < 500 &&
+		refusal.Status != http.StatusUnauthorized && refusal.Status != http.StatusTooManyRequests
+}
+
+// join's answer to key, its work heard of at each answer of evs's and as its bytes come.
+func evsJoinWork[V any](ctx context.Context, join *WorkJoin[evsSharedKey, V], key evsSharedKey, work func(ctx context.Context) (V, error)) (V, error) {
+	value, _, err := join.Do(ctx, key, func(ctx context.Context) (V, error) {
+		return work(context.WithValue(ctx, evsCallHeardKey{}, workHeard(ctx)))
+	})
+	return value, err
 }
 
 // Ends the watch and drops what is kept. A read after it still joins, and keeps nothing.
@@ -179,7 +205,7 @@ func evsShareWork[V any](ctx context.Context, shares *evsReadShares, join *WorkJ
 	if value, ok, _ := shares.kept.lookup(name); ok {
 		return value.(V), nil
 	}
-	value, _, err := join.Do(ctx, shares.key(ctx, name), func(ctx context.Context) (V, error) {
+	return evsJoinWork(ctx, join, shares.key(ctx, name), func(ctx context.Context) (V, error) {
 		if !shares.keeps() {
 			value, _, err := work(ctx)
 			return value, err
@@ -192,20 +218,20 @@ func evsShareWork[V any](ctx context.Context, shares *evsReadShares, join *WorkJ
 		}
 		return value.(V), nil
 	})
-	return value, err
 }
 
 // evsReadSharing's.
-func (self *evsReadShares) reply(ctx context.Context, repo *EvsRepo, refId Id, request *protocol.EvsReadRequest, ownFloor uint64, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
+func (self *evsReadShares) reply(ctx context.Context, repo *EvsRepo, refId Id, request *protocol.EvsReadRequest, known evsReadKnown, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
 	client := self.client
 	requestBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(request)
 	if err != nil {
 		return nil, nil, err
 	}
-	key := self.key(ctx, self.name("head", repo.repoId, refId, fmt.Sprintf("%d/%x", ownFloor, sha256.Sum256(requestBytes))))
+	key := self.key(ctx, self.name("head", repo.repoId, refId, fmt.Sprintf("%x", sha256.Sum256(requestBytes))))
+	key.known = known
 	// the work may outlive the caller that began it, which goes on to change its request
 	asked := proto.Clone(request).(*protocol.EvsReadRequest)
-	shared, _, err := self.replies.Do(ctx, key, func(ctx context.Context) (*evsSharedReply, error) {
+	shared, err := evsJoinWork(ctx, self.replies, key, func(ctx context.Context) (*evsSharedReply, error) {
 		reply, objects, err := client.postReadWithin(ctx, repo.repoId, asked, nil)
 		if err != nil {
 			return nil, err

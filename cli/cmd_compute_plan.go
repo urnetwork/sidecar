@@ -286,14 +286,14 @@ func urComputeBuyInvoice(ctx context.Context, cli *urCli, network string, usd in
 	return nil
 }
 
-// A two-decimal estimate, keeping the full price for the admission test.
-func urComputeEstimateCredits(nano int64) string {
+// A two-decimal estimate in dollars, keeping the full price for the admission test.
+func urComputeEstimateUsd(nano int64) string {
 	const cent = urComputeNanoUsdPerUsd / 100
 	cents := nano / cent
 	if nano%cent >= cent/2 {
 		cents++
 	}
-	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%d.%02d", cents/100, cents%100), "0"), ".")
+	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
 }
 
 // One check before an aggregate copy to a hosted store. A move to an
@@ -308,7 +308,8 @@ func urComputeStorageCheck(ctx context.Context, cli *urCli, network string, adde
 	if addedBytes%price.GbByteCount >= price.GbByteCount/2 {
 		gb++
 	}
-	cli.printf("This adds about %d GB: %s credits set aside for retention, and %s credits a month to store\n", gb, urComputeEstimateCredits(estimate.RetentionNanoUsd), urComputeEstimateCredits(estimate.MonthNanoUsd))
+	cli.printf("This adds about %d GB: %s set aside for retention, and %s a month to store\n",
+		gb, urComputeEstimateUsd(estimate.RetentionNanoUsd), urComputeEstimateUsd(estimate.MonthNanoUsd))
 	balance := &sidecar.ComputeBalance{}
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
 		return err

@@ -57,6 +57,9 @@ type testCalendarWindow struct {
 type testCalendarDialer struct {
 	fake *computetest.FakeCalendarServer
 
+	// set before use: a window opens once it closes
+	held chan struct{}
+
 	stateLock sync.Mutex
 	refuse    bool
 	windows   []*testCalendarWindow
@@ -70,6 +73,13 @@ func testCalendarAddr(host string) netip.Addr {
 }
 
 func (self *testCalendarDialer) Session(ctx context.Context, args *sidecar.ServiceEgressDialArgs) (sidecar.ServiceEgressDialSession, error) {
+	if self.held != nil {
+		select {
+		case <-self.held:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.refuse {
@@ -505,39 +515,47 @@ func TestCalendarHttpDirect(t *testing.T) {
 	}
 }
 
-// The device's calls are held to their rate, an agent's to its own too, and a refusal says when to retry.
+// The device's calls are held to their rate, an agent's to its own too, and a refusal says when to retry. A call past
+// the device's waits its turn, until half of RequestTimeout has passed.
 func TestCalendarHttpRates(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	settings := stand.transport.Settings()
+	admit := func(agentId *sidecar.Id) error {
+		_, err := stand.transport.Admit(t.Context(), agentId)
+		return err
+	}
 	agentId := sidecar.NewId()
 	for i := 0; i < settings.DeviceCallMaxCount; i += 1 {
-		if err := stand.transport.Admit(&agentId); err != nil {
+		if err := admit(&agentId); err != nil {
 			t.Fatalf("call %d: %v", i, err)
 		}
 	}
-	err := stand.transport.Admit(nil)
-	var refusal *sidecar.CalendarError
-	if !errors.As(err, &refusal) || refusal.Code != sidecar.CalendarCodeRateLimited || refusal.RetryAfter != settings.DeviceCallWindow {
-		t.Fatalf("past the device's rate: %v", err)
+	// the person's own, past the device's rate, goes once the window has passed
+	waited := make(chan error, 1)
+	go func() { waited <- admit(nil) }()
+	sidecar.AwaitCalendarTurnsForTest(t, stand.transport, 1)
+	stand.clock.Advance(settings.DeviceCallWindow)
+	if err := <-waited; err != nil {
+		t.Fatalf("a call that waited its turn: %v", err)
 	}
 	stand.clock.Advance(settings.DeviceCallWindow)
 	for i := settings.DeviceCallMaxCount; i < settings.AgentCallMaxCount; i += 1 {
 		if i%settings.DeviceCallMaxCount == 0 {
 			stand.clock.Advance(settings.DeviceCallWindow)
 		}
-		if err := stand.transport.Admit(&agentId); err != nil {
+		if err := admit(&agentId); err != nil {
 			t.Fatalf("agent call %d: %v", i, err)
 		}
 	}
 	stand.clock.Advance(settings.DeviceCallWindow)
-	if err := stand.transport.Admit(&agentId); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeRateLimited {
+	if err := admit(&agentId); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeRateLimited {
 		t.Errorf("past the agent's rate: %v", err)
 	}
-	if err := stand.transport.Admit(nil); err != nil {
+	if err := admit(nil); err != nil {
 		t.Errorf("the person's own call past the agent's rate: %v", err)
 	}
 	stand.clock.Advance(settings.AgentCallWindow)
-	if err := stand.transport.Admit(&agentId); err != nil {
+	if err := admit(&agentId); err != nil {
 		t.Errorf("after the agent's window: %v", err)
 	}
 }

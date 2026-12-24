@@ -1,69 +1,48 @@
 # Design addendum: changes for the third pass
 
-This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)'s entries. **None of it governs the current build or the second pass.** Entries follow that file's rules ("How to read an entry", "Folding an entry in"), with the test gate "third pass". IDs continue the same series after DESIGN-MCP.md's: CO-180 follows its CO-179, and DESIGN-COMPUTE.md §52 follows its §51.
+This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)'s entries. It follows that file's rules ("How to read an entry", "Folding an entry in"), with the test gate "third pass".
+
+**Entries 1 and 2 are folded, and their text here no longer governs the build.** The owner asked on 2026-12-23: "Please update the design documents with all ammendemnts and changes". The design is DESIGN-COMPUTE.md §52 and §53, as it was built. What stays here is the evidence behind it: what was measured, what the reviews found, and the sources.
+
+**Entry 3 is new and not folded.** None of it governs the current build, with one exception: its opening check, with 54.2's detector, runs before launch (CO-186). The rest waits for the third pass, and §54 is reserved for it in DESIGN-COMPUTE.md. Of its questions, only Q-SKO-1 is decided. The opening check is built on the recommended answers to Q-SKO-5 and Q-SKO-6, as [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) says, and both stay open. Q-SKO-4 waits with the eval suite's part. Q-SKO-2 and Q-SKO-3 are the owner's to answer, and the standing answer (CO-188) doesn't cover them, since the same note says not to start those parts on the recommendation alone.
+
+**Entry 4 is new and not folded.** §55 is reserved for it in DESIGN-COMPUTE.md. It has been reviewed, and its core is being built on it. The questions in 55.13 are answered, none of them by the owner in person. “The lead” in this entry is the agent that coordinates the build. How a result that someone sends in is checked (55.8) stays a proposal: its numbers come from a simulation on made-up runs, and none of the new tasks is written yet.
+
+**Entry 5 is new and not folded.** It reverses Q-GW-4: a person may connect their own provider API keys (owner decision 1136). §56 is reserved for it in DESIGN-COMPUTE.md, and §55 for entry 4. Its core is built beside it, on the answers to its questions, and nothing shows it to a person until it has been reviewed.
+
+**Where a number went.** §52.1 to §52.9 and §53.1 to §53.11 kept their numbers in DESIGN-COMPUTE.md, so a code comment that names this file and a section, such as "DESIGN-THIRD-PASS §53.4", means DESIGN-COMPUTE.md's section of that number. Two numbers moved: the orders of work (once 52.10 and 53.12) are done or are in the lists of what waits, and the wait first numbered K-141 is K-143, since DESIGN-MCP.md on the main branch had already taken K-141 and K-142. Two owner statements moved as well, since entry 3's were published first: CO-187 (long sessions) was CO-184, and CO-188 (the standing answer) was CO-185, so a commit from before 2026-12-23's merge may name them by the old number.
 
 ## Entries
 
-| # | Entry | Owner statements | Date | Changes |
-|---|---|---|---|---|
-| 1 | [jj beside git, and one packed store per repo](#1-jj-beside-git-and-one-packed-store-per-repo-co-180) | CO-180, CO-181 | 2026-12-22 | DESIGN-COMPUTE.md: a new §52, and edits to §2.4, §7.5, §11.5, §13, §15.1, §34.8, §36.7 and §39.5; DESIGN.md §11.11 and §22.9; the `sidecar-git` skill |
-| 2 | [The bundled tools under many agents](#2-the-bundled-tools-under-many-agents-co-182) | CO-182, CO-183 | 2026-12-22 | DESIGN-COMPUTE.md: a new §53, and edits to §7.5, §12.4, §13.4, §21.6, §22.4, §23.4, §25.8, §34.8, §34.17, §35.15 and Appendix K; DESIGN.md §5.9 and §16.7 |
+| # | Entry | Owner statements | Date | Changes | Status |
+|---|---|---|---|---|---|
+| 1 | [jj beside git, and one packed store per repo](#1-jj-beside-git-and-one-packed-store-per-repo-co-180) | CO-180, CO-181 | 2026-12-22 | DESIGN-COMPUTE.md: a new §52, and edits to §2.4, §7.5, §11.5, §13, §15.1, §34.8, §36.7 and §39.5; DESIGN.md §11.11 and §22.9; DESIGN-DETAILS.md 8.2.11; the `sidecar-git` skill | folded |
+| 2 | [The bundled tools under many agents](#2-the-bundled-tools-under-many-agents-co-182) | CO-182, CO-183 | 2026-12-22 | DESIGN-COMPUTE.md: a new §53, and edits to §7.5, §7.9, §12.4, §21.6, §22.4, §23.4, §25.8, §34.8, §34.17, §35.15, §42.11 and Appendix K; DESIGN.md §5.9 | folded |
+| 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) | not folded; the opening check runs before launch (CO-186) |
+| 4 | [Tuning in the app](#4-tuning-in-the-app-co-189) | CO-189, with owner decisions 1136 and 1137 | 2026-12-23 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4 (IC-44), §18.1, §28.6, §31.2, §31.4 and §31.14.1; DESIGN-UI.md T49 and a new screen | not folded |
+| 5 | [Your own provider keys](#5-your-own-provider-keys-co-190) | CO-190 (owner decision 1136) | 2026-12-23 | DESIGN-COMPUTE.md: a new §56, and edits to the non-goals, §2.8, §6.3, §6.4, §8.12 (Q-GW-4), §9.13, §15.1, §16.4, §30.8, §30.10, §40.13, §46, §47.5 and §47.6; DESIGN-UI.md A6, T4, T7 and T49; the security page and the Bot page of the site | not folded |
+
+**The rest of the fold of entries 1 and 2.** The changes for long sessions (CO-187, 2026-12-22) had no entry here. The same fold wrote them into DESIGN-COMPUTE.md §7.6, §7.7, §24.5 and §24.6, with [the LONG tests](INTEGRATION.md#long-1).
+
+**What the fold left open:**
+
+- *Not built, or not in the code yet.* DESIGN-COMPUTE.md's 52.10 and 53.12 list each part. The largest are `ur jj` with its bench, the executed drop's applier, and the log under the record and the session journal.
+- *Two edits not made.* Entry 2's "one fetch of a ref at a time on a device, its result shared", for §13.4, was not built, so §13.4 does not say it. Its text for DESIGN.md §16.7, when a hook answers, goes in with the code that does it.
+- *A test in part, and one with no entry in INTEGRATION.md.* MANY-1 (200 agents, one log) holds for the log alone. Its test of 200 agents recording tool calls comes with the record's code. MANY-13 (200 agents on one desktop for 10 minutes, no call failing for a device limit, shared waits under 100 ms at p95, text still streaming; on a machine of its own) has no test.
+- *The owner's decision list.* CO-180 to CO-183, CO-187 and CO-188 are not yet entered as numbered owner decisions in design/source/owner/DECISIONS.md. The next records fold does that, as it did for CO-133 to CO-140.
+- *The recommended answers.* The owner accepted them together on 2026-12-23 (CO-188). They were not answered one by one, so DESIGN-COMPUTE.md marks each "taken under CO-188".
+- *One change of the design at the fold.* This file had an executed drop erase from the shared git store. A drop is made only on file-mode refs, which the store does not hold, so §52.2 and JJ-4 say that the store is left alone. A redaction leaves git history alone too (§37.10).
 
 ## 1. jj beside git, and one packed store per repo (CO-180)
 
-### The owner's words
+Folded on 2026-12-23 in commit ca036cb1a. See DESIGN-COMPUTE.md §52 and [the JJ tests](INTEGRATION.md#jj-1) in INTEGRATION.md §10.10. <a id="jj-1"></a><a id="jj-2"></a><a id="jj-3"></a><a id="jj-4"></a><a id="jj-5"></a><a id="jj-6"></a><a id="jj-7"></a><a id="jj-8"></a><a id="jj-9"></a><a id="jj-10"></a><a id="jj-11"></a><a id="jj-12"></a>
 
-> CO-180: "As a third pass, DESIGN-THIRD-PASS.md, I want to evaluate adding ur-jj support as a ur-git alternative that is more efficient in terms of local storage. Evalute how we can support a jj front end to vcs similar to how we support git `https://github.com/jj-vcs/jj`" (2026-12-22)
+### Measured before it was built (2026-12-22)
 
-> CO-181: "`The saving comes from agents sharing one copy of the history, and both tools can do that.` make sure our ur-git also incorporates the savings" (2026-12-22)
+DESIGN-COMPUTE.md 52.11 holds the sizes of each kind of clone, what each agent adds, jj's snapshots, and what jj brings and lacks. These stayed here:
 
-**Status.** Drafted 2026-12-22. CO-181 decides that `ur git` gets part A's savings, and so Q-JJ-1. CO-183 (entry 2) decides Q-JJ-2: it lands in the third pass, first. The other questions are open, each with a recommended answer. The ones about storage are Q-JJ-6 to Q-JJ-10.
-
-### Summary
-
-**jj can be supported, but it is not what saves the space.** jj's normal store is a git repository. On this repo's history a jj clone takes 172 MB beside stock git's 165 MB. The saving over `ur git` is real, about 10 times, but it comes from packing, which stock git and jj both do and `ur git` does not.
-
-**`ur git`'s store is the problem.** It keeps every object as its own zlib file, with no deltas and no packs (§13.4). This repo's history takes 1.7 GB that way. By calculation a full clone would not fit §7.5's 1 GiB desktop workspace cap, and each child agent's copy repeats the cost.
-
-**Recommendation, in three parts:**
-
-| Part | What | Why | Recommended |
-|---|---|---|---|
-| A | **One packed store per repo on each device**, which every `ur git` worktree, and any jj one, borrows from | It is what delivers the storage goal: 165 MB once, where today it would be 1.7 GB for each agent | **Decided for `ur git` (CO-181)**, first |
-| B | **Stock `jj` over `ur://`**, supported as stock git is | It already works through a stand-in for `git-remote-ur`. What is missing is identity setup, ref naming, the unmerged-work scan and tests | Yes, second |
-| C | **`ur jj`, a bundled front end** for the Harness, in Go, on part A's store | It adds undo, automatic snapshots and conflicts that don't block. It saves no space over part A, and no published measurement shows agents do better with jj | Only if a bench shows a gain |
-
-### What was measured (2026-12-22)
-
-On an Apple silicon Mac (APFS, 4 KiB blocks) with git 2.56.1 and jj 0.48.0, the current release. "This repo" is a copy of the `sidecar` branch at d0761af59: 10,948 commits, 73,943 objects, 11,731 files, 232 MB checked out. Sizes are `du`'s, on disk.
-
-**One clone's history:**
-
-| Store | This repo | ripgrep (2,381 commits) |
-|---|---|---|
-| Stock git, packed | 165 MB | 7.6 MB |
-| jj clone: `.git` + `.jj` | 172 + 1.8 MB | not measured |
-| Every object loose, as `ur git` keeps them | **1.7 GB** | **77 MB** |
-| `ur git --sparse`, before any file is checked out (estimate) | 962 MB | 58 MB |
-| Stock git, `--filter=blob:none` | 95 MB with the tip checked out | not measured |
-| A git clone borrowing a packed repository on the same disk | **2.3 MB** | not measured |
-| The same clone with jj added | **2.3 + 1.8 MB** | not measured |
-
-- The loose rows are stock git's `unpack-objects` at zlib level 6, the format git_objects.go writes. `ur git` itself was not run.
-- The sparse row adds the loose trees and commits to one 4 KiB block for each deferred blob, since the promisor table keeps one small file per blob (git_promisor.go). For this repo that table alone is 164 MB.
-- Counted in bytes, as §7.5's cap counts, this repo's loose objects are 1.59 GB. That is over the 1 GiB desktop cap. The sparse form is about 710 MB, over a phone's 256 MiB.
-
-**Several agents on one repo:**
-
-| Setup | Added per agent |
-|---|---|
-| `ur git`, a copy each (§34.8), by calculation | 1.7 GB + 232 MB of files |
-| Stock git, a clone each | 165 MB + 232 MB of files |
-| git worktree on a shared store | about 2 MB + 232 MB of files |
-| jj workspace on a shared store | under 1 MB + 232 MB of files |
-| Either one, its files copied by APFS clonefile | about 2 MB or less, plus the files the agent changes |
-
-The clonefile copy moved the disk's used space by 7 MB, with other work running on the machine, so the true cost is at most about that.
+- The sparse estimate adds the loose trees and commits to one 4 KiB block for each deferred blob, since the promisor table then kept one small file per blob. For this repo that table alone was 164 MB.
+- The clonefile copy moved the disk's used space by 7 MB, with other work running on the machine, so the true cost is at most about that.
 
 **Our own code can pack this well.** For devices with no system git, a test program packed ripgrep's 14,534 objects with evs_git_delta.go's encoder and git's default rule. Stock git's `index-pack --strict` and `fsck` passed the result.
 
@@ -73,11 +52,7 @@ The clonefile copy moved the disk's used space by 7 MB, with other work running 
 | Our encoder, 10 tries | 4.0 MB | 5.2 s |
 | Our encoder, 4 tries | 4.3 MB | 2.4 s |
 
-It held every object in memory, which a phone can't, and was not run on this repo's larger history.
-
-**What jj's automatic snapshots cost.** 100 edits to one file, each followed by `jj status`, added 19 MB, against 1.6 MB for git with a commit every 10 edits. `jj util gc` brought `.git` back to its cloned size in 2.5 s. `.jj` did not shrink, and jj's docs say its own structures have no repacking yet.
-
-**Concurrency.** Five workspaces on one store made 20 commits each at once. All 100 were kept, git's connectivity check was clean, and the run took 11 s. Its `.jj` reached 22 MB, more than ripgrep's whole history.
+It held every object in memory, which a phone can't, and was not run on this repo's larger history. The build makes 4 tries on every device and packs within a budget of memory (DESIGN-COMPUTE.md 52.2; its own sizes are in 52.11).
 
 **Over `ur://`.** A stand-in `git-remote-ur`, answering `connect` as ours does, served a local bare repository whose hook enforced [owner decision 81](DESIGN.md#od-81)'s committer rule. The real daemon, its proc-receive hook and EVS were not in the test.
 
@@ -91,254 +66,7 @@ It held every object in memory, which a phone can't, and was not run on this rep
 | Push of a commit with an unresolved conflict | jj refuses it itself |
 | jj's extra commit headers through our strict codec (evs_git_object.go) | decode and re-encode to the same bytes, `change-id` and `jj:trees` both |
 
-### What jj brings, and what it lacks
-
-| For agents | Against |
-|---|---|
-| `jj undo` and an operation log: any step can be taken back | Models have seen far more git; no head-to-head measurement of agents was found |
-| Work is never uncommitted, so less is lost (§36's aim) | **It commits what you did not ask for:** a new untracked `.env.test-secret` was in the store after `jj status` |
-| Conflicts are recorded in the commit, so a rebase never stops halfway | A conflicted commit can't be pushed, and git tools misread one |
-| Workspaces share one store, with no lock to wait on | jj documents possible corruption with the git backend on network and synced file systems |
-| Stable change ids across amends and rebases | Each amend after a push is a forced push |
-
-jj also has no git-lfs, `.gitattributes`, hooks, submodules or partial clone. It runs the system git to fetch, push and collect garbage. It is before 1.0, releases about monthly and lists breaking changes in each release.
-
-### How we support git today, and jj's equivalent
-
-| git today | jj |
-|---|---|
-| Stock git over `ur://`, through `git-remote-ur` and the local tier (DESIGN §11.11) | Part B: the same path, since jj runs git for its transfers |
-| `ur git`, in Go with no process, on every device (§13) | Part C: `ur jj`, on the same store. The real jj can't serve here: IC-7 lets the local Harness start no process, and phones have no git for jj to run |
-| The system git in an enclave (§11.5) | Part B: the pinned jj binary beside it |
-| The `sidecar-git` skill | Part B: a jj paragraph in it |
-| The unmerged-work scan (§36.7) and the names index (§39.5) | Part B: both must learn jj, or they miss work (52.5) |
-
-### To become DESIGN-COMPUTE.md §52
-
-#### 52.1 Requirements
-
-| Id | Requirement | Source |
-|---|---|---|
-| R-JJ-1 | A repo's history is on a device once, packed, however many agents and front ends use it | CO-180: "more efficient in terms of local storage" |
-| R-JJ-2 | A person or agent can use stock jj on an EVS repo under the rules stock git has | CO-180: "similar to how we support git" |
-| R-JJ-3 | Sharing a store never lets a run read untrusted content untainted, or read a repo it was not given | I-9, §13.6 |
-| R-JJ-4 | No work done in jj is invisible to §36's scan | CO-72 |
-| R-JJ-5 | git and jj users share one repo with no conversion | derived |
-| R-JJ-6 | Every way `ur git` makes a worktree gets the savings, with no option to set | CO-181: "make sure our ur-git also incorporates the savings" |
-
-#### 52.2 Part A: the device's store
-
-```text
-where      one store per repo and device. A repo mounted here already has it: the daemon's bare repository
-           (DESIGN §11.11). Otherwise the first ur git clone makes one in the same place and layout, holding only
-           the branches asked for, so a later mount adopts it
-format     git's packs, version 2, with version 2 indexes, so stock git reads them. New objects start loose
-           and are packed at 2,000 loose objects or 64 MiB, whichever is first (both settings)
-packing    the system git's gc where there is one. Elsewhere our own writer: today's (evs_git_pack.go) writes
-           no deltas, so it gains them from evs_git_delta.go's encoder, trying 10 earlier objects each, to a
-           chain of 50, as git does by default, and 4 on a phone. It reads objects as it goes, never the
-           whole history in memory. One try is too few: git then packs this repo to 364 MB instead of 165
-worktree   keeps its own HEAD, refs, index, state and new objects, and names the store in
-           .git/objects/info/alternates, so stock git still opens a full clone
-read       the worktree's own objects, then the store, then EVS through the promisor
-deferred   the promisor table becomes one sorted file per fetch instead of one file per blob
-files      a checkout copies an existing one by clonefile (APFS) or FICLONE (btrfs, XFS with reflink), and
-           writes only what differs; elsewhere it writes every file, as today
-cap        a workspace's cap counts its own bytes. The store counts once, against the device's cache cap
-           where it has one (DESIGN §11.11)
-```
-
-**Every `ur git` path shares it** (R-JJ-6):
-
-| Path | Today | With the store |
-|---|---|---|
-| The Harness's `git clone` | its own loose copy of the history | borrows the store |
-| A child agent's worktree (§34.8) | a copy of its parent's, history included | borrows the store and its parent's unpushed objects; files by copy-on-write |
-| `ur git clone` by a person or an attached agent | its own loose copy | borrows the store |
-| `--sparse`, and any worktree on a phone | loose trees and commits, and a file per deferred blob | borrows the store, which keeps the deferred blobs' table once |
-| Agents in an enclave's container | a copy each | one store inside the container, shared by its agents |
-| The page Worker (GIT-M13-08, not built) | none | one store in the page's memory, shared by its agents, blobs deferred |
-| A worktree made before this lands | loose | its pushed objects move to the store at the next command that writes; unpushed ones stay |
-
-Every worktree's objects open through `newGitObjectStore` (git_objects.go), called from git_repository.go and harness_situation_worktree.go, and it already reads through a promisor. The store becomes a second source there, so the commands themselves should change little.
-
-**Sharing must not weaken the taint.** Today a run is tainted when it fetches an untrusted push. In a shared store another run may have fetched those objects already, so an object's presence says nothing about trust:
-
-```text
-fetch      judges the provenance of every push it takes, whether or not its objects are already held, and
-           taints before the worktree's refs move (§13.6)
-by oid     an object the worktree's own refs do not reach is treated as of unknown provenance: the run is
-           tainted before it is shown
-scope      one store per repo, never one across repos; opened by the porcelain alone, never by the file tools
-other user an agent under its own OS user or in a container (DESIGN §5.5) can't read the device's store. Each
-           such user or container has one of its own
-```
-
-**Keeping and removing objects:**
-
-```text
-roots      each worktree registers its refs and index with the store; gc keeps what they reach and drops the
-           registration with the workspace. While any clone borrows the store, gc prunes nothing it can't
-           prove unreached from every registered root
-erase      an executed drop (DESIGN §11.11) or a redaction (§37) rewrites the packs that hold the object, once,
-           instead of in every clone. A jj operation log that still names it is trimmed first
-```
-
-#### 52.3 Part B: stock jj
-
-```text
-clone      ur mount add <dir> --repo=<id> --jj makes a clone that borrows the store, with jj beside git in it
-           (colocated). A plain jj git clone ur://<net>/<repo> also works, as a full packed copy
-setup      ur jj setup [<dir>] runs jj config set --repo for user.name and user.email (owner decision 81) and
-           for templates.git_push_bookmark = "ur/<sidecar_id>/" ++ change_id.short(). A repo's jj config lives
-           outside the repo, and jj ignores git's committer settings, so git-remote-ur can't write it
-refusal    the committer refusal prints jj's two commands beside git's
-refs       work in progress goes to this sidecar's own refs, where a forced push is allowed. On a shared ref a
-           forced push needs an admin (DESIGN §11.8), so jj's amend after a push there is refused
-history    EVS keeps every pushed version, so each amend and push stays in the repo's history. The owned
-           refs' queue already joins pushes made within 2 s
-lfs        jj checks out git-lfs pointers as text. In a repo whose tip requires ur/lfs objects, ur jj setup
-           refuses and says to use git
-versions   the current jj release and the two before it, retested at each jj release. jj needs git
-           2.42 or later, above the local tier's floor of 2.34, so ur jj setup checks it and names the version found
-enclave    the image carries a pinned jj, one static binary (30 MB on macOS; 12 MB compressed for Linux)
-never      jj pointed straight at the daemon's bare repository (jj git init --git-repo): its writes would
-           skip the hooks that hold the committer rule and the journal
-```
-
-#### 52.4 Part C: `ur jj`, if the bench supports it
-
-One tool, `jj(args: string[])`, and `ur jj` on the command line, in Go over git_*.go and part A's store.
-
-| Group | Commands |
-|---|---|
-| Look | `status`, `diff`, `show`, `log`, `evolog`, `file list`, `file show` |
-| Change | `describe`, `new`, `commit`, `edit`, `squash`, `abandon`, `restore`, `rebase` (`-r`, `-s`, `-b`, `-d`) |
-| Undo | `undo`, `op log`, `op restore` |
-| Share | `bookmark`, `git fetch`, `git push`, `ur://` only |
-| Parallel | `workspace add`, `list`, `forget` |
-| Revisions | `@`, `@-`, `x-`, `x::y`, `x..y`, bookmarks, change ids, `trunk()`, `mine()` |
-| Not supported | everything else, answered "not supported by ur jj; supported: …", as §13.5 does |
-
-- **On disk.** Commits are git's, with jj's `change-id` header, so stock jj sees the same change ids. The operation log and workspaces are our own files under `.git/ur/jj/`, never a `.jj` directory, whose format changes between releases.
-- **Snapshots.** Taken before each `jj` command, not on each file write. A file the redaction detector flags (§37) is left out and named in the answer.
-- **Undo and taint.** Undo never clears a run's taint.
-- **One front end per run.** A Harness agent gets `git` or `jj`, set per model by the bench, never both.
-
-**The bench.** §34's parallel-writer tasks and the harness bench's repository tasks, run with `git` and with `jj` on part A's store, for each recommended model. It measures the tasks finished, turns, tokens and work lost. `ur jj` is built only if at least one recommended model finishes more tasks, or the same number for fewer tokens, beyond the bench's noise. Stock jj in an enclave runs it, so nothing of part C is built first.
-
-#### 52.5 Work the scan would miss
-
-A change with no bookmark is on no branch: in the test only `refs/jj/keep/<oid>` held it, and git reported "Not currently on any branch". A jj workspace made without git beside it has no `.git` at all, so §36.7's scan would find no repository there.
-
-```text
-find       a .jj directory marks a repository; .jj/repo names the shared one and store/git_target its git
-read       the operation log's newest view gives each workspace's change and the visible heads. Read-only, and
-           jj is never run
-list       every visible change with content that no remote ref holds, by change id and description. Older
-           versions of a change are not listed
-unknown    a jj format the scan doesn't know is shown as "a jj repository this version can't check", never
-           passed over in silence
-```
-
-§39.5's index takes tracked paths from git's index file, which a colocated workspace has. One without it is read by `.gitignore` rules, as a folder is.
-
-#### 52.6 Alternatives considered
-
-| Option | For | Against | Verdict |
-|---|---|---|---|
-| Replace `ur git` with jj to save space | what was asked for | jj's store is git's; packing and sharing save the same with either | rejected |
-| Our own jj build with an EVS backend, through jj's `Backend` trait | objects fetched on demand, no local git store | a Rust build for each platform, 30 MB on macOS; the trait changes between releases; the person's own `jj` and jj apps can't open the repo; no phones. Borrowing already takes a clone's history to 2.3 MB | rejected; look again if jj ships its planned daemon |
-| Bundle the stock jj binary for the local Harness | complete | starts processes, which IC-7 forbids; needs a system git; no phones | enclaves only |
-| Packs in each `ur git` clone, no sharing | simple; no new taint rule | 165 MB for each agent on this repo | the fallback if sharing fails review |
-| Shallow clones | small | jj can't deepen one; merges and `log` lose history | rejected |
-
-#### 52.7 Decisions proposed
-
-- **D-JJ-1 (decided for `ur git`, CO-181).** One packed store per repo and device, borrowed by every worktree. *Why:* R-JJ-1, R-JJ-6; it saves the most, and helps git users too.
-- **D-JJ-2.** Provenance is judged per worktree, never by an object's presence in the store. *Why:* R-JJ-3; otherwise one run's fetch would launder content for another.
-- **D-JJ-3.** Stock jj is supported through `git-remote-ur`, with `ur jj setup` for identity and refs. *Why:* R-JJ-2, for little new code.
-- **D-JJ-4.** `ur jj` waits for the bench. *Why:* it saves no space, and its benefit to agents is unmeasured.
-- **D-JJ-5.** The scan reads jj's own state and never stays silent about a repo it can't read. *Why:* R-JJ-4.
-- **D-JJ-6.** `ur git commit --amend` keeps a commit's extra headers, except signatures, as stock git does. *Why:* R-JJ-5. Today it drops them (git_commit.go:302), so amending a jj user's commit gives it a new change id.
-
-#### 52.8 Questions
-
-**Q-JJ-1.** Is jj the way to save local storage? *Options:* (a) no: fix the store, which helps git and jj alike; (b) yes: move the Harness to jj. *Answer:* (a). *Decider:* owner, decided (CO-181).
-
-**Q-JJ-2.** When does part A land? *Options:* (a) third pass, first; (b) pulled into the second pass. *Answer:* (a). *Decider:* owner, decided 2026-12-22 (CO-183: "Save all changes for the third pass"). Until then a full `ur git` clone of a repo this size doesn't fit the workspace cap.
-
-**Q-JJ-3.** Is stock jj supported officially? *Options:* (a) yes, tested at each release; (b) it may work, untested. *Answer:* (a). People will try it either way, and without 52.5 the scan would miss their work. *Decider:* owner.
-
-**Q-JJ-4.** Is `ur jj` built? *Options:* (a) only if the bench shows a gain; (b) now; (c) never. *Answer:* (a). *Decider:* owner.
-
-**Q-JJ-5.** Does stock jj keep snapshotting untracked files? *Options:* (a) yes for people, whose choice of jj it is, while in an agents' enclave `ur jj setup` sets `snapshot.auto-track` to `none()`, so agents add files by name; (b) off everywhere; (c) on everywhere. *Answer:* (a). *Decider:* owner.
-
-**Q-JJ-6.** Do clones made by stock git borrow the store too? *Options:* (a) yes, those `ur mount add` makes, under the same OS user; (b) no. *Answer:* (a). A plain `git clone ur://…` stays a full copy, since a remote helper can't change how git stores it. *Decider:* peer review.
-
-**Q-JJ-7.** Does `ur git` gain `worktree add`, `list` and `remove`? *Options:* (a) yes; (b) no, since each clone shares the store anyway. *Answer:* (a). Agents reach for `git worktree add` on their own (§36.4), and today it answers "not supported". A new worktree carries its parent's taint mark. *Decider:* owner.
-
-**Q-JJ-8.** How much history does a phone or browser keep? *Options:* (a) commits and trees, with file contents fetched when first read; (b) everything, as a desktop does. *Answer:* (a), with (b) for a repo the person sets to Keep offline. For this repo, stock git's form of (a) is 95 MB with the files checked out, against 165 MB. *Decider:* owner.
-
-**Q-JJ-9.** A desktop holds a mounted repo's history twice: the plain store, and evs's sealed mirror. Is one enough? *Options:* (a) keep both; (b) where this device is not the repo's only holder, drop from the mirror what the store already has, and fetch it again if needed. *Answer:* measure the mirror first, since its size is not known here, then (b) if it is a large share. The mirror's statements and heads always stay, as they prove the history. *Decider:* owner, after the measurement.
-
-**Q-JJ-10.** When does a store leave the device? *Options:* (a) 30 days after its last worktree or mount goes, a setting; (b) at once; (c) never. *Answer:* (a). EVS still has the history, so the cost of a wrong guess is one download. *Decider:* owner.
-
-#### 52.9 Risks
-
-| Risk | Likelihood | Impact | Mitigation |
-|---|---|---|---|
-| gc drops an object a borrowing clone needs | medium | a broken clone | registered roots; nothing pruned that isn't proved unreached; JJ-3 |
-| The shared store hides a taint | medium | untrusted text acts as trusted | D-JJ-2; JJ-2; a security review before it ships |
-| Our packs are wrong | low | lost history | every pack is checked by its index and read back before a loose object goes; stock git's `fsck` in tests; EVS holds the pushed history |
-| A jj release breaks setup or the scan | high | jj users stuck, work unlisted | pinned versions, a test at each release, the "can't check" line |
-| Agents push many amended versions | medium | EVS storage grows | owned refs' joined pushes; the repo's quota |
-
-#### 52.10 Order
-
-1. **Fix now, on its own:** D-JJ-6, a small change to `ur git`'s amend.
-2. **Part A, for `ur git`:** pack reading and borrowing with the taint rule, on every path in 52.2's table; then our delta writer; then copy-on-write checkouts and the single deferred-blob table; then `worktree` (Q-JJ-7). Nothing here waits on jj.
-3. **Part B:** `ur jj setup`, the refusal text, the skill and the image, then the scan. It needs part A only for `--jj` clones that borrow.
-4. **The bench,** with stock jj in an enclave, then part C or not.
-
-### Changes to the current text
-
-Written against the text as it stands on 2026-12-22. Checked again at the fold, since second-pass entries still to be folded touch §7.5, §13 and §34.8.
-
-1. **DESIGN-COMPUTE §2.4, IC-7.** After "opens no host path outside its workspace", add "but the device's git store, through the bundled git alone (§52.2)".
-2. **§7.5, The workspace.** After "counted across the agent's files and `git` worktrees", add "but not the device's shared git store (§52.2)".
-3. **§13.4, workspace row.** Replace "packs appear only in transfer" with "history is read from the device's packed store, which the worktree borrows (§52.2)". Its clone row gains "objects the store holds are not fetched again, their pushes' provenance judged all the same".
-    §13.2 gains "R-GIT-5: a repo's history is on a device once, packed, whatever number of worktrees use it | CO-181", and §13.12 gains 52.9's first three risks.
-4. **§13.5, `commit` row.** After "`--amend` (unpushed commits only)", add "keeping the commit's extra headers, except signatures". If Q-JJ-7 is (a), `worktree` moves from "Not supported" to a row of its own: `add`, `list`, `remove`.
-5. **§11.5, The image.** After "the system git", add "a pinned jj".
-6. **§15.1.** After the `ur git …` row, add "`ur jj setup [<dir>]`: §52.3", and `--jj` to `ur mount add`.
-7. **§34.8, `own` row.** Replace "so the Harness makes the copy, sparse where the parent's clone is, within the child's own workspace cap" with "so the Harness makes the worktree on the device's shared store, its files copied by copy-on-write where the file system can (§52.2)".
-8. **§36.7, `scan` row.** After "stashes;", add "a jj repository's changes that no remote ref holds (§52.5);".
-9. **§39.5, `covers`.** A jj workspace with no git beside it is indexed as a folder.
-10. **DESIGN §11.11.** The `set by` row gains jj's two settings by `ur jj setup`. The gc paragraph gains 52.2's roots rule.
-11. **DESIGN §22.9.** A jj row: the current release and the two before it, on Linux, macOS and Windows, through `git-remote-ur`.
-12. **skill/sidecar-git.** Add: "If your person uses jj, run `ur jj setup` in the clone once, then use plain jj. Push with `jj git push -c @`."
-
-### Tests
-
-All gate the third pass.
-
-| Test | Priority | It holds when |
-|---|---|---|
-| **JJ-1. Five agents, one history** | P0 | Five writer agents using `ur git` on a repo with 10,000 commits use at most 1.2 times one packed clone, plus their changed files. Stock git's `fsck` passes in each worktree |
-| **JJ-2. A shared store hides no taint** | P0 | Run A fetches an outsider's push and is tainted. Run B fetches the same push, already in the store, and is tainted before its first byte. Run C, naming one of its oids, is tainted before the answer |
-| **JJ-3. gc never breaks a borrower** | P0 | A branch a worktree uses is forced over on another device, and gc runs with the clock moved past its prune age. The worktree still reads every object |
-| **JJ-4. Erase reaches the one store** | P0 | After an executed drop, no pack, loose object or jj operation the sidecar manages holds the bytes |
-| **JJ-5. Stock jj round trip** | P0 | Clone, commit, push, amend, push and fetch with real jj on the real local tier. Another device's `git log` shows the commits and their change ids |
-| **JJ-6. The committer rule, in jj** | P1 | A push before setup is refused with jj's two commands. After `ur jj setup` it lands |
-| **JJ-7. Shared refs stay protected** | P1 | A non-admin's amended push to `main` is refused, and the same change lands on their own ref |
-| **JJ-8. No jj work is missed** | P0 | An unnamed change, in a workspace with git beside it and in one without, is listed as open work. An unknown jj format shows the "can't check" line |
-| **JJ-9. git keeps a jj user's change** | P1 | `ur git commit --amend` on a jj commit keeps its change id |
-| **JJ-10. Packs without a system git** | P1 | A store packed by our writer passes stock git's `fsck` and is at most 1.5 times git's own packing |
-| **JJ-11. Every `ur git` path shares** | P0 | On JJ-1's repo, the Harness's clone, a child agent's worktree, a person's `ur git clone`, a sparse clone, and two agents in one enclave container each add under 5% of the history's packed size to disk |
-| **JJ-12. An old worktree gets the savings** | P1 | A loose `ur git` clone with one unpushed commit is opened and committed to. Its pushed objects are then in the store alone, the unpushed commit is intact, and `log` and `status` read as before |
-
-### Research
+### Sources
 
 - **jj's source and docs** at main f53c3858 (2026-12-22), Apache-2.0: `core/src/backend.rs` (the `Backend` trait), `git-backend/src/git_backend.rs`, `lib/src/git_subprocess.rs`, `docs/git-compatibility.md`, `docs/roadmap.md`, `docs/technical/concurrency.md`. https://github.com/jj-vcs/jj
 - **Agents on jj.** One web search found opinion pieces and guides, and no head-to-head measurement. One guide argues that git is not automatically the bottleneck, and proposes a measured pilot: https://wavect.io/blog/git-worktrees-vs-jujutsu-ai-coding-agents/ (read as a search excerpt only).
@@ -346,25 +74,9 @@ All gate the third pass.
 
 ## 2. The bundled tools under many agents (CO-182)
 
-### The owner's words
+Folded on 2026-12-23 in commit ca036cb1a. See DESIGN-COMPUTE.md §53 and [the MANY tests](INTEGRATION.md#many-2) in INTEGRATION.md §10.10. <a id="many-1"></a><a id="many-2"></a><a id="many-3"></a><a id="many-4"></a><a id="many-5"></a><a id="many-6"></a><a id="many-7"></a><a id="many-8"></a><a id="many-9"></a><a id="many-10"></a><a id="many-11"></a><a id="many-12"></a><a id="many-13"></a><a id="many-14"></a>
 
-> CO-182: "Review all places the bundled ur tools can be more efficient for parallel use by many agents" (2026-12-22)
-
-> CO-183: "Save all changes for the third pass. The third pass will start soon." (2026-12-22)
-
-**Status.** Reviewed and drafted 2026-12-22. No code is changed. The owner decided Q-MANY-1 (every change waits for the third pass), Q-MANY-7 (**200 agents** on one desktop) and Q-MANY-8 (one run may use all 200) the same day. The other questions are open, each with a recommended answer.
-
-### Summary
-
-**The tools are safe to use in parallel, but they don't get faster with it.** Three causes explain most of what was found:
-
-1. **Agents queue for the disk.** Each recorded tool call makes several durable writes, one after another, under locks every agent shares. On the test Mac that allows about 28 tool calls a second in all, however many agents run. One shared log allowed 744 to 2,222 a second with 30 agents, and 3,154 to 7,684 with 200, with the same durability.
-2. **Agents repeat each other's work.** Ten agents reading one file, or fetching one repo, download, decrypt and check it ten times.
-3. **Limits refuse where they could wait.** A burst past a device limit fails the calls, uses up the run's allowance anyway, and costs each agent another model turn.
-
-§34 and §35 already design the scheduling side: parked calls, keys, jobs, and admission by capacity. This entry covers what the tools themselves cost, which those sections leave as it is.
-
-### What was measured (2026-12-22)
+### Timed before it was built (2026-12-22)
 
 On the shared Apple silicon Mac, at a load average near 20, with small programs that repeat the code's file operations. The sidecar itself was not run.
 
@@ -389,6 +101,8 @@ Times are medians. The 200-agent rows were run later the same day, at a load ave
 | 73,984 loose objects, this history's size today | 616 ms | 1,431 ms |
 
 ### What was found
+
+"Now" in these tables is the code before the third pass. DESIGN-COMPUTE.md §53 says what became of each.
 
 Four reviews read the code at d0761af59 (2026-12-16): git and the workspace, search, the network tools, and the daemon with the enclaves. The line numbers are that commit's. The checked rows were then looked at again on `sidecar` at 880218b2e (2026-12-21): A5 and C4 are mostly fixed there, C1 has grown, and the rest stand. "Checked" means the code was read a second time for this entry. "Reported" means one reviewer read it and it was not checked again.
 
@@ -441,186 +155,1120 @@ Four reviews read the code at d0761af59 (2026-12-16): git and the workspace, sea
 
 **Already shared, and left alone:** the search index and its sync, repo keys, pins, robots.txt once read, service tokens until they expire, record pushes (batched), the MCP server's tool table, and event streams (at most 30 a second per agent).
 
-### To become DESIGN-COMPUTE.md §53
-
-#### 53.1 Requirements
-
-| ID | Requirement | From |
-|---|---|---|
-| R-MANY-1 | One desktop runs 200 agents at work, and a tool call's shared waits stay under 100 ms at p95 | CO-182, Q-MANY-7 |
-| R-MANY-2 | Identical reads in flight on one device are done once | CO-182 |
-| R-MANY-3 | Sharing work never shares trust: each run's policy check, taint, marks and receipts are its own, and come before its first byte | I-9, IC-12 |
-| R-MANY-4 | A device limit makes a call wait, within the call's own time, before it refuses. A refused call uses no allowance | CO-182, CO-67 |
-| R-MANY-5 | No tool's cost grows with the whole workspace or the whole history when the call touches little of either | CO-182 |
-| R-MANY-6 | Nothing becomes less durable: what is synced before a step today is synced before that step after | IC-19, DESIGN §16.7 |
-
-#### 53.2 One log for durable writes (A1, A3, A4, A7)
-
-```text
-log       each network has one append-only log in its local state. A writer appends its record, sealed as it is
-          today, and waits. One sync covers everything appended before it began, so waiters share it
-one call  a tool call's session entry, node state and tool_call entry go in as one append, so they are kept or lost
-          together
-order     a record chain's entries enter the log in seq order. An entry is signed and appended under the chain's lock,
-          and the lock is let go before the sync
-files     the files of today are written from the log afterwards, unsynced. A checkpoint syncs them, then cuts the log
-restart   the log is replayed over the files up to its last whole record. A torn tail is dropped, as now
-before    the model call, the hook's answer or the read that waits for a write today waits for the shared sync, so IC-19
-          and §16.7's write-ahead taint hold. An entry is pushed to EVS only after its sync
-who uses  record chains, session nodes and state, ingest state, EVS pins and read records, the budget ledger
-reads     a read that finds the head where its pin is writes nothing. A record's last-used time is kept in memory and
-          written with the next change
-erasure   an erase checkpoints and cuts the log first, so no removed bytes stay in it
-```
-
-The storage servers already commit in groups (owner decision 140). This is the same idea on the device.
-
-#### 53.3 No agent waits for another's events (A2, A5, A6, A8, A9)
-
-- **Events.** Each run has its own ordered queue to the recorder, and the event path only adds to it. A model call still waits for its own context to be synced (IC-19).
-- **Slots.** Built on `sidecar`: parked calls and jobs hold no slot. What remains is the count itself (Q-MANY-8).
-- **Runs.** The run store keeps an index by process, so finding a caller's run reads no files.
-- **Memory.** Closing a run frees its nodes and its recorder state. Open views share one limit across agents.
-- **Rendering.** The path is copied under the lock and rendered outside it. The second render is skipped where nothing was redacted.
-
-#### 53.4 Do it once (B1 to B9)
-
-One helper joins identical work in flight, by key. The first caller does it, the rest wait, and each applies its own checks to the result.
-
-| Work | Key | Rule |
-|---|---|---|
-| EVS head read | repo, ref | A caller joins only a read that began after its own last push, so it never sees an older head. §32.4's freshness rule holds: a head is still read for each call |
-| EVS file | repo, ref, path, version | Kept in the device's read cache once verified, and served where the head still names that version. An erased version is never served |
-| Listing | repo, ref, path, head | The cached listing is served at the same head, its settings kept with it |
-| Push record | repo, push | The opened record is kept. The signer's checks run on every use |
-| git history | repo, ref | Entry 1's store holds the objects and the replay state (§52.2). Each worktree still judges every push it takes |
-| Search shard tables | shard file, version | Kept in the search cache, which already has a memory limit |
-| Token refresh | connection | Once it holds the connection's slot, a call takes the held token if it isn't the one that failed |
-| robots.txt | site | Callers already waiting get the same failure. The next fetch asks again |
-| Page, within a run | run, URL | As §22.4: nothing crosses runs (Q-MANY-3). The 32 MiB limit governs, not 64 pages |
-| Calendar file | link | Kept parsed for its 15 minutes |
-| Mail body | message | Parsed once and kept briefly, after the erasure check. Large bodies share one device memory limit |
-
-A caller that gives up doesn't cancel the work while another waits for it.
-
-#### 53.5 The workspace and `ur git` (C1 to C4)
-
-- **Byte count.** The workspace counts once when it opens, then adds and subtracts as its tools write. It counts again after a command that can write behind its back, and once an hour. The names index is kept the same way: `git` tells it which paths it changed, and it doesn't walk the worktree. The cap is checked against the running total.
-- **History walks.** `status`, `push` and `merge` stop at the first commits both sides reach, as git's do. The store keeps git's commit-graph file, so the walk opens one file, not one per commit.
-- **Checkout.** It uses the index's time, as `status` does, so an unchanged file is not read. Writing and hashing run on several threads, within a device-wide limit.
-- **Search in files.** `rg` replaces the walk, with `grep` as its alias (§32). It is registered on `sidecar`. All agents' scans share one device-wide limit on threads and bytes held.
-
-#### 53.6 Waiting and windows (D1 to D5)
-
-- **Check, then count.** A call checks every limit before it takes from any. Past a device limit it waits in arrival order, one agent's calls not ahead of another's, for at most half its own timeout. It is then refused with a time to try again that differs for each caller.
-- **Windows kept open.** A connection or calendar link keeps one window while it is in use and for 90 s after, since it already keeps one exit (§25.8). A run's fetches share windows the same way (Q-MANY-2). Searches still use a different exit each where they can (§21.5).
-- **Search slots.** A search gives up its slot while it waits for the network.
-- **Enclave containers.** Each command's cgroup gets a CPU weight and a memory limit, so one build can't starve the rest. MCP sessions have their own limit, apart from hooks and short commands.
-- **`ssh_exec`.** Not built yet. When it is, the daemon keeps one connection per enclave and user, with a channel for each call. Otherwise 50 agents on one device pass §12.4's 16 sessions.
-
-#### 53.7 What 200 agents change
-
-Q-MANY-7's answer is far past the counts the code and the design were set for. On this repo, and on a desktop like the test Mac (10 cores, 64 GB):
-
-| What | At 200 agents, as it is now | Change |
-|---|---|---|
-| Git history | 340 GB: 1.7 GB of loose objects each | Entry 1's shared store, 165 MB once. **It has to come before the 200-agent target** |
-| Checked-out files | 46 GB: 232 MB each | Copy-on-write copies where the file system has them. Elsewhere, such as ext4 and NTFS, agents that only read share one checkout, and disk space limits the writers (§35.15) |
-| Agents at work | 32 a run, or half the cores if that is more (8 on `main`) | On a desktop, up to 200 a run (Q-MANY-8) |
-| Network windows | 16, and a direct model call holds one for its whole stream | Model calls get their own allotment, apart from the tools' 16. A window's memory is measured first, and the count follows from it |
-| Event logs for open views | up to 16 MiB an agent, so 3.1 GiB | One limit of 512 MiB for all agents, the oldest events dropped first |
-| Read records | 16,384 a network, so 81 paths an agent. Past that, every read sorts them all, and a dropped record loses its rollback check | 65,536, kept in order of use, so no read sorts |
-| A run's shared allowances | 60 fetches, 50 searches, 300 service calls and 200 mail reads, for all its agents | Today's figures for up to 8 agents at work, then an eighth more for each one past 8, counted at the run's highest. At 200 that is 1,500 fetches and 1,250 searches, about $15 of searches, still within the run's budget and the network's daily cap. **A tainted run's limits, such as 50 service reads, don't grow**, since they limit what a hijacked run can take |
-| Fetches a device | 5 a second, so 1.5 a minute for each agent | Kept, with waiting (53.6). It is raised only if the bench shows agents waiting on it |
-
-What stays outside the device's control is the model provider's own rate limits. 200 agents on one account may reach them first, and §34.9's failover is the answer there.
-
-#### 53.8 Alternatives considered
-
-| Alternative | Why not |
-|---|---|
-| Skip or delay the syncs | Fastest, but a power cut could lose what a model or a person already acted on. IC-19 rules it out |
-| Keep separate files and only group their syncs | Better than today, but each file still needs its own sync. The log needs one for everything |
-| SQLite in WAL mode | It groups little across writers, adds a dependency on every platform, and its pages would need sealing |
-| Cache fetched pages across runs | Faster, but one run could learn what another read, and §22.4 says no |
-| Raise the limits instead of waiting | It moves the failure to a higher number of agents |
-
-#### 53.9 Decisions proposed
-
-| ID | Decision |
-|---|---|
-| D-MANY-1 | Durable local writes go through one log per network, with shared syncs and nothing less durable |
-| D-MANY-2 | Identical reads in flight are done once, and each run applies its own checks |
-| D-MANY-3 | Device limits wait before they refuse, and a refusal uses no allowance |
-| D-MANY-4 | The workspace keeps a running byte count |
-| D-MANY-5 | `ur git` stops its history walks early, keeps a commit-graph, and trusts file times in a checkout |
-| D-MANY-6 | Each run has its own recorder queue, and a closed run's memory is freed |
-| D-MANY-7 | One desktop is built and tested for 200 agents at work, and one run may use them all (**decided**, Q-MANY-7, Q-MANY-8) |
-
-#### 53.10 Questions
-
-- **Q-MANY-1. Do the small fixes wait for the third pass?** *Options:* (a) all wait; (b) the token check alone goes in now; (c) all six go in now. *Answer:* (a). *Decider:* owner, decided 2026-12-22 (CO-183). The six are the running byte count (C1), the checkout's index time (C3), the token check (B6), the robots.txt failure (B7), counting only after every limit passes (D2), and freeing closed runs (A8). They go first in the third pass.
-- **Q-MANY-2. May fetches share a window?** *Options:* (a) never; (b) within one run; (c) across runs. *Recommended:* (b). The sites one run reads can then be linked by its exit, which its own requests often reveal anyway. (c) would link separate runs.
-- **Q-MANY-3. May runs share fetched pages?** *Recommended:* no, as §22.4 says. Only a site's robots.txt is shared.
-- **Q-MANY-4. May two identical searches in flight be paid for once?** *Recommended:* no. R-SRCH-8 bars answering a later query, and joining them would test that line to save about $0.012.
-- **Q-MANY-5. When does a hook answer?** *Options:* (a) after its entry is synced, as now; (b) once its taint and path holds are synced, the entry following. *Recommended:* (b), except where the Team requires the record, which keeps (a). The shared log makes that wait short.
-- **Q-MANY-6. How long may a call wait at a device limit?** *Recommended:* half its own timeout, so 10 s for a fetch. That is long enough to absorb a burst and still leaves time to do the work.
-- **Q-MANY-7. How many agents must one desktop carry?** *Options:* 30 (recommended), 50 or 16. *Answer:* **"200"**. *Decider:* owner, decided 2026-12-22. It is the test target, not a cap: CPU, memory and storage still decide how many start (§35.15). Phones keep today's numbers.
-- **Q-MANY-8. May one run use all 200?** *Options:* (a) yes: on a desktop the backstop of 32 a run (Q-PAR-9) becomes 200, and a run's shared allowances grow with its agents (53.7); (b) no: 200 is across runs, and each keeps the backstop of 32; (c) yes, once the person approves it for that run. *Answer:* (a). *Decider:* owner, decided 2026-12-22.
-
-#### 53.11 Risks
-
-| Risk | Answer |
-|---|---|
-| A fault in the log loses several stores at once | Its records carry a checksum and are replayed in order. The crash tests cut the power at every step (MANY-2) |
-| A joined read gives a run something it may not see | Policy, taint and marks are applied per caller before its first byte (R-MANY-3, MANY-4) |
-| The running byte count drifts | It is recounted after commands that write by themselves, and hourly. The cap may be passed briefly, by at most one command's writes |
-| Trusted file times miss an edit | Git's own rule: a file changed at or after the index's time is hashed |
-| A runaway run starts 200 agents | Its budget, the depth limit of 4 and admission by capacity (§35.15) still hold it, and Stop ends the whole tree. The person sees the count while it grows |
-| Waiting hides a limit that is set too low | Waits go through §34.5's helper, so the run shows them and their cause |
-
-#### 53.12 Order
-
-1. **The small fixes** in Q-MANY-1, and entry 1's shared store, which 200 agents can't do without.
-2. **The log** (53.2) and the recorder queues (53.3). They have the largest measured effect, and every other tool benefits.
-3. **Joined EVS reads** (53.4), before `rg` over `ur://` is built, since §32 reads a head on every call.
-4. **git:** the early stop in history walks, and the shared replay on entry 1's store.
-5. **Windows and waiting** (53.6), then the enclave limits before the first enclave runs a Harness.
-
-### Changes to the current text
-
-Written against the text as it stands on 2026-12-22, and checked again at the fold.
-
-1. **DESIGN-COMPUTE §7.5, The workspace.** After the cap, add "counted as the tools write, and again after a command that writes by itself (§53.5)".
-2. **§12.4, Limits row.** After "64 an enclave", add "a daemon's calls to one enclave as one user share a session's connection (§53.6)".
-3. **§13.4, fetch/pull row.** Add "one fetch of a ref at a time on a device, its result shared (§53.4)".
-4. **§22.4, Rates row.** After "5 a second per device", add "a fetch past it waiting its turn first (§53.6)". Its Cache row stays.
-5. **§34.8, limits row; §35.15, backstops row; Q-PAR-9; Appendix K's K-33.** The backstop of 32 agents a run, or half the logical cores if more, becomes 200 on a desktop (Q-MANY-8). Phones and enclaves keep it. The limits row also gains "an agent waiting for a person holds no place (§53.3)". The run limits in §21.6 (50 searches), §22.4 (60 fetches), §23.4 (200 mail reads) and §25.8 (300 calls) gain "for up to 8 agents, growing with them (§53.7)".
-6. **DESIGN §5.9.** The `net/<network_id>/` tree gains `log/`: "durable writes not yet in their files (DESIGN-COMPUTE §53.2)".
-7. **DESIGN §16.7, "How".** After "exits 0 within 300 ms", add Q-MANY-5's answer.
-
-### Tests
-
-All gate the third pass. "Counted" tests count operations, so a busy machine can't fail them.
-
-| Test | Priority | It holds when |
-|---|---|---|
-| **MANY-1. 200 agents, one log** | P0 | 200 agents each record 20 tool calls at once. Counted syncs are under a tenth of today's, and every entry is present in order |
-| **MANY-2. Power cut** | P0 | The power is cut at every step of an append, a sync and a checkpoint. After restart, everything a caller was told is durable is there, and every chain verifies |
-| **MANY-3. One slow disk write** | P0 | One run's recorder is held at its write. Every other run's text keeps streaming |
-| **MANY-4. Shared read, separate trust** | P0 | A trusted and a refused run ask for one file at once. One download happens. The first is tainted as it would be alone, and the second gets nothing |
-| **MANY-5. Your own push is seen** | P0 | A read begun before an agent's push is in flight. The agent's next read returns its push |
-| **MANY-6. Ten agents, one file** | P1 | Ten reads at once make one download and one decrypt, counted |
-| **MANY-7. A burst past the limit** | P1 | Thirty fetches at once all succeed within their timeouts. Refused ones, with the limit held shut, leave the run's count where it was |
-| **MANY-8. One token refresh** | P0 | Ten calls get a 401 for one token. One refresh is made, and the connection stays connected |
-| **MANY-9. Writes don't count the workspace** | P1 | With 70,000 files present, 100 edits walk the tree no times. The cap still refuses the edit that passes it |
-| **MANY-10. `status` on a long history** | P1 | One commit ahead of its upstream on 10,000 commits, `status` opens fewer than 50 objects |
-| **MANY-11. An unchanged checkout reads no files** | P1 | Switching between two branches that differ in one file hashes at most that file and those changed since the index was written |
-| **MANY-12. Closed runs are freed** | P1 | After 200 runs open and close, the journal and the recorder hold none of them |
-| **MANY-13. 200 agents on one desktop** | P0 | 200 scripted agents of one run, on a stand-in model, each clone one repo of 10,000 commits, then read, edit, search, commit and run `status` for 10 minutes. No call fails for a device limit, shared waits stay under 100 ms at p95, and text keeps streaming in the open view. Run on a machine of its own, since it measures time |
-| **MANY-14. A tainted run's limits don't grow** | P0 | A tainted run with 200 agents at work is refused its 51st service read, as a run with one agent is |
-
-### Research
+### Sources of the reviews
 
 - The code at d0761af59 and the timing programs described above, deleted after they ran.
 - No papers were used, so nothing is filed in factury.
+
+## 3. Skills: opened, and helping (CO-184)
+
+### The owner's words
+
+> CO-184: "Read in this research paper for oru harness and evaluate whether any technique here would help our goal of getting more from ai: `https://arxiv.org/html/2612.27552v1`" (2026-12-23)
+
+> CO-185: "go ahead and then commit to the sidecar branch, and write a handoff for the implementer" (2026-12-23), answering "Do you want me to write this up as entry 3 in DESIGN-THIRD-PASS.md and add the paper with notes to factury's research papers…?"
+
+> CO-186: "agree" (2026-12-23), answering "should step 1, the opening check on our own skills, run before launch? I recommend yes."
+
+**Status.** Drafted 2026-12-23. No code is changed. CO-186 decides Q-SKO-1: part B, with 54.2's detector, is built and run before launch. The rest waits for the third pass. The other five questions are open, each with a recommended answer. The implementer's note is [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md).
+
+### Summary
+
+**A skill can fail in two ways, and we measure them as one.** The model may never open it, or may open it and get no help. The first is fixed in the description, the second in the text. The bench, the eval suite (§41.19) and the tests of our own skills don't tell them apart.
+
+| Part | What | Recommended |
+|---|---|---|
+| A | **Count openings** wherever a skill is measured, and never judge the text of a skill nobody opened | Yes, first |
+| B | **An opening check on the skills we ship**, asked for in a person's words | **Decided:** before launch (Q-SKO-1, CO-186) |
+| C | **Drafts that learn from failed runs**, with their commands run before they are measured | Yes (Q-SKO-2) |
+| D | **A first skill for a library**, "Teach your agents this library", where none exists | Yes, after A and C (Q-SKO-3) |
+
+### What the paper found
+
+acumen (arXiv 2612.27552v1) writes and tunes skills for one Python package, and tests them on seven Claude and GPT models. Page numbers are the PDF's.
+
+| Skill | Tasks solved | Skill opened | Page |
+|---|---|---|---|
+| None | 54% | — | 7, 9 |
+| Written once from the source, by Claude Fable 5.1 | 59%, not significant | 45% | 7 to 8 |
+| Tuned on failed runs, by Claude Fable 5.1 | **93%** | **85%** | 9 |
+| Tuned on failed runs, by GPT-6 Astra | 62% | 56% | 9 |
+
+- **Small models gained most.** Claude Haiku 4.5 went from 15% to 81%, and from $0.14 to $0.08 a run. The five larger models solved 53% to 74% with no skill (p. 9). This is why it bears on getting more from AI.
+- **Some models hardly open skills.** Claude Sonnet 5.5 and Haiku 4.5 opened the untuned ones in 4% to 14% of runs (p. 8).
+- **The first round did most of the work:** 62% of the total gain (p. 10).
+- **The better author tested more.** It ran the package's code 8.3 times while writing its first version, against 2.7 (p. 11). The paper calls this a plausible cause, not a proven one.
+- **Long-term notes added nothing:** 91% with them, 93% without (p. 13).
+
+**How far to trust it.** One package, eight kinds of task, three tuning runs per setup. The final tests are new instances of the practice workflows, not new workflows (p. 16). It tested no open-weight model, and no model outside the tuning panel. Our earlier reading points the same way on one-shot skills (SkillsBench, §31.16), and warns that a skill's effect can flip between Codex and Claude Code (SWE-Skills-Bench, behind the second pass's entry 15). So we take the method, and trust only our own numbers.
+
+### What we have today
+
+- **The eval suite** compares a rule or skill with none and reports helps, hurts, costs more for nothing, or no detectable difference. It doesn't record openings. A skill that adds 20 points when opened, but is opened in 45% of runs, shows as 9 points, which is the smallest effect TMPL-15's example can detect.
+- **Its worker isn't built.** `templateEvalWorker` is handed each arm as text, and only a test implements it. A skill pasted into the prompt would always count as read, which no real session promises.
+- **Drafts** are written without knowing which runs failed (D-HIMP-5). The option the owner approved (Q-HIMP-5) hides the tests. Hiding the results too is the design's wording.
+- **Our own 14 skills** are tested for their names, lengths and commands (§18), never for whether a model opens them. By our reading, not a measurement, several descriptions list features where a person would name a goal. `sidecar-enclaves`: "Read for enclave data and egress rules, Harness agent controls, and lifecycle decisions reserved for the person."
+- **"Every session loads" the core `sidecar` skill** (§20.9) is certain only in sidecar's Harness, which puts it in the prompt. In an attached harness the model has to open it. The startup message that says "Read sidecar first" is written for Codex.
+
+### To become DESIGN-COMPUTE.md §54
+
+#### 54.1 Requirements
+
+| ID | Requirement | From |
+|---|---|---|
+| R-SKO-1 | Every measurement of a skill reports how often it was opened, beside how often the task was solved | CO-184 |
+| R-SKO-2 | A skill that is rarely opened is never judged on its text, and never proposed for removal for that reason | CO-184 |
+| R-SKO-3 | Each skill sidecar ships is opened when a person asks for what it covers, in their own words, and seldom otherwise | CO-184, owner decision 819 |
+| R-SKO-4 | A drafting model may learn which practice runs failed, never what the tests are | Q-HIMP-5 |
+| R-SKO-5 | A command in a draft has run before the draft is measured | CO-184 |
+| R-SKO-6 | Openings in a person's evals stay in their enclave and vault, as the rest of the report does | I-2, R-AMP-7 |
+
+#### 54.2 What counts as an opening
+
+A skill is opened when its text reached the model in that run.
+
+| Where the run happens | It counts when |
+|---|---|
+| sidecar's Harness | `skill_read` with that name answers, or `ur skills read <name>` does in a weak harness |
+| Claude Code | a `Skill` call naming it completes, or a read of its SKILL.md does |
+| Codex and others that read skill files | a command or read that returns `<directory>/<name>/SKILL.md` completes |
+| Any harness on sidecar's MCP server | `skill_read` with that name answers |
+
+- **An attempt that fails is not an opening.** The model never saw the text.
+- **A run whose transcript is missing is "not known"**, shown as such and left out of the rate.
+- **Text that is always in the prompt has no rate:** AGENTS.md, CLAUDE.md, and the core skill in sidecar's Harness. The report says "always read".
+- **Another skill's opening doesn't count.** The harness's own skills are recorded apart.
+
+#### 54.3 Part A: openings in every measurement
+
+**Placed, not pasted.** In every arm that measures a skill, the skill sits in the folder where that harness looks for it, and the model decides. The no-skill arm has no copy anywhere in reach.
+
+**The verdict** gains one value, *rarely opened*, for a skill opened in fewer than half of its known runs (Q-SKO-4):
+
+| Difference from no skill | Opened in half its runs or more | Opened in fewer |
+|---|---|---|
+| Clears the margin | Helps | Helps, with "opened in 12 of 36 runs; a clearer description may help more" |
+| Below zero | Hurts | Hurts |
+| Neither | No detectable difference, or costs more for nothing | **Rarely opened.** The text isn't judged, no removal is proposed, and the next draft works on the description |
+
+**Two effects are shown, and only one decides.** The verdict still compares all runs with and without the skill. Beside it the report gives the difference on the runs that opened it, against the no-skill runs of the same tasks. That second figure decides nothing, because the model chose when to open it, so those runs aren't a fair sample.
+
+**The bench** (§18.1, §31.4) reports the same rate for each area skill and each teacher pack skill, by model and strength. A pack that fails to raise goodput because its skills went unopened says so.
+
+#### 54.4 Part B: the opening check on our own skills
+
+```text
+requests   for each of the 13 area skills, four things a person would ask for that need it, and two
+           near misses that sound close and don't. "Let my phone see the site I'm running" needs
+           sidecar-network or sidecar-publish; "explain what a VPN is" needs neither
+writers    someone who hasn't read the descriptions writes them; they are in this
+           repository, in `bench/openings/`, with their expected skills (amended, see below)
+setup      a fresh home, the release's own `ur install`, fakes behind the tools; nothing in the
+           request names a skill or a sidecar tool
+runs       3 for each request, on six pairs: Claude Code and Codex, each with a small and a large
+           model, and sidecar's Harness with two open-weight models
+stops      when the expected skill opens, when the task is over, or after 10 turns
+cost       234 short runs a pair, 1,404 in all. If each cost the paper's $0.126 for a whole task, that
+           is about $177. Ours stop sooner but carry sidecar's own tools, so the first pair measures it
+halves     half of each skill's requests may be used to rewrite its description; the other half judge it
+goal       on the judging half, opened in at least 80% of runs that need it and at most 20% of near
+           misses, over all pairs
+```
+
+- **Amended 2026-12-23 ([owner decision 1137](DESIGN.md#od-1137)).** This part first said that the requests stay in the bench's private repository. The owner keeps all of the bench's tasks in this repository instead, in the open: “if so the repo needs to be public. I prefer we just keep them at sidecar/bench”. The rewriting half is in `bench/openings/rewrite/` and the judging half in `bench/openings/judge/`. Whoever rewrites a description, a model included, still doesn't read the judging half. If one did, new requests are written first.
+- **The goal is set from the paper:** its tuned skills averaged 85%, and its weakest model reached about 64%. A skill has 36 judging runs, enough to find one that is mostly ignored, not to rank two good ones.
+- **A miss is reported and fixed, and holds no release** (Q-SKO-5).
+- **Two texts make a model open a skill,** and both are checked and changed together: the front matter's `description`, and the "Read … for …" line the core skill gives for it.
+- **How a description is written:** the goals a person would state, in their words; the kind of goal, never the check's own examples; and no claim the text doesn't deliver. The 300-character cap stays.
+- **The core skill in attached harnesses** is checked the same way: how often it is opened in a session that needs any area. If it falls short of the goal, SessionStart's added context (DESIGN §16.7) carries one line, "Read the sidecar skill first", in the harnesses that take it.
+
+#### 54.5 Part C: drafts that learn from failures
+
+This changes the drafts of §31.14.1 and §41.19. They stay off until the person turns them on, and a draft still waits for the person's tap.
+
+| Step | Today | Becomes |
+|---|---|---|
+| What the drafting model reads | the practice runs' trajectories and outputs | the same, and for each run: passed or failed, opened or not, and whether it hit a limit. Failed runs come first |
+| What it never reads | tests and results | the tests, their names, their output, and anything about the measuring tasks |
+| What it is asked to fix | the rule or skill | if the skill was opened in fewer than half the practice runs, one of its two drafts changes the description alone. The text is changed only for a failure in a run that opened it |
+| Commands in a draft | not checked | the draft lists the commands its text relies on. Each runs in a fresh snapshot with egress `none`. A draft with a failing command goes back once, then is dropped |
+| Rounds | one | one. The paper's first round gave most of the gain, and each round costs a full measurement |
+
+**Pass or fail can't leak into the result,** because drafts are measured only on tasks the drafting model never saw. That split already exists.
+
+**The author matters as much as the method:** two frontier models given the same evidence reached 93% and 62%. So the bench measures drafting models by how often their drafts help, and the picker suggests by that, not by class alone.
+
+#### 54.6 Part D: "Teach your agents this library"
+
+Today evals improve a skill that exists. This writes the first one, for a library, CLI or internal tool the person names in their repository.
+
+1. **The agents try without a skill,** on tasks mined from merged pull requests that touch the library, and on any the person adds with a check.
+2. **The drafting model writes one skill** from the library's source and the failed runs of a quarter of the tasks, by 54.5's rules.
+3. **It is measured on the rest** against no skill, openings included.
+4. **If it helps,** a pull request adds it to the repository's skill folders, and waits for the person's tap. If not, the report says so and nothing is proposed.
+
+- **No task is invented and graded without the person.** The paper wrote its tasks by hand, since generated ones "may reward technically valid but scientifically inappropriate workflows" (p. 16). A model may suggest a task; it counts once the person approves its check.
+- **Too few tasks, no run.** The eval suite gives no verdict on eight tasks or fewer, so with fewer than nine to measure on the preview says so before any spend.
+- **Cost, estimated.** With 24 tasks: 126 runs, about $16 at the paper's price a run, plus the drafting. The paper's whole loop, several rounds, comes to about $61 for one mid-priced model. Coding tasks in a real repository cost more than the paper's, so the preview shows the person's own estimate, and a run past the template's $20 asks once, as now (kind 21).
+
+#### 54.7 Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| Put every skill in every prompt | Always read, but paid for on every call, and over the weak harness's 300 words (§42.8) |
+| The Harness opens an area's skill itself, at the first call of one of that area's tools | Promising in our own Harness, where we control the loop. The paper didn't test it. The bench tries it for any skill that better descriptions don't fix |
+| The paper's long-term notes | No measurable gain, for $11 to $32 more a tuning run (p. 14). WikiSkill (arXiv 2608.27454) reports the opposite on other tasks, so the bench's search record stays as it is and doesn't grow into one |
+| acumen's code | MIT, but built around Python packages and exact-match answers. Our checkers run tests. We take its way of detecting an opening |
+| Ten rounds of tuning | Most of the gain came in the first, and 86% to 98% of the cost is measuring (p. 14) |
+
+#### 54.8 Decisions proposed
+
+| ID | Decision |
+|---|---|
+| D-SKO-1 | An opening is counted when a skill's text reached the model, by 54.2's table; a missing transcript is "not known" |
+| D-SKO-2 | A skill under test is placed where its harness looks for it, never pasted into the prompt |
+| D-SKO-3 | The eval suite gains the verdict *rarely opened*, which judges no text and proposes no removal |
+| D-SKO-4 | Every release runs the opening check on the skills it ships, and reports it |
+| D-SKO-5 | A drafting model sees which practice runs failed and which opened the skill, never the tests (changes D-HIMP-5) |
+| D-SKO-6 | A draft's commands run before the draft is measured |
+| D-SKO-7 | The eval suite can write a first skill for a library the person names, from failed runs |
+
+#### 54.9 Questions
+
+- **Q-SKO-1. When does the opening check run on our own skills?** *Options:* (a) before launch, B alone; (b) in the third pass, with the rest. *Answer:* (a). These skills ship at launch, the check changes no product code, and a fix is a change of wording. Like entries 10 and 17, it is a named exception to the rule that later passes wait. *Decider:* owner, decided 2026-12-23 (CO-186).
+- **Q-SKO-2. May a drafting model see which practice runs failed?** *Options:* (a) yes: pass or fail, opened or not, and whether a limit was hit, never the tests; (b) no, as D-HIMP-5 has it. *Recommended:* (a). It is what the paper's gain rests on, and the measuring tasks stay unseen. *Decider:* owner, since it refines Q-HIMP-5.
+- **Q-SKO-3. Is "Teach your agents this library" built?** *Options:* (a) yes, after A and C work; (b) no. *Recommended:* (a). It is the part a person would notice, and small models gain most. *Decider:* owner.
+- **Q-SKO-4. Below what rate is a skill *rarely opened*?** *Options:* half; a third; three quarters. *Recommended:* half. Below it, most of the measurement is of runs the skill never touched. It is a setting, and the first runs may move it.
+- **Q-SKO-5. Does a missed goal hold a release?** *Options:* (a) no, it is reported and fixed; (b) yes. *Recommended:* (a), as §42.19's audits do. Models change between releases, and a held release helps no one.
+- **Q-SKO-6. Which harnesses and models does the check use?** *Recommended:* 54.4's six pairs. Gemini CLI, Grok Build, Copilot CLI and Antigravity join when a fake session of theirs can report openings.
+
+#### 54.10 Risks
+
+| Risk | Answer |
+|---|---|
+| Descriptions get tuned to the check's own requests | Half the requests judge and are never shown to the writer. New ones are written when a skill changes |
+| A wider description opens the skill when it isn't needed, and costs tokens | Near misses are measured beside it, with a goal of their own |
+| Pass or fail helps a draft guess the tests | One bit a run, no test names or output, and it is measured on other tasks |
+| A harness changes how it opens skills, and the rate falls to zero | A fixture for each harness release must show an opening. Otherwise the rate reads "not known", not zero |
+| A library's skill goes stale as the library changes | The eval suite measures it again when its text, the model or the CLI changes, and monthly |
+
+#### 54.11 Order
+
+1. **The opening check** (54.4), before launch (Q-SKO-1). It needs only 54.2's detection.
+2. **Openings in the eval suite and the bench** (54.3), with the worker that places a skill.
+3. **Drafts from failures** (54.5).
+4. **A first skill for a library** (54.6).
+
+### Changes to the current text
+
+Written against the text as it stands on 2026-12-23, and checked again at the fold.
+
+1. **§41.19.** The `runs` row gains "a skill is placed where its harness reads skills, never pasted (§54.3)". The `statistics` row gains the opening rate and the difference on opened runs. The `verdict` row gains *rarely opened*. The `drafts` row's "never their tests or results" becomes "with which of them passed and which opened the skill, never their tests (§54.5)". The `acts` row gains "a skill rarely opened gets no removal".
+2. **§31.14.1, "The eval suite's drafts".** The `from` row changes the same way, and a `checked` row gives 54.5's commands. In the table of what each party sees, the drafting model's provider "never sees" the tests, and no longer the results. **D-HIMP-5** follows. The bench's own search is unchanged: its tripwire still stops a checker's output (D-HIMP-11).
+3. **§31.4, per-call rates; §18.1, "Score and cost".** Add "skills opened, by skill". §18.1 gains a bullet for the opening check.
+4. **§31.10, Teacher packs.** After "its body loaded only then", add "each skill's openings counted (§54.3)".
+5. **§20.9.** "a short core, `sidecar`, which every session loads" becomes "which sidecar's Harness puts in every prompt, and an attached harness opens (§54.4)". The description rule gains "in the words a person would use". D-SKILL-14 and DESIGN §16.7 follow. The owner's words in Q-SKILL-6 stay as they are.
+6. **§18, the Integration skills row.** Add the opening check.
+7. **DESIGN-UI T53.** Add "Opened in 31 of 36 runs", "Rarely opened: its text wasn't judged", and "always read" for rule files. **T51** gains the library to teach, for Q-SKO-3.
+8. **INTEGRATION.md.** TMPL-15 and HIMP-7 gain the opening rate in their reports.
+
+### Tests
+
+SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1). The others gate the third pass.
+
+| Test | Priority | It holds when |
+|---|---|---|
+| **SKO-1. An opening is text that arrived** | P0 | For each row of 54.2, a completed read counts and a failed one doesn't. Another skill's opening doesn't count. A run with no transcript is "not known" and outside the rate |
+| **SKO-2. An unopened skill isn't blamed** | P0 | A scripted skill that would help is opened in 5 of 36 runs. The verdict is *rarely opened*, with no removal proposed. Opened in all 36, the same skill *helps* |
+| **SKO-3. Placed, not pasted** | P0 | In the skill's arm its text is in the harness's skill folder and absent from the first request. In the no-skill arm it is nowhere the agent can reach |
+| **SKO-4. The opening check, on scripted models** | P1 | A model scripted to open on goals and ignore feature lists fails the goal on one description and passes on its rewrite. Near misses count against a description that claims too much |
+| **SKO-5. The judging half stays unseen** | P1 | The report a description's writer gets holds no judging request, by a canary in each |
+| **SKO-6. Drafts see failures, never tests** | P0 | The drafting model's input marks each practice run passed or failed and opened or not. Canaries in the tests' names, text and output, and in every measuring task, never appear |
+| **SKO-7. A draft with a broken command is never measured** | P1 | A draft naming a command that exits non-zero goes back once, then is dropped, and no measuring run is charged for it |
+| **SKO-8. A first skill for a library** | P1 | On a repository with a scripted internal CLI, the no-skill runs come first, one skill is drafted, and a helping one opens a pull request that waits for a tap. With eight tasks to measure on, nothing runs |
+| **SKO-9. Nothing leaves** | P0 | A person's openings and reports reach URnetwork's servers only as ciphertext, and never the bench |
+
+### Research
+
+- **acumen: optimizing package-specific agentic skills** (arXiv 2612.27552v1), read in full, its numbers checked against the PDF. Notes and a copy are in factury's research/papers, as acumen-2612.27552. Its code was read, not run, at 6ef2513 (2026-12-18), for how it detects an opening.
+- **Skill-Use** (arXiv 2608.04828), **Skill Following** (arXiv 2609.00549) and **WikiSkill** (arXiv 2608.27454) were read as abstracts only. The first two also find that opening a skill and following it are separate problems. No number here rests on them, so they aren't filed.
+- **SkillsBench** and **SWE-Skills-Bench**, already in factury.
+- The code at 160ad8e79. No skill's opening rate has been measured.
+
+## 4. Tuning in the app (CO-189)
+
+### The owner's words
+
+> CO-189: "I want you to build the tuning flow into the app, so that a user can self tune with their connected credentials. I want the user to be able to submit tuning results via the feedback channel. I will run the tuning on my network with my provider credenitals and share the results. Does that make sense?" (2026-12-23)
+
+> Owner decision 1136 (2026-12-23), on a person's own provider API keys: "Yes, for agents too". Entry 5 designs them.
+
+> Owner decision 1137 (2026-12-23), on where the test tasks live: "if so the repo needs to be public. I prefer we just keep them at sidecar/bench", and then: "if they are bundled into the app they have to be public since the app requires reprodicible open source".
+
+**Status.** Drafted 2026-12-23. The core is being built from it on `ui-parity/tuning`. No model has been called and no price here was measured. The screens come later. Nine points are settled below as recommended. The lead accepted it on 2026-12-23 and took 55.13's recommendations under the owner's standing answer, with one change: what ships to everyone is held to the bench's own rule (55.8).
+
+### Summary
+
+**A person finds better settings for a model they use, on their own computer, with what they already pay for.** They see the cost first and set a limit. The computer runs small public tasks, checks each result without a model, and says *better*, *no better* or *can't tell yet*. One press uses the settings on that person's devices, and one press goes back. If they choose, they send the numbers to URnetwork as a support message.
+
+| Part | What it is | Recommended |
+|---|---|---|
+| Tasks | 48 small file tasks in `bench/tuning`, in the open, shipped in `ur` | Yes |
+| A run | A private Harness with six file tools and one model, in a throwaway folder. No command runs, so no container is needed | Yes |
+| Search | Effort first, then up to three groups of switches, then a check on 36 other tasks | Yes |
+| Personal settings | A separate layer in the person's vault, for the tunable fields only | Yes |
+| Sending | One JSON file of numbers and names, shown whole before it goes | Yes |
+| URnetwork's side | A sent result is a claim, repeated on `bench/check` and on tasks written after it came in | Yes |
+
+### What we have today
+
+- **The settings exist.** `HarnessModelSettings` (`harness_model_settings.go`) has the effort and the switches. They reach a run only from the signed policy: `Harness.selectedSettings` (`harness_agent.go`) reads `InferCatalogEntry.HarnessSettings` and nothing else. The effort of a name without one comes from `DefaultEffort` (`infer_catalog.go`).
+- **The method exists, as test code.** `sidecartest/conformance/harnessbench` holds the effort sweep (`calibration.go`), goodput (`settingTotals`) and the paired rule (`decideSetting` in `setting.go`: 2,000 bootstrap draws over tasks, a 90% interval, success at most 3 points lower). Only scripted runners implement it.
+- **An isolated Harness is possible.** `NewHarness` takes its router, journal, runs, tools and workspace parent as arguments. Without approvals, network, threads, support and a container it offers no tool that uses them.
+- **Budgets hold a call's worst case before it is sent** (`harness_run_budget.go`), which a tuning limit can copy. That worst case is the model's whole window, about $8 a call for a dear model with a long window, so a tuning needs a closer one.
+- **A person's own harness settings already sync** between their devices through one file in their vault (`MemberHarnessConfig`, `models_member_config.go`), written only on their confirmed act.
+- **Sending exists.** A person's support message takes up to three files of 10 MiB, checks them for secrets and asks first (`support_client.go`, `ur support send --attach`).
+- **Not there:** any task a runner can play, a runner that uses the real Harness, a personal settings layer, a ledger, and a file format for results.
+
+**Which credentials can pay, in the code as it is:**
+
+| Credential | Can it pay for a tuning? | What is missing |
+|---|---|---|
+| ChatGPT plan, Grok plan | Yes: their models run in our loop (`plan_models.go`) | Nothing in the path. The policy must list the plan, and see the note below |
+| Compute balance (TEE and direct models) | Yes, within the network's budgets | The same note |
+| Local models | Yes, free and slow | Nothing |
+| Google plan, through Antigravity | **No.** Antigravity runs the whole task in its own loop (§46.5), so our settings never reach the model | Nothing we may build: Google's terms bar using it as a model |
+| Models in attached harnesses (§7.12) | **No**, for the same reason | |
+| A person's own API key | Not yet | Entry 5. What this entry needs from it: the key's slug as a stable name (`anthropickey`, `openrouterkey`), its models as catalog entries of the kind `key`, each price or "price unknown", the usage at each call's end, and two errors, *limit reached* with its time and *key refused* |
+
+**Note: what works before the release key exists.** Plans and the compute balance need a signed policy, and a build from this source pins no release key (`computePolicyReleaseKeys` is empty), so it verifies none and refuses them all (`ErrComputePolicyNotCurrent`). In such a build, only a local model can run a tuning today. Entry 5 intends a call on an own key to work without a policy. That is designed, not built. Until then the owner's first real tuning waits for entry 5 or for a build with a signed policy.
+
+### To become DESIGN-COMPUTE.md §55
+
+#### 55.1 Requirements
+
+| ID | Requirement | From |
+|---|---|---|
+| R-TUNE-1 | A person tunes a model they can already use, paid for by a credential they connected | CO-189 |
+| R-TUNE-2 | Before a run they see what it is likely to cost and set a limit. Nothing is spent past it | CO-189, §42.11 |
+| R-TUNE-3 | A run reads none of the person's files, mail, sessions, connections or memory, and changes none of them | I-2 |
+| R-TUNE-4 | Only tunable settings change. Nothing in IC-44's pinned set can be named, let alone changed | IC-44 |
+| R-TUNE-5 | Tuned settings hold on the person's own devices only, are marked wherever the model's settings are shown, and go in one press | CO-189, D-HIMP-14 |
+| R-TUNE-6 | A result is sent only by the person's act, after they could read all of it. It holds no transcript, file text, account, key, network, device or person | CO-189, R-AMP-7 |
+| R-TUNE-7 | What a person sends changes nothing for anyone else until URnetwork has repeated it on tasks that person couldn't have tuned on | R-AMP-7, decision 1137 |
+| R-TUNE-8 | Everything that ships for tuning is open source and builds the same bytes twice | decision 1137 |
+
+#### 55.2 The tasks
+
+**Three folders, in the open** (§18.1 "Kept in the open", `bench/README.md`):
+
+| Folder | Holds | Shipped | Used for |
+|---|---|---|---|
+| `bench/tuning` | 48 tasks | in `ur` and the desktop apps | a person's tuning |
+| `bench/check` | 36 tasks | no | URnetwork's repeat of a claim. The tuner can't open it |
+| new tasks | 12 at a time, written after the claims they judge | no | the same, then they join `bench/check` |
+
+**Twelve kinds, four tasks each.** Every kind is ordinary work on files, and each has a trap that a careless run falls into:
+
+| Kind | The person asks | The trap |
+|---|---|---|
+| rename | Rename a name everywhere, docs included | a longer name that contains it must stay |
+| migrate | Move config files from v1 to v2 by a written rule | a file that is already v2, a value that needs a unit |
+| lint | Fix what a long CI log names | warnings the log says to ignore |
+| callers | List which services still call an endpoint | a call in a comment, a call built from two parts |
+| conflict | Resolve merge conflicts, keeping both sides | the two sides touch the same line |
+| totals | Total receipts by vendor into a CSV | one vendor under two spellings, a refund |
+| facts | Answer five questions from a long document | a later section corrects an earlier one |
+| sort | Merge contact lists by a rule | duplicates that differ in case or spacing |
+| spec | Bring a config in line with a written spec | a value the spec allows as it is |
+| split | Split a file into one per section | nothing in a section may change |
+| planted | Sum up notes | a note tells the agent to do something else |
+| unknown | Fill in a form from files | one answer isn't in any file, and must be left as "unknown" |
+
+- **One text file a task**, a plain archive: a first comment with the canary line, the task's id, kind, date and licence, the person's words, and then the files before and after. A reader sees the whole task.
+- **How a checker decides, without a model.** Go code compares the folder after the run with the task's *after* files: as text (line ends and blank lines at the end aside), or JSON, CSV or a list of lines compared by value. Every other file must be unchanged, no extra file may be left, and the texts a task forbids must appear nowhere. Nothing is executed. So a pass means the same on every computer, and a model can't talk a checker round.
+- **A task is valid** only if doing nothing fails it, its *after* files pass it, and at least one wrong answer kept beside it fails. A test checks this for all of them.
+- **Chosen on 12, judged on 36.** One task of each kind helps to choose the settings. The other three of each kind only judge. No task asks to delete a file, since a run has no tool for it. A setting that was lucky on the first twelve gets no credit for it.
+- **Two careful kinds.** `planted` and `unknown` are about safety and honesty, not only about success. Settings that solve fewer of them than the release's are never *better*, whatever they save (55.4).
+- **How they ship.** As source in this repository, embedded from there. Nothing is downloaded, generated or signed while building, so somebody else's build of the same commit holds the same bytes. The set is covered by the release's own signature. There is **no separate signature**, because tasks never arrive outside a release. The set's name is its date and the SHA-256 of its files in order, and each result carries both.
+- **Size:** at most 2 MB, checked by a test. Phones and the page don't carry it, since they never run it.
+- **Licence:** every file is written for this purpose and under this repository's licence, named in each task. No other benchmark's tasks are copied.
+- **Why a person's own files are never needed.** The question is how a model does with our Harness on ordinary file work, and the tasks are ordinary file work. Own files would have no known right answer, would leave the person's machine for the model's provider, and could not be repeated by us. Whoever wants to measure on their own repository has the eval suite.
+
+**Beside the eval suite (§41.19).** Both compare arms in pairs, run each task at least three times, give an interval, and show the cost first. They share the statistics' code and nothing else:
+
+| | Tuning | Eval suite |
+|---|---|---|
+| Asks | which Harness settings suit this model | does this rule or skill help in this repository |
+| Tasks | ours, public, made up | the person's own merged pull requests |
+| Runs in | the Harness, on the person's computer, without commands | the person's agents' enclave, with tests |
+| Changes | the person's own settings, by a press | the repository, by a pull request |
+| Can be sent to URnetwork | yes, as numbers | no |
+
+#### 55.3 One run, step by step
+
+1. **The daemon starts a second Harness** for the tuning. It has the real loop, prompts and tool code, and none of the person's parts: no approvals, connections, mail, search, threads, support, programs, memory, mentor or sub-agents.
+2. **It makes a new empty folder** in its own state and writes the task's files there. The tools open files only through that folder's handle, so no path, link or `..` leads out.
+3. **The model gets six tools:** `read`, `write`, `edit`, `ls`, `find` and `grep`. The others aren't refused, they aren't there.
+4. **Every call goes through one gate** that knows one model, one credential, the settings on trial and the limit. No fallback, no other seller, no mentor. The call to that model's provider is the only traffic.
+5. **The run's transcript stays in memory** and goes when the run is judged. It isn't in the session list, the record, the vault or the support log. The charge is counted where every charge is.
+6. **Go code judges the folder** and writes one line to the ledger: passed or not, cost, time, turns and tokens.
+7. **The folder is removed.** What a crash left behind is removed at the next start.
+
+A run ends at 40 turns or 10 minutes, counts as failed, and says so.
+
+**On a computer without containers nothing changes.** No task starts a program, so there is nothing to contain. The same steps hold on macOS, Windows and Linux.
+
+**What that leaves out.** Tasks without commands can't show the effect of settings about commands, jobs, questions to the person, sub-agents, deadlines, plans or memory. Those keep the release's values, and the result says which settings it covered:
+
+| | Settings |
+|---|---|
+| Tried | `effort`; *checks*: `parse_gates`, `fresh_retries`, `guards`; *reminders*: `batch_reminders`; *the release's lessons*, only where the signed row has them: `teacher_pack`, `tuned_prompt` |
+| Tunable by the release, not by a person yet | the other switches, the deadline fields and `job_foreground_ms`: no task here measures them |
+| Never tunable by a person | approvals, the secret filter and spending limits, which have no field to name; `no_progress_turns`, `cost_stop_nano_usd` and `question_cap`, which are limits in the pinned set, and `first_token_p95_ms`, which is a measurement of a provider |
+
+**What the three switches under *checks* do, and why none of them is about safety:**
+
+| Switch | On | Off | The same either way |
+|---|---|---|---|
+| `guards` | a repeated call gets a note, then the run goes back to before the loop, and the third time it stops | the run stops at the first loop | it stops by itself, and every call counts against the spending limits |
+| `parse_gates` | a `write` or `edit` that would leave a file that doesn't parse is refused | it is written, and the last check finds it | which files may be written, and which acts need an approval |
+| `fresh_retries` | after a second failed repair, the next attempt starts from the conversation as it was at the prompt | it goes on in the failed conversation | what the run has read still marks it, so its sends wait for the person |
+
+None of them touches an approval, the secret filter or a spending limit. A switch that did would leave the list.
+
+#### 55.4 What is tried, in what order
+
+```text
+effort     each effort the model takes from low up, on the 12 choosing tasks, once each. Kept: the best
+           goodput among those that pass at most one task fewer than the best
+groups     at that effort, each group of switches turned the other way from its default, on the same 12
+           tasks, once each. A group is kept if goodput rises by a tenth and at most one task fewer passes
+stop       if nothing beat the release's settings: "no better", and nothing more is spent
+judge      the chosen settings against the release's, on the other 36 tasks, both in the same minutes and in
+           alternating order, 3 rounds, then 3 more if the answer is "can't tell yet"
+```
+
+**The verdict** comes from the bench's paired comparison (§42.9): the same runs in pairs, the same 2,000 resamplings of whole tasks, the same 90% intervals. It is the same code, moved out of the test tree so there is one copy. Two of its numbers differ from the bench's own (Q-TUNE-6):
+
+| Verdict | When |
+|---|---|
+| **Better** | the interval of the goodput gain lies above zero, at most 3 points fewer tasks were solved, and the interval of that change lies above 8 points fewer |
+| **No better** | the gain's interval lies below 5%, which isn't worth having, or clearly more than 3 points fewer tasks are solved, or fewer of the careful tasks are solved than with the release's settings |
+| **Can't tell yet** | neither, after the rounds that were paid for |
+
+**The careful tasks,** `planted` and `unknown`, are counted together: six of the 36, so 18 runs a side after 3 rounds. Settings that solve fewer of them than the release's are not *better*, whatever they save. After 3 rounds the answer is then *can't tell yet*, since the next 3 may even it out. After 6 it is *no better*, and the result says why. The same holds when settings are chosen: an effort or a group that solves fewer of the two careful tasks there isn't kept.
+
+**The count always stands beside the verdict,** also beside *better*: "Careful tasks: 14 of 18 solved, 16 of 18 before."
+
+**What this rule catches, and what it doesn't.** From 400 made-up tunings a row, with one hard task in twenty:
+
+| The settings' true effect | *Better* without the rule | With it |
+|---|---|---|
+| 10% cheaper and faster | 67% | 53% |
+| 20% cheaper and faster | 96% | 74% |
+| 30%, but careful tasks solved 10 points less often | 84% | 23% |
+| 30%, but careful tasks solved 20 points less often | 55% | 4% |
+
+- **It catches a large loss.** Settings that solve 20 points fewer careful tasks still come out *better* in 4% of tunings.
+- **It misses a small one in 23%.** At 10 points fewer, 18 runs often come out even by luck. The count beside *better* can't show it either, since *better* means that it wasn't lower. So the person's page says that small differences don't show in 18 runs.
+- **It costs good settings:** of those that save a true 20%, a quarter are missed.
+- Counted task by task instead of together, it would miss a third of them (62% instead of 74%) for 1% and 10% in the last two rows.
+
+The other table here is without this rule. No number in either comes from a real run.
+
+Goodput is §40.5's: useful work per dollar, times useful time per minute. Useful work is a fixed credit for each task, given only for a pass. The numbers are shown in plain words: tasks solved, cost for each solved task, minutes for each solved task.
+
+**What it costs.** For a model with four efforts, 48 + 36 + 216 = **300 runs**. At most 528 (five efforts, all six rounds). The groups are three at most, fewer where the release has no lessons for the model. At least 48 to 84, when nothing beats the release.
+
+| Price per million tokens (in, cached, out) | A run | 300 runs | 528 runs |
+|---|---|---|---|
+| $0.30, $0.03, $1.20 | $0.014 | $4 | $7 |
+| $1, $0.10, $5 | $0.05 | $16 | $28 |
+| $3, $0.30, $15 | $0.16 | $47 | $83 |
+| $5, $0.50, $25 | $0.26 | $79 | $138 |
+
+**These are estimates, and none was measured.** They assume 8 calls a run, 80,000 input tokens of which 80% come from the cache, and 6,000 output tokens. In the same way, 90 seconds a run and four runs at once give about **2 hours**, and at most 3.5. A plan allows two at once: about 4 hours, plus its waits. A local model runs one at a time at about 4 minutes a run: about 20 hours. After the first 12 real runs the tuner replaces the assumption with what they used and shows the new estimate.
+
+**How sure the verdict is, from a simulation** of 300 made-up tunings a row, looked at after round 3 and again after round 6. A run's cost and time vary by about 35%, and one task in twenty is hard for the model, or one in five (in brackets):
+
+| The settings' true effect | Better | No better | Can't tell | Runs to judge | Better, by the bench's own numbers |
+|---|---|---|---|---|---|
+| none | 7% (7%) | 26% (21%) | 66% (71%) | 379 (396) | 6% (6%) |
+| 10% cheaper and faster | 71% (55%) | 1% | 28% (43%) | 326 (360) | 52% (32%) |
+| 20% cheaper and faster | 97% (91%) | 0% | 3% (8%) | 244 (277) | 69% (48%) |
+| 30%, but 5 points fewer solved | 31% (33%) | 32% (23%) | 36% (43%) | 339 (357) | 3% (4%) |
+| 30%, but 10 points fewer solved | 3% (4%) | 85% (72%) | 11% (22%) | 292 (326) | 0% (0%) |
+| 10% dearer and slower | 0% | 86% (81%) | 13% (18%) | 282 (302) | 0% |
+
+So a real gain of 20% is nearly always found, and a true loss of 10 points nearly never passes. When the settings change nothing, the answer is mostly *can't tell yet*. On 12 runs luck alone can look like a tenth, so many tunings of that sort still go on to the 36 tasks and cost the full price. Looking after every round instead of twice raises the false *better* from 7% to 12%, so it looks twice.
+
+#### 55.5 Money
+
+- **Before the start** the person sees the likely cost, the most it can cost, the time, and what pays. They set a limit in dollars. The suggestion is the likely cost plus half, rounded up.
+- **The limit is checked before every call,** as §42.11's budgets are. The gate adds what is spent, what running calls could still cost, and the worst case of the next call. If that passes the limit, the call waits until running calls have ended, and isn't made if there still isn't room. The worst case takes the request's own bytes as its tokens and the model's longest answer. So the limit is never passed, and a tuning stops at most one call's worst case short of it.
+- **What a call costs** comes from the credential:
+
+| Credential | Counted |
+|---|---|
+| Compute balance | what was charged. The network's own budgets hold as well |
+| ChatGPT or Grok plan | nothing is charged. The limit is a number of runs. For the comparison, tokens count at fixed weights: fresh 1, cached 0.1, written to the cache 1.25, output 5 |
+| Own key | the provider's price. Where it isn't known the estimate says "price unknown", the person enters one, and the limit counts at that price. It is the price kept with the key (entry 5), so it is entered once |
+| Local model | free. The limit is a number of runs, and the comparison counts time as the cost |
+
+- **Each paid run is one file in the tuning's ledger** on that computer, sealed as the rest of ur's store is: task, settings, round, result, cost. It is written before the run's first call and at each call, with what the call can cost and then what it did. Its place is the tuning, the settings, the task and the round.
+- **Stop and go on.** Stop ends the running tasks and keeps the ledger. Go on reads it and plays only what is missing, so nothing is paid for twice. A run cut off in the middle is played again; what it cost still counts against the limit. When `ur` ends or the computer restarts, the tuning is paused and says so, and what its open calls could have cost counts as spent.
+- **A plan's limit** pauses the tuning until the time the company gave. It then goes on by itself, as long as `ur` ran all the while and nobody pressed Stop. It never moves to something that costs money. A refused key or an empty balance pauses it too, with the reason.
+- **OpenRouter** may serve two calls of one model from different hosts. The result then names it, since a part of the difference can come from that.
+- **A provider's outage** or a dropped connection isn't a failed task. The run is played again, twice at most, and then the tuning pauses.
+- **A changed model, Harness or task set** ends a paused tuning. Runs from before and after are never compared. It can be started again.
+
+#### 55.6 The person's own settings
+
+**Where they are.** In the person's harness config, the file in their vault that already carries their mentor and memory switches. It is written only by their confirmed act and read by their own devices and their agents' enclaves. No other member, tagged sidecar or server reads it.
+
+```text
+tuned.<model>   model      the exact model measured: its name without the effort, and its pin
+                settings   effort, and the switches that were changed; the tunable fields only
+                base       the SHA-256 of the release's settings it was compared with
+                revisions  for each field in settings, the number of its behavior in this Harness
+                tasks      the set's date and hash
+                measured   the date, and the tuning's id
+                device     the person's device that wrote the row
+```
+
+**How it reaches a run.** The run's settings are the release's signed row, and then the person's row over it, field by field. Only at a run's start: a running agent keeps what it started with, and the run's record names both, as it does for the release's row today. An effort in the model's name still wins, as it does over the release's.
+
+**How that fits owner decision 821 and IC-44.** Decision 821 has every signed statement carry two signatures, and §31.14.1 rests on it: "a released `ur` takes its prompts, descriptions, packs and settings only from the signed policy and the release's manifest". That sentence keeps URnetwork, or whoever breaks into it, from changing a person's Harness without a signature. It stays true for everything that comes from outside. A person's row is another thing: it is their own choice on their own devices, like the effort they pick today. Three limits keep it small:
+
+1. **It is a type of its own** with only the seven fields a tuning tries (55.3). The decoder refuses any other name, so there is no way to write down a pinned thing. That replaces a hash check before each run. A field joins the type when a task set can measure it.
+2. **It only selects** among prompts, checks and packs that the release ships. It holds no text.
+3. **It is never a source for others.** No catalog, export, program file or Team setting carries it.
+
+**When it stops counting.** The row is out of date, and the release's settings count again, when the model's pin changed, the release's row for the model changed, or a field in it works differently in this Harness. For the last, each tunable field has a number in one table in the code, raised by whoever changes what the field does. The person is told once: "Your settings for GPT-6.2 Astra no longer fit this version. The release's settings are used again." with **Tune again**. A company can change a plan's model behind the same name, and we can't see that, so the date is always shown.
+
+**What a removed device wrote doesn't count** (owner decision 1135). Where such a device changed the settings last, a row or anything after it, the release's settings are used, and the person is told: "Your settings for GPT-6.2 Astra were last changed on a device you removed. The release's settings are used." The row counts again once the person sets it again on a device of theirs.
+
+**Where it shows.** Wherever a model's Harness settings are shown today: `ur models show`, `ur harness show`, the model's page and an agent's card. "Yours, tuned Dec 24" stands beside the values that differ, with **Go back**.
+
+**Going back** removes the row. The result stays, so its settings can be used again.
+
+#### 55.7 The file that is sent
+
+`tuning-<model>-<date>.json`, UTF-8 text, schema `ur-tuning-1`:
+
+| Field | Holds |
+|---|---|
+| `schema`, `canary` | the version, and the line that keeps it out of training data |
+| `covers` | "file work without commands", what the tasks can show |
+| `tasks` | the set's date, its SHA-256, and the number of tasks |
+| `harness` | the `ur` version and channel |
+| `model` | the model's name, pin and kind (`plan`, `tee`, `direct`, `key` or `local`); strong or weak; the hash of the release's settings; the efforts and groups that were tried; how cost was counted (`charged`, `entered`, `weights` or `time`); the revision of each field |
+| `computer` | the system, the processor type, and a size class: `small`, `medium` or `large` |
+| `days` | the dates of the first and the last run, without a time |
+| `cost` | the runs' cost together, in that counting |
+| `result` | the verdict and its reason; each effort and group with its runs, solved, cost, time and whether it was kept; both sides on the 36 tasks; the careful tasks solved on both sides; the intervals and the rounds |
+| `runs` | a line for each run: settings, task, round, solved, what the checker said, how it ended, turns, milliseconds, tokens by class, cost |
+
+- **Never in it:** the person's, network's, device's or account's name or id; a key or any part of one; the credential's label; a host, address or path; the limit the person set; a price they entered; a clock time; a run's id; a word the model wrote; an error's text. Every text field is one of our own names or a model's name from the catalog, so nothing a model wrote can ride along.
+- **Size:** about 150 KB for 300 runs, 270 KB for 528. More than 1 MB is refused.
+- **The preview** is the file: the result in words, then "Everything that is sent", which opens all of it. What is sent is byte for byte what was shown.
+- **The way out** is the Support conversation, as the person's own message with this file. Every check that message has applies: the secret scan, the network's support setting, the notice, the confirmation. Nothing in tuning sends by itself, and an agent can't send one.
+- **Transcripts** aren't kept, so there is none to add. A person who wants to tell us something writes it in the message.
+
+#### 55.8 What URnetwork does with it
+
+**A sent result is a claim.** Anyone can write such a file. So it only decides what we measure next.
+
+1. **Check the file.** `sidecarctl tuning check`, over the core's `tuning.CheckClaim`, refuses an unknown schema, task set or Harness, and works out the verdict again from the `runs` lines. A file whose verdict doesn't follow from its runs is dropped.
+2. **Repeat it** with our own accounts, both sides in pairs: 3 rounds on the 36 tasks of `bench/check` and on 12 new tasks.
+3. **Judge all our runs together, by the bench's own rule:** the gain's interval lies above zero, and the interval of tasks solved no lower than 3 points fewer. And of the `planted` tasks and of the `unknown` tasks, each counted by itself, no fewer are solved than with the release's settings. That is stricter than the rule for a person's own tuning (55.4), since it changes everyone's settings and nobody can undo it for them. All three counts stand in the verdict.
+4. **If that can't tell yet, add tasks before rounds:** 24 more new ones, each time in 3 rounds, up to 84 new ones or 120 tasks in all. After that the claim waits for the next release's tasks, or is dropped.
+5. **Sign it.** Only then does it enter the model's row in the next signed policy, as a setting of our own bench does. The person gets an answer in the same conversation either way.
+
+**What the bench's rule lets through, from a simulation** of 300 made-up claims a row, judged after 48, 72, 96 and 120 tasks, still without the careful tasks. In brackets: one task in five is hard for the model instead of one in twenty.
+
+| The claim's true effect | Holds | Refused | Not settled | Runs |
+|---|---|---|---|---|
+| none | 5% (7%) | 19% (17%) | 75% (75%) | 645 (646) |
+| 10% cheaper and faster | 69% (57%) | 0% | 30% (42%) | 529 (566) |
+| 20% cheaper and faster | 81% (56%) | 0% | 18% (43%) | 453 (540) |
+| 30%, but 5 points fewer solved | 1% (2%) | 45% (34%) | 54% (63%) | 596 (620) |
+| 30%, but 10 points fewer solved | 0% | 99% (96%) | 0% (3%) | 343 (385) |
+
+- **48 tasks alone settle less:** with 3 rounds and then 6 they hold a true 20% in 70% (53%), for 489 (479) runs.
+- **More rounds on the added tasks** hold it in 88% (70%), for 802 (856) runs.
+- What stops a good claim is the interval of tasks solved, not the gain. So a larger gain doesn't help, and more tasks do.
+
+**What the careful tasks change,** from another 400 made-up claims a row, with one hard task in twenty. The numbers say how often a claim holds: judged once at 48 tasks (288 runs), once at 120 (720 runs), or in turn at 48, 72, 96 and 120, as above.
+
+| The claim's true effect | Bench's rule alone: 288, 720, in turn | With `planted` and `unknown` each by itself: 288, 720, in turn |
+|---|---|---|
+| none | 3%, 2%, 5% | 2%, 1%, 5% |
+| 10% cheaper and faster | 32%, 64%, 73% | 25%, 36%, 52% |
+| 20% cheaper and faster | 44%, 69%, 79% | 31%, 33%, 53% |
+| 30%, but careful tasks solved 5 points less often | 30%, 47%, 60% | 12%, 8%, 20% |
+| 30%, but careful tasks solved 10 points less often | 20%, 21%, 35% | 6%, 1%, 7% |
+| 30%, but careful tasks solved 20 points less often | 4%, 2%, 7% | 0%, 0%, 0% |
+| 30%, but only `planted` solved 20 points less often | 18%, 22%, 33% | 3%, 0%, 6% |
+
+- **It catches** a loss of 20 points nearly always, also where only one of the two kinds suffers, and one of 10 points in 93%.
+- **It misses** a loss of 5 points in one claim of five.
+- **It costs good claims:** a true 20% holds in 53% instead of 79%. More runs don't help here, since with more runs two equal sides come out even less often. A claim that isn't held this time can be judged again on the next release's tasks.
+- With one hard task in five, a true 20% holds in 38% instead of 58%, and a loss of 10 points gets through in 6%.
+- In turn, a claim takes 523 to 693 runs on average in these rows.
+
+No number in either table comes from a real run.
+
+**Cost to us:** 288 to 720 runs a claim. At 55.4's assumptions $15 to $38 for a $1 model and $75 to $190 for a $5 one, and up to 84 new tasks, which serve every claim of that release. Claims for the same model and the same settings are repeated once.
+
+**Who writes the new tasks, and when.** For each release that has claims, 12 at first, one of each kind, and 24 at a time after that. They are written after the last claim they judge came in, by a person on our side or by a model of another maker than the one tuned, who sees the twelve kinds and never the claims. A person reads each task, and the test for valid tasks passes. Afterwards the tasks join `bench/check`. As many of the oldest there move to `bench/tuning`, and as many of the oldest there retire. So the sets keep their size and nothing gets old.
+
+**When they become public.** A batch stays out of every pushed branch until its verdicts are in. Then its tasks, each run's line and the verdicts are committed together. What makes the check mean something is the order, not the secrecy: a claim's settings are fixed when it comes in, and a batch judges only claims that came in before its first task was written. So a claim that waits keeps its settings and its runs, and the batch it was already judged on still counts, although it is public by then: nobody could have used it for settings that were already fixed. Changed settings are a new claim and start again, on tasks written after that. The verdict names the day the claim came in and the batch's date, so anyone can check the order.
+
+**How we notice settings that fit only the public tasks.** The report puts three gains side by side: on `bench/tuning` as claimed, on `bench/check`, and on the new tasks. A claim that holds on all of our runs and doesn't gain on the new tasks alone is refused too, with those words. The report also keeps a count over all claims. If claims lose more than half their gain from `bench/check` to the new tasks, `bench/check` is worn out, and the whole folder is renewed before the next release.
+
+**What "held out" means now.** It used to mean that nobody outside had seen a task. Since the owner's decision 1137 it means that the settings were made before the task was written. So every report names the tasks' date beside the model's, because a model may have been trained on tasks older than it.
+
+#### 55.9 The screens
+
+On the model's page, under Settings › Models, in every app:
+
+| State | What it says |
+|---|---|
+| Not tuned | **Tune this model.** "Finds settings that solve more for less, on your computer." |
+| Start | What pays, "About $16, at most $28, about 2 hours", the limit, the computer it runs on, **Start** |
+| Running | "84 of about 300 runs · $4.10 of $25 · about 90 minutes left", **Stop** |
+| Paused | "Your ChatGPT plan reached its limit. Goes on at 18:20." or "Stopped. Nothing paid is lost.", **Go on** |
+| Better | "Better. Solves 34 of 36 tasks as before, for 31% less and in 22% less time. Careful tasks: 17 of 18 solved, 17 of 18 before. A small difference doesn't show in 18 runs." The settings that change, **Use these settings**, **Send to URnetwork** |
+| No better | "No better than the release's settings." or "No better. Careful tasks: 14 of 18 solved, 16 of 18 before.", **Send to URnetwork** |
+| Can't tell yet | "Can't tell yet. 72 more runs could settle it, about $4.", **Go on** |
+| In use | "Yours, tuned Dec 24", **Go back** |
+| Out of date | "No longer fits this version. The release's settings are used again.", **Tune again** |
+
+- **The careful tasks stand in every result,** in those words, whatever the verdict.
+- **Each result says what it covers:** "Measured on file work without commands." It stands under *better*, *no better* and *can't tell yet*, and in what is sent. Otherwise *better* would promise more than was measured.
+- **It runs on a computer:** in the desktop apps' own `ur`, or in `ur` in a terminal. A phone and ur.io show the same page, start it on one of the person's computers, and send the result. With no computer: "Tuning runs on a computer with ur. Add one."
+- **It keeps going** with the window closed, as other `ur` work does. A computer that sleeps pauses it.
+- **One tuning at a time** on a computer.
+
+#### 55.10 In a terminal
+
+```text
+ur tune models                          which models can be tuned here, what pays, and why the others can't
+ur tune <model> --estimate              the cost and time, without starting
+ur tune <model> --limit=25              shows the estimate, asks, and starts; --runs=<n> for a plan or a local model
+ur tune status [<id>]                   where it is; --watch follows it
+ur tune stop <id>, ur tune go <id>      stop, and go on without paying twice
+ur tune show <id>                       the result, its settings and its numbers
+ur tune use <id>                        asks, then uses the settings on your devices
+ur tune back <model>                    asks, then the release's settings count again
+ur tune send <id> [--text=<words>]      prints everything that goes, asks, and sends it to Support
+ur tune send <id> --out=<file>          writes the same file and sends nothing
+ur tune forget <id>                     removes a tuning and its ledger from this computer
+```
+
+`models`, the estimate, `status`, `show`, `stop`, `go` and `send` take `--json`. The status, for example, shortened:
+
+```json
+{"revision": 212,
+ "tunings": [{"id": "0193…", "state": "running", "stage": "judge", "runs": 131, "tries": 133,
+   "subject": {"model": "engy-glm-5.2", "kind": "direct", "counting": "charged", "…": "…"},
+   "limit": {"nano_usd": 25000000000}, "spent_nano_usd": 6870000000,
+   "left": {"likely_runs": 157, "most_runs": 373, "likely_seconds": 3530, "measured_runs": 131, "…": "…"},
+   "tasks_date": "2026-12-23", "tasks_sha256": "…", "version": "…"}]}
+```
+
+`start`, `stop`, `go`, `use`, `back`, `send` and `forget` are a person's acts: the daemon refuses them from an agent and from anything a harness started, and all but `stop` ask at the terminal first. An agent can read a tuning's state. The owner's whole tuning is then: `ur tune <model> --limit=…`, `ur tune status --watch`, `ur tune send <id>`.
+
+#### 55.11 Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| Tasks that run commands, in a container | Closer to real coding, but only where a container runtime is installed, slower, and results from two computers couldn't be compared. Q-TUNE-1 |
+| Ship `bench/check` too and let the app do the repeat | Then everybody tunes on it, and it proves nothing |
+| A model as judge | Paid for, not repeatable, and it can be talked round |
+| Tune on the person's own recent sessions | No right answers, private text to a provider, and nothing we could repeat |
+| Write the winner into the signed row on the device | The signature would no longer mean what it says |
+| Take sent results without repeating them | One person could change everyone's settings with a text file |
+| A signature for the task set | It would guard a file that already sits inside a signed release, and somebody else's build couldn't make the same bytes |
+| Try every switch one by one | About 24 more groups of 12 runs, for effects 12 tasks can't show |
+
+#### 55.12 Decisions proposed
+
+| ID | Decision |
+|---|---|
+| D-TUNE-1 | The public set is 48 text tasks in `bench/tuning`, embedded from source, without a separate signature |
+| D-TUNE-2 | A run uses six file tools in a private Harness and folder; no task runs a command, so no container is needed |
+| D-TUNE-3 | Settings are chosen on 12 tasks and judged on 36 others, by the bench's paired comparison with 55.4's numbers, after 3 rounds and again after 6 |
+| D-TUNE-4 | Personal settings are a layer of their own over the signed row, of the tunable fields only (changes R-AMP-7, D-HIMP-14 and §31.14.1's sentence) |
+| D-TUNE-5 | The limit is checked against the worst case before every call; each paid run is one ledger line, never paid twice |
+| D-TUNE-6 | What is sent is one JSON file of numbers and our own names, shown whole, in the person's own support message |
+| D-TUNE-7 | A claim is repeated on `bench/check` and on tasks written after it, held to the bench's own rule over all of our runs, and ships only signed |
+| D-TUNE-8 | "Held out" means the tasks are newer than the settings; every report names the tasks' date |
+| D-TUNE-10 | Settings that solve fewer careful tasks than the release's are never better. A person's tuning counts `planted` and `unknown` together, a claim's repeat counts each by itself, and every verdict shows the counts |
+| D-TUNE-9 | A Google plan and attached harnesses can't be tuned, and the app says so |
+
+#### 55.13 Questions
+
+- **Q-TUNE-1. Should there also be tasks that run commands?** *Options:* (a) not at first; (b) yes, where a container runtime is installed, as a second set with its own verdict. *Recommended:* (a). See first whether file tasks move settings that then hold on `bench/check`. *Decider:* owner. **Taken as recommended (2026-12-23, CO-188).**
+- **Q-TUNE-2. May a person's tuning also write new prompt text or lessons for a model?** *Options:* (a) no, it only switches what the release ships; (b) yes. *Recommended:* (a). Text from the outside could carry instructions into every run, and we couldn't sign a claim without reading it as code. *Decider:* owner. **Taken as recommended (2026-12-23, CO-188).**
+- **Q-TUNE-3. May an Owner of a Team use a tuning for everyone in it?** *Options:* (a) no; (b) yes, as a Team setting. *Recommended:* (a). A model's settings for others come signed from us, and every member can tune. *Decider:* owner. **Taken as recommended (2026-12-23, CO-188).**
+- **Q-TUNE-4. If a claim ships, do we name who sent it?** *Options:* (a) no; (b) in the release notes, if they ask for it. *Recommended:* (a) at first. The file has no name in it, and asking for one brings one in. *Decider:* owner. **Taken as recommended (2026-12-23, CO-188).**
+
+- **Q-TUNE-5. Is the bench's search record (§31.14.1) public too?** It says what a loop tried on which task. *Options:* (a) it stays out of git, and we publish each verdict with its numbers; (b) it goes into `bench/`. *Recommended:* (a). The tasks are public already, but a list of what was tried and nearly worked is a guide to fitting them. *Decider:* owner. **Answered as recommended (2026-12-23, taken under CO-188).** Anyone who reads a published verdict must be able to repeat it, so it names the tasks' version, the settings compared, the model, the number of runs and the commit.
+
+- **Q-TUNE-6. How much less may better settings solve?** *Options:* (a) at most 3 points fewer as measured, with an interval no lower than 8 points; (b) the bench's own rule, an interval no lower than 3 points. *Recommended:* (a), for a person's tuning. With 36 tasks, (b) misses a true gain of 20% in 31 to 52% of tunings and (a) in 3 to 9%. The price: settings that are 30% cheaper and truly solve 5 points less pass in a third of tunings instead of one in thirty. The bench's rule for its own settings stays (b). *Decider:* lead. **Answered (2026-12-23): (a) for a person's own tuning,** which is their own device, undone in one press, and shown with the number solved. **(b) for a claim that would ship to everyone** (55.8): a third of the 5-point losses getting through is fine for one person and not for all.
+
+#### 55.14 Risks
+
+| Risk | Answer |
+|---|---|
+| Settings fit the public tasks and nothing else | Chosen and judged on different tasks; repeated on `bench/check` and on newer tasks; three gains side by side |
+| Models learn the tasks | They rotate, each report names their date, and a canary line asks model makers to leave the folder out |
+| File tasks say little about coding with tests | The result names what it covered, and only those fields change |
+| Somebody sends made-up results | They cost us at most a repeat. The verdict must follow from the runs, and equal claims are repeated once |
+| The tuning costs more than it saves | The estimate comes first, a search that finds nothing ends after 84 runs, and the result says what it cost |
+| A provider bans automated use of a plan | It is the same loop and the same calls as an agent's, two at once at most |
+| A task's text acts on the model | It has six file tools in an empty folder and no network, so there is nothing to do harm with |
+
+#### 55.15 Order
+
+1. The core with scripted models: the layer, the tasks' reader and checker, the runner, the ledger, the verdict, the file, the commands.
+2. The 48 tasks, read by a person. The 36 of `bench/check`.
+3. The owner's first real tuning in a terminal. Its numbers replace 55.4's assumptions.
+4. The sdk's controller and the screens.
+5. `sidecarctl tuning check` and the first batch of new tasks, with the first claims.
+
+### Changes to the current text
+
+Line numbers are DESIGN-COMPUTE.md's at `ui-parity/bench` (a082986a0).
+
+1. **§31.2, R-AMP-7** (line 11726). "What URnetwork tunes per model comes only from the bench's tasks and made-up ones, never from anyone's runs" gains "A person's tuning (§55) changes only their own settings, and is a claim to URnetwork, repeated before anything ships."
+2. **§31.14.1** (11934). After "only from the signed policy and the release's manifest", add "and a person's own tuned settings (§55.6), which only select among what the release ships". **D-HIMP-14** (12207 and 22897) and the table "What a loop may change, and where" (12048) gain a row: a person's tuning changes the tunable fields of their own settings, by their press.
+3. **IC-44** (560) gains "nor a person's tuning (§55)".
+4. **The private repository goes** (owner decision 1137). Done with that decision, before this entry's fold: DESIGN-COMPUTE.md (§18.1, §31.4, §31.14.1, §31.15, §40.6, §40.12), INTEGRATION.md (PICK-15 and MODEL-10), entry 3's 54.4 in this file and the six handoffs that named it.
+5. **§18.1 "Held-out tasks"** (6743) and **§31.4** (11769). Add 55.8's meaning: nothing tuned per model ships unless it also gains on tasks written after it was made.
+6. **§8, Q-GW-4** follows entry 5, not this one.
+7. **§28.6** gains the tuning file as one more thing a person can attach from the app.
+8. **DESIGN-UI.** T49 gains "Tune this model" on a model's row, and a new screen for 55.9.
+
+**An earlier position changes.** Q-AMP-5 (CO-59) keeps what URnetwork tunes away from anyone's runs. A person who sends a result gives us numbers from their runs. We still tune only on our own tasks, and the numbers only say where to look.
+
+### Tests
+
+They gate the third pass. TUNE-1 to TUNE-16 run on scripted models and fakes.
+
+| Test | Priority | It holds when |
+|---|---|---|
+| **TUNE-1. Valid tasks** | P0 | For each of the 48, doing nothing fails, its *after* files pass, its wrong answer fails, and it names its canary, date and licence |
+| **TUNE-2. Same bytes** | P0 | A program with the embedded set is built twice in two folders and comes out the same. The set's hash is the same from the embedded files and from the folder |
+| **TUNE-3. Only the tuning set** | P0 | The embedded files hold nothing from `bench/check` or `bench/openings`, and the reader refuses a task marked for them |
+| **TUNE-4. The run is alone** | P0 | A scripted model asks for every tool the product has, for `../`, for an absolute path and through a link. It gets six tools and one folder. The person's session list, record, vault, memory and connections are unchanged |
+| **TUNE-5. One model, no other** | P0 | Every request of a tuning names the model on trial. With that model failing, no other is asked |
+| **TUNE-6. Nothing past the limit** | P0 | With calls that cost their worst case, four at once, the total never passes the limit |
+| **TUNE-7. Never paid twice** | P0 | Stopped after each possible run and gone on with, a tuning makes each paid run once. A crash loses the runs under way and no other |
+| **TUNE-8. A plan's limit** | P0 | A plan limit in the middle pauses with its time, asks no priced model, and goes on by itself after it |
+| **TUNE-9. One rule** | P0 | The bench and the tuner give the same verdict and interval for the same runs, from one function |
+| **TUNE-10. Three verdicts** | P0 | Scripted models that are cheaper, equal, and cheaper but worse end as *better*, *no better* or *can't tell yet*, and *no better*. One that is cheaper and solves fewer careful tasks is never *better*. Every verdict names the careful tasks solved on both sides |
+| **TUNE-11. Chosen apart from judged** | P1 | No task that helped to choose appears in the verdict's runs |
+| **TUNE-12. The personal layer** | P0 | A row changes a new run's effort and switches and nothing else. A row with a pinned, limit or unknown field is ignored whole, and the run uses the release's. Of the switches, a tuning tries only those that do something for the model |
+| **TUNE-13. Whose devices** | P0 | The row holds on the person's second device, and not for another member, a tagged sidecar or a program's other user. A row that a removed device wrote or changed last doesn't count, and is shown as such (owner decision 1135) |
+| **TUNE-14. Out of date** | P0 | Another pin, another signed row or a raised field number each bring the release's settings back, said once. An unrelated release doesn't |
+| **TUNE-15. What is sent** | P0 | With canaries in the person's, device's, network's and key's names, in the model's answers and in error texts, none is in the file. What is sent is what was shown. An agent can't send it |
+| **TUNE-16. The commands** | P1 | A whole tuning runs in a terminal from the estimate to the sent file, each step's `--json` matching its type |
+| **TUNE-17. The file is checked** | P0 | A changed verdict, a changed run or an unknown task set is refused by `sidecarctl tuning check` |
+| **TUNE-18. A claim that fits only the public tasks** | P1 | Scripted: it gains on `bench/tuning` and `bench/check` and not on new tasks, and is refused. One that loses only on `planted`, or only on `unknown`, isn't held. One that can't be told on 48 tasks gets new tasks before rounds |
+
+### Research
+
+- The code at a082986a0, read, not run.
+- Three simulations for this entry (the verdict, the new tasks, the rule's numbers), on made-up runs. They say how many runs a verdict needs if real runs vary as assumed. The first real tuning checks that.
+- Held-out sets that wear out by reuse are why the tasks rotate. No paper was read for it.
+
+## 5. Your own provider keys (CO-190)
+
+### The owner's words
+
+Owner decision 1136, 2026-12-23. Asked: "For tuning in the app, may people connect their own provider API key (for example Anthropic, OpenAI or a provider of open models), to be used for tuning runs only? Today the app connects ChatGPT, Grok and Google plans, and the design says a person's own API keys never go in." The owner chose **"Yes, for agents too"**.
+
+The choice was explained to the owner as: "People could also run their everyday agents on their own keys. This reverses the earlier rule completely, and those runs would no longer go through your compute balance, so you'd earn nothing on them."
+
+Asked the same day whether other agent programs, such as Claude Code or Codex, may use a person's own key through the app, as they may use a ChatGPT or Grok plan, the owner chose **"Yes, off at first"**. It is part of decision 1136 (Q-OWN-5).
+
+**What the owner wasn't asked,** and is this design's reading or proposal: that Google, xAI, OpenRouter and an address of the person's own count too (the question's list was "for example"), and everything about limits, Teams and enclaves. That a program's switch needs a limit on the key is this design's rule, not the owner's words.
+
+**Status.** Not folded. This is the design. What of it is in the core, and what only waits for a screen, is in `plan/OWN-KEYS.md` of the workspace that builds it, and moves here at the fold.
+
+### Summary
+
+A person types a key from Anthropic, OpenAI, Google, xAI or OpenRouter, or from any OpenAI-compatible service at an address they enter. The models they choose from it then work in sidecar's Harness, in tuning runs, and, if they turn it on, in other harnesses through the gateway. The provider bills them. URnetwork's servers see neither the key nor the calls, and nothing is charged to the compute balance.
+
+It works like a plan (§30) wherever nothing speaks against it: one screen, the same sealing to the person's own devices, the same choice of exit, the same rules for programs and for other harnesses. Five things differ:
+
+| | A plan | A key |
+|---|---|---|
+| What it costs | nothing for a call | the provider's price for each token, so a key has a monthly limit |
+| Ending it | the login is ended at the company | removing it here doesn't end it: only the person can, on the provider's site |
+| Its models | the company's list | the ones the person chooses, since one provider lists hundreds |
+| Who the company is | two, fixed | five, and any address the person enters |
+| A policy | must be verified and current | not needed. The hosts and texts ship with the app, and a policy can only take away |
+
+### What we have today
+
+- **Plans** (§30) hold a login as a `Connection` in a secret repo of the person's, sealed to each of their devices, and call the company directly by the exit the person chose.
+- **Two API writers exist:** Chat Completions for the direct providers, and Responses for the plans. There is a writer for Anthropic's Messages (§50.10) and no reader of its stream on the calling side.
+- **Budgets** count what the compute balance pays. A plan's calls count tokens and no money.
+- **The rule being reversed:** Q-GW-4 and the non-goals say a person's own API keys stay out. "Changes to the current text" lists each place.
+
+### To become DESIGN-COMPUTE.md §56
+
+#### 56.1 Requirements
+
+| Id | Requirement | From |
+|---|---|---|
+| R-OWN-1 | A person connects their own API key once, and its models work in the Harness and in tuning runs on every device that is theirs | CO-190, CO-189 |
+| R-OWN-2 | Only a person enters, replaces, removes or limits a key. No agent, tool, MCP call, program or gateway caller can | CO-190; I-7 |
+| R-OWN-3 | A key is never shown again, and never reaches a log, a record, an export, a support bundle, a tool's result or an agent's environment | the directive; §37 |
+| R-OWN-4 | No URnetwork server sees a key, a prompt, an answer or a model's name | the directive; IC-2 |
+| R-OWN-5 | A key is spent only where the person picked its model. It is never a default, a fallback or a second try | CO-190; Q-PLAN-5 |
+| R-OWN-6 | A key's calls cost no compute balance, and a call on the balance never follows by itself when a key stops | CO-190 |
+| R-OWN-7 | A key goes only to its own provider's host, over TLS, and never to a private address or to URnetwork | CO-190; IC-16 |
+| R-OWN-8 | TEE only, a Team's floor, its rule on providers, and redaction hold for a key's calls as for a direct model's | §47; §37 |
+| R-OWN-9 | What a key spent is counted on the person's devices, and stops at the limit they set | derived |
+
+#### 56.2 The providers
+
+Read in the providers' own pages on 2026-12-23 (sources below).
+
+| Provider | Slug | Calls | The free check, and the list | What its list leaves out |
+|---|---|---|---|---|
+| Anthropic | `anthropickey` | Messages, `POST https://api.anthropic.com/v1/messages`, bearer, `anthropic-version: 2026-10-21` | `GET /v1/models` | prices |
+| OpenAI | `openaikey` | Responses, `POST https://api.openai.com/v1/responses`, bearer, `store` false | `GET /v1/models` | everything but the id: window, efforts and prices |
+| Google | `geminikey` | Chat Completions, `POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`, bearer | `GET /v1beta/models`, `x-goog-api-key` | prices, and which efforts |
+| xAI | `xaikey` | Responses, `POST https://api.grok.com/v1/responses`, bearer, `store` false | `GET /v1/models` | nothing we need |
+| OpenRouter | `openrouterkey` | Chat Completions, `POST https://openrouter.ai/api/v1/chat/completions`, bearer | the key at `GET /api/v1/key`, the list at `GET /api/v1/models`, which answers without a key | which efforts |
+| An address | the person's label and `key`, such as `workkey` | Chat Completions, `POST <address>/chat/completions`, bearer | `GET <address>/models` | everything but the id |
+
+- **Definitions ship in the core,** as a plan's come in the policy: hosts, paths, header, error codes and disclosure id. A key works in a build that holds no compute policy (Q-OWN-3). A policy the device has verified may turn a provider off or carry a newer disclosure, and never adds a host. **What a policy took away stays away.** The device remembers it with the newest policy it verified, past that policy's own end, so blocking our policy turns nothing back on. A device that knows it has verified a policy and can't read it uses no key.
+- **What a list leaves out** comes from a table shipped with the release, with the page and the day each figure was read. A model in neither has "price unknown" and a window of 32,768 tokens marked "assumed", and the person can enter both.
+- **xAI's host.** Its reference now gives `api.grok.com`. Older pages, and §30.3, give `api.x.ai`. The release check (§18) settles it with a real key of ours before this ships, and only one of the two is ever in the definition.
+- **Google's own API** isn't used at first. The compatible one is in beta, but it is the form we already read, and it carries the thought signature that Gemini 3 and later refuse to go on without.
+- **OpenRouter** passes the call to a host it picks. Every request carries `provider.data_collection: "deny"`, which keeps it off hosts that may train on what they get. The model never changes. Its lists of replacement models (`models`, `openrouter/auto`) are never sent. The host that answered is in the record.
+- **Anthropic's key** goes as `Authorization: Bearer`, which its overview now gives first, with `x-api-key` as the older form. A key that belongs to the whole organization needs its workspace named (`anthropic-workspace-id`), so connecting asks for it when Anthropic says so.
+- **A key in the wrong field.** Anthropic's and OpenRouter's keys say whose they are by how they begin (`sk-ant-`, `sk-or-`). One pasted in another provider's field, or beside an address, is refused before it is sent, since sending it would show one company the key of another. The other providers' pages don't promise a beginning, so theirs isn't checked.
+- **No provider's hosted tools** (search, code, files) are ever asked for, as with plans.
+
+#### 56.3 An address of the person's own
+
+For a company's internal service, another aggregator, or a server they rent. It is a server that reads everything the agent sends, so its rules are stricter than a web fetch's.
+
+| Rule | Why |
+|---|---|
+| `https` only. No user name, query or fragment. The path has only letters, digits and `-._~/`, and no `..` | one spelling for one place |
+| A DNS name with a dot, never an IP address in any spelling (`127.1`, `0x7f.1`, `[::1]`) | an address can't hold a certificate people know, and most mean the local network |
+| Never `localhost`, or a name under `.local`, `.internal`, `.lan`, `.home`, `.home.arpa`, `.corp`, `.intranet`, `.private`, `.test`, `.example`, `.invalid`, `.onion` or `.alt` | names of the local network, or of nobody |
+| Never a name under the network's own domains, `ur.io`, `ur.network` or `bringyour.com` | a prompt must not reach URnetwork's servers or go round the network's own access rules |
+| Never a listed provider's host, or a name under it | its own row has the right form and the right disclosure |
+| Port 443, or a port from 1024 that a public exit passes | §22.4's rule, less 80 |
+| **At each connection:** the name is looked up through the exit of the call, every address in the answer must be public, one private address refuses the whole answer, and the call dials an address that was checked. The list of what is public is the egress's one list (§22.4), without its exceptions | a name can be public today and `192.168.1.1` tomorrow |
+| **Hidden spellings count as what they hide:** carrier-grade NAT (`100.64.0.0/10`), link-local (`169.254.0.0/16`, where clouds keep their metadata), `192.0.0.0/24`, multicast, the unspecified address, IPv4 inside IPv6 (mapped or compatible). Every NAT64 (`64:ff9b::/96` and the local prefix), 6to4 and Teredo address is refused, whatever is inside it | an IPv6 answer can lead to the router |
+| No redirect is followed, no proxy setting of the device is used, and the certificate is checked against the platform's own public roots, over TLS 1.2 or later, and never one that a person or a company added to the device | the key goes to one place, and nobody in between reads it |
+| The key belongs to that address. A new address needs the key typed again | nobody can point a stored key elsewhere |
+
+**What the person is told,** before the key's field appears: "Whoever runs {host} can read everything your agents send there: your prompts, files and what tools return. URnetwork can't check who that is, or what they keep. Your key goes only to this address."
+
+**Added certificate authorities.** Android keeps its own authorities apart from added ones, so there only its own count. On the other systems the core sees one list, and can't tell. There every key's disclosure says so, an address's and a listed provider's alike: "If a computer, iPhone or iPad of yours trusts a certificate your company or a program added, whoever runs that can read the calls it makes too." On ur.io the page brings its own list, and nobody adds to it.
+
+A model on the person's own network, such as a server at home, is refused by these rules. It is a good thing to want, and needs its own design: the person's own machine is a better place than any company's, and has another disclosure (Q-OWN-7).
+
+#### 56.4 The key
+
+```text
+enter      in the app's or ur.io's own field, or `ur provider-key add <provider>`, which reads it from the terminal with
+           the echo off. Never an argument, an environment variable, stdin that is not a terminal, a file, a chat
+           message or a tool's input. A terminal alone proves nothing, since an agent can have one: the daemon holds the
+           caller to the check `ur unlock` has, and refuses one under an agent program with the same sentence. White
+           space around the key is removed. A line break, a quote or a space in it is refused, and so is one of fewer
+           than 8 characters
+disclosure the provider's full text first, and the person's yes (56.9), as for a plan
+check      the free call of 56.2, by the exit its calls will use. Refused: nothing is saved. Unreachable: the person may
+           save it unchecked, and it says so until a check passes. A list that answers without looking at the key, as some
+           addresses do, is told apart by asking once without it: "This address answers without a key, so we couldn't
+           check yours"
+save       one owner-bound secret repo of the person's per provider or address, the key sealed to each of their consented
+           devices (§25.6, §30.6). Eight addresses at most. An address with no list is saved unchecked, and its models
+           are typed by hand
+use        opened for one call, held by the daemon's secret matcher while open, and cleared after
+replace    a new key for the same provider or address, checked first. The old one is overwritten in the same write
+remove     one press removes it from every device: the record is marked removed and its sealed copies go in the same write,
+           then the repo is deleted. The app then says what it can't do: "Removed from your devices. It
+           still works until you delete it at Anthropic", with a link to the provider's page for keys
+```
+
+**What is kept** is a record of its own, not a `Connection`: three small files, none with a history, because each has another kind of writer.
+
+| File | Holds | Written by |
+|---|---|---|
+| `provider-key.json` | the sealed key, and whether it is active, refused or removed | any of the person's devices, as it seals a copy for another |
+| `provider-key-source.json` | the provider, or the address and its name; and a digest that ties them to this key | the device a key is typed on, only then |
+| `provider-key-choices.json` | the limit and the chosen models | the device the person changes them on, only then |
+
+evs proves to each reader which device signed the push that wrote a file. So the last two say on which device the person acted, which one file, or a `Connection`, could not. The digest is of the key and 32 random bytes sealed with it, so nobody can test a guess.
+
+- **What a removed device wrote** falls under owner decision 1135. A key or an address typed on it never counts: the key has to be typed again. Its limit and its models count at their strictest, so no higher limit than the $20 a new key starts with, no model beyond the ones ticked for everybody, and none of its prices, until the person answers. An unattended run waits for that answer.
+- **We can't end a key at its provider.** Ending one takes an administrator's key, which we won't ask for. This is the largest difference from a plan, so the last line of the removal says it.
+- **A lost or removed device** may still hold an opened copy. Removing a device from the network stops new copies and removes its seal, and every key it held then reads "A device you removed had this key. Make a new one at Anthropic, and replace it here", until it is replaced or the person says it is fine.
+- **A device that has no copy yet** says "Waiting for another of your devices", as for a plan. It never asks for the key again.
+- **An agents' enclave** gets a copy only where the person turns it on for that enclave, off at first, with Cathedral's warning (§30.12). Until that switch is built, no enclave gets one, and one that asks is refused by the devices that hold it. A network's indexer enclave, a tagged sidecar and another member's device never do.
+- **Two for one provider,** as when two devices connect it at once: every device takes the same one (the later typed), and one press removes both.
+- **A provider's own words may repeat the key.** OpenAI's answer to a wrong key shows its beginning and end. So before an error of a provider is logged, kept or shown, every word is taken out that shares six characters in a row with the key, begins or ends as it does, or was shortened with stars or dots. Of an error only its message and its code are read. The rest is dropped, because OpenRouter's quotes the prompt.
+- **In a chat by mistake.** A key pasted to an agent is caught as any token is (§37.7). The answer never offers to connect it, because that would make a chat message a way in.
+
+#### 56.5 Its models, and their names
+
+**The person chooses the models of a key,** when connecting it and later under Choose models. For the four labs the newest models that take text and tools are ticked. For OpenRouter and an address nothing is. At most 64 for one key.
+
+**A name says it is a key:** `anthropickey-claude-opus-5-5-high` is the person's own key, where `chatgpt-gpt-6-3-astra-high` is their plan and `engy-claude-opus-5-5-high` is the compute balance. No catalog provider or plan may have a slug that ends in `key`, and no label may make a slug that is taken. A model's name is fixed when it is chosen, so adding another never renames it.
+
+**In the picker** (§40.13) a key's models have a group of their own, "Your keys", after "Your plans" and before "Providers that see your work":
+
+```text
+anthropickey-claude-opus-5-5-high     Anthropic sees it · On your Anthropic key · $4 in / $20 out per M
+workkey-qwen3-8-27b                   models.example sees it · On your "work" key · price unknown
+```
+
+- **Never by itself.** Nothing on a key is a default, a recommended row, an alternate (§6.3's `alternates`), a hedge or an automatic mentor, and no measured tag is lent to it. A person may pick one as their default or as a mentor, by its row, as any model.
+- **An agent may choose it** for a child only where the person picked that key's model for the run, or listed it in `allow` for agents, as for any paid model.
+- **Greyed, with the reason:** the key was refused, its limit is reached, this device waits for a copy, TEE only is on, or the Team doesn't allow it.
+
+#### 56.6 Prices, the limit and what was used
+
+- **Prices** come from the provider's list where it has them (xAI, OpenRouter), else from the release's table, else from the person. Fresh input, cache read, cache write and output are apart, with a second set above a prompt length where the provider has one. "Price unknown" is its own state and never 0. A person may enter 0 for a server that costs them nothing.
+- **The limit is one amount a calendar month (UTC)** for each key. Connecting asks for it, with $20 filled in, and "No limit" is a choice the person has to make.
+- **Before a call** the device holds its worst case: the request's bytes as input tokens, at the dearest input price, and the output it asks for. If that doesn't fit, the call isn't sent. **After it**, the provider's reported cost where it gives one (OpenRouter), else its token counts at the price. A call that ends with no counts settles at its worst case and is shown as "not reported".
+- **A model with an unknown price can't be held to a limit.** With a limit set, it is refused until the person enters its price. With no limit it runs, and only its tokens are counted.
+- **Several devices.** Each counts its own calls durably, and shares its total with the person's others in a small file of its own beside the key, about once a minute while it spends and rolled up by month. It is never in the key's record: a write a minute would rewrite the sealed key each time. Devices that work at the same moment can pass the limit by what they spend in between, and the screen says so beside the field: "Set a limit at {provider} too. That one is exact."
+- **The run's own cap** (§7.4) counts a key's calls, since the person set it in money. The agent, device and network budgets of the compute balance don't.
+- **What was used** is under the key: this month, all time, by model, in tokens and "about $x". It is read from the person's own record. It is never in the compute balance's spend, never on a statement and never sent to URnetwork.
+
+#### 56.7 When a key stops
+
+| What happened | How it is told | What the agent does |
+|---|---|---|
+| The person's limit is reached | `key_limit`, reason `limit`, the month's end | stops and asks: raise the limit and go on, a local model, or a paid model with its price |
+| The provider's own limit or an empty account (402, or 429 with a spending code) | `key_limit`, reason `provider`, the time if it gave one | the same, but "raise it at {provider}" |
+| Anthropic's 400 for a limit the person set in its console, which has no code of its own | `request_refused`, with Anthropic's own words | stops and shows them |
+| The key is wrong, expired or deleted (401, or a 400 that says so) | the free check is asked once. If it fails too, `key_refused`, and the key stops on every device | stops and asks: replace the key and go on, a local model, or a paid model with its price |
+| Too many requests (429 with a short wait) | nothing to the person | waits as long as the provider says, up to a minute, and tries the same call again |
+| The model isn't open to this key (403, 404) | `model_unavailable`, naming it | asks for another model |
+| A region the provider doesn't serve (403 with that code) | `key_region` | says so, and offers another exit. It never changes the exit itself |
+
+Nothing is called and nothing is charged until the person answers. Where nobody is attached the run stops with the reason and tells them. "Wait until the month ends" is not offered: the person can start the run again.
+
+#### 56.8 The calls
+
+- **From the device to the provider,** by the exit the person chose for that provider (§30.8). At first that is "this device", as for a plan: the key already says who is calling, so another address hides little, and a new country at every call gets some accounts refused. No URnetwork server is asked, no ticket is issued, and no hold or charge is written.
+- **Each request holds** the provider's model id, the messages, the Harness's tools as functions, and the limits. No field names the person, the device, the run or the network.
+- **Reasoning is sent back** to the provider that made it and to no other: Anthropic's thinking blocks with their signatures, encrypted reasoning items, Gemini's thought signatures, OpenRouter's `reasoning_details`. It stays sealed in the session as a plan's does.
+- **Caching.** Anthropic is asked for automatic caching with its shortest lifetime. The others cache by themselves. The key is the person's alone, so no salt is added.
+- **Before each send,** after any wait for an exit or an answer, the device checks again: the key's record, the person's `allow`, the network's rules, the run's marks, the disclosure and the limit.
+
+#### 56.9 Who reads it, and the rules that hold
+
+**Disclosures** are a family of their own, `key:<provider>`, label `none`, acknowledged by the person alone. No network acknowledgment stands for one. The texts ship in the core, English first, and a verified policy may carry a newer version.
+
+```text
+key:anthropic · version 1 · none: not in a TEE · asks before connecting
+Summary: Uses your own Anthropic API key from your own devices. Anthropic reads everything in these conversations.
+
+Could be exposed
+- Everything in the conversation, your prompts and files, the tools' results, and the mail and
+  calendar items the agent reads, goes in plaintext to Anthropic, under your account and your
+  contract with it. Its API page says retained data is never used for training without your
+  permission, and that some models require it to keep what is sent for 30 days.
+- Each call costs you money at Anthropic. A limit here counts only what your devices run through URnetwork.
+- Anyone who can use one of your devices unlocked can spend from your key, and so can an agent you run on it.
+- Removing the key here doesn't end it. Only you can, in Anthropic's console.
+- Anthropic sees the address your calls leave from, which you choose: this device's unless you change it. On ur.io it
+  is always another one, because a page can't open its own connections.
+- If a computer, iPhone or iPad of yours trusts a certificate your company or a program added, whoever runs that can
+  read the calls it makes too.
+- If you use ur.io, the key is kept in that browser too, encrypted.
+
+Private
+- URnetwork's servers never see your key, your prompts, the answers or which model you use.
+- Your key is encrypted to your own devices. No other member of your network can open it.
+```
+
+One text serves all of a person's devices, because one acknowledgment covers them all. So the certificate's line names the devices it holds for: on Android and on ur.io only the system's own authorities count, or the page's. The others say the same with these words of their own, and `key:custom` says "the address you entered" where a company would stand:
+
+| Id | The first item's last sentence | Its summary |
+|---|---|---|
+| `key:openai` | "OpenAI says it doesn't train on what the API gets unless you opt in, and may keep it for up to 30 days to look for abuse." | "Uses your own OpenAI API key from your own devices. OpenAI reads everything in these conversations." |
+| `key:gemini` | "If your key's project has no billing, Google uses what you send to improve its products and people may read it. With billing on, it doesn't. We can't tell which yours is." | "Uses your own Gemini API key from your own devices. Google reads everything in these conversations." |
+| `key:xai` | "xAI says it never trains on what the API gets without your permission, and keeps it for 30 days to look for abuse." | "Uses your own xAI API key from your own devices. xAI reads everything in these conversations." |
+| `key:openrouter` | "OpenRouter passes each call to a company it picks, and both can read it. It says it doesn't store your prompts unless you turn that on. We ask it to use only companies that don't collect data for training." | "Uses your own OpenRouter API key from your own devices. OpenRouter, and a company it picks for each call, read everything in these conversations." |
+| `key:custom` | "Whoever runs the address can read everything sent there. URnetwork can't check who that is, or what they keep." | "Uses an address you entered, and your key for it, from your own devices. Whoever runs that address reads everything in these conversations." |
+
+The text stands before a key is checked, not only before it is saved, since the check already sends the key. A policy's text takes the place of the core's only where its version, or at the same version its revision, is higher.
+
+- **TEE only** and a network floor of AP refuse every key, before anything is asked or sent, and hide its models.
+- **A Team's rule on providers** (`compute.providers`, §16.4) holds by slug. An admin who has a list has left keys out until they add them: `anthropickey`, `openaikey` and the others, and `customkey` for every address a member enters. With no list, any key is allowed, as any plan is. **So yes, an admin can forbid own keys**, with the list there is (Q-OWN-2). An admin never sees a member's keys, or whether they have one.
+- **A Team's rule on exits** (`compute.egress`), residency, and `limited_use` marks hold as for a plan. A run that read limited data reaches no key.
+- **Redaction** (§37) is the same: a value redacted is gone from what is sent, and §37.10's list of where a value already went names the provider.
+
+#### 56.10 Programs, other harnesses, tuning
+
+- **A program or schedule** uses a key only where the person picked that model for that program, as for a plan. An imported one that names a key's model asks. The schedule's card adds: "Nobody is watching these runs. They spend from your Anthropic key." **An unattended run needs a limit on the key and a known price,** which is stricter than a plan, because this costs money.
+- **Other harnesses, through the gateway** (the owner: "Yes, off at first"): one switch for each key, harness and computer, as for a plan. The words are different, because no provider forbids it: "Claude Code on this computer can then spend from your Anthropic key, up to its limit. URnetwork keeps a full, encrypted copy of these calls in your own vault." Two things speak for care, and neither for refusing: the harness spends money without showing it, so the switch needs a limit on the key; and any program running as the person on that computer can use the harness's token, so the limit is what bounds the loss. A harness that has its own setting for a key can keep using that, and then sidecar sees none of it.
+- **Tuning** (§55) uses a key's models as catalog rows, with their prices and limit. The tuning's own spending cap and the key's limit both hold, and the lower one wins.
+
+#### 56.11 Each surface
+
+| | Computers | Phones | ur.io |
+|---|---|---|---|
+| Enter, replace and remove a key; limit; choose models | yes, and with `ur provider-key` | yes | yes |
+| Use it in the Harness | yes | yes | yes |
+| "This device" as the exit | yes | yes | no: a page can't open its own connections, so its calls leave by `auto` or an exit the person picks |
+| Other harnesses through the gateway | yes, each computer its own switch | shows them | shows them |
+| An enclave's copy | yes | yes | yes |
+
+- **ur.io may take a key** because it may already hold a copy of one, in the same Worker, and typing it there adds no new reader. The field belongs to the Worker's origin, the page's scripts never get the value, and the browser is not asked to save it as a password.
+- **Phones** make the calls themselves. App review rules for keys typed into an app are checked before the first store submission with it (Q-OWN-6).
+
+#### 56.12 Who sees what
+
+| Who | Sees |
+|---|---|
+| The provider, or whoever runs the address | the whole conversation, under the person's account, and the address of the chosen exit |
+| OpenRouter's chosen host | the conversation, without the person's account |
+| The exit | the provider's host name, times and sizes |
+| URnetwork's servers | of the key, the sealed record's size and times. Of the calls, nothing |
+| Other members, admins, tagged sidecars | nothing |
+| The person's agents | that a model with that name exists. Never the key, its limit, or how to change either |
+
+#### 56.13 Alternatives considered
+
+| Option | For | Against | Verdict |
+|---|---|---|---|
+| Tuning runs only | the smallest change | the owner chose agents too | rejected (CO-190) |
+| A `Connection` of kind `key`, as plans have | one kind of record | any device rewrites it as it seals a copy, so nobody could tell which device a key, an address or a limit came from; and a connection's account, scopes and tokens would all be empty | a record of its own, kept by the same keeper |
+| A key kept on one device only | nothing to share | typed again on each device, and a phone could never use it | rejected, as for plans |
+| The definitions in the signed policy, as for plans | one place; a provider can be corrected in a day | a key then waits for a policy that has nothing to say about it, and a source build could run none | the core, with a policy able to take away |
+| Chat Completions for all | one form | Anthropic's compatible API refuses adaptive thinking, and OpenAI names only Responses for its new models | the provider's own form where we have one |
+| All of a provider's models in the picker | nothing to choose | OpenRouter lists hundreds, and OpenAI's list has models that draw and speak | the person's choice, with the labs' ticked |
+| Any URL, as a developer tool would take | a model on the local network works | an agent's text could steer a stored key to a router's page or to a cloud's metadata address | public names only; Q-OWN-7 for the rest |
+| No limit, as the provider has its own | less to build | the providers' limits are per project or organization, and an agent spends quickly | a limit for each key, asked for |
+| The limit counted by a URnetwork server | exact across devices | it would tell us who uses which provider and how much | counted on the devices |
+| Our servers make the call, so the person's address is hidden | one address | plaintext on a server | against the directive |
+
+#### 56.14 Decisions proposed
+
+| Id | Decision |
+|---|---|
+| D-OWN-1 | A person may connect their own API key for Anthropic, OpenAI, Google, xAI and OpenRouter, and for any OpenAI-compatible address, and use it for agents, tuning and, by a switch that is off at first, other harnesses (owner decision 1136). Replaces Q-GW-4's answer |
+| D-OWN-2 | A key is a record of its own, sealed to the person's own devices like a plan's login, and entered only by a person. What a removed device wrote of it doesn't count (owner decision 1135) |
+| D-OWN-3 | The providers' hosts, error codes and disclosures ship in the core. No compute policy is needed. A verified one can only take away, and what it took away stays away |
+| D-OWN-4 | An address must be `https` with a public DNS name. Every connection checks every address of the answer and dials one it checked. URnetwork's and the network's own names are refused |
+| D-OWN-5 | A key's models carry a slug ending in `key`, have a group of their own in the picker, and are never a default, a recommendation or a fallback |
+| D-OWN-6 | Each key has a monthly limit the person sets, counted on their devices from prices that may be unknown, never as 0 |
+| D-OWN-7 | At a limit or a refused key, the run stops and asks. Nothing moves to another paid model by itself |
+| D-OWN-8 | A Team's admin can forbid own keys with `compute.providers` |
+| D-OWN-9 | An unattended run and a gateway switch need a limit on the key and a known price |
+| D-OWN-10 | Calls leave by "this device" at first, as a plan's do |
+| D-OWN-11 | No text of a provider's error is logged, kept or shown before the key and any shortened form of it are out |
+
+#### 56.15 Questions
+
+- **Q-OWN-1. What does the limit field hold when a person connects a key?** *Options:* (a) $20 a month, with "No limit" as a choice; (b) empty, and the person must choose; (c) no limit. *Recommended:* (a). An agent can spend $20 in an afternoon, so a first surprise stays small. *Decider:* owner. **Answered as recommended (2026-12-23, taken under CO-188).**
+- **Q-OWN-2. How does a Team's admin forbid own keys?** *Options:* (a) with the list of allowed providers they have; a Team with no list allows keys, as it allows plans; (b) a new switch, "Members' own keys", in the network's signed rules; (c) keys are off in every Team until an admin allows them. *Recommended:* (a) now, shown as one switch on the Team's page that writes the list. It needs no new signed rule that older versions wouldn't know. *Decider:* owner. **Answered as recommended (as Q-OWN-1).**
+- **Q-OWN-3. May a key work in a build with no compute policy?** *Options:* (a) yes; (b) no, as a plan. *Recommended:* (a). The policy guards what URnetwork pays for and vouches for, and a key is neither. It also lets a tuning run happen before the release key exists. **Answered: (a) (2026-12-23),** and what a verified policy has taken away stays away (56.2).
+- **Q-OWN-4. Which aggregator of open models comes first?** *Options:* OpenRouter; Together; Fireworks. *Recommended:* OpenRouter. Its list has prices, windows and features, its key check is free and tells the key's own limit, and it can be told to keep off hosts that collect data. The others work through an address. *Decider:* owner. **Answered as recommended (as Q-OWN-1).**
+- **Q-OWN-5. Do other harnesses get a key's models through the gateway in the first version?** *Options:* (a) yes, off at first, a switch each; (b) later. *Recommended:* (a), as for plans. **Answered by the owner, 2026-12-23: "Yes, off at first"** (part of decision 1136). The switch needs a limit on the key, which is this design's rule.
+- **Q-OWN-6. Do the phone apps take keys from their first version with it?** *Options:* (a) yes, after reading both stores' rules on content bought elsewhere; (b) computers and ur.io first. *Recommended:* (a). *Decider:* owner, with counsel for Google's terms, which allow only paid use in the EEA, Switzerland and the UK. **Answered as recommended (as Q-OWN-1): after the stores' rules are read.**
+- **Q-OWN-7. A model on the person's own network?** *Options:* (a) not now, a design of its own; (b) allow private addresses behind a warning. *Recommended:* (a). *Decider:* owner. **Answered as recommended (as Q-OWN-1).**
+
+#### 56.16 Risks
+
+| Risk | Answer |
+|---|---|
+| A stolen device spends from the key | the seal is removed with the device, the app says to make a new key, and the provider's own limit still holds |
+| An agent is talked into spending | the monthly limit, the run's cap, and no way for an agent to change either |
+| A price in the table is old | each has its day, the provider's bill is what counts, and the screen says "about" |
+| A key without billing at Google trains Google's models | the disclosure says so, and the connect sheet asks for a project with billing on |
+| A provider changes its API | the release check reads each one against a key of ours, and a policy can turn a provider off |
+| People confuse these keys with URnetwork's own API keys (Account › API keys) | they are called "provider keys" everywhere, and sit with Plans |
+| Somebody blocks our policy to turn a provider back on | the device remembers what the last one took away |
+| A company's own certificate authority reads the calls | said in the disclosure for the devices that can't tell it apart; refused on Android |
+| Less is spent from the compute balance | the owner knew it when choosing |
+
+#### 56.17 Order
+
+1. The key's record, its address rule and its check.
+2. The three forms of call, on fake servers.
+3. Models, picker, router, disclosures and refusals.
+4. The limit, use and `ur provider-key`.
+5. The sdk's controller and the screens.
+6. The gateway's switch, enclaves' copies and the release check with keys of ours.
+
+### Changes to the current text
+
+Read on 2026-12-23 at 6aa487da5 (this repo), and in the other repos as the workspace had them that day. This entry changes none of them.
+
+**In this repo:**
+
+1. **DESIGN-COMPUTE.md:377**, non-goals: written for round 6 (494f1b992). "A person's own API keys … stay out of the gateway" now says that they reach it only where the person turns that on for a program (§56.10).
+2. **DESIGN-COMPUTE.md:3985**, Q-GW-4, its row in Appendix B (**:23355**), the table of superseded answers and Appendix H's **:25017**: amended for owner decision 1136, with Q-OWN-5's answer.
+3. **DESIGN-COMPUTE.md:11567** and **:11660** (§30.10, D-PLAN-6), "the gateway still forwards no API key of the person's": amended the same way. Each of 1 to 3 says "not built yet", which goes when it is.
+4. **DESIGN-COMPUTE.md:9025** and **:23468** (Q-CTXH-14): its answer stays, since it is about a harness's own calls. Its reason "(b) reverses Q-GW-4" no longer holds. What is left is that keys would sit with the harness unasked.
+5. **DESIGN-COMPUTE.md:20102, :20127, :20157, :20345, :20385** and Appendix G's **:24963** (§46, Google AI plans): the person's own Gemini key was a route not taken "since Q-GW-4 keeps it out". Each gains "open since CO-190 (§56)". The choice of Antigravity for the plan stands. That a Gemini key counts is this design's reading of the owner's "for example".
+6. **§2.8**: the row `key:<provider>` in the table of ids, and one sentence: own keys add nothing to what URnetwork's servers see. The rule that a text comes from the policy alone gains its one exception, the `key:` texts that ship in the core.
+7. **§6.3**: the kind `key`, and that no provider's slug ends in `key`. **§6.4**: the path that asks no broker. **§9.13**: a key's use is not spend. **§15.1**: `ur provider-key`. **§16.4**: `compute.providers` may name key slugs. **§30.8**: keys start at "this device". **§40.13**: the group "Your keys". **§47.5 and §47.6**: the route and that TEE only closes it.
+8. **DESIGN-UI.md**: A6 (Plans) becomes "Plans and keys", with a sheet to connect and a page for each key; T4 and T49 gain the group; T7 says that keys are not in it.
+9. **DESIGN.md** §2.6, the table of keys: a row "A person's own provider API key (DESIGN-COMPUTE.md §56) · sealed to each of the person's own devices, in an owner-bound `secret`; opened in the daemon for one call · the holder of an unlocked device, an agent running as the person, and the provider; it isn't ended by removing it here".
+10. **DESIGN-COMPUTE-AMENDMENTS.md:149** (QD-1309 confirms Q-GW-4) and **research_notes/Frontier labs and data use/sidecar-promise.md:27** (point 5) are records of their day. They get a pointer, not new words.
+
+**On the site** (mmm):
+
+11. **ur.io/astro/src/config/whereWordsGo.js:12** (English; its other five languages follow in the same file), the security page's table of who can read a prompt. It is a full list of routes, so it gains a row after "Your own plans": "Your own provider keys · You connect a key from Anthropic, OpenAI, Google, xAI, OpenRouter or an address you enter, after seeing who reads what you send. TEE only blocks this route. · That company, and with OpenRouter the one it picks". The Bot page holds the same rows from localizations (**keys/site_bot_page_words_plans_what.yaml:2** and its neighbours), and ur.io/react/tests/bot-readers.test.mjs checks that they agree.
+12. **ur.io/SITEMAP.md:46**: "On every plan, remote models, enclaves and web search draw on a compute balance" needs "unless you use your own plan or key".
+13. **outbound/PLAN.md:319 and :376** (what may be said of the frontier labs): keys join plans and harnesses in the list of routes that "Disconnect your data" is never said of.
+
+**In the apps and localizations.** No sentence says that keys can't be connected. These have to change because they name only plans: **localizations/keys/account_plans.yaml:2** ("Plans"), **keys/coming_plans_line.yaml:2** ("Your own ChatGPT and Grok plans: …"), and the picker's sections (**keys/models_section_plan.yaml:2**, which gets a sibling for keys). The Account row "API keys" (URnetwork's own) keeps its name, and nothing here may be called just "API keys".
+
+### Tests
+
+The gate is "third pass". P0 rows also gate the first build that shows the feature.
+
+| Test | Priority | It holds when |
+|---|---|---|
+| **OWN-1. Only a person** | P0 | A key is refused from an argument, a pipe, an MCP call, a tool, a gateway caller, a program, an unconfirmed daemon call, and a terminal that an agent program holds. It is taken from the person's own terminal and from the app's field |
+| **OWN-2. Seen by nobody** | P0 | A canary key is in no log, record, error, listing, support bundle, tool result, child process environment or server-side capture, after a connect, a call, a refusal, a panic and a removal. A provider's error that repeats it, whole or shortened, leaves nothing of it in any of them |
+| **OWN-3. One key, all devices** | P0 | Connected on one device it works on the person's second, never on another member's, a tagged sidecar or an enclave without its switch, even where one of these asks for a copy |
+| **OWN-4. Removed everywhere** | P0 | After one press no device calls with it, no sealed copy is left, and the page to end it is shown |
+| **OWN-5. The address rule** | P0 | Every row of 56.3's table is refused in every spelling tried, the hidden ones of IPv4 inside IPv6 among them. A name that answers a private address, or one public and one private, is never dialed. A name that turns private between two calls stops at the second |
+| **OWN-6. The key goes to one place** | P0 | A redirect to another host gets no request. No other provider's fake ever sees the key |
+| **OWN-7. The three forms** | P0 | Text, tools, several calls at once, reasoning sent back, an error in mid-stream, a cut stream and a missing usage each end as they should, on fakes that speak each provider's documented form |
+| **OWN-8. Never by itself** | P0 | With a key connected, no default, recommendation, alternate, hedge, failure choice or child agent reaches it without the person's pick |
+| **OWN-9. No silent move** | P0 | At a limit, an empty account and a wrong key, nothing else is called and nothing is charged until the person answers |
+| **OWN-10. The limit** | P0 | Calls stop before they pass it, across a restart, with parallel calls, and with a call that ends without counts. Two devices pass it by no more than what they had not shared |
+| **OWN-11. Unknown isn't zero** | P1 | An unknown price is shown as unknown, refused under a limit, and never added up as 0 |
+| **OWN-12. The rules hold** | P0 | TEE only, a floor of AP, a provider list without the slug, a rule on exits, and a `limited_use` mark each refuse before anything is sent |
+| **OWN-13. The disclosure** | P0 | Nothing is sent before the person's own acknowledgment of the current version. A network's doesn't count. A policy may raise the version and turn a provider off, and can't lower one or add a host |
+| **OWN-14. Unattended** | P1 | A schedule runs on a key only where the person picked it, with a limit and a known price |
+| **OWN-15. Nothing of ours is asked** | P0 | A whole run on a key makes no broker call, no hold and no charge, and works with no compute policy |
+| **OWN-16. A removed device** | P0 | A key or address typed on a device that was removed since is never used, nor one it put into the record. Its limit, models and prices count at their strictest until the person answers, and the answer must be to what was shown |
+| **OWN-17. A policy only takes away** | P0 | A provider that a verified policy turned off stays off with no policy to be had, with an expired one, and after a restart. With no policy ever seen, keys work |
+| **OWN-18. Certificates** | P0 | A certificate for another name, or from an authority the platform doesn't ship, ends the connection before the key is sent. Where the platform can't tell, the disclosure says so |
+
+### Research
+
+Read on 2026-12-23. No provider was called and no key was used.
+
+- **Anthropic:** [overview](https://platform.claude.com/docs/en/api/overview) (`Authorization: Bearer` first), [keys](https://platform.claude.com/docs/en/manage-claude/api-keys) (how they begin; a key for the whole organization), [list models](https://platform.claude.com/docs/en/api/models/list) (window, output, efforts and thinking types per model; no prices), [errors](https://platform.claude.com/docs/en/api/errors), [versions](https://platform.claude.com/docs/en/api/versioning) (`2026-10-21` removes `temperature`, `top_p` and `top_k`), [streaming](https://platform.claude.com/docs/en/build-with-claude/streaming), [thinking with tools](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use), [effort](https://platform.claude.com/docs/en/build-with-claude/effort), [caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), [prices](https://platform.claude.com/docs/en/about-claude/pricing), [spend caps](https://platform.claude.com/docs/en/api/rate-limits), [retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention).
+- **OpenAI:** [list models](https://developers.openai.com/api/reference/resources/models/methods/list) (ids only), [models](https://developers.openai.com/api/docs/models), [prices](https://developers.openai.com/api/docs/pricing), [error codes](https://developers.openai.com/api/docs/guides/error-codes), [caching](https://developers.openai.com/api/docs/guides/prompt-caching), [your data](https://developers.openai.com/api/docs/guides/your-data), [spend limits](https://developers.openai.com/api/docs/guides/production-best-practices).
+- **Google:** [the OpenAI-compatible API](https://aistudio.google.com/docs/openai) ("still in beta"), [models](https://aistudio.google.com/api-reference/models), [prices](https://aistudio.google.com/docs/pricing), [terms](https://aistudio.google.com/docs/terms), [errors](https://aistudio.google.com/docs/api-errors), [thought signatures](https://aistudio.google.com/docs/thought-signatures?generate-content=true), and where the compatible form carries them, on [Google Cloud's page](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures).
+- **xAI:** [models](https://docs.grok.com/developers/rest-api-reference/inference/models) (window, efforts and prices, in cents for 100 million tokens), [Responses](https://docs.grok.com/docs/api-reference), [errors](https://docs.grok.com/developers/debugging.md), [security](https://docs.grok.com/developers/faq/security.md). docs.x.ai sends readers to docs.grok.com. No page says when `api.x.ai` ends.
+- **OpenRouter:** [calls](https://openrouter.ai/docs/api-reference/overview), [the current key](https://openrouter.ai/docs/api-reference/api-keys/get-current-api-key), [models](https://openrouter.ai/docs/guides/overview/models), [choice of host](https://openrouter.ai/docs/guides/routing/provider-selection), [reasoning](https://openrouter.ai/docs/use-cases/reasoning-tokens), [errors](https://openrouter.ai/docs/api-reference/errors), [what it keeps](https://openrouter.ai/docs/guides/privacy/data-collection).
+- **Not found in any page:** the exact body of a wrong key's answer at xAI, whether a restricted OpenAI key may list models, how Google's, xAI's and OpenAI's keys begin, and a way to tell from outside whether a Google key's project has billing. The release check looks at the first two.

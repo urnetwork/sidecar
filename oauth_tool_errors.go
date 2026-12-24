@@ -184,6 +184,9 @@ func serviceToolErrorOf(err error, label string) *ServiceToolError {
 	}
 	var service *ServiceError
 	switch {
+	case deviceLimitRefuses(err):
+		limitErr, _ := deviceLimitErrorOf(err)
+		return &ServiceToolError{Code: ServiceCodeRateLimited, Reason: limitErr.Error(), RetryAfter: limitErr.RetryAfter, Label: label, cause: err}
 	case errors.As(err, &service):
 		told := &ServiceToolError{Code: service.Code, Tools: service.Tools, Label: label, cause: err}
 		if serviceCodeGivesReason(service.Code) {

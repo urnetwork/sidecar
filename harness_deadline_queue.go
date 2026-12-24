@@ -101,6 +101,7 @@ func (self *harnessAgent) waitForWork(ctx context.Context, observed bool) error 
 		}
 		if harness.workQueue[slots][0] == rank && len(slots) < cap(slots) {
 			slots <- struct{}{}
+			self.countAtWorkWithLock(1)
 			harness.leaveWorkWithLock(slots, rank)
 			harness.stateLock.Unlock()
 			self.stateLock.Lock()

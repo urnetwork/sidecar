@@ -273,6 +273,8 @@ func harnessThreadNamed(finding *Thread) string {
 		return fmt.Sprintf("changes in %s aren't committed", filepath.Base(where.Repository))
 	case ThreadWhatWorktree:
 		return fmt.Sprintf("worktree %s holds work", filepath.Base(where.Worktree))
+	case ThreadWhatChange:
+		return fmt.Sprintf("jj work in %s isn't pushed: %s", filepath.Base(where.Repository), finding.Title)
 	case ThreadWhatStash:
 		return fmt.Sprintf("a stash in %s is left", filepath.Base(where.Repository))
 	}
@@ -314,7 +316,7 @@ func (self *harnessAgent) deliverThreadsFollowUp(ctx context.Context, text strin
 		defer self.stateLock.Unlock()
 		self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: self.entryTokens(entry)})
 	}()
-	self.emitDeliveredMessage(NewHarnessPiCustomMessage(harnessThreadsCheckType, text, false, nil, now.UnixMilli()), newMessages)
+	self.emitDeliveredMessage(NewHarnessPiCustomMessage(harnessThreadsCheckType, text, false, nil, now.UnixMilli()).journaledAs(entry, false), newMessages)
 	return true
 }
 

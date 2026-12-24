@@ -116,6 +116,8 @@ type OauthSettings struct {
 	DeviceCallWindow       time.Duration
 	RunCallMaxCount        int
 	TaintedRunReadMaxCount int
+	// How a call waits at the device's rate (DESIGN-THIRD-PASS §53.6). Nil takes DefaultDeviceLimitSettings.
+	DeviceLimit *DeviceLimitSettings
 	// service_call's path argument (§25.9's schema): at most 2,048 bytes as the agent writes it.
 	CallPathMaxByteCount int
 	// A call's query as the daemon encodes it: at most 8 KiB, a reading of §25.9, which bounds none, so a request line
@@ -195,9 +197,12 @@ type ServiceEgressSettings struct {
 	// and answer bound are §22.4's, FetchSettings' own. Each must be positive: NewServiceEgressDirect refuses settings
 	// without one.
 
-	// The direct sessions held at once, each with its own resolver: 16, as many as the egress holds windows, a reading;
-	// a session past them is refused unavailable, never queued.
+	// The direct sessions held at once for every caller but model calls, each with its own resolver: 16, as many as the
+	// egress holds windows, a reading. A session past them waits its turn (DeviceLimit), then is refused as busy.
 	DirectSessionMaxCount int
+	// The model calls' direct sessions, apart from those and waited for alike, since a call holds its session for its whole
+	// stream: as many as the egress holds windows for them (FetchSettings.EgressModelWindowMaxCount, DESIGN-COMPUTE §53.7).
+	DirectModelSessionMaxCount int
 	// One lookup by DoH from the device, both families together: within 10 s, as a lookup through the egress, a reading.
 	DirectResolveTimeout time.Duration
 	// One pinned dial from the device, its checked addresses raced: within 10 s, as a dial through the egress, a reading.
@@ -259,6 +264,7 @@ func DefaultOauthSettings() *OauthSettings {
 		DeviceCallWindow:               time.Second,
 		RunCallMaxCount:                300,
 		TaintedRunReadMaxCount:         50,
+		DeviceLimit:                    DefaultDeviceLimitSettings(),
 		CallPathMaxByteCount:           2048,
 		CallQueryMaxByteCount:          8 * 1024,
 		CallRunKeptMaxCount:            4096,
@@ -298,9 +304,10 @@ func DefaultServiceEgressSettings() *ServiceEgressSettings {
 		IdleConnectionTimeout:      90 * time.Second,
 		PrivateKeyPinTimeout:       20 * time.Second,
 
-		DirectSessionMaxCount:   16,
-		DirectResolveTimeout:    10 * time.Second,
-		DirectDialTimeout:       10 * time.Second,
-		DirectDialFallbackDelay: 250 * time.Millisecond,
+		DirectSessionMaxCount:      16,
+		DirectModelSessionMaxCount: defaultEgressModelWindowMaxCount(),
+		DirectResolveTimeout:       10 * time.Second,
+		DirectDialTimeout:          10 * time.Second,
+		DirectDialFallbackDelay:    250 * time.Millisecond,
 	}
 }

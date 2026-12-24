@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -250,15 +251,15 @@ func TestSdkHarnessWorkWindowFlushAndClose(t *testing.T) {
 	}
 }
 
-// A large fixed-clock burst cannot make the stamped suffix grow past either
-// bound. Its full non-droppable message and pending clear still reach the view.
+// A large fixed-clock burst of text cannot make the stamped suffix grow past either bound, and none of it is lost: it
+// joins what waits, and past the bytes the pending clear goes ahead of its window, first and in order.
 func TestSdkHarnessWorkWindowBoundsOrdinarySuffix(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		count     int
 		byteCount int64
 	}{
-		{name: "count", count: 8, byteCount: 1024 * 1024},
+		{name: "count", count: 8, byteCount: 16 * 1024 * 1024},
 		{name: "bytes", count: 100, byteCount: 3072},
 	} {
 		func(t *testing.T) {
@@ -266,6 +267,7 @@ func TestSdkHarnessWorkWindowBoundsOrdinarySuffix(t *testing.T) {
 			settings := DefaultHarnessSettings()
 			settings.EventSubscriberBufferCount = tc.count
 			settings.WorkEventSuffixByteCount = tc.byteCount
+			settings.EventDeltaRunByteCount = 1024 * 1024
 			var delivered []*HarnessEvent
 			view := NewHarnessEventBatcher(settings, clock, func(event *HarnessEvent) { delivered = append(delivered, event) })
 			defer view.Close()
@@ -280,46 +282,41 @@ func TestSdkHarnessWorkWindowBoundsOrdinarySuffix(t *testing.T) {
 			send(1, receiverFixtureWork(run, "First plan"))
 			send(2, receiverFixtureWork(run, ""))
 			const burst = 10000
-			delta := strings.Repeat("x", 480)
+			sent := &strings.Builder{}
 			for i := uint64(3); i < burst+3; i++ {
+				delta := fmt.Sprintf("%08d %s", i, strings.Repeat("x", 471))
+				sent.WriteString(delta)
 				send(i, NewHarnessMessageUpdateEvent(nil, &HarnessAssistantMessageEvent{Type: HarnessAssistantEventTextDelta, Delta: delta}))
 				if tc.count < view.workSuffixCount || tc.byteCount < view.workSuffixByteCount {
 					t.Fatalf("the 500ms suffix exceeded its %s bound at frame %d", tc.name, i)
 				}
-				if i < 2*uint64(tc.count)+4 || i == burst+2 {
-					// Compare actual retained frames independently of the accounting.
-					held := view.agents[id.String()].workSuffix
-					wireBytes := int64(0)
-					for _, frame := range held {
-						wireBytes += int64(len(harnessEventJson(t, frame.event)))
-					}
-					if len(held) != view.workSuffixCount || tc.count < len(held) ||
-						tc.byteCount < wireBytes || view.workSuffixByteCount < wireBytes {
-						t.Fatalf("the %s accounting missed retained payload at frame %d", tc.name, i)
-					}
-				}
 			}
-			if got := view.workSuffixCount; got == 0 || burst <= got {
-				t.Fatalf("fixed-clock fixture did not exercise trimming: retained %d of %d", got, burst)
+			if tc.name == "count" && (len(delivered) != 1 || view.workSuffixCount == 0) {
+				t.Fatalf("text within the bounds sent the pending clear or its ordinary suffix early: %d delivered", len(delivered))
 			}
 			final := NewHarnessMessageEndEvent(NewHarnessPiAssistantMessage(&HarnessPiAssistant{
 				Content: []*HarnessPiBlock{NewHarnessPiTextBlock("The authoritative whole answer.")},
 			}))
 			send(burst+3, final)
-			if len(delivered) != 1 {
-				t.Fatal("delta pressure sent the pending clear or its ordinary suffix early")
-			}
 			clock.Advance(500 * time.Millisecond)
+			view.Flush()
 			if len(delivered) < 3 || delivered[1].Seq != 2 ||
 				!bytes.Equal(delivered[1].Field("work"), []byte("null")) ||
 				harnessEventJson(t, delivered[len(delivered)-1]) != harnessEventJson(t, final) ||
 				view.workSuffixCount != 0 || view.workSuffixByteCount != 0 {
-				t.Fatal("trimming deltas lost the pending clear, full message or suffix accounting")
+				t.Fatalf("%s: the pending clear, the full message or the suffix accounting was lost", tc.name)
 			}
+			got := &strings.Builder{}
 			for i := 1; i < len(delivered); i++ {
 				if delivered[i].Seq <= delivered[i-1].Seq {
 					t.Fatal("the bounded suffix reordered retained ordinary frames")
 				}
+				if nested := delivered[i].AssistantMessageEvent(); nested != nil {
+					got.WriteString(nested.Delta)
+				}
+			}
+			if got.String() != sent.String() {
+				t.Fatalf("%s: %d bytes of text delivered of %d", tc.name, got.Len(), sent.Len())
 			}
 		}(t)
 	}

@@ -3,8 +3,9 @@
 // The verified local member scope an app's Team read publishes under (the sdk's SidecarTeam.MembersForMemberWithApi;
 // AN-86 of the Android needs), over the member replica an app opens. ur daemon opens none, so CaptureMemberTeamScope
 // refuses there; the daemon's team.read and member.review.* methods take the scope over the daemon's own config follower,
-// by the name captureDaemonMemberTeamScope, and nothing else does: opening an agent on another device, a device's
-// management, an enclave's tools and a program's export stay refused without a replica. A capture pins this device's
+// by the name captureDaemonMemberTeamScope, and so does a person's control session that lists the member's other devices
+// (harness_remote_daemon.go). Nothing else does: opening an agent on another device, a device's management, an enclave's
+// tools, an agent's own listing and a program's export stay refused without a replica. A capture pins this device's
 // committed enrollment (its network row, the
 // opened keychain and the hash of its signed identity record, whose inner binding it verifies again), the standing
 // config client with its log and state, and the installed ConfigAuthority, and refuses unless the expected member is
@@ -76,8 +77,8 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 	})
 }
 
-// CaptureMemberTeamScope for ur daemon's own team.read and member.review.* methods, which check the person's own
-// control session first: where no replica is registered, the verified config is the daemon's own follower's.
+// CaptureMemberTeamScope for ur daemon's own team.read and member.review.* methods and its listing of the member's other
+// devices, which check the person's own control session first: where no replica is registered, the verified config is the daemon's own follower's.
 func (self *Sidecar) captureDaemonMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
 	return self.captureMemberTeamScopeFrom(ctx, expectedMemberId, self.memberTeamFollower)
 }

@@ -100,6 +100,11 @@ type EvsClientArgs struct {
 	Gkm      GkmClient
 	// The evs component's sealed directory.
 	Store SidecarStore
+	// The absolute directory the network's plaintext git repositories sit in on this device (DESIGN §11.11, DESIGN-COMPUTE
+	// §52.2), a mount's and the bundled git's store of a repo being one: "" on a leg with no disk of its own.
+	GitDirectory string
+	// How those repositories are packed and pruned, nil for DefaultGitSettings.
+	Git *GitSettings
 	// Nil: no state verifies, so every read refuses.
 	Config EvsConfigFunction
 	// Waits for Config's log to reach a statement's pin above the state Config gives, within
@@ -183,6 +188,8 @@ type EvsClient struct {
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache
 	hintedVersions map[evsRefKey]uint64
+	// the notices received that a ref may have moved, under their own lock (evs_hint.go)
+	notices *evsNoticeCounts
 	// each ref's epoch state as the last verified head gave it, and the listings, alarms and waits beside it
 	// (evs_epoch_read.go), under their own lock
 	refEpochs map[evsRefKey]*evsRefEpoch
@@ -275,6 +282,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
+		notices:        newEvsNoticeCounts(),
 		gateRefusals:   map[evsRefKey]*evsGateRefusal{},
 		refEpochs:      map[evsRefKey]*evsRefEpoch{},
 		epochs:         newEvsClientEpochs(),
@@ -623,24 +631,9 @@ func (self *EvsClient) awaitFirstGeneration(ctx context.Context, repoId Id) erro
 // other, and queues the subscriptions' reads it calls for (evs_hint.go). It never blocks, as a hint's subscriber must
 // not (PROTO-M1-06).
 func (self *EvsClient) ReceiveHint(repoId Id, sequence uint64, delta []byte) {
-	changed := &protocol.EvsHeadChanged{}
-	if err := proto.Unmarshal(delta, changed); err != nil {
-		return
+	if refId, ok := self.takeHint(repoId, delta); ok {
+		self.subscriber.noteHint(repoId, sequence, refId)
 	}
-	refId, err := IdFromBytes(changed.GetRefId())
-	if err != nil {
-		return
-	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		key := evsRefKey{repoId: repoId, refId: refId}
-		if self.hintedVersions[key] < changed.GetVersion() {
-			self.hintedVersions[key] = changed.GetVersion()
-		}
-	}()
-	// the subscriptions' reads (evs_hint.go)
-	self.subscriber.noteHint(repoId, sequence, refId)
 }
 
 // The newest version a hint named for a ref, 0 when none did.

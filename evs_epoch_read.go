@@ -325,7 +325,7 @@ func (self *EvsClient) HeldMainRefModes(repoIds []Id) map[Id]protocol.EvsRefMode
 
 // The local state that must stand on both sides of a fresh read authorization check.
 type evsHeldMainRefState struct {
-	// The store installs a new record for each pin write.
+	// The store installs a new record for each pin write, and it counts only once it is durable.
 	pin           *EvsPin
 	ownFloor      uint64
 	hintedVersion uint64
@@ -347,7 +347,7 @@ func (self *EvsClient) heldMainRefState(key evsRefKey, held *evsRefEpoch) evsHel
 		return evsHeldMainRefState{}
 	}
 	pin := repo.refIdPins[key.refId]
-	if pin == nil || pin.Version != held.version || pin.Chain != held.signedMode.chain {
+	if pin == nil || pin.appended != nil || pin.Version != held.version || pin.Chain != held.signedMode.chain {
 		return evsHeldMainRefState{}
 	}
 	if !self.epochs.stateLock.TryLock() {
@@ -433,15 +433,13 @@ func (self *EvsRepo) readHeadAloneFromPin(ctx context.Context, refId Id, fresh b
 	if err != nil {
 		return nil, err
 	}
-	pin, pinned := ask.pin, ask.pin != nil
+	pin, pinned, noticed := ask.pin, ask.pin != nil, false
 	if pinned {
 		fromVersion, fromChain = pin.Version, pin.Chain
-		if pin.Version < self.client.hintedVersion(self.repoId, refId) {
-			fresh = true
-		}
+		noticed = pin.Version < self.client.hintedVersion(self.repoId, refId)
 	}
 	// held to this device's own pushes, as a round's request is (evs_read.go's own pushes row)
-	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fromVersion, Fresh: fresh}, nil)
+	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, ask, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fromVersion, Fresh: fresh}, noticed, nil)
 	if err != nil {
 		return nil, err
 	}

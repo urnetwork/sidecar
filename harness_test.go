@@ -35,6 +35,8 @@ type harnessScriptedCall struct {
 type harnessScriptedRouter struct {
 	catalog *InferCatalog
 	check   func(request *InferRequest) error
+	// told of each call as it is made, nil for none
+	inferring func(request *InferRequest)
 
 	stateLock sync.Mutex
 	calls     []*harnessScriptedCall
@@ -87,6 +89,9 @@ func (self *harnessScriptedRouter) Infer(ctx context.Context, request *InferRequ
 		self.calls = self.calls[1:]
 		return call
 	}()
+	if self.inferring != nil {
+		self.inferring(request)
+	}
 	self.called <- request
 	if call == nil {
 		return nil, newInferError(InferErrorEngineFailed, "no call is scripted")

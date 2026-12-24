@@ -90,6 +90,10 @@ func runGitRemoteUr(ctx context.Context, cli *urCli, args []string) int {
 	if err := urConfigureRemoteLfs(ctx, cli, args[1]); err != nil {
 		fmt.Fprintf(cli.stderr, "git-remote-ur: git-lfs's agent is not configured: %s\n", err)
 	}
+	// the committer its first push needs; a clone without it still fetches, and the push's refusal prints both settings
+	if err := urConfigureRemoteCommitter(ctx, cli, args[0], args[1]); err != nil {
+		fmt.Fprintf(cli.stderr, "git-remote-ur: the clone's committer is not configured: %s\n", err)
+	}
 	return sidecar.EvsGitRemoteHelper(ctx, &sidecar.EvsGitRemoteHelperArgs{
 		Url: args[1],
 		Dial: func(ctx context.Context, repo string, service string) (io.ReadWriteCloser, error) {
@@ -130,18 +134,90 @@ func urConfigureRemoteLfs(ctx context.Context, cli *urCli, url string) error {
 	if err != nil {
 		return err
 	}
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		return err
-	}
-	if gitPath, err = filepath.Abs(gitPath); err != nil {
-		return err
-	}
-	runner, err := sidecar.NewEvsGitRunner(ctx, gitPath, os.TempDir(), sidecar.DefaultEvsSettings(), nil)
+	runner, err := urRemoteGit(ctx)
 	if err != nil {
 		return err
 	}
 	return sidecar.EvsLfsConfigureClone(ctx, runner, gitDir, urPath, sidecar.EvsLfsAgentArgsFor(repo))
+}
+
+// The git of the PATH, run with no config of the person's.
+func urRemoteGit(ctx context.Context) (*sidecar.EvsGitRunner, error) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		return nil, err
+	}
+	if gitPath, err = filepath.Abs(gitPath); err != nil {
+		return nil, err
+	}
+	return sidecar.NewEvsGitRunner(ctx, gitPath, os.TempDir(), sidecar.DefaultEvsSettings(), nil)
+}
+
+// Writes committer.name and committer.email into the config of the clone git runs this helper for, so its first push
+// passes the committer rule (§11.11's "set by" row): the label and client id the daemon gives for the url's network.
+// A clone is a repository with no ref yet whose one remote is this one. Any other keeps its config, as a clone keeps
+// what it sets itself, and the person's own config is neither read nor written.
+func urConfigureRemoteCommitter(ctx context.Context, cli *urCli, remote string, url string) error {
+	gitDir := cli.getenv("GIT_DIR")
+	if gitDir == "" {
+		return nil
+	}
+	repo, err := sidecar.EvsGitRemoteRepo(url)
+	if err != nil {
+		return err
+	}
+	if gitDir, err = filepath.Abs(gitDir); err != nil {
+		return err
+	}
+	configFile := filepath.Join(gitDir, "config")
+	if _, err := os.Stat(configFile); errors.Is(err, os.ErrNotExist) {
+		// a linked worktree's own directory
+		return nil
+	} else if err != nil {
+		return err
+	}
+	git, err := urRemoteGit(ctx)
+	if err != nil {
+		return err
+	}
+	config, err := git.Run(ctx, "", "config", "--file", configFile, "--null", "--name-only", "--list")
+	if err != nil {
+		return err
+	}
+	held, remotes := map[string]bool{}, map[string]bool{}
+	for name := range strings.SplitSeq(string(config), "\x00") {
+		held[name] = true
+		if of, found := strings.CutPrefix(name, "remote."); found {
+			if of, found = strings.CutSuffix(of, ".url"); found {
+				remotes[of] = true
+			}
+		}
+	}
+	if held["committer.name"] && held["committer.email"] || len(remotes) != 1 || !remotes[remote] {
+		return nil
+	}
+	refs, err := git.RunWith(ctx, &sidecar.EvsGitRunArgs{Args: []string{"for-each-ref", "--count=1"}, Env: []string{"GIT_DIR=" + gitDir}})
+	if err != nil || 0 < len(refs) {
+		return err
+	}
+	network, name, _ := strings.Cut(repo, "/")
+	params := &urJjIdentityParams{Network: network}
+	if id, found := strings.CutPrefix(name, "id:"); found {
+		params.RepoId = id
+	}
+	identity := &urJjIdentityReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodJjIdentity, params, false, identity); err != nil {
+		return err
+	}
+	for _, setting := range [][]string{{"committer.name", identity.Agent}, {"committer.email", sidecar.SidecarCommitterEmail(identity.ClientId)}} {
+		if held[setting[0]] {
+			continue
+		}
+		if _, err := git.Run(ctx, "", "config", "--file", configFile, setting[0], setting[1]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // The command binary beside the packaged Git helper. Invoking the helper for a ur subcommand

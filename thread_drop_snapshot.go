@@ -515,7 +515,7 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 				}
 				copy(stat.Digest[:], hash.Sum(nil))
 				if t.What == ThreadWhatWorktree {
-					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: "Ignored, will be deleted without an archive"})
+					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: "Ignored, will be deleted without an archive", Change: "ignored"})
 				}
 			} else {
 				remaining -= info.Size()
@@ -542,7 +542,7 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 					state = "Untracked"
 				}
 				if state != "" {
-					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: state})
+					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: state, Change: threadDropChange(state)})
 				}
 				delete(changes, name)
 			}
@@ -554,7 +554,7 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(changes)) {
-		self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, State: changes[name] + " deletion"})
+		self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, State: changes[name] + " deletion", Change: threadDropChange(changes[name]), Deleted: true})
 	}
 	slices.SortFunc(working.Entries, gitIndexEntryCompare)
 	return self.indexRef(repo, "working", working, *status.Head)

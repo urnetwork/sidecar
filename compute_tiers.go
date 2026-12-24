@@ -50,6 +50,24 @@ type ComputePeriod struct {
 	EndMs   int64  `json:"end_ms"`
 }
 
+// What becomes of another plan's renewal: it bills again unless its holder turns it off, URnetwork is turning it off, or
+// it bills no more.
+const (
+	ComputeOtherPlanOn       = "on"
+	ComputeOtherPlanStopping = "stopping"
+	ComputeOtherPlanOff      = "off"
+)
+
+// A plan the network holds in another store beside its own (§48.6), told once the network's own is paid for. The
+// network's plan was moved past its paid days.
+type ComputeOtherPlan struct {
+	Tier    string `json:"tier"`
+	Market  string `json:"market"`
+	Renewal string `json:"renewal"`
+	// Its next bill where it renews, else its last paid day's end.
+	EndMs int64 `json:"end_ms"`
+}
+
 // Pay as you go's public figures without Stripe's references.
 type ComputePaygo struct {
 	State               string `json:"state"`
@@ -80,6 +98,7 @@ type ComputeTiers struct {
 	PriceList   json.RawMessage       `json:"price_list"`
 	NetworkPlan string                `json:"network_plan"`
 	Period      *ComputePeriod        `json:"period,omitempty"`
+	OtherPlan   *ComputeOtherPlan     `json:"other_plan,omitempty"`
 	Paygo       *ComputePaygo         `json:"paygo"`
 	MayBuy      bool                  `json:"may_buy"`
 	Requests    []*ComputePlanRequest `json:"requests,omitempty"`
@@ -195,9 +214,6 @@ func (self *ComputeTiers) Review(tier ComputeTier) *ComputeTierReview {
 	}
 	review := &ComputeTierReview{NetworkId: *self.NetworkId, NetworkPlan: self.NetworkPlan, Tier: tier}
 	if self.Period != nil {
-		if self.Period.Market != "stripe" {
-			return nil
-		}
 		review.Current = *self.Period
 	}
 	for _, plan := range self.Plans {

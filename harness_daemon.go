@@ -145,6 +145,9 @@ type HarnessEventsParams struct {
 	// How long to wait for an event past After where none is there yet, in milliseconds, at most DaemonViewWait.
 	// Zero or less answers at once.
 	WaitMs int64 `json:"wait_ms,omitempty"`
+	// Opens a thread: the reply's thread says where it starts, with no events yet. A daemon older than this refuses the
+	// member, as it does any it does not know, and still answers an ordinary read.
+	Thread bool `json:"thread,omitempty"`
 }
 
 // harness.events' reply.
@@ -166,6 +169,8 @@ type HarnessEventsReply struct {
 	Activity *AgentWorkActivity `json:"activity,omitempty"`
 	// A paced time-only refresh for the person's caught-up view.
 	WorkEstimate *HarnessWorkEstimateSample `json:"work_estimate,omitempty"`
+	// Where a thread starts, for the call that opens one.
+	Thread *HarnessViewStart `json:"thread,omitempty"`
 }
 
 // The estimate and the exact run, report and progress cursor sampled with it.
@@ -231,30 +236,36 @@ type HarnessCloseReply struct {
 type harnessDaemonSource struct {
 	hosted       func() []DaemonNetwork
 	presence     func(*Sidecar) SidecarPresenceCheck
+	askLink      func() harnessLinkAsk
+	linkRecord   func(*Sidecar) (RecordWriter, error)
 	harness      func(call *DaemonCall) (*Harness, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
 }
 
 // The methods over each network's Sidecar: its Harness, and its run files' ancestry rule.
 func HarnessDaemonMethods(hosted ...func() []DaemonNetwork) []*DaemonMethod {
-	return harnessDaemonMethodsWithPresence(nil, hosted...)
+	return harnessDaemonMethods(harnessDaemonSourceOver(hosted...))
 }
 
 // Use this daemon's own presence provider after the person's explicit
 // device-key confirmation. No provider means no presence evidence.
+// Its own unlock stands before a link to another device.
 func (self *Daemon) HarnessMethods() []*DaemonMethod {
-	return harnessDaemonMethodsWithPresence(self.PresencePrompt, self.Sidecars)
+	source := harnessDaemonSourceOver(self.Sidecars)
+	source.presence = self.PresencePrompt
+	source.askLink = self.deviceLinkAsk
+	return harnessDaemonMethods(source)
 }
 
 // Hosted networks remain the source of the independent ancestor check.
-func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceCheck, hosted ...func() []DaemonNetwork) []*DaemonMethod {
+// It has no presence provider and no unlock of its own.
+func harnessDaemonSourceOver(hosted ...func() []DaemonNetwork) *harnessDaemonSource {
 	var networks func() []DaemonNetwork
 	if len(hosted) == 1 {
 		networks = hosted[0]
 	}
-	return harnessDaemonMethods(&harnessDaemonSource{
-		hosted:   networks,
-		presence: presence,
+	return &harnessDaemonSource{
+		hosted: networks,
 		harness: func(call *DaemonCall) (*Harness, error) {
 			if call.Sidecar == nil {
 				return nil, fmt.Errorf("%w: no sidecar runs for this network", ErrComputeComponentUnavailable)
@@ -264,7 +275,7 @@ func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceChe
 		underHarness: func(ctx context.Context, call *DaemonCall) bool {
 			return harnessDaemonHostedAncestor(ctx, call, networks, (*Sidecar).HarnessAncestor)
 		},
-	})
+	}
 }
 
 // Reports a Harness ancestor on any hosted network, failing closed if the peer's network binding cannot be verified.
@@ -428,6 +439,10 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
 	remote := newHarnessDaemonRemote(person, source.presence, source.hosted)
+	remote.askLink = source.askLink
+	if source.linkRecord != nil {
+		remote.linkRecord = source.linkRecord
+	}
 	methods := []*DaemonMethod{
 		remote.method(),
 		remote.deviceReadMethod(source),
@@ -643,6 +658,17 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						// the person's view watches the run for the life of its session, so the run may ask them
 						defer view.attachSession(harness.UiBroker(), call.SessionDone, agent.Run().Id())()
 					}
+				}
+				if params.Thread {
+					agent, ok := harness.openAgent(agentId)
+					if !ok {
+						return nil, fmt.Errorf("%w: %s", ErrHarnessAgentUnknown, agentId)
+					}
+					start := harnessViewStartOf(agent, view.threadStart(agentId, harness.stamper.seqOf(agentId)))
+					if !personView {
+						start.Standing = harnessDaemonWithholdWork(start.Standing)
+					}
+					return &HarnessEventsReply{Events: []json.RawMessage{}, Next: start.After, Thread: start}, nil
 				}
 				settings := harness.settings
 				wait := time.Duration(params.WaitMs) * time.Millisecond

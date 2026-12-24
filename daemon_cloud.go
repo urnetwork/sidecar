@@ -5,7 +5,8 @@
 // cloud.clouds, cloud.plan, cloud.stacks and cloud.status read. cloud.sign_in_begin, cloud.projects (the places the sign-in lets the
 // stack go, QD-1857) and cloud.sign_in_end run only from control;
 // cloud.create, cloud.start, cloud.stop, cloud.resize, cloud.delete and cloud.share are Confirm methods, the person's
-// acts. Every one is refused outside a control session: no MCP tool or hook reaches a cloud, and ur native-host relays
+// acts. cloud.regions and cloud.enclave_offers compare prices when the person asks (daemon_cloud_offers.go). Every one
+// is refused outside a control session: no MCP tool or hook reaches a cloud, and ur native-host relays
 // none (its allow-list names no cloud method). A refusal is the rpc's error, its text the CloudError's code and reason.
 
 package sidecar
@@ -39,6 +40,10 @@ var ErrDaemonCloudControlOnly = errors.New("the cloud wizard runs only from a co
 type DaemonCloudBackends struct {
 	// The network's wizard; an error refuses the call.
 	Wizard func(sidecar *Sidecar) (*CloudWizard, error)
+	// The two price comparisons (daemon_cloud_offers.go). Nil takes the wizard's.
+	Comparisons func(sidecar *Sidecar) (DaemonCloudComparisons, error)
+	// Whether the call's process runs under a harness, true where it cannot be named. Nil asks the call's own network.
+	UnderHarness func(ctx context.Context, call *DaemonCall) bool
 }
 
 // cloud.plan's params.
@@ -184,7 +189,7 @@ func daemonCloudCreateMethod(backends *DaemonCloudBackends) *DaemonMethod {
 
 // The cloud methods over backends.
 func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
-	return []*DaemonMethod{
+	return append(daemonCloudComparisonMethods(backends), []*DaemonMethod{
 		daemonCloudMethod(DaemonMethodCloudClouds, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return wizard.Clouds(), nil
 		}),
@@ -222,5 +227,5 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 		daemonCloudMethod(DaemonMethodCloudShare, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return &DaemonCloudDoneReply{Done: true}, wizard.Share(ctx, params.StackId)
 		}),
-	}
+	}...)
 }

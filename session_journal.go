@@ -29,7 +29,14 @@
 // journal's sealed store, one file a node or part under runs/<run_id>/, so a resumed run names its earlier nodes; it
 // holds hashes and ids, never an item.
 //
-// Safe for concurrent use: one Journal call at a time.
+// A node's entry, its state and, for a tool's result, its tool_call are one append in the network's log, kept or lost
+// together (DESIGN-COMPUTE §53.2). Journal appends its nodes one after another under its lock, lets the lock go, and
+// waits for the one sync that makes them durable, which other runs' nodes share. The state in memory names such a node
+// before that, for the run's next one to build on; Node names it to anyone else only once it is durable. A sync that
+// fails takes the node back, and Journal reads the run's state from its files and journals the node again, once. An
+// entry that has to spool, and any store that keeps no log, takes them one after another, each durable, as before.
+//
+// Safe for concurrent use: one Journal call appends at a time.
 
 package sidecar
 
@@ -117,6 +124,14 @@ type SessionJournaled struct {
 	// The item as recorded, RFC 8785 after the exceptions, each part at its pointer by its reference: a same_as node's
 	// too, though its entry holds none. What a call's request_sha256 renders from (session_render.go).
 	Item []byte
+	// the entries of the draft journaled with it, or why it was not recorded, where there was one (JournalWith)
+	hasCompanion bool
+	companion    []*RecordEntryRef
+	companionErr error
+	// the coverage gaps it counts once it is durable
+	gapCodes []string
+	// its state, which holds the append it waits for
+	state *sessionJournalNodeState
 }
 
 // The journal of one network's record. See the file header.
@@ -138,8 +153,13 @@ type SessionJournal struct {
 	runs        map[Id]*sessionJournalRun
 }
 
-// One run's state: its nodes by key, its items by hash, its parts' blobs by hash, and its run-hour's bytes.
+// One run's state: its nodes by key, its items by hash, its parts' blobs by hash, and its run-hour's bytes. Under
+// journalLock.
 type sessionJournalRun struct {
+	// SidecarStoreEpoch at the load: once it moves, a failed sync may have taken some of this back
+	epoch uint64
+	// the run's newest append, nil once it is durable: whatever goes another way than the log waits for it first
+	last            *sessionJournalAppend
 	keyNodes        map[string]*sessionJournalNodeState
 	preparedKeys    map[string]bool
 	itemNodeIds     map[[sha256.Size]byte]Id
@@ -156,6 +176,22 @@ type sessionJournalNodeState struct {
 	ItemSha256  []byte `json:"item_sha256"`
 	ChainSha256 []byte `json:"chain_sha256"`
 	SameAs      bool   `json:"same_as,omitempty"`
+	// the append it goes in, nil once it is durable, under journalLock
+	appended *sessionJournalAppend
+}
+
+// One append of the journal's on its way to being durable.
+type sessionJournalAppend struct {
+	writer    *recordWriter
+	appending *recordChainAppend
+}
+
+// Returns once the append, and so every one before it, is durable. Nil is durable.
+func (self *sessionJournalAppend) wait() error {
+	if self == nil {
+		return nil
+	}
+	return self.writer.finishSealed(self.appending)
 }
 
 // The identity of a session node received from the verified record reader.
@@ -250,17 +286,20 @@ func sessionJournalRunDirectory(runId Id) string {
 	return sessionJournalRunsDirectory + "/" + hex.EncodeToString(runId[:]) + "/"
 }
 
-// The run's state, read from the store at its first use.
+// The run's state, read from the store at its first use, and again after a failed sync took appends back.
 func (self *SessionJournal) runState(runId Id) (*sessionJournalRun, error) {
+	// before the files are read
+	epoch := SidecarStoreEpoch(self.store)
 	held := func() *sessionJournalRun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.runs[runId]
 	}()
-	if held != nil {
+	if held != nil && held.epoch == epoch {
 		return held, nil
 	}
 	run := &sessionJournalRun{
+		epoch:        epoch,
 		keyNodes:     map[string]*sessionJournalNodeState{},
 		preparedKeys: map[string]bool{},
 		itemNodeIds:  map[[sha256.Size]byte]Id{},
@@ -305,7 +344,8 @@ func (self *SessionJournal) runState(runId Id) (*sessionJournalRun, error) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if held := self.runs[runId]; held != nil {
+	if held := self.runs[runId]; held != nil && epoch <= held.epoch {
+		// read by another caller since, and it may hold nodes appended since too
 		return held, nil
 	}
 	self.runs[runId] = run
@@ -328,15 +368,78 @@ func (self *SessionJournal) writeState(name string, document any) error {
 	if err != nil {
 		return err
 	}
-	writer, err := self.store.Create(name)
-	if err != nil {
-		return err
+	return CommitSidecarStoreBatch(self.store, func(batch *SidecarStoreBatch) { batch.Put(self.store, name, content) })
+}
+
+// One draft of the journal's with the state file it leaves.
+type sessionJournalWrite struct {
+	draft *RecordDraft
+	// the state file, "" for a draft that leaves none, and what it holds given the draft's refs
+	name     string
+	document func(refs []*RecordEntryRef) (any, error)
+	// where the two cannot go together: the file the same state is written to first, "" for none, and whether the
+	// entry stands when its state cannot be written after it
+	preparedName string
+	isReceipt    bool
+	// goes with them where it can, nil for none
+	companion *RecordDraft
+}
+
+// Appends the draft and its state file as one, answering its refs, the companion's where it went too, and the append
+// to wait for. Where they cannot go as one each is durable before the next and before this returns, the append then
+// nil. ErrSidecarStoreBatchStale says to read the run's state again. The caller holds journalLock.
+func (self *SessionJournal) append(state *sessionJournalRun, write *sessionJournalWrite) ([]*RecordEntryRef, []*RecordEntryRef, *sessionJournalAppend, error) {
+	writer := self.record.Writer()
+	if native, ok := writer.(*recordWriter); ok && sidecarStoresShareLog(native.store, self.store) {
+		together := &recordTogether{epoch: state.epoch, companion: write.companion, files: func(batch *SidecarStoreBatch, refs []*RecordEntryRef) error {
+			if write.name == "" {
+				return nil
+			}
+			document, err := write.document(refs)
+			if err != nil {
+				return err
+			}
+			content, err := json.Marshal(document)
+			if err != nil {
+				return err
+			}
+			batch.Put(self.store, write.name, content)
+			return nil
+		}}
+		appending, refs, err := native.appendWithFiles(write.draft, together)
+		if err == nil {
+			state.last = &sessionJournalAppend{writer: native, appending: appending}
+			return refs, together.companionRefs, state.last, nil
+		}
+		if !errors.Is(err, errRecordNotTogether) {
+			return nil, nil, nil, err
+		}
 	}
-	defer writer.Close()
-	if _, err := writer.Write(content); err != nil {
-		return err
+	if err := state.last.wait(); err != nil {
+		// what this builds on is gone
+		return nil, nil, nil, fmt.Errorf("%w: %w", ErrSidecarStoreBatchStale, err)
 	}
-	return writer.Commit()
+	if write.preparedName != "" {
+		document, err := write.document(nil)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if err := self.writeState(write.preparedName, document); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	refs, err := writer.Append(write.draft)
+	if err != nil || write.name == "" {
+		return refs, nil, nil, err
+	}
+	document, err := write.document(refs)
+	if err == nil {
+		err = self.writeState(write.name, document)
+	}
+	if err != nil && !write.isReceipt {
+		return nil, nil, nil, err
+	}
+	return refs, nil, nil, nil
 }
 
 // Whether the run's hour may take size more bytes, counting them when it may: a run-hour from the first byte charged
@@ -357,12 +460,94 @@ func (self *SessionJournal) chargeRunHour(run *sessionJournalRun, size int64) bo
 // Journals nodes of run, in order, each durable when this returns: see the file header. The first refusal stops it,
 // the nodes before it journaled and named in what it answers.
 func (self *SessionJournal) Journal(ctx context.Context, run *SessionRun, nodes ...*SessionNode) ([]*SessionJournaled, error) {
+	return self.JournalWith(ctx, run, nil, nodes...)
+}
+
+// Journals nodes as Journal does, and the draft companion builds after the last of them, its content naming that
+// node's entry: a tool's result with its tool_call. The two go as one append where they can, and a draft that cannot
+// go is written after the node is durable; either way the node's answer holds the draft's refs or its error, which is
+// the caller's to count, and no refusal of the node. companion runs once, as the node is appended, once the node's own
+// links are made, and calls nothing of the journal's.
+func (self *SessionJournal) JournalWith(ctx context.Context, run *SessionRun, companion func() *RecordDraft, nodes ...*SessionNode) ([]*SessionJournaled, error) {
 	if run == nil || run.RunId == (Id{}) {
 		return nil, fmt.Errorf("%w: no run", ErrSessionNodeRefused)
 	}
+	if companion != nil {
+		// a node journaled again after a failed sync takes the same draft
+		companion = sync.OnceValue(companion)
+	}
+	journaled := []*SessionJournaled{}
+	hasFailed := false
+	err := retryStaleSidecarStore(ctx, self.store, func() error {
+		appended, err := self.appendNodes(ctx, run, companion, nodes[len(journaled):])
+		durable, waitErr := self.awaitNodes(run.RunId, appended)
+		journaled = append(journaled, durable...)
+		if waitErr == nil {
+			return err
+		}
+		if hasFailed {
+			return waitErr
+		}
+		// the sync took the rest back, and with them what they were built on: again from the files, once
+		hasFailed = true
+		return ErrSidecarStoreBatchStale
+	})
+	if err == nil && companion != nil && len(journaled) == len(nodes) && 0 < len(nodes) {
+		self.appendCompanion(companion(), journaled[len(journaled)-1])
+	}
+	return journaled, err
+}
+
+// Writes a companion its node's append did not take.
+func (self *SessionJournal) appendCompanion(companion *RecordDraft, journaled *SessionJournaled) {
+	journaled.hasCompanion = companion != nil
+	if companion == nil || journaled.companion != nil {
+		return
+	}
+	draft := *companion
+	draft.Content = slices.Clone(companion.Content)
+	if journaled.Entry != nil {
+		draft.Content = append(draft.Content, recordContentRefOf([]*RecordEntryRef{journaled.Entry}))
+	}
+	journaled.companion, journaled.companionErr = self.record.Writer().Append(&draft)
+}
+
+// Waits for each node's append, answering those durable, in order, and why the next is not.
+func (self *SessionJournal) awaitNodes(runId Id, appended []*SessionJournaled) ([]*SessionJournaled, error) {
+	for i, node := range appended {
+		waiting := func() *sessionJournalAppend {
+			self.journalLock.Lock()
+			defer self.journalLock.Unlock()
+			return node.state.appended
+		}()
+		if err := waiting.wait(); err != nil {
+			return appended[:i], err
+		}
+		func() {
+			self.journalLock.Lock()
+			defer self.journalLock.Unlock()
+			node.state.appended = nil
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if run := self.runs[runId]; run != nil && waiting != nil && run.last == waiting {
+				run.last = nil
+			}
+		}()
+		for _, code := range node.gapCodes {
+			self.countGap(runId, code)
+		}
+	}
+	return appended, nil
+}
+
+// Appends nodes in order, none of them durable yet, stopping at the first refusal.
+func (self *SessionJournal) appendNodes(ctx context.Context, run *SessionRun, companion func() *RecordDraft, nodes []*SessionNode) ([]*SessionJournaled, error) {
 	state, err := self.runState(run.RunId)
 	if err != nil {
 		return nil, err
+	}
+	if native, ok := self.record.Writer().(*recordWriter); ok {
+		native.catchUp()
 	}
 	// Only a missing key with a prepared index needs a record read. Do it
 	// before entering the journal's append lock, then check the keys again
@@ -385,18 +570,26 @@ func (self *SessionJournal) Journal(ctx context.Context, run *SessionRun, nodes 
 	}
 	self.journalLock.Lock()
 	defer self.journalLock.Unlock()
-	journaled := []*SessionJournaled{}
-	for _, node := range nodes[:verifiedCount] {
+	state = self.stateToJournal(run.RunId, state)
+	appended := []*SessionJournaled{}
+	for i, node := range nodes[:verifiedCount] {
 		if err := ctx.Err(); err != nil {
-			return journaled, err
+			return appended, err
 		}
-		written, err := self.journalNode(state, run, node)
+		if state.epoch != SidecarStoreEpoch(self.store) {
+			return appended, ErrSidecarStoreBatchStale
+		}
+		with := companion
+		if i != len(nodes)-1 {
+			with = nil
+		}
+		written, err := self.journalNode(state, run, node, with)
 		if err != nil {
-			return journaled, err
+			return appended, err
 		}
-		journaled = append(journaled, written)
+		appended = append(appended, written)
 	}
-	return journaled, proofErr
+	return appended, proofErr
 }
 
 // The node's item as the journal will take it, with the same exceptions and cap for a preflight and a write.
@@ -424,8 +617,8 @@ func (self *SessionJournal) checkItem(node *SessionNode) error {
 	return err
 }
 
-// One node: its parent, its exceptions and parts, its blobs, then its entry, then its state.
-func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRun, node *SessionNode) (*SessionJournaled, error) {
+// One node: its parent, its exceptions and parts, its blobs, then its entry with its state and its companion.
+func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRun, node *SessionNode, companion func() *RecordDraft) (*SessionJournaled, error) {
 	if node == nil {
 		return nil, fmt.Errorf("%w: no node", ErrSessionNodeRefused)
 	}
@@ -564,38 +757,39 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	}
 	keyText := hex.EncodeToString([]byte(node.Key))
 	stateDirectory := sessionJournalRunDirectory(run.RunId)
-	if workReceipt {
-		// Append is the work report's durable commit. Restart only promotes
-		// this separate preparation after a matching verified record read.
-		if err := self.writeState(stateDirectory+sessionJournalWorkPrefix+keyText, nodeState); err != nil {
-			return nil, err
-		}
-		state.preparedKeys[node.Key] = true
-	}
 	source := RecordSourceObserved
 	if node.FromHarness {
 		source = RecordSourceHook
 	}
-	refs, err := self.record.Writer().Append(&RecordDraft{
-		Kind: RecordKindSessionEntry, Source: source, RunId: &run.RunId, AgentId: run.AgentId, Body: body, Rides: true,
-	})
+	write := &sessionJournalWrite{
+		draft: &RecordDraft{
+			Kind: RecordKindSessionEntry, Source: source, RunId: &run.RunId, AgentId: run.AgentId, Body: body, Rides: true,
+		},
+		name:     stateDirectory + sessionJournalNodePrefix + keyText,
+		document: func(refs []*RecordEntryRef) (any, error) { return nodeState, nil },
+	}
+	if workReceipt {
+		// Where the entry and its state are not one append, the entry is the work report's durable commit. Restart only
+		// promotes this separate preparation after a matching verified record read, and a failed write of the state,
+		// then a cache of a durable receipt, cannot turn the committed report into a refusal.
+		write.preparedName, write.isReceipt = stateDirectory+sessionJournalWorkPrefix+keyText, true
+		state.preparedKeys[node.Key] = true
+	}
+	if node.names != nil && len(words) > 0 {
+		// before the companion, whose own links it may answer
+		node.names.remember(words, body.Links, self.clock.Now(), run.Tainted, body.Marks != 0)
+	}
+	if companion != nil {
+		write.companion = companion()
+	}
+	refs, companionRefs, appended, err := self.append(state, write)
 	if err != nil {
 		return nil, err
 	}
-	if node.names != nil && len(words) > 0 {
-		node.names.remember(words, body.Links, self.clock.Now(), run.Tainted, body.Marks != 0)
-	}
+	written.companion = companionRefs
+	written.state, nodeState.appended = nodeState, appended
 	if len(refs) == 1 && !refs[0].Spooled {
 		written.Entry = refs[0]
-	}
-	if !workReceipt {
-		if err := self.writeState(stateDirectory+sessionJournalNodePrefix+keyText, nodeState); err != nil {
-			return nil, err
-		}
-	} else {
-		// This is a cache of an already durable receipt. A failed cache write
-		// cannot turn the committed tool report into a refusal.
-		_ = self.writeState(stateDirectory+sessionJournalNodePrefix+keyText, nodeState)
 	}
 	state.keyNodes[node.Key] = nodeState
 	delete(state.preparedKeys, node.Key)
@@ -603,10 +797,10 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		state.itemNodeIds[itemSha256] = nodeId
 	}
 	for range oversize {
-		self.countGap(run.RunId, RecordCoverageGapOversize)
+		written.gapCodes = append(written.gapCodes, RecordCoverageGapOversize)
 	}
 	if 0 < counts.redactions {
-		self.countGap(run.RunId, RecordCoverageGapRedaction)
+		written.gapCodes = append(written.gapCodes, RecordCoverageGapRedaction)
 	}
 	return written, nil
 }
@@ -639,14 +833,27 @@ func (self *SessionJournal) writeBlobs(state *sessionJournalRun, run *SessionRun
 		source = RecordSourceHook
 	}
 	blobIds := [][]byte{}
+	partName := sessionJournalRunDirectory(run.RunId) + sessionJournalPartPrefix + hex.EncodeToString(partSha256[:])
 	for index, piece := range pieces {
 		// the piece beside its body, a view of the part, itself a view of the item's string, so the writer builds,
 		// signs, seals and pushes one past 1 MiB a chunk at a time and nothing here copies it (owner decision 815)
-		refs, err := self.record.Writer().Append(&RecordDraft{
+		write := &sessionJournalWrite{draft: &RecordDraft{
 			Kind: RecordKindSessionBlob, Source: source, RunId: &run.RunId, AgentId: run.AgentId, Rides: true,
 			Body:        &protocol.SessionBlobBody{PartSha256: partSha256[:], Index: uint32(index), Count: uint32(len(pieces))},
 			BodyContent: piece,
-		})
+		}}
+		if index == len(pieces)-1 {
+			// the part's state goes with its last blob, after the others
+			write.name = partName
+			write.document = func(refs []*RecordEntryRef) (any, error) {
+				if len(refs) != 1 || refs[0].Spooled {
+					return nil, fmt.Errorf("%w: %s", ErrSessionJournalSpooled, cut.part.GetPointer())
+				}
+				return &sessionJournalPartState{Version: sessionJournalStateVersion, Sha256: partSha256[:],
+					BlobEntryIds: append(slices.Clone(blobIds), refs[0].EntryId.Bytes())}, nil
+			}
+		}
+		refs, _, _, err := self.append(state, write)
 		if errors.Is(err, ErrRecordDraftUnspoolable) {
 			// a piece that could not seal now goes as a spooled one does: it cannot be named, and the node waits
 			return nil, fmt.Errorf("%w: %s", ErrSessionJournalSpooled, cut.part.GetPointer())
@@ -658,10 +865,6 @@ func (self *SessionJournal) writeBlobs(state *sessionJournalRun, run *SessionRun
 			return nil, fmt.Errorf("%w: %s", ErrSessionJournalSpooled, cut.part.GetPointer())
 		}
 		blobIds = append(blobIds, refs[0].EntryId.Bytes())
-	}
-	if err := self.writeState(sessionJournalRunDirectory(run.RunId)+sessionJournalPartPrefix+hex.EncodeToString(partSha256[:]),
-		&sessionJournalPartState{Version: sessionJournalStateVersion, Sha256: partSha256[:], BlobEntryIds: blobIds}); err != nil {
-		return nil, err
 	}
 	state.partBlobs[partSha256] = blobIds
 	return blobIds, nil
@@ -685,17 +888,35 @@ func (self *SessionJournal) drawNodeId() (Id, error) {
 
 // The node a key of a run names, false for one the run has not journaled: what a caller builds a call's context from.
 func (self *SessionJournal) Node(runId Id, key string) (Id, [sha256.Size]byte, bool) {
-	state, err := self.runState(runId)
-	if err != nil || self.confirmWorkKey(context.Background(), runId, state, key) != nil {
+	var found *sessionJournalNodeState
+	err := retryStaleSidecarStore(context.Background(), self.store, func() error {
+		state, err := self.runState(runId)
+		if err != nil {
+			return err
+		}
+		if err := self.confirmWorkKey(context.Background(), runId, state, key); err != nil {
+			return err
+		}
+		node, appended := func() (*sessionJournalNodeState, *sessionJournalAppend) {
+			self.journalLock.Lock()
+			defer self.journalLock.Unlock()
+			node, ok := state.keyNodes[key]
+			if !ok {
+				return nil, nil
+			}
+			return node, node.appended
+		}()
+		if appended.wait() != nil {
+			// a failed sync took the node back: what the files hold says whether the run has it now
+			return ErrSidecarStoreBatchStale
+		}
+		found = node
+		return nil
+	})
+	if err != nil || found == nil {
 		return Id{}, [sha256.Size]byte{}, false
 	}
-	self.journalLock.Lock()
-	defer self.journalLock.Unlock()
-	node, ok := state.keyNodes[key]
-	if !ok {
-		return Id{}, [sha256.Size]byte{}, false
-	}
-	return node.NodeId, [sha256.Size]byte(node.ChainSha256), true
+	return found.NodeId, [sha256.Size]byte(found.ChainSha256), true
 }
 
 // Consults the record only for a prepared key missing from the normal index.

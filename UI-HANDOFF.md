@@ -171,7 +171,8 @@ size tiers (Next item 9) are still to draw; the build's 2026-12-04 inventory of 
   foreground and at those clock changes, so an app's own tls/ and smtp/ listeners end their streams at their grant's
   end after the phone slept.
 - **Form factors** (UI-7): the web app at ur.io/app is for laptops and monitors; on a phone every ur.io/app address
-  shows a page that refers people to the app's store, or opens the app where it is installed.
+  shows a page that refers people to the app's store, or opens the app where it is installed. On a Mac, Windows or Linux
+  computer a page first suggests the desktop app, and the person can use the web app all the same (UI-117, D-UI-114).
 
 ## 5. The sdk the screens bind
 
@@ -427,7 +428,7 @@ Not numbered screens, under Account › Settings: the disclosures list (Disclosu
 |---|---|---|---|---|
 | TM1 Team | Plan and role; what's waiting; people, devices, auth keys, OAuth clients; roles, rules, signatures; IdP, domain, audit, billing | **partial**: waiting items and signatures through `Approvals.GetPending`; devices through `DevicesViewController` (`NetworkClientInfo.Roles`) and `Approvals.GetDevices`; `Sidecar.GetCarriedConfigRecords`; `NetworkDisclosures`. Everything else is missing | no track found | Team fixture |
 | TM2 Add to the team | Invite with a role, IdP, approve devices, QR, MDM, auth key, OAuth client, enclaves | **partial**: device approval through `Approvals.Decide` (admission). The rest is missing; its routes appear only in the route table | Enclaves: enc-m14-28. The rest: no track found | Fake invite and key results |
-| TM3 Waiting for approval | Who is waiting, how they arrived, the role, the address from the role's range; Approve, Refuse, Approve all | **partial**: `Approvals.GetPending` (admissions with SafetyNumber) and `Decide`. Missing: people waiting through the IdP, and role ranges (not in DESIGN.md yet) | no track found | Fake role and range |
+| TM3 Waiting for approval | Who is waiting, how they arrived, the role, the address from the role's range; Approve, one at a time (UI-87); no Refuse until the core can refuse (UI-109) | **partial**: `Approvals.GetPending` (admissions with SafetyNumber) and `Decide`. Missing: people waiting through the IdP, and role ranges (not in DESIGN.md yet) | no track found | Fake role and range |
 | TM4 New auth key | Name, role and range, uses, expiry, pre-approved, ephemeral, shown once | **missing**: `/network/auth-keys` appears only in the route table | no track found | Fake key |
 | TM5 Roles | Custom and built-in roles, each with its IPv4 range and how much of it is used | **missing**: no roles or ranges anywhere (Q-UI-25 to Q-UI-28 aren't folded into DESIGN.md) | no track found | Roles fixture |
 | TM6 A role | Range, holders (by hand or SCIM), what it reaches, what it manages | **missing** | no track found | Role fixture |
@@ -554,8 +555,8 @@ UI direction handoff: the apps and ur.io
 
   | Plan       | Price                                                                         | Includes                                                                                                   |
   |------------|-------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
-  | Community  | Free                                                                          | Every VPN feature, 1 TB a month, 100 MB of encrypted, versioned storage, Burner, Bot with local models, the CLI |
-  | Pro        | $5 a month or $40 a year                                                      | Community's features with higher caps: 10 TB a month, 100 GB of storage                                     |
+  | Community  | Free                                                                          | Every VPN feature, 1 TB a month, encrypted, versioned storage on your own devices, Burner, Bot with local models, the CLI |
+  | Pro        | $5 a month or $40 a year                                                      | Community's features with higher caps: 10 TB a month; storage on your own devices as well                    |
   | Team       | $10 a month or $80 a year for the first 3 seats; then $10 a month or $80 a year a seat | Each seat adds about Pro's caps, pooled across the team; team management, RBAC roles, the team's own sign-in and domain |
   | Enterprise | Custom services                                                               | A link to /services                                                                                        |
 
@@ -569,6 +570,7 @@ UI direction handoff: the apps and ur.io
   - Stores offered on a phone: the App Store on iOS; Google Play on Android, with F-Droid, the Solana dApp Store and the GitHub APK under "Other ways to
     install".
   - The web app: the apps' five sections in its sidebar. It has no phone layout; on a phone every ur.io/app address shows a page sending people to the apps.
+    On a computer a page first suggests the desktop app, with "Use the web app" and "Remember my choice" (UI-117).
   - Install page: unchanged.
   - Team billing: the App Store and Google Play sell a three-seat Team subscription. Further seats are bought on ur.io through Stripe. Store and Stripe seats
     add up; if all lapse, the network falls back to Pro's caps and nothing is deleted.
@@ -581,7 +583,7 @@ UI direction handoff: the apps and ur.io
   |----------------------|--------------------------------------------------------------------------------------------------------------------------------|--------------------------------|
   | Categories           | One address with its inbox, category notes, and a card per site: password with history, one-time code, passkey, notes. VaultEntry becomes per site | UI-6, UI-11, UI-13; Q-UI-3, Q-UI-4 |
   | Address rotation     | A new label; the old address receives for 30 days, then burns; mail is kept                                                     | UI-6; Q-UI-33                  |
-  | Passkeys             | At launch, one per site                                                                                                        | UI-11; Q-UI-10                 |
+  | Passkeys             | At launch, one per site; on Apple's apps shown, not filled (Q-UI-10, amended 2026-12-23)                                        | UI-11; Q-UI-10                 |
   | Per-use addresses    | Unlimited on every plan, with no daily creation limit                                                                          | Q-UI-23, Q-UI-41               |
   | Groups               | Created and managed in Burner; network members only                                                                            | UI-10; Q-UI-38                 |
   | Mail tools           | Unsubscribe (RFC 8058), model spam detection, spam reports, events to the calendar; run on the indexer, or on a phone with the app open; any model the person picks, a direct one after its disclosure | UI-12; Q-UI-42 to Q-UI-44 |
@@ -592,9 +594,10 @@ UI direction handoff: the apps and ur.io
   | Addresses            | Each role has an IPv4 range, a /24 by default and up to a /20, from the network block's lower /17; a device's first role sets its address | UI-3; Q-UI-25, Q-UI-27, Q-UI-28 |
   | Bridge               | Replaces the Listeners section; rule editors add a blocked endpoint's rule, others request access                              | Q-UI-29, Q-UI-30               |
   | Spend view           | The last 30 days and all time, everywhere                                                                                      | Q-UI-13                        |
-  | Plans                | Community, Pro and Team; storage 100 MB and 100 GB; Team's first 3 seats for $10 a month or $80 a year                          | Q-UI-19, UI-16                 |
+  | Plans                | Community, Pro and Team; storage on your own devices on Community and Pro; Team's first 3 seats for $10 a month or $80 a year   | Q-UI-19, UI-16                 |
   | Billing              | The stores sell a three-seat Team subscription; more seats through Stripe on ur.io                                             | Q-UI-46, Q-UI-47, UI-16        |
   | The web on phones    | Open buttons go to the app or its store; the web app refers phones to the apps                                                 | UI-7; Q-UI-34, Q-UI-35         |
+  | The web on computers | ur.io/app first suggests the desktop app on Mac, Windows and Linux, and can still be used                                      | UI-117; Q-UI-131               |
 
   Changes not yet in the design docs
 

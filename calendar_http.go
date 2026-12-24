@@ -25,9 +25,10 @@
 //	          no cookies kept (the session keeps no jar and refuses one sent), User-Agent ur-calendar/<version>
 //	caps      a response at most ResponseMaxByteCount, an ics file IcsFileMaxByteCount, too_large past either; each
 //	          request within RequestTimeout on the transport's clock, its body read included
-//	rates     CalendarTransport.Admit, once a call: DeviceCallMaxCount a DeviceCallWindow for the device, and
-//	          AgentCallMaxCount an AgentCallWindow for an agent's call, rate_limited with the wait; a provider's 429
-//	          answers rate_limited with its Retry-After
+//	rates     CalendarTransport.Admit, once a call: DeviceCallMaxCount a DeviceCallWindow for the device, past which
+//	          the call waits its turn, at most half of RequestTimeout (device_limit.go; DESIGN-THIRD-PASS §53.6), and
+//	          AgentCallMaxCount an AgentCallWindow for an agent's call, rate_limited with the wait past either; a
+//	          provider's 429 answers rate_limited with its Retry-After
 //	answers   a 2xx returns, 304 too where the caller asked conditionally (ics); every other status a *CalendarError:
 //	          401 link_rejected, 403 read_only_link where its DAV:error names need-privileges (too_large for CalDAV's
 //	          max-resource-size, invalid_event for an object the server refuses, conflict for a UID another resource
@@ -118,14 +119,27 @@ type CalendarTransportArgs struct {
 	Connections func() (CalendarOauthConnections, error)
 }
 
-// One ics file kept in memory (§23.7's ics row): which address it is, what its provider said of it, and when it was
-// fetched or confirmed unchanged.
-type calendarIcsCacheEntry struct {
+// Which ics file: a link's, at the address its record has now, read in the link's zone.
+type calendarIcsKey struct {
+	repoId        Id
 	addressSha256 [sha256.Size]byte
-	etag          string
-	lastModified  string
-	body          []byte
-	fetched       time.Time
+	zone          string
+}
+
+// One ics file kept in memory (§23.7's ics row): what it read as, or why it did not, what its provider said of it, and
+// when it was fetched or confirmed unchanged. Every call's, so nobody changes ics.
+type calendarIcsCacheEntry struct {
+	key          calendarIcsKey
+	etag         string
+	lastModified string
+	ics          *CalendarIcs
+	err          error
+	fetched      time.Time
+}
+
+// Whether the file is answered as it is, with no request.
+func (self *calendarIcsCacheEntry) fresh(transport *CalendarTransport) bool {
+	return transport.clock.Now().Before(self.fetched.Add(transport.settings.IcsCacheDuration))
 }
 
 // See the file header.
@@ -140,10 +154,12 @@ type CalendarTransport struct {
 	log       Logger
 	// the OAuth forms' connections; nil for none
 	connections func() (CalendarOauthConnections, error)
+	// this device's calls, DeviceCallMaxCount a DeviceCallWindow
+	device *DeviceLimit
+	// the feeds being fetched, each once for every call that waits for it
+	icsReads *WorkJoin[calendarIcsKey, *CalendarIcs]
 
 	stateLock sync.Mutex
-	// the device's calls within DeviceCallWindow, oldest first
-	deviceCalls []time.Time
 	// each agent's calls within AgentCallWindow, oldest first
 	agentIdCalls map[Id][]time.Time
 	// the ics files kept, by link
@@ -177,18 +193,22 @@ func NewCalendarTransport(args *CalendarTransportArgs) (*CalendarTransport, erro
 	if args.Version != "" {
 		userAgent += "/" + args.Version
 	}
+	clock := clockOrReal(args.Clock)
 	return &CalendarTransport{
-		settings:     settings,
-		egress:       args.Egress,
-		policy:       args.Policy,
-		exits:        exits,
-		fetch:        fetch,
-		userAgent:    userAgent,
-		clock:        clockOrReal(args.Clock),
-		log:          log,
-		connections:  args.Connections,
+		settings:    settings,
+		egress:      args.Egress,
+		policy:      args.Policy,
+		exits:       exits,
+		fetch:       fetch,
+		userAgent:   userAgent,
+		clock:       clock,
+		log:         log,
+		connections: args.Connections,
+		device: NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d calendar calls a %s", settings.DeviceCallMaxCount, settings.DeviceCallWindow),
+			MaxCount: settings.DeviceCallMaxCount, Window: settings.DeviceCallWindow, Settings: settings.DeviceLimit, Clock: clock}),
 		agentIdCalls: map[Id][]time.Time{},
 		repoIdIcs:    map[Id]*calendarIcsCacheEntry{},
+		icsReads:     NewWorkJoin[calendarIcsKey, *CalendarIcs](),
 	}, nil
 }
 
@@ -197,48 +217,68 @@ func (self *CalendarTransport) Settings() *CalendarSettings {
 	return self.settings
 }
 
-// Admits one calendar call (§23.7's Rates): the device's DeviceCallMaxCount a DeviceCallWindow, and for an agent's
-// call, nil for the person's own, the agent's AgentCallMaxCount an AgentCallWindow. A call past either is refused
-// rate_limited with how long until one is free, and counts nowhere.
-func (self *CalendarTransport) Admit(agentId *Id) error {
+// Admits one calendar call (§23.7's Rates): its turn among the device's DeviceCallMaxCount a DeviceCallWindow, waited
+// for at most half of RequestTimeout, and for an agent's call, nil for the person's own, the agent's AgentCallMaxCount
+// an AgentCallWindow. A call past either is refused rate_limited with how long until one is free, and counts nowhere.
+// The answer rides through the call by its context, and its end gives back what the call took where the device had no
+// window for it.
+func (self *CalendarTransport) Admit(ctx context.Context, agentId *Id) (*DeviceCall, error) {
+	args := &DeviceCallArgs{Timeout: self.settings.RequestTimeout, Settings: self.settings.DeviceLimit, Clock: self.clock}
+	if agentId != nil {
+		args.AgentId = *agentId
+		if _, err := self.takeAgentCall(*agentId, false); err != nil {
+			return nil, err
+		}
+	}
+	call := newDeviceCall(args)
+	place, err := self.device.Take(ctx, call)
+	if err != nil {
+		return nil, calendarErrorOf(err)
+	}
+	call.took(place.GiveBack)
+	if agentId != nil {
+		uncount, err := self.takeAgentCall(*agentId, true)
+		if err != nil {
+			call.giveBack()
+			return nil, err
+		}
+		call.took(uncount)
+	}
+	return call, nil
+}
+
+// rate_limited with when to retry where agentId is past its calls a window; else counts one where count is set,
+// answering what takes the count back.
+func (self *CalendarTransport) takeAgentCall(agentId Id, count bool) (func(), error) {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	prune := func(calls []time.Time, window time.Duration) []time.Time {
-		cut := 0
-		for cut < len(calls) && !now.Before(calls[cut].Add(window)) {
-			cut += 1
-		}
-		return calls[cut:]
-	}
-	refuse := func(oldest time.Time, window time.Duration) error {
-		return &CalendarError{Code: CalendarCodeRateLimited, RetryAfter: oldest.Add(window).Sub(now)}
-	}
-	self.deviceCalls = prune(self.deviceCalls, self.settings.DeviceCallWindow)
-	if max(0, self.settings.DeviceCallMaxCount) <= len(self.deviceCalls) {
-		if len(self.deviceCalls) == 0 {
-			return refuse(now, self.settings.DeviceCallWindow)
-		}
-		return refuse(self.deviceCalls[0], self.settings.DeviceCallWindow)
-	}
-	if agentId != nil {
-		calls := prune(self.agentIdCalls[*agentId], self.settings.AgentCallWindow)
-		if max(0, self.settings.AgentCallMaxCount) <= len(calls) {
-			if len(calls) == 0 {
-				return refuse(now, self.settings.AgentCallWindow)
-			}
-			return refuse(calls[0], self.settings.AgentCallWindow)
-		}
-		self.agentIdCalls[*agentId] = append(calls, now)
-		// an agent idle past its window holds no memory
-		for id, calls := range self.agentIdCalls {
-			if len(calls) == 0 || !now.Before(calls[len(calls)-1].Add(self.settings.AgentCallWindow)) {
-				delete(self.agentIdCalls, id)
-			}
+	// an agent idle past its window holds no memory
+	for id, calls := range self.agentIdCalls {
+		kept := serviceTimesWithin(calls, self.settings.AgentCallWindow, now)
+		if len(kept) == 0 {
+			delete(self.agentIdCalls, id)
+		} else {
+			self.agentIdCalls[id] = kept
 		}
 	}
-	self.deviceCalls = append(self.deviceCalls, now)
-	return nil
+	calls := self.agentIdCalls[agentId]
+	if max(0, self.settings.AgentCallMaxCount) <= len(calls) {
+		retry := self.settings.AgentCallWindow
+		if 0 < len(calls) {
+			retry = calls[0].Add(self.settings.AgentCallWindow).Sub(now)
+		}
+		return nil, &CalendarError{Code: CalendarCodeRateLimited, RetryAfter: retry}
+	}
+	if !count {
+		return func() {}, nil
+	}
+	self.agentIdCalls[agentId] = append(calls, now)
+	return sync.OnceFunc(func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.agentIdCalls[agentId] = withoutTime(self.agentIdCalls[agentId], now)
+	}), nil
 }
 
 // Whether a public host may be listed on port: https's 443, or 1024 and up less the Fetch standard's bad ports
@@ -310,6 +350,9 @@ type CalendarHttp struct {
 	// every host a request reached, for the save screen
 	usedHosts []string
 	closed    bool
+	// the reads that go on past the call (hold), after the last of which an ended call's path closes
+	holdCount int
+	ended     bool
 }
 
 // The hosts a request of this call reached, sorted.
@@ -331,12 +374,39 @@ func (self *CalendarHttp) Transport() *CalendarTransport {
 	return self.transport
 }
 
-// Ends the call's path: its session and idle connections. The secret it borrowed stays its caller's to clear.
+// Ends the call's path: its session and idle connections, once nothing holds it. The secret it borrowed stays its
+// caller's to clear.
 func (self *CalendarHttp) Close() error {
+	return self.closeAfter(func() { self.ended = true })
+}
+
+// Keeps the path open past Close until the answer is called, once: a read other calls wait for goes on after its own
+// call has ended. Such a read sends no credential of the call's, whose secret is gone by then.
+func (self *CalendarHttp) hold() func() {
 	self.stateLock.Lock()
-	self.closed = true
-	self.password = nil
-	self.stateLock.Unlock()
+	defer self.stateLock.Unlock()
+	self.holdCount += 1
+	return func() { self.closeAfter(func() { self.holdCount -= 1 }) }
+}
+
+// Makes change, with the lock held, and closes the session where the call has ended and nothing holds the path.
+func (self *CalendarHttp) closeAfter(change func()) error {
+	closing := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		change()
+		if self.ended {
+			self.password = nil
+		}
+		if !self.ended || 0 < self.holdCount || self.closed {
+			return false
+		}
+		self.closed = true
+		return true
+	}()
+	if !closing {
+		return nil
+	}
 	return self.session.Close()
 }
 
@@ -368,8 +438,9 @@ func (self *CalendarTransport) linkHost(rawUrl string, private bool, plainHttp b
 	return host, nil
 }
 
-// The session over hosts for route: the network's calendar route read now, a policy not yet read refused.
-func (self *CalendarTransport) session(route *ServiceRoute, hosts []*ServiceEgressHost, keepExit func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error)) (*ServiceEgressSession, error) {
+// The session over hosts for route: the network's calendar route read now, a policy not yet read refused. Its window is
+// kept for keep, a link's record, where that is given.
+func (self *CalendarTransport) session(keep *Id, route *ServiceRoute, hosts []*ServiceEgressHost, keepExit func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error)) (*ServiceEgressSession, error) {
 	policy, err := self.policy()
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
@@ -378,7 +449,7 @@ func (self *CalendarTransport) session(route *ServiceRoute, hosts []*ServiceEgre
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
 	}
-	session, err := egress.Session(&ServiceEgressSessionArgs{Policy: policy, Route: route, Hosts: hosts, KeepExit: keepExit})
+	session, err := egress.Session(&ServiceEgressSessionArgs{Policy: policy, Route: route, Hosts: hosts, KeepExit: keepExit, Keep: keep})
 	if err != nil {
 		return nil, calendarErrorOf(err)
 	}
@@ -419,7 +490,8 @@ func (self *CalendarTransport) Open(ctx context.Context, opened *CalendarLinkOpe
 		}
 	}
 	repoId := opened.RepoId
-	session, err := self.session(&ServiceRoute{Egress: link.Egress, Exit: link.Exit}, hosts,
+	// the link's window stays open between its calls (§53.6)
+	session, err := self.session(&repoId, &ServiceRoute{Egress: link.Egress, Exit: link.Exit}, hosts,
 		func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error) {
 			keeper, err := self.exits()
 			if err != nil {
@@ -495,7 +567,7 @@ func (self *CalendarTransport) openSave(args *calendarHttpSaveArgs) (*CalendarHt
 			return keeper.KeepExit(ctx, repoId, previous, next)
 		}
 	}
-	session, err := self.session(route, []*ServiceEgressHost{host}, keepExit)
+	session, err := self.session(nil, route, []*ServiceEgressHost{host}, keepExit)
 	if err != nil {
 		return nil, err
 	}
@@ -832,23 +904,23 @@ func (self *CalendarHttp) request(ctx context.Context, method string, target *ur
 	return self.send(request, maxByteCount, conditional)
 }
 
-// The ics file kept for repoId whose address hashes to addressSha256, nil for none.
-func (self *CalendarTransport) icsCached(repoId Id, addressSha256 [sha256.Size]byte) *calendarIcsCacheEntry {
+// The ics file kept under key, nil for none.
+func (self *CalendarTransport) icsCached(key calendarIcsKey) *calendarIcsCacheEntry {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	entry := self.repoIdIcs[repoId]
-	if entry == nil || entry.addressSha256 != addressSha256 {
+	entry := self.repoIdIcs[key.repoId]
+	if entry == nil || entry.key != key {
 		return nil
 	}
 	copied := *entry
 	return &copied
 }
 
-// Keeps entry for repoId, the oldest dropped past IcsCacheMaxCount.
-func (self *CalendarTransport) icsKeep(repoId Id, entry *calendarIcsCacheEntry) {
+// Keeps entry for its link, the oldest dropped past IcsCacheMaxCount.
+func (self *CalendarTransport) icsKeep(entry *calendarIcsCacheEntry) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.repoIdIcs[repoId] = entry
+	self.repoIdIcs[entry.key.repoId] = entry
 	for max(0, self.settings.IcsCacheMaxCount) < len(self.repoIdIcs) {
 		var oldestId Id
 		var oldest *calendarIcsCacheEntry

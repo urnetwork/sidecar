@@ -98,16 +98,16 @@ func (self *threadWorkHost) previewPullClose(ctx context.Context, d *threadDecis
 		if choice.ClosePull {
 			return ErrSidecarApprovalAuthority
 		}
-		d.preview.Lines = append(d.preview.Lines, "The pull request will stay open. Close it on its host.")
+		d.preview.note(ThreadNote{Id: ThreadNotePullOpen}, "The pull request will stay open. Close it on its host.")
 		return nil
 	}
 	d.preview.ClosePullAvailable = true
 	d.preview.PullProof = proof
 	if choice.ClosePull {
 		d.pull = &threadPullEffect{host: self, scope: scope, store: d.store, proof: proof}
-		d.preview.Lines = append(d.preview.Lines, "After Drop, ask separately to close pull request "+scope.PullRequest+". Restore cannot reopen it.")
+		d.preview.note(ThreadNote{Id: ThreadNotePullCloses, Text: scope.PullRequest}, "After Drop, ask separately to close pull request "+scope.PullRequest+". Restore cannot reopen it.")
 	} else {
-		d.preview.Lines = append(d.preview.Lines, "Leave pull request "+scope.PullRequest+" open.")
+		d.preview.note(ThreadNote{Id: ThreadNotePullLeft, Text: scope.PullRequest}, "Leave pull request "+scope.PullRequest+" open.")
 	}
 	return nil
 }

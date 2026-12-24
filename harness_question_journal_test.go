@@ -1074,11 +1074,12 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	if !ok || !bytes.Equal(header.Header.Header.GetAgentId(), wrongAgentId[:]) {
 		t.Fatal("the vaulted collision did not have the deliberately wrong signed agent")
 	}
-	agent := &harnessAgent{id: agentId, run: run, leafNodeId: tailKey}
+	harness := &Harness{journal: journal, settings: DefaultHarnessSettings()}
+	agent := &harnessAgent{harness: harness, id: agentId, run: run, leafNodeId: tailKey}
 	openRuns := &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
 		return localStore.Directory("harness", "harness")
 	}}
-	broker := newHarnessQuestions(&Harness{journal: journal, settings: DefaultHarnessSettings()}, openRuns, nil)
+	broker := newHarnessQuestions(harness, openRuns, nil)
 	questions, err := decodeHarnessQuestions([]byte(testHarnessAskArguments))
 	if err != nil {
 		t.Fatal(err)
@@ -1321,6 +1322,8 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	}
 }
 
+// A writer chain whose entries don't join proves no child absent: a fork the chain found, in whichever order the two
+// were read, gives no snapshot, and leaves cached with no fork noted are held to each other's signed hashes.
 func TestHarnessAskPersonRejectsDisconnectedCachedWriterChain(t *testing.T) {
 	world := newTestRecordBodyWorld()
 	writerId := world.writerId
@@ -1328,7 +1331,19 @@ func TestHarnessAskPersonRejectsDisconnectedCachedWriterChain(t *testing.T) {
 	reader := NewRecordReader(&RecordReaderArgs{SidecarId: writerId, Store: store})
 	writer := &recordWriter{sidecarId: writerId, chain: NewRecordChainStore(store, writerId)}
 	sign := testRecordSigner(writerId, world.key)
-	for _, connected := range []bool{true, false} {
+	for _, c := range []struct {
+		connected bool
+		// the seqs in the order read
+		order []uint64
+		// the leaves are put in the cache with no verdict on their links
+		unnoted bool
+	}{
+		{connected: true, order: []uint64{1, 2}},
+		{connected: true, order: []uint64{2, 1}},
+		{order: []uint64{1, 2}},
+		{order: []uint64{2, 1}},
+		{order: []uint64{2, 1}, unnoted: true},
+	} {
 		logId := NewId()
 		makeEntry := func(seq uint64, previous [sha256.Size]byte) *RecordReadEntry {
 			entryId := NewId()
@@ -1355,23 +1370,38 @@ func TestHarnessAskPersonRejectsDisconnectedCachedWriterChain(t *testing.T) {
 		}
 		first := makeEntry(1, [sha256.Size]byte{})
 		previous := first.Leaf
-		if !connected {
+		if !c.connected {
 			previous = sha256.Sum256([]byte("A different predecessor was signed."))
 		}
 		second := makeEntry(2, previous)
 		log := reader.readLog(logId)
 		chain := newRecordReadChain()
-		for _, entry := range []*RecordReadEntry{second, first} {
-			header := entry.Header.Header
-			if verdict := chain.add(header.GetSeq(), [sha256.Size]byte(header.GetPrevSha256()), entry.Leaf); verdict.forked {
-				t.Fatal("out-of-order cached entry was already marked forked")
-			}
+		for index, seq := range c.order {
+			entry := map[uint64]*RecordReadEntry{1: first, 2: second}[seq]
 			log.leafEntries[entry.Leaf] = entry
+			if c.unnoted {
+				chain.seqLeafs[seq] = entry.Leaf
+				chain.head = uint64(len(chain.seqLeafs))
+				continue
+			}
+			verdict := chain.add(seq, [sha256.Size]byte(entry.Header.Header.GetPrevSha256()), entry.Leaf)
+			if verdict.forked != (!c.connected && index == 1) {
+				t.Fatalf("read in the order %v, seq %d forked %t", c.order, seq, verdict.forked)
+			}
+			if verdict.forked {
+				entry.State = RecordEntryForked
+			}
 		}
 		log.writerChains[writerId] = chain
 		log.complete = true
 		log.searchRevision = 1
 		head, revision, complete := reader.questionWriterHead(logId, writerId)
+		if !c.connected && !c.unnoted {
+			if complete {
+				t.Errorf("read in the order %v, a forked chain gave a head to prove an absence with: %+v", c.order, head)
+			}
+			continue
+		}
 		if !complete || head.Seq != 2 || head.Leaf != second.Leaf {
 			t.Fatalf("the cache did not appear complete at the successor: %+v", head)
 		}
@@ -1381,8 +1411,8 @@ func TestHarnessAskPersonRejectsDisconnectedCachedWriterChain(t *testing.T) {
 		snapshot := &harnessQuestionReopenVault{record: &SidecarRecord{reader: reader, writer: writer},
 			view: &SessionRunView{LogId: logId, RunId: NewId()}, revision: revision, readerHead: head,
 			writerState: sessionWorkProofState{head: head}}
-		if proved := snapshot.signedParentNodeIds(t.Context()) != nil; proved != connected {
-			t.Fatalf("child absence proof = %t with connected cached leaves = %t", proved, connected)
+		if proved := snapshot.signedParentNodeIds(t.Context()) != nil; proved != c.connected {
+			t.Fatalf("child absence proof = %t with connected cached leaves = %t", proved, c.connected)
 		}
 	}
 }

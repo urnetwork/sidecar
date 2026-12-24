@@ -25,10 +25,12 @@ package sidecar
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/textproto"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -208,36 +210,88 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 		}
 		return remote.readMessage(ctx, args)
 	}
+	viewEntry, err := self.readEntry(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	message, err := self.readMessage(ctx, viewEntry.RepoId, args, nil)
+	if err != nil {
+		return nil, err
+	}
+	return self.readResult(args, viewEntry, message)
+}
+
+// The message's entry as the mailbox has it now, the repo's erasures read afresh. What is kept of a message the mailbox
+// no longer holds is let go.
+func (self *MailClient) readEntry(ctx context.Context, args *MailReadArgs) (*MailViewEntry, error) {
 	view, err := self.view()
 	if err != nil {
 		return nil, err
 	}
 	viewEntry, err := view.Entry(ctx, args.Month, args.Id)
+	if errors.Is(err, ErrMailViewEntryAbsent) {
+		self.messageReads().forget(args.Month, args.Id)
+	}
+	return viewEntry, err
+}
+
+// The messages kept for agents' reads.
+func (self *MailClient) messageReads() *mailKeptReads {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.keptReads
+}
+
+// What the message's content gives a read: read once, into a blob, and parsed from there. more, nil for none, reads it
+// too, from its start, and adds to what is read.
+func (self *MailClient) readMessage(ctx context.Context, repoId Id, args *MailReadArgs, more func(message *mailParseSource, read *mailMessageRead)) (*mailMessageRead, error) {
+	_, parts, err := self.bound()
 	if err != nil {
 		return nil, err
 	}
-	binding, parts, err := self.bound()
-	if err != nil {
-		return nil, err
-	}
-	content, _, err := parts.store(viewEntry.RepoId).ReadBlob(ctx, MailMessagePath(args.Month, args.Id), int64(self.settings.ReadMaxByteCount))
+	content, _, err := parts.store(repoId).ReadBlob(ctx, MailMessagePath(args.Month, args.Id), int64(self.settings.ReadMaxByteCount))
 	if err != nil {
 		return nil, err
 	}
 	defer content.Close()
-	parseSettings := self.settings.Ingest.Parse
-	if parseSettings == nil {
-		parseSettings = DefaultMailParseSettings()
-	}
+	parseSettings := self.parseSettings()
+	read := &mailMessageRead{}
 	parseReader := content.Reader()
-	parsed, err := MailParseMessage(parseReader, parseSettings)
+	read.parsed, err = MailParseMessage(parseReader, parseSettings)
 	parseReader.Close()
 	if err != nil {
 		return nil, err
 	}
 	headerReader := content.Reader()
-	headers, listMail, err := mailReadHeaders(headerReader, parseSettings.HeaderMaxByteCount, self.settings.ReadHeaderMaxCount, self.settings.ReadHeaderValueMaxByteCount)
+	read.headers, read.listMail, err = mailReadHeaders(headerReader, parseSettings.HeaderMaxByteCount, self.settings.ReadHeaderMaxCount, self.settings.ReadHeaderValueMaxByteCount)
 	headerReader.Close()
+	if err != nil {
+		return nil, err
+	}
+	if more != nil {
+		moreReader := content.Reader()
+		source := &mailParseSource{reader: moreReader}
+		more(source, read)
+		moreReader.Close()
+		if source.err != nil {
+			return nil, source.err
+		}
+	}
+	return read, nil
+}
+
+// The parse's bounds.
+func (self *MailClient) parseSettings() *MailParseSettings {
+	if self.settings.Ingest == nil || self.settings.Ingest.Parse == nil {
+		return DefaultMailParseSettings()
+	}
+	return self.settings.Ingest.Parse
+}
+
+// A read of the message viewEntry names, of what its content gave: the caller's own to change, but for the header
+// fields, which a caller replaces.
+func (self *MailClient) readResult(args *MailReadArgs, viewEntry *MailViewEntry, message *mailMessageRead) (*MailReadResult, error) {
+	binding, _, err := self.bound()
 	if err != nil {
 		return nil, err
 	}
@@ -247,16 +301,16 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 		Entry:           entry,
 		Flags:           viewEntry.Flags,
 		Spam:            viewEntry.Spam,
-		Text:            parsed.Text,
-		Headers:         headers,
-		listMail:        listMail,
-		AttachmentCount: parsed.AttachmentCount,
+		Text:            message.parsed.Text,
+		Headers:         slices.Clone(message.headers),
+		listMail:        message.listMail,
+		AttachmentCount: message.parsed.AttachmentCount,
 		Trust:           MailTrustMember,
 	}
 	if MailEntryUntrusted(entry) {
 		result.Trust = MailTrustUntrusted
 	}
-	for index, attachment := range parsed.Attachments {
+	for index, attachment := range message.parsed.Attachments {
 		result.Attachments = append(result.Attachments, &MailReadAttachment{
 			Index:     index,
 			Name:      attachment.GetName(),

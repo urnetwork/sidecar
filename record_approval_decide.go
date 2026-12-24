@@ -132,6 +132,9 @@ type SidecarRequestItem struct {
 	// A calendar write's cards, one per event with its switch, and the link as this device read it (§23.9); nil for
 	// every other kind and a request shown refused.
 	Calendar *CalendarActionCards
+	// A held delivery's verdict, action and expiry as fields (T71), beside ReviewBinding; nil without one, and where
+	// Render's text alone shows it whole.
+	Delivery *DeliveryReviewCard
 }
 
 // What a person decided on a request.
@@ -475,6 +478,9 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 			}
 			if item.ReviewBinding == "" {
 				item.Decisions = []string{}
+			} else if review, err := parseDeliveryReviewAction(waiting.Request.Action.Action.GetDeviceAction()); err == nil {
+				// the binding proved it is the signed payload
+				item.Delivery = review.card()
 			}
 		}
 		items = append(items, item)

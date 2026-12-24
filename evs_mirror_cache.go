@@ -119,6 +119,8 @@ type EvsCacheUsage struct {
 	PinnedByteCount int64
 	QueuedByteCount int64
 	FileCount       int
+	// Of ByteCount and pinned, the bundled git's stores (git_store_directory.go), as last measured.
+	GitStoreByteCount int64
 }
 
 // A cached file's kind.
@@ -345,10 +347,12 @@ type evsMirrorCache struct {
 	loaded       bool
 	legacyDrops  bool
 	capByteCount int64
-	key          []byte
-	offline      map[Id]bool
-	pages        []evsCachePageSummary
-	total        evsCachePageSummary
+	// what the device's git stores hold, counted against the cap beside total
+	gitStoreByteCount int64
+	key               []byte
+	offline           map[Id]bool
+	pages             []evsCachePageSummary
+	total             evsCachePageSummary
 	// the reads waiting for an away holder now, and the last holder one waited for: under a lock of their own, so the
 	// apps' status never waits out a copy into the cache
 	waitLock    sync.Mutex
@@ -435,16 +439,38 @@ func (self *EvsClient) CacheUsage() (*EvsCacheUsage, error) {
 	if made, err := cache.loadIfMadeWithLock(); err != nil {
 		return nil, err
 	} else if !made {
-		return &EvsCacheUsage{Active: active, CapByteCount: cache.capByteCount}, nil
+		return &EvsCacheUsage{
+			Active: active, CapByteCount: cache.capByteCount, ByteCount: cache.gitStoreByteCount, PinnedByteCount: cache.gitStoreByteCount,
+			GitStoreByteCount: cache.gitStoreByteCount,
+		}, nil
 	}
 	return &EvsCacheUsage{
-		Active:          active,
-		CapByteCount:    cache.capByteCount,
-		ByteCount:       cache.total.byteCount,
-		PinnedByteCount: cache.total.pinnedByteCount,
-		QueuedByteCount: cache.total.queuedByteCount,
-		FileCount:       cache.total.fileCount,
+		Active:            active,
+		CapByteCount:      cache.capByteCount,
+		ByteCount:         cache.total.byteCount + cache.gitStoreByteCount,
+		PinnedByteCount:   cache.total.pinnedByteCount + cache.gitStoreByteCount,
+		QueuedByteCount:   cache.total.queuedByteCount,
+		FileCount:         cache.total.fileCount,
+		GitStoreByteCount: cache.gitStoreByteCount,
 	}, nil
+}
+
+// Counts the device's git stores against the cache's cap, each once whatever number of worktrees borrow it
+// (DESIGN-COMPUTE §52.2's cap row): what is not pinned makes room for them at once.
+func (self *EvsClient) countGitStores(byteCount int64) error {
+	cache := self.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	grown := cache.gitStoreByteCount < byteCount
+	cache.gitStoreByteCount = byteCount
+	if !grown || cache.capByteCount == 0 {
+		return nil
+	}
+	if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
+		return err
+	}
+	_, err := cache.evictWithLock()
+	return err
 }
 
 // Sets the cache's cap, the person's choice (storage.state's cache; `ur storage cache <size>|none`): 0 is none. A
@@ -1050,7 +1076,7 @@ func (self *evsMirrorCache) heldWithLock(repoId Id, name string) (bool, error) {
 // files, a queue's among them, may hold it past its cap (§11.11's evict row). Answers how many files went.
 func (self *evsMirrorCache) evictWithLock() (int, error) {
 	evicted := 0
-	for 0 < self.capByteCount && self.capByteCount < self.total.byteCount {
+	for 0 < self.capByteCount && self.capByteCount < self.total.byteCount+self.gitStoreByteCount {
 		page, oldest := -1, int64(math.MaxInt64)
 		for index, summary := range self.pages {
 			if summary.oldest < oldest {
@@ -1065,7 +1091,7 @@ func (self *evsMirrorCache) evictWithLock() (int, error) {
 			return evicted, err
 		}
 		store := map[Id]SidecarStore{}
-		over := self.total.byteCount - self.capByteCount
+		over := self.total.byteCount + self.gitStoreByteCount - self.capByteCount
 		kept := make([]*evsCacheEntry, 0, len(entries))
 		for index, entry := range entries {
 			if 0 < over && entry.pins == 0 && entry.accessed <= oldest {

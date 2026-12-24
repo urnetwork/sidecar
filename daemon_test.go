@@ -139,6 +139,43 @@ func TestTwoDaemonsOneLock(t *testing.T) {
 	second.shutdown()
 }
 
+// A daemon whose caller holds the lock past Run leaves it held until the caller gives it back.
+func TestDaemonHoldLockOutlastsRun(t *testing.T) {
+	directory := shortTestDirectory(t)
+	settings := func() *DaemonSettings {
+		return &DaemonSettings{
+			Instance:       "default",
+			StateDirectory: filepath.Join(directory, "state"),
+			SocketPath:     filepath.Join(directory, "run", "a.sock"),
+			Local:          DefaultSidecarSettings().LocalSettings,
+			Version:        testDaemonVersion,
+			HoldLock:       true,
+		}
+	}
+	first, err := NewDaemon(context.Background(), settings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := make(chan error, 1)
+	go func() { ran <- first.Run() }()
+	first.Close()
+	if err := <-ran; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewDaemon(context.Background(), settings()); !errors.Is(err, ErrDaemonRunning) {
+		t.Fatalf("a second daemon while the first still closes: %v", err)
+	}
+	first.ReleaseLock()
+	first.ReleaseLock()
+	second, err := NewDaemon(context.Background(), settings())
+	if err != nil {
+		t.Fatalf("after the first gave the lock back: %v", err)
+	}
+	second.Close()
+	second.shutdown()
+	second.ReleaseLock()
+}
+
 // A ur of another version is refused with the daemon's version, so a just-upgraded ur restarts the daemon rather
 // than relaying through it.
 func TestVersionSkewRefused(t *testing.T) {
@@ -286,24 +323,48 @@ func TestIdleExit(t *testing.T) {
 	}
 }
 
-// A unit-run daemon's idle loop returns at once and arms no wait, so it never idles out.
+// A unit-run daemon arms no wait and never idles out, until its host says that it ends once idle; and one told that it no
+// longer does stays.
 func TestUnitRunDaemonNeverIdlesOut(t *testing.T) {
 	clock := newTokenTestClock()
 	started := startTestDaemon(t, func(settings *DaemonSettings) {
 		settings.Clock = clock
 	})
-	returned := make(chan struct{})
-	go func() {
-		started.daemon.idle()
-		close(returned)
-	}()
-	select {
-	case <-returned:
-	case <-time.After(10 * time.Second):
-		t.Fatal("a unit-run daemon's idle loop kept running")
-	}
-	if armed := clock.armed.Value(); armed != 0 {
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	client.Close()
+	clock.Advance(24 * time.Hour)
+	if armed := clock.armed.Value(); armed != 0 || started.daemon.ShouldIdleExit() {
 		t.Fatalf("a unit-run daemon armed %d waits", armed)
+	}
+	// long idle, it is to end at once; a session holds it
+	client = dialTestDaemon(t, started, DaemonModeControl)
+	started.daemon.SetIdleExit(true)
+	select {
+	case <-started.ran:
+		t.Fatal("ended with a session open")
+	default:
+	}
+	started.daemon.SetIdleExit(false)
+	_, closed := started.daemon.activity.Get()
+	client.Close()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session did not close")
+	}
+	clock.Advance(24 * time.Hour)
+	if started.daemon.ShouldIdleExit() {
+		t.Fatal("told to stay, it would end")
+	}
+	started.daemon.SetIdleExit(true)
+	select {
+	case err := <-started.ran:
+		if err != nil {
+			t.Fatal(err)
+		}
+		started.ran <- nil
+	case <-time.After(10 * time.Second):
+		t.Fatal("a daemon that is to end once idle did not")
 	}
 }
 

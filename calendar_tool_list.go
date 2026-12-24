@@ -249,9 +249,12 @@ func (self *CalendarTools) read(ctx context.Context, env *CalendarToolEnv, agent
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
 	}
-	if err := transport.Admit(agentId); err != nil {
+	device, err := transport.Admit(ctx, agentId)
+	if err != nil {
 		return nil, err
 	}
+	defer device.end()
+	ctx = device.context(ctx)
 	// every calendar read taints, before any of it is read (Q-MAILCAL-6)
 	if err := env.Taint(ctx); err != nil {
 		return nil, err

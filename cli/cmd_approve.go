@@ -18,6 +18,10 @@
 // with its admission time from the rows and its leaf's last change where this device shows one (the root's
 // PreviewCleanup, behind approvals.cleanup_list), the daemon keeping that list as the one the revoke may sign.
 //
+// An admission an Owner, Admin or IT admin's device may answer is a colleague's as well (owner decisions 110, 112). One
+// that takes several admins prints how many have signed, and waits for the others once this device's member has. An app
+// on this daemon opens the item of a device that waits with approvals.open, a Confirm method that signs nothing.
+//
 // Every decision here runs under the daemon's presence prompt where the log covers what it signs (§5.6's presence
 // countersignature): a host with no authenticator, or a refused check, signs nothing.
 
@@ -41,6 +45,7 @@ import (
 // The control methods ur approve calls.
 const (
 	urMethodApprovalsList          = "approvals.list"
+	urMethodApprovalsOpen          = "approvals.open"
 	urMethodApprovalsDecide        = "approvals.decide"
 	urMethodApprovalsRevokePlan    = "approvals.revoke_plan"
 	urMethodApprovalsCleanupList   = "approvals.cleanup_list"
@@ -50,7 +55,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "approve",
-		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<i,...>]\n  ur approve cancel <approval_id>\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
+		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<n,...>]\n  ur approve cancel <approval_id>\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
 		summary: "list what waits for this device's decision, or decide one on the terminal",
 		run:     runUrApprove,
 	})
@@ -177,13 +182,43 @@ func newUrCleanupListReply(list *sidecar.SidecarCleanupList) *urCleanupListReply
 
 // One item as approvals.list answers it: ids and kinds, never a secret.
 type urApprovalItem struct {
-	ApprovalId   sidecar.Id  `json:"approval_id"`
-	Kind         string      `json:"kind"`
-	SidecarId    *sidecar.Id `json:"sidecar_id,omitempty"`
-	MemberId     *sidecar.Id `json:"member_id,omitempty"`
-	Position     uint64      `json:"position,omitempty"`
-	SafetyNumber string      `json:"safety_number,omitempty"`
-	Decisions    []string    `json:"decisions"`
+	ApprovalId sidecar.Id  `json:"approval_id"`
+	Kind       string      `json:"kind"`
+	SidecarId  *sidecar.Id `json:"sidecar_id,omitempty"`
+	MemberId   *sidecar.Id `json:"member_id,omitempty"`
+	Position   uint64      `json:"position,omitempty"`
+	// when it was raised, unix milliseconds; 0 for not known
+	RaisedMs     int64    `json:"raised_ms,omitempty"`
+	SafetyNumber string   `json:"safety_number,omitempty"`
+	Decisions    []string `json:"decisions"`
+	// an admission's: the signatures that count so far, and how many it needs
+	SignatureCount   int `json:"signature_count,omitempty"`
+	SignaturesNeeded int `json:"signatures_needed,omitempty"`
+}
+
+// approvals.open's params: a device the network lists that no admission names, and whose it is said to be.
+type urOpenAdmissionParams struct {
+	SidecarId sidecar.Id `json:"sidecar_id"`
+	MemberId  sidecar.Id `json:"member_id"`
+}
+
+// approvals.open's reply: the item approvals.list then lists, with its safety number.
+type urOpenAdmissionReply struct {
+	ApprovalId sidecar.Id `json:"approval_id"`
+}
+
+// What a target answers of a waiting device beside the approvals. Optional: a target without it serves no
+// approvals.open.
+type urAdmissionTarget interface {
+	openDeviceAdmission(ctx context.Context, sidecarId sidecar.Id, memberId sidecar.Id) (sidecar.Id, error)
+}
+
+func (self *urDaemonNetwork) openDeviceAdmission(ctx context.Context, sidecarId sidecar.Id, memberId sidecar.Id) (sidecar.Id, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return sidecar.Id{}, err
+	}
+	return running.OpenDeviceAdmission(ctx, sidecarId, memberId)
 }
 
 // approvals.list's reply.
@@ -230,8 +265,12 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						SidecarId:    item.SidecarId,
 						MemberId:     item.MemberId,
 						Position:     item.Position,
+						RaisedMs:     max(item.RaisedAt.UnixMilli(), 0),
 						SafetyNumber: item.SafetyNumber,
 						Decisions:    item.Decisions,
+
+						SignatureCount:   item.SignatureCount,
+						SignaturesNeeded: item.SignaturesNeeded,
 					})
 				}
 				return reply, nil
@@ -266,6 +305,24 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return nil, approvals.decideApproval(ctx, params.ApprovalId, params.Decision)
 			},
 		},
+	}
+	if admissions, ok := target.(urAdmissionTarget); ok {
+		methods = append(methods, &sidecar.DaemonMethod{
+			// it signs nothing, but a person asks for it, so no agent puts a device before them
+			Name:    urMethodApprovalsOpen,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urOpenAdmissionParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, errors.New("an admission takes a sidecar id and a member id")
+				}
+				approvalId, err := admissions.openDeviceAdmission(ctx, params.SidecarId, params.MemberId)
+				if err != nil {
+					return nil, err
+				}
+				return &urOpenAdmissionReply{ApprovalId: approvalId}, nil
+			},
+		})
 	}
 	if cleanups, ok := target.(urCleanupTarget); ok {
 		methods = append(methods, &sidecar.DaemonMethod{
@@ -329,7 +386,7 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("nothing waits for this device's decision\n")
 		}
 		for _, item := range reply.Items {
-			cli.printf("%s  %s%s  %s\n", item.ApprovalId, item.Kind, urApprovalSubject(item), strings.Join(item.Decisions, "|"))
+			cli.printf("%s  %s%s  %s\n", item.ApprovalId, item.Kind, urApprovalSubject(item), urApprovalDecisions(item))
 		}
 		urPrintRequests(cli, requests)
 		if requestsErr != nil {
@@ -353,6 +410,9 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	if revoke, _ := options.Bool("--revoke"); revoke {
 		decision = sidecar.SidecarDecisionRevoke
+	}
+	if len(item.Decisions) == 0 {
+		return fmt.Errorf("%s of %s waits for other admins: %s", item.Kind, item.ApprovalId, urApprovalDecisions(item))
 	}
 	if !slices.Contains(item.Decisions, decision) {
 		return fmt.Errorf("this device may answer %s only with %s", item.Kind, strings.Join(item.Decisions, " or "))
@@ -399,6 +459,9 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	if item.SafetyNumber != "" && decision == sidecar.SidecarDecisionApprove {
 		fmt.Fprintf(tty, "Compare this safety number with the one the device shows. Approve only if every digit matches:\n%s\n", sidecar.FormatSafetyNumber(item.SafetyNumber))
+	}
+	if 1 < item.SignaturesNeeded && decision == sidecar.SidecarDecisionApprove {
+		fmt.Fprintf(tty, "  it takes %d admins, %d signed so far\n", item.SignaturesNeeded, item.SignatureCount)
 	}
 	tty.Close()
 	confirmed, err := confirmOnTty(cli, decision+" it?")
@@ -525,6 +588,19 @@ func urPrintCleanupList(tty urTty, list *urCleanupListReply) {
 	if list.Presence {
 		fmt.Fprintln(tty, "  the authenticator then asks for biometry, a passcode or a touch")
 	}
+}
+
+// What this device may answer an item, and for an admission that needs several admins how many have signed.
+func urApprovalDecisions(item *urApprovalItem) string {
+	decisions := strings.Join(item.Decisions, "|")
+	if item.SignaturesNeeded <= 1 {
+		return decisions
+	}
+	signed := fmt.Sprintf("%d of %d admins signed", item.SignatureCount, item.SignaturesNeeded)
+	if decisions == "" {
+		return signed
+	}
+	return decisions + ", " + signed
 }
 
 // The device an item is about, for a line ur prints.
