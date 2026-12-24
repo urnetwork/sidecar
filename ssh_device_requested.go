@@ -31,6 +31,8 @@ func (self *sshDeviceGrant) authorized(acl *AclState, now time.Time) error {
 			refused = self.sponsorAllowed(acl, "agent", now)
 		} else if acl.AllowsDeviceHarnessAttach(self.source, dst, "agent", now) {
 			refused = nil
+		} else if acl.harnessUnconsented(self.source, now.UnixMilli()) || acl.harnessUnconsented(dst, now.UnixMilli()) {
+			refused = ErrDeviceUnconsented
 		}
 		if refused == nil || self.identity != nil {
 			return refused

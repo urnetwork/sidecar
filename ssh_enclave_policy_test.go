@@ -10,9 +10,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -108,7 +110,7 @@ func TestSshEnclaveSponsorNeedsTheDocumentsRule(t *testing.T) {
 		{name: "no rule", agent: errAclEnclaveNoRule, root: errAclEnclaveNoRule},
 		{name: "every enclave", tags: []string{"tag:enclave"}, rules: []string{testSshEnclaveGrant(member, "tag:enclave", agent, "")}, root: errAclEnclaveNoRule},
 		{name: "this enclave", tags: []string{own}, rules: []string{testSshEnclaveGrant(member, own, both, "")}},
-		{name: "its sidecar", rules: []string{testSshEnclaveGrant(member, "sidecar:"+hex.EncodeToString(host.device.Bytes()), agent, "")}, root: errAclEnclaveNoRule},
+		{name: "its sidecar", rules: []string{testSshEnclaveGrant(member, "sidecar:"+host.device.String(), agent, "")}, root: errAclEnclaveNoRule},
 		{name: "one's own", rules: []string{sshEnclaveSponsorRule}},
 		{name: "root alone", rules: []string{testSshEnclaveGrant(member, "autogroup:self", `"root"`, "")}, agent: errAclEnclaveNoRule},
 		{name: "another enclave", tags: []string{other}, rules: []string{testSshEnclaveGrant(member, other, both, "")}, agent: errAclEnclaveNoRule, root: errAclEnclaveNoRule},
@@ -291,6 +293,34 @@ func TestAclSaveNamesAnEnclavesTags(t *testing.T) {
 	}
 	if len(got) != 4 || got["build"] != kept || got["enclave"] != EnclaveTagAtom() || got[own] != EnclaveIdTagAtom(enclaveId) || got["enclave-7"] == (Id{}) {
 		t.Fatalf("the saved tags: %v", got)
+	}
+}
+
+// A save's preview names each ssh rule whose check keeps everybody out of an
+// enclave, and no other rule: the attach refuses it too, but only then.
+func TestAclSavePreviewNamesAnEnclaveRuleWithACheck(t *testing.T) {
+	caller, _, host := testSshIncarnation(t)
+	state, at := caller.local.registry.current()
+	const member, check = "autogroup:member", `, "check": "12h"`
+	own, agents := "tag:enclave-"+hex.EncodeToString(host.id.Bytes()), "sidecar:"+host.device.String()
+	desk := "sidecar:" + hex.EncodeToString(caller.net.sponsorDevice.sidecarId.Bytes())
+	source := testSshEnclaveGrants([]string{"tag:enclave", own, "tag:build"}, sshEnclaveSponsorRule,
+		testSshEnclaveGrant(member, "autogroup:self", `"agent"`, check), testSshEnclaveGrant(member, own, `"agent", "root"`, check),
+		testSshEnclaveGrant(member, agents, `"root"`, check), testSshEnclaveGrant(member, "tag:build", `"agent"`, check),
+		testSshEnclaveGrant(member, desk, `"agent"`, check), testSshEnclaveGrant(member, "tag:enclave", `"agent"`, ""))
+	policy, err := ParseAclPolicy([]byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _ := testSshEnclaveDocument(t, state, source)
+	preview, err := aclSavePreview(&AclSaveInput{State: state, Now: aclTime(at)}, policy, next.aclRows, &protocol.ConfigResolution{}, &protocol.ConfigResolution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []AclEnclaveCheck{{Dst: []string{"autogroup:self"}, Users: []string{"agent"}, Check: 12 * time.Hour},
+		{Dst: []string{own}, Users: []string{"agent", "root"}, Check: 12 * time.Hour}, {Dst: []string{agents}, Users: []string{"root"}, Check: 12 * time.Hour}}
+	if !reflect.DeepEqual(preview.EnclaveChecks, want) {
+		t.Errorf("the preview names %+v, want %+v", preview.EnclaveChecks, want)
 	}
 }
 

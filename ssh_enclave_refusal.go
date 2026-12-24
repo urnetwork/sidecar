@@ -40,6 +40,8 @@ func sshEnclaveRefusal(name string, err error) error {
 		refused.proof = "its host key is not the one registered for it"
 	case errors.Is(err, ErrEnclaveEvidenceInvalid), errors.Is(err, ErrEnclaveEvidenceRefused):
 		refused.proof = "it gave no valid evidence for this session"
+	case errors.Is(err, ErrDeviceUnconsented):
+		refused.proof = ErrDeviceUnconsented.Error()
 	case errors.Is(err, errAclEnclaveNoRule), errors.Is(err, errAclEnclaveCheckDue), errors.Is(err, errAclEnclaveUnread):
 		refused.proof = sshEnclavePolicyWord(err)
 	default:
@@ -64,12 +66,15 @@ func sshEnclavePolicyWord(err error) string {
 // enclaves.
 const sshEnclaveSponsorRule = `{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["ssh"], "users": ["agent", "root"]}`
 
-// What a caller outside this package may read of err: the named refusal,
-// or the constant one.
+// What a caller outside this package may read of err: the named refusal, that
+// this device waits for its person's consent, or the constant one.
 func sshEnclaveRefusalOf(err error, constant error) error {
 	var refused *sshEnclaveRefusedError
 	if errors.As(err, &refused) {
 		return refused
+	}
+	if errors.Is(err, ErrDeviceUnconsented) {
+		return fmt.Errorf("%w: %w", constant, ErrDeviceUnconsented)
 	}
 	return constant
 }
