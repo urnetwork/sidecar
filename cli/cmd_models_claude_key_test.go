@@ -25,7 +25,7 @@ func TestUrModelsSettingsReadsClaudeKeyThroughDaemon(t *testing.T) {
 	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
-	vault := testUrMemberVault(t, world.ctx, world.net, engines, running)
+	vault := world.awaitVault(engines, running)
 	evs, err := urDaemonEvsClient(running)
 	if err != nil {
 		t.Fatal(err)

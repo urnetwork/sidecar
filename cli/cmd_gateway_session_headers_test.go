@@ -196,7 +196,7 @@ func TestUrGatewayDaemonBindsHarnessSessionHeaders(t *testing.T) {
 	if err := engines.Sync(ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
-	testUrMemberVault(t, ctx, world.net, engines, running)
+	world.awaitVault(engines, running)
 	record, err := running.Record()
 	if err != nil {
 		t.Fatal(err)

@@ -18,7 +18,7 @@ func TestUrModelsSetEgressWritesTheMembersVault(t *testing.T) {
 	world, engines, devices := newDaemonSearchReaderWorld(t, 1, false)
 	pair := devices[0]
 	writer, reader := pair.writer, pair.reader
-	vaultId := testUrMemberVault(t, world.ctx, world.net, engines, writer)
+	vaultId := world.awaitVault(engines, writer)
 	if _, err := reader.ConfigFollower().Client().WaitFor(world.ctx, writer.ConfigFollower().Client().Pin().GetVersion()); err != nil {
 		t.Fatal(err)
 	}
