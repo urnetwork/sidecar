@@ -283,6 +283,31 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 			t.Fatalf("%s: a higher wrap shadows the carried floor: %v %v", test.label, result, err)
 		}
 	}
+
+	// The binding filed again, as by a recovery with the words it was made of, shadows the floor only until the group
+	// turns: that generation's wrap is sealed to it, and its ladder opens the floor.
+	member.Bindings = member.Bindings[1:]
+	again, againPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, "filed again")
+	copy(again.KeySha256, binding.KeySha256)
+	world.recoveryKeys[memberId] = againPublic
+	world.stateFor()
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationWaits {
+		t.Fatalf("a binding filed again after the rotation: %v %v", result, err)
+	}
+	turned, err := writer.client.RotateRepo(world.ctx, world.repoId)
+	if err != nil || turned == nil || turned.Generation() != 3 {
+		t.Fatalf("a rotation at the binding: %v %v", turned, err)
+	}
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationWaits {
+		t.Fatalf("before the driver has the rotation: %v %v", result, err)
+	}
+	if err := driver.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationDelivered {
+		t.Fatalf("after a rotation at the binding: %v %v", result, err)
+	}
+	recover(again, turned, nil)
 }
 
 func bindGkmMovedRecoveryMember(t *testing.T, world *gkmFlowWorld, device *gkmFlowDevice, member *bridge.MemberRow, label string) (*sidecar.GkmRecoveryBinding, *sidecar.GkmRecoveryKey) {

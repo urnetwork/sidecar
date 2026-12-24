@@ -171,6 +171,131 @@ func TestHarnessMentorPlanLimitOffersStandIns(t *testing.T) {
 	}
 }
 
+// Picking a stand-in accepts no label the person was not asked about. Once the worker moves to a model of another label, a
+// paid stand-in reads the run only under the pairing's own acknowledgment, while a local one needs none. A restart changes
+// neither, and a run whose pair no longer matches still reopens.
+func TestHarnessMentorStandInAcceptsNoOtherLabel(t *testing.T) {
+	const worker, mentor, paid, open, local = "engy-glm-5.2-high", "engy-mentor-high", "engy-standin-high", "engy-open-high", "local-gemma-4-26b-a4b-off"
+	for _, test := range []struct {
+		name         string
+		option       string
+		standIn      string
+		moveTo       string
+		acknowledged bool
+		consulted    string
+	}{
+		{name: "a paid stand-in", option: PlanLimitPaidMentor, standIn: paid, consulted: paid},
+		{name: "a paid stand-in, the worker moved to another label", option: PlanLimitPaidMentor, standIn: paid, moveTo: open},
+		{name: "a paid stand-in, the worker moved to this device", option: PlanLimitPaidMentor, standIn: paid, moveTo: local},
+		{name: "a paid stand-in under an acknowledged pairing", option: PlanLimitPaidMentor, standIn: paid, moveTo: open, acknowledged: true, consulted: paid},
+		{name: "a local stand-in", option: PlanLimitLocalMentor, standIn: local, consulted: local},
+		{name: "a local stand-in, the worker moved to another label", option: PlanLimitLocalMentor, standIn: local, moveTo: open, consulted: local},
+		{name: "no stand-in, the worker moved to another label", moveTo: open},
+	} {
+		catalog, err := testInferLocalCatalog(t, testInferManifest(), testInferDevice("darwin/arm64", InferDeviceClassDesktop, 64, true, InferAcceleratorGpu)).Join([]*InferCatalogEntry{
+			testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh),
+			testInferRemoteEntry("engy", "standin", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "open", ComputeLabelNone, InferEffortHigh)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		router := newHarnessScriptedRouter(t)
+		router.catalog = catalog
+		store := newTestAgentsStore()
+		openRuns := &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}
+		world := newHarnessTestWorld(t, router, nil, &HarnessArgs{OpenRuns: openRuns})
+		agent := world.agent(t, &HarnessAgentSpec{Model: worker, Mentor: mentor, MentorLabelAcknowledged: test.acknowledged}).(*harnessAgent)
+		if test.option != "" {
+			detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())
+			questions := make(chan *HarnessUiRequest, 4)
+			stop := agent.Subscribe(func(event *HarnessEvent) {
+				if event.Type == HarnessEventUiRequest {
+					questions <- event.UiRequest()
+				}
+			})
+			answer := func(prefix string) {
+				t.Helper()
+				question := <-questions
+				i := slices.IndexFunc(question.Options, func(option string) bool { return strings.HasPrefix(option, prefix) })
+				if i < 0 {
+					t.Fatalf("%s: %q is not among %q", test.name, prefix, question.Options)
+				}
+				if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: question.Id, Value: &question.Options[i]}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			agent.mentorLimited((&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: world.clock.Now().Add(time.Hour).UnixMilli()}).failure(), false)
+			agent.stateLock.Lock()
+			ask := agent.mentor.ask
+			agent.stateLock.Unlock()
+			answer(test.option)
+			if test.option == PlanLimitPaidMentor {
+				answer(test.standIn + " · ")
+			}
+			<-ask.done
+			stop()
+			detach()
+		}
+		if test.moveTo != "" {
+			if err := agent.SetModel(test.moveTo); err != nil {
+				t.Fatalf("%s: %v", test.name, err)
+			}
+		}
+		// the worker asks its mentor, then delivers, which consults the mentor again
+		consult := func(when string, agent *harnessAgent) {
+			t.Helper()
+			before := len(router.made())
+			calls := []*harnessScriptedCall{harnessToolsCall([3]string{when, "mentor_ask", `{"question":"Is the day right ` + when + `?"}`})}
+			if test.consulted != "" {
+				calls = append(calls, harnessTextCall("Look at Tuesday."), harnessTextCall("Finished."), harnessTextCall("PASS"))
+			} else {
+				calls = append(calls, harnessTextCall("Finished."))
+			}
+			router.script(calls...)
+			if err := agent.Prompt(t.Context(), "Plan the week "+when+".", nil); err != nil {
+				t.Fatalf("%s: %v", test.name, err)
+			}
+			if err := agent.WaitForIdle(t.Context()); err != nil {
+				t.Fatalf("%s: %v", test.name, err)
+			}
+			current := worker
+			if test.moveTo != "" {
+				current = test.moveTo
+			}
+			want := []string{current, current}
+			if test.consulted != "" {
+				want = []string{current, test.consulted, current, test.consulted}
+			}
+			models, refused := []string{}, false
+			for _, request := range router.made()[before:] {
+				models = append(models, request.Model)
+				refused = refused || strings.Contains(request.Messages[len(request.Messages)-1].Text(), "the mentor pairing no longer matches the selected model")
+			}
+			if !slices.Equal(models, want) || refused != (test.consulted == "") {
+				t.Errorf("%s, %s the restart: the calls went to %q, want %q, and the worker read a refusal: %t", test.name, when, models, want, refused)
+			}
+		}
+		consult("before", agent)
+		world.harness.Close()
+		held, err := openRuns.List()
+		if err != nil || len(held) != 1 || held[0].Mentor != mentor || held[0].MentorStandIn != test.standIn || held[0].MentorLabelAcknowledged != test.acknowledged {
+			t.Errorf("%s: the open run holds %+v, %v", test.name, held, err)
+		}
+		restarted, err := NewHarness(&HarnessArgs{Router: router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+			Clock: world.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
+			WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: &harnessTestRunReader{journal: world.journal}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		restarted.reviewSettings = harnessTestSingleWorkerSettings
+		t.Cleanup(restarted.Close)
+		reopened, err := restarted.Reopen(t.Context())
+		if err != nil || len(reopened) != 1 {
+			t.Fatalf("%s: reopened %d: %v", test.name, len(reopened), err)
+		}
+		consult("after", reopened[0].(*harnessAgent))
+	}
+}
+
 // Without a person to ask, or under a standing wait, the limit is told and nothing is asked.
 func TestHarnessMentorPlanLimitUnattended(t *testing.T) {
 	for _, attached := range []bool{false, true} {

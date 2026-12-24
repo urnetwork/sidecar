@@ -599,15 +599,19 @@ func (self *testSupportPerson) SupportPerson(context.Context) (*SupportPersonKey
 	return &key, nil
 }
 
-func (self *testSupportPerson) SetSupportPerson(_ context.Context, key *SupportPersonKey) error {
+func (self *testSupportPerson) SetSupportPerson(_ context.Context, change *SupportPersonChange) (*SupportPersonKey, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.err != nil {
-		return self.err
+		return nil, self.err
 	}
-	kept := *key
-	self.key = &kept
-	return nil
+	held := SupportPersonKey{Agents: true, AgentLogs: true}
+	if self.key != nil {
+		held = *self.key
+	}
+	self.key = change.applyTo(held)
+	written := *self.key
+	return &written, nil
 }
 
 func (self *testSupportPerson) setErr(err error) {
@@ -746,8 +750,8 @@ func (self *testSupportSlowPerson) SupportPerson(ctx context.Context) (*SupportP
 	}
 }
 
-func (self *testSupportSlowPerson) SetSupportPerson(context.Context, *SupportPersonKey) error {
-	return nil
+func (self *testSupportSlowPerson) SetSupportPerson(_ context.Context, change *SupportPersonChange) (*SupportPersonKey, error) {
+	return change.applyTo(SupportPersonKey{Agents: true, AgentLogs: true}), nil
 }
 
 // The key as a harness config holds it: a member left out is on, and one of another type refuses the whole key.

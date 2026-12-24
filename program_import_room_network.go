@@ -17,6 +17,7 @@ package sidecar
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -257,7 +258,8 @@ func (self *programImportGate) answerPackets(packets net.PacketConn) {
 }
 
 // One question's answer, nil for bytes that are no question. A name the review does not list, or that resolves to
-// nothing public, does not exist here.
+// nothing public, does not exist here. One that could not be looked up now is a failure of this server, which a program
+// may ask again.
 func (self *programImportGate) answer(query []byte) []byte {
 	var parser dnsmessage.Parser
 	header, err := parser.Start(query)
@@ -280,8 +282,10 @@ func (self *programImportGate) answer(query []byte) []byte {
 	default:
 		// Resolving either kind says whether the name is listed, and a name has no address but its IPv4 one here.
 		address, err := self.resolve(strings.ToLower(strings.TrimSuffix(question.Name.String(), ".")))
-		if err != nil {
+		if errors.Is(err, ErrProgramImportTree) {
 			reply.RCode = dnsmessage.RCodeNameError
+		} else if err != nil {
+			reply.RCode = dnsmessage.RCodeServerFailure
 		} else if question.Type == dnsmessage.TypeA {
 			reply.Answers = []dnsmessage.Resource{{
 				Header: dnsmessage.ResourceHeader{Name: question.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: uint32(self.settings.AnswerTtl / time.Second)},

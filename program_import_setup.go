@@ -283,21 +283,19 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 		}
 	}
 	state.enter("setup")
-	setupCtx, cancel := context.WithTimeout(ctx, DefaultProgramImportSettings().SetupTimeout)
 	if fields.Featured != nil {
 		var entry *featuredReview
 		entry, err = featuredImportReview(policy, reference)
 		if err == nil {
-			err = entry.installTools(setupCtx, enclave, request)
+			err = entry.installTools(ctx, enclave, request)
 		}
 	} else {
-		err = enclave.Setup(setupCtx, request)
+		err = enclave.Setup(ctx, request)
 	}
 	state.Usage = network.close()
 	if err == nil {
-		err = setupCtx.Err()
+		err = ctx.Err()
 	}
-	cancel()
 	state.track.reached(state.Usage)
 	if err != nil {
 		return err

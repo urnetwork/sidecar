@@ -9,6 +9,7 @@
 //	redactions.list     {}: the list as the person reads it, the asks open first; never a value, a fingerprint or K_r
 //	redactions.decide   {decisions: [{entry_id, answer: redact|keep}]}: the person's answers to a run's card
 //	redactions.drop     {ask}: the review's Drop, the ask's values kept as written, kept by you
+//	redactions.rotate   {}: a new epoch of the key for what is decided next (§37.6's epochs row); nothing decided changes
 //	redactions.preview  {value}: what `redact` would do, before the person confirms; nothing of the value is kept
 //	redactions.redact   {value}: `redact`, the value joining the list as redact; never logged, never kept
 //	redactions.display  {value}: text the app drew, as it may draw it now; never logged, never kept
@@ -86,6 +87,25 @@ func RedactionsDaemonMethods(underHarness func(context.Context, *DaemonCall) boo
 					return nil, err
 				}
 				return list.Drop(params.Ask)
+			},
+		},
+		{
+			Name:    RedactionsDaemonMethodRotate,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if err := redactionsPersonCall(ctx, call, underHarness, true); err != nil {
+					return nil, err
+				}
+				params := &RedactionsListParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				list, err := call.Sidecar.Redactions()
+				if err != nil {
+					return nil, err
+				}
+				return struct{}{}, list.Rotate()
 			},
 		},
 		{
