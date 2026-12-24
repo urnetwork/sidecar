@@ -3696,6 +3696,10 @@ keys      repos keep their ids and keys: each moved repo's readers under the des
           earlier filing's wraps at later generations, which a recovery read takes first: there the moved key's wrap
           waits until the group's newest generation is signed at or past the filing in force, whose own wrap is
           sealed to it and whose ladder opens the moved key.
+          A device's own client of the store may file its member's re-wrap (10.8) of the arrived key before the move
+          does, at the same path. It keeps the bytes that it sent, and the move, which takes that record over with
+          the device's keys, counts them as its wrap. Another wrap there, which the move can't know, counts once the
+          group turned past the form at that filing or later, as above.
           While the objects land and while the source frees them, both
           stores still resolve the group and serve less than a device pins, which is no rollback: such a device asks
           again with 10.14's pinned read, refused 503 by a store that does not hold the repo whole, and neither
