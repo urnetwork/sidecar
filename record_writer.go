@@ -341,7 +341,7 @@ func (self *SidecarRecord) markIngestDue() {
 func (self *SidecarRecord) takeIngestDue() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	due := self.ingestDue
+	due := self.ingestDue || self.writer.ingestRetryDue()
 	self.ingestDue = false
 	return due
 }
@@ -360,7 +360,7 @@ func (self *SidecarRecord) ingestedLogs(auth RecordAuthView) []Id {
 }
 
 // One pass of the loop's own work before the writer pumps: queued events mirrored, and each log this device ingests
-// ingested when a deposit may wait.
+// ingested when a deposit may wait, or when one could not be taken in and is due again.
 func (self *SidecarRecord) tend(ctx context.Context) {
 	self.writer.atStep("reading the streams it writes")
 	if err := self.PrepareDirectWrites(ctx); err != nil && self.writer.log.V(1).Enabled() {
@@ -384,15 +384,27 @@ func (self *SidecarRecord) tend(ctx context.Context) {
 		hook(ctx)
 	}
 	logIds := self.ingestedLogs(self.writer.auth())
-	if len(logIds) == 0 || !self.takeIngestDue() {
+	self.writer.holds.keepLogs(RecordHoldIngest, logIds)
+	if len(logIds) == 0 {
+		self.writer.setIngestRetry(false)
 		return
 	}
+	if !self.takeIngestDue() {
+		return
+	}
+	failed := false
 	for _, logId := range logIds {
 		self.writer.atStep("taking in log " + logId.String() + "'s deposits")
-		if err := self.ingester.Ingest(ctx, logId); err != nil && self.writer.log.V(1).Enabled() {
-			self.writer.log.Infof("[record]an ingest pass of %s stopped: %s", logId, err)
+		err := self.ingester.Ingest(ctx, logId)
+		self.writer.noteStep(ctx, RecordHoldIngest, logId, err)
+		if err != nil {
+			failed = true
+			if self.writer.log.V(1).Enabled() {
+				self.writer.log.Infof("[record]an ingest pass of %s stopped: %s", logId, err)
+			}
 		}
 	}
+	self.writer.setIngestRetry(failed)
 }
 
 // Carries journaled entries to evs, ingests this device's vault's deposits and mirrors queued events until ctx ends:
@@ -653,6 +665,9 @@ type recordWriter struct {
 	vaultRetryMillis int64
 	vaultRetryDelay  time.Duration
 	vaultFiler       func(ctx context.Context) error
+	// when deposits that could not be taken in are tried again, 0 for none: no hint comes for them in a quiet log
+	ingestRetryMillis int64
+	ingestRetryDelay  time.Duration
 	// the newest spooled capture sealed, nil before any
 	captureMark *SpoolRecordId
 	spoolTaint  func(id SpoolRecordId, record *SpoolRecord) error
@@ -1513,6 +1528,28 @@ func (self *recordWriter) retryVault() {
 	defer self.stateLock.Unlock()
 	self.vaultRetryDelay = max(self.settings.PushCoalesce, min(2*self.vaultRetryDelay, self.settings.DepositInterval))
 	self.vaultRetryMillis = now.Add(self.vaultRetryDelay).UnixMilli()
+}
+
+// Sets when deposits are taken in again after a pass that failed, each wait twice the last as a vault's filing's are,
+// or that no pass is owed.
+func (self *recordWriter) setIngestRetry(failed bool) {
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !failed {
+		self.ingestRetryMillis, self.ingestRetryDelay = 0, 0
+		return
+	}
+	self.ingestRetryDelay = max(self.settings.PushCoalesce, min(2*self.ingestRetryDelay, self.settings.DepositInterval))
+	self.ingestRetryMillis = now.Add(self.ingestRetryDelay).UnixMilli()
+}
+
+// Whether a pass that failed to take deposits in is due again.
+func (self *recordWriter) ingestRetryDue() bool {
+	nowMillis := self.clock.Now().UnixMilli()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return 0 < self.ingestRetryMillis && self.ingestRetryMillis <= nowMillis
 }
 
 // Counts one gap against a run, when the entry has one.

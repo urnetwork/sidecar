@@ -11,8 +11,10 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -156,6 +158,53 @@ func TestRecordIngestWritesADepositOnceAndConsumesIt(t *testing.T) {
 	}
 	if reasons := ingester.alarmReasons(); len(reasons) != 0 {
 		t.Errorf("the ingester raised %v", reasons)
+	}
+}
+
+// A member's laptop cannot reach evs as it takes in what their enclave deposited, and nobody writes to the vault again,
+// so no hint of it comes. The laptop's loop tries again by itself and takes the deposit in.
+func TestRecordIngestTriesAgainInAQuietLog(t *testing.T) {
+	world := newTestRecordWorld(t)
+	ingester := world.device(true)
+	depositor := world.device(false)
+	depositorRecord := depositor.open()
+	testRecordAppend(t, depositorRecord, testRecordNote(nil, "deposited"))
+	if err := depositorRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	commits := make(chan struct{}, 8)
+	defer world.streams.For(world.readerId).Subscribe(world.vaultId, func(sidecar.Id) { commits <- struct{}{} })()
+	record := ingester.open()
+	ingester.tap.setDown(true)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		record.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	for _, wait := range []time.Duration{ingester.settings.PushCoalesce, 2 * ingester.settings.PushCoalesce} {
+		world.awaitLoop()
+		if entries := world.storedEntries(ingester.sidecarId); len(entries) != 0 {
+			t.Fatalf("%d entries were taken in while evs is away", len(entries))
+		}
+		if timers := world.clock.PendingTimers(); len(timers) != 1 || !timers[0].Equal(world.clock.Now().Add(wait)) {
+			t.Fatalf("the loop waits until %v, not %s", timers, wait)
+		}
+		world.clock.Advance(wait)
+	}
+	world.awaitLoop()
+	ingester.tap.setDown(false)
+	world.clock.Advance(4 * ingester.settings.PushCoalesce)
+	// what it took in goes with its log's next batch
+	world.awaitLoop()
+	world.clock.Advance(ingester.settings.PushCoalesce)
+	testRecordAwaitCommit(t, commits)
+	if got := testRecordTexts(t, world.storedEntries(ingester.sidecarId)); !slices.Equal(got, []string{"deposited"}) {
+		t.Fatalf("the ingester's stream holds %v", got)
 	}
 }
 

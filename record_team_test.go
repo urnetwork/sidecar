@@ -487,17 +487,13 @@ func TestRecordTeamDepositsCoalesceAndFlush(t *testing.T) {
 	}
 
 	testRecordAppendAll(t, record, testTeamRunDrafts(&runId)[0])
-	if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
-		t.Fatal(err)
-	}
+	world.awaitLoop()
 	world.clock.Advance(settings.PushCoalesce)
 	testRecordAwaitCommit(t, vaultCommits)
 	if count := deposits(); count != 0 {
 		t.Fatalf("T took %d entries before DepositInterval", count)
 	}
-	if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
-		t.Fatal(err)
-	}
+	world.awaitLoop()
 	world.clock.Advance(settings.DepositInterval - settings.PushCoalesce)
 	testRecordAwaitCommit(t, teamCommits)
 	if count := deposits(); count != 1 {

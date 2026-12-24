@@ -299,9 +299,7 @@ func TestRecordWriterMakesTheVaultARunWaitsFor(t *testing.T) {
 		t.Fatalf("a run's entry with no vault: %+v", ref)
 	}
 	for range 2 {
-		if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
-			t.Fatal(err)
-		}
+		world.awaitLoop()
 		world.clock.Advance(device.settings.PushCoalesce)
 	}
 	testRecordAwaitCommit(t, commits)
@@ -339,7 +337,7 @@ func TestRecordMakesTheVaultAnApproversAppAsksFor(t *testing.T) {
 	}
 	select {
 	case <-filings:
-	case <-t.Context().Done():
+	case <-time.After(testRecordWaitTimeout):
 		t.Fatal("the vault the app asked for was never filed")
 	}
 	if record.Approvals().AskVault() {
@@ -391,7 +389,7 @@ func TestRecordTriesTheVaultAnApproversAppAskedForAgain(t *testing.T) {
 			if got != want {
 				t.Fatalf("filing %d, want %d", got, want)
 			}
-		case <-t.Context().Done():
+		case <-time.After(testRecordWaitTimeout):
 			t.Fatalf("filing %d of the vault the app asked for never came", want)
 		}
 	}
@@ -400,9 +398,7 @@ func TestRecordTriesTheVaultAnApproversAppAskedForAgain(t *testing.T) {
 	}
 	filed(1)
 	for index, wait := range []time.Duration{device.settings.PushCoalesce, 2 * device.settings.PushCoalesce} {
-		if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
-			t.Fatal(err)
-		}
+		world.awaitLoop()
 		world.clock.Advance(wait - time.Millisecond)
 		if len(filings) != 0 {
 			t.Fatalf("filing %d came before its wait of %s", index+2, wait)
@@ -451,9 +447,7 @@ func TestRecordWriterMakesTheVaultAnApprovalRequestWaitsFor(t *testing.T) {
 	// one pass of the loop: it waits on the clock again once it has done what it can
 	pass := func() {
 		t.Helper()
-		if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
-			t.Fatal(err)
-		}
+		world.awaitLoop()
 		world.clock.Advance(device.settings.PushCoalesce)
 	}
 
@@ -461,9 +455,7 @@ func TestRecordWriterMakesTheVaultAnApprovalRequestWaitsFor(t *testing.T) {
 		t.Fatalf("a note with no vault: %+v", ref)
 	}
 	pass()
-	if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
-		t.Fatal(err)
-	}
+	world.awaitLoop()
 	if len(filings) != 0 {
 		t.Fatal("a note alone made a vault")
 	}
@@ -483,7 +475,7 @@ func TestRecordWriterMakesTheVaultAnApprovalRequestWaitsFor(t *testing.T) {
 			if got != want {
 				t.Fatalf("filing %d, not %d", got, want)
 			}
-		case <-t.Context().Done():
+		case <-time.After(testRecordWaitTimeout):
 			t.Fatalf("the vault's filing %d never came", want)
 		}
 	}

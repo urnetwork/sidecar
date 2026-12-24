@@ -82,9 +82,7 @@ func TestRecordWriterRetriesIdleCapture(t *testing.T) {
 			defer stop()
 			await := func(delay time.Duration) {
 				t.Helper()
-				if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
-					t.Fatal(err)
-				}
+				world.awaitLoop()
 				want := world.clock.Now().Add(delay)
 				if timers := world.clock.PendingTimers(); len(timers) != 1 || !timers[0].Equal(want) {
 					t.Fatalf("expected one capture retry at %v, got %v", want, timers)
