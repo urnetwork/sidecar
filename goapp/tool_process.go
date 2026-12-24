@@ -14,46 +14,35 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"time"
 )
 
-type ProcessToolRunner struct {
-	settings *BuildSettings
-	// the toolchain's folder, with manifest.json in it
-	directory string
-	toolPath  string
+type ProcessToolRunnerArgs struct {
+	// nil for the defaults
+	Settings *BuildSettings
+	// go-tool for this computer, a file of the same signed release as the app
+	ToolPath string
+	// the toolchain's other files by the manifest's paths: a folder, or a zip file opened
+	Files fs.FS
 	// where the calls' folders are made; empty for the system's
-	temporaryDirectory string
+	TemporaryDirectory string
 }
 
-// A runner over the toolchain unpacked in directory, whose files the caller has checked against the release.
-func NewProcessToolRunner(toolchain *Toolchain, directory string, temporaryDirectory string, settings *BuildSettings) (*ProcessToolRunner, error) {
+type ProcessToolRunner struct {
+	args     *ProcessToolRunnerArgs
+	settings *BuildSettings
+}
+
+func NewProcessToolRunner(args *ProcessToolRunnerArgs) *ProcessToolRunner {
+	settings := args.Settings
 	if settings == nil {
 		settings = DefaultBuildSettings()
 	}
-	absoluteDirectory, err := filepath.Abs(directory)
-	if err != nil {
-		return nil, err
-	}
-	for _, tool := range toolchain.Manifest.NativeTools {
-		if tool.Goos != runtime.GOOS || tool.Goarch != runtime.GOARCH {
-			continue
-		}
-		toolPath, err := toolchainPath(absoluteDirectory, tool.File)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := os.Stat(toolPath); err != nil {
-			return nil, err
-		}
-		return &ProcessToolRunner{settings: settings, directory: absoluteDirectory, toolPath: toolPath, temporaryDirectory: temporaryDirectory}, nil
-	}
-	return nil, fmt.Errorf("the Go toolchain has no compiler for %s/%s", runtime.GOOS, runtime.GOARCH)
+	return &ProcessToolRunner{args: args, settings: settings}
 }
 
-// A path of the manifest or of a call under directory, or an error for one that leaves it.
-func toolchainPath(directory string, name string) (string, error) {
+// A path of a call under its folder, or an error for one that leaves it.
+func toolFilePath(directory string, name string) (string, error) {
 	local, err := filepath.Localize(name)
 	if err != nil || name == "." {
 		return "", fmt.Errorf("%q is no file of a tool's folder", name)
@@ -62,7 +51,7 @@ func toolchainPath(directory string, name string) (string, error) {
 }
 
 func (self *ProcessToolRunner) RunTool(ctx context.Context, call *ToolCall) (*ToolResult, error) {
-	callDirectory, err := os.MkdirTemp(self.temporaryDirectory, "go-app-")
+	callDirectory, err := os.MkdirTemp(self.args.TemporaryDirectory, "go-app-")
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +62,7 @@ func (self *ProcessToolRunner) RunTool(ctx context.Context, call *ToolCall) (*To
 		}
 	}
 	for _, name := range call.OutputPaths {
-		outputPath, err := toolchainPath(callDirectory, name)
+		outputPath, err := toolFilePath(callDirectory, name)
 		if err != nil {
 			return nil, err
 		}
@@ -82,7 +71,7 @@ func (self *ProcessToolRunner) RunTool(ctx context.Context, call *ToolCall) (*To
 		}
 	}
 
-	command := exec.CommandContext(ctx, self.toolPath, call.Arguments...)
+	command := exec.CommandContext(ctx, self.args.ToolPath, call.Arguments...)
 	command.Dir = callDirectory
 	// not nil, which would hand on this process's own
 	command.Env = []string{}
@@ -101,7 +90,7 @@ func (self *ProcessToolRunner) RunTool(ctx context.Context, call *ToolCall) (*To
 	}
 	result := &ToolResult{ExitCode: command.ProcessState.ExitCode(), Stdout: stdout.content, Stderr: stderr.content, PathOutputs: map[string][]byte{}}
 	for _, name := range call.OutputPaths {
-		outputPath, err := toolchainPath(callDirectory, name)
+		outputPath, err := toolFilePath(callDirectory, name)
 		if err != nil {
 			return nil, err
 		}
@@ -117,10 +106,9 @@ func (self *ProcessToolRunner) RunTool(ctx context.Context, call *ToolCall) (*To
 	return result, nil
 }
 
-// Puts one input under the call's folder: its bytes, or a link to the toolchain's file. Where the system lets nobody
-// link, as Windows often does, it copies as much of the file as the tool reads.
+// Puts one input under the call's folder: its bytes, or as much of the toolchain's file as the tool reads.
 func (self *ProcessToolRunner) place(callDirectory string, name string, file *ToolFile) error {
-	placedPath, err := toolchainPath(callDirectory, name)
+	placedPath, err := toolFilePath(callDirectory, name)
 	if err != nil {
 		return err
 	}
@@ -130,14 +118,7 @@ func (self *ProcessToolRunner) place(callDirectory string, name string, file *To
 	if file.ToolchainFile == "" {
 		return os.WriteFile(placedPath, file.Content, 0o600)
 	}
-	sourcePath, err := toolchainPath(self.directory, file.ToolchainFile)
-	if err != nil {
-		return err
-	}
-	if os.Symlink(sourcePath, placedPath) == nil {
-		return nil
-	}
-	source, err := os.Open(sourcePath)
+	source, err := self.args.Files.Open(file.ToolchainFile)
 	if err != nil {
 		return err
 	}

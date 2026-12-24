@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -59,33 +59,15 @@ func runTestTool(arguments []string) int {
 
 func newTestProcessRunner(t *testing.T) *ProcessToolRunner {
 	t.Helper()
-	directory := t.TempDir()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	binary, err := os.ReadFile(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(directory, "tool.exe"), binary, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(directory, "lib"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(directory, "lib", "fmt.a"), []byte("archive"), 0o444); err != nil {
-		t.Fatal(err)
-	}
-	toolchain := testToolchain(t)
-	toolchain.Manifest.NativeTools = []NativeTool{{Goos: runtime.GOOS, Goarch: runtime.GOARCH, ToolchainFile: ToolchainFile{File: "tool.exe"}}}
 	settings := DefaultBuildSettings()
 	settings.ToolOutputMaxByteCount = 64 * 1024
-	runner, err := NewProcessToolRunner(toolchain, directory, t.TempDir(), settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return runner
+	return NewProcessToolRunner(&ProcessToolRunnerArgs{
+		Settings: settings, ToolPath: executable, TemporaryDirectory: t.TempDir(), Files: fstest.MapFS{"lib/fmt.a": {Data: []byte("archive")}},
+	})
 }
 
 func TestProcessToolRunnerGivesTheToolItsFilesAlone(t *testing.T) {
@@ -100,17 +82,14 @@ func TestProcessToolRunnerGivesTheToolItsFilesAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(string(result.Stdout), "\n")
-	if lines[0] != "environment []" || lines[1] != "src/app/main.go package main <nil>" || !slices.Contains([]string{"lib/fmt.a archive <nil>", "lib/fmt.a arc <nil>"}, lines[2]) {
+	if lines[0] != "environment []" || lines[1] != "src/app/main.go package main <nil>" || lines[2] != "lib/fmt.a arc <nil>" {
 		t.Errorf("the tool saw %q", lines)
 	}
 	if string(result.PathOutputs["out/report"]) != "done" || len(result.PathOutputs) != 1 || result.ExitCode != 0 {
 		t.Errorf("result %+v", result)
 	}
-	if left, err := os.ReadDir(runner.temporaryDirectory); err != nil || len(left) != 0 {
+	if left, err := os.ReadDir(runner.args.TemporaryDirectory); err != nil || len(left) != 0 {
 		t.Errorf("left behind: %v, %v", left, err)
-	}
-	if kept, err := os.ReadFile(filepath.Join(runner.directory, "lib", "fmt.a")); err != nil || string(kept) != "archive" {
-		t.Errorf("the toolchain's file is %q, %v", kept, err)
 	}
 }
 

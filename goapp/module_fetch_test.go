@@ -98,3 +98,29 @@ func TestSessionModuleFetcherLeavesByItsSession(t *testing.T) {
 		t.Errorf("after Close: %v", err)
 	}
 }
+
+// A session whose exit has gone is closed, and the next download opens another.
+func TestSessionModuleFetcherOpensAnotherSession(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) { writer.Write([]byte("content")) }))
+	defer server.Close()
+	rootCAs := x509.NewCertPool()
+	rootCAs.AddCert(server.Certificate())
+	gone := &testModuleSession{server: "gone", hosts: make(chan string, 100)}
+	there := &testModuleSession{server: server.Listener.Addr().String(), hosts: make(chan string, 100)}
+	sessions := []*testModuleSession{gone, there}
+	fetcher := NewSessionModuleFetcher(&SessionModuleFetcherArgs{RootCAs: rootCAs, Open: func(ctx context.Context) (ModuleSession, error) {
+		session := sessions[0]
+		sessions = sessions[1:]
+		return session, nil
+	}})
+	defer fetcher.Close()
+	if _, err := fetcher.FetchModuleUrl(t.Context(), "https://example.com/file", 7); err == nil {
+		t.Error("a session with no exit answered")
+	}
+	if content, err := fetcher.FetchModuleUrl(t.Context(), "https://example.com/file", 7); err != nil || string(content) != "content" {
+		t.Errorf("%q, %v", content, err)
+	}
+	if gone.closeCount.Load() != 1 || there.closeCount.Load() != 0 {
+		t.Errorf("closed %d and %d", gone.closeCount.Load(), there.closeCount.Load())
+	}
+}

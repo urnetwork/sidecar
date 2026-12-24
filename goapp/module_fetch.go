@@ -91,11 +91,33 @@ func (self *SessionModuleFetcher) dial(ctx context.Context, network string, addr
 	if err != nil {
 		return nil, err
 	}
-	addrs, err := session.Resolve(ctx, host)
-	if err != nil {
-		return nil, err
+	conn, err := func() (net.Conn, error) {
+		addrs, err := session.Resolve(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		return session.DialPinned(ctx, host, uint16(port), addrs)
+	}()
+	if err != nil && ctx.Err() == nil {
+		// an exit may have gone: the next download opens another session
+		self.dropSession(session)
 	}
-	return session.DialPinned(ctx, host, uint16(port), addrs)
+	return conn, err
+}
+
+func (self *SessionModuleFetcher) dropSession(session ModuleSession) {
+	dropped := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.session != session {
+			return false
+		}
+		self.session = nil
+		return true
+	}()
+	if dropped {
+		session.Close()
+	}
 }
 
 // The one session, opened by whoever dials first while the others wait.
