@@ -202,7 +202,8 @@ func TestEvsEraseAndNameOutlastTheCallTimeout(t *testing.T) {
 	} {
 		cli, stdout, stderr := newTestUrCli(started.socketPath)
 		cli.settings.CallTimeout = callTimeout
-		cli.openTty = func() (urTty, error) { return &testTty{lines: row.answers}, nil }
+		tty := &testTty{lines: row.answers}
+		cli.openTty = func() (urTty, error) { return tty, nil }
 		if code := cli.main(t.Context(), row.args); code != urExitOk || !strings.Contains(stdout.String(), row.said) {
 			t.Errorf("%q: %d, %q, %q", row.args, code, stdout.String(), stderr.String())
 		}
