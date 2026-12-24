@@ -40,6 +40,59 @@ func TestStorageSettingsDefaultsAndZeroRules(t *testing.T) {
 	}
 }
 
+// Where the storage page and ur storage say the data lives on each plan (CO-125): a hosted copy on a compute plan and Team
+// alone, this device's own store on Pro as on Community, and nothing before api told the plan.
+func TestStorageShowsAHostedCopyOnlyWhereThePlanHasOne(t *testing.T) {
+	for name, test := range map[string]struct {
+		limits *QuotaLimits
+		mode   string
+	}{
+		"not known":       {nil, ""},
+		"another tier":    {&QuotaLimits{Tier: "fixture"}, ""},
+		"community":       {&QuotaLimits{Tier: storageTierCommunity}, "island"},
+		"pro":             {&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}, "island"},
+		"a compute plan":  {&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{}}, "hosted"},
+		"a compute limit": {&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 1 << 30}}, "hosted"},
+		"team":            {&QuotaLimits{Tier: storageTierTeam}, "hosted"},
+	} {
+		t.Log(name)
+		func() {
+			instance, _, _ := enrolledInstance(t)
+			sidecar := newTestStorageSidecar(t, instance, NewId())
+			if test.limits != nil {
+				sidecar.setStorageLimits(test.limits)
+			}
+			state := sidecar.StorageStatus()
+			shown := NewDaemonStorageState(state)
+			if shown.Mode != test.mode || shown.HolderThis != (test.mode == "island") {
+				t.Fatalf("shown %+v", shown)
+			}
+			if test.mode == "" && state.Mode != string(StorageModeHosted) {
+				t.Fatalf("the device's rules read %q", state.Mode)
+			}
+		}()
+	}
+}
+
+// A place that was shown stays: a read of the plan that failed changes nothing, and after a restart without a network the page
+// shows the one that was kept, never "not known yet".
+func TestStorageKeepsThePlaceItShowed(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	id := NewId()
+	sidecar := newTestStorageSidecar(t, instance, id)
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	shown := func(sidecar *Sidecar) {
+		t.Helper()
+		if state := sidecar.StorageStatus(); state.ShownMode() != string(StorageModeIsland) || !state.HolderThis {
+			t.Fatalf("shown %q, held here %v", state.ShownMode(), state.HolderThis)
+		}
+	}
+	shown(sidecar)
+	sidecar.setStorageLimits(nil)
+	shown(sidecar)
+	shown(newTestStorageSidecar(t, instance, id))
+}
+
 func TestStorageModeFollowsTheTier(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	thisId, indexerId := NewId(), NewId()

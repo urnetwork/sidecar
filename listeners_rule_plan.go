@@ -18,12 +18,12 @@
 //	        badge judged by the hook's own code; a device the plan admits and the head does not counts, by whose it is
 //	        beside this device: own (this person's), member (another member's) or tagged
 //	add     AddRule saves the plan's document as the person confirmed it (D-CORE-13): never from MCP, a hook, a harness
-//	        or an unconfirmed call; may_not_edit on a device that is no config writer at the newest verified state, whose
-//	        person asks instead; and only while the writer's head is the one the plan stood on, else stale, which a new
+//	        or an unconfirmed call; may_not_edit on a device that may not save the policy at the newest verified state,
+//	        whose person asks instead; and only while the writer's head is the one the plan stood on, else stale, which a new
 //	        plan answers. A plan is used once
 //
-// Roles are not built (DESIGN-UI TM5 to TM7), so "a role that may edit rules" reads as a config writer at the newest
-// verified state (CheckConfigHeadWriter), what every save checks. A policy save needs no k of n (DESIGN §7.9: only
+// "A role that may edit rules" is an Owner's, an Admin's or a Network admin's config writer at the newest verified state
+// (CheckAclPolicyWriter; DESIGN §7.5), what every save checks. A policy save needs no k of n (DESIGN §7.9: only
 // authority statements do), so no answer here is an approval pending. A network with no document plans nothing: a
 // first document would end DESIGN's allow-all for every untagged device. Nothing here logs an address, a policy's text
 // or an identity (I-7, I-13). Safe for concurrent use.
@@ -162,7 +162,7 @@ type ListenersRules interface {
 	Source(ctx context.Context) (*ListenersRuleSource, error)
 	// The plan of document over source's state and head as a save plans it, reading only.
 	Plan(ctx context.Context, source *ListenersRuleSource, document []byte) (*AclSavePlan, error)
-	// Whether this device is a config writer at the newest verified state.
+	// Whether this device may save the policy at the newest verified state (CheckAclPolicyWriter).
 	MayEdit() bool
 	// Saves document on this device's writer as the person confirmed it, only while the writer's head is base's:
 	// ErrListenersRuleStale otherwise, and an error wrapping ErrConfigWriterNotWriter where this device writes none.
@@ -707,8 +707,8 @@ func (self *listenersSidecarRules) Plan(ctx context.Context, source *ListenersRu
 	})
 }
 
-// See ListenersRules: a confirmed writer runs for the network and the newest verified state names this device a config
-// writer, what a save checks before it plans.
+// See ListenersRules: a confirmed writer runs for the network and this device may save the policy at the newest verified
+// state (CheckAclPolicyWriter), what a save checks before it plans.
 func (self *listenersSidecarRules) MayEdit() bool {
 	authority, ok := self.sidecar.authority().(*ConfigAuthority)
 	if !ok {
@@ -719,7 +719,7 @@ func (self *listenersSidecarRules) MayEdit() bool {
 	if writer == nil || state == nil {
 		return false
 	}
-	return CheckConfigHeadWriter(state, writer.args.SidecarId) == nil
+	return CheckAclPolicyWriter(state, writer.args.SidecarId) == nil
 }
 
 // See ListenersRules: the writer's own plan of document at its exact head, which must be base's, then AclSave.

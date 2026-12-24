@@ -48,7 +48,7 @@ const (
 )
 
 // The exclusion reasons that are coverage gaps, which make a search partial, rather than the scope's own rules.
-var urSearchGapReasons = []string{sidecar.SearchExcludedUnbuilt, sidecar.SearchExcludedReceipt, sidecar.SearchExcludedUpdate}
+var urSearchGapReasons = []string{sidecar.SearchExcludedUnbuilt, sidecar.SearchExcludedReceipt, sidecar.SearchExcludedUpdate, sidecar.SearchExcludedSettingsUnread}
 
 // Whether r is a control or a bidi control a terminal acts on: C0 (U+0000-U+001F), DEL, C1 (U+0080-U+009F), the
 // embeddings and overrides U+202A-U+202E, the isolates U+2066-U+2069, and the marks U+200E, U+200F and U+061C.

@@ -73,6 +73,8 @@ func (self *harnessAgent) publishBranch(ctx context.Context, branch harnessChild
 	if !ok || !builtin || native.harness != self.harness || !spec.BuiltIn || !slices.Contains(spec.Profiles, self.profile) {
 		return "git unavailable"
 	}
+	// a branch of an outside repository goes back to the parent here, never to the host by itself
+	outside := gitHostRemote(branch.remote)
 	ctx = context.WithValue(ctx, harnessBranchRemote{}, branch.remote)
 	status := self.branchGit(ctx, branch, "status", "-s")
 	if status == nil || status.Status == nil || status.Status.Branch != branch.name {
@@ -82,6 +84,12 @@ func (self *harnessAgent) publishBranch(ctx context.Context, branch harnessChild
 		if self.branchGit(ctx, branch, "add", "-A") == nil || self.branchGit(ctx, branch, "commit", "-m", "Save child run "+self.run.Id().String()) == nil {
 			return "commit failed"
 		}
+	}
+	if outside {
+		if err := self.returnBranch(ctx, branch); err != nil {
+			return "return failed"
+		}
+		return "returned"
 	}
 	if self.branchGit(ctx, branch, "push", "-u", "origin", branch.name) == nil {
 		return "push failed"

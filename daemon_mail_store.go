@@ -149,12 +149,16 @@ func (self *daemonMailStore) finish(ctx context.Context, call *DaemonCall) (any,
 	if err != nil {
 		return nil, err
 	}
-	evidence := params.Evidence
+	acts := self.daemon.heldActs()
+	unsigned := &DaemonStorageReply{Refusal: &DaemonStorageRefusal{Code: StorageRefusalRefused, Message: "the act was not confirmed: nothing was signed"}}
 	if !setup.CanSetUpMailStore() {
-		// the role or the island changed while the person was asked: evidence that does not decode spends the act unsigned
-		evidence = []byte{0xff}
+		// the role or the island changed while the person was asked
+		if err := acts.refuse(call, daemonPresenceKindMailStore, params.ActId, ErrSidecarActRefused); err != nil {
+			return nil, err
+		}
+		return unsigned, nil
 	}
-	step, err := self.daemon.heldActs().next(ctx, call, daemonPresenceKindMailStore, params.ActId, evidence, false)
+	step, err := acts.next(ctx, call, daemonPresenceKindMailStore, params.ActId, params.Evidence, false)
 	switch {
 	case err != nil:
 		return nil, err
@@ -162,7 +166,7 @@ func (self *daemonMailStore) finish(ctx context.Context, call *DaemonCall) (any,
 		return nil, errDaemonPresenceHeldTwice
 	case daemonPresenceRefusal(step.err) != nil:
 		// the presence check failed or the act was refused: nothing was signed
-		return &DaemonStorageReply{Refusal: &DaemonStorageRefusal{Code: StorageRefusalRefused, Message: "the act was not confirmed: nothing was signed"}}, nil
+		return unsigned, nil
 	case step.err != nil:
 		return nil, step.err
 	}

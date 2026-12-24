@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -418,6 +419,30 @@ func TestPhoneCloneFetchesOldContentsWhenRead(t *testing.T) {
 	}
 }
 
+// A device's clock that counts its mount's rounds: the sync engine sets its resync's timer again in each, and ends each
+// with a look of the upkeep. A test that waits for the upkeep's work is bounded by rounds, whatever a round takes here.
+type gitMountRounds struct {
+	sidecar.Clock
+	resyncInterval time.Duration
+	count          atomic.Int64
+}
+
+// More rounds than any upkeep needs: one that finds the store in use leaves it to the next.
+const gitMountRoundMaxCount = 500
+
+// Counts the rounds of a device made with settings.
+func newGitMountRounds(settings *sidecar.EvsSettings) *gitMountRounds {
+	return &gitMountRounds{Clock: sidecar.RealClock{}, resyncInterval: settings.SyncResyncInterval}
+}
+
+// See sidecar.Clock.
+func (self *gitMountRounds) After(timeout time.Duration) <-chan time.Time {
+	if timeout == self.resyncInterval {
+		self.count.Add(1)
+	}
+	return self.Clock.After(timeout)
+}
+
 // A mount's bare repository is the store of its repo, and its sync engine's upkeep keeps what a worktree that borrows it
 // stands on: once every object is past the prune's age, what nothing reaches is gone and the history a branch forced
 // over is not, since the worktree is on it.
@@ -434,7 +459,8 @@ func TestMountUpkeepKeepsItsBorrowers(t *testing.T) {
 	tight.GcLooseObjectCount, tight.GcPackCount = 1, 1
 	// the engine looks after each round, so the rounds come without end
 	tight.SyncResyncInterval = 20 * time.Millisecond
-	writer, bundled := world.Device("writer", nil), world.Device("bundled", &evsgit.DeviceSettings{Client: tight})
+	rounds := newGitMountRounds(tight)
+	writer, bundled := world.Device("writer", nil), world.Device("bundled", &evsgit.DeviceSettings{Client: tight, Clock: rounds})
 	dir := writer.Clone()
 	base := writer.Commit(dir, "base", map[string]*string{"README": evsgit.Text("base\n")})
 	over := writer.Commit(dir, "taken over", map[string]*string{"gone.txt": evsgit.Text("only the forced-over history holds this\n")})
@@ -459,7 +485,7 @@ func TestMountUpkeepKeepsItsBorrowers(t *testing.T) {
 	objects := filepath.Join(bundled.Mount.BareDir, "objects")
 	old := time.Now().Add(-2 * tight.GcPruneAge)
 	strays := []string{}
-	deadline := time.Now().Add(time.Minute)
+	aged := int64(0)
 	for at := 0; ; at += 1 {
 		if at%8 == 0 {
 			// two objects nothing reaches, past the count that has the engine look
@@ -483,12 +509,15 @@ func TestMountUpkeepKeepsItsBorrowers(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		if at == 0 {
+			aged = rounds.count.Load()
+		}
 		held := gitStock(t, bundled.Mount.BareDir, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
 		if !slices.ContainsFunc(strays, func(stray string) bool { return strings.Contains(held, stray) }) {
 			break
 		}
-		if deadline.Before(time.Now()) {
-			t.Fatal("the mount's upkeep never pruned what nothing reaches")
+		if count := rounds.count.Load() - aged; gitMountRoundMaxCount < count {
+			t.Fatalf("the mount's upkeep pruned nothing of what nothing reaches in %d rounds", count)
 		}
 	}
 	gitStock(t, bundled.Mount.BareDir, "fsck", "--full", "--strict", "--no-dangling")
@@ -498,6 +527,47 @@ func TestMountUpkeepKeepsItsBorrowers(t *testing.T) {
 	}
 	if shown := run.run("show", "HEAD:gone.txt").Stdout; shown != "only the forced-over history holds this\n" {
 		t.Fatalf("ur git shows the forced-over file as %q", shown)
+	}
+}
+
+// A mount whose packs are few, but as large as a clone's, has them joined by its next look: the default count of packs
+// is never passed here.
+func TestMountJoinsLargePacks(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := evsgit.DefaultWorldSettings()
+	settings.HookCommand = []string{binary, "-test.run=^TestGitHookHelperProcess$", "--"}
+	settings.Git = sidecar.DefaultGitSettings()
+	settings.Git.StoreJoinByteCount = 1
+	world := evsgit.NewWorld(t, settings)
+	quick := sidecar.DefaultEvsSettings()
+	quick.GcMinInterval, quick.SyncResyncInterval = time.Nanosecond, 20*time.Millisecond
+	rounds := newGitMountRounds(quick)
+	writer, reader := world.Device("writer", nil), world.Device("reader", &evsgit.DeviceSettings{Client: quick, Clock: rounds})
+	dir, tip := writer.Clone(), ""
+	for at := range 4 {
+		tip = writer.Commit(dir, fmt.Sprintf("commit %d", at), map[string]*string{"file.txt": evsgit.Text(fmt.Sprintf("version %d\n", at))})
+		if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatalf("the push: %s", out)
+		}
+		if err := reader.Replay("main"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for replayed := rounds.count.Load(); ; {
+		held := gitStock(t, reader.Mount.BareDir, "count-objects", "-v")
+		if strings.Contains(held, "\npacks: 1\n") {
+			break
+		}
+		if count := rounds.count.Load() - replayed; gitMountRoundMaxCount < count {
+			t.Fatalf("the packs were not joined in %d rounds:\n%s", count, held)
+		}
+	}
+	gitStock(t, reader.Mount.BareDir, "fsck", "--full", "--strict", "--no-dangling")
+	if count := strings.TrimSpace(gitStock(t, reader.Mount.BareDir, "rev-list", "--count", tip)); count != "4" {
+		t.Fatalf("%s commits stand", count)
 	}
 }
 

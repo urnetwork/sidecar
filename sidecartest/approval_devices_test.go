@@ -168,6 +168,11 @@ func (self *approvalDevicesWorld) call(recipient string) (*sidecar.StoredCanonic
 	return stored, action, pending.ApprovalId
 }
 
+// An approval of request as a host makes it from the item it showed.
+func approvalDevicesApprove(request *sidecar.StoredApprovalRequest) *sidecar.SidecarRequestDecision {
+	return &sidecar.SidecarRequestDecision{Decision: sidecar.SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}
+}
+
 // The channels of the decisions kept for approvalId.
 func (self *approvalDevicesWorld) channels(approvalId sidecar.Id) []protocol.ApprovalChannel {
 	self.t.Helper()
@@ -466,7 +471,7 @@ func TestSecondCliApprovalAccepted(t *testing.T) {
 		t.Fatal("the call spent with a second CLI admitted")
 	}
 	approver := sidecar.NewApprovalApprover(second.Sidecar(), &approvalDevicesLog{requests: world.Requests()})
-	approve := &sidecar.SidecarRequestDecision{Decision: sidecar.SidecarDecisionApprove}
+	approve := approvalDevicesApprove(world.log.Request(approvalId))
 
 	// the second CLI's own verified state: admitted under the member, not yet consented
 	authority := NewFakeAuthority()
@@ -549,14 +554,13 @@ func TestPhoneAppWithACliDecides(t *testing.T) {
 					t.Fatal(err)
 				}
 				approver = approver.ForHost(sidecar.ApprovalHostAppLocal)
-				approve := &sidecar.SidecarRequestDecision{Decision: sidecar.SidecarDecisionApprove}
 
 				// the CLI's request, by the phone's device evidence
 				stored, _, approvalId := devices.call("cli@recipient.example")
 				if approvalId == (sidecar.Id{}) {
 					t.Fatal("the CLI's call spent beside a phone")
 				}
-				if err := approver.Decide(t.Context(), approvalId, approve, sidecar.SidecarActConfirmed, nil); err != nil {
+				if err := approver.Decide(t.Context(), approvalId, approvalDevicesApprove(world.log.Request(approvalId)), sidecar.SidecarActConfirmed, nil); err != nil {
 					t.Fatal(err)
 				}
 				action := world.Action(stored)
@@ -580,11 +584,11 @@ func TestPhoneAppWithACliDecides(t *testing.T) {
 				if !ownListed {
 					t.Fatalf("%s, key %t: the phone's own request is not listed for presence: %+v", alg, presenceKey, items)
 				}
-				if err := approver.Decide(t.Context(), own.ApprovalId(), approve, sidecar.SidecarActConfirmed, nil); !errors.Is(err, sidecar.ErrApprovalOwnRequest) {
+				if err := approver.Decide(t.Context(), own.ApprovalId(), approvalDevicesApprove(own), sidecar.SidecarActConfirmed, nil); !errors.Is(err, sidecar.ErrApprovalOwnRequest) {
 					t.Fatalf("%s, key %t: its own request with no signer: %v", alg, presenceKey, err)
 				}
 				asked := 0
-				err = approver.Decide(t.Context(), own.ApprovalId(), approve, sidecar.SidecarActConfirmed, approvalDevicesPresenceCheck(key, &asked))
+				err = approver.Decide(t.Context(), own.ApprovalId(), approvalDevicesApprove(own), sidecar.SidecarActConfirmed, approvalDevicesPresenceCheck(key, &asked))
 				if !presenceKey {
 					if !errors.Is(err, sidecar.ErrSidecarActPresence) || len(log.decisions(t)) != 1 {
 						t.Fatalf("%s: its own request under a key the member does not hold: %v, %d filed", alg, err, len(log.decisions(t)))
@@ -773,7 +777,7 @@ func TestPhoneReachedByHintElseWake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := approver.ForHost(sidecar.ApprovalHostAppLocal).Decide(t.Context(), secondId, &sidecar.SidecarRequestDecision{Decision: sidecar.SidecarDecisionApprove}, sidecar.SidecarActConfirmed, nil); err != nil {
+	if err := approver.ForHost(sidecar.ApprovalHostAppLocal).Decide(t.Context(), secondId, approvalDevicesApprove(world.log.Request(secondId)), sidecar.SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	// the decision's own push hints the running process and wakes nothing

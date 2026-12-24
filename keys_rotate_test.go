@@ -591,7 +591,7 @@ func TestALostNetworkDoesNotHoldARotation(t *testing.T) {
 	if _, err := again.keychainFor(testNetworkId); !errors.Is(err, ErrSidecarKeystoreLost) {
 		t.Errorf("after a restart the lost network reads %v", err)
 	}
-	requireConfirmationAfterRotation(t, again.ConfirmNewNetworkDevice(testNetworkId))
+	requireConfirmationAfterRotation(t, again.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn))
 }
 
 // Step 3's own check: an older U stays while a keychain.wrap still names it, however the run got there.

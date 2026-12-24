@@ -15,8 +15,9 @@
 //	          signed or filed: the act's Countersign, and the approver's check of the countersignature beside its
 //	          decision.
 //	remove    RevokePresenceKey: KeyRevoke of one of the member's keys, on a confirmation alone, a presence key only
-//	          from a device that registered a live one of its own, the act countersigned; an sshsig key from any
-//	          consented, approval-capable device of the member (daemon_ssh_key.go)
+//	          from a device that registered a live one of its own, the act countersigned (presence_provider.go's
+//	          RemovePresenceKey); an sshsig key from any consented, approval-capable device of the member
+//	          (daemon_ssh_key.go)
 //
 // A failed or refused check signs nothing. Real authenticators are external, so everything above the provider runs on
 // a fake with fixture keys in tests. Nothing here holds a private key: the authenticator keeps it, so nothing calls
@@ -27,13 +28,11 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -93,49 +92,18 @@ func newPresencePromptWithin(ctx context.Context, running *Sidecar, provider Pre
 }
 
 // §16.6's remove row: on the person's confirmation alone, KeyRevoke of one of the member's live keys, the member's SSH
-// key or a presence key, the latter only from a device that registered a live presence key of its own, the act
-// countersigned by check where the log covers it. provider, nil for none, takes the key off this host's
+// key or a presence key, the latter as RemovePresenceKey. provider, nil for none, takes the key off this host's
 // authenticator once the revocation is signed.
 func (self *Sidecar) RevokePresenceKey(ctx context.Context, keyId []byte, provider PresenceProvider, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
 	}
-	authority, identity, own, err := self.presenceStanding()
-	if err != nil {
-		return err
-	}
 	sshKeys, err := self.SshKeys()
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(sshKeys, func(key *SidecarSshKey) bool { return bytes.Equal(key.KeyId, keyId) }) {
-		keys, err := self.PresenceKeys(nil)
-		if err != nil {
-			return err
-		}
-		if !slices.ContainsFunc(keys, func(key *SidecarPresenceKey) bool { return bytes.Equal(key.KeyId, keyId) }) {
-			return fmt.Errorf("%w: no live key of member %s has that key_id", ErrSidecarApprovalUnknown, own.MemberId)
-		}
-		ownKeys := authority.LiveKeys(identity.SidecarId)
-		if !slices.ContainsFunc(ownKeys, func(key *bridge.KeyRow) bool { return key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE }) {
-			return fmt.Errorf("%w: a presence key is removed only from a device that registered a live one of its own", ErrSidecarApprovalNotEligible)
-		}
+	if slices.ContainsFunc(sshKeys, func(key *SidecarSshKey) bool { return bytes.Equal(key.KeyId, keyId) }) {
+		return self.revokeMemberKey(ctx, keyId, provider, origin, check)
 	}
-	act, err := self.newAct(origin)
-	if err != nil {
-		return err
-	}
-	if err := act.Add(bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{KeyId: bytes.Clone(keyId)}); err != nil {
-		return err
-	}
-	_, err = act.Run(ctx, check)
-	if err != nil && !errors.Is(err, ErrSidecarActPending) {
-		return err
-	}
-	if provider != nil && provider.Holds(keyId) {
-		if removeErr := provider.Remove(keyId); removeErr != nil {
-			self.log.Warningf("[presence]a revoked key stays on the authenticator: %s", removeErr)
-		}
-	}
-	return err
+	return self.RemovePresenceKey(ctx, keyId, provider, origin, check)
 }

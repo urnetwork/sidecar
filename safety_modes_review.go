@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 package sidecar
 
@@ -151,19 +151,6 @@ func (self *Sidecar) replicaSafetyApprovalSource() safetyApprovalSource {
 	return safetyApprovalSource{take: self.safetyApprovalScope, check: self.checkSafetyApprovalScope}
 }
 
-// An app's own replica where this Sidecar runs one, else the daemon's follower and its EVS component. Only the daemon's
-// own reads and its member.review.auto_approvals name it.
-func (self *Sidecar) safetyApprovalSourceHere() safetyApprovalSource {
-	if self.MemberReplica() != nil {
-		return self.replicaSafetyApprovalSource()
-	}
-	return safetyApprovalSource{
-		take:    self.daemonSafetyApprovalScope,
-		observe: self.observeDaemonApprovalEvs,
-		check:   self.checkDaemonSafetyApprovalScope,
-	}
-}
-
 // Records the preference and disclosure acknowledgment of one authorized vault read.
 func (self *SafetyApprovalSettingsReview) recordConfig(config *MemberHarnessConfigRead) error {
 	if config.Source == MemberHarnessConfigSourceUnreadable || config.Gap != "" {
@@ -195,7 +182,7 @@ func (self *Sidecar) SetSafetyApprovalSettingsIfCurrent(ctx context.Context, arg
 			return review.withCurrentPolicy(func() error { return withOwner(use) })
 		}
 	}
-	changeMode := safetyApprovalModeChange(review.target)
+	changeMode := safetyApprovalModeChange(review.target, review.store.turnsApprovalsOn)
 	return self.updateSafetyApprovalSettingsAt(ctx, review.scope, review.store, review.place, review.source.observe,
 		review.source.check, withReview,
 		func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {

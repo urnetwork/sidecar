@@ -295,6 +295,8 @@ type SearchAgentsToolResult struct {
 	Complete bool               `json:"complete"`
 	Tainted  bool               `json:"tainted"`
 	Trust    string             `json:"trust"`
+	// Proof of the public document ids of the groups' hits (search_mcp_delivery.go); nil has none.
+	delivery *searchMcpDelivery
 }
 
 // A search's progress (§16.10's async row): partitions searched of the total, "search more"'s bytes, changes not yet
@@ -438,7 +440,9 @@ func (self *Sidecar) searchTrustReader() *SearchTrustReader {
 // What one tool call runs with.
 type SearchToolEnv struct {
 	// A measured host rechecks the exact version before a snippet,
-	// path, cursor or hit identifier can reach the caller.
+	// path, cursor or hit identifier can reach the caller, and its counts,
+	// coverage and progress tell of the hits that pass alone (searchVisible).
+	// Nil on any other (Sidecar.AgentSearchVisible).
 	Visible func(context.Context, *SearchHitRef) bool
 	// The calling session, whose limits, cursors and hit ids the call takes.
 	Session Id
@@ -874,7 +878,7 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	// the open's own wait for a sync comes out of the call's, so the call still returns by wait_ms
 	wait = max(0, wait-self.engine.clock.Now().Sub(started))
 	var report func(progress SearchProgress)
-	if env.Report != nil {
+	if env.Report != nil && env.Visible == nil {
 		report = func(progress SearchProgress) {
 			env.Report(searchToolProgressOf(&progress))
 		}
@@ -896,11 +900,7 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	if env.Admit != nil {
 		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool { return !env.Admit(hit.Repo, hit.Path) })
 	}
-	if env.Visible != nil {
-		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool {
-			return !env.Visible(ctx, &SearchHitRef{RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind})
-		})
-	}
+	hits, whole := searchVisible(ctx, env.Visible, hits, &progress)
 	switch args.Sort {
 	case "path":
 		slices.SortStableFunc(hits, func(a SearchHit, b SearchHit) int { return strings.Compare(a.Path, b.Path) })
@@ -918,7 +918,7 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	result := &SearchToolResult{Hits: []*SearchToolHit{}, Coverage: []*SearchToolCoverage{}, Counts: searchToolCountsOf(&progress)}
 	result.Counts.UntrustedWithheld = withheld.untrustedCount + withheld.secretCount
 	result.Status = SearchToolStatus{
-		Complete: done, TooBroad: progress.TooBroad, Tainted: withheld.untrusted, Trust: string(withheld.trust), MeteredBytes: progress.FetchedBytes,
+		Complete: done && whole, TooBroad: progress.TooBroad, Tainted: withheld.untrusted, Trust: string(withheld.trust), MeteredBytes: progress.FetchedBytes,
 	}
 	if done {
 		// no page is left; the cursor stays, its hit ids opening until it idles out
@@ -940,7 +940,7 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	if stream.scopeEnded() {
 		return nil, ErrSearchCursorExpired
 	}
-	result.delivery = self.mcpDelivery(env, stream, result, withheld.hits)
+	result.delivery = self.mcpDelivery(env, stream, result, result.mcpHits(), result.Coverage, withheld.hits)
 	return result, nil
 }
 
@@ -985,8 +985,8 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	}
 	reader := self.reader()
 	request := &SearchAgentsRequest{
-		Task: args.Task, GroupCount: groupCount, Include: include, Taint: env.Taint, Reader: reader, Secret: env.Secret, Admit: env.Admit, ExcludeMail: env.ExcludeMail,
-		Wait: wait, Fold: self.agentsFold, allowRepo: self.allowRepo,
+		Task: args.Task, GroupCount: groupCount, Include: include, Taint: env.Taint, Reader: reader, Secret: env.Secret,
+		Admit: env.Admit, Visible: env.Visible, ExcludeMail: env.ExcludeMail, Wait: wait, Fold: self.agentsFold, allowRepo: self.allowRepo,
 	}
 	if request.Since, err = searchToolParseTime(args.Since); err != nil {
 		return nil, err
@@ -1019,6 +1019,7 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	if err := self.engine.cursors.visit(env.Session, agents.cursor, nil); err != nil {
 		return nil, err
 	}
+	result.delivery = self.mcpDelivery(env, agents.stream, result, result.mcpHits(), searchToolCoverageOf(&agents.progress), searchMcpAgentViews(agents.Groups))
 	return result, nil
 }
 

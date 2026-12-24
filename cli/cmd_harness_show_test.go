@@ -163,3 +163,20 @@ func TestUrHarnessShowRecordedSettings(t *testing.T) {
 		t.Fatalf("recorded settings %q", got)
 	}
 }
+
+// Where nobody can tell what runs ur harness show or export, the person reads what to do, not the system's word for it.
+// A run whose taint does not write is another matter, and keeps its reason.
+func TestUrHarnessSaysThatItsCallerIsUntold(t *testing.T) {
+	if urHarnessTaintError(nil) != nil {
+		t.Error("a taint that took is refused")
+	}
+	for _, err := range []error{sidecar.ErrProcessUnknown, sidecar.ErrProcessAncestryUntold} {
+		if got := urHarnessTaintError(err); got != errUrHarnessCallerUntold || !strings.Contains(got.Error(), "terminal window you opened yourself") {
+			t.Errorf("%v reads %q", err, got)
+		}
+	}
+	unwritten := errors.New("the run file does not write")
+	if got := urHarnessTaintError(unwritten); !errors.Is(got, unwritten) || errors.Is(got, errUrHarnessCallerUntold) {
+		t.Errorf("a taint that does not write reads %q", got)
+	}
+}

@@ -362,6 +362,13 @@ func (self *EvsCheckedChange) WritesEntry() bool {
 	return len(self.Change.GetEntrySha256()) != 0
 }
 
+// Whether evs withheld the entry version it writes, as zeros of the same length in the record it served: a dropped
+// version whose content its entry holds (DESIGN-DETAILS 10.2.9's records row). Only a check that elides answers one, and
+// its caller holds it to a drop that lists it (evs_drop_elided.go).
+func (self *EvsCheckedChange) Elided() bool {
+	return self.WritesEntry() && len(self.EntryVersion) == 0
+}
+
 // What the checks found, for the steps after them: the changes in their order and each section's items.
 type EvsCheckedPayload struct {
 	Changes        []*EvsCheckedChange
@@ -551,11 +558,12 @@ func checkEvsHashedSectionDigest(name string, byteCount int64, digest []byte, st
 
 // Attaches entry versions, in change order, to the changes writing one, each hashing to its change's entry_sha256.
 func attachEvsEntryVersions(push *protocol.EvsPush, changes []*EvsCheckedChange, entryVersions [][]byte) (bool, error) {
-	return attachEvsEntryVersionsOf(push, changes, entryVersions, false)
+	return attachEvsEntryVersionsOf(push, changes, entryVersions, false, false)
 }
 
-// Attaches entry versions as attachEvsEntryVersions does, of either format.
-func attachEvsEntryVersionsOf(push *protocol.EvsPush, changes []*EvsCheckedChange, entryVersions [][]byte, format2 bool) (bool, error) {
+// Attaches entry versions as attachEvsEntryVersions does, of either format. elides takes one evs zeroed, attaching none
+// (EvsCheckedChange.Elided).
+func attachEvsEntryVersionsOf(push *protocol.EvsPush, changes []*EvsCheckedChange, entryVersions [][]byte, format2 bool, elides bool) (bool, error) {
 	createsPath := false
 	next := 0
 	for _, change := range changes {
@@ -575,6 +583,11 @@ func attachEvsEntryVersionsOf(push *protocol.EvsPush, changes []*EvsCheckedChang
 		next += 1
 		digest := sha256.Sum256(entryBytes)
 		if !bytes.Equal(digest[:], change.Change.GetEntrySha256()) {
+			if elides && 0 < len(change.TokenPath) && evsEntryVersionIsZeroed(entryBytes) {
+				change.EntryVersion = nil
+				createsPath = createsPath || change.Change.GetBaseEntryVersion() == 0
+				continue
+			}
 			return false, fmt.Errorf("%w: an entry version that does not hash to its change's entry_sha256", ErrEvsPushInvalid)
 		}
 		addsName, err := checkEvsEntryVersionOf(entryBytes, push, format2)
@@ -593,6 +606,11 @@ func attachEvsEntryVersionsOf(push *protocol.EvsPush, changes []*EvsCheckedChang
 		return false, fmt.Errorf("%w: more entry versions than writes", ErrEvsPushInvalid)
 	}
 	return createsPath, nil
+}
+
+// Whether the bytes served for an entry version are zeros alone.
+func evsEntryVersionIsZeroed(entryBytes []byte) bool {
+	return 0 < len(entryBytes) && len(bytes.TrimLeft(entryBytes, "\x00")) == 0
 }
 
 // Whether entry version bytes, already held to their shape, are a directory's: what the root's change must be.
@@ -875,7 +893,7 @@ func checkEvsPathMove(move *protocol.EvsPathMove, pathEpoch uint64) error {
 // change list is the statement's own, or under changes_root in section 4; every section matches its statement
 // hash; nothing the statement does not state rides along.
 func EvsCheckPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedPayload, error) {
-	return evsCheckPayloadOf(statement, payloadBytes, false, false, nil)
+	return evsCheckPayloadOf(statement, payloadBytes, false, false, false, nil)
 }
 
 // A committed one-part push's payload as its batch record holds it and evs serves it, held to format 1:
@@ -883,14 +901,14 @@ func EvsCheckPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedP
 // SlotBodies nil. A reader takes keys from slot reads alone, so nothing it reads is lost with the section; a section 7
 // a record still carries is held to the new slots as a push's is.
 func EvsCheckRecordPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedPayload, error) {
-	return evsCheckPayloadOf(statement, payloadBytes, false, true, nil)
+	return evsCheckPayloadOf(statement, payloadBytes, false, true, false, nil)
 }
 
 // EvsCheckPayload's checks over a format-2 one-part push and its staged bytes as received, which ride outside every
 // hash: format 2's values taken, a DROP's sections checked, and the staged segments matched to the kind-2 new-objects
 // items, one each and in order (§11.6's checks row, EVS-FORMAT.md).
 func EvsCheckPayloadFormat2(statement *EvsStatement, payloadBytes []byte, stagedBytes []byte) (*EvsCheckedPayload, error) {
-	checked, err := evsCheckPayloadOf(statement, payloadBytes, true, false, nil)
+	checked, err := evsCheckPayloadOf(statement, payloadBytes, true, false, false, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -910,11 +928,13 @@ func EvsCheckPayloadFormat2(statement *EvsStatement, payloadBytes []byte, staged
 // judging none of format 2's values (§11.6's format row, FS-72). Its section 7 is taken absent, as
 // EvsCheckRecordPayload takes it (QD-806).
 func EvsCheckStoredPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedPayload, error) {
-	return evsCheckPayloadOf(statement, payloadBytes, true, true, nil)
+	return evsCheckPayloadOf(statement, payloadBytes, true, true, false, nil)
 }
 
-// A one-part push's checks, of either format, over a push as received or, stored, a record as kept.
-func evsCheckPayloadOf(statement *EvsStatement, payloadBytes []byte, format2 bool, stored bool, checkTail func([]byte) error) (*EvsCheckedPayload, error) {
+// A one-part push's checks, of either format, over a push as received or, stored, a record as kept. elides takes a
+// record as evs serves it, with the entry versions a drop lists zeroed: every check that does not read such an entry
+// holds, and the caller holds each to a drop (EvsCheckedChange.Elided).
+func evsCheckPayloadOf(statement *EvsStatement, payloadBytes []byte, format2 bool, stored bool, elides bool, checkTail func([]byte) error) (*EvsCheckedPayload, error) {
 	push := statement.Push
 	if push.GetPartCount() != 0 {
 		return nil, fmt.Errorf("%w: a push in parts has no one-part payload", ErrEvsPushInvalid)
@@ -975,7 +995,7 @@ func evsCheckPayloadOf(statement *EvsStatement, payloadBytes []byte, format2 boo
 	if DefaultEvsFormatSettings().PartMaxEntryWriteCount < len(entryVersions) {
 		return nil, fmt.Errorf("%w: %d entry writes in one part", ErrEvsPushInvalid, len(entryVersions))
 	}
-	if checked.CreatesPath, err = attachEvsEntryVersionsOf(push, checked.Changes, entryVersions, format2); err != nil {
+	if checked.CreatesPath, err = attachEvsEntryVersionsOf(push, checked.Changes, entryVersions, format2, elides); err != nil {
 		return nil, err
 	}
 	changeCount := uint64(len(checked.Changes))
@@ -1042,14 +1062,14 @@ type EvsCheckedPart struct {
 // changes_root over its changes, and its sections slice framed as a payload holding no section its fields carry and
 // no slot body, which the seal request carries (QD-819).
 func EvsCheckPart(statement *EvsStatement, partBytes []byte) (*EvsCheckedPart, error) {
-	return evsCheckPartOf(statement, partBytes, false)
+	return evsCheckPartOf(statement, partBytes, false, false)
 }
 
 // EvsCheckPart's checks over a part of a format-2 push and its staged bytes as received: format 2's values taken, and
 // each staged segment a kind-5 segment of this repo naming this push within 16 KiB. Which items they are is the
 // seal's, which reads every part.
 func EvsCheckPartFormat2(statement *EvsStatement, partBytes []byte, stagedBytes []byte) (*EvsCheckedPart, error) {
-	checked, err := evsCheckPartOf(statement, partBytes, true)
+	checked, err := evsCheckPartOf(statement, partBytes, true, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1070,11 +1090,11 @@ func EvsCheckPartFormat2(statement *EvsStatement, partBytes []byte, stagedBytes 
 // A committed push's part as its batch record stores it, of either format, as EvsCheckStoredPayload reads a one-part
 // push's: a part holding a slot body is INVALID here too, since no part carries one (QD-819).
 func EvsCheckStoredPart(statement *EvsStatement, partBytes []byte) (*EvsCheckedPart, error) {
-	return evsCheckPartOf(statement, partBytes, true)
+	return evsCheckPartOf(statement, partBytes, true, false)
 }
 
-// A part's checks, of either format.
-func evsCheckPartOf(statement *EvsStatement, partBytes []byte, format2 bool) (*EvsCheckedPart, error) {
+// A part's checks, of either format, elides as evsCheckPayloadOf's.
+func evsCheckPartOf(statement *EvsStatement, partBytes []byte, format2 bool, elides bool) (*EvsCheckedPart, error) {
 	push := statement.Push
 	if push.GetPartCount() == 0 {
 		return nil, fmt.Errorf("%w: a part of a one-part push", ErrEvsPushInvalid)
@@ -1127,7 +1147,7 @@ func evsCheckPartOf(statement *EvsStatement, partBytes []byte, format2 bool) (*E
 	if DefaultEvsFormatSettings().PartMaxEntryWriteCount < len(part.GetEntryVersions()) {
 		return nil, fmt.Errorf("%w: %d entry writes in a part", ErrEvsPushInvalid, len(part.GetEntryVersions()))
 	}
-	if checked.CreatesPath, err = attachEvsEntryVersionsOf(push, checked.Changes, part.GetEntryVersions(), format2); err != nil {
+	if checked.CreatesPath, err = attachEvsEntryVersionsOf(push, checked.Changes, part.GetEntryVersions(), format2, elides); err != nil {
 		return nil, err
 	}
 	sections, err := parseEvsPayload(part.GetSections(), format2)
@@ -1242,6 +1262,11 @@ type evsSealChecker struct {
 	keepParts  bool
 	// where the changes and section 6's slices go, nil for the payload
 	spool *evsChangeSpool
+	// elides as evsCheckPayloadOf's. A part with a zeroed entry is not the bytes parts_sha256 binds, so where one came
+	// that hash is not held: what it binds beside the entries is bound as a one-part push's is, by changes_root, which
+	// each change's entry hash is under, and the sections' own hashes.
+	elides bool
+	elided bool
 
 	added        int
 	checkedParts []*EvsCheckedPart
@@ -1299,6 +1324,8 @@ func (self *evsSealChecker) add(partBytes []byte, stagedBytes []byte) error {
 	var checkedPart *EvsCheckedPart
 	var err error
 	switch {
+	case self.elides:
+		checkedPart, err = evsCheckPartOf(statement, partBytes, self.format2, true)
 	case self.stored:
 		checkedPart, err = EvsCheckStoredPart(statement, partBytes)
 	case self.format2:
@@ -1339,6 +1366,7 @@ func (self *evsSealChecker) add(partBytes []byte, stagedBytes []byte) error {
 		if change.WritesEntry() {
 			self.proofs.changes = append(self.proofs.changes, &evsSealProofChange{leaf: change.Leaf, part: len(self.partRoots) - 1})
 		}
+		self.elided = self.elided || change.Elided()
 		self.covered = self.covered && evsPrefixesCover(statement.ChangedPrefixes, []*EvsCheckedChange{change})
 		self.changeCount += 1
 		if self.spool != nil {
@@ -1392,7 +1420,7 @@ func (self *evsSealChecker) finish() (*EvsCheckedPayload, []*EvsCheckedPart, err
 	if self.added != self.partCount {
 		return nil, nil, fmt.Errorf("%w: %d parts for a count of %d", ErrEvsPushInvalid, self.added, push.GetPartCount())
 	}
-	if !bytes.Equal(self.partHashes.Sum(nil), push.GetPartsSha256()) {
+	if !self.elided && !bytes.Equal(self.partHashes.Sum(nil), push.GetPartsSha256()) {
 		return nil, nil, fmt.Errorf("%w: the parts do not match parts_sha256", ErrEvsPushInvalid)
 	}
 	if self.orderErr != nil {

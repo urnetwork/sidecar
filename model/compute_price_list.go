@@ -49,6 +49,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -202,6 +203,8 @@ type ComputePriceListModel struct {
 	Provider        string `json:"provider"`
 	Model           string `json:"model"`
 	ProviderModelId string `json:"provider_model_id"`
+	// The model's name as the apps show it (sidecar.InferModelShownName): "Qwen4 35B A3B".
+	Name string `json:"name"`
 	// A third party's build of another model, shown "community build" (UI-72).
 	CommunityBuild bool `json:"community_build"`
 	// The catalog's three prices, and the blend the list shows for input.
@@ -510,6 +513,7 @@ func computePriceListModels(args *ComputePriceListArgs, settings *ComputePriceLi
 			Provider:            catalogModel.GetProvider(),
 			Model:               catalogModel.GetModel(),
 			ProviderModelId:     catalogModel.GetProviderModelId(),
+			Name:                sidecar.InferModelShownName(catalogModel.GetProvider(), catalogModel.GetModel()),
 			CommunityBuild:      communityBuild,
 			InputNanoUsd:        input,
 			CachedNanoUsd:       cached,

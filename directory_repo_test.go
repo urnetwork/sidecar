@@ -640,6 +640,32 @@ func TestDirectoryMaintainReposAnnouncesPredatingRepos(t *testing.T) {
 	}
 }
 
+// A repo that a person made alone and named (DESIGN §11.11, "A new repository"; owner decision 1176), in a network that
+// becomes a team later: a Sidecar gives its client no name for it (TestSidecarAnnounceCreatedRepoOutsideATeam), so the
+// directory's item has none either.
+func TestDirectoryAnnouncesARepoMadeAloneWithoutItsName(t *testing.T) {
+	world := newTestDirectoryWorld(t, nil)
+	memberId := sidecar.NewId()
+	writer := world.memberWriter(memberId)
+	world.publish()
+	alone := world.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, writer)
+	// the network's first directory, after it
+	world.directoryFixture.Repos[world.directoryId].Admins[0].At = world.directoryAuth.Tip().Pin().GetVersion() + 1
+	world.publish()
+	device := world.device(writer)
+	device.mustSync(t)
+	if writes, err := device.client.MaintainRepos(t.Context()); err != nil || len(writes) != 1 {
+		t.Fatalf("%d writes: %v", len(writes), err)
+	}
+	device.flush(t)
+	reader := world.reader(nil)
+	reader.mustSync(t)
+	item := testRepoItemShown(t, reader, alone)
+	if item == nil || item.Display != sidecar.DirectoryItemActive || item.Announcement.GetWhat().GetTitle() != "" {
+		t.Errorf("the item: %+v", item)
+	}
+}
+
 // QD-748's other half: a repo marked private is made only once the directory stands, so it never predates it. Its
 // creating device's marker keeps it private, and another admin's device writes nothing over it, whatever display name
 // it knows, until the creator is revoked, when it re-signs the marker as a marker; a repo whose creator died before

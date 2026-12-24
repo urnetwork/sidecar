@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -52,8 +53,10 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				PassAttemptCount:      5,
 				PassAttemptInterval:   10 * time.Minute,
 				AutoLockTimeout:       settings.KeychainSettings.AutoLockTimeout,
+				AutoLockIgnoresReads:  sidecarPhoneLeg,
 				// §53.2 names the log and no size, so this is a reading
 				LogCheckpointByteCount:  16 * 1024 * 1024,
+				LogAppendRounds:         8,
 				DocumentChangeByteCount: 64 * 1024,
 				DocumentChangeCount:     256,
 			},
@@ -128,6 +131,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				SpoolCursorRecordCount: 64,
 				TranscriptTailInterval: 30 * time.Second,
 				HookExitTimeout:        300 * time.Millisecond,
+				// §53.10's Q-MANY-5: its recommended answer, and a reading of its bound
+				HookAnswersFirst: true,
+				HookFollowCount:  256,
 				// plan-MCP-presence-hook-timing: the presence prompt's bound
 				PresencePromptTimeout: 60 * time.Second,
 				// MCP.md's MCP-M3-15 readings: a PreToolUse's wait for its paths, and the ancestry walk's bound
@@ -238,6 +244,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ReadBodyWholeByteCount:     2 * 1024 * 1024,
 				ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,
 				ReadAgentFieldByteCount:    64 * 1024,
+				SignatureCheckCount:        max(1, runtime.NumCPU()/2),
 				TimeSkewTimeout:            10 * time.Minute,
 				ChainGapTimeout:            1 * time.Hour,
 				CardInterval:               5 * time.Minute,

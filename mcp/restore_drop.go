@@ -4,10 +4,12 @@
 // MCP-M10-01). The root cannot import mcp/, so RestorePoints hands each network's Sidecar a holder
 // (Sidecar.AddDropHolder), which Sidecar.ApplyExecutedDrop calls as it does for every decrypted copy kept outside evs:
 //
-//	base   every run's point of the network on disk, open in this process or not, loses each sealed base copy whose
-//	       bytes a listed version alone holds (SidecarExecutedDrop.DroppedContent): a copy whose bytes a live version
-//	       shares stays, and so does one the drop's Live cannot answer for, so a doubt keeps the copy (FI-27)
-//	holds  each open point's held copies the same
+//	copy   a base copy or a held one goes where it is a copy of a listed version (SidecarExecutedDrop.DroppedCopy): of
+//	       the same file, by the evs repo, ref and path the point's manifest records, holding that version's bytes, which
+//	       no live version shares. Bytes alone are never enough: a point copies a person's uncommitted work, which may
+//	       equal a dropped version. A point that does not record what its worktree is a copy of keeps every copy, as does
+//	       a drop that cannot answer (FI-27). No walk records it yet, so today every copy stays
+//	where  every run's point of the network on disk, open in this process or not, and each open point's held copies
 //	reads  the manifest keeps the copy's name, so a plan and an apply read the copy absent and name the path dropped,
 //	       never not-exact (restore_plan.go, restore_apply.go): run_restore reports it dropped and restores nothing of
 //	       it, so a path whose needed version is dropped is never partly restored
@@ -20,6 +22,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"io/fs"
+	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -82,7 +87,7 @@ func (self *restoreDropHolder) ApplyExecutedDrop(ctx context.Context, drop *side
 	return errors.Join(errs...)
 }
 
-// Removes each base copy of one run's point that only the drop's listed versions hold.
+// Removes each base copy of one run's point that is a copy of a listed version.
 func (self *restoreDropHolder) dropBaseCopies(ctx context.Context, runStore sidecar.SidecarStore, drop *sidecar.SidecarExecutedDrop) error {
 	manifest := &restoreManifest{}
 	found, err := readRestoreJson(runStore, restoreManifestName, manifest, self.points.settings.RestoreManifestByteCount)
@@ -90,11 +95,11 @@ func (self *restoreDropHolder) dropBaseCopies(ctx context.Context, runStore side
 		return err
 	}
 	errs := []error{}
-	for _, file := range manifest.Files {
-		if file == nil || file.Copy == "" || file.State == nil || len(file.State.Sha256) != sha256.Size {
+	for path, file := range manifest.Files {
+		if file == nil || file.Copy == "" || file.State == nil {
 			continue
 		}
-		dropped, err := drop.DroppedContent(ctx, [sha256.Size]byte(file.State.Sha256))
+		dropped, err := drop.DroppedCopy(ctx, manifest.Evs.dropCopy(path, file.State))
 		if err != nil {
 			// what the drop cannot answer for stays
 			errs = append(errs, err)
@@ -105,6 +110,17 @@ func (self *restoreDropHolder) dropBaseCopies(ctx context.Context, runStore side
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// The copy that state describes, at filePath as the point keys it; nil where what it is a copy of is not known, a path
+// outside the root among them.
+func (self *restoreEvsRoot) dropCopy(filePath string, state *RestoreFileState) *sidecar.SidecarDropCopy {
+	if self == nil || filepath.IsAbs(filePath) || !fs.ValidPath(filePath) || len(state.Sha256) != sha256.Size {
+		return nil
+	}
+	return &sidecar.SidecarDropCopy{
+		RepoId: self.RepoId, RefId: self.RefId, Path: path.Join(self.Path, filePath), ContentSha256: [sha256.Size]byte(state.Sha256),
+	}
 }
 
 // The points this process holds open of networkId.
@@ -120,20 +136,20 @@ func (self *RestorePoints) openPoints(networkId sidecar.Id) []*RestorePoint {
 	return points
 }
 
-// Removes each held copy of the point that only the drop's listed versions hold.
+// Removes each held copy of the point that is a copy of a listed version.
 func (self *RestorePoint) dropHeldCopies(ctx context.Context, drop *sidecar.SidecarExecutedDrop) error {
 	type heldCopy struct {
-		name   string
-		sha256 []byte
+		name string
+		kept *sidecar.SidecarDropCopy
 	}
 	held := func() []heldCopy {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		copies := []heldCopy{}
 		for _, hold := range self.holds {
-			for _, file := range hold.files {
-				if file.copyName != "" && file.state != nil && len(file.state.Sha256) == sha256.Size {
-					copies = append(copies, heldCopy{name: file.copyName, sha256: file.state.Sha256})
+			for path, file := range hold.files {
+				if file.copyName != "" && file.state != nil {
+					copies = append(copies, heldCopy{name: file.copyName, kept: self.manifest.Evs.dropCopy(path, file.state)})
 				}
 			}
 		}
@@ -141,7 +157,7 @@ func (self *RestorePoint) dropHeldCopies(ctx context.Context, drop *sidecar.Side
 	}()
 	errs := []error{}
 	for _, candidate := range held {
-		dropped, err := drop.DroppedContent(ctx, [sha256.Size]byte(candidate.sha256))
+		dropped, err := drop.DroppedCopy(ctx, candidate.kept)
 		if err != nil {
 			errs = append(errs, err)
 			continue

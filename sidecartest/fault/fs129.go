@@ -1588,7 +1588,7 @@ func Fs129StoreDesignationsRefused(_ *Net) *Schedule {
 		Steps: []*Step{
 			world.setup(),
 			{Actor: "desk", Action: world.unconfirmed("server")},
-			{Actor: "desk", Action: world.refused("server", "Pro and Team keep the hosted store")},
+			{Actor: "desk", Action: world.refused("server", "a store indexer is for networks that keep their own storage")},
 			{Actor: "owner", Action: world.community},
 			{Actor: "desk", Action: world.refused("reader", "holds no store")},
 			{Actor: "desk", Action: world.refused(sidecar.NewId().String(), "no admitted, standing sidecar")},

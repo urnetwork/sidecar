@@ -86,6 +86,7 @@ package sidecar
 
 import (
 	"container/list"
+	"context"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1133,7 +1134,7 @@ func (self *EvsPinStore) reseedCount(repoId Id, refId Id) uint64 {
 
 // Drops every pin and read record of a repo, as a shred does (§11.12).
 func (self *EvsPinStore) Forget(repoId Id) error {
-	for {
+	return retryStaleSidecarStore(context.Background(), self.store, func() error {
 		batch := NewSidecarStoreBatch(self.store)
 		if err := self.load(); err != nil {
 			return err
@@ -1165,15 +1166,12 @@ func (self *EvsPinStore) Forget(repoId Id) error {
 			}
 			return nil
 		}()
-		if errors.Is(err, ErrSidecarStoreBatchStale) {
-			continue
-		}
 		if err != nil {
 			return err
 		}
 		// the paths the log still holds go with the files
 		return CheckpointSidecarStore(self.store)
-	}
+	})
 }
 
 // One change of the store as change's caller makes it: pins and records to set, records to take out, and what it was
@@ -1332,15 +1330,15 @@ func (self *evsPinChange) evictReads() {
 // it changes nothing, once what it read is. edit runs under stateLock on the state as it stands, and again should a
 // sync that failed meanwhile have taken some of that back. A refusal changes nothing.
 func (self *EvsPinStore) change(edit func(change *evsPinChange) error) error {
-	for {
+	return retryStaleSidecarStore(context.Background(), self.store, func() error {
 		batch := NewSidecarStoreBatch(self.store)
 		if err := self.load(); err != nil {
 			return err
 		}
 		change, commit, err := self.appendChange(batch, edit)
-		if errors.Is(err, ErrSidecarStoreBatchStale) || waitEvsAppends(change.appended) != nil {
+		if waitEvsAppends(change.appended) != nil {
 			// what it was judged by is gone, and its own append with it
-			continue
+			return ErrSidecarStoreBatchStale
 		}
 		if err != nil {
 			return err
@@ -1351,7 +1349,7 @@ func (self *EvsPinStore) change(edit func(change *evsPinChange) error) error {
 		}
 		self.settleChange(change, commit)
 		return nil
-	}
+	})
 }
 
 // Judges and appends a change, and takes it into memory, all under writeLock. The change is answered with a refusal too.
@@ -1535,20 +1533,17 @@ func evsReadRecordRecordsOf(reads map[evsReadKey]*EvsReadRecord) []*evsReadRecor
 
 // Writes every repo's file that has changes whole, as an older version reads it (state_document.go).
 func (self *EvsPinStore) fold() error {
-	for {
+	return retryStaleSidecarStore(context.Background(), self.store, func() error {
 		batch := NewSidecarStoreBatch(self.store)
 		if err := self.load(); err != nil {
 			return err
 		}
 		commit, err := self.appendFold(batch)
-		if errors.Is(err, ErrSidecarStoreBatchStale) {
-			continue
-		}
 		if err != nil {
 			return err
 		}
 		return commit.Wait()
-	}
+	})
 }
 
 // Appends every file that has changes, whole.

@@ -95,6 +95,7 @@ func init() {
 	storageJoinFollowerStanding = func(sidecar *Sidecar) {
 		sidecar.storageJoin().signal(false)
 	}
+	storageJoinSwitching = (*Sidecar).storageSwitching
 	memberReplicaJoinPending = func(sidecar *Sidecar) bool {
 		return sidecar.storageJoin().rebinding.Load()
 	}
@@ -215,6 +216,17 @@ type StorageJoinStatus struct {
 	ListError string
 	// The join that verified, nil before.
 	Joined *StorageJoinCandidate
+	// This device is changing over from the store it used to the joined one, and its clients reach neither until that
+	// ends: a read or a save fails as if the store were out of reach (ErrStorageStoreUnreachable), which a page words as
+	// the storage moving.
+	Switching bool
+	// Within Switching, once it has gone on for SidecarStorageDeviceSettings.SwitchingWaitsAfter: the device that holds
+	// the joined store, which doesn't answer, so the change goes on once it is online. Nil otherwise. A holder that
+	// answers, or goes away again, is told by the storage event, not by the join's own.
+	SwitchingWaitsFor *Id
+	// Within Switching: this device waits for the left store's answer to a write it had sent, which a person sees as the
+	// last upload being finished, at most EvsSettings.RequestTimeout.
+	FinishingWrites bool
 }
 
 // The candidate named holderId, nil for none.
@@ -241,7 +253,9 @@ type storageJoin struct {
 	networkListener     *StorageListener
 	stopNetworkListener func() bool
 	transition          *storageJoinTransition
-	rebinding           atomic.Bool
+	// a test's answer in place of closedIslandRepos, nil for it
+	islandRepos func(ctx context.Context, source StorageStoreRef, sidecarId Id) (repos []*SidecarMigrationRepo, empty bool, err error)
+	rebinding   atomic.Bool
 
 	stateLock sync.Mutex
 	started   bool
@@ -274,6 +288,12 @@ type storageJoin struct {
 	// a join completing: the holder source names its holder while InUse moves to it, and the status shows it joined
 	// only once InUse moved, so whoever reads a join's status reads InUse at the store joined (storageJoinComplete)
 	completing *StorageJoinCandidate
+	// a retired client's writes are being waited for (AwaitRetiredStorageWrites)
+	finishingWrites bool
+	// when the change of stores under way began, for as long as rebinding is set, and what stops its look at
+	// SwitchingWaitsAfter
+	switchingSince time.Time
+	stopSwitching  func() bool
 	// the mode and holder the last pass read, so a change reconciles once
 	observed     bool
 	observedMode StorageMode
@@ -394,6 +414,7 @@ func (self *Sidecar) RefreshStoreJoin() {
 // The join as it stands now.
 func (self *Sidecar) StoreJoinStatus() *StorageJoinStatus {
 	join := self.storageJoin()
+	switching := self.storageSwitching()
 	join.stateLock.Lock()
 	defer join.stateLock.Unlock()
 	status := &StorageJoinStatus{
@@ -404,6 +425,12 @@ func (self *Sidecar) StoreJoinStatus() *StorageJoinStatus {
 		ListedAt:       join.listedAt,
 		Lists:          join.lists,
 		ListError:      join.listError,
+
+		Switching:       switching != nil,
+		FinishingWrites: join.finishingWrites,
+	}
+	if switching != nil {
+		status.SwitchingWaitsFor = switching.HolderId
 	}
 	if join.joined != nil {
 		status.Joined = join.joined.clone()
@@ -1135,12 +1162,13 @@ func (self *Sidecar) storageJoinComplete(ctx context.Context, candidate *Storage
 	}
 	// the island this device leaves keeps its content outside the store it joins: its merge is recorded while the
 	// island's verified log still lists its repos, and a record that fails holds the join (storage_migrate_designate.go)
-	if err := self.proposeIslandMerge(ctx, candidate.HolderId, candidate.GenesisSha256); err != nil {
+	merge, err := self.proposeIslandMerge(ctx, candidate.HolderId, candidate.GenesisSha256)
+	if err != nil {
 		self.log.Warningf("[storage]the island's move into the joined store was not recorded: %s", err)
 		return false
 	}
 	follower := self.ConfigFollower()
-	return follower != nil && self.startStorageJoinTransition(ctx, candidate, follower)
+	return follower != nil && self.startStorageJoinTransition(ctx, candidate, follower, merge)
 }
 
 // Saves the joined holder and Genesis for restart and notifies storage observers.

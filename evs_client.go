@@ -194,6 +194,9 @@ type EvsClient struct {
 	// (evs_epoch_read.go), under their own lock
 	refEpochs map[evsRefKey]*evsRefEpoch
 	epochs    *evsClientEpochs
+	// how far each index settings path was walked, an *indexSettingsWalks on the legs with an index
+	// (evs_index_settings_walk.go), nil until the first read
+	indexSettings any
 	// the receipt gate, nil for the default that refuses (evs_read.go)
 	preDecryptHook EvsPreDecryptFunction
 	// One private installer, including its last admitted call during retirement.

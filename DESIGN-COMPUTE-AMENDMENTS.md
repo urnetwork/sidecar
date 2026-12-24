@@ -18,12 +18,13 @@ the owner's own words carry it, which govern, and the index below lists them.
 
 Since 2026-12-06 every other design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)
 ([HANDOFF.md](HANDOFF.md) section 11), and nothing new is added here. The second pass's entries quote DESIGN-COMPUTE.md
-as the fold left it. The third pass had its own file, [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md), folded into
-DESIGN-COMPUTE.md §52 and §53 on 2026-12-23.
+as the fold left it. The third pass has its own file, [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md). Its entries 1 and 2 were folded into
+DESIGN-COMPUTE.md §52 and §53 on 2026-12-23. Its entry 3, on skills, is not folded, and §54 is reserved for it.
 
 **Checked again 2026-12-23.** No decided answer waits here. QD-1260 stays as the record of a refused answer, and the
-notes under "What the fold did not write" still hold. The third pass's questions are taken as recommended
-under the owner's words of 2026-12-23 (CO-185), and Appendix G.2 of DESIGN-COMPUTE.md holds the one that is left.
+notes under "What the fold did not write" still hold. The questions of the third pass's entries 1 and 2 are
+taken as recommended under the owner's words of 2026-12-23 (CO-188), and Appendix G.2 of DESIGN-COMPUTE.md holds the
+one that is left. Entry 3's questions stand in its own text.
 
 ## Not folded
 
@@ -141,7 +142,7 @@ This answer stays here as the record of what stood before.
 | QD-1302 | Q-FETCH-5 | confirmed where §22.11 asks it, and in Appendix B |
 | QD-1303 | Q-FETCH-7 | confirmed where §22.11 asks it, and in Appendix B |
 | QD-1304 | Q-GIT-1 | confirmed where §13.11 asks it, and in Appendix B |
-| QD-1305 | Q-GIT-2 | confirmed where §13.11 asks it, and in Appendix B |
+| QD-1305 | Q-GIT-2 | confirmed where §13.11 asks it, and in Appendix B; amended there by owner decision 1146 (2026-12-23) |
 | QD-1306 | Q-GW-1 | confirmed where §8.12 asks it, and in Appendix B |
 | QD-1307 | Q-GW-2 | confirmed where §8.12 asks it, and in Appendix B |
 | QD-1308 | Q-GW-3 | confirmed where §8.12 asks it, and in Appendix B |

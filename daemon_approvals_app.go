@@ -50,7 +50,11 @@ type DaemonApprovalsAppItem struct {
 	Delivery *DeliveryReviewCard `json:"delivery,omitempty"`
 	// Nil for a request shown refused, which takes no decision.
 	ApprovalId *Id `json:"approval_id,omitempty"`
-	EntryId    Id  `json:"entry_id"`
+	// The hash of the stored request this item shows, in hex, which the decision on it names; empty for one refused.
+	RequestSha256 string `json:"request_sha256,omitempty"`
+	EntryId       Id     `json:"entry_id"`
+	// When its requester filed it, in unix milliseconds by that device's clock; left out for none known.
+	RaisedMillis int64 `json:"raised_ms,omitempty"`
 	// The requesting sidecar; nil for a request shown refused.
 	SidecarId *Id `json:"sidecar_id,omitempty"`
 	// The run and the agent that ask; nil for one no agent asked.
@@ -67,6 +71,8 @@ type DaemonApprovalsAppItem struct {
 	Uses uint32 `json:"uses,omitempty"`
 	// The render's printable text: the daemon-built fields, the agent's words under their untrusted heading.
 	Text string `json:"text,omitempty"`
+	// What the render says in words of its own, each sentence by its id; nil for a request shown refused.
+	Page *ApprovalPage `json:"page,omitempty"`
 	// Why this device shows it refused; empty for none.
 	Refused string `json:"refused,omitempty"`
 	// device where the app may sign it; empty where it signs none, as for this sidecar's own request.
@@ -88,6 +94,9 @@ type DaemonApprovalsAppDecideParams struct {
 	ReviewBinding string `json:"review_binding,omitempty"`
 	Network       string `json:"network,omitempty"`
 	ApprovalId    Id     `json:"approval_id"`
+	// The item's request_sha256. Required: a decision that names no request, or another than the one that waits, is
+	// refused (ErrApprovalNotShown), and the app lists again.
+	RequestSha256 string `json:"request_sha256"`
 	// approve or deny.
 	Decision string `json:"decision"`
 	// A calendar write's events the person left on, by index: absent approves every event as shown; a list naming
@@ -156,10 +165,14 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						Channel:   daemonApprovalsAppChannel(item),
 						Decisions: item.Decisions,
 					}
+					if !item.RaisedAt.IsZero() {
+						replyItem.RaisedMillis = item.RaisedAt.UnixMilli()
+					}
 					if item.Render != nil {
 						approvalId := item.ApprovalId
 						requesterId := item.Render.RequesterSidecarId
 						replyItem.ApprovalId = &approvalId
+						replyItem.RequestSha256 = item.RequestSha256
 						replyItem.SidecarId = &requesterId
 						replyItem.RunId = daemonApprovalsAppId(item.Render.RunId)
 						replyItem.AgentId = daemonApprovalsAppId(item.Render.AgentId)
@@ -174,6 +187,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						replyItem.Template = item.Render.Template
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
+						replyItem.Page = item.Render.Page()
 						replyItem.Calendar = item.Calendar
 						if !withSources {
 							replyItem.Calendar = item.Calendar.withoutSources()
@@ -200,7 +214,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				decision := &SidecarRequestDecision{Decision: params.Decision, ReviewBinding: params.ReviewBinding}
+				decision := &SidecarRequestDecision{Decision: params.Decision, RequestSha256: params.RequestSha256, ReviewBinding: params.ReviewBinding}
 				if params.Selected != nil {
 					decision.Selected = append([]uint32{}, *params.Selected...)
 				}

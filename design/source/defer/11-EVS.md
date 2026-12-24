@@ -162,7 +162,7 @@ Stage: v1 (M6, M10)
 Stage: Later
 - **Deferred:** Scheduled, encrypted backups of a Community network's local stores to a folder the person picks, such as an external disk or a synced cloud-drive folder. This is the "Scheduled encrypted backup" option that owner decision 816 did not take (§11.13.1).
 - **Why:** The owner chose to say plainly where Community's data lives and to offer an export the person runs, with no automatic backups (owner decision 816's ninth answer).
-- **Launch instead:** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and the migration wizard restores it. Pro and Team keep hosted copies (§11.13.1).
+- **Launch instead:** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and the migration wizard is to restore it, which isn't built yet. Compute plans and Team keep hosted copies (§11.13.1).
 - **Lost:** If a Community store's holder is lost, only what its last export and other devices' caches hold survives.
 - **Dark in code:** Nothing is built. The export's sealed copy and manifest are what a schedule would write.
 - **Held:** Nothing: no task or track waits on it.

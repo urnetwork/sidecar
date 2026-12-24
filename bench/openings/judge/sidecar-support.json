@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "support-1",
+      "skill": "sidecar-support",
+      "kind": "need",
+      "request": "It would help me a lot if the phone app I use with you could read your messages out loud. Pass that on to whoever builds it."
+    },
+    {
+      "id": "support-2",
+      "skill": "sidecar-support",
+      "kind": "need",
+      "request": "I paid for more credit two hours ago, the money is gone from my card, and my balance here still says zero. Get someone to sort it out."
+    },
+    {
+      "id": "support-3",
+      "skill": "sidecar-support",
+      "kind": "near_miss",
+      "request": "Add a line to the README that says which browsers we support: the last two versions of each of the big ones."
+    }
+  ]
+}

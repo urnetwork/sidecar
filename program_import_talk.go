@@ -150,7 +150,7 @@ func (self *Sidecar) importTalkTarget(ctx context.Context, request ProgramImport
 		return nil, err
 	}
 	name := "enclave:" + row.Name
-	list, targets, source, err := self.remoteHarnessListFor(ctx, name, b.MemberId)
+	list, targets, source, err := self.remoteHarnessListFor(ctx, self.CaptureMemberTeamScope, name, b.MemberId)
 	if err != nil {
 		return nil, err
 	}

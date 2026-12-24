@@ -1,4 +1,5 @@
 {"type":"approval_pending","approvalId":"019a0000-0000-7000-8000-000000000001","kind":"tainted_send","text":"request: tainted_send","evidence":["device","presence"],"tainted":true}
+{"type":"approval_pending","approvalId":"019a0000-0000-7000-8000-000000000001","kind":"dns_set","text":"request: dns_set","evidence":[],"tainted":false,"page":{"subject":"www","finished":true,"uses":1}}
 {"type":"approval_resolved","approvalId":"019a0000-0000-7000-8000-000000000001","state":"approved","channels":["device"]}
 {"type":"approval_resolved","approvalId":"019a0000-0000-7000-8000-000000000001","state":"approved","channels":["auto"],"auto":{"reason":"nothing_injected","score":0.02},"note":"approved automatically by this device's check"}
 {"type":"attestation","model":"prov-model-high","label":"A1","result":{}}

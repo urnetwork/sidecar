@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -111,6 +112,9 @@ func TestConnectLegRefusesWithoutAStrategy(t *testing.T) {
 // roots and holds the service to §6.9 under the settings it is given: a P-384 chain on X25519MLKEM768 is reached, and
 // a service offering X25519 alone is sent nothing, refused as UNAVAILABLE.
 func TestNewServiceTransportHoldsTheServiceRule(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("a Worker's transport is the browser's fetch, whose TLS is the browser's: the native legs see the refusal")
+	}
 	chain := newServiceTlsTestChain(t, serviceTlsTestEcdsaKey(t, elliptic.P384()), serviceTlsTestEcdsaKey(t, elliptic.P384()))
 	cases := []struct {
 		name string

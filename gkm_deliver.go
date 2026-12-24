@@ -748,9 +748,13 @@ const (
 
 // The deliverer's row of the late delivery: nil, with no error, when this device may not hand the newest generation
 // on: it holds none with its key, or it poisoned it, or it is not standing, is read_only, or is neither a holder nor
-// covered at its state. ErrGkmAuthAhead while its state is below gen/<g>'s pin (R2).
+// covered at its state, or while a fork stops the log behind its state. ErrGkmAuthAhead while its state is below
+// gen/<g>'s pin (R2).
 func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 	client := self.client
+	if client.authForked() {
+		return nil, nil
+	}
 	state, err := client.currentState()
 	if err != nil {
 		return nil, err

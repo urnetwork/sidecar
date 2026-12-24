@@ -284,6 +284,12 @@ type HarnessArgs struct {
 	// which reopens nothing.
 	OpenRuns  HarnessOpenRuns
 	RunReader HarnessRunReader
+	// Whether the device left the network, signed out or removed from it, so that nothing of a run stays here; nil for
+	// never.
+	Left func() bool
+	// Whose folders this Harness's workspaces are and whose it looks after (harness_workspace_folder.go); nil for
+	// nobody's, which no start removes.
+	WorkspaceOwners func() *harnessWorkspaceOwners
 	// SKILL's delivery of a reopened agent's untaken messages; nil leaves them waiting in its inbox.
 	Untaken HarnessUntaken
 	// What records a new session's prompt program (PROG's ProgramSession, program_session.go). Nil draws no program for
@@ -472,7 +478,7 @@ func (self *harnessSubscribers) close() {
 // One sidecar host's Harness.
 type Harness struct {
 	// Where the device keeps the store of a remote's repo; a test's in place of the network's (git_tool.go).
-	gitStoreOf func(remote *GitRemoteUrl) string
+	gitStoreOf func(remote string) string
 
 	tokens        harnessJobTokens
 	hosts         *HarnessHostPool
@@ -514,6 +520,8 @@ type Harness struct {
 	// Member preference for unattended runs, read again at every start and resume.
 	reviewSettings func(context.Context) (*harnessReviewSettings, error)
 	openRuns       HarnessOpenRuns
+	left           func() bool
+	owners         func() *harnessWorkspaceOwners
 	runReader      HarnessRunReader
 	untaken        HarnessUntaken
 	programs       HarnessPrograms
@@ -525,6 +533,9 @@ type Harness struct {
 	container HarnessContainer
 	// the app's host, nil for none (harness_host.go)
 	host atomic.Pointer[harnessHostSlot]
+	// closed when the app first sets its host
+	hostSet  chan struct{}
+	hostOnce sync.Once
 	// the check before every model call (DESIGN-COMPUTE §37.8; harness_scrub.go)
 	liveCheck *ScrubLiveCheck
 	// the events a view reads after the fact (harness_view_log.go)
@@ -604,6 +615,8 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		support:         args.Support,
 		network:         args.Network,
 		openRuns:        args.OpenRuns,
+		left:            args.Left,
+		owners:          args.WorkspaceOwners,
 		runReader:       args.RunReader,
 		untaken:         args.Untaken,
 		programs:        args.Programs,
@@ -613,6 +626,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		stamper:         newHarnessEventStamper(),
 		subscribers:     newHarnessSubscribers(settings, log),
 		agents:          map[Id]*harnessAgent{},
+		hostSet:         make(chan struct{}),
 	}
 	liveCheck, err := NewScrubLiveCheck(args.Redactions, nil, cryptorand.Reader)
 	if err != nil {
@@ -820,7 +834,20 @@ func (self *Harness) Agent(id Id) (HarnessAgent, bool) {
 	return agent, ok
 }
 
-// Closes every agent, ending its run and removing its workspace, the support listener and the subscribers.
+// Whether the Harness itself has begun to stop.
+func (self *Harness) stopping() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closed
+}
+
+// Whether the device left the network this Harness is of.
+func (self *Harness) leftNetwork() bool {
+	return self.left != nil && self.left()
+}
+
+// Closes every agent, the support listener and the subscribers. A stop is no close by anyone, so each run that was open
+// stays registered with its workspace, for the next start to take up (harness_reopen.go).
 func (self *Harness) Close() {
 	// The host and the component may both close this Harness. Join the
 	// owner outside the lock so only one caller retires shared resources.
@@ -846,6 +873,9 @@ func (self *Harness) Close() {
 	for _, agent := range agents {
 		agent.Close()
 		agent.waitWorkClosed()
+	}
+	if self.leftNetwork() {
+		self.sweepWorkspaces(context.Background())
 	}
 	self.tokens.close()
 	self.subscribers.close()

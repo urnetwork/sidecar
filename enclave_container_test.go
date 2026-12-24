@@ -233,7 +233,8 @@ func enclaveTestSeccompData(nr uint32, arch uint32, args ...uint32) []byte {
 func TestEnclaveSeccompProfile(t *testing.T) {
 	profile := EnclaveContainerSeccompProfile()
 	allow := int(enclaveSeccompRetAllow)
-	kill := int(enclaveSeccompRetKillProcess)
+	killAction := uint32(enclaveSeccompRetKillProcess) // over an int on 32-bit, where the VM's answer wraps the same way
+	kill := int(killAction)
 	eperm := int(enclaveSeccompRetErrno | enclaveSeccompErrnoEperm)
 	enosys := int(enclaveSeccompRetErrno | enclaveSeccompErrnoEnosys)
 	cloneNewNs := uint32(0x00020000)

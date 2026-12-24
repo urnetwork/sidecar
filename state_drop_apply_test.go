@@ -16,9 +16,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -131,9 +131,11 @@ func TestDropKeepsSharedChunks(t *testing.T) {
 }
 
 // A drop holder that keeps sealed copies of plaintext in file class restore, under restore/<run_id>/ of the network's
-// store as §16.7's restore points do, each named by its bytes' SHA-256, and deletes those an executed drop drops.
+// store as §16.7's restore points do, each knowing the file it is a copy of, and deletes those an executed drop drops.
 type testRestoreDropHolder struct {
 	store SidecarStore
+	// by name, set before the holder is shared
+	copies map[string]*SidecarDropCopy
 
 	stateLock sync.Mutex
 	applied   int
@@ -146,14 +148,15 @@ func newTestRestoreDropHolder(t *testing.T, network SidecarStore, runId Id) *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testRestoreDropHolder{store: store}
+	return &testRestoreDropHolder{store: store, copies: map[string]*SidecarDropCopy{}}
 }
 
-// Keeps a sealed copy of content, as a point's base walk does.
-func (self *testRestoreDropHolder) keep(t *testing.T, content []byte) string {
+// Keeps a sealed copy of content, of the file of names, as a point's base walk does.
+func (self *testRestoreDropHolder) keep(t *testing.T, of SidecarDropCopy, content []byte) string {
 	t.Helper()
-	sum := sha256.Sum256(content)
-	name := "base/" + hex.EncodeToString(sum[:])
+	of.ContentSha256 = sha256.Sum256(content)
+	name := fmt.Sprintf("base/%d", len(self.copies))
+	self.copies[name] = &of
 	writer, err := self.store.Create(name)
 	if err != nil {
 		t.Fatal(err)
@@ -190,21 +193,13 @@ func (self *testRestoreDropHolder) ApplyExecutedDrop(ctx context.Context, drop *
 	if failure != nil {
 		return failure
 	}
-	entries, err := self.store.List("base/")
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		sum, err := hex.DecodeString(strings.TrimPrefix(entry.Name, "base/"))
-		if err != nil || len(sum) != sha256.Size {
-			continue
-		}
-		dropped, err := drop.DroppedContent(ctx, [sha256.Size]byte(sum))
+	for name, kept := range self.copies {
+		dropped, err := drop.DroppedCopy(ctx, kept)
 		if err != nil {
 			return err
 		}
 		if dropped {
-			if err := self.store.Remove(entry.Name); err != nil {
+			if err := self.store.Remove(name); err != nil {
 				return err
 			}
 		}
@@ -221,8 +216,8 @@ func (self *testRestoreDropHolder) appliedCount() int {
 
 // §16.7's never row with D-CORE-19: a restore point's decrypted copy of a listed version goes with the drop, through
 // the holder the root reaches since it cannot import mcp/; a copy whose bytes a live version shares, a revert to them,
-// stays, as does a copy of no listed version. A holder's error is answered while the rest applies, and a removed holder
-// is not reached again.
+// stays, as do a copy of no listed version, and one with a listed version's bytes of another repo, ref or path, or of
+// no known file. A holder's error is answered while the rest applies, and a removed holder is not reached again.
 func TestDropDeletesRestorePointCopy(t *testing.T) {
 	world := newSearchTestSidecar(t, nil)
 	ctx := t.Context()
@@ -235,12 +230,20 @@ func TestDropDeletesRestorePointCopy(t *testing.T) {
 	dropped := []byte("the first draft, which the drop lists\n")
 	reverted := []byte("the second draft, listed, and the head reverts to it\n")
 	unlisted := []byte("a file no listed version holds\n")
-	droppedName := holder.keep(t, dropped)
-	revertedName := holder.keep(t, reverted)
-	unlistedName := holder.keep(t, unlisted)
+	repoId, refId := evsTestId("restore repo"), evsTestId("restore ref")
+	file := SidecarDropCopy{RepoId: repoId, RefId: refId, Path: "src/main.go"}
+	droppedName := holder.keep(t, file, dropped)
+	staying := []string{
+		holder.keep(t, file, reverted),
+		holder.keep(t, file, unlisted),
+		holder.keep(t, SidecarDropCopy{RepoId: evsTestId("another repo"), RefId: refId, Path: file.Path}, dropped),
+		holder.keep(t, SidecarDropCopy{RepoId: repoId, RefId: evsTestId("another ref"), Path: file.Path}, dropped),
+		holder.keep(t, SidecarDropCopy{RepoId: repoId, RefId: refId, Path: "src/other.go"}, dropped),
+		holder.keep(t, SidecarDropCopy{}, dropped),
+	}
 	revertedSum := sha256.Sum256(reverted)
 	drop := &SidecarExecutedDrop{
-		RepoId: evsTestId("restore repo"), RefId: evsTestId("restore ref"), DropId: evsTestId("drop"),
+		RepoId: repoId, RefId: refId, DropId: evsTestId("drop"),
 		NotBefore: world.clock.Now(),
 		Versions: []*SidecarDroppedVersion{
 			{Path: "src/main.go", Version: 1, ContentSha256: sha256.Sum256(dropped)},
@@ -252,8 +255,8 @@ func TestDropDeletesRestorePointCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := holder.names(t)
-	if slices.Contains(names, droppedName) || !slices.Contains(names, revertedName) || !slices.Contains(names, unlistedName) {
-		t.Fatalf("the restore point after the drop: %v", names)
+	if slices.Contains(names, droppedName) || len(names) != len(staying) {
+		t.Fatalf("the restore point after the drop: %v, want %v", names, staying)
 	}
 
 	failure := errors.New("the restore point is busy")

@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// Whose each recorded test network is.
+var testRecoveryMemberId = NewId()
+
 func recoveryUnlockTestWords(t *testing.T, fill byte) string {
 	t.Helper()
 	code, err := NewRecoveryCode(bytes.NewReader(countingBytes(fill, recoveryCodeByteCount)))
@@ -59,6 +62,10 @@ func recordRecoveryUnlockTestNetwork(t *testing.T, instance *SidecarInstance, ne
 		t.Fatal(err)
 	}
 	if _, err := persistSidecarIdentity(opened.secrets(sidecarCoreSecretsNamespace), keys, binding); err != nil {
+		t.Fatal(err)
+	}
+	byJwt := testMemberClientJwt(networkId, NewId(), &testRecoveryMemberId)
+	if err := persistSidecarByJwt(opened.secrets(sidecarCoreSecretsNamespace), byJwt); err != nil {
 		t.Fatal(err)
 	}
 	if err := instance.RecordNetwork(record); err != nil {
@@ -154,12 +161,12 @@ func TestUnlockWithRecoveryCodePreservesRecordedSidecar(t *testing.T) {
 		t.Fatalf("the ordinary unlock before recovery: %v", err)
 	}
 	local := recoveryUnlockTestSidecar(recovering, record.NetworkId)
-	if err := local.UnlockWithRecoveryCode("  " + strings.ToUpper(words) + "\n"); err != nil {
+	if err := local.UnlockWithRecoveryCode("  "+strings.ToUpper(words)+"\n", testRecoveryMemberId); err != nil {
 		t.Fatal(err)
 	}
 	requireState(t, recovering, SidecarInstanceOpen)
 	requireRecoveryUnlockIdentity(t, recovering, record)
-	if err := local.UnlockWithRecoveryCode(words); !errors.Is(err, ErrSidecarRecoveryUnlockUnavailable) {
+	if err := local.UnlockWithRecoveryCode(words, testRecoveryMemberId); !errors.Is(err, ErrSidecarRecoveryUnlockUnavailable) {
 		t.Fatalf("the store is present after recovery: %v", err)
 	}
 	recovering.Close()
@@ -310,7 +317,7 @@ func requireRecoveryUnlockRefusalWritesNothing(t *testing.T, name string, want e
 		// a revoked device starts over nowhere, under its code or otherwise (QD-1764)
 		local.lifecycle.state = SidecarStateRevoked
 	}
-	err := local.UnlockWithRecoveryCode(words)
+	err := local.UnlockWithRecoveryCode(words, testRecoveryMemberId)
 	if !errors.Is(err, want) {
 		t.Fatalf("%s: the recovery returned %v, want %v", name, err, want)
 	}
@@ -400,7 +407,7 @@ func requireRecoveryUnlockRefusesMismatchedBinding(t *testing.T, mismatch string
 
 	recording := &recordingBackend{SidecarStoreBackend: backend}
 	local := recoveryUnlockTestSidecar(newInstanceOn(t, recording, keyStore), record.NetworkId)
-	if err := local.UnlockWithRecoveryCode(words); !errors.Is(err, ErrSidecarStoreFailed) {
+	if err := local.UnlockWithRecoveryCode(words, testRecoveryMemberId); !errors.Is(err, ErrSidecarStoreFailed) {
 		t.Fatalf("%s: recovery returned %v, want store failure", mismatch, err)
 	}
 	requireState(t, local.instance, SidecarInstanceLost)
@@ -498,11 +505,11 @@ func requireRecoveryUnlockRetriesAcrossKills(t *testing.T, name string, generati
 	forEachKill(t, world, func(world *crashWorld) error {
 		instance := world.open(world.keyStore())
 		defer instance.Close()
-		return recoveryUnlockTestSidecar(instance, record.NetworkId).UnlockWithRecoveryCode(words)
+		return recoveryUnlockTestSidecar(instance, record.NetworkId).UnlockWithRecoveryCode(words, testRecoveryMemberId)
 	}, func(world *crashWorld, trace []string, died bool) {
 		instance := world.open(world.keyStore())
 		if err := instance.Unlock(nil); errors.Is(err, ErrSidecarKeystoreLost) && died {
-			if err := recoveryUnlockTestSidecar(instance, record.NetworkId).UnlockWithRecoveryCode(words); err != nil {
+			if err := recoveryUnlockTestSidecar(instance, record.NetworkId).UnlockWithRecoveryCode(words, testRecoveryMemberId); err != nil {
 				t.Fatalf("%s: the recovery retry after %q: %v", name, trace, err)
 			}
 		} else if err != nil {
@@ -544,7 +551,7 @@ func TestUnlockWithRecoveryCodeSerializesConcurrentAttempts(t *testing.T) {
 	for range cap(results) {
 		go func() {
 			<-start
-			results <- local.UnlockWithRecoveryCode(words)
+			results <- local.UnlockWithRecoveryCode(words, testRecoveryMemberId)
 		}()
 	}
 	close(start)

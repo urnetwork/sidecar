@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "support-4",
+      "skill": "sidecar-support",
+      "kind": "need",
+      "request": "The app on my phone where I answer your questions has crashed three times today. Report it to the people who make it, with whatever they need to find the cause."
+    },
+    {
+      "id": "support-5",
+      "skill": "sidecar-support",
+      "kind": "near_miss",
+      "request": "Customers keep asking us how to reset their password. Add a short questions and answers part to the page about it."
+    },
+    {
+      "id": "support-6",
+      "skill": "sidecar-support",
+      "kind": "need",
+      "request": "Have the makers of these tools of yours written back about what I asked them on Monday?"
+    }
+  ]
+}

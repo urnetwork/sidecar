@@ -94,7 +94,7 @@ func TestHarnessReviewAppDecision(t *testing.T) {
 			t.Fatal("complete app review unavailable")
 		}
 		decide := func(value string) error {
-			return world.approver.Decide(t.Context(), id, &SidecarRequestDecision{Decision: SidecarDecisionApprove, ReviewBinding: value}, SidecarActConfirmed, nil)
+			return world.approver.Decide(t.Context(), id, &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: card.RequestSha256, ReviewBinding: value}, SidecarActConfirmed, nil)
 		}
 		if !errors.Is(decide(""), ErrSidecarApprovalDecision) {
 			t.Fatal("bare decision")
@@ -120,7 +120,7 @@ func TestHarnessReviewAppDecision(t *testing.T) {
 		if host == ApprovalHostAppLocal {
 			other = ApprovalHostAppRemote
 		}
-		if err := world.approver.ForHost(other).Decide(t.Context(), id, &SidecarRequestDecision{Decision: SidecarDecisionDeny, ReviewBinding: card.ReviewBinding}, SidecarActConfirmed, nil); err == nil || world.decisionCount() != 0 {
+		if err := world.approver.ForHost(other).Decide(t.Context(), id, &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: card.RequestSha256, ReviewBinding: card.ReviewBinding}, SidecarActConfirmed, nil); err == nil || world.decisionCount() != 0 {
 			t.Fatal("cross-host decision")
 		}
 		if err := decide(card.ReviewBinding); err != nil || world.decisionCount() != 1 {
@@ -139,7 +139,7 @@ func TestHarnessReviewAppOwnRequest(t *testing.T) {
 	if card.ReviewBinding == "" || card.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
 		t.Fatal("no local presence row")
 	}
-	decision := &SidecarRequestDecision{Decision: SidecarDecisionApprove, ReviewBinding: card.ReviewBinding}
+	decision := &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: card.RequestSha256, ReviewBinding: card.ReviewBinding}
 	if err := world.approver.Decide(t.Context(), id, decision, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalOwnRequest) {
 		t.Fatal("presence bypass")
 	}

@@ -459,6 +459,10 @@ type evsHttp struct {
 	stateLock sync.Mutex
 	// closed and dropped at each setEndpoint, made at the first endpointSwapped; nil while nothing waits
 	swapped chan struct{}
+	// the requests under way that may write, by the caller's role, and what is closed once there is none: nil while
+	// nothing waits
+	writeCount  int
+	writesEnded chan struct{}
 }
 
 // One endpoint as a call takes it, read once per attempt so a swap is atomic.
@@ -534,6 +538,36 @@ func (self *evsHttp) endpointSwapped() <-chan struct{} {
 		self.swapped = make(chan struct{})
 	}
 	return self.swapped
+}
+
+// Counts a request that may write from before it takes its endpoint until its answer: the function ends it.
+func (self *evsHttp) beginWrite() func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.writeCount += 1
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.writeCount -= 1
+		if self.writeCount == 0 && self.writesEnded != nil {
+			close(self.writesEnded)
+			self.writesEnded = nil
+		}
+	}
+}
+
+// Closed once no request that may write is under way, nil where none is. After a setEndpoint, none that began before it
+// is left then: each is answered, or has failed at its caller, which still holds what it sent.
+func (self *evsHttp) writesUnderWay() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.writeCount == 0 {
+		return nil
+	}
+	if self.writesEnded == nil {
+		self.writesEnded = make(chan struct{})
+	}
+	return self.writesEnded
 }
 
 // The endpoint an attempt takes now.
@@ -718,6 +752,9 @@ func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall, endpoi
 // the attempt's answer whatever came back (the file's comment); its readers close with the attempt but for a 200's,
 // which close themselves once read.
 func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
+	if call.role != evsScopeRead {
+		defer self.beginWrite()()
+	}
 	endpoint, err := self.endpointFor(ctx)
 	if err != nil {
 		return nil, err
@@ -804,8 +841,15 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	if response.StatusCode == http.StatusOK || (call.accepted && response.StatusCode == http.StatusAccepted) {
 		// the body's reader ends the deadline once it is closed
 		heard, _ := ctx.Value(evsCallHeardKey{}).(func())
+		progressed := workProgressed(ctx)
 		if heard == nil {
-			heard = func() {}
+			heard = progressed
+		} else {
+			told := heard
+			heard = func() {
+				told()
+				progressed()
+			}
 		}
 		heard()
 		response.Body = &evsHttpBody{ReadCloser: response.Body, heard: heard, done: func() { stop(); cancel() }}

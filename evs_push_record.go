@@ -45,10 +45,15 @@ func evsNamesHavePrefix(names [][]byte, prefix [][]byte) bool {
 // (evsSealChecker), so no more than a round's reply and one part is ever held (owner decision 815). Every change in
 // the payload's Changes: a reader that needs no more than one at a time walks them instead (pushContentWalked).
 func (self *EvsRepo) pushContent(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*EvsCheckedPayload, error) {
+	return self.pushContentOf(ctx, head, statement, false)
+}
+
+// pushContent, with elides taking an entry version evs zeroed (EvsCheckedChange.Elided).
+func (self *EvsRepo) pushContentOf(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, elides bool) (*EvsCheckedPayload, error) {
 	if statement.Statement.Push.GetPartCount() == 0 {
-		return self.pushPayload(ctx, head, statement)
+		return self.pushPayloadOf(ctx, head, statement, elides)
 	}
-	return self.pushParts(ctx, head, statement, nil)
+	return self.pushPartsWithin(ctx, head, statement, nil, self.client.newBlobBudget(), elides)
 }
 
 // A push's checked payload as a replaying reader walks it (owner decision 815's answer on a push's decoded changes:
@@ -100,8 +105,25 @@ func evsChangesWalk(changes []*EvsCheckedChange) evsChangeWalk {
 
 // pushContent's record and checks, its changes walked rather than held (evsPushContent), which the caller closes.
 func (self *EvsRepo) pushContentWalked(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*evsPushContent, error) {
+	return self.pushContentWalkedOf(ctx, head, statement, false)
+}
+
+// The sealed metadata of a push's checked record, for a reader of nothing else in it: a push in parts' changes stay on
+// disk, never walked (owner decision 815). The statement signs its hash beside the changes', so an entry version evs
+// withholds after a drop (EvsCheckedChange.Elided) says nothing against it.
+func (self *EvsRepo) pushSealedMetadata(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) ([]byte, error) {
+	content, err := self.pushContentWalkedOf(ctx, head, statement, true)
+	if err != nil {
+		return nil, err
+	}
+	defer content.Close()
+	return bytes.Clone(content.Payload.SealedMetadata), nil
+}
+
+// pushContentWalked, elides as pushContentOf's.
+func (self *EvsRepo) pushContentWalkedOf(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, elides bool) (*evsPushContent, error) {
 	if statement.Statement.Push.GetPartCount() == 0 {
-		payload, err := self.pushPayload(ctx, head, statement)
+		payload, err := self.pushPayloadOf(ctx, head, statement, elides)
 		if err != nil {
 			return nil, err
 		}
@@ -110,7 +132,7 @@ func (self *EvsRepo) pushContentWalked(ctx context.Context, head *EvsVerifiedHea
 	// the read's blobs and the changes' share one budget (owner decision 815)
 	budget := self.client.newBlobBudget()
 	spool := newEvsChangeSpool(self.client.args.Store, budget)
-	payload, err := self.pushPartsWithin(ctx, head, statement, spool, budget)
+	payload, err := self.pushPartsWithin(ctx, head, statement, spool, budget, elides)
 	if err != nil {
 		spool.close()
 		return nil, err
@@ -122,15 +144,13 @@ func (self *EvsRepo) pushContentWalked(ctx context.Context, head *EvsVerifiedHea
 // Changes. The checks answer as the whole seal's would: a part record evs serves that is not the statement's refuses
 // the push as it comes, a part evs did not serve answers missing once every round is read, and only then what the
 // seal found. A part is taken from the round that asked for it; one a reply carries unasked is held to the statement
-// and not used.
-func (self *EvsRepo) pushParts(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool) (*EvsCheckedPayload, error) {
-	return self.pushPartsWithin(ctx, head, statement, spool, self.client.newBlobBudget())
-}
-
-// pushParts, the rounds' replies in budget.
-func (self *EvsRepo) pushPartsWithin(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, budget *BlobBudget) (*EvsCheckedPayload, error) {
+// and not used. The rounds' replies go in budget. elides as pushContentOf's.
+func (self *EvsRepo) pushPartsWithin(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, budget *BlobBudget, elides bool) (*EvsCheckedPayload, error) {
 	push := statement.Statement.Push
 	check, checkErr := self.readSealChecker(statement.Statement, spool)
+	if checkErr == nil {
+		check.elides = elides
+	}
 	// a count the settings leave non-positive reads a part a round
 	partCount := uint64(push.GetPartCount())
 	readCount := min(uint64(max(1, self.client.settings.PushPartReadCount)), partCount)
@@ -269,6 +289,11 @@ func (self *EvsRepo) checkReadSeal(statement *EvsStatement, parts [][]byte) (*Ev
 // A one-part push's record, read by its push id and version, its statement equal to the one verified and its payload
 // checked against it.
 func (self *EvsRepo) pushPayload(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*EvsCheckedPayload, error) {
+	return self.pushPayloadOf(ctx, head, statement, false)
+}
+
+// pushPayload, elides as pushContentOf's.
+func (self *EvsRepo) pushPayloadOf(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, elides bool) (*EvsCheckedPayload, error) {
 	request := &protocol.EvsReadRequest{
 		RefId:      head.RefId.Bytes(),
 		PinVersion: head.Version,
@@ -295,7 +320,7 @@ func (self *EvsRepo) pushPayload(ctx context.Context, head *EvsVerifiedHead, sta
 	if err != nil {
 		return nil, fmt.Errorf("%w: a push record that does not parse", ErrEvsEntryRefused)
 	}
-	return self.checkReadPushPayload(statement.Statement, batchRecord, tail)
+	return self.checkReadPushPayload(statement.Statement, batchRecord, tail, elides)
 }
 
 // Both record read modes use the admitted format and preserve the stored tail when present.
@@ -308,8 +333,8 @@ func (self *EvsRepo) parseReadBatchRecord(record []byte) (*EvsBatchRecord, *EvsB
 }
 
 // A one-part push or reseed record bound to its verified statement, with any staged tail checked against
-// its signed new objects. An evacuated record's tail can be absent.
-func (self *EvsRepo) checkReadPushPayload(statement *EvsStatement, batchRecord *EvsBatchRecord, tail *EvsBatchRecordTail) (*EvsCheckedPayload, error) {
+// its signed new objects. An evacuated record's tail can be absent. elides as pushContentOf's.
+func (self *EvsRepo) checkReadPushPayload(statement *EvsStatement, batchRecord *EvsBatchRecord, tail *EvsBatchRecordTail, elides bool) (*EvsCheckedPayload, error) {
 	if batchRecord.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH && batchRecord.Type != protocol.EvsBatchRecordType_EVS_BATCH_RESEED {
 		return nil, fmt.Errorf("%w: a push record that is not one push's", ErrEvsEntryRefused)
 	}
@@ -319,9 +344,9 @@ func (self *EvsRepo) checkReadPushPayload(statement *EvsStatement, batchRecord *
 	}
 	if self.client.format2Reader() == nil {
 		// as evs keeps it, with no slot body: keys come from slot reads alone (QD-806)
-		return EvsCheckRecordPayload(statement, payload)
+		return evsCheckPayloadOf(statement, payload, false, true, elides, nil)
 	}
-	checked, err := EvsCheckStoredPayload(statement, payload)
+	checked, err := evsCheckPayloadOf(statement, payload, true, true, elides, nil)
 	if err != nil {
 		return nil, err
 	}

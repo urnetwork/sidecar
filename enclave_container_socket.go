@@ -108,6 +108,14 @@ type EnclaveContainerCaller struct {
 	Tainted bool
 }
 
+// The caller's process as it read when it connected (daemon_peer.go).
+func (self *EnclaveContainerCaller) process() ProcessIdentity {
+	if len(self.Ancestors) == 0 {
+		return ProcessIdentity{Pid: self.Peer.Pid, StartMillis: daemonPeerEnded}
+	}
+	return self.Ancestors[0]
+}
+
 // What `ur install <h> --gateway` asks for in the container (§8.7).
 type EnclaveContainerGrantRequest struct {
 	Preview  bool   `json:"preview,omitempty"`
@@ -650,7 +658,7 @@ func (self *EnclaveContainerSocket) serveConn(ctx context.Context, conn net.Conn
 	// the daemon reads the caller as it sees it, never its word
 	hello.fromContainer = true
 	hello.Pid = int64(caller.Peer.Pid)
-	hello.PeerPid = int64(caller.Peer.Pid)
+	hello.setPeer(caller.process())
 	hello.Cwd = ""
 	runId, err := self.taintCaller(ctx, caller)
 	if err != nil {

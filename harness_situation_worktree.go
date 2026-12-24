@@ -164,7 +164,7 @@ func harnessSituationWorktreeName(ctx context.Context, workspace *os.Root, remai
 }
 
 // Anchors worktree, metadata, refs and objects in separate held directories before reading Git's data.
-func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspace, settings *GitSettings, noteSettings *HarnessSituationSettings, storeOf func(remote *GitRemoteUrl) string) *harnessSituationWorktree {
+func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspace, settings *GitSettings, noteSettings *HarnessSituationSettings, storeOf func(remote string) string) *harnessSituationWorktree {
 	limits := noteSettings.limits()
 	if ctx.Err() != nil || workspace.usable() != nil || settings.FileCount <= 0 || workspace.CapByteCount() <= 0 ||
 		limits.TokenCount <= 0 || limits.ByteCount <= 0 {
@@ -226,7 +226,7 @@ func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspa
 }
 
 // Reads branch, local history and status through the existing parsers. A moved head invalidates the snapshot.
-func (self *harnessSituationGitFiles) facts(settings *GitSettings, limits HarnessSituationSettings, storeOf func(remote *GitRemoteUrl) string) *harnessSituationWorktree {
+func (self *harnessSituationGitFiles) facts(settings *GitSettings, limits HarnessSituationSettings, storeOf func(remote string) string) *harnessSituationWorktree {
 	refs := newGitRefs(self, settings)
 	view, err := openGitView(self, settings, storeOf)
 	if err != nil {

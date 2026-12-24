@@ -150,7 +150,7 @@ func (self *MemberDeviceScope) admissionEnded() bool {
 		return false
 	}
 	defer client.followLock.Unlock()
-	if client.startFork.Load() != nil {
+	if client.stoppedAtStart() {
 		return true
 	}
 	log := client.Log()
@@ -310,6 +310,11 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 	inventory := &MemberDeviceInventory{
 		scope: self, source: source, offers: make(map[Id]memberDeviceAdmission),
 	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, ErrMemberDeviceScopeUnavailable
+	}
+	names := source.host.deviceNames()
 	for _, id := range state.SidecarIds() {
 		row := state.SidecarRow(id)
 		member, untagged := configRowMember(row)
@@ -321,11 +326,13 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 			return nil, ErrMemberDeviceScopeUnavailable
 		}
 		device := MemberDevice{
-			SidecarId: id,
-			This:      id == actingSidecarId,
-			ReadOnly:  configRowReadOnly(row),
-			Ephemeral: row.GetEphemeral(),
-			State:     memberDeviceState(&AclSidecar{Row: row}, state.Suspended(id)),
+			SidecarId:  id,
+			Name:       names[id],
+			This:       id == actingSidecarId,
+			ReadOnly:   configRowReadOnly(row),
+			Ephemeral:  row.GetEphemeral(),
+			CanApprove: acl.ApprovalCapable(id),
+			State:      memberDeviceState(&AclSidecar{Row: row}, state.Suspended(id)),
 		}
 		if admittedMillis := row.GetAdmittedTimeMs(); admittedMillis > 0 {
 			device.AdmittedAt = time.UnixMilli(admittedMillis)

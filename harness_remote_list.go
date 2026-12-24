@@ -29,13 +29,21 @@ type RemoteHarnessView struct {
 	State string `json:"state"`
 	// Whether this device may attach under the current rule.
 	Reach string `json:"reach"`
+	// The Sidecar inside an enclave, once its admission is verified: a session that it holds names it by this. Empty for a
+	// device, whose Id has it.
+	SidecarId string `json:"sidecar_id,omitempty"`
 }
 
 // The expected member's other devices with a live SSH key, from one verified config, in sidecar id order. It
 // probes nothing. A changed enrollment or signed head during the read refuses the whole list
 // (ErrMemberTeamScopeRefused), as does a member other than this device's.
 func (self *Sidecar) RemoteHarnessesForMember(ctx context.Context, expectedMemberId Id) ([]*RemoteHarnessView, error) {
-	devices, err := self.remoteHarnessDevices(ctx, expectedMemberId)
+	return self.remoteHarnessViews(ctx, self.CaptureMemberTeamScope, expectedMemberId)
+}
+
+// RemoteHarnessesForMember over the member scope that capture gives.
+func (self *Sidecar) remoteHarnessViews(ctx context.Context, capture memberTeamScopeCapture, expectedMemberId Id) ([]*RemoteHarnessView, error) {
+	devices, err := self.remoteHarnessDevices(ctx, capture, expectedMemberId)
 	if err != nil {
 		return nil, err
 	}
@@ -58,8 +66,8 @@ type remoteHarnessDevice struct {
 
 // Reads the enrolled member's other devices from one verified config, without probing.
 // A changed enrollment or signed head invalidates the entire result, including an empty list.
-func (self *Sidecar) remoteHarnessDevices(ctx context.Context, expectedMemberId Id) ([]remoteHarnessDevice, error) {
-	scope, err := self.CaptureMemberTeamScope(ctx, expectedMemberId)
+func (self *Sidecar) remoteHarnessDevices(ctx context.Context, capture memberTeamScopeCapture, expectedMemberId Id) ([]remoteHarnessDevice, error) {
+	scope, err := capture(ctx, expectedMemberId)
 	if err != nil {
 		return nil, err
 	}

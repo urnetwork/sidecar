@@ -3,6 +3,11 @@
 // A plan's HTTPS requests share one automatic provider per login (§30.8).
 // Discovery starts the pin before a first sign-in creates the login. Another
 // device reads it with the login. A losing writer sends nothing.
+//
+// The login holds the person's choice as they made it, one for all their
+// devices. Each device reads it for its own leg (ModelEgress.onLeg): a page
+// takes auto for device and writes nothing over it but the provider it keeps,
+// which a device that leaves by itself ignores.
 package sidecar
 
 import (
@@ -16,10 +21,12 @@ import (
 
 // A plan's signed origins and the provider the person picked for its traffic.
 type planModelTransport struct {
-	store     *PlanStore
-	dialer    *ModelEgressDialer
-	planId    string
+	store  *PlanStore
+	dialer *ModelEgressDialer
+	planId string
+	// The way out on this leg, and whether the leg is a page's.
 	choice    ModelEgress
+	page      bool
 	version   uint64
 	stateLock sync.Mutex
 	repoId    Id
@@ -48,19 +55,20 @@ func (self *Sidecar) modelPlanHttpClient(ctx context.Context, planId string, cho
 	if err != nil {
 		return nil, err
 	}
-	return newModelPlanClient(ctx, store, self.ModelEgressDialer(), planId, choice)
+	return newModelPlanClient(ctx, store, self.ModelEgressDialer(), planId, choice, modelEgressInPage)
 }
 
 // The client's one plan. Read the policy and route again for each request.
-func newModelPlanClient(ctx context.Context, store *PlanStore, dialer *ModelEgressDialer, planId string, choice ModelEgress) (*http.Client, error) {
+func newModelPlanClient(ctx context.Context, store *PlanStore, dialer *ModelEgressDialer, planId string, choice ModelEgress, page bool) (*http.Client, error) {
+	choice = choice.onLeg(page)
 	_, version, err := store.Definition(planId)
 	if err != nil {
 		return nil, err
 	}
-	transport := &planModelTransport{store: store, dialer: dialer, planId: planId, choice: choice, version: version}
+	transport := &planModelTransport{store: store, dialer: dialer, planId: planId, choice: choice, page: page, version: version}
 	entry, err := store.Get(ctx, planId)
 	if err == nil {
-		if entry.Connection.Plan.Egress != choice {
+		if entry.Connection.Plan.Egress.onLeg(page) != choice {
 			return nil, &ModelEgressUnavailable{Choice: choice}
 		}
 		transport.repoId = entry.RepoId
@@ -91,7 +99,7 @@ func (self *planModelTransport) open(ctx context.Context) (ServiceEgressDialSess
 	pin := &ServiceExit{ClientId: id, Country: country, ChosenMs: self.dialer.clock.Now().UnixMilli()}
 	if repoId != (Id{}) {
 		entry, err := self.store.Update(ctx, repoId, func(connection *Connection) (*Connection, error) {
-			if connection.Plan.Egress != self.choice || connection.State == ConnectionStateRemoved {
+			if connection.Plan.Egress.onLeg(self.page) != self.choice || connection.State == ConnectionStateRemoved {
 				return nil, ErrServiceEgressUnavailable
 			}
 			if connection.Exit != nil {
@@ -189,7 +197,8 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 }
 
 // A newly synced selection also applies to a login with an unexpired shared
-// token. An unreadable key never falls back to the previous route.
+// token. An unreadable key never falls back to the previous route. This is the
+// person's own choice, which the login stores: device stays device in a page.
 func (self *Sidecar) modelPlanChoice(ctx context.Context, planId string) (ModelEgress, error) {
 	read, err := self.ModelsKey(ctx)
 	if err != nil {
@@ -198,7 +207,7 @@ func (self *Sidecar) modelPlanChoice(ctx context.Context, planId string) (ModelE
 	if read == nil || read.Unreadable {
 		return "", ErrServiceEgressUnavailable
 	}
-	return read.Key.ModelEgressFor(planId, true), nil
+	return read.Key.modelEgressOnLeg(planId, true, false), nil
 }
 
 // The provider remains pinned for the life of a selection. Changing it is

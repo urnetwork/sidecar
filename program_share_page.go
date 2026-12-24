@@ -61,6 +61,7 @@ func renderProgramShareDeclaredSteps(writer io.Writer, share *protocol.ProgramSh
 
 // Reads input as the frozen archive share names, refusing it unless its size and SHA-256 are exactly the record's and
 // the record is not revoked: the one read behind the declared steps and the share page's graph (program_share_graph.go).
+// A shared import's archive is its reference alone (§29.11), so its preview has no definition.
 func readProgramShareFrozenPreview(share *protocol.ProgramShareBody, input io.Reader, settings *ProgramSettings) (*agentxWorkPreview, error) {
 	const mismatch = agentxRefusal("frozen share archive")
 	if settings == nil {
@@ -72,14 +73,17 @@ func readProgramShareFrozenPreview(share *protocol.ProgramShareBody, input io.Re
 	}
 	digest := [sha256.Size]byte(share.AgentxSha256)
 	archive := &agentxByteLimit{reader: input, remaining: int64(share.AgentxSize), refusal: mismatch}
-	preview, err := readAgentxWorkPreview(archive, settings)
+	content, err := readAgentxForReview(archive, settings, nil, true)
 	if err != nil {
 		return nil, err
 	}
-	if archive.remaining != 0 || preview.archive.sourceSha256 != digest {
+	if archive.remaining != 0 || content.sourceSha256 != digest {
 		return nil, mismatch
 	}
-	return preview, nil
+	if content.reference != nil {
+		return &agentxWorkPreview{archive: content}, nil
+	}
+	return agentxWorkPreviewOf(content), nil
 }
 
 // Writes a bound preview's declared steps (readProgramShareFrozenPreview), nothing for an archive that declares none.

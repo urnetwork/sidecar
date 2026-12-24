@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -38,13 +39,16 @@ func TestTaintAncestorRunsTaintsHarnessRuns(t *testing.T) {
 	if restarted.TaintRecorded(underCodex.RunId) || restarted.TaintRecorded(reused.RunId) {
 		t.Error("a run of another process was tainted")
 	}
-	// a caller under no harness, or with no ancestry, taints nothing
+	// a caller under no harness taints nothing
 	table.add(50, 10, 500, "ur")
 	if err := taintAncestorRunsOn(ctx, runs, table, DefaultSidecarSettings().Ingest, 50); err != nil {
 		t.Fatal(err)
 	}
-	if err := taintAncestorRunsOn(ctx, runs, table, DefaultSidecarSettings().Ingest, 999); err != nil {
-		t.Fatal(err)
+	// one whose process has ended is given nothing either, since nobody can say what started it
+	for _, pid := range []int{999, 0} {
+		if err := taintAncestorRunsOn(ctx, runs, table, DefaultSidecarSettings().Ingest, pid); !errors.Is(err, ErrProcessUnknown) {
+			t.Errorf("the taint for a process that does not read: %v", err)
+		}
 	}
 	if reopenTestRunStore(t, instance, clock).TaintRecorded(underCodex.RunId) {
 		t.Error("a typed command tainted a run")

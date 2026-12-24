@@ -192,7 +192,7 @@ func TestTlsPublishRulesOnAMembersDeviceInUrDaemonsShape(t *testing.T) {
 	client := world.standing(running, network)
 	testCarryConfirmedOnly(t, client)
 	state, err := running.TlsSignInState()
-	if err != nil || state.MayEditRules {
+	if err != nil || state.MayEditRules || !state.RoleRefused {
 		t.Fatalf("the member's device: %+v, %v", state, err)
 	}
 
@@ -205,7 +205,7 @@ func TestTlsPublishRulesOnAMembersDeviceInUrDaemonsShape(t *testing.T) {
 	}
 	answer, err := testTlsRulesFollowMethod(t, sidecar.DaemonMethodTlsSetInvites).Handler(ctx, &sidecar.DaemonCall{Sidecar: running, Confirmed: true,
 		Params: json.RawMessage(`{"name":"tls/443/wiki","invites":["ada@example.com"]}`)})
-	if encoded, _ := json.Marshal(answer); err != nil || string(encoded) != `{"rules":"not_config_writer"}` {
+	if encoded, _ := json.Marshal(answer); err != nil || string(encoded) != `{"rules":"not_config_writer","role_refused":true}` {
 		t.Fatalf("tls.set_invites: %s, %v", encoded, err)
 	}
 	if network.Heads().Version() != version {

@@ -306,7 +306,8 @@ func TestStorageRecoverHoldsTheLogUntilTheDevicesCarryIt(t *testing.T) {
 		t.Fatal("the recovered store's reseed gate is off")
 	}
 	world := loss.store.world
-	owner := sidecar.NewConfigSequencerClient(sidecar.NewConfigLogRoutes(host.sequencer, networkId, nil), sidecar.ConfigLogCaller{SidecarId: world.OwnerSidecarId()})
+	owner := sidecar.NewConfigSequencerClient(sidecar.NewConfigLogRoutes(host.sequencer, networkId, configLogTestHolder(world.OwnerSidecarId())),
+		sidecar.ConfigLogCaller{SidecarId: world.OwnerSidecarId()})
 	// reads pass at the export's tip, appends wait for the devices
 	if tip, err := host.sequencer.Tip(ctx, networkId); err != nil || !proto.Equal(tip, recovery.Record().Floor()) {
 		t.Fatalf("the recovered log reads at %v: %v", tip, err)

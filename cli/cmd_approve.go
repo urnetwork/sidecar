@@ -55,7 +55,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "approve",
-		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<i,...>]\n  ur approve cancel <approval_id>\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
+		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<n,...>]\n  ur approve cancel <approval_id>\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
 		summary: "list what waits for this device's decision, or decide one on the terminal",
 		run:     runUrApprove,
 	})

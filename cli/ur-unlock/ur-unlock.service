@@ -1,0 +1,45 @@
+# ur-unlock (main_linux.go): asks the person for their password before ur shows a saved login. The bus starts it, never
+# a boot, and it ends by itself. Installed to the packages' systemd system unit directory.
+[Unit]
+Description=URnetwork unlock prompt for a saved login
+
+[Service]
+Type=dbus
+BusName=network.ur.Unlock1
+ExecStart=/usr/lib/urnetwork/ur-unlock
+# polkit takes a prompt's text from root alone, so it stays root, with none of root's powers and none of its files.
+User=root
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/root -/boot -/srv -/mnt -/media -/etc/shadow -/etc/ssh -/var
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateIPC=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProcSubset=pid
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+KeyringMode=private
+UMask=0777
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @setuid
+SystemCallErrorNumber=EPERM
+MemoryMax=64M
+TasksMax=64
+LimitCORE=0

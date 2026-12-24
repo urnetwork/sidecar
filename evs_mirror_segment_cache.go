@@ -442,14 +442,55 @@ func (self *EvsMirrorStore) protectContents() {
 	self.keepContents = true
 }
 
+// Makes this a full mirror's store for good (EvsMirror).
+func (self *EvsMirrorStore) keepFull() {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	self.full = true
+}
+
+// Whether this is a full mirror's store: one an EvsMirror opened, or one that holds a ref, which is all a re-seed walks
+// (evs_reseed.go). Every other store is a partial mirror, whose versions no re-seed sends.
+func (self *EvsMirrorStore) isFullWithLock() (bool, error) {
+	if self.full {
+		return true, nil
+	}
+	refs, err := self.store.List(evsMirrorRefDirectory + "/")
+	return len(refs) != 0, err
+}
+
+// Takes away an object an executed drop's listed versions alone name, false where it stays: in a full mirror, which
+// sends evs its history back after a site loss and stops at the first version it lacks content of (§11.13's re-seed
+// row), and where a queued write holds the segment.
+func (self *EvsMirrorStore) RemoveDropped(key EvsMirrorKey) (bool, error) {
+	name, err := key.Name()
+	if err != nil {
+		return false, err
+	}
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	full, err := self.isFullWithLock()
+	if err != nil || full {
+		return false, err
+	}
+	if key.Family == EvsMirrorSegments {
+		holds, err := self.store.List(evsMirrorCacheHoldPrefix([sha256.Size]byte(key.ObjectId)))
+		if err != nil || len(holds) != 0 {
+			return false, err
+		}
+		self.cacheRevision++
+	}
+	return true, self.store.Remove(name)
+}
+
 // Rechecks disk ownership before evicting an idle candidate. A full mirror,
 // offline pin or an outstanding write's hold protects it across restarts.
 func (self *EvsMirrorStore) evictCachedSegmentWithLock(segmentId [sha256.Size]byte) (bool, error) {
 	if self.keepContents {
 		return false, nil
 	}
-	refs, err := self.store.List(evsMirrorRefDirectory + "/")
-	if err != nil || len(refs) != 0 {
+	full, err := self.isFullWithLock()
+	if err != nil || full {
 		return false, err
 	}
 	pinned, err := evsMirrorCacheFileExists(self.store, evsMirrorCachePinName)

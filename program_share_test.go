@@ -369,7 +369,7 @@ func TestShareFilesKind28WithCountsAndRemoved(t *testing.T) {
 	world.removed = map[string]int{sidecar.SecretMatchCredential: 2, "aws-access-token": 1}
 	sheet := world.review()
 	if sheet.RemovedCount != 3 || len(sheet.Removed) != 2 || sheet.Removed[0].Rule != sidecar.SecretMatchCredential ||
-		sheet.Removed[0].Count != 2 || len(sheet.Agents) != 2 || sheet.Audience != "anyone" {
+		sheet.Removed[0].Count != 2 || len(sheet.Agents) != 2 || sheet.Audience != "team" {
 		t.Fatalf("the sheet: %+v", sheet)
 	}
 	wantCounts := []sidecar.ProgramShareCount{{Category: "agents", Count: 2}, {Category: "edges", Count: 1}, {Category: "inputs", Count: 0}}
@@ -395,14 +395,15 @@ func TestShareFilesKind28WithCountsAndRemoved(t *testing.T) {
 	}
 	manifest := testStandingManifest(t, world.program)
 	if share.ProgramId != world.program.Id || share.ManifestSha256 != manifest || share.Removed != 3 || len(share.Counts) != 3 ||
-		share.Counts[0].Count != 2 || share.Audience != sidecar.ProgramShareAudienceAnyone || share.History ||
+		share.Counts[0].Count != 2 || share.Audience != sidecar.ProgramShareAudienceTeam || share.History ||
 		share.Piece != sidecar.ProgramSharePieceWhole || share.Link != sheet.Link || share.ShareId != sheet.ShareId ||
 		share.AgentxSha256.String() != sheet.AgentxSha256 || share.Description != world.program.Description {
 		t.Fatalf("kind 28's body: %+v", share)
 	}
 	lines := strings.Join(sheet.Lines, "\n")
 	for _, want := range []string{"Holds: agents 2, edges 1, inputs 0", "Shown as [removed]: 3", "Link: " + sheet.Link,
-		"anyone signed in with a URnetwork account sees the graph and the file", "Without the program's history"} {
+		"Anyone with the link sees the name, the description, the number of agents, when it was shared and the network's name",
+		"Only the network's members, signed in, see the graph and the file", "Without the program's history"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("the card lacks %q: %s", want, lines)
 		}
@@ -413,10 +414,10 @@ func TestShareFilesKind28WithCountsAndRemoved(t *testing.T) {
 	if _, bodies := world.versions(); len(bodies) != 0 {
 		t.Fatalf("%d versions while pending", len(bodies))
 	}
-	// under the team's team setting the card says the team's members see the graph and the file
+	// the page serves members under either setting, so the card says so under either
 	world.policy = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM
 	team := world.review()
-	if team.Audience != "team" || !strings.Contains(strings.Join(team.Lines, "\n"), "the team's members, signed in") {
+	if team.Audience != "team" || !strings.Contains(strings.Join(team.Lines, "\n"), "Only the network's members, signed in") {
 		t.Fatalf("under team: %+v", team)
 	}
 }

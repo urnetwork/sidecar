@@ -165,6 +165,7 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if decided.HistoryRewritePending {
 		cli.printf("Earlier history has not been rewritten.\n")
 	}
+	cli.printf("%s\n", urRedactionCommits)
 	return nil
 }
 
@@ -216,6 +217,9 @@ func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error
 		cli.printf("\n")
 		if decided.HistoryRewritePending {
 			cli.printf("Redacted from now on. Earlier history has not been rewritten.\n")
+		}
+		if answer == sidecar.RedactionAnswerRedact {
+			cli.printf("%s\n", urRedactionCommits)
 		}
 		return nil
 	}

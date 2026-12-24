@@ -93,5 +93,5 @@ func (self *RecordEvsMirrorView) Coverage(ctx context.Context, logId Id) (*Recor
 	if err != nil {
 		return nil, err
 	}
-	return &RecordMirrorCoverage{Reasons: slices.Clone(coverage.Reasons)}, nil
+	return &RecordMirrorCoverage{Reasons: slices.Clone(coverage.Reasons), DroppedReasons: slices.Clone(coverage.DroppedReasons)}, nil
 }

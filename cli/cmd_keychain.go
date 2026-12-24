@@ -1,23 +1,27 @@
-// The keychain's commands (§5.9's Pass, R-CORE-7, plan-CORE-cli-ui-missing #2): ur unlock opens U with the pass, ur
-// lock drops U and every R_n from memory as auto-lock does, ur keychain pass rewraps U under a new pass, and ur
-// keychain rotate rotates U and every R_n. Every pass is read from /dev/tty with echo off, never argv, the environment
-// or stdin, and approves nothing. ur keychain recovery-rotate and
-// recovery-bind are cmd_keychain_recovery.go's.
+// The keychain's commands (§5.9's Pass, R-CORE-7, plan-CORE-cli-ui-missing #2): ur unlock opens U by the key store,
+// or with the pass where that can't, ur lock drops U and every R_n from memory as auto-lock does, ur keychain pass
+// rewraps U under a new pass, and ur keychain rotate rotates U and every R_n. Every pass is read from /dev/tty with
+// echo off, never argv, the environment or stdin, and approves nothing. ur keychain recovery-rotate and recovery-bind
+// are cmd_keychain_recovery.go's.
 
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
 )
 
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "unlock",
 		usage:   "  ur unlock",
-		summary: "open the keychain with its pass, read from the terminal",
+		summary: "open the keychain, with its pass where no key store holds the key",
 		run:     runUrUnlock,
 	})
 	registerUrCommand(&urCommand{
@@ -35,6 +39,16 @@ func init() {
 }
 
 func runUrUnlock(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	tty, err := cli.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	tty.Close()
+	// a key store that holds the key opens it with no pass
+	err = cli.callDaemon(ctx, urMethodUnlock, nil, false, nil)
+	if err == nil || strings.Contains(err.Error(), sidecar.ErrDaemonUnlockRefused.Error()) {
+		return err
+	}
 	pass, err := readPassFromTty(cli, "pass: ")
 	if err != nil {
 		return err

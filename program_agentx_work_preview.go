@@ -61,9 +61,14 @@ func readAgentxStagedWorkPreview(input io.Reader, settings *ProgramSettings, sta
 	if err != nil {
 		return nil, err
 	}
+	return agentxWorkPreviewOf(archive), nil
+}
+
+// The preview of a checked archive's definition.
+func agentxWorkPreviewOf(archive *agentxArchive) *agentxWorkPreview {
 	preview := &agentxWorkPreview{archive: archive, declaredWork: archive.definition.DeclaredWork}
 	if execution, err := programManifestSha256WithWork(archive.definition, archive.work); err == nil {
 		preview.executionSha256 = &execution
 	}
-	return preview, nil
+	return preview
 }

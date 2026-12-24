@@ -178,19 +178,13 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if plan.Plan == current {
 			marker = "*"
 		}
-		price := sidecar.ComputeMoneyText(plan.MonthNanoUsd) + " a month"
-		if plan.MonthNanoUsd == 0 {
-			price = "Free"
-		}
-		if plan.YearNanoUsd > 0 {
-			price += " or " + sidecar.ComputeMoneyText(plan.YearNanoUsd) + " a year"
-		}
+		price := urComputePlanPrice(plan)
 		description := "Local models and local islands"
 		switch plan.Plan {
 		case "network_pro":
 			description = "Pro network features and local islands"
 		case "team":
-			description = "Three seats, roles and a shared balance"
+			description = urComputeTeamDescription(plan)
 		default:
 			if plan.Tier != "" {
 				description = fmt.Sprintf("Pro, mail enclave and %d compute credits a month", plan.ComputeCredits)
@@ -205,6 +199,39 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return printUrComputePrices(cli, plans.PriceList)
 	}
 	return nil
+}
+
+// The plan's price. A paid plan the server gave no price for says so.
+func urComputePlanPrice(plan *sidecar.ComputePlan) string {
+	if plan.Free() {
+		return "Free"
+	}
+	price := ""
+	if 0 < plan.MonthNanoUsd {
+		price = sidecar.ComputeMoneyText(plan.MonthNanoUsd) + " a month"
+	}
+	if 0 < plan.YearNanoUsd {
+		if price != "" {
+			price += " or "
+		}
+		price += sidecar.ComputeMoneyText(plan.YearNanoUsd) + " a year"
+	}
+	if price == "" {
+		return "Price not available"
+	}
+	return price
+}
+
+// What a Team has, with the seats its price covers where the server says them.
+func urComputeTeamDescription(plan *sidecar.ComputePlan) string {
+	description := "Roles and a shared balance"
+	if 0 < plan.IncludedSeats {
+		description = fmt.Sprintf("%d seats, roles and a shared balance", plan.IncludedSeats)
+	}
+	if 0 < plan.SeatMonthNanoUsd {
+		description += fmt.Sprintf(", %s a month for each further seat", sidecar.ComputeMoneyText(plan.SeatMonthNanoUsd))
+	}
+	return description
 }
 
 // The command cannot change a payment mandate.
@@ -259,14 +286,14 @@ func urComputeBuyInvoice(ctx context.Context, cli *urCli, network string, usd in
 	return nil
 }
 
-// A two-decimal estimate, keeping the full price for the admission test.
-func urComputeEstimateCredits(nano int64) string {
+// A two-decimal estimate in dollars, keeping the full price for the admission test.
+func urComputeEstimateUsd(nano int64) string {
 	const cent = urComputeNanoUsdPerUsd / 100
 	cents := nano / cent
 	if nano%cent >= cent/2 {
 		cents++
 	}
-	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%d.%02d", cents/100, cents%100), "0"), ".")
+	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
 }
 
 // One check before an aggregate copy to a hosted store. A move to an
@@ -281,7 +308,8 @@ func urComputeStorageCheck(ctx context.Context, cli *urCli, network string, adde
 	if addedBytes%price.GbByteCount >= price.GbByteCount/2 {
 		gb++
 	}
-	cli.printf("This adds about %d GB: %s credits set aside for retention, and %s credits a month to store\n", gb, urComputeEstimateCredits(estimate.RetentionNanoUsd), urComputeEstimateCredits(estimate.MonthNanoUsd))
+	cli.printf("This adds about %d GB: %s set aside for retention, and %s a month to store\n",
+		gb, urComputeEstimateUsd(estimate.RetentionNanoUsd), urComputeEstimateUsd(estimate.MonthNanoUsd))
 	balance := &sidecar.ComputeBalance{}
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
 		return err

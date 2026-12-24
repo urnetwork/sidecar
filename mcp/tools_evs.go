@@ -667,6 +667,8 @@ type mcpEvsDropPreviewOut struct {
 	// Whether evs resolved the versions this device listed; false names nothing else, and asks for a fresh look at
 	// evs_history first.
 	ListMatch bool `json:"list_match"`
+	// What a drop now would leave, a sentence each, as a person reads it before they agree.
+	Stays []string `json:"stays,omitempty"`
 }
 
 // A dry run's error as evs_drop_preview answers it, by constant text.
@@ -1423,6 +1425,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		return &mcpEvsDropPreviewOut{
 			PreviewId: hex.EncodeToString(preview.PreviewId), Versions: preview.VersionCount, FreesBytes: preview.FreedBytes,
 			SharedBytes: preview.SharedBytes, InlineBytes: preview.InlineBytes, Young: preview.YoungBytes, ListMatch: true,
+			Stays: preview.Stays(),
 		}, nil
 	})
 

@@ -36,6 +36,7 @@ import (
 	"container/heap"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -241,11 +242,128 @@ func (self *harnessViewOldestRings) Pop() any {
 	return ring
 }
 
+// The number of the agent's last event, 0 for one the log does not hold.
+func (self *harnessViewLog) seqOf(agentId Id) uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if ring, ok := self.agentRings[agentId]; ok {
+		return ring.journal.seq
+	}
+	return 0
+}
+
+// The seq before the oldest event of the agent kept, 0 for one the log does not hold.
+func (self *harnessViewLog) oldestAfter(agentId Id) uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if ring, ok := self.agentRings[agentId]; ok {
+		return ring.journal.oldestAfter()
+	}
+	return 0
+}
+
+// What the agent's events up to after said that still holds, in the order they said it, never nil.
+func (self *harnessViewLog) standingTo(agentId Id, after uint64) []json.RawMessage {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if ring, ok := self.agentRings[agentId]; ok {
+		return ring.standingTo(after)
+	}
+	return []json.RawMessage{}
+}
+
+// Whether something the agent said waits on the person.
+func (self *harnessViewLog) waits(agentId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if ring, ok := self.agentRings[agentId]; ok {
+		for _, standing := range ring.standing {
+			if standing.waits {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Wakes the views that wait on the agent, with nothing new.
+func (self *harnessViewLog) wake(agentId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if ring, ok := self.agentRings[agentId]; ok {
+		self.notifyWithLock(ring)
+	}
+}
+
+// Has the agent's events begin past seq, with nothing before them, and wakes the views that wait on it.
+func (self *harnessViewLog) beginAt(agentId Id, seq uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ring := self.ringWithLock(agentId, seq)
+	ring.journal = harnessEventJournal{base: seq, seq: seq}
+	ring.standing, ring.started = nil, false
+	self.countWithLock(ring)
+	self.notifyWithLock(ring)
+}
+
 // Starts keeping the agent's events past seq, its seq so far, where they are not kept already.
 func (self *harnessViewLog) open(agentId Id, seq uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.ringWithLock(agentId, seq)
+}
+
+// Where a watch of an agent begins, and the events it had until then.
+type harnessWatchStart struct {
+	// the seq it begins after
+	after uint64
+	// the events past after that were kept as it began, for a watch from the oldest; empty for any other
+	backlog []harnessEventJournalRead
+	// the seq to read on from
+	next uint64
+}
+
+// Begins a watch of the agent past after, seq being the agent's now, and keeps its events from then on. From 0 it begins at
+// the oldest event kept, which is taken in the same step with all that follow it, so that none is dropped before the
+// watch reads them. ok is false where the agent has not reached another after, or an event past it is gone.
+func (self *harnessViewLog) beginWatch(agentId Id, seq uint64, after uint64) (start *harnessWatchStart, ok bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	journal := &self.ringWithLock(agentId, seq).journal
+	if after == 0 {
+		start = &harnessWatchStart{after: journal.oldestAfter()}
+		start.backlog, start.next, _ = journal.collect(start.after, math.MaxInt, math.MaxInt)
+		return start, true
+	}
+	if seq < after || after < journal.oldestAfter() {
+		return nil, false
+	}
+	return &harnessWatchStart{after: after, next: after}, true
+}
+
+// Begins a watch of the agent from now on, seq being the agent's now, and keeps its events from then on. Where one of
+// requests, those that wait on the person, was said before now, the watch begins with the oldest of them that is kept: one
+// who comes later can answer it too.
+func (self *harnessViewLog) beginNow(agentId Id, seq uint64, requests []*HarnessUiRequest) (after uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ring := self.ringWithLock(agentId, seq)
+	after = seq
+	for _, request := range requests {
+		standing, ok := ring.standing[harnessViewRequestPrefix+request.Id]
+		if ok && ring.journal.oldestAfter() < standing.seq {
+			after = min(after, standing.seq-1)
+		}
+	}
+	return after
+}
+
+// Whether the agent closed and seq was its last event, so that a watch that has it is owed nothing more.
+func (self *harnessViewLog) endedAt(agentId Id, seq uint64) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ring, ok := self.agentRings[agentId]
+	return ok && ring.closed && ring.journal.seq == seq
 }
 
 // Keeps every agent's events from now on.
@@ -287,6 +405,9 @@ func harnessViewStub(event *HarnessEvent, byteCount int) []byte {
 	return encoded
 }
 
+// What the id begins with that a dialog's request holds by.
+const harnessViewRequestPrefix = "request "
+
 // What event says that holds until another ends it: the id it holds by, empty for none, whether it ends what held, and
 // whether it waits on the person.
 func harnessViewStandingOf(event *HarnessEvent) (id string, ends bool, waits bool) {
@@ -310,9 +431,9 @@ func harnessViewStandingOf(event *HarnessEvent) (id string, ends bool, waits boo
 		// one whose effect changed goes back to the person, and waits still
 		return "parked " + call.Id.String(), event.Type == HarnessEventCallResumed && call.Outcome != HarnessParkedChanged, false
 	case HarnessEventUiRequest:
-		return named("request ", "id"), false, true
+		return named(harnessViewRequestPrefix, "id"), false, true
 	case HarnessEventUiResponse:
-		return named("request ", "id"), true, false
+		return named(harnessViewRequestPrefix, "id"), true, false
 	case HarnessEventJobStart, HarnessEventJobUpdate:
 		return named("job ", "job"), false, false
 	case HarnessEventJobEnd:
@@ -508,26 +629,32 @@ func (self *harnessViewLog) closeThread(agentId Id) {
 
 // The start of a thread, with what stands from before it in the order it was said. With the log's stateLock held.
 func (self *harnessViewRing) start() *harnessViewStart {
-	start := &harnessViewStart{after: self.startAfter, leafId: self.startLeafId, started: self.started, running: self.running,
-		standing: []json.RawMessage{}}
+	start := &harnessViewStart{after: self.startAfter, leafId: self.startLeafId, started: self.started, running: self.running}
 	if !self.started {
 		// the log began in the middle of what the agent does
 		start.after = self.journal.seq
 	}
-	standing := []*harnessViewStanding{}
-	for _, event := range self.standing {
-		if event.seq <= start.after {
-			standing = append(standing, event)
-		}
-	}
-	slices.SortFunc(standing, func(a *harnessViewStanding, b *harnessViewStanding) int { return cmp.Compare(a.seq, b.seq) })
-	for _, event := range standing {
-		start.standing = append(start.standing, event.json)
-	}
+	start.standing = self.standingTo(start.after)
 	if work := self.standing[string(HarnessEventWorkUpdate)]; work != nil {
 		start.work = work.json
 	}
 	return start
+}
+
+// What the events up to after said that still holds, in the order they said it, never nil. With the log's stateLock held.
+func (self *harnessViewRing) standingTo(after uint64) []json.RawMessage {
+	standing := []*harnessViewStanding{}
+	for _, event := range self.standing {
+		if event.seq <= after {
+			standing = append(standing, event)
+		}
+	}
+	slices.SortFunc(standing, func(a *harnessViewStanding, b *harnessViewStanding) int { return cmp.Compare(a.seq, b.seq) })
+	encoded := make([]json.RawMessage, len(standing))
+	for i, event := range standing {
+		encoded[i] = event.json
+	}
+	return encoded
 }
 
 // What a read of one agent's events found.

@@ -37,7 +37,7 @@ func TestComputePolicyViewDefaults(t *testing.T) {
 		if search := view.Search(); !search.Enabled || search.Modes != nil || search.DayMax != 0 || !view.AllowsSearchMode("advanced") {
 			t.Errorf("%s: search %+v", name, search)
 		}
-		for _, route := range []*ComputeRoutePolicy{view.Fetch(), view.Calendar(), &view.Connect().ComputeRoutePolicy} {
+		for _, route := range []*ComputeRoutePolicy{view.Fetch(), view.Calendar(), view.Git(), &view.Connect().ComputeRoutePolicy} {
 			if !route.Enabled || route.Egress != AclComputeEgressAuto || route.Exit != "" {
 				t.Errorf("%s: a route %+v", name, route)
 			}
@@ -74,6 +74,9 @@ func TestComputePolicyViewReadsTheBlock(t *testing.T) {
 	}
 	if fetch := view.Fetch(); fetch.Egress != AclComputeEgressExits || fetch.Exit != "tag:exit" {
 		t.Errorf("fetch %+v", fetch)
+	}
+	if git := view.Git(); git.Enabled || git.Egress != AclComputeEgressDirect {
+		t.Errorf("git: %+v", git)
 	}
 	if calendar := view.Calendar(); calendar.Enabled || calendar.Egress != AclComputeEgressDirect {
 		t.Errorf("calendar %+v", calendar)

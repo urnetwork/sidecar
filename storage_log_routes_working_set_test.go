@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -46,29 +47,24 @@ func (self *configLogDiscardWriter) WriteHeader(status int) {
 	self.status = status
 }
 
-// Rows of the owner's first device and member, padded with members until
-// they pass byteCount: a base whose rows are past §11.15's 1 MiB object bound.
+// The log's rows at the tip, padded with Team scopes until they pass
+// byteCount: a base whose rows are past §11.15's 1 MiB object bound. The
+// scopes are the config head's, which the holder doesn't open; the members
+// are the log's, which it compares.
 func configLogLargeRows(t *testing.T, world *sidecartest.ConfigLogSuiteWorld, byteCount int) []byte {
 	t.Helper()
-	genesisChain := bridge.GenesisChain(world.SignedGenesis())
-	// the row holds the Genesis key's hash (D-TEAM-44)
-	identityKeySha256 := bridge.SigningKeyHash(world.OwnerIdentityPublicKey())
-	rows := &bridge.ProjectionRows{
-		Members: []*bridge.MemberRow{{MemberId: world.OwnerMemberId().Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER}},
-		Sidecars: []*bridge.SidecarRow{{
-			SidecarId:         world.OwnerSidecarId().Bytes(),
-			AdmissionSigners:  [][]byte{world.OwnerSidecarId().Bytes()},
-			IdentityKeySha256: identityKeySha256[:],
-			IdentityAlg:       "mldsa65-ed25519",
-			MemberId:          world.OwnerMemberId().Bytes(),
-			AdmissionSha256:   genesisChain[:],
-		}},
+	held, err := world.FoldRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := &bridge.ProjectionRows{}
+	if err := proto.Unmarshal(held, rows); err != nil {
+		t.Fatal(err)
 	}
 	for proto.Size(rows) < byteCount {
 		for range 1024 {
-			recovery := sha256.Sum256(sidecar.NewId().Bytes())
-			rows.Members = append(rows.Members, &bridge.MemberRow{
-				MemberId: sidecar.NewId().Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, RecoveryKeySha256: recovery[:],
+			rows.TeamScopes = append(rows.TeamScopes, &bridge.TeamScopeRow{
+				Label: fmt.Sprintf("scope-%08d", len(rows.TeamScopes)), MemberId: world.OwnerMemberId().Bytes(),
 			})
 		}
 	}
@@ -113,12 +109,12 @@ func configLogRouteWorkingSet(t *testing.T, name string) {
 		t.Fatal(err)
 	}
 	const rowsByteCount = 3 * 1024 * 1024
-	rows := configLogLargeRows(t, world, rowsByteCount)
 	for range 64 {
 		if _, err := world.PostMemberAdmit(sidecartest.ConfigSequencerAdmission{Core: core}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	rows := configLogLargeRows(t, world, rowsByteCount)
 	if _, err := world.PostFold(sidecartest.ConfigSequencerAdmission{Core: core}, rows); err != nil {
 		t.Fatal(err)
 	}

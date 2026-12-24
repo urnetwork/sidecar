@@ -263,7 +263,7 @@ func TestRecordSeamsFailClosedUnbound(t *testing.T) {
 		errOf(streams.ReadSlot(ctx, repoId, repoId)),
 		errOf(streams.Deposit(ctx, repoId, recordStreamsSuiteDeposit(world, repoId, 1))),
 		errOf(streams.DepositRefs(ctx, repoId)),
-		streams.ReadDeposits(ctx, repoId, repoId, func(*sidecar.RecordStreamDepositVersion) error { return nil }),
+		streams.ReadDeposits(ctx, repoId, repoId, nil, func(*sidecar.RecordStreamDepositVersion) error { return nil }),
 		errOf(streams.Consume(ctx, repoId, &sidecar.RecordStreamConsume{})),
 		errOf(streams.Erase(ctx, repoId, &sidecar.RecordStreamErase{})),
 		errOf(streams.ReadErasures(ctx, repoId, 0)),

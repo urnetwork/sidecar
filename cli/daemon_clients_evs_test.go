@@ -158,6 +158,12 @@ func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar) {
 	if err := daemon.RegisterMode(sidecar.DaemonModeGitHook, urDaemonGitHookMode(daemon)); err != nil {
 		self.t.Fatal(err)
 	}
+	// whom a clone commits as
+	for _, method := range urJjMethods(&urDaemonNetwork{daemon: daemon}) {
+		if err := daemon.RegisterMethod(method); err != nil {
+			self.t.Fatal(err)
+		}
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

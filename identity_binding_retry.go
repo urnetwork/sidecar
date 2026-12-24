@@ -136,7 +136,12 @@ func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace b
 		return nil, err
 	}
 	defer previous.keys.erase()
-	if err := self.finishBinding(ctx, *networkId, secrets, pending, previous, hold); err != nil {
+	err = self.finishBinding(ctx, *networkId, secrets, pending, previous, hold)
+	if errors.Is(err, ErrSidecarOtherMember) {
+		// the candidate is gone, and the identity goes on as it was
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
 	if previousChild {
@@ -191,14 +196,29 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 	api := self.sidecarApi.withByJwt(pending.ByJwt)
 	generation := binding.Generation
 	if !bytes.Equal(previous.binding, pending.Signed) {
-		testHookBarrier("identity.change.bind.before", binding.SidecarId.String())
-		generation, err = api.Bind(ctx, pending.Signed)
-		testHookBarrier("identity.change.bind.after", binding.SidecarId.String())
+		// a candidate journaled before this was asked may be another member's: it is dropped as api's refusal is
+		err = self.checkSameMember(networkId, pending.ByJwt, pending.Operation)
+		if err != nil && !errors.Is(err, ErrSidecarOtherMember) {
+			return err
+		}
+		if err == nil {
+			testHookBarrier("identity.change.bind.before", binding.SidecarId.String())
+			generation, err = api.Bind(ctx, pending.Signed)
+			testHookBarrier("identity.change.bind.after", binding.SidecarId.String())
+		}
 	}
 	if err != nil {
+		refused := errors.Is(err, ErrSidecarOtherMember)
 		var refusal *SidecarApiError
-		if errors.As(err, &refusal) && (refusal.Code == SidecarApiCodeBindingInvalid || refusal.Code == SidecarApiCodeClientBound ||
-			refusal.Code == SidecarApiCodeGenerationConflict || refusal.Code == SidecarApiCodeSidecarRevoked) {
+		if errors.As(err, &refusal) {
+			switch refusal.Code {
+			case SidecarApiCodeBindingInvalid, SidecarApiCodeClientBound, SidecarApiCodeGenerationConflict, SidecarApiCodeSidecarRevoked:
+				refused = true
+			case SidecarApiCodeOtherMember:
+				refused, err = true, fmt.Errorf("%w: %w", ErrSidecarOtherMember, err)
+			}
+		}
+		if refused {
 			if err := secrets.Delete(sidecarPendingBindingName); err != nil {
 				return fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)
 			}
@@ -235,9 +255,10 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 		if !ok {
 			return ErrSidecarStoreFailed
 		}
+		memberId, _ := sidecarClientMemberId(pending.ByJwt, networkId)
 		if err := self.instance.recordNetwork(SidecarNetworkRecord{
 			NetworkId: networkId, ClientId: binding.ClientId, SidecarId: binding.SidecarId, ConnectInstanceId: connectId,
-			Child: pending.Child, ParentClientId: pending.ParentClientId, Generation: binding.Generation,
+			Child: pending.Child, ParentClientId: pending.ParentClientId, Generation: binding.Generation, MemberId: memberId,
 		}, pending.Replace); err != nil {
 			return fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)
 		}

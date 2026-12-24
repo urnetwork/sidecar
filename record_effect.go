@@ -96,6 +96,10 @@ type ApprovalSpend struct {
 	// What the approved request binds beside its action, the socket name, local port, weight and ALPNs every decision's
 	// request_sha256 covers (QD-740, QD-772), which the effect applies; nil for none.
 	Detail *SidecarActionDetail
+	// The effect ran before under this use, so what it finds done or half done may be its own.
+	Retry bool
+	// No run of the effect follows: its Lookup's answer is the use's last.
+	Last bool
 }
 
 // The context key of an ApprovalSpend.
@@ -103,7 +107,7 @@ type approvalSpendContextKey struct{}
 
 // ctx carrying spend, a copy.
 func withApprovalSpend(ctx context.Context, spend *ApprovalSpend) context.Context {
-	copied := &ApprovalSpend{ApprovalId: spend.ApprovalId, Action: bytes.Clone(spend.Action), Detail: spend.Detail.clone()}
+	copied := &ApprovalSpend{ApprovalId: spend.ApprovalId, Action: bytes.Clone(spend.Action), Detail: spend.Detail.clone(), Retry: spend.Retry, Last: spend.Last}
 	for _, decision := range spend.Decisions {
 		copied.Decisions = append(copied.Decisions, bytes.Clone(decision))
 	}

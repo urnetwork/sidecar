@@ -5,11 +5,34 @@
 
 package sidecar
 
-// Frees the run's cached state. A Journal call already begun keeps the state it holds (stateToJournal).
+// Frees the run's cached state once its newest append is durable: before that the files do not name its nodes, and a
+// state read from them would take a node twice or miss a parent. A Journal call already begun keeps the state it holds
+// (stateToJournal). The caller holds none of the journal's locks.
 func (self *SessionJournal) release(runId Id) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	delete(self.runs, runId)
+	var waited *sessionJournalAppend
+	for {
+		last := func() *sessionJournalAppend {
+			self.journalLock.Lock()
+			defer self.journalLock.Unlock()
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			run := self.runs[runId]
+			if run == nil {
+				return nil
+			}
+			if run.last == waited {
+				delete(self.runs, runId)
+				return nil
+			}
+			return run.last
+		}()
+		if last == nil {
+			return
+		}
+		// where the sync fails, its caller hears of it, and the files are what is left
+		_ = last.wait()
+		waited = last
+	}
 }
 
 // The state a Journal call appends to, taken with journalLock held: the run's held state, or, where the run was

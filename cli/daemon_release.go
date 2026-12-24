@@ -6,6 +6,7 @@
 //	          opens a network, and the ur that would spawn it says why. The path the newer one ran from is no such
 //	          case: there `ur update --rollback` or the package manager put the older one, as the person chose. Nor is
 //	          `ur daemon --allow-older`, by hand
+//	format    a state in a format this ur does not know is opened by none of these: the ur says so and changes nothing
 //	source    a build from source names no release: it checks nothing and leaves the record as it is
 //
 // Written under the instance's lock, whole.
@@ -29,6 +30,10 @@ const (
 	urDaemonReleaseMaxByteCount = 16 * 1024
 )
 
+// The format of what a daemon keeps in <state>. A release that writes there what the one before it cannot read raises it;
+// a new field of sidecar.json is such a change (state_json_test.go holds the list).
+const urDaemonStateFormat = 1
+
 // A release as ur.io and the archives name it: a binary carries a + before its code, and they a -.
 func urReleaseName(version string) string {
 	return strings.Replace(version, "+", "-", 1)
@@ -51,6 +56,8 @@ type urDaemonRelease struct {
 	Unit bool `json:"unit,omitempty"`
 	// It restarts when it is asked to (daemon_update.go). One run by hand does not.
 	Restarts bool `json:"restarts,omitempty"`
+	// Its urDaemonStateFormat, zero for none.
+	Format int `json:"format,omitempty"`
 }
 
 // The record in stateDirectory, nil for none, and for one a crash left broken, which would otherwise keep every ur from
@@ -95,7 +102,7 @@ func writeUrDaemonRelease(stateDirectory string, release *urDaemonRelease) error
 	return os.Rename(temporary.Name(), filepath.Join(stateDirectory, urDaemonReleaseName))
 }
 
-// A newer release last ran the instance, from another path.
+// A newer release last ran the instance, from another path or in a format this one does not know.
 type urNewerStateError struct {
 	instance string
 	// the newer release and its path
@@ -105,16 +112,25 @@ type urNewerStateError struct {
 }
 
 func (self *urNewerStateError) Error() string {
+	if !self.release.readable() {
+		return fmt.Sprintf("ur %s last ran the daemon of instance %s, and this ur, %s, cannot read what it wrote: nothing was changed; install ur %s or a newer one again",
+			self.release.Version, self.instance, self.version, self.release.Version)
+	}
 	return fmt.Sprintf("ur %s at %s last ran the daemon of instance %s, and this ur is the older %s: update it, or run that one",
 		self.release.Version, self.release.Path, self.instance, self.version)
 }
 
 // Whether version, started by path, may run the instance whose state release last ran: a *urNewerStateError where not.
 func (self *urDaemonRelease) allows(instance string, version string, path string) error {
-	if self == nil || !urReleaseOlder(version, self.Version) || self.Path == path {
+	if self.readable() && (self == nil || !urReleaseOlder(version, self.Version) || self.Path == path) {
 		return nil
 	}
 	return &urNewerStateError{instance: instance, release: self, version: version}
+}
+
+// Whether this ur knows the format of the state the release wrote.
+func (self *urDaemonRelease) readable() bool {
+	return self == nil || self.Format <= urDaemonStateFormat
 }
 
 // The path this process's ur is started by, for the record.
@@ -147,7 +163,7 @@ func (self *urCli) checkDaemonRelease() error {
 }
 
 // The daemon's own check once it holds the instance's lock, and its record: allowOlder is the person's word for an
-// older release.
+// older release, which reads no newer format for it.
 func takeUrDaemonRelease(stateDirectory string, instance string, version string, unit bool, autoSpawned bool, allowOlder bool) error {
 	if version == "" {
 		return nil
@@ -156,16 +172,16 @@ func takeUrDaemonRelease(stateDirectory string, instance string, version string,
 	if err != nil {
 		return err
 	}
-	if !allowOlder {
-		last, err := readUrDaemonRelease(stateDirectory)
-		if err != nil {
-			return err
-		}
-		if err := last.allows(instance, version, path); err != nil {
-			return err
-		}
+	last, err := readUrDaemonRelease(stateDirectory)
+	if err != nil && !allowOlder {
+		return err
 	}
-	return writeUrDaemonRelease(stateDirectory, &urDaemonRelease{Version: version, Path: path, Unit: unit, Restarts: unit || autoSpawned})
+	if err := last.allows(instance, version, path); err != nil && !(allowOlder && last.readable()) {
+		return err
+	}
+	return writeUrDaemonRelease(stateDirectory, &urDaemonRelease{
+		Version: version, Path: path, Unit: unit, Restarts: unit || autoSpawned, Format: urDaemonStateFormat,
+	})
 }
 
 // Whether executable is the ur the URnetwork app came with, whose package or bundle alone updates it.

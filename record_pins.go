@@ -6,10 +6,10 @@
 //
 // A writer's chain runs seq from 1, prev_sha256 32 zero bytes at seq 1 and the leaf before after it. A leaf already
 // held is a copy, shown once with every copy's place kept. A seq held with another leaf, or an entry whose prev is not
-// the held leaf at seq - 1, is a fork: both are kept, the later shown forked, and chain_fork raised. A seq past the
-// contiguous head + 1 is a gap: kept, and chain_gap raised at once for a writer with no deposit right on the log, whose
-// stream lands in seq order, and past ChainGapTimeout for one that deposits, since one ingester's push can land before
-// another's. After a sync, a head below its pin, or a pinned seq holding another leaf, alarms; a stream's version
+// the held leaf at seq - 1, is a fork, whichever of the two arrives first: both are kept, the later shown forked, and
+// chain_fork raised. A seq past the contiguous head + 1 is a gap: kept, and chain_gap raised at once for a writer with
+// no deposit right on the log, whose stream lands in seq order, and past ChainGapTimeout for one that deposits, since
+// one ingester's push can land before another's. After a sync, a head below its pin, or a pinned seq holding another leaf, alarms; a stream's version
 // below its pin is a stream wound back, chain_fork. Expiry by BASE (section 5.5's expired row) is not told from a gap
 // here: BASE is not yet on RecordStreams, so a chain cut by expiry alarms too.
 //
@@ -35,8 +35,18 @@ type recordReadChain struct {
 	seqLeafs map[uint64][sha256.Size]byte
 	// leaves of entries shown forked, whose successors are forked too
 	forkedLeafs map[[sha256.Size]byte]bool
+	// the prev of each held entry whose seq - 1 is not held yet, by that seq: the leaf which must arrive there
+	awaitedLeafs map[uint64][sha256.Size]byte
+	// the prev of each forked entry whose seq - 1 was not held, by that seq
+	forkedPrevLeafs map[uint64][sha256.Size]byte
+	// the lowest seq the writer signed two entries for, each read or named by the prev of one read, 0 for none: the same
+	// whatever order they are read in, though which of the two is held depends on it
+	forkedSeq uint64
 	// the highest seq every seq below which, from 1, is held unforked
 	head uint64
+	// the highest seq held, and how many were held when it was found: seqs are only added
+	highestSeq   uint64
+	highestCount int
 	// when the current gap was first seen, Unix milliseconds, 0 for none
 	gapMillis  int64
 	gapAlarmed bool
@@ -57,13 +67,21 @@ type recordChainVerdict struct {
 // Adds an entry at seq with prev and leaf, which is not a copy of one held.
 func (self *recordReadChain) add(seq uint64, prev [sha256.Size]byte, leaf [sha256.Size]byte) *recordChainVerdict {
 	verdict := &recordChainVerdict{}
+	self.noteSigned(seq, leaf)
+	if 1 < seq {
+		self.noteSigned(seq-1, prev)
+	}
 	if held, ok := self.seqLeafs[seq]; ok && held != leaf {
 		verdict.forked = true
 	}
 	if seq == 1 && prev != ([sha256.Size]byte{}) {
 		verdict.forked = true
+		self.forkedSeq = 1
 	}
 	if below, ok := self.seqLeafs[seq-1]; ok && 1 < seq && below != prev {
+		verdict.forked = true
+	}
+	if awaited, ok := self.awaitedLeafs[seq]; ok && awaited != leaf {
 		verdict.forked = true
 	}
 	if self.forkedLeafs[prev] {
@@ -71,21 +89,59 @@ func (self *recordReadChain) add(seq uint64, prev [sha256.Size]byte, leaf [sha25
 	}
 	if verdict.forked {
 		self.forkedLeafs[leaf] = true
+		if _, ok := self.seqLeafs[seq-1]; !ok && 1 < seq {
+			if self.forkedPrevLeafs == nil {
+				self.forkedPrevLeafs = map[uint64][sha256.Size]byte{}
+			}
+			self.forkedPrevLeafs[seq-1] = prev
+		}
 		return verdict
 	}
+	highestSeq := max(self.highest(), seq)
 	self.seqLeafs[seq] = leaf
+	self.highestSeq, self.highestCount = highestSeq, len(self.seqLeafs)
 	for {
 		if _, ok := self.seqLeafs[self.head+1]; !ok {
 			break
 		}
 		self.head += 1
 	}
+	delete(self.awaitedLeafs, seq)
+	if _, ok := self.seqLeafs[seq-1]; !ok && 1 < seq {
+		if self.awaitedLeafs == nil {
+			self.awaitedLeafs = map[uint64][sha256.Size]byte{}
+		}
+		self.awaitedLeafs[seq-1] = prev
+	}
 	verdict.gap = self.head < self.highest()
 	return verdict
 }
 
+// Notes that the writer signed leaf for seq, as an entry read there or as the prev of one above it. Only a seq below the
+// lowest fork can still move it.
+func (self *recordReadChain) noteSigned(seq uint64, leaf [sha256.Size]byte) {
+	if self.forksUpTo(seq) {
+		return
+	}
+	for _, leafs := range []map[uint64][sha256.Size]byte{self.seqLeafs, self.awaitedLeafs, self.forkedPrevLeafs} {
+		if known, ok := leafs[seq]; ok && known != leaf {
+			self.forkedSeq = seq
+			return
+		}
+	}
+}
+
+// Whether the writer signed two entries for seq or for one below it. An entry shown forked is not in seqLeafs, so
+// whoever lets a write rest on the chain asks this, and never works it out from the leaves held.
+func (self *recordReadChain) forksUpTo(seq uint64) bool {
+	return self.forkedSeq != 0 && self.forkedSeq <= seq
+}
+
 // The highest seq held.
 func (self *recordReadChain) highest() uint64 {
+	if self.highestCount == len(self.seqLeafs) {
+		return self.highestSeq
+	}
 	var highest uint64
 	for seq := range self.seqLeafs {
 		highest = max(highest, seq)

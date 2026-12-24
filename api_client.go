@@ -82,6 +82,9 @@ const (
 	SidecarApiCodeGenerationConflict = "generation_conflict"
 	// POST /sidecar/bind's 409 for a client already bound with other bytes: a client binds once.
 	SidecarApiCodeClientBound = "client_bound"
+	// POST /sidecar/bind's 403 for the next generation on a client of another member than the one bound now
+	// (identity_member.go), as ErrSidecarOtherMember.
+	SidecarApiCodeOtherMember = "other_member"
 	// POST /oauth/token's 400 for a DPoP proof that did not verify (§7.4), whichever check failed.
 	sidecarApiCodeInvalidDpopProof = "invalid_dpop_proof"
 )

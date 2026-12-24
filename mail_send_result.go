@@ -83,7 +83,10 @@ func (self *MailClient) checkSend(ctx context.Context, args *MailSendArgs) (*Smt
 	now := self.clock.Now()
 	sendId := newMailOutboxSendId()
 	// the message built in a blob of the check's budget and read at offsets, as a send's is (owner decision 815)
-	content, err := (&mailSendContent{draft: mailSendCopyArgs(args)}).message(self, plan, MailOutboxMessageId(sendId, plan.fromDomain), now, self.newBlobBudget())
+	// without its files, which the check counts by their sizes: a pause in the typing reads none of them again
+	draft := mailSendCopyArgs(args)
+	draft.Files = nil
+	content, err := (&mailSendContent{draft: draft}).message(self, plan, MailOutboxMessageId(sendId, plan.fromDomain), now, self.newBlobBudget())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
 	}
@@ -99,6 +102,8 @@ func (self *MailClient) checkSend(ctx context.Context, args *MailSendArgs) (*Smt
 		Recipients: outside,
 		Source:     sendable,
 		CreateTime: now,
+
+		checkByteCount: mailSendFilesByteCount(args.Files),
 	}
 	if plan.binding.Sender != nil {
 		return plan.binding.Sender.Check(ctx, message)

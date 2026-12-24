@@ -116,13 +116,19 @@ type mailRemoteTestPair struct {
 
 func newMailRemoteTestPair(t *testing.T) *mailRemoteTestPair {
 	t.Helper()
+	return newMailRemoteTestPairOf(t, testMailIngestMessage("Welcome", "Your code is 482913."))
+}
+
+// The pair, message the one R ingested.
+func newMailRemoteTestPairOf(t *testing.T, message []byte) *mailRemoteTestPair {
+	t.Helper()
 	ctx := context.Background()
 	pair := &mailRemoteTestPair{t: t, receiver: newMailClientTestWorld(t), paired: newMailClientTestWorld(t), link: &mailRemoteTestLink{online: true, paired: true}}
 	pair.mailboxId = pair.receiver.enable()
 	if _, err := pair.receiver.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "bo"}); err != nil {
 		t.Fatal(err)
 	}
-	pair.receiver.ingest.depositMessage(testMailIngestMessage("Welcome", "Your code is 482913."))
+	pair.receiver.ingest.depositMessage(message)
 	pair.receiver.ingestAll(pair.mailboxId)
 	page, err := pair.receiver.client.List(ctx, &MailListArgs{})
 	if err != nil || len(page.Entries) != 1 {

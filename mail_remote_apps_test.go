@@ -319,6 +319,10 @@ func TestMailRemoteAppsVaultCodesGroupsAndPeople(t *testing.T) {
 	if !sources[MailOneTimeCodeMail] || !sources[MailOneTimeCodeTotp] {
 		t.Fatalf("E's codes %+v", codes)
 	}
+	mailed, err := device.MailedOneTimeCodes(ctx, time.UnixMilli(0))
+	if err != nil || len(mailed) != 1 || mailed[0].Code != "482913" || mailed[0].Source != MailOneTimeCodeMail {
+		t.Fatalf("E's mailed codes %+v, %v", mailed, err)
+	}
 
 	if err := device.DeleteVaultEntry(ctx, entryId); err != nil {
 		t.Fatal(err)

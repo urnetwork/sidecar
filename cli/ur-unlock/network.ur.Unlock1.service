@@ -1,0 +1,6 @@
+# Starts ur-unlock when ur asks for it. Installed to /usr/share/dbus-1/system-services/network.ur.Unlock1.service.
+[D-BUS Service]
+Name=network.ur.Unlock1
+Exec=/usr/lib/urnetwork/ur-unlock
+User=root
+SystemdService=ur-unlock.service

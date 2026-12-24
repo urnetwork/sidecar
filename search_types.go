@@ -65,6 +65,8 @@ const (
 	SearchExcludedReceipt = "receipt"
 	// The index is in a newer format or normalizer than this build reads: status update.
 	SearchExcludedUpdate = "update"
+	// An admin's index settings were not reached yet under other writers' versions, so the index counts as off.
+	SearchExcludedSettingsUnread = "settings_unread"
 )
 
 // One repo or ref a search left out, and why.

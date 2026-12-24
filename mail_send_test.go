@@ -309,6 +309,12 @@ func TestMailSendRefusesAFromItMayNotSendAs(t *testing.T) {
 		{From: testMailSendFrom, Text: "no recipient"},
 		{From: testMailSendFrom, To: []string{"a@acme.root.example\r\nBcc: b@outside.example"}},
 		{From: testMailSendFrom, To: []string{testMailIngestRecipient}, Subject: "two\r\nlines"},
+		// an id that would write another header, a thread before nothing, and a longer one than is named
+		{From: testMailSendFrom, To: []string{testMailIngestRecipient}, InReplyTo: "a@x.example>\r\nBcc: b@outside.example"},
+		{From: testMailSendFrom, To: []string{testMailIngestRecipient}, InReplyTo: "a@x.example", References: []string{"b@x.example\r\n"}},
+		{From: testMailSendFrom, To: []string{testMailIngestRecipient}, References: []string{"a@x.example"}},
+		{From: testMailSendFrom, To: []string{testMailIngestRecipient}, InReplyTo: "a@x.example",
+			References: slices.Repeat([]string{"b@x.example"}, DefaultMailSendSettings().ReferenceMaxCount+1)},
 	} {
 		if _, err := world.client.Send(ctx, args); !errors.Is(err, ErrMailSendInvalid) {
 			t.Errorf("a send out of shape %+v: %v", args, err)

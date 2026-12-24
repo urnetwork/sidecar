@@ -85,6 +85,11 @@ func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructi
 // Both standing instruction sources use the same verified owner, ACL,
 // active sidecar and member vault before and after the EVS read.
 func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
+	return self.readHarnessMemberFileBelow(ctx, store, place, path, 0)
+}
+
+// The same for the file as it stood below a version: see MemberHarnessConfig.readFileBelow.
+func (self *Sidecar) readHarnessMemberFileBelow(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, below uint64) (*MemberHarnessConfigRead, error) {
 	binding, err := self.harnessInstructionsReadBinding(ctx)
 	if err != nil {
 		return nil, err
@@ -103,7 +108,7 @@ func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHar
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
-	config, readErr := store.readFileAt(binding.ctx, place, path)
+	config, readErr := store.readFileBelow(binding.ctx, place, path, below)
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}

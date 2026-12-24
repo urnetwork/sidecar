@@ -54,6 +54,10 @@ type DaemonSettings struct {
 	// Drains host-owned work that needs the instance lock. Called after closing the daemon's sessions and
 	// before releasing the lock.
 	BeforeUnlock func()
+	// The caller gives the lock back with ReleaseLock once Run has returned and it has closed what else it opened under
+	// it, its Sidecars among them: another daemon that took the lock before would write the same state. False gives it
+	// back as Run returns.
+	HoldLock bool
 	// The version a hello must name. Empty is a development build's, and matches only another's.
 	Version string
 	// --listen: the addresses the local services bind, each an IP literal (DaemonLocalListen). Empty: every interface,
@@ -74,6 +78,8 @@ type DaemonSettings struct {
 	// The member's claims setting from the harness config in the author's vault (daemon_claims.go). Nil reads none, so
 	// the team's default and `.ur` decide, as plan-MCP-harness-config-schema #3's interim reads no vault config.
 	Claims SidecarClaimsConfig
+	// The processes that call the daemon. Nil: the system's.
+	Processes ProcessTable
 	// Nil is real time.
 	Clock Clock
 	// Nil is no logging. Never stdout.
@@ -117,6 +123,8 @@ type Daemon struct {
 	localListeners map[*DaemonLocalListener]bool
 	// the Sidecar of each network hosted (daemon_networks.go)
 	networkIdSidecars map[Id]*Sidecar
+	// what ends each hosted network's question whether the daemon is at work
+	removeBusyChecks map[Id]func()
 	// An explicitly provisioned native network may have a keeper.
 	enclaveKeepers map[Id]daemonEnclaveRegistration
 	// the sockets and shares the daemon holds (daemon_socket.go), made on first use
@@ -132,6 +140,11 @@ type Daemon struct {
 	presenceProvider PresenceProvider
 	// the acts a remote-mode app's calls hold between them (daemon_approvals.go), made on first use
 	presenceActs *daemonPresenceActs
+	// the computer's own unlock, which the daemon asks for before a login's secret leaves it (person_unlock.go); nil
+	// for none
+	personUnlock PersonUnlock
+	// its prompts, one at a time for every method that asks; made on first use
+	unlockDesk *personUnlockDesk
 }
 
 // Takes the instance's lock and listens on its socket or pipe. ErrDaemonRunning when another daemon holds the lock.
@@ -256,7 +269,7 @@ func (self *Daemon) Addr() net.Addr {
 }
 
 // Serves until ctx ends, Close, or an auto-spawned daemon's idle exit, then closes sessions, drains host-owned work
-// and releases the lock. Returns nil for an idle exit or a close.
+// and releases the lock, which HoldLock leaves to ReleaseLock. Returns nil for an idle exit or a close.
 func (self *Daemon) Run() error {
 	defer self.shutdown()
 	go self.idle()
@@ -286,7 +299,12 @@ func (self *Daemon) Close() {
 	self.listener.Close()
 }
 
-// Closes the listener and every session, drains host-owned work, and releases the lock.
+// Gives the instance's lock back, for a caller whose settings hold it past Run. Safe to call again.
+func (self *Daemon) ReleaseLock() {
+	self.lock.Close()
+}
+
+// Closes the listener and every session, drains host-owned work, and releases the lock unless its caller holds it.
 func (self *Daemon) shutdown() {
 	self.cancel()
 	self.listener.Close()
@@ -316,7 +334,9 @@ func (self *Daemon) shutdown() {
 	if self.settings.BeforeUnlock != nil {
 		self.settings.BeforeUnlock()
 	}
-	self.lock.Close()
+	if !self.settings.HoldLock {
+		self.ReleaseLock()
+	}
 }
 
 // Notes a session, false once shut down.
@@ -346,6 +366,18 @@ func (self *Daemon) closeSession(conn net.Conn) {
 		self.lastActivity = self.clock.Now()
 	}()
 	self.touchActivity()
+}
+
+// Before what somebody asked for: holds off auto-lock, and opens a keychain that auto-lock closed for a session that may
+// (§5.9). One that stays shut is the request's to answer.
+func (self *Daemon) useKeychains(hello *DaemonHello) {
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Local.RequestTimeout)
+	defer cancel()
+	for _, network := range self.Sidecars() {
+		if !network.Sidecar.touchOpen() && self.mayOpenKeychains(hello) {
+			network.Sidecar.Use(ctx)
+		}
+	}
 }
 
 // Notes a request, which holds off the idle exit.
@@ -434,6 +466,8 @@ func (self *Daemon) serve(conn net.Conn) {
 		self.log.Warningf("[daemon]refused a session: %s", err)
 		return
 	}
+	// before the caller's first line is waited for, which it may send long after the process that connected has ended
+	peer := daemonPeerProcess(conn)
 	reader := bufio.NewReaderSize(conn, self.settings.Local.SessionBufferByteCount)
 	line, err := readDaemonLine(reader, self.settings.Local.HelloByteCount)
 	if err != nil {
@@ -441,7 +475,7 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	hello, code, err := parseDaemonHello(line, self.settings.Version, self.settings.Local.HelloByteCount)
 	if err == nil {
-		hello.PeerPid = int64(daemonPeerPid(conn))
+		hello.setPeer(peer)
 	}
 	answer := &daemonHelloAnswer{UrLocal: daemonLocalProtocol, Version: self.settings.Version, Error: code}
 	var handler DaemonModeHandler
@@ -468,6 +502,7 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	self.noteRequest()
 	if handler != nil {
+		self.useKeychains(hello)
 		stream := &daemonSessionStream{reader: reader, conn: conn}
 		if err := handler(self.ctx, hello, stream); err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[daemon]a %s session ended: %s", hello.Mode, err)
@@ -560,6 +595,15 @@ func (self *Daemon) serveRpc(reader *bufio.Reader, conn net.Conn, session *daemo
 			answering = 0
 		}()
 		if response == nil {
+			continue
+		}
+		if response.unlocked != nil {
+			// past the writer and the encoder, whose buffers are kept for later replies
+			_, err := conn.Write(response.unlocked)
+			clear(response.unlocked)
+			if err != nil {
+				return
+			}
 			continue
 		}
 		encoded, err := json.Marshal(response)

@@ -86,7 +86,8 @@ func TestMemberReplicaReadsTheEnrolledNetworksEncryptedHeadAfterRestart(t *testi
 			t.Fatal(err)
 		}
 		config, evs := replica.Config(), replica.Evs()
-		if config == nil || evs == nil || !bytes.Equal(config.Pin().GetChain(), tip.GetChain()) {
+		// the member's vault, which the replica makes, moves the network's log on
+		if config == nil || evs == nil || config.Pin().GetVersion() < tip.GetVersion() {
 			t.Fatal("the public clients did not open on the verified pin")
 		}
 		var content bytes.Buffer

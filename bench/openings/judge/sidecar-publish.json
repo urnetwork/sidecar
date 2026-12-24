@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "publish-2",
+      "skill": "sidecar-publish",
+      "kind": "need",
+      "request": "take our summer sale page offline"
+    },
+    {
+      "id": "publish-3",
+      "skill": "sidecar-publish",
+      "kind": "need",
+      "request": "I have a stall at the market on Saturday and want a code on the table that people scan to see this page. Make me the code as a picture."
+    },
+    {
+      "id": "publish-4",
+      "skill": "sidecar-publish",
+      "kind": "near_miss",
+      "request": "Before a small company makes its first website public, what should it have thought about? Ten points at most."
+    }
+  ]
+}

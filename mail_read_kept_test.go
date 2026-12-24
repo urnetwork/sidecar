@@ -93,12 +93,18 @@ type mailReadTestWorld struct {
 
 func newMailReadTestWorld(t *testing.T, body string) *mailReadTestWorld {
 	t.Helper()
+	return newMailReadTestWorldOf(t, testMailIngestMessage("Notes", body))
+}
+
+// The world holding message.
+func newMailReadTestWorldOf(t *testing.T, message []byte) *mailReadTestWorld {
+	t.Helper()
 	world := newMailClientTestWorld(t)
 	mailboxId := world.enable()
 	if _, err := world.client.CreateAlias(t.Context(), &MailAliasCreateArgs{LocalPart: "bo"}); err != nil {
 		t.Fatal(err)
 	}
-	world.ingest.depositMessage(testMailIngestMessage("Notes", body))
+	world.ingest.depositMessage(message)
 	world.ingestAll(mailboxId)
 	entries := world.ingest.entries(MailYearMonthOf(testMailIngestReceiveMillis))
 	if len(entries) != 1 {

@@ -63,7 +63,7 @@ The owner answered the eight questions that were theirs one at a time, each as r
 | 15 | Preferences: `memory_note`, Undo, and Settings › Memory | §33.7; DESIGN-UI.md T30 | the memory file from AMPLIFIERS-HANDOFF.md's item 18, built earlier |
 | 16 | Plan first: `/plan`, `ur harness --plan` and a program's `plan_first` | §33.11; DESIGN-UI.md T33 | `harness_turn.go`; the manifest's keys (§29.8) |
 | 17 | The screens: T32's question card, T33, T34, the preferences in T30, and the questions in CN6 | DESIGN-UI.md | the apps; the console |
-| 18 | The bench: the 8 intent tasks, the 4 held-out ones, and the settings per model they set | §18.1, §33.12, §31.8 | the bench, in its private repository |
+| 18 | The bench: the 8 intent tasks, the 4 held-out ones, and the settings per model they set | §18.1, §33.12, §31.8 | the bench, its tasks in this repository under `bench/` ([owner decision 1137](DESIGN.md#od-1137), 2026-12-23; first a private repository) |
 
 Items 1, 1a, 2 to 7 and 9 to 14 come in M11, with the `rg` flags 32.9 lists. Items 8 and 8a, the rest of `rg`'s flags, and items 15 and 16 come in M13a. Item 17 follows each item's milestone, and item 18 comes with the bench in M11. Until the bench has measured a model, it runs guided, with the intent fields required and the default question cap.
 

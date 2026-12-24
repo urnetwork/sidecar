@@ -987,8 +987,8 @@ func (self *bridgeCompiler) egressSpec() *BridgeLedgerEgress {
 	return nil
 }
 
-// The compute block's exits (DESIGN-COMPUTE §16.4, §22.4's Path row; QD-1478): each exit selector of fetch, connect
-// and calendar under exits, a tool the block turns off left out, each selector once and by its text, resolved as
+// The compute block's exits (DESIGN-COMPUTE §16.4, §22.4's Path row; QD-1478): each exit selector of fetch, connect,
+// calendar and git under exits, a tool the block turns off left out, each selector once and by its text, resolved as
 // egress resolves a spec's exits, tag: to every sidecar carrying the tag the policy's tags file names and sidecar: to
 // its own, and each standing sidecar of those other than S, with no hard deny at t, as the reach pass leaves a
 // suspended one out, that advertises an exit route in force and not draining a link, its rule that route's
@@ -1004,7 +1004,7 @@ func (self *bridgeCompiler) computeExits() []*bridge.BridgeRuleComputeExit {
 	if block == nil {
 		block = &AclComputeBlock{}
 	}
-	routes := []*AclComputeRoute{block.Fetch, block.Calendar}
+	routes := []*AclComputeRoute{block.Fetch, block.Calendar, block.Git}
 	if block.Connect != nil {
 		routes = append(routes, &block.Connect.AclComputeRoute)
 	}

@@ -207,7 +207,7 @@ func urProgramShareSheetText(sheet *sidecar.ProgramShareReview) string {
 	if description == "" {
 		description = "none"
 	}
-	fmt.Fprintf(&text, "Description, open to anyone with the link: %s\n", description)
+	fmt.Fprintf(&text, "Description: %s\n", description)
 	fmt.Fprintf(&text, "Agents (%d):\n", len(sheet.Agents))
 	for _, agent := range sheet.Agents {
 		fmt.Fprintf(&text, "  %s  %s\n", sidecar.HarnessSanitizeLine(agent.Name), sidecar.HarnessSanitizeLine(agent.Model))
@@ -235,8 +235,9 @@ func urProgramShareSheetText(sheet *sidecar.ProgramShareReview) string {
 		}
 		fmt.Fprintf(&text, "Removed: %d matches, each replaced by [removed] (%s)\n", sheet.RemovedCount, strings.Join(rules, ", "))
 	}
+	text.WriteString("Anyone with the link sees the name, the description, the number of agents, when it was shared and your network's name\n")
 	if sheet.Audience == "team" {
-		text.WriteString("Who sees the graph and the file: your team's members, signed in\n")
+		text.WriteString("Who sees the graph and the file: your network's members, signed in\n")
 	} else {
 		text.WriteString("Who sees the graph and the file: anyone signed in with a URnetwork account\n")
 	}

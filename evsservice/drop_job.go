@@ -3,6 +3,7 @@
 // its fences in order:
 //
 //	pending            -> cancelled            a cancel commits (step 8, DropSink), or the start's read finds one (F1)
+//	pending            -> gone                 a late append of a drop that ran, found at the start (drop_late.go)
 //	pending            -> refused {locked}     at the start CAS, a lock standing (§8.8)
 //	pending            -> executing/resolve    the start CAS (F1), once not_before_ms + DropStartDelay has passed
 //	executing/resolve  -> refused {mismatch}   a link or a list off the ref's history (resolve, EVSB-M10-04); pages
@@ -94,6 +95,8 @@ const (
 	DropWaitParts      = "unbuilt"
 	DropWaitAuth       = "auth"
 	DropWaitUnanswered = "unanswered"
+	// a late append's drop, with nothing to show whether it ran (drop_late.go)
+	DropWaitUnproven = "unproven"
 )
 
 var (
@@ -595,7 +598,7 @@ func (self *DropJob) Run(ctx context.Context, clusterId string, repoId sidecar.I
 		return result, nil
 	case job == nil && len(dueHeldJobs(read.State, now)) == 0 && !self.anyStartable(read.State, now):
 		// the slot free and nothing to run in it yet
-		result.Next = self.nextStart(read.State)
+		result.Next = self.nextStart(read.State, nil)
 		if !result.Next.IsZero() {
 			result.Waiting = DropWaitStart
 		}
@@ -631,7 +634,7 @@ func (self *DropJob) Run(ctx context.Context, clusterId string, repoId sidecar.I
 	defer self.releaseClusterLease(segmentCluster)
 	run := &dropJobRun{
 		job: self, ctx: ctx, cluster: cluster, segmentCluster: segmentCluster, repoId: repoId, repoObject: repoObject, result: result,
-		last: read.State,
+		last: read.State, unproven: map[sidecar.Id]bool{},
 	}
 	if job == nil {
 		err = run.next(read.State)
@@ -702,11 +705,11 @@ func (self *DropJob) anyStartable(state *DropTableState, now time.Time) bool {
 	return false
 }
 
-// The earliest start of a pending drop, zero when none waits.
-func (self *DropJob) nextStart(state *DropTableState) time.Time {
+// The earliest start of a pending drop that is not in unproven, zero when none waits.
+func (self *DropJob) nextStart(state *DropTableState, unproven map[sidecar.Id]bool) time.Time {
 	var next time.Time
 	for _, entry := range state.Drops {
-		if entry.State != DropStatePending {
+		if entry.State != DropStatePending || unproven[entry.DropId] {
 			continue
 		}
 		start := time.UnixMilli(entry.NotBeforeMs).Add(self.settings.StartDelay)
@@ -813,6 +816,8 @@ type dropJobRun struct {
 	files          *DropFiles
 	// the table as the run's last read or write left it
 	last *DropTableState
+	// the late entries this run left pending, nothing showing whether they ran
+	unproven map[sidecar.Id]bool
 }
 
 // One table write of the run's, as the job's update makes it, keeping what it left.
@@ -987,8 +992,9 @@ func (self *dropJobRun) start(state *DropTableState) error {
 			startable = append(startable, entry)
 		}
 	}
-	if len(startable) == 0 {
-		return nil
+	startable, err := self.proveLate(startable)
+	if err != nil || len(startable) == 0 {
+		return err
 	}
 	horizon, err := self.job.horizon.OrphanHorizon(self.ctx, self.cluster)
 	if err != nil {
@@ -1217,13 +1223,17 @@ func (self *dropJobRun) loop(table *DropTableState) error {
 
 // Once the run is over with the slot free, the repo asks to run again no later than a held job's retry_ms and the
 // next pending drop's start, now for one already past: a drop made during a hold starts when its twin's would, and a
-// held job meets its hold's end.
+// held job meets its hold's end. An unproven drop asks again after HorizonRetryInterval.
 func (self *dropJobRun) wake() {
 	if self.last == nil || self.last.Job != nil {
 		return
 	}
 	now := self.job.clock.Now()
-	for _, next := range []time.Time{self.job.nextStart(self.last), heldWake(self.last)} {
+	wakes := []time.Time{self.job.nextStart(self.last, self.unproven), heldWake(self.last)}
+	if 0 < len(self.unproven) {
+		wakes = append(wakes, now.Add(self.job.settings.HorizonRetryInterval))
+	}
+	for _, next := range wakes {
 		if next.IsZero() {
 			continue
 		}

@@ -75,7 +75,7 @@ func (self *harnessAgent) copyParentBranch(ctx context.Context, parent *harnessW
 	if state.Remote == "" {
 		return nil
 	}
-	remote, err := ParseGitRemoteUrl(state.Remote)
+	remote, err := gitRemoteWritten(state.Remote)
 	if err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func (self *harnessAgent) copyParentBranch(ctx context.Context, parent *harnessW
 	if _, err := repo.Switch(ctx, branch, true, head.String()); err != nil {
 		return err
 	}
-	self.branches = append(self.branches, harnessChildBranch{directory: dir, name: branch, remote: remote.String()})
+	self.branches = append(self.branches, harnessChildBranch{directory: dir, name: branch, remote: remote})
 	return nil
 }
 

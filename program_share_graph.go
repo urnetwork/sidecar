@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 //go:embed programpage/share.html
@@ -52,16 +54,27 @@ var programPageAssets = map[string]programPageAsset{
 }
 
 // What /<id> shows (§29.11): the name, the description, the agent count, when it was shared, the sharing network's
-// name, and Sign in with URnetwork.
+// name, who may sign in, and Sign in with URnetwork.
 type programSharePublicView struct {
 	// The share id as the link writes it, for the page's own paths.
 	Id          string
 	Name        string
 	Description string
-	AgentCount  int
+	// 0 for a shared import, whose agents are the source's.
+	AgentCount int
 	// The share's creation day, UTC, as YYYY-MM-DD; "" where the record holds none.
 	SharedAt    string
 	NetworkName string
+	// Only the sharing network's members may sign in here.
+	MembersOnly bool
+	// The skill or program that a shared import names, nil for the person's own.
+	Import *programShareImportView
+}
+
+// What a shared import names: the receiver's app fetches this commit and checks its files before it shows them (§43.5).
+type programShareImportView struct {
+	Source string
+	Commit string
 }
 
 // One agent of the graph: a node with its name, role and model.
@@ -91,7 +104,8 @@ type programShareGraph struct {
 	Edges  []programShareGraphEdge  `json:"edges"`
 }
 
-// What /<id>/graph shows a signed-in visitor: the public part, the graph, the declared steps, Import and Download.
+// What /<id>/graph shows a signed-in visitor: the public part, the graph, the declared steps, Import and Download. A
+// shared import has its source and commit in place of the graph and the steps.
 type programShareGraphView struct {
 	programSharePublicView
 	Graph   programShareGraph
@@ -100,15 +114,20 @@ type programShareGraphView struct {
 	Steps template.HTML
 }
 
-// The public view of share's bound preview.
-func programSharePublicViewOf(share *programShareServed, preview *agentxWorkPreview, networkName string) *programSharePublicView {
-	definition := preview.archive.definition
+// The public view of share's bound preview, under the audience that its host signs in.
+func programSharePublicViewOf(share *programShareServed, audience protocol.AclAudience, preview *agentxWorkPreview, networkName string) *programSharePublicView {
 	view := &programSharePublicView{
 		Id:          share.id,
-		Name:        definition.Name,
 		Description: share.body.GetDescription(),
-		AgentCount:  len(definition.Agents),
 		NetworkName: networkName,
+		MembersOnly: audience != protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS,
+	}
+	if reference := preview.archive.reference; reference != nil {
+		view.Name = reference.Name
+		view.Import = &programShareImportView{Source: reference.Fields.GetSource(), Commit: reference.Fields.GetCommit()}
+	} else {
+		view.Name = preview.archive.definition.Name
+		view.AgentCount = len(preview.archive.definition.Agents)
 	}
 	if created := share.body.GetCreatedMillis(); created > 0 {
 		view.SharedAt = time.UnixMilli(created).UTC().Format(time.DateOnly)
@@ -117,14 +136,17 @@ func programSharePublicViewOf(share *programShareServed, preview *agentxWorkPrev
 }
 
 // The graph view of share's bound preview, its declared steps rendered by the one renderer.
-func programShareGraphViewOf(share *programShareServed, preview *agentxWorkPreview, networkName string, settings *ProgramSettings) (*programShareGraphView, error) {
+func programShareGraphViewOf(share *programShareServed, audience protocol.AclAudience, preview *agentxWorkPreview, networkName string, settings *ProgramSettings) (*programShareGraphView, error) {
+	if preview.archive.reference != nil {
+		return &programShareGraphView{programSharePublicView: *programSharePublicViewOf(share, audience, preview, networkName)}, nil
+	}
 	var steps strings.Builder
 	if err := renderProgramShareDeclaredStepsOf(&steps, preview, settings); err != nil {
 		return nil, err
 	}
 	history := share.body.GetHistory()
 	return &programShareGraphView{
-		programSharePublicView: *programSharePublicViewOf(share, preview, networkName),
+		programSharePublicView: *programSharePublicViewOf(share, audience, preview, networkName),
 		Graph:                  programShareGraphOf(preview.archive, history),
 		History:                history,
 		// the renderer's own template escaped every text it wrote

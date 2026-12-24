@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // Who may approve a new device, on real Sidecars whose authority is a log every reader verifies (owner decisions 110,
 // 112, 126; §5.6's signers row; DESIGN-UI TM3): an Owner's, Admin's or IT admin's device for any member outside the
 // AdminSet with one signature, never making the device its member's reader; an AdminSet member's by a proposal another
@@ -38,14 +40,22 @@ func testAdmissionItem(host *Fs98Host, sidecarId sidecar.Id) *sidecar.SidecarApp
 }
 
 // Each role that admits approves another member's device alone. The member is alarmed, and the device reads nothing of
-// the member's own until the member confirms it.
-func TestAdminApprovesAnotherMembersDevice(t *testing.T) {
-	for _, role := range []string{"owner", "admin", "it admin"} {
-		testRoleApprovesAnotherMembersDevice(t, role)
-	}
+// the member's own until the member confirms it. One test a role: a process holds one Net at a time.
+func TestOwnerApprovesAnotherMembersDevice(t *testing.T) {
+	testRoleApprovesAnotherMembersDevice(t, "owner")
 }
 
-// One role of TestAdminApprovesAnotherMembersDevice, in a network of its own.
+// The same for an Admin.
+func TestAdminApprovesAnotherMembersDevice(t *testing.T) {
+	testRoleApprovesAnotherMembersDevice(t, "admin")
+}
+
+// The same for an IT admin.
+func TestItAdminApprovesAnotherMembersDevice(t *testing.T) {
+	testRoleApprovesAnotherMembersDevice(t, "it admin")
+}
+
+// One role's approval, in a network of its own.
 func testRoleApprovesAnotherMembersDevice(t *testing.T, role string) {
 	t.Helper()
 	world := newTestApprovalsWorld(t)

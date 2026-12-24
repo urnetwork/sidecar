@@ -197,6 +197,8 @@ type evsTestWorld struct {
 	headOnlyExact  bool
 	logPageCount   int
 	reads          int
+	// by an entry version's bytes: one a drop took, which every record serves as zeros of the same length (elides)
+	elidedEntries map[string]bool
 	// a git-mode world's ref mode, its tree as git would hash it, and the next push's sealed metadata
 	mode         protocol.EvsRefMode
 	gitState     map[string]EvsGitOid
@@ -1219,8 +1221,8 @@ func (self *evsTestClient) eventsOf(kind SidecarEventKind) []SidecarEvent {
 	return events
 }
 
-// The push record the world serves for a push: its statement and payload as items, or for a part of a push in parts
-// that part's record, its statement and the part as items.
+// The push record the world serves for a push: its statement and payload as items, or of a push in parts its seal
+// record, the statement and an item per part, and for a part that part's record, its statement and the part as items.
 func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part uint32) ([]byte, bool) {
 	if version == 0 || uint64(len(self.commits)) < version {
 		return nil, false
@@ -1235,6 +1237,21 @@ func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part
 		SignerSidecarId: Id(commit.parsed.Push.GetSignerSidecarId()), TimeMs: commit.parsed.Push.GetTimeMs(),
 		Body: evsJoinItems([][]byte{commit.statement, commit.built.Payload}),
 	}
+	if part == 0 && 0 < len(commit.built.Parts) {
+		places := []*EvsSealPart{}
+		for i, partBytes := range commit.built.Parts {
+			checked, err := EvsCheckPart(commit.parsed, partBytes)
+			if err != nil {
+				return nil, false
+			}
+			places = append(places, &EvsSealPart{
+				Place: &protocol.EvsPlace{Minute: uint32(i + 1)}, ChangesRoot: checked.Root,
+				FirstTokenPath: checked.FirstTokenPath(), Changeless: !checked.HoldsChanges(),
+			})
+		}
+		record.Type = protocol.EvsBatchRecordType_EVS_BATCH_SEAL
+		record.Body = EvsSealRecordBody(commit.statement, places)
+	}
 	if part != 0 {
 		if len(commit.built.Parts) < int(part) {
 			return nil, false
@@ -1242,7 +1259,37 @@ func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part
 		record.Type = protocol.EvsBatchRecordType_EVS_BATCH_PART
 		record.Body = EvsPartRecordBody(commit.statement, commit.built.Parts[part-1], nil, version)
 	}
+	for entry := range self.elidedEntries {
+		if at := bytes.Index(record.Body, []byte(entry)); 0 <= at {
+			clear(record.Body[at : at+len(entry)])
+		}
+	}
 	return record.encode(), true
+}
+
+// Has evs withhold the entry versions of path's versions below through, as it does once a drop that lists them ran, or
+// serve them all again where through is 0.
+func (self *evsTestWorld) elides(t *testing.T, path string, through uint64) {
+	t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.elidedEntries == nil {
+		self.elidedEntries = map[string]bool{}
+	}
+	count := 0
+	for version, held := range self.paths[path].versions {
+		if held.entryBytes == nil {
+			continue
+		}
+		delete(self.elidedEntries, string(held.entryBytes))
+		if version < through {
+			self.elidedEntries[string(held.entryBytes)] = true
+			count += 1
+		}
+	}
+	if (0 < through) != (0 < count) {
+		t.Fatalf("%d entry versions of a path withheld below version %d", count, through)
+	}
 }
 
 // Another ref of the world's repo by its name, made on first use: a world of its own whose pushes are its ref's,

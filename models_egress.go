@@ -177,10 +177,15 @@ func (self *HarnessModelsKey) modelEgressOnLeg(provider string, plan bool, page 
 			choice = ModelEgressDevice
 		}
 	}
-	if page && choice == ModelEgressDevice {
+	return choice.onLeg(page)
+}
+
+// The way out this choice gives on one leg: itself, but auto for device in a page.
+func (self ModelEgress) onLeg(page bool) ModelEgress {
+	if page && self == ModelEgressDevice {
 		return ModelEgressAuto
 	}
-	return choice
+	return self
 }
 
 // Whether the Team's policy allows the choice, independently of the availability of its route.

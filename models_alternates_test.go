@@ -168,9 +168,12 @@ func TestInferAlternateDispatch(t *testing.T) {
 	}
 	testInferErrorOf(t, world.router.Check(ctx, request), InferErrorModelRefused)
 	world.block.network.Floor = ComputeLabelNone
-	key.Egress = map[string]ModelEgress{"engy": ModelEgressDevice}
-	if next() != nil {
-		t.Fatal("changed egress")
+	// An alternate that would leave by another way is refused. In a page device is auto, which is the alternate's way too.
+	for choice, stands := range map[ModelEgress]bool{"exit:studio": false, ModelEgressDevice: modelEgressInPage} {
+		key.Egress = map[string]ModelEgress{"engy": choice}
+		if route := next(); (route != nil) != stands {
+			t.Fatalf("the primary leaving by %s, the alternate stands %t, want %t", choice, route != nil, stands)
+		}
 	}
 	key.Egress = nil
 	var observed inferDispatchedCall

@@ -557,6 +557,8 @@ type DeviceSettings struct {
 	Admin bool
 	// The client's evs settings beside the world's, nil for those.
 	Client *sidecar.EvsSettings
+	// The client's clock, nil for the world's: one that keeps the world's time and tells a test what its device waits for.
+	Clock sidecar.Clock
 	// A device of another member of the network, which the world makes for it, not of the world's own member.
 	OtherMember bool
 	// A tagged sidecar, a cloud agent's or an enclave's, which no member's row names.
@@ -630,6 +632,10 @@ func (self *World) MemberDevice(label string, settings *DeviceSettings, clientId
 	if evsUrl == "" {
 		evsUrl = "https://evs.example"
 	}
+	clock := settings.Clock
+	if clock == nil {
+		clock = self.clock
+	}
 	directory := shortDirectory(t)
 	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
 		NetworkId: self.networkId,
@@ -650,7 +656,7 @@ func (self *World) MemberDevice(label string, settings *DeviceSettings, clientId
 		Gkm:      gkmClient,
 		Store:    sidecartest.NewFakeStore().Root(),
 		Config:   self.View,
-		Clock:    self.clock,
+		Clock:    clock,
 		Log:      sidecar.NewNoopLogger(),
 		Settings: clientSettings,
 	})

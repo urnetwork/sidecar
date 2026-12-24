@@ -144,6 +144,9 @@ func evsTestDropHistory(t *testing.T, writer *evsTestWriter, server *evsTestDrop
 func TestEvsDropHistoryWritesTheKeptHeadAndTheBody(t *testing.T) {
 	writer, server, capture := newEvsTestDropPusher(t)
 	head := evsTestDropHistory(t, writer, server, "notes/plan.md", 3000, 5)
+	server.stateLock.Lock()
+	server.inlineByteCount = 64
+	server.stateLock.Unlock()
 	_, before, err := evsTestReadFormat2(t, writer, "notes/plan.md")
 	if err != nil {
 		t.Fatal(err)
@@ -159,6 +162,9 @@ func TestEvsDropHistoryWritesTheKeptHeadAndTheBody(t *testing.T) {
 	drops := capture.drops(t)
 	if len(result.Pushes) != 1 || len(drops) != 1 {
 		t.Fatalf("%d results, %d DROP pushes", len(result.Pushes), len(drops))
+	}
+	if result.InlineBytes != 64 {
+		t.Errorf("the drop answers %d bytes held inline, want 64", result.InlineBytes)
 	}
 	pushed, checked := result.Pushes[0], drops[0]
 	history := checked.Drop.History

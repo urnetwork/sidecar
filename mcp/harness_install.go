@@ -507,6 +507,8 @@ type HarnessInstallPlan struct {
 	skillRecord *harnessSkillRecordPlan
 	// What a first --default replaces, written before any file; nil where none is new (harness_install_gateway.go).
 	replaced *harnessGatewayReplaced
+	// While Write writes: what puts it back if it stops (harness_install_record.go).
+	record *harnessInstallRecord
 }
 
 // The gateway's settings the plan writes, nil for none: the ones asked, or those an earlier install sealed, carried.
@@ -760,10 +762,17 @@ func planHarnessProjectFile(args *HarnessInstallArgs, read func(string, *sidecar
 	return &HarnessFilePlan{Path: path, After: []byte(content), Mode: harnessFileMode(args.ProjectDirectory)}, nil
 }
 
-// Whether the plan changes anything: a file, the seal, or the telemetry pair it names.
+// Whether the plan changes anything: a file, the seal, or the telemetry pair it names. An install that stopped before its
+// end always has something left to write.
 func (self *HarnessInstallPlan) Changed() (bool, error) {
 	if err := self.checkInstallScope(); err != nil {
 		return false, err
+	}
+	if self.scope == nil {
+		stopped, err := harnessInstallStopped(self.args.StateDirectory, self.args.Harness, self.args.ProjectDirectory, self.args.Ingest)
+		if stopped || err != nil {
+			return stopped, err
+		}
 	}
 	if self.skillRecord != nil && !bytes.Equal(self.skillRecord.before, self.skillRecord.after) {
 		return true, nil
@@ -853,7 +862,7 @@ func (self *HarnessInstallPlan) Diff() string {
 }
 
 // Writes the telemetry pair where it is new, every changed file, each by a temporary file renamed over it, then the
-// seal. A stale Claude overlay always stops the write. A shared configuration the harness rewrote is replanned up to
+// seal. What puts it all back is on disk before the first of them (harness_install_record.go). A stale Claude overlay always stops the write. A shared configuration the harness rewrote is replanned up to
 // Ingest.HarnessInstallRetryCount times. A pair another install sealed since the plan stops the write before any file.
 func (self *HarnessInstallPlan) Write() error {
 	if self.template != nil && self.template.plugin {
@@ -880,12 +889,14 @@ func (self *HarnessInstallPlan) Write() error {
 			return err
 		}
 	}
-	if self.skillRecord != nil {
+	if self.skillRecord != nil || self.scope == nil {
 		lock, err := self.lockSkillInstall()
 		if err != nil {
 			return err
 		}
 		defer lock.Close()
+	}
+	if self.skillRecord != nil {
 		if err := self.checkSkillPreview(); err != nil {
 			return err
 		}
@@ -896,6 +907,13 @@ func (self *HarnessInstallPlan) Write() error {
 		if self.proofPreview != nil {
 			return self.acknowledgeProof()
 		}
+	}
+	return self.recorded(func() error { return self.writeInstall(owned) })
+}
+
+// Write's writes, under its locks and its record.
+func (self *HarnessInstallPlan) writeInstall(owned bool) error {
+	if owned {
 		handled, err := self.writeOwnedInstall()
 		if handled || err != nil {
 			return err
@@ -1065,6 +1083,9 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 		*file = *replanned
 		self.replanned = true
 		current = file
+		if err := self.recordReplanned(file); err != nil {
+			return err
+		}
 	}
 	return errors.New("the harness kept rewriting the file: run ur install again")
 }
@@ -1109,9 +1130,10 @@ func harnessWriteStagedFile(root *os.Root, path string, content []byte, mode os.
 	if err := mkdirAll(directory, directoryMode); err != nil {
 		return err
 	}
+	harnessInstallStep(directory)
 	suffix := make([]byte, harnessInstallSuffixByteCount)
 	rand.Read(suffix)
-	temporaryPath := filepath.Join(directory, "."+filepath.Base(path)+".ur-install-"+hex.EncodeToString(suffix))
+	temporaryPath := filepath.Join(directory, "."+filepath.Base(path)+harnessInstallStageInfix+hex.EncodeToString(suffix))
 	temporary, err := openFile(temporaryPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
@@ -1135,6 +1157,7 @@ func harnessWriteStagedFile(root *os.Root, path string, content []byte, mode os.
 	if err := temporary.Close(); err != nil {
 		return err
 	}
+	harnessInstallStep(path)
 	if publish != nil {
 		// Retain the stage once the intent is durable, including if the last preimage check failed.
 		committed, err = publish(filepath.Base(temporaryPath))
@@ -1154,6 +1177,7 @@ func harnessWriteStagedFile(root *os.Root, path string, content []byte, mode os.
 		if err := root.Link(temporaryPath, path); err != nil {
 			return err
 		}
+		harnessInstallStep(path)
 		if err := remove(temporaryPath); err != nil {
 			return err
 		}
@@ -1161,6 +1185,7 @@ func harnessWriteStagedFile(root *os.Root, path string, content []byte, mode os.
 		return err
 	}
 	committed = true
+	harnessInstallStep(path)
 	// the rename's own durability, where the platform syncs a directory
 	if handle, err := open(directory); err == nil {
 		handle.Sync()
@@ -1179,7 +1204,7 @@ func harnessReplaceFileChecked(root *os.Root, path string, content []byte, mode 
 	directory := filepath.Dir(path)
 	suffix := make([]byte, harnessInstallSuffixByteCount)
 	rand.Read(suffix)
-	temporaryPath := filepath.Join(directory, "."+filepath.Base(path)+".ur-install-"+hex.EncodeToString(suffix))
+	temporaryPath := filepath.Join(directory, "."+filepath.Base(path)+harnessInstallStageInfix+hex.EncodeToString(suffix))
 	temporary, err := root.OpenFile(temporaryPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
@@ -1203,6 +1228,7 @@ func harnessReplaceFileChecked(root *os.Root, path string, content []byte, mode 
 	if err := temporary.Close(); err != nil {
 		return err
 	}
+	harnessInstallStep(path)
 	if beforeRename != nil {
 		if err := beforeRename(); err != nil {
 			return err
@@ -1212,6 +1238,7 @@ func harnessReplaceFileChecked(root *os.Root, path string, content []byte, mode 
 		return err
 	}
 	committed = true
+	harnessInstallStep(path)
 	harnessSyncDirectory(root, directory)
 	return nil
 }

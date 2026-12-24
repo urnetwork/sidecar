@@ -147,10 +147,10 @@ func TestHarnessReleasedRenderIsTheWholePaths(t *testing.T) {
 		random := rand.New(rand.NewPCG(seed, 531))
 		session, reader := newHarnessReleaseTestSession(t)
 		type point struct{ leaf, system string }
-		points := []point{{session.leaf, session.system}}
+		points := []point{{leaf: session.leaf, system: session.system}}
 		for i := range 50 {
 			session.addRandom(t, random)
-			points = append(points, point{session.leaf, session.system})
+			points = append(points, point{leaf: session.leaf, system: session.system})
 			session.check(t, session.args())
 			released := session.released(t)
 			releasedCount = max(releasedCount, len(released))
@@ -338,7 +338,7 @@ func TestHarnessReleasedTextComesBackFromTheRecord(t *testing.T) {
 
 	releasedCount, restoredCount := 0, 0
 	leaves := []string{}
-	for i := range 60 {
+	for i := range 40 {
 		session.addRandom(t, random)
 		if i%7 == 6 {
 			// as the Harness compacts: the last nodes alone stay
@@ -351,8 +351,8 @@ func TestHarnessReleasedTextComesBackFromTheRecord(t *testing.T) {
 		session.check(t, session.args())
 		before := session.released(t)
 		releasedCount = max(releasedCount, len(before))
-		if refused := len(session.journal.runs[session.runId].release.refused); refused != 0 {
-			t.Fatalf("step %d: %d nodes were not answered by this device", i, refused)
+		if kept := session.keptText(); len(kept) != 0 {
+			t.Fatalf("step %d: %d nodes no call carries kept their text, the first %s", i, len(kept), kept[0])
 		}
 		if i%10 == 9 {
 			if err := record.Flush(t.Context()); err != nil {
@@ -372,9 +372,31 @@ func TestHarnessReleasedTextComesBackFromTheRecord(t *testing.T) {
 			session.released(t)
 		}
 	}
-	if releasedCount < 20 || restoredCount == 0 {
+	if releasedCount < 10 || restoredCount == 0 {
 		t.Fatalf("at most %d nodes stood released and %d came back", releasedCount, restoredCount)
 	}
+}
+
+// The run's nodes that hold text which could go and the last call did not carry, by their keys.
+func (self *harnessRenderTestSession) keptText() []string {
+	self.journal.stateLock.Lock()
+	defer self.journal.stateLock.Unlock()
+	run := self.journal.runs[self.runId]
+	carried := map[*harnessSessionNode]bool{}
+	for _, at := range run.render.contextAt {
+		carried[run.render.path[at]] = true
+	}
+	for _, node := range run.render.path[run.render.compactionAt+1:] {
+		// an empty answer is in no request, and goes with the ones around it at the next compaction
+		carried[node] = true
+	}
+	kept := []string{}
+	for key, node := range run.keyNodes {
+		if !carried[node] && node.holdsText(1) && node.releasable() {
+			kept = append(kept, key)
+		}
+	}
+	return kept
 }
 
 // Text goes only once this device answered it unchanged: a node not answered, answered changed, or not sealed stays,

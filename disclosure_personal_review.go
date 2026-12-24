@@ -107,7 +107,7 @@ func personalDisclosureVault(scope *MemberTeamScope, memberId Id) (*MemberHarnes
 	}
 	vaultId, ok := authority.Vault(memberId)
 	if !ok {
-		return nil, nil, ErrHarnessConfigNoVault
+		return nil, nil, recordVaultWaiting(NewRecordAuthView(scope.state), sidecarId, ErrHarnessConfigNoVault)
 	}
 	evs := scope.evs()
 	if evs == nil {

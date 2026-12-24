@@ -61,6 +61,24 @@ func TestMemberTeamScopeRefusesAnAdvancedHead(t *testing.T) {
 	}
 }
 
+// A device names its own member from its admission, and none before it and once it is revoked.
+func TestOwnMemberId(t *testing.T) {
+	core, _, net, _ := newTestMemberTeamScope(t)
+	if memberId, ok := core.OwnMemberId(); !ok || memberId != net.ownerMemberId {
+		t.Fatalf("the enrolled device names %s, %t", memberId, ok)
+	}
+	other := newTestSidecar(t)
+	if memberId, ok := other.OwnMemberId(); ok || memberId != (Id{}) {
+		t.Fatalf("a device that was never admitted names %s", memberId)
+	}
+	tablet := net.device("owner's tablet", net.ownerMemberId)
+	net.admitDevice(net.owner, tablet, 0)
+	net.mustPost(tablet, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	if memberId, ok := core.OwnMemberId(); ok {
+		t.Fatalf("the revoked device names %s", memberId)
+	}
+}
+
 // A locked instance, terminated generation or dead config cannot authorize a cached result.
 func TestMemberTeamScopeRefusesRetiredAuthority(t *testing.T) {
 	for _, test := range []struct {

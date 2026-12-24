@@ -76,8 +76,12 @@ type ComputeApiCaller struct {
 	DelegationAdmitted bool
 	// Consented for its member (DESIGN §8.5's consented(d, M)).
 	Consented bool
-	// The network keeps its log in a local store, Community's (D-CACL-9). Its sidecar token names no member.
+	// The network keeps its log in its own storage, as Community does and Pro without a compute plan (D-CACL-9;
+	// §11.13.1). Its sidecar token names no member. It names no plan: NetworkTier does.
 	Community bool
+	// The network's billing tier as api read it, "free", "pro" or "team" (§20.5), for the routes that name its plan;
+	// empty where it was not read, and then those routes name none and answer unavailable.
+	NetworkTier string
 	// The verified network subscription is shared by a Team.
 	Team bool
 	// The person has no sign-in. Read only for the routes that open Stripe Checkout, which refuse them.

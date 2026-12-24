@@ -28,7 +28,7 @@
 //
 // The views (ComputeSpendView, ComputeChargesView, ComputeStatementView) hold the server's ids and numbers and the
 // device's names beside them, nothing else; every other field of an answer was dropped as it was read
-// (compute_client_api.go). Amounts render to the cent, "< $0.01" below one (ComputeMoneyText), and the 7 days in UTC
+// (compute_client_api.go). Amounts render to the cent, "< $0.01" below one (ComputeMoneyText), and the recent days in UTC
 // with their local bounds beside (ComputeSpendWindowText; Q-BAL-8).
 //
 // Safe for concurrent use: a labeler is not changed once built.

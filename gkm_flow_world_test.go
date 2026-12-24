@@ -42,6 +42,8 @@ type gkmFlowDevice struct {
 	// whether a restart hands the client the log's tip as a joining device's follower does before it stands,
 	// unconfirmed, the world's repo its config repo (QD-817), rather than as a verified state
 	unconfirmed bool
+	// the fork its log stopped at, nil while it follows
+	authFork error
 }
 
 type gkmFlowWorld struct {
@@ -167,6 +169,7 @@ func (self *gkmFlowDevice) restart() {
 			return self.sealAllowed(groupId)
 		},
 		ReportFork: func(fork sidecar.HeadFork) { self.forks = append(self.forks, fork) },
+		AuthFork:   func() error { return self.authFork },
 		HoldsState: func() bool { return !self.stateless },
 		Jitter:     func(max time.Duration) time.Duration { return min(world.jitter, max) },
 		Settings:   world.settings,

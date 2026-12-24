@@ -2,8 +2,9 @@
 // D-EVS-63, D-EVS-65, I-EVS-1, FI-27, FS-89, FS-92, FS-94; DESIGN-DETAILS 10.2.3 and 10.2.9; EVS2-M10-10). A read of an
 // older version V by number answers, beside V as any older version, the drop that lists it:
 //
-//	DropOf(V)  0  drops/<repo>/_ absent (a GET cached TableCacheTtl, DropIndex.Table): none, which is all a repo that
-//	              never had a drop pays
+//	DropOf(V)  0  drops/<repo>/_ absent (a GET cached TableCacheTtl, DropIndex.Table) and no bit-5 entry in the
+//	              head's window: none, which is all a repo that never had a drop pays. A repo's first DROP whose
+//	              append is lost has no table and stands in the window, so it reads as an empty table
 //	           1  the live drops, newest first: each table entry on V's ref pending, executing, held, done or observed
 //	              with version > u(V), and each bit-5 entry of the head's window the table lacks (whose append is made
 //	              again, once a process, when the head came from the cluster), none a cancel in that window names:
@@ -53,7 +54,8 @@ type readDropVerdict struct {
 	pending bool
 }
 
-// What one read keeps of the repo's drops: the table, loaded once an attempt; nil table, a repo with no drop.
+// What one read keeps of the repo's drops: the table, loaded once an attempt; nil table, a repo with no drop, in its
+// table or in the head's window.
 type readDrops struct {
 	loaded bool
 	table  *DropTableState
@@ -66,8 +68,9 @@ type readDrops struct {
 	cancels map[sidecar.Id]bool
 }
 
-// The repo's table, read once an attempt through the index; nil while the repo never had a drop. Nothing at a format-1
-// instance, which knows no drop.
+// The repo's table, read once an attempt through the index; empty while it is absent and the head's window holds a DROP,
+// whose append was lost or has yet to land; nil while the repo never had a drop. Nothing at a format-1 instance, which
+// knows no drop.
 func (self *readAttempt) dropTable() (*DropTableState, error) {
 	if self.drops == nil {
 		self.drops = &readDrops{statementSent: map[uint64]bool{}, bodySent: map[uint64]bool{}}
@@ -78,6 +81,15 @@ func (self *readAttempt) dropTable() (*DropTableState, error) {
 	table, err := self.engine.dropIndex.Table(self.ctx, self.engine.drops, self.cluster, self.repoId, self.engine.clock.Now())
 	if err != nil {
 		return nil, err
+	}
+	if table == nil {
+		window, err := EvsHeadWindow(self.head.Head)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(window, (*sidecar.EvsWindowEntry).Drop) {
+			table = &DropTableState{}
+		}
 	}
 	self.drops.loaded, self.drops.table = true, table
 	return table, nil

@@ -51,5 +51,5 @@ The map in 10.5 now has rows for CO-56, CO-57, UI-27 and UI-28. The screens tabl
 
 ## Related work that isn't yours
 
-- **The harness bench** (DESIGN-COMPUTE.md §18.1) is the implementation developer's. It needs fakes like yours: a CalDAV server, a saved web, and a scripted person who approves or refuses. Share them where you can. Its fixtures, keys and checkers stay in a private repository.
+- **The harness bench** (DESIGN-COMPUTE.md §18.1) is the implementation developer's. It needs fakes like yours: a CalDAV server, a saved web, and a scripted person who approves or refuses. Share them where you can. Its fixtures, keys and checkers are in this repository, under `bench/` ([owner decision 1137](DESIGN.md#od-1137), 2026-12-23; this note first said a private repository).
 - **`TestIntegrationMapCoversTheDesign`** (10.9, decision 8) isn't written yet. When it is, the map already covers CO-56, CO-57, UI-27 and UI-28.

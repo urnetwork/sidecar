@@ -33,6 +33,7 @@ type testUrAclTarget struct {
 	logEntry     []sidecar.AclLogEntry
 	needMembers  []string
 	savedMembers map[string]sidecar.Id
+	leftOut      []*sidecar.ConfigLeftOutRecord
 }
 
 func (self *testUrAclTarget) testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte) (*sidecar.AclPolicyTestReport, error) {
@@ -51,11 +52,11 @@ func (self *testUrAclTarget) planAclPolicy(ctx context.Context, hello *sidecar.D
 	return self.plan, nil
 }
 
-func (self *testUrAclTarget) saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error) {
+func (self *testUrAclTarget) saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, []*sidecar.ConfigLeftOutRecord, error) {
 	self.saved = append(self.saved, string(source))
 	self.digests = append(self.digests, digest)
 	self.savedMembers = maps.Clone(members)
-	return &bridge.AuthPin{Version: 42}, nil
+	return &bridge.AuthPin{Version: 42}, self.leftOut, nil
 }
 
 func (self *testUrAclTarget) aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error) {
@@ -252,6 +253,36 @@ func TestAclLogPrintsTheChangeAudit(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "config version 3  base 17  signer "+signer.String()) {
 		t.Errorf("%q", stdout.String())
+	}
+}
+
+// A save that left another device's record out of the head names the record and the device to the person, beside its
+// result, and the change audit names it under the head that left it out.
+func TestAclPushAndLogNameARecordLeftOut(t *testing.T) {
+	signerId, memberId := sidecar.NewId(), sidecar.NewId()
+	leftOut := []*sidecar.ConfigLeftOutRecord{{Record: sidecar.ConfigHeadServiceSettingsPath, ConfigVersion: 4, SignerId: signerId, MemberId: &memberId}}
+	want := "left out: service_settings in config version 4, signed by " + signerId.String() + " of member " + memberId.String() + ", which may not sign it"
+	const source = `{"grants": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"]}]}`
+	target := &testUrAclTarget{
+		leftOut:  leftOut,
+		plan:     &sidecar.AclSavePlan{Tests: &sidecar.AclPolicyTestReport{}, Preview: &sidecar.AclSavePreview{}, Digest: [32]byte{1}},
+		logEntry: []sidecar.AclLogEntry{{ConfigVersion: 3, N: 17}, {ConfigVersion: 5, N: 42, LeftOut: leftOut}},
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "acl", "push", testUrAclPolicyFile(t, source)}); code != urExitOk || len(target.saved) != 1 {
+		t.Fatalf("exit %d, saved %d: %s", code, len(target.saved), stderr)
+	}
+	if !strings.Contains(stderr.String(), want) {
+		t.Errorf("the save's stderr: %q", stderr)
+	}
+	stdout.Reset()
+	if code := cli.main(context.Background(), []string{"ur", "acl", "log"}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	if _, after, found := strings.Cut(stdout.String(), "config version 5"); !found || !strings.Contains(after, want) || strings.Count(stdout.String(), want) != 1 {
+		t.Errorf("the change audit:\n%s", stdout)
 	}
 }
 

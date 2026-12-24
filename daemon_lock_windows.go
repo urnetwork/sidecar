@@ -8,6 +8,7 @@ package sidecar
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -36,4 +37,22 @@ func acquireDaemonLock(stateDirectory string) (io.Closer, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+// Whether a daemon has the instance's lock now. It makes nothing, and holds the lock for no longer than the look.
+func DaemonLockHeld(stateDirectory string) (bool, error) {
+	file, err := os.Open(filepath.Join(stateDirectory, daemonLockFileName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	overlapped := &windows.Overlapped{}
+	err = windows.LockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, overlapped)
+	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+		return true, nil
+	}
+	return false, err
 }

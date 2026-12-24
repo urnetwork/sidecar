@@ -55,8 +55,8 @@ func (self *MemberReplica) pageMemberStanding() error {
 	if config == nil || !self.running.Admitted() {
 		return ErrSidecarActNoAuthority
 	}
-	if err := sidecarAuthorityHold(self.running.authority()); err != nil {
-		return err
+	if stop := sidecarAuthorityStop(self.running.authority()); stop != nil {
+		return stop
 	}
 	state := config.State()
 	identity := self.activeIdentity()

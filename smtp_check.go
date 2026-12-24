@@ -174,6 +174,7 @@ func (self *SmtpSender) Check(ctx context.Context, message *SmtpOutboundMessage)
 		if err != nil {
 			return nil, err
 		}
+		byteCount += message.checkByteCount
 		bodyByteCount := uint64(0)
 		if headerByteCount < byteCount {
 			bodyByteCount = byteCount - headerByteCount

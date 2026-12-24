@@ -2,7 +2,7 @@
 
 // GIT-M13-05's commit and init tests (DESIGN-COMPUTE §13.5's commit and init rows; owner decision 81): commits carry
 // this sidecar's client as committer and read back in stock git; an amend is refused once the commit is pushed; init
-// of a new repo needs the policy's leave; and commit's own lines read as stock git's.
+// of a new repo is the person's alone; and commit's own lines read as stock git's.
 
 package sidecar_test
 
@@ -159,7 +159,7 @@ func TestAmendRefusedAfterPush(t *testing.T) {
 		t: t, dir: worktree, fileSystem: fileSystem, settings: sidecar.DefaultGitSettings(),
 		committer: &sidecar.GitCommitter{ClientId: bundled.ClientId, Name: "bundled"},
 		connect: func(ctx context.Context, remote *sidecar.GitRemoteUrl) (*sidecar.GitEvsArgs, error) {
-			return &sidecar.GitEvsArgs{Evs: bundled.Client, Taint: func(ctx context.Context) error { return nil }}, nil
+			return &sidecar.GitEvsArgs{Evs: bundled.Client, Directory: worktree, Taint: func(ctx context.Context) error { return nil }}, nil
 		},
 	}
 	porcelain.write("b.txt", "b\n")
@@ -254,14 +254,14 @@ func TestAmendKeepsExtraHeaders(t *testing.T) {
 	}
 }
 
-// init of a new repo is refused with no policy's leave, before anything is written; with it, the repo it made is the
+// init of a new repo is refused where the caller makes none, before anything is written; else the repo it made is the
 // worktree's remote; init of an existing repo takes its remote only through the caller's resolution, which refuses
 // one evs_repos does not list, and with none is refused, before anything is written; anything but ur:// is refused.
-func TestInitNewRepoNeedsPolicy(t *testing.T) {
+func TestInitNewRepoNeedsPerson(t *testing.T) {
 	porcelain := newGitPorcelain(t)
 	refused := porcelain.try("init", "ur://network.example")
-	if refused.ExitCode != 128 || !strings.Contains(refused.Stderr, "policy") {
-		t.Fatalf("init of a new repo with no policy: %d %q", refused.ExitCode, refused.Stderr)
+	if refused.ExitCode != 128 || !strings.Contains(refused.Stderr, "ur repo create") {
+		t.Fatalf("init of a new repo by nobody who may: %d %q", refused.ExitCode, refused.Stderr)
 	}
 	if entries, _ := os.ReadDir(porcelain.dir); len(entries) != 0 {
 		t.Fatalf("a refused init wrote %d entries", len(entries))
@@ -277,7 +277,7 @@ func TestInitNewRepoNeedsPolicy(t *testing.T) {
 		},
 	})
 	if result.ExitCode != 0 || !strings.HasPrefix(result.Stdout, "Initialized empty Git repository in ") {
-		t.Fatalf("init with the policy's leave: %d %q %q", result.ExitCode, result.Stdout, result.Stderr)
+		t.Fatalf("init by the person: %d %q %q", result.ExitCode, result.Stdout, result.Stderr)
 	}
 	repository, err := sidecar.OpenGitRepository(t.Context(), &sidecar.GitOpenArgs{FileSystem: porcelain.fileSystem})
 	if err != nil || repository.Remote() != "ur://network.example/id:"+made.String() {

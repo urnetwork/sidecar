@@ -468,7 +468,8 @@ func TestEvsDropExecutedTakesWhatOnlyListedVersionsName(t *testing.T) {
 	// the kept head re-cites version 5's segment, and a copy on another ref names version 3's and its content
 	held = append(held,
 		&EvsDropHeldVersion{Path: "notes/plan.md", RefId: refId, Epoch: 1, TokenPath: tokens, Version: 6,
-			Entry: &protocol.EvsEntryVersion{Chain: []*protocol.EvsLocator{{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: segment("5")}}}},
+			Entry:         &protocol.EvsEntryVersion{Chain: []*protocol.EvsLocator{{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: segment("5")}}},
+			ContentSha256: sha256.Sum256([]byte{5})},
 		&EvsDropHeldVersion{Path: "copy.md", RefId: evsTestId("another ref"), Epoch: 1, TokenPath: tokens, Version: 2,
 			Entry:         &protocol.EvsEntryVersion{Chain: []*protocol.EvsLocator{{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: segment("3")}}},
 			ContentSha256: sha256.Sum256([]byte{3})},
@@ -493,6 +494,15 @@ func TestEvsDropExecutedTakesWhatOnlyListedVersionsName(t *testing.T) {
 			t.Fatal(err)
 		}
 		return answer
+	}
+	unknown, err := EvsExecutedDropOf(world.writer.world.repoId, refId, statement, world.body, append(slices.Clone(held),
+		&EvsDropHeldVersion{Path: "other.md", RefId: refId, Epoch: 1, TokenPath: world.writer.world.tokens("other.md"), Version: 1, Entry: &protocol.EvsEntryVersion{}}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown1 := sha256.Sum256([]byte{1})
+	if stays, err := unknown.Live(context.Background(), SidecarDropObject{Kind: SidecarDropContent, Id: unknown1[:]}); err != nil || !stays {
+		t.Fatalf("a content a live version of unknown content may hold: live %v, %v", stays, err)
 	}
 	content3 := sha256.Sum256([]byte{3})
 	content1 := sha256.Sum256([]byte{1})

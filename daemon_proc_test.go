@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -81,6 +82,83 @@ func TestProcessAncestorsStopsAtAReusedParent(t *testing.T) {
 	}
 	if ancestors, _ := ProcessAncestors(table, 20, 1); len(ancestors) != 1 {
 		t.Errorf("the bound let %d entries through", len(ancestors))
+	}
+}
+
+// A process table whose reads a test sees, so that a tree can change while it is walked.
+type testChangingProcessTable struct {
+	testProcessTable
+	read func(pid int)
+}
+
+func (self *testChangingProcessTable) Process(pid int) (*ProcessInfo, error) {
+	process, err := self.testProcessTable.Process(pid)
+	self.read(pid)
+	return process, err
+}
+
+// The walk of a rule that holds an agent off answers the whole ancestry or that it cannot tell, never a part of one: at
+// its bound, at a cycle and at a parent that stands and does not read. A parent that exits meanwhile is followed to the
+// next, and Windows, which leaves the exited one's pid, ends there.
+func TestToldProcessAncestorsNeverAnswersAPart(t *testing.T) {
+	table := testProcessTable{}
+	table.add(10, 1, 100, "claude")
+	for pid := 11; pid <= 80; pid += 1 {
+		table.add(pid, pid-1, int64(pid*10), "sh")
+	}
+	for _, keepsExitedParent := range []bool{false, true} {
+		if ancestors, err := toldProcessAncestorsOn(table, 72, 64, keepsExitedParent); err != nil || len(ancestors) != 63 {
+			t.Errorf("a tree within the bound: %d entries, %v", len(ancestors), err)
+		}
+		if ancestors, err := toldProcessAncestorsOn(table, 73, 64, keepsExitedParent); err != nil || len(ancestors) != 64 {
+			t.Errorf("a tree as deep as the bound: %d entries, %v", len(ancestors), err)
+		}
+		if ancestors, err := toldProcessAncestorsOn(table, 74, 64, keepsExitedParent); !errors.Is(err, ErrProcessAncestryUntold) || ancestors != nil {
+			t.Errorf("a tree past the bound: %d entries, %v", len(ancestors), err)
+		}
+		cycle := testProcessTable{}
+		cycle.add(50, 60, 100, "a")
+		cycle.add(60, 50, 100, "b")
+		if _, err := toldProcessAncestorsOn(cycle, 50, 64, keepsExitedParent); !errors.Is(err, ErrProcessAncestryUntold) {
+			t.Errorf("a cycle: %v", err)
+		}
+		if _, err := toldProcessAncestorsOn(table, 99, 64, keepsExitedParent); !errors.Is(err, ErrProcessUnknown) {
+			t.Errorf("a pid with no process: %v", err)
+		}
+	}
+
+	hidden := testProcessTable{}
+	hidden.add(30, 20, 300, "ur")
+	if _, err := toldProcessAncestorsOn(hidden, 30, 64, false); !errors.Is(err, ErrProcessAncestryUntold) {
+		t.Errorf("a parent that does not read: %v", err)
+	}
+	if ancestors, err := toldProcessAncestorsOn(hidden, 30, 64, true); err != nil || len(ancestors) != 1 {
+		t.Errorf("an exited parent's pid on Windows: %v, %v", ancestorPids(ancestors), err)
+	}
+
+	// 20 exits once 30 was read, and 30 goes to 10
+	changing := &testChangingProcessTable{testProcessTable: testProcessTable{}}
+	changing.add(10, 1, 100, "claude")
+	changing.add(20, 10, 200, "sh")
+	changing.add(30, 20, 300, "ur")
+	changing.read = func(pid int) {
+		if pid == 30 {
+			delete(changing.testProcessTable, 20)
+			changing.testProcessTable[30].ParentPid = 10
+		}
+	}
+	if ancestors, err := toldProcessAncestorsOn(changing, 30, 64, false); err != nil || len(ancestors) != 2 || ancestors[1].Identity.Pid != 10 {
+		t.Errorf("a parent that exited meanwhile: %v, %v", ancestorPids(ancestors), err)
+	}
+}
+
+// This process's own ancestry reads up to its top on every system with a table.
+func TestToldProcessAncestorsOfThisProcess(t *testing.T) {
+	if _, err := SystemProcessTable().Process(os.Getpid()); err != nil {
+		t.Skipf("this system names no process: %v", err)
+	}
+	if ancestors, err := toldProcessAncestors(t.Context(), SystemProcessTable(), os.Getpid(), DefaultSidecarSettings().Ingest.AncestorDepthCount); err != nil {
+		t.Errorf("this process's ancestry %v: %v", ancestorPids(ancestors), err)
 	}
 }
 

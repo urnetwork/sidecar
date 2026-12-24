@@ -401,6 +401,9 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 	default:
 		plan.Presence = authority.PresenceRequired(deviceRevokeStatement(identity.SidecarId, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{}))
 	}
+	names := self.deviceNames()
+	plan.Name = names[sidecarId]
+	nameDeviceRevokeItems(plan.Items, names)
 	plan.PlanId = deviceRevokePlanId(&deviceRevokePlanIdFields{
 		sidecarId:      sidecarId,
 		revokedAt:      derivation.revokedAt,
@@ -412,6 +415,19 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 		keyIds:         derivation.keyIds(),
 	})
 	return derivation, nil
+}
+
+// Gives each device row the name its device has, for a person to read. A plan is known by its ids: no name is in PlanId,
+// and one that changes after the preview changes nothing that is signed.
+func nameDeviceRevokeItems(items []DeviceRevokeItem, names map[Id]string) {
+	for i := range items {
+		if items[i].Kind != DeviceRevokeKindDevice || items[i].Name != "" {
+			continue
+		}
+		if sidecarId, err := IdFromBytes(items[i].Id); err == nil {
+			items[i].Name = names[sidecarId]
+		}
+	}
 }
 
 // The confirmations a sidecar of P gave from the position P held it, on the member's devices and the devices P parks,

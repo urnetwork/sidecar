@@ -42,11 +42,13 @@ func harnessLegWorkspaceByteCount(settings *HarnessSettings) int64 {
 type harnessWorkspace struct {
 	clock Clock
 	// Present only in the agents' image. There is no daemon host path.
-	container    harnessContainerFiles
-	names        workspaceNames
-	volume       harnessVolumeObserver
-	hostPath     string
-	root         *os.Root
+	container harnessContainerFiles
+	names     workspaceNames
+	volume    harnessVolumeObserver
+	hostPath  string
+	root      *os.Root
+	// Its folder's lock, held until it is closed (harness_workspace_folder.go).
+	lock         *harnessFolderLock
 	capByteCount int64
 	// How often the total and the names read the whole tree again.
 	recountInterval time.Duration
@@ -62,33 +64,72 @@ type harnessWorkspace struct {
 	pathLocks map[string]*sync.Mutex
 }
 
+// The directory workspaces stand in.
+func (self *harnessWorkspaceArgs) parent() string {
+	if self.Parent == "" {
+		return os.TempDir()
+	}
+	return self.Parent
+}
+
 // A fresh workspace in args.Parent.
 func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) {
-	parent := args.Parent
-	if parent == "" {
-		parent = os.TempDir()
-	}
-	hostPath, err := os.MkdirTemp(parent, "ur-harness-")
+	hostPath, lock, err := makeHarnessFolder(args.parent(), args.Owner)
 	if err != nil {
 		return nil, err
 	}
 	root, err := os.OpenRoot(hostPath)
 	if err != nil {
-		os.RemoveAll(hostPath)
+		return nil, errors.Join(err, os.RemoveAll(hostPath), lock.remove())
+	}
+	workspace := openedHarnessWorkspace(args, hostPath, root, lock)
+	// the names of an empty directory are known
+	workspace.namesSurvey.taken(workspace.namesSurvey.begin(workspace.clock.Now()))
+	return workspace, nil
+}
+
+// The workspace whose folder an open run's record names, as the run left it: fs.ErrNotExist where it is gone. What it
+// holds and its names are read from the disk again before their next use, and args' cap applies from then on.
+func takeHarnessWorkspace(args *harnessWorkspaceArgs, name string) (*harnessWorkspace, error) {
+	hostPath, lock, root, err := takeHarnessFolder(args.parent(), name, args.Owner)
+	if err != nil {
 		return nil, err
 	}
-	workspace := &harnessWorkspace{
+	return openedHarnessWorkspace(args, hostPath, root, lock), nil
+}
+
+// The workspace on a folder that is held and open.
+func openedHarnessWorkspace(args *harnessWorkspaceArgs, hostPath string, root *os.Root, lock *harnessFolderLock) *harnessWorkspace {
+	return &harnessWorkspace{
 		clock:           clockOrReal(args.Clock),
 		volume:          args.volume,
 		hostPath:        hostPath,
 		root:            root,
+		lock:            lock,
 		capByteCount:    args.CapByteCount,
 		recountInterval: args.RecountInterval,
 		pathLocks:       map[string]*sync.Mutex{},
 	}
-	// the names of an empty directory are known
-	workspace.namesSurvey.taken(workspace.namesSurvey.begin(workspace.clock.Now()))
-	return workspace, nil
+}
+
+// What the folder is called, as an open run's record names it: never its path, which iOS changes between starts. "" for
+// a container's workspace, which has none here.
+func (self *harnessWorkspace) folderName() string {
+	if self.container != nil || self.hostPath == "" {
+		return ""
+	}
+	return filepath.Base(self.hostPath)
+}
+
+// Whether nothing stands in it; one that doesn't read holds something.
+func (self *harnessWorkspace) empty() bool {
+	directory, err := self.root.Open(".")
+	if err != nil {
+		return false
+	}
+	defer directory.Close()
+	_, err = directory.Readdirnames(1)
+	return errors.Is(err, io.EOF)
 }
 
 // The workspace's root on this host, for the bundled git's worktrees, which live beneath it; never shown to a model.
@@ -104,6 +145,11 @@ func (self *harnessWorkspace) CapByteCount() int64 {
 // Removes the workspace and everything in it, as its run ends. Every later use is refused.
 func (self *harnessWorkspace) Remove() error {
 	return self.closeWorkspace(true)
+}
+
+// Closes the workspace and marks its folder as one whose work couldn't be saved, so no sweep takes it.
+func (self *harnessWorkspace) keep() error {
+	return errors.Join(self.lock.keep(), self.closeWorkspace(false))
 }
 
 // Release the directory handle even when saving unsent work failed and its files must stay.
@@ -123,13 +169,18 @@ func (self *harnessWorkspace) closeWorkspace(remove bool) error {
 	if self.container != nil {
 		return self.container.Close()
 	}
-	if err := self.root.Close(); err != nil {
-		return err
-	}
 	if !remove {
-		return nil
+		return errors.Join(self.root.Close(), self.lock.release())
 	}
-	return os.RemoveAll(self.hostPath)
+	if !self.empty() {
+		// a mark that isn't written leaves half a folder standing where the removal is cut short, and nothing else
+		_ = self.lock.goes()
+	}
+	if err := errors.Join(self.root.Close(), os.RemoveAll(self.hostPath)); err != nil {
+		// the next start's sweep takes what is left
+		return errors.Join(err, self.lock.release())
+	}
+	return self.lock.remove()
 }
 
 // Nil while the workspace stands.

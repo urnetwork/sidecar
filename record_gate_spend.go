@@ -124,8 +124,10 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 		// AU4: the original outcome, the effect not run again
 		return &SidecarOutcome{State: plan.outcome.State, EffectRef: bytes.Clone(plan.outcome.EffectRef)}, nil
 	}
+	completeBy := time.UnixMilli(plan.notAfterMillis).Add(self.args.Settings.ApprovalCompleteTimeout)
+	last := plan.retry && self.args.Clock.Now().After(completeBy)
 	spendCtx := withApprovalSpend(ctx, &ApprovalSpend{
-		ApprovalId: approvalId, Decisions: plan.decisions, Action: plan.request.Action.Bytes, Detail: plan.request.Detail(),
+		ApprovalId: approvalId, Decisions: plan.decisions, Action: plan.request.Action.Bytes, Detail: plan.request.Detail(), Retry: plan.retry, Last: last,
 	})
 	spendCtx = approvalCommandContext(spendCtx, plan.request)
 	// QD-2111. An unanswered command has no retry interval. The
@@ -133,8 +135,7 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 	if plan.retry && approvalIsCommand(stored) {
 		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
 	}
-	completeBy := time.UnixMilli(plan.notAfterMillis).Add(self.args.Settings.ApprovalCompleteTimeout)
-	if plan.retry && self.args.Clock.Now().After(completeBy) {
+	if last {
 		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
 	}
 	return self.runEffect(spendCtx, action, approvalId, plan, kind)

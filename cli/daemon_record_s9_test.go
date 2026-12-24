@@ -313,6 +313,8 @@ func startS9RecordingDaemon(t *testing.T, directory string, networkId sidecar.Id
 		settings.Clock = clock
 		serverSettings := mcp.NewMcpServerSettings(settings, sidecar.Version)
 		serverSettings.Processes = processes
+		// the entries are read as soon as the hooks answer
+		serverSettings.Ingest.HookAnswersFirst = false
 		server := mcp.NewMcpServer(mcp.DaemonOf(daemon), serverSettings)
 		if err := daemon.RegisterMode(sidecar.DaemonModeMcp, server.Serve); err != nil {
 			t.Fatal(err)

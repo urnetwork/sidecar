@@ -69,6 +69,9 @@ func (self *SearchEngine) refStatus(entry *searchScopedRef) (*SearchStatus, stri
 	switch {
 	case errors.Is(err, errSearchSyncReceipt):
 		return status, SearchExcludedReceipt, nil
+	case errors.Is(err, ErrEvsIndexSettingsUnread):
+		status.IndexOn = false
+		return status, SearchExcludedSettingsUnread, nil
 	case errors.Is(err, ErrSidecarStoreAbsent), errors.Is(err, ErrSearchSyncUnfollowed):
 		return status, SearchExcludedUnbuilt, nil
 	case err != nil:

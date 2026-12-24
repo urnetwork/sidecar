@@ -664,7 +664,7 @@ ROUTES = _replace(ROUTES, '`POST /network/remove-client`',
      "statement verified under the caller's identity key and checked against api's member rows, kept only as the "
      "admin event (D-TEAM-38; owner decision 816)", '§5.15, §7.10'))
 ROUTES = _insert_after(ROUTES, '`POST /network/config/reseed`',
-    ('`POST /network/config/adopt`', 'Client (a Pro or Team network with no entry 0 at api)',
+    ('`POST /network/config/adopt`', 'Client (a hosted network with no entry 0 at api)',
      "An upgrade's first migration uploads its Community store's log, {genesis, entries from the retention point, "
      "their bases' rows, config_pushes from version 1}: api checks it as a new device would, as a site-loss upload "
      "and by descent from C_0, writes entry 0 and the entries at their positions and becomes the log's writer, "
@@ -773,7 +773,7 @@ ROUTES = _replace(ROUTES, '`POST /network/remove-client`',
 _AD = [r for r in ROUTES if r[0] == '`POST /network/config/adopt`']
 assert len(_AD) == 1 and _AD[0][2].count('refusing a second adoption (§7.9') == 1, 'adopt row moved'
 ROUTES = _replace(ROUTES, '`POST /network/config/adopt`',
-    (_AD[0][0], 'Client (a Pro or Team network with no entry 0 at api, or one inside a downgrade\'s or lapse\'s grace)',
+    (_AD[0][0], 'Client (a hosted network with no entry 0 at api, or one inside a downgrade\'s or lapse\'s grace)',
      _AD[0][2].replace('refusing a second adoption (§7.9',
                        "refusing a second but for a renewal inside a grace, which returns its log's entries past api's "
                        "tip at their positions, gates enforcing again (D-TEAM-36; owner decision 816's answer 20; §7.9"),
@@ -870,10 +870,9 @@ _trace('346-350', '"Community / Pro / Team',
         "transfer and storage, at existing rates (owner decision 122); sends, entries and endpoints are hard caps"))
 _trace('355', '"Encrypted Storage 1GB, 20GB, 200GB"',
        ('355', '"Encrypted Storage 1GB, 20GB, 200GB"', '§20.4; §11.13 (D-EVS-16); §20.13',
-        'departed (Q-QUOTA-1, owner 122, 816, 911)',
-        "Local on Community, on its own devices (owner decision 816), and 100 GiB on Pro, each paid Team seat adding "
-        "Pro's, pooled (owner decision 911); in GiB, "
-        "pro.yml's binary unit and owner decision 122's price unit"))
+        'departed (Q-QUOTA-1, owner 122, 816, 911; CO-125)',
+        "Local on Community and on Pro without a compute plan, on the network's own devices (owner decision 816); "
+        "hosted on compute plans and Team, with no quota, charged by the hour on compute credits"))
 _trace('356', '"Send Emails/day 5 200 20000"',
        ('356', '"Send Emails/day 5 200 20000"', '§14.7; §20.4', 'refined (Q-SMTP-2, owner 30); amended for Team (owner 911)',
         "Outbound connections per day; a hard cap (owner decision 27); Team's is Pro's a paid seat, pooled (owner "

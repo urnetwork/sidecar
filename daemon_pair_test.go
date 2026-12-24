@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -112,6 +113,25 @@ func TestDaemonPairMethodRefusesUnmarkedTokenBeforeAnyHost(t *testing.T) {
 	}
 	if reached := target.reached(); len(reached) != 1 || reached[0] != marked {
 		t.Fatalf("the host got %d tokens", len(reached))
+	}
+}
+
+// A host whose sidecar is another member's.
+type testPairOtherMemberTarget struct{}
+
+func (self *testPairOtherMemberTarget) PairChild(ctx context.Context, childJwt string) (*DaemonPairReply, error) {
+	return nil, fmt.Errorf("the pairing: %w", ErrSidecarOtherMember)
+}
+
+// A pairing refused as another member's answers so by id, not by an error's words.
+func TestDaemonPairMethodNamesAnotherMembersSidecar(t *testing.T) {
+	result, err := testDaemonPair(t, DaemonPairMethod(&testPairOtherMemberTarget{}), testPairChildToken(NewId(), NewId(), true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil || string(encoded) != `{"refused":"other_member"}` {
+		t.Fatalf("%s, %v", encoded, err)
 	}
 }
 

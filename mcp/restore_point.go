@@ -137,6 +137,16 @@ type restoreManifest struct {
 	NextCopy uint64 `json:"next_copy"`
 	// Each path's base, by path.
 	Files map[string]*RestoreBaseFile `json:"files"`
+	// The evs directory Root is a working copy of, nil where it is not known, so a drop takes none of the point's
+	// copies. No walk records it yet: a point is taken of git worktrees and plain directories.
+	Evs *restoreEvsRoot `json:"evs,omitempty"`
+}
+
+// A directory of an evs repo's ref, its path empty for the ref's top level.
+type restoreEvsRoot struct {
+	RepoId sidecar.Id `json:"repo_id"`
+	RefId  sidecar.Id `json:"ref_id"`
+	Path   string     `json:"path,omitempty"`
 }
 
 // One run's restore point. See the file's header.

@@ -622,8 +622,16 @@ func TestPairedLiftRequiresAnExplicitUnpairing(t *testing.T) {
 			t.Fatal(verdict.Refusal)
 		}
 		net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, false, 0, configCapabilityPaired), ErrConfigRule)
+		// the log itself gives another reason, so a reader that held it would refuse the base: only one that starts there
+		// takes it, and refuses the re-pairing after it
+		started, err := RestoreConfigLogRowsOnly(testConfigLogSettings(), net.log.Retained(), net.rowsOnlySource(), net.log.Pin())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held := started.State().SidecarRow(device.sidecarId); started.State().n != net.n || held.GetRevokedAt() == 0 || held.GetRevokeReason() != reason {
+			t.Errorf("a gate started at the base with reason %d stands at %d with %v", reason, started.State().n, held)
+		}
 	}
-	net.everyVerifierAgrees()
 }
 
 // Capability bit 4 on an admission that is neither bit 3's nor under tag:enclave-<id> is refused; on the indexer

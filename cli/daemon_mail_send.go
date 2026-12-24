@@ -21,9 +21,8 @@ func urMailSendMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok {
 		return nil
 	}
-	methods := sidecar.DaemonMailSendMethods(nil)
 	if running.daemon != nil {
-		return append(methods, running.daemon.MailOnApprovalMethods()...)
+		return append(running.daemon.MailSendMethods(), running.daemon.MailOnApprovalMethods()...)
 	}
-	return append(methods, sidecar.DaemonMailOnApprovalMethods(nil)...)
+	return append(sidecar.DaemonMailSendMethods(nil), sidecar.DaemonMailOnApprovalMethods(nil)...)
 }

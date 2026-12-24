@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "mail-3",
+      "skill": "sidecar-mail",
+      "kind": "need",
+      "request": "I want to try the planner at plans.example but they'll pester me for years. Give me an address for that one site that I can throw away later."
+    },
+    {
+      "id": "mail-4",
+      "skill": "sidecar-mail",
+      "kind": "need",
+      "request": "Far too many shoe shops write to me every week. Get me off all their lists."
+    },
+    {
+      "id": "mail-6",
+      "skill": "sidecar-mail",
+      "kind": "near_miss",
+      "request": "Draft a kind note to a customer whose order is two weeks late. I'll send it myself."
+    }
+  ]
+}

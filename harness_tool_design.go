@@ -405,6 +405,14 @@ type harnessSidecarNetwork struct {
 }
 
 var _ harnessDesignNetwork = (*harnessSidecarNetwork)(nil)
+var _ harnessGitStoreLeaver = (*harnessSidecarNetwork)(nil)
+
+// Empties the outside repositories' stores no worktree stands on, where the client that holds them runs.
+func (self *harnessSidecarNetwork) leaveGitHostStores(ctx context.Context) {
+	if client := self.sidecar.EvsClient(); client != nil {
+		client.leaveGitHostStores(ctx)
+	}
+}
 
 // The standing policy, nil before one installs.
 func (self *harnessSidecarNetwork) engine() *AclEngine {

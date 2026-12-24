@@ -502,7 +502,7 @@ func (self *EvsRepo) SetVersioning(ctx context.Context, args *EvsSetVersioningAr
 		var info *EvsFileInfo
 		content, err := writeBlob(self.client.args.Store, budget, func(writer *BlobWriter) error {
 			var err error
-			info, err = self.ReadHead(ctx, &EvsReadArgs{RefName: args.RefName, Path: path}, writer)
+			info, err = self.ReadHead(withMailVaultReader(ctx, mailVaultReaderRewrite), &EvsReadArgs{RefName: args.RefName, Path: path}, writer)
 			return err
 		})
 		if err != nil {

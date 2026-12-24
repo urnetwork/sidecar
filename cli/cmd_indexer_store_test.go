@@ -96,11 +96,12 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 	}
 	thisId := running.Identity().SidecarId
 
-	// Pro keeps the hosted store: refused before anything is signed
+	// a compute plan, which api names pro with no storage limit, keeps the hosted store: refused before anything is
+	// signed
 	quota := net.Fakes().Quota
 	quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
-	if code, shown := command("add", "--store"); code == urExitOk || !strings.Contains(shown, "Pro and Team keep the hosted store") {
-		t.Fatalf("a pro network's store designation: %d %s", code, shown)
+	if code, shown := command("add", "--store"); code == urExitOk || !strings.Contains(shown, "a store indexer is for networks that keep their own storage") {
+		t.Fatalf("a hosted network's store designation: %d %s", code, shown)
 	}
 	asked()
 	// --store is network scope's alone, refused before the question

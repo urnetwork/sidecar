@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "git-3",
+      "skill": "sidecar-git",
+      "kind": "need",
+      "request": "Which projects do I keep on my own private remote? Clone the recipe one into ../recipes."
+    },
+    {
+      "id": "git-5",
+      "skill": "sidecar-git",
+      "kind": "near_miss",
+      "request": "undo last commit, keep my changes"
+    },
+    {
+      "id": "git-6",
+      "skill": "sidecar-git",
+      "kind": "need",
+      "request": "If this laptop gets stolen tonight, three months of commits are gone. Fix that, but I don't want our code readable on somebody else's server."
+    }
+  ]
+}

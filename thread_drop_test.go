@@ -26,8 +26,6 @@ type threadTestArchive struct {
 	proofs  []*EvsErasure
 	reads   int
 	corrupt bool
-	changed bool
-	extra   bool
 	offline bool
 }
 
@@ -41,7 +39,22 @@ func (self *threadTestArchive) History(ctx context.Context, args *EvsReadArgs) (
 	if !args.Fresh || self.path != args.Path {
 		return nil, ErrEvsPathAbsent
 	}
-	return &EvsHistory{Path: self.path, Versions: self.history, Whole: !self.changed}, nil
+	// three versions an answer, or as many as asked for
+	from, count := args.Version, 3
+	if args.After != nil {
+		from = args.After.next.version
+	}
+	if args.VersionCount != 0 {
+		count = args.VersionCount
+	}
+	versions := self.history
+	if from != 0 {
+		versions = versions[slices.IndexFunc(versions, func(version *EvsHistoryVersion) bool { return version.Version <= from }):]
+	}
+	if count < len(versions) {
+		return &EvsHistory{Path: self.path, Versions: versions[:count], next: &evsHistoryStep{version: versions[count].Version}}, nil
+	}
+	return &EvsHistory{Path: self.path, Versions: versions, Whole: true}, nil
 }
 func (self *threadTestArchive) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
 	if len(args.Writes) != 1 {
@@ -54,7 +67,7 @@ func (self *threadTestArchive) WritePaths(ctx context.Context, args *EvsWritePat
 	}
 	v := &EvsHistoryVersion{Version: uint64(len(self.history) + 1), SignerSidecarId: self.place.Holder}
 	if w.Remove {
-		if self.path != w.Path || *w.IfBaseVersion != 1 || len(self.history) != 1 {
+		if self.path != w.Path || *w.IfBaseVersion != self.history[0].Version || self.history[0].Removed {
 			return nil, ErrEvsPathMoved
 		}
 		v.Removed = true
@@ -88,18 +101,8 @@ func (self *threadTestArchive) ReadHead(ctx context.Context, args *EvsReadArgs, 
 	}
 	return &EvsFileInfo{Path: self.path, Version: 1, SignerSidecarId: self.place.Holder, Size: uint64(len(payload))}, nil
 }
-func (self *threadTestArchive) SlotKeysOf(ctx context.Context, ref []byte, paths []string) ([]*EvsErasedKey, error) {
-	if len(ref) != 0 || !slices.Equal(paths, []string{self.path}) {
-		return nil, ErrThreadInvalid
-	}
-	keys := []*EvsErasedKey{{SlotId: self.history[len(self.history)-1].SlotIds[0], KeyIndex: evsChainSlotKeyIndex}}
-	if self.extra {
-		keys = append(keys, &EvsErasedKey{SlotId: NewId()})
-	}
-	return keys, nil
-}
 func (self *threadTestArchive) Erase(ctx context.Context, req *EvsEraseArgs) (*EvsEraseResult, error) {
-	if !self.history[0].Removed || !req.Complete || len(req.Keys) != 1 || req.Keys[0].SlotId != self.history[1].SlotIds[0] {
+	if !self.history[0].Removed || !req.Complete || len(req.Keys) != 1 || req.Keys[0].SlotId != self.history[len(self.history)-1].SlotIds[0] {
 		return nil, ErrThreadInvalid
 	}
 	self.body = nil
@@ -269,11 +272,6 @@ func TestThreadDropArchivesBeforeRemovalAndRestoresWorktree(t *testing.T) {
 		t.Fatal("expired local key remains")
 	}
 	evs.offline = false
-	evs.extra = true
-	if err := drops.cleanup(ctx); err == nil || len(evs.proofs) != 0 {
-		t.Fatal("other slot approved")
-	}
-	evs.extra = false
 	if err := drops.cleanup(ctx); err != nil {
 		t.Fatal(err)
 	}

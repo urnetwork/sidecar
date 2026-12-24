@@ -908,6 +908,9 @@ func init() {
 type sidecarInfer struct {
 	router *inferRouter
 	shares *inferCacheShareBook
+	// Reads a seller's own price, which a run needs before it may start at another seller (§6.6.1). Without one no run
+	// leaves the seller its model names, and no other seller's price is shown.
+	sellerPrice inferTeeSellerPrice
 }
 
 // The router over sidecar's settings and log, with every registered remote path and the remote catalog built for it.

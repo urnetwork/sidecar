@@ -329,6 +329,34 @@ func (self *sidecarForeground) endItem() {
 	}
 }
 
+// Waits until work this device starts of its own accord and that files statements may run: as awaitWorkItem, and not
+// within an autofill's grant, whose read is refused once the network's state moves under it. The work holds no item, so
+// it ends with its generation.
+func (self *Sidecar) awaitFiling(ctx context.Context) error {
+	for {
+		_, wake := self.wakes.Get()
+		release, err := self.awaitWorkItem(ctx)
+		if err != nil {
+			return err
+		}
+		release()
+		foreground := self.foregroundOf()
+		if foreground == nil {
+			return ctx.Err()
+		}
+		if fill, _ := foreground.fillReadWindow(); fill == nil {
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.ctx.Done():
+			return ErrSidecarClosed
+		case <-wake:
+		}
+	}
+}
+
 // Drops every grant and releases the instance's hold at Sidecar teardown.
 func (self *sidecarForeground) close() {
 	self.stateLock.Lock()

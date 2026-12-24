@@ -1,7 +1,7 @@
 package main
 
 // ur calendar reconcile (cmd_calendar_reconcile.go; MAILCAL-M13-07): the person's answer asked on /dev/tty before the
-// Confirm method calendar.reconcile goes, applied or send, its approval and index sent as given; no terminal or a no
+// Confirm method calendar.reconcile goes, applied or send, its approval sent as given and its event, counted from 1, by index; no terminal or a no
 // sends nothing; neither or both of --applied and --send is a usage error; and the daemon refuses a harness's process.
 // On a stand-in daemon's method, no goldens on disk.
 
@@ -82,18 +82,22 @@ func TestUrCalendarReconcileConfirmed(t *testing.T) {
 	stand.stateLock.Lock()
 	params, confirmed := stand.params, stand.confirmed
 	stand.stateLock.Unlock()
-	if len(params) != 2 || !confirmed[0] || !confirmed[1] || params[0].ApprovalId != approvalId || params[0].Index != 2 ||
-		!params[0].Applied || params[1].Index != 1 || params[1].Applied {
+	if len(params) != 2 || !confirmed[0] || !confirmed[1] || params[0].ApprovalId != approvalId || params[0].Index != 1 ||
+		!params[0].Applied || params[1].Index != 0 || params[1].Applied {
 		t.Fatalf("sent %+v confirmed %v", params, confirmed)
 	}
 	for _, form := range [][]string{
 		{"ur", "calendar", "reconcile", approvalId, "2"},
 		{"ur", "calendar", "reconcile", "not-an-id", "2", "--applied"},
 		{"ur", "calendar", "reconcile", approvalId, "x", "--send"},
+		{"ur", "calendar", "reconcile", approvalId, "0", "--send"},
 	} {
 		if code := cli.main(context.Background(), form); code == urExitOk {
 			t.Errorf("%v: exit %d", form, code)
 		}
+	}
+	if !strings.Contains(output.stderr.String(), "Events are numbered from 1.") {
+		t.Errorf("event 0: %s", output.stderr.String())
 	}
 	none := &testUrReconcileStand{}
 	cli, _ = none.start(t, nil)

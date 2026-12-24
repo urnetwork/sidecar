@@ -33,6 +33,7 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -332,6 +333,10 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	}
 	if args.Dir != "" && !filepath.IsAbs(args.Dir) {
 		return nil, fmt.Errorf("%w: a mount by a relative path", errInvalidSettings)
+	}
+	// a repo whose kind is not known yet is mounted and filled with nothing: each read asks again
+	if err := self.client.Repo(repoId).checkMailboxGit(); errors.Is(err, ErrEvsMailboxGit) {
+		return nil, err
 	}
 	identity := self.client.args.Identity()
 	label := args.AgentLabel

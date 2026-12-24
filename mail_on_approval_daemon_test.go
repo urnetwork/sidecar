@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,6 +202,62 @@ func TestMailOnApprovalDaemonSendsOnce(t *testing.T) {
 	}
 }
 
+// A clock whose timers are the test's to fire.
+type testMailOnApprovalClock struct {
+	RealClock
+	timers chan testMailOnApprovalTimer
+}
+
+type testMailOnApprovalTimer struct {
+	timeout  time.Duration
+	function func()
+}
+
+func (self *testMailOnApprovalClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	self.timers <- testMailOnApprovalTimer{timeout: timeout, function: function}
+	return func() bool { return false }
+}
+
+// A wait ends on the Sidecar's own clock, at the longest one the socket allows however long was asked for, and says that
+// the action still waits.
+func TestMailOnApprovalDaemonWaitEndsOnTheClock(t *testing.T) {
+	world := newTestMailOnApprovalWorld(t)
+	clock := &testMailOnApprovalClock{timers: make(chan testMailOnApprovalTimer, 1)}
+	world.core.clock = clock
+	app := world.app()
+	action, approvalId := app.held(DaemonMethodMailOnApprovalSend, world.draft())
+	for asked, want := range map[time.Duration]time.Duration{
+		time.Second: time.Second, mailOnApprovalWaitMax: mailOnApprovalWaitMax, 48 * time.Hour: mailOnApprovalWaitMax,
+	} {
+		type answer struct {
+			reply *DaemonMailOnApprovalReply
+			err   error
+		}
+		answers := make(chan answer, 1)
+		go func() {
+			reply, err := app.wait(action, asked)
+			answers <- answer{reply: reply, err: err}
+		}()
+		var timer testMailOnApprovalTimer
+		select {
+		case timer = <-clock.timers:
+		case early := <-answers:
+			t.Fatalf("a wait of %s ended with no timer: %+v, %v", asked, early.reply, early.err)
+		}
+		if timer.timeout != want {
+			t.Errorf("a wait of %s takes %s, want %s", asked, timer.timeout, want)
+		}
+		timer.function()
+		if standing := <-answers; standing.err != nil || standing.reply.Done || standing.reply.ApprovalId == nil || *standing.reply.ApprovalId != approvalId {
+			t.Errorf("a wait of %s answered %+v, %v", asked, standing.reply, standing.err)
+		}
+	}
+	world.nothingSent("after the waits", approvalId)
+	if !app.withdraw(action) {
+		t.Error("the action no longer waits")
+	}
+}
+
 // One approval creates the exact address once.
 func TestMailOnApprovalDaemonCreatesOnce(t *testing.T) {
 	world := newTestMailOnApprovalWorld(t)
@@ -268,6 +325,59 @@ func TestMailOnApprovalDaemonSendsOnlyWhatWasShown(t *testing.T) {
 	}
 	if len(world.host.parts.snapshot()) != 1 {
 		t.Error("a changed copy went")
+	}
+}
+
+// A reply with a file goes on approval as it was written: its thread and its file are in what the person approved and in
+// what is sent, and either of them changed is another request.
+func TestMailOnApprovalDaemonSendsThreadAndFiles(t *testing.T) {
+	world := newTestMailOnApprovalWorld(t)
+	app := world.app()
+	client := world.host.mail.client
+	draftId := NewId()
+	file, err := client.AttachDraftFile(t.Context(), draftId, "lease.txt", strings.NewReader("the lease itself"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	request := func(name string, params *DaemonMailOnApprovalSendParams) (Id, *StoredApprovalRequest) {
+		t.Helper()
+		action, approvalId := app.held(DaemonMethodMailOnApprovalSend, params)
+		request := world.host.request(approvalId, "Approving sends this message.")
+		digest := string(request.Action.Action.GetBodySha256())
+		if other, twice := seen[digest]; twice {
+			t.Errorf("%s is the request of %s", name, other)
+		}
+		seen[digest] = name
+		return action, request
+	}
+	params := world.draft()
+	request("neither", params)
+	params.InReplyTo, params.References = "2@x.example", []string{"1@x.example"}
+	request("a thread", params)
+	params.DraftId, params.Files = &draftId, []*MailDraftFile{file}
+	action, approved := request("both", params)
+	world.host.approve(approved)
+	if sent, err := app.wait(action, time.Minute); err != nil || sent.Send == nil {
+		t.Fatalf("after the approval: %+v, %v", sent, err)
+	}
+	read := testMailSendRead(t, world.host.mail, MailFolderSent, params.Subject)
+	if read == nil {
+		t.Fatal("no sent copy")
+	}
+	headers := map[string]string{}
+	for _, header := range read.Headers {
+		headers[header.Name] = header.Value
+	}
+	if headers["In-Reply-To"] != "<2@x.example>" || !strings.Contains(headers["References"], "<1@x.example>") {
+		t.Errorf("what was sent has the thread %q and %q", headers["In-Reply-To"], headers["References"])
+	}
+	if len(read.Attachments) != 1 || read.Attachments[0].Name != "lease.txt" {
+		t.Errorf("what was sent has the files %+v", read.Attachments)
+	}
+	params.Files = []*MailDraftFile{{Id: NewId(), Name: file.Name, Type: file.Type, ByteCount: file.ByteCount, Sha256: file.Sha256}}
+	if reply, err := app.call(DaemonMethodMailOnApprovalSend, params, nil); err == nil {
+		t.Errorf("a file that is not there: %+v", reply)
 	}
 }
 

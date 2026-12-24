@@ -2,7 +2,7 @@ package main
 
 // ur compute (cmd_compute.go, cmd_compute_methods.go; BAL-M12-18): each row of §15.1 parsed into its method and
 // params, the acts on money and codes confirmed on /dev/tty and sent as Confirm calls, redemption refused under a
-// harness at the daemon, the spend view by agent for the 7 days alone, a budget raise filed and waited on, and each
+// harness at the daemon, the spend view by agent for the recent days alone, a budget raise filed and waited on, and each
 // refusal code printed with its fix; on a stand-in daemon's compute methods, no goldens on disk.
 
 import (
@@ -320,10 +320,10 @@ func TestUrComputeRedeemNeedsTheTerminal(t *testing.T) {
 	}
 }
 
-// By agent the view gives each agent's 7 days alone, since no lifetime total keeps an agent (Q-BAL-10); by model each
-// row's total since the first charge beside its 7 days. A name no signed source vouches for prints between the
+// By agent the view gives each agent's recent days alone, since no lifetime total keeps an agent (Q-BAL-10); by model each
+// row's total since the first charge beside its recent days. A name no signed source vouches for prints between the
 // untrusted-data markers.
-func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
+func TestUrComputeSpendByAgentOnlyForRecentDays(t *testing.T) {
 	stand := newTestUrComputeStand()
 	agentId := sidecar.NewId()
 	days := func(amounts ...int64) []*sidecar.ComputeSpendFigures {
@@ -333,10 +333,14 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 		}
 		return figures
 	}
+	window := []string{}
+	for day := time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC); len(window) < 30; day = day.AddDate(0, 0, 1) {
+		window = append(window, day.Format("2006-01-02"))
+	}
 	view := func(by sidecar.ComputeSpendBy, name *sidecar.ComputeDisplayName, rowTotal *sidecar.ComputeSpendFigures) *sidecar.ComputeSpendView {
 		return &sidecar.ComputeSpendView{
-			By: by, Days: []string{"2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25"},
-			WindowStart: time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC), WindowEnd: time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC),
+			By: by, Days: window,
+			WindowStart: time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC), WindowEnd: time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC),
 			FirstChargeDay: "2026-10-02", UpdateTime: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC),
 			AllTotal: &sidecar.ComputeSpendFigures{AmountNanoUsd: 40 * urComputeNanoUsdPerUsd}, AllDays: days(urComputeNanoUsdPerUsd, 2*urComputeNanoUsdPerUsd),
 			Lines: []*sidecar.ComputeSpendViewLine{{
@@ -359,11 +363,11 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 	byAgent := output.stdout.String()
 	agentLines := []string{}
 	for _, line := range strings.Split(byAgent, "\n") {
-		if strings.Contains(line, "in the 7 days") && strings.HasPrefix(line, "  ") || strings.Contains(line, sidecar.ComputeUntrustedEnd) {
+		if strings.Contains(line, "in the 30 days") && strings.HasPrefix(line, "  ") || strings.Contains(line, sidecar.ComputeUntrustedEnd) {
 			agentLines = append(agentLines, line)
 		}
 	}
-	if !strings.Contains(byAgent, sidecar.ComputeUntrustedBegin+"\nnightly-builder\n"+sidecar.ComputeUntrustedEnd+" (written by a member's laptop)  $1.50 in the 7 days") {
+	if !strings.Contains(byAgent, sidecar.ComputeUntrustedBegin+"\nnightly-builder\n"+sidecar.ComputeUntrustedEnd+" (written by a member's laptop)  $1.50 in the 30 days") {
 		t.Errorf("by agent printed:\n%s", byAgent)
 	}
 	for _, line := range agentLines {
@@ -372,14 +376,14 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 		}
 	}
 	// the service's own line keeps its total and its refunds, and the window says UTC
-	if !strings.Contains(byAgent, "$40.00 after $1.00 refunded in all, $3.00 in the 7 days") || !strings.Contains(byAgent, "2026-11-19 to 2026-11-25 UTC") {
+	if !strings.Contains(byAgent, "$40.00 after $1.00 refunded in all, $3.00 in the 30 days") || !strings.Contains(byAgent, "2026-10-27 to 2026-11-25 UTC") {
 		t.Errorf("by agent printed:\n%s", byAgent)
 	}
 	before := len(byAgent)
 	if code := cli.main(context.Background(), []string{"ur", "compute", "spend", "--by=model"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
-	if byModel := output.stdout.String()[before:]; !strings.Contains(byModel, "Cached 81.00% (810 of 1000 input tokens)") || !strings.Contains(byModel, "Cache writes  110 tokens") || !strings.Contains(byModel, "  chutes-qwen3.8-27b-tee-high  $39.00 in all, $1.50 in the 7 days") {
+	if byModel := output.stdout.String()[before:]; !strings.Contains(byModel, "Cached 81.00% (810 of 1000 input tokens)") || !strings.Contains(byModel, "Cache writes  110 tokens") || !strings.Contains(byModel, "  chutes-qwen3.8-27b-tee-high  $39.00 in all, $1.50 in the 30 days") {
 		t.Errorf("by model printed:\n%s", byModel)
 	}
 }
@@ -652,13 +656,13 @@ func TestSpendViewShowsPlanRowsUnpriced(t *testing.T) {
 	stand := newTestUrComputeStand()
 	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{&sidecar.ComputeSpendView{By: sidecar.ComputeSpendByModel,
 		AllTotal: &sidecar.ComputeSpendFigures{AmountNanoUsd: urComputeNanoUsdPerUsd},
-		Plans:    []*sidecar.PlanUsage{{Plan: "grok", Model: "grok-x", SevenDays: sidecar.PlanUsageCount{Calls: 1, Tokens: 11}, AllTime: sidecar.PlanUsageCount{Calls: 3, Tokens: 39}}}}}
+		Plans:    []*sidecar.PlanUsage{{Plan: "grok", Model: "grok-x", DayCount: 30, Recent: sidecar.PlanUsageCount{Calls: 1, Tokens: 11}, AllTime: sidecar.PlanUsageCount{Calls: 3, Tokens: 39}}}}}
 	cli, out := testUrComputeCli(t, stand)
 	if code := cli.main(t.Context(), []string{"ur", "compute", "spend", "--by=model"}); code != urExitOk {
 		t.Fatalf("%d %s", code, out.stderr)
 	}
 	charges, plans, ok := strings.Cut(out.stdout.String(), "Personal plans")
-	if !ok || !strings.Contains(charges, "$1.00") || strings.Contains(plans, "$") || !strings.Contains(plans, "grok-x  last 7 days 1 call, 11 tokens  all time 3 calls, 39 tokens") {
+	if !ok || !strings.Contains(charges, "$1.00") || strings.Contains(plans, "$") || !strings.Contains(plans, "grok-x  last 30 days 1 call, 11 tokens  all time 3 calls, 39 tokens") {
 		t.Fatalf("spend %q", out.stdout)
 	}
 }
