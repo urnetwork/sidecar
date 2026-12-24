@@ -15,7 +15,8 @@ type Counting string
 const (
 	// What was charged.
 	CountCharged Counting = "charged"
-	// Tokens at the price the person entered for their own key.
+	// A person's own key: tokens at the plan's fixed weights, so a result says nothing of the price they entered, while
+	// the estimate, the spending and the limit are money at that price.
 	CountEntered Counting = "entered"
 	// Tokens at fixed weights, since a plan charges nothing for a call.
 	CountWeights Counting = "weights"
@@ -48,7 +49,8 @@ type Subject struct {
 	// Each effort's full model name, on this computer only.
 	Names    map[sidecar.InferEffort]string `json:"names,omitempty"`
 	Counting Counting                       `json:"counting"`
-	// Nil where nothing is charged or no price is known.
+	// Nil where nothing is charged or no price is known. All 0 for a server of the person's own that they said costs
+	// nothing. What a person entered stays on their device, and no agent reads it.
 	Price *Price `json:"price,omitempty"`
 	// What each field does in this Harness.
 	Revisions map[string]int `json:"revisions"`
@@ -80,6 +82,11 @@ func NewSubject(entry *sidecar.InferCatalogEntry) *Subject {
 		subject.Counting = CountWeights
 	case sidecar.InferCatalogKindLocal:
 		subject.Counting = CountTime
+	case sidecar.InferCatalogKindKey:
+		subject.Counting = CountEntered
+		if entry.Key != nil && entry.Key.Price != nil {
+			subject.Price = enteredPrice(entry.Key.Price)
+		}
 	default:
 		if entry.Remote != nil {
 			subject.Price = &Price{Input: entry.Remote.InputNanoUsdPerMillion, Cached: entry.Remote.CachedInputNanoUsdPerMillion, Output: entry.Remote.OutputNanoUsdPerMillion}
@@ -88,15 +95,38 @@ func NewSubject(entry *sidecar.InferCatalogEntry) *Subject {
 	return subject
 }
 
+// The price a person entered as an estimate counts it: fresh input is written to the cache where that is dearer, and a
+// model that is free up to a length of input is counted beyond it.
+func enteredPrice(entered *sidecar.ProviderKeyPrice) *Price {
+	price := &Price{Input: max(entered.InputNanoUsdPerMillion, entered.CacheWriteNanoUsdPerMillion), Cached: entered.CacheReadNanoUsdPerMillion,
+		Output: entered.OutputNanoUsdPerMillion}
+	if above := entered.Above; above != nil && *price == (Price{}) {
+		price = &Price{Input: max(above.InputNanoUsdPerMillion, above.CacheWriteNanoUsdPerMillion), Cached: above.CacheReadNanoUsdPerMillion,
+			Output: above.OutputNanoUsdPerMillion}
+	}
+	return price
+}
+
 // Whether what a run measures is still the same. A price may change: the limit counts what is charged, and both sides
-// of a comparison are played in the same minutes.
+// of a comparison are played in the same minutes. Calls that cost nothing before and now do are another matter, since a
+// limit in runs holds no money.
 func (self *Subject) same(other *Subject) bool {
-	return self.Pin == other.Pin && self.Base == other.Base && maps.Equal(self.Revisions, other.Revisions)
+	return self.Pin == other.Pin && self.Base == other.Base && maps.Equal(self.Revisions, other.Revisions) && (self.Charged() || !other.Charged())
 }
 
 // Whether a call is paid for one by one, so the limit is money. Else it is a number of runs.
 func (self *Subject) Charged() bool {
-	return self.Counting == CountCharged || self.Counting == CountEntered
+	return self.Counting == CountCharged || self.Counting == CountEntered && (self.Price == nil || *self.Price != Price{})
+}
+
+// Whether a call takes nothing from the person: no money, and nothing of a plan's limits.
+func (self *Subject) free() bool {
+	return self.Counting == CountTime || self.Counting == CountEntered && !self.Charged()
+}
+
+// Whether a limit in money can be kept: nothing is charged, or somebody knows how much.
+func (self *Subject) priceKnown() bool {
+	return !self.Charged() || self.Price != nil && (0 < self.Price.Input || 0 < self.Price.Output)
 }
 
 // The runs at once.
@@ -119,21 +149,27 @@ func (self *Subject) priced(input uint64, cached uint64, output uint64) uint64 {
 	return (fresh*uint64(max(self.Price.Input, 0)) + cached*uint64(max(self.Price.Cached, 0)) + output*uint64(max(self.Price.Output, 0))) / 1_000_000
 }
 
+// What a run was charged.
+func (self *Subject) charge(usage *sidecar.HarnessTrialUsage) uint64 {
+	if usage.ChargeNanoUsd != 0 {
+		return usage.ChargeNanoUsd
+	}
+	// the charge came without its amount
+	return self.priced(usage.InputTokens, usage.CachedTokens, usage.OutputTokens)
+}
+
 // What a run counts as in the comparison, never zero.
 func (self *Subject) cost(usage *sidecar.HarnessTrialUsage, elapsed time.Duration) uint64 {
-	cost := usage.ChargeNanoUsd
+	cost := uint64(0)
 	switch self.Counting {
-	case CountWeights:
+	case CountWeights, CountEntered:
 		// in thousandths of a fresh token
 		fresh := usage.InputTokens - min(usage.CachedTokens+usage.CacheWriteTokens, usage.InputTokens)
 		cost = fresh*1000 + usage.CachedTokens*100 + usage.CacheWriteTokens*1250 + usage.OutputTokens*5000
 	case CountTime:
 		cost = uint64(max(elapsed, 0))
 	default:
-		if cost == 0 {
-			// the charge came without its amount
-			cost = self.priced(usage.InputTokens, usage.CachedTokens, usage.OutputTokens)
-		}
+		cost = self.charge(usage)
 	}
 	return max(cost, 1)
 }

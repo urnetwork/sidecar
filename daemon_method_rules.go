@@ -856,14 +856,14 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"tun.ip":                                  methodPlain,
 	"tun.up":                                  methodConfirm,
 	"tune.back":                               methodPersonOnly | methodConfirm,
-	"tune.estimate":                           methodPlain,
+	"tune.estimate":                           methodAsksAncestry, // an agent's answer leaves out what the person entered for their own key
 	"tune.file":                               methodAsksAncestry, // numbers of our own tasks; an agent's answer leaves out a model's own name, which may be the person's word
 	"tune.forget":                             methodPersonOnly | methodConfirm,
 	"tune.go":                                 methodPersonOnly | methodConfirm,
-	"tune.models":                             methodPlain,
+	"tune.models":                             methodAsksAncestry, // and why a key's model can't be used
 	"tune.send":                               methodPersonOnly | methodConfirm,
 	"tune.start":                              methodPersonOnly | methodConfirm,
-	"tune.status":                             methodPlain, // states, counts and amounts, under the names models.list gives
+	"tune.status":                             methodAsksAncestry, // states, counts and amounts, under the names models.list gives; an agent's answer has no amount of an own key
 	"tune.stop":                               methodPersonOnly | methodConfirm,
 	"tune.use":                                methodPersonOnly | methodConfirm,
 	"unlock":                                  methodPlain,

@@ -79,6 +79,13 @@ func (self *testStore) Directory(name string, class string) (sidecar.SidecarStor
 	return &testStore{prefix: self.prefix + name + "/", state: self.state}, nil
 }
 
+// The writes left before every further one fails, negative for no end.
+func (self *testStore) setWrites(count int) {
+	self.state.stateLock.Lock()
+	defer self.state.stateLock.Unlock()
+	self.state.writes = count
+}
+
 type testStoreWriter struct {
 	bytes.Buffer
 	store *testStore
@@ -104,11 +111,16 @@ func (self *testStoreWriter) Close() error {
 // What a scripted model does with one run.
 type testOutcome struct {
 	passed bool
-	cost   uint64
+	// What the run is charged, on anything but a person's own key, which is charged its tokens at the entered price.
+	cost uint64
+	// How many times a usual run's tokens it takes, 0 for once.
+	tokens uint64
 	took   time.Duration
 	// Answers instead of a judged run.
 	failure *sidecar.InferError
-	err     error
+	// The failed call may have been paid.
+	lost bool
+	err  error
 	// Waits for the run's end before it answers.
 	hold bool
 }
@@ -179,13 +191,17 @@ func (self *testModels) RunHarnessTrial(ctx context.Context, args *sidecar.Harne
 		return nil, outcome.err
 	}
 	result := &sidecar.HarnessTrialResult{End: sidecar.HarnessTrialDone, Turns: 2, Elapsed: outcome.took}
+	usage := sidecar.InferUsage{InputTokens: 1000, CachedTokens: 500, OutputTokens: 100, ChargeNanoUsd: outcome.cost / 2}
+	if self.entry.Kind == sidecar.InferCatalogKindKey {
+		usage = testKeyUsage(self.entry, max(outcome.tokens, 1), uint64(len(task)))
+		outcome.cost = 2 * usage.ChargeNanoUsd
+	}
 	for range 2 {
 		settle, err := args.Admit(ctx, 3*outcome.cost)
 		if err != nil {
 			result.End = sidecar.HarnessTrialLimit
 			return result, nil
 		}
-		usage := &sidecar.InferUsage{InputTokens: 1000, CachedTokens: 500, OutputTokens: 100, ChargeNanoUsd: outcome.cost / 2}
 		if outcome.hold {
 			if self.held != nil {
 				self.held <- struct{}{}
@@ -195,15 +211,16 @@ func (self *testModels) RunHarnessTrial(ctx context.Context, args *sidecar.Harne
 			result.End = sidecar.HarnessTrialStopped
 			return result, nil
 		}
-		settle(usage)
+		settle(&usage)
 		result.Usage.Calls++
 		result.Usage.InputTokens += usage.InputTokens
 		result.Usage.CachedTokens += usage.CachedTokens
+		result.Usage.CacheWriteTokens += usage.CacheWriteTokens
 		result.Usage.OutputTokens += usage.OutputTokens
 		result.Usage.ChargeNanoUsd += usage.ChargeNanoUsd
 	}
 	if outcome.failure != nil {
-		result.End, result.Failure = sidecar.HarnessTrialModel, outcome.failure
+		result.End, result.Failure, result.Lost = sidecar.HarnessTrialModel, outcome.failure, outcome.lost
 		return result, nil
 	}
 	result.Files = maps.Clone(args.Files)
@@ -251,8 +268,8 @@ func (self *testWorld) open() {
 		self.t.Fatal(err)
 	}
 	settings := DefaultSettings()
-	settings.Draws, settings.LeaveTimeout = 400, 50*time.Millisecond
-	self.tuner, err = NewTuner(&TunerArgs{Models: self.models, Store: self.store, Folder: self.folder, Tasks: tasks, Version: "1.2.3", Channel: "stable", Settings: settings, Slot: self.slot})
+	settings.Draws, settings.LeaveTimeout, settings.RetryWait = 400, 50*time.Millisecond, 20*time.Millisecond
+	self.tuner, err = NewTuner(&TunerArgs{Models: self.models, Store: self.store, Folder: self.folder, Tasks: tasks, Version: "1.2.3", Settings: settings, Slot: self.slot})
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -291,9 +308,9 @@ func (self *testWorld) tune(dollars uint64) *View {
 
 // Every run solves its task, medium for half of what the others cost.
 func testMediumIsBetter(arm Arm, task string, number int) testOutcome {
-	outcome := testOutcome{passed: true, cost: 2 * testCent, took: time.Minute}
+	outcome := testOutcome{passed: true, cost: 2 * testCent, tokens: 2, took: time.Minute}
 	if arm.Effort == sidecar.InferEffortMedium {
-		outcome.cost, outcome.took = testCent, 40*time.Second
+		outcome.cost, outcome.tokens, outcome.took = testCent, 1, 40*time.Second
 	}
 	return outcome
 }
@@ -651,21 +668,22 @@ func TestTuningSaysThatItsProgramEnded(t *testing.T) {
 	}
 }
 
-// TUNE-8. A provider's outage isn't a failed task: the run is played again, twice at most. A plan's limit, an empty
-// balance and a refusal pause at once, and none of them moves to something else.
+// TUNE-8. A provider that is busy isn't a failed task: its call cost nothing, so the run is played again, twice at most.
+// A plan's limit, an empty balance and a refusal pause at once, and none of them moves to something else.
 func TestTuningPauses(t *testing.T) {
 	flaky := newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
 		outcome := testMediumIsBetter(arm, task, number)
 		if task == "sort-1" && number < 3 {
-			outcome.failure = &sidecar.InferError{Code: sidecar.InferErrorEngineFailed}
+			outcome.failure = &sidecar.InferError{Code: sidecar.InferErrorCapacity}
 		}
 		return outcome
 	})
 	if view := flaky.tune(100); view.State != StateDone || view.Result.Verdict != paired.Better || view.Tries != view.Runs+2*6 {
 		t.Fatalf("%+v", view)
 	}
-	for code, pause := range map[sidecar.InferErrorCode]Pause{sidecar.InferErrorEngineFailed: PauseOutage, sidecar.InferErrorInsufficientQuota: PauseBalance,
-		sidecar.InferErrorModelRefused: PauseRefused, sidecar.InferErrorPlanLimit: PausePlanLimit} {
+	for code, pause := range map[sidecar.InferErrorCode]Pause{sidecar.InferErrorCapacity: PauseOutage, sidecar.InferErrorInsufficientQuota: PauseBalance,
+		sidecar.InferErrorModelRefused: PauseRefused, sidecar.InferErrorPlanLimit: PausePlanLimit,
+		sidecar.InferErrorKeyLimit: PauseKeyLimit, sidecar.InferErrorKeyRefused: PauseRefused, sidecar.InferErrorKeyRegion: PauseRefused, sidecar.InferErrorModelUnavailable: PauseRefused} {
 		world := newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
 			outcome := testMediumIsBetter(arm, task, number)
 			if task == "sort-1" {

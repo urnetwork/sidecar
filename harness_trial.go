@@ -275,7 +275,9 @@ func (self *harnessTrialRouter) inferObserved(ctx context.Context, request *Infe
 	}
 	worst, ok := harnessTrialWorstCase(expected.Entry, request)
 	if !ok {
-		return nil, newInferError(InferErrorModelRefused, "the model's price does not read")
+		refused := newInferError(InferErrorModelRefused, "the model's price does not read")
+		self.failed(refused)
+		return nil, refused
 	}
 	self.stateLock.Lock()
 	self.waitsFrom = self.clock.Now()
@@ -312,7 +314,7 @@ func (self *harnessTrialRouter) inferObserved(ctx context.Context, request *Infe
 		defer stop()
 		defer close(relayed)
 		var usage *InferUsage
-		failed, reading := false, true
+		failed, unspent, reading := false, false, true
 		progressed := workProgressed(ctx)
 		for event := range events {
 			if event.Kind != InferEventError {
@@ -326,7 +328,8 @@ func (self *harnessTrialRouter) inferObserved(ctx context.Context, request *Infe
 				if failure == nil {
 					failure = newInferError(InferErrorEngineFailed, "the call failed")
 				}
-				failed = true
+				// an answer that may be charged is counted at its most, also where the key's own month counts nothing for it
+				failed, unspent = true, failure.unspent && !failure.MaybeCharged()
 				// noted before the loop hears of it, so its end finds the reason
 				self.failed(failure)
 			}
@@ -340,7 +343,14 @@ func (self *harnessTrialRouter) inferObserved(ctx context.Context, request *Infe
 				reading = false
 			}
 		}
+		if usage == nil && unspent {
+			usage = &InferUsage{}
+		}
 		settle(usage)
+		if expected.Entry.Kind == InferCatalogKindKey && usage != nil && usage.InputTokens == 0 && !unspent {
+			// a key's call always says its amount, at its most where the provider's counts never came
+			usage = nil
+		}
 		self.stateLock.Lock()
 		self.usage.add(usage)
 		self.stateLock.Unlock()
@@ -366,7 +376,7 @@ func (self *harnessTrialRouter) refusal(request *InferRequest) *InferError {
 	return nil
 }
 
-// Notes how a call ended. A plan's limit, an empty balance, a refused model and the like end the trial at once, since
+// Notes how a call ended. A plan's or a key's limit, an empty balance, a refused model and the like end the trial at once, since
 // no retry and no other model can help. The loop retries the rest as it does for a person.
 func (self *harnessTrialRouter) failed(failure *InferError) {
 	self.stateLock.Lock()
@@ -380,7 +390,8 @@ func (self *harnessTrialRouter) failed(failure *InferError) {
 	}
 	switch failure.Code {
 	case InferErrorPlanLimit, InferErrorPlanNotAllowed, InferErrorInsufficientQuota, InferErrorPaused, InferErrorModelRefused,
-		InferErrorDisclosureRequired, InferErrorServiceModel, InferErrorTeeUnverified:
+		InferErrorDisclosureRequired, InferErrorServiceModel, InferErrorTeeUnverified, InferErrorKeyLimit, InferErrorKeyRefused, InferErrorKeyRegion,
+		InferErrorModelUnavailable:
 		self.cancel()
 	}
 }
@@ -400,7 +411,7 @@ func (self *harnessTrialRouter) waitedTime() time.Duration {
 func (self *harnessTrialRouter) result(ctx context.Context, ended bool, stopReason string, err error) (*HarnessTrialResult, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	result := &HarnessTrialResult{Usage: self.usage}
+	result := &HarnessTrialResult{Usage: self.usage, Lost: self.failure.MaybeCharged()}
 	switch {
 	case self.limited:
 		result.End = HarnessTrialLimit
@@ -429,7 +440,8 @@ func (self *harnessTrialRouter) result(ctx context.Context, ended bool, stopReas
 }
 
 // The most a call can cost: a token is at least a byte of the request, and every token of input costs at most the
-// dearest input price. Zero for a plan and a local model, which charge nothing.
+// dearest input price. Zero for a plan and a local model, which charge nothing, and for a key's model whose person entered
+// that it costs nothing.
 func harnessTrialWorstCase(entry *InferCatalogEntry, request *InferRequest) (uint64, bool) {
 	if entry == nil {
 		return 0, false
@@ -438,13 +450,23 @@ func harnessTrialWorstCase(entry *InferCatalogEntry, request *InferRequest) (uin
 		return 0, true
 	}
 	encoded, err := json.Marshal(request)
-	if err != nil || entry.Remote == nil || entry.Remote.InputNanoUsdPerMillion > math.MaxInt64/2 {
+	if err != nil {
+		return 0, false
+	}
+	// what a provider's own template adds around the messages
+	const templateTokens = 4096
+	input := min(entry.ContextWindow, int64(len(encoded))+templateTokens)
+	if entry.Kind == InferCatalogKindKey {
+		if entry.Key == nil || entry.Key.Price == nil {
+			return 0, false
+		}
+		return uint64(max(entry.Key.Price.worst(input, entry.MaxOutput), 0)), true
+	}
+	if entry.Remote == nil || entry.Remote.InputNanoUsdPerMillion > math.MaxInt64/2 {
 		return 0, false
 	}
 	bounded, remote := *entry, *entry.Remote
-	// what a provider's own template adds around the messages
-	const templateTokens = 4096
-	bounded.ContextWindow = min(entry.ContextWindow, int64(len(encoded))+templateTokens)
+	bounded.ContextWindow = input
 	// a write to the cache costs at most twice the input price
 	remote.InputNanoUsdPerMillion *= 2
 	bounded.Remote = &remote
