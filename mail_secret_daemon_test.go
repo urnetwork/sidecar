@@ -166,6 +166,7 @@ type testMailSecretWorld struct {
 	instance *SidecarInstance
 	scope    MemberReviewScope
 	methods  map[string]*DaemonMethod
+	desk     *personUnlockDesk
 
 	stateLock sync.Mutex
 	// the daemon hosts another Sidecar on the network now
@@ -193,6 +194,7 @@ func newTestMailSecretWorld(t *testing.T) *testMailSecretWorld {
 		},
 		methods: map[string]*DaemonMethod{},
 	}
+	world.desk = newPersonUnlockDesk(func() PersonUnlock { return world.unlock }, world.clock, world.log, nil)
 	for _, method := range DaemonMailSecretMethods(&DaemonMailSecretArgs{
 		// pid 200 is a harness's
 		UnderHarness: func(ctx context.Context, call *DaemonCall) bool {
@@ -215,6 +217,7 @@ func newTestMailSecretWorld(t *testing.T) *testMailSecretWorld {
 		},
 		Clock: world.clock,
 		Log:   world.log,
+		desk:  world.desk,
 	}) {
 		world.methods[method.Name] = method
 	}
@@ -269,6 +272,17 @@ func (self *testMailSecretWorld) prompt() *testPersonPrompt {
 		self.t.Fatal("no prompt opened")
 		return nil
 	}
+}
+
+// Closed once the prompt that is on the screen now has left it.
+func (self *testMailSecretWorld) standing() chan struct{} {
+	self.t.Helper()
+	self.desk.stateLock.Lock()
+	defer self.desk.stateLock.Unlock()
+	if self.desk.asking == nil {
+		self.t.Fatal("no prompt stands")
+	}
+	return self.desk.asking.gone
 }
 
 // Fails unless answers brings a refusal for reason, and no value.
@@ -506,6 +520,7 @@ func TestMailSecretDaemonSecondAskEndsBoth(t *testing.T) {
 		world.unlock.keeps = keeps
 		first := world.ask(make(chan struct{}), MailSecretPassword, nil)
 		shown := world.prompt()
+		gone := world.standing()
 		world.refused("the second", world.ask(make(chan struct{}), MailSecretNotes, nil), PersonUnlockOtherAsked)
 		world.refused("the first", first, PersonUnlockOtherAsked)
 		world.untouched("both ended")
@@ -513,23 +528,16 @@ func TestMailSecretDaemonSecondAskEndsBoth(t *testing.T) {
 			world.refused("while it stands", world.ask(make(chan struct{}), MailSecretPassword, nil), PersonUnlockStillOpen)
 			shown.answer <- nil
 		}
-		world.untouched("the prompt is gone")
 		// the prompt leaves the screen on a goroutine of its own
-		for {
-			answers := world.ask(make(chan struct{}), MailSecretPassword, nil)
-			select {
-			case next := <-world.unlock.prompts:
-				next.answer <- nil
-				world.shown("afterwards", answers, "a synthetic password")
-			case answer := <-answers:
-				if answer.reply == nil || answer.reply.Refused != PersonUnlockStillOpen {
-					t.Fatalf("afterwards: %+v, %v", answer.reply, answer.err)
-				}
-				time.Sleep(time.Millisecond)
-				continue
-			}
-			break
+		select {
+		case <-gone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the prompt never left the screen")
 		}
+		world.untouched("the prompt is gone")
+		answers := world.ask(make(chan struct{}), MailSecretPassword, nil)
+		world.prompt().answer <- nil
+		world.shown("afterwards", answers, "a synthetic password")
 	}
 }
 

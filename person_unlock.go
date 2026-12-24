@@ -191,6 +191,8 @@ type personUnlockAsking struct {
 	cancel context.CancelFunc
 	// another asking came meanwhile
 	otherAsked bool
+	// closed once its prompt is off the screen
+	gone chan struct{}
 }
 
 // The prompts of one daemon: the file header's limits, over the unlock current answers at each asking.
@@ -235,7 +237,7 @@ func (self *personUnlockDesk) ask(ctx context.Context, prompt *PersonUnlockPromp
 		return refuse(PersonUnlockFailed)
 	}
 	promptCtx, cancel := context.WithCancel(ctx)
-	asking := &personUnlockAsking{cancel: cancel}
+	asking := &personUnlockAsking{cancel: cancel, gone: make(chan struct{})}
 	if reason := self.open(asking); reason != "" {
 		cancel()
 		return refuse(reason)
@@ -292,6 +294,7 @@ func (self *personUnlockDesk) close(asking *personUnlockAsking) {
 	if self.asking == asking {
 		self.asking = nil
 	}
+	close(asking.gone)
 }
 
 // What asking came to, once its wait ended with err.
