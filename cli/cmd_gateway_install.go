@@ -85,6 +85,10 @@ func urPrepareInstallGateway(ctx context.Context, cli *urCli, args *mcp.HarnessI
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsList, &sidecar.DaemonModelsListParams{Network: network}, false, listing); err != nil {
 		return nil, nil, fmt.Errorf("the catalog: %w", err)
 	}
+	keys := &urProviderKeys{cli: cli, network: network}
+	if err := urGatewayKeyRows(harness, listing, func() ([]*sidecar.ProviderKeyView, error) { return keys.list(ctx) }); err != nil {
+		return nil, nil, err
+	}
 	for _, tier := range mcp.HarnessGatewayTiers(harness) {
 		if settings.Harness[harness][tier] != "" {
 			continue
@@ -232,8 +236,8 @@ func urGatewayModels(harness string, settings *sidecar.InferModelsSettings, list
 		}
 		entry := urGatewayCatalogEntry(listing, name)
 		if entry == nil || (harness == sidecar.HarnessModelsClaudeCode && !slices.Contains(choices, name)) {
-			return nil, nil, nil, fmt.Errorf("the models key maps %s's %s tier to %s, which this device's catalog does not offer now: ur models set --harness=%s --tier=%s <name> names another",
-				harness, tier, sidecar.HarnessSanitizeLine(name), harness, tier)
+			return nil, nil, nil, fmt.Errorf("the models key maps %s's %s tier to %s, which this device's catalog does not offer now: ur models set --harness=%s --tier=%s <name> names another.%s",
+				harness, tier, sidecar.HarnessSanitizeLine(name), harness, tier, urGatewayKeyHint(harness, name))
 		}
 		tiers[tier] = name
 		entries[name] = entry
@@ -255,10 +259,53 @@ func urGatewayModels(harness string, settings *sidecar.InferModelsSettings, list
 	return tiers, models, disclosureIds, nil
 }
 
+// Leaves in listing, of the person's own provider keys, the models of those that harness on this computer was turned on
+// for (ur provider-key gateway): the gateway answers it for no other. list is asked only where listing has such models.
+func urGatewayKeyRows(harness string, listing *sidecar.InferModelsListing, list func() ([]*sidecar.ProviderKeyView, error)) error {
+	isKey := func(entry *sidecar.InferModelsEntry) bool {
+		return entry != nil && entry.Kind == sidecar.InferCatalogKindKey
+	}
+	if !slices.ContainsFunc(listing.Entries, isKey) {
+		return nil
+	}
+	views, err := list()
+	if err != nil {
+		return fmt.Errorf("the provider keys: %w", err)
+	}
+	isOn := func(entry *sidecar.InferModelsEntry) bool {
+		return slices.ContainsFunc(views, func(view *sidecar.ProviderKeyView) bool {
+			return view.Slug == entry.Provider && !view.NoLimit && slices.ContainsFunc(view.Apps, func(app *sidecar.ProviderKeyAppView) bool {
+				return app.Here && app.Allowed && app.Harness == harness
+			})
+		})
+	}
+	kept := []*sidecar.InferModelsEntry{}
+	for _, entry := range listing.Entries {
+		if !isKey(entry) || isOn(entry) {
+			kept = append(kept, entry)
+		}
+	}
+	listing.Entries = kept
+	return nil
+}
+
+// What to do about a model of name that harness isn't offered: " " and the command where name is one of the person's own
+// provider key, empty for any other.
+func urGatewayKeyHint(harness string, name string) string {
+	slug, _, _ := strings.Cut(name, "-")
+	if !sidecar.ProviderKeySlug(slug) {
+		return ""
+	}
+	if _, err := sidecar.ProviderKeyGatewayWarning(slug, harness); err != nil {
+		return fmt.Sprintf(" %s can't use your own provider keys.", sidecar.HarnessSanitizeLine(harness))
+	}
+	return fmt.Sprintf(" To let %s use your own key for it: ur provider-key gateway %s --harness=%s on", harness, slug, harness)
+}
+
 // The entry of listing that answers name, nil for none this device may use.
 func urGatewayCatalogEntry(listing *sidecar.InferModelsListing, name string) *sidecar.InferModelsEntry {
 	for _, entry := range listing.Entries {
-		if entry != nil && entry.Kind != sidecar.InferCatalogKindAttached && entry.Kind != sidecar.InferCatalogKindKey && entry.Attached == nil && entry.Unavailable == "" && slices.Contains(entry.Names, name) {
+		if entry != nil && entry.Kind != sidecar.InferCatalogKindAttached && entry.Attached == nil && entry.Unavailable == "" && slices.Contains(entry.Names, name) {
 			return entry
 		}
 	}
@@ -290,9 +337,7 @@ func urGatewayTierChoices(listing *sidecar.InferModelsListing, settings *sidecar
 	allow := &sidecar.GatewayGrant{Models: settings.Allow}
 	choices := []string{}
 	for _, entry := range listing.Entries {
-		// the gateway answers for no model of a person's own key
-		if entry == nil || entry.Kind == sidecar.InferCatalogKindAttached || entry.Kind == sidecar.InferCatalogKindKey || entry.Attached != nil ||
-			entry.Unavailable != "" || !entry.Tools {
+		if entry == nil || entry.Kind == sidecar.InferCatalogKindAttached || entry.Attached != nil || entry.Unavailable != "" || !entry.Tools {
 			continue
 		}
 		if settings.TeeOnly && entry.Kind != sidecar.InferCatalogKindLocal && !entry.Label.Tee() {

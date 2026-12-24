@@ -138,6 +138,8 @@ type InferBudgetRef struct {
 type InferRequest struct {
 	// Set only by the authenticated local gateway, never from caller JSON.
 	gatewayPlan func(string) bool
+	// The same for a person's own key, by the key as it stands.
+	gatewayKey func(entry *ProviderKeyEntry) bool
 	// An approved route for this exact request, private to native dispatch.
 	alternate  *inferAlternate
 	turnCharge *inferTurnCharge

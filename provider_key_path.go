@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -56,9 +57,14 @@ func init() {
 	})
 }
 
-// base with the models of the person's keys, or of slug's alone where slug is not empty. Another harness's list has none.
+// In a catalog's context: which keys the program that asks through the gateway may use, a func(*ProviderKeyEntry) bool.
+type providerKeyCatalogGrantKey struct{}
+
+// base with the models of the person's keys, or of slug's alone where slug is not empty. Another program's list has
+// those of the keys it was turned on for that have a limit.
 func (self *providerKeyPath) join(ctx context.Context, base *InferCatalog, slug string) *InferCatalog {
-	if ctx.Value(planCatalogGrantKey{}) != nil {
+	granted, _ := ctx.Value(providerKeyCatalogGrantKey{}).(func(*ProviderKeyEntry) bool)
+	if granted == nil && ctx.Value(planCatalogGrantKey{}) != nil {
 		return base
 	}
 	keys, err := self.keys()
@@ -68,6 +74,9 @@ func (self *providerKeyPath) join(ctx context.Context, base *InferCatalog, slug 
 	entries, err := keys.List(ctx)
 	if err != nil {
 		return base
+	}
+	if granted != nil {
+		entries = slices.DeleteFunc(slices.Clone(entries), func(entry *ProviderKeyEntry) bool { return entry.Choices.NoLimit || !granted(entry) })
 	}
 	return providerKeyJoin(base, entries, slug, keys.settings)
 }

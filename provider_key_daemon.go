@@ -13,6 +13,7 @@
 //	provider_key.answer  the person's answer to what a device they removed wrote
 //	provider_key.keep    their word that a key needn't be replaced though devices they removed had it
 //	provider_key.recheck the free check of a saved key
+//	provider_key.gateway whether another program on this computer may spend from it, through the gateway
 //	provider_key.remove  from every device
 //
 // A terminal proves nothing about who types, since an agent can have one of its own, so a caller is refused when a run's
@@ -41,6 +42,7 @@ const (
 	DaemonMethodProviderKeyAnswer  = "provider_key.answer"
 	DaemonMethodProviderKeyKeep    = "provider_key.keep"
 	DaemonMethodProviderKeyRecheck = "provider_key.recheck"
+	DaemonMethodProviderKeyGateway = "provider_key.gateway"
 	DaemonMethodProviderKeyRemove  = "provider_key.remove"
 )
 
@@ -193,6 +195,9 @@ func (self *ProviderKeyDaemonArgs) Methods() []*DaemonMethod {
 		}),
 		method(DaemonMethodProviderKeyRecheck, false, func() any { return &DaemonProviderKeySlugParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
 			return sidecar.RecheckProviderKey(ctx, params.(*DaemonProviderKeySlugParams).Slug)
+		}),
+		method(DaemonMethodProviderKeyGateway, true, func() any { return &DaemonProviderKeyGatewayParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
+			return sidecar.SetProviderKeyGateway(ctx, params.(*DaemonProviderKeyGatewayParams), SidecarActConfirmed)
 		}),
 		method(DaemonMethodProviderKeyRemove, true, func() any { return &DaemonProviderKeySlugParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
 			return struct{}{}, sidecar.RemoveProviderKey(ctx, params.(*DaemonProviderKeySlugParams).Slug, SidecarActConfirmed)

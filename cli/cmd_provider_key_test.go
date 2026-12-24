@@ -115,7 +115,7 @@ func (self *testUrProviderKeyStand) run(t *testing.T, answers []string, args ...
 		confirms := map[string]bool{
 			sidecar.DaemonMethodProviderKeyList: false, sidecar.DaemonMethodProviderKeyUsage: false, sidecar.DaemonMethodProviderKeyText: false, sidecar.DaemonMethodProviderKeyRecheck: false,
 			sidecar.DaemonMethodProviderKeyConnect: true, sidecar.DaemonMethodProviderKeyChoose: true, sidecar.DaemonMethodProviderKeyAnswer: true,
-			sidecar.DaemonMethodProviderKeyRemove: true, sidecar.DaemonMethodProviderKeyKeep: true, sidecar.DaemonMethodComputeDisclosureAckShown: true,
+			sidecar.DaemonMethodProviderKeyGateway: true, sidecar.DaemonMethodProviderKeyRemove: true, sidecar.DaemonMethodProviderKeyKeep: true, sidecar.DaemonMethodComputeDisclosureAckShown: true,
 		}
 		for name, confirm := range confirms {
 			err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -152,8 +152,12 @@ func TestUrProviderKeyList(t *testing.T) {
 		t.Errorf("exit %d: %s", code, out)
 	}
 	stand.views[0].UnsettledNanoUsd = 40_000_000
-	if code, out, _ = stand.run(t, nil); code != urExitOk || !strings.Contains(out, "about $1.84 used, $0.04 of it not confirmed yet") {
-		t.Errorf("exit %d: %s", code, out)
+	stand.views[0].Apps = []*sidecar.ProviderKeyAppView{{Harness: "codex", Allowed: true, Here: true}, {Harness: "claude", Here: true}, {Harness: "claude", Allowed: true}}
+	code, out, _ = stand.run(t, nil)
+	for _, words := range []string{"about $1.84 used, $0.04 of it not confirmed yet", "\n  codex on this computer can spend from it\n  claude on another of your computers can spend from it\n"} {
+		if code != urExitOk || !strings.Contains(out, words) {
+			t.Errorf("exit %d, without %q: %s", code, words, out)
+		}
 	}
 	stand.views[0].SpentNanoUsd = nil
 	stand.views[0].State = sidecar.ProviderKeyViewTypeAgain
@@ -338,6 +342,48 @@ func TestUrProviderKeyChanged(t *testing.T) {
 	}
 }
 
+// Another program is turned on by the person's yes to the whole text, and by nothing else; a key without a limit, and a
+// program that has no switch, are refused before anything is asked. Off needs no text.
+func TestUrProviderKeyGateway(t *testing.T) {
+	warning, err := sidecar.ProviderKeyGatewayWarning("your Anthropic key", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limitless := testUrProviderKeyView()
+	limitless.LimitNanoUsd, limitless.NoLimit = 0, true
+	for name, test := range map[string]struct {
+		view    *sidecar.ProviderKeyView
+		answers []string
+		args    []string
+		sent    *sidecar.DaemonProviderKeyGatewayParams
+		says    string
+	}{
+		"on":                 {testUrProviderKeyView(), []string{"yes"}, []string{"anthropickey", "--harness=codex", "on"}, &sidecar.DaemonProviderKeyGatewayParams{Slug: "anthropickey", Harness: "codex", On: true, Warning: warning}, "codex on this computer is on for anthropickey."},
+		"off":                {testUrProviderKeyView(), []string{"yes"}, []string{"anthropickey", "--harness=claude", "off"}, &sidecar.DaemonProviderKeyGatewayParams{Slug: "anthropickey", Harness: "claude"}, "claude on this computer is off for anthropickey."},
+		"off for a gone key": {testUrProviderKeyView(), []string{"yes"}, []string{"openaikey", "--harness=claude", "off"}, &sidecar.DaemonProviderKeyGatewayParams{Slug: "openaikey", Harness: "claude"}, "is off for openaikey"},
+		"no":                 {testUrProviderKeyView(), []string{"no"}, []string{"anthropickey", "--harness=codex", "on"}, nil, "nothing was changed"},
+		"no terminal":        {testUrProviderKeyView(), nil, []string{"anthropickey", "--harness=codex", "on"}, nil, ""},
+		"no limit":           {limitless, []string{"yes"}, []string{"anthropickey", "--harness=codex", "on"}, nil, "ur provider-key limit anthropickey"},
+		"another program":    {testUrProviderKeyView(), []string{"yes"}, []string{"anthropickey", "--harness=opencode", "on"}, nil, ""},
+		"another key":        {testUrProviderKeyView(), []string{"yes"}, []string{"openaikey", "--harness=codex", "on"}, nil, "you have no key called openaikey"},
+	} {
+		stand := &testUrProviderKeyStand{accepted: true, views: []*sidecar.ProviderKeyView{test.view}}
+		code, out, shown := stand.run(t, test.answers, append([]string{"gateway"}, test.args...)...)
+		names, params := stand.acts()
+		if !strings.Contains(out, test.says) || (code == urExitOk) != (test.sent != nil) || (len(names) != 0) != (test.sent != nil) {
+			t.Errorf("%s: exit %d, %q: %s", name, code, names, out)
+			continue
+		}
+		if test.sent == nil {
+			continue
+		}
+		sent := &sidecar.DaemonProviderKeyGatewayParams{}
+		if !slices.Equal(names, []string{sidecar.DaemonMethodProviderKeyGateway}) || json.Unmarshal(params[0], sent) != nil || *sent != *test.sent || !strings.Contains(shown, test.sent.Warning) {
+			t.Errorf("%s: %q %+v, shown %s", name, names, sent, shown)
+		}
+	}
+}
+
 // The provider's list, the chosen models first and marked, and none that can't run an agent.
 func TestUrProviderKeyModels(t *testing.T) {
 	stand := &testUrProviderKeyStand{accepted: true, views: []*sidecar.ProviderKeyView{testUrProviderKeyView()}}
@@ -375,7 +421,7 @@ func TestUrProviderKeyUsage(t *testing.T) {
 
 // Every method is there for a daemon that hosts networks, and for no other.
 func TestUrProviderKeyMethodsHosted(t *testing.T) {
-	if methods := urProviderKeyMethods(&urDaemonNetwork{}); len(methods) != 10 {
+	if methods := urProviderKeyMethods(&urDaemonNetwork{}); len(methods) != 11 {
 		t.Errorf("%d methods", len(methods))
 	}
 	if methods := urProviderKeyMethods(nil); methods != nil {

@@ -11,6 +11,7 @@
 //	ur provider-key price <key> <model> ...  a price nobody else says, in dollars for a million tokens
 //	ur provider-key answer <key> ...         keeps or drops what a device the person removed wrote
 //	ur provider-key keep <key>               goes on with a key that a device the person removed had
+//	ur provider-key gateway <key> ...        whether Claude Code or Codex on this computer may spend from the key
 //	ur provider-key rm <key>                 from every device
 //
 // The key itself is read from the controlling terminal alone: never an argument, an environment variable or stdin. The
@@ -43,6 +44,7 @@ const urProviderKeyUsage = "  ur provider-key [ls] [--json] [--network=<net>]\n"
 	"  ur provider-key price <key> <model> <in> <out> [--cache-read=<usd>] [--cache-write=<usd>] [--window=<tokens>] [--json] [--network=<net>]\n" +
 	"  ur provider-key answer <key> (keep | drop) [--json] [--network=<net>]\n" +
 	"  ur provider-key keep <key> [--json] [--network=<net>]\n" +
+	"  ur provider-key gateway <key> --harness=<h> (on | off) [--json] [--network=<net>]\n" +
 	"  ur provider-key rm <key> [--network=<net>]"
 
 func init() {
@@ -106,6 +108,8 @@ func runUrProviderKey(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return keys.price(ctx, slug, options)
 	case urOptionBool(options, "answer"):
 		return keys.answer(ctx, slug, urOptionBool(options, "keep"))
+	case urOptionBool(options, "gateway"):
+		return keys.gateway(ctx, slug, urOptionString(options, "--harness"), urOptionBool(options, "on"))
 	case urOptionBool(options, "keep"):
 		return keys.keep(ctx, slug)
 	case urOptionBool(options, "rm"):
@@ -218,13 +222,13 @@ func (self *urProviderKeys) print(view *sidecar.ProviderKeyView) {
 	used := "use unknown"
 	if view.SpentNanoUsd != nil {
 		used = "about " + urProgramUsd(*view.SpentNanoUsd) + " used"
+		if 0 < view.UnsettledNanoUsd {
+			used += ", " + urProgramUsd(view.UnsettledNanoUsd) + " of it not confirmed yet"
+		}
 	}
 	models := "1 model"
 	if len(view.Models) != 1 {
 		models = strconv.Itoa(len(view.Models)) + " models"
-		if 0 < view.UnsettledNanoUsd {
-			used += ", " + urProgramUsd(view.UnsettledNanoUsd) + " of it not confirmed yet"
-		}
 	}
 	self.cli.printf("%s  %s  %s in %s, %s  %s\n", sidecar.HarnessSanitizeLine(view.Slug), urProviderKeyReader(view), used, view.Month, urProviderKeyLimitWords(view.ProviderKeyLimitView), models)
 	again := "ur provider-key add " + view.Provider
@@ -241,6 +245,16 @@ func (self *urProviderKeys) print(view *sidecar.ProviderKeyView) {
 		self.cli.printf("  waiting for another of your devices to share it\n")
 	}
 	self.checked(view)
+	for _, app := range view.Apps {
+		if !app.Allowed {
+			continue
+		}
+		where := "on another of your computers"
+		if app.Here {
+			where = "on this computer"
+		}
+		self.cli.printf("  %s %s can spend from it\n", sidecar.HarnessSanitizeLine(app.Harness), where)
+	}
 	if !view.DisclosureAcknowledged && view.State == sidecar.ProviderKeyViewActive {
 		self.cli.printf("  not used until you accept what its provider reads: %s\n", again)
 	}
@@ -256,6 +270,41 @@ func (self *urProviderKeys) print(view *sidecar.ProviderKeyView) {
 		self.cli.printf("  %s you removed had this key. Make a new one at %s, and replace it: %s. Or go on with this one: ur provider-key keep %s\n",
 			urProviderKeyDevices(had), where, again, sidecar.HarnessSanitizeLine(view.Slug))
 	}
+}
+
+// Turns harness on this computer on or off for slug's key, once the person read what it can do then.
+func (self *urProviderKeys) gateway(ctx context.Context, slug string, harness string, on bool) error {
+	params := &sidecar.DaemonProviderKeyGatewayParams{Network: self.network, Slug: slug, Harness: harness, On: on}
+	question := fmt.Sprintf("Stop %s on this computer from spending from %s?", sidecar.HarnessSanitizeLine(harness), sidecar.HarnessSanitizeLine(slug))
+	if on {
+		key, err := self.find(ctx, slug)
+		if err != nil {
+			return err
+		}
+		if key.NoLimit {
+			return fmt.Errorf("%s has no limit, and another program needs one: ur provider-key limit %s <usd>", sidecar.HarnessSanitizeLine(slug), sidecar.HarnessSanitizeLine(slug))
+		}
+		if params.Warning, err = sidecar.ProviderKeyGatewayWarning(key.KeyName(), harness); err != nil {
+			return err
+		}
+		question = sidecar.HarnessSanitizeLine(params.Warning) + " Turn it on?"
+	}
+	if err := self.confirm(question); err != nil {
+		return err
+	}
+	var view *sidecar.ProviderKeyView
+	if err := self.cli.callDaemon(ctx, sidecar.DaemonMethodProviderKeyGateway, params, true, &view); err != nil {
+		return err
+	}
+	if self.json {
+		return printUrComputeJson(self.cli, view)
+	}
+	state := "off"
+	if on {
+		state = "on"
+	}
+	self.cli.printf("%s on this computer is %s for %s.\n", sidecar.HarnessSanitizeLine(harness), state, sidecar.HarnessSanitizeLine(slug))
+	return nil
 }
 
 // count devices in words.

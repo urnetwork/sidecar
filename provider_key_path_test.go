@@ -601,7 +601,7 @@ func TestProviderKeyCallUnattended(t *testing.T) {
 	}{
 		{world.work, 0, ErrProviderKeyNoLimit}, {world.entry, 1, ErrProviderKeyPriceUnknown}, {world.entry, 0, nil},
 	} {
-		if _, err := checker.admitKeyMoney(ctx, world.path, test.entry, test.entry.Choices.Models[test.model], false); !errors.Is(err, test.want) || (err == nil) != (test.want == nil) {
+		if _, err := checker.admitKeyMoney(ctx, &InferCall{}, world.path, test.entry, test.entry.Choices.Models[test.model], false); !errors.Is(err, test.want) || (err == nil) != (test.want == nil) {
 			t.Errorf("%s: %v, want %v", test.entry.Choices.Models[test.model].Id, err, test.want)
 		}
 	}

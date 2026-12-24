@@ -55,6 +55,8 @@ type ProviderKeyView struct {
 	// cost; 0 for none. It is written, at the real cost, with the next call's.
 	UnsettledNanoUsd int64 `json:"unsettled_nano_usd"`
 	EndsMs           int64 `json:"ends_ms"`
+	// The other programs that have a switch for this key: those on this device, and those another computer turned on.
+	Apps []*ProviderKeyAppView `json:"apps"`
 	// The text the person says yes to, its version now, and whether they did.
 	DisclosureId           string `json:"disclosure_id"`
 	DisclosureVersion      uint32 `json:"disclosure_version,omitempty"`
@@ -100,7 +102,13 @@ func providerKeyModelViews(slug string, models []*ProviderKeyModel) []*ProviderK
 	return views
 }
 
-// entry as sidecarId sees it, without what it cost and its disclosure.
+// The key in words, as its gateway text names it: your Anthropic key, or your "work" key.
+func (self *ProviderKeyView) KeyName() string {
+	name, _ := providerKeyWords(&ProviderKeySource{Provider: self.Provider, Label: self.Label, Address: self.Address})
+	return name
+}
+
+// entry as sidecarId sees it, without what it cost, its programs and its disclosure.
 func providerKeyViewOf(entry *ProviderKeyEntry, sidecarId Id) *ProviderKeyView {
 	view := &ProviderKeyView{
 		Slug: entry.Slug, State: ProviderKeyViewActive, StateMs: entry.StateMs, Check: entry.Check, CheckMs: entry.CheckMs,
@@ -163,6 +171,7 @@ func (self *Sidecar) ProviderKeyViews(ctx context.Context) ([]*ProviderKeyView, 
 				view.SpentNanoUsd, view.UnsettledNanoUsd = &spent, unsettled
 			}
 		}
+		view.Apps = self.providerKeyApps(store, spending, entry, identity.SidecarId)
 		if check != nil && view.DisclosureId != "" {
 			if verdict, err := check.Check(ctx, view.DisclosureId); err == nil {
 				view.DisclosureVersion = verdict.Version
@@ -214,7 +223,9 @@ func (self *sidecarProviderKeySpending) of(networkId Id) (*providerKeySpending, 
 	if err != nil {
 		return nil, err
 	}
-	spending := newProviderKeySpending(context.Background(), keys, meter)
+	spending := newProviderKeySpending(context.Background(), keys, meter, func(ctx context.Context, repoId Id) ([]string, error) {
+		return self.sidecar.providerKeyHarnessesOn(ctx, keys, repoId)
+	})
 	self.byNetworks[networkId] = spending
 	return spending, nil
 }

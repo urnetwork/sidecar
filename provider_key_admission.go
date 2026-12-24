@@ -3,13 +3,14 @@
 // What a call on a person's own provider key holds to before anything is sent (DESIGN-THIRD-PASS §56.8, §56.9; R-OWN-5,
 // R-OWN-6, R-OWN-8), in this order, the first refusal ending it:
 //
-//	the caller      not another harness through the gateway
+//	the caller      another program, through the gateway, only where the person turned it on for this key, asked of the
+//	                live grant each time (gateway_key.go)
 //	the provider    not one a verified policy took away. No policy vouches for a key, and none is needed
 //	the rules       the person's allow; the network's floor, providers and residency, with TEE only; its rule on exits
 //	the run         not one that read a connected service under limited use
 //	the key         still the one the row was made from, one a call may use, and the model still picked for it
-//	the money       a price where the key has a limit, and room in the month. A run nobody watches needs both a limit
-//	                and a price
+//	the money       a price where the key has a limit, and room in the month. A run nobody watches and another program
+//	                need both a limit and a price
 //	the disclosure  key:<provider>, by the person's own yes. A person at the run is asked, once the rest holds
 //
 // The router asks this before it chooses a route, and the path again before every request, once the exit is open: what
@@ -49,8 +50,12 @@ func (self *inferSourceChecker) admitKey(ctx context.Context, call *InferCall, h
 	stopped := func(err error) error {
 		return providerKeyInferError(err, call.Name, call.Entry.Key.Name, path.clock.Now())
 	}
-	if call.Request != nil && call.Request.Binding != nil {
-		return nil, inferRefused(call, InferRefusedRuleSource, "this gateway has no permission to use a person's own key")
+	gateway := call.Request != nil && call.Request.Binding != nil
+	notAllowed := func() error {
+		return inferRefused(call, InferRefusedRuleSource, "this gateway has no permission to use a person's own key")
+	}
+	if gateway && call.Request.gatewayKey == nil {
+		return nil, notAllowed()
 	}
 	if err := path.allowed(call.Entry.Key.Provider); err != nil {
 		return nil, stopped(err)
@@ -73,6 +78,9 @@ func (self *inferSourceChecker) admitKey(ctx context.Context, call *InferCall, h
 	if entry.RepoId != selection.repoId || entry.Generation != selection.generation {
 		return nil, inferSelectionRefused(call)
 	}
+	if gateway && !call.Request.gatewayKey(entry) {
+		return nil, notAllowed()
+	}
 	if err := entry.Usable(); err != nil {
 		return nil, stopped(err)
 	}
@@ -87,7 +95,7 @@ func (self *inferSourceChecker) admitKey(ctx context.Context, call *InferCall, h
 	if model == nil {
 		return nil, inferSelectionRefused(call)
 	}
-	spending, err := self.admitKeyMoney(ctx, path, entry, model, held)
+	spending, err := self.admitKeyMoney(ctx, call, path, entry, model, held)
 	if err != nil {
 		return nil, stopped(err)
 	}
@@ -105,12 +113,13 @@ func (self *inferSourceChecker) admitKey(ctx context.Context, call *InferCall, h
 }
 
 // The money's part, and what counts it.
-func (self *inferSourceChecker) admitKeyMoney(ctx context.Context, path *providerKeyPath, entry *ProviderKeyEntry, model *ProviderKeyModel, held bool) (*providerKeySpending, error) {
+func (self *inferSourceChecker) admitKeyMoney(ctx context.Context, call *InferCall, path *providerKeyPath, entry *ProviderKeyEntry, model *ProviderKeyModel, held bool) (*providerKeySpending, error) {
 	run, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+	unwatched := run != nil || call.Request != nil && call.Request.Binding != nil
 	switch {
-	case run != nil && entry.Choices.NoLimit:
+	case unwatched && entry.Choices.NoLimit:
 		return nil, ErrProviderKeyNoLimit
-	case model.Price == nil && (run != nil || !entry.Choices.NoLimit):
+	case model.Price == nil && (unwatched || !entry.Choices.NoLimit):
 		return nil, ErrProviderKeyPriceUnknown
 	}
 	spending, err := path.spending()

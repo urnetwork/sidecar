@@ -1,9 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
 // How a person's devices know what the others spent on a key (DESIGN-THIRD-PASS §56.6): each writes the total of its own
-// calls this month, and nothing else, to a small file of its own in the key's repo.
+// calls this month, and which other programs on it may spend from the key, to a small file of its own in the key's repo.
 //
-//	provider-key-spend/<sidecar id>.json   {"format":1,"month":"2026-12","nano_usd":1234}
+//	provider-key-spend/<sidecar id>.json   {"format":1,"month":"2026-12","nano_usd":1234,"harnesses":["claude"]}
 //
 // The key's own record is never written for it: a write a minute would seal the key anew each time and grow its
 // versions. The file has no history, the next month's total takes the place of the last one's, and evs seals it to the
@@ -12,7 +12,8 @@
 // A device writes it at most once in the settings' interval while it spends, and before a call reads the others' as
 // often. Two devices that work at the same moment can pass the limit by what they spend in between, which the screen
 // says beside the limit. A total counts only where evs proves that the device it names wrote it, the most it ever said
-// counts, and a removed device's still does, since what it spent is spent.
+// counts, and a removed device's still does, since what it spent is spent. The programs are for the screens and allow
+// nothing (gateway_key.go); they are written as soon as one is turned on or off.
 //
 // Safe for concurrent use.
 
@@ -38,6 +39,8 @@ type providerKeySpendFile struct {
 	Format  int    `json:"format"`
 	Month   string `json:"month"`
 	NanoUsd int64  `json:"nano_usd"`
+	// The programs on the device that may spend from the key (gateway_key.go).
+	Harnesses []string `json:"harnesses,omitempty"`
 }
 
 // What one device said it spent.
@@ -45,10 +48,11 @@ type providerKeySpend struct {
 	sidecarId Id
 	month     string
 	nanoUsd   int64
+	harnesses []string
 }
 
-// Writes this device's total for the month to the key's repo.
-func (self *ProviderKeyStore) shareSpend(ctx context.Context, repoId Id, month string, nanoUsd int64) error {
+// Writes this device's total for the month, and its programs, to the key's repo.
+func (self *ProviderKeyStore) shareSpend(ctx context.Context, repoId Id, month string, nanoUsd int64, harnesses []string) error {
 	if _, err := self.member(true); err != nil {
 		return err
 	}
@@ -66,7 +70,7 @@ func (self *ProviderKeyStore) shareSpend(ctx context.Context, repoId Id, month s
 		version = file.Version
 	}
 	return self.write(ctx, repoId, []*providerKeyWrite{{
-		name: name, value: &providerKeySpendFile{Format: providerKeySpendFormat, Month: month, NanoUsd: nanoUsd}, ifVersion: version, maxByteCount: self.settings.ShareMaxByteCount,
+		name: name, value: &providerKeySpendFile{Format: providerKeySpendFormat, Month: month, NanoUsd: nanoUsd, Harnesses: harnesses}, ifVersion: version, maxByteCount: self.settings.ShareMaxByteCount,
 	}})
 }
 
@@ -105,7 +109,7 @@ func (self *ProviderKeyStore) readSpends(ctx context.Context, repoId Id) ([]*pro
 		if _, err := time.Parse(providerKeyMonthLayout, said.Month); err != nil {
 			continue
 		}
-		spends = append(spends, &providerKeySpend{sidecarId: sidecarId, month: said.Month, nanoUsd: said.NanoUsd})
+		spends = append(spends, &providerKeySpend{sidecarId: sidecarId, month: said.Month, nanoUsd: said.NanoUsd, harnesses: providerKeyHarnessesKnown(said.Harnesses)})
 	}
 	return spends, nil
 }
@@ -120,6 +124,8 @@ type providerKeySpending struct {
 	settings *ProviderKeySettings
 	clock    Clock
 	log      Logger
+	// Which programs on this device may spend from a key; nil for a device that has no gateway.
+	harnesses func(ctx context.Context, repoId Id) ([]string, error)
 
 	stateLock sync.Mutex
 	// when the others' totals of a key were last read, and this device's last written
@@ -127,15 +133,20 @@ type providerKeySpending struct {
 	sharedAt map[Id]time.Time
 	// the keys whose total waits to be written, each with what stops its timer
 	waiting map[Id]func() bool
-	running sync.WaitGroup
+	// what the others said of a key when it was last read, and the keys whose programs here changed since they were told
+	others     map[Id][]*providerKeySpend
+	appsUntold map[Id]bool
+	running    sync.WaitGroup
 }
 
 // Shares what an earlier run of the daemon spent and may not have told.
-func newProviderKeySpending(ctx context.Context, keys *ProviderKeyStore, meter *providerKeyMeter) *providerKeySpending {
+// harnesses is nil for a device that has no gateway.
+func newProviderKeySpending(ctx context.Context, keys *ProviderKeyStore, meter *providerKeyMeter, harnesses func(ctx context.Context, repoId Id) ([]string, error)) *providerKeySpending {
 	bounded, cancel := context.WithCancel(ctx)
 	spending := &providerKeySpending{
-		ctx: bounded, cancel: cancel, keys: keys, meter: meter, settings: keys.settings, clock: keys.clock, log: keys.log,
+		ctx: bounded, cancel: cancel, keys: keys, meter: meter, settings: keys.settings, clock: keys.clock, log: keys.log, harnesses: harnesses,
 		heardAt: map[Id]time.Time{}, sharedAt: map[Id]time.Time{}, waiting: map[Id]func() bool{},
+		others: map[Id][]*providerKeySpend{}, appsUntold: map[Id]bool{},
 	}
 	for _, repoId := range meter.spending() {
 		spending.shareSoon(repoId)
@@ -195,7 +206,29 @@ func (self *providerKeySpending) hear(ctx context.Context, repoId Id) error {
 			return err
 		}
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.others[repoId] = spends
 	return nil
+}
+
+// What the person's other devices said of a key when they were last read.
+func (self *providerKeySpending) othersOf(repoId Id) []*providerKeySpend {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.others[repoId]
+}
+
+// Tells the others that a program here was turned on or off for a key.
+func (self *providerKeySpending) appsChanged(repoId Id) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.appsUntold[repoId] = true
+		// the person looks at another device next, so this one doesn't wait for the interval
+		delete(self.sharedAt, repoId)
+	}()
+	self.shareSoon(repoId)
 }
 
 // Whether the others' totals are older than the interval, marking them read now.
@@ -239,19 +272,38 @@ func (self *providerKeySpending) shareSoon(repoId Id) {
 	})
 }
 
-// Writes the total now. One that fails is written with the next call's.
+// Writes the total now, with the programs as they are. What fails is written with the next call's.
 func (self *providerKeySpending) share(repoId Id) {
+	untold := false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		delete(self.waiting, repoId)
 		self.sharedAt[repoId] = self.clock.Now()
+		untold = self.appsUntold[repoId]
+		delete(self.appsUntold, repoId)
 	}()
 	month, own, _ := self.meter.now(repoId)
-	if own <= 0 || self.ctx.Err() != nil {
+	if own <= 0 && !untold || self.ctx.Err() != nil {
 		return
 	}
-	if err := self.keys.shareSpend(self.ctx, repoId, month, own); err != nil && self.ctx.Err() == nil {
+	harnesses := []string{}
+	err := error(nil)
+	if self.harnesses != nil {
+		harnesses, err = self.harnesses(self.ctx, repoId)
+	}
+	if err == nil {
+		err = self.keys.shareSpend(self.ctx, repoId, month, own, harnesses)
+	}
+	if err == nil {
+		return
+	}
+	if untold {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.appsUntold[repoId] = true
+	}
+	if self.ctx.Err() == nil {
 		self.log.Warningf("[provider-key]this device's total of %s was not shared: %s", repoId, err)
 	}
 }
@@ -260,7 +312,7 @@ func (self *providerKeySpending) share(repoId Id) {
 // is calls here that ended and couldn't be written, at the most they could cost.
 func (self *providerKeySpending) month(ctx context.Context, repoId Id) (name string, spentNanoUsd int64, unsettledNanoUsd int64, err error) {
 	if err := self.hear(ctx, repoId); err != nil {
-		return "", 0, err
+		return "", 0, 0, err
 	}
 	name, _, spent := self.meter.now(repoId)
 	unsettled := self.meter.unsettledOf(repoId)

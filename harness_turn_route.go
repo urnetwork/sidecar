@@ -48,7 +48,7 @@ func (self *harnessTurnRoute) open(ctx context.Context, selection *InferCatalogR
 // The second TEE instance receives its own hold and independent router admission.
 func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *InferCatalogResolution, hold *harnessRunBudgetHold, hedge bool, target *inferTeeHedge) (*harnessTurnAttempt, error) {
 	call := *self.request
-	call.gatewayPlan = nil
+	call.gatewayPlan, call.gatewayKey = nil, nil
 	call.turnCharge = &inferTurnCharge{}
 	if self.primary.Name != selection.Name {
 		call.alternate = &inferAlternate{name: selection.Name, once: selection.Name == self.once}

@@ -13,7 +13,8 @@
 //	           context_length_exceeded and Messages' "prompt is too long" (gatewayMessagesOverflow); tee_unverified a
 //	           503 naming the model; disclosure_required a 403 naming the disclosure, its summary line and the fix
 //	           (Messages' permission_error); model_refused and service_model 403s; capacity a 503 with Retry-After where
-//	           the router gave a time; engine_failed a 502. Nothing here sends a call to another model, provider or
+//	           the router gave a time; engine_failed a 502. A person's own key that reached a limit answers as a quota
+//	           does, and one refused as a model does, never as a 401, which a harness takes for its own login's. Nothing here sends a call to another model, provider or
 //	           label (R-GW-5)
 //	in stream  once a stream has carried any of the model's output, a failure is its terminal event with a code
 //	           Codex does not retry (insufficient_quota, context_length_exceeded, else invalid_prompt), so a harness
@@ -209,7 +210,25 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 	case InferErrorPlanLimit:
 		return &gatewayError{Status: http.StatusTooManyRequests, Type: "rate_limit_error", MessagesType: "rate_limit_error",
 			Code: string(InferErrorPlanLimit), Message: message, RetryAfter: time.UnixMilli(inferError.RetryAtMs).Sub(now)}
-	case InferErrorModelRefused, InferErrorServiceModel, InferErrorPlanNotAllowed:
+	case InferErrorKeyLimit:
+		// a harness that waited for a month's end would hang, and a code it doesn't know it would send again
+		return &gatewayError{
+			Status:         http.StatusTooManyRequests,
+			Type:           gatewayErrorTypeInsufficientQuota,
+			Code:           GatewayErrorCodeInsufficientQuota,
+			MessagesType:   gatewayErrorTypeBilling,
+			MessagesStatus: http.StatusPaymentRequired,
+			Message:        message,
+		}
+	case InferErrorRequestRefused:
+		return &gatewayError{
+			Status:       http.StatusBadRequest,
+			Type:         gatewayErrorTypeInvalidRequest,
+			Code:         string(InferErrorRequestRefused),
+			MessagesType: gatewayErrorTypeInvalidRequest,
+			Message:      message,
+		}
+	case InferErrorModelRefused, InferErrorServiceModel, InferErrorPlanNotAllowed, InferErrorKeyRefused, InferErrorKeyRegion, InferErrorModelUnavailable:
 		return &gatewayError{
 			Status:       http.StatusForbidden,
 			Type:         gatewayErrorTypeInvalidRequest,

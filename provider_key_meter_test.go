@@ -73,7 +73,7 @@ func TestProviderKeyCostNotWritten(t *testing.T) {
 	meter := newTestProviderKeyMeter(t, store, clock)
 	repoId, limit := NewId(), int64(200)
 	_, _, desktop, _ := newTestProviderKeyWorld(t, nil)
-	spending := newProviderKeySpending(t.Context(), desktop.keys, meter)
+	spending := newProviderKeySpending(t.Context(), desktop.keys, meter, nil)
 	t.Cleanup(spending.close)
 	spending.heardAt[repoId] = spending.clock.Now()
 	shown := func(what string, want int64, wantUnsettled int64) {
@@ -290,7 +290,7 @@ func testProviderKeyShared(t testing.TB, world *testDeviceSealWorld, repoId Id, 
 // The spending of one device's keys, over a store of its own.
 func (self *testProviderKeyDevice) spending(t testing.TB) *providerKeySpending {
 	t.Helper()
-	spending := newProviderKeySpending(t.Context(), self.keys, newTestProviderKeyMeter(t, newTestDnsMemoryStore(), self.world.clock))
+	spending := newProviderKeySpending(t.Context(), self.keys, newTestProviderKeyMeter(t, newTestDnsMemoryStore(), self.world.clock), nil)
 	t.Cleanup(spending.close)
 	return spending
 }
@@ -390,7 +390,7 @@ func TestProviderKeySpendingSharedLater(t *testing.T) {
 	ctx := t.Context()
 	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
 	store := newTestDnsMemoryStore()
-	spending := newProviderKeySpending(ctx, desktop.keys, newTestProviderKeyMeter(t, store, world.clock))
+	spending := newProviderKeySpending(ctx, desktop.keys, newTestProviderKeyMeter(t, store, world.clock), nil)
 	call, err := spending.hold(ctx, entry, 25)
 	if err != nil {
 		t.Fatal(err)
@@ -402,7 +402,7 @@ func TestProviderKeySpendingSharedLater(t *testing.T) {
 	if content := world.file(entry.RepoId, providerKeySpendDirectory+"/"+desktop.id.String()+providerKeySpendFileSuffix); content != nil {
 		t.Fatalf("shared before the daemon ended: %s", content)
 	}
-	again := newProviderKeySpending(ctx, desktop.keys, newTestProviderKeyMeter(t, store, world.clock))
+	again := newProviderKeySpending(ctx, desktop.keys, newTestProviderKeyMeter(t, store, world.clock), nil)
 	defer again.close()
 	world.clock.Advance(0)
 	testProviderKeyShared(t, world, entry.RepoId, desktop.id, 25)
