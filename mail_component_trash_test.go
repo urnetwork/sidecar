@@ -56,6 +56,7 @@ func (self *mailTrashTestWorld) restart() {
 	}
 	binding.Event = func(event SidecarEvent) { self.events = append(self.events, event) }
 	binding.ServerTime = func() (time.Time, bool) { return self.erase.serverTime() }
+	binding.HostedStorage = func() (bool, bool) { return self.erase.hostedStorage() }
 	self.retryTimes = map[Id]time.Time{}
 }
 
@@ -432,7 +433,9 @@ func TestMailFlagClockKnowsWhatIsPast(t *testing.T) {
 				phone.erase.eraseStore.pushes["a path"] = []*mailEraseTestPush{{time: before(item.push + 1)}, {time: before(item.push)}}
 			}
 			if item.shred != 0 {
-				if err := phone.client.keepTrashShredTimes(map[Id]time.Time{phone.mailboxId: before(item.shred), NewId(): before(-9)}); err != nil {
+				// by the device's own time the shred was long ago, which says nothing
+				kept := mailTrashShredTime{deviceTime: before(90), serverTime: before(item.shred)}
+				if err := phone.client.keepTrashShredTimes(map[Id]mailTrashShredTime{phone.mailboxId: kept, NewId(): {serverTime: before(-9)}}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -450,9 +453,10 @@ func TestMailFlagClockKnowsWhatIsPast(t *testing.T) {
 
 // A phone whose clock is a month behind, with our server not heard since the app started, trashes a message: it is
 // dated by what the phone knows to be past, its newest push or its last shred, and not by the clock, so it is not gone
-// at the first look once the clock is right.
+// at the first look once the clock is right. The shred's time is our server's, so it holds for a phone whose clock was
+// as far behind when it shredded.
 func TestMailComponentTrashesOfflineAMonthBehind(t *testing.T) {
-	for _, known := range []string{"push", "shred"} {
+	for _, known := range []string{"push", "shred", "shred with the clock behind"} {
 		t.Run(known, func(t *testing.T) {
 			phone := newMailTrashTestPhone(t)
 			ids := phone.erase.ingestMessages("Trashed", "Kept")
@@ -465,7 +469,10 @@ func TestMailComponentTrashesOfflineAMonthBehind(t *testing.T) {
 				if _, err := phone.client.SetMessageFlags(t.Context(), []MailMessageRef{ref}, &MailInboxFlags{Seen: &seen}); err != nil {
 					t.Fatal(err)
 				}
-			case "shred":
+			case "shred", "shred with the clock behind":
+				if known != "shred" {
+					phone.setAhead(-31 * testMailTrashDay)
+				}
 				if wait := phone.pass(); wait != 0 {
 					t.Fatalf("the first look: the next in %s; %v", wait, phone.log.snapshot())
 				}
@@ -518,6 +525,81 @@ func TestMailComponentTrashesOfflineAYearAhead(t *testing.T) {
 			t.Fatalf("day %d: the next look in %s, %d rows; %v", day, wait, len(rows), phone.log.snapshot())
 		}
 		phone.advance(testMailTrashDay)
+	}
+}
+
+// A computer that holds the network's storage itself, its clock two months slow and our server never heard, trashes a
+// message and dates op and push alike. Once its clock is right the message stands 30 days from the first look, though
+// both say it stood there for two months, and the app starts again before every look. Until api told who holds the
+// storage, the next look comes within seconds and nothing is dated.
+func TestMailComponentOnItsOwnStorageBelievesNoSlowClock(t *testing.T) {
+	phone := newMailTrashTestPhone(t)
+	ids := phone.erase.ingestMessages("Trashed", "Kept")
+	phone.setAhead(-60 * testMailTrashDay)
+	phone.online = false
+	phone.start()
+	phone.setTrash(phone.client, true, ids[0])
+	phone.advance(testMailTrashDay)
+	phone.setAhead(0)
+	phone.online = true
+	phone.erase.hostedStorage = func() (bool, bool) { return false, false }
+	phone.start()
+	phone.ask()
+	for range 3 {
+		if wait := phone.pass(); wait != mailTrashStorageWait || len(phone.erase.rowIds()) != 2 || len(phone.client.trashShredTimes()) != 0 {
+			t.Fatalf("not known yet: the next look in %s, %d rows", wait, len(phone.erase.rowIds()))
+		}
+		phone.advance(mailTrashStorageWait)
+	}
+	phone.erase.hostedStorage = func() (bool, bool) { return false, true }
+	for day := 1; day <= 31; day += 1 {
+		phone.start()
+		phone.ask()
+		wait := phone.pass()
+		if rows, want := phone.erase.rowIds(), day < 31; wait != 0 || slices.Contains(rows, ids[0]) != want || !slices.Contains(rows, ids[1]) {
+			t.Fatalf("day %d: the next look in %s, %d rows; %v", day, wait, len(rows), phone.log.snapshot())
+		}
+		phone.advance(testMailTrashDay)
+	}
+}
+
+// Who holds the mail's storage is known by api's answer for this enrollment since the app started and by the store this
+// device reaches, and by nothing kept from an earlier run.
+func TestSidecarMailStorageHostedIsApisAnswerSinceTheStart(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	yes, no := true, false
+	hosted := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+	peer := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+	if err := peer.SetStoreEndpoint(StorageEndpoint{Url: "https://evs.example", Transport: http.DefaultTransport, PeerAuthenticated: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		name   string
+		limits *QuotaLimits
+		evs    *EvsClient
+		hosted bool
+		known  bool
+	}{
+		{name: "no answer", evs: hosted},
+		{name: "an answer that says nothing", limits: &QuotaLimits{}, evs: hosted},
+		{name: "no store reached", limits: &QuotaLimits{Tier: storageTierTeam}},
+		{name: "a Team", limits: &QuotaLimits{Tier: storageTierTeam}, evs: hosted, hosted: true, known: true},
+		{name: "a Pro network whose storage stays with us", limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &yes}, evs: hosted, hosted: true, known: true},
+		{name: "a Pro network's own", limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &no}, evs: peer, known: true},
+		{name: "Community's own", limits: &QuotaLimits{Tier: storageTierCommunity}, evs: peer, known: true},
+		{name: "hosted by its plan, reached at a device still", limits: &QuotaLimits{Tier: storageTierTeam}, evs: peer, known: true},
+	} {
+		sidecar := newTestStorageSidecar(t, instance, NewId())
+		if item.limits != nil {
+			sidecar.setStorageLimits(item.limits)
+		}
+		if hosted, known := sidecar.mailStorageHosted(item.evs); hosted != item.hosted || known != item.known {
+			t.Errorf("%s: hosted %t, known %t", item.name, hosted, known)
+		}
+		// the app started again: the kept mode says nothing until api answers
+		if hosted, known := newTestStorageSidecar(t, instance, NewId()).mailStorageHosted(item.evs); hosted || known {
+			t.Errorf("%s, started again: hosted %t, known %t", item.name, hosted, known)
+		}
 	}
 }
 

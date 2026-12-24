@@ -7,10 +7,15 @@
 //	         TrashRetention old. The wall time is what the trashing device knew the time to be (mail_trash_dates.go):
 //	         our server's time, or the latest time it had cause to believe. evs holds each push's time within 10
 //	         minutes of its own clock (evsservice's checkTime), so an op that f/ already held at a push that old has
-//	         stood there that long whatever its device knew. Where the network keeps its own storage the holder's
-//	         clock is that bound. Other flags of the month changing after the trash move nothing
-//	ahead    an op or a push dated later than now, past TrashClockMaxAhead, was dated by a clock that ran ahead and says
-//	         nothing. Its 30 days count from the first look that meets it, kept in TrashDates
+//	         stood there that long whatever its device knew. Other flags of the month changing after the trash move
+//	         nothing
+//	own      where the network's own devices hold its storage, their clocks date the pushes too, and nothing written says
+//	         how long a message has stood in trash. Every trash op's 30 days count there from the first look that meets
+//	         it, kept in TrashDates, so a message goes up to a day later than its 30th, or later still where no device
+//	         of the person's looked meanwhile, and never earlier. Until it is known who holds the storage, ShredTrash
+//	         dates and erases nothing and refuses with ErrMailTrashStorageUnsure
+//	ahead    in our own storage, an op or a push dated later than now, past TrashClockMaxAhead, was dated by a clock that
+//	         ran ahead and says nothing. Its 30 days count from the first look that meets it, kept in TrashDates
 //	fresh    f/ is read from the holder's newest head, no cache and no waiting change of this device, and read again
 //	         before each erasure, so a message put back in time stays. While a change of the month's flags waits in this
 //	         device's queue, in a segment the holder has or in a new one, nothing of the month goes. f/ and the erasure
@@ -50,6 +55,10 @@ import (
 // trash can be said to have stood its days.
 var ErrMailTrashClockUnsure = errors.New("this device's clock is not confirmed by the server")
 
+// This device has not heard since the app started whether our servers hold the network's storage or its own devices do,
+// so it is not known whose clock dated what is in trash.
+var ErrMailTrashStorageUnsure = errors.New("who holds the network's storage is not known yet")
+
 // What one ShredTrash did.
 type MailTrashShred struct {
 	// The erasures it began, a month's messages each, with where each stands.
@@ -66,12 +75,16 @@ type MailTrashShred struct {
 
 // Erases every message of the repo that has stood in trash for TrashRetention: see the file header. An erasure that
 // waits or fails ends the call, since the next would meet the same allowance; a month that does not read is passed over
-// and its error returned once the others are done. ErrMailTrashClockUnsure where this device's clock cannot be erased by.
+// and its error returned once the others are done. ErrMailTrashClockUnsure where this device's clock cannot be erased by,
+// ErrMailTrashStorageUnsure where whose clock dated the trash is not known.
 func (self *MailEraser) ShredTrash(ctx context.Context) (*MailTrashShred, error) {
 	if !self.allowed() {
 		return nil, ErrMailNotEraser
 	}
 	if _, err := self.trashNow(); err != nil {
+		return nil, err
+	}
+	if _, err := self.trashHosted(); err != nil {
 		return nil, err
 	}
 	if _, err := self.Refresh(ctx); err != nil {
@@ -138,6 +151,16 @@ func (self *MailEraser) trashNow() (time.Time, error) {
 	return serverTime, nil
 }
 
+// Whether our servers hold the network's storage, and so date its pushes: the file header's own row.
+func (self *MailEraser) trashHosted() (bool, error) {
+	if self.hostedStorage != nil {
+		if hosted, known := self.hostedStorage(); known {
+			return hosted, nil
+		}
+	}
+	return false, ErrMailTrashStorageUnsure
+}
+
 // Whether err says a month's own segments do not read, which another try at once would not change and which says
 // nothing of the other months.
 func mailTrashMonthUnread(err error) bool {
@@ -162,7 +185,11 @@ func (self *MailEraser) shredMonth(ctx context.Context, flags mailStore, month M
 		if err != nil {
 			return false, err
 		}
-		trash, err := self.trashOf(ctx, flags, month, now, dates)
+		hosted, err := self.trashHosted()
+		if err != nil {
+			return false, err
+		}
+		trash, err := self.trashOf(ctx, flags, month, now, hosted, dates)
 		if err != nil {
 			return false, err
 		}
@@ -249,9 +276,10 @@ func mailTrashOps(segment []byte, each func(op mailTrashOp)) error {
 	})
 }
 
-// month's trash at now, trashNow's: the file header's due, fresh and whose rows. A segment that does not parse whole may
-// hold a message's way out of trash past its fault, so the month is not judged.
-func (self *MailEraser) trashOf(ctx context.Context, flags mailStore, month MailYearMonth, now time.Time, dates *mailTrashDates) (*mailMonthTrash, error) {
+// month's trash at now, trashNow's, hosted as trashHosted answers: the file header's due, own, ahead, fresh and whose
+// rows. A segment that does not parse whole may hold a message's way out of trash past its fault, so the month is not
+// judged.
+func (self *MailEraser) trashOf(ctx context.Context, flags mailStore, month MailYearMonth, now time.Time, hosted bool, dates *mailTrashDates) (*mailMonthTrash, error) {
 	// a waiting change can be of a segment the holder does not list yet, where no read of the listed ones meets it
 	queued, err := mailStoreHolderOf(self.store).queuedPaths(ctx, MailFlagDirectory(month))
 	if err != nil {
@@ -290,7 +318,8 @@ func (self *MailEraser) trashOf(ctx context.Context, flags mailStore, month Mail
 	}
 	trash := &mailMonthTrash{}
 	pushedBy := now.Add(-self.settings.TrashRetention)
-	// the winning trash ops with more to judge than an own time still within the retention, by segment, and their messages
+	// the winning trash ops with more to judge than a date or an own time still within the retention, by segment, and
+	// their messages
 	judged := map[uint64][]mailTrashOp{}
 	judgedIds := map[Id]bool{}
 	for _, winner := range merger.winners() {
@@ -299,7 +328,8 @@ func (self *MailEraser) trashOf(ctx context.Context, flags mailStore, month Mail
 		}
 		op := mailTrashOp{messageId: Id(winner.GetMessageId()), writerId: Id(winner.GetSidecarId()), hlc: winner.GetHlc()}
 		n, opTime := opSegments[op], op.time()
-		if _, kept := dates.kept(op); !kept && !aheadSegments[n] && pushedBy.Before(opTime) && !present.Before(opTime) {
+		date, kept := dates.kept(op)
+		if kept && pushedBy.Before(date) || !kept && hosted && !aheadSegments[n] && pushedBy.Before(opTime) && !present.Before(opTime) {
 			trash.waiting += 1
 			continue
 		}
@@ -330,15 +360,13 @@ func (self *MailEraser) trashOf(ctx context.Context, flags mailStore, month Mail
 		// what neither a kept date nor the op's own time decides
 		undecided := []mailTrashOp{}
 		for _, op := range ops {
-			date, kept := dates.kept(op)
+			_, kept := dates.kept(op)
 			switch {
 			case !listedIds[op.messageId]:
 				trash.elsewhere += 1
-			case kept && !pushedBy.Before(date):
-				trash.due = append(trash.due, op.messageId)
 			case kept:
-				trash.waiting += 1
-			case present.Before(op.time()):
+				trash.due = append(trash.due, op.messageId)
+			case !hosted || present.Before(op.time()):
 				dates.start(op, now)
 				trash.waiting += 1
 			default:

@@ -245,14 +245,18 @@ type MailEraserArgs struct {
 	// Where a format-2 mailbox's eraser journals an erasure between its CUT and its first ERASE: a directory of the
 	// mail component's sealed store. Nil journals none, and a device killed there leaves a CUT no device finishes.
 	Journal SidecarStore
-	// Where ShredTrash keeps the dates it gave the trash of a clock that ran ahead (mail_trash_dates.go), the repo's own
-	// directory of the mail component's sealed store. Nil keeps none, and such trash is never due.
+	// Where ShredTrash keeps the dates it gave a trash itself (mail_trash_dates.go): that of a clock that ran ahead, and
+	// every one in a storage of the network's own. The repo's own directory of the mail component's sealed store. Nil
+	// keeps none, and such trash is never due.
 	TrashDates SidecarStore
 	// Nil is real time.
 	Clock Clock
 	// The time now by our server's clock, false where none is known: what ShredTrash judges Clock by. Nil knows none,
 	// so ShredTrash refuses; no other erasure reads it.
 	ServerTime func() (time.Time, bool)
+	// Whether our servers hold the repo, whose clock then bounds every push's time, or a device of the network's own,
+	// and false for known while this device has not heard which. Nil knows nothing, so ShredTrash refuses.
+	HostedStorage func() (hosted bool, known bool)
 	// Nil logs nothing.
 	Log Logger
 	// Nil takes DefaultMailEraseSettings.
@@ -274,8 +278,10 @@ type MailEraser struct {
 	// See MailEraserArgs.
 	serverTime func() (time.Time, bool)
 	trashDates SidecarStore
-	log        Logger
-	settings   *MailEraseSettings
+	// who holds the repo (MailEraserArgs.HostedStorage)
+	hostedStorage func() (hosted bool, known bool)
+	log           Logger
+	settings      *MailEraseSettings
 	// A format-2 mailbox's index side (mail_erase_index.go): opened at its first use and kept, nil from indexOpen in
 	// a format-1 mailbox, and a nil indexOpen where the eraser was built over no EvsRepo. Under eraseLock.
 	indexOpen func(ctx context.Context) (*mailEraseIndex, error)
@@ -327,21 +333,22 @@ func newMailEraser(repoId Id, store mailEraseStore, deposits mailEraseDeposits, 
 		log = NewNoopLogger()
 	}
 	return &MailEraser{
-		repoId:     repoId,
-		sidecarId:  args.SidecarId,
-		store:      store,
-		deposits:   deposits,
-		erased:     newMailErasedView(),
-		authority:  args.Authority,
-		purge:      args.Purge,
-		progress:   args.Progress,
-		clock:      clockOrReal(args.Clock),
-		serverTime: args.ServerTime,
-		trashDates: args.TrashDates,
-		log:        log,
-		settings:   settings,
-		journal:    &mailEraseJournal{store: args.Journal, maxByteCount: settings.JournalMaxByteCount},
-		eraseLock:  &sync.Mutex{},
+		repoId:        repoId,
+		sidecarId:     args.SidecarId,
+		store:         store,
+		deposits:      deposits,
+		erased:        newMailErasedView(),
+		authority:     args.Authority,
+		purge:         args.Purge,
+		progress:      args.Progress,
+		clock:         clockOrReal(args.Clock),
+		serverTime:    args.ServerTime,
+		trashDates:    args.TrashDates,
+		hostedStorage: args.HostedStorage,
+		log:           log,
+		settings:      settings,
+		journal:       &mailEraseJournal{store: args.Journal, maxByteCount: settings.JournalMaxByteCount},
+		eraseLock:     &sync.Mutex{},
 	}
 }
 

@@ -307,6 +307,8 @@ type mailEraseTestWorld struct {
 	clock      *mailTestClock
 	// what our server's clock says, clock's time unless a test sets another
 	serverTime func() (time.Time, bool)
+	// who holds the storage, our servers unless a test says another
+	hostedStorage func() (bool, bool)
 	// the device's own, which outlives each eraser as a file outlives a restart
 	trashDates SidecarStore
 	events     []*SidecarErasure
@@ -323,6 +325,7 @@ func newMailEraseTestWorld(t *testing.T) *mailEraseTestWorld {
 	world.eraseStore.pushClock = world.clock
 	world.trashDates = newMailEraseTestJournalStore()
 	world.serverTime = func() (time.Time, bool) { return world.clock.now, true }
+	world.hostedStorage = func() (bool, bool) { return true, true }
 	world.store = world.eraseStore.mailTestStore
 	world.repo.slotHeld = world.eraseStore.slotHeld
 	world.repo.onDeposit = world.eraseStore.holdSlot
@@ -398,8 +401,8 @@ func TestMailErasureUsesTheStandingDepositSlotWithoutOpeningItsBody(t *testing.T
 func (self *mailEraseTestWorld) eraser() *MailEraser {
 	return newMailEraser(self.repoId, self.eraseStore, self.repo, &MailEraserArgs{
 		SidecarId: NewId(), Authority: self.authority, Purge: self.purge, Clock: self.clock, ServerTime: self.serverTime,
-		TrashDates: self.trashDates,
-		Progress:   func(erasure *SidecarErasure) { self.events = append(self.events, erasure) },
+		TrashDates: self.trashDates, HostedStorage: self.hostedStorage,
+		Progress: func(erasure *SidecarErasure) { self.events = append(self.events, erasure) },
 	})
 }
 

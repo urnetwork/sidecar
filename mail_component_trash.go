@@ -11,12 +11,14 @@
 //	         admins set (mail_flags.go), at the installed state
 //	when     once a TrashShredInterval, a day, for each repo, by the time of its last whole shred, which the component's
 //	         sealed store keeps, so a device opened after longer shreds at its first pass and one opened again the same
-//	         day does not. A kept time ahead of the clock counts as none
+//	         day does not. A kept time ahead of the clock counts as none. Our server's time of that shred is kept
+//	         beside it, for the dates below
 //	resume   a due repo's open erasures are finished first (MailEraser.Resume), with this device's journal of those cut
 //	         off before their first ERASE. A shred that failed, that was cut off or whose erasure waits keeps no time, so it
 //	         goes on at the next start, or here after TrashRetryInterval, or at the time the erasure names if later
 //	dates    a trash is dated by our server's time where it is known, and one that a clock ahead dated counts its days
-//	         from this device's first look at it (mail_trash_dates.go)
+//	         from this device's first look at it, as every trash does where the network's own devices hold its storage
+//	         (mail_trash_dates.go). Until api told who holds it, no trash is judged, and the next look comes soon
 //	clock    an erasure cannot be taken back, so a device whose clock our server has not confirmed since the app started,
 //	         or whose clock is ahead, erases no trash and looks again after TrashRetryInterval (mail_erase_trash.go's
 //	         clock row). An erasure already begun goes on all the same
@@ -49,6 +51,22 @@ const (
 	// Under it a directory a repo, holding the dates this device gave its trash (mail_trash_dates.go).
 	mailTrashDatesDirectoryPrefix = "trash-"
 )
+
+// How long until a look where who holds the storage is not known yet is made again. Our server has answered by then, so
+// its answer about the storage, asked for as the app starts, is seconds away.
+const mailTrashStorageWait = 15 * time.Second
+
+// Whether the store the mail repos stand in is our servers', by api's own answer for this enrollment since the app
+// started and by the store that evs, this device's client, reaches: false for known before both. The mode kept from an
+// earlier run says nothing here, since the storage may have moved since and an erasure cannot be taken back.
+func (self *Sidecar) mailStorageHosted(evs *EvsClient) (hosted bool, known bool) {
+	networkId := self.enrolledNetworkId()
+	if networkId == nil || evs == nil {
+		return false, false
+	}
+	mode, _, _ := self.storageModeForNetwork(networkId)
+	return mode == StorageModeHosted && evs.ReachesHostedStore(), mode != ""
+}
 
 // Makes this device an admin of the member's mailbox where it may be one and is not (the file header's admin row).
 func (self *MailClient) passRepoAdmin(run *mailComponentRun) {
@@ -109,7 +127,7 @@ func (self *MailClient) passTrash(ctx context.Context, retryTimes map[Id]time.Ti
 	wait := time.Duration(0)
 	for _, repoId := range repoIds {
 		now := self.clock.Now()
-		if shredTime, ok := shredTimes[repoId]; ok && !now.Before(shredTime) && now.Before(shredTime.Add(self.settings.TrashShredInterval)) {
+		if shredTime, ok := shredTimes[repoId]; ok && !now.Before(shredTime.deviceTime) && now.Before(shredTime.deviceTime.Add(self.settings.TrashShredInterval)) {
 			continue
 		}
 		if !now.Before(retryTimes[repoId]) {
@@ -119,21 +137,28 @@ func (self *MailClient) passTrash(ctx context.Context, retryTimes map[Id]time.Ti
 			}
 			if err == nil && waiting == nil {
 				delete(retryTimes, repoId)
-				shredTimes[repoId] = now
+				shredTime := mailTrashShredTime{deviceTime: now}
+				if binding.ServerTime != nil {
+					shredTime.serverTime, _ = binding.ServerTime()
+				}
+				shredTimes[repoId] = shredTime
 				// what this device administers no more is forgotten with it
-				maps.DeleteFunc(shredTimes, func(keptId Id, _ time.Time) bool { return !slices.Contains(repoIds, keptId) })
+				maps.DeleteFunc(shredTimes, func(keptId Id, _ mailTrashShredTime) bool { return !slices.Contains(repoIds, keptId) })
 				if err := self.keepTrashShredTimes(shredTimes); err != nil {
 					self.log.Warningf("[mail]trash %s: the shred's time was not kept: %v", repoId, err)
 				}
 				continue
 			}
-			if errors.Is(err, ErrMailTrashClockUnsure) {
+			retryInterval := self.settings.TrashRetryInterval
+			if errors.Is(err, ErrMailTrashStorageUnsure) {
+				retryInterval = min(retryInterval, mailTrashStorageWait)
+			} else if errors.Is(err, ErrMailTrashClockUnsure) {
 				self.log.Infof("[mail]trash %s: nothing erased: %v", repoId, err)
 			} else if err != nil && !errors.Is(err, context.Canceled) {
 				self.log.Warningf("[mail]trash %s: not all erased yet: %v", repoId, err)
 			}
 			now = self.clock.Now()
-			retryTimes[repoId] = now.Add(self.settings.TrashRetryInterval)
+			retryTimes[repoId] = now.Add(retryInterval)
 			if waiting != nil && retryTimes[repoId].Before(waiting.NextTry) {
 				retryTimes[repoId] = waiting.NextTry
 			}
@@ -187,7 +212,7 @@ func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding
 	}
 	eraser, err := parts.eraser(repoId, &MailEraserArgs{
 		SidecarId: self.sidecarId, Authority: authority, Purge: &mailTrashPurge{client: self}, Journal: journal, TrashDates: dates, Clock: self.clock,
-		ServerTime: binding.ServerTime, Log: self.log,
+		ServerTime: binding.ServerTime, HostedStorage: binding.HostedStorage, Log: self.log,
 		Progress: func(erasure *SidecarErasure) {
 			if binding.Event == nil {
 				return

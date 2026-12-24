@@ -675,6 +675,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		evs := sidecar.EvsClient()
 		return MailGraceOf(limits, evs != nil && evs.ReachesHostedStore())
 	}
+	binding.HostedStorage = func() (bool, bool) { return sidecar.mailStorageHosted(sidecar.EvsClient()) }
 	// a mail search and IMAP SEARCH run on the Sidecar's engine, which answers unavailable until a host installs one
 	binding.Search = sidecar.Search
 	if zone, row, err := sidecar.networkLabelZoneRow(ctx); zone != nil {

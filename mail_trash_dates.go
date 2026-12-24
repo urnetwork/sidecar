@@ -6,13 +6,16 @@
 // for as long as the clock was ahead.
 //
 //	written  a flag op's wall is flagClock's: the server's time alone where this app has an answer of it, else the
-//	         latest of the device's clock, the newest push time this device verified in the mailbox, and the kept time
-//	         of the mailbox's last whole shred, which the server confirmed. So a trash is dated no earlier than what the
-//	         device knows to be past. An op still follows every op its writer read (mail_hlc.go)
+//	         latest of the device's clock, the newest push time this device verified in the mailbox, and the server's
+//	         time at the mailbox's last whole shred, kept beside the device's own. So a trash is dated no earlier than
+//	         what the device knows to be past. An op still follows every op its writer read (mail_hlc.go)
 //	ahead    a trash dated later than the server's time now, by its own op or by the push that carries it, was dated by
 //	         a clock that ran ahead. Its 30 days count from the first look that meets it so, and mailTrashDates keeps
 //	         that date once, in the mail component's sealed store, so a restart does not start them again. Each admin's
 //	         device keeps its own
+//	own      where the network's own devices hold its storage, no clock but theirs dated the op or the push, and one that
+//	         was slow would have both say 30 days on the first day. So neither is believed there: every trash counts its
+//	         days from this device's first look at it, whose clock our server confirms, and the date is kept the same way
 //
 // Safe for concurrent use but for mailTrashDates, which one ShredTrash holds under the repo's shred.
 
@@ -35,39 +38,56 @@ const (
 )
 
 const (
-	// The most bytes of the kept times: a mailbox and some hundred inboxes, each an id and a time.
-	mailTrashFileMaxByteCount = 64 * 1024
+	// The most bytes of the kept times: a mailbox and some hundred inboxes, each an id and its two times.
+	mailTrashFileMaxByteCount = 128 * 1024
 	// The most kept dates of one repo, about 150 bytes each, and the bytes of their file. A trash past them is dated at
 	// a later look, once others have gone.
-	mailTrashDateMaxCount          = 16384
-	mailTrashDatesFileMaxByteCount = 4 * 1024 * 1024
+	mailTrashDateMaxCount          = 65536
+	mailTrashDatesFileMaxByteCount = 16 * 1024 * 1024
 )
+
+// A repo's last whole shred.
+type mailTrashShredTime struct {
+	// by the device's clock, which says when the next is due
+	deviceTime time.Time
+	// by our server's, zero where none is kept, which says what is past (mailFlagClock): the device's own may always be
+	// slow, and it shreds all the same
+	serverTime time.Time
+}
 
 // Each repo's last whole shred, as its file holds it.
 type mailTrashFile struct {
-	ShredTimeMillis map[string]int64 `json:"shred_time_ms"`
+	ShredTimeMillis       map[string]int64 `json:"shred_time_ms"`
+	ShredServerTimeMillis map[string]int64 `json:"shred_server_time_ms"`
 }
 
 // The kept times by repo, none where the file is absent or does not read, which makes every repo due.
-func (self *MailClient) trashShredTimes() map[Id]time.Time {
-	shredTimes := map[Id]time.Time{}
+func (self *MailClient) trashShredTimes() map[Id]mailTrashShredTime {
+	shredTimes := map[Id]mailTrashShredTime{}
 	file := &mailTrashFile{}
 	if !mailTrashReadFile(self.store, mailTrashFileName, mailTrashFileMaxByteCount, file) {
 		return shredTimes
 	}
 	for text, millis := range file.ShredTimeMillis {
 		if repoId, err := ParseId(text); err == nil {
-			shredTimes[repoId] = time.UnixMilli(millis)
+			shredTime := mailTrashShredTime{deviceTime: time.UnixMilli(millis)}
+			if serverMillis, ok := file.ShredServerTimeMillis[text]; ok {
+				shredTime.serverTime = time.UnixMilli(serverMillis)
+			}
+			shredTimes[repoId] = shredTime
 		}
 	}
 	return shredTimes
 }
 
 // Keeps shredTimes, durably.
-func (self *MailClient) keepTrashShredTimes(shredTimes map[Id]time.Time) error {
-	file := &mailTrashFile{ShredTimeMillis: map[string]int64{}}
+func (self *MailClient) keepTrashShredTimes(shredTimes map[Id]mailTrashShredTime) error {
+	file := &mailTrashFile{ShredTimeMillis: map[string]int64{}, ShredServerTimeMillis: map[string]int64{}}
 	for repoId, shredTime := range shredTimes {
-		file.ShredTimeMillis[repoId.String()] = shredTime.UnixMilli()
+		file.ShredTimeMillis[repoId.String()] = shredTime.deviceTime.UnixMilli()
+		if !shredTime.serverTime.IsZero() {
+			file.ShredServerTimeMillis[repoId.String()] = shredTime.serverTime.UnixMilli()
+		}
 	}
 	return mailTrashWriteFile(self.store, mailTrashFileName, file)
 }
@@ -105,7 +125,7 @@ type mailFlagClock struct {
 	Clock
 	client *MailClient
 	repoId Id
-	// the repo's last whole shred, read once: it only ever moves on
+	// the repo's last whole shred by our server's time, read once: it only ever moves on
 	shredTime func() time.Time
 }
 
@@ -113,7 +133,7 @@ type mailFlagClock struct {
 func (self *MailClient) flagClock(repoId Id) Clock {
 	return &mailFlagClock{
 		Clock: self.clock, client: self, repoId: repoId,
-		shredTime: sync.OnceValue(func() time.Time { return self.trashShredTimes()[repoId] }),
+		shredTime: sync.OnceValue(func() time.Time { return self.trashShredTimes()[repoId].serverTime }),
 	}
 }
 
@@ -137,8 +157,8 @@ func (self *mailFlagClock) Now() time.Time {
 	return latest
 }
 
-// The dates this device gave a repo's trash that a clock ahead had dated: the file header's ahead row. Of one
-// ShredTrash, not safe for concurrent use.
+// The dates this device gave a repo's trash: the file header's ahead and own rows. Of one ShredTrash, not safe for
+// concurrent use.
 type mailTrashDates struct {
 	// nil keeps none past the call, so nothing is ever due by one
 	store   SidecarStore

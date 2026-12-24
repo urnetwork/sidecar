@@ -265,6 +265,127 @@ func TestMailShredTrashOfTwoClocksTakesTheLaterDate(t *testing.T) {
 	}
 }
 
+// In a storage of the network's own, where a device's clock dates the op and the push alike, a message goes 30 days
+// after the first look that met it and at no earlier one, whatever either says: right, two months slow, or a year ahead.
+// Each look is a restarted app's, other flags of the month change all the while, and a message put back stays. In our
+// own storage the same slow op and a slow push would go at the first look.
+func TestMailShredTrashInTheNetworksOwnStorageCountsFromTheFirstLook(t *testing.T) {
+	const day = testMailTrashDay
+	for _, item := range []struct {
+		name string
+		op   time.Duration
+		push time.Duration
+	}{
+		{name: "right"},
+		{name: "two months slow", op: -60 * day, push: -60 * day},
+		{name: "a slow op", op: -60 * day},
+		{name: "a slow push", push: -60 * day},
+		{name: "a year ahead", op: 365 * day, push: 365 * day},
+		{name: "an hour ahead", op: time.Hour, push: time.Hour},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			world := newMailEraseTestWorld(t)
+			world.hostedStorage = func() (bool, bool) { return false, true }
+			ids := world.ingestMessages("Trashed", "Put back", "Kept")
+			start := world.clock.Now()
+			world.eraseStore.pushClock = &mailTestClock{now: start.Add(item.push)}
+			testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(item.op)}, world.month, ids[0], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
+			testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(item.op)}, world.month, ids[1], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
+			world.eraseStore.pushClock = world.clock
+			// the first look comes on day 2
+			for now := 2; now <= 33; now += 1 {
+				world.clock.now = start.Add(time.Duration(now) * day)
+				if now == 20 {
+					testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.AddDate(2, 0, 0)}, world.month, ids[1], protocol.MailFlagKind_MAIL_FLAG_TRASH, false)
+				}
+				testMailTrashFlag(t, world.eraseStore, world.clock, world.month, ids[2], protocol.MailFlagKind_MAIL_FLAG_SEEN, now%2 == 0)
+				shred, err := world.eraser().ShredTrash(t.Context())
+				if want := now == 32; err != nil || (len(testMailTrashShredded(shred)) != 0) != want {
+					t.Fatalf("day %d: %+v, %v", now, shred, err)
+				}
+			}
+			if rows := world.rowIds(); !slices.Equal(testMailIdsSorted(rows...), testMailIdsSorted(ids[1:]...)) {
+				t.Errorf("%d rows left, want the put back and the kept", len(rows))
+			}
+			if dates := openMailTrashDates(world.trashDates); len(dates.dates) != 0 {
+				t.Errorf("%d dates left with nothing in trash", len(dates.dates))
+			}
+		})
+	}
+}
+
+// Until it is known who holds the storage nothing is erased and nothing dated, so the answer finds every trash as it
+// was: in our own storage what has stood its days goes at once, in the network's own its days begin then.
+func TestMailShredTrashWaitsUntilItIsKnownWhoHoldsTheStorage(t *testing.T) {
+	for _, hosted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hosted %t", hosted), func(t *testing.T) {
+			world := newMailEraseTestWorld(t)
+			ids := world.ingestMessages("Trashed", "Kept")
+			world.trash(true, ids[0])
+			start := world.clock.Now()
+			look := func(day int, storage func() (bool, bool)) (*MailTrashShred, error) {
+				world.clock.now = start.Add(time.Duration(day) * testMailTrashDay)
+				world.hostedStorage = storage
+				return world.eraser().ShredTrash(t.Context())
+			}
+			for name, storage := range map[string]func() (bool, bool){
+				"unknown":                           func() (bool, bool) { return false, false },
+				"a hosted answer that is not known": func() (bool, bool) { return true, false },
+				"none to ask":                       nil,
+			} {
+				if shred, err := look(40, storage); !errors.Is(err, ErrMailTrashStorageUnsure) || shred != nil || len(world.rowIds()) != 2 || len(world.events) != 0 {
+					t.Fatalf("%s: %+v, %v", name, shred, err)
+				}
+				if dates := openMailTrashDates(world.trashDates); len(dates.dates) != 0 {
+					t.Fatalf("%s: %d dates kept", name, len(dates.dates))
+				}
+			}
+			known := func() (bool, bool) { return hosted, true }
+			erasedDay := 40
+			if !hosted {
+				erasedDay = 70
+				for _, day := range []int{40, 41, 69} {
+					if shred, err := look(day, known); err != nil || len(shred.Erasures) != 0 || shred.Waiting != 1 {
+						t.Fatalf("day %d: %+v, %v", day, shred, err)
+					}
+				}
+			}
+			if shred, err := look(erasedDay, known); err != nil || !slices.Equal(testMailTrashShredded(shred), ids[:1]) {
+				t.Fatalf("day %d: %+v, %v", erasedDay, shred, err)
+			}
+		})
+	}
+}
+
+// The storage moves with a message in trash. From ours to the network's own, its days count from the first look there,
+// though our servers dated it before. From the network's own to ours, the date the device kept there holds.
+func TestMailShredTrashOfAStorageThatMovedIsNeverEarly(t *testing.T) {
+	for _, item := range []struct {
+		name   string
+		hosted bool
+		erased int
+	}{
+		{name: "to the network's own", hosted: true, erased: 59},
+		{name: "to ours", erased: 31},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			world := newMailEraseTestWorld(t)
+			ids := world.ingestMessages("Trashed", "Kept")
+			start := world.clock.Now()
+			world.trash(true, ids[0])
+			for day := 1; day <= item.erased; day += 1 {
+				world.clock.now = start.Add(time.Duration(day) * testMailTrashDay)
+				hosted := item.hosted == (day < 29)
+				world.hostedStorage = func() (bool, bool) { return hosted, true }
+				shred, err := world.eraser().ShredTrash(t.Context())
+				if want := day == item.erased; err != nil || (len(testMailTrashShredded(shred)) == 1) != want {
+					t.Fatalf("day %d: %+v, %v", day, shred, err)
+				}
+			}
+		})
+	}
+}
+
 // Nothing is erased where our server has not said the time, or by a device whose own clock is more than 10 minutes
 // ahead of it. What is 30 days old, the server's time says, on a device whose clock is behind it too.
 func TestMailShredTrashErasesOnlyByAClockTheServerConfirms(t *testing.T) {
@@ -326,8 +447,8 @@ func TestMailShredTrashStopsWhereItsClockGoesAhead(t *testing.T) {
 	settings.ShredMessageMaxCount = 1
 	eraser := newMailEraser(world.repoId, world.eraseStore, world.repo, &MailEraserArgs{
 		SidecarId: NewId(), Authority: world.authority, Clock: world.clock, Settings: settings,
-		ServerTime: func() (time.Time, bool) { return serverTime, true },
-		Progress:   func(erasure *SidecarErasure) { world.clock.now = serverTime.Add(40 * testMailTrashDay) },
+		ServerTime: func() (time.Time, bool) { return serverTime, true }, HostedStorage: world.hostedStorage,
+		Progress: func(erasure *SidecarErasure) { world.clock.now = serverTime.Add(40 * testMailTrashDay) },
 	})
 	shred, err := eraser.ShredTrash(context.Background())
 	if !errors.Is(err, ErrMailTrashClockUnsure) || !slices.Equal(testMailTrashShredded(shred), ids[:1]) {
@@ -349,7 +470,8 @@ func TestMailShredTrashLeavesAMessagePutBackBeforeItsErasure(t *testing.T) {
 	settings.ShredMessageMaxCount = 1
 	restored := false
 	eraser := newMailEraser(world.repoId, world.eraseStore, world.repo, &MailEraserArgs{
-		SidecarId: NewId(), Authority: world.authority, Clock: world.clock, ServerTime: world.serverTime, Settings: settings,
+		SidecarId: NewId(), Authority: world.authority, Clock: world.clock, ServerTime: world.serverTime, HostedStorage: world.hostedStorage,
+		Settings: settings,
 		Progress: func(erasure *SidecarErasure) {
 			if !restored {
 				restored = true
@@ -526,7 +648,8 @@ func TestMailShredTrashOnTwoAdminDevicesAtOnce(t *testing.T) {
 	wait := sync.WaitGroup{}
 	for index := range errs {
 		eraser := newMailEraser(world.repoId, world.eraseStore, world.repo, &MailEraserArgs{
-			SidecarId: NewId(), Authority: world.authority, Clock: world.clock, ServerTime: world.serverTime, Settings: settings,
+			SidecarId: NewId(), Authority: world.authority, Clock: world.clock, ServerTime: world.serverTime, HostedStorage: world.hostedStorage,
+			Settings: settings,
 		})
 		wait.Go(func() {
 			<-start

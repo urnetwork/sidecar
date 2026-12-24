@@ -103,6 +103,10 @@ type MailBinding struct {
 	// where it is known (MailClient.flagClock), and what the trash's shred judges by (MailEraserArgs.ServerTime). Nil
 	// knows none, and shreds no trash.
 	ServerTime func() (time.Time, bool)
+	// Whether the mail repos stand in our servers' storage, or in the network's own, and false for known until api told
+	// it since the app started (Sidecar.mailStorageHosted): whose clock dated what is in trash
+	// (MailEraserArgs.HostedStorage). Nil knows nothing, and shreds no trash.
+	HostedStorage func() (hosted bool, known bool)
 	// Whether a mail indexer stands for the network (§7.9's IndexerSet for mail, §15.6); nil reads unknown.
 	MailIndexer func() (bool, error)
 	// §7.9's verified config, which the designations and team_mail are read from (mail_indexer.go); nil leaves the
