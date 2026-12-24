@@ -16,6 +16,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A synthetic current policy. Nothing the HTTP peer sends changes it.
@@ -607,4 +608,81 @@ func TestEnclaveBrokerApprovalLookup(t *testing.T) {
 		t.Fatal("revoked sponsor obtained the room")
 	}
 	broker.relay.close(ref)
+}
+
+// Any member's own device reads that the network's indexer is one and who runs it, which it must know to check it and to
+// tell its person (DESIGN-COMPUTE 11.10), and not what it costs. It ends none.
+func TestEnclaveBrokerTellsMembersOfTheIndexer(t *testing.T) {
+	rooms, store, _, _, _, _ := newTestEnclaveLifecycle(t)
+	authority := &testEnclaveBrokerAuthority{permitted: true}
+	broker, err := NewEnclaveBroker(rooms, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := testEnclaveBrokerFixture(t, broker)
+	authority.caller, authority.network = f.sidecarId, f.networkId
+	ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+	hash := [32]byte{7}
+	path := "/v1/enclaves/" + sidecar.EvsKeyId(ref.EnclaveId)
+	for _, step := range []struct {
+		name string
+		// what of the caller and the room differs from a member's own device reading the indexer
+		caller func(caller *ComputeCaller)
+		role   protocol.EnclaveRole
+		header map[string]string
+		// whether the caller reads it, and its price too
+		told    bool
+		managed bool
+	}{
+		{name: "a member", told: true},
+		{name: "an Owner", caller: func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_OWNER }, told: true, managed: true},
+		{name: "a member, of an agents' enclave", role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, told: true, managed: true},
+		{name: "a member who asks for an effect", header: map[string]string{ComputeIdempotencyKeyHeader: enclaveKey([32]byte{1})}},
+		{name: "a tagged device", caller: func(caller *ComputeCaller) { caller.MemberId = sidecar.Id{} }},
+		{name: "a device its member did not consent to", caller: func(caller *ComputeCaller) { caller.Consented = false }},
+		{name: "a device that only reads", caller: func(caller *ComputeCaller) { caller.ReadOnly = true }},
+	} {
+		role := step.role
+		if role == 0 {
+			role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
+		}
+		store.record = &EnclaveRecord{Ref: ref, SponsorSidecarId: sidecar.NewId(), ShapeId: "cpu-2", Role: role, Provider: ComputeProviderIdCathedral,
+			PricePerHourNanoUsd: 24_000_000, State: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, BootstrapSha256: hash}
+		store.records = map[EnclaveIncarnation]*EnclaveRecord{ref: store.record}
+		caller := &ComputeCaller{NetworkId: f.networkId, ClientId: f.clientId, SidecarId: f.sidecarId, MemberId: sidecar.NewId(),
+			Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Consented: true}
+		if step.caller != nil {
+			step.caller(caller)
+		}
+		f.authState.admit(caller)
+		// a hosted installation lets nobody manage the room whom the network's policy does not
+		rooms.installation = nil
+		if !step.managed {
+			rooms.installation = &enclaveBrokerInstallation{}
+		}
+		answered := f.serve(http.MethodGet, path, f.token(), "", step.header)
+		if (answered.Code == http.StatusOK) != step.told {
+			t.Errorf("%s: %d %s", step.name, answered.Code, computeRefusalCodeOf(answered))
+			continue
+		}
+		if step.told {
+			view := &protocol.EnclaveView{}
+			if err := proto.Unmarshal(answered.Body.Bytes(), view); err != nil || view.GetRole() != role || view.GetProvider() != string(ComputeProviderIdCathedral) ||
+				view.GetIncarnation() != 1 || !bytes.Equal(view.GetBootstrapSha256(), hash[:]) || (view.GetPricePerHour() != 0) != step.managed || (view.GetShape() != "") != step.managed {
+				t.Errorf("%s reads %+v, %v", step.name, view, err)
+			}
+		}
+		if step.managed {
+			continue
+		}
+		for _, method := range []string{http.MethodDelete, http.MethodPost} {
+			target := path
+			if method == http.MethodPost {
+				target += "/stop"
+			}
+			if ended := f.serve(method, target+"?incarnation=1", f.token(), "", nil); ended.Code == http.StatusOK {
+				t.Errorf("%s ended the indexer by %s", step.name, method)
+			}
+		}
+	}
 }

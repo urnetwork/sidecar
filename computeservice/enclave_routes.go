@@ -226,6 +226,10 @@ func enclaveHandle(req *ComputeRequest) {
 		return
 	}
 	if !broker.permit(req, row, nil) {
+		if route == ComputeRouteEnclaveGet && req.IdempotencyKey() == "" && broker.tellsMember(req, row) {
+			req.Reply(broker.memberView(row))
+			return
+		}
 		req.RefuseCode(ComputeRefusalScope)
 		return
 	}
@@ -273,6 +277,21 @@ func (self *EnclaveBroker) permit(req *ComputeRequest, row *EnclaveRecord, ready
 	return row != nil && row.Ref.valid() && enclaveManager(req.Caller, row.Role) && row.Ref.NetworkId == req.Caller.NetworkId &&
 		self.rooms.installation.permits(req.Ctx, req.Caller, check) &&
 		self.authority.AuthorizeEnclave(req.Ctx, req.Caller, check) == nil
+}
+
+// Whether the caller, a device of any member of row's network, may read that row is its indexer and who runs it. It reads
+// every member's incoming mail, so each member's own device tells its person of it, and holds its evidence to its
+// provider before it grants a mailbox (§11.10). It is no act of management, so it needs no grant of the network's policy.
+func (self *EnclaveBroker) tellsMember(req *ComputeRequest, row *EnclaveRecord) bool {
+	return row.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER && enclaveDevice(req.Caller) && row.Ref.valid() && row.Ref.NetworkId == req.Caller.NetworkId &&
+		self.authority.AuthorizeEnclave(req.Ctx, req.Caller, EnclaveBrokerCheck{Route: req.route.Name, Current: row}) == nil
+}
+
+// The view of tellsMember. Its shape and price are for those who manage it.
+func (self *EnclaveBroker) memberView(row *EnclaveRecord) *protocol.EnclaveView {
+	view := self.view(row)
+	view.Shape, view.PricePerHour = "", 0
+	return view
 }
 
 // The management view excludes the VM id, cause, effect and credentials.
