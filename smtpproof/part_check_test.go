@@ -17,7 +17,7 @@ import (
 )
 
 // One honest part's canonical statement and proof: the key part of a connection on the first leg.
-func testProvenPart(t *testing.T) (*partStatement, []byte, []byte) {
+func testCheckedPart(t *testing.T) (*partStatement, []byte, []byte) {
 	t.Helper()
 	capture := testBdatCapture(t, testTlsLegs()[0])
 	statement, witness := testHashed(capture.statements[0], capture.witnesses[0])
@@ -47,7 +47,7 @@ func (self *testCountingReader) Read(p []byte) (int, error) {
 // says nothing of its sender.
 func TestCheckPartHoldsASenderToItsDeclaredLength(t *testing.T) {
 	ctx := context.Background()
-	_, encoded, proof := testProvenPart(t)
+	_, encoded, proof := testCheckedPart(t)
 	settings := DefaultPartVerifySettings()
 	check := func(settings *PartVerifySettings, octets []byte) (bool, error, int) {
 		reader := &testCountingReader{next: bytes.NewReader(octets)}
@@ -131,7 +131,7 @@ func TestPartVerifierChecksInAProcessOfItsOwn(t *testing.T) {
 	if !backendHashCommitments(backend) {
 		t.Error("the verifier's parts carry no hash commitments")
 	}
-	statement, _, proof := testProvenPart(t)
+	statement, _, proof := testCheckedPart(t)
 	start := time.Now()
 	if err := backend.verifyPart(context.Background(), statement, proof); err != nil {
 		t.Fatalf("the honest proof: %v", err)
