@@ -128,7 +128,9 @@ func (self *GkmGroupClient) CreateGroup(ctx context.Context, args *GkmCreateGrou
 		return nil, fmt.Errorf("%w: a group needs its repo and kind", ErrGkmMalformed)
 	}
 	manager := self.manager(args.RepoId)
-	manager.flowLock.Lock()
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return nil, err
+	}
 	defer manager.flowLock.Unlock()
 	return manager.createInFlow(ctx, args)
 }
