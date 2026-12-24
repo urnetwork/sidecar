@@ -38,9 +38,6 @@ func (self *Sidecar) EnclaveKeeperHost() (*EnclaveKeeperHost, error) {
 
 // See EnclaveKeeperVerifier. A record that can't be read is an error, never a device that isn't always on.
 func (self *EnclaveKeeperHost) ObserveEnclaveKeeper(ctx context.Context, networkId Id, deviceId Id) (*EnclaveKeeperDevice, error) {
-	if self == nil {
-		return nil, ErrEnclaveNoProvider
-	}
 	state, err := self.state()
 	if err != nil {
 		return nil, err
@@ -65,13 +62,28 @@ func (self *EnclaveKeeperHost) ObserveEnclaveKeeper(ctx context.Context, network
 
 // See EnclaveKeeperLedger. The ledger answers for the network this device is signed in to.
 func (self *EnclaveKeeperHost) EnclaveCommitment(ctx context.Context, networkId Id, enclaveId Id) (int64, bool) {
-	if self == nil {
-		return 0, false
-	}
 	state, err := self.state()
 	if err != nil || state == nil || state.NetworkId() != networkId {
 		return 0, false
 	}
 	left, err := self.left(ctx, enclaveId)
 	return left, err == nil
+}
+
+// See EnclaveKeeperVerifier: its own device's evidence.
+func (self *EnclaveProvisioner) ObserveEnclaveKeeper(ctx context.Context, networkId Id, deviceId Id) (*EnclaveKeeperDevice, error) {
+	keeper, err := self.device.EnclaveKeeperHost()
+	if err != nil {
+		return nil, err
+	}
+	return keeper.ObserveEnclaveKeeper(ctx, networkId, deviceId)
+}
+
+// See EnclaveKeeperLedger: its own device's ledger.
+func (self *EnclaveProvisioner) EnclaveCommitment(ctx context.Context, networkId Id, enclaveId Id) (int64, bool) {
+	keeper, err := self.device.EnclaveKeeperHost()
+	if err != nil {
+		return 0, false
+	}
+	return keeper.EnclaveCommitment(ctx, networkId, enclaveId)
 }

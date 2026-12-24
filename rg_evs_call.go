@@ -150,6 +150,7 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err != nil {
 		return nil, err
 	}
+	output.checked = access.Secret != nil || access.Shown != nil
 	budget, err := access.readBudget(args)
 	if err != nil {
 		return nil, err
@@ -208,7 +209,7 @@ func (self *harnessRgTool) withheld(ctx context.Context, access *RgAccess, text 
 	if err != nil {
 		return err
 	}
-	if access.Shown(shown) || access.Shown(output.shown) {
+	if access.Shown(shown) || access.Shown(output.shownLines()) {
 		return errHarnessDesignSecret
 	}
 	return nil

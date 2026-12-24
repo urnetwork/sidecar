@@ -355,8 +355,8 @@ func (self *AttachedHarnessHost) takeNewSession(ctx context.Context, candidate *
 		return none()
 	}
 	id := held.opening.Message.Thread
-	card, _, err := held.latest(ctx, vault)
-	if err != nil && !errors.Is(err, errAttachedStale) {
+	card, _, again, err := held.reread(ctx, vault, self.clock.Now())
+	if again {
 		// unread for now: the run keeps its place and is tried again
 		return none()
 	}
@@ -595,14 +595,14 @@ func (self *AttachedHarnessHost) nextNewSessionStep(ctx context.Context, candida
 	if err != nil {
 		return none, false
 	}
-	card, thread, err := held.latest(ctx, vault)
-	if errors.Is(err, errAttachedStale) {
-		// the thread is no run of this session's any more, and nothing can answer in it
-		self.release(row, held.opening.Message.Thread)
+	card, thread, again, err := held.reread(ctx, vault, self.clock.Now())
+	if again {
+		// unread for now: the session goes on, and nothing is told it
 		return none, false
 	}
 	if err != nil {
-		// unread for now: the session goes on, and nothing is told it
+		// the thread is no run of this session's any more, and nothing can answer in it
+		self.release(row, held.opening.Message.Thread)
 		return none, false
 	}
 	if card.finished() || !card.started {
@@ -829,23 +829,9 @@ func (self *AttachedHarnessHost) sealWithLock(ctx context.Context, row *attached
 	if err != nil || ctx.Err() != nil {
 		return
 	}
-	card, _, err := held.latest(ctx, vault)
-	if !errors.Is(err, errAttachedStale) {
-		held.staleAt = time.Time{}
-		if err != nil {
-			return
-		}
-	} else {
-		// A read the store left halfway does not verify either, since the cards that
-		// vouch for the senders are read beside the thread. Only one that stays so is
-		// given up.
-		now := self.clock.Now()
-		if held.staleAt.IsZero() {
-			held.staleAt = now
-		}
-		if now.Before(held.staleAt.Add(vault.agents.settings.Attached.WatchTimeout)) {
-			return
-		}
+	card, _, again, err := held.reread(ctx, vault, self.clock.Now())
+	if again {
+		return
 	}
 	if err == nil && !card.finished() {
 		if !self.holdsRegistration(ctx, vault, row) {

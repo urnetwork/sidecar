@@ -176,7 +176,7 @@ type StorageHolderLink struct {
 
 	stateLock sync.Mutex
 	offline   bool
-	// how many dials the holder answered: a dial that fails knows by it whether one was answered since it began
+	// how often the holder answered, a dial or a request: a dial that fails knows by it whether it did since the dial began
 	answers uint64
 	// the wait before the next background redial while offline
 	interval time.Duration
@@ -256,7 +256,7 @@ func (self *StorageHolderLink) Dial(ctx context.Context, kind protocol.StoreOpen
 }
 
 // A dial whatever the link's state, which moves it as the answer says. A device whose network comes back has dials under
-// way that began while it was gone, and they fail after the holder answered a newer one. Such a failure says nothing of
+// way that began while it was gone, and they fail after the holder answered something newer. Such a failure says nothing of
 // the holder now, so it leaves the link as it is, and the dial is made once more for its caller.
 func (self *StorageHolderLink) dialOnce(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
 	for again := false; ; again = true {
@@ -275,14 +275,14 @@ func (self *StorageHolderLink) dialOnce(ctx context.Context, kind protocol.Store
 	}
 }
 
-// How many dials the holder answered.
+// How often the holder answered a dial or a request.
 func (self *StorageHolderLink) answerCount() uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.answers
 }
 
-// The holder answered a dial: the link is online.
+// The holder answered a dial or a request: the link is online.
 func (self *StorageHolderLink) noteAnswer() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

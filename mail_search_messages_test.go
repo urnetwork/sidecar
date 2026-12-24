@@ -7,8 +7,10 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -477,6 +479,54 @@ func TestMailRemoteForgetsPastAMessageTheReceiverCannotRead(t *testing.T) {
 		t.Fatal("the poll answered nothing")
 	}
 	if count, _ := cache.Usage(); count != 1 || asked != 2 {
+		t.Fatalf("E keeps %d replies after %d questions, want the one R could not look up", count, asked)
+	}
+}
+
+// So it is where one question names them all: the receiver cannot look up a message of another month, and the erased one
+// goes all the same.
+func TestMailRemoteForgetsBesideAMonthTheReceiverCannotRead(t *testing.T) {
+	ctx := context.Background()
+	pair := newMailRemoteTestPair(t)
+	erase := testMailRemoteErase(t, pair)
+	device := pair.paired.client
+	cache := device.remoteCache()
+	unread := MailMessageRef{Month: MailYearMonthOf(1), Id: NewId()}
+	kept, err := cache.Put(MailRemoteCallRead, []byte("another"), mailRemoteKept{message: unread.String()}, testMailRemoteReply(`{}`, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept.Close()
+	if _, err := device.ReadMessage(ctx, MailMessageRef{Month: pair.message.Month, Id: pair.message.Id}); err != nil {
+		t.Fatal(err)
+	}
+	binding, _, err := device.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller, current := binding.Remote.(*mailRemoteTestBinding).caller, pair.handler
+	asked := 0
+	caller.handler = http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, MailRemoteCallKept) {
+			asked += 1
+			body, err := io.ReadAll(request.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			if bytes.Contains(body, []byte(unread.String())) {
+				writeMailRemoteError(w, http.StatusInternalServerError, mailRemoteCodeFailed)
+				return
+			}
+			request.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		current.ServeHTTP(w, request)
+	})
+	erase()
+	if _, ok := device.pollRemoteChanges(ctx); !ok {
+		t.Fatal("the poll answered nothing")
+	}
+	// both, then each month by itself
+	if count, _ := cache.Usage(); count != 1 || asked != 3 {
 		t.Fatalf("E keeps %d replies after %d questions, want the one R could not look up", count, asked)
 	}
 }

@@ -731,6 +731,36 @@ func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	return err
 }
 
+// The verified state once a follow found nothing after it, neither served nor named by a hint or a held pin: a row it
+// lacks then, the log does not hold. An error where that can't be told, as while a device's store lags its team.
+func (self *ConfigClient) newestState(ctx context.Context) (*ConfigState, error) {
+	// the newest position named, and whether what the holder serves ends below it or below this device's own log
+	named := func() (uint64, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return max(self.hinted, self.floor.GetVersion()), !self.withheldSince.IsZero() || !self.rollbackSince.IsZero()
+	}
+	for {
+		before := self.State()
+		known, _ := named()
+		if err := self.CatchUp(ctx); err != nil {
+			return nil, err
+		}
+		state := self.State()
+		newest, withheld := named()
+		switch {
+		case state == nil:
+			return nil, ErrAgentPlanNoState
+		case before == nil || before.n < state.n || known < newest:
+			// a follow reads so many pages at most, and what was named since it read is the next one's
+		case state.n < newest || withheld:
+			return nil, ErrConfigClientWithheld
+		default:
+			return state, nil
+		}
+	}
+}
+
 // A team hint (§6.8's push, topic team): its version is a log position, which a follow fetches through. A resync
 // follows too. Never blocks.
 func (self *ConfigClient) ReceiveNotice(notice PushNotice) {
