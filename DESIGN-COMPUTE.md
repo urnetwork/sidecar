@@ -52,7 +52,7 @@ The research behind it is in two reports: [design/reports/Bittensor TEE inferenc
 
 ## Owner statements
 
-The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 to CO-85 2026-12-07, and for CO-86 to CO-96 2026-12-08, and for CO-98 to CO-107 2026-12-09, and for CO-108 to CO-111 2026-12-10, and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-137 2026-12-15, and for CO-138 to CO-140 2026-12-16, for CO-180 to CO-183 and CO-187 2026-12-22, and for CO-188 and CO-192 2026-12-23, in the order given. CO-184 to CO-186 are quoted in [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md)'s entry 3, and CO-189 and CO-190 in its entries 4 and 5, none of them folded yet. CO-191, git hosts outside URnetwork ([owner decision 1146](DESIGN.md#od-1146)), comes with its own entry there. CO-97 is dated 2026-12-08. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
+The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 to CO-85 2026-12-07, and for CO-86 to CO-96 2026-12-08, and for CO-98 to CO-107 2026-12-09, and for CO-108 to CO-111 2026-12-10, and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-137 2026-12-15, and for CO-138 to CO-140 2026-12-16, for CO-180 to CO-183 and CO-187 2026-12-22, and for CO-188 and CO-192 2026-12-23, in the order given. CO-184 to CO-186 are quoted in [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md)'s entry 3, and CO-189 and CO-190 in its entries 4 and 5, none of them folded yet. CO-97 is dated 2026-12-08. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
 
 | # | The owner's words (verbatim, trimmed only where marked) | Binds |
 |---|---|---|
@@ -201,6 +201,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-183 | "Save all changes for the third pass. The third pass will start soon."; then, asked how many agents one desktop must carry, "200", and that one run may use them all (Q-MANY-7, Q-MANY-8) | §34.8, §35.15, §53.7; MANY-14 |
 | CO-187 | "Review the performance of the bot harness for long session text and make sure that it is real time. Older session text can be loaded from the session in evs, it does not need to be stored in memory" | §7.6, §7.7, §24.5, §24.6; LONG-1 to LONG-4 |
 | CO-188 | "Accept the default/recommended answer to all questions until i say otherwise." (2026-12-23). It ended on 2026-12-24 with "Please prompt open questions one at a time", and what was taken under it stands | §52.7, §52.8, §53.9, §53.10; Appendices A, B and G; DESIGN-UI.md UI-115, with the owner's word of the same evening that open items are asked one at a time |
+| CO-191 | "Is it possible for the mobile appharness to clone a git repo, make a commit, and push using the bundled tools? also can we prompt the user to set git@<you>.ur.network and <your network name> as the default git credentials, and have a settings section to edit the git credentials and other tool credentials?"; then, asked whether agents on a phone should also reach GitHub and other git hosts, "The user should be able to add their ssh keys as the access to github and others. I want to avoid access tokens" (2026-12-23) | §57, §13.11; DESIGN.md §11.11 ([owner decision 1146](DESIGN.md#od-1146), [owner decision 1147](DESIGN.md#od-1147)); in the core, in no app yet |
 | CO-192 | "We need to add the sidecar/cli/ur to the build/all/run.sh and publish signed updates to the sidecar repo in factury/release . THe `ur update` should check the releases on the sidecar repo"; then, asked which keys sign them, "The app releases' keys" (2026-12-23) | §45.1, §5.4; DESIGN.md §2.8, §4.10 ([owner decision 1149](DESIGN.md#od-1149)) |
 | CO-193 | "I want to evaluate bundling a go compiler into the default ur toolset (ur-go-build), which can compile to wasm, and a pure go wasm runtime to run wasm programs (ur-run). Does the go core lib make it possible to bundle the build code?" (2026-12-24) | §58.3, §58.4, §58.10; not built |
 | CO-194 | "The use case i'd like to support is to be able to build go programs as wasm and run them on all apps"; then, of a plan that built on phones last, "i wasn tto be able to build on all apps and run on all apps"; and of memory, "the ios app can use a lot of memory. it's only the network extension that is constrained, but we don't need the full sidecar in the network extension" (2026-12-24) | §58.1, §58.4, §58.9; DESIGN.md §18.4, DESIGN.md §18.10; not built |
@@ -239,7 +240,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 
 ## How to read
 
-- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, HIMP §31.14.1 (improvement loops: Harness2's learnings), RG §32, INTENT §33, PAR §34, DUE §35, THR §36, SCRUB and HUMAN §37, INST §38, FILE and OPEN §39, TEEP §4 (a second TEE provider, and TEE inference at launch), PICK §40 (the model picker), TMPL §41 (program templates), HSTR §42 (strong and weak harnesses), IMP §43 (import and Featured skills), OVR §44 (direct-call overruns), UPD §45 (Linux updates), GPLAN §46 (Google AI plans), FL §47 (frontier labs), TEE §4.3.1 and §6.6.1 (where TEE work runs: who holds the machine, and which seller and instance), TIER §48 (compute plans: the tiers, credits, pay as you go and the month reserve), IREV §49 (the independent reviewer), CACHE §50 (the prompt cache), JJ §52 (jj, and the store each repo has on a device), MANY §53 (the tools under many agents), WASM §58 (Go apps). Compute invariants are IC-1 to IC-44 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
+- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, HIMP §31.14.1 (improvement loops: Harness2's learnings), RG §32, INTENT §33, PAR §34, DUE §35, THR §36, SCRUB and HUMAN §37, INST §38, FILE and OPEN §39, TEEP §4 (a second TEE provider, and TEE inference at launch), PICK §40 (the model picker), TMPL §41 (program templates), HSTR §42 (strong and weak harnesses), IMP §43 (import and Featured skills), OVR §44 (direct-call overruns), UPD §45 (Linux updates), GPLAN §46 (Google AI plans), FL §47 (frontier labs), TEE §4.3.1 and §6.6.1 (where TEE work runs: who holds the machine, and which seller and instance), TIER §48 (compute plans: the tiers, credits, pay as you go and the month reserve), IREV §49 (the independent reviewer), CACHE §50 (the prompt cache), JJ §52 (jj, and the store each repo has on a device), MANY §53 (the tools under many agents), GITH §57 (git on outside hosts), WASM §58 (Go apps). Compute invariants are IC-1 to IC-44 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
 - **Citations.** `§n` is a section here; `DESIGN §n` is a section of DESIGN.md; `owner decision N` is DESIGN.md's numbered record; `CO-n` is above; `[Rpt:bt]` is the Bittensor report and `[Rpt:bb]` the building-blocks report, each with the notes file named where a fact comes from one; `[Notes:pd]` is web search's notes folder, research_notes/Parallel web search device direct/, and `[Notes:bs]` the earlier Brave design's, research_notes/Brave web search tool/, cited for Brave's terms and for how Codex and Claude Code run hosted search, each with the file named, and `[Rpt:rs]` the report on search providers URnetwork could resell, design/reports/Resellable web search APIs.md; `FB` is [FEEDBACK-SYSTEM.md](FEEDBACK-SYSTEM.md), the support and feedback system's own design, cited by its sections as `FB section n`, as RECORD.md's are; code is cited as `repo/path/file.go:LINE` relative to the urnetwork checkout.
 - **Notation.** DESIGN.md's (`<net>`, `<root>`, the overlay block). Money is USD held as `model.NanoCents`, which server/model/subscription_model.go:167-175 defines as USD × 10^9 despite its name; this document writes it "nano-USD". One gamma is one US dollar of a subnet's service credit at 10^9 units (server/controller/gamma_chain.go:95-97).
 - **Stages.** DESIGN.md's v0 and v1 are M0-M10. This document's milestones are M11-M16 (§19), all after M10's exit; M12 and M13 each come in two parts, a, which needs nothing new from another company, and b, which waits on one, and §19.3 sets the order they are built in. "Later" means outside M11-M16.
@@ -247,7 +248,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - **Reading order.** §20 to §29 design the additions asked for later, and §14 to §19 already serve, test and schedule them, so a first reading may take §20 to §29 before §14.
 - **Dated facts.** What this document says of outside parties, their features, prices, models, harness releases and terms, is as of 2026-11-23 and informative; what URnetwork requires of a party is normative, and each milestone's entry re-checks the facts it builds on (§19.8).
 - **The second pass.** [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) lists the folds in order. QD-1838 lifted the design freeze. The pre-merge decisions stand, including entry 10 (CO-82, CO-84), TEE inference at launch, which is built before the merge (§19.1), and entry 17 (CO-105, CO-107), Linux updates, built before the merge with DESIGN's M6 (§19.1), and two pieces of entry 20 (CO-112, CO-115), `ur install <binary>`'s line and the labs' disclosure texts, built before the merge with M3, M11 and M12a, as the owner decided (§47.16), entry 22's removal of PiG (CO-114, CO-117), which the current build takes before M14 (§31.14.1), and entry 23 (CO-118 to CO-131), the compute plans, which the current build takes with M9, M12a, M13a and M14, as the owner decided (§48.24). Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, entry 3 (CO-69, CO-70) adds §35, entry 4 (CO-72) adds §36, entry 6 (CO-74, CO-76) adds §37, entry 8 (CO-77, CO-81) adds §38, entry 9 (CO-78, CO-80) adds §39, entry 12 (CO-89 to CO-91) adds §40, entry 13 (CO-93, CO-94) adds §41, entry 14 (CO-95, CO-96) adds §42, entry 15 (CO-98 to CO-102) adds §43, entry 16 (CO-103, CO-104) adds §44, entry 17 (CO-105) adds §45, entry 18 (CO-108) adds §46, entry 20 (CO-112) adds §47, entry 22 (CO-114) adds §31.14.1, entry 23 (CO-118) adds §48, entry 24 (CO-133) adds §49, and entry 25 (CO-136) adds §50.
-- **The third pass.** [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md) records its entries. Entries 1 and 2 were folded on 2026-12-23 at the owner's word: "Please update the design documents with all ammendemnts and changes". Entry 1 (CO-180, CO-181) adds §52 and entry 2 (CO-182, CO-183) adds §53, each as it was built, with what is not built or not in the code yet named in 52.10 and 53.12. The changes for long sessions (CO-187) are in §7.6, §7.7, §24.5 and §24.6. A decision or answer there marked "taken under CO-188" was accepted with all recommended answers at once, not answered one by one. That evening the owner asked for open items one at a time again (quoted under DESIGN-UI.md's UI-115). What was taken before stays taken, and they can change it. §51 is the MCP section that DESIGN-MCP.md holds on the main branch, and comes with the next merge of main. Entry 3, skills measured for being opened (CO-184 to CO-186), is not folded: §54 is reserved for it, and only its opening check runs before launch (CO-186). Entries 4 (tuning in the app, CO-189) and 5 (a person's own provider keys, CO-190) are not folded either, and §55 and §56 are reserved for them. §57 is reserved for git access (CO-191). Go apps, which the owner added on 2026-12-24 as a second entry 4, is folded: it adds §58 (CO-193 to CO-198), none of it built yet.
+- **The third pass.** [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md) records its entries. Entries 1 and 2 were folded on 2026-12-23 at the owner's word: "Please update the design documents with all ammendemnts and changes". Entry 1 (CO-180, CO-181) adds §52 and entry 2 (CO-182, CO-183) adds §53, each as it was built, with what is not built or not in the code yet named in 52.10 and 53.12. The changes for long sessions (CO-187) are in §7.6, §7.7, §24.5 and §24.6. A decision or answer there marked "taken under CO-188" was accepted with all recommended answers at once, not answered one by one. That evening the owner asked for open items one at a time again (quoted under DESIGN-UI.md's UI-115). What was taken before stays taken, and they can change it. §51 is the MCP section that DESIGN-MCP.md holds on the main branch, and comes with the next merge of main. Entry 3, skills measured for being opened (CO-184 to CO-186), is not folded: §54 is reserved for it, and only its opening check runs before launch (CO-186). Entries 4 (tuning in the app, CO-189) and 5 (a person's own provider keys, CO-190) are not folded either, and §55 and §56 are reserved for them. Entry 6 (git on outside hosts, CO-191) is folded as §57: its core is in, and no app has it yet. Go apps, which the owner added on 2026-12-24 as a second entry 4, is folded: it adds §58 (CO-193 to CO-198), none of it built yet.
 - **Folded answers.** On 2026-12-15 the owner lifted the freeze for one fold (QD-1834): the answers DESIGN-COMPUTE-AMENDMENTS.md held, recorded from 2026-11-24 to 2026-11-30, are folded in where each governs. An answer to an appendix question marks it confirmed where it is asked and in Appendix B ("owner, confirmed (CO-44, QD-n)"), and Appendix G.2 lists only what is still open. Every other answer stands whole in its main section as a paragraph that begins "Amended by the owner", with its date and ledger id, the question as asked, and the answer, and each other section it amends ends with a line naming it. Where such a paragraph and the text before it differ, the paragraph governs, as the amendments file's items did; the second pass's entries rewrite those texts with their own changes. DESIGN-COMPUTE-AMENDMENTS.md keeps only what the fold could not place, and an index of where each answer now stands.
 
 ## Contents
@@ -304,6 +305,8 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - [50. The prompt cache: every call where its prefix is warm](#50-the-prompt-cache-every-call-where-its-prefix-is-warm)
 - [52. jj beside git, and one packed store per repo](#52-jj-beside-git-and-one-packed-store-per-repo)
 - [53. The bundled tools under many agents](#53-the-bundled-tools-under-many-agents)
+- [57. Git on outside hosts, with the person's own SSH key](#57-git-on-outside-hosts-with-the-persons-own-ssh-key)
+- [58. Go apps: built and run on every app](#58-go-apps-built-and-run-on-every-app)
 - [Appendix A. Decision register](#appendix-a-decision-register)
 - [Appendix B. Question register](#appendix-b-question-register)
 - [Appendix C. Glossary](#appendix-c-glossary)
@@ -3017,7 +3020,7 @@ type HarnessToolResult struct {
 - *What deletes unsaved work* is only an act that the person confirmed on that device: signing out there, Erase from this device, deleting the account there, or Delete under Left open. It stays when another device removed this one, when the keys were lost or the person started over, when the network isn't known any more, and when the account ended elsewhere.
 - *The workspace belongs to its device.* A device that takes the session over starts with an empty one and says so. The first device deletes its own at its next start, once it finds that the session went on elsewhere, but for work it couldn't save.
 
-**Templates** (CO-93). A template program's agents take the enclave profile alone, since its checks run commands: linters, tests, mutation tools and fuzzers. The local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one; nothing in it starts a process or reaches a repository's host for one (CO-6, Q-GIT-2; §41.6).
+**Templates** (CO-93). A template program's agents take the enclave profile alone, since its checks run commands: linters, tests, mutation tools and fuzzers. The local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one; nothing in it starts a process or reaches a repository's host for a template (CO-6, Q-GIT-2; §41.6).
 
 **Imports** (CO-98). An import's one agent, its harness agent, runs in the import's own enclave, its loop the import's harness in the container (§43.11). The local profile shows Featured skills, reviews a source, files Get and talks to an import as to any remote harness, and never runs a pack's code: detection reads its files as data and runs nothing (IC-37; §43.6).
 
@@ -5535,7 +5538,7 @@ scan        for §36's scanner alone, never an agent's tool: a read-only scan of
 | `reset` | `--soft`, `--mixed`, `--hard` (the worktree is a temp workspace, so `--hard` loses only unpushed work, and says so first) |
 | `merge` | fast-forward and three-way, with diff3 conflict markers in text files; a binary conflict keeps both versions as `<path>.ours` and `<path>.theirs` for the agent to choose; `--abort` |
 | `stash` | `push`, `pop`, `list`, `drop` |
-| `fetch`, `pull`, `push` | to and from `ur://` only |
+| `fetch`, `pull`, `push` | to and from `ur://`, and to an outside git host that the person allows (§57). There `push` also takes `--force`, `--delete` and tags, and each push waits for the person |
 | `tag` | lightweight and annotated |
 | `worktree` | `add [-b <branch>] [--detach] <path> [<commit-ish>]`, `list [--porcelain]`, `remove [--force]`, in stock git's own layout; a linked worktree shares its repository's store and its untrusted mark (Q-JJ-7) |
 | `grep` | fixed strings and RE2 regular expressions, `-n`, `-i`, `-l`, paths |
@@ -5576,7 +5579,7 @@ No hooks, attributes-driven filters, smudge or clean drivers, config includes or
 
 **Q-GIT-2.** Other remotes (GitHub) from the local Harness? *Answer:* no: CO-6 gives the local Harness EVS for storage, and a GitHub remote would be network access by another name; enclaves use the system git for GitHub, through their egress. *Decider:* owner, confirmed (CO-44, QD-1305).
 
-**Amended by [owner decision 1146](DESIGN.md#od-1146) (2026-12-23; decided, not built).** The local Harness may also clone from and push to GitHub and other git hosts, on a phone too. It signs in with the person's own SSH keys and never with an access token. A person has one key for all their devices ([owner decision 1147](DESIGN.md#od-1147)). Until it is built, the bundled git reaches `ur://` remotes alone. A git host that the person listed may have its SSH on any port ([owner decision 1157](DESIGN.md#od-1157), the lead's, taken under CO-188; not built, 2026-12-24). Git's SSH then uses the port the person typed, over the device's own connection, once the page has told them that the host sees this device's address. Every exit and all other traffic keep the port rule (§11.8). Loopback, private and link-local addresses stay refused. How a key is kept, which repositories an agent may use and what a person approves comes as an entry of DESIGN-THIRD-PASS.md.
+**Amended by [owner decision 1146](DESIGN.md#od-1146) (2026-12-23).** The local Harness may also clone from and push to GitHub and other git hosts, on a phone too. It signs in with the person's own SSH keys and never with an access token. A person has one key for all their devices ([owner decision 1147](DESIGN.md#od-1147)). A git host that the person listed may have its SSH on any port ([owner decision 1157](DESIGN.md#od-1157), the lead's, taken under CO-188). Git's SSH then uses the port the person typed, over the device's own connection, once the page has told them that the host sees this device's address. Every exit and all other traffic keep the port rule (§11.8). Loopback, private and link-local addresses stay refused. §57 has the design: how a key is kept, which repositories an agent may use and what a person approves. It is in the core (2026-12-24), and no app has its screens yet.
 
 ### 13.12 Risks
 
@@ -6280,6 +6283,8 @@ Appended to DESIGN §5.4's `SidecarActionKind` list, each through `Sidecar.Autho
 | 30 | `mail_unsubscribe` | the person's confirmed one-click unsubscribe (§15.9 of DESIGN, QD-1753, QD-1861) | the stored message binding, list host in punycode and complete HTTPS URL for the POST | never |
 | 31 | `delivery_review` | an unattended run's outward action whose result failed its independent review after the retry (§49.8) | the action's preview, the verdict with its reasons, the reviewer's model and the run; Send anyway, Don't send, Open run; dropped after 7 days | never |
 | 32 | `threads_finish` | Finish of open threads, one or a batch, or a repository's standing approval for it (§36.12) | each repository with what will be committed, merged and pushed, by its practice, its conflict check against the current default branch, whether its branch is first brought up to date, where each run goes (this device, an enclave or an attached session, named) and the checks it runs first; for a standing approval, the repository and that it lasts until revoked | never |
+| 33 | `git_repository_use` | an agent's use of a repository at an outside git host that isn't on the person's list, or of another one of the list in a run that has read something untrusted, or of one the person didn't choose for a scheduled program (§57.2) | the repository, why it is asked, and what else the session has read | never; the person alone, for one use |
+| 34 | `git_push` | one push to an outside git host (§57.3) | the repository, each ref's old and new commit, the commits, and the files that tell the host what to run | never; the person alone, for one use |
 
 **While a kind waits** (CO-67). In the Harness, a call that files any of these kinds is parked while it waits (§34.6): it answers at once, and once the person, or the classifier first where it decides, has approved, the call is rebuilt and compared with what was approved, a changed effect going back to the person as a new approval, and otherwise runs, checked at that moment; its result, or the denial, arrives as a message. DESIGN's `Authorize` already answers pending (DESIGN §5.4), and MCP's callers keep its `approval_pending:<id>`. A scheduled run's paused action is parked the same way (§29.10).
 
@@ -6324,7 +6329,7 @@ field              carries                                                      
                    type 2, size 3, sha256 4}), client_ref 7, readers 8 and reader_scope 9
                    only on rule 18}: the whole message, rendered as untrusted text (§28.8)
                    81-89 reserved
-90 device_action   DeviceActionFields (DESIGN §16.8, QD-1675)                                 28, 29
+90 device_action   DeviceActionFields (DESIGN §16.8, QD-1675)                                 28, 29, 31 to 34
                    91–119 reserved
 ```
 
@@ -6406,6 +6411,7 @@ In the ACL document (DESIGN §8.5), a `compute` block the config's writers sign:
   "search": {"enabled": true, "modes": ["fast", "turbo", "basic", "advanced"], "day_max": 2000},
   "fetch": {"enabled": true, "egress": "auto"},
   "calendar": {"enabled": true, "egress": "auto"},
+  "git": {"enabled": true, "egress": "auto"},
   "connect": {"enabled": true, "services": ["*"], "generic": true, "custom": true, "egress": "auto"},
   "support": {"egress": "on", "agents": true, "logs": true},
   "approvals": {"auto": true}
@@ -17440,7 +17446,7 @@ It changes what a program can carry and do, never what a run may do. Approvals, 
 
 - **Programs** (§29): agents, inputs, a plan and a deadline in a manifest, carried as `.agentx`; exports, shares and imports, an import untrusted until trusted; schedules under a standing approval, kind 29, with anything outside its scope, and any outward act after untrusted input, parked for the person (CO-51). A program has a description, but no goal, reasons or completion criteria of its own.
 - **Outcome checks** (§31.7): the tests a task names, a `test` command in a spec or manifest, or the repository's own, run in the enclave; parses, read-backs and the report check; a failure goes back once, then at most 3 attempts in all (§31.9). The first pass is gated on checks the agent can't edit (§35.7).
-- **A shell** only in the enclave profile (R-HARN-5). The local profile starts no process (CO-6, which the owner kept, CO-71) and reaches no repository host (Q-GIT-2).
+- **A shell** only in the enclave profile (R-HARN-5). The local profile starts no process (CO-6, which the owner kept, CO-71) and reaches a repository's host only through the bundled git, for a repository the person allowed (§57).
 - **Open threads** (§36): unmerged work and pull requests tracked until merged or dropped; a program's runs file theirs to its owner (§36.16).
 - **One preview, one approval** for `ur install` (§38.8).
 - **The bench** (§7.4, §18.1, §31.4) measures harness strengths and amplifiers per model; nothing tuned ships unless held-out tasks gain (R-AMP-7).
@@ -17503,7 +17509,7 @@ evals      the bench's measurement of each line it adds to the repository's AGEN
 
 ### 41.6 Where templates run
 
-A template's checks need a shell: they run linters, tests, mutation tools and fuzzers. So its agents take the enclave profile, in the person's agents' enclave, the one place sidecar runs commands (R-HARN-5) and reaches a repository's host (Q-GIT-2). On the person's devices CO-6 holds: the local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one. The owner chose this: "Your agents' enclave (Recommended)" (CO-94, item 2).
+A template's checks need a shell: they run linters, tests, mutation tools and fuzzers. So its agents take the enclave profile, in the person's agents' enclave, the one place sidecar runs commands (R-HARN-5), and they reach the repository's host from there (Q-GIT-2). On the person's devices CO-6 holds: the local profile shows the gallery, previews and installs a template, and lists its runs and checks, and never runs one. The owner chose this: "Your agents' enclave (Recommended)" (CO-94, item 2).
 
 ```text
 runner     the person's agents' enclave (§11), as a schedule's runner (§29.10); it reaches the repository's host
@@ -22656,6 +22662,166 @@ A checkpoint still syncs each file once, about 3 for each tool call. So the sync
 
 INTEGRATION.md's [MANY tests](INTEGRATION.md#many-2) hold what is built.
 
+## 57. Git on outside hosts, with the person's own SSH key
+
+### 57.1 Purpose, scope and requirements
+
+**A person adds one SSH key in Settings, made there or one they have.** Their agents can then clone, commit and push at GitHub, GitLab, Bitbucket and other hosts with the git that is in the app (§53), on a phone as on a computer. The person allows each repository once, and says yes to each push after seeing its commits. No agent sees the key, and an agent that was misled in one repository can't reach another. Nothing here uses an access token or a password.
+
+**What the owner decided** (CO-191, 2026-12-23): agents on a phone reach outside hosts too, with SSH keys and without access tokens ([owner decision 1146](DESIGN.md#od-1146)), and all of a person's devices use one key ([owner decision 1147](DESIGN.md#od-1147)). **What the owner wasn't asked,** and is this design's own: the list of allowed repositories, the approval for each push, and that an SSH key is the only way in at an outside host. Nor was the owner asked Q-GITH-1, Q-GITH-2 or Q-GITH-4 (port 22). Each was settled with the answer recommended, under CO-188.
+
+**State (2026-12-24).** The core has it, and `ur`'s daemon has the methods. No app has a screen for it, so nobody can add a key in one yet. Nobody has cloned or pushed from a phone, and no real host was used in a test.
+
+On computers agents may have a shell, and with it the computer's own git and keys. Nothing here changes that.
+
+| Id | Requirement | From |
+|---|---|---|
+| R-GITH-1 | Agents clone, fetch and push at outside git hosts with the bundled git, on a phone too | CO-191 |
+| R-GITH-2 | The way in is an SSH key. No access token, no password, no sign-in over HTTPS | [owner decision 1146](DESIGN.md#od-1146) |
+| R-GITH-3 | One key for all of a person's devices | [owner decision 1147](DESIGN.md#od-1147) |
+| R-GITH-4 | The key reaches no agent, tool result, record, approval, error, log or support bundle | derived; §37 |
+| R-GITH-5 | An agent uses a repository only after the person allowed that one. From an allowed repository it gets to no other, by reading or by pushing | derived; I-7 |
+| R-GITH-6 | Each push waits for the person's yes to exactly that push, and goes out once | derived; DESIGN §16.6 |
+| R-GITH-7 | A host is who it was. A changed key stops, and no button passes it | derived |
+| R-GITH-8 | What a host sends is untrusted, and marked so where an agent reads it | §7.8 |
+| R-GITH-9 | The person's git name and address are asked for once, with `git@<you>.ur.network` and the network's name filled in | CO-191 |
+| R-GITH-10 | `~/.gitconfig`, `~/.ssh` and an SSH agent of the computer's are never read or changed unless the person picks a file | derived |
+
+### 57.2 One repository, not all of them
+
+A key added to an account opens every repository of that person. An agent that works in one reads what strangers wrote there, and that can tell it to fetch or push another. So everything a key can do goes through one function of the core, `gitHostOpen`, in the app on a phone and in `ur` on a computer. An agent gives it an address, and gets a git transfer or a refusal, never a connection, a key or a signature. In this order:
+
+| Step | What is held |
+|---|---|
+| address | Read by a strict grammar in ASCII: a host, then plain parts of a path. A quote, a space, `%`, `~`, `..`, a part that begins with `-` and an IP address are refused |
+| team | The network's policy lets its members use outside hosts (57.8). A policy that can't be read refuses |
+| list | The address is on the person's list, letter for letter. If not, nothing is dialed, and the person is asked |
+| session | A run that has read anything untrusted, and every scheduled run, asks the person before it opens a repository it hasn't opened yet, also one on the list. Every clone from an outside host is such a reading. Child agents and continued sessions inherit what a run has opened |
+| push | `git-receive-pack` runs only with an approved push of this very repository |
+| host | The host's key is checked before the person's key is opened |
+| record | The run's file notes the repository and the taint, on disk, before the program starts |
+| program | One channel, one command: `git-upload-pack` or `git-receive-pack`, with the path as the list holds it, quoted. No shell, no terminal, no forwarding. Whatever the host asks for is refused |
+| objects | Only commits the host listed for this repository are asked for, and files those commits name. GitHub says "Git data from any repository in a network may be accessed from any repository in the same network", so an agent that could name any id could read a private fork through a public one |
+
+| What a misled agent tries | What stops it |
+|---|---|
+| clones another private repository | list, or session where it's on the list |
+| writes the name another way, or an option in the path | address, and program sends the stored path |
+| asks an allowed repository for an id from a fork | objects |
+| a submodule, a Git LFS file or a download address inside an allowed repository | the bundled git follows none of them. An LFS file stays the small text that stands for it |
+| puts a repository on the list itself | the list is in a `secret` repo, which the guard keeps from every tool. A new row is the person's answer to a card, never the safety classifier's and never a standing one |
+| asks again and again | one question for a repository in a session. After a no, the agent hears no |
+| pushes what it read in one repository into another | the push's card, which names the other outside repositories the session has read |
+| pushes a file that tells the host what to run | the same card, which has such files on a line of their own |
+
+**What remains.** A person can approve a bad push. A program with a shell of its own on the person's computer uses that computer's keys, and this list doesn't bind it. A **deploy key** opens one repository at the host itself, so it holds even if we have a fault, and the page says so in one line.
+
+### 57.3 Asking, and pushing
+
+- **Two kinds of approval** at version 5 of the canonical action: 33 `git_repository_use` and 34 `git_push`. Both are the person's alone, for one use. No classifier, harness prompt, standing grant or rule answers them (57.2).
+- **The card of a push** says first and in plain words what happens: "Replaces 3 commits on main", "Deletes the branch feature". Then the old and the new commit, the newest 20 commits with their subjects, how many more there are, the changed files that tell the host what to run, and what else the session has read. Host and path stand whole, never cut.
+- **What the host will run** is said for a branch and for a tag, since a host runs the files of a tag's own commit. A branch or tag that moves is held against the commit it stood on, a new one against the host's default branch. Where this device doesn't have that branch's commit, it's held against every commit of the host's that the new ones stand on, and a file that differs from any of them is listed. One file too many does no harm, and one too few does.
+- **What is approved is what is sent.** The record holds each ref with its old and new commit, the listed commits, and a SHA-256 over the ones it only counts. Before the first byte the core makes the push once more, from the worktree and from what the host lists by then. Any difference sends nothing: a branch that moved here, one that moved there, a commit that isn't counted, or a default branch that moved so that the files the host runs are others. The agent hears which of them it was, since only the second is helped by a fetch.
+- **One answer sends once.** If the connection ends before the host answered, the core asks the host where the branch stands. At the new commit it's done. At the old one nothing is sent, and the next push is a new card, which says that this session asked for the same push before.
+- **One branch, or a set of tags, at a time.** A set goes whole or not at all.
+- **The person may name repositories** where they start a session or schedule a program, chosen from the list. Those count as opened by them. What a prompt, a program's file or an agent's own call says never does. For a schedule they are a member of its standing approval's scope, `git_repositories`, so the card shows them and adding one widens it (§29.10). It is left out where there are none. A session that a person starts on another of their devices takes them along, as an optional field of the launch. A device from before that field refuses such a launch rather than starting it without them.
+- **A scheduled program** has nobody there. Its run asks for every repository of the list that wasn't chosen for it, also before it has read anything, and that yes is for the run. This question and each push wait as approvals, and the run doesn't fail at once.
+
+### 57.4 The key
+
+- **Made in the app** (Ed25519), or one the person has: a file or pasted text with its passphrase, which is used once and not kept. Ed25519, ECDSA, and RSA from 3,072 bits. Never through an agent's chat or an argument.
+- **Kept** as a person's provider key is ([DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md), entry 5): one owner-bound `secret` repo for each, sealed to each of their own devices. It is never shown again and can't be exported.
+- **Opened for one handshake** in the process that holds it, and in the secret matcher (§37) while it is.
+- **A device that is removed** had the key, and only the host can end that. The key stays in use on the others, and the page says "{device} had this key. Make a new one and remove the old one at {host}." until a new one stands in its place. What the removed device wrote, a repository on the list, a host's confirmed key or the name, doesn't count any more.
+- **Cloud computers and ur.io** hold no copy in the first version, so an outside repository opens only on the person's own phones and computers (57.9). ur.io shows the hosts, the repositories, the name and each key's public half. It offers no Add, and says "Add keys in the app on a phone or computer." So a person who uses ur.io alone can't use an outside host yet, which is a limit of the first version.
+
+### 57.5 Hosts, ports and the way out
+
+| Host | Way | Source |
+|---|---|---|
+| GitHub | ssh.github.com, 443 | docs.github.com |
+| GitLab.com | altssh.gitlab.com, 443 | docs.gitlab.com |
+| Bitbucket | altssh.bitbucket.org, 443 | support.atlassian.com |
+| any other | the port in its address, else 22 | the person |
+
+- **Host keys** of the three ship with the release. At any other host the person sees the fingerprint and confirms it once. Another key later stops everything, until the person removes the old one on the page.
+- **The way out** is the network's (`auto`), or an exit the policy names, or `direct`. It is looked up and dialed as a connected service is (§25.8): by the way out's own DNS, on the addresses that were checked, and one answer that names this device, its network or a link-local address refuses them all. If a way fails, no other is tried.
+- **Port 22** ([owner decision 1157](DESIGN.md#od-1157)). No way out carries it: the core carries 80, 443 and the ports from 1024, for all other traffic, for agents' shells and for every exit, also the person's own. For a host on such a port the page asks once, at that host. What it says about the address the host sees waits for a test on an iPhone, where the device's own connection may leave inside the tunnel or outside it. That test has not been made (2026-12-24). After a yes, this device's own connection may use the port the person typed, for git's SSH alone. The yes is bound to the host and the port, stands in the host's row, and goes with it. It is never used where a way out carries the port, never set by itself, and never used by a cloud computer. A team whose git goes by its exits has no such connection, and the page says so. Loopback, private and link-local addresses stay refused.
+
+### 57.6 The name
+
+- **On outside hosts** author and committer are the person, by the name and address they set. Nothing says that an agent made the commit (Q-GITH-2). The app's own history shows which agent did.
+- **On `ur://`** the committer stays the client (owner decision 81) and the author becomes the person.
+- **Asked once,** at an agent's first commit for an outside host. The sheet has the network's name and `git@<you>.ur.network` filled in. In a team the name is the member's own, and `git@` isn't offered, because it would be everybody's.
+
+### 57.7 Size
+
+A clone takes one branch with its history, without the old versions of files, which are read when a command needs them. The transfer is counted as it arrives and ends at the limit, and what came is removed. There is no shallow clone.
+
+**What stays on the device.** A repository's history is kept once for all its worktrees on a device, apart from every other repository's. It goes with the last worktree: as the app starts and every few minutes while it's connected, a store that no worktree stands on is emptied, without the 30 days that the network's own repositories stay (Q-JJ-10). What is left is an empty folder under a hash of the name. An agent's worktree goes when its session is closed.
+
+**Taking a repository off the list** stops every later clone, fetch and push of it. It doesn't reach into sessions that are open: their copy, and what they wrote into the record, stay until the person closes or deletes them. The page says so where the person removes it.
+
+### 57.8 A team
+
+The compute policy has a key `git`: `enabled`, `egress` and `exit`, as `calendar` has. Off means that no member's agent opens an outside host. Keys and lists are each member's own, and an admin sees neither.
+
+### 57.9 Cloud computers
+
+An SSH client asks for a signature over the session, the user and the key. It names no repository, so a socket that signs for a container would open everything the key opens. The container therefore gets no socket. The git tool of an agent there runs in the daemon outside the container, so it can use `gitHostOpen` as a phone does. For `git` in the agent's shell, a small helper hands host, path and command to the daemon, which opens the session and passes the bytes through. A repository is allowed for cloud computers separately, off at first, since an agent there can send what it reads anywhere. This comes after the first version.
+
+### 57.10 Alternatives considered
+
+| Option | For | Against | Verdict |
+|---|---|---|---|
+| Access tokens | a token can be held to one repository at some hosts | the owner doesn't want them; each host has its own | rejected ([owner decision 1146](DESIGN.md#od-1146)) |
+| One key for each device | a lost phone is ended by removing one key | the person adds a key at every host for every device | rejected ([owner decision 1147](DESIGN.md#od-1147)) |
+| A signing socket for the agent's own ssh | any git works | the signature names no repository | rejected (57.9) |
+| No list, a push approval alone | fewer questions | a misled agent could read every private repository | rejected |
+| A standing yes for pushes | fewer questions | the next push isn't the one that was read | rejected |
+| Public repositories without a key | nothing to set up | hosts give no SSH without a key, and HTTPS would be a second way in | not in the first version |
+
+### 57.11 Decisions proposed
+
+| Id | Decision |
+|---|---|
+| D-GITH-1 | Outside git hosts are reached by SSH with a key of the person's, and by nothing else ([owner decision 1146](DESIGN.md#od-1146)) |
+| D-GITH-2 | One key, sealed to each of the person's own devices ([owner decision 1147](DESIGN.md#od-1147)) |
+| D-GITH-3 | One function of the core opens a session, for one repository of the person's list and one git program |
+| D-GITH-4 | Approval kinds 33 and 34 are the person's alone |
+| D-GITH-5 | An approved push is sent once, exactly as it was approved, or not at all |
+| D-GITH-6 | What a host says reaches an agent between the marks of untrusted text, and taints the run |
+| D-GITH-7 | The three large hosts' keys ship with the release. Others are confirmed once, and a changed key is never accepted by going on |
+| D-GITH-8 | A removed device's rows don't count. Its key stays in use until the person replaces it |
+| D-GITH-9 | `compute.git` turns outside hosts off for a team, and names their way out |
+| D-GITH-10 | A port no way out carries, as 22, is reached by this device's own connection alone, for one host and port the person said yes to ([owner decision 1157](DESIGN.md#od-1157)) |
+| D-GITH-11 | An outside repository's history leaves a device with its last worktree |
+| D-GITH-12 | A push's card says what a tag, too, makes the host run. A new ref is held against the host's default branch |
+
+### 57.12 Questions
+
+- **Q-GITH-1. Does a session that has read something from outside ask again before it opens a second allowed repository?** *Options:* (a) yes; (b) no, the list is enough. *Recommended:* (a). *Decider:* owner, not asked by itself; taken as recommended under CO-188 (2026-12-23).
+- **Q-GITH-2. Do commits on outside hosts say that an agent made them?** *Options:* (a) no; (b) yes, on a line of the message. *Recommended:* (a). The person approved the push, and it is theirs. *Decider:* owner, not asked by itself; taken as recommended under CO-188 (2026-12-23).
+- **Q-GITH-3. One key for all devices, or one for each?** **Answered by the owner, 2026-12-23: "One key for all devices (Recommended)"** ([owner decision 1147](DESIGN.md#od-1147)).
+- **Q-GITH-4. How does a host that has SSH only on port 22 get reached?** *Options:* (a) not at all, and the page says what to change at the host; (b) by this device's own connection, for a host the person listed and said yes to; (c) by every exit. *Recommended:* (b). The owner asked for "github and others", and many others have nothing but port 22; (c) would make people's exits a way to try passwords on strangers' servers. *Decider:* owner, not asked by itself; taken as recommended under CO-188 (2026-12-24, [owner decision 1157](DESIGN.md#od-1157)).
+
+### 57.13 Risks
+
+| Risk | Answer |
+|---|---|
+| A person says yes without reading | the first line says what is lost, and nothing can say yes for them |
+| Too many questions | the repositories chosen at a session's start aren't asked again, and a yes to a repository lasts |
+| A lost phone | the page keeps saying which key to remove at the host |
+| A host changes its key, as they do | a release carries the new one. Until then git at that host stops, with a sentence that says so |
+| A fault in our check | a deploy key holds at the host |
+
+### 57.14 Order
+
+1. The address, the list, `gitHostOpen`, the key's record, the way out, the push and its approval, and port 22. In the core (2026-12-24).
+2. The repositories a person names at a session's start or a program's schedule. In the core (2026-12-24).
+3. The daemon's methods, `git_hosts.*`, are in. The sdk's controller and the screens, for the name, keys, hosts and repositories, are not.
+4. Cloud computers and ur.io. Not built.
+
 ## 58. Go apps: built and run on every app
 
 ### 58.1 Purpose, scope and requirements
@@ -23583,6 +23749,18 @@ Every D- item, 706 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-MANY-5 | §53 | `ur git` stops its history walks early, keeps a commit-graph, and trusts file times in a checkout (53.5). *(built; CO-188)* |
 | D-MANY-6 | §53 | Each run has its own recorder queue, and a closed run's memory is freed (53.3). *(built; CO-188)* |
 | D-MANY-7 | §53 | One desktop is built and tested for 200 agents at work, and one run may use them all (53.7). *(decided; CO-183)* |
+| D-GITH-1 | §57 | Outside git hosts are reached by SSH with a key of the person's, and by nothing else. *(decided; [owner decision 1146](DESIGN.md#od-1146); in the core)* |
+| D-GITH-2 | §57 | One key, sealed to each of the person's own devices. *(decided; [owner decision 1147](DESIGN.md#od-1147); in the core)* |
+| D-GITH-3 | §57 | One function of the core opens a session, for one repository of the person's list and one git program. *(proposed; in the core)* |
+| D-GITH-4 | §57 | Approval kinds 33 and 34 are the person's alone. *(proposed; in the core)* |
+| D-GITH-5 | §57 | An approved push is sent once, exactly as it was approved, or not at all. *(proposed; in the core)* |
+| D-GITH-6 | §57 | What a host says reaches an agent between the marks of untrusted text, and taints the run. *(proposed; in the core)* |
+| D-GITH-7 | §57 | The three large hosts' keys ship with the release. Others are confirmed once, and a changed key is never accepted by going on. *(proposed; in the core)* |
+| D-GITH-8 | §57 | A removed device's rows don't count. Its key stays in use until the person replaces it. *(proposed; in the core)* |
+| D-GITH-9 | §57 | `compute.git` turns outside hosts off for a team, and names their way out. *(proposed; in the core)* |
+| D-GITH-10 | §57 | A port no way out carries, as 22, is reached by this device's own connection alone, for one host and port the person said yes to ([owner decision 1157](DESIGN.md#od-1157)). *(proposed, taken under CO-188; in the core)* |
+| D-GITH-11 | §57 | An outside repository's history leaves a device with its last worktree. *(proposed; in the core)* |
+| D-GITH-12 | §57 | A push's card says what a tag, too, makes the host run. A new ref is held against the host's default branch. *(proposed; in the core)* |
 | D-WASM-1 | §58 | The toolchain is Go's own compiler and linker, copied by script from the pinned release with the wasm backend alone. *(proposed; not built)* |
 | D-WASM-2 | §58 | Every app builds and runs. *(decided; CO-194; not built)* |
 | D-WASM-3 | §58 | One target, `wasip1`: wazero runs it on desktops and in enclaves, the web engine on phones and ur.io. *(proposed; not built)* |
@@ -23596,7 +23774,7 @@ Every D- item, 706 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 
 ## Appendix B. Question register
 
-Every Q- item, 672 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
+Every Q- item, 676 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 
 | Id | § | Question | Answer | Decider |
 |---|---|---|---|---|
@@ -23710,7 +23888,7 @@ Every Q- item, 672 in all, each answered (CO-14). An answer stands as the design
 | Q-SSH-1 | §12 | Should desktops and other sidecars run the SSH server too? | for attach, yes: by CO-48 the person's own devices that run `ur daemon` answer §7.10's `ur harness rpc` from M14, as enclaves do, and no other exec; a shell, `ur ssh serve` for a person's own machines, is Later, behind the same rule, since CO-5 is about enclaves. | owner, confirmed (CO-44, QD-1364) |
 | Q-SSH-2 | §12 | Should person sessions be recorded? | receipts only (12.7); full recordings Later, to the person's vault, by a Team policy. | owner, confirmed (CO-44, QD-1365) |
 | Q-GIT-1 | §13 | Rebase? | (a) at launch; merge covers the agent's need to integrate, and coding agents' own instructions avoid rewriting history. A linear `rebase` of unpushed commits is the first addition if agents trip over its absence. | peer review, confirmed by the owner (QD-1304) |
-| Q-GIT-2 | §13 | Other remotes (GitHub) from the local Harness? | no: CO-6 gives the local Harness EVS for storage, and a GitHub remote would be network access by another name; enclaves use the system git for GitHub, through their egress. Amended by [owner decision 1146](DESIGN.md#od-1146): yes, with the person's own SSH keys, never an access token (not built, 2026-12-23) | owner, confirmed (CO-44, QD-1305); amended by the owner 2026-12-23 |
+| Q-GIT-2 | §13 | Other remotes (GitHub) from the local Harness? | no: CO-6 gives the local Harness EVS for storage, and a GitHub remote would be network access by another name; enclaves use the system git for GitHub, through their egress. Amended by [owner decision 1146](DESIGN.md#od-1146): yes, with the person's own SSH keys, never an access token (§57; in the core, in no app yet) | owner, confirmed (CO-44, QD-1305); amended by the owner 2026-12-23 |
 | Q-CACL-1 | §16 | Is each remote inference call an outward action? | (b). A call per approval would make agents unusable; budgets, model rules and taint bound the risk, and the record holds every call. | owner, confirmed (CO-44, QD-1263) |
 | Q-CACL-2 | §16 | Default budgets? | $5 a day and $50 a month per agent and per tagged subject, $20 a day and $200 a month per untagged device for calls naming no agent, enforced by the broker and raised by policy or by `compute_budget_raise`. | owner, confirmed (CO-35) |
 | Q-CACL-3 | §16 | What may a new network use? | (a), as CO-18 says. Every model carries its label in the catalog and on every message, and the apps put the TEE-only switch beside the model picker. | owner, confirmed (CO-44, QD-1264) |
@@ -24263,6 +24441,10 @@ Every Q- item, 672 in all, each answered (CO-14). An answer stands as the design
 | Q-MANY-6 | §53 | How long may a call wait at a device limit? | (a), built: half its own timeout. | owner, taken under CO-188 |
 | Q-MANY-7 | §53 | How many agents must one desktop carry? | decided by the owner (CO-183): "200". | owner, decided (CO-183) |
 | Q-MANY-8 | §53 | May one run use all 200? | (a), decided by the owner (CO-183): yes, on a desktop, and a run's shared allowances grow with its agents. | owner, decided (CO-183) |
+| Q-GITH-1 | §57 | Does a session that has read something from outside ask again before it opens a second allowed repository? | (a): yes. | owner, taken under CO-188 |
+| Q-GITH-2 | §57 | Do commits on outside hosts say that an agent made them? | (a): no. The person approved the push, and it is theirs. | owner, taken under CO-188 |
+| Q-GITH-3 | §57 | One key for all devices, or one for each? | One key for all devices. | owner, decided ([owner decision 1147](DESIGN.md#od-1147)) |
+| Q-GITH-4 | §57 | How does a host that has SSH only on port 22 get reached? | (b): by this device's own connection, for a host the person listed and said yes to. | owner, taken under CO-188 ([owner decision 1157](DESIGN.md#od-1157)) |
 | Q-WASM-1 | §58 | As whom does a Go app act? | (a): as itself, with what the person gave it. | owner, decided (CO-197) |
 | Q-WASM-2 | §58 | What are they called, and what are the commands? | (a): "Go apps", with `ur go build` and `ur go run`. | owner, decided (CO-198) |
 | Q-WASM-3 | §58 | May agents build and run Go apps on a person's device? | (a): yes, in the same sandbox, with no permission beyond the run's own. | owner, decided (CO-198) |
@@ -24872,7 +25054,7 @@ For a design-records track to fold, each with the section of this document that 
 | §11.6 sealed provenance, §11.14's doc flags ([owner decision 245](DESIGN.md#od-245), [owner decision 470](DESIGN.md#od-470)) | a push bound to a tainted run carries the tainted bit, and readers read its version as untrusted, tainting their run first | also a `limited_use` bit beside it, for a push bound to a run carrying §25.10's mark, which a reader takes into its run as it takes the tainted bit | §25.10 |
 | §16.6 taint triggers (agents) | outside mail, imports, web tools' output, … | also an inbox message, summary or status text from an untrusted writer, read through MCP's `agent_inbox`, or `agent_list` and `agent_find` with `untrusted: include`; a record entry a tagged sidecar other than the member's own enclave wrote, when a run takes it into its context; every call through an enclave's container socket; a `ur git` clone, fetch or pull that takes a push of untrusted or unreadable provenance, tainting each run its process ancestry binds; for the Harness's own runs, §7.8's list, every enclave-profile tool that touches the agents' container, from its start, and the bundled git's fetches among it | §20.6, §20.7, §11.10, §7.8, §13.6 |
 | §16.6 refused from MCP | the `rcpt/` family, … | also writes and deletes under `inbox/` in `agent` and `agents` repos and the Team inbox, by the evs tools and `git` at every entry point | §20.4 |
-| §16.8 `CanonicalAction` | versions 1-4 | version 5, which approvers, spenders and gates that do not know it refuse: fields 42-49 and `CanonicalActionDetail5` in field 38 for kinds 19-24, its field 5 an import's `ImportFields` on kind 19, field 49 on kind 5; 50-59 for kind 25; 60-69 for kind 26; 70, `AutoFields{basis, rules}`, on kinds 23-27, 71-79 reserved; 80-89 for kind 27; field 90 for the previews of kinds 28, 29, 31 and 32 (QD-1675, QD-1923), 91-119 reserved, fields 3, 5 and 44 for kind 30 | §16.3, §23.9, §25.10, §27.9, §28.8, §36.12, §43.13 |
+| §16.8 `CanonicalAction` | versions 1-4 | version 5, which approvers, spenders and gates that do not know it refuse: fields 42-49 and `CanonicalActionDetail5` in field 38 for kinds 19-24, its field 5 an import's `ImportFields` on kind 19, field 49 on kind 5; 50-59 for kind 25; 60-69 for kind 26; 70, `AutoFields{basis, rules}`, on kinds 23-27, 71-79 reserved; 80-89 for kind 27; field 90 for the previews of kinds 28, 29 and 31 to 34 (QD-1675, QD-1923, CO-191), 91-119 reserved, fields 3, 5 and 44 for kind 30 | §16.3, §23.9, §25.10, §27.9, §28.8, §36.12, §43.13 |
 | §6.11 SignedType | 0x1801-0x1806 in §16 | also `SIGNED_ATTACH_ORIGIN` = 0x1808, an attach link's origin, §6.9 purpose `attach-origin` | §7.10, §12.5 |
 | §6.9 purposes, §6.11 SignedType (disclosures) | 0x1801-0x1806 in §16 | also `SIGNED_DISCLOSURE_ACK` = 0x1809, purpose `disclosure-ack`: an Owner's or Admin's acknowledgment of a disclosure for the network, by an approval-capable device's identity key | §2.8 |
 | §6.9 purposes, §6.11 SignedType (enclave setup) | — | also `SIGNED_ENCLAVE_SETUP` = 0x180A, §6.9 purpose `enclave-setup`: the statement by which an indexer incarnation's sponsor vouches for what its device installed over SSH (CO-41) | §11.7, §11.10 |
@@ -25021,6 +25203,8 @@ For a design-records track to fold, each with the section of this document that 
 | §16.7 "How" | the hook exits within 300 ms | and answers once its taint and path holds are durable, the entry following, but where something needs the entry (Q-MANY-5) | §53.2 (applied when the hook's early answer is in the code, §53.12) |
 | §22.9 the conformance list | no jj | a jj row: the current release and the two before it (CO-180) | §52.3 (applied) |
 | DESIGN-DETAILS.md 8.2.11 the bare repository's upkeep | `git gc --prune=2.weeks.ago` | the store's own upkeep, on the same thresholds | §52.2 (applied) |
+| §2.6 the table of keys, §2.8's list | no key or host of this kind | a person's own SSH key for outside git hosts, and a row for a git host a person listed (CO-191) | §57.4, §57.5 (applied) |
+| §16.8 `device_action` | kinds 28, 29, 31 and 32 | also 33 and 34 (CO-191) | §57.3 (applied) |
 | §4.7 third-party code | modules alone | also the Go toolchain's copy and wazero (CO-193) | §58.3 (applied; its rows in `dependencies.yml` and `NOTICE` come with the code) |
 | §13.7 the TLS front | an app listener's connections go to the app | they may be handed to a Go app (CO-196) | §58.5 (applied) |
 | §16.6 who calls | the person's confirmed act, MCP and the hooks | also a Go app, a caller of its own (CO-197) | §58.6 (applied) |
@@ -25104,6 +25288,8 @@ For a design-records track to fold, each with the section of this document that 
 **Harness2 and the PiG fork (2026-12-11).** For §31.14.1: research_notes/Harness2 and the PiG fork/, ten notes, on Harness2's release, how its recursion works, its results, costs and failures, its mapping onto the Harness, the papers it builds on and the owner's questions, on PiG read again at v0.9.5, sidecar's Harness measured and the fork's options, and on the Harness's own package, sidecar's root package read declaration by declaration at 2aef0615; with its report, design/reports/Harness2 and the PiG fork.md; Harness2's paper, arXiv 2610.14224v1, and its repository, github.com/google-research/harness2 at commit 6868817, read and never run, with its issues and pull requests through GitHub's API on 2026-12-11; PiG, github.com/Pi-in-Go/PiG, read at 69c7e798 (v0.9.5), and upstream Pi's releases; connect's and sidecar's CODESTYLE.md; and six new notes in factury's research/papers: harness2-2610.14224, rethinking-harness-evolution-eval-2607.12227, darwin-godel-machine-2505.22954, stop-2310.02304, llm-self-preference-2404.13076 and agentic-harness-engineering-2604.25850. Meta-Harness, RRSI, Evo-Harness, GEPA, SkillsBench, Freehand and the self-evolving harnesses paper are filed already. Nothing was built or run.
 
 **The third pass (2026-12-22).** For §52: jj's source and docs at its main branch f53c3858, Apache-2.0 (the `Backend` trait, the git backend, the git subprocess, git compatibility, the roadmap and concurrency), https://github.com/jj-vcs/jj; and one web search for agents on jj, which found opinion pieces and guides and no head-to-head measurement. For §53: four reviews of sidecar's own code at d0761af59, and timing programs deleted after they ran. No papers were used. [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md) keeps the measurements, each finding with its place in the code, and the sources.
+
+**Git on outside hosts (2026-12-23).** For §57: the pages of GitHub, GitLab.com and Bitbucket on SSH over port 443, their host keys, GitHub's deploy keys and what a network of forks shares, each linked in [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md)'s entry 6. No host was connected to with a key.
 
 **Go apps (2026-12-24).** For §58: Go 1.27.5's source (`cmd/dist/buildtool.go`) and its 1.27 release notes; wazero v1.12.0's README and source; the WASI post on Go's blog (2023-09-13); Apple's App Review Guidelines, 2.5.2 and 4.7, and Google Play's Device and Network Abuse policy, read 2026-12-24. How the two stores' rules apply to wasm is our reading. No papers were used.
 
@@ -25263,6 +25449,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-183 | 200 agents at work on one desktop, all in one run if the person's work asks for it | §53.7 → §34.8's backstop → §35.15's admission; MANY-14 | supported in part: the counts are built, and no test runs 200 agents at work (§53.12) |
 | CO-187 | a long thread stays quick, its older text read from the session in EVS and not held in memory; e.g. Dana opens a week-old run on her phone, sees its newest end at once, and scrolls back a page at a time | §7.6's delivery → §24.5's copy → §24.6's pages → the app's thread; LONG-1 to LONG-4 | supported |
 | CO-188 | process: the recommended answers stand until the owner says otherwise; e.g. the owner later wants searches shared, and Q-MANY-4 changes alone | each answer marked "taken under CO-188" (§52.8, §53.10; Appendix B), each a setting or a small change to undo; JJ-5, JJ-6, MANY-7 | supported |
+| CO-191 | agents clone, commit and push at GitHub and other hosts with the person's own SSH key, on a phone too; e.g. Dana adds one key on her phone, allows `github.com/acme/app` once, and says yes to a push after reading its two commits | §57.4's key → §57.2's checks → §57.3's card; GITH-1 to GITH-20 | in the core, in no app yet (2026-12-24) |
 | CO-192 | `ur`'s releases come from the sidecar repository on GitHub, signed by the keys that sign the apps' releases; e.g. a release is out, and Dana's `ur update` installs it only because both keys signed it | DESIGN §4.10 → §45.1's note → §45.7; UPD-1 to UPD-3, UPD-7, UPD-8, UPD-13 | supported; no release is published yet |
 | CO-193 | Go's compiler comes with sidecar's tools, and a runtime in pure Go; e.g. Dana runs `ur go build` on a laptop with no Go installed and gets one file | §58.3's toolchain → §58.4's engine; WASM-2, WASM-3, WASM-13 | not built yet (2026-12-24) |
 | CO-194 | Go apps are built and run on every app, and no VPN part carries any of it; e.g. Dana builds on her phone, and the same file runs on her desktop and in ur.io | §58.3 → §58.4 → DESIGN §18.10; WASM-2, WASM-8, WASM-11, WASM-12 | not built yet (2026-12-24) |
@@ -25422,6 +25609,7 @@ Each row is a position the owner took or confirmed before, in DESIGN.md's number
 | No model reads a person's run unless the person chose it: "The person names it (Recommended)" | Q-AMP-4 (CO-59) | the independent reviewer is on by default for every program and every unattended run, `auto` within what the person agreed to, shown with its model in each setup, and the person turns it off; the mentor stays the person's to name | CO-134 (Q-IREV-7, "On for all unattended runs") | §31 Q-AMP-4, §49.9, §49.10; DESIGN-UI.md T14, T18, T49, T51, T69 |
 | D-TEE-8's per-run instance pin in the second pass: "All in second pass" | CO-116 (Q-TEE-16) | the pin is built before the merge and keeps its instance through idle gaps, the 10-idle-minute redraw dropped; the rest of entry 21 stays in the second pass | CO-137 (Q-CACHE-18, "Pin before the merge (Recommended)") | §6.6, §6.6.1, §50.6 |
 | At most 32 agents at work a run, or half its hosts' cores | §34, §35 (CO-67, CO-70; Q-PAR-9's answer) | on a desktop, 200 a run; elsewhere as before | CO-183 (Q-MANY-7, Q-MANY-8) | §34.8, §35.15, §53.7 |
+| The local Harness reaches no other git remote than EVS's | Q-GIT-2 (CO-44, QD-1305) | it reaches GitHub and other hosts by SSH, with the person's own key | CO-191 ([owner decision 1146](DESIGN.md#od-1146)) | §57, §13.11 |
 | On a person's device an agent gets only the tools bundled with sidecar, and starts no process | CO-6 (R-HARN-4, IC-36) | the Go compiler and the sandbox of Go apps are among the bundled tools, and a desktop build starts the compiler as a process; there is still no shell | CO-198 (Q-WASM-3) | §58.6, §42.7 |
 
 ## Appendix I. Residual risks the design accepts
