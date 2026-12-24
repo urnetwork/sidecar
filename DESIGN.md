@@ -15378,7 +15378,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
           they are, the branches as a git bundle, the entries as the record's export writes them: the person's own
-          act, for text leaves the sealed store. A merge of
+          act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
+          with why, and the command says how many there are. A merge of
           other content into the store left that had not ended goes into the new island, and is asked about again
 ```
 
