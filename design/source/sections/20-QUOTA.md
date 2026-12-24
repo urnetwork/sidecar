@@ -310,12 +310,14 @@ cost     one Redis script per relayed contract (one per 1-256 MiB moved); no Pos
 
 **Networks that are already hosted (owner decision 1188).** A free or Pro network whose log and files URnetwork's server already holds stays there, as today, until moving it to the person's own devices is built and the person has run it. The rule that free and Pro networks keep their storage themselves applies to new networks first.
 
-**What that means for the grace (built in the server with its tests, which have not run; not joined yet, 2026-12-24).** The server notes when the person's own app finished bringing a network's log home. Neither the plan nor the server's clock ever sets that. The plan-change grace in the transition row below, which ends in deletion, starts, stands and comes due only for a network that was moved so. Its 90 days, or 30 after a chosen downgrade, count from the later of the fall and that moment.
+**How the server does it (built with its tests, which have not run; not joined yet, 2026-12-24).**
 
-- **Before the move:** no grace starts and no warning goes out. The fall doesn't make the hosted store read-only, and no deletion is due. A grace written earlier is cleared.
+- **The rule reaches new networks only.** The server writes down once that it holds a network's log: before the log's first base, with its first head, or when the rule goes on. Such a network keeps every hosted function and its plan's own storage limit until its person has moved the log home: Pro's limit on Pro, and no limit on Community, as today. Once the rule is on, a new network whose plan keeps its own storage is refused at its first base (409 `local_store`).
+- **Devices are told.** `QuotaLimits` carries `storage_rule`: `stays` for a log the server still holds, `local_store` for a network that keeps its own, and nothing where the plan itself hosts the storage.
+- **No grace before the move.** The server notes when the person's own app finished bringing a network's log home. Neither the plan nor the server's clock ever sets that. The plan-change grace in the transition row below, which ends in deletion, starts, stands and comes due only for a network that was moved so. Its 90 days, or 30 after a chosen downgrade, count from the later of the fall and that moment. Until then no warning goes out and the fall doesn't make the hosted store read-only. A grace written earlier is cleared.
 - **If the person pays again** and the log is handed back to URnetwork's server, the move is forgotten. After a later fall the log stays there until it is moved again.
-- **The server's switch** for this is `NetworkLogLocalSettings.MoveHome`, off by default, so no such grace runs today once this has joined. Networks on compute credits take no grace, as before.
-- **Not built:** that such a network keeps every hosted function and its plan's storage limit until it moves.
+- **Not built:** nothing turns the rule on yet, nothing reports a finished move, and the move itself doesn't exist. So the 90 or 30 days of this grace start for nobody once this has joined.
+- **Open:** a network that had a Team or a compute plan can still lose its hosted storage 30 days after its credits ran out (DESIGN-COMPUTE.md §48.11), though it can't move its log home yet. That path takes no grace and is unchanged.
 
 **Tier changes and the store (owner decision 816, amended by CO-125, CO-129, CO-138 and CO-139).** The migration wizard moves between local islands, the store indexer's network store and hosted storage (§11.12). A Community or Pro network uses local stores. At the change a Pro network moves its existing hosted content locally or takes a compute plan to stay hosted. A compute plan or Team uses a hosted store.
 
