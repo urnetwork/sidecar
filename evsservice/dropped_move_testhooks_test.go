@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 )
 
@@ -164,5 +166,52 @@ func TestMovedDroppedVersionsReadAsDroppedWithoutTheirTable(t *testing.T) {
 		if !errors.Is(err, sidecar.ErrEvsDropped) || content.Len() != 0 {
 			t.Errorf("version %d reads %d bytes: %v", version, content.Len(), err)
 		}
+	}
+}
+
+// A version that came without its content, and whose DROP the store's own table calls void, is answered 503: never as a
+// version, which no reader could check, and never as dropped.
+func TestMovedDroppedVersionsAreNotServedWithoutTheirDrop(t *testing.T) {
+	world := newDropIndexClientWorld(t)
+	preview := world.historyAndPreview()
+	world.dropAndWriteOn(preview)
+	mirror := world.moveMirror()
+	if _, err := mirror.SyncMigrationForTest(world.ctx); err != nil {
+		t.Fatalf("the copy: %v", err)
+	}
+	next := world.nextSite(t)
+	if result, err := next.repo.ReplayMigrationForTest(next.ctx, mirror.Store()); err != nil || !result.Whole() {
+		t.Fatalf("the replay: %+v, %v", result, err)
+	}
+	cluster, err := next.host.Blobs.Cluster("meta-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := next.host.Budget.AdmitP1(next.ctx, "meta-1", connect.Id(next.networkId), sidecar.WriteCost{ImmediateByteCount: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer grant.Close()
+	if _, err := next.engine.drops.Update(grant.Context(), cluster, next.repoId, func(state *DropTableState, now time.Time) (bool, error) {
+		for _, drop := range state.Drops {
+			state.Voids = append(state.Voids, &DropVoidRecord{DropId: drop.DropId, State: DropStateRefusedMismatch})
+		}
+		state.Drops = nil
+		return 0 < len(state.Voids), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next.clock.Advance(DefaultDropSettings().TableCacheTtl)
+	for version := uint64(1); version <= 3; version += 1 {
+		var content bytes.Buffer
+		_, err := next.repo.ReadVersion(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: version}, &content)
+		var refused *sidecar.EvsError
+		if !errors.As(err, &refused) || refused.Status != http.StatusServiceUnavailable || content.Len() != 0 {
+			t.Errorf("version %d reads %d bytes: %v", version, content.Len(), err)
+		}
+	}
+	var kept bytes.Buffer
+	if _, err := next.repo.ReadHead(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt"}, &kept); err != nil || kept.Len() == 0 {
+		t.Errorf("the head reads %d bytes: %v", kept.Len(), err)
 	}
 }
