@@ -19,10 +19,11 @@ import (
 // that withholds untrusted fields.
 const urHarnessListMethod = "harness.list"
 
-// Which setting of the network keeps the member's devices apart, for a terminal.
+// What keeps the member's devices apart, for a terminal.
 var urHarnessDeniedWords = map[string]string{
 	sidecar.RemoteHarnessDeniedByFeature: "this network has not turned on enclaves, which its devices need to reach each other's agents",
 	sidecar.RemoteHarnessDeniedByPolicy:  "this network's access rules keep your devices apart",
+	sidecar.RemoteHarnessDeniedByDevice:  "one of the devices is suspended, removed or not let in yet",
 }
 
 // A blank enclave name selects the entire verified roster. A nonblank

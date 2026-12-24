@@ -125,7 +125,10 @@ config_projection_local_extents.go
 config_projection_values.go
 config_read_only.go
 config_records.go
+config_records_evidence.go
 config_records_in_force.go
+config_records_replay.go
+config_records_saved.go
 config_recovery.go
 config_recovery_veto.go
 config_replay.go
@@ -136,6 +139,7 @@ config_seal.go
 config_settings.go
 config_state.go
 config_state_at.go
+config_unrecorded.go
 config_versioning.go
 config_writer.go
 directory_auth.go
@@ -254,6 +258,7 @@ id.go
 identity_act.go
 identity_act_stale.go
 identity_act_stop.go
+identity_admin_set_sign.go
 identity_admission.go
 identity_admission_signing.go
 identity_alarms.go
@@ -265,6 +270,7 @@ identity_committer.go
 identity_credential.go
 identity_devices.go
 identity_extension.go
+identity_first_device.go
 identity_host_stores_other.go
 identity_keys.go
 identity_pending.go

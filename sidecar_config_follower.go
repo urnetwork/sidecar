@@ -107,6 +107,9 @@ type SidecarConfigFollowerStatus struct {
 	Reason string
 	// The client's verified pin, nil before its first state.
 	Pin *bridge.AuthPin
+	// How far a start's check of the network's log is, nil outside one: until it is through, this device believes nothing
+	// that api told it.
+	Checking *ConfigStartProgress
 }
 
 // Tunables of a network's config follower, each with its default in DefaultSidecarConfigFollowerSettings.
@@ -403,7 +406,7 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 	defer self.stateLock.Unlock()
 	status := SidecarConfigFollowerStatus{State: self.state.Value(), Reason: self.reason}
 	if self.client != nil {
-		status.Pin = self.client.Pin()
+		status.Pin, status.Checking = self.client.Pin(), self.client.StartProgress()
 		if unconfirmed := self.client.UnconfirmedPin(); unconfirmed != nil && status.State == SidecarConfigFollowerCatchingUp {
 			status.Reason = fmt.Sprintf("%s; joining: the log applied rows-only to %d waits for the config repo's key and a full re-read",
 				status.Reason, unconfirmed.GetVersion())

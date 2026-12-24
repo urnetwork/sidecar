@@ -18,6 +18,25 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	return ErrSidecarApprovalAuthority
 }
 
+// The forwarding role lets no person in: it keeps no invite, so an item that came with one is no approval of its.
+func (self *Sidecar) memberJoinRefusal(authority SidecarAuthority, item *sidecarApprovalRecord) error {
+	return ErrSidecarFirstDeviceProof
+}
+
+// See memberJoinRefusal.
+func (self *Sidecar) memberJoinSigning(authority SidecarAuthority, item *sidecarApprovalRecord) SidecarAdmissionSigning {
+	return SidecarAdmissionSigning{}
+}
+
+// See memberJoinRefusal.
+func (self *Sidecar) approvalInvite(authority SidecarAuthority, item *sidecarApprovalRecord) *SidecarApprovalInvite {
+	return nil
+}
+
+// See memberJoinRefusal.
+func sidecarAdmissionEntryApplied(self *Sidecar, authority SidecarAuthority, entry *SidecarAuthorityEntry) {
+}
+
 // A pending mailbox share or owner confirmation cannot be released by the forwarding role.
 func (self *Sidecar) checkBrowserAdmissionDependency(ctx context.Context, dependency *browserAdmissionDependency) error {
 	return ErrSidecarActRefused

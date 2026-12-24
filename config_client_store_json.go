@@ -40,6 +40,9 @@ func writeConfigClientDocument(writer io.Writer, document *configClientDocument)
 		if len(document.LeftOut) != 0 {
 			fields.scalar("left_out", document.LeftOut)
 		}
+		if len(document.Decided) != 0 {
+			fields.scalar("decided", document.Decided)
+		}
 		if document.RefusedBase != nil {
 			fields.scalar("refused_base", document.RefusedBase)
 		}
@@ -151,6 +154,7 @@ func (self *configClientJSONWriter) head(head *configClientHeadRecord) {
 		if head.RecordsKnown {
 			fields.scalar("records_known", true)
 		}
+		fields.optionalBytes("base_chain", head.BaseChain)
 		fields.optionalBytes("bridge_block_record_sha256", head.BridgeBlockRecordSha256)
 	})
 }

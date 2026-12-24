@@ -90,20 +90,7 @@ func (self *ConfigLog) retainBase(state *ConfigState, digest [sha256.Size]byte, 
 		self.kept = append([]*configKeptEntry(nil), self.kept[dropCount:]...)
 		self.keptFrom = point
 	}
-	if state.chainsFrom < point && point <= state.n {
-		state.chains = slices.Clone(state.chains[point-state.chainsFrom:])
-		state.chainsFrom = point
-	}
-
-	basePins := []configBasePin{}
-	retention := self.settings.BasePinRetention.Milliseconds()
-	for _, basePin := range state.basePins {
-		previous := state.previousBase != nil && basePin.n == state.previousBase.n
-		if previous || (0 < retention && state.timeMs-basePin.timeMs <= retention) {
-			basePins = append(basePins, basePin)
-		}
-	}
-	state.basePins = append(basePins, configBasePin{n: state.base.n, chain: state.base.chain, timeMs: state.base.timeMs})
+	self.retainPins(state, point)
 
 	if self.indexedReplay {
 		self.indexedLogRows = rows
@@ -126,4 +113,23 @@ func (self *ConfigLog) retainBase(state *ConfigState, digest [sha256.Size]byte, 
 		baseRows[digest] = rows
 	}
 	self.baseRows = baseRows
+}
+
+// The part of retainBase a state holds alone: its chain digests before point go, and its base's (n, A_n) joins those
+// still within BasePinRetention.
+func (self *ConfigLog) retainPins(state *ConfigState, point uint64) {
+	if state.chainsFrom < point && point <= state.n {
+		state.chains = slices.Clone(state.chains[point-state.chainsFrom:])
+		state.chainsFrom = point
+	}
+
+	basePins := []configBasePin{}
+	retention := self.settings.BasePinRetention.Milliseconds()
+	for _, basePin := range state.basePins {
+		previous := state.previousBase != nil && basePin.n == state.previousBase.n
+		if previous || (0 < retention && state.timeMs-basePin.timeMs <= retention) {
+			basePins = append(basePins, basePin)
+		}
+	}
+	state.basePins = append(basePins, configBasePin{n: state.base.n, chain: state.base.chain, timeMs: state.base.timeMs})
 }

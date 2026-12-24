@@ -443,6 +443,16 @@ func (self *Posture) SetFork(fork bool) (PostureDecision, error) {
 	return self.setForkWithLock(fork)
 }
 
+// The app's sidecar role refused the base at from, which this posture may stand on: a state compiled at or past it, or one
+// whose rows are that base's, is thrown away with its entries, its overlay and its waiting entries. The posture is then
+// pending until the next SetState, whatever SetFork says. The anchor, the sidecar's own ids, the latch of a document
+// seen and the floors stay. A state older than the base stays as it is.
+func (self *Posture) DropState(from uint64) (PostureDecision, error) {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	return self.dropStateWithLock(from)
+}
+
 // The generation of the newest ShareCert kept for a share this host serves (§17.9's admit row).
 // An enforcing posture reports the floors it restored and verified.
 func (self *Posture) ShareCertGeneration(shareId []byte) (uint64, bool) {
