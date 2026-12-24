@@ -994,7 +994,7 @@ func smtpPreambleEndReason(code protocol.SmtpPreambleCode, flags uint32, headerF
 		return "None of the recipient domain's mail servers offers STARTTLS, which every send requires."
 	}
 	if burnerLabel, _, _ := strings.Cut(headerFromDomain, "."); flags&SmtpFlagBurner != 0 && mailBurnerLabelRefused(burnerLabel) {
-		return "URnetwork sends no mail from this burner's address: its name starts with a brand's or a reserved word. " +
+		return "URnetwork sends no mail from this burner's address: its domain, after the @, starts with a brand's or a reserved word. " +
 			"Give the burner a new address, by rotating it in Burner or with ur burner rotate, and send from that one."
 	}
 	return "URnetwork's sending edge refused this send."
