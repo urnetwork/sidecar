@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1274 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1275 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -1303,6 +1303,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1272"></a>1272 | 2026-12-24 | May a desktop app approve this computer’s own lasting requests? | Yes, with a key held on it, and the system asks each time: twice on Windows and Linux, once on a Mac. RS256 keys are accepted from the first release on. Taken by the lead; not joined yet. | §16 |
 | <a id="od-1273"></a>1273 | 2026-12-24 | When does the Bot say “Nothing left behind”? | Only when no folder on this device holds unsaved work. Otherwise it says “Unsaved work”, or that the folders can’t be read. Taken by the lead; not joined yet. | §23 |
 | <a id="od-1274"></a>1274 | 2026-12-24 | Do the forms of Git and sign-ins and of Unsaved work stand as built? | Yes, accepted as built. Nobody has shown them to the owner one by one. Taken by the lead. | §23 |
+| <a id="od-1275"></a>1275 | 2026-12-24 | Does an app that was killed get its own session back in the first release? | Yes, when it is opened again. Taken by the lead; written, not joined yet. | §23 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -33122,7 +33123,8 @@ No released version contains the sidecar core, so repairs to it come with this r
 - a failed scheduled run ([owner decision 1256](#od-1256)), and mail turned on again only by an Owner or an Admin ([owner decision 1257](#od-1257));
 - keys from another log refused until the merge is built (owner decisions [1259](#od-1259), [1263](#od-1263)), and storage charged for the reserve's 30 days alone ([owner decision 1261](#od-1261));
 - the line that asks for an update ([owner decision 1264](#od-1264)), and a private vault whose making was cut off ([owner decision 1267](#od-1267));
-- the computer's own unlock asked for by each desktop app ([owner decision 1269](#od-1269)), an export brought back in every app and with `ur` ([owner decision 1271](#od-1271)), and "Unsaved work" on the Bot's indicator ([owner decision 1273](#od-1273)).
+- the computer's own unlock asked for by each desktop app ([owner decision 1269](#od-1269)), an export brought back in every app and with `ur` ([owner decision 1271](#od-1271)), and "Unsaved work" on the Bot's indicator ([owner decision 1273](#od-1273));
+- a session that an app gets back after it was killed ([owner decision 1275](#od-1275)).
 
 The other decisions of that day belong to the thing that they change: the Android build without the Go compiler ([owner decision 1265](#od-1265)), and the calls to private models, their limit and their form (owner decisions [1266](#od-1266), [1268](#od-1268); DESIGN-COMPUTE.md §4.7, §58.3). The forms of Git and sign-ins and of Unsaved work are accepted as built ([owner decision 1274](#od-1274)).
 

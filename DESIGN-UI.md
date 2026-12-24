@@ -961,7 +961,7 @@ A person's agents can work with repositories at GitHub and other git hosts, with
 
 **Where it differs.** Phones and computers are alike. ur.io shows T78 to read and changes nothing yet. In a team the keys and lists are each member's own, no address is suggested, and an admin can turn outside hosts off.
 
-**Accepted as built on 2026-12-24 (DESIGN.md owner decisions 1221 and 1274).** The builders proposed these forms and the lead took them, under the owner's word that recommended answers are taken. Nobody has shown them to the owner one by one, who can change each. The first form is the one that is drawn.
+**Accepted as built on 2026-12-24 (DESIGN.md owner decisions 1221 and 1274).** The builders proposed these forms and the lead took them, under the owner's word that recommended answers are taken, and told the owner. Nobody has shown them to the owner one by one, who can change each. The first form is the one that is drawn.
 
 | Id | Where | Drawn | Other ways |
 |---|---|---|---|

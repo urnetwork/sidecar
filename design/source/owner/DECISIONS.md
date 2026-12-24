@@ -8170,45 +8170,45 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It is a condition of the first release. Not joined yet (2026-12-24).
 
 1265. **Can the F-Droid build of the Android app build Go apps?**
-    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: Not at first. It runs, shows and edits them, and says that it can’t build them, so that F-Droid’s build still matches ours byte for byte. The APK on our own release page is the same build. The compiler may come later as a checked download.
     - The description and the release notes say so. They also say that Google Play’s version can’t take its place without removing the app, since it is signed with another key.
     - Not joined yet (2026-12-24).
 
 1266. **How much of a day’s limit may one network’s open calls to private models hold?**
-    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and told the owner, who can change it.
     - Answer: At most 5 percent of the day’s limit in dollars, and always at least one call.
     - Not joined yet (2026-12-24).
 
 1267. **Does the first release wait for private vaults whose making was cut off?**
-    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: Yes. Where the first device is lost between making the private vault and making its key, the storage must not stay shut for good.
     - Not joined yet (2026-12-24).
 
 1268. **How do Chutes’ answers reach the device?**
-    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: Streamed, since only then does Chutes tell the token counts that we are billed for. The device refuses broken, doubled and unfinished answers, and runs a tool call only after a complete one. The signed provider list names the form in use.
     - A piece left out in the middle can’t be noticed for certain. So no text claims that nobody can change an answer.
     - Not joined yet (2026-12-24).
 
 1269. **Who asks for the computer’s own unlock where there is no `ur`?**
-    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: The desktop app itself, on Windows, Linux and the Mac (1151). What the unlock can’t approve by the rules is said before the person tries.
     - It is a condition of the first release. Not joined yet (2026-12-24).
 
 1270. **How does ur.io’s page program get smaller still?**
-    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: The packing step (1206) also shortens Go’s line tables, and one shared sort takes the place of many: about 9.6 MB together. Function names are left out, 4 MB more, only if the measured total needs it. No feature goes.
     - Each release keeps the unpacked file, so that errors can be read.
     - Not joined yet (2026-12-24).
 
 1271. **Where can a person bring an export back with the 12 words?**
-    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: In every app and with `ur`, not on ur.io alone. It extends 1158.
     - It is a condition of the first release. Not joined yet (2026-12-24).
 
 1272. **May a desktop app approve this computer’s own lasting requests?**
-    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: Yes: this computer’s lasting requests, shares and templates, with a key held on it, as `ur`’s terminal does. The system asks each time, and an agent’s program must not be able to ask or to answer.
     - On Windows and Linux it asks twice: the unlock with our words and the short code, then the key. On a Mac it asks once, since its prompt can show our words. On Linux without our helper only Deny, another device and the install wizard are offered.
     - Approval keys of the kind RS256 are accepted from the first release on, since many Windows computers can make no other.
@@ -8216,11 +8216,16 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Not joined yet (2026-12-24).
 
 1273. **When does the Bot say “Nothing left behind”?**
-    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: Only when it is true of the folders on this device too. While the device keeps a folder with unsaved work, the indicator says “Unsaved work”. Where the folders can’t be read, it says so.
     - It is a condition of the first release. Not joined yet (2026-12-24).
 
 1274. **Do the forms of Git and sign-ins and of Unsaved work stand as built?**
-    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: Yes, D-UI-115 to D-UI-122 of DESIGN-UI.md are accepted as built. Nobody has shown them to the owner one by one.
     - It confirms 1221.
+
+1275. **Does an app that was killed get its own session back in the first release?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
+    - Answer: Yes. An app that was killed while it held a session goes on with that session when it is opened again (DESIGN-COMPUTE.md §7.10). It joins together with the change that closes an agent whole.
+    - Written, not joined yet (2026-12-24).

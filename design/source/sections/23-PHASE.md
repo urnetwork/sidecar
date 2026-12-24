@@ -375,7 +375,8 @@ No released version contains the sidecar core, so repairs to it come with this r
 - a failed scheduled run (owner decision 1256), and mail turned on again only by an Owner or an Admin (owner decision 1257);
 - keys from another log refused until the merge is built (owner decisions 1259, 1263), and storage charged for the reserve's 30 days alone (owner decision 1261);
 - the line that asks for an update (owner decision 1264), and a private vault whose making was cut off (owner decision 1267);
-- the computer's own unlock asked for by each desktop app (owner decision 1269), an export brought back in every app and with `ur` (owner decision 1271), and "Unsaved work" on the Bot's indicator (owner decision 1273).
+- the computer's own unlock asked for by each desktop app (owner decision 1269), an export brought back in every app and with `ur` (owner decision 1271), and "Unsaved work" on the Bot's indicator (owner decision 1273);
+- a session that an app gets back after it was killed (owner decision 1275).
 
 The other decisions of that day belong to the thing that they change: the Android build without the Go compiler (owner decision 1265), and the calls to private models, their limit and their form (owner decisions 1266, 1268; DESIGN-COMPUTE.md §4.7, §58.3). The forms of Git and sign-ins and of Unsaved work are accepted as built (owner decision 1274).
 
