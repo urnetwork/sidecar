@@ -144,6 +144,8 @@ type urNetworkStatus struct {
 	// Its old devices that a start over kept here and that can still come back, the newest first
 	// (keychain.start_over.take_back).
 	KeptDevices []sidecar.DaemonKeptDevice `json:"kept_devices,omitempty"`
+	// Why none of them can come back now: take_back_stored or take_back_unchecked (Sidecar.DaemonTakeBackState).
+	TakeBackState string `json:"take_back_state,omitempty"`
 	// The network's config follower (daemon_config.go): standing, waiting, or refused and why, and the log position it
 	// verified. Empty where the daemon runs none.
 	Config       string `json:"config,omitempty"`
@@ -370,6 +372,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			// one whose Sidecar has not looked since the keys came back says nothing of them
 			LostPassOpens: status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
 			KeptDevices:   network.Sidecar.DaemonKeptDevices(),
+			TakeBackState: network.Sidecar.DaemonTakeBackState(context.Background()),
 		}
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
