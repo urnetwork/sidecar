@@ -4,9 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -117,6 +120,18 @@ func TestCopyIsTheCommittedOne(t *testing.T) {
 		for _, directory := range []string{"cmd/asm", "cmd/cgo", "cmd/go", "cmd/compile/internal/amd64", "cmd/compile/internal/arm64", "cmd/link/internal/amd64", "cmd/link/internal/arm64"} {
 			if isUnder(filePath, directory) {
 				t.Errorf("the copy has %s", filePath)
+			}
+		}
+	}
+	// main.go imports the two commands, so nothing in their folders may be of package main any more
+	for command, name := range map[string]string{"cmd/compile": "compile", "cmd/link": "link"} {
+		for filePath, content := range copyFiles {
+			if path.Dir(filePath) != command || !strings.HasSuffix(filePath, ".go") {
+				continue
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), filePath, content, parser.PackageClauseOnly)
+			if err != nil || file.Name.Name != name {
+				t.Errorf("%s isn't of package %s: %v", filePath, name, err)
 			}
 		}
 	}

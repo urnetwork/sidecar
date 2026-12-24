@@ -34,6 +34,10 @@ var leftOutCommands = []string{"cmd/asm", "cmd/cgo"}
 var leftOutPrefixes = []string{".", "_", "#"}
 var leftOutSuffixes = []string{"_test.s", "_test.go", ".pgo", "~"}
 
+// The two commands' documentation, which is of package main. The copy makes a package of each command (tool/), and a
+// folder holds one package.
+var leftOutFiles = []string{"cmd/compile/doc.go", "cmd/link/doc.go"}
+
 // One directory of cmd/dist's list, relative to GOROOT/src.
 type bootstrapDirectory struct {
 	path string
@@ -188,7 +192,8 @@ func readCopyFiles(source fs.FS, directories []bootstrapDirectory, backends []st
 				return nil
 			}
 			if slices.ContainsFunc(leftOutPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) ||
-				slices.ContainsFunc(leftOutSuffixes, func(suffix string) bool { return strings.HasSuffix(name, suffix) }) {
+				slices.ContainsFunc(leftOutSuffixes, func(suffix string) bool { return strings.HasSuffix(name, suffix) }) ||
+				slices.Contains(leftOutFiles, filePath) {
 				return nil
 			}
 			content, err := fs.ReadFile(source, filePath)
