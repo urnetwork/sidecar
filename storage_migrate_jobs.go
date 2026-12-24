@@ -361,7 +361,7 @@ func (self *StorageMigrationJobs) run(running *Sidecar, engine *StorageMigration
 			job.active, job.jobError = false, jobError
 		}
 		self.jobLock.Unlock()
-		running.StorageChanged()
+		running.storageJobEnded()
 	}()
 	return self.state(running, taken), nil
 }
