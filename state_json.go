@@ -49,6 +49,9 @@ type SidecarNetworkRecord struct {
 	// Whose sidecar this is: the member its client token names, for while the keychain that seals the token does not
 	// open. A team is one network of several people. Older records omit it, and one whose token names nobody.
 	MemberId Id `json:"member_id,omitzero"`
+	// The place under store/ of the storage this device holds of the network (storePlaceName): the device that started it
+	// there, because the network's first place holds an old device's (owner decision 1245). Zero for the first place.
+	StorePlaceId Id `json:"store_place_id,omitzero"`
 }
 
 // Whether every id of an enrollment is set, and its data reads as one.

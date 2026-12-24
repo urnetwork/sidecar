@@ -45,8 +45,11 @@ var errSessionFolderLeft = errors.New("the folder of a session here couldn't be 
 type sidecarEraseBackend interface {
 	eraseNetworkDirectories(networkId Id, keepStores bool) error
 	eraseNetworkStores(networkId Id) error
+	// the one at placeId's place (storePlaceName), and nil where there is none
+	eraseNetworkStoreAt(networkId Id, placeId Id) error
 	// what the files of its stores take, those that can't be read left out
 	networkStoresByteCount(networkId Id) int64
+	networkStoreByteCountAt(networkId Id, placeId Id) int64
 }
 
 // Erases everything this device keeps of its network, whose account is deleted: BeginNetworkErase, then

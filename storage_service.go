@@ -42,6 +42,8 @@
 //	          that device alone until its log holds nobody else; one whose restore did not finish does not open
 //	second    a second store, while a migration runs, opens at StorageStoreDirectoryName(networkId, genesisSha256),
 //	          beside the current store at StorageStoreDirectoryName(networkId, nil), each with its own lock and state
+//	place     a device that starts a storage beside the one an old device left here opens it at a place of its own
+//	          (PlaceId, storePlaceName), and never the old one
 //	close     Close stops taking streams, lets each request in flight end, a push committing or failing by its head
 //	          CAS, drains and closes the engines, ends the tasks and the memory, and closes the backend, every write of
 //	          which was synced as it landed
@@ -166,6 +168,8 @@ type StorageServiceArgs struct {
 	// nil for the network's current store; for a second store while a migration runs, the SHA-256 of that store's
 	// Genesis, which names its directory.
 	GenesisSha256 []byte
+	// Where the current store is (storePlaceName), zero for the network's first place. Not with GenesisSha256.
+	PlaceId Id
 	// The disk: nil is this system's under StateDirectory/store/ (SidecarConnectSettings.StorageFs).
 	Fs StorageFs
 	// <state>, read only when Fs is nil.
@@ -306,6 +310,9 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 	if len(args.GenesisSha256) != 0 && len(args.GenesisSha256) != 32 {
 		return nil, errors.New("storage service: a second store's genesis digest is a SHA-256")
 	}
+	if len(args.GenesisSha256) != 0 && args.PlaceId != (Id{}) {
+		return nil, errors.New("storage service: a second store has its genesis digest's place alone")
+	}
 	settings := args.Settings
 	if settings == nil {
 		settings = DefaultSidecarStorageSettings()
@@ -337,9 +344,12 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 	}
 	clock := clockOrReal(args.Clock)
 	directory := StorageStoreDirectoryName(args.NetworkId, args.GenesisSha256)
+	if args.PlaceId != (Id{}) {
+		directory = storePlaceName(args.NetworkId, args.PlaceId)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	volume, _ := storageFs.(storageIndexerVolume)
-	if volume != nil && (len(args.GenesisSha256) != 0 || args.AppHost || !volume.indexerHolds(args.NetworkId)) {
+	if volume != nil && (len(args.GenesisSha256) != 0 || args.PlaceId != (Id{}) || args.AppHost || !volume.indexerHolds(args.NetworkId)) {
 		cancel()
 		return nil, ErrStorageStoreUnreachable
 	}

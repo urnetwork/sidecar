@@ -43,6 +43,19 @@ type StorageFsStores interface {
 }
 
 func init() {
+	sidecarStoreAtElsewhere = func(sidecar *Sidecar) func(networkId Id, placeId Id) error {
+		storage := sidecar.storageComponent()
+		if storage == nil {
+			return nil
+		}
+		stores, ok := storage.fs.(StorageFsStores)
+		if _, confined := storage.fs.(storageIndexerVolume); !ok || confined {
+			return nil
+		}
+		return func(networkId Id, placeId Id) error {
+			return stores.RemoveStorageRoot(storePlaceName(networkId, placeId))
+		}
+	}
 	sidecarStoresElsewhere = func(sidecar *Sidecar) func(networkId Id) error {
 		storage := sidecar.storageComponent()
 		if storage == nil {

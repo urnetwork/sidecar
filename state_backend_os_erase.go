@@ -50,6 +50,14 @@ func (self *osStoreBackend) removeNetworkDirectories(networkId Id, treeNames []s
 	return nil
 }
 
+// Removes the one store of networkId at placeId's place, and no other.
+func (self *osStoreBackend) eraseNetworkStoreAt(networkId Id, placeId Id) error {
+	if networkId == (Id{}) {
+		return ErrSidecarStoreName
+	}
+	return self.removeUnderTreeWithSync(storeTreeName, nil, storePlaceName(networkId, placeId), syncLogoutDirectory)
+}
+
 // The sizes of networkId's stores' files, by their names alone. A link counts as itself and isn't followed.
 func (self *osStoreBackend) networkStoresByteCount(networkId Id) int64 {
 	name := networkId.String()
@@ -59,18 +67,28 @@ func (self *osStoreBackend) networkStoresByteCount(networkId Id) int64 {
 	}
 	byteCount := int64(0)
 	for _, entry := range entries {
-		if entry.Name() != name && !strings.HasPrefix(entry.Name(), name+"-") {
-			continue
+		if entry.Name() == name || strings.HasPrefix(entry.Name(), name+"-") {
+			byteCount += self.storeByteCount(entry.Name())
 		}
-		filepath.WalkDir(filepath.Join(self.directory, storeTreeName, entry.Name()), func(_ string, file fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if info, err := file.Info(); err == nil && !file.IsDir() {
-				byteCount += info.Size()
-			}
-			return nil
-		})
 	}
+	return byteCount
+}
+
+// See networkStoresByteCount.
+func (self *osStoreBackend) networkStoreByteCountAt(networkId Id, placeId Id) int64 {
+	return self.storeByteCount(storePlaceName(networkId, placeId))
+}
+
+func (self *osStoreBackend) storeByteCount(name string) int64 {
+	byteCount := int64(0)
+	filepath.WalkDir(filepath.Join(self.directory, storeTreeName, name), func(_ string, file fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if info, err := file.Info(); err == nil && !file.IsDir() {
+			byteCount += info.Size()
+		}
+		return nil
+	})
 	return byteCount
 }

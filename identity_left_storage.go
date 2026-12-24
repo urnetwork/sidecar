@@ -22,6 +22,9 @@ import (
 // No storage is kept here for the network named, or this device is in that network again.
 var ErrSidecarNoKeptStorage = errors.New("no storage that a sign-out left is kept on this device for that network; nothing was deleted")
 
+// The storage named is on a file system that only the host's Sidecar reaches. Nothing was removed.
+var ErrSidecarStorageElsewhere = errors.New("this storage is kept outside the instance's directory, so only a running Sidecar of its host can remove it")
+
 // Storage a sign-out left on this device because it couldn't be read.
 type SidecarKeptStorage struct {
 	NetworkId Id `json:"network_id"`
@@ -34,6 +37,30 @@ type SidecarKeptStorage struct {
 // Removes the stores that sidecar's host keeps outside the instance's directory for networkId, once none is open, and nil
 // from a host that keeps them under it.
 var sidecarStoresElsewhere func(sidecar *Sidecar) func(networkId Id) error
+
+// As sidecarStoresElsewhere, for the one store at a place (storePlaceName).
+var sidecarStoreAtElsewhere func(sidecar *Sidecar) func(networkId Id, placeId Id) error
+
+// Removes the store that this device keeps of networkId at placeId's place, durably, and nil where nothing is left. Only for
+// one that no component has open. On a host that keeps its stores outside the instance's directory the instance alone can't:
+// ErrSidecarStorageElsewhere from it, and the Sidecar's own answers there.
+func (self *Sidecar) removeStoreAt(networkId Id, placeId Id) error {
+	if sidecarStoreAtElsewhere != nil {
+		if remove := sidecarStoreAtElsewhere(self); remove != nil {
+			return remove(networkId, placeId)
+		}
+	}
+	return self.instance.removeStoreAt(networkId, placeId)
+}
+
+// See Sidecar.removeStoreAt. Takes no lock of the instance's.
+func (self *SidecarInstance) removeStoreAt(networkId Id, placeId Id) error {
+	backend, ok := self.backend.(sidecarEraseBackend)
+	if !ok {
+		return ErrSidecarStorageElsewhere
+	}
+	return backend.eraseNetworkStoreAt(networkId, placeId)
+}
 
 func (self *Sidecar) storesElsewhere() func(networkId Id) error {
 	if sidecarStoresElsewhere == nil {
