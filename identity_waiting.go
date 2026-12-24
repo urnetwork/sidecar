@@ -11,6 +11,8 @@ package sidecar
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -160,6 +162,18 @@ func (self *Sidecar) logStanding() SidecarWaiting {
 		return SidecarWaiting{State: SidecarWaitWaiting, Admission: &SidecarStartOverAdmission{By: SidecarAdmitterUnknown}}
 	}
 	return SidecarWaiting{State: SidecarWaitWaiting, Admission: newDeviceAdmissionAt(state, memberId, identity.SidecarId)}
+}
+
+// Whether this device is set up and can't tell yet where it stands: it read nothing of its network's log since it started,
+// and its keychain holds no key of the network's, which only a device that was let in is given. One that was let in stands
+// as it did, whatever a restart without a network still has of the log. A keychain that doesn't read says nothing.
+func (self *Sidecar) StandingUnread() bool {
+	networkId := self.enrolledNetworkId()
+	if networkId == nil || self.instance == nil || self.logStanding().State != SidecarWaitUnknown {
+		return false
+	}
+	names, err := self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace).List("")
+	return err == nil && !slices.ContainsFunc(names, func(name string) bool { return strings.Contains(name, "/gen/") })
 }
 
 // Whether the network's log names a device, let in or removed. known is false until this device verified a state itself, so

@@ -162,3 +162,46 @@ func TestAReadOfTheLogWithoutAFollowerFails(t *testing.T) {
 		t.Fatal("a log nobody read was read")
 	}
 }
+
+// A device that was never let in can't tell where it stands until it read the log. One that was let in holds a key of the
+// network's, and stands as it did when a restart without a network has nothing of the log.
+func TestADeviceThatWasNeverLetInStandsUnread(t *testing.T) {
+	net := newTestConfigNet(t)
+	added := net.device("a new phone", net.ownerMemberId)
+	api := &SidecarApi{}
+	api.SetByJwt(testMemberClientJwt(net.networkId, net.ownerMemberId, nil))
+	client := &ConfigClient{}
+	instance := openTestInstance(t, NewSidecarMemoryBackend(), newFakeKeyStore(), cheapKeychainSettings(), newTestClock())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, instance, net.networkId)
+	device := &Sidecar{
+		identity:   &SidecarIdentity{SidecarId: added.sidecarId, NetworkId: net.networkId},
+		lifecycle:  sidecarLifecycle{state: SidecarStateOffline, generation: 1},
+		sidecarApi: api,
+		instance:   instance,
+	}
+	device.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: client})
+	check := func(what string, unread bool) {
+		t.Helper()
+		if got := device.StandingUnread(); got != unread {
+			t.Fatalf("%s: unread %v", what, got)
+		}
+	}
+	check("before it is set up", false)
+	device.networkId = &net.networkId
+	check("nothing was read", true)
+	client.unconfirmedTip.Store(net.log.State())
+	check("it read that it waits", false)
+	client.unconfirmedTip.Store(nil)
+	secrets := device.instance.secrets(net.networkId, gkmUpkeepSecretsNamespace)
+	if err := secrets.Put(gkmRepoRecordName(NewId(), "form"), []byte("not a key")); err != nil {
+		t.Fatal(err)
+	}
+	check("nothing was read again", true)
+	if err := secrets.Put(gkmGenerationRecordName(NewId(), 1), []byte("a key")); err != nil {
+		t.Fatal(err)
+	}
+	check("it was let in before", false)
+}
