@@ -9,7 +9,8 @@
 //	          way to it; of two devices' that both name the same entry, the newest stands, a tie to the higher id
 //	parts     the pieces of a session's part are replaced together or not at all: until a replacement of each was read, the
 //	          part reads as before and none of its pieces' keys is owed an ERASE, so a device that went away between two
-//	          of them leaves the part whole for the next. A piece whose own key is gone reads its replacement anyway
+//	          of them leaves the part whole for the next. A piece whose own key is gone reads its replacement anyway,
+//	          where no device replaced the whole part
 //	gone      once its replacements' own keys are gone, by a person's erasure or by expiry, the entry reads erased
 //	who       the owner's own devices and their agents' enclave, which alone open kind 63 (opensRedactions). Any other
 //	          reader sees the entry erased. A private payload generation and a vault merge keep to the erasure too
@@ -90,7 +91,7 @@ type recordRedactedRow struct {
 	body     []byte
 	bodyBlob BlobSource
 	// For a piece of a session's part: the part it is of now, its place in it, and, once its log's reader took it, all that
-	// were written with it; and whether it stands for its entry, which stays so once it did.
+	// were written with it; and whether one of each piece was read, which stays so once it was.
 	partKey   *recordRedactedPartKey
 	partIndex int
 	part      *recordRedactedPart
@@ -258,15 +259,24 @@ func (self *RecordReader) applyRedactedEntry(log *recordReadLog, entry *RecordRe
 	}
 }
 
-// Whether row stands for its entry: at once, but for a piece of a session's part, which waits for the others written with
-// it unless what it replaces is gone.
-func (self *recordReadLog) redactedWholeWithLock(row *recordRedactedRow) bool {
-	if row.part == nil || row.whole {
-		return true
+// Whether row may stand for its entry: at once, but for a piece of a session's part, which waits for the others written
+// with it.
+func (self *recordRedactedRow) complete() bool {
+	self.whole = self.whole || self.part == nil || self.part.whole(self.partKey.count)
+	return self.whole
+}
+
+// Which of rows, root's replacements, may stand for it: those complete. Where none is, a piece whose own original is gone
+// stands without the others, since nothing else is left of it; beside a complete one it never does, or a device that
+// stopped between two pieces would take one of them back from the device that wrote them all.
+func (self *recordReadLog) redactedStandsWithLock(root *RecordReadEntry, rows []*recordRedactedRow) func(row *recordRedactedRow) bool {
+	if slices.ContainsFunc(rows, func(row *recordRedactedRow) bool { return row.standing() && row.complete() && row.of(root) }) {
+		return func(row *recordRedactedRow) bool { return row.standing() && row.complete() }
 	}
-	original := self.entryIds[row.originalId]
-	row.whole = row.part.whole(row.partKey.count) || original != nil && self.keyGoneWithLock(original)
-	return row.whole
+	return func(row *recordRedactedRow) bool {
+		original := self.entryIds[row.originalId]
+		return row.standing() && original != nil && self.keyGoneWithLock(original)
+	}
 }
 
 // Which of two replacements of one entry is the newer, by its writer's time and then its id: of two pieces of a session's
@@ -317,15 +327,16 @@ func (self *recordReadLog) noteEntryIdWithLock(entry *RecordReadEntry) {
 // The replacement that stands for root now, nil for none.
 func (self *recordReadLog) redactedTipWithLock(root *RecordReadEntry) *recordRedactedRow {
 	rows := self.redactedRows[root.EntryId]
+	stands := self.redactedStandsWithLock(root, rows)
 	replaced := map[Id]bool{}
 	for _, row := range rows {
-		if row.standing() && self.redactedWholeWithLock(row) {
+		if stands(row) {
 			replaced[row.originalId] = true
 		}
 	}
 	var tip *recordRedactedRow
 	for _, row := range rows {
-		if !row.standing() || replaced[row.entry.EntryId] || !row.of(root) || !self.redactedWholeWithLock(row) {
+		if replaced[row.entry.EntryId] || !row.of(root) || !stands(row) {
 			continue
 		}
 		if tip == nil || recordRedactedCompare(tip, row) < 0 {
@@ -459,11 +470,11 @@ func (self *RecordReader) redactionsOwed(logId Id) []*recordRedactedOwed {
 			if !row.standing() || !row.of(root) {
 				continue
 			}
-			if original := log.entryIds[row.originalId]; original != nil && log.redactedWholeWithLock(row) && !log.keyGoneWithLock(original) {
+			if original := log.entryIds[row.originalId]; original != nil && row.complete() && !log.keyGoneWithLock(original) {
 				owe(row.erasureId, row, row.originalId, false)
 			}
 			if tip != nil && row != tip && !slices.ContainsFunc(rows, func(other *recordRedactedRow) bool {
-				return other.standing() && other.originalId == row.entry.EntryId && log.redactedWholeWithLock(other)
+				return other.standing() && other.originalId == row.entry.EntryId && other.complete()
 			}) {
 				// two devices replaced one entry, or one left a part's replacements unfinished: the one not shown goes, under an
 				// erasure of its own
