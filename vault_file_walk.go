@@ -11,8 +11,9 @@
 //	bound    maxCount versions a read. The walk is then not at its end, which is no answer about the file, and the next
 //	         read goes on from there
 //
-// What a read walked is kept in memory, by file, while the file's newest version stays the same: a read of a file nobody
-// changed asks evs for that version alone.
+// What a read walked is kept in memory, by file: a read of a file nobody changed asks evs for its newest version alone,
+// and a read over newer versions walks those and goes on with the kept walk where that one began, so a writer that
+// doesn't count and goes on writing holds no read back.
 //
 // Safe for concurrent use.
 
@@ -65,6 +66,10 @@ type vaultFileWalk struct {
 	// nothing below what was walked counts, and the judge's since where that is why, 0 where the path's start was reached
 	isEnd bool
 	since uint64
+	// the walk kept from an older newest version, which this one hasn't reached yet, nil for none and once it is answered
+	under *vaultFileWalk
+	// the kept walk didn't go for this read's judge, so this one replaces it, however short
+	isAgain bool
 }
 
 // The walks of a store's files.
@@ -95,12 +100,15 @@ func (self *vaultFileWalks) read(ctx context.Context, vault MemberHarnessConfigV
 	if history == nil || len(history.Versions) == 0 || history.Versions[0] == nil {
 		return nil, ErrEvsPathAbsent
 	}
-	walk := self.held(key, history.Versions[0], judge)
-	if walk == nil {
-		walk = &vaultFileWalk{newest: history.Versions[0], rest: history.Versions, last: history}
-	}
+	walk := &vaultFileWalk{newest: history.Versions[0], rest: history.Versions, last: history, under: self.held(key)}
+	walk.takeOver(judge)
 	walk.head = history.HeadVersion
-	defer func() { self.keep(key, walk) }()
+	defer func() {
+		if !walk.isUnfinished() {
+			walk.under = nil
+		}
+		self.keep(key, walk)
+	}()
 	for walkedCount := 0; walk.taken == nil && !walk.isEnd; {
 		if len(walk.rest) == 0 {
 			if !walk.last.More() {
@@ -121,6 +129,7 @@ func (self *vaultFileWalks) read(ctx context.Context, vault MemberHarnessConfigV
 				return walk, nil
 			}
 			walk.last, walk.rest = below, below.Versions
+			walk.takeOver(judge)
 			continue
 		}
 		version := walk.rest[0]
@@ -131,9 +140,40 @@ func (self *vaultFileWalks) read(ctx context.Context, vault MemberHarnessConfigV
 			break
 		}
 		walk.passOver(version)
-		walk.endBelow(version, judge)
+		if walk.endBelow(version, judge); !walk.isEnd {
+			walk.takeOver(judge)
+		}
 	}
 	return walk, nil
+}
+
+// Goes on with the walk kept below this one, where the next version to judge is the one that walk began at: what it
+// passed over, and where it stands, are this walk's then. One that doesn't go for judge any more is let go, and its
+// versions are walked again: a writer it passed over counts now, or its end isn't one.
+func (self *vaultFileWalk) takeOver(judge *vaultFileJudge) {
+	under := self.under
+	if under == nil || len(self.rest) == 0 || self.rest[0].Version != under.newest.Version || self.rest[0].PushId != under.newest.PushId {
+		return
+	}
+	self.under = nil
+	isLost := under.taken == nil && !under.isEnd && len(under.rest) == 0 && !under.last.More()
+	// a device admitted before the walk's end counts now, a suspended one for one, and may have written below it
+	isLost = isLost || under.isEnd && judge.since < under.since
+	if isLost || slices.ContainsFunc(under.writers, func(writer *EvsHistoryVersion) bool { return judge.counts(writer.SignerSidecarId) }) {
+		self.isAgain = true
+		return
+	}
+	self.passedOver = slices.Concat(self.passedOver, under.passedOver)
+	for _, writer := range under.writers {
+		self.addWriter(writer)
+	}
+	self.rest, self.last, self.taken, self.isEnd, self.since, self.under = under.rest, under.last, under.taken, under.isEnd, under.since, under.under
+	if taken := self.taken; taken != nil && !judge.counts(taken.SignerSidecarId) {
+		// its writer was removed since: the walk goes on below it
+		self.taken = nil
+		self.passOver(taken)
+		self.endBelow(taken, judge)
+	}
 }
 
 // Ends the walk below version where no device that counts was admitted when it was signed.
@@ -146,7 +186,14 @@ func (self *vaultFileWalk) endBelow(version *EvsHistoryVersion, judge *vaultFile
 // Takes note of a version that doesn't count.
 func (self *vaultFileWalk) passOver(version *EvsHistoryVersion) {
 	self.passedOver = append(self.passedOver, version.Version)
-	if !version.Ignored && !slices.ContainsFunc(self.writers, func(writer *EvsHistoryVersion) bool { return writer.SignerSidecarId == version.SignerSidecarId }) {
+	if !version.Ignored {
+		self.addWriter(version)
+	}
+}
+
+// Notes a version as its writer's newest where none of that writer's is noted.
+func (self *vaultFileWalk) addWriter(version *EvsHistoryVersion) {
+	if !slices.ContainsFunc(self.writers, func(writer *EvsHistoryVersion) bool { return writer.SignerSidecarId == version.SignerSidecarId }) {
 		self.writers = append(self.writers, version)
 	}
 }
@@ -156,32 +203,11 @@ func (self *vaultFileWalk) isUnfinished() bool {
 	return self.taken == nil && !self.isEnd
 }
 
-// A copy of the walk held of key's file, nil where there is none that goes for newest under judge: another version is
-// the newest, or a writer passed over counts now.
-func (self *vaultFileWalks) held(key vaultFileKey, newest *EvsHistoryVersion, judge *vaultFileJudge) *vaultFileWalk {
+// The walk kept of key's file, nil for none.
+func (self *vaultFileWalks) held(key vaultFileKey) *vaultFileWalk {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	held := self.walks[key]
-	if held == nil {
-		return nil
-	}
-	isLost := held.taken == nil && !held.isEnd && len(held.rest) == 0 && !held.last.More()
-	// a device admitted before the walk's end counts now, a suspended one for one, and may have written below it
-	isLost = isLost || held.isEnd && judge.since < held.since
-	if isLost || held.newest.Version != newest.Version || held.newest.PushId != newest.PushId ||
-		slices.ContainsFunc(held.writers, func(writer *EvsHistoryVersion) bool { return judge.counts(writer.SignerSidecarId) }) {
-		delete(self.walks, key)
-		return nil
-	}
-	walk := *held
-	walk.passedOver, walk.writers = slices.Clip(walk.passedOver), slices.Clip(walk.writers)
-	if taken := walk.taken; taken != nil && !judge.counts(taken.SignerSidecarId) {
-		// its writer was removed since: the walk goes on below it
-		walk.passOver(taken)
-		walk.taken = nil
-		walk.endBelow(taken, judge)
-	}
-	return &walk
+	return self.walks[key]
 }
 
 // Keeps walk of key's file, unless another read of the same version came further.
@@ -189,7 +215,7 @@ func (self *vaultFileWalks) keep(key vaultFileKey, walk *vaultFileWalk) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	held := self.walks[key]
-	if held != nil && held.newest.PushId == walk.newest.PushId && len(walk.passedOver) < len(held.passedOver) {
+	if held != nil && !walk.isAgain && held.newest.PushId == walk.newest.PushId && len(walk.passedOver) < len(held.passedOver) {
 		return
 	}
 	if held == nil && vaultFileWalkMaxCount <= len(self.walks) {

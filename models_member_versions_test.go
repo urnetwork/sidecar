@@ -7,10 +7,12 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -268,14 +270,15 @@ func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
 	check("after a restart", true, safetyApprovalModeAuto, true)
 }
 
-// Notes go on at once over versions nobody read, and the ones the person had before are still there to read.
-func TestHarnessMemoryGoesOnOverUnreadVersions(t *testing.T) {
-	oldNote := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "human", Kind: harnessMemoryPreference, Text: "short answers"}
-	old, err := json.Marshal(map[string]any{"version": 1, "memory": &HarnessMemory{Entries: []HarnessMemoryEntry{oldNote}}})
+// The memory of a laptop under looseCount versions of a phone that was removed, and the laptop's store of it.
+func newTestMemoryUnderVersions(t *testing.T, looseCount int) (*testMemberConfigWorld, *harnessMemoryStore, HarnessMemoryEntry) {
+	t.Helper()
+	old := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "human", Kind: harnessMemoryPreference, Text: "short answers"}
+	data, err := json.Marshal(map[string]any{"version": 1, "memory": &HarnessMemory{Entries: []HarnessMemoryEntry{old}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	world := newTestRemovedPhoneWorld(t, string(old), `{"version":1}`, 700)
+	world := newTestRemovedPhoneWorld(t, string(data), `{"version":1}`, looseCount)
 	place, _, err := world.store.place()
 	if err != nil || place == nil {
 		t.Fatal(err)
@@ -285,44 +288,220 @@ func TestHarnessMemoryGoesOnOverUnreadVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
+	return world, &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
 		project: func(text []byte) ([]byte, int, error) { return text, 0, nil },
+		current: func(ctx context.Context, storage *harnessMemoryStore) (*MemberHarnessConfigRead, error) {
+			return storage.store.readFileAt(ctx, storage.place, harnessMemoryPath)
+		},
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
 			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
 		},
+	}, old
+}
+
+// The store's memory below a version, or as it is now for 0.
+func readTestMemory(t *testing.T, store *harnessMemoryStore, below uint64) *HarnessMemory {
+	t.Helper()
+	read, err := store.store.readFileBelow(t.Context(), store.place, harnessMemoryPath, below)
+	if err != nil {
+		t.Fatal(err)
 	}
-	note := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "human", Kind: harnessMemoryPreference, Text: "use the sample file"}
-	if err := store.append(t.Context(), place.vaultId, []HarnessMemoryEntry{note}, DefaultHarnessSettings()); err != nil {
-		t.Fatalf("a note over versions nobody read: %v", err)
+	memory, err := store.read(read)
+	if err != nil {
+		t.Fatal(err)
 	}
-	readBelow := func(below uint64) *HarnessMemory {
-		t.Helper()
-		read, err := world.store.readFileBelow(t.Context(), place, harnessMemoryPath, below)
-		if err != nil {
-			t.Fatal(err)
-		}
-		memory, err := store.read(read)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return memory
+	return memory
+}
+
+func newTestMemoryNote(text string) HarnessMemoryEntry {
+	return HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "human", Kind: harnessMemoryPreference, Text: text}
+}
+
+func testMemoryIds(memory *HarnessMemory) []Id {
+	ids := []Id{}
+	for _, entry := range memory.Entries {
+		ids = append(ids, entry.Id)
 	}
-	memory := readBelow(0)
-	if len(memory.Entries) != 1 || memory.Entries[0].Id != note.Id || memory.OlderBelow == 0 {
-		t.Fatalf("the notes after the write: %+v", memory)
+	return ids
+}
+
+// The person's own edit goes on at once over versions nobody read, and the notes they had before are still there to
+// read.
+func TestHarnessMemoryEditGoesOnOverUnreadVersions(t *testing.T) {
+	world, store, old := newTestMemoryUnderVersions(t, 700)
+	disabled := true
+	if _, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: world.vaultId, Disable: &disabled}, DefaultHarnessSettings()); err != nil {
+		t.Fatalf("an edit over versions nobody read: %v", err)
 	}
-	// 700 versions, 256 of them read before the write: the rest take two more reads
-	older := readBelow(memory.OlderBelow)
+	memory := readTestMemory(t, store, 0)
+	if !memory.Disabled || len(memory.Entries) != 0 || memory.OlderBelow == 0 {
+		t.Fatalf("the notes after the edit: %+v", memory)
+	}
+	// 700 versions, 256 of them read before the edit: the rest take two more reads
+	older := readTestMemory(t, store, memory.OlderBelow)
 	if len(older.Entries) != 0 || older.OlderBelow == 0 {
 		t.Fatalf("the first read below: %+v", older)
 	}
-	older = readBelow(memory.OlderBelow)
-	if len(older.Entries) != 1 || older.Entries[0].Id != oldNote.Id || older.OlderBelow != 0 {
+	older = readTestMemory(t, store, memory.OlderBelow)
+	if ids := testMemoryIds(older); !slices.Equal(ids, []Id{old.Id}) || older.OlderBelow != 0 {
 		t.Fatalf("the notes from before: %+v", older)
 	}
-	// and reading them changed nothing of the notes in use
-	if memory = readBelow(0); len(memory.Entries) != 1 || memory.Entries[0].Id != note.Id {
+	// and reading them changed nothing of the memory in use
+	if memory = readTestMemory(t, store, 0); !memory.Disabled || len(memory.Entries) != 0 {
 		t.Fatalf("the notes after reading the older ones: %+v", memory)
+	}
+}
+
+// A run's own note never starts the memory again over versions that weren't read: each try reads on, nothing is
+// written, and the one that finds the person's memory writes into it. So too where a writer that doesn't count, an
+// enclave, writes a version between every two tries.
+func TestHarnessMemoryNoteWaitsForUnreadVersions(t *testing.T) {
+	for _, enclaveWrites := range []bool{false, true} {
+		world, store, old := newTestMemoryUnderVersions(t, 600)
+		settings := DefaultHarnessSettings()
+		// one read a try
+		settings.MemoryReadTime = 0
+		note := newTestMemoryNote("use the sample file")
+		tryCount := 0
+		for {
+			tryCount += 1
+			err := store.append(t.Context(), world.vaultId, []HarnessMemoryEntry{note}, settings)
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, errHarnessMemoryNotRead) || world.vault.writeCount != 0 {
+				t.Fatalf("enclave %t, try %d: %v, %d writes", enclaveWrites, tryCount, err, world.vault.writeCount)
+			}
+			if 3 <= tryCount {
+				t.Fatalf("enclave %t: the memory is not found in %d tries", enclaveWrites, tryCount)
+			}
+			if enclaveWrites {
+				world.vault.put(world.enclave, []byte(`{"version":1}`))
+			}
+		}
+		if tryCount != 3 || world.vault.writeCount != 1 {
+			t.Errorf("enclave %t: %d tries, %d writes", enclaveWrites, tryCount, world.vault.writeCount)
+		}
+		memory := readTestMemory(t, store, 0)
+		if ids := testMemoryIds(memory); !slices.Equal(ids, []Id{note.Id, old.Id}) || memory.OlderBelow != 0 {
+			t.Errorf("enclave %t: the memory after the note: %+v", enclaveWrites, memory)
+		}
+	}
+}
+
+// Within its time a note's write reads on by itself, and it gives up where evs says nothing more.
+func TestHarnessMemoryNoteReadsOnWithinItsTime(t *testing.T) {
+	world, store, old := newTestMemoryUnderVersions(t, 3000)
+	settings := DefaultHarnessSettings()
+	note := newTestMemoryNote("use the sample file")
+	if err := store.append(t.Context(), world.vaultId, []HarnessMemoryEntry{note}, settings); err != nil {
+		t.Fatal(err)
+	}
+	if ids := testMemoryIds(readTestMemory(t, store, 0)); !slices.Equal(ids, []Id{note.Id, old.Id}) || world.vault.writeCount != 1 {
+		t.Errorf("the memory after the note: %v, %d writes", ids, world.vault.writeCount)
+	}
+
+	world, store, _ = newTestMemoryUnderVersions(t, 600)
+	readCount := 0
+	current := store.current
+	store.current = func(ctx context.Context, storage *harnessMemoryStore) (*MemberHarnessConfigRead, error) {
+		readCount += 1
+		world.vault.isBelowUnknown = true
+		return current(ctx, storage)
+	}
+	if err := store.append(t.Context(), world.vaultId, []HarnessMemoryEntry{note}, settings); !errors.Is(err, errHarnessMemoryNotRead) {
+		t.Fatalf("a note while evs says nothing more: %v", err)
+	}
+	if readCount != 2 || world.vault.writeCount != 0 {
+		t.Errorf("%d reads, %d writes", readCount, world.vault.writeCount)
+	}
+}
+
+// A run keeps what it couldn't store and stores it with its next prompt's notes, once.
+func TestHarnessRunStoresItsWaitingNotesLater(t *testing.T) {
+	world, store, old := newTestMemoryUnderVersions(t, 600)
+	settings := DefaultHarnessSettings()
+	settings.MemoryReadTime = 0
+	agent := &harnessAgent{harness: &Harness{settings: settings}, memory: harnessMemoryPrompt{vault: world.vaultId}}
+	first, second := newTestMemoryNote("use the sample file"), newTestMemoryNote("metric units")
+	agent.storeMemory(t.Context(), store, []HarnessMemoryEntry{first})
+	agent.memory = harnessMemoryPrompt{vault: world.vaultId}
+	agent.storeMemory(t.Context(), store, []HarnessMemoryEntry{second})
+	if world.vault.writeCount != 0 || len(agent.memory.saved) != 0 || len(agent.memoryWaiting.notes) != 2 {
+		t.Fatalf("%d writes, %d stored, %d waiting", world.vault.writeCount, len(agent.memory.saved), len(agent.memoryWaiting.notes))
+	}
+	// a prompt with nothing of its own to remember
+	agent.memory = harnessMemoryPrompt{vault: world.vaultId}
+	agent.storeMemory(t.Context(), store, nil)
+	if ids := testMemoryIds(readTestMemory(t, store, 0)); !slices.Equal(ids, []Id{second.Id, first.Id, old.Id}) {
+		t.Errorf("the memory after the third prompt: %v", ids)
+	}
+	if len(agent.memory.saved) != 2 || len(agent.memoryWaiting.notes) != 0 {
+		t.Errorf("%d stored, %d waiting", len(agent.memory.saved), len(agent.memoryWaiting.notes))
+	}
+	agent.storeMemory(t.Context(), store, nil)
+	if world.vault.writeCount != 1 {
+		t.Errorf("%d writes", world.vault.writeCount)
+	}
+}
+
+// A walk goes on with the one kept below newer versions, and not where one of the writers that one passed over counts
+// again; what a save leaves behind holds no older walks.
+func TestMemberFileWalkGoesOnBelowNewerVersions(t *testing.T) {
+	world := newTestRemovedPhoneWorld(t, `{"version":1,"models":{"tee_only":true}}`, `{"version":1}`, 3000)
+	bound := world.settings.ConfigReadVersionMaxCount
+	// more new versions than one read walks, once, and one between every two reads after that
+	if _, err := world.store.Read(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range bound + 10 {
+		world.vault.put(world.enclave, []byte(`{"version":1}`))
+	}
+	readCount := 1
+	for {
+		readCount += 1
+		before := world.vault.roundCount
+		read, err := world.store.Read(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rounds := world.vault.roundCount - before; bound+3 < rounds {
+			t.Fatalf("read %d took %d rounds", readCount, rounds)
+		}
+		if read.Source == MemberHarnessConfigSourceFile {
+			if read.Version != 1 || len(read.PassedOver) != int(world.vault.newest())-1 || !slices.IsSortedFunc(read.PassedOver, func(a, b uint64) int { return cmp.Compare(b, a) }) {
+				t.Fatalf("read version %d past %d of %d", read.Version, len(read.PassedOver), world.vault.newest())
+			}
+			break
+		}
+		if want := (3000+bound+10)/bound + 2; want < readCount {
+			t.Fatalf("not found in %d reads", readCount)
+		}
+		world.vault.put(world.enclave, []byte(`{"version":1}`))
+	}
+
+	// the phone counts again: the kept walk passed its versions over, so it isn't gone on with
+	world.vault.put(world.enclave, []byte(`{"version":1}`))
+	world.authority.consented[world.phone] = true
+	for range 2 {
+		// more versions of the enclave stand on the phone's than one read walks
+		if _, err := world.store.Read(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if read, err := world.store.Read(t.Context()); err != nil || read.Version != 3001 {
+		t.Fatalf("with the phone back: %+v, %v", read, err)
+	}
+	for range 5 {
+		world.vault.put(world.laptop, []byte(`{"version":1}`))
+		if _, err := world.store.Read(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, walk := range world.store.walks.walks {
+		if walk.under != nil {
+			t.Error("an answered walk holds an older one")
+		}
 	}
 }
 

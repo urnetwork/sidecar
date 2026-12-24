@@ -45,6 +45,9 @@ type HarnessSettings struct {
 	MemoryRecallCount int
 	// Retained entries in the member's vault. Non-positive disables recording.
 	MemoryRecordCount int
+	// How long a run reads on through versions of the memory that weren't read yet before its own notes wait for the end
+	// of the next prompt. Non-positive lets them wait at once.
+	MemoryReadTime time.Duration
 	// Bytes per preference and reminder. Non-positive admits none.
 	MemoryPreferenceByteCount int
 	// Bytes for all standing preferences. Non-positive omits them.
@@ -404,6 +407,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		RepositoryGuidanceByteCount: 8192,
 		MemoryRecallCount:           3,
 		MemoryRecordCount:           128,
+		MemoryReadTime:              5 * time.Second,
 		MemoryPreferenceByteCount:   600,
 		MemoryPreferencesByteCount:  2048,
 		MemoryEvidenceByteCount:     1024,

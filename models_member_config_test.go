@@ -46,6 +46,8 @@ type testMemberConfigVault struct {
 	beforeWrite func()
 	writeCount  int
 	historyErr  error
+	// History says nothing below the version asked from
+	isBelowUnknown bool
 }
 
 // The newest version's number, 0 for none.
@@ -76,6 +78,9 @@ func (self *testMemberConfigVault) History(ctx context.Context, args *EvsReadArg
 	}
 	if len(self.versions) == 0 {
 		return nil, ErrEvsPathAbsent
+	}
+	if self.isBelowUnknown && args.After != nil {
+		return &EvsHistory{Path: args.Path, HeadVersion: self.newest(), BelowUnknown: true}, nil
 	}
 	versions := []*EvsHistoryVersion{}
 	for _, version := range self.versions {
