@@ -289,6 +289,9 @@ type MailClientStatus struct {
 	Receiver MailClientReceiverStatus
 	// This device's sender.
 	Sender MailClientSenderStatus
+	// The network's standing (GET /abuse/status), which says whether it may mail the internet and from when. Nil where
+	// it could not be read, on a paired device, and while mail is off.
+	Standing *AbuseStatus
 	// Whether a mail indexer stands for the network, and whether that could be told at all.
 	MailIndexer      bool
 	MailIndexerKnown bool
@@ -1312,6 +1315,11 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 		}
 	}
 	status.Enabled, status.DisabledHere = self.networkHasMail(), self.DisabledHere()
+	if status.Enabled && binding != nil && binding.Standing != nil {
+		if standing, err := binding.Standing(ctx); err == nil {
+			status.Standing = standing
+		}
+	}
 	// the prompt stands while no mail indexer is known to stand; where that cannot be told it is left out, never
 	// shown over an indexer that may stand
 	if status.Enabled && status.MailIndexerKnown && !status.MailIndexer {

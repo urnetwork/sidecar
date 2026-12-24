@@ -1,0 +1,370 @@
+// Writing mail in a terminal (§15.10, §14.5), as a desktop app that uses this daemon writes it:
+//
+//	ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
+//	             [--file=<path>] [--network=<net>]
+//	ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]
+//
+// The text is --file's, else what stdin holds: typed at a terminal, or piped in. ur then asks on /dev/tty, naming who
+// gets it, and sends nothing without a yes. Mail to an address outside the network waits for a person on another device
+// to approve it. ur waits with it and it goes out once it is approved (mail_on_approval_daemon.go), so nothing has to be
+// written twice; Ctrl-C takes it back.
+//
+// An answer starts as the apps start one: to the message's Reply-To, else to its sender, from the address it arrived at,
+// with its text quoted below. Mail to a category can't be answered, since an answer from any other address would tell its
+// sender who the person is.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/mail"
+	"os"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
+)
+
+const (
+	// The most of a text that ur reads, past what the network's own limit takes, so a stuck input can't fill memory.
+	urMailTextMaxByteCount = 32 * 1024 * 1024
+	// The most characters of a message that its answer quotes, as the apps quote.
+	urMailQuoteMaxCharCount = 20_000
+	// How long one wait for an approval takes, under the call's own timeout.
+	urMailApprovalWait = 25 * time.Second
+	// How long taking a message back may take, once the person ended the wait.
+	urMailWithdrawTimeout = 5 * time.Second
+)
+
+var (
+	errUrMailNoRecipient = errors.New("name who gets it with --to, --cc or --bcc")
+	errUrMailNoText      = errors.New("the message has no text: nothing was sent")
+	errUrMailTextLong    = errors.New("the text is too long to send")
+	errUrMailCategory    = errors.New("mail to a category can't be answered: from any other address, an answer would tell its sender who you are")
+	errUrMailNoReplyFrom = errors.New("this message didn't arrive at an address you can answer from: write one with ur mail send")
+	errUrMailNoSender    = errors.New("this message names no address to answer")
+	// Something in an address would not show, so the question could not name who gets the message.
+	errUrMailAddressHidden = errors.New("an address holds characters a terminal can't show, so nothing was sent to it")
+)
+
+func runUrMailSend(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	draft := &sidecar.DaemonMailDraftParams{
+		Network: urOptionString(options, "--network"),
+		From:    urOptionString(options, "--from"),
+		To:      urOptionStrings(options, "--to"),
+		Cc:      urOptionStrings(options, "--cc"),
+		Bcc:     urOptionStrings(options, "--bcc"),
+		Subject: urOptionString(options, "--subject"),
+	}
+	if len(draft.To)+len(draft.Cc)+len(draft.Bcc) == 0 {
+		return errUrMailNoRecipient
+	}
+	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), "")
+}
+
+func runUrMailReply(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
+	message, err := readUrMail(ctx, cli, network, urMailMessageId(options))
+	if err != nil {
+		return err
+	}
+	draft, err := urMailReplyOf(message)
+	if err != nil {
+		return err
+	}
+	draft.Network = network
+	if from := urOptionString(options, "--from"); from != "" {
+		draft.From = from
+	}
+	if subject := urOptionString(options, "--subject"); subject != "" {
+		draft.Subject = subject
+	}
+	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), urMailQuoteOf(message))
+}
+
+// The values of a message's header field.
+func urMailHeader(message *sidecar.MailInboxRead, name string) []string {
+	values := []string{}
+	for _, header := range message.Headers {
+		if strings.EqualFold(header.Name, name) {
+			values = append(values, header.Value)
+		}
+	}
+	return values
+}
+
+// Whom an answer to message goes to, from where, and its subject.
+func urMailReplyOf(message *sidecar.MailInboxRead) (*sidecar.DaemonMailDraftParams, error) {
+	if message.BurnerLabel != "" || message.CategoryLabel != "" {
+		return nil, errUrMailCategory
+	}
+	if message.ReplyFrom == "" {
+		return nil, errUrMailNoReplyFrom
+	}
+	fields := [][]string{urMailHeader(message, "Reply-To"), urMailHeader(message, "From"), {message.From}}
+	if slices.Contains(message.Labels, sidecar.MailLabelSent) {
+		// an answer to what the person sent goes to whom they sent it
+		fields = [][]string{urMailHeader(message, "To")}
+	}
+	to := []string{}
+	for _, values := range fields {
+		for _, value := range values {
+			addresses, err := mail.ParseAddressList(value)
+			if err != nil {
+				continue
+			}
+			for _, address := range addresses {
+				if !slices.Contains(to, address.Address) {
+					to = append(to, address.Address)
+				}
+			}
+		}
+		if len(to) != 0 {
+			break
+		}
+	}
+	if len(to) == 0 {
+		return nil, errUrMailNoSender
+	}
+	subject := strings.TrimSpace(sidecar.HarnessSanitizeLine(message.Subject))
+	if len(subject) < 3 || !strings.EqualFold(subject[:3], "Re:") {
+		subject = strings.TrimSpace("Re: " + subject)
+	}
+	return &sidecar.DaemonMailDraftParams{From: message.ReplyFrom, To: to, Subject: subject}, nil
+}
+
+// message as its answer quotes it, below what the person writes.
+func urMailQuoteOf(message *sidecar.MailInboxRead) string {
+	text := strings.TrimSpace(urMailText(message.Text))
+	if urMailQuoteMaxCharCount < utf8.RuneCountInString(text) {
+		text = strings.TrimSpace(string([]rune(text)[:urMailQuoteMaxCharCount])) + "\n…"
+	}
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, ">"):
+			lines[i] = ">" + line
+		case strings.TrimSpace(line) == "":
+			lines[i] = ">"
+		default:
+			lines[i] = "> " + line
+		}
+	}
+	return sidecar.HarnessSanitizeLine("On "+urMailTime(message.TimeMillis)+", "+message.From+" wrote:") + "\n" + strings.Join(lines, "\n")
+}
+
+// The text the person writes: path's, "-" naming stdin, else stdin's.
+func readUrMailText(cli *urCli, path string) (string, error) {
+	reader := cli.stdin
+	if path != "" && path != "-" {
+		file, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		defer file.Close()
+		reader = file
+	} else if path == "" && cli.stdinIsTerminal() {
+		fmt.Fprintf(cli.stderr, "Write the message. End it with Ctrl-D on a line of its own, or with Ctrl-Z and Enter on Windows.\n")
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, urMailTextMaxByteCount+1))
+	if err != nil {
+		return "", err
+	}
+	if urMailTextMaxByteCount < len(data) {
+		return "", errUrMailTextLong
+	}
+	if !utf8.Valid(data) {
+		return "", errors.New("the text is not UTF-8")
+	}
+	return string(data), nil
+}
+
+// The address to write from where the person names none: the only one they have.
+func urMailOwnAddress(ctx context.Context, cli *urCli, network string) (string, error) {
+	people := &urMailPeopleReply{}
+	if err := cli.callDaemon(ctx, urMethodMailPeople, &urMailAppParams{Network: network}, false, people); err != nil {
+		return "", err
+	}
+	addresses := []string{}
+	for _, person := range people.People {
+		if person.Me {
+			addresses = append(addresses, person.Addresses...)
+		}
+	}
+	switch len(addresses) {
+	case 0:
+		return "", errors.New("you have no address to write from yet: make one with ur mail address add")
+	case 1:
+		return addresses[0], nil
+	}
+	return "", errors.New("say which address to write from with --from: " + sidecar.HarnessSanitizeLine(strings.Join(addresses, ", ")))
+}
+
+// Takes the text, asks the person and sends draft, with quote below what they wrote.
+func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraftParams, path string, quote string) error {
+	for _, address := range slices.Concat([]string{draft.From}, draft.To, draft.Cc, draft.Bcc) {
+		if sidecar.HarnessSanitizeLine(address) != address {
+			return errUrMailAddressHidden
+		}
+	}
+	if draft.From == "" {
+		from, err := urMailOwnAddress(ctx, cli, draft.Network)
+		if err != nil {
+			return err
+		}
+		draft.From = from
+	}
+	scope, err := urOwnScope(ctx, cli, draft.Network)
+	if err != nil {
+		return err
+	}
+	text, err := readUrMailText(cli, path)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(text) == "" {
+		return errUrMailNoText
+	}
+	if quote != "" {
+		text = strings.TrimRight(text, "\n") + "\n\n" + quote + "\n"
+	}
+	draft.Text = text
+	question := fmt.Sprintf("send this to %s from %s", strings.Join(draft.To, ", "), draft.From)
+	if len(draft.To) == 0 {
+		question = "send this from " + draft.From
+	}
+	if 0 < len(draft.Cc) {
+		question += ", with a copy to " + strings.Join(draft.Cc, ", ")
+	}
+	if 0 < len(draft.Bcc) {
+		question += ", with a hidden copy to " + strings.Join(draft.Bcc, ", ")
+	}
+	confirmed, err := confirmOnTty(cli, question+"?")
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf("nothing sent\n")
+		return nil
+	}
+	return sendUrMail(ctx, cli, scope, draft)
+}
+
+// Sends draft and, where it needs an approval, waits for that on the one session the daemon holds it for.
+func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScope, draft *sidecar.DaemonMailDraftParams) error {
+	client, err := cli.connectDaemon(ctx, cli.hello(sidecar.DaemonModeControl), nil)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	call := func(ctx context.Context, method string, params any, confirmed bool, reply any) error {
+		callCtx, cancel := context.WithTimeout(ctx, cli.settings.CallTimeout)
+		defer cancel()
+		return client.Call(callCtx, method, params, confirmed, reply)
+	}
+	reply := &sidecar.DaemonMailOnApprovalReply{}
+	err = call(ctx, sidecar.DaemonMethodMailOnApprovalSend, &sidecar.DaemonMailOnApprovalSendParams{
+		DaemonMailOnApprovalParams: sidecar.DaemonMailOnApprovalParams{MemberReviewScope: *scope, WhenApproved: true},
+		From:                       draft.From, To: draft.To, Cc: draft.Cc, Bcc: draft.Bcc, Subject: draft.Subject, Text: draft.Text,
+	}, true, reply)
+	if err != nil {
+		return urMailSendError(err)
+	}
+	if !reply.Done && reply.Action != nil && reply.ApprovalId != nil {
+		cli.printf("waiting for approval: run ur approve %s on another approval-capable device, and it goes out. Ctrl-C takes it back.\n", reply.ApprovalId)
+	}
+	for !reply.Done {
+		if reply.Action == nil {
+			return errors.New("the daemon answered no send to wait for: look in Sent before you send it again")
+		}
+		action := &sidecar.DaemonMailOnApprovalActionParams{Network: scope.Network, Action: *reply.Action, WaitMs: urMailApprovalWait.Milliseconds()}
+		next := &sidecar.DaemonMailOnApprovalReply{}
+		if err := call(ctx, sidecar.DaemonMethodMailOnApprovalWait, action, false, next); err != nil {
+			if ctx.Err() == nil {
+				return urMailSendError(err)
+			}
+			withdrawCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), urMailWithdrawTimeout)
+			defer cancel()
+			action.WaitMs = 0
+			withdrawn := &sidecar.DaemonMailOnApprovalWithdrawReply{}
+			if err := call(withdrawCtx, sidecar.DaemonMethodMailOnApprovalWithdraw, action, false, withdrawn); err == nil && withdrawn.Withdrawn {
+				cli.printf("taken back: nothing was sent\n")
+				return nil
+			}
+			return errors.New("it could not be taken back for certain: look in Sent before you send it again")
+		}
+		reply = next
+	}
+	err = printUrMailSent(cli, reply)
+	refused := func(recipient *sidecar.DaemonMailOnApprovalRecipient) bool {
+		return recipient.Outcome == string(sidecar.MailSendInternetRefused)
+	}
+	if reply.Send != nil && slices.ContainsFunc(reply.Send.Recipients, refused) {
+		status := &urMailStatusReply{}
+		if call(ctx, urMethodMailStatus, &urNetworkParams{Network: draft.Network}, false, status) == nil {
+			if words := urMailInternetWords(status.Internet); words != "" {
+				fmt.Fprintf(cli.stderr, "%s\n", words)
+			}
+		}
+	}
+	return err
+}
+
+// A failed send's error. What the daemon itself refused was not sent; a call that broke off tells nothing.
+func urMailSendError(err error) error {
+	var refusal *sidecar.DaemonRpcError
+	if errors.As(err, &refusal) {
+		return err
+	}
+	return fmt.Errorf("whether it was sent is not known, so look in Sent before you send it again: %w", err)
+}
+
+// A message to the internet that no computer has sent yet: it may wait long, so nobody should take it as sent.
+const urMailQueuedWords = "not sent yet: it goes out once one of your computers can send mail to the internet"
+
+// What became of a message for one recipient, in words (sidecar.MailSendOutcome).
+var urMailOutcomeWords = map[string]string{
+	string(sidecar.MailSendDelivered):       "delivered",
+	string(sidecar.MailSendQueued):          urMailQueuedWords,
+	string(sidecar.MailSendUnknown):         "not sent: nobody has this address",
+	string(sidecar.MailSendNoDepositRight):  "not sent: this device may not deliver to it",
+	string(sidecar.MailSendInternetRefused): "not sent: this network can't send mail to the internet yet",
+	string(sidecar.MailSendInternetWaits):   "not sent: this device can't send mail to the internet",
+	string(sidecar.MailSendFailed):          "not sent: try again",
+}
+
+// Prints how a send ended, a line for each recipient, and fails where one of them got nothing.
+func printUrMailSent(cli *urCli, reply *sidecar.DaemonMailOnApprovalReply) error {
+	if reply.Send == nil {
+		if reply.ApprovalId != nil {
+			cli.printf("approval pending: run ur approve %s on another approval-capable device, then send it again. ur keeps no copy of the text.\n", reply.ApprovalId)
+			return &urExitError{code: urExitFailed, err: errors.New("the message waits for approval")}
+		}
+		return errors.New("the daemon answered no send: look in Sent before you send it again")
+	}
+	failed := 0
+	for _, recipient := range reply.Send.Recipients {
+		words := urMailOutcomeWords[recipient.Outcome]
+		if words == "" {
+			words = recipient.Outcome
+		}
+		if recipient.Outcome != string(sidecar.MailSendDelivered) && recipient.Outcome != string(sidecar.MailSendQueued) {
+			failed += 1
+		}
+		cli.printf("%s\n", sidecar.HarnessSanitizeLine(recipient.Address+": "+words))
+	}
+	if len(reply.Send.Recipients) == 0 {
+		cli.printf("sent\n")
+	}
+	if 0 < failed {
+		return &urExitError{code: urExitFailed, err: fmt.Errorf("%d of %d recipients got nothing", failed, len(reply.Send.Recipients))}
+	}
+	return nil
+}
