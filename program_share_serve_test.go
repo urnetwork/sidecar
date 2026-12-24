@@ -9,12 +9,14 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -37,6 +39,9 @@ type testProgramShareSource struct {
 	sharesErr error
 	// how many times the shares were read
 	reads int
+	// where set, the file's bytes come in this many pieces, each told to sent before it goes
+	pieces int
+	sent   func(index int)
 }
 
 // See programShareSource.
@@ -58,7 +63,19 @@ func (self *testProgramShareSource) Frozen(ctx context.Context, share *protocol.
 	if !ok {
 		return nil, ErrProgramShareFrozenUnavailable
 	}
-	return newProgramShareFrozenOf(content), nil
+	frozen := newProgramShareFrozenOf(content)
+	if self.pieces != 0 {
+		frozen.pieces = nil
+		sent := self.sent
+		for index := range self.pieces {
+			piece := content[index*len(content)/self.pieces : (index+1)*len(content)/self.pieces]
+			frozen.pieces = append(frozen.pieces, func() ([]byte, error) {
+				sent(index)
+				return piece, nil
+			})
+		}
+	}
+	return frozen, nil
 }
 
 // See programShareSource.
@@ -68,7 +85,8 @@ func (self *testProgramShareSource) Mode() (protocol.ProgramsShareMode, error) {
 	return self.mode, self.modeErr
 }
 
-// Holds archive under its digest and adds an active share of it on host, created at createdMillis; its id.
+// Holds archive under its digest and adds an active share of it on host for the network's members, created at
+// createdMillis; its id.
 func (self *testProgramShareSource) add(host string, archive []byte, description string, history bool, createdMillis int64) string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -78,7 +96,7 @@ func (self *testProgramShareSource) add(host string, archive []byte, description
 	}
 	self.frozen[digest] = archive
 	shareId := NewId().Bytes()
-	self.shares = append(self.shares, &ProgramCommunityShare{EntryId: NewId(), Body: &protocol.ProgramShareBody{
+	self.shares = append(self.shares, &ProgramCommunityShare{EntryId: NewId(), Audience: ProgramShareAudienceTeam, Body: &protocol.ProgramShareBody{
 		ShareId: shareId, ProgramId: NewId().Bytes(), Host: host, Piece: ProgramSharePieceWhole, History: history,
 		AgentxSha256: digest[:], AgentxSize: uint64(len(archive)), BlobEntryIds: [][]byte{NewId().Bytes()},
 		Description: description, CreatedMillis: createdMillis,
@@ -93,6 +111,25 @@ func (self *testProgramShareSource) revoke(id string) {
 	self.shares = slices.DeleteFunc(self.shares, func(share *ProgramCommunityShare) bool {
 		return programShareIdText(share.Body.GetShareId()) == id
 	})
+}
+
+// Gives the share whose id is id audience, as its line in the vault reads after a new share or a narrowing.
+func (self *testProgramShareSource) setAudience(id string, audience uint32) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for index, share := range self.shares {
+		if programShareIdText(share.Body.GetShareId()) == id {
+			// never the one a request holds
+			self.shares[index] = &ProgramCommunityShare{EntryId: share.EntryId, Body: share.Body, Audience: audience}
+		}
+	}
+}
+
+// Has the file come in pieces, each told to sent before it goes.
+func (self *testProgramShareSource) setPieces(pieces int, sent func(index int)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.pieces, self.sent = pieces, sent
 }
 
 // Sets programs.share.
@@ -367,7 +404,8 @@ func TestProgramShareServeDirectPath(t *testing.T) {
 	}
 	requireProgramShareHeaders(t, "/<id>", response)
 	for _, want := range []string{"Example", "Reviews the example&#39;s files.", "<dd>2</dd>", "2026-12-16", "example-network",
-		`href="/` + id + `/graph"`, "Sign in with URnetwork", `href="/` + id + `/share.css"`} {
+		`href="/` + id + `/graph"`, "Sign in with URnetwork", `href="/` + id + `/share.css"`,
+		"Members only. The account must belong to <bdi>example-network</bdi>.", testProgramShareSees} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/<id> lacks %q", want)
 		}
@@ -396,7 +434,7 @@ func TestProgramShareServeDirectPath(t *testing.T) {
 	requireProgramShareHeaders(t, "/<id>/graph", response)
 	for _, want := range []string{`id="program-share-graph-data"`, `"name":"entry"`, `"name":"helper"`, `"kind":"launches"`, `"seen":2`,
 		"Declared steps", "Review synthetic records", "Read the files", `href="/` + id + `/program.agentx"`,
-		`href="/` + id + `/program.agentx?download=1"`, `src="/` + id + `/share.js"`} {
+		`href="/` + id + `/program.agentx?download=1"`, `src="/` + id + `/share.js"`, testProgramShareSees} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/<id>/graph lacks %q", want)
 		}
@@ -548,8 +586,7 @@ func TestProgramShareServeListenerWithdrawnWhenNoneActive(t *testing.T) {
 }
 
 // programs.share (§29.12): under team the graph and file take members, a members session passing and an account's not;
-// under anyone too, since kind 60 names no audience of its own yet and a share reads as one that asked the team;
-// under off, or a policy not read, every request answers 404 at once and the next pass withdraws the host.
+// under anyone too for a share that asked the members alone; under off, or a policy not read, every request answers 404 at once and the next pass withdraws the host.
 func TestProgramShareServeTeamModeTakesMembers(t *testing.T) {
 	for _, mode := range []protocol.ProgramsShareMode{protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM, protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE} {
 		world := newTestProgramShareWorld(t)
@@ -596,6 +633,351 @@ func TestProgramShareServeTeamModeTakesMembers(t *testing.T) {
 	world.server.pass(t.Context())
 	if len(world.server.Hosts()) != 0 {
 		t.Error("serving under a policy not read")
+	}
+}
+
+// Two shares of one member's host, one for any URnetwork account and one for the members: each share's own paths ask the
+// issuer for its audience, an account of another network reads the first and never the second, and a member reads both
+// with one session. programs.share narrows both at once, and gives the first back when it allows any account again.
+func TestProgramShareServeEachShareHasItsAudience(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	archive := testProgramShareServeArchive(t, "")
+	wide := world.source.add(world.host, archive, "", false, 1)
+	members := world.source.add(world.host, archive, "", false, 2)
+	world.source.setAudience(wide, ProgramShareAudienceAnyone)
+	world.server.pass(t.Context())
+	publish, _ := world.publisher.of(world.host)
+	if grant := publish.front.policy.PublishGrant("tls/443/"+world.host, world.host, world.fixture.clock.Now()); grant == nil ||
+		grant.Audience != protocol.AclAudience_ACL_AUDIENCE_MEMBERS {
+		t.Fatalf("the host's own grant: %+v", grant)
+	}
+	client := world.client(world.host)
+	status := func(path string, session string, navigation bool) (int, string) {
+		response, _ := tlsFrontTestDo(t, client, world.request(world.host, path, session, navigation))
+		location, err := url.Parse(response.Header.Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, location.Query().Get(tlsEdgeLoginAudienceParameter)
+	}
+	memberSession, accountSession := world.memberSession(world.host), world.accountSession(world.host)
+	requireStatuses := func(label string, wideAudience string, accountStatus int) {
+		t.Helper()
+		for _, path := range []string{"/graph", "/program.agentx"} {
+			for _, id := range []string{wide, members} {
+				want := tlsEdgeLoginAudienceMembers
+				if id == wide {
+					want = wideAudience
+				}
+				if code, asked := status("/"+id+path, "", true); code != http.StatusFound || asked != want {
+					t.Errorf("%s: %s with no session: %d asking %q, want %q", label, path, code, asked, want)
+				}
+				if code, _ := status("/"+id+path, memberSession, true); code != http.StatusOK {
+					t.Errorf("%s: %s for a member: %d", label, path, code)
+				}
+			}
+			if code, _ := status("/"+wide+path, accountSession, false); code != accountStatus {
+				t.Errorf("%s: %s of the wide share for an account: %d, want %d", label, path, code, accountStatus)
+			}
+			if code, _ := status("/"+members+path, accountSession, false); code != http.StatusUnauthorized {
+				t.Errorf("%s: %s of the members' share for an account: %d", label, path, code)
+			}
+			// an account reads the members' share only by signing in as one of them
+			if code, asked := status("/"+members+path, accountSession, true); code != http.StatusFound || asked != tlsEdgeLoginAudienceMembers {
+				t.Errorf("%s: %s of the members' share, opened by an account: %d asking %q", label, path, code, asked)
+			}
+		}
+	}
+	requireStatuses("under anyone", tlsEdgeLoginAudienceAccounts, http.StatusOK)
+
+	// an Owner turns the setting to team: refused at the next request, and after the pass the page asks for members
+	world.source.setMode(protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM)
+	if code, _ := status("/"+wide+"/graph", accountSession, true); code != http.StatusNotFound {
+		t.Errorf("an account at the first request under team: %d", code)
+	}
+	if code, _ := status("/"+wide+"/graph", memberSession, true); code != http.StatusOK {
+		t.Errorf("a member at the first request under team: %d", code)
+	}
+	world.server.pass(t.Context())
+	requireStatuses("under team", tlsEdgeLoginAudienceMembers, http.StatusUnauthorized)
+
+	// and back: links shared with any URnetwork account work again
+	world.source.setMode(protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE)
+	world.server.pass(t.Context())
+	requireStatuses("under anyone again", tlsEdgeLoginAudienceAccounts, http.StatusOK)
+
+	// a member the config no longer holds is no member, whatever its session says
+	world.config.stateLock.Lock()
+	clear(world.config.members)
+	world.config.stateLock.Unlock()
+	for _, id := range []string{wide, members} {
+		if code, _ := status("/"+id+"/graph", memberSession, false); code != http.StatusUnauthorized {
+			t.Errorf("a removed member's session: %d", code)
+		}
+	}
+}
+
+// Narrowing holds at the next request, before any pass, also for a page that is open: an account gets nothing more and a
+// member goes on. The request asks for a pass, after which the front signs members in alone.
+func TestProgramShareServeNarrowsAtTheNextRequest(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	id := world.source.add(world.host, testProgramShareServeArchive(t, ""), "", false, 1)
+	world.source.setAudience(id, ProgramShareAudienceAnyone)
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	memberSession, accountSession := world.memberSession(world.host), world.accountSession(world.host)
+	if response, body := tlsFrontTestDo(t, client, world.request(world.host, "/"+id, "", true)); response.StatusCode != http.StatusOK || strings.Contains(body, "Members only") {
+		t.Fatalf("the public page of a share with any account: %d %q", response.StatusCode, body)
+	}
+	if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", accountSession, true)); response.StatusCode != http.StatusOK {
+		t.Fatalf("an account before the narrowing: %d", response.StatusCode)
+	}
+	if len(world.server.refreshes) != 0 {
+		t.Fatal("a pass asked for with nothing changed")
+	}
+	world.source.setAudience(id, ProgramShareAudienceTeam)
+	for _, path := range []string{"/" + id + "/graph", "/" + id + "/program.agentx"} {
+		if response, body := tlsFrontTestDo(t, client, world.request(world.host, path, accountSession, true)); response.StatusCode != http.StatusNotFound || strings.Contains(body, "entry") {
+			t.Errorf("%s for an account after the narrowing: %d", path, response.StatusCode)
+		}
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, path, memberSession, true)); response.StatusCode != http.StatusOK {
+			t.Errorf("%s for a member after the narrowing: %d", path, response.StatusCode)
+		}
+	}
+	if response, body := tlsFrontTestDo(t, client, world.request(world.host, "/"+id, "", true)); response.StatusCode != http.StatusOK || !strings.Contains(body, "Members only") {
+		t.Errorf("the public page after the narrowing: %d %q", response.StatusCode, body)
+	}
+	if len(world.server.refreshes) != 1 {
+		t.Error("the narrowing did not ask for a pass")
+	}
+	world.server.pass(t.Context())
+	response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", accountSession, true))
+	if location, err := url.Parse(response.Header.Get("Location")); err != nil || response.StatusCode != http.StatusFound ||
+		location.Query().Get(tlsEdgeLoginAudienceParameter) != tlsEdgeLoginAudienceMembers {
+		t.Errorf("an account after the pass: %d to %q", response.StatusCode, response.Header.Get("Location"))
+	}
+}
+
+// A download under way stops at its next piece once the share is narrowed or revoked: an account gets the pieces sent
+// before it and no whole file, while a member's goes on through a narrowing.
+func TestProgramShareServeStopsADownloadAtTheNextPiece(t *testing.T) {
+	const pieces = 4
+	archive := testProgramShareServeArchive(t, "")
+	for _, test := range []struct {
+		label  string
+		member bool
+		change func(source *testProgramShareSource, id string)
+		whole  bool
+	}{
+		{"an account, narrowed", false, func(source *testProgramShareSource, id string) { source.setAudience(id, ProgramShareAudienceTeam) }, false},
+		{"a member, narrowed", true, func(source *testProgramShareSource, id string) { source.setAudience(id, ProgramShareAudienceTeam) }, true},
+		{"a member, revoked", true, func(source *testProgramShareSource, id string) { source.revoke(id) }, false},
+		{"an account, turned to team", false, func(source *testProgramShareSource, id string) {
+			source.setMode(protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM)
+		}, false},
+	} {
+		world := newTestProgramShareWorld(t)
+		id := world.source.add(world.host, archive, "", false, 1)
+		world.source.setAudience(id, ProgramShareAudienceAnyone)
+		world.server.pass(t.Context())
+		session := world.accountSession(world.host)
+		if test.member {
+			session = world.memberSession(world.host)
+		}
+		sent := []int{}
+		world.source.setPieces(pieces, func(index int) {
+			sent = append(sent, index)
+			if index == 1 {
+				test.change(world.source, id)
+			}
+		})
+		response, err := world.client(world.host).Do(world.request(world.host, "/"+id+"/program.agentx?download=1", session, true))
+		if err != nil {
+			t.Fatalf("%s: %v", test.label, err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", test.label, response.StatusCode)
+		}
+		if test.whole {
+			if err != nil || !bytes.Equal(body, archive) || len(sent) != pieces {
+				t.Errorf("%s: %d of %d bytes in %d pieces: %v", test.label, len(body), len(archive), len(sent), err)
+			}
+			continue
+		}
+		if err == nil || !slices.Equal(sent, []int{0, 1}) || len(archive)*2/pieces < len(body) {
+			t.Errorf("%s: %d of %d bytes, pieces %v: %v", test.label, len(body), len(archive), sent, err)
+		}
+	}
+}
+
+// A sign-in at a share's path ends in a session only where the issuer's signed token was made for the audience the share
+// takes when the visitor comes back: a token of the other audience, or of none, signs no one in, whatever was asked for
+// or when, and a share narrowed while the visitor signs in takes no other network's account.
+func TestProgramShareServeSignInHoldsTheTokensAudience(t *testing.T) {
+	for _, test := range []struct {
+		label string
+		// the share asked for, and whether it is narrowed before the visitor comes back
+		wide     bool
+		narrowed bool
+		// what the token says: its audience, nil for none, and whether it names a member of this network
+		audience any
+		member   bool
+		signedIn bool
+	}{
+		{label: "any account, a token for accounts", wide: true, audience: "accounts", signedIn: true},
+		{label: "any account, a token for members", wide: true, audience: "members", member: true},
+		{label: "any account, a token for none", wide: true},
+		{label: "any account, narrowed meanwhile", wide: true, narrowed: true, audience: "accounts"},
+		{label: "any account, narrowed meanwhile, a member's token for accounts", wide: true, narrowed: true, audience: "accounts", member: true},
+		{label: "members, a member's token for members", audience: "members", member: true, signedIn: true},
+		{label: "members, another account's token for accounts", audience: "accounts"},
+		{label: "members, another account's token for members", audience: "members"},
+		{label: "members, a member's token for accounts", audience: "accounts", member: true},
+		{label: "members, a member's token for none", member: true},
+		{label: "members, a member's token for another word", audience: "Members", member: true},
+	} {
+		world := newTestProgramShareWorld(t)
+		id := world.source.add(world.host, testProgramShareServeArchive(t, ""), "", false, 1)
+		if test.wide {
+			world.source.setAudience(id, ProgramShareAudienceAnyone)
+		}
+		world.server.pass(t.Context())
+		publish, _ := world.publisher.of(world.host)
+		issuer := newTlsEdgeTestIssuer(t, world.fixture.clock)
+		publish.front.login.client = &http.Client{Transport: issuer}
+		client := world.client(world.host)
+		response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", "", true))
+		location, err := url.Parse(response.Header.Get("Location"))
+		preCookie := tlsEdgeTestCookie(response, tlsPreLoginCookieName)
+		if err != nil || response.StatusCode != http.StatusFound || preCookie == nil {
+			t.Fatalf("%s: the sign-in: %d to %q", test.label, response.StatusCode, response.Header.Get("Location"))
+		}
+		query := location.Query()
+		if want := map[bool]string{true: "accounts", false: "members"}[test.wide]; query.Get("ur_audience") != want || len(query["ur_audience"]) != 1 {
+			t.Errorf("%s: asked for %q", test.label, query["ur_audience"])
+		}
+		if test.narrowed {
+			world.source.setAudience(id, ProgramShareAudienceTeam)
+			world.server.pass(t.Context())
+		}
+		subjectId, networkId := NewId(), NewId()
+		claims := map[string]any{"network_name": "visitor-network"}
+		if test.member {
+			networkId = world.fixture.networkId
+			claims["ur_user_id"] = NewId().String()
+			world.config.stateLock.Lock()
+			if world.config.members == nil {
+				world.config.members = map[Id]bool{}
+			}
+			world.config.members[subjectId] = true
+			world.config.stateLock.Unlock()
+		}
+		if test.audience != nil {
+			claims["ur_audience"] = test.audience
+		}
+		code := issuer.grantWith(query, subjectId, networkId, claims, nil)
+		request := world.request(world.host, tlsEdgeLoginCallbackPath+"?"+url.Values{"code": {code}, "state": {query.Get("state")}}.Encode(), "", true)
+		request.Header.Set(tlsHttpHeaderFetchSite, "cross-site")
+		request.AddCookie(&http.Cookie{Name: preCookie.Name, Value: preCookie.Value})
+		response, _ = tlsFrontTestDo(t, client, request)
+		session := tlsEdgeTestCookie(response, tlsSessionCookieName)
+		if !test.signedIn {
+			if response.StatusCode != http.StatusForbidden || session != nil {
+				t.Errorf("%s: %d with a session %t", test.label, response.StatusCode, session != nil)
+			}
+			continue
+		}
+		if response.StatusCode != http.StatusFound || response.Header.Get("Location") != "/"+id+"/graph" || session == nil {
+			t.Errorf("%s: %d to %q", test.label, response.StatusCode, response.Header.Get("Location"))
+			continue
+		}
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", session.Value, true)); response.StatusCode != http.StatusOK {
+			t.Errorf("%s: the graph signed in: %d", test.label, response.StatusCode)
+		}
+	}
+}
+
+// What the edge can tell of a visitor: its connection's address, times and bytes, and the account that a sign-in names.
+// The TLS ends on this device, and a sign-in names the site alone (tls_edge_login.go).
+const testProgramShareSees = "URnetwork carries this site encrypted and never sees this page or the program. " +
+	"It does see your network address, when you connect, how much data passes and which account signs in."
+
+// The public page says that members alone may sign in exactly where the front holds the sign-in to them.
+func TestProgramSharePageSaysWhoMaySignIn(t *testing.T) {
+	archive := testProgramShareServeArchive(t, "")
+	preview, err := readAgentxWorkPreview(bytes.NewReader(archive), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := &programShareServed{id: "share", body: testProgramShareBinding(archive)}
+	for _, test := range []struct {
+		audience protocol.AclAudience
+		network  string
+		want     string
+	}{
+		{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, "studio", "Members only. The account must belong to <bdi>studio</bdi>."},
+		{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, "", "Members only. The account must belong to the network that shared this."},
+		{protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, "studio", ""},
+	} {
+		var page strings.Builder
+		if err := programSharePageTemplate.ExecuteTemplate(&page, "public", programSharePublicViewOf(share, test.audience, preview, test.network)); err != nil {
+			t.Fatal(err)
+		}
+		if test.want == "" && strings.Contains(page.String(), "Members only") || !strings.Contains(page.String(), test.want) {
+			t.Errorf("%s from %q: %s", test.audience, test.network, page.String())
+		}
+	}
+}
+
+// A shared import is its reference alone. Anyone with the link sees its name; a signed-in visitor sees where it comes
+// from and the commit that their app will check, with no graph, steps or script, and gets the frozen reference.
+func TestProgramShareServeImportShowsItsSource(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	commit := strings.Repeat("b", 40)
+	archive, err := DefaultProgramSettings().ExportImportReference(&ProgramImportReference{
+		Name: "folding", Task: "build", Fields: &protocol.ImportFields{
+			Source: "https://source.example/fixtures.git", Commit: commit, TreeSha256: bytes.Repeat([]byte{0x71}, 32),
+			Formats: []string{"Agent Skills"}, Harness: "codex", Model: "fixture-model", Size: "cpu-2", SetupHosts: []string{"source.example"}, Egress: "default",
+			Env:  []*protocol.ImportEnv{{Name: "DISABLE_TELEMETRY", Value: "1"}, {Name: "DO_NOT_TRACK", Value: "1"}},
+			Repo: "ask", On: []string{"skills/fold"}, IdleStop: 30, BudgetMonth: 20_000_000_000,
+			Licences: []*protocol.ImportLicence{{Path: "skills/fold", Spdx: "MIT"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := world.source.add(world.host, archive, "Folds proteins.", false, 1)
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	response, public := tlsFrontTestDo(t, client, world.request(world.host, "/"+id, "", true))
+	if response.StatusCode != http.StatusOK || !strings.Contains(public, "<bdi>folding</bdi>") || !strings.Contains(public, "Folds proteins.") {
+		t.Fatalf("/<id>: %d %s", response.StatusCode, public)
+	}
+	for _, refused := range []string{"<dt>Agents</dt>", "source.example", commit} {
+		if strings.Contains(public, refused) {
+			t.Errorf("/<id> holds %q", refused)
+		}
+	}
+	session := world.memberSession(world.host)
+	response, page := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", session, true))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("/<id>/graph: %d", response.StatusCode)
+	}
+	for _, want := range []string{"<bdi>https://source.example/fixtures.git</bdi>", "<code>" + commit + "</code>", testProgramShareSees,
+		`href="/` + id + `/program.agentx"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("/<id>/graph lacks %q", want)
+		}
+	}
+	for _, refused := range []string{"<script", "program-share-graph", "Declared steps", `href="https://`} {
+		if strings.Contains(page, refused) {
+			t.Errorf("/<id>/graph holds %q", refused)
+		}
+	}
+	if response, body := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/program.agentx", session, true)); response.StatusCode != http.StatusOK || body != string(archive) {
+		t.Errorf("Import: %d, %d bytes", response.StatusCode, len(body))
 	}
 }
 

@@ -1,6 +1,6 @@
-// ur program share and ur program unshare (DESIGN-COMPUTE §29.11, §15.1; PROG-M13-15): the person's acts, through the
-// daemon's program.share.review, program.share and program.unshare (program_share_daemon.go), which this file registers
-// on ur daemon.
+// ur program share, ur program unshare and ur program narrow (DESIGN-COMPUTE §29.11, §15.1; PROG-M13-15): the person's
+// acts, through the daemon's program.share.review, program.share, program.unshare and program.share.narrow
+// (program_share_daemon.go), which this file registers on ur daemon.
 //
 //	review   program.share.review, called unconfirmed first and, where the daemon finds a harness process among ur's
 //	         ancestors, asked on /dev/tty and called again confirmed, as every ur program act is (cmd_program.go)
@@ -11,7 +11,10 @@
 //	         and ur waits, calling program.share again with the review every PollInterval, until it is approved and
 //	         written, refused, or the review expires; only then does stdout print the link
 //	unshare  program.unshare for one share, or --all of a program's: a revocation, no approval since it narrows
+//	narrow   program.share.narrow: one share for the network's members alone from now on, by the same link, no approval
 //
+// --audience=anyone lets any URnetwork account sign in to the graph and the file, team, the default, the network's
+// members alone. With --history too, a question of its own asks whether every such account may read the history.
 // --goal and --history use export's separate model, proposal, citation and binary choices before the approval.
 
 package main
@@ -57,13 +60,18 @@ var (
 func init() {
 	registerUrProgramSubcommand(&urProgramSubcommand{
 		words: []string{"share"},
-		usage: "  ur program share <program> [--goal=<text>] [--history] [--network=<net>]",
+		usage: "  ur program share <program> [--goal=<text>] [--history] [--audience=<who>] [--network=<net>]",
 		run:   runUrProgramShare,
 	})
 	registerUrProgramSubcommand(&urProgramSubcommand{
 		words: []string{"unshare"},
 		usage: "  ur program unshare (<share> | --all=<program>) [--network=<net>]",
 		run:   runUrProgramUnshare,
+	})
+	registerUrProgramSubcommand(&urProgramSubcommand{
+		words: []string{"narrow"},
+		usage: "  ur program narrow <share> [--network=<net>]",
+		run:   runUrProgramNarrow,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urProgramShareMethods)
 }
@@ -83,6 +91,12 @@ func runUrProgramShare(ctx context.Context, cli *urCli, options docopt.Opts) err
 	if err != nil {
 		return err
 	}
+	audience := urOptionString(options, "--audience")
+	switch audience {
+	case "", sidecar.ProgramShareAudienceNameTeam, sidecar.ProgramShareAudienceNameAnyone:
+	default:
+		return fmt.Errorf("ur program share --audience takes team, your network's members, or anyone, any URnetwork account")
+	}
 	network := urOptionString(options, "--network")
 	selection, err := urProgramSelect(ctx, cli, network, id, urOptionString(options, "--goal"), urOptionBool(options, "--history"))
 	if err != nil {
@@ -94,7 +108,7 @@ func runUrProgramShare(ctx context.Context, cli *urCli, options docopt.Opts) err
 	}
 	id = selection.program
 	sheet := &sidecar.ProgramShareReview{}
-	params := &sidecar.DaemonProgramShareReviewParams{Network: network, Program: id.String(), History: selection.history, Proposal: selection.proposal, Citations: selection.citations}
+	params := &sidecar.DaemonProgramShareReviewParams{Network: network, Program: id.String(), History: selection.history, Proposal: selection.proposal, Citations: selection.citations, Audience: audience}
 	reviewed, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramShareReview, params, fmt.Sprintf("Review program %s for a share?", id), sheet)
 	if err != nil {
 		return err
@@ -117,12 +131,25 @@ func runUrProgramShare(ctx context.Context, cli *urCli, options docopt.Opts) err
 	if sheet.ProgramId != id || sheet.ReviewId == "" || !selection.matches(sheet.History, sheet.Goal, sheet.Binary) {
 		return fmt.Errorf("share sheet differs from the selected file")
 	}
+	if wide := audience == sidecar.ProgramShareAudienceNameAnyone; wide != (sheet.Audience == sidecar.ProgramShareAudienceNameAnyone) {
+		return fmt.Errorf("share sheet differs from the selected audience")
+	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	fmt.Fprint(tty, urProgramShareSheetText(sheet))
 	tty.Close()
+	if sheet.History && sheet.Audience == sidecar.ProgramShareAudienceNameAnyone {
+		history, err := confirmOnTty(cli, "Let anyone with a URnetwork account read this program's history too?")
+		if err != nil {
+			return err
+		}
+		if !history {
+			cli.printf("Nothing shared.\n")
+			return nil
+		}
+	}
 	confirmed, err := confirmOnTty(cli, "Share this program? Your approval-capable devices will be asked to approve it.")
 	if err != nil {
 		return err
@@ -199,6 +226,32 @@ func runUrProgramUnshare(ctx context.Context, cli *urCli, options docopt.Opts) e
 	return nil
 }
 
+// ur program narrow: the person's act on one share, whose link stays.
+func runUrProgramNarrow(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	share := urOptionString(options, "<share>")
+	if share == "" {
+		return fmt.Errorf("ur program narrow needs a share id")
+	}
+	params := &sidecar.DaemonProgramShareNarrowParams{Network: urOptionString(options, "--network"), Share: share}
+	result := &sidecar.ProgramShareNarrowResult{}
+	done, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramShareNarrow, params,
+		fmt.Sprintf("Let only your network's members open share %s from now on? You can't open it to other accounts again.", sidecar.HarnessSanitizeLine(share)), result)
+	if err != nil {
+		return err
+	}
+	if !done {
+		cli.printf("Nothing changed.\n")
+		return nil
+	}
+	if !result.Narrowed {
+		cli.printf("Only your network's members can open share %s already.\n", sidecar.HarnessSanitizeLine(result.ShareId))
+		return nil
+	}
+	cli.printf("Only your network's members can open share %s from now on. What someone already opened or saved can't be taken back.\n",
+		sidecar.HarnessSanitizeLine(result.ShareId))
+	return nil
+}
+
 // The sheet as the terminal shows it, each text the program's writer chose sanitized.
 func urProgramShareSheetText(sheet *sidecar.ProgramShareReview) string {
 	var text strings.Builder
@@ -207,7 +260,7 @@ func urProgramShareSheetText(sheet *sidecar.ProgramShareReview) string {
 	if description == "" {
 		description = "none"
 	}
-	fmt.Fprintf(&text, "Description, open to anyone with the link: %s\n", description)
+	fmt.Fprintf(&text, "Description: %s\n", description)
 	fmt.Fprintf(&text, "Agents (%d):\n", len(sheet.Agents))
 	for _, agent := range sheet.Agents {
 		fmt.Fprintf(&text, "  %s  %s\n", sidecar.HarnessSanitizeLine(agent.Name), sidecar.HarnessSanitizeLine(agent.Model))
@@ -235,10 +288,14 @@ func urProgramShareSheetText(sheet *sidecar.ProgramShareReview) string {
 		}
 		fmt.Fprintf(&text, "Removed: %d matches, each replaced by [removed] (%s)\n", sheet.RemovedCount, strings.Join(rules, ", "))
 	}
+	text.WriteString("Anyone with the link sees the name, the description, the number of agents, when it was shared and your network's name\n")
 	if sheet.Audience == "team" {
-		text.WriteString("Who sees the graph and the file: your team's members, signed in\n")
+		text.WriteString("Who sees the graph and the file: your network's members, signed in\n")
 	} else {
-		text.WriteString("Who sees the graph and the file: anyone signed in with a URnetwork account\n")
+		text.WriteString("Who sees the graph and the file: anyone signed in with a URnetwork account, in any network\n")
+		for _, line := range sheet.StrangerLines {
+			fmt.Fprintf(&text, "%s\n", sidecar.HarnessSanitizeLine(line))
+		}
 	}
 	fmt.Fprintf(&text, "Link: %s\n", sidecar.HarnessSanitizeLine(sheet.Link))
 	fmt.Fprintf(&text, "File: %d bytes, sha256 %s\n", sheet.AgentxByteCount, sidecar.HarnessSanitizeLine(sheet.AgentxSha256))
@@ -267,4 +324,19 @@ func urProgramShareSheetText(sheet *sidecar.ProgramShareReview) string {
 	}
 	fmt.Fprintf(&text, "This review expires at %s.\n", sheet.Expires.Local().Format("15:04:05"))
 	return text.String()
+}
+
+// Whom a share is open to, and what holds it back now.
+func urProgramShareWho(share *sidecar.ProgramListShare) string {
+	who := "your network's members"
+	if share.Audience == sidecar.ProgramShareAudienceNameAnyone {
+		who = "any URnetwork account"
+	}
+	switch {
+	case share.AudienceNow == "":
+		return who + ", closed to everyone while your network's sharing is off or unread"
+	case share.AudienceNow != share.Audience:
+		return who + ", held to your network's members by its setting"
+	}
+	return who
 }
