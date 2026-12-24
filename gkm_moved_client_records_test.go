@@ -801,6 +801,75 @@ func TestGkmMovedClientForgetRetriesParentSyncAfterRemoval(t *testing.T) {
 	}
 }
 
+// The clients a move opens keep a repo's keys under namespaces of their own. A shred takes those copies too, in the
+// keychain and in the sealed files, and nothing puts them back; one a move's client runs takes its own alone.
+func TestForgetRepoDropsTheCopiesMovesKeep(t *testing.T) {
+	instance, _ := scratchTestOsInstance(t, t.TempDir(), newFakeKeyStore())
+	signer := newGkmTestSigner("forget moved copies")
+	keys, generations := gkmTestLadder(t, signer)
+	repoId, otherRepoId := keys[0].RepoId(), gkmTestId("another repo")
+	held := &gkmHeldGeneration{generation: generations[0], key: keys[0]}
+	namespaces := []string{gkmUpkeepSecretsNamespace, gkmMigrationSecretsNamespace("0a"), gkmMigrationSecretsNamespace("0b")}
+	clients := []*GkmGroupClient{}
+	for _, namespace := range namespaces {
+		client, err := NewGkmGroupClient(&GkmGroupClientArgs{
+			SidecarId: signer.sidecarId, NetworkId: testNetworkId, Api: &gkmClientRecordsTestApi{}, Sign: signer.sign,
+			Secrets: instance.secrets(testNetworkId, namespace),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.putHeldGeneration(repoId, held); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []Id{repoId, otherRepoId} {
+			if err := client.records.write(gkmRepoRecordName(id, "proof"), []byte{1}); err != nil {
+				t.Fatal(err)
+			}
+			if err := client.args.Secrets.Put(gkmRepoRecordName(id, "note"), []byte{1}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		clients = append(clients, client)
+	}
+	// which namespaces still hold the repo's key and its file
+	requireHeld := func(step string, wanted ...bool) {
+		t.Helper()
+		for i, client := range clients {
+			_, keyErr := client.heldGeneration(repoId, 1)
+			_, fileErr := client.records.read(gkmRepoRecordName(repoId, "proof"), 1)
+			if (keyErr == nil) != wanted[i] || (fileErr == nil) != wanted[i] {
+				t.Errorf("%s, %s: the key %v, the file %v", step, namespaces[i], keyErr, fileErr)
+			}
+			if !wanted[i] {
+				if names, err := client.args.Secrets.List(gkmRepoRecordName(repoId, "")); err != nil || len(names) != 0 {
+					t.Errorf("%s, %s: %v %v", step, namespaces[i], names, err)
+				}
+			}
+			if _, err := client.args.Secrets.Get(gkmRepoRecordName(otherRepoId, "note")); err != nil {
+				t.Errorf("%s, %s: another repo's record: %v", step, namespaces[i], err)
+			}
+			if _, err := client.records.read(gkmRepoRecordName(otherRepoId, "proof"), 1); err != nil {
+				t.Errorf("%s, %s: another repo's file: %v", step, namespaces[i], err)
+			}
+		}
+	}
+	requireHeld("before", true, true, true)
+	if err := clients[1].ForgetRepo(t.Context(), repoId); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld("a move's own", true, false, true)
+	if err := clients[0].ForgetRepo(t.Context(), repoId); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld("the network's", false, false, false)
+	for i, client := range clients {
+		if err := client.putHeldGeneration(repoId, held); !errors.Is(err, ErrGkmKeyMissing) {
+			t.Errorf("%s: a key put back after the shred: %v", namespaces[i], err)
+		}
+	}
+}
+
 func TestGkmMovedClientFirstWrapCursorResumesBeyondPageBudget(t *testing.T) {
 	directory, keyStore := t.TempDir(), newFakeKeyStore()
 	instance, _ := scratchTestOsInstance(t, directory, keyStore)
