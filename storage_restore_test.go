@@ -273,6 +273,18 @@ func (self *storageRestoreTestPhone) restoredNames(loss *storageRestoreTestLoss)
 	return names
 }
 
+// A disk that tells of each store it opens.
+type testStorageOpenRoot struct {
+	StorageFs
+	opening func()
+}
+
+// See StorageFs.
+func (self *testStorageOpenRoot) OpenStorageRoot(directory string) (StorageRoot, error) {
+	self.opening()
+	return self.StorageFs.OpenStorageRoot(directory)
+}
+
 // §11.13.1's export read back on a device that keeps a store of its own, step by step: beside the island and never over
 // it, one export at a time, a stopped restore going on at the next import, and giving it up deleting that copy alone.
 func TestAnExportComesBackBesideTheIsland(t *testing.T) {
@@ -296,12 +308,26 @@ func TestAnExportComesBackBesideTheIsland(t *testing.T) {
 	}
 	phone.expectRestored("before the import", "")
 
-	// stopped once storage.state names it: the island stays in use, the restore goes on at the next import
+	// stopped before it wrote anything
 	stopped, stop := context.WithCancel(t.Context())
 	stop()
 	if err := phone.sidecar.StorageRestoreExport(stopped, offer, SidecarActConfirmed); err == nil {
 		t.Fatal("a stopped restore said it was done")
 	}
+	phone.expectRestored("stopped before the import", "")
+
+	// stopped once storage.state names it: the island stays in use, the restore goes on at the next import
+	stopped, stop = context.WithCancel(t.Context())
+	defer stop()
+	phone.component.fs = &testStorageOpenRoot{StorageFs: phone.disk, opening: func() {
+		if phone.sidecar.StorageStatus().Restored == StorageRestoredUnfinished {
+			stop()
+		}
+	}}
+	if err := phone.sidecar.StorageRestoreExport(stopped, offer, SidecarActConfirmed); err == nil {
+		t.Fatal("a stopped restore said it was done")
+	}
+	phone.component.fs = phone.disk
 	phone.expectRestored("stopped", StorageRestoredUnfinished)
 	phone.reopen()
 	phone.expectRestored("opened again", StorageRestoredUnfinished)

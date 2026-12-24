@@ -677,6 +677,8 @@ func (self *EvsClient) placeFiledRepo(ctx context.Context, repoId Id) error {
 // apart until ExchangeScopeWaitTimeout has passed since the first, the last try at its end (QD-1226).
 func (self *EvsRepo) callFreshAdmin(ctx context.Context, call *evsCall, lagging func(err error) bool) error {
 	clock, settings := self.client.clock, self.client.settings
+	// one wait covers each of them, not one a try beside it
+	call.callerWaits = lagging
 	// the end of the scope's wait, zero while nothing refused it
 	var scopeWaitEnd time.Time
 	for {

@@ -371,6 +371,8 @@ type evsCall struct {
 	rawBody *evsRawBody
 	// Whether a 429 or a 503 that refuses nothing, of evs or of the token exchange, goes again (reads only).
 	retry bool
+	// Which refusals of the token exchange the caller waits out itself (callFreshAdmin), nil for none: they end the call.
+	callerWaits func(err error) bool
 	// Whether an answer cut in its middle ends the call at once, its caller asking for the rest (evs_read_resume.go).
 	cutOnce bool
 	// Whether a 202 answers as a 200 does: a route that queues its work, as POST .../drops/preview does.
@@ -832,7 +834,8 @@ func (self *evsHttp) asksAgain(call *evsCall, err error, attempt int) bool {
 // answers until it has loaded the network's state, and the read may ask once more, after the wait it answers.
 func (self *evsHttp) asksTokenAgain(call *evsCall, err error, attempt int) (time.Duration, bool) {
 	var apiErr *SidecarApiError
-	if !call.retry || self.settings.ReadRetryCount <= attempt || !errors.Is(err, errEvsNoServiceToken) || !errors.As(err, &apiErr) {
+	if !call.retry || self.settings.ReadRetryCount <= attempt || !errors.Is(err, errEvsNoServiceToken) || !errors.As(err, &apiErr) ||
+		call.callerWaits != nil && call.callerWaits(err) {
 		return 0, false
 	}
 	refusal := sidecarServiceTokenRefusalOf(err)
