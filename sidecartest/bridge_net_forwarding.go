@@ -350,6 +350,10 @@ func (self *bridgeNetForwardSink) SetFork(fork bool) error {
 	return self.bridge.SetFork(fork)
 }
 
+func (self *bridgeNetForwardSink) DropState(from uint64) error {
+	return self.bridge.DropState(from)
+}
+
 // The posture's decision at now, as the Forwarder reads it (sdk's deviceForwardSinkDecisionOf).
 func (self *bridgeNetForwardSink) Decision() sidecar.BridgeSinkDecision {
 	decision := self.bridge.DecisionNow()
