@@ -1500,9 +1500,10 @@ Add these after NOTICE in section 10 at the fold. They run on fakes and syntheti
 
 **Who** — A new agent with a fresh wallet key and no account, five other sign-ups from its address bucket that day, and a recorder at api.
 
-1. `ur signup --agent` makes the wallet key on the device, signs `wallet_auth` and creates the network, marked `agent_only`, with the free plan. The agent mints its own key and makes a proxied request. No step asks a person.
+1. `ur signup --agent` makes the wallet key on the device, signs `wallet_auth` with it and with the double key its seed gives, and creates the network, marked `agent_only`, with the free plan. The agent mints its own key and makes a proxied request. No step asks a person.
 2. From a bucket already at today's per-source limit, a free sign-up is refused. The same agent signs up again with an x402 purchase in the flow, and once the payment settles it is admitted past the per-source limit, counted against the paid sign-ups' daily budget, which alarms when reached.
 3. The recorder holds no address for either sign-up; the per-source limit counts as it does today.
+4. The agent's exported wallet secret alone opens the same network on a second computer. At every way in by that wallet, its signature alone is refused, and so is its signature beside another double key (51.5). A wallet that registered no double key signs in as before.
 
 <a id="agent-2"></a>
 
