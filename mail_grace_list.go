@@ -6,8 +6,9 @@
 // deposits too:
 //
 //	list   List, ListAddress and ListSelected page the view's messages and the waiting ones as one list, newest first,
-//	       a cursor resuming after either. A waiting message has no flags, so it is in the Inbox, or in Spam where its
-//	       score puts it, and in All; each says it waits (MailViewEntry.Waiting, MailInboxMessage.Waiting)
+//	       a cursor resuming after either. A waiting message is where ingest will file it: in Trash, labelled Blocked,
+//	       where its sender is blocked (D-BW-6), else in Spam where its score puts it, else in the Inbox; each says it
+//	       waits (MailViewEntry.Waiting, MailInboxMessage.Waiting)
 //	read   Read and ReadMessage answer a message the view does not hold from its deposit, as ingest would file it
 //
 // A flag, a move or a deletion of one is a write the store refuses until the network pays or the mail repos move, when
@@ -103,7 +104,7 @@ func (self *MailClient) readWaitingMessage(ctx context.Context, binding *MailBin
 	var result *MailReadResult
 	waits, err := ingestor.readWaiting(ctx, args.Month, args.Id, func(waiting *MailWaiting, content BlobSource) (err error) {
 		entry := &MailViewEntry{
-			RepoId: waiting.RepoId, Entry: waiting.Entry, Flags: &MailFlags{}, Waiting: true,
+			RepoId: waiting.RepoId, Entry: waiting.Entry, Flags: waiting.Flags, Waiting: true,
 			Spam: self.settings.Store.SpamScoreThreshold <= waiting.Entry.GetSpamScore(),
 		}
 		result, err = self.readResult(binding, entry, args, func() io.ReadCloser { return NewBlobReader(content) })

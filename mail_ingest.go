@@ -443,7 +443,11 @@ type MailIngestPass struct {
 
 // What NewMailIngestor builds on.
 type MailIngestArgs struct {
-	blockDelivery func(context.Context, Id, *protocol.MailDeposit, BlobSource) (mailBlockDelivery, error)
+	// What the mailbox's block decisions say of a received message. It only reads, since Waiting asks it too.
+	blockDelivery func(ctx context.Context, repoId Id, deposit *protocol.MailDeposit, message BlobSource) (mailBlockDelivery, error)
+	// Corrects the history where a message received at receiveTime returns an automatic unsubscribe reply (D-BW-9). It
+	// writes to the mailbox, so only a pass that files the message calls it, before the message is filed.
+	blockBounce func(ctx context.Context, repoId Id, deposit *protocol.MailDeposit, receiveTime time.Time, message BlobSource) error
 	// The mailbox or the group repo.
 	Repo *EvsRepo
 	// This sidecar.
@@ -915,6 +919,8 @@ type mailPreparedDeposit struct {
 	entry     *protocol.IndexEntry
 	// the m/ file's content: the received message under its ingest headers, or a merged message's m/ as carried
 	content BlobSource
+	// the received message alone; nil for a merged one
+	message BlobSource
 	path    string
 	// for a received or same-network deposit; nil for a merged one
 	label             *MailLabelResult
@@ -1077,7 +1083,7 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 	headers := MailIngestHeaders(effective, messageId, parsed.FromDomain)
 	return &mailPreparedDeposit{
 		blocked: delivery.blocked, messageId: messageId, month: month, entry: entry,
-		content: BlobConcat(bytes.NewReader(headers), message), path: MailMessagePath(month, messageId),
+		content: BlobConcat(bytes.NewReader(headers), message), message: message, path: MailMessagePath(month, messageId),
 		label: label, effective: effective, parsed: parsed, receiveTimeMillis: receiveTimeMillis,
 		messageByteCount: messageByteCount,
 	}, mailDepositWrite, nil
@@ -1124,6 +1130,11 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 	if _, erased := self.erased.erased(messageId); erased {
 		pass.Erased += 1
 		return true, nil
+	}
+	if self.args.blockBounce != nil && !prepared.merged && mailReceiverDeposit(prepared.effective) {
+		if err := self.args.blockBounce(ctx, self.repoId, prepared.effective, time.UnixMilli(int64(prepared.receiveTimeMillis)), prepared.message); err != nil {
+			return false, err
+		}
 	}
 	if prepared.blocked {
 		_, err := self.blockFlags.Apply(ctx, []*MailFlagChange{

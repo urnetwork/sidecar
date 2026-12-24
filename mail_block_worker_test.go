@@ -533,6 +533,68 @@ func TestMailBlockOldReceiverFilesOnlyInTrash(t *testing.T) {
 	}
 }
 
+// A blocked sender's message that slipped past the receivers before a
+// lapse waits unfiled in its grace. The person finds it in Trash there too,
+// never in the Inbox, and it stays there once it is filed.
+func TestMailBlockWaitingMailIsInTrash(t *testing.T) {
+	shape := testMailUnsubscribeDefault()
+	world, _, _ := newTestMailUnsubscribeWorld(t, shape)
+	ctx, client := t.Context(), world.client
+	batch, err := client.GetBlockBatch(ctx)
+	if err != nil || len(batch.Cards) != 1 {
+		t.Fatalf("batch %+v, %v", batch, err)
+	}
+	if err := client.DecideBlock(ctx, batch.Cards[0].Key, "block"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.FinishBlockBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	blockedId := world.ingest.depositMessage(shape.raw("Late arrival")).id
+	other := []byte(strings.ReplaceAll(string(testMailIngestMessage("Rehearsal", "at seven")), "sender.example", "choir.example"))
+	trailer := testMailIngestTrailer(world.ingest.receiverId, other)
+	trailer.MailFrom = []byte("bounce@choir.example")
+	trailer.Evidence.Spf.Domain, trailer.Evidence.Dkim[0].Domain = "choir.example", "choir.example"
+	otherId := world.ingest.repo.deposit(world.ingest.receiverId, world.ingest.receiverId, testMailIngestPlaintext(t, other, trailer)).id
+	grace := &MailGrace{Kind: StorageGraceKindLapse, End: client.clock.Now().Add(90 * 24 * time.Hour), Hosted: true}
+	ingestor := testMailBlockIngestor(t, world)
+	client.stateLock.Lock()
+	client.binding.Grace = func() *MailGrace { return grace }
+	client.componentRun = &mailComponentRun{ctx: ctx, cancel: func() {}, ingestor: ingestor}
+	client.stateLock.Unlock()
+
+	for _, waits := range []bool{true, false} {
+		if !waits {
+			grace = nil
+			if pass := world.ingest.ingest(ingestor); pass.Ingested != 2 {
+				t.Fatalf("after the grace: %+v", pass)
+			}
+			client.invalidateMonth(world.ingest.repoId, MailYearMonthOf(testMailIngestReceiveMillis))
+		}
+		for folder, ids := range map[MailFolder][2]bool{MailFolderTrash: {true, false}, MailFolderInbox: {false, true}, MailFolderAll: {false, true}} {
+			page, err := client.List(ctx, &MailListArgs{Folder: folder})
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := [2]bool{}
+			for _, entry := range page.Entries {
+				id := mailEntryId(entry.Entry)
+				found[0], found[1] = found[0] || id == blockedId, found[1] || id == otherId
+				if (id == blockedId || id == otherId) && (entry.Waiting != waits || entry.Flags.Seen || entry.Flags.HasLabel(MailLabelBlocked) != (id == blockedId)) {
+					t.Fatalf("waiting %t, folder %v holds %+v with flags %+v", waits, folder, entry, entry.Flags)
+				}
+			}
+			if found != ids {
+				t.Fatalf("waiting %t, folder %v holds the blocked and the other message: %v, want %v", waits, folder, found, ids)
+			}
+		}
+		read, err := client.Read(ctx, &MailReadArgs{Month: MailYearMonthOf(testMailIngestReceiveMillis), Id: blockedId})
+		if err != nil || read.Waiting != waits || !read.Flags.Trash || !read.Flags.HasLabel(MailLabelBlocked) {
+			t.Fatalf("waiting %t, the blocked message reads %+v: %v", waits, read, err)
+		}
+	}
+}
+
 // B26 lets the person refuse the sender of a received message. A message
 // outside the batch cannot authorize an unsubscribe or train the filter.
 func TestMailBlockSenderOutsideBatch(t *testing.T) {

@@ -927,6 +927,7 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 	root := self.networkRow().Root
 	return &MailIngestArgs{
 		blockDelivery: self.mailBlockIngest,
+		blockBounce:   self.mailBlockBounce,
 		SidecarId:     self.sidecarId,
 		Root:          root,
 		Authority: &MailIngestAclAuthority{
