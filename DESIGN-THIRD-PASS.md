@@ -9,7 +9,8 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 | 1 | [jj beside git, and one packed store per repo](#1-jj-beside-git-and-one-packed-store-per-repo-co-180) | CO-180, CO-181 | 2026-12-22 | DESIGN-COMPUTE.md: a new §52, and edits to §2.4, §7.5, §11.5, §13, §15.1, §34.8, §36.7 and §39.5; DESIGN.md §11.11 and §22.9; the `sidecar-git` skill |
 | 2 | [The bundled tools under many agents](#2-the-bundled-tools-under-many-agents-co-182) | CO-182, CO-183 | 2026-12-22 | DESIGN-COMPUTE.md: a new §53, and edits to §7.5, §12.4, §13.4, §21.6, §22.4, §23.4, §25.8, §34.8, §34.17, §35.15 and Appendix K; DESIGN.md §5.9 and §16.7 |
 | 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) |
-| 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-192 | 2026-12-24 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §13.7, §16, §18.4, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) |
+| 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-193 | 2026-12-24 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §11.10, §13.7, §16, §18.4, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) |
+| 5 | [ur.io: "Post-AI Privacy", and real screens on the products stack](#5-urio-post-ai-privacy-and-real-screens-on-the-products-stack-ui-112) | UI-112 to UI-115 | 2026-12-24 | DESIGN-UI.md: ur.io's privacy page, the products page's stack, and BR2; INTEGRATION.md. The slices: [ui-products-slices.html](design/mocks/ui-products-slices.html). For the implementer: [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md) |
 
 ## 1. jj beside git, and one packed store per repo (CO-180)
 
@@ -877,7 +878,9 @@ SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1). The othe
 
 > CO-192: Answered five questions one at a time (2026-12-24), each with its recommended option: Q-WASM-2 "Go apps (Recommended)"; Q-WASM-3 "Yes, in the sandbox (Recommended)"; Q-WASM-4 "Not at first (Recommended)"; Q-WASM-5 "Yes, first version (Recommended)"; Q-WASM-6 "Not at first (Recommended)".
 
-**Status.** Drafted 2026-12-24. No code is changed. CO-188 decides that every app builds and runs, and CO-190 that the app sets itself up through a bridge. CO-191 decides Q-WASM-1, and CO-192 decides Q-WASM-2 to Q-WASM-6. Q-WASM-7 to Q-WASM-9 are technical and open, each with a recommended answer. The implementer's note is [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md).
+> CO-193: "the go app ur bridge needs to include filesystem notify for evs filesystem change events" (2026-12-24)
+
+**Status.** Drafted 2026-12-24, and amended the same day for CO-193 (§55.5.1). No code is changed. CO-188 decides that every app builds and runs, and CO-190 that the app sets itself up through a bridge. CO-191 decides Q-WASM-1, and CO-192 decides Q-WASM-2 to Q-WASM-6. Q-WASM-7 to Q-WASM-11 are technical and open, each with a recommended answer. The implementer's note is [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md).
 
 ### Summary
 
@@ -929,11 +932,19 @@ wazero compiles only for the systems in its own list, which has neither `ios` no
 - When publishing was refused, `ListenTls` returned an error and the app ended.
 - **The file listed what it could use:** EVS, TLS and streams. The `ur` package also offered mail, which the app never called, and mail was not in the list. Go's linker drops what isn't used.
 
+**Following a folder** (CO-193), in the same prototype, with a stand-in for EVS:
+
+- The app followed one folder, kept its files in memory and served them over HTTP at the same time.
+- Waiting for two seconds took 0.8 ms of CPU.
+- 10,000 writes to 101 files, made at once, reached the app as 101 events, and it ended with the last content.
+- A change in another folder never reached it. When its permission was withdrawn, the watch ended with that error and the app kept serving.
+
 ### What we have today
 
 - **`Sidecar.ListenTls`** (`tls_component.go:856`) serves a `tls/` name inside the app's process and answers a `net.Listener` of plain HTTP/1.1. TLS ends on the device, with its own key. This is the hard half of CO-189, and it is built.
 - **Tool handlers, each with a tier and its checks, in two places.** The root package has the Harness's (`HarnessTool`, 33 types), which every app links: files, git, search, web, mail, calendars, agents, enclaves, connected services. `mcp/` has about 80 more by name, DNS, sockets and TLS among them, but the sdk refuses to link `mcp/`, so phones have none of those.
 - **Phones listen only while the app is open; ur.io's pages and the extension never listen** (DESIGN §18.4, "Listen: mail, sockets, TLS"; D-SDK-40).
+- **EVS already tells a device when a followed folder changes** (`EvsRepo.Subscribe`, `evs_subscribe.go:329`; DESIGN §11.10): up to 16 folders a subscription, lost hints made up, each change raised once and in order. It names the folder that was touched, not the file, and forgets its place when the process ends.
 - **Agents on a person's device have no way to run code** (R-HARN-4, IC-36).
 - **Embedding sidecar in the app itself doesn't build.** `connect` fails to compile for `wasip1`, which has no sockets. It would also give each Go app a device identity and keys of its own, and the page Worker's sidecar alone is about 58 MB unstripped.
 
@@ -950,6 +961,7 @@ wazero compiles only for the systems in its own list, which has neither `ios` no
 | R-WASM-5 | An API written on a phone answers at the TLS edge and keeps its data in EVS | CO-189 |
 | R-WASM-6 | No VPN component carries any of this | CO-188 |
 | R-WASM-7 | URnetwork's servers learn nothing new: no source, file, permission list or Go app's name, beyond a host it publishes | I-2 |
+| R-WASM-8 | A Go app can follow a folder of EVS: it is told which files were created, written or removed, while it runs and from where it left off | CO-193 |
 
 #### 55.2 A Go app
 
@@ -995,7 +1007,7 @@ same file   one source and one toolchain version give one file on every app
 - **Kept apart from the app.** A Go app sees its own memory and the bridge, and nothing else: no host files, no network, no environment.
 - **On phones,** its web view has its own empty data store, loads only our page from the app's files, and has a policy that allows no connection. It talks to the app by messages alone.
 - **On ur.io,** it never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, and speaks to the page Worker over a `MessagePort`. The key origin's own policy (DESIGN §18.8) doesn't change.
-- **Limits,** all settings: 512 MB of memory, one hour without output or a request before it is asked about, and stopped at once by the person. A Go app that never yields is ended by ending its engine.
+- **Limits,** all settings: 512 MB of memory, one hour without output or a request before it is asked about, and stopped at once by the person. An app with a watch open isn't asked about: a quiet folder is not an idle app. A Go app that never yields is ended by ending its engine.
 
 #### 55.5 Part C: the bridge
 
@@ -1028,9 +1040,54 @@ version     the bridge has a version; an older file keeps running, and a newer o
 | Kind | What | Built from |
 |---|---|---|
 | **Calls** | EVS, mail, calendars, search, web fetch, the record, DNS, agents, enclaves, models | the root package's tool handlers, with their tiers and checks, since phones link those and not `mcp/`; an area only `mcp/` has moves its handler to the root first; the Go package is generated from the list |
-| **Streams** | `ListenTls`, `Listen`, `Dial`, a model's tokens, EVS changes | new; each wraps a sidecar call that exists |
+| **Streams** | `ListenTls`, `Listen`, `Dial`, a model's tokens, `Watch` (55.5.1) | new; each wraps a sidecar call that exists |
 | **Go's own `net`** | `http.Get`, `net.Dial`, through the bridge, so modules that use them work | a patch to the library we ship; public addresses go as §22 fetches, a network's own as `Dial` |
 | **Never** | keys, secrets and stand-ins' values; approving; members, devices and policy; other Go apps; the daemon's control calls | absent from the package and refused by the host |
+
+##### 55.5.1 Following a folder (CO-193)
+
+`ur.Watch` tells a Go app what changed in an EVS folder, whoever changed it: the person, an agent, a member, or the same app on another device.
+
+```go
+w, err := ur.Watch("notes/", ur.Since(last)) // last: the version it had handled, or leave Since out for "from now"
+if err != nil {
+	log.Fatal(err)
+}
+for ev := range w.Events { // ev.Path, ev.Op, ev.Version
+	switch ev.Op {
+	case ur.Created, ur.Written:
+		load(ev.Path)
+	case ur.Removed:
+		forget(ev.Path)
+	case ur.Rescan: // too much changed to name: list the folder again
+		reload()
+	}
+}
+log.Print(w.Err()) // the permission was withdrawn, or the app is stopping
+```
+
+```text
+covers      the folder and everything under it, in repos of either mode; a rename is a Removed and a Created
+raised      once a change is committed, whether this device or another made it; a file written while offline is
+            raised when it reaches the store
+names       the host works them out: each signed change says which path tokens it touched and whether it wrote
+            or removed them, and this device can already name what it may read; so the servers learn nothing new
+merged      changes wait at the host, the newest for each path, until the app takes them; a slow app misses no
+            file and holds no queue; past 1,024 waiting paths, one Rescan takes their place
+rescan      also sent when a push was too large to list its changes, or the log no longer reaches Since
+late        about 2 s after the commit while connected (DESIGN's S2); a lost hint is made up at the next change
+            or reconnect, and within the hour at the latest (§11.10)
+its own     the app's own writes on this device aren't sent to it, unless it asks with ur.Own, so a handler that
+            writes can't set itself off (Q-WASM-10)
+permission  reading the folder; Watch asks for it like any first use, and ends with an error once it is withdrawn;
+            names written by others carry their taint, as a listing's do (§7.8)
+limits      16 watches an app; the host keeps one subscription for each folder, however many apps follow it
+bridge      one call, answered when something has changed: no new mechanism, and no work while it waits
+```
+
+- **On a phone** events stop when the app is suspended. On return the app gets what changed, merged. No wake push starts a Go app.
+- **On ur.io** it works while the page is open: a page can't listen, but it can follow.
+- **Two running copies both see each change.** "Keep running on" makes that common. An app that acts on a change, by sending mail say, first writes that it has taken it: the second copy's write is refused, since it was made on an older version (55.8).
 
 #### 55.6 Part D: acting as itself
 
@@ -1102,6 +1159,7 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 | D-WASM-8 | No VPN component links or loads any of it (**decided**, CO-188) |
 | D-WASM-9 | Agents may build and run Go apps on a person's device, with no permission beyond their run's own (**decided**, CO-192) |
 | D-WASM-10 | The first version has "Keep running on", and has no sharing and no screens of a Go app's own (**decided**, CO-192) |
+| D-WASM-11 | The bridge has `Watch` for EVS folders in the first version (**decided**, CO-193). It names files and what happened to them, merges by path, and resumes from a version |
 
 #### 55.12 Questions
 
@@ -1114,6 +1172,8 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 - **Q-WASM-7. Where do modules come from?** *Options:* (a) Go's public proxy and checksum database, fetched through URnetwork's network; (b) only modules the person has put in EVS. *Recommended:* (a), kept in EVS after the first fetch. The proxy sees module names and an exit's address, not the person's.
 - **Q-WASM-8. Does the library ship prebuilt or as source?** *Recommended:* prebuilt, 21 MB with xz. Source is 7 MB, but building all of it took 28 s of CPU on the test Mac.
 - **Q-WASM-9. Is the desktop compiler inside `ur`, or a file beside it?** *Recommended:* beside it, in the same signed release. It adds 21 MB, and most commands never use it.
+- **Q-WASM-10. Is an app told of its own writes?** *Options:* (a) no, unless it asks; (b) yes, marked as its own. *Recommended:* (a). A handler that writes to the folder it follows would otherwise run for ever, each turn a signed push. The same app's writes on another device are always sent.
+- **Q-WASM-11. Who remembers where an app left off?** *Options:* (a) the app, by keeping `ev.Version` and passing `Since`; (b) the host, for each file's hash. *Recommended:* (a). Only the app knows when it has finished with a change, and a rebuilt file has a new hash.
 
 #### 55.13 Risks
 
@@ -1125,11 +1185,12 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 | A security fix in Go | The toolchain follows the release's pinned Go, and files built with a version that has a known hole say so, with Rebuild |
 | A hostile visitor takes over a Go app | It reaches its own folder and nothing else; outward acts wait for the person (55.6) |
 | Two devices write one file | The second write is refused, never merged silently (55.8) |
+| Two apps set each other off through a shared folder | Changes merge by path, and each write counts against EVS's own push limits. The record has every write under the app's name (55.6), so the person can see the loop and stop either app |
 
 #### 55.14 Order
 
 1. **Prove it on real phones:** the toolchain and one bridge call in a web view inside our apps, on an older iPhone and a mid-range Android. Ask App Review.
-2. **The bridge against a real sidecar on a desktop:** `ListenTls`, EVS, permissions and the record.
+2. **The bridge against a real sidecar on a desktop:** `ListenTls`, EVS with `Watch`, permissions and the record.
 3. **The driver and modules,** then the toolchain in every app.
 4. **Phones and ur.io.**
 5. **"Keep running on",** and WASM-1.
@@ -1148,7 +1209,7 @@ Written against the text as it stands on 2026-12-24, and checked again at the fo
 7. **DESIGN §18.4, the features table.** A row, "Go apps: build and run": fg, fg, yes, no for the extension; ur.io builds and runs, and never listens.
 8. **DESIGN §18.8.** The Go app's frame, its opaque origin and its `MessagePort`. The key origin's policy stays as it is.
 9. **DESIGN §18.10.** The `ios_extension` leg's "never" row gains the toolchain, wazero and the bridge; and `sidecar.wasm` links none of them.
-10. **DESIGN §13.7.** An app listener's connections may be handed to a Go app.
+10. **DESIGN §13.7.** An app listener's connections may be handed to a Go app. **DESIGN §11.10.** Go apps join MCP sessions and `SidecarRepoChangeListener` as receivers of change events, through a layer that names the files (§55.5.1).
 11. **DESIGN §16.** A caller kind for Go apps, beside the confirmed person, MCP and hooks (`identity_act.go:52`).
 12. **DESIGN §4; `dependencies.yml`; `NOTICE`.** The Go toolchain (BSD-3-Clause) and wazero (Apache-2.0).
 13. **DESIGN-UI.** The build screen, the permissions card, the Go app's page with its log, and "Keep running on".
@@ -1174,10 +1235,124 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 | **WASM-12. Not in the VPN** | P0 | The `ios_extension` leg and Android's VPN service link no toolchain, wazero or bridge, and their size limits hold |
 | **WASM-13. A module that lies** | P0 | A module whose bytes don't match its checksum is refused, and nothing it holds runs |
 | **WASM-14. An agent's Go app** | P0 | On a device, an agent builds and runs a Go app. It gets nothing the agent's run lacks, a tainted run's app is tainted, and no process but our compiler starts |
+| **WASM-15. Told what changed** | P0 | A Go app on one device follows a folder that another device writes to. It gets each created, written and removed file by name, in time to serve the new content within 5 s, and nothing from a folder beside it. Stopped and started again with `Since`, it gets what it missed and nothing twice. 10,000 writes at once leave it with every file's last content. It isn't told of its own writes, and a withdrawn permission ends the watch with an error |
 
 ### Research
 
 - Go 1.27.5's source: `cmd/dist/buildtool.go` for the copy and its list. Go's release notes for 1.27 mention wasm only for its experimental SIMD packages.
 - wazero v1.12.0's README and source. The WASI post on Go's blog (2023-09-13), for `wasip1` having no full sockets.
 - Apple's App Review Guidelines, 2.5.2 and 4.7, and Google Play's Device and Network Abuse policy, read 2026-12-24. How they apply to wasm is our reading.
-- The code at 54e4cb6b7. No papers were used, so nothing is filed in factury.
+- The code at 54e4cb6b7, and at 8441617e6 for §55.5.1 (`evs_subscribe.go`, `evs_payload.go:352`, `evs_list.go`). No papers were used, so nothing is filed in factury.
+
+## 5. ur.io: "Post-AI Privacy", and real screens on the products stack (UI-112)
+
+### The owner's words
+
+> UI-112: "the mmm/ur.io /privacy page headline should be "Post-AI Privacy"" (2026-12-24)
+
+> UI-113: "the slice images on /products should reflect real product UI on each slice. We need to map each slice to a real product screen, with some exceptions like SDK." (2026-12-24)
+
+> UI-114: "use fable 5.2 max to render the mock up of each slice", then "some slices are already ok like the top two" (2026-12-24)
+
+> UI-115: "on the private models i prefer we should the harness and the bot is active icon with some text streaming on the harness. i'd like that screen to be more alive" (2026-12-24), on seeing the model picker on L4
+
+**Status.** Drafted 2026-12-24. The new slices are drawn in [ui-products-slices.html](design/mocks/ui-products-slices.html). L4 is being redrawn as UI-115 asks, and the mockup shows the model picker there until it is done. No site code is changed. The questions are open, each with a recommended answer. The implementer's note is [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md).
+
+### Summary
+
+1. **ur.io/privacy opens with "Post-AI Privacy".** The policy under it doesn't change, and the page still says it is the privacy policy.
+2. **Seven slices of the stack show a real app screen** in place of an abstract drawing. The top three already do, and the SDK stays as it is.
+3. **The screens are drawn with the app's own words**, and a check fails when the app changes and the site doesn't.
+
+### What we have today
+
+- **The privacy page** is the legal policy. Its big heading is the document's own title, "Products Privacy Policy", under a badge that says "Legal" (`ur.io/react/src/pages/LegalDoc.jsx` and `ur.io/astro/src/content/Legal.astro`, which also draw the terms and the vulnerability policy). The policy is in English in every language, by design.
+- **The stack** has eleven layers. L11, L10 and L9 draw the app. The other eight are plates, and a selected one shows a small abstract picture near its foot, with most of the plate empty. In the site's code it is the `<g class="detail">` of each plate in `ExplodedConnect.jsx`, on `origin/ui-parity/site-products`.
+
+### Part A. The privacy page (UI-112)
+
+| Part of the page | Today | New |
+|---|---|---|
+| Badge | Legal | **Privacy Policy** |
+| Heading | Products Privacy Policy | **Post-AI Privacy** |
+| First line of the document | Last modified: … | **Products Privacy Policy**, as the document's own heading, then the date |
+| Browser title, address, the footer's link, the policy's text | | no change |
+
+- **Why the badge changes.** Google Play asks that an app's policy be clearly labelled as a privacy policy, for example in its title. "Post-AI Privacy" alone doesn't say so. The badge, the document's heading and the browser title do. The badge's words already exist in all six languages (`footer.privacyPolicy`).
+- **Only this document.** The terms and the vulnerability policy keep "Legal" and their own titles.
+- **The policy's source doesn't change** (`ur.io/docs/legal/privacy.md`), so no new "Last modified" date is needed. The heading is page copy, not policy.
+
+### Part B. A real screen on each slice (UI-113)
+
+| Slice | The screen on it | What the visitor sees |
+|---|---|---|
+| L11 Top of stack, L10 Connect drawer | unchanged | the app's own option dialogs and drawer (UI-114) |
+| L9 Connect canvas | unchanged | the app's connect screen |
+| **L8 TLS edge** | BR2, a device in Bridge | home-server, with its public name and "the key stays on this device" |
+| **L7 Mail** | B1, Burner's home | addresses at the person's own name, received by their own indexer |
+| **L6 EVS storage** | T46, Which file? | the person's own files, and the device each is on |
+| **L5 Private enclaves** | B11, the indexer's status | their mail enclave running, with its provider named |
+| **L4 TEE inference models** | T1, Bot mid-run, moving (UI-115) | a private model answering, word by word, "in a TEE", with the Bot icon turning |
+| **L3 Connected harnesses** | Attached sessions | work running in Codex and Claude Code on two machines |
+| L2 Foundation (the SDK) | unchanged, the exception | |
+| **L1 IP routing** | BR1, Bridge by device | the same devices and addresses that slide out around the plate |
+
+**The rules**
+
+1. **A screen that exists.** Each slice is a screen of the app, in a state the app can be in, with the app's own words. The site invents no screen.
+2. **One sample network on every slice**, so the slices agree with each other and with the devices around L1: `bitprecipice`, 100.72.0.0/16; this phone .2, laptop .3, desktop .4, home-server .5, and build-box, an enclave, .6.
+3. **Few rows, drawn 1.2 times the app's size.** A selected plate is tilted and shown at about two thirds of its size. On a phone's page it is about 270 px wide, where only the larger words can be read, so the callout has to stand without the screen.
+4. **A notice the screen shows stays on it.** L5 carries its provider's disclosure as the app words it. A slice may show part of a screen, but never crops one to lose a warning.
+5. **Prices come from the live catalog**, none hardcoded (COMPUTE §48.12). A model that leaves the catalog leaves the slice.
+6. **The callout beside the plate carries the meaning.** The screen is hidden from screen readers, as the drawing it replaces is.
+7. **The plate's front row stays**: its number, name and short note, and the small chips above them.
+8. **L4 moves, and only L4.** The answer arrives word by word, rests, and starts again, about every 12 seconds, and the Bot icon turns as DESIGN-ICON.md has it while the bot works. It moves only while it is the selected slice and on screen, with nothing but opacity and transforms changing. With reduced motion it shows the finished answer, still.
+
+**Keeping them true.** The slices are drawn as page markup, like the three app layers, not as pictures of the app. They stay sharp when tilted, translate with the site and follow the live prices. Their words are read at build time from the app's own strings, by name, so a changed string changes the slice, and a removed one fails the build (Q-UI-116).
+
+**The files.** Each screen is one file in [design/mocks/slices](design/mocks/slices), drawn with `kit.css` there. `design/mocks/tools/build_products_slices.py` puts them on the stack.
+
+### Alternatives considered
+
+- **Pictures of the real app on the plates.** They can't go wrong by hand, but they blur when tilted, need one for each language and plate size, and freeze prices.
+- **Storage (ST3) for L6.** It is real, but it shows settings: where the store is and how much it holds. It shows no file, and fills under half the plate. It is kept at `design/mocks/slices/alternatives/evs-storage.html`.
+- **The model picker (T4) for L4.** It shows a free local model and the sealed models' prices, which the callout talks about, but it is a list. The owner chose the harness at work (UI-115). It is kept at `design/mocks/slices/alternatives/tee-picker.html`.
+- **The harness list (T2) for L3.** It doesn't name Codex or Claude Code, which the callout does.
+- **Moving the policy to another address** and making /privacy a marketing page. The stores and the apps link to /privacy as the policy.
+
+### Decisions proposed
+
+- **D-UI-S1.** /privacy's heading is "Post-AI Privacy", and the page keeps "Privacy Policy" in its badge, its document heading and its browser title.
+- **D-UI-S2.** Each of the seven slices shows the screen in Part B's table, by its eight rules. L11, L10, L9 and L2 don't change.
+- **D-UI-S3.** The slices are markup whose words come from the app's strings, never recorded pictures.
+
+### Questions
+
+- **Q-UI-112. Is "Post-AI Privacy" translated?** *Recommended:* yes, in all six languages, as the home page's "Privacy Rebuilt" is. The policy under it stays in English.
+- **Q-UI-113. L3's sentence says harnesses "reach every model through ur's gateway", which its screen doesn't show. Change the sentence?** *Options:* (a) "Send work to Codex, Claude Code and other harnesses from any of your devices, and give them every model through ur's gateway."; (b) keep today's. *Recommended:* (a). It says first what the visitor is looking at. *Decider:* owner, since the sentence is site copy.
+- **Q-UI-114. L5's screen says its provider "could expose all of it", beside the title "Sealed, and named". Keep the warning on the slice?** *Options:* (a) keep it; (b) show a part of the screen without it. *Recommended:* (a). The app shows it to every person who starts one, and a page about privacy should show no less. *Decider:* owner.
+- **Q-UI-115. Which provider does L5 name?** The mockup says Hippius. *Recommended:* one that has qualified on the day the page ships, read from the same list the app reads.
+- **Q-UI-116. How do the slices stay equal to the app?** *Recommended:* words from the app's strings at build time, as above, and a person's look at the seven slices when a listed screen changes.
+- **Q-UI-117. Whose network is `bitprecipice`?** The mockup prints addresses at it: `sam@`, `admin@` and `family@bitprecipice.ur.network`. *Recommended:* before the page ships, reserve the name for URnetwork, or use one that is. No visitor's mail may reach a stranger.
+- **Q-UI-118. L8 says "the key stays on this device" while the phone looks at home-server. Change it?** *Recommended:* yes, in the app too: "the key stays on home-server". Elsewhere "this device" means the one in your hand.
+
+### Changes to the current text
+
+1. **DESIGN-UI.md, ur.io.** A new item, "Privacy page", with Part A's table.
+2. **DESIGN-UI.md, "The products page's stack".** The seven decks' pictures become the screens in Part B, by its rules, and `ui-products-slices.html` joins `ui-products-stack.html` as the reference. L3's sentence, if Q-UI-113 is (a).
+3. **DESIGN-UI.md, BR2.** The public name's line, if Q-UI-118 is yes.
+4. **The core, for T43 and T46.** L6's cards say "Changed 3 hr. ago by Codex on laptop", as DESIGN-UI.md has it. Today the core names no writer for a file on a disk, and sends a device's id for one in a repo. It should send the names before the slice ships.
+5. **INTEGRATION.md.** The tests below.
+
+### Tests
+
+| Test | Priority | It holds when |
+|---|---|---|
+| **SITE-8. The privacy page is still the policy** | P1 | In each of the six languages, /privacy has the heading "Post-AI Privacy" or its translation, once, with "Privacy Policy" in its badge and browser title, and "Products Privacy Policy" heading the document. The policy's text is byte-identical to its source. The terms and the vulnerability policy are unchanged |
+| **SITE-9. Real screens on the stack** | P1 | Each of the seven slices, selected, shows its screen with nothing cut off, at 390, 1024 and 1440 px and in Arabic. Every word on it is an app string or sample data. A string removed from the app fails the build, and a price changed in the catalog changes on the slice. L5 shows its provider's disclosure whole. L4 moves only while selected and on screen, and is still with reduced motion |
+
+### Research
+
+- Google Play's User Data policy, read 2026-12-24, on labelling a privacy policy. California's law also asks for a clear link with the word "privacy"; its exact wording was confirmed only from a secondary source.
+- The app's screens on `origin/ui-parity/android-next`, whose recorded pictures the slices were drawn from. Burner and Storage have none, so L7 follows the code and [ui-app.html](design/mocks/ui-app.html).
+- No papers were used.
