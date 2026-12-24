@@ -37,6 +37,9 @@ func TestStorageLimitsStoreLocalReadsProByItsHostedStorage(t *testing.T) {
 		if local != c.local || known != c.known {
 			t.Errorf("%s: local %t known %t", c.name, local, known)
 		}
+		if own, ok := QuotaLimitsKeepOwnStorage(c.limits); own != c.local || ok != c.known {
+			t.Errorf("%s: a gate host reads own storage %t known %t", c.name, own, ok)
+		}
 		if tier := storageLimitsStoreTier(c.limits); tier != c.tier {
 			t.Errorf("%s: the store reads tier %q", c.name, tier)
 		}

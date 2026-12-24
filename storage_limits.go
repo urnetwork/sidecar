@@ -45,6 +45,13 @@ const (
 // The limit key of the hosted store's storage, whose answer on Pro says where the store is (storageLimitsStoreLocal).
 const storageLimitsHostedKey = "storage"
 
+// Whether a network with these limits of api's keeps its own storage, its current store and its log on its own devices,
+// and whether they say: what every rule owner decision 816 wrote for Community's storage asks. A gate host with no
+// Postgres asks it here, so it judges a network as the network's own devices do.
+func QuotaLimitsKeepOwnStorage(limits *QuotaLimits) (own bool, known bool) {
+	return storageLimitsStoreLocal(limits)
+}
+
 // Whether limits put the network's current store on its own devices, local islands or a store indexer's network
 // store, and whether they say (see the file header): Community's store is local and a Team's hosted. api names a compute
 // plan's network pro as it names Pro's, and tells them apart by `storage`: 0, no hosted quota, where the store is local,

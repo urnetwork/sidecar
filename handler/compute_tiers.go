@@ -97,6 +97,26 @@ func RegisterComputeTierPrices(prices ComputeTierPrices) {
 	computeTierPrices = prices
 }
 
+// The network plan the sheet marks as the caller's (§48.4), and whether it is known. It is read from the billing tier
+// (§20.5) and never from where the network keeps its storage, which is its own on Pro as on Community (§11.13.1). A
+// network with a live compute plan has Pro, which every compute plan includes, though its tier reads free while a
+// payment is retried past Pro's grace. A tier that was not read, or that this build does not know, names no plan.
+func computeNetworkPlanOf(caller *ComputeApiCaller, level model.ComputeTierLevel) (plan string, ok bool) {
+	switch caller.NetworkTier {
+	case "free":
+		if !caller.Team && level == 0 {
+			return "community", true
+		}
+	case "pro", "team":
+	default:
+		return "", false
+	}
+	if caller.Team {
+		return "team", true
+	}
+	return "network_pro", true
+}
+
 // The grant is evaluated at the exact catalog version on the sheet.
 type computeSheetPrice struct {
 	list *model.ComputePriceList
@@ -182,6 +202,15 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 	if err != nil {
 		return nil, err
 	}
+	level := model.ComputeTierLevel(0)
+	if row != nil && row.State != model.ComputeTierStateEnded {
+		level = row.Tier
+	}
+	networkPlan, ok := computeNetworkPlanOf(caller, level)
+	if !ok {
+		// the apps mark the person's own plan by it, so a plan nobody read is no answer
+		return nil, computeApiRefusal(http.StatusServiceUnavailable, ComputeApiRefusalUnavailable)
+	}
 	ledger := model.DefaultComputeLedgerSettings()
 	paygo, err := controller.ComputePaygoOf(env, ctx, ledger, caller.NetworkId)
 	if err != nil {
@@ -194,18 +223,10 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 	answer := &computePrivateTiers{
 		SalesOpen: controller.ComputeSalesOpen(env, ctx, caller.NetworkId),
 		Plans:     public.Plans, PriceList: prices,
-		NetworkPlan: "network_pro", MayBuy: caller.MayBuy(),
-		Paygo: ComputePaygoBodyOf(ledger, paygo),
+		MayBuy: caller.MayBuy(),
+		Paygo:  ComputePaygoBodyOf(ledger, paygo), NetworkPlan: networkPlan,
 	}
-	if caller.Community {
-		answer.NetworkPlan = "community"
-	}
-	if caller.Team {
-		answer.NetworkPlan = "team"
-	}
-	level := model.ComputeTierLevel(0)
-	if row != nil && row.State != model.ComputeTierStateEnded {
-		level = row.Tier
+	if row != nil && level != 0 {
 		answer.Period = &sidecar.ComputePeriod{Tier: row.Tier.String(), State: row.State.String(), Market: row.Market.String(), StartMs: row.PeriodStart.UnixMilli(), EndMs: row.PeriodEnd.UnixMilli()}
 	}
 	other, err := controller.ComputeOtherPlanOf(env, ctx, ledger, caller.NetworkId)
