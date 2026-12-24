@@ -55,7 +55,8 @@ func TestStorageShowsAHostedCopyOnlyWhereThePlanHasOne(t *testing.T) {
 		"a compute limit": {&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 1 << 30}}, "hosted"},
 		"team":            {&QuotaLimits{Tier: storageTierTeam}, "hosted"},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			instance, _, _ := enrolledInstance(t)
 			sidecar := newTestStorageSidecar(t, instance, NewId())
 			if test.limits != nil {
@@ -69,7 +70,7 @@ func TestStorageShowsAHostedCopyOnlyWhereThePlanHasOne(t *testing.T) {
 			if test.mode == "" && state.Mode != string(StorageModeHosted) {
 				t.Fatalf("the device's rules read %q", state.Mode)
 			}
-		})
+		}()
 	}
 }
 
