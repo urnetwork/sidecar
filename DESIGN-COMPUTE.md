@@ -3046,7 +3046,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 
 | Event | From | Fields that matter | App component |
 |---|---|---|---|
-| `agent_start`, `agent_end`, `agent_settled` | Pi | stop reason; `will_retry`; on `agent_end`, `asks` and `leftOpen`, the latter a list of the thread views below, absent when the run leaves nothing (§36.10) | the run's status line; "Left open" after its result (DESIGN-UI.md T29) |
+| `agent_start`, `agent_end`, `agent_settled` | Pi | stop reason; `will_retry`; on `agent_end`, `asks` and `leftOpen`, the latter a list of the thread views below, absent when the run leaves nothing (§36.10), and `notesNotStored`, `{id, count}`, where notes of the run aren't in the person's memory as the prompt ends: `memory_not_read`, its versions couldn't be read to their end in time, or `memory_unavailable`. The run stores them with its next prompt's; the exit code of `ur harness` says nothing of them, a line on stderr does (decision 1189) | the run's status line; "Left open" after its result (DESIGN-UI.md T29); the notes in the app's own words |
 | `turn_start`, `turn_end` | Pi | turn number | — |
 | `message_start`, `message_update`, `message_end` | Pi | role; `assistantMessageEvent` deltas (text, thinking, tool call); `message_end` is authoritative | message bubble (markdown, streaming); a collapsible thinking block |
 | `tool_execution_start`, `tool_execution_update`, `tool_execution_end` | Pi | tool, call id, args, partial and final result, `details` | tool card; `details` picks the view: a diff for `edit`, `write` and `git diff`, a terminal for `bash` and `ssh_exec`, a file list for `ls` and `find`, a results list with links for `web_search` (§21.6), a reader view for `web_fetch` (§22.3), a message list for `mail_list` and an agenda for `calendar_list` (§23.11), and the Listeners section's rows for `listeners_list` (§26.9) |
@@ -10546,9 +10546,10 @@ Missing: a way for an agent to reach support at all, a conversation the app and 
 ```text
 ---
 name: sidecar-support
-description: Talk with URnetwork's support team for your person: report a problem with sidecar, ur, the Harness
-  or the apps, ask a question, follow up, and read support's replies. Use it when something of URnetwork's fails
-  or behaves unexpectedly and you cannot fix it, or when your person asks for support.
+description: >-
+  Read before you start when sidecar, ur, the Harness or a URnetwork app crashes or misbehaves and you can't fix it,
+  or when the person wants its makers told of a problem or asked something, or wants to know if they replied. Not for
+  faults in the person's own project, or for helping their customers.
 ---
 - what it is: your person's one conversation with URnetwork's support team, the one the app's support tab
   shows; your messages appear there under your name, and your person sees each one and each reply
