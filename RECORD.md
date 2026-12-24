@@ -404,9 +404,12 @@ order       per deposit ref, in version order (§11.12); per entry, no outcome h
             since_n at or before it (§7.10), and no log entry after it ending the right more than 10 min before that
             push's time_ms; a merged vault's entry, whose right its source's log judged, at no pin (D-RECORD-16); any
             failure: consume unrecorded, alarm. Only a judgement consumes, a pin off this chain being one: a deposit
-            whose pin this state has not reached waits, and one whose pin or a later position the ingester no longer
-            retains, or whose state did not read, stands with record_alarm deposit_unjudged, once a depositor, since
-            its CONSUME would lose it for good. It is judged before it opens, so a standing deposit is not fetched.
+            whose pin this state has not reached waits. At a pin the ingester no longer retains its state's rows
+            answer (record_auth_past.go): a depositor that could deposit there and still may today has its deposit
+            taken in, a receipt-only one its receipts. A deposit the rows leave open, one at a position no longer
+            retained, or one whose state did not read stands with record_alarm deposit_unjudged, once a depositor, and
+            counted in ur record log status, since its CONSUME would lose it for good. It is judged before it opens,
+            so a standing deposit is not fetched.
             A vault's merge, which closes its source, ends on a state that did not read, to run again; it refuses
             while the source holds a deposit at a pin or position no longer retained, naming its device, and once that
             device holds no right there goes on, each device's standing deposits counted and alarmed
