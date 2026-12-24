@@ -31,6 +31,8 @@ type openingPair struct {
 	Harness string `json:"harness"`
 	// Its price must be in the table, and so must that of a model named with -model.
 	Model string `json:"model"`
+	// Why this model, for whoever changes the table.
+	Why string `json:"why,omitempty"`
 }
 
 // Dollars for a million tokens of each kind.
@@ -84,6 +86,8 @@ func (self *openingPairs) pair(name string, model string) (*openingPair, *modelP
 			continue
 		}
 		chosen := *pair
+		// a check's folder keeps what it ran, and goes on after this was worded anew
+		chosen.Why = ""
 		if model != "" {
 			chosen.Model = model
 		}

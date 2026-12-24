@@ -1,8 +1,10 @@
 {
   "read": "2026-12-23",
   "pairs": [
-    {"name": "claude-small", "harness": "claude", "model": "claude-haiku-5-5"},
-    {"name": "claude-large", "harness": "claude", "model": "claude-opus-5-5"},
+    {"name": "claude-small", "harness": "claude", "model": "claude-haiku-5-5",
+      "why": "What Claude Code 2.1.330 and 2.1.334 run when a person picks Haiku. Look again when the pinned release changes."},
+    {"name": "claude-large", "harness": "claude", "model": "claude-opus-5-5",
+      "why": "What Claude Code 2.1.330 and 2.1.334 run when a person picks Opus, so it is what people of these releases get. claude-opus-5-6 is newer: change to it when the pinned release picks it."},
     {"name": "codex-small", "harness": "codex", "model": "gpt-6-luna"},
     {"name": "codex-large", "harness": "codex", "model": "gpt-6.2-sol"},
     {"name": "harness-small", "harness": "harness", "model": "Qwen/Qwen3.8-27B-TEE"},
