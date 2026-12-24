@@ -330,6 +330,17 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 	return result, nil
 }
 
+// Whether a read of the questions that failed asks for another. The hint that asked for it does not come twice, so a
+// person would hear nothing of an overrun whose one read the network or the service failed. A device that may not read
+// them, and a refusal, stay as they are.
+func computeOverrunReadRepeats(err error) bool {
+	if err == nil || errors.Is(err, ErrComputeProviderChoice) || errors.Is(err, ErrSidecarNoIdentity) {
+		return false
+	}
+	var refusal *SidecarApiError
+	return !errors.As(err, &refusal) || refusal.Status/100 != 4 || refusal.Status == http.StatusTooManyRequests
+}
+
 // A confirmed act. Recheck the state against what the person saw before
 // committing a signed change. The broker serializes against other writers.
 func (self *ComputeClient) AnswerOverrun(ctx context.Context, decision ComputeProviderDecision, origin SidecarActOrigin) error {
@@ -540,7 +551,20 @@ type computeOverrunNotice struct {
 	revision int64
 	chargeId Id
 	latestMs int64
-	keptDay  string
+	// how many overruns the view that moved the cursor counted
+	count   int64
+	keptDay string
+}
+
+// Whether a view whose latest overrun is item holds one the cursor has not passed. The broker keeps a settlement's time
+// to the minute (compute-1) and draws its call's id at random, so neither says which of one minute's overruns came
+// later: the view's count does, and so it does for one that settled in an earlier minute and was booked after. A view
+// read before the cursor's counts fewer.
+func (self *computeOverrunNotice) behind(item *ComputeOverrunItem, count int64) bool {
+	if item.SettleTimeMs != self.latestMs {
+		return self.latestMs < item.SettleTimeMs
+	}
+	return self.count < count || self.chargeId.Cmp(item.ChargeId) < 0
 }
 
 // Coalesce duplicate refreshes and throttle accepted providers to one notice
@@ -598,12 +622,14 @@ func (self *ComputeClient) overrunNoticesOf(view *ComputeOverrunsView, networkId
 				if computeProviderSlugs[item.Provider] != p.Provider {
 					continue
 				}
-				if item.SettleTimeMs > last.latestMs || item.SettleTimeMs == last.latestMs && last.chargeId.Cmp(item.ChargeId) < 0 {
+				if last.behind(item, p.Count) {
 					last.latestMs = item.SettleTimeMs
 					last.chargeId = item.ChargeId
+					last.count = p.Count
 					if p.State == "kept" {
 						day := time.UnixMilli(last.latestMs).UTC().Format(time.DateOnly)
-						if day != last.keptDay && item.SettleTimeMs > p.AnswerTimeMs {
+						// an overrun in the answer's own minute has a time before the answer: the broker counts those since
+						if day != last.keptDay && (p.SinceAnswer > 0 || item.SettleTimeMs > p.AnswerTimeMs) {
 							// a device that starts again tells of no earlier day it may not have told of: only of today
 							notify = known || day == self.clock.Now().UTC().Format(time.DateOnly)
 							last.keptDay = day

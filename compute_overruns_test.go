@@ -4,7 +4,9 @@
 package sidecar
 
 import (
+	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -42,6 +44,114 @@ func TestComputeOverrunEventsAndStaleReads(t *testing.T) {
 		if event.Kind != SidecarEventComputeOverrun || event.Outcome != "saygm" {
 			t.Fatalf("unexpected event %+v", event)
 		}
+	}
+}
+
+// The broker keeps a settlement's time to the minute and draws its call's id at random, so of two overruns in one minute
+// the second can sort behind the first, and one booked late can have an earlier minute. Each is told once all the same:
+// to the member, who is asked nothing, to an admin whose question is paused already, and, kept in that very minute,
+// the first since the answer. A view read before the last one told of tells nothing.
+func TestComputeOverrunTellsEachOfOneMinute(t *testing.T) {
+	host := &testComputeHost{events: make(chan SidecarEvent, 10)}
+	client := &ComputeClient{host: host, clock: newTestComputeClock()}
+	network := NewId()
+	minute := client.clock.Now().Truncate(time.Minute).UnixMilli()
+	// later calls draw lower ids
+	item := func(id byte, settleTimeMs int64) *ComputeOverrunItem {
+		return &ComputeOverrunItem{Provider: 3, ChargeId: Id{0: id, 15: 1}, SettleTimeMs: settleTimeMs}
+	}
+	first, second, late, third, since := item(0xf0, minute), item(0x70, minute), item(0xff, minute-time.Minute.Milliseconds()), item(0x30, minute), item(0x10, minute)
+	for _, step := range []struct {
+		name    string
+		status  ComputeProviderStatus
+		answers bool
+		items   []*ComputeOverrunItem
+		notices int
+	}{
+		{name: "the first", status: ComputeProviderStatus{State: "in_use", Open: true, Revision: 1, Count: 1}, items: []*ComputeOverrunItem{first}, notices: 1},
+		{name: "the second in its minute", status: ComputeProviderStatus{State: "paused", Open: true, Revision: 2, Count: 2}, items: []*ComputeOverrunItem{first, second}, notices: 1},
+		{name: "a read before it", status: ComputeProviderStatus{State: "in_use", Open: true, Revision: 1, Count: 1}, items: []*ComputeOverrunItem{first}},
+		{name: "a page read again", status: ComputeProviderStatus{State: "paused", Open: true, Revision: 2, Count: 2}, items: []*ComputeOverrunItem{first, second}},
+		{name: "one booked late", status: ComputeProviderStatus{State: "paused", Open: true, Revision: 2, Count: 3}, items: []*ComputeOverrunItem{first, second, late}, notices: 1},
+		{name: "another once paused, to an admin", status: ComputeProviderStatus{State: "paused", Open: true, Revision: 2, Count: 4}, answers: true, items: []*ComputeOverrunItem{first, second, third, late}, notices: 1},
+		{name: "the answer", status: ComputeProviderStatus{State: "kept", Revision: 3, Count: 4, AnswerTimeMs: minute + 30_000}, answers: true, items: []*ComputeOverrunItem{first, second, third, late}},
+		{name: "the first since the answer", status: ComputeProviderStatus{State: "kept", Revision: 3, Count: 5, AnswerTimeMs: minute + 30_000, SinceAnswer: 1}, answers: true, items: []*ComputeOverrunItem{first, second, third, since, late}, notices: 1},
+		{name: "the day's second since", status: ComputeProviderStatus{State: "kept", Revision: 3, Count: 6, AnswerTimeMs: minute + 30_000, SinceAnswer: 2}, answers: true, items: []*ComputeOverrunItem{item(0x20, minute+time.Minute.Milliseconds()), first, second, third, since, late}},
+	} {
+		step.status.Provider = "saygm"
+		client.observeOverruns(&ComputeOverrunsView{CanAnswer: step.answers, Providers: []*ComputeProviderStatus{&step.status}, Overruns: step.items}, network)
+		if count := len(host.events); count != step.notices {
+			t.Errorf("%s raised %d notices, want %d", step.name, count, step.notices)
+		}
+		for len(host.events) > 0 {
+			<-host.events
+		}
+	}
+}
+
+// The read a hint asks for fails, and no second hint comes: the client reads the questions again after its first wait
+// and tells of the overrun. A refusal is an answer, and asks for no other read.
+func TestComputeOverrunReadThatFailedIsRepeated(t *testing.T) {
+	for _, step := range []struct {
+		status  int
+		repeats bool
+	}{{status: http.StatusServiceUnavailable, repeats: true}, {status: http.StatusForbidden}} {
+		var stateLock sync.Mutex
+		status := step.status
+		reads := make(chan struct{}, 8)
+		transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+			"GET /compute/balance": func(*http.Request, []byte) (int, string) {
+				return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 1, "")
+			},
+			"GET /compute/overruns": func(*http.Request, []byte) (int, string) {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				reads <- struct{}{}
+				if status != http.StatusOK {
+					return status, `{"code":"synthetic"}`
+				}
+				return status, `{"can_answer":true,"providers":[{"provider":"saygm","state":"in_use","open":true,"revision":1,"count":1}],"overruns":[]}`
+			},
+		})
+		instance, network := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore()), NewId()
+		if err := instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		enrollTestNetwork(t, instance, network)
+		host := &testComputeNoticeHost{testComputeHost: newTestComputeHost(t, transport), store: storeOf(t, instance, network, computeNoticeStoreName)}
+		clock, settings := newTestComputeClock(), DefaultComputeClientSettings()
+		client, err := NewComputeClient(&ComputeClientArgs{Host: host, Settings: settings, Clock: clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		clock.waitArmed(t, settings.BalancePollInterval)
+		client.Refresh()
+		if step.repeats {
+			clock.waitArmed(t, settings.BalanceRetryFirstInterval)
+		} else {
+			// the loop is done with the refused read once it holds the next ask to the interval between reads
+			<-reads
+			client.Refresh()
+			clock.waitArmed(t, settings.BalanceReadMinInterval)
+		}
+		if len(host.events) != 0 {
+			t.Errorf("a read answered %d raised a notice", step.status)
+		}
+		func() {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			status = http.StatusOK
+		}()
+		if step.repeats {
+			clock.advance(settings.BalanceRetryFirstInterval)
+		} else {
+			clock.advance(settings.BalanceReadMinInterval)
+		}
+		if event := host.nextEvent(t); event.Kind != SidecarEventComputeOverrun || event.Outcome != "saygm" {
+			t.Errorf("after a read answered %d the client raised %+v", step.status, event)
+		}
+		client.Close()
+		instance.Close()
 	}
 }
 
