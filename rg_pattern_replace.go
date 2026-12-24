@@ -103,20 +103,36 @@ func (self *rgPatternReplacement) captures(ctx context.Context, text []byte, sta
 // The replacement of one match, by ripgrep's rules: $1, $name and ${name} are groups, $$ is a dollar, and a group that
 // took no part or does not exist is empty.
 func (self *rgPatternReplacement) expand(dst []byte, text []byte, slots []int) []byte {
+	self.parts(text, slots, func(part []byte) { dst = append(dst, part...) })
+	return dst
+}
+
+// How long the replacement of one match is, before any of it is made.
+func (self *rgPatternReplacement) byteCount(text []byte, slots []int) uint64 {
+	count := uint64(0)
+	self.parts(text, slots, func(part []byte) { count += uint64(len(part)) })
+	return count
+}
+
+// Visits the replacement of one match in its parts.
+func (self *rgPatternReplacement) parts(text []byte, slots []int, visit func(part []byte)) {
 	group := func(number int) {
 		if 0 <= number && 2*number+1 < len(slots) && 0 <= slots[2*number] && slots[2*number] <= slots[2*number+1] {
-			dst = append(dst, text[slots[2*number]:slots[2*number+1]]...)
+			visit(text[slots[2*number]:slots[2*number+1]])
 		}
 	}
 	rest := self.text
 	for {
 		at := bytes.IndexByte(rest, '$')
 		if at < 0 {
-			return append(dst, rest...)
+			visit(rest)
+			return
 		}
-		dst, rest = append(dst, rest[:at]...), rest[at:]
+		visit(rest[:at])
+		rest = rest[at:]
 		if 1 < len(rest) && rest[1] == '$' {
-			dst, rest = append(dst, '$'), rest[2:]
+			visit(rest[:1])
+			rest = rest[2:]
 			continue
 		}
 		begin := 1
@@ -129,7 +145,8 @@ func (self *rgPatternReplacement) expand(dst []byte, text []byte, slots []int) [
 			end++
 		}
 		if end == begin || brace && (end == len(rest) || rest[end] != '}') {
-			dst, rest = append(dst, '$'), rest[1:]
+			visit(rest[:1])
+			rest = rest[1:]
 			continue
 		}
 		name := string(rest[begin:end])

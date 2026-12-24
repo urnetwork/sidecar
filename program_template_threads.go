@@ -290,6 +290,16 @@ func (self *ThreadVersion) template(thread *Thread) *Thread {
 	return thread
 }
 
+// Whether the run shows that the finding a question asked about is gone. Its notes are what it said of some findings, so
+// one they don't name is no evidence: the finding may be left without a word, or its check paused. Without the list of
+// what stands, or for a question that names no line, only a run that left nothing at all shows it.
+func (self *ProgramTemplateRunResult) cleared(asked *templateAskedFinding) bool {
+	if self.Standing != nil && asked != nil {
+		return !slices.Contains(self.Standing, templateStandingKey(asked.Rule, asked.File, hex.EncodeToString(asked.Digest)))
+	}
+	return self.Left == 0 && !slices.ContainsFunc(self.Checks, func(check ProgramTemplateRunCheck) bool { return check.State != "passed" })
+}
+
 // How held, a thread of the schedule's which the newest result doesn't list, ends, nil where nothing shows that it did.
 func (self *templateThreadRuns) closing(held *Thread, atMillis int64) *Thread {
 	if !held.State.Counted() {
@@ -300,6 +310,10 @@ func (self *templateThreadRuns) closing(held *Thread, atMillis int64) *Thread {
 	case ThreadWhatFinding:
 		if self.result.State != ProgramTemplateRunQuiet && self.result.State != ProgramTemplateRunPassed {
 			// only a run that read every check knows that a finding is gone
+			return nil
+		}
+		if !self.result.cleared(held.askedFinding()) {
+			// it stands, and the run only had nothing to say of it
 			return nil
 		}
 		closed.State = ThreadStateFinished

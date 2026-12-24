@@ -735,15 +735,12 @@ func (self *programImportOwner) bindImportPayments(ctx context.Context, b progra
 		if err != nil {
 			return err
 		}
-		if err := self.checkImportPayment(ctx, receipt); err != nil {
+		charges, budget, err := self.importBudget(ctx, receipt)
+		if err := charges.admitMessage(budget, err, func() error { return self.stopImport(ctx, state.binding) }); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if errors.As(err, new(*programImportMovedError)) {
-				// nothing says yet that its budget is spent
-				return err
-			}
-			return errors.Join(err, self.stopImport(ctx, state.binding))
+			return err
 		}
 		if !facts.card.Running || receipt.CheckInstall(ctx, state.enclave) != nil {
 			return ErrProgramImportChanged

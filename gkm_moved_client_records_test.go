@@ -288,16 +288,16 @@ func TestGkmMovedClientRecoveryConfirmsLegacyCiphertextAndReusesIt(t *testing.T)
 	if err := client.args.Secrets.Put(name, legacy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, 4, false, false); !errors.Is(err, errGkmClientRecordTestInterrupted) {
+	if _, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, 4, false, false, nil); !errors.Is(err, errGkmClientRecordTestInterrupted) {
 		t.Fatalf("lost upload reply: %v", err)
 	}
 	client.records.files = &gkmInterruptedClientStore{SidecarStore: client.records.files, name: name + "/moved", after: true, skip: 1}
-	if _, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, 4, false, false); !errors.Is(err, errGkmClientRecordTestInterrupted) {
+	if _, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, 4, false, false, nil); !errors.Is(err, errGkmClientRecordTestInterrupted) {
 		t.Fatalf("lost replay confirmation: %v", err)
 	}
 	client = newGkmRecordsTestClient(t, instance, signer, api, true)
 	for _, at := range []uint64{4, 9} {
-		delivered, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, at, false, false)
+		delivered, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, at, false, false, nil)
 		if err != nil || !delivered {
 			t.Fatalf("exact replay at binding %d: %t, %v", at, delivered, err)
 		}
@@ -310,7 +310,7 @@ func TestGkmMovedClientRecoveryConfirmsLegacyCiphertextAndReusesIt(t *testing.T)
 	if err != nil || len(record) != header+gkmHpkeWrapByteCount || record[1] != 1 || binary.BigEndian.Uint64(record[2:header]) != 9 {
 		t.Fatalf("confirmed replay at binding 9: %v", err)
 	}
-	if delivered, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, 4, false, false); err != nil || delivered || calls != 4 {
+	if delivered, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, 4, false, false, nil); err != nil || delivered || calls != 4 {
 		t.Fatalf("an older binding changed the confirmed position: %t, %v", delivered, err)
 	}
 }
@@ -571,7 +571,7 @@ func TestGkmMovedClientRecoverySyncFailureRetriesBeforeSending(t *testing.T) {
 	}}
 	attempt := func() error {
 		client := newGkmRecordsTestClient(t, instance, signer, api, true)
-		delivered, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, 3, false, false)
+		delivered, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, 3, false, false, nil)
 		if !delivered && err == nil {
 			t.Fatal("recovery did not settle")
 		}
@@ -619,7 +619,7 @@ func TestGkmMovedClientSyncsConfirmedReplayBeforeRetiringLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	attempt := func() error {
-		_, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, 4, false, true)
+		_, err := client.deliverMovedMigrationRecovery(t.Context(), key.RepoId(), form, key, args, name, 4, false, true, nil)
 		return err
 	}
 	for range 2 {

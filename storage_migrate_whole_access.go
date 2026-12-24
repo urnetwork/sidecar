@@ -16,6 +16,9 @@
 //	          which this store can join only by a merge
 //	unclear   an answer that was lost, or one api gave while it holds part of the run, leaves the log stopped: the
 //	          same run goes again at the next resume, and never do two sequencers append to one log
+//	alone     a tip handed over alone leaves no trace in what api holds, and api refuses the same tip again once the
+//	          plan has fallen since or the log it goes on with admits this device no longer. A log of api's that went on
+//	          past the tip was handed over; else this store's goes on only once api has stopped at that tip
 //	repo      after the repo's cut, its key service takes no write while one snapshot of the store is read: the
 //	          destination reserves the arrival, is bound to the source's exact generation floor and group forms, and
 //	          takes the repo's key objects byte for byte
@@ -53,6 +56,7 @@ type storageWholeAccess struct {
 	from        *EvsClient
 	to          *EvsClient
 	adopter     ConfigLogAdopter
+	log         storageLogReleaser
 	// where api's own copy of this log ends, one that moved down from it: it takes what follows alone. Nil where api
 	// holds none
 	past *bridge.AuthPin
@@ -63,19 +67,22 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 	if err := storageWholeBuilt(source, destination); err != nil {
 		return nil, err
 	}
+	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(ctx, destination) }}
+	if !sourceNeeded {
+		access.SourceOver = sidecar.wholeStoreSwitched(destination)
+		return access, nil
+	}
 	if storageRefHosted(source) {
-		return openStorageWholeDown(ctx, sidecar, source, destination, sourceNeeded)
+		return openStorageWholeDown(ctx, sidecar, source, destination, access)
 	}
 	if storageWholeAcrossStores(source, destination) {
-		return openStorageWholeAcross(ctx, sidecar, source, destination, sourceNeeded)
-	}
-	whole := &storageWholeAccess{sidecar: sidecar, source: source, destination: destination, adopter: sidecar.sidecarApi}
-	access := &StorageMigrationWholeAccess{Switch: whole.switchStores}
-	if !sourceNeeded {
-		return access, nil
+		return openStorageWholeAcross(ctx, sidecar, source, destination, access)
 	}
 	if sidecar.sidecarApi == nil {
 		return nil, ErrStorageStoreUnreachable
+	}
+	whole := &storageWholeAccess{
+		sidecar: sidecar, source: source, destination: destination, adopter: sidecar.sidecarApi, log: sidecar.sidecarApi,
 	}
 	follower := sidecar.ConfigFollower()
 	if follower == nil || follower.Client() == nil {
@@ -89,7 +96,7 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 	if err != nil {
 		return nil, err
 	}
-	if whole.past, err = sidecar.storageHostedLogPast(ctx, state); err != nil {
+	if whole.past, err = sidecar.storageWholePast(ctx, service, state); err != nil {
 		return nil, errors.Join(errStorageMigrateRetryPending, err)
 	}
 	identity := sidecar.currentIdentity()
@@ -191,11 +198,7 @@ func (self *storageWholeAccess) handOver(ctx context.Context, migrationId Id, ch
 		adoptErr = fmt.Errorf("%w: api answered another tip than the one handed over", ErrConfigAdoptDisagrees)
 	}
 	if adoption.Pin != nil {
-		// api holds every entry already, so nothing it holds tells whether it took the tip back
-		if configAdoptRefused(adoptErr) {
-			return self.giveBack(ctx, adoptErr)
-		}
-		return errors.Join(errStorageMigrateRetryPending, adoptErr)
+		return self.settleTip(ctx, tip, adoptErr)
 	}
 	held, err := configLogHeldAt(ctx, self.adopter, adoption, tip)
 	if err == nil && held == configLogHeldPart && moved.From != nil && configAdoptRefused(adoptErr) {
@@ -215,6 +218,35 @@ func (self *storageWholeAccess) handOver(ctx context.Context, migrationId Id, ch
 		return self.giveBack(ctx, adoptErr)
 	}
 	return errors.Join(errStorageMigrateRetryPending, adoptErr)
+}
+
+// Settles a handover of tip alone that api did not answer with it (the file header's alone row): nil once api has the
+// log, and this store sequences on only beside a log of api's that is stopped or gone.
+func (self *storageWholeAccess) settleTip(ctx context.Context, tip *bridge.AuthPin, adoptErr error) error {
+	if !configAdoptRefused(adoptErr) {
+		return errors.Join(errStorageMigrateRetryPending, adoptErr)
+	}
+	held, err := self.adopter.ReadConfigProjection(ctx, 0)
+	refused := (*SidecarApiError)(nil)
+	switch {
+	case errors.As(err, &refused) && refused.localStore():
+		// api keeps no log of the network's any more
+		return self.giveBack(ctx, adoptErr)
+	case err != nil:
+		return errors.Join(errStorageMigrateRetryPending, adoptErr, err)
+	case tip.GetVersion() < held.Tip.GetVersion():
+		return nil
+	}
+	// api answers the stop at tip while its log waits there or its plan leaves the store to its own devices, and refuses
+	// it while it sequences the log
+	stopped, err := self.log.PostConfigRelease(ctx, tip)
+	if err == nil && !equalConfigAdoptionPin(stopped, tip) {
+		err = fmt.Errorf("%w: api stopped at another tip than the one handed over", ErrConfigAdoptDisagrees)
+	}
+	if err != nil {
+		return errors.Join(errStorageMigrateRetryPending, adoptErr, err)
+	}
+	return self.giveBack(ctx, adoptErr)
 }
 
 // The stopped log's run with the config repo's pushes its newest base names, from version 1.
@@ -330,11 +362,6 @@ func (self *storageWholeAccess) arrive(ctx context.Context, migrationId Id, repo
 	return NewStorageWholeGkmGroups(snapshot, keys)(ctx, migrationId, self.source, self.destination, repoId)
 }
 
-// This device's clients take the destination, and the component closes the store it held.
-func (self *storageWholeAccess) switchStores(ctx context.Context) error {
-	return self.sidecar.switchWholeStore(ctx, self.destination)
-}
-
 // This device's clients take a whole move's destination, and the component opens or closes the store it holds. ctx is
 // the run's, for which this is the last act on a store.
 func (self *Sidecar) switchWholeStore(ctx context.Context, destination StorageStoreRef) error {
@@ -349,6 +376,25 @@ func (self *Sidecar) switchWholeStore(ctx context.Context, destination StorageSt
 	}
 	self.StorageChanged()
 	return nil
+}
+
+// Whether this device's clients took a whole move's destination already, which ends its open move in the same record.
+func (self *Sidecar) wholeStoreSwitched(destination StorageStoreRef) bool {
+	record, err := self.storageStateRecord()
+	return err == nil && !record.StoreMoveOpen && storageSameStore(self.storageKeptInUse(record), destination)
+}
+
+// Where api's own copy of the held log ends, for its handover. A log stopped for api keeps where that was, since api's own
+// may have gone on past every entry this store holds once it took the log.
+func (self *Sidecar) storageWholePast(ctx context.Context, service *StorageService, state *ConfigState) (*bridge.AuthPin, error) {
+	moved, err := service.ConfigSequencer().MovedTo(ctx, service.networkId)
+	if err != nil {
+		return nil, err
+	}
+	if moved != nil && moved.Holder == (Id{}) && moved.From != nil {
+		return moved.From, nil
+	}
+	return self.storageHostedLogPast(ctx, state)
 }
 
 // Where api's own log of the network ends, where it is state's log up to there: one that moved down from the hosted
