@@ -394,7 +394,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		NetworkStore: func(state *ConfigState) bool {
 			return network
 		},
-		Log: self.sidecar.log,
+		ClientsGone: self.sidecar.sidecarClientsGone,
+		Log:         self.sidecar.log,
 	})
 	if err != nil {
 		return err
