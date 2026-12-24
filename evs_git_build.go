@@ -428,32 +428,26 @@ func (self *evsGitDiffWalk) trees(path [][]byte, a *EvsGitOid, b *EvsGitOid) err
 	if err := self.ctx.Err(); err != nil {
 		return err
 	}
-	if err := self.tally.enter(evsGitPathByteCount(path)); err != nil {
+	// b is read last, so these are its own where it stands
+	encoded, canonical := []byte(nil), true
+	sides, err := self.tally.openTrees(evsGitPathByteCount(path), func(oid EvsGitOid) ([]EvsGitRawEntry, error) {
+		var entries []EvsGitRawEntry
+		var err error
+		entries, encoded, canonical, err = self.read(oid)
+		return entries, err
+	}, a, b)
+	if err != nil {
 		return err
 	}
 	defer self.tally.leave()
-	var aEntries, bEntries []EvsGitRawEntry
-	if a != nil {
-		entries, _, _, err := self.read(*a)
-		if err != nil {
+	if b != nil && !canonical {
+		// its bytes are kept, as a file's path is
+		if err := self.tally.file(len(encoded)); err != nil {
 			return err
 		}
-		aEntries = entries
+		self.raw = append(self.raw, &protocol.EvsSealedTree{Path: slices.Clone(path), Object: encoded})
 	}
-	if b != nil {
-		entries, encoded, canonical, err := self.read(*b)
-		if err != nil {
-			return err
-		}
-		bEntries = entries
-		if !canonical {
-			// its bytes are kept, as a file's path is
-			if err := self.tally.file(len(encoded)); err != nil {
-				return err
-			}
-			self.raw = append(self.raw, &protocol.EvsSealedTree{Path: slices.Clone(path), Object: encoded})
-		}
-	}
+	aEntries, bEntries := sides[0], sides[1]
 	for i, j := 0, 0; i < len(aEntries) || j < len(bEntries); {
 		switch {
 		case j == len(bEntries) || (i < len(aEntries) && bytes.Compare(aEntries[i].Name, bEntries[j].Name) < 0):

@@ -112,18 +112,14 @@ func (self *evsGitNetWalk) directory(path string, a *EvsGitOid, b *EvsGitOid, ro
 	if err := self.ctx.Err(); err != nil {
 		return err
 	}
-	if err := self.tally.enter(len(path)); err != nil {
+	sides, err := self.tally.openTrees(len(path), func(oid EvsGitOid) ([]EvsGitRawEntry, error) {
+		return evsGitSortedEntries(self.ctx, self.source, &oid)
+	}, a, b)
+	if err != nil {
 		return err
 	}
 	defer self.tally.leave()
-	aEntries, err := evsGitSortedEntries(self.ctx, self.source, a)
-	if err != nil {
-		return err
-	}
-	bEntries, err := evsGitSortedEntries(self.ctx, self.source, b)
-	if err != nil {
-		return err
-	}
+	aEntries, bEntries := sides[0], sides[1]
 	if b != nil {
 		change := &EvsGitPathChange{Path: path, Kind: protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY}
 		if a != nil {

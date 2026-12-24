@@ -224,7 +224,9 @@ func EvsLfsRequiredDiff(ctx context.Context, repo *EvsLfsGitRepo, old *EvsGitOid
 	if oldTree == newTree {
 		return nil, nil
 	}
-	walk := &evsLfsDiffWalk{ctx: ctx, objects: run.objects, attributes: map[string]EvsGitRawEntry{}}
+	walk := &evsLfsDiffWalk{
+		ctx: ctx, objects: run.objects, tally: evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}, attributes: map[string]EvsGitRawEntry{},
+	}
 	if err := walk.directory("", &oldTree, &newTree); err != nil {
 		return nil, err
 	}
@@ -555,6 +557,8 @@ func (self *evsLfsRun) pointers(ctx context.Context, index string, candidates []
 type evsLfsDiffWalk struct {
 	ctx     context.Context
 	objects *evsLocalHookObjects
+	// both trees' folders and files at the paths walked, held to what a push takes
+	tally evsGitTreeTally
 	// files new holds that old does not hold alike, and those old held that new does not, each a possible pointer
 	gained []*evsLfsCandidate
 	lost   []*evsLfsCandidate
@@ -571,14 +575,14 @@ func (self *evsLfsDiffWalk) directory(path string, a *EvsGitOid, b *EvsGitOid) e
 	if err := self.ctx.Err(); err != nil {
 		return err
 	}
-	aEntries, err := evsGitSortedEntries(self.ctx, self.objects, a)
+	sides, err := self.tally.openTrees(len(path), func(oid EvsGitOid) ([]EvsGitRawEntry, error) {
+		return evsGitSortedEntries(self.ctx, self.objects, &oid)
+	}, a, b)
 	if err != nil {
 		return err
 	}
-	bEntries, err := evsGitSortedEntries(self.ctx, self.objects, b)
-	if err != nil {
-		return err
-	}
+	defer self.tally.leave()
+	aEntries, bEntries := sides[0], sides[1]
 	for i, j := 0, 0; i < len(aEntries) || j < len(bEntries); {
 		switch {
 		case j == len(bEntries) || (i < len(aEntries) && bytes.Compare(aEntries[i].Name, bEntries[j].Name) < 0):
@@ -632,6 +636,9 @@ func (self *evsLfsDiffWalk) side(path string, entry EvsGitRawEntry, isNew bool) 
 			self.attributes[path] = entry
 		}
 		return nil
+	}
+	if err := self.tally.file(len(path)); err != nil {
+		return err
 	}
 	candidate := &evsLfsCandidate{path: path, mode: entry.Mode, oid: entry.Oid}
 	if isNew {

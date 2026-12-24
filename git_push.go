@@ -613,16 +613,12 @@ func (self *gitPushSource) carriedBlobs(ctx context.Context, commits []EvsGitOid
 		return trees, nil
 	}
 	walk := func(roots []EvsGitOid, skip map[EvsGitOid]bool, seen map[EvsGitOid]bool, blobs map[EvsGitOid]bool) error {
-		stack := slices.Clone(roots)
-		for 0 < len(stack) {
+		queue := newEvsGitObjectQueue(func(tree EvsGitOid) bool { return seen[tree] || skip[tree] }, roots...)
+		for 0 < queue.count() {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			tree := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if seen[tree] || skip[tree] {
-				continue
-			}
+			tree := queue.takeLast()
 			seen[tree] = true
 			entries, err := self.store.ReadTree(ctx, tree)
 			if err != nil {
@@ -631,7 +627,7 @@ func (self *gitPushSource) carriedBlobs(ctx context.Context, commits []EvsGitOid
 			for _, entry := range entries {
 				switch entry.CanonMode {
 				case EvsGitModeDirectory:
-					stack = append(stack, entry.Oid)
+					queue.push(entry.Oid)
 				case EvsGitModeGitlink:
 				default:
 					blobs[entry.Oid] = true

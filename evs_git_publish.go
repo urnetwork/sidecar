@@ -600,7 +600,7 @@ func (self *evsGitPublishUpdate) checkPrefix(ctx context.Context) error {
 					return
 				}
 			}
-			evsGitTreeFiles(ctx, newEvsGitCachedTrees(self.objects, self.repo.client.settings.TreeCacheByteCount), tree, &walkErr)(yield)
+			evsGitTreeFiles(ctx, newEvsGitCachedTrees(self.objects, self.repo.client.settings.TreeCacheByteCount), tree, DefaultEvsGitTreeSettings(), &walkErr)(yield)
 		}
 		ask.drawn = files
 	}
@@ -637,26 +637,20 @@ func (self *evsGitPublishUpdate) changedFiles() iter.Seq[string] {
 
 // Every file of the tree at root, each path its raw names joined by /, drawn in the tree reader's order: names sorted
 // by their bytes, depth first, a tree read only as the drawing reaches it. A read that fails, and a tree past
-// DefaultEvsGitTreeSettings, ends the sequence and is set in walkErr, which the caller must take as a refusal.
-func evsGitTreeFiles(ctx context.Context, source EvsGitObjectSource, root EvsGitOid, walkErr *error) iter.Seq[string] {
+// settings, ends the sequence and is set in walkErr, which the caller must take as a refusal.
+func evsGitTreeFiles(ctx context.Context, source EvsGitObjectSource, root EvsGitOid, settings *EvsGitTreeSettings, walkErr *error) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		tally := &evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}
-		refused := func(err error) bool {
-			*walkErr = fmt.Errorf("%w: %w", ErrEvsGitUpdateInvalid, err)
-			return false
-		}
+		tally := &evsGitTreeTally{settings: settings, refusal: ErrEvsGitUpdateInvalid}
+		read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return evsGitSortedEntries(ctx, source, &oid) }
 		var walk func(prefix string, tree EvsGitOid) bool
 		walk = func(prefix string, tree EvsGitOid) bool {
-			if err := tally.enter(len(prefix)); err != nil {
-				return refused(err)
-			}
-			defer tally.leave()
-			entries, err := evsGitSortedEntries(ctx, source, &tree)
+			sides, err := tally.openTrees(len(prefix), read, &tree)
 			if err != nil {
 				*walkErr = err
 				return false
 			}
-			for _, entry := range entries {
+			defer tally.leave()
+			for _, entry := range sides[0] {
 				path := string(entry.Name)
 				if prefix != "" {
 					path = prefix + "/" + path
@@ -668,7 +662,8 @@ func evsGitTreeFiles(ctx context.Context, source EvsGitObjectSource, root EvsGit
 					continue
 				}
 				if err := tally.file(len(path)); err != nil {
-					return refused(err)
+					*walkErr = err
+					return false
 				}
 				if !yield(path) {
 					return false

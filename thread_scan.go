@@ -48,6 +48,8 @@ import (
 type ThreadScanSettings struct {
 	// The bundled git's readers' bounds.
 	Git *GitSettings
+	// What the walk of a commit's change may take: a push's limits.
+	Tree *EvsGitTreeSettings
 	// A `.git` file's and a commondir file's most bytes: 4 KiB.
 	GitDirFileByteCount int64
 	// The most commits one walk visits before the scan files the repository unverified: 200,000.
@@ -87,6 +89,7 @@ type ThreadScanSettings struct {
 func DefaultThreadScanSettings() *ThreadScanSettings {
 	return &ThreadScanSettings{
 		Git:                 DefaultGitSettings(),
+		Tree:                DefaultEvsGitTreeSettings(),
 		GitDirFileByteCount: 4 * 1024,
 		CommitWalkCount:     200000,
 		WalkSlopCount:       5,
@@ -1325,7 +1328,8 @@ func (self *threadScan) commitPatchId(oid EvsGitOid) ([]byte, error) {
 func (self *threadScan) treePatchId(from *EvsGitOid, to EvsGitOid) ([]byte, error) {
 	hash := sha256.New()
 	changed := false
-	tally := &evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}
+	tally := &evsGitTreeTally{settings: self.scan.Tree}
+	read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return self.objects.ReadTree(self.ctx, oid) }
 	var walk func(prefix string, one *EvsGitOid, two *EvsGitOid) error
 	walk = func(prefix string, one *EvsGitOid, two *EvsGitOid) error {
 		if one != nil && two != nil && *one == *two {
@@ -1334,21 +1338,15 @@ func (self *threadScan) treePatchId(from *EvsGitOid, to EvsGitOid) ([]byte, erro
 		if err := self.ctx.Err(); err != nil {
 			return err
 		}
-		if err := tally.enter(len(prefix)); err != nil {
+		sides, err := tally.openTrees(len(prefix), read, one, two)
+		if err != nil {
 			return err
 		}
 		defer tally.leave()
 		entries := map[string][2]*EvsGitRawEntry{}
-		for side, tree := range []*EvsGitOid{one, two} {
-			if tree == nil {
-				continue
-			}
-			read, err := self.objects.ReadTree(self.ctx, *tree)
-			if err != nil {
-				return err
-			}
-			for at := range read {
-				entry := &read[at]
+		for side, tree := range sides {
+			for at := range tree {
+				entry := &tree[at]
 				pair := entries[string(entry.Name)]
 				pair[side] = entry
 				entries[string(entry.Name)] = pair
