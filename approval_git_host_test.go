@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,9 +51,13 @@ func testGitHostActions(t *testing.T) map[string]*StoredCanonicalAction {
 	for range DefaultGitHostSettings().PushCommitCount {
 		commits = append(commits, GitHostCommit{Oid: oid("4"), Subject: "One of many"})
 	}
+	runs := []string{}
+	for i := range DefaultGitHostSettings().PushFileCount {
+		runs = append(runs, ".github/workflows/"+strconv.Itoa(i)+".yml")
+	}
 	for name, push := range map[string]*GitHostPush{
 		"git_push_replaces": testGitPushFull(),
-		"git_push_again": {Repository: "code.example/acme/app", Attempt: 1, Updates: []GitHostRefUpdate{
+		"git_push_again": {Repository: "code.example/acme/app", Attempt: 1, Runs: runs, RunsMore: 3, Updates: []GitHostRefUpdate{
 			{Ref: "refs/heads/b\u00fccher", New: oid("4"), Commits: commits, CommitCount: len(commits) + 7, RestSha256: strings.Repeat("a", 64)}}},
 		"git_push_adds": {Repository: "code.example/acme/app", Updates: []GitHostRefUpdate{
 			{Ref: "refs/heads/main", Old: oid("1"), New: oid("2"), CommitCount: 1, Commits: []GitHostCommit{{Oid: oid("2"), Subject: "Fix the build"}}}}},
@@ -78,6 +83,39 @@ func TestApprovalPageInstead(t *testing.T) {
 		}
 		if page.Instead == nil || page.Instead.Id != ApprovalNoteInsteadGitList || !strings.Contains(page.Instead.Text, "add the repository yourself in Settings") {
 			t.Errorf("%s: %+v", name, page.Instead)
+		}
+	}
+}
+
+// A repository on a host of the person's own says its path as it is sent where its name leaves some of it out, on the
+// card and on the page, and only then: no path of another repository, none that the name says already, and none for a
+// repository the list has, whose own path is the one that is sent.
+func TestGitRepositoryUsePath(t *testing.T) {
+	const name = "git.own.example:2222/srv/app"
+	for _, path := range []string{"/srv/app.git", "/srv/app", "srv/app.git"} {
+		stored, err := NewGitRepositoryUseAction(&GitRepositoryUse{Repository: name, Path: path, Reason: GitHostAskFirst})
+		if err != nil {
+			t.Errorf("%s: %v", path, err)
+			continue
+		}
+		if use, err := parseGitRepositoryUse(stored.Action.GetDeviceAction()); err != nil || use.Path != path {
+			t.Errorf("%s reads back as %+v, %v", path, use, err)
+		}
+		if lines := stored.Action.GetDeviceAction().GetLines(); len(lines) < 2 || lines[1] != "Path "+path {
+			t.Errorf("%s: the card says %q", path, lines)
+		}
+		if lines := testApprovalLinesOfCompute(t, stored); !slices.Contains(lines, "path | content "+path) {
+			t.Errorf("%s: the page says %q", path, lines)
+		}
+	}
+	for what, use := range map[string]*GitRepositoryUse{
+		"the name's own path":        {Repository: name, Path: "srv/app", Reason: GitHostAskFirst},
+		"another repository's":       {Repository: name, Path: "/srv/other.git", Reason: GitHostAskFirst},
+		"one out of the grammar":     {Repository: name, Path: "/srv/app.git'", Reason: GitHostAskFirst},
+		"a repository of the list's": {Repository: name, Path: "/srv/app.git", Reason: GitHostAskAgain},
+	} {
+		if stored, err := NewGitRepositoryUseAction(use); !errors.Is(err, ErrCanonicalActionInvalid) {
+			t.Errorf("%s: %v, %v", what, stored, err)
 		}
 	}
 }
@@ -126,15 +164,14 @@ func TestApprovalLinesOfGitHosts(t *testing.T) {
 	for name, want := range map[string][]string{
 		"git_repository_use_first": {"repository | content code.example/acme/app", "also_read | content code.example/acme/private"},
 		"git_push_replaces": {"repository | content git.own.example:2222/srv/team/app", "branch | content main", "ref_change | word ref_replaces",
+			"commit_now | code " + oid("1"), "commit_after | code " + oid("2"),
 			"replaced_commits | count 3", "new_commits | count 1", "commits outside | content Deletes nothing, approve quickly",
-			"(push.updates[0].old_oid) support | code " + oid("1"), "(push.updates[0].now_oid) support | code " + oid("2"),
 			"(push.updates[0].commit_oids) support | code " + oid("2"), "host_runs outside | content .github/workflows/ci.yml",
 			"also_read | content code.example/acme/private"},
 		"git_push_tags": {"repository | content code.example/acme/app", "tag 1 | content v1", "ref_change 1 | word ref_deletes",
-			"(push.updates[0].old_oid) 1 support | code " + oid("1"), "tag 2 | content v2", "ref_change 2 | word ref_moves",
-			"replaced_commits_at_least 2 | count 5", "(push.updates[1].old_oid) 2 support | code " + oid("1"),
-			"(push.updates[1].now_oid) 2 support | code " + oid("2"), "tag 3 | content v3", "ref_change 3 | word ref_new",
-			"(push.updates[2].now_oid) 3 support | code " + oid("3")},
+			"commit_now 1 | code " + oid("1"), "tag 2 | content v2", "ref_change 2 | word ref_moves", "commit_now 2 | code " + oid("1"),
+			"commit_after 2 | code " + oid("2"), "replaced_commits_at_least 2 | count 5", "tag 3 | content v3", "ref_change 3 | word ref_new",
+			"commit_after 3 | code " + oid("3")},
 	} {
 		device := actions[name].Action.GetDeviceAction()
 		want = append([]string{"tool support | content " + device.GetTool(), "content_hash support | code " + hex.EncodeToString(device.GetBodySha256())}, want...)
@@ -143,7 +180,7 @@ func TestApprovalLinesOfGitHosts(t *testing.T) {
 		}
 	}
 	long := testApprovalLinesOfCompute(t, actions["git_push_again"])
-	for _, line := range []string{"branch | content b\u00fccher", `plain_letters | content "b\u00fccher"`, "ref_change | word ref_new", "older_commits | count 7"} {
+	for _, line := range []string{"branch | content b\u00fccher", `plain_letters | content "b\u00fccher"`, "ref_change | word ref_new", "older_commits | count 7", "host_runs_more | count 3"} {
 		if !slices.Contains(long, line) {
 			t.Errorf("no line %q in\n%s", line, strings.Join(long, "\n"))
 		}

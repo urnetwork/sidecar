@@ -153,6 +153,11 @@ func (self *gitHostCall) permit(ctx context.Context, open *gitHostOpenArgs) erro
 		}
 		name := ask.Address.Name()
 		use := &GitRepositoryUse{Repository: name, Reason: ask.Reason, AlsoRead: gitHostAlsoRead(read, name)}
+		if named := gitHostNameAddress(name, open.Settings); ask.Reason == GitHostAskFirst && gitHostNamed(open.Hosts, ask.Address.Host) == nil &&
+			named != nil && named.Path != ask.Address.Path {
+			// "x", "/x" and "x.git" are one repository on a host of the table, and may be three on another
+			use.Path = ask.Address.Path
+		}
 		action, err := NewGitRepositoryUseAction(use)
 		if err != nil {
 			return err

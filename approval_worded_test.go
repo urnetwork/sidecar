@@ -6,6 +6,7 @@ package sidecar
 // text stands in the page, value for value, and no other; and every doubt shows the text. Synthetic values only.
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -44,16 +45,27 @@ func TestApprovalPageWorded(t *testing.T) {
 				said = append(said, value.Text, strconv.FormatInt(value.Number, 10))
 			}
 		}
-		device := slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview}, render.Kind)
+		device := slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview, SidecarActionGitRepositoryUse,
+			SidecarActionGitPush}, render.Kind)
 		for _, field := range render.Fields {
 			if device && (field.Name == "device_action.title" || field.Name == "device_action.target" || strings.HasPrefix(field.Name, "device_action.lines[")) {
-				// English around values, which TestApprovalLinesOfDeviceActions finds on the body's lines
+				// English around values, which TestApprovalLinesOfDeviceActions and TestApprovalLinesOfGitHosts find on the body's lines
 				continue
 			}
 			if field.Name == "uses" && field.Value == strconv.Itoa(int(page.Uses)) {
 				continue
 			}
-			if !slices.ContainsFunc(said, func(text string) bool { return text != "" && strings.Contains(text, field.Value) }) {
+			// the page has an amount as its number, and an id as the app writes ids
+			wants := []string{field.Value}
+			if _, amount, ok := strings.Cut(field.Value, " ("); ok && strings.HasSuffix(amount, " nano-USD)") {
+				wants = append(wants, strings.TrimSuffix(amount, " nano-USD)"))
+			}
+			if id, err := hex.DecodeString(field.Value); err == nil && len(id) == recordIdByteCount {
+				wants = append(wants, recordIdOf(id).String())
+			}
+			if !slices.ContainsFunc(said, func(text string) bool {
+				return slices.ContainsFunc(wants, func(want string) bool { return text != "" && strings.Contains(text, want) })
+			}) {
 				t.Errorf("%s: the text alone says %s: %q", name, field.Name, field.Value)
 			}
 		}
