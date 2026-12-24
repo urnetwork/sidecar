@@ -119,6 +119,9 @@ type urStatusReply struct {
 	// The sockets and live shares the daemon holds, each keeping it up (§5.8, §9.9).
 	Sockets    int `json:"sockets,omitempty"`
 	LiveShares int `json:"live_shares,omitempty"`
+	// Ending this daemon now loses an enclave that was made in the person's own cloud and waits for their yes
+	// (sidecar's Daemon.EndingLosesEnclave).
+	EndingLosesEnclave bool `json:"ending_loses_enclave,omitempty"`
 }
 
 // The networks that wait for the pass set before their keys were lost.
@@ -196,6 +199,8 @@ type urEnrollParams struct {
 	Network        string `json:"network,omitempty"`
 	// What an invite's link vouches for, which the network's log has to chain to.
 	Anchor *urEnrollAnchor `json:"anchor,omitempty"`
+	// The person has an export to restore here, so nothing starts new storage (SidecarEnrollCredential.HoldsStart).
+	HoldsStart bool `json:"holds_start,omitempty"`
 }
 
 // sidecar.SidecarEnrollAnchor over the control socket.
@@ -773,6 +778,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				if sockets, ok := target.(urSocketsTarget); ok {
 					reply.Sockets, reply.LiveShares = sockets.socketCounts()
 				}
+				if host, ok := target.(urEnclaveTarget); ok {
+					reply.EndingLosesEnclave = host.endingLosesEnclave()
+				}
 				if params.Stats {
 					stats := target.stats()
 					reply.Stats = &stats
@@ -842,6 +850,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					Replace:        params.Replace,
 					DeclaresEgress: params.DeclaresEgress,
 					FirstEphemeral: call.UnderHarness(ctx),
+					HoldsStart:     params.HoldsStart,
 				}
 				if anchor := params.Anchor; anchor != nil {
 					credential.Anchor = &sidecar.SidecarEnrollAnchor{GenesisSha256: anchor.GenesisSha256, HeadVersion: anchor.HeadVersion, HeadChain: anchor.HeadChain}

@@ -31,7 +31,15 @@ func newTestUrPosterDevice(t *testing.T) (device *testUrGitDevice, world *testUr
 	})
 	return device, world, func(method string, params any, reply any) {
 		t.Helper()
-		world.member(engines, 1, 30*time.Second).during(method, func() error { return device.client.Call(device.ctx, method, params, true, reply) })
+		world.member(engines, 1, 30*time.Second).during(method, func() error {
+			for {
+				// a network's mail starts beside the daemon, which every ur command waits for
+				if err := device.client.Call(device.ctx, method, params, true, reply); !isUrMailUnready(err) || device.ctx.Err() != nil {
+					return err
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		})
 	}
 }
 

@@ -156,6 +156,9 @@ type urSettings struct {
 	// How often ur storage export asks its job again while it runs, the daemon answering at once (storage.export): 1 s,
 	// a line a second at most. Non-positive asks again at once.
 	StorageExportPollInterval time.Duration
+	// How long ur storage restore waits, right after a sign-in too, for the daemon to know this computer's storage: 1
+	// min, past the plan's read and a store's opening on a slow disk (cmd_storage_restore.go).
+	StorageRestoreStateWait time.Duration
 	// How long one of ur storage migrate's events calls asks the daemon to wait for a storage event while a migration
 	// moves: the daemon's own cap, SidecarLocalSettings.EventWaitTimeout's 25 s, under CallTimeout
 	// (cmd_storage_migrate.go). Non-positive polls without waiting.
@@ -198,6 +201,7 @@ func defaultUrSettings() *urSettings {
 		HarnessEventsWait:         sidecar.DefaultHarnessSettings().DaemonViewWait,
 		CalendarListWindow:        7 * 24 * time.Hour,
 		StorageExportPollInterval: 1 * time.Second,
+		StorageRestoreStateWait:   1 * time.Minute,
 		// the daemon's own cap on an events wait, so the two have one default
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
 		CloudBoot:         defaultCloudBootSettings(),
@@ -244,6 +248,8 @@ type urCli struct {
 	beforeDaemonUnlock func(stateDirectory string)
 	// Called once a daemon that this command had to start answers; nil calls nothing.
 	daemonStarted func()
+	// This command works on the network's mail, so callDaemon waits for a daemon that just started to have it.
+	waitsForMail bool
 	// Starts the daemon command of a copy of this ur, detached (app_daemon_copy.go).
 	spawnCopy func(command *exec.Cmd) error
 	// TEAM-M1-08's ur-cli login, nil until it lands
@@ -688,7 +694,20 @@ func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, 
 		return err
 	}
 	defer client.Close()
-	return client.Call(callCtx, method, params, confirmed, result)
+	for waited := false; ; waited = true {
+		err := client.Call(callCtx, method, params, confirmed, result)
+		if unready := isUrMailUnready(err); !self.waitsForMail || !unready && !(waited && callCtx.Err() != nil) {
+			return err
+		}
+		select {
+		case <-callCtx.Done():
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errUrMailUnready
+		case <-time.After(self.settings.SpawnRetryInterval):
+		}
+	}
 }
 
 // callDaemon for a confirmed method that asks the person at this computer to unlock: it waits as long as the prompt may
