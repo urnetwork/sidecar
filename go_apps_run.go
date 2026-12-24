@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,10 @@ type goAppLive struct {
 	kept          *goAppKeep
 	startedMillis int64
 	done          chan struct{}
+
+	// Held from reading or changing what the file may do until the run has it: one that was read before another change and
+	// given to the run after it would look like a permission taken back, which ends the run.
+	grantsLock sync.Mutex
 
 	// under the manager's state lock
 	state     string
@@ -510,18 +515,42 @@ func (self *GoApps) Answer(ctx context.Context, key string, questionKey string, 
 	} else if !slices.Contains(question.Accesses, answer.Access) {
 		return goAppRefusal(GoAppRefusedFailed, "that is no answer to this question", nil)
 	}
-	grants, err := self.changeGrants(ctx, key, run.FileSha256, func(grants *GoAppGrants) error {
+	var live *goAppLive
+	if run.ThisDevice {
+		live = self.live(key)
+	}
+	if err := self.changeLiveGrants(ctx, key, run.FileSha256, live, func(grants *GoAppGrants) error {
 		grants.put(permission)
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return err
-	}
-	if live := self.live(key); run.ThisDevice && live != nil {
-		self.applyGrants(ctx, live, grants)
 	}
 	self.runChanged(key)
 	return nil
+}
+
+// Changes what a file may do, and gives it to live, the file's run on this device, nil for none.
+func (self *GoApps) changeLiveGrants(ctx context.Context, key string, sha256 string, live *goAppLive, edit func(grants *GoAppGrants) error) error {
+	if live != nil {
+		live.grantsLock.Lock()
+		defer live.grantsLock.Unlock()
+	}
+	grants, err := self.changeGrants(ctx, key, sha256, edit)
+	if err == nil && live != nil {
+		self.applyGrants(ctx, live, grants)
+	}
+	return err
+}
+
+// Gives a run what the vault says that its file may do.
+func (self *GoApps) readLiveGrants(ctx context.Context, key string, live *goAppLive) error {
+	live.grantsLock.Lock()
+	defer live.grantsLock.Unlock()
+	grants, err := self.grants(ctx, key, live.file.Sha256)
+	if err == nil {
+		self.applyGrants(ctx, live, grants)
+	}
+	return err
 }
 
 // Refuses what a question asks until the run ends.
@@ -529,7 +558,8 @@ func (self *goAppRun) deny(key string) {
 	self.answer(key, nil, true)
 }
 
-// Gives a run what its file may do now. What was taken back ends the run, and the grant that a name ran under.
+// Gives a run what its file may do now. What was taken back ends the run, and the grant that a name ran under. The caller
+// holds the run's grantsLock.
 func (self *GoApps) applyGrants(ctx context.Context, live *goAppLive, grants *GoAppGrants) {
 	run := live.run
 	now := self.parts.clock.Now()
@@ -580,8 +610,12 @@ func (self *GoApps) Withdraw(ctx context.Context, key string, permissionKey stri
 	if record.File == nil {
 		return goAppRefusal(GoAppRefusedGone, "there is no file", nil)
 	}
+	live := self.live(key)
+	if live != nil && live.file.Sha256 != record.File.Sha256 {
+		live = nil
+	}
 	var taken *GoAppPermission
-	grants, err := self.changeGrants(ctx, key, record.File.Sha256, func(grants *GoAppGrants) error {
+	err = self.changeLiveGrants(ctx, key, record.File.Sha256, live, func(grants *GoAppGrants) error {
 		if taken = grants.permission(permissionKey); taken == nil {
 			return goAppRefusal(GoAppRefusedGone, "it was withdrawn already", nil)
 		}
@@ -591,9 +625,7 @@ func (self *GoApps) Withdraw(ctx context.Context, key string, permissionKey stri
 	if err != nil {
 		return err
 	}
-	if live := self.live(key); live != nil && live.file.Sha256 == record.File.Sha256 {
-		self.applyGrants(ctx, live, grants)
-	} else if thisId, _, err := self.parts.thisDevice(); err == nil && taken.DeviceId != nil && *taken.DeviceId == thisId && 0 < len(taken.GrantId) {
+	if thisId, _, err := self.parts.thisDevice(); live == nil && err == nil && taken.DeviceId != nil && *taken.DeviceId == thisId && 0 < len(taken.GrantId) {
 		if err := self.parts.revokeGrant(ctx, taken.GrantId); err != nil {
 			return fmt.Errorf("it may do nothing any more, and its publish ends later: %w", err)
 		}

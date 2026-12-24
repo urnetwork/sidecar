@@ -27,16 +27,28 @@ type goAppTestStore struct {
 	pathFiles    map[string]string
 	pathVersions map[string]int
 	watchers     []func()
+	// called once a file was read and before its reader has it, nil for none
+	loaded func(path string)
 }
 
 func (self *goAppTestStore) load(ctx context.Context, path string) ([]byte, string, error) {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	content, ok := self.pathFiles[path]
+	version, loaded := fmt.Sprint(self.pathVersions[path]), self.loaded
+	self.stateLock.Unlock()
+	if loaded != nil {
+		loaded(path)
+	}
 	if !ok {
 		return nil, "", ctx.Err()
 	}
-	return []byte(content), fmt.Sprint(self.pathVersions[path]), ctx.Err()
+	return []byte(content), version, ctx.Err()
+}
+
+func (self *goAppTestStore) setLoaded(loaded func(path string)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.loaded = loaded
 }
 
 func (self *goAppTestStore) replace(ctx context.Context, path string, version string, data []byte) (string, error) {
