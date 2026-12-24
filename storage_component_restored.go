@@ -36,39 +36,56 @@ type storageRestoredStore struct {
 	recovery *StorageRecovery
 	// the export of one whose move an import names, nil for one that takes the place of the store in use
 	imported *storageStateRestored
-	// ends the copy of a restore under way, nil with none. It holds openLock for as long as its export is large, so who
-	// closes or gives up the restored store ends the copy first, and a look at what opens leaves the lock alone
-	stopCopy context.CancelFunc
+	// The copies of the restores under way, one of them holding openLock for as long as its export is large and any other
+	// waiting for it. Who closes or gives up the restored store ends them first, and a look at what opens leaves the lock
+	// alone while there is one.
+	copies map[*storageRestoreCopy]bool
 }
 
-// Marks a restore's copy as under way, with openLock held, stop ending it: false once the component closed or locked.
-func (self *storageComponent) beginRestoreCopy(stop context.CancelFunc) bool {
+// One restore's copy, from before it asks for openLock, and what ends it.
+type storageRestoreCopy struct {
+	stop context.CancelFunc
+}
+
+// Marks a restore's copy as under way, stop ending it: nil once the component closed or locked. It comes before the copy
+// takes openLock, so nobody who looks or gives up meanwhile waits for the whole copy.
+func (self *storageComponent) beginRestoreCopy(stop context.CancelFunc) *storageRestoreCopy {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed || self.networkId == nil {
-		return false
+		return nil
 	}
-	self.restored.stopCopy = stop
-	return true
+	copying := &storageRestoreCopy{stop: stop}
+	if self.restored.copies == nil {
+		self.restored.copies = map[*storageRestoreCopy]bool{}
+	}
+	self.restored.copies[copying] = true
+	return copying
 }
 
 // The copy beginRestoreCopy marked is over.
-func (self *storageComponent) endRestoreCopy() {
+func (self *storageComponent) endRestoreCopy(copying *storageRestoreCopy) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.restored.stopCopy = nil
+	delete(self.restored.copies, copying)
 }
 
-// Ends the copy of a restore under way, if any: storage.state names it unfinished, and the next import goes on.
-func (self *storageComponent) stopRestoreCopy() {
-	stop := func() context.CancelFunc {
+// Takes openLock from the copies of the restores under way, if any, ending each: storage.state names its restore
+// unfinished, and the next import goes on.
+func (self *storageComponent) lockRestored() {
+	stops := func() []context.CancelFunc {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.restored.stopCopy
+		stops := []context.CancelFunc{}
+		for copying := range self.restored.copies {
+			stops = append(stops, copying.stop)
+		}
+		return stops
 	}()
-	if stop != nil {
+	for _, stop := range stops {
 		stop()
 	}
+	self.restored.openLock.Lock()
 }
 
 // What names the directory of the store of genesisSha256: the restored store's own Genesis and that of one that arrived
@@ -131,7 +148,7 @@ func (self *storageComponent) syncRestored() {
 	copying := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.restored.stopCopy != nil
+		return len(self.restored.copies) != 0
 	}()
 	if copying {
 		// nothing of it opens before the copy is whole, and the import looks again then
@@ -232,8 +249,7 @@ func resumeStorageRecoveryInto(recovery **StorageRecovery) func(ctx context.Cont
 
 // Closes the restored store, before the current store opens at its directory, at a lock or as the person gives it up.
 func (self *storageComponent) closeRestored() {
-	self.stopRestoreCopy()
-	self.restored.openLock.Lock()
+	self.lockRestored()
 	defer self.restored.openLock.Unlock()
 	self.closeRestoredInLock()
 }

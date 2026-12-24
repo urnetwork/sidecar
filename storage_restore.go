@@ -32,6 +32,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -78,10 +79,12 @@ func (self *Sidecar) StorageRestoreExport(ctx context.Context, offer *StorageImp
 			return err
 		}
 	}
-	if err := component.restoreExport(ctx, offer, merge, origin); err != nil {
+	err := component.restoreExport(ctx, offer, merge, origin)
+	// a look that came beside the copy was left to this one, however the copy ended
+	component.reconcile()
+	if err != nil {
 		return err
 	}
-	component.reconcile()
 	self.StorageChanged()
 	return nil
 }
@@ -93,8 +96,19 @@ func (self *storageComponent) restoreExport(ctx context.Context, offer *StorageI
 	if err != nil {
 		return fmt.Errorf("%w: the export names no id", ErrStorageExportInvalid)
 	}
+	copyCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	copying := self.beginRestoreCopy(stop)
+	if copying == nil {
+		return ErrStorageRestoreStopped
+	}
+	defer self.endRestoreCopy(copying)
 	self.restored.openLock.Lock()
 	defer self.restored.openLock.Unlock()
+	if copyCtx.Err() != nil {
+		// ended before it wrote anything
+		return cmp.Or(ctx.Err(), ErrStorageRestoreStopped)
+	}
 	record, err := self.sidecar.storageStateRecord()
 	if err != nil {
 		return err
@@ -125,12 +139,6 @@ func (self *storageComponent) restoreExport(ctx context.Context, offer *StorageI
 	if err != nil {
 		return err
 	}
-	copyCtx, stop := context.WithCancel(ctx)
-	defer stop()
-	if !self.beginRestoreCopy(stop) {
-		return errors.Join(ErrStorageRestoreStopped, backend.Close())
-	}
-	defer self.endRestoreCopy()
 	_, err = RestoreStorageRecovery(copyCtx, &StorageRecoverRestoreArgs{
 		Backend: backend, Offer: offer, RecoveryId: restored.RecoveryId, Origin: origin,
 		Barrier: func(barrier StorageRecoverBarrier, recoveryId Id) error {
@@ -168,15 +176,14 @@ func (self *Sidecar) StorageRestoreGiveUp(ctx context.Context, origin SidecarAct
 	if component == nil || networkId == nil {
 		return ErrStorageRestoreAbsent
 	}
-	// an import still copying ends first: what it brought back is what goes
-	component.stopRestoreCopy()
 	// no recovery files at the store meanwhile, and no join pass takes it into use
 	self.recoveries.flowLock.Lock()
 	defer self.recoveries.flowLock.Unlock()
 	join := self.storageJoin()
 	join.passLock.Lock()
 	defer join.passLock.Unlock()
-	component.restored.openLock.Lock()
+	// an import still copying ends first: what it brought back is what goes
+	component.lockRestored()
 	defer component.restored.openLock.Unlock()
 	record, err := self.storageStateRecord()
 	if err != nil {
