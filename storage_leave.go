@@ -19,6 +19,8 @@
 //	keeps    the files in its folders, and the changes of files it holds waiting, which become the island's first
 //	         content (evs_queue_leave.go). It pairs with the others again as any two islands do, once both sides
 //	         compared the numbers
+//	merges   what an island it had before had not given to the store left yet, or its person had left there, goes into
+//	         the new island instead, asked for as any merge is (carryLeftMerges)
 
 package sidecar
 
@@ -170,7 +172,7 @@ func (self *Sidecar) leaveNetworkStore(ctx context.Context) bool {
 			self.log.Warningf("[storage]the changes this device holds waiting could not be noted for its own store: %v", err)
 			return false
 		}
-		if err := self.selectNewIsland(leaving.identity.SidecarId); err != nil {
+		if err := self.selectNewIsland(leaving.identity.SidecarId, leaving.state); err != nil {
 			self.log.Warningf("[storage]this device's own store was not taken into use: %v", err)
 			return false
 		}
@@ -211,10 +213,14 @@ func (self *Sidecar) finishLeaving(cancelled bool) {
 
 // Draws a new island's directory, unless one is begun, and has this device's clients use the store there, which holds
 // nothing yet.
-func (self *Sidecar) selectNewIsland(sidecarId Id) error {
+func (self *Sidecar) selectNewIsland(sidecarId Id, left *ConfigState) error {
 	directory := make([]byte, sha256.Size)
 	if _, err := cryptorand.Read(directory); err != nil {
 		return err
+	}
+	var leftSha256 []byte
+	if left != nil {
+		leftSha256 = bytes.Clone(left.genesisChain[:])
 	}
 	// before the store in use changes: a join kept would name the network's holder again
 	if err := self.forgetStorageJoin(); err != nil {
@@ -222,7 +228,7 @@ func (self *Sidecar) selectNewIsland(sidecarId Id) error {
 	}
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
 		if record.ownStoreBegun() == nil {
-			record.StoresOwn = append(record.StoresOwn, storageStateOwnStore{Directory: directory})
+			record.StoresOwn = append(record.StoresOwn, storageStateOwnStore{Directory: directory, LeftSha256: leftSha256})
 		}
 	}); err != nil {
 		return err
@@ -312,4 +318,87 @@ func (follower *SidecarConfigFollower) beginOwnIsland() error {
 		return ErrStorageStoreUnreachable
 	}
 	return err
+}
+
+// Has each unfinished merge into the store that left this device go into the island it uses since, true once none is
+// left that does not.
+func (self *Sidecar) carryLeftMerges() bool {
+	engine := self.StorageMigrations()
+	inUse, initialized := self.storageJoinInUse()
+	record, err := self.storageStateRecord()
+	if engine == nil || !initialized || err != nil || inUse.Mode != StorageModeIsland || len(inUse.GenesisSha256) != sha256.Size {
+		return true
+	}
+	for _, own := range record.StoresOwn {
+		if !bytes.Equal(own.GenesisSha256, inUse.GenesisSha256) || len(own.LeftSha256) != sha256.Size {
+			continue
+		}
+		if err := engine.carryMerges(own.LeftSha256, inUse); err != nil {
+			self.log.Warningf("[storage]what this device had not merged yet does not go into its own storage yet: %v", err)
+			return false
+		}
+	}
+	return true
+}
+
+// Names island as the destination of each merge into the log of leftSha256, from its start: the source still has every
+// repo that was not freed, and what the person answered was about the other store's repos.
+func (self *StorageMigrationEngine) carryMerges(leftSha256 []byte, island StorageStoreRef) error {
+	migrations, err := self.List()
+	if err != nil {
+		return err
+	}
+	for _, listed := range migrations {
+		if !storageMergeLeftBehind(listed, leftSha256, island) {
+			continue
+		}
+		if err := func() error {
+			release, err := self.claimRun(listed.MigrationId)
+			if err != nil {
+				return err
+			}
+			defer release()
+			migration, err := self.Get(listed.MigrationId)
+			if err != nil || !storageMergeLeftBehind(migration, leftSha256, island) {
+				return err
+			}
+			migration.State, migration.Error = SidecarMigrationPending, ""
+			migration.Destinations, migration.Destination = []StorageStoreRef{island.clone()}, nil
+			migration.Clashes, migration.Detected, migration.DestinationExportMillis = nil, false, 0
+			migration.NeedsReview, migration.Reviewed, migration.NamesCarried = false, false, false
+			migration.Readmit, migration.AdmissionsPrepared, migration.RoomByteCount = nil, false, -1
+			migration.Repos, migration.ByteCount = storageReposLeftBehind(migration), 0
+			for _, repo := range migration.Repos {
+				migration.ByteCount += repo.ByteCount
+			}
+			return self.save(migration)
+		}(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Whether migration, a merge, still has repos for the log of leftSha256, which island takes the place of.
+func storageMergeLeftBehind(migration *SidecarMigration, leftSha256 []byte, island StorageStoreRef) bool {
+	return !migration.Whole && len(migration.Destinations) == 1 && bytes.Equal(migration.Destinations[0].GenesisSha256, leftSha256) &&
+		storageMigrateCheckHolders(migration.Source, island) == nil && 0 < len(storageReposLeftBehind(migration))
+}
+
+// The repos of migration that its source still has whole, as before their move began.
+func storageReposLeftBehind(migration *SidecarMigration) []*SidecarMigrationRepo {
+	repos := []*SidecarMigrationRepo{}
+	for _, repo := range migration.Repos {
+		if repo.Step == SidecarMigrationStepFreed || repo.canDeliverWithoutSource() {
+			continue
+		}
+		kept := repo.clone()
+		kept.Step, kept.Take = SidecarMigrationStepNone, false
+		kept.SourceCutId, kept.ActivationDigest = nil, nil
+		kept.BoundaryFiled, kept.GrantsRefiled, kept.ListenerMergeApplied = false, false, false
+		kept.ClashId, kept.SameId, kept.Forks = nil, "", nil
+		kept.GroupAddress, kept.MismatchKey, kept.Error = "", "", ""
+		repos = append(repos, kept)
+	}
+	return repos
 }
