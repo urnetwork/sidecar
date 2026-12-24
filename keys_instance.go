@@ -128,6 +128,8 @@ type SidecarInstance struct {
 	generationUnlockKeys map[uint64][]byte
 	unlockGeneration     uint64
 	networkIdKeychains   map[Id]*keychain
+	// The networks that ended here with a session's folder still standing (identity_erase.go).
+	leftFolderNetworkIds map[Id]bool
 	// The wrap files, unlock.wrap and each keychain.wrap, that this process wrote whole, so a power cut
 	// cannot take back what they hold. A failed write leaves its path out, since its rename may have gone
 	// through with its directory sync failing, and so does a file a killed process left, which this one

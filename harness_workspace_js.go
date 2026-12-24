@@ -34,7 +34,7 @@ func takeHarnessWorkspace(args *harnessWorkspaceArgs, name string) (*harnessWork
 func (self *Harness) sweepWorkspaces(ctx context.Context) {}
 
 // See sweepWorkspaces.
-func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {}
+func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) bool { return true }
 
 // One name for all, so that a run's record says it had a workspace.
 func (self *harnessMemoryWorkspace) folderName() string {

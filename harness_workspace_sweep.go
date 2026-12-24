@@ -151,15 +151,16 @@ func (self *Harness) sweepWorkspaces(ctx context.Context) {
 	self.sweepWorkspacesOf(ctx, false)
 }
 
-// See sweepWorkspaces; with erasedOnly it finishes with what the person had erased here, and looks at nothing else.
-func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {
+// See sweepWorkspaces; with erasedOnly it finishes with what the person had erased here, and looks at nothing else. False
+// where something it was to take still stands.
+func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) bool {
 	registry, ok := self.openRuns.(harnessWorkspaceRegistry)
 	if !ok || self.owners == nil || self.profile() != HarnessProfileLocal || harnessLegHosted() && self.appHost() == nil {
-		return
+		return true
 	}
 	owners := self.owners()
 	if owners == nil {
-		return
+		return true
 	}
 	sweep := &harnessFolderSweep{parent: self.workspaceArgs().parent(), owners: owners, left: self.leftNetwork(), erasedOnly: erasedOnly,
 		named: registry.workspaceNames, unsaved: self.workspaceUnsaved}
@@ -171,6 +172,7 @@ func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {
 	if leaver, ok := self.network.(harnessGitStoreLeaver); ok && 0 < count {
 		leaver.leaveGitHostStores(ctx)
 	}
+	return err == nil
 }
 
 // Whether the person had the network of a workspace erased from this device, so that it goes with what isn't saved.

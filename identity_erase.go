@@ -35,6 +35,9 @@ import (
 // The network asked for is not the one this Sidecar holds. Nothing was erased.
 var ErrSidecarEraseOtherNetwork = errors.New("this device holds another network than the deleted one; nothing was erased")
 
+// A folder that a session of the network worked in couldn't be removed. Its path is nobody's to read in a log (I-13).
+var errSessionFolderLeft = errors.New("the folder of a session here couldn't be removed")
+
 // A backend that can erase the directories a network has outside net/, its stores among them unless keepStores is set,
 // or the stores alone. One without it, as the memory backend and a browser's, keeps none there.
 type sidecarEraseBackend interface {
@@ -115,7 +118,12 @@ func (self *Sidecar) endNetwork(ctx context.Context, networkId Id, keepStores bo
 	// a pass of the run loop that saw no network has closed the store this device serves and ended the generation
 	self.wake()
 	self.closeRecordPinSession()
-	if !self.awaitRunLoop(ctx, self.wakes.Value()) || !self.endErasedSessions(ctx) {
+	if !self.awaitRunLoop(ctx, self.wakes.Value()) {
+		return ErrSidecarErasePending
+	}
+	err := self.endErasedSessions(ctx)
+	self.instance.leaveSessionFolders(networkId, errors.Is(err, errSessionFolderLeft))
+	if err != nil && !errors.Is(err, errSessionFolderLeft) {
 		return ErrSidecarErasePending
 	}
 	if storesElsewhere != nil {
@@ -195,11 +203,37 @@ func (self *SidecarInstance) markNetworkEraseLeaving(networkId Id, held bool, ke
 }
 
 // Erases what this instance still holds of networkId, which BeginNetworkErase or BeginLogout marked, and takes the mark
-// back. Nothing to do for a network with no mark. ErrSidecarErasePending, wrapping what failed, while something is left.
+// back. Nothing to do for a network with no mark. ErrSidecarErasePending, wrapping what failed, while something is left, a
+// session's folder that didn't go included.
 func (self *SidecarInstance) FinishNetworkErase(networkId Id) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
-	return self.finishNetworkEraseWithLock(networkId)
+	err := self.finishNetworkEraseWithLock(networkId)
+	if self.leavesSessionFolders(networkId) {
+		return errors.Join(ErrSidecarErasePending, errSessionFolderLeft, err)
+	}
+	return err
+}
+
+// Notes whether a session's folder of a network that ended here didn't go. workspaces.json names it as erased, so the next
+// start that looks takes it; until then the erase isn't done.
+func (self *SidecarInstance) leaveSessionFolders(networkId Id, left bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !left {
+		delete(self.leftFolderNetworkIds, networkId)
+		return
+	}
+	if self.leftFolderNetworkIds == nil {
+		self.leftFolderNetworkIds = map[Id]bool{}
+	}
+	self.leftFolderNetworkIds[networkId] = true
+}
+
+func (self *SidecarInstance) leavesSessionFolders(networkId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.leftFolderNetworkIds[networkId]
 }
 
 func (self *SidecarInstance) finishNetworkEraseWithLock(networkId Id) error {

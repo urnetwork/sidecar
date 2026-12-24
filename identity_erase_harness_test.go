@@ -117,6 +117,46 @@ func TestAnEraseCutShortTakesTheFoldersAtTheNextStart(t *testing.T) {
 	starts.holdsItsCommit(theirs)
 }
 
+// A folder that can't be removed holds up nothing else of a sign-out and is never called gone: the answer is pending, and
+// the next look takes it.
+func TestASignOutSaysThatAFolderIsLeft(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.platform.connected.Set(true)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	world.installAuthority(t, nil)
+	starts := newTestHarnessStarts(t)
+	component, err := sidecarComputeComponent[sidecarHarness](world.sidecar, harnessComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.harness.workspaceParent = starts.parent
+	networkId := world.sidecar.Identity().NetworkId
+	mine := starts.unsaved(world.sidecar.workspaceOwners().owner)
+	// the directory of the folders doesn't list just now
+	aside := starts.parent + ".aside"
+	if err := errors.Join(os.Rename(starts.parent, aside), os.WriteFile(starts.parent, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.Logout(t.Context()); !errors.Is(err, ErrSidecarErasePending) || !errors.Is(err, errSessionFolderLeft) {
+		t.Fatalf("a sign-out that left a folder answers %v", err)
+	}
+	if networks := world.instance.Networks(); len(networks) != 0 || world.instance.networkErasePending(networkId) {
+		t.Errorf("the device is still in %v", networks)
+	}
+	if err := errors.Join(os.Remove(starts.parent), os.Rename(aside, starts.parent)); err != nil {
+		t.Fatal(err)
+	}
+	if !starts.stands(mine) {
+		t.Fatal("the folder went")
+	}
+	if !component.harness.sweepWorkspacesOf(t.Context(), true) || starts.stands(mine) {
+		t.Error("the next look left the folder")
+	}
+}
+
 // A plain sign-out on a device whose Harness runs on, as a phone's app does: the folder of a session closed long ago,
 // kept until now for the work it hadn't saved, goes with the network, and the Sidecar can enroll again.
 func TestASignOutTakesTheFoldersWhileTheHarnessRunsOn(t *testing.T) {
