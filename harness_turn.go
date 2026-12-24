@@ -85,6 +85,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	// a new session's prompt program is recorded before its run journals anything more, so the record's write
 	// never meets the run's own appends; the reply to the prompt never waits on the vault (QD-1647)
 	self.recordPromptProgram(ctx, input.program)
+	self.harness.openRunWorking(self, true)
 	self.startDeadline(input)
 	finishReports := self.reportHosts(ctx)
 	defer finishReports()
@@ -232,6 +233,7 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 	}
 	go func() {
 		defer self.endRun()
+		self.harness.openRunWorking(self, true)
 		if err := self.takeWorkSlotObserved(runCtx); err != nil {
 			if runCtx.Err() != nil {
 				self.harness.questions.stopPaused(runCtx, self.questionPrompt, paused)
