@@ -818,15 +818,14 @@ func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, 
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := repos.MailConfigRepo(); !ok {
-		if !chosen {
-			if err := self.communityMayCreate(ctx, binding); err != nil {
-				return nil, err
-			}
-		}
-		if _, err := repos.EnsureMailConfig(ctx); err != nil {
+	if _, ok := repos.MailConfigRepo(); !ok && !chosen {
+		if err := self.communityMayCreate(ctx, binding); err != nil {
 			return nil, err
 		}
+	}
+	// also where the repo stands: this device finishes one it made and never keyed, and leaves another's alone
+	if _, err := repos.EnsureMailConfig(ctx); err != nil {
+		return nil, err
 	}
 	memberId, ok := mailMemberOf(state, self.sidecarId)
 	if !ok {
