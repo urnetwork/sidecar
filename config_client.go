@@ -944,6 +944,8 @@ func (self *ConfigClient) followAhead(ctx context.Context) error {
 // The one place the coverage is minted: a follow whose last page says no More (cover). A read that fails ends it as the
 // read returns (noteCoverageRead), an apply that fails and the page budget here.
 func (self *ConfigClient) followConfirmed(ctx context.Context) error {
+	// the tip of the last page whose head met a key made at a later entry
+	outrun := uint64(0)
 	for range max(self.settings.MaxPagesPerFollow, 1) {
 		log := self.configLog.Load()
 		after := uint64(0)
@@ -957,10 +959,10 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		more, last, err := self.applyProjection(ctx, log, projection)
 		if err = projection.finish(err); err != nil {
 			self.uncover()
-			if errors.Is(err, ErrGkmAuthAhead) && log != nil && after < log.Pin().GetVersion() {
-				// A removal and the base after it came in one page: the base's head is sealed under the key the removal
-				// brought, which the key client judges by the entries it was handed, and it is handed a page's as the
-				// page ends. It has them now, so the rest of the page is read again, at a newer pin each time.
+			if tip := projection.Tip.GetVersion(); errors.Is(err, ErrGkmAuthAhead) && outrun < tip {
+				// the log went on while the head was read, and a key of it is judged at the later entry: a page that
+				// holds the entry reads it, and one that ends where this one did says the key's entry is not served
+				outrun = tip
 				continue
 			}
 			return err

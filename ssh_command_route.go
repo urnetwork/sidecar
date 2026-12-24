@@ -19,7 +19,9 @@ type sshCommandRoute struct {
 	target RemoteHarnessTarget
 	grant  *sshDeviceGrant
 	read   *EnclaveSettingsRead
-	lock   sync.Mutex
+	// see holds
+	later bool
+	lock  sync.Mutex
 }
 
 // The member's scope a route is pinned to. This device's own work may hold
@@ -135,12 +137,21 @@ func (self *Sidecar) sshCommandRouteNow(ctx context.Context, name, user string) 
 	return &sshCommandRoute{core: self, host: host, target: target, grant: grant, read: read}, nil
 }
 
+// Whether the target holds: under the configuration the route was made under, or under a later one that still enrolls
+// this device and admits the enclave, for a caller that compares what else its command rests on.
+func (self *sshCommandRoute) holds() bool {
+	if self.later {
+		return self.target.standing()
+	}
+	return self.target.currentScope()
+}
+
 // A second session, a newer grant and another setting with the same
 // name are each distinct. Never refresh a route by following its name.
 func (self *sshCommandRoute) current(ctx context.Context) bool {
 	self.lock.Lock()
 	defer self.lock.Unlock()
-	if ctx.Err() != nil || self.grant.verifyFollowed(ctx) != nil || !self.target.currentScope() {
+	if ctx.Err() != nil || self.grant.verifyFollowed(ctx) != nil || !self.holds() {
 		return false
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self.core, remoteHarnessComponentName)
@@ -158,7 +169,7 @@ func (self *sshCommandRoute) current(ctx context.Context) bool {
 	latest, err := store.readAt(ctx, place, self.target.EnclaveId)
 	return err == nil && latest != nil && latest.File != nil && latest.Version != 0 && latest.base == latest.Version && len(latest.PassedOver) == 0 &&
 		latest.vaultId == self.read.vaultId && latest.Version == self.read.Version && latest.base == self.read.base &&
-		latest.WriterSidecarId == self.read.WriterSidecarId && self.target.currentScope() && self.grant.verifyFollowed(ctx) == nil
+		latest.WriterSidecarId == self.read.WriterSidecarId && self.holds() && self.grant.verifyFollowed(ctx) == nil
 }
 
 // Pin both sides of the authenticated exchange to the reviewed

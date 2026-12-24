@@ -7,6 +7,11 @@
 // The daemon refuses a caller with a harness process among its ancestors, by the pid it read off the socket, and no
 // MCP tool reaches it. It is no approval in the sense of `ur approve`: it lets nothing run and binds no merge, and what
 // the terminal says keeps to that.
+//
+// A statement is an entry its person confirmed, so where the member has no vault yet the yes makes it, as an install's
+// does (§11.12, cmd_install_vault.go): on a network whose devices all run ur nothing else would, and the statement would
+// wait in this device's spool. Only a statement the record took asks for the vault, in a call of its own once the
+// terminal has said so: a refused caller makes none, and a vault that is slow to stand hides no statement.
 
 package main
 
@@ -25,6 +30,9 @@ import (
 
 // The control method ur record attest calls.
 const urMethodRecordAttest = "record.attest"
+
+// What the terminal says above the question of a statement's vault, since the yes covers it.
+const urRecordAttestVaultLine = "It goes in your network's vault, which your yes makes if you have none."
 
 func init() {
 	registerUrRecordPart(&urRecordPart{
@@ -142,6 +150,7 @@ func runUrRecordAttest(ctx context.Context, cli *urCli, options docopt.Opts) err
 		fmt.Fprintf(tty, "  note: %s\n", strconv.Quote(params.Note))
 	}
 	fmt.Fprintf(tty, "This device signs it, and your record keeps it. It shows that you said so. It approves no action and merges nothing.\n")
+	fmt.Fprintf(tty, "%s\n", urRecordAttestVaultLine)
 	tty.Close()
 	confirmed, err := confirmOnTty(cli, "File this statement in your name?")
 	if err != nil {
@@ -164,5 +173,16 @@ func runUrRecordAttest(ctx context.Context, cli *urCli, options docopt.Opts) err
 		places = append(places, fmt.Sprintf("entry %s of log %s", entry.EntryId, entry.LogId))
 	}
 	cli.printf("stated: %s, %d commits; %s\n", statement, len(params.Commits), strings.Join(places, ", "))
+	if !slices.ContainsFunc(filed.Entries, func(entry *urRecordAttestEntry) bool { return entry.Spooled }) {
+		return nil
+	}
+	// the statement is kept whatever becomes of the vault, so a failure here is told and is not the command's
+	reply, err := urRunningDaemonVault(ctx, cli, "")
+	if err != nil {
+		reply = &urRecordVaultReply{Problem: err.Error()}
+	}
+	if reply.Problem != "" {
+		cli.printf("your vault is not made yet, so the statement waits on this device: %s\n", sidecar.HarnessSanitizeLine(reply.Problem))
+	}
 	return nil
 }

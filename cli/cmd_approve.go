@@ -10,7 +10,10 @@
 //	ur approve <proposal_id>   a revocation proposal's 64 hex digits, as `ur devices revoke` printed them on the
 //	                           proposing device: prints the proposal's plan on the terminal, and after the person's yes
 //	                           signs this device's AuthorityCosign (the root's devices.proposal and devices.cosign).
-//	                           A proposal is approved or left to expire, so --deny and --revoke take none
+//	                           A proposal is approved or left to expire, so --deny and --revoke take none. The id of a
+//	                           change to the Team's people, as `ur admin members role` or remove printed it, is
+//	                           approved the same way (cmd_admin_member_role.go), and the list names each such change
+//	                           this device may sign
 //	--revoke                   an alarm's revoke answer prints the plan it signs first (PreviewApprovalRevoke): a
 //	                           compromise revocation of the alarm's device from the alarm's entry
 //
@@ -297,15 +300,22 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	if approvalIdText == "" {
 		requests, requestsErr := urPendingRequests(ctx, cli)
-		if len(reply.Items) == 0 && len(requests) == 0 {
+		proposals, proposalsErr := urPendingMemberProposals(ctx, cli)
+		if len(reply.Items) == 0 && len(requests) == 0 && len(proposals) == 0 {
 			cli.printf("nothing waits for this device's decision\n")
 		}
 		for _, item := range reply.Items {
 			cli.printf("%s  %s%s  %s\n", item.ApprovalId, item.Kind, urApprovalSubject(item), strings.Join(item.Decisions, "|"))
 		}
 		urPrintRequests(cli, requests)
+		for _, proposal := range proposals {
+			cli.printf("%s  the team's people: %s  approve\n", proposal.ProposalId, urMemberMovesText(proposal))
+		}
 		if requestsErr != nil {
 			fmt.Fprintf(cli.stderr, "ur approve: the requests did not list: %s\n", requestsErr)
+		}
+		if proposalsErr != nil {
+			fmt.Fprintf(cli.stderr, "ur approve: the changes to the team's people did not list: %s\n", proposalsErr)
 		}
 		return nil
 	}
@@ -406,10 +416,11 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 }
 
 // ur approve <proposal_id>: an open revocation proposal's plan on the terminal, the person's yes, then this device's
-// cosign under the daemon's presence prompt.
+// cosign under the daemon's presence prompt. An id that is no revocation's is a change to the Team's people
+// (cmd_admin_member_role.go), or nothing's.
 func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string, options docopt.Opts) error {
 	if urOptionBool(options, "--deny") || urOptionBool(options, "--revoke") {
-		return errors.New("a revocation proposal is approved or left to expire: it takes no --deny or --revoke")
+		return errors.New("a proposal is approved or left to expire: it takes no --deny or --revoke")
 	}
 	proposalIdText = strings.ToLower(proposalIdText)
 	params := &sidecar.DaemonDevicesProposalParams{ProposalId: proposalIdText}
@@ -418,7 +429,15 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		return err
 	}
 	if shown.Unknown || shown.Proposal == nil {
-		return errors.New("no open revocation proposal has that id: it was approved, it expired, or this device has not read it yet")
+		// a change to the Team's people, or none
+		found, err := runUrApproveMemberProposal(ctx, cli, proposalIdText)
+		if found {
+			return err
+		}
+		if err != nil {
+			return fmt.Errorf("no open revocation proposal has that id, and the changes to the team's people did not list: %w", err)
+		}
+		return errors.New("no open proposal has that id: it was approved, it expired, or this device has not read it yet")
 	}
 	proposal := shown.Proposal
 	tty, err := cli.openTty()

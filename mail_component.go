@@ -778,6 +778,13 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 	// and a tag:mail device's registration read them; with no key client none open, and the designations stay unknown
 	// (mail_indexer.go)
 	binding.IndexerServices = mailIndexerServicesOver(ctx, binding.Gkm, binding.Config, self.settings.IndexerKeyTimeout)
+	binding.IndexerNotice = func(ctx context.Context) (*MailIndexerNotice, error) {
+		state, err := sidecar.configState()
+		if err != nil || state == nil {
+			return nil, err
+		}
+		return sidecar.enclaveIndexerNotice(ctx, state, binding.IndexerServices)
+	}
 	binding.MailIndexer = func() (bool, error) {
 		state, err := sidecar.configState()
 		if err != nil {

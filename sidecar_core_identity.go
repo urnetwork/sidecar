@@ -117,7 +117,7 @@ func (self *Sidecar) reconcileOpen() {
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrSidecarNoIdentity):
-		self.setIdentity(secrets, nil)
+		self.setIdentityOf(*networkId, secrets, nil)
 		self.stopGeneration()
 		self.leaveForUnenrolled("")
 		return
@@ -149,7 +149,11 @@ func (self *Sidecar) reconcileOpen() {
 		}
 		defer clear(connectIdentitySeed)
 	}
-	self.setIdentity(secrets, record.identity)
+	if !self.setIdentityOf(*networkId, secrets, record.identity) {
+		// a logout took the network away as this pass read its keychain: the next pass sees none
+		self.wake()
+		return
+	}
 
 	identity := record.identity
 	if identity.Generation <= endedGeneration {

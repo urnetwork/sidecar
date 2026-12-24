@@ -222,6 +222,46 @@ func (self *heldGkmAclGate) lastAsk() *gkmAclGateAsk {
 	return self.asks[len(self.asks)-1]
 }
 
+// heldGkmAclGate with a loaded state of its own, counting the loads asked for.
+type olderGkmAclGate struct {
+	heldGkmAclGate
+	snapshot    *sidecar.AclGateSnapshot
+	changeCount int
+}
+
+func (self *olderGkmAclGate) State(networkId sidecar.Id) (*sidecar.AclGateSnapshot, sidecar.AclGateStatus) {
+	return self.snapshot, sidecar.AclGateLoaded
+}
+
+func (self *olderGkmAclGate) Changed(networkId sidecar.Id) {
+	self.changeCount += 1
+}
+
+// A state behind the one a token was scoped from, its proj_v, refuses nothing (§7.9's read row): neither a scope it
+// does not give yet nor a sidecar it does not hold yet, and the newer state is asked for. As new as the token, it
+// refuses both.
+func TestAclGkmAuthStateRefusesNothingBehindTheTokensState(t *testing.T) {
+	networkId, sidecarId := connect.NewId(), connect.NewId()
+	gate := &olderGkmAclGate{snapshot: &sidecar.AclGateSnapshot{Pin: &bridge.AuthPin{Version: 6}, Config: &sidecar.ConfigState{}, Acl: &sidecar.AclState{}}}
+	state := NewAclGkmAuthState(gate, nil, nil)
+	for _, c := range []struct {
+		version     uint64
+		want        GkmAuthAnswer
+		changeCount int
+	}{{version: 6, want: GkmAuthDenied, changeCount: 0}, {version: 7, want: GkmAuthUnknown, changeCount: 2}} {
+		principal := &sidecar.Principal{NetworkId: networkId, ClientId: connect.NewId(), SidecarId: &sidecarId, ProjVersion: c.version}
+		if answer := state.HonorScope(principal, sidecar.NewId(), sidecar.AclEvsAdmin, time.UnixMilli(1790000000000)); answer != c.want {
+			t.Errorf("a scope asked at %d of a state at 6 answered %d, want %d", c.version, answer, c.want)
+		}
+		if _, answer := state.Sidecar(principal, sidecar.Id(sidecarId)); answer != c.want {
+			t.Errorf("a sidecar asked at %d of a state at 6 answered %d, want %d", c.version, answer, c.want)
+		}
+		if gate.changeCount != c.changeCount {
+			t.Errorf("at %d the newer state was asked for %d times, want %d", c.version, gate.changeCount, c.changeCount)
+		}
+	}
+}
+
 // QD-975: the real state hands the guard's whole right set to the gate cache for the gkm audience, unchanged, and
 // answers the cache's verdict on it, so a set is honored only whole: a live repo's admin, whom the gate gives admin,
 // rw and r, holds the set a read asks of its admin token, while a deleted repo's standing admin, whom it gives admin

@@ -28,7 +28,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -49,7 +48,7 @@ var (
 	// A link with no client-only part, which a device can neither check the network by nor prove its invite with.
 	ErrMemberInviteNoFragment = errors.New("the invite link is cut short: its part after # is missing")
 	// An enrollment that an invite does not go with: it admits a new device of a new member alone.
-	ErrMemberInviteEnrollment = errors.New("an invite enrolls a new, lasting device with an auth key")
+	ErrMemberInviteEnrollment = errors.New("an invite enrolls a new, lasting device")
 )
 
 // Tunables of the invites a device keeps.
@@ -79,11 +78,11 @@ func MemberInviteRole(word string) (bridge.MemberRole, error) {
 	if word == "" {
 		return bridge.MemberRole_MEMBER_ROLE_MEMBER, nil
 	}
-	role, ok := bridge.MemberRole_value["MEMBER_ROLE_"+strings.ToUpper(word)]
-	if !ok || role == int32(bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED) || word != strings.ToLower(word) {
+	role, ok := ParseMemberRole(word)
+	if !ok {
 		return bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED, fmt.Errorf("%w: its role %q", ErrMemberInviteMalformed, word)
 	}
-	return bridge.MemberRole(role), nil
+	return role, nil
 }
 
 // An issued invite as this device keeps it.
@@ -276,14 +275,14 @@ func memberInviteSignedRole(role bridge.MemberRole) bridge.MemberRole {
 
 // The invite's side of an enrollment, read before anything is sent: the network the link vouches for goes into
 // credential's Anchor, and the invite answers the join's MAC once the device has its ids (joinOf). An invite goes with
-// an auth key alone, on a new and lasting device.
+// an auth key, or with an app's mint of its own device's child, on a new and lasting device.
 func (self *SidecarEnrollCredential) takeInvite() (*MemberInvite, error) {
 	text := self.Invite
 	self.Invite = ""
 	if text == "" {
 		return nil, nil
 	}
-	if self.MintChild != nil || self.ChildJwt != "" || self.Bundle != nil || self.AttestedKeys != nil || self.Anchor != nil || self.Replace {
+	if self.ChildJwt != "" || self.Bundle != nil || self.AttestedKeys != nil || self.Anchor != nil || self.Replace {
 		return nil, ErrMemberInviteEnrollment
 	}
 	if self.Ephemeral {

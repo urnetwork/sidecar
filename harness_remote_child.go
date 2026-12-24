@@ -469,6 +469,10 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	}
 	child := &HarnessRemoteChild{parent: parent, target: target, offer: offer, origin: origin, check: check, cancel: cancel, done: make(chan struct{}),
 		currentGrant: reaches(grant.current)}
+	step = "what its approval rests on"
+	if err := grant.again(life); err != nil {
+		return nil, err
+	}
 	step = "the parent and the host as they are now"
 	cmd, err := offer.command()
 	if err != nil || !child.current(life) {

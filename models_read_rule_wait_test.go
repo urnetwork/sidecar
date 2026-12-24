@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -75,5 +76,33 @@ func TestMcpModelReadRuleWaitsForTheHeadsPolicy(t *testing.T) {
 	fixture.replica.follower.aclEngine = nil
 	if _, err := rule(); !errors.Is(err, ErrHarnessConfigUnavailable) {
 		t.Fatalf("a device without a policy: %v", err)
+	}
+}
+
+// A launch reviewed between any member's statement and the policy compiled from it is judged by that policy, once it is
+// there, and not refused for the moment between (ENC-4). What the policy says of it stands.
+func TestEnclaveLaunchIsJudgedByTheHeadsPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	clock := &testReadRuleClock{now: testAttestNow}
+	fixture.core.clock = clock
+	installedAtRead := []bool{}
+	launch := &EnclaveLauncher{device: fixture.core, state: func() (*ConfigState, error) {
+		installedAtRead = append(installedAtRead, !fixture.core.computePolicyInstalling())
+		return fixture.core.ConfigFollower().Client().State(), nil
+	}}
+	entry := fixture.extend(`{"services":["alpha"]}`)
+	fixture.apply(fixture.member, entry)
+	fixture.apply(fixture.admission, entry)
+	waits := 0
+	clock.waited = func() {
+		waits += 1
+		if waits == 2 {
+			fixture.compileACL()
+		}
+	}
+	// the synthetic network has no enclaves, so its policy refuses this one
+	err := launch.settledCathedralPolicy(t.Context(), &EnclaveLaunchReview{Provider: EnclaveProviderCathedral, Incarnation: 1, Shape: "cpu-1"})
+	if !errors.Is(err, ErrSidecarGateDenied) || waits != 2 || !slices.Equal(installedAtRead, []bool{false, false, true}) {
+		t.Fatalf("the launch was judged %v with the policy installed at %v, after %d waits", err, installedAtRead, waits)
 	}
 }

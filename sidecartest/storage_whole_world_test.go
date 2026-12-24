@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -488,6 +489,46 @@ func TestStorageWholeMoveJoinsItsOwnMembersRepos(t *testing.T) {
 		t.Fatalf("the vault another device made: %v, %+v, asked %d times", err, migration, asked)
 	}
 	world.checkMoved(migration, migrateWorldPaths())
+}
+
+// Where api takes no entry since the plan ended, the device cannot join the admins of the person's vault: the move asks
+// and says why before the log leaves, instead of trying again for good, and goes on once the vault is left behind.
+func TestStorageWholeMoveSaysALogThatTakesNoEntry(t *testing.T) {
+	for _, listedClosed := range []bool{false, true} {
+		world := newWholeWorld(t)
+		adminId, vaultId := sidecar.NewId(), sidecar.NewId()
+		vault := &sidecar.SidecarMigrationRepo{RepoId: vaultId, AdminDeviceId: &adminId, Joins: true, Own: true}
+		if listedClosed {
+			vault = &sidecar.SidecarMigrationRepo{RepoId: vaultId, AdminDeviceId: &adminId, Error: "the log takes no entry since its plan ended"}
+		}
+		world.proposed = []*sidecar.SidecarMigrationRepo{{RepoId: world.repoId, Admin: true}, vault}
+		world.listed = [][]*sidecar.SidecarMigrationRepo{{{RepoId: world.repoId, Admin: true}, vault}}
+		asked := 0
+		world.administer = func(ctx context.Context, repoId sidecar.Id) error {
+			asked += 1
+			return fmt.Errorf("%w: %w", sidecar.ErrSidecarActPending, &sidecar.SidecarApiError{
+				Route: "POST /network/config/delta", Status: http.StatusConflict, Code: "local_store",
+			})
+		}
+		engine := world.wholeEngine(nil)
+		world.proposeWhole(engine)
+		if pending, err := engine.Get(world.migrationId); err != nil || slices.ContainsFunc(pending.Repos, func(repo *sidecar.SidecarMigrationRepo) bool { return repo.Error != "" }) {
+			t.Fatalf("the move before its start: %+v, %v", pending, err)
+		}
+		migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+		if !errors.Is(err, sidecar.ErrStorageClashOpen) || migration.State != sidecar.SidecarMigrationClashed || len(migration.Clashes) != 1 ||
+			migration.Clashes[0].RepoId != vaultId || !strings.Contains(migration.Clashes[0].Error, "takes no entry since its plan ended") {
+			t.Fatalf("a vault whose admins this device cannot join: %v, %+v", err, migration)
+		}
+		if want := map[bool]int{false: 1}[listedClosed]; asked != want || world.handed != 0 || world.arrivals != 0 {
+			t.Fatalf("asked %d times, with %d handovers and %d arrivals", asked, world.handed, world.arrivals)
+		}
+		migration, err = engine.Resolve(world.ctx, world.migrationId, vaultId, sidecar.SidecarMigrationSkip, sidecar.SidecarActConfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.checkMoved(migration, migrateWorldPaths())
+	}
 }
 
 // The person's own repo that the move did not name before its start, one made since, is asked about like any other: no

@@ -270,6 +270,23 @@ func (self *Sidecar) connectInstanceIdOf(networkId Id) (Id, bool) {
 func (self *Sidecar) setIdentity(secrets SidecarSecrets, identity *SidecarIdentity) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.setIdentityWithLock(secrets, identity)
+}
+
+// setIdentity for what a pass of the run loop read of networkId's keychain: false, with nothing set, where a logout has
+// taken the Sidecar off that network since the pass began, so a read that ends late brings no signed-out identity back.
+func (self *Sidecar) setIdentityOf(networkId Id, secrets SidecarSecrets, identity *SidecarIdentity) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.networkId == nil || *self.networkId != networkId {
+		return false
+	}
+	self.setIdentityWithLock(secrets, identity)
+	return true
+}
+
+// setIdentity's work, under stateLock.
+func (self *Sidecar) setIdentityWithLock(secrets SidecarSecrets, identity *SidecarIdentity) {
 	self.coreSecrets = secrets
 	if identity == nil {
 		self.identity = nil
