@@ -3893,7 +3893,7 @@ review    `ur storage migrate` and the wizard say it in the same words (StoreRem
 start     signs the keeper as the network's store indexer, unless it is that already, and moves the store to it as any
           whole move to another device does. At every moment before the last step the log names a well-formed network
           store, so a stop or a give-up leaves every device a store that it reads and writes
-last      once the store is in use at the keeper and the old one is freed, the keeper signs the leave of every other
+last      once the store is in use at the keeper and the old one has given its repos up, the keeper signs the leave of every other
           member device, a SidecarRevoke of reason unpaired, then the retire of its own designation, and then uses the
           store as its island. A stop between any two goes on from the log alone. A keeper that holds the store
           already moves nothing and does this step alone
@@ -3902,6 +3902,8 @@ left      each other device begins a new island, with a directory, a Genesis and
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
           it finds the island that lists the store's Genesis and believes only a log that continues its own pin
+frees     the device that held the store before opens it again beside its new island, for its own jobs alone, at every
+          start: they free what the keeper took, which takes longer than the move (11.12's shred phases)
 back      by the ordinary pairing alone. An admission by an Admin gives a left device no consent of its member's
           (§7.9's consent row): the member consents again
 ```
