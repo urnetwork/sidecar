@@ -5930,7 +5930,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur models show <combination> [--task <type>] [--json]` | a row's detail line and the numbers behind it, for one type or all seven: its tag, projected or measured, its success, cost and minutes per finished task against the baseline's, the price date, and for a measurement the bench release, the tasks and rounds and the results file it came from (§40.12, §40.15); and each member's harness strength, `harness: weak (frontier-class, not yet measured)` or `harness: strong (measured 2026-12-14)`, with the line "More structure for smaller models, less for strong ones" (§42.5) |
 | `ur models settings`, `ur models set [--default <name>] [--tee-only on\|off] [--sign-in-mail withhold\|allow] [--allow <glob>…] [--egress device\|auto[:<country>]\|exit:<name>\|enclave:<name> [--provider <p>]] [--harness <h> --tier <t> <name>] [--alternate <model>=<entry>[,<entry>…]] [--task <type> --pick <combination>]` | the person's `models` key (§16.4): the default model, each task type's pick (§40.14), TEE-only, sign-in mail's withholding (§23.4), the models and providers allowed, each harness's tiers, and each model's alternates (§34.9); `set` confirmed on /dev/tty and refused to a caller with a harness process among its ancestors (DESIGN §5.8), as `ur disclosures ack` is |
 | `ur tune models`, `ur tune <model> [--estimate] [--limit=<usd>] [--runs=<n>]`, `ur tune status\|show\|stop\|go\|use\|forget <id>`, `ur tune back <model>`, `ur tune send <id> [--out=<file>]` | §55.10: tunes a model on this computer, shows the result, uses its settings or goes back, and sends the numbers to Support; each but the reads is the person's own act, refused to a caller with a harness process among its ancestors |
-| `ur infer --model <name> "<prompt>"` | one prompt, streamed |
+| `ur infer --model=<name> [--file=<path>] "<prompt>"` | one prompt, streamed; `--file`'s text, or standard input's for `-`, follows the prompt, so it never stands in `ur`'s arguments; an agent's shell reaches only a model on this device, since the call is outside its run and carries none of its marks (§25.10) |
 | `ur disclosures [--json]`, `ur disclosures ack <id>` | every disclosure (§2.8): its version, summary, whether it asks before first use, the version the person acknowledged and the network's, with who gave it; `ack <id> --network`, on an Owner's or Admin's device, acknowledges for the network's tagged and cloud sidecars (CO-41), signing the statement and saving it into the `compute` block as a policy change; `ack` prints the whole text and takes the person's answer on /dev/tty, refused without a terminal or with a harness process among its ancestors (DESIGN §5.8). `ur infer`, `ur harness` and `ur web-search` ask the same way before a first use that needs it, and otherwise answer `disclosure_required` |
 | `ur gateway status`, `token --harness <h>`, `grants`, `config <h>`, `run <h> -- <command>` | §8; `run` for a harness with no credential command (Q-GW-6) |
 | `ur install <h> --gateway` | writes §8.8's settings beside DESIGN §16.7's entries |
@@ -7630,7 +7630,7 @@ Beside `sidecar` the Harness compiles a second built-in skill, `sidecar-support`
 | `sidecar-publish` | publishing on the TLS edge: `app.<net>.ur.network` and its sign-in switch | 400 | DESIGN's M5 |
 | `sidecar-mail` | mail and burners: addresses, sign-in codes and links named but never copied, and sending with approval | 500 | DESIGN's M7; burners at M8; sending at M9 |
 | `sidecar-search` | encrypted search, web search (§21) and web fetch (§22) | 500 | DESIGN's M10; web fetch at M13a, web search at M13b |
-| `sidecar-models` | models and runs: `ur models`, `models_list` and "run on <model>" (§7.12) | 400 | M11 |
+| `sidecar-models` | models and runs: `ur models`, `models_list` and "run on <model>" (§7.12), and a text that must stay on this device, which a local model reads with `ur infer --file` in the agent's place | 500 | M11 |
 | `sidecar-calendar` | calendars (§23) | 400 | M13a |
 | `sidecar-programs` | programs and schedules (§29) | 400 | M13a |
 | `sidecar-connections` | connected services (§25) | 400 | M13b |
@@ -22850,7 +22850,7 @@ money      a paid check needs a limit in dollars for each pair. The most a call 
 - **The goal comes from the paper:** its tuned skills averaged 85%, and its weakest model reached about 64%. A skill has 36 judging runs that need it, enough to find one that is mostly ignored, not to rank two good ones.
 - **A miss is reported and fixed, and holds no release** (Q-SKO-5).
 - **Two texts make a model open a skill,** and both change together: the front matter's `description`, and the "Read … for …" line the core skill gives for it.
-- **How a description is written:** the goals a person would state, in their words; the kind of goal, never one of the check's requests; and no claim the skill's text doesn't deliver. The 300-character cap stays. Today's descriptions are older than this rule, and are rewritten where the check shows a miss.
+- **How a description is written:** the goals a person would state, in their words; the kind of goal, never one of the check's requests; and no claim the skill's text doesn't deliver. The 300-character cap stays. The 13 area skills' descriptions were rewritten by it on 2026-12-24, after the first pair (54.11).
 - **The core skill's rate** is counted in Claude Code and Codex only, in the runs that need any area. If it misses the goal, SessionStart's added context (DESIGN §16.7) is to carry one line, "Read the sidecar skill first", in the harnesses that take it. That line isn't built.
 - **The made-up answers have the release's forms.** Each is held to the output schema that the release's MCP server announces for its tool, before any run starts and when it is given. The check's plan holds a digest of the answers, so a check can't go on with others than it began with. The first real run showed why: Claude Code refused the form of 78 of the 79 tools' answers, so the model saw an error for each call.
 - **Tools that ask a person first.** The install makes Claude Code ask a person before our outward tools. A run has nobody to ask, so the check's stand-in for `ur` allows those calls, for our tools alone. The model then sees the server's own answer, that an approval is pending.
@@ -22906,10 +22906,20 @@ The owner decided Q-SKO-1. The other two are taken with the answer recommended h
 
 INTEGRATION.md's [SKO-1](INTEGRATION.md#sko-1), [SKO-4](INTEGRATION.md#sko-4) and [SKO-5](INTEGRATION.md#sko-5) hold what is built. They run on recorded sessions and scripted models, and cost nothing.
 
+**Measured on 2026-12-24, with Claude Code 2.1.334.** In how many of the 156 runs that need a skill it was opened, both halves together, and what the 234 runs cost. No near miss opened its skill in any of them.
+
+| Model | Old descriptions | New descriptions |
+|---|---|---|
+| claude-haiku-5-5 | 39, $0.54 | 92, $0.44 |
+| claude-opus-5-5 | not measured | 145, $9.46 |
+
+- On the judging half claude-opus-5-5 meets the goal and claude-haiku-5-5 doesn't. The goal itself is set over all six pairs.
+- What the new descriptions gave claude-opus-5-5 can't be said, since the old ones were never measured with it.
+- `sidecar-models` was opened in 1 of its 12 runs with each model. Asked to use a cheaper model, both chose Claude Code's own helper agents. For a text that was to stay on the computer, the small model read it in 2 of 3 runs of the rewriting half, which sent it to its provider, and said that it had stayed. The skill's text has since gained a way to do it (`ur infer --file` with a model on this device). Its description hasn't changed, and the skill hasn't been measured again.
+
 **Not done on 2026-12-24:**
 
-- No pair has been run in full on real models. The first to run is Claude Code with claude-haiku-5-5, and what it really cost is reported before the other five.
-- No description has been rewritten, since that needs the first pair's report.
+- The other four pairs, Codex and sidecar's Harness, each with a small and a large model.
 - Recordings of any harness but the three in 54.2.
 - Parts A, C and D. Entry 3 has their order, and the tests SKO-2, SKO-3 and SKO-6 to SKO-9.
 
