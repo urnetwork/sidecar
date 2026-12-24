@@ -385,6 +385,34 @@ func TestVaultFinishedAsAnotherDevicePutsItAwayIsRestored(t *testing.T) {
 	}
 }
 
+// The device that began the vault is still at it when another one puts it away, and its store takes the vault's last
+// step again just then. evs takes nothing into that vault any more, and what the device had written goes into the new
+// one.
+func TestVaultPutAwayWhileItsMakerIsAtItLosesNothing(t *testing.T) {
+	world, maker := newTestMemberVaultNetwork(t)
+	first, second := world.admitStandingBy("second", maker)
+	begun := world.stopMaker(first, testVaultStopKeyed.plan)
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	world.open(second)
+	api := world.engines.Api()
+	var lands sync.Once
+	api.RouteConfigDelta(world.networkId, func(ctx context.Context, signedBytes []byte) (*bridge.AuthPin, error) {
+		pin, err := api.AppendStatement(ctx, world.networkId, signedBytes)
+		signed := &bridge.Signed{}
+		if err == nil && proto.Unmarshal(signedBytes, signed) == nil && signed.GetType() == uint32(bridge.SignedType_SIGNED_REPO_DELETE) {
+			lands.Do(world.net.Faults().Clear)
+		}
+		return pin, err
+	})
+	t.Cleanup(func() { api.RouteConfigDelta(world.networkId, nil) })
+	made := world.awaitVaultAfter(begun, first, second)
+	world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
+	if again := world.awaitVaultAfter(begun, first, second); again != made {
+		t.Fatalf("the member's vault was %s and is %s", made, again)
+	}
+}
+
 // Waits until closed is.
 func (self *testMemberVaultWorld) awaitClosed(what string, closed <-chan struct{}) {
 	self.t.Helper()

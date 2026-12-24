@@ -15,10 +15,11 @@
 //	             alone. So it is where the config moved to this store after the vault was filed
 //	replace      a device that may make the vault (recordVaultCreator) adds itself as its admin, looks once more, and files
 //	             RepoDelete, without now, so that even one judged wrongly can be restored for 7 days. evs refuses to delete
-//	             a repo it still keys, which is the proof that it held nothing; where evs takes the deletion the vault was
-//	             finished in between, and is restored at once, also by a device that stopped before it knew (its store
-//	             names the vault meanwhile). The next look finds no vault and makes one, and of the vaults several devices
-//	             make at once one stays, as ever (record_vault.go)
+//	             a repo it still keys, which is the proof that it held nothing, and takes no push of it from then on
+//	             (QD-880). It is asked twice, §8.9's 5 s apart, by which every host of evs holds the deletion. Where evs
+//	             takes it the vault was finished in between, and is restored at once, also by a device that stopped before
+//	             it knew (its store names the vault meanwhile). The next look finds no vault and makes one, and of the
+//	             vaults several devices make at once one stays, as ever (record_vault.go)
 //	replaced     by another device: this one leaves it UnfinishedWait to restore the vault, before it makes one
 //
 // The device that began it finds its vault deleted when it comes back, and takes the one that stands.
@@ -102,16 +103,29 @@ func (self *recordVaultMember) settleUnfinished(ctx context.Context, vaultId Id)
 	return self.judgeReplaced(ctx, vaultId, self.evs.Repo(vaultId).Delete(ctx, false))
 }
 
+// Whether evs, asked to delete a repo, says that it was never active.
+func evsNeverActive(err error) bool {
+	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+}
+
 // Goes by evs's answer to the deletion of an unfinished vault: nil once the vault, finished in between, is restored, and
 // errRecordVaultUnfinished where it is gone and the next look makes a new one.
 func (self *recordVaultMember) judgeReplaced(ctx context.Context, vaultId Id, answer error) error {
+	if evsNeverActive(answer) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.clock.After(self.evs.settings.ExchangeScopeWaitTimeout):
+		}
+		answer = self.evs.Repo(vaultId).takeDeletion(ctx, false)
+	}
 	var end error
 	switch {
 	case answer == nil:
 		if err := self.evs.Repo(vaultId).Restore(ctx); err != nil {
 			return fmt.Errorf("record vault: the restore of a vault finished meanwhile: %w", err)
 		}
-	case IsEvsRefusal(answer, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING), IsEvsRefusal(answer, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND):
+	case evsNeverActive(answer):
 		self.replacedVaultId, end = vaultId, errRecordVaultUnfinished
 	default:
 		return fmt.Errorf("record vault: the unfinished vault's RepoDelete: %w", answer)
@@ -136,8 +150,17 @@ func (self *recordVaultMember) endReplacing(ctx context.Context) error {
 		self.replacingAsked = true
 		return nil
 	}
-	if repo := self.config.State().Repo(vaultId); aclRepoRowStands(repo) {
+	repo := self.config.State().Repo(vaultId)
+	if aclRepoRowStands(repo) {
 		// its RepoDelete never landed, or this state doesn't hold it yet
+		return nil
+	}
+	if deletion := repo.GetDeletion(); deletion.GetNow() || !bytes.Equal(deletion.GetSigner(), self.sidecarId.Bytes()) {
+		// another device's deletion, which is that one's to judge
+		if err := self.replacing.store.Remove(self.replacing.name); err != nil {
+			return err
+		}
+		self.replacingAsked = true
 		return nil
 	}
 	err = self.judgeReplaced(ctx, vaultId, self.evs.Repo(vaultId).takeDeletion(ctx, false))
