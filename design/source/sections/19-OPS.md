@@ -70,6 +70,7 @@ New blocks serve `GET /status` on port 80, mount `{vault: no, config: yes, site:
   - **Under a preservation hold** the job reads no hold before a repo moves, so the keys go on the same day. The shred stops at its phase 4, and the log and the `gkm/` objects, which hold no secret key, wait for the hold's end (§21.9).
   - **For the operator.** `sidecarctl network deleted-storage <env> [--list]` counts the hosted storage of accounts deleted before the job existed and changes nothing. It leaves out accounts whose request is under way and those deleted in the last 3 days, and names what the job can't read or delete: a missing log, a repo that names no account, and the log of a standing account past its plan's grace. `--queue=<count>` queues the job for them, only while the count is still that number, and never for a network with no record of its deletion.
   - **A log that doesn't read, at a plan's end.** The grace pass leaves that network as it is and looks again after 1, 2, 4 and so on up to 24 hours. The wait lives in taskworker's memory, so a restart looks at each once at once.
+- **Checking every hosted log (§7.9; written, not run yet, 2026-12-24).** `sidecarctl network check-logs <env>` replays every hosted log once, changes nothing, and prints which a reader would refuse. It exits 0 only when none is left. It is run before the first Team goes live, and again when a build judges a log by a new rule.
 
 **Push sender (owner decision 88).** A continuous taskworker loop delivers §18.7's triggers; nothing subscribes per client (R-OPS-8):
 

@@ -7067,6 +7067,8 @@ Only a committed self-account deletion that removed a personal network may retur
 
 **Invitations.** `POST /network/member-invite {email, role, expire_days ≤30}` stores a hashed token for a sign-in with that email; the link's fragment, never sent to the server, carries the genesis hash and authorization pin (7.9), the inviter's device key and a one-time secret MACing the join request an admin device admits; api and that device refuse an ephemeral client's join, so the invite stays unspent and the member's first device from it is never ephemeral (§8.5's invited clause). A token names one network (server/IDP.md §2); `POST /auth/network-switch` honors the target's sign-in rule.
 
+**An invite ends with the right it was made by (in the server, not tested to the end and not joined yet, 2026-12-24).** Accepting one asks whether its maker may invite people at that moment: the signed log first, then the membership, locked against a removal. A role that may invite nobody ends the invites its person made, and a role given back revives none. Joining by one invite ends the Team's other open invites to that person. While the maker has to sign in through the Team's provider again, the invite waits, and the invited person is told so. A log that can't be read lets nobody in and spends no invite. Somebody who joined before the maker's removal stays a member.
+
 ```text
 invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                    (owner decision 324)
   bearer    <invite_id> and <secret>, each lowercase RFC 4648 base32 with no padding, as an auth key's are
@@ -8768,6 +8770,9 @@ api      tokens, keys, auth codes, listeners, publishes and certificates end, an
          codes answer nothing, while what the person pays with its own network or for another team stands;
          these two hold for member-remove, SCIM active=false and DELETE, a deleted account, the log's
          MemberRevoke and a deleted team (built in the server, not joined yet, 2026-12-24);
+         a member's removal also ends the invites the person made, the one they accepted, and the open ones
+         to their addresses: the one they joined with and every verified one they sign in with (7.5;
+         in the server, not tested to the end and not joined yet, 2026-12-24);
          clients deactivated, each one's push-token row
          tombstoned in that write (§18.7); rev/ objects (7.8); tombstones; admin event; connect closes
          in <= 90 s (a denial: unsigned); each effect is idempotent, so after a restore §19.10
@@ -8779,6 +8784,7 @@ role     a signed AdminSet or role change that leaves a key's creator a role wit
          role makes, stand, and a removal ends them all as the api row says (7.8; owner decision 701);
          one that takes the right to approve applications ends the member's applications in the same
          transaction, as a removal does (owner decision 1131; built in the server, not joined yet, 2026-12-24);
+         one that may invite nobody ends the invites the member made (7.5; the same);
          one ends no charge the member agreed to, since every role, Auditor included, may let the team pay
          at a site (owner decision 1145)
 signer   an admin device, or the member's for its own devices, signs MemberRevoke or SidecarRevoke{reason}
@@ -26238,6 +26244,7 @@ New blocks serve `GET /status` on port 80, mount `{vault: no, config: yes, site:
   - **Under a preservation hold** the job reads no hold before a repo moves, so the keys go on the same day. The shred stops at its phase 4, and the log and the `gkm/` objects, which hold no secret key, wait for the hold's end (§21.9).
   - **For the operator.** `sidecarctl network deleted-storage <env> [--list]` counts the hosted storage of accounts deleted before the job existed and changes nothing. It leaves out accounts whose request is under way and those deleted in the last 3 days, and names what the job can't read or delete: a missing log, a repo that names no account, and the log of a standing account past its plan's grace. `--queue=<count>` queues the job for them, only while the count is still that number, and never for a network with no record of its deletion.
   - **A log that doesn't read, at a plan's end.** The grace pass leaves that network as it is and looks again after 1, 2, 4 and so on up to 24 hours. The wait lives in taskworker's memory, so a restart looks at each once at once.
+- **Checking every hosted log (§7.9; written, not run yet, 2026-12-24).** `sidecarctl network check-logs <env>` replays every hosted log once, changes nothing, and prints which a reader would refuse. It exits 0 only when none is left. It is run before the first Team goes live, and again when a build judges a log by a new rule.
 
 **Push sender ([owner decision 88](#od-88)).** A continuous taskworker loop delivers §18.7's triggers; nothing subscribes per client (R-OPS-8):
 
