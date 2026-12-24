@@ -44,6 +44,9 @@ var (
 	ErrSidecarStartOverNothingLost = errNothingLost
 	// The backend cannot move and durably isolate one network's tree.
 	ErrSidecarStartOverStore = errors.New("the state store does not support retaining a lost network")
+	// A deleted account's network is not all gone from this device yet: it does not open again, and the next start of
+	// the instance goes on erasing it.
+	ErrSidecarErasePending = errors.New("the deleted network's data is not all erased yet; the next start goes on with it")
 	// The network is waiting for a fresh enrollment after a confirmed loss.
 	ErrSidecarStartOverPending = errors.New("this network needs a fresh enrollment after starting over")
 	// Nothing of a start over of this network is kept: there was none, or it stands since the new device's admission.
@@ -197,6 +200,8 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 	if err := self.backend.RemoveTemp(); err != nil {
 		self.log.Warningf("[keys]a killed write's temp files were not removed")
 	}
+	// before a return is finished: a network being erased comes back in no way
+	self.resumeNetworkErases()
 	// it moves files alone, so it waits for no unlock. A failure is met again where the network is read
 	self.operationLock.Lock()
 	if err := self.finishStartOverReturnsWithLock(); err != nil {
@@ -366,6 +371,12 @@ func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult
 		}
 	}
 	return pending
+}
+
+// Whether networkId is marked for erasing (identity_erase.go), so something of it may still be here.
+func (self *SidecarInstance) networkErasePending(networkId Id) bool {
+	document := self.currentDocument()
+	return document != nil && document.erasesNetwork(networkId)
 }
 
 // The network's newest receipt at the latest local commit, if it has one.
@@ -693,6 +704,10 @@ func (self *SidecarInstance) createKeychain(networkId Id) (*keychain, error) {
 	err := func() error {
 		self.operationLock.Lock()
 		defer self.operationLock.Unlock()
+		// a network marked for erasing takes no new keychain, which the erase's next step would remove
+		if err := self.finishNetworkEraseWithLock(networkId); err != nil {
+			return err
+		}
 		var err error
 		opened, err = self.keychainWithLock(networkId)
 		if errors.Is(err, ErrSidecarStoreAbsent) {

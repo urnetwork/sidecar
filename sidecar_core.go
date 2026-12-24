@@ -146,12 +146,13 @@ func (self *Sidecar) run() {
 	// D-TRUST-3's alarm runs at the start and each SyncRefetchInterval after
 	hostStoreScan := self.clock.After(0)
 	for {
-		_, wakeChanged := self.wakes.Get()
+		wakeNumber, wakeChanged := self.wakes.Get()
 		instanceState, instanceChanged := self.instance.State()
 		if self.ctx.Err() != nil {
 			return
 		}
 		self.reconcile(instanceState)
+		self.reconciledWakes.Set(wakeNumber)
 		select {
 		case <-self.ctx.Done():
 			return

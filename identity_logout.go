@@ -124,7 +124,8 @@ func (self *Sidecar) clientLive() bool {
 		return true
 	}
 	switch self.lifecycle.reason {
-	case SidecarReasonRefused, SidecarReasonExpired, SidecarReasonSessionEnded, SidecarReasonParentLost:
+	case SidecarReasonRefused, SidecarReasonExpired, SidecarReasonSessionEnded, SidecarReasonParentLost,
+		SidecarReasonNetworkDeleted:
 		return false
 	}
 	return true
@@ -139,13 +140,19 @@ type sidecarLogoutDirectoryBackend interface {
 // Wipes network networkId from this instance: its open keychain closed, what its start overs kept removed, then
 // net/<network_id>/ (the whole directory where the backend can, else every file in it), and its sidecar.json record and
 // receipts dropped, so a later enrollment there is a first one (§5.9). What was kept of a lost U goes with the last file
-// that names it. Only Logout calls this, after api has removed the client.
+// that names it. Only Logout calls this, after api has removed the client; the erase of a deleted account's network
+// (identity_erase.go) has no client to remove and calls forgetNetworkWithLock.
 func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	if err := self.stateError(); err != nil {
 		return err
 	}
+	return self.forgetNetworkWithLock(networkId)
+}
+
+// See forgetNetwork. An erase of a deleted account's network goes on with it at a start too, before anything is unlocked.
+func (self *SidecarInstance) forgetNetworkWithLock(networkId Id) error {
 	var opened *keychain
 	func() {
 		self.stateLock.Lock()
@@ -179,6 +186,9 @@ func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	}); err != nil {
 		return err
 	}
-	self.forgetLostUnlocksWithLock()
+	if self.state.Value() == SidecarInstanceOpen {
+		// at a start the unlock does it, for only then is the U in use known
+		self.forgetLostUnlocksWithLock()
+	}
 	return nil
 }
