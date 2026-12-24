@@ -53,7 +53,16 @@ type QuotaLimits struct {
 	// itself (§20.7; DESIGN-SECOND-PASS.md §48.11). nil and left out where api does not say: unknown, never the
 	// network's own.
 	StorageHosted *bool `json:"storage_hosted,omitempty"`
+	// By which rule, where the plan keeps no hosted storage: QuotaStorageRuleLocalStore or QuotaStorageRuleStays, for
+	// what a screen says. "" and left out on a compute plan and a Team, and where api does not say.
+	StorageRule string `json:"storage_rule,omitempty"`
 }
+
+// QuotaLimits.StorageRule's values, as api_quota.go declares them on every other leg.
+const (
+	QuotaStorageRuleLocalStore = "local_store"
+	QuotaStorageRuleStays      = "stays"
+)
 
 // A local store's refusals' limit_key, as api_quota.go declares them on every other leg: the holder's cap and its
 // disk's reserve (§11.13.1's refusal row; QD-1534).

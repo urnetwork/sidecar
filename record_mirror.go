@@ -74,6 +74,8 @@ type RecordMirrorCoverage struct {
 	BehindSince time.Time
 	// Every other reason the mirror is partial, as a person reads it: ids and counts only (I-13).
 	Reasons []string
+	// Those nothing ends: content its owner deleted that the mirror does not hold (EvsMirrorCoverage.DroppedReasons).
+	DroppedReasons []string
 }
 
 // What the record reads of the config's indexers and of this device's mirrors, so it builds with neither:
@@ -660,8 +662,8 @@ func (self *RecordMirrors) StatusLines(ctx context.Context) []string {
 			if !coverage.BehindSince.IsZero() && settings.HeadLag <= now.Sub(coverage.BehindSince) {
 				reasons = append([]string{"behind its head since " + coverage.BehindSince.UTC().Format(time.RFC3339)}, reasons...)
 			}
-			if 0 < len(reasons) {
-				lines = append(lines, fmt.Sprintf("record:     log %s (%s) mirror partial: %s", log.LogId, log.Kind, strings.Join(reasons, "; ")))
+			if 0 < len(reasons)+len(coverage.DroppedReasons) {
+				lines = append(lines, fmt.Sprintf("record:     log %s (%s) mirror %s", log.LogId, log.Kind, evsMirrorCoverageText(reasons, coverage.DroppedReasons)))
 			}
 		}
 	}

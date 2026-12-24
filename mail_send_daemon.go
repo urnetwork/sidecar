@@ -68,6 +68,8 @@ type DaemonMailDraftParams struct {
 	// A reply's thread (MailSendArgs.InReplyTo, References).
 	InReplyTo  string   `json:"in_reply_to,omitempty"`
 	References []string `json:"references,omitempty"`
+	// The subject of the message it answers, for the person who approves it (MailSendArgs.ReplySubject).
+	ReplySubject string `json:"reply_subject,omitempty"`
 	// Its files, each attached to the draft draft_id (MailSendArgs.Files).
 	DraftId *Id              `json:"draft_id,omitempty"`
 	Files   []*MailDraftFile `json:"files,omitempty"`
@@ -75,7 +77,7 @@ type DaemonMailDraftParams struct {
 
 // Whether it has what only the person's own app may give (the file header).
 func (self *DaemonMailDraftParams) personOnly() bool {
-	return self.InReplyTo != "" || len(self.References) != 0 || self.DraftId != nil || len(self.Files) != 0
+	return self.InReplyTo != "" || len(self.References) != 0 || self.ReplySubject != "" || self.DraftId != nil || len(self.Files) != 0
 }
 
 // The draft as MailSendArgs, ErrMailSendInvalid where it names no From or no recipient: the rest of its shape is the
@@ -90,7 +92,7 @@ func (self *DaemonMailDraftParams) sendArgs() (*MailSendArgs, error) {
 	}
 	return &MailSendArgs{
 		From: self.From, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text,
-		InReplyTo: self.InReplyTo, References: self.References, DraftId: draftId, Files: self.Files,
+		InReplyTo: self.InReplyTo, References: self.References, ReplySubject: self.ReplySubject, DraftId: draftId, Files: self.Files,
 	}, nil
 }
 

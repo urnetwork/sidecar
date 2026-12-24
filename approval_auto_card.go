@@ -12,6 +12,8 @@
 // still renders approval cards, so the card lives here; safety_render.go holds what only the compute legs show, an
 // automatic decision's note.
 //
+// An app says each of its sentences by its note (Notes; owner decision 1161), as warnings of the request's page.
+//
 // The agent sees none of it: the card is the person's view, never a tool's result (§27.8). Numbers are §27.7's and
 // §27.6's; the words are this build's. Pure, safe for concurrent use.
 
@@ -83,6 +85,30 @@ func safetyReasonText(reason uint32) string {
 	return safetyReasonWords[reason]
 }
 
+// The notes of the rules and of the reasons, by number. A reason that says what a rule does has the rule's.
+var (
+	safetyRuleNotes = map[uint32]string{
+		1: ApprovalNoteCheckMember, 2: ApprovalNoteCheckPeople, 3: ApprovalNoteCheckUnclassified, 4: ApprovalNoteCheckOwnDefinition,
+		5: ApprovalNoteCheckSession, 6: ApprovalNoteCheckContinues, 7: ApprovalNoteCheckCrosses, 8: ApprovalNoteCheckBudget,
+		9: ApprovalNoteCheckSecret, 10: ApprovalNoteCheckHidden, 11: ApprovalNoteCheckNewDestination, 12: ApprovalNoteCheckCalendarShared,
+		13: ApprovalNoteCheckEventLink, 14: ApprovalNoteCheckReadMissing, 15: ApprovalNoteCheckSupportPrivate, 16: ApprovalNoteCheckFile,
+		17: ApprovalNoteCheckAttached, 18: ApprovalNoteCheckSupportTee, 19: ApprovalNoteCheckCopied,
+	}
+	safetyReasonNotes = map[uint32]string{
+		2: ApprovalNoteCheckInstructions, 3: ApprovalNoteCheckHidden, 4: ApprovalNoteCheckAlways, 5: ApprovalNoteCheckLimit,
+		6: ApprovalNoteCheckAskedBefore, 7: ApprovalNoteCheckUnavailable, 8: ApprovalNoteCheckReadMissing, 9: ApprovalNoteCheckNotAcknowledged,
+	}
+)
+
+// The note of a rule or a reason, whose words are text: one this build does not name is said as it is.
+func safetyCheckNote(notes map[uint32]string, number uint32, text string) *ApprovalNote {
+	id := notes[number]
+	if id == "" {
+		id = ApprovalNoteCheckOther
+	}
+	return approvalNoteSaying(id, text)
+}
+
 // What the card of a request the check sent to the person adds.
 type SafetyAskCard struct {
 	// SafetyAskCardText.
@@ -94,6 +120,8 @@ type SafetyAskCard struct {
 	// SafetyAutoOfferText and the disclosure it opens, where the reason is not_acknowledged.
 	Offer             string `json:"offer,omitempty"`
 	OfferDisclosureId string `json:"offer_disclosure_id,omitempty"`
+	// Text, each rule and the reason by id, in that order; two that say the same are one on the page.
+	Notes []*ApprovalNote `json:"notes,omitempty"`
 }
 
 // The card's note for a request at version 5 whose action carries field 70, filed tainted, nil for any other: reason
@@ -107,12 +135,16 @@ func SafetyAskCardOf(request *StoredApprovalRequest, reason uint32, runningDevic
 	if action.GetVersion() != canonicalActionVersionCompute || auto == nil {
 		return nil
 	}
-	card := &SafetyAskCard{Text: SafetyAskCardText}
+	card := &SafetyAskCard{Text: SafetyAskCardText, Notes: []*ApprovalNote{approvalNoteSaying(ApprovalNoteCheckAsks, SafetyAskCardText)}}
 	for _, rule := range auto.GetRules() {
 		card.Rules = append(card.Rules, SafetyRuleWords(rule))
+		card.Notes = append(card.Notes, safetyCheckNote(safetyRuleNotes, rule, SafetyRuleWords(rule)))
 	}
 	if runningDevice {
 		card.Reason = safetyReasonText(reason)
+		if card.Reason != "" {
+			card.Notes = append(card.Notes, safetyCheckNote(safetyReasonNotes, reason, card.Reason))
+		}
 		if reason == safetyRenderReasonNotAcknowledged {
 			card.Offer = SafetyAutoOfferText
 			card.OfferDisclosureId = safetyAutoOfferDisclosureId

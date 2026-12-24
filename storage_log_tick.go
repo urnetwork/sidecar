@@ -87,6 +87,9 @@ type StorageLogTicksArgs struct {
 	Clock Clock
 	// nil reaps nothing.
 	ClientsGone StorageLogClientsGone
+	// Whether a proposal may be activated here at all, asked beside the verifier's verdict: a restored store's lock-down
+	// takes its holder's own alone (storage_recover_alone.go). Nil takes every one.
+	Activates func(state *ConfigState, proposalId []byte) bool
 	// nil is the leg's default.
 	Log Logger
 	// nil for the defaults.
@@ -101,6 +104,7 @@ type StorageLogTicks struct {
 	tasks       Tasks
 	clock       Clock
 	clientsGone StorageLogClientsGone
+	activates   func(state *ConfigState, proposalId []byte) bool
 	log         Logger
 	settings    StorageLogTickSettings
 
@@ -122,10 +126,14 @@ func NewStorageLogTicks(ctx context.Context, args *StorageLogTicksArgs) *Storage
 		tasks:       args.Tasks,
 		clock:       clockOrReal(args.Clock),
 		clientsGone: args.ClientsGone,
+		activates:   args.Activates,
 		log:         loggerOrDefault(args.Log),
 		settings:    *settings,
 
 		refusalCounts: map[string]int{},
+	}
+	if ticks.activates == nil {
+		ticks.activates = func(*ConfigState, []byte) bool { return true }
 	}
 	ticks.tasks.Register(StorageLogActivationTaskName, ticks.activate)
 	ticks.tasks.Register(StorageLogReapTaskName, ticks.reap)
@@ -222,7 +230,7 @@ func (self *StorageLogTicks) readActivation(ctx context.Context, proposalId []by
 			return nil
 		}
 		activation := &bridge.ApiTick{ActivatedProposalIds: [][]byte{bytes.Clone(proposalId)}}
-		if log.CheckTick(activation, nowMs) != nil {
+		if !self.activates(state, proposalId) || log.CheckTick(activation, nowMs) != nil {
 			lookAt = now.Add(self.settings.ActivationRecheckInterval)
 			return nil
 		}
@@ -232,7 +240,8 @@ func (self *StorageLogTicks) readActivation(ctx context.Context, proposalId []by
 			if self.settings.TickActivationMaxCount <= trialCount {
 				break
 			}
-			if bytes.Equal(row.GetProposalId(), proposalId) || nowMs < row.GetWindowTimeMs()+windowMs {
+			if bytes.Equal(row.GetProposalId(), proposalId) || nowMs < row.GetWindowTimeMs()+windowMs ||
+				!self.activates(state, row.GetProposalId()) {
 				continue
 			}
 			trialCount += 1

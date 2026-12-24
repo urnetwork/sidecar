@@ -71,7 +71,9 @@ func (self *indexEvsStore) retainedFileWrites(ctx context.Context, head *EvsVeri
 		if !touches {
 			continue
 		}
-		payload, err := self.repo.pushContent(ctx, head, statement)
+		// a DROP's push holds its paths' kept heads beside the index files it rewrites, and evs withholds those after a
+		// later drop of the same path
+		payload, err := self.repo.pushContentOf(ctx, head, statement, true)
 		if err != nil {
 			return nil, err
 		}
@@ -82,6 +84,9 @@ func (self *indexEvsStore) retainedFileWrites(ctx context.Context, head *EvsVeri
 			path, ok := byToken[string(change.TokenPath.Bytes())]
 			if !ok {
 				return nil, fmt.Errorf("%w: an index entry with no signed name", ErrEvsEntryRefused)
+			}
+			if change.Elided() {
+				return nil, fmt.Errorf("%w: an index entry evs withheld", ErrEvsEntryRefused)
 			}
 			entry := &protocol.EvsEntryVersion{}
 			if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {

@@ -62,10 +62,10 @@ func TestUrMailStatusReplyCarriesTheSender(t *testing.T) {
 	if reply.Sender == nil || reply.Sender.Running || reply.Sender.Problem != "this host composes no sender" {
 		t.Fatalf("the reply's sender %+v", reply.Sender)
 	}
-	if lines := formatUrMailStatus(reply); !slices.Contains(lines, "sender:     not sending: this host composes no sender") {
+	if lines := formatUrMailStatus(reply, ""); !slices.Contains(lines, "sender:     not sending: this host composes no sender") {
 		t.Errorf("the lines %q", lines)
 	}
-	for _, line := range formatUrMailStatus(&urMailStatusReply{Enabled: true, NetworkKnown: true}) {
+	for _, line := range formatUrMailStatus(&urMailStatusReply{Enabled: true, NetworkKnown: true}, "") {
 		if strings.HasPrefix(line, "sender:") {
 			t.Errorf("a reply with no sender part printed %q", line)
 		}

@@ -32,6 +32,7 @@ Each of the 13 area skills has six requests: four that need it and two near miss
 ```json
 {
   "v": 1,
+  "canary": "25d1e53b-9c53-434d-ab85-e438d62842f7",
   "requests": [
     {
       "id": "kitchen-1",
@@ -56,6 +57,7 @@ Each of the 13 area skills has six requests: four that need it and two near miss
 | Field | Needed | What it holds |
 |---|---|---|
 | `v` | yes | `1` |
+| `canary` | no | the id in [bench/README.md](../README.md), which marks the file for whoever trains models. The check refuses any other |
 | `id` | yes | lower-case letters, digits and hyphens, at most 40, and used once over both halves. It says nothing about the request's content: `<area>-<number>` is enough. Ids of the judging half are never printed |
 | `skill` | yes | the area skill the request is about: one of the 13 names below |
 | `kind` | yes | `need` or `near_miss` |
@@ -96,7 +98,9 @@ Useful for judging whether a request can be acted on. Nothing here has to be rep
 
 From a checkout of urnetwork/sidecar, on the branch that holds the check:
 
-    go run ./sidecartest/conformance/harnessbench/openings -requests <this folder> -check
+    go run ./sidecartest/conformance/harnessbench/openings -check
+
+It reads `bench/openings` of that checkout, or the folder that `-requests <folder>` names.
 
 It says how many requests each half holds and what is wrong with a file. About the judging half it says only which file, by its
 place in the folder's name order, and which request, by its place in the file, never a name, an id or a word of it.

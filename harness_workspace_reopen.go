@@ -140,6 +140,17 @@ func (self *harnessReopenedWorkspace) abandon() error {
 	return self.ref.workspace.Remove()
 }
 
+// Has the workspace's folder say whose it is.
+func (self *harnessAgent) nameWorkspace() {
+	if self.profile != HarnessProfileLocal {
+		return
+	}
+	if err := self.workspace.leftBy(&harnessFolderSession{RunId: self.run.Id(), AgentId: self.id, Name: self.name, Tainted: true}); err != nil {
+		// a path may be in the error, so it is not said (I-13)
+		self.harness.log.Warningf("[harness]a workspace's lock file was not written")
+	}
+}
+
 // Tells a reopened agent of its workspace, once.
 func (self *harnessAgent) tellWorkspace(ctx context.Context, messages *[]*HarnessPiMessage) error {
 	note := func() string {

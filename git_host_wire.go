@@ -210,7 +210,7 @@ func (self *gitHostPacketReader) uploadRefs(out io.Writer) (*gitHostRefs, error)
 		return nil, err
 	}
 	listed := &gitHostRefs{v2: true}
-	byteCount := int64(0)
+	byteCount := 0
 	for {
 		line, flush, err := self.line()
 		if err != nil {
@@ -219,7 +219,8 @@ func (self *gitHostPacketReader) uploadRefs(out io.Writer) (*gitHostRefs, error)
 		if flush {
 			break
 		}
-		if byteCount += int64(len(line)); self.settings.RefByteCount < byteCount {
+		// a packet of nothing is counted too, since each is a line to keep
+		if byteCount += gitHostPacketHeaderByteCount + len(line); self.settings.CapabilityByteCount < byteCount {
 			return nil, fmt.Errorf("%w: more than this app reads", ErrGitHostProtocol)
 		}
 		if err := gitHostFormatHolds(line); err != nil {

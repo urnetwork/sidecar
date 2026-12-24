@@ -16,7 +16,7 @@ import (
 // A bench host without the enclave profile stages M11 for a local model. Each staged task's trial, in each strength and
 // round, is a signed native run read through the local fixture source under the task's staged time limit, and the
 // rows score as a partial preflight that the full comparison refuses. A trial held to another size's limit fails the
-// preflight. The trials and checkers are synthetic: the official fixtures and checkers stay in the private repository.
+// preflight. The trials and checkers are synthetic: the official fixtures and checkers go in this repository's bench/.
 func TestStagedLocalPreflightReadsSignedTrials(t *testing.T) {
 	stage, err := harnessbench.StageTasks(harnessbench.StageArgs{Milestone: harnessbench.MilestoneM11, Billing: harnessbench.BillingLocal})
 	if err != nil {

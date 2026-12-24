@@ -11,7 +11,7 @@ import (
 func testMailDraft(subject string) *MailDraft {
 	return &MailDraft{
 		Id: NewId(), Kind: "reply", From: "bo@acme.root.example", To: []string{"lee@post.example", "not one yet"}, Bcc: []string{"c@x.example"},
-		Subject: subject, Text: "Hi Lee,\n<b> & \u00e9", InReplyTo: "b@x.example", References: []string{"a@x.example"}, LeavesFiles: true, MaybeSent: true,
+		Subject: subject, Text: "Hi Lee,\n<b> & \u00e9", InReplyTo: "b@x.example", References: []string{"a@x.example"}, ReplySubject: "Lease", LeavesFiles: true, MaybeSent: true,
 		MissingFiles: []string{"Lease.pdf"},
 	}
 }

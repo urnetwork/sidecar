@@ -89,6 +89,8 @@ func harnessApprovalChannelName(channel protocol.ApprovalChannel) string {
 		return "device"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
 		return "presence"
+	case ApprovalChannelUnlock:
+		return "unlock"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
 		return "harness"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO:

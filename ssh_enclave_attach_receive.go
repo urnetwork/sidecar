@@ -16,6 +16,10 @@ import (
 func (self *SshDeviceEndpoint) sessionEvidence(ctx context.Context, conn net.Conn, exchange []byte,
 	requests <-chan *ssh.Request, channels <-chan ssh.NewChannel, grant *sshDeviceGrant) error {
 	settings := self.local.settings
+	if self.enclave != nil && self.enclave.room {
+		// this room can prove nothing about itself, and its sponsor's device asks for nothing
+		return conn.SetDeadline(sshTransportDeadline(settings.SessionIdleTimeout))
+	}
 	if self.quote == nil || len(exchange) == 0 || settings.EvidenceTimeout <= 0 ||
 		conn.SetDeadline(sshTransportDeadline(settings.EvidenceTimeout)) != nil {
 		return ErrEnclaveEvidenceInvalid
