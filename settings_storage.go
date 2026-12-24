@@ -196,6 +196,9 @@ type SidecarStorageMigrateSettings struct {
 	// 30 days: how long the holder of a store that moved up whole goes on telling the Owner's other devices how that move
 	// ended (storage_follow.go). A device away for longer reads it from the hosted store.
 	MovedAnswerTime time.Duration
+	// 64: the most entries a device asks evs for in one try, for the stop of the config repo that another Owner's device
+	// left behind as it handed the hosted log back (storage_log_handback.go). The next try goes on past them.
+	HandbackClaimCount int
 }
 
 // The cache's settings beyond its cap.
@@ -282,6 +285,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			KeysRetryInterval:         2 * time.Second,
 			KeysRetryTime:             2 * time.Minute,
 			MovedAnswerTime:           30 * 24 * time.Hour,
+			HandbackClaimCount:        64,
 		},
 		Cache: &SidecarStorageCacheSettings{},
 		Queue: &SidecarStorageQueueSettings{},

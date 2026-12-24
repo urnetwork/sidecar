@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // evs's answers to the claim and its end, and api's to the hand-back.
@@ -31,6 +32,9 @@ type testHandbackWorld struct {
 	// evs's refusal of the claim, and api's of the hand-back, 0 for none
 	claimed protocol.EvsRefusalCode
 	refused int
+	// the claim the config repo stands stopped under, nil for an open one, and how many of its openings evs loses
+	stoppedBy *Id
+	lost      int
 }
 
 func newTestHandbackWorld(t *testing.T) *testHandbackWorld {
@@ -48,11 +52,25 @@ func newTestHandbackWorld(t *testing.T) *testHandbackWorld {
 			t.Errorf("evs was asked %s %s: %v", request.Method, request.URL.Path, err)
 		}
 		world.asked = append(world.asked, move.GetTo().String())
-		world.claims = append(world.claims, Id(move.GetMigrationId()))
-		if world.claimed != 0 && move.GetTo() == protocol.EvsRepoState_EVS_REPO_MOVING {
-			writer.WriteHeader(http.StatusConflict)
-			reply, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: world.claimed})
+		claim := Id(move.GetMigrationId())
+		world.claims = append(world.claims, claim)
+		refuse := func(status int, code protocol.EvsRefusalCode) {
+			writer.WriteHeader(status)
+			reply, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: code})
 			writer.Write(reply)
+		}
+		switch {
+		case world.claimed != 0 && move.GetTo() == protocol.EvsRepoState_EVS_REPO_MOVING:
+			refuse(http.StatusConflict, world.claimed)
+		case world.stoppedBy != nil && *world.stoppedBy != claim:
+			refuse(http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+		case move.GetTo() == protocol.EvsRepoState_EVS_REPO_MOVING:
+			world.stoppedBy = &claim
+		case 0 < world.lost:
+			world.lost -= 1
+			refuse(http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		default:
+			world.stoppedBy = nil
 		}
 	})}
 	evs, err := NewEvsClient(&args)
@@ -109,11 +127,11 @@ func TestStorageLogHandbackAsksUnderItsClaim(t *testing.T) {
 			defer nameTestCase(t, test.name)()
 			world := newTestHandbackWorld(t)
 			world.claimed, world.refused = test.claimed, test.refused
-			if err := world.sidecar.keepHostedLogStopped(true); err != nil {
+			if err := world.sidecar.keepHostedLogStopped(nil); err != nil {
 				t.Fatal(err)
 			}
 			pin := aclTestEnginePin(9, "stopped")
-			if err := world.sidecar.handBackHostedLogAt(t.Context(), world.evs, world.repoId, pin); (err != nil) != test.fails {
+			if err := world.sidecar.handBackHostedLogAt(t.Context(), world.evs, world.repoId, pin, testHandbackPinAt); (err != nil) != test.fails {
 				t.Fatalf("the hand-back: %v", err)
 			}
 			if !slices.Equal(world.asked, test.asked) {
@@ -128,6 +146,82 @@ func TestStorageLogHandbackAsksUnderItsClaim(t *testing.T) {
 				t.Fatalf("the log stands stopped %t", stopped)
 			}
 		}()
+	}
+}
+
+// The log's entry n, of a log this device has from entry 5 on.
+func testHandbackPinAt(n uint64) *bridge.AuthPin {
+	if n < 5 {
+		return nil
+	}
+	return aclTestEnginePin(n, "stopped")
+}
+
+// api takes the log back at entry 9 and goes on, and the config repo's opening is lost: the next try opens it all the
+// same, at the log's new tip and after a restart, and so does another Owner's device where this one never comes back.
+func TestStorageLogHandbackEndsTheClaimOfAnEarlierTip(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// the device that goes on: the same process, the device started again, or another one, which saw the log stop at 6
+		restarts bool
+		another  bool
+	}{{name: "the next try"}, {name: "after a restart", restarts: true}, {name: "another device", another: true}} {
+		func() {
+			defer nameTestCase(t, test.name)()
+			world := newTestHandbackWorld(t)
+			world.lost = 1
+			if err := world.sidecar.keepHostedLogStopped(testHandbackPinAt(9)); err != nil {
+				t.Fatal(err)
+			}
+			if err := world.sidecar.handBackHostedLogAt(t.Context(), world.evs, world.repoId, testHandbackPinAt(9), testHandbackPinAt); err == nil ||
+				world.stoppedBy == nil || !world.stopped(t) {
+				t.Fatalf("the opening that was lost: %v, stopped by %v", err, world.stoppedBy)
+			}
+			api := world.sidecar.sidecarApi
+			if test.restarts {
+				world.sidecar = newTestStorageSidecar(t, world.sidecar.instance, NewId())
+				world.sidecar.sidecarApi = api
+			}
+			if test.another {
+				instance, _, _ := enrolledInstance(t)
+				world.sidecar = newTestStorageSidecar(t, instance, NewId())
+				world.sidecar.sidecarApi = api
+				if err := world.sidecar.keepHostedLogStopped(testHandbackPinAt(6)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// api's log took entry 10 since, so it waits for no hand-back
+			world.refused = http.StatusConflict
+			if err := world.sidecar.handBackHostedLogAt(t.Context(), world.evs, world.repoId, testHandbackPinAt(10), testHandbackPinAt); !configAdoptRefused(err) {
+				t.Fatalf("the hand-back at the new tip: %v", err)
+			}
+			record, err := world.sidecar.storageStateRecord()
+			if err != nil || world.stoppedBy != nil || record.HostedLogStopped || record.HostedLogClaim != nil || record.HostedLogClaimsFrom != 0 {
+				t.Fatalf("the config repo is stopped by %v, and storage.state is %+v, %v", world.stoppedBy, record, err)
+			}
+		}()
+	}
+}
+
+// A move that stopped the config repo keeps it, and each entry of the log is asked for once.
+func TestStorageLogHandbackLeavesAMovesStop(t *testing.T) {
+	world := newTestHandbackWorld(t)
+	move := NewId()
+	world.stoppedBy = &move
+	if err := world.sidecar.keepHostedLogStopped(testHandbackPinAt(6)); err != nil {
+		t.Fatal(err)
+	}
+	for try := range 2 {
+		world.claims = nil
+		err := world.sidecar.handBackHostedLogAt(t.Context(), world.evs, world.repoId, testHandbackPinAt(9), testHandbackPinAt)
+		if err == nil || world.stoppedBy == nil || *world.stoppedBy != move || slices.Contains(world.asked, "adopt") {
+			t.Fatalf("beside a move: %v, asked %v", err, world.asked)
+		}
+		for n := uint64(6); n < 9; n += 1 {
+			if asked := slices.Contains(world.claims, storageLogHandbackClaimId(testHandbackPinAt(n))); asked != (try == 0) {
+				t.Fatalf("try %d asked for entry %d: %t", try, n, asked)
+			}
+		}
 	}
 }
 

@@ -15789,8 +15789,12 @@ again     a store that moved down and whose plan comes back moves up whole again
           stop is not. The stop ends with the run's write even where the other store appended nothing
 unclaimed where no device took the log, an Owner's device that still uses the hosted store hands api the tip it
           verified, so the log goes on. It stops the config repo first, under an id every Owner's device derives from
-          that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It is due
-          once the device saw the plan name another store, or api refuse an entry with local_store
+          that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It keeps
+          that tip in its storage.state until the repo is open again, and opens it first at the next try, since the
+          log can have gone on meanwhile. Another Owner's device that saw the log stop opens what a device that never
+          came back left stopped, under the id of an entry below its own tip: api sequences none past it before it
+          has answered. It is due once the device saw the plan name another store, or api refuse an entry with
+          local_store
 local Pro a Pro network with no compute plan moves down the same way while its Pro is paid (QD-1933). api takes entries
           up to the stop, so a log that moved past the tip read is read and verified again; from the stop its log is
           its own store's as Community's is, whatever Pro does. The move ends the plan-change window (20.7). api keeps
