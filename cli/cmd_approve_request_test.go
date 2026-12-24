@@ -81,6 +81,26 @@ func testUrDnsRequestItem(t *testing.T, summary string) *sidecar.SidecarRequestI
 	}
 }
 
+// A request answered here whose answer has not gone out: the list says so, and ur approve asks nothing about it.
+func TestApproveSaysAnAnswerHasNotGoneOut(t *testing.T) {
+	item := testUrDnsRequestItem(t, "set app.example")
+	item.Decisions, item.AnswerUnsent = []string{}, true
+	target := &testUrRequestsTarget{requests: []*sidecar.SidecarRequestItem{item}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "approve"}); code != urExitOk || !strings.Contains(stdout.String(), "answered here, not sent yet") {
+		t.Fatalf("the list: exit %d: %s", code, stdout)
+	}
+	cli.openTty = func() (urTty, error) {
+		t.Error("asked about a request that is answered")
+		return &testTty{}, nil
+	}
+	if code := cli.main(t.Context(), []string{"ur", "approve", item.ApprovalId.String()}); code != urExitFailed || len(target.requestDecisions) != 0 ||
+		!strings.Contains(stderr.String(), sidecar.ErrSidecarApprovalAnswered.Error()) {
+		t.Fatalf("a second answer: exit %d, %v: %s", code, target.requestDecisions, stderr)
+	}
+}
+
 // §22.7's actions row on the printed text: ur approve <id> shows the action's own dns_value as the action and the
 // agent's claim only as untrusted text, every control character dropped, and decides only on a yes.
 func TestPreviewClaimingOtherRdataShowsDnsValue(t *testing.T) {

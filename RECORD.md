@@ -352,7 +352,9 @@ deposits    to T: coalesced for DepositInterval (5 min, the slower pace owner de
 spool       a locked daemon spools (§16.7) and signs at unlock, in capture order
 retry       a signed entry whose push outcome is unknown goes again with its header and sealed_body unchanged, never
             re-signed (D-MCP-10); only a rebuilt push's slot ids may differ (§16.8). Each failure doubles the wait, 1 s
-            to 5 min; a person's decision or cancel starts it over and holds it to 15 s until it is in evs
+            to 5 min; a person's decision or cancel starts it over and holds it to 15 s until it is in evs. Until
+            then the device that took it still lists the request, as answered and not sent yet, and takes no second
+            decision
 restart     every writer first replays its journal, re-sending each entry whose push outcome it does not know; a direct
             writer then takes the higher of that head and its stream's newest entry of this chain; a depositor reads no
             log, so a device restored from an old backup forks its chain, which readers alarm on

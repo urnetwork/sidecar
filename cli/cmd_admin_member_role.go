@@ -3,7 +3,8 @@
 //	role     the change's plan from the verified log on the terminal: the role as it is and as it will be, whether it
 //	         changes the admin set, and how many admins sign. On a yes the daemon signs the AdminSet or MemberAdmit
 //	         under its presence prompt, or proposes it where k of n sign. It asks api for nothing: api mirrors the role
-//	         from the log and signs none itself
+//	         from the log and signs none itself. A role that would lose the admin inbox's keys is held, unless
+//	         --lose-inboxes says to lose them
 //	approve  ur approve <proposal_id>, for a proposal that is no device's revocation (cmd_approve.go): what it does to
 //	         whose role at the newest state, who signed and until when, then this device's cosign of exactly that
 
@@ -38,28 +39,28 @@ func init() {
 
 // What a role change and its cosign ask of a target hosting a Sidecar.
 type urAdminMemberRolesTarget interface {
-	planMemberRole(memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error)
-	changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRoleChange, error)
+	planMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error)
+	changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error)
 	memberProposals() ([]*sidecar.MemberProposal, error)
 	cosignMemberProposal(ctx context.Context, proposalId []byte, effect string) (*sidecar.MemberCosign, error)
 }
 
-func (self *urDaemonNetwork) planMemberRole(memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
+func (self *urDaemonNetwork) planMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, err
 	}
-	return running.PlanMemberRole(memberId, role)
+	return running.PlanMemberRole(ctx, memberId, role)
 }
 
 // A confirmed control call, the person having answered on /dev/tty, under the daemon's presence prompt.
-func (self *urDaemonNetwork) changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRoleChange, error) {
+func (self *urDaemonNetwork) changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, err
 	}
 	return running.ChangeMemberRole(ctx, &sidecar.MemberRoleArgs{
-		MemberId: memberId, Role: role, Origin: sidecar.SidecarActConfirmed, Check: self.presenceCheck(running),
+		MemberId: memberId, Role: role, Origin: sidecar.SidecarActConfirmed, Check: self.presenceCheck(running), LoseInboxes: loseInboxes,
 	})
 }
 
@@ -86,6 +87,8 @@ func (self *urDaemonNetwork) cosignMemberProposal(ctx context.Context, proposalI
 type urMemberRoleParams struct {
 	MemberId sidecar.Id `json:"member_id"`
 	Role     string     `json:"role"`
+	// admin.members.role: the person read that the admin inbox may lose its keys.
+	LoseInboxes bool `json:"lose_inboxes,omitempty"`
 }
 
 // The role change's plan as the method answers it.
@@ -99,6 +102,8 @@ type urMemberRolePlanReply struct {
 	// The Owners and Admins it leaves, and how many sign an authority statement from then on.
 	AdminCount     int `json:"admin_count"`
 	AdminThreshold int `json:"admin_threshold"`
+	// The admin inbox where its keys may go with the role, none in most changes.
+	Inboxes []*urMemberRevokeInbox `json:"inboxes,omitempty"`
 }
 
 // One member's role as a proposal changes it; an empty new_role removes the member.
@@ -174,32 +179,33 @@ func urAdminMemberRoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok {
 		return nil
 	}
-	roleParams := func(call *sidecar.DaemonCall) (sidecar.Id, bridge.MemberRole, error) {
+	roleParams := func(call *sidecar.DaemonCall) (*urMemberRoleParams, bridge.MemberRole, error) {
 		params := &urMemberRoleParams{}
 		if err := decodeUrParams(call, params); err != nil {
-			return sidecar.Id{}, 0, err
+			return nil, 0, err
 		}
 		role, ok := sidecar.ParseMemberRole(params.Role)
 		if !ok {
-			return sidecar.Id{}, 0, sidecar.ErrMemberRoleUnknown
+			return nil, 0, sidecar.ErrMemberRoleUnknown
 		}
-		return params.MemberId, role, nil
+		return params, role, nil
 	}
 	return []*sidecar.DaemonMethod{
 		{
 			Name: urMethodAdminMemberRolePlan,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				memberId, role, err := roleParams(call)
+				params, role, err := roleParams(call)
 				if err != nil {
 					return nil, err
 				}
-				plan, err := members.planMemberRole(memberId, role)
+				plan, err := members.planMemberRole(ctx, params.MemberId, role)
 				if err != nil {
 					return nil, err
 				}
 				return &urMemberRolePlanReply{
 					MemberId: plan.MemberId, Role: urMemberRoleWord(plan.Role), NewRole: urMemberRoleWord(plan.NewRole),
 					AdminSet: plan.AdminSet, Signatures: plan.Signatures, AdminCount: plan.AdminCount, AdminThreshold: plan.AdminThreshold,
+					Inboxes: urMemberRevokeInboxesOf(plan.Inboxes),
 				}, nil
 			},
 		},
@@ -207,11 +213,11 @@ func urAdminMemberRoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			Name:    urMethodAdminMemberRole,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				memberId, role, err := roleParams(call)
+				params, role, err := roleParams(call)
 				if err != nil {
 					return nil, err
 				}
-				change, err := members.changeMemberRole(ctx, memberId, role)
+				change, err := members.changeMemberRole(ctx, params.MemberId, role, params.LoseInboxes)
 				// signed and kept, its post going again, is no failure: the decision is made
 				if change == nil || err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
 					return nil, err
@@ -264,6 +270,9 @@ func urMemberAdminsLine(adminCount int, adminThreshold int) string {
 	return fmt.Sprintf("  the team then has %d Owner(s) and Admin(s), and %d of them sign a change to them", adminCount, adminThreshold)
 }
 
+// A role change nothing was done for: the plan's line says what to do first.
+var errUrMemberRoleInboxHeld = errors.New("nothing changed: the admin inbox would lose its keys with the role; do what its line says and run this again, or change the role all the same with --lose-inboxes")
+
 // The role change's plan, as the terminal shows it before the person answers.
 func urMemberRolePlanLines(plan *urMemberRolePlanReply) []string {
 	lines := []string{fmt.Sprintf("change member %s from %s to %s", plan.MemberId, plan.Role, plan.NewRole)}
@@ -272,6 +281,9 @@ func urMemberRolePlanLines(plan *urMemberRolePlanReply) []string {
 	}
 	if 1 < plan.Signatures {
 		lines = append(lines, fmt.Sprintf("  it takes %d of the admins' signatures, this device's the first; the rest approve it", plan.Signatures))
+	}
+	for _, inbox := range plan.Inboxes {
+		lines = append(lines, "  "+inbox.Notice)
 	}
 	return lines
 }
@@ -297,7 +309,15 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 		fmt.Fprintln(tty, line)
 	}
 	tty.Close()
-	confirmed, err := confirmOnTty(cli, "change the role?")
+	question := "change the role?"
+	if slices.ContainsFunc(plan.Inboxes, func(inbox *urMemberRevokeInbox) bool { return inbox.Holds }) {
+		if !urOptionBool(options, "--lose-inboxes") {
+			return errUrMemberRoleInboxHeld
+		}
+		params.LoseInboxes = true
+		question = "change the role and lose what the admin inbox holds?"
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}

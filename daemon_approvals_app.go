@@ -66,6 +66,8 @@ type DaemonApprovalsAppItem struct {
 	Channel string `json:"channel,omitempty"`
 	// What the app may answer: approve and deny, deny alone, or none.
 	Decisions []string `json:"decisions"`
+	// The person answered it, and the answer has not gone out yet (SidecarRequestItem.AnswerUnsent).
+	AnswerUnsent bool `json:"answer_unsent,omitempty"`
 	// A calendar write's cards, one per event with its switch, every string escaped (§23.9); nil for every other kind.
 	Calendar *CalendarActionCards `json:"calendar,omitempty"`
 }
@@ -140,6 +142,8 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						Refused:   item.Refused,
 						Channel:   daemonApprovalsAppChannel(item),
 						Decisions: item.Decisions,
+
+						AnswerUnsent: item.AnswerUnsent,
 					}
 					if item.Render != nil {
 						approvalId := item.ApprovalId

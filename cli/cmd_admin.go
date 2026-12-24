@@ -22,7 +22,8 @@
 //	                                            devices, unless --lose-inboxes says to lose it
 //	ur admin members role <member_id> <role>    the role change's plan from the verified log, confirmed on /dev/tty,
 //	                                            then the statement the daemon signs, or proposes for the other admins'
-//	                                            ur approve; api is asked for nothing (cmd_admin_member_role.go)
+//	                                            ur approve; api is asked for nothing (cmd_admin_member_role.go). Held as a
+//	                                            removal is where the admin inbox would lose its keys with the role
 //	ur admin oauth-clients [list]               GET /network/oauth-clients
 //	ur admin oauth-clients create --scopes=...  POST /network/oauth-clients, its secret printed once
 //	ur admin oauth-clients revoke <id>          POST /network/oauth-client-revoke
@@ -123,7 +124,7 @@ var (
 			"  ur admin members [list] [--after=<after>] [--device]",
 			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--device]",
 			"  ur admin members remove <member_id> [--lose-inboxes] [--device]",
-			"  ur admin members role <member_id> <role>",
+			"  ur admin members role <member_id> <role> [--lose-inboxes]",
 		},
 		run: runUrAdminMembers,
 	})
@@ -444,6 +445,17 @@ type urMemberRevokeInbox struct {
 	Holds bool `json:"holds,omitempty"`
 }
 
+// The inboxes of a plan as its method answers them.
+func urMemberRevokeInboxesOf(inboxes []*sidecar.InboxKeys) []*urMemberRevokeInbox {
+	replies := []*urMemberRevokeInbox{}
+	for _, inbox := range inboxes {
+		replies = append(replies, &urMemberRevokeInbox{
+			RepoId: inbox.RepoId, Inbox: inbox.Kind(), Keys: inbox.Keys, Notice: inbox.Notice(), Holds: inbox.Holds(),
+		})
+	}
+	return replies
+}
+
 // What admin.members.act answers.
 type urMemberRevokeActReply struct {
 	EntryVersion uint64 `json:"entry_version,omitempty"`
@@ -482,14 +494,8 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				inboxes := []*urMemberRevokeInbox{}
-				for _, inbox := range plan.Inboxes {
-					inboxes = append(inboxes, &urMemberRevokeInbox{
-						RepoId: inbox.RepoId, Inbox: inbox.Kind(), Keys: inbox.Keys, Notice: inbox.Notice(), Holds: inbox.Holds(),
-					})
-				}
 				return &urMemberRevokePlanReply{
-					Inboxes:       inboxes,
+					Inboxes:       urMemberRevokeInboxesOf(plan.Inboxes),
 					MemberId:      plan.MemberId,
 					Role:          strings.ToLower(strings.TrimPrefix(plan.Role.String(), "MEMBER_ROLE_")),
 					AdminSet:      plan.AdminSet,

@@ -177,6 +177,38 @@ func (self *recordLogQueue) answerWaitingWithLock() bool {
 	return false
 }
 
+// The approvals a person answered here whose answer evs does not hold yet, in any log this writer pushes to. Read off the
+// entries that wait, so a restart, which reads them back from the journal, forgets none.
+func (self *recordWriter) unsentAnswers() map[Id]bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	approvalIds := map[Id]bool{}
+	for _, queue := range self.logQueues {
+		if !queue.answerWaitingWithLock() {
+			continue
+		}
+		for _, seqEntries := range []map[uint64]*RecordSealedEntry{queue.waitingSeqEntries, queue.planSeqEntries} {
+			for seq, entry := range seqEntries {
+				if queue.answerThroughSeq < seq {
+					continue
+				}
+				header, err := entry.Header()
+				if err != nil || !recordKindAnswers(header.Kind()) {
+					continue
+				}
+				body, err := RecordOpen(header, entry.SealedBody, entry.Key, entry.Salt)
+				if err != nil {
+					continue
+				}
+				if approvalId, ok := recordAnswerApprovalIdOf(header.Kind(), body); ok {
+					approvalIds[approvalId] = true
+				}
+			}
+		}
+	}
+	return approvalIds
+}
+
 // Marks an entry of kind at seq as one that sends at once, and as a person's answer where it is one.
 func (self *recordLogQueue) markKindWithLock(kind RecordKind, seq uint64) {
 	if recordKindSendsAtOnce(kind) {

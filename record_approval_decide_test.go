@@ -211,6 +211,24 @@ func TestDeviceDecisionSignedAndFiled(t *testing.T) {
 // §16.6's host table: this sidecar's own request is never signed as device. With no presence check it is refused and
 // nothing is filed; with one it is signed by this device's identity key with the countersignature of the member's live
 // presence key over the decision's act beside it (D-MCP-43), and a check that fails signs nothing.
+// A request answered here whose answer has not gone out is listed as that and takes no second decision.
+func TestAnsweredRequestTakesNoSecondDecision(t *testing.T) {
+	world := newTestApproverWorld(t)
+	approvalId := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "set app.example").ApprovalId()
+	if item := world.item(approvalId); item.AnswerUnsent || len(item.Decisions) != 2 {
+		t.Fatalf("a request not answered: %+v", item)
+	}
+	world.log.stateLock.Lock()
+	world.log.pending[0].AnswerUnsent = true
+	world.log.stateLock.Unlock()
+	if item := world.item(approvalId); !item.AnswerUnsent || len(item.Decisions) != 0 {
+		t.Errorf("a request answered here: %+v", item)
+	}
+	if err := world.approver.Decide(t.Context(), approvalId, &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalAnswered) || world.decisionCount() != 0 {
+		t.Errorf("a second decision: %v, %d filed", err, world.decisionCount())
+	}
+}
+
 func TestOwnRequestRefusedAsDevice(t *testing.T) {
 	world := newTestApproverWorld(t)
 	identity := world.sidecar.currentIdentity()
