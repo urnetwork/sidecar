@@ -36,9 +36,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A save the person confirms, by the name a host tells them what it is with.
-type HarnessSave string
-
 const (
 	// The standing instructions' text, also an empty one.
 	HarnessSaveInstructions HarnessSave = "instructions"
@@ -66,13 +63,6 @@ const (
 	// The prompt a person gave a run, which its record keeps as a program's first version: takes no presence.
 	harnessSaveRunPrompt HarnessSave = "run_prompt"
 )
-
-// What a person confirms, for the words a host tells them.
-type HarnessSaveStep struct {
-	Save HarnessSave
-	// The provider whose disclosure the save accepts for later runs, by its name in the disclosure's id. Empty for none.
-	Accepts string
-}
 
 // Whom the disclosure of id lets later runs send work to, empty for one that names nobody (listeners:publish).
 func harnessSaveProvider(id string) string {

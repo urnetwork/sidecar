@@ -11,11 +11,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
 // The line the core's inventory carries for the area.
-const testSkillEnclavesInventoryLine = "- Read `sidecar-enclaves` for enclave data, egress, and local Harness controls.\n"
+const testSkillEnclavesInventoryLine = "- Read `sidecar-enclaves` to run something away from this computer.\n"
 
 // The release carries the area by default (QD-1869) and wherever the settings name it, and a network's tiers can
 // withhold it.
@@ -133,20 +134,30 @@ func TestEnclaveSkillSource(t *testing.T) {
 		"Leave a stop from a tainted run to the person.",
 		"The network indexer's lifecycle belongs to authorized people.",
 		"The person manages a customer-cloud enclave's lifecycle in their own cloud account.",
+		"`enclave_create` and `enclave_start` ask them to approve the machine and its price.",
+		"A command ends at its timeout, at most 24 hours, and when this device disconnects.",
 	} {
 		if !strings.Contains(prose, rule) {
 			t.Errorf("the enclave skill is missing %q", rule)
 		}
 	}
-	for _, tool := range []string{HarnessToolAgentLaunch, HarnessToolAgentPrompt, HarnessToolAgentWait, HarnessToolAgentStop} {
+	for _, tool := range []string{
+		HarnessToolAgentLaunch, HarnessToolAgentPrompt, HarnessToolAgentWait, HarnessToolAgentStop,
+		"enclave_list", "enclave_create", "enclave_start", "ssh_exec",
+	} {
 		if !strings.Contains(body, "`"+tool+"`") {
 			t.Errorf("the enclave skill is missing the local Harness tool %q", tool)
 		}
+		if !HarnessToolRegistered(tool) {
+			t.Errorf("the Harness does not register %s, which the enclave skill names", tool)
+		}
 	}
-	for _, unavailable := range []string{
-		"harness_list", "enclave_list", "enclave_status", "enclave_create", "enclave_start", "enclave_stop", "enclave_delete",
-		"enclave_exec", "ssh_exec", "`ur enclave",
-	} {
+	// what the skill's 24 hours are
+	if limit := DefaultHarnessSettings().BashMaxTimeout; limit != 24*time.Hour {
+		t.Errorf("a command's longest timeout is %s, and the enclave skill says 24 hours", limit)
+	}
+	// left to the person, or not registered for every session
+	for _, unavailable := range []string{"harness_list", "enclave_status", "enclave_stop", "enclave_delete", "`ur enclave"} {
 		if strings.Contains(body, unavailable) {
 			t.Errorf("the enclave skill names an unavailable control: %q", unavailable)
 		}
