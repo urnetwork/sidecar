@@ -115,8 +115,14 @@ func (self *DesktopEngine) closeEnded() {
 		self.ended = nil
 		return ended
 	}()
-	for _, engine := range ended {
-		// it holds memory alone, so there is nothing to tell anybody
-		_ = engine.Close(context.Background())
+	if len(ended) == 0 {
+		return
 	}
+	// a file that is still being compiled holds this up, and no run waits for it
+	go func() {
+		for _, engine := range ended {
+			// it holds memory alone, so there is nothing to tell anybody
+			_ = engine.Close(context.Background())
+		}
+	}()
 }
