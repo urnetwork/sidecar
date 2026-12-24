@@ -931,6 +931,29 @@ func TestEvsFileEraseTriesAgainOnceTheStoreAnswersEndToEnd(t *testing.T) {
 	}
 }
 
+// A wait that a clock a year ahead set is over once the clock is set back.
+func TestEvsFileEraseTriesOnceTheClockIsSetBackEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	w.eraseFileCutOff(path)
+	if _, err := v.write(path, []byte("newer")); err != nil {
+		t.Fatal(err)
+	}
+	w.changeFileEraseRecord(func(record map[string]any) {
+		ahead := world.clock.Now().Add(365 * 24 * time.Hour)
+		record["set_at_ms"] = ahead.UnixMilli()
+		record["next_try_ms"] = ahead.Add(sidecar.DefaultEvsSettings().FileEraseRetryInterval).UnixMilli()
+	})
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Fatalf("once the clock is right: due %s, %v", next, err)
+	}
+	v.requireErased("once the clock is right", 1)
+}
+
 // A format-1 network's one ERASE says the erasure complete as it commits. Where evs could not rewrite the slot after it,
 // the person is not told that the file is erased, and the device has evs finish the slot later.
 func TestEvsFileEraseOfAFormat1NetworkEndsOnlyOnceItsKeysAreGoneEndToEnd(t *testing.T) {
