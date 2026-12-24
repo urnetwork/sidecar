@@ -201,6 +201,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	}
 	if err != nil {
 		result.text = err.Error()
+		result.details = harnessNeedDetailsOf(err)
 		result.isError = true
 		return result
 	}

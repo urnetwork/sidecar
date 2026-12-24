@@ -80,6 +80,15 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
 	}
+	if err := self.admitContent(ctx, evsContentRead, ""); err != nil {
+		return nil, err
+	}
+	if guard := evsContentGuardOf(ctx); guard != nil {
+		// an export is every version of every path, whoever pushed each
+		if err := guard.taintContent(ctx); err != nil {
+			return nil, err
+		}
+	}
 	writer, err := newEvsGitObjectWriter(args.Dir)
 	if err != nil {
 		return nil, err
@@ -108,6 +117,9 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 		}
 		gitRef := EvsGitRefOfName(refName)
 		exported, refNotes, err := self.exportRef(ctx, export, refId, refName, gitRef)
+		if errors.Is(err, ErrEvsExportLogin) && len(result.Refs) == 0 {
+			writer.discard()
+		}
 		if err != nil {
 			return nil, err
 		}

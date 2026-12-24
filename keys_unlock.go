@@ -796,6 +796,17 @@ func (self *SidecarInstance) ChangePass(oldPassphrase []byte, newPassphrase []by
 	return err
 }
 
+// Whether a pass opens the keychain on this device, so that a change needs it.
+func (self *SidecarInstance) PassSet() (bool, error) {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	wrap, err := self.readUnlockWrap()
+	if err != nil {
+		return false, err
+	}
+	return wrap != nil && wrap.pass != nil, nil
+}
+
 // See ChangePass. The U wrapped is the one the file names, so a pass set after a rotation's write failed
 // past its rename opens what the store wrap beside it does.
 func (self *SidecarInstance) changePassWithLock(oldPassphrase []byte, newPassphrase []byte) error {

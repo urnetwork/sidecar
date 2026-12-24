@@ -33,7 +33,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 ## Index
 
-111 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
+112 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
 
 | Section | Entry | Stage | Described in |
 |---|---|---|---|
@@ -85,6 +85,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [A pass that collects orphaned slot objects](#evs-slot-orphan-pass) | Later | §11.22 |
 |  | [§11's v1 set](#evs-v1) | v1 (M6, M10) | §11.22 |
 |  | [Scheduled backups of local stores](#evs-scheduled-local-backups) | Later | §1.16, §3.14, §11.13, §11.16, §11.21, §23.4 |
+|  | [A mailbox's export past deleted logins](#evs-export-withheld-logins) | Later | §11.12 |
 | [§12 DNS: the ur.network zone and per-network zones](#s12) | [The Public Suffix List listing and the mail cut-over](#dns-psl-listing) | Later, once eligible | §12.16, §13.17, §14.16, §15.17, §23.4 |
 |  | [Bring-your-own nameservers](#dns-bring-your-own-ns) | Later | §12.16 |
 |  | [HTTPS and SVCB records](#dns-https-svcb-records) | Later | §12.16 |
@@ -139,7 +140,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [Invoicing above 25 seats](#quota-invoicing-above-25-seats) | Later | §20.16 |
 |  | [Retuning taskworker's financial claim shares](#quota-financial-claim-shares) | Later, once service debits carry production volume | §20.16 |
 |  | [§20's v1 set](#quota-v1) | v1 (M6, M10) | §20.16 |
-| [§21 Abuse, safety, and legal process](#s21) | [Preservation holds, turned on](#abuse-preservation-holds) | Built at M5, off until counsel confirms | §21.18 |
+| [§21 Abuse, safety, and legal process](#s21) | [Preservation holds, turned on](#abuse-preservation-holds) | Built at M5, off by default | §21.18 |
 |  | [§21's v1 set](#abuse-v1) | v1 (M6, M10) | §21.18 |
 | [§22 Testing and verification](#s22) | [The synthetic main network](#test-synthetic-main-network) | Later | §22.17 |
 |  | [The drop extension's liveness on two instances](#test-drop-liveness-two-instances) | Review phase | §22.8 |
@@ -800,6 +801,19 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Held.** Nothing: no task or track waits on it.
 - **To bring back.** An owner decision, then a schedule and a retention for exports, incremental by the store's objects, and a setting on the storage screen.
 
+<a id="evs-export-withheld-logins"></a>
+### A mailbox's export past deleted logins
+
+*Later. DESIGN.md: §11.12.*
+
+- **Deferred.** An export of a mailbox that goes on where evs withholds a version that may have been a saved login, leaving out only what can't be told from one and counting it (§11.12, §15.8).
+- **Why.** A login that was moved out of `vault/` or copied is found by the file id and git oid in the version's sealed fields. evs withholds them with a dropped version that stood in its entry, so neither way below finds a copy, and a password written to a plain file can't be taken back.
+- **Launch instead.** The export stops before it writes anything, says why, and names what still works: Burner, the exports of other repos, and `ur storage export`, which copies sealed objects.
+- **Lost.** A mailbox with saved logins, and with the dropped history of a small file written since the first of them, has no plain export.
+- **Dark in code.** Nothing: `checkExportLogins` (evs_export_logins.go) is the stop.
+- **Held.** Nothing: no task or track waits on it.
+- **To bring back.** A way to tell copies. Leaving the withheld version out and counting it alone writes a moved login and every copy as mail. Reading the DROP's own signed list of paths as well finds the names one file went through once a drop follows renames, which it does not yet; it finds no copy, and no move made as a removal and a new file, which is how `ur` writes one today. A copy could be told if each signed change carried a digest of the content under a key of the repo, which evs would go on serving once it withholds the entry: a change of the format, and none for versions already written. Until then an export could count, for the person to look at, every file it can't clear.
+
 <a id="s12"></a>
 ## §12 DNS: the ur.network zone and per-network zones
 
@@ -989,7 +1003,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Lost.** A member with only phones sends no internet mail; an MX without a covered TLS version or suite gets none; and DATA-mode mail to an MX without CHUNKING is slow and capped (§14.15's risk rows).
 - **Dark in code.** Nothing is built. `SmtpProver` (sidecar/smtp_proof.go) is the one seam a new prover replaces.
 - **Held.** Nothing: no task or track waits on it.
-- **To bring back.** A design for the designated-verifier scheme, what the edge then holds as verifier and what §2.8 publishes, its soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`.
+- **To bring back.** A design for the designated-verifier scheme, what the edge then holds as verifier and what §2.8 publishes, its soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`. Owner decision 1197 (2026-12-24) has phones and browsers make the proof themselves in this release. Whether they use this scheme isn't decided yet, so the entry stands as written until it is.
 
 <a id="smtp-dkim2"></a>
 ### DKIM2
@@ -1535,15 +1549,15 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 <a id="abuse-preservation-holds"></a>
 ### Preservation holds, turned on
 
-*Built at M5, off until counsel confirms. DESIGN.md: §21.18.*
+*Built at M5, off by default. DESIGN.md: §21.18.*
 
 - **Deferred.** Placing a preservation hold (§21.9; owner decisions 133, 525, 526, 528, 529; §23.7).
-- **Why.** Owner decision 133's condition: counsel confirms it, and each hold kind's applicability (`preserve_2703f`, `report_2258a`), before any hold is placed.
+- **Why.** The switch is off by default. Counsel's reading of owner decision 133's condition, and of each hold kind's applicability (`preserve_2703f`, `report_2258a`), runs alongside and holds nothing (owner decision 1196).
 - **Launch instead.** Holds are built and tested, and `holds_enabled` is false, so placement is refused.
-- **Lost.** Until counsel confirms, a preservation request cannot be met by placing a hold.
+- **Lost.** While the switch is off, a preservation request cannot be met by placing a hold.
 - **Dark in code.** abuse.yml's `holds_enabled`, false (server/abuse_config.go; server/controller/abuse_hold_controller.go refuses placement).
-- **Held.** Nothing in the build. §23.7 tracks counsel's confirmation.
-- **To bring back.** Counsel's confirmation of owner decision 133's condition and of each hold kind; then `holds_enabled` is set true in each environment's abuse.yml.
+- **Held.** Nothing in the build. §23.7 tracks counsel's reading.
+- **To bring back.** `holds_enabled` is set true in each environment's abuse.yml.
 
 <a id="abuse-v1"></a>
 ### §21's v1 set

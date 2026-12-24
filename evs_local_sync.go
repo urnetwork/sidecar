@@ -671,8 +671,13 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 	}
 	// an agent's subkey signature that does not hold alarms and is never attributed; the version applies all the same
 	// (EVS1-M6-02)
-	if _, err := engine.client.checkPushProvenance(engine.mount.RepoId, ref.RefId, statement.Statement, metadata); err != nil && engine.client.log.V(1).Enabled() {
+	provenance, err := engine.client.checkPushProvenance(engine.mount.RepoId, ref.RefId, statement.Statement, metadata)
+	if err != nil && engine.client.log.V(1).Enabled() {
 		engine.client.log.Infof("[evs]provenance of repo %s ref %s: %v", engine.mount.RepoId, ref.RefId, err)
+	}
+	if signerId, signerErr := IdFromBytes(push.GetSignerSidecarId()); err != nil || signerErr != nil || evsContentTrust == nil ||
+		!evsContentTrust(ctx, engine.client, signerId, provenance) {
+		ref.Trusted = false
 	}
 	creating := ref.Tip == nil && flags&deleteFlag == 0
 	var sectionRefName []byte

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // An import's residual (§11.12's residual row; D-EVS-79): an export keeps the keys every erasure after it destroyed,
 // so once an export is restored each device re-applies each ERASE it holds that the export predates, and the storage

@@ -1898,6 +1898,84 @@ func TestEvsReadOfflineChecksReseedPrefixForLegacyExactGuard(t *testing.T) {
 	}
 }
 
+// What an earlier build's drop notes need of the held history is read through a mirror over the cache's own store. The
+// store stays a cache: it goes on evicting, and a drop applied to it takes its copies.
+func TestEvsReadOfflineKeepsTheCacheACacheOverOldDropNotes(t *testing.T) {
+	type reading struct {
+		cache  *evsMirrorCache
+		store  SidecarStore
+		client *EvsClient
+		repoId Id
+		dropId Id
+		cached *evsCachedVersion
+	}
+	for what, read := range map[string]func(ctx context.Context, on *reading) error{
+		"a guard without its drop's digest": func(ctx context.Context, on *reading) error {
+			replaced := *on.cached
+			replaced.reseedId = evsTestId("replacement").Bytes()
+			statement, err := ParseEvsStatementFormat2(replaced.statement)
+			if err != nil {
+				return err
+			}
+			head := &EvsVerifiedHead{RepoId: on.repoId, RefId: replaced.refId, Version: replaced.headVersion, Chain: replaced.headChain}
+			absent, err := on.cache.excludesLegacyDrop(ctx, on.store, on.client, head, &replaced, statement, on.dropId)
+			if absent {
+				t.Error("a history the store lacks proved the drop gone")
+			}
+			return err
+		},
+		"a cancel's empty marker": func(ctx context.Context, on *reading) error {
+			cancel, err := on.cache.upgradeCacheCancel(ctx, on.store, on.repoId, on.cached, on.client, on.dropId, on.cached.headVersion-1, &evsCachedMirrorCancel{})
+			if cancel != nil || !errors.Is(err, ErrEvsMirrorRecordInvalid) {
+				t.Errorf("a cancel out of a history the store lacks: %+v, %v", cancel, err)
+			}
+			return nil
+		},
+	} {
+		func() {
+			world := newEvsTestDropReadWorld(t, false)
+			// a version read before its drop was known, since one read while a drop waits is not cached
+			world.writer.world.stateLock.Lock()
+			world.writer.world.mutatePath = nil
+			world.writer.world.stateLock.Unlock()
+			repoId, client := world.writer.world.repoId, world.reader.client
+			holder := newStorageCurrentRemoteTestHolder(t, world.writer.server)
+			device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+			storageCurrentRemoteTestUse(t, world.reader, device)
+			args := &EvsReadArgs{Path: "notes/plan.md", Version: 3, NoWait: true}
+			if _, _, err := evsReadOfflineTestRead(t.Context(), world.reader, repoId, args); err != nil {
+				t.Fatal(err)
+			}
+			cache := client.mirrorCache()
+			cached, _, err := cache.versionWithLock(repoId, world.writer.world.refId, args.Path, args.Version)
+			if err != nil || cached == nil {
+				t.Fatalf("%s: the cached version: %v", what, err)
+			}
+			store, err := cache.repoStore(repoId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := read(t.Context(), &reading{cache: cache, store: store, client: client, repoId: repoId, dropId: world.dropId, cached: cached}); err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+
+			mirror, err := client.Mirror(repoId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, id := testDropSegment("listed")
+			key := EvsMirrorSegmentKey(id)
+			if err := mirror.Put(key, bytes.NewReader(body)); err != nil {
+				t.Fatal(err)
+			}
+			if removed, err := mirror.RemoveDropped(key); err != nil || !removed || testDropHeld(t, mirror, key) {
+				t.Errorf("%s: a drop took the copy %t, %v", what, removed, err)
+			}
+			runtime.KeepAlive(device)
+		}()
+	}
+}
+
 // A full mirror replay has no way to recover early withholding seen only in a path reply.
 // An ordinary adapter can reuse a bounded import by a capable handle to the same store.
 func TestEvsReadOfflineRequiresLegacyPathImportAfterMirrorReplay(t *testing.T) {

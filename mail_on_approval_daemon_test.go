@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -353,7 +354,7 @@ func TestMailOnApprovalDaemonSendsThreadAndFiles(t *testing.T) {
 	}
 	params := world.draft()
 	request("neither", params)
-	params.InReplyTo, params.References = "2@x.example", []string{"1@x.example"}
+	params.InReplyTo, params.References, params.ReplySubject = "2@x.example", []string{"1@x.example"}, "Lease"
 	request("a thread", params)
 	params.DraftId, params.Files = &draftId, []*MailDraftFile{file}
 	action, approved := request("both", params)
@@ -376,9 +377,52 @@ func TestMailOnApprovalDaemonSendsThreadAndFiles(t *testing.T) {
 		t.Errorf("what was sent has the files %+v", read.Attachments)
 	}
 	params.Files = []*MailDraftFile{{Id: NewId(), Name: file.Name, Type: file.Type, ByteCount: file.ByteCount, Sha256: file.Sha256}}
-	if reply, err := app.call(DaemonMethodMailOnApprovalSend, params, nil); err == nil {
-		t.Errorf("a file that is not there: %+v", reply)
+	filed := world.filedCount()
+	if reply, err := app.call(DaemonMethodMailOnApprovalSend, params, nil); !errors.Is(err, ErrMailDraftFileAbsent) || world.filedCount() != filed {
+		t.Errorf("a file that is not there: %+v, %v, %d requests where there were %d", reply, err, world.filedCount(), filed)
 	}
+}
+
+// The time that a message's files get is for the request alone. One that waited for its approval longer than that still
+// goes once it is approved, with its file, and once.
+func TestMailOnApprovalDaemonSendsFilesApprovedLate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newTestMailOnApprovalWorld(t)
+		app := world.app()
+		draftId := NewId()
+		file, err := world.host.mail.client.AttachDraftFile(t.Context(), draftId, "lease.txt", strings.NewReader("the lease itself"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		params := world.draft()
+		params.DraftId, params.Files = &draftId, []*MailDraftFile{file}
+		action, approvalId := app.held(DaemonMethodMailOnApprovalSend, params)
+		time.Sleep(daemonMailSendFilesTimeout + time.Minute)
+		synctest.Wait()
+		if standing, err := app.wait(action, 0); err != nil || standing.Done || standing.ApprovalId == nil || *standing.ApprovalId != approvalId {
+			t.Fatalf("past the files' time: %+v, %v", standing, err)
+		}
+		world.nothingSent("before the approval", approvalId)
+		approved := world.host.request(approvalId, "Approving sends this message.")
+		world.host.approve(approved)
+		sent, err := app.wait(action, time.Minute)
+		if err != nil || sent.Send == nil {
+			t.Fatalf("after the approval: %+v, %v", sent, err)
+		}
+		world.host.approve(approved)
+		time.Sleep(daemonMailSendFilesTimeout + time.Minute)
+		synctest.Wait()
+		if again, err := app.wait(action, 0); err != nil || again.Send == nil || again.Send.SendId != sent.Send.SendId {
+			t.Errorf("asked again: %+v, %v", again, err)
+		}
+		if deposits, uses := len(world.host.parts.snapshot()), len(world.host.world.state(approvalId).Reserves); deposits != 1 || uses != 1 {
+			t.Errorf("one approval made %d deposits with %d uses", deposits, uses)
+		}
+		read := testMailSendRead(t, world.host.mail, MailFolderSent, params.Subject)
+		if read == nil || len(read.Attachments) != 1 || read.Attachments[0].Name != "lease.txt" {
+			t.Errorf("the sent copy: %+v", read)
+		}
+	})
 }
 
 // Without the person's choice in this very request, and their confirmation, nothing is filed. The daemon remembers no

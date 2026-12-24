@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -270,6 +271,186 @@ func TestEvsExportLeavesAMailboxsLoginsOut(t *testing.T) {
 		t.Fatalf("a general repo's export: %+v, %v", result, err)
 	}
 	evsTestGit(t, general, "show", "main~5:"+mailbox.firstPath)
+}
+
+// One export of a mailbox, as whoever may use ur starts it: what it said, logged and raised, and the directory it was
+// given, which a stopped one leaves as it found it.
+type testMailVaultExport struct {
+	dir    string
+	result *EvsExportResult
+	err    error
+	log    *testLineLogger
+	alarms []SidecarEvent
+}
+
+func newTestMailVaultExport(t *testing.T, writer *evsTestWriter, label string) *testMailVaultExport {
+	t.Helper()
+	reader := writer.provenanceReader(t, label)
+	reader.client.EnableFormat2Reader()
+	export := &testMailVaultExport{dir: filepath.Join(t.TempDir(), "mailbox.git"), log: &testLineLogger{}}
+	reader.client.log = export.log
+	export.result, export.err = reader.client.Repo(writer.world.repoId).Export(t.Context(), &EvsExportArgs{Dir: export.dir})
+	export.alarms = reader.eventsOf(SidecarEventEvsAlarm)
+	return export
+}
+
+// Checks an export that ended with loginCount logins left out: no planted secret in any object of any version, and none
+// in what it logged.
+func (self *testMailVaultExport) checkWhole(t *testing.T, loginCount int) *EvsExportedRef {
+	t.Helper()
+	if self.err != nil || len(self.result.Refs) != 1 || !self.result.Refs[0].LoginsLeftOut || self.result.Refs[0].Logins != loginCount {
+		t.Fatalf("the export: %+v, %v", self.result, self.err)
+	}
+	testMailVaultScan(t, self.dir)
+	evsTestGit(t, self.dir, "fsck", "--strict", "--no-dangling")
+	self.checkQuiet(t)
+	return self.result.Refs[0]
+}
+
+// Checks an export that stopped for a login it could not tell: it wrote nothing at all, raised no alarm, and names no
+// secret and no path.
+func (self *testMailVaultExport) checkStopped(t *testing.T) {
+	t.Helper()
+	if !errors.Is(self.err, ErrEvsExportLogin) || self.result != nil || len(self.alarms) != 0 {
+		t.Errorf("the export: %+v, %v, %d alarms", self.result, self.err, len(self.alarms))
+	}
+	if _, err := os.Lstat(self.dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a stopped export left its directory: %v", err)
+	}
+	self.checkQuiet(t)
+}
+
+// Checks what the export said and logged: no planted secret, and no path under vault/ or kept/.
+func (self *testMailVaultExport) checkQuiet(t *testing.T) {
+	t.Helper()
+	self.log.stateLock.Lock()
+	defer self.log.stateLock.Unlock()
+	for _, line := range append(slices.Clone(self.log.lines), fmt.Sprint(self.err)) {
+		for _, word := range append(slices.Clone(testMailVaultPlanted), "vault/", "kept/") {
+			if strings.Contains(line, word) {
+				t.Errorf("the export says %q in %q", word, line)
+			}
+		}
+	}
+}
+
+// An export of a mailbox past files whose dropped versions evs withholds, small enough to stand in their entries. One
+// that came before any login leaves its stub. A login's own, and any other's from the first login on, stops the export
+// before it writes anything, with no alarm, and it goes on once evs serves them.
+func TestEvsExportStopsAtAWithheldLogin(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	login := MailVaultPath(evsTestId("a login whose history goes"))
+	writer.writeBeside(t, 0, map[string]string{"forward": "mail 1"})
+	writer.writeBeside(t, 0, map[string]string{"forward": "mail 2", login: testMailVaultPlanted[0]})
+	writer.writeBeside(t, 0, map[string]string{"late": "mail 1"})
+	writer.writeBeside(t, 0, map[string]string{login: testMailVaultPlanted[1], "late": "mail 2"})
+	for _, path := range []string{"forward", login, "late"} {
+		writer.drop(t, server, path, true)
+	}
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+
+	before := newTestMailVaultExport(t, writer, "evs serves every entry").checkWhole(t, 1)
+	writer.world.elides(t, "forward", 2)
+	export := newTestMailVaultExport(t, writer, "evs withholds a file older than any login")
+	if after := export.checkWhole(t, 1); after.Tip != before.Tip {
+		t.Errorf("exported %x before evs withheld a file and %x after", before.Tip, after.Tip)
+	}
+	if stub := evsTestGit(t, export.dir, "show", "main~6:forward"); !strings.HasPrefix(stub, "ur-dropped ") {
+		t.Errorf("a withheld file's stub %q", stub)
+	}
+	for _, path := range []string{login, "late"} {
+		writer.world.elides(t, path, writer.newest(path))
+		newTestMailVaultExport(t, writer, "evs withholds "+path).checkStopped(t)
+		writer.world.elides(t, path, 0)
+	}
+	newTestMailVaultExport(t, writer, "evs serves the logins again").checkWhole(t, 1)
+}
+
+// A login's file that was empty once takes no other empty file out of a mailbox's export, and none of that file's later
+// versions: every empty file has the same oid.
+func TestEvsExportKeepsEmptyFilesPastAnEmptyLogin(t *testing.T) {
+	writer, _, _ := newEvsTestDropPusher(t)
+	login := MailVaultPath(evsTestId("a login that was empty once"))
+	writer.writeBeside(t, 0, map[string]string{"forward": "mail 1"})
+	writer.writeBeside(t, 0, map[string]string{login: "", "beside": ""})
+	writer.writeBeside(t, 0, map[string]string{"later": ""})
+	writer.writeBeside(t, 0, map[string]string{login: testMailVaultPlanted[0], "beside": "mail 2", "later": "mail 3"})
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+
+	export := newTestMailVaultExport(t, writer, "an empty login")
+	export.checkWhole(t, 1)
+	for _, test := range []struct{ version, content string }{
+		{version: "main~2:beside", content: ""},
+		{version: "main~1:later", content: ""},
+		{version: "main:beside", content: "mail 2"},
+		{version: "main:later", content: "mail 3"},
+	} {
+		if content := evsTestGit(t, export.dir, "show", test.version); content != test.content {
+			t.Errorf("%s holds %q, not %q", test.version, content, test.content)
+		}
+	}
+}
+
+// A program that may write files but not read a login tries to have an export write its password. It moves the login out
+// of vault/, copies it, changes the moved file so that its newest version holds the password still, and drops the history
+// of both places, after which evs withholds every version whose ids said that these files were a login. While evs serves
+// them the export leaves all of it out. Once it withholds any, no export writes a file.
+func TestEvsExportHoldsNoLoginMovedOutAndDropped(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	login, moved, copied := MailVaultPath(evsTestId("a login that is moved out")), "kept/moved", "kept/copy"
+	password := testMailVaultPlanted[0]
+	writer.writeBeside(t, 0, map[string]string{"forward": "mail 1"})
+	writer.writeBeside(t, 0, map[string]string{login: password})
+	writer.server.know(moved)
+	if _, err := writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: login, Remove: true}, {Path: moved, Content: strings.NewReader(password)},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	writer.writeBeside(t, 0, map[string]string{copied: password})
+	writer.writeBeside(t, 0, map[string]string{moved: "moved: " + password})
+	for _, path := range []string{login, moved} {
+		writer.drop(t, server, path, true)
+	}
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+
+	newTestMailVaultExport(t, writer, "evs serves every entry").checkWhole(t, 2)
+	writer.world.elides(t, login, writer.newest(login))
+	newTestMailVaultExport(t, writer, "evs withholds the login").checkStopped(t)
+	writer.world.elides(t, moved, writer.newest(moved))
+	newTestMailVaultExport(t, writer, "evs withholds the login and the moved file").checkStopped(t)
+	writer.world.elides(t, login, 0)
+	newTestMailVaultExport(t, writer, "evs withholds the moved file").checkStopped(t)
+	writer.world.elides(t, moved, 0)
+	newTestMailVaultExport(t, writer, "evs serves every entry again").checkWhole(t, 2)
+}
+
+// Copies of a login made in the push that writes it, and in the one that changes it, are left out wherever each stands
+// in the push's order.
+func TestEvsExportLeavesOutCopiesOfTheLoginsOwnPush(t *testing.T) {
+	writer, _, _ := newEvsTestDropPusher(t)
+	login := MailVaultPath(evsTestId("a login with copies"))
+	writer.writeBeside(t, 0, map[string]string{"forward": "mail 1"})
+	names := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	for push, secret := range testMailVaultPlanted[:2] {
+		contents := map[string]string{login: secret}
+		for _, name := range names {
+			contents[fmt.Sprintf("%s%d", name, push)] = secret
+		}
+		writer.writeBeside(t, 0, contents)
+	}
+	// some sort before the login and some after, or the order proves nothing
+	vault, firstCount := writer.world.tokens(mailVaultFamily), 0
+	for _, name := range names {
+		if writer.world.tokens(name+"0").Compare(vault) < 0 {
+			firstCount += 1
+		}
+	}
+	if firstCount == 0 || firstCount == len(names) {
+		t.Fatalf("%d of %d copies stand before vault/ in the push", firstCount, len(names))
+	}
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+	newTestMailVaultExport(t, writer, "copies beside their login").checkWhole(t, 1+2*len(names))
 }
 
 // evs.export over the daemon's socket, as ur daemon serves it (cli/cmd_evs_repo.go) to any program of the person: one

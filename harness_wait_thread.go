@@ -4,7 +4,11 @@
 // authorize execution, even when the person chooses Finish (§36.7).
 package sidecar
 
-import "context"
+import (
+	"context"
+	"maps"
+	"slices"
+)
 
 // A decision can land during File. Attach the thread or close it on the spot.
 func (self *harnessAgent) fileParkedThreads(ctx context.Context) {
@@ -73,26 +77,49 @@ func (self *harnessParkedCalls) dropThread(version *ThreadVersion) {
 	if err != nil {
 		return
 	}
-	self.withdraw(*thread.Source.AgentId, *thread.Source.RunId, id, thread.Id)
+	view, withdrawn := self.withdraw(*thread.Source.AgentId, *thread.Source.RunId, id, thread.Id)
+	if !withdrawn || view.ApprovalId == (Id{}) || self.harness.approvals == nil {
+		return
+	}
+	// the call is gone, and with it what it asked for (§36.13)
+	if err := self.harness.approvals.Withdraw(view.ApprovalId, true); err != nil {
+		self.harness.log.Warningf("[harness]approval %s of a dropped call was not taken back: %v", view.ApprovalId, err)
+	}
 }
 
-// Withdraw an action still waiting. A signed approval cancellation has
-// its own confirmation boundary. Cancel outside the registry lock.
-func (self *harnessParkedCalls) withdraw(agentId, runId, id, threadId Id) bool {
+// Withdraw an action still waiting, and answer it as it stood. Its request
+// for approval is the caller's to take back. Cancel outside the registry lock.
+func (self *harnessParkedCalls) withdraw(agentId, runId, id, threadId Id) (HarnessParkedCall, bool) {
 	self.stateLock.Lock()
 	entry := self.agents[agentId][id]
 	if entry == nil || entry.view.RunId != runId || entry.executing ||
 		threadId != (Id{}) && entry.threadId != threadId ||
 		entry.view.Outcome != "" && entry.view.Outcome != HarnessParkedChanged {
 		self.stateLock.Unlock()
-		return false
+		return HarnessParkedCall{}, false
 	}
 	entry.view.Outcome = HarnessParkedWithdrawn
 	view, cancel := entry.view, entry.cancel
 	self.stateLock.Unlock()
 	cancel()
 	self.emit(agentId, newHarnessParkedEvent(HarnessEventCallResumed, &view))
-	return true
+	return view, true
+}
+
+// Withdraws every call of a stopped agent that still waits, and ends one that runs again now.
+func (self *harnessParkedCalls) stop(agentId Id) {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	entries := slices.Collect(maps.Values(self.agents[agentId]))
+	self.stateLock.Unlock()
+	for _, entry := range entries {
+		// the ids of an entry never change
+		if _, withdrawn := self.withdraw(agentId, entry.view.RunId, entry.view.Id, Id{}); !withdrawn {
+			entry.cancel()
+		}
+	}
 }
 
 // Recheck after acquiring the invocation keys. A late approval cannot

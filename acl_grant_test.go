@@ -181,8 +181,11 @@ func (self *aclTestGrant) approve(t *testing.T, approver Id, channel protocol.Ap
 		ApproverMemberId: approver.Bytes(), Channel: uint32(channel), RequesterSidecarId: self.subject.Bytes(),
 		AuthPin: &bridge.AuthPin{Version: 1, Chain: make([]byte, 32)}, Version: 1,
 	}
-	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS {
+	switch channel {
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
 		decision.EvidenceSha256 = bytes.Repeat([]byte{0xee}, 32)
+	case ApprovalChannelUnlock:
+		decision.Version = approvalDecisionVersionUnlock
 	}
 	self.decisions = append(self.decisions, &bridge.Signed{
 		Body: testConfigMarshal(t, decision), Signature: make([]byte, bridge.SigningSignatureByteCount), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
@@ -236,6 +239,11 @@ func TestAclGrantActivateQuorum(t *testing.T) {
 		{name: "one member twice", grant: grant(twoRule).approve(t, cast.owner, device, aclTestDecisionNotAfter).approve(t, cast.owner, device, aclTestDecisionNotAfter), refusal: ErrConfigAuthority},
 		{name: "a channel the evidence leaves out", grant: grant(deviceOnly).approve(t, cast.member, harness, aclTestDecisionNotAfter), refusal: ErrConfigAuthority},
 		{name: "a channel the evidence lists", grant: grant(deviceOnly).approve(t, cast.member, device, aclTestDecisionNotAfter)},
+		// a computer's own unlock stands for one approver, alone (owner decision 1151)
+		{name: "an unlock under a list of the format's own", grant: grant(selfRule).approve(t, cast.member, ApprovalChannelUnlock, aclTestDecisionNotAfter)},
+		{name: "an unlock the evidence leaves out", grant: grant(deviceOnly).approve(t, cast.member, ApprovalChannelUnlock, aclTestDecisionNotAfter), refusal: ErrConfigAuthority},
+		{name: "an unlock as one of two", grant: grant(twoRule).approve(t, cast.owner, ApprovalChannelUnlock, aclTestDecisionNotAfter).approve(t, cast.admin, device, aclTestDecisionNotAfter), refusal: ErrConfigAuthority},
+		{name: "an unlock beside another's decision", grant: grant(selfRule).approve(t, cast.member, ApprovalChannelUnlock, aclTestDecisionNotAfter).approve(t, cast.owner, device, aclTestDecisionNotAfter), refusal: ErrConfigAuthority},
 		{name: "an expired decision", grant: grant(selfRule).approve(t, cast.member, device, aclTestNow.Add(-2*time.Minute).UnixMilli()), refusal: ErrConfigAuthority},
 		{name: "within the skew", grant: grant(selfRule).approve(t, cast.member, device, aclTestNow.Add(-30*time.Second).UnixMilli())},
 		{name: "the spend check refuses", grant: grant(selfRule).approve(t, cast.member, device, aclTestDecisionNotAfter), spend: &aclTestSpendCheck{refused: map[Id]bool{cast.member: true}}, refusal: ErrConfigAuthority},

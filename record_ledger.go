@@ -169,6 +169,9 @@ func (self *ApprovalOutcome) ApprovalLedgerRowKind() ApprovalLedgerRowKind {
 type ApprovalCancelRow struct {
 	Millis          int64 `json:"millis"`
 	SignerSidecarId Id    `json:"signer_sidecar_id"`
+	// the requester took its own request back (record_approval_withdraw.go), and whether that was a person's act
+	Withdrawn bool `json:"withdrawn,omitempty"`
+	Person    bool `json:"person,omitempty"`
 }
 
 // See ApprovalLedgerRowBody.

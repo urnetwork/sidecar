@@ -393,7 +393,7 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDra
 		}
 		// unknown: every write of the request is an If-None-Match create that equal bytes resume, so it goes again
 	}
-	return false, fmt.Errorf("%w: the group's creation got no answer", ErrGkmUnavailable)
+	return false, fmt.Errorf("%w: the group's creation %w", ErrGkmUnavailable, errAnswerLost)
 }
 
 // Step 4, and a resumed creation's end: generation 1's deliveries staged, the draft gone, RK_1 answered.

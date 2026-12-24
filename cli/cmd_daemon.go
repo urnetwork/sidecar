@@ -141,6 +141,11 @@ type urPassChangeParams struct {
 	NewPass []byte `json:"new_pass"`
 }
 
+// Its reply: why no first pass was set, empty once the pass stands.
+type urPassChangeReply struct {
+	Refused sidecar.PersonUnlockReason `json:"refused,omitempty"`
+}
+
 // An enrollment's request: the auth key it spends, once, and the hosted network it re-enrolls, empty for whichever the
 // daemon picks (urDaemonNetwork.enroll).
 type urEnrollParams struct {
@@ -156,9 +161,11 @@ type urNetworkParams struct {
 	Network string `json:"network,omitempty"`
 }
 
-// An enrollment's reply.
+// An enrollment's reply: the generation bound, and the network it joined, whose name its owner chose.
 type urEnrollReply struct {
-	Generation int64 `json:"generation"`
+	Generation int64       `json:"generation"`
+	NetworkId  *sidecar.Id `json:"network_id,omitempty"`
+	Network    string      `json:"network,omitempty"`
 }
 
 // What the control methods act on: the instance and, once service urls exist, its Sidecars. A test stands a fake in.
@@ -169,9 +176,10 @@ type urDaemonTarget interface {
 	unlock(pass []byte) error
 	lock()
 	// Enrolls into network, a hosted one by name, or, empty, the one urDaemonNetwork.enroll picks.
-	enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error)
+	enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error)
 	// Logs the hosted network networkId out, leaving the others running.
 	logout(ctx context.Context, networkId sidecar.Id) error
+	passSet() (bool, error)
 	changePass(oldPass []byte, newPass []byte) error
 	rotateKeychain(ctx context.Context, pass []byte) error
 }
@@ -361,18 +369,36 @@ var errUrOtherMember = errors.New("this computer is set up for another person of
 // Enrolls credential: into the hosted network named, re-enrolling it; else, with no network named, into the only
 // hosted network when it waits to re-enroll, and otherwise as a further network through the unenrolled Sidecar, which
 // then joins the registry under the network its enrollment names. A further enrollment whose key is for a network
-// the instance holds is refused (Sidecar.Enroll), naming the way to re-enroll that one.
-func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error) {
+// the instance holds is refused (Sidecar.Enroll), naming the way to re-enroll that one. An agent's program enrolls an
+// empty, ephemeral machine alone, once (daemon_first_sign_in.go).
+func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	hosted := self.hosted()
+	ephemeral, first, enrolled := credential.Ephemeral, credential.FirstEphemeral, false
+	if first {
+		if !ephemeral || network != "" || len(hosted) != 0 {
+			credential.Erase()
+			return nil, sidecar.ErrDaemonFirstSignIn
+		}
+		release, err := self.daemon.ClaimFirstSignIn()
+		if err != nil {
+			credential.Erase()
+			return nil, err
+		}
+		defer func() {
+			if !enrolled {
+				release()
+			}
+		}()
+	}
 	var target *sidecar.Sidecar
 	switch {
 	case network != "":
 		networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, network)
 		if err != nil {
 			credential.Erase()
-			return 0, err
+			return nil, err
 		}
 		target, _ = self.daemon.SidecarForNetwork(networkId)
 	case len(hosted) == 1 && (hosted[0].Sidecar.Status().State == sidecar.SidecarStateUnenrolled || hosted[0].Sidecar.Paired()):
@@ -385,22 +411,37 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		target, err = self.furtherSidecar()
 		if err != nil {
 			credential.Erase()
-			return 0, err
+			return nil, err
 		}
 	}
 	if err := target.Enroll(ctx, credential); err != nil {
 		if errors.Is(err, sidecar.ErrSidecarOtherMember) {
-			return 0, errUrOtherMember
+			return nil, errUrOtherMember
 		}
-		return 0, err
+		var left *sidecar.SidecarEnrollLeftError
+		if first && errors.As(err, &left) {
+			// the claim stays and says so to the person: a second try would leave a second device
+			enrolled = true
+			if err := self.daemon.KeepEphemeralNetwork(&sidecar.DaemonEphemeralNetwork{NetworkId: left.NetworkId, Name: left.NetworkName, LeftClientId: &left.ClientId}); err != nil && self.log != nil {
+				self.log.Warningf("[ur]a device that could not be removed is not noted for ur hook: %s", err)
+			}
+		}
+		return nil, err
+	}
+	enrolled = true
+	reply := &urEnrollReply{NetworkId: target.NetworkId(), Network: target.TokenNetworkName()}
+	if ephemeral && reply.NetworkId != nil {
+		if err := self.daemon.KeepEphemeralNetwork(&sidecar.DaemonEphemeralNetwork{NetworkId: *reply.NetworkId, Name: reply.Network}); err != nil && self.log != nil {
+			self.log.Warningf("[ur]the ephemeral machine's network is not noted for ur hook: %s", err)
+		}
 	}
 	if further {
-		networkId := target.NetworkId()
+		networkId := reply.NetworkId
 		if networkId == nil {
-			return 0, errors.New("the enrollment named no network")
+			return nil, errors.New("the enrollment named no network")
 		}
 		if err := self.addSidecar(*networkId, target); err != nil {
-			return 0, err
+			return nil, err
 		}
 		self.stateLock.Lock()
 		self.further = nil
@@ -408,7 +449,8 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 	}
 	startUrHostedMail(target)
 	// the keychain's, which the enrollment wrote: Status names it only once the run loop has moved to it
-	return target.BoundGeneration(), nil
+	reply.Generation = target.BoundGeneration()
+	return reply, nil
 }
 
 // §5.8's pair (CORE-M8-02): the child's token goes to the hosted Sidecar of its network, else the unenrolled one, which
@@ -455,16 +497,28 @@ func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id) e
 	if err := running.Logout(ctx); err != nil {
 		return err
 	}
+	if err := self.stopHosting(networkId); err != nil {
+		return fmt.Errorf("logged out, and no sidecar runs: %w", err)
+	}
+	return nil
+}
+
+// Stops hosting networkId, which its Sidecar holds no more, and leaves an unenrolled Sidecar where it was the last:
+// the next ur login takes it, and status has a state to show.
+func (self *urDaemonNetwork) stopHosting(networkId sidecar.Id) error {
 	if removed := self.daemon.RemoveSidecar(networkId); removed != nil && self.stop != nil {
 		self.stop(removed)
 	}
 	if len(self.hosted()) == 0 {
-		// the next ur login has an unenrolled Sidecar to take, and status a state to show
 		if _, err := self.furtherSidecar(); err != nil {
-			return fmt.Errorf("logged out, and no sidecar runs: %w", err)
+			return err
 		}
 	}
 	return nil
+}
+
+func (self *urDaemonNetwork) passSet() (bool, error) {
+	return self.instance.PassSet()
 }
 
 func (self *urDaemonNetwork) changePass(oldPass []byte, newPass []byte) error {
@@ -601,7 +655,8 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			},
 		},
 		{
-			Name: urMethodEnroll,
+			Name:    urMethodEnroll,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urEnrollParams{}
 				if err := decodeUrParams(call, params); err != nil || params.AuthKey == "" {
@@ -617,24 +672,27 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					Ephemeral:      params.Ephemeral,
 					Replace:        params.Replace,
 					DeclaresEgress: params.DeclaresEgress,
+					FirstEphemeral: call.UnderHarness(ctx),
 				}
 				params.AuthKey = ""
-				generation, err := target.enroll(ctx, credential, params.Network)
+				reply, err := target.enroll(ctx, credential, params.Network)
 				if err != nil {
 					return nil, err
 				}
-				return &urEnrollReply{Generation: generation}, nil
+				return reply, nil
 			},
 		},
 		{
 			Name:    urMethodLogout,
 			Network: true,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				return nil, target.logout(ctx, call.NetworkId)
 			},
 		},
 		{
-			Name: urMethodKeychainPass,
+			Name:    urMethodKeychainPass,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urPassChangeParams{}
 				if err := decodeUrParams(call, params); err != nil || len(params.NewPass) == 0 {
@@ -642,11 +700,28 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				}
 				defer clear(params.OldPass)
 				defer clear(params.NewPass)
-				return nil, target.changePass(params.OldPass, params.NewPass)
+				if len(params.OldPass) == 0 {
+					// a first pass, which has no older one to ask the person for. One that is set asks nobody and is refused below
+					set, err := target.passSet()
+					if err != nil {
+						return nil, err
+					}
+					if !set {
+						if err := call.AskFirstPass(ctx); err != nil {
+							var refusal *sidecar.PersonUnlockRefusal
+							if errors.As(err, &refusal) {
+								return &urPassChangeReply{Refused: refusal.Reason}, nil
+							}
+							return nil, err
+						}
+					}
+				}
+				return &urPassChangeReply{}, target.changePass(params.OldPass, params.NewPass)
 			},
 		},
 		{
-			Name: urMethodKeychainRotate,
+			Name:    urMethodKeychainRotate,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urPassParams{}
 				decodeUrParams(call, params)
@@ -844,6 +919,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
 		Local:          settings.LocalSettings,
+		Ingest:         settings.Ingest,
 		AutoSpawned:    autoSpawned,
 		Version:        sidecar.Version,
 		Listen:         listen,
@@ -922,7 +998,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}()
 	// each network's key and evs clients (daemon_clients.go), and, on a daemon whose state is on disk, its local git tier
 	// under <state>, run by the system git, each mount's hooks exec'ing this daemon's own ur git-hook
-	urDaemonClients = &urDaemonClientsArgs{Log: log}
+	urDaemonClients = &urDaemonClientsArgs{Presence: daemon.PresencePrompt, Log: log}
 	if !ephemeral {
 		gitPath, err := exec.LookPath("git")
 		if err == nil {

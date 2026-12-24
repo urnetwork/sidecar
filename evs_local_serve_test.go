@@ -45,15 +45,27 @@ func TestEvsGitRemoteHelperProcess(t *testing.T) {
 // git-remote-ur: the environment a client's git runs in.
 func newEvsTestRemote(t *testing.T, publisher *evsTestPublisher) (*EvsMounts, []string) {
 	t.Helper()
+	return newEvsTestRemoteUnder(t, publisher, func(ctx context.Context) context.Context { return ctx })
+}
+
+// newEvsTestRemote whose git sessions run under the context that under makes of each one's.
+func newEvsTestRemoteUnder(t *testing.T, publisher *evsTestPublisher, under func(ctx context.Context) context.Context) (*EvsMounts, []string) {
+	t.Helper()
+	return newEvsTestRemoteOn(t, publisher, evsTestGitRunner(t), under)
+}
+
+// newEvsTestRemoteUnder whose daemon runs git's side with runner.
+func newEvsTestRemoteOn(t *testing.T, publisher *evsTestPublisher, runner *EvsGitRunner, under func(ctx context.Context) context.Context) (*EvsMounts, []string) {
+	t.Helper()
 	client := publisher.writer.test.client
-	mounts, err := NewEvsMounts(client, t.TempDir(), evsTestGitRunner(t))
+	mounts, err := NewEvsMounts(client, t.TempDir(), runner)
 	if err != nil {
 		t.Fatal(err)
 	}
 	started := startTestDaemon(t, nil)
 	if err := started.daemon.RegisterMode(DaemonModeGit, func(ctx context.Context, hello *DaemonHello, stream io.ReadWriter) error {
 		_, repo, _ := strings.Cut(hello.Repo, "/")
-		return client.ServeGit(ctx, &DaemonGitSession{Hello: hello, Repo: repo, Service: hello.Service, Stream: stream})
+		return client.ServeGit(under(ctx), &DaemonGitSession{Hello: hello, Repo: repo, Service: hello.Service, Stream: stream})
 	}); err != nil {
 		t.Fatal(err)
 	}

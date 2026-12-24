@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func TestHarnessMemoryVaultVersions(t *testing.T) {
 			return clean, len(matches), nil
 		},
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
+			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, nil, change, nil)
 		},
 	}
 	text, start, end := expandRedactTestText(t, "use «ghp_{alnum:36}»", 3)
@@ -155,5 +156,100 @@ func TestHarnessMemoryRedactsBeforeClipping(t *testing.T) {
 		if len(field) > limit || strings.Contains(field, text[start:limit]) || !strings.HasPrefix(field, "stored ") {
 			t.Fatal("memory preserved part of the credential or lost its prefix")
 		}
+	}
+}
+
+// The memory as world's phone reads it.
+func (self *testMemberConfigWorld) memory(t *testing.T) (*HarnessMemory, error) {
+	read := func(ctx context.Context) (*HarnessMemory, error) {
+		place, err := harnessMemoryPlace(self.store)
+		if err != nil {
+			return nil, err
+		}
+		place.vault = &harnessMemoryVault{data: self.vault}
+		raw, err := self.store.readFileAt(ctx, place, harnessMemoryPath)
+		if err != nil {
+			return nil, err
+		}
+		return harnessReadMemory(raw)
+	}
+	return harnessMemoryView(t.Context(), read, func() (bool, error) { return self.store.neverHeldVault(t.Context()) })
+}
+
+// Nothing is remembered only where a state that covers the network's whole log names no vault of the member.
+func TestHarnessMemoryOfAMemberWithNoVault(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	world.authority.vaults = map[Id]Id{}
+	world.store.args.Covered = func(context.Context) (MemberHarnessConfigAuthority, error) { return world.authority, nil }
+	if memory, err := world.memory(t); err != nil || memory.Vault != (Id{}) || memory.Disabled || len(memory.Entries) != 0 {
+		t.Errorf("no vault on any device: %+v, %v", memory, err)
+	}
+	// a device that belongs to no member has no memory to read, which is no empty one
+	world.store = world.storeOf(t, world.tagged)
+	if memory, err := world.memory(t); !errors.Is(err, ErrHarnessConfigNoVault) {
+		t.Errorf("a device of no member: %+v, %v", memory, err)
+	}
+}
+
+// A member who has a vault that this device can't read yet is never shown an empty memory: not while the device's state
+// is older than the vault, not while it can't learn the newest one, and not before the vault's keys have come.
+func TestHarnessMemoryOfAVaultThisDeviceHasNotYet(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	kept := []byte(`{"memory":{"entries":[{"id":"` + NewId().String() + `","run":"` + NewId().String() + `","source":"human","kind":"preference","text":"short"}]}}`)
+	world.vault.put(world.laptop, kept)
+	newest := *world.authority
+	newest.vaults = map[Id]Id{world.member: world.vaultId}
+
+	world.authority.vaults = map[Id]Id{}
+	if memory, err := world.memory(t); err == nil {
+		t.Errorf("with nothing that covers the log: %+v", memory)
+	}
+	offline := errors.New("no route")
+	world.store.args.Covered = func(context.Context) (MemberHarnessConfigAuthority, error) {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnavailable, offline)
+	}
+	if memory, err := world.memory(t); !errors.Is(err, offline) {
+		t.Errorf("offline: %+v, %v", memory, err)
+	}
+	// the covering state names the vault, which the device's own state then does too
+	world.store.args.Covered = func(context.Context) (MemberHarnessConfigAuthority, error) {
+		*world.authority = newest
+		return world.authority, nil
+	}
+	if memory, err := world.memory(t); err != nil || memory.Vault != world.vaultId || len(memory.Entries) != 1 {
+		t.Errorf("a state older than the vault: %+v, %v", memory, err)
+	}
+	for _, keyErr := range []error{ErrGkmKeyMissing, ErrGkmWait, ErrGkmResyncNeeded, ErrEvsRepoKeying} {
+		world.vault.historyErr = fmt.Errorf("the vault's head: %w", keyErr)
+		if memory, err := world.memory(t); !errors.Is(err, ErrHarnessMemoryWaiting) || !errors.Is(err, keyErr) {
+			t.Errorf("before its keys: %+v, %v", memory, err)
+		}
+	}
+}
+
+// A vault that fails to open is an error of its own: neither an empty memory nor a wait for another device.
+func TestHarnessMemoryOfAVaultThatDoesNotOpen(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	world.store.args.Covered = func(context.Context) (MemberHarnessConfigAuthority, error) { return world.authority, nil }
+	broken := errors.New("a statement that does not verify")
+	world.vault.historyErr = broken
+	if memory, err := world.memory(t); !errors.Is(err, broken) || errors.Is(err, ErrHarnessMemoryWaiting) {
+		t.Errorf("a vault that fails: %+v, %v", memory, err)
+	}
+	world.vault.historyErr = nil
+	world.vault.put(world.laptop, []byte("not the memory"))
+	if memory, err := world.memory(t); !errors.Is(err, ErrHarnessConfigUnreadable) {
+		t.Errorf("a file that does not read: %+v, %v", memory, err)
+	}
+	// more versions than the store reads, none by a device it takes from
+	for range world.settings.ConfigReadVersionMaxCount + 1 {
+		world.vault.put(world.tagged, []byte("{}"))
+	}
+	if memory, err := world.memory(t); !errors.Is(err, ErrHarnessConfigUnreadable) {
+		t.Errorf("past the versions it reads: %+v, %v", memory, err)
+	}
+	world.authority.consented[world.phone] = false
+	if memory, err := world.memory(t); !errors.Is(err, ErrHarnessConfigRefused) {
+		t.Errorf("without consent: %+v, %v", memory, err)
 	}
 }

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The outside git repositories a person chooses for a session or a schedule (DESIGN-THIRD-PASS.md entry 6, §57;
 // CO-191): what the approval holds, and what a run starts with.

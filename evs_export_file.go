@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,12 +70,20 @@ type evsExportState map[string]*evsExportPath
 // answer what it holds, so an export's memory does not grow with its history (DESIGN-DETAILS 8.2.7).
 type evsGitObjectWriter struct {
 	dir string
+	// what it made of the repository's own files and directories, each after the one that holds it
+	made []string
 }
 
 // A new bare repository at dir, which must not hold one: HEAD naming main, an objects store and refs.
 func newEvsGitObjectWriter(dir string) (*evsGitObjectWriter, error) {
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err == nil {
 		return nil, fmt.Errorf("%w: the target holds a repository already", ErrEvsExport)
+	}
+	writer := &evsGitObjectWriter{dir: dir}
+	for _, sub := range []string{"", "HEAD", "config", "objects", "refs", "refs/heads", "refs/tags", "refs/notes"} {
+		if _, err := os.Lstat(filepath.Join(dir, sub)); errors.Is(err, fs.ErrNotExist) {
+			writer.made = append(writer.made, filepath.Join(dir, sub))
+		}
 	}
 	for _, sub := range []string{"objects", "refs/heads", "refs/tags", "refs/notes"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
@@ -88,7 +97,15 @@ func newEvsGitObjectWriter(dir string) (*evsGitObjectWriter, error) {
 	if err := os.WriteFile(filepath.Join(dir, "config"), []byte(config), 0o644); err != nil {
 		return nil, err
 	}
-	return &evsGitObjectWriter{dir: dir}, nil
+	return writer, nil
+}
+
+// Takes away the repository of an export that wrote nothing into it, so that another may go to its place: only what this
+// writer made, and no directory that holds anything.
+func (self *evsGitObjectWriter) discard() {
+	for _, path := range slices.Backward(self.made) {
+		os.Remove(path)
+	}
 }
 
 // Writes an object of kind whose content is in memory, answering its oid.
@@ -427,8 +444,8 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			continue
 		}
 		// a one-part push's record, or a push in parts' every part, a re-seeded push's reseed records included
-		// (QD-818), its changes joined in part order as one push's
-		payload, err := self.pushContent(ctx, head, statement)
+		// (QD-818), its changes joined in part order as one push's. The scan held each entry version evs withheld to a drop
+		payload, err := self.pushContentOf(ctx, head, statement, scan != nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -443,6 +460,10 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 		}
 		fieldsKey, err := keys.manifest(ctx, push.GetGeneration())
 		if err != nil {
+			return nil, nil, err
+		}
+		if err := logins.note(payload.Changes, pathKey, fieldsKey); err != nil {
+			self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
 			return nil, nil, err
 		}
 		ignoredCount := 0
@@ -536,7 +557,10 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			if len(pathNames) == 0 || bytes.Equal(pathNames[0], []byte(evsExportSkippedDirectory)) {
 				continue
 			}
-			withheld, err := logins.take(change.TokenPath, pathNames, entry, fieldsKey)
+			if err := self.admitContent(ctx, evsContentRead, string(bytes.Join(pathNames, []byte("/")))); err != nil {
+				return nil, nil, err
+			}
+			withheld, err := logins.take(change, pathNames, entry, fieldsKey)
 			if err != nil {
 				self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
 				return nil, nil, err
@@ -626,6 +650,9 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 		return nil, nil, err
 	}
 	exported := &EvsExportedRef{GitRef: gitRef, Tip: *tip, Versions: head.Version, Ignored: ignored}
+	if scan != nil {
+		exported.UnknownModeCount = scan.unknownModeCount
+	}
 	if logins != nil {
 		exported.LoginsLeftOut, exported.Logins = logins.seen, len(logins.standing)
 	}

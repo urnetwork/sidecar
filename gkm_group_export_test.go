@@ -89,3 +89,10 @@ func (self *GkmGroupClient) TestWelcomeWatches(repoId Id) (groupId Id, epoch uin
 	}
 	return record.watchGroupId, record.watchEpoch, watchEpochs, nil
 }
+
+// Takes the repo's flow as a flow that waits on gkm holds it, until the answer is called.
+func (self *GkmGroupClient) TestHoldFlow(repoId Id) func() {
+	manager := self.manager(repoId)
+	manager.flowLock.Lock()
+	return manager.flowLock.Unlock
+}

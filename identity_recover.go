@@ -79,6 +79,9 @@ const sidecarRecoveryRecordVersion = 1
 // A moving config tip leaves the anchor undecided. Each attempt snapshots outside the group lock.
 const recoveryAnchorAttempts = 3
 
+// A sidecar that a verified SidecarRevoke ended enrolls only as a new sidecar_id, from new state (§5.5).
+var ErrSidecarRevoked = errors.New("this sidecar is revoked")
+
 // The proof must be repeated against a newly verified tip.
 var errRecoveryAnchorMoved = errors.New("recovery anchor: the verified log moved during the check")
 
@@ -93,8 +96,8 @@ var (
 	ErrSidecarRecoveryNoBinding = fmt.Errorf("%w: the member has none, as once a compromise revocation voids it", ErrSidecarRecoveryUnbound)
 	// A recovery by another code is under way on this device: finish it with that code, or sign out.
 	ErrSidecarRecoveryOtherCode = errors.New("a recovery by another code is under way on this device")
-	// The device is admitted by other than its own recovery: it needs no code to join, and recovery-rotate sets a new
-	// one.
+	// The device is admitted by other than its own recovery: it needs no code to join. Where it was given no key of its
+	// member's vault, OpenVaultWithCode opens that by the code. recovery-rotate sets a new code.
 	ErrSidecarRecoveryAdmitted = errors.New("this device is admitted already, by other than its recovery code")
 	// The anchor failed (§7.9's anchor): the network this device was admitted into is not the one the code was bound in,
 	// or not as its log says. head_alarm was raised and the device acts no further.
