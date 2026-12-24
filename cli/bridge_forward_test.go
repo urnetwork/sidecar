@@ -1,7 +1,7 @@
 // The daemon's half of ur bridge: the listing against BridgeStatus, the userspace stack over a fake link, and the
 // backend's refusals while the daemon follows no config.
 
-package main
+package cli
 
 import (
 	"bytes"

@@ -2,7 +2,7 @@
 // device's sender does not run where it does not, a test binary's refusal of the public resolvers included, and that it
 // sends where it runs; a reply from a daemon that says nothing of a sender prints no sender line.
 
-package main
+package cli
 
 import (
 	"context"

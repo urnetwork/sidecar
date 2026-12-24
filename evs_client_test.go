@@ -602,6 +602,39 @@ func TestEvsReadRecordsBoundLeastRecentlyUsed(t *testing.T) {
 	}
 }
 
+// A deletion whose statement evs has not read yet is asked again for the 5 seconds that may take, then ends with the refusal,
+// so the person's call always comes back.
+func TestEvsDeletionWaitsOutTheProjection(t *testing.T) {
+	for name, refusals := range map[string]int{"read at once": 0, "read after five seconds": 5, "never read": -1} {
+		t.Run(name, func(t *testing.T) {
+			asked := 0
+			test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				asked += 1
+				if refusals < 0 || asked <= refusals {
+					body, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING})
+					writer.WriteHeader(http.StatusConflict)
+					writer.Write(body)
+				}
+			}), newEvsTestStore(t))
+			err := test.client.Repo(evsTestId("repo")).Delete(context.Background(), false)
+			waited := time.Duration(0)
+			for _, wait := range test.clock.waited() {
+				waited += wait
+			}
+			if refusals < 0 {
+				if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) || waited != 5*time.Second || asked != 6 {
+					t.Fatalf("%v after %s and %d requests", err, waited, asked)
+				}
+			} else if err != nil || waited != time.Duration(refusals)*time.Second || asked != refusals+1 {
+				t.Fatalf("%v after %s and %d requests", err, waited, asked)
+			}
+			if len(test.poster.filed) != 1 || test.poster.filed[0] != bridge.SignedType_SIGNED_REPO_DELETE {
+				t.Errorf("filed %v", test.poster.filed)
+			}
+		})
+	}
+}
+
 // CreateRepo files RepoCreate, places the repo, runs KF1 and activates it, in that order, waiting out the projection's
 // lag; without a statement poster it sends nothing.
 func TestEvsCreateRepoFilesThenPlacesThenActivates(t *testing.T) {

@@ -1,0 +1,116 @@
+// Whether the store answered, for a caller with a time limit of its own (DESIGN-COMPUTE 7.10). A request that was refused waits and asks
+// again (evsHttp.send), and the limit that ends it then holds nothing of the refusal, so each refusal is noted as it comes.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+)
+
+// The caller's own limit ended the operation.
+var errStoreLate = errors.New("the store did not answer in time")
+
+// Runs ask for at most limit, and says of its error whether the store gave no answer at all.
+func askStore(ctx context.Context, clock Clock, limit time.Duration, ask func(ctx context.Context) error) (isSilent bool, err error) {
+	operation, cancel := context.WithCancelCause(ctx)
+	defer cancel(context.Canceled)
+	stop := clock.AfterFunc(limit, func() { cancel(errStoreLate) })
+	defer stop()
+	operation, answers := withStoreAnswers(operation)
+	if err := ask(operation); err != nil {
+		return storeWasSilent(operation, answers, err), err
+	}
+	return false, nil
+}
+
+// Whether err ended operation without an answer: at the caller's own limit, or with a failure that says so.
+func storeWasSilent(operation context.Context, answers *storeAnswers, err error) bool {
+	if answers.refused() != nil || storeAnswered(err) {
+		return false
+	}
+	if operation.Err() != nil {
+		return errors.Is(context.Cause(operation), errStoreLate)
+	}
+	return storeDidNotAnswer(err)
+}
+
+// That the store lately gave no answer, which the steps of a start and of a turn share, so that only one of them waits for it. A nil one
+// notes nothing.
+type storeSilence struct {
+	stateLock sync.Mutex
+	until     time.Time
+	duration  time.Duration
+}
+
+func (self *storeSilence) begin(now time.Time, duration time.Duration) {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.until, self.duration = now.Add(duration), duration
+}
+
+func (self *storeSilence) end() {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.duration = 0
+}
+
+func (self *storeSilence) lasts(now time.Time) bool {
+	if self == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	left := self.until.Sub(now)
+	// a clock that was set back ends it
+	return 0 < left && left <= self.duration
+}
+
+type storeAnswersKey struct{}
+
+// The first refusal among the requests made under one context.
+type storeAnswers struct {
+	stateLock sync.Mutex
+	refusal   error
+}
+
+// ctx, whose requests note a refusal.
+func withStoreAnswers(ctx context.Context) (context.Context, *storeAnswers) {
+	answers := &storeAnswers{}
+	return context.WithValue(ctx, storeAnswersKey{}, answers), answers
+}
+
+// Notes a failed request, where its context asks for it and it was an answer (storeAnswered).
+func noteStoreAnswer(ctx context.Context, err error) {
+	answers, ok := ctx.Value(storeAnswersKey{}).(*storeAnswers)
+	if !ok || !storeAnswered(err) {
+		return
+	}
+	answers.stateLock.Lock()
+	defer answers.stateLock.Unlock()
+	if answers.refusal == nil {
+		answers.refusal = err
+	}
+}
+
+// The refusal, nil where there was none so far.
+func (self *storeAnswers) refused() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.refusal
+}
+
+// A refusal that the caller has an answer to, a version that moved, counts no more.
+func (self *storeAnswers) forget() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.refusal = nil
+}

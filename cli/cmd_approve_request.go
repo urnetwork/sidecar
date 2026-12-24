@@ -31,7 +31,7 @@
 // deny, naming no event, event 0 or one past the batch's, is refused before the person is asked, as the daemon refuses
 // it too (ErrApprovalSelected).
 
-package main
+package cli
 
 import (
 	"context"

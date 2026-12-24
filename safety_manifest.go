@@ -40,7 +40,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 )
 
@@ -63,10 +62,10 @@ const (
 var safetyManifestModelNames = []string{SafetyModelPromptGuard22M, SafetyModelPromptGuard86M}
 
 // A release's version, as `ur version` prints it: yyyy.m.d and the build's code.
-var safetyManifestReleasePattern = regexp.MustCompile(`^[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}-[0-9A-Za-z][0-9A-Za-z.+-]*$`)
+var safetyManifestReleasePattern = &lazyRegexp{expression: `^[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}-[0-9A-Za-z][0-9A-Za-z.+-]*$`}
 
 // ONNX Runtime's version, as its release names it.
-var safetyManifestRuntimeVersionPattern = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.]+)?$`)
+var safetyManifestRuntimeVersionPattern = &lazyRegexp{expression: `^v?[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.]+)?$`}
 
 // A manifest that does not parse, or an entry in it that is not whole. Every refusal also matches
 // ErrSafetyUnavailable.

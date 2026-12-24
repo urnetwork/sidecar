@@ -7,5 +7,9 @@ import (
 	"syscall"
 )
 
-// How a file is opened that a pipe may have replaced: never waiting for a writer.
-const gitCloneOpenFlags = os.O_RDONLY | syscall.O_NONBLOCK
+const (
+	// The flag of an open that never waits for a pipe's other end.
+	gitOpenNoWaitFlag = syscall.O_NONBLOCK
+	// How a file is opened to read that a pipe may have replaced: never waiting for a writer.
+	gitCloneOpenFlags = os.O_RDONLY | gitOpenNoWaitFlag
+)

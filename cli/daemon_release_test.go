@@ -1,6 +1,6 @@
 // The release a daemon leaves in its instance's state, and the spelling of releases (daemon_release.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -51,7 +52,7 @@ func TestDaemonReleaseRefusesAnOlderUr(t *testing.T) {
 func TestDaemonReleaseRecord(t *testing.T) {
 	directory := t.TempDir()
 	take := func(version string, allowOlder bool) error {
-		return takeUrDaemonRelease(directory, "default", version, false, true, allowOlder)
+		return takeUrDaemonRelease(directory, "default", version, false, false, true, allowOlder)
 	}
 	if err := take("2026.12.2+101", false); err != nil {
 		t.Fatal(err)
@@ -116,6 +117,36 @@ func TestUpdateReadsAReleaseBuildsVersion(t *testing.T) {
 	}
 }
 
+// Where the URnetwork app runs the daemon, ur names the older of the two as what to update, and never says that the
+// app's daemon restarts by itself.
+func TestOtherReleaseInTheApp(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		app     string
+		ur      string
+		says    string
+		another string
+	}{
+		{name: "an older ur", app: "2026.12.2+101", ur: "2026.12.1+90", says: "Update this ur: ur update", another: "Update the app"},
+		{name: "an older app", app: "2026.12.1+90", ur: "2026.12.2+101", says: "Update the app", another: "ur update"},
+		{name: "a build from source", app: "2026.12.1+90", ur: "", says: "Quit the app", another: "Update"},
+	} {
+		text := urAppOtherReleaseText(test.app, test.ur)
+		if !strings.Contains(text, test.says) || strings.Contains(text, test.another) || !strings.Contains(text, urReleaseName(test.app)) {
+			t.Errorf("%s: %q", test.name, text)
+		}
+	}
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		world := newTestUpdateWorld(t, testUpdateOld)
+		updater := world.updater()
+		updater.host.goos = goos
+		line, ok := updater.skewLine(&sidecar.DaemonHelloRefusal{Code: sidecar.DaemonHelloErrorVersionSkew, Version: "2026.12.2+101", InApp: true})
+		if !ok || !strings.Contains(line, "The URnetwork app runs") || strings.Contains(line, "restarts") {
+			t.Errorf("on %s: %q, %t", goos, line, ok)
+		}
+	}
+}
+
 // The app's own ur names the app as what updates it, by where it is.
 func TestUpdateNamesTheAppsUr(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
@@ -146,5 +177,18 @@ func TestUpdateNamesTheAppsUr(t *testing.T) {
 	}
 	if install, err := world.updater().findInstall(t.Context()); err != nil || install.kind != urUpdateInstallApp {
 		t.Fatalf("on macOS: %+v, %v", install, err)
+	}
+
+	// it takes no release of ur's, so it asks GitHub for none, though a newer one is out
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	want := "This ur came with the URnetwork app, whose own updates update it."
+	if code, stdout, stderr := world.update(&testTty{lines: []string{"y"}}); code != urExitOk || strings.TrimSpace(stdout) != want || stderr != "" {
+		t.Fatalf("ur update: %d %q %q", code, stdout, stderr)
+	}
+	if code, stdout, stderr := world.update(nil, "--check"); code != urExitFailed || stdout != "" || !strings.Contains(stderr, want) {
+		t.Fatalf("ur update --check: %d %q %q", code, stdout, stderr)
+	}
+	if paths := world.github.requestPaths(); len(paths) != 0 {
+		t.Fatalf("the app's ur asked for %v", paths)
 	}
 }

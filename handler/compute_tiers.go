@@ -21,21 +21,26 @@ type ComputeNetworkPlanSettings struct {
 	ProYearNanoUsd   int64
 	TeamMonthNanoUsd int64
 	TeamYearNanoUsd  int64
-	// the seats the Team's month covers, and each further seat's month
+	// the seats the Team's price covers, and each further seat's month and year
 	TeamIncludedSeats    int64
 	TeamSeatMonthNanoUsd int64
+	TeamSeatYearNanoUsd  int64
+	// a TiB past the pool of a Team paid by the month
+	TeamTransferTibNanoUsd int64
 }
 
 // The decided prices (owner decision 922), for tests alone. An answer's prices are the
 // server's own (RegisterComputeNetworkPlans).
 func DefaultComputeNetworkPlanSettings() *ComputeNetworkPlanSettings {
 	return &ComputeNetworkPlanSettings{
-		ProMonthNanoUsd:      5_000_000_000,
-		ProYearNanoUsd:       40_000_000_000,
-		TeamMonthNanoUsd:     10_000_000_000,
-		TeamYearNanoUsd:      80_000_000_000,
-		TeamIncludedSeats:    3,
-		TeamSeatMonthNanoUsd: 10_000_000_000,
+		ProMonthNanoUsd:        5_000_000_000,
+		ProYearNanoUsd:         40_000_000_000,
+		TeamMonthNanoUsd:       10_000_000_000,
+		TeamYearNanoUsd:        80_000_000_000,
+		TeamIncludedSeats:      3,
+		TeamSeatMonthNanoUsd:   10_000_000_000,
+		TeamSeatYearNanoUsd:    80_000_000_000,
+		TeamTransferTibNanoUsd: 3_000_000_000,
 	}
 }
 
@@ -192,6 +197,7 @@ func ComputePublicTiersOf(env operator.Env, ctx context.Context, list *model.Com
 	plans = append(plans, &sidecar.ComputePlan{
 		Plan: "team", Name: "Team", MonthNanoUsd: settings.TeamMonthNanoUsd, YearNanoUsd: settings.TeamYearNanoUsd,
 		IncludedSeats: settings.TeamIncludedSeats, SeatMonthNanoUsd: settings.TeamSeatMonthNanoUsd,
+		SeatYearNanoUsd: settings.TeamSeatYearNanoUsd, TransferTibNanoUsd: settings.TeamTransferTibNanoUsd,
 	})
 	return &ComputePublicTiers{Plans: plans, PriceList: list}, nil
 }

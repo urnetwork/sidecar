@@ -73,8 +73,8 @@ func inferAlternateCall(catalog *InferCatalog, name string, alternate string) (*
 	if err != nil {
 		return nil, err
 	}
-	if primary.Alias || other.Alias || !primary.Entry.remote() || primary.Entry.Kind == InferCatalogKindPlan ||
-		!other.Entry.remote() || other.Entry.Kind == InferCatalogKindPlan ||
+	if primary.Alias || other.Alias || !primary.Entry.remote() || primary.Entry.Kind.personal() ||
+		!other.Entry.remote() || other.Entry.Kind.personal() ||
 		primary.Entry.Provider == other.Entry.Provider || primary.Entry.Model != other.Entry.Model ||
 		primary.Effort != other.Effort || primary.Entry.Label != other.Entry.Label {
 		return nil, fmt.Errorf("%w: %s must be another provider of %s with the same label and effort", ErrModelsKeyInvalid, alternate, name)

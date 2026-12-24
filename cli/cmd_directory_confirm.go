@@ -10,7 +10,7 @@
 // The daemon checks again whatever ur sends, so a same-uid process that forges ur_confirmed reaches no more than
 // owner decision 47 discloses.
 
-package main
+package cli
 
 import (
 	"context"

@@ -64,31 +64,9 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 	if err != nil || version != selection.version {
 		return inferRefused(call, InferRefusedRulePolicy, "the plan is off in the current policy")
 	}
-	key, err := sources.ModelsKey.ModelsKey(ctx)
+	gate, choice, err := self.checkPersonal(ctx, call)
 	if err != nil {
-		return inferRefused(call, string(ComputeModelRuleAllow), "the models key does not read")
-	}
-	// Evaluate allow before any network rule, including tee_only.
-	personal := NewComputeModelGate(nil, key, self.settings)
-	personal.teeOnly = false
-	if refused := inferModelGateRefusal(call, personal.Allows(call.Name, ComputeLabelNone)); refused != nil {
-		return refused
-	}
-	network, err := sources.ComputeBlock.ComputeNetworkModels(ctx)
-	if err != nil {
-		return inferRefused(call, InferRefusedRuleSource, "the network's compute block does not read")
-	}
-	gate := NewComputeModelGate(network, key, self.settings)
-	if refused := inferModelGateRefusal(call, gate.Allows(call.Name, ComputeLabelNone)); refused != nil {
-		return refused
-	}
-	var models *HarnessModelsKey
-	if key != nil {
-		models = key.Key
-	}
-	choice := models.ModelEgressFor(id, true)
-	if (network != nil && network.Egress != "" && !network.Egress.allows(choice)) || (call.Egress != "" && call.Egress != choice) {
-		return inferRefused(call, inferRefusedRuleModelEgress, "the selected exit is no longer allowed")
+		return err
 	}
 	if err := self.checkMarks(ctx, call, policy); err != nil {
 		return err

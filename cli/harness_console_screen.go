@@ -1,5 +1,5 @@
 // One console view owns all input gestures, daemon events and display state.
-package main
+package cli
 
 import (
 	"context"

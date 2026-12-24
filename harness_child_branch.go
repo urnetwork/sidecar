@@ -167,16 +167,12 @@ func harnessCopyGitGraph(ctx context.Context, view *GitRepository, repo *GitRepo
 		}
 	}
 	seen := map[EvsGitOid]bool{}
-	pending := []EvsGitOid{head}
-	for 0 < len(pending) {
+	pending := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return seen[oid] }, head)
+	for 0 < pending.count() {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		oid := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		if seen[oid] {
-			continue
-		}
+		oid := pending.takeLast()
 		seen[oid] = true
 		if !store.Local(oid) {
 			if store.borrowed(oid) {
@@ -212,8 +208,8 @@ func harnessCopyGitGraph(ctx context.Context, view *GitRepository, repo *GitRepo
 			if err != nil {
 				return err
 			}
-			pending = append(pending, commit.ParentOids...)
-			pending = append(pending, commit.TreeOid)
+			pending.push(commit.ParentOids...)
+			pending.push(commit.TreeOid)
 		case evsGitTreeKind:
 			entries, err := store.ReadTree(ctx, oid)
 			if err != nil {
@@ -221,7 +217,7 @@ func harnessCopyGitGraph(ctx context.Context, view *GitRepository, repo *GitRepo
 			}
 			for _, entry := range entries {
 				if entry.CanonMode != EvsGitModeGitlink {
-					pending = append(pending, entry.Oid)
+					pending.push(entry.Oid)
 				}
 			}
 		}

@@ -164,6 +164,19 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 			previous = record
 			defer previous.keys.erase()
 			previousByJwt, _ = loadSidecarByJwt(secrets)
+			if anchor != nil {
+				// the device keeps its own anchor, which a later invite's only has to agree with, before anything is sent
+				recorded, err := readSidecarAnchor(secrets)
+				switch {
+				case err == nil:
+					if err := recorded.Check(anchor.GenesisSha256, recorded.Head); err != nil {
+						return err
+					}
+					anchor = nil
+				case !errors.Is(err, ErrSidecarStoreAbsent):
+					return err
+				}
+			}
 		case !errors.Is(err, ErrSidecarNoIdentity):
 			// locked, failed or lost: create nothing (D-CORE-15)
 			return err
@@ -360,7 +373,7 @@ func (self *Sidecar) checkEnrollable(credential *SidecarEnrollCredential) error 
 	if self.instance.networkRestored(self.enrolledNetworkId()) && !credential.Replace {
 		return ErrSidecarRestored
 	}
-	if stores := self.hostCredentialStores(); 0 < len(stores) {
+	if stores := self.hostCredentialStores(); 0 < len(stores) && !credential.paired {
 		// D-TRUST-3: ur refuses to enroll beside a readable network credential
 		return ErrSidecarHostCredentialStore
 	}

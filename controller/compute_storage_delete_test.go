@@ -10,7 +10,7 @@ import (
 
 // Check the exact deadline, a late final warning and malformed receipts.
 func TestComputeStorageDeleteDueRequiresFinalWarning(t *testing.T) {
-	settings := model.DefaultComputeLedgerSettings()
+	settings := testStorageMovableSettings()
 	start := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
 	deadline := start.Add(30 * day)

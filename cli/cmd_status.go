@@ -7,7 +7,7 @@
 // reply walk refuses (daemon_rpc.go). Then the update line and a daemon of another release (DESIGN-COMPUTE §45.10;
 // cmd_update_status.go), and §18.9's host probes, the rung and any interception (cmd_status_hosts.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -94,7 +94,16 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 			state += " (" + network.Reason + ")"
 		}
 		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
+		switch {
+		case network.LostPassOpens:
+			fmt.Fprintln(out, "  keys:     this computer lost its keys: ur unlock opens it with the pass you had then, or ur keychain recover with your recovery code")
+		case network.Reason == string(sidecar.SidecarReasonKeystoreLost):
+			fmt.Fprintln(out, "  keys:     this computer lost its keys: ur keychain recover with your recovery code, or ur keychain start-over without it")
+		case 0 < len(network.KeptDevices):
+			fmt.Fprintln(out, "  keys:     this computer started over here: ur keychain start-over --undo takes it back until another device lets it in")
+		}
 		printUrNetworkConfig(cli, &network)
+		printUrNetworkStanding(out, &network)
 		printUrNetworkIndexShare(cli, &network)
 	}
 	for _, listener := range reply.LocalListeners {
@@ -113,6 +122,9 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		keyStore += " (warning: a 0600 key file wraps the unlock key, which any process of this user can read)"
 	}
 	fmt.Fprintf(out, "key store:  %s\n", keyStore)
+	if line := osKeyStoreWaitLine(osKeyStoreKind(reply.KeyStore), osKeyStoreWait(reply.KeyStoreWait), reply.PassOpens); line != "" {
+		fmt.Fprintf(out, "locked:     %s\n", line)
+	}
 	if 0 < len(reply.CredentialStores) {
 		fmt.Fprintf(out, "warning:    a URnetwork %s on this host holds a network credential; enrollment is refused until it is gone\n",
 			strings.Join(reply.CredentialStores, " and "))
@@ -142,6 +154,9 @@ func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 	switch {
 	case network.Config == "":
 		fmt.Fprintf(cli.stdout, "  config:   not followed, so nothing on the network is admitted\n")
+	case network.ConfigChecking != nil:
+		fmt.Fprintf(cli.stdout, "  config:   checking the network's log on this device: %d of %d entries; nothing on the network is admitted before\n",
+			network.ConfigChecking.Done, network.ConfigChecking.Total)
 	case network.Config == string(sidecar.SidecarConfigFollowerStanding):
 		fmt.Fprintf(cli.stdout, "  config:   followed, at position %d\n", network.ConfigPin)
 	case network.ConfigReason != "":

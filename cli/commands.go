@@ -18,7 +18,7 @@
 // 336). A link only redeems a get and approves nothing, so taking it from stdin, which an agent driving ur could
 // fill, gives no one an authority a person's terminal gives.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -47,6 +47,8 @@ const (
 	urProgramName = "ur"
 	// argv[0] that makes this binary git's remote helper (§4.10)
 	urGitRemoteName = "git-remote-ur"
+	// argv[0] that makes it git's credential helper, which git runs for credential.helper=ur (gitcredentials(7))
+	urGitCredentialName = "git-credential-ur"
 )
 
 // A command a person types after ur.
@@ -87,8 +89,13 @@ type urSettings struct {
 	SpawnWaitTimeout time.Duration
 	// How often it dials again while it waits: 50 ms.
 	SpawnRetryInterval time.Duration
+	// How often a daemon that its unit runs looks whether the one that ran before it has ended: 2 s.
+	UnitRetryInterval time.Duration
 	// How long a starting daemon waits, before it answers, for its sidecars to take up the opened keychain.
 	DaemonSettleTimeout time.Duration
+	// How long ur login waits, once the device is enrolled, for the daemon to read whether the network's log names it: 15
+	// s, a connection and a read of the log on a slow link. Past it the person is pointed at ur status.
+	LoginStandingTimeout time.Duration
 	// How long a control call may take, a person's confirmation aside: SidecarLocalSettings.RequestTimeout's 30 s
 	// and a little more, so the daemon's own bound answers first, and so past an events call's wait, which the daemon
 	// caps at EventWaitTimeout's 25 s.
@@ -119,6 +126,10 @@ type urSettings struct {
 	// How long ur daemon waits at its end for each Sidecar, and for the ingest, to close: 30 s, a generation's
 	// components joining and the ingest's last flush on a slow disk.
 	CloseTimeout time.Duration
+	// How long ur mail address add waits, once it turned mail on, for this computer to ask its person whether it may
+	// receive the network's mail, and how often it looks: 15 s and 250 ms (cmd_mail_address.go).
+	MailReceivingWait     time.Duration
+	MailReceivingInterval time.Duration
 	// The longest line `ur share get -` takes as the link, from stdin or the terminal (cmd_share.go): 1 KiB, far past
 	// the longest link's 161 B (a 63-character label, share/, a 26-character token and a 64-character fragment), so a
 	// file piped in by mistake is not read whole. A longer line is refused; zero or less refuses every line.
@@ -161,11 +172,13 @@ type urSettings struct {
 // The defaults, a fresh value each call.
 func defaultUrSettings() *urSettings {
 	return &urSettings{
-		SpawnWaitTimeout:    20 * time.Second,
-		SpawnRetryInterval:  50 * time.Millisecond,
-		DaemonSettleTimeout: 10 * time.Second,
-		CallTimeout:         35 * time.Second,
-		HostProbeTimeout:    10 * time.Second,
+		SpawnWaitTimeout:     20 * time.Second,
+		SpawnRetryInterval:   50 * time.Millisecond,
+		UnitRetryInterval:    2 * time.Second,
+		DaemonSettleTimeout:  10 * time.Second,
+		LoginStandingTimeout: 15 * time.Second,
+		CallTimeout:          35 * time.Second,
+		HostProbeTimeout:     10 * time.Second,
 		// the daemon's own request bound, so nothing the daemon would refuse is read whole
 		NativeHostRequestByteCount: sidecar.DefaultSidecarSettings().LocalSettings.RequestByteCount,
 		NativeHostChunkByteCount:   512 * 1024,
@@ -174,6 +187,8 @@ func defaultUrSettings() *urSettings {
 		RelayAnswerByteCount:       64 * 1024 * 1024,
 		RelayReconnectInterval:     1 * time.Second,
 		CloseTimeout:               30 * time.Second,
+		MailReceivingWait:          15 * time.Second,
+		MailReceivingInterval:      250 * time.Millisecond,
 		ShareLinkByteCount:         1024,
 		AclSourceMaxByteCount:      4 * 1024 * 1024,
 		AclMemberPageCount:         8,
@@ -192,8 +207,9 @@ func defaultUrSettings() *urSettings {
 }
 
 // What `ur login` gets from TEAM-M1-08's ur-cli in this process (§5.6, §7.8): a single-use, user-owned auth key of
-// at most 5 min, and drop, which erases the OAuth token it was minted with. invite is --invite's link, or empty.
-type urLoginFunction func(ctx context.Context, cli *urCli, invite string) (authKey string, drop func(), err error)
+// at most 5 min, and drop, which erases the OAuth token it was minted with. invite is --invite's, nil for none; its login
+// notes the membership it gave.
+type urLoginFunction func(ctx context.Context, cli *urCli, invite *urLoginInvite) (authKey string, drop func(), err error)
 
 // One ur process: its instance, its streams and the seams a test replaces. Every field is set by newUrCli.
 type urCli struct {
@@ -261,6 +277,8 @@ type urCli struct {
 	pid int
 	// the person's jj, from their PATH, which ur jj setup and ur mount add --jj run
 	lookJj func() (string, error)
+	// The desktop app whose process runs this daemon, nil in ur itself (in_app.go).
+	inApp *urInAppDaemon
 	// what ur update reads of the computer and runs on it (cmd_update.go); nil is the system's
 	updateHost         *urUpdateHost
 	installSettings    *urInstallSettings
@@ -339,6 +357,8 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 			return urExitFailed
 		}
 		return urGitRemoteEntry(ctx, self, args[1:])
+	} else if base == urGitCredentialName {
+		args = slices.Concat([]string{args[0], "git-credential"}, args[1:])
 	}
 	rest, instanceFlag, err := takeInstanceFlag(args[1:])
 	if err != nil {
@@ -555,6 +575,22 @@ func (self *urCli) awaitDaemonLock(ctx context.Context) (answers bool, err error
 	}
 }
 
+// Waits for as long as the daemon that answers now runs.
+func (self *urCli) awaitOtherDaemon(ctx context.Context, stateDirectory string, log sidecar.Logger) error {
+	log.Infof("[ur]another daemon of instance %s runs: this one starts once that has ended", self.instance)
+	for {
+		held, err := sidecar.DaemonLockHeld(stateDirectory)
+		if err != nil || !held {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(self.settings.UnitRetryInterval):
+		}
+	}
+}
+
 // No daemon of the instance runs, and none could be started: err says why, in its own words.
 type urNoDaemonError struct {
 	err error
@@ -582,6 +618,9 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		}
 		// each wraps the refusal, so a relay that reconnects can tell it from a daemon that is gone
 		if refusal.Code == sidecar.DaemonHelloErrorVersionSkew {
+			if refusal.InApp {
+				return fmt.Errorf("%s (%w)", urAppOtherReleaseText(refusal.Version, sidecar.Version), refusal)
+			}
 			return fmt.Errorf("the daemon of instance %s runs version %q, and this ur is %q: stop it and run ur again (%w)", self.instance, refusal.Version, sidecar.Version, refusal)
 		}
 		return fmt.Errorf("the daemon refused the session: %w", refusal)
@@ -637,7 +676,12 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 // Calls a control method of the instance's daemon, spawning one when none answers. confirmed says the person
 // confirmed it on /dev/tty (D-CORE-13).
 func (self *urCli) callDaemon(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
-	callCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
+	return self.callDaemonWithin(ctx, self.settings.CallTimeout, method, params, confirmed, result, spawnArgs...)
+}
+
+// callDaemon for a method that waits on the person or on another service, for at most timeout.
+func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), spawnArgs)
 	if err != nil {

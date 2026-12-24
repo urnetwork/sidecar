@@ -72,7 +72,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			if ctx.Err() != nil {
 				return nil, self.aborted()
 			}
-			return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: fatal.Error()}
+			return nil, &harnessRunEnd{stopReason: harnessSessionStop(fatal), errorMessage: fatal.Error()}
 		}
 		if failure == nil {
 			if 0 < retries {

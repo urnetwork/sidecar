@@ -4,7 +4,7 @@
 // and `ur status` run from their argv. The end-to-end TestE2eUserUpd8 and TestE2eUserUpd9 in Linux containers stay
 // the integration developer's.
 
-package main
+package cli
 
 import (
 	"context"
@@ -25,11 +25,11 @@ type testUpdateDaemon struct {
 	next    time.Time
 }
 
-// The latest.json reads a stand-in recorded.
+// How many times ur asked for the newest release's statement.
 func testUpdateStatementReads(requests []*http.Request) int {
 	count := 0
 	for _, request := range requests {
-		if request.URL.Path == "/app/ur/latest.json" {
+		if request.URL.Path == "/releases/latest/download/ur-release.json" {
 			count += 1
 		}
 	}
@@ -93,7 +93,7 @@ func TestUpdateDailyChecksOnceADayAtADrawnMinute(t *testing.T) {
 	sam := newTestUpdateWorld(t, testUpdateOld)
 	for _, world := range []*testUpdateWorld{dana, sam} {
 		world.installScript(testUpdateOld)
-		world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	}
 	link := dana.linkTarget()
 	daemons := []*testUpdateDaemon{
@@ -106,17 +106,17 @@ func TestUpdateDailyChecksOnceADayAtADrawnMinute(t *testing.T) {
 	initialDownloads := map[*testUpdateWorld]int{}
 	stepTestUpdateDaemons(t, daemons, testUpdateStart.Add(30*24*time.Hour), func(world *testUpdateWorld, at time.Time) {
 		checks[world] = append(checks[world], at)
-		// each check reads latest.json once
-		requests := world.urio.recorded()
-		count := testUpdateStatementReads(requests)
+		// each check reads the statement once
+		count := testUpdateStatementReads(world.github.recorded())
+		asked := world.github.askedPaths()
 		if count == 1 {
-			// Only the first check reads the signatures, sums and key statements.
-			initialDownloads[world] = len(requests) - 1
-		} else if len(requests) != count+initialDownloads[world] {
-			t.Fatalf("a repeat check read more than latest.json: %v", testUpdateRequestLines(requests))
+			// Only the first check reads the sums and signatures.
+			initialDownloads[world] = len(asked) - 1
+		} else if len(asked) != count+initialDownloads[world] {
+			t.Fatalf("a repeat check read more than the statement: %v", asked)
 		}
 		if count != reads[world]+1 {
-			t.Fatalf("a check at %s read latest.json %d times", at, count-reads[world])
+			t.Fatalf("a check at %s read the statement %d times", at, count-reads[world])
 		}
 		reads[world] = count
 	})
@@ -142,9 +142,11 @@ func TestUpdateDailyChecksOnceADayAtADrawnMinute(t *testing.T) {
 		if len(minutes) < 20 {
 			t.Errorf("%s's checks fell on %d minutes of the day in 30 days", name, len(minutes))
 		}
-		checkTestUpdateRequestsNameNoOne(t, world.urio.recorded())
-		if requests := world.github.recorded(); len(requests) != 0 {
-			t.Errorf("%s's daily checks downloaded %v", name, testUpdateRequestLines(requests))
+		checkTestUpdateRequestsNameNoOne(t, world.github.recorded())
+		for _, path := range world.github.askedPaths() {
+			if strings.HasPrefix(filepath.Base(path), "ur-2") || strings.HasPrefix(filepath.Base(path), "ur_") {
+				t.Errorf("%s's daily checks downloaded %s", name, path)
+			}
 		}
 		if state := world.readState(); state.Floor != testUpdateNew || state.GoodAt.IsZero() || state.FailedCount != 0 {
 			t.Errorf("%s's state after 30 days: %+v", name, state)
@@ -159,7 +161,7 @@ func TestUpdateDailyChecksOnceADayAtADrawnMinute(t *testing.T) {
 func TestUpdateDailyCheckLockLetsOneDaemonCheck(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	first := world.updater()
 	second := world.updater()
 	// the first step draws the first check within the hour
@@ -186,8 +188,8 @@ func TestUpdateDailyCheckLockLetsOneDaemonCheck(t *testing.T) {
 	if after := second.dailyStep(context.Background()); after.checked || !world.clock.Add(time.Hour).Before(after.next) {
 		t.Fatalf("the other daemon's step after the check: %+v", after)
 	}
-	if reads := testUpdateStatementReads(world.urio.recorded()); reads != 1 {
-		t.Fatalf("latest.json read %d times", reads)
+	if reads := testUpdateStatementReads(world.github.recorded()); reads != 1 {
+		t.Fatalf("the statement read %d times", reads)
 	}
 }
 
@@ -195,8 +197,8 @@ func TestUpdateDailyCheckLockLetsOneDaemonCheck(t *testing.T) {
 func TestUpdateDailyCheckRetriesAfterOneHourAndThreeHours(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	release := world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
-	world.urio.remove("/app/ur/latest.json")
+	release := world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.github.markLatest("")
 	updater := world.updater()
 	step := updater.dailyStep(context.Background())
 	world.clock = step.next
@@ -215,21 +217,21 @@ func TestUpdateDailyCheckRetriesAfterOneHourAndThreeHours(t *testing.T) {
 	if !failed.checked || failed.err == nil || failed.next.Before(tomorrow) || !failed.next.Before(tomorrow.Add(24*time.Hour)) {
 		t.Fatalf("the third failure: %+v", failed)
 	}
-	if state := world.readState(); state.FailedCount != 0 || !state.GoodAt.IsZero() || !strings.Contains(state.Result, "latest.json") {
+	if state := world.readState(); state.FailedCount != 0 || !state.GoodAt.IsZero() || !strings.Contains(state.Result, "no release of ur is published yet") {
 		t.Fatalf("the state after three failures: %+v", state)
 	}
 	// ur status names the failure, and the next day's check passes once the file is back
 	if lines := updater.statusLines(context.Background()); len(lines) != 1 || !strings.Contains(lines[0], "the last check, at ") || !strings.Contains(lines[0], "failed") {
 		t.Fatalf("status lines: %q", lines)
 	}
-	world.urio.put("/app/ur/latest.json", release.statement)
+	world.github.markLatest(release.version)
 	world.clock = failed.next
 	passed := updater.dailyStep(context.Background())
 	if !passed.checked || passed.err != nil {
 		t.Fatalf("the next day's check: %+v", passed)
 	}
-	if reads := testUpdateStatementReads(world.urio.recorded()); reads != 4 {
-		t.Fatalf("latest.json read %d times", reads)
+	if reads := testUpdateStatementReads(world.github.recorded()); reads != 4 {
+		t.Fatalf("the statement read %d times", reads)
 	}
 }
 
@@ -238,7 +240,7 @@ func TestUpdateDailyCheckRetriesAfterOneHourAndThreeHours(t *testing.T) {
 func TestUpdateDailyCheckWithinTheHourAfterTwoDays(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	updater := world.updater()
 	drawn := testUpdateStart.Add(20 * time.Hour)
 	if err := updater.changeState(func(state *urUpdateState) error {
@@ -262,8 +264,8 @@ func TestUpdateDailyCheckWithinTheHourAfterTwoDays(t *testing.T) {
 	if step := updater.dailyStep(context.Background()); step.checked || !step.next.Equal(drawn) {
 		t.Fatalf("a recent state's step: %+v", step)
 	}
-	if reads := testUpdateStatementReads(world.urio.recorded()); reads != 0 {
-		t.Fatalf("latest.json read %d times", reads)
+	if reads := testUpdateStatementReads(world.github.recorded()); reads != 0 {
+		t.Fatalf("the statement read %d times", reads)
 	}
 }
 
@@ -276,7 +278,7 @@ func TestUpdateDailyOffStopsTheChecks(t *testing.T) {
 	system := filepath.Join(t.TempDir(), "etc", "ur", "update.json")
 	for _, world := range []*testUpdateWorld{dana, sam} {
 		world.installScript(testUpdateOld)
-		world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 		world.settings.SystemConfigPath = system
 		// a daemon whose checks are off looks again each hour here, for fewer steps over two weeks
 		world.settings.WatchInterval = time.Hour
@@ -305,12 +307,12 @@ func TestUpdateDailyOffStopsTheChecks(t *testing.T) {
 	}
 	week := testUpdateStart.Add(7 * 24 * time.Hour)
 	stepTestUpdateDaemons(t, daemons, week, countSam)
-	if reads := testUpdateStatementReads(dana.urio.recorded()); reads != 0 {
-		t.Fatalf("dana's daemons read latest.json %d times with her checks off", reads)
+	if reads := testUpdateStatementReads(dana.github.recorded()); reads != 0 {
+		t.Fatalf("dana's daemons read the statement %d times with her checks off", reads)
 	}
-	samReads := testUpdateStatementReads(sam.urio.recorded())
+	samReads := testUpdateStatementReads(sam.github.recorded())
 	if samReads != samChecks || samChecks < 7 {
-		t.Fatalf("sam's daemon checked %d times in a week, reading latest.json %d times", samChecks, samReads)
+		t.Fatalf("sam's daemon checked %d times in a week, reading the statement %d times", samChecks, samReads)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(system), 0o755); err != nil {
@@ -320,19 +322,19 @@ func TestUpdateDailyOffStopsTheChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	stepTestUpdateDaemons(t, daemons, week.Add(7*24*time.Hour), nil)
-	if reads := testUpdateStatementReads(sam.urio.recorded()); reads != samReads {
-		t.Fatalf("sam's daemon read latest.json %d times past the administrator's file", reads-samReads)
+	if reads := testUpdateStatementReads(sam.github.recorded()); reads != samReads {
+		t.Fatalf("sam's daemon read the statement %d times past the administrator's file", reads-samReads)
 	}
 	if code, _, stderr := sam.update(nil, "--daily", "on"); code != urExitFailed || !strings.Contains(stderr, system) {
 		t.Fatalf("sam's --daily on under the file: %d %q", code, stderr)
 	}
-	// a person's own check still runs: one GET of latest.json, exit 2 for the newer release
-	before := testUpdateStatementReads(dana.urio.recorded())
+	// a person's own check still runs: one GET of the statement, exit 2 for the newer release
+	before := testUpdateStatementReads(dana.github.recorded())
 	if code, stdout, _ := dana.update(nil, "--check"); code != urUpdateExitNewer || !strings.Contains(stdout, "ur "+testUpdateNew+" is out") {
 		t.Fatalf("dana's --check: %d %q", code, stdout)
 	}
-	if reads := testUpdateStatementReads(dana.urio.recorded()); reads != before+1 {
-		t.Fatalf("dana's --check read latest.json %d times", reads-before)
+	if reads := testUpdateStatementReads(dana.github.recorded()); reads != before+1 {
+		t.Fatalf("dana's --check read the statement %d times", reads-before)
 	}
 	// a file that is not on or off reads as off
 	if err := os.WriteFile(system, []byte(`{"daily": "weekly"}`), 0o644); err != nil {
@@ -348,12 +350,12 @@ func TestUpdateDailyOffStopsTheChecks(t *testing.T) {
 	if code, stdout, stderr := dana.update(nil, "--daily", "on"); code != urExitOk || !strings.Contains(stdout, "within the day") {
 		t.Fatalf("--daily on: %d %q %q", code, stdout, stderr)
 	}
-	before = testUpdateStatementReads(dana.urio.recorded())
+	before = testUpdateStatementReads(dana.github.recorded())
 	now := dana.clock
 	daemons[0].next = now
 	stepTestUpdateDaemons(t, daemons[:1], now.Add(24*time.Hour), nil)
-	if reads := testUpdateStatementReads(dana.urio.recorded()); reads != before+1 {
-		t.Fatalf("dana's daemon read latest.json %d times in the day after --daily on", reads-before)
+	if reads := testUpdateStatementReads(dana.github.recorded()); reads != before+1 {
+		t.Fatalf("dana's daemon read the statement %d times in the day after --daily on", reads-before)
 	}
 }
 
@@ -362,7 +364,7 @@ func TestUpdateDailyOffStopsTheChecks(t *testing.T) {
 func TestUpdateStatusNamesANewerRelease(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	world.installScript(testUpdateOld)
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	if code, _, _ := world.update(nil, "--check"); code != urUpdateExitNewer {
 		t.Fatalf("--check exits %d", code)
 	}
@@ -377,15 +379,15 @@ func TestUpdateStatusNamesANewerRelease(t *testing.T) {
 		}
 		return stdout.String()
 	}
-	requests := len(world.urio.recorded())
+	requests := len(world.github.recorded())
 	if out := status(); !strings.Contains(out, "update:     ur "+testUpdateNew+" is out (this is "+testUpdateOld+"): ur update\n") || strings.Count(out, "update:") != 1 {
 		t.Fatalf("status:\n%s", out)
 	}
-	if len(world.urio.recorded()) != requests {
+	if len(world.github.recorded()) != requests {
 		t.Fatal("ur status reached the stand-in")
 	}
 	world.clock = testUpdateStart.Add(61 * 24 * time.Hour)
-	if out := status(); !strings.Contains(out, "update:     The newest release statement ur can find expired on ") {
+	if out := status(); !strings.Contains(out, "update:     The newest signed release of ur is too old to rely on (it was good until 2027-02-08), ") {
 		t.Fatalf("status past the expiry:\n%s", out)
 	}
 }
@@ -444,7 +446,7 @@ func TestUpdateConsoleHintOnceADayForEachRelease(t *testing.T) {
 	if hint := cli.takeUpdateHint(); hint != "" {
 		t.Fatalf("a hint with nothing newer: %q", hint)
 	}
-	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	if code, _, _ := world.update(nil, "--check"); code != urUpdateExitNewer {
 		t.Fatalf("--check exits %d", code)
 	}
@@ -455,7 +457,7 @@ func TestUpdateConsoleHintOnceADayForEachRelease(t *testing.T) {
 	if hint := cli.takeUpdateHint(); hint != "" {
 		t.Fatalf("a second hint the same day: %q", hint)
 	}
-	world.promote(testUpdateNext, 1, world.clock.Add(-time.Minute), false)
+	world.release(testUpdateNext, 1, world.clock.Add(-time.Minute), false)
 	if code, _, _ := world.update(nil, "--check"); code != urUpdateExitNewer {
 		t.Fatalf("--check exits %d", code)
 	}
@@ -472,7 +474,7 @@ func TestUpdateConsoleHintOnceADayForEachRelease(t *testing.T) {
 // keeps scheduling by elapsed time and verifies any change to the statement, even at the same version.
 func TestUpdateDailyDelayedTimerAndClockChange(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
-	release := world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	release := world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	updater := world.updater()
 	ctx := context.Background()
 	draw := updater.dailyStep(ctx)
@@ -485,7 +487,7 @@ func TestUpdateDailyDelayedTimerAndClockChange(t *testing.T) {
 	if step := updater.dailyStepAt(ctx, draw.next.Add(time.Minute)); step.checked || step.err != nil {
 		t.Fatalf("a clock jump triggered a check: %+v", step)
 	}
-	world.urio.put("/app/ur/latest.json", append(release.statement, ' '))
+	world.github.put(testUpdateFilePath(release.version, "ur-release.json"), append(release.statement, ' '))
 	if next := updater.dailyStepAt(ctx, step.next); !next.checked || next.err == nil {
 		t.Fatalf("a changed statement passed without verification: %+v", next)
 	}
@@ -494,11 +496,11 @@ func TestUpdateDailyDelayedTimerAndClockChange(t *testing.T) {
 // The daemon's transport routes HTTPS through the configured proxy, including during a check that fails.
 func TestUpdateDailyHonorsHttpsProxy(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
-	world.settings.StatementBaseUrl = "https://releases.example/app/ur"
-	world.environment["HTTPS_PROXY"] = world.urio.server.URL
+	world.settings.ReleasesBaseUrl = "https://releases.example/releases"
+	world.environment["HTTPS_PROXY"] = world.github.server.URL
 	world.host.random = func(int64) int64 { return 0 }
 	step := world.updater().dailyStep(context.Background())
-	requests := world.urio.recorded()
+	requests := world.github.recorded()
 	if !step.checked || step.err == nil || len(requests) != 1 || requests[0].Method != http.MethodConnect || requests[0].Host != "releases.example:443" {
 		t.Fatalf("proxy requests %v, check %+v", testUpdateRequestLines(requests), step)
 	}

@@ -5,7 +5,7 @@
 // unpairing; with no terminal nothing confirmed is sent; a refusal comes back as its code. The root's handlers are
 // tested in daemon_storage_pair_test.go.
 
-package main
+package cli
 
 import (
 	"context"
@@ -33,7 +33,7 @@ func (self *testUrIslandPair) methods() []*sidecar.DaemonMethod {
 		return &sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			self.calls = append(self.calls, &testUrStorageCall{method: name, confirmed: call.Confirmed, params: call.Params})
+			self.calls = append(self.calls, &testUrStorageCall{method: name, confirmed: call.Confirmed, params: append(json.RawMessage{}, call.Params...)})
 			params := &sidecar.DaemonStoragePairParams{}
 			if name == sidecar.DaemonMethodStoragePair && 0 < len(call.Params) {
 				if err := json.Unmarshal(call.Params, params); err != nil {

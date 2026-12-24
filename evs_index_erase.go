@@ -18,13 +18,16 @@
 //	         CLOSURE first, with its live bytes where they hold nothing listed. A version committed at or after the
 //	         set's newest CUT holds nothing it lists, nor does one this erasure's CLOSURE wrote or replaced. One evs no
 //	         longer serves cannot be read, so one replaced within StagedRetention, whose staged bytes may still sit in
-//	         a batch under the path's key, counts as holding. A history the store could not walk whole, or a file that
-//	         may hold a listed document and does not read, leaves the erasure without complete (fail closed)
+//	         a batch under the path's key, counts as holding. A path is read no further than its first version that
+//	         holds one, since all its older keys go. A history the store could not walk whole, or a file that may hold a
+//	         listed document and does not read, leaves the erasure without complete (fail closed)
 //	pairs    CLOSURE pushes (flag 128, admin, no epoch) rewrite each listed file in place by clean (evs_index_closure.go),
 //	         under a fresh key in a new slot, in path order and in pairs of whole files sized to the eraser's allowance
 //	         (evs_index_wait.go); each CLOSURE's payload lists, and the ERASE after it destroys, the key of every slot any
-//	         version of its files named (EvsRepo.SlotKeysOf), so every stored version, staged bytes in a batch included,
-//	         goes with it. A general repo's versions name no slot, their keys riding segments the purge deletes, so its
+//	         version of its files named, so every stored version, staged bytes in a batch included, goes with it. Where
+//	         the files had more versions than one ERASE takes, the older ones' keys go by ERASEs of their own before the
+//	         CLOSURE (EvsRepo.EraseOlderVersions), so no number of versions holds up the pair, and a resume goes on where
+//	         they ended. A general repo's versions name no slot, their keys riding segments the purge deletes, so its
 //	         CLOSUREs are followed by no ERASE
 //	complete the last ERASE a rewrite sends says complete only where the caller says the erasure ends with this ref's
 //	         rewrite and nothing here was left unproven. Where none is left to say it, the list finding nothing to
@@ -105,11 +108,15 @@ type indexEraseStore interface {
 	Closure(ctx context.Context, closure *indexClosurePush) (*indexCommitted, error)
 	// Commits an ERASE of keys on the repo's erasure ref; one naming only keys already gone answers done.
 	Erase(ctx context.Context, erase *indexErasePush) error
-	// The key of every slot a version of each path names, across its history and every life, each once; none in a
-	// general repo, whose versions name no slot. Fails closed where a path's history does not walk whole.
-	KeysOf(ctx context.Context, paths []string) ([]*EvsErasedKey, error)
-	// Every version of an index file the ref still stores beside each live path's newest, a removed path's included.
-	Retained(ctx context.Context) (*indexRetained, error)
+	// The key of every slot a version of each path names, across its history and every life, each once, but those it
+	// destroyed for the erasure first: older versions' past what one ERASE takes. None in a general repo, whose versions
+	// name no slot. Where a path's oldest versions can't be read it says so beside the keys it came to, and nothing says
+	// complete. end is where the call's erasure ends, ErrEvsEraseOutrun past it. Refused as an ERASE is.
+	KeysOf(ctx context.Context, erasureId Id, paths []string, end *evsEraseEnd) (*EvsEraseOlderResult, error)
+	// Hands take every version of an index file the ref still stores beside each live path's newest, a removed path's
+	// included, newest first a path. complete is false where it could not walk the whole history, so no erasure it serves
+	// completes, and unreached true where that was for a path's oldest versions.
+	Retained(ctx context.Context, args *indexRetainedArgs) (complete bool, unreached bool, err error)
 	// The erasure's committed CLOSUREs on the index's ref and its ERASEs on the repo's erasure ref, oldest first.
 	Progress(ctx context.Context, erasureId Id) (*indexEraseProgress, error)
 }
@@ -140,14 +147,14 @@ type indexErasePush struct {
 	completion bool
 }
 
-// What the ref's history retains.
-type indexRetained struct {
-	versions []*indexRetainedVersion
-	// The verified head the store walked, when supplied.
+// What Retained is asked.
+type indexRetainedArgs struct {
+	// Versions whose keys this erasure's ERASEs destroyed are passed over.
+	erasureId Id
+	// The ref version the caller's view reads, refused as moved where the store's head is another. 0 reads any.
 	headVersion uint64
-	// Every retained version is here: false where the store could not walk the whole history, so no erasure it serves
-	// completes.
-	complete bool
+	// Takes one version. True once the path is decided, so a long one's older versions need no reading.
+	take func(version *indexRetainedVersion) (bool, error)
 }
 
 // One retained version of an index path.
@@ -263,8 +270,8 @@ type IndexRewriteResult struct {
 	// This call's last ERASE said complete, a completion ERASE among them. Where an ERASE could have found its keys
 	// gone (an orphaned CLOSURE's, a completion), only once evs's state read back shows the erasure complete.
 	Completed bool
-	// The history was not walked whole, or a file that may hold a listed document did not read: nothing here said
-	// complete, and the erasure stays rewriting until it can.
+	// The history was not walked whole, a file that may hold a listed document did not read, or others wrote a file
+	// faster than its older versions went: nothing here said complete, and the erasure stays rewriting until it can.
 	Unproven bool
 	// Relisted, and the set at the head no longer lists the erasure, which the store reads complete, that the caller's
 	// CUT listed documents on: a later CUT, another erasure's, dropped it before this rewrite listed them, so nothing
@@ -290,6 +297,8 @@ type indexEraseWork struct {
 	keyOnly map[string]bool
 	// Something here could not be proven clean: the history did not walk whole, or a file did not read.
 	unproven bool
+	// A path's oldest versions couldn't be read.
+	unreached bool
 }
 
 // Raises the erasure's event where the eraser has a sink.
@@ -335,9 +344,10 @@ func (self *IndexEraser) Rewrite(ctx context.Context, args *IndexRewriteArgs) (*
 		return nil, errIndexEraseArgs
 	}
 	result := &IndexRewriteResult{}
+	end := &evsEraseEnd{}
 	for result.Attempts < self.settings.RewriteAttemptCount {
 		result.Attempts += 1
-		done, err := self.rewritePass(ctx, args, result)
+		done, err := self.rewritePass(ctx, args, end, result)
 		if err != nil || done {
 			return result, err
 		}
@@ -347,7 +357,7 @@ func (self *IndexEraser) Rewrite(ctx context.Context, args *IndexRewriteArgs) (*
 
 // One pass: the list taken at the head, orphans erased, the pairs sent. True when done, or waiting; false with no
 // error to list again.
-func (self *IndexEraser) rewritePass(ctx context.Context, args *IndexRewriteArgs, result *IndexRewriteResult) (bool, error) {
+func (self *IndexEraser) rewritePass(ctx context.Context, args *IndexRewriteArgs, end *evsEraseEnd, result *IndexRewriteResult) (bool, error) {
 	store := self.args.eraseStore
 	progress, err := store.Progress(ctx, args.ErasureId)
 	if err != nil {
@@ -400,7 +410,7 @@ func (self *IndexEraser) rewritePass(ctx context.Context, args *IndexRewriteArgs
 			return done, err
 		}
 	}
-	return self.sendPairs(ctx, args, view, listed, work, result)
+	return self.sendPairs(ctx, args, view, listed, work, end, result)
 }
 
 // The pass's list at the head (§11.14's erase row; DESIGN-DETAILS 15.2.3): the view, the whole set's listing, and the
@@ -432,7 +442,7 @@ func (self *IndexEraser) listPass(ctx context.Context, erasureId Id, progress *i
 	if err != nil {
 		return nil, nil, nil, indexRerunCollected(err)
 	}
-	if err := self.history(ctx, view, own, progress, work); err != nil {
+	if err := self.history(ctx, erasureId, view, own, progress, work); err != nil {
 		return nil, nil, nil, indexRerunCollected(err)
 	}
 	testHookBarrier("evs.index.erase.listed", self.barrierKey())
@@ -603,17 +613,7 @@ func indexEraseLiveFiles(view *indexView) map[string]*indexEraseFile {
 
 // Adds the paths whose retained versions hold, or may hold, one of the erasure's documents (§11.14's erase row's
 // history): a live one to rewrite, a removed one for its keys alone.
-func (self *IndexEraser) history(ctx context.Context, view *indexView, own indexEraseListed, progress *indexEraseProgress, work *indexEraseWork) error {
-	retained, err := self.args.eraseStore.Retained(ctx)
-	if err != nil {
-		return err
-	}
-	if retained.headVersion != 0 && retained.headVersion != view.head.version {
-		return indexEvsMoved(view.head.version, retained.headVersion)
-	}
-	if !retained.complete {
-		work.unproven = true
-	}
+func (self *IndexEraser) history(ctx context.Context, erasureId Id, view *indexView, own indexEraseListed, progress *indexEraseProgress, work *indexEraseWork) error {
 	// a version committed at or after the set's newest CUT holds nothing the set lists (the epoch row)
 	cutVersion := uint64(0)
 	if view.erasureSetFile != nil {
@@ -626,16 +626,18 @@ func (self *IndexEraser) history(ctx context.Context, view *indexView, own index
 		dropped[alarm.path] = true
 	}
 	now := self.clock.Now()
-	for _, version := range retained.versions {
+	take := func(version *indexRetainedVersion) (bool, error) {
 		parsed, ok := indexParsePath(version.file.path, view.companion)
-		if !ok || !indexPathHoldsDocuments(parsed.kind) || work.rewrites[version.file.path] != nil ||
-			work.keyOnly[version.file.path] || dropped[version.file.path] {
-			continue
+		if !ok || !indexPathHoldsDocuments(parsed.kind) || dropped[version.file.path] {
+			return false, nil
+		}
+		if work.rewrites[version.file.path] != nil || work.keyOnly[version.file.path] {
+			return true, nil
 		}
 		if cutVersion <= version.file.commitVersion || progress.closedAt(version.file.commitVersion) ||
 			version.replacedVersion != 0 && progress.closedAt(version.replacedVersion) {
 			// written after the CUT, or this erasure's CLOSURE wrote it or replaced it and its ERASE took its key
-			continue
+			return false, nil
 		}
 		holds := false
 		readable := version.readable
@@ -652,7 +654,7 @@ func (self *IndexEraser) history(ctx context.Context, view *indexView, own index
 				// refused unread, past its path's cap (owner decision 815): a retained version that does not read
 				holds = true
 			case err != nil:
-				return err
+				return false, err
 			default:
 				holds, err = indexHolds(parsed, plaintext, own, view.settings)
 				if isIndexMalformed(err) {
@@ -660,7 +662,7 @@ func (self *IndexEraser) history(ctx context.Context, view *indexView, own index
 					holds, err = true, nil
 				}
 				if err != nil {
-					return err
+					return false, err
 				}
 			}
 		}
@@ -669,14 +671,20 @@ func (self *IndexEraser) history(ctx context.Context, view *indexView, own index
 			holds = version.replacedMs == 0 || now.Sub(time.UnixMilli(version.replacedMs)) < self.settings.StagedRetention
 		}
 		if !holds {
-			continue
+			return false, nil
 		}
 		if file := live[version.file.path]; file != nil {
 			work.rewrites[version.file.path] = file
 		} else {
 			work.keyOnly[version.file.path] = true
 		}
+		return true, nil
 	}
+	complete, unreached, err := self.args.eraseStore.Retained(ctx, &indexRetainedArgs{erasureId: erasureId, headVersion: view.head.version, take: take})
+	if err != nil {
+		return err
+	}
+	work.unproven, work.unreached = work.unproven || !complete || unreached, unreached
 	return nil
 }
 
@@ -721,7 +729,7 @@ func (self *IndexEraser) spend(byteCount int64) {
 
 // Sends the pass's pairs in path order, then the ERASE of the paths whose keys alone go. True when done or waiting;
 // false with no error to list again.
-func (self *IndexEraser) sendPairs(ctx context.Context, args *IndexRewriteArgs, view *indexView, listed indexEraseListed, work *indexEraseWork, result *IndexRewriteResult) (bool, error) {
+func (self *IndexEraser) sendPairs(ctx context.Context, args *IndexRewriteArgs, view *indexView, listed indexEraseListed, work *indexEraseWork, end *evsEraseEnd, result *IndexRewriteResult) (bool, error) {
 	store := self.args.eraseStore
 	paths := []string{}
 	for path := range work.rewrites {
@@ -737,30 +745,60 @@ func (self *IndexEraser) sendPairs(ctx context.Context, args *IndexRewriteArgs, 
 		keyOnlyPaths = append(keyOnlyPaths, path)
 	}
 	slices.Sort(keyOnlyPaths)
-	keyOnlyKeys := []*EvsErasedKey{}
-	if 0 < len(keyOnlyPaths) {
-		var err error
-		if keyOnlyKeys, err = store.KeysOf(ctx, keyOnlyPaths); err != nil {
-			return false, err
-		}
-	}
 	if work.unproven {
 		result.Unproven = true
 	}
+	// the erasure as it stands with something left, and since when a part of it couldn't be reached
+	rewriting := func() *SidecarErasure {
+		standing := &SidecarErasure{
+			ErasureId: args.ErasureId, State: SidecarErasureRewriting, ObjectsLeft: int64(len(objects)), BytesLeft: indexRekeyByteCount(objects),
+		}
+		if work.unreached {
+			standing.Unreached = self.clock.Now()
+		}
+		return standing
+	}
 	mayComplete := args.Complete && !work.unproven
+	// the keys the next ERASE takes of keysPaths, the older ones past it destroyed: true where the call ends there
+	keysOf := func(keysPaths []string) ([]*EvsErasedKey, bool, error) {
+		left, err := store.KeysOf(ctx, args.ErasureId, keysPaths, end)
+		if errors.Is(err, ErrEvsEraseOutrun) {
+			result.Unproven, result.Erasure = true, rewriting()
+			self.raise(result.Erasure)
+			return nil, true, nil
+		}
+		if err != nil {
+			if waiting, ok := self.waitingOf(args.ErasureId, err, objects); ok {
+				result.Erasure = waiting
+				self.raise(waiting)
+				return nil, true, nil
+			}
+			return nil, false, err
+		}
+		result.KeyCount += left.ErasedKeyCount
+		if left.isUnreached {
+			work.unreached, mayComplete, result.Unproven = true, false, true
+		}
+		return left.Keys, false, nil
+	}
+	keyOnlyKeys := []*EvsErasedKey{}
+	if 0 < len(keyOnlyPaths) {
+		var isWaiting bool
+		var err error
+		if keyOnlyKeys, isWaiting, err = keysOf(keyOnlyPaths); err != nil || isWaiting {
+			return isWaiting, err
+		}
+	}
 	sentComplete := false
 	if 0 < len(objects) {
-		self.raise(&SidecarErasure{
-			ErasureId: args.ErasureId, State: SidecarErasureRewriting, ObjectsLeft: int64(len(objects)),
-			BytesLeft: indexRekeyByteCount(objects),
-		})
+		self.raise(rewriting())
 	}
 	for 0 < len(objects) {
 		count := indexPairObjectCount(objects, self.pairByteCount())
 		pairPaths := paths[:count]
-		erased, err := store.KeysOf(ctx, pairPaths)
-		if err != nil {
-			return false, err
+		erased, isWaiting, err := keysOf(pairPaths)
+		if err != nil || isWaiting {
+			return isWaiting, err
 		}
 		signedTime := self.clock.Now()
 		files := make([]*indexPushFile, 0, count)
@@ -823,10 +861,7 @@ func (self *IndexEraser) sendPairs(ctx context.Context, args *IndexRewriteArgs, 
 			testHookBarrier("evs.index.erase.erased", self.barrierKey())
 		}
 		if 0 < len(objects) {
-			self.raise(&SidecarErasure{
-				ErasureId: args.ErasureId, State: SidecarErasureRewriting, ObjectsLeft: int64(len(objects)),
-				BytesLeft: indexRekeyByteCount(objects),
-			})
+			self.raise(rewriting())
 		}
 	}
 	if 0 < len(keyOnlyKeys) {
@@ -859,11 +894,10 @@ func (self *IndexEraser) sendPairs(ctx context.Context, args *IndexRewriteArgs, 
 			return waiting, err
 		}
 	}
-	state := SidecarErasureRewriting
+	result.Erasure = rewriting()
 	if result.Completed {
-		state = SidecarErasureDone
+		result.Erasure = &SidecarErasure{ErasureId: args.ErasureId, State: SidecarErasureDone}
 	}
-	result.Erasure = &SidecarErasure{ErasureId: args.ErasureId, State: state}
 	self.raise(result.Erasure)
 	return true, nil
 }

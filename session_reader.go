@@ -41,7 +41,10 @@ import (
 
 var (
 	// The run holds no session entry this device reads in the log.
-	ErrSessionRunUnknown     = errors.New("session run unknown")
+	ErrSessionRunUnknown = errors.New("session run unknown")
+	// An entry of the run is one whose writer's right this device could not judge (record_unchecked.go): a person sees
+	// the run, and nothing goes on from it.
+	ErrSessionRunUnchecked   = errors.New("session run not checked on this device")
 	errSessionViewPartBudget = errors.New("session view reached its part budget")
 )
 
@@ -54,12 +57,15 @@ type SessionReadNode struct {
 	State           RecordEntryState
 	Flagged         bool
 	Source          RecordSource
+	// What this device knows of its writer's right (record_unchecked.go): one never judged is untrusted too.
+	Right RecordEntryRight
 	// The node's body as recorded, nil while it is away (deferred, withheld, dropped), erased or invalid.
 	Body *protocol.SessionEntryBody
 	// What the reader's checks found against the node: a body that did not open or commit, its hashes, its same_as,
 	// its parts or its parent chain, or a writer not the run's. Nil while it passes or its body is not held.
 	Invalid error
-	// Flagged, or written by a tagged sidecar other than the member's own enclave (the file header's trust row).
+	// Flagged, written by a tagged sidecar other than the member's own enclave (the file header's trust row), or by a
+	// writer whose right was not judged and nothing vouches for.
 	Untrusted bool
 	// A different writer whose native Harness accounting this device cannot trust.
 	untrustedAccounting bool
@@ -172,13 +178,19 @@ func (self *SessionReader) Headers(ctx context.Context, logId Id, runId Id) (*Se
 	return self.view(logId, runId, 0)
 }
 
-// The run opened (the file header's open row): its bodies fetched, then its nodes and parts checked.
+// The run opened (the file header's open row): its bodies fetched, then its nodes and parts checked. For what goes on
+// from the run or decides by it, so ErrSessionRunUnchecked where an entry of the run was not judged.
 func (self *SessionReader) Open(ctx context.Context, logId Id, runId Id) (*SessionRunView, error) {
-	return self.open(ctx, logId, runId, nil)
+	return self.open(ctx, logId, runId, nil, false)
+}
+
+// Open for a person to see, or erase from: with the entries that were not judged, each node's Right saying so.
+func (self *SessionReader) openShown(ctx context.Context, logId Id, runId Id, treeParts sessionTreeParts) (*SessionRunView, error) {
+	return self.open(ctx, logId, runId, treeParts, true)
 }
 
 // Only the storage tree requests membership. Its view stays local to the projection.
-func (self *SessionReader) open(ctx context.Context, logId Id, runId Id, treeParts sessionTreeParts) (*SessionRunView, error) {
+func (self *SessionReader) open(ctx context.Context, logId Id, runId Id, treeParts sessionTreeParts, shown bool) (*SessionRunView, error) {
 	reader := self.record.reader
 	if err := reader.Sync(ctx, logId); err != nil {
 		return nil, err
@@ -187,18 +199,22 @@ func (self *SessionReader) open(ctx context.Context, logId Id, runId Id, treePar
 	if err != nil {
 		return nil, err
 	}
-	return self.viewWithParts(logId, runId, fetched, treeParts)
+	return self.viewWithParts(logId, runId, fetched, treeParts, shown)
 }
 
-// The run's view over what the reader holds now, checked.
+// The run's view over what the reader holds now, checked, for what Open is for.
 func (self *SessionReader) view(logId Id, runId Id, fetched int) (*SessionRunView, error) {
-	return self.viewWithParts(logId, runId, fetched, nil)
+	return self.viewWithParts(logId, runId, fetched, nil, false)
 }
 
 // The run's view over the reader's resident entries, with treeParts and alarms.
-func (self *SessionReader) viewWithParts(logId Id, runId Id, fetched int, treeParts sessionTreeParts) (*SessionRunView, error) {
+func (self *SessionReader) viewWithParts(logId Id, runId Id, fetched int, treeParts sessionTreeParts, shown bool) (*SessionRunView, error) {
 	auth := self.record.writer.auth()
-	return self.viewEntries(context.Background(), logId, runId, self.record.reader.sessionViewEntries(logId, runId), auth,
+	entries := self.record.reader.sessionViewEntries(logId, runId)
+	if !shown && slices.ContainsFunc(entries, func(entry *RecordReadEntry) bool { return entry.Right != RecordEntryRightJudged }) {
+		return nil, fmt.Errorf("%w: %s", ErrSessionRunUnchecked, runId)
+	}
+	return self.viewEntries(context.Background(), logId, runId, entries, auth,
 		sessionViewOptions{fetched: fetched, alarm: true, treeParts: treeParts})
 }
 
@@ -214,7 +230,7 @@ func (self *RecordReader) sessionViewEntries(logId Id, runId Id) []*RecordReadEn
 		return nil
 	}
 	var entries []*RecordReadEntry
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if !sessionEntryOfRun(entry, runId) {
 			continue
 		}
@@ -223,7 +239,7 @@ func (self *RecordReader) sessionViewEntries(logId Id, runId Id) []*RecordReadEn
 			entries = append(entries, &RecordReadEntry{
 				EntryId: entry.EntryId, Header: entry.Header, State: entry.State, Flagged: entry.Flagged,
 				BodyInvalid: entry.BodyInvalid, Body: bytes.Clone(entry.Body),
-				BodyBlob: entry.BodyBlob, CommittedBlob: entry.CommittedBlob,
+				BodyBlob: entry.BodyBlob, CommittedBlob: entry.CommittedBlob, Right: entry.Right,
 			})
 		}
 	}
@@ -265,10 +281,11 @@ func (self *SessionReader) viewEntries(ctx context.Context, logId Id, runId Id, 
 			node := &SessionReadNode{
 				EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), Seq: header.GetSeq(),
 				TimeMillis: header.GetTimeMillis(), State: entry.State, Flagged: entry.Flagged, Source: RecordSource(header.GetSource()),
+				Right: entry.Right,
 			}
 			taggedOther := recordWriterTaggedOther(auth, sidecarId, node.WriterSidecarId)
-			node.Untrusted = node.Flagged || taggedOther
-			node.untrustedAccounting = node.Source != RecordSourceObserved || (node.WriterSidecarId != sidecarId && taggedOther)
+			node.Untrusted = node.Flagged || taggedOther || node.Right == RecordEntryRightUnchecked
+			node.untrustedAccounting = node.Source != RecordSourceObserved || node.Right != RecordEntryRightJudged || (node.WriterSidecarId != sidecarId && taggedOther)
 			switch {
 			case entry.BodyInvalid:
 				node.Invalid = fmt.Errorf("%w: a body that does not open or commit", ErrSessionNodeInvalid)

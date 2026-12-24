@@ -228,13 +228,15 @@ func threadMonitorFolder(folder string) (string, error) {
 	if err != nil || !info.IsDir() {
 		return "", ErrThreadFolderRefused
 	}
-	home, err := os.UserHomeDir()
+	homes, err := personHomes()
 	if err != nil {
 		return "", ErrThreadFolderRefused
 	}
-	homeInfo, err := os.Stat(home)
-	if err != nil || os.SameFile(homeInfo, info) {
-		return "", ErrThreadFolderRefused
+	for _, home := range homes {
+		homeInfo, err := os.Stat(home)
+		if err != nil || os.SameFile(homeInfo, info) {
+			return "", ErrThreadFolderRefused
+		}
 	}
 	return resolved, nil
 }

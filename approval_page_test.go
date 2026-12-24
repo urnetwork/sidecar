@@ -56,6 +56,18 @@ func TestApprovalNoteEverySentenceNamed(t *testing.T) {
 				if name, ok := node.Type.(*ast.Ident); ok && name.Name == "ApprovalNote" && entry.Name() != "approval_note.go" {
 					t.Errorf("%s makes a note by itself", entry.Name())
 				}
+				table, ok := node.Type.(*ast.MapType)
+				if !ok {
+					return true
+				}
+				// a table of ids by number, which safetyCheckNote says
+				if value, ok := table.Value.(*ast.Ident); ok && value.Name == "string" {
+					for _, element := range node.Elts {
+						if id, ok := element.(*ast.KeyValueExpr).Value.(*ast.Ident); ok && strings.HasPrefix(id.Name, "ApprovalNote") {
+							used[strings.TrimPrefix(id.Name, "ApprovalNote")] = true
+						}
+					}
+				}
 			case *ast.CallExpr:
 				name := ""
 				switch called := node.Fun.(type) {

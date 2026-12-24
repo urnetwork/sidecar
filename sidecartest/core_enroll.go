@@ -33,6 +33,9 @@ import (
 // The platform url a test sidecar names: a .example host nothing dials, since its platform is the exchange.
 const testSidecarPlatformUrl = "wss://platform.sidecartest.example"
 
+// The processes a test's sidecar reads its callers' ancestry from, where the system gives any (process_top.go), else nil.
+var testSidecarProcesses sidecar.ProcessTable
+
 // A test sidecar's host: the instance's store, a memory key store, no token source, and no credential stores.
 type testSidecarHost struct {
 	store    sidecar.SidecarStore
@@ -557,6 +560,10 @@ func (self *Net) fillTestSidecarSettings(name string, settings *sidecar.SidecarS
 	settings.Clock = self.clock
 	settings.Log = &testSidecarLogger{capture: self.capture.Logger("sidecar " + name), maxLevel: 1}
 	settings.KeychainSettings.AutoLockTimeout = 0
+	if settings.Ingest.Processes == nil {
+		// an agent that runs the tests doesn't make their callers its own
+		settings.Ingest.Processes = testSidecarProcesses
+	}
 	clientSettings := netClientSettings()
 	clientSettings.DefaultTransferOpts = settings.Connect.ClientSettings.DefaultTransferOpts
 	sidecar.ApplySidecarClientSettings(clientSettings)

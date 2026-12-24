@@ -795,6 +795,50 @@ func TestForkHoldsPendingUntilCleared(t *testing.T) {
 	}
 }
 
+// The state on a base the app's sidecar role refused is gone for good, over a restart and the fork's end, and the next
+// state restores enforcement. A state older than the base stays.
+func TestAStateOnARefusedBaseIsDropped(t *testing.T) {
+	fixture := newPostureFixture(t)
+	store := newMemoryPostureStore()
+	legacy, _ := fixture.open(newMemoryPostureStore())
+	if _, err := legacy.DropState(1); !errors.Is(err, ErrPostureLegacy) {
+		t.Errorf("legacy: %v", err)
+	}
+	posture := fixture.enforcing(store, true)
+	if decision, err := posture.DropState(4); err != nil || decision.State != PostureEnforcingDocument || decision.Changed {
+		t.Fatalf("a base past the state: %v, %v, %v", err, decision.State, decision.Changed)
+	}
+	if _, err := posture.SetFork(true); err != nil {
+		t.Fatal(err)
+	}
+	if decision, err := posture.DropState(1); err != nil || decision.State != PosturePending || !decision.Fork {
+		t.Fatalf("the state's own base: %v, %v, %v", err, decision.State, decision.Fork)
+	}
+	posture, decision := fixture.open(store.survivor())
+	if decision.State != PosturePending || !decision.Fork || len(decision.Alarms) != 0 {
+		t.Fatalf("restored: %v, %v, %v", decision.State, decision.Fork, decision.Alarms)
+	}
+	if decision, err := posture.SetFork(false); err != nil || decision.State != PosturePending || decision.BridgeState != nil {
+		t.Fatalf("the fork's end brought it back: %v, %v", err, decision.State)
+	}
+	if decision, err := posture.SetState(fixture.state(3, true), fixture.log(1, 3)); err != nil || decision.State != PostureEnforcingDocument {
+		t.Errorf("the next state: %v, %v", err, decision.State)
+	}
+}
+
+// A state compiled before a base the posture then followed onto goes with that base: its rows judge the overlay.
+func TestARefusedBaseUnderTheOverlayTakesTheStateToo(t *testing.T) {
+	fixture := newPostureFixture(t)
+	posture := fixture.enforcing(newMemoryPostureStore(), true)
+	base := fixture.base(fixture.ownerPhone, true)
+	if decision, err := posture.ApplyDeltas(fixture.log(base, base)); err != nil || decision.Pin.GetVersion() != base {
+		t.Fatalf("the base: %v, %v", err, decision.Pin)
+	}
+	if decision, err := posture.DropState(base); err != nil || decision.State != PosturePending {
+		t.Errorf("dropped: %v, %v", err, decision.State)
+	}
+}
+
 // A base between states narrows nodoc to doc at once, and a later one saying no document again lifts nothing: the
 // posture stays doc until a state on that base says nodoc.
 func TestABaseBetweenStatesOpensNothing(t *testing.T) {

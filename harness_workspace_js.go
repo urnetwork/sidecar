@@ -34,7 +34,12 @@ func takeHarnessWorkspace(args *harnessWorkspaceArgs, name string) (*harnessWork
 func (self *Harness) sweepWorkspaces(ctx context.Context) {}
 
 // See sweepWorkspaces.
-func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {}
+func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) bool { return true }
+
+// The browser keeps no folders.
+func (self *SidecarInstance) workspaceDevicesStanding(document *sidecarStateDocument, networkId Id) []string {
+	return nil
+}
 
 // One name for all, so that a run's record says it had a workspace.
 func (self *harnessMemoryWorkspace) folderName() string {
@@ -62,6 +67,9 @@ func (self *harnessMemoryWorkspace) leftBy(session *harnessFolderSession) error 
 type harnessKept struct{}
 
 func (self *harnessKept) close() {}
+
+// See close.
+func (self *harnessKept) wake(harness *Harness) {}
 
 // The session that leaves a folder.
 type harnessFolderSession struct {

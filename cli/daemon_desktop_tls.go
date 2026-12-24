@@ -1,5 +1,5 @@
 // The CLI's TLS publisher and custom-domain ordering desktop (§13.8–§13.10).
-package main
+package cli
 
 import (
 	"context"
@@ -14,16 +14,19 @@ import (
 )
 
 // Starts TLS after enrollment and after this network's config follower has verified its state.
-// Published listeners and the ordering desktop outlive transport reconnects and end when the Sidecar closes.
-func startUrDesktopTls(ctx context.Context, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, stateDirectory string, network *urDaemonNetwork, log sidecar.Logger) {
+// Published listeners and the ordering desktop outlive transport reconnects and end when the Sidecar closes, or at the
+// answer, nil where nothing started.
+func startUrDesktopTls(ctx context.Context, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, stateDirectory string, network *urDaemonNetwork, log sidecar.Logger) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	service := &urDesktopTls{running: running, follower: follower, stateDirectory: stateDirectory, network: network, cancel: cancel, done: make(chan struct{})}
-	if _, err := running.AddComponent(service); err != nil {
+	remove, err := running.AddComponent(service)
+	if err != nil {
 		cancel()
 		log.Warningf("[ur]starting the desktop TLS service: %s", err)
-		return
+		return nil
 	}
 	go service.run(ctx, log)
+	return remove
 }
 
 type urDesktopTls struct {

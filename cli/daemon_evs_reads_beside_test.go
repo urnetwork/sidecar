@@ -13,7 +13,7 @@
 // context, its clock among it, is evs's. Fake clock; every wait is on a channel or a condition, a real-time guard ends
 // a hang.
 
-package main
+package cli
 
 import (
 	"bytes"

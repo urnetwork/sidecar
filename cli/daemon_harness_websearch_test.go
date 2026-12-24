@@ -1,6 +1,6 @@
 //go:build sidecar_e2e && (darwin || linux)
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -37,10 +37,10 @@ func TestMcpWebSearchTaintsTheBoundRunOfClaudeCode(t *testing.T) {
 // Each installed harness kind uses the ordinary hook command and MCP relay. The daemon's own binder and run store
 // see the synthetic process ancestry. Search answers from an in-memory provider fixture.
 func testMcpWebSearchTaintsTheBoundRun(t *testing.T, kind string) {
-	world := newTestUrFollowWorld(t, 1)
-	network := world.networks[0]
-	running := world.host(network, nil)
-	world.standing(running, network)
+	world, engines, pairs := newDaemonSearchReaderWorld(t, 1, false)
+	network, running := world.networks[0], pairs[0].writer
+	// the person's settings are in their vault, and each call reads them first
+	world.memberVault(engines).awaitVault(running, pairs[0].reader)
 	ctx := world.ctx
 	project := t.TempDir()
 	state := shortTestDirectory(t)

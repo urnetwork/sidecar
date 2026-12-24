@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -51,7 +51,7 @@ func newTestUrHarnessDaemon() *testUrHarnessDaemon {
 
 // Records a call.
 func (self *testUrHarnessDaemon) record(name string, call *sidecar.DaemonCall) {
-	recorded := testUrHarnessCall{method: name, params: call.Params, confirmed: call.Confirmed}
+	recorded := testUrHarnessCall{method: name, params: append(json.RawMessage{}, call.Params...), confirmed: call.Confirmed}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

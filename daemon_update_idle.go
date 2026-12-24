@@ -11,8 +11,21 @@
 package sidecar
 
 import (
+	"slices"
 	"time"
 )
+
+// Whether ending the daemon now would cut work: an agent on a turn, a storage job or a cloud create. An open run that waits
+// for its person is none, and goes on at the next start.
+func (self *Daemon) Working() bool {
+	creating := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return 0 < self.cloudCreateCount
+	}()
+	return creating || self.storageJobsActive() ||
+		slices.ContainsFunc(self.Sidecars(), func(hosted DaemonNetwork) bool { return hosted.Sidecar.Working() })
+}
 
 // Whether the daemon has been quiet for quiet: no session open, so no harness session, git transfer or socket stream;
 // none opened or closed and no request made for that long; no socket forward or live share held; and no storage job the

@@ -1,5 +1,5 @@
 // Bare ur import shares the exact console picker on its controlling terminal.
-package main
+package cli
 
 import "context"
 
