@@ -115,6 +115,8 @@ func (self *Service) tuner(target *sidecar.Sidecar) (*Tuner, error) {
 		return nil, err
 	}
 	self.tuners[target] = tuner
+	// a daemon's never pause so
+	go tuner.goOnAway()
 	return tuner, nil
 }
 

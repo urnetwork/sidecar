@@ -339,8 +339,8 @@ func (self *Tuner) run(ctx context.Context, kept *ledger, now *playing) {
 		case halt == nil || !now.isLeft():
 		case now.stopped && halt.pause == PauseAway:
 			halt.pause = PauseStopped
-		case !now.stopped && !self.closed && (halt.pause == PauseStopped || halt.pause == PauseOutage):
-			// cut off by the leaving, or by the system that took the app's connections
+		case !now.stopped && (halt.pause == PauseStopped || halt.pause == PauseOutage):
+			// cut off by the leaving, by the system that took the app's connections, or by the app's closing after it
 			halt.pause = PauseAway
 		}
 		kept.halt(func(record *Record) {
@@ -361,7 +361,7 @@ func (self *Tuner) run(ctx context.Context, kept *ledger, now *playing) {
 		}
 		if halt != nil && halt.pause == PauseAway {
 			self.awayId = &now.id
-			back = !self.away
+			back = !self.away && !self.closed
 		}
 		self.args.Slot.give()
 	}()
@@ -394,6 +394,20 @@ func (self *Tuner) Return() {
 	self.stateLock.Unlock()
 	if id != nil {
 		go self.goOn(*id)
+	}
+}
+
+// Goes on with the newest that paused as the person left the app, which was closed since.
+func (self *Tuner) goOnAway() {
+	views, err := self.List()
+	if err != nil {
+		return
+	}
+	for _, view := range views {
+		if view.State == StatePaused && view.Pause == PauseAway {
+			self.goOn(view.Id)
+			return
+		}
 	}
 }
 

@@ -39,6 +39,12 @@ func (self *Sidecar) RunHarnessTrial(ctx context.Context, args *HarnessTrialArgs
 	if settings.container != nil {
 		return nil, fmt.Errorf("%w: a tuning runs on a person's computer", ErrHarnessTrialInvalid)
 	}
+	if self.instance != nil {
+		// a tuning takes hours, and the keychain locks after minutes that nobody used it
+		held, release := self.instance.HoldProgress(ctx)
+		defer release()
+		ctx = held
+	}
 	return runHarnessTrial(ctx, &harnessSidecarRouter{sidecar: self}, settings, self.settings.ClockOrReal(), self.log, args)
 }
 
@@ -307,7 +313,11 @@ func (self *harnessTrialRouter) inferObserved(ctx context.Context, request *Infe
 		defer close(relayed)
 		var usage *InferUsage
 		failed, reading := false, true
+		progressed := workProgressed(ctx)
 		for event := range events {
+			if event.Kind != InferEventError {
+				progressed()
+			}
 			switch event.Kind {
 			case InferEventUsage:
 				usage = event.Usage

@@ -451,6 +451,23 @@ func TestTuningWaitsForThePersonsReturn(t *testing.T) {
 	if done := world.stands(view.Id); done.State != StateDone || done.Runs != 288 || done.Tries != 289 || done.Result.Verdict != paired.Better {
 		t.Fatalf("%+v", done)
 	}
+	// an app that was closed while they were out goes on once it is opened again
+	world.models.stateLock.Lock()
+	world.models.played, left = nil, false
+	world.models.stateLock.Unlock()
+	if view, err = world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000}); err != nil {
+		t.Fatal(err)
+	}
+	away = world.stands(view.Id)
+	world.tuner.Close()
+	world.open()
+	if again, err := world.tuner.Show(view.Id); err != nil || again.Pause != PauseAway || again.Runs != away.Runs {
+		t.Fatalf("%+v, %v", again, err)
+	}
+	world.tuner.goOnAway()
+	if done := world.stands(view.Id); done.State != StateDone || done.Runs != 288 {
+		t.Fatalf("%+v", done)
+	}
 	// a stop is the person's word, whichever way they go after it
 	world.models.stateLock.Lock()
 	world.models.played, holding = nil, true
