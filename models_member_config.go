@@ -217,6 +217,8 @@ type MemberHarnessConfigArgs struct {
 	Alarm func(alarm *RecordAlarm)
 	// Nil is DefaultModelsKeySettings.
 	Settings *ModelsKeySettings
+	// The copy that this device keeps (models_member_held.go), nil for none.
+	held *memberHarnessConfigHeld
 	// The Sidecar whose person confirms a save of what agents follow. Nil has none, so a browser saves nothing here.
 	Saver *Sidecar
 }
@@ -273,6 +275,8 @@ type MemberHarnessConfigRead struct {
 	// The version below which the file's history was not read when this one, or this read, started from nothing; 0 where
 	// it was read to its end.
 	OlderBelow uint64
+	// The store didn't answer, and this is the copy that this device keeps (ReadOnDevice).
+	OnDevice bool
 	// The path's newest version, which a write is made on: 0 where evs shows nothing of the path.
 	base uint64
 	// whether a version by this device would be taken now
@@ -442,7 +446,21 @@ func (self *MemberHarnessConfig) readAt(ctx context.Context, place *memberHarnes
 // The same authenticated version selection and size limit serve the
 // separate memory file. Neither path is supplied by a tool or a caller.
 func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
-	return self.readFileBelow(ctx, place, path, 0)
+	read, err := self.readFileBelow(ctx, place, path, 0)
+	if err == nil {
+		self.keepHeld(place, path, read)
+	}
+	return read, err
+}
+
+// Keeps the config as this device just read or wrote it, for ReadOnDevice.
+func (self *MemberHarnessConfig) keepHeld(place *memberHarnessConfigPlace, path string, read *MemberHarnessConfigRead) {
+	if self.args.held == nil || path != MemberHarnessConfigPath {
+		return
+	}
+	if err := self.args.held.keep(place, read); err != nil && self.args.held.failed != nil {
+		self.args.held.failed(err)
+	}
 }
 
 // The file as it stood below a version, for what a person asks to see again: 0 reads it as it is now.
@@ -488,12 +506,17 @@ func (self *MemberHarnessConfig) readVersionAt(ctx context.Context, place *membe
 	if err != nil {
 		return readUnreadable(read, fmt.Sprintf("version %d: %v", read.Version, err)), nil
 	}
-	read.Source, read.data, read.object = MemberHarnessConfigSourceFile, buffer.data, object
-	if raw, held := read.Key(memberHarnessConfigOlderBelowKey); held && json.Unmarshal(raw, &read.OlderBelow) != nil {
-		// a mark that doesn't read is one all the same
-		read.OlderBelow = read.Version
-	}
+	read.setFile(buffer.data, object)
 	return read, nil
+}
+
+// The file's bytes and object, and what its writer left unread (OlderBelow).
+func (self *MemberHarnessConfigRead) setFile(data []byte, object *harnessJsonObject) {
+	self.Source, self.data, self.object = MemberHarnessConfigSourceFile, data, object
+	if raw, held := self.Key(memberHarnessConfigOlderBelowKey); held && json.Unmarshal(raw, &self.OlderBelow) != nil {
+		// a mark that doesn't read is one all the same
+		self.OlderBelow = self.Version
+	}
 }
 
 // Whether nobody knows the value at the key's path: the file does not read, or holds no such key over versions that were
@@ -677,6 +700,7 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		}
 		if result != nil && 0 < len(result.PathVersions) {
 			written.Version, written.base = result.PathVersions[0], result.PathVersions[0]
+			self.keepHeld(place, path, written)
 		}
 		return written, nil
 	}
