@@ -22159,7 +22159,7 @@ spool      what a fetch brings waits in one plain file beside the packs until th
            command holds the store
 full disk  a clone or fetch that finds no room says "the disk is full: nothing was added; free some space and run
            the command again", the same on every system and from a container's worker. A fetch that has already moved
-           a branch, or one from a repository host (§57), keeps its own error, since something may have been added
+           a branch, or one from a repository host (§57), keeps its own error
 packing    our own writer packs a fetch, trying 4 earlier objects for each on every device, in chains of at most 50.
            It uses up to 4 processors, and 1 on a phone and in a container. Its search for deltas holds at most
            64 MiB for all of them together, 16 MiB on a phone. A file past 16 MiB, 4 MiB on a phone, is stored
