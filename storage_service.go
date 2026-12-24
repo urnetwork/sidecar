@@ -32,10 +32,18 @@
 //	ticks     the log's ticks are the holder's (storage_log_tick.go): the ends of recovery windows, and the ephemeral
 //	          admissions whose clients api shows gone (ClientsGone), jobs of the store's queue that each landed entry
 //	          and each opening schedule
+//	gate      the engines and the classifier judge by the evs engine's gate cache, which reads the store's log. Each
+//	          entry the log takes is given to the cache, and is confirmed to its writer once the cache judges by it
+//	          (awaitGate): a repo works for the request that follows its RepoCreate, and a device is out of the store when
+//	          its SidecarRevoke is confirmed. Where the cache does not get there within GateLoadTimeout, the answer is
+//	          503 unavailable with the entry's position: the entry stands, the same statement sent again asks again, and
+//	          the cache keeps the state it has until its next load, at the latest at its poll
 //	alone     a store its holder restored from an export with no other device left (storage_recover_alone.go) serves
 //	          that device alone until its log holds nobody else; one whose restore did not finish does not open
 //	second    a second store, while a migration runs, opens at StorageStoreDirectoryName(networkId, genesisSha256),
 //	          beside the current store at StorageStoreDirectoryName(networkId, nil), each with its own lock and state
+//	place     a device that starts a storage beside the one an old device left here opens it at a place of its own
+//	          (PlaceId, storePlaceName), and never the old one
 //	close     Close stops taking streams, lets each request in flight end, a push committing or failing by its head
 //	          CAS, drains and closes the engines, ends the tasks and the memory, and closes the backend, every write of
 //	          which was synced as it landed
@@ -58,6 +66,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -143,11 +152,13 @@ type StorageServiceTuning struct {
 	Export *StorageExportSettings
 	// The largest hints frame a reader takes: 64 KiB, far past a reset part's 48 versions or a hint's 256 B.
 	HintFrameMaxByteCount int
+	// 5 s, §8.9's target for a gate: the most an entry's answer waits for the store's gate to judge by it.
+	GateLoadTimeout time.Duration
 }
 
 // The defaults.
 func DefaultStorageServiceTuning() *StorageServiceTuning {
-	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024}
+	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024, GateLoadTimeout: 5 * time.Second}
 }
 
 // What OpenStorageService opens.
@@ -157,6 +168,8 @@ type StorageServiceArgs struct {
 	// nil for the network's current store; for a second store while a migration runs, the SHA-256 of that store's
 	// Genesis, which names its directory.
 	GenesisSha256 []byte
+	// Where the current store is (storePlaceName), zero for the network's first place. Not with GenesisSha256.
+	PlaceId Id
 	// The disk: nil is this system's under StateDirectory/store/ (SidecarConnectSettings.StorageFs).
 	Fs StorageFs
 	// <state>, read only when Fs is nil.
@@ -212,15 +225,22 @@ type storageRoute struct {
 // The service's view of the store's verified state, set once the engines give one.
 type storageServiceStates struct {
 	source atomic.Pointer[AclContractStateSource]
+	// the newest entry confirmed while the source held no state: a load that began before it may still give an older one
+	floor atomic.Uint64
 }
 
-// The store's verified state from the engines' source, AclGateUnknown until they give one.
+// The store's verified state from the engines' source, AclGateUnknown until they give one, and AclGateNotLoaded for one
+// older than what was confirmed.
 func (self *storageServiceStates) State(networkId Id) (*AclGateSnapshot, AclGateStatus) {
 	source := self.source.Load()
 	if source == nil {
 		return nil, AclGateUnknown
 	}
-	return (*source).State(networkId)
+	snapshot, status := (*source).State(networkId)
+	if status == AclGateLoaded && snapshot.Pin.GetVersion() < self.floor.Load() {
+		return nil, AclGateNotLoaded
+	}
+	return snapshot, status
 }
 
 // Asks the engines' source for a load, and does nothing until they give one.
@@ -252,6 +272,8 @@ type StorageService struct {
 	clockCheck *StorageClockCheck
 	metrics    *StorageMetrics
 	states     *storageServiceStates
+	// the evs engine's gate cache; nil where the caller gave its own States
+	gate       *AclGateCache
 	classifier *StoragePeerClassifier
 	auth       *StorageAuthenticator
 	sequencer  *ConfigSequencer
@@ -288,6 +310,9 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 	if len(args.GenesisSha256) != 0 && len(args.GenesisSha256) != 32 {
 		return nil, errors.New("storage service: a second store's genesis digest is a SHA-256")
 	}
+	if len(args.GenesisSha256) != 0 && args.PlaceId != (Id{}) {
+		return nil, errors.New("storage service: a second store has its genesis digest's place alone")
+	}
 	settings := args.Settings
 	if settings == nil {
 		settings = DefaultSidecarStorageSettings()
@@ -303,6 +328,9 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 	if tuning.HintFrameMaxByteCount <= 0 {
 		return nil, errors.New("storage service: no room for a hints frame")
 	}
+	if tuning.GateLoadTimeout <= 0 {
+		return nil, errors.New("storage service: no time for its gate to load")
+	}
 	storageFs := args.Fs
 	if storageFs == nil {
 		if args.StateDirectory == "" {
@@ -316,9 +344,12 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 	}
 	clock := clockOrReal(args.Clock)
 	directory := StorageStoreDirectoryName(args.NetworkId, args.GenesisSha256)
+	if args.PlaceId != (Id{}) {
+		directory = storePlaceName(args.NetworkId, args.PlaceId)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	volume, _ := storageFs.(storageIndexerVolume)
-	if volume != nil && (len(args.GenesisSha256) != 0 || args.AppHost || !volume.indexerHolds(args.NetworkId)) {
+	if volume != nil && (len(args.GenesisSha256) != 0 || args.PlaceId != (Id{}) || args.AppHost || !volume.indexerHolds(args.NetworkId)) {
 		cancel()
 		return nil, ErrStorageStoreUnreachable
 	}
@@ -451,6 +482,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		if cached, ok := evs.(interface{ GateCache() *AclGateCache }); ok && cached.GateCache() != nil {
 			var source AclContractStateSource = cached.GateCache()
 			self.states.source.Store(&source)
+			self.gate = cached.GateCache()
 		}
 	}
 	cluster, err := self.backend.BlobStore().Cluster(StorageMetadataClusterId)
@@ -469,6 +501,9 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 			self.hints.LogLanded(ctx, networkId, pin, state, entry)
 			self.logTicks.Landed(ctx, networkId, pin, state, entry)
 			self.alone.settle(ctx, state)
+		},
+		Answered: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, base bool) error {
+			return self.awaitGate(ctx, pin.GetVersion())
 		},
 	})
 	self.logTicks = NewStorageLogTicks(self.ctx, &StorageLogTicksArgs{
@@ -544,6 +579,48 @@ func (self *StorageService) Backend() *StorageBackend {
 // The hint router: its Push, and the streams kind 2 serves.
 func (self *StorageService) Push() *StorageHintRouter {
 	return self.hints
+}
+
+// The store's gate did not come to judge by an entry in time. The entry stands.
+var errStorageGateBehind = errors.New("the entry stands, and the store does not judge by it yet")
+
+// Has the store's gate load the log, and waits at most GateLoadTimeout until it judges by version, else
+// errStorageGateBehind. A gate that holds no state lets nobody in, so nothing waits for it: the first state it gives is
+// taken from version on. It runs at the log's writer, and the gate reads the log's objects, never the sequencer.
+func (self *StorageService) awaitGate(ctx context.Context, version uint64) error {
+	if self.gate == nil {
+		return nil
+	}
+	installed := make(chan struct{}, 1)
+	remove := self.gate.AddInstallCallback(func(networkId Id, snapshot *AclGateSnapshot) {
+		if networkId == self.networkId && version <= snapshot.Pin.GetVersion() {
+			select {
+			case installed <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer remove()
+	snapshot, status := self.gate.State(self.networkId)
+	if status == AclGateLoaded && version <= snapshot.Pin.GetVersion() {
+		return nil
+	}
+	self.gate.Changed(self.networkId)
+	if status != AclGateLoaded {
+		// one writer at a time (ConfigSequencer), so nothing raises it between
+		self.states.floor.Store(max(version, self.states.floor.Load()))
+		return nil
+	}
+	select {
+	case <-installed:
+		return nil
+	case <-self.clock.After(self.tuning.GateLoadTimeout):
+		return errStorageGateBehind
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-self.ctx.Done():
+		return self.ctx.Err()
+	}
 }
 
 // The log core: the store's sequencer and its routes.

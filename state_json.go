@@ -49,6 +49,9 @@ type SidecarNetworkRecord struct {
 	// Whose sidecar this is: the member its client token names, for while the keychain that seals the token does not
 	// open. A team is one network of several people. Older records omit it, and one whose token names nobody.
 	MemberId Id `json:"member_id,omitzero"`
+	// The place under store/ of the storage this device holds of the network (storePlaceName): the device that started it
+	// there, because the network's first place holds an old device's (owner decision 1245). Zero for the first place.
+	StorePlaceId Id `json:"store_place_id,omitzero"`
 }
 
 // Whether every id of an enrollment is set, and its data reads as one.
@@ -105,8 +108,33 @@ type sidecarStateDocument struct {
 	LostUnlockGeneration uint64 `json:"lost_unlock_generation,omitempty"`
 	// The networks whose files may be behind their logs or their documents' changes (state_document.go).
 	LoggedNetworkIds []Id `json:"logged_network_ids,omitempty"`
-	// The networks of deleted accounts this instance is erasing, none of them in NetworkRecords (identity_erase.go).
+	// The networks of deleted accounts, and those signed out of, that this instance is erasing, none of them in
+	// NetworkRecords (identity_erase.go).
 	ErasingNetworks []sidecarErasingNetwork `json:"erasing_networks,omitempty"`
+	// Stores of a network this instance is out of that don't go with its erase (identity_left_storage.go).
+	LeftStores []sidecarLeftStores `json:"left_stores,omitempty"`
+}
+
+// The stores of a network this instance signed out of: kept, or still going.
+type sidecarLeftStores struct {
+	NetworkId Id   `json:"network_id"`
+	Kept      bool `json:"kept,omitempty"`
+	// They are on a file system of the host's own, not under the instance's directory.
+	Elsewhere    bool  `json:"elsewhere,omitempty"`
+	LeftAtMillis int64 `json:"left_at_millis"`
+}
+
+// Where the document says what becomes of networkId's stores, -1 for nothing said.
+func (self *sidecarStateDocument) leftStoresIndex(networkId Id) int {
+	return slices.IndexFunc(self.LeftStores, func(left sidecarLeftStores) bool {
+		return left.NetworkId == networkId
+	})
+}
+
+func (self *sidecarStateDocument) dropLeftStores(networkId Id) {
+	self.LeftStores = slices.DeleteFunc(self.LeftStores, func(left sidecarLeftStores) bool {
+		return left.NetworkId == networkId
+	})
 }
 
 // A network being erased, and the device this instance was in it, which its record no longer says. An enrollment cut off
@@ -171,6 +199,7 @@ func (self *sidecarStateDocument) clone() *sidecarStateDocument {
 	clone.RetainedNetworks = slices.Clone(self.RetainedNetworks)
 	clone.LoggedNetworkIds = slices.Clone(self.LoggedNetworkIds)
 	clone.ErasingNetworks = slices.Clone(self.ErasingNetworks)
+	clone.LeftStores = slices.Clone(self.LeftStores)
 	return &clone
 }
 
@@ -196,6 +225,40 @@ func (self *sidecarStateDocument) retainedDeviceIndex(networkId Id, oldSidecarId
 	return slices.IndexFunc(self.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
 		return retained.NetworkId == networkId && retained.OldSidecarId == oldSidecarId
 	})
+}
+
+// The old devices that networkId's start overs keep here, oldest first.
+func (self *sidecarStateDocument) retainedDeviceIds(networkId Id) []Id {
+	oldSidecarIds := []Id{}
+	for _, retained := range self.RetainedNetworks {
+		if retained.NetworkId == networkId {
+			oldSidecarIds = append(oldSidecarIds, retained.OldSidecarId)
+		}
+	}
+	return oldSidecarIds
+}
+
+// The places under store/ that networkId's devices here have (storePlaceName), the device in place's first and then the old
+// ones' that start overs keep, newest first, each place once.
+func (self *sidecarStateDocument) storePlaceIds(networkId Id) []Id {
+	placeIds := []Id{}
+	add := func(placeId Id) {
+		if !slices.Contains(placeIds, placeId) {
+			placeIds = append(placeIds, placeId)
+		}
+	}
+	for _, record := range self.NetworkRecords {
+		if record.NetworkId == networkId {
+			add(record.StorePlaceId)
+		}
+	}
+	for _, retained := range slices.Backward(self.RetainedNetworks) {
+		if retained.NetworkId == networkId {
+			// a receipt without its record is from before a storage had another place than the first
+			add(retained.Record.StorePlaceId)
+		}
+	}
+	return placeIds
 }
 
 // Takes out every receipt of networkId.
@@ -267,6 +330,13 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 			return nil, errStateJsonFormat
 		}
 		erasingNetworkIds[erasing.NetworkId] = true
+	}
+	leftNetworkIds := map[Id]bool{}
+	for _, left := range document.LeftStores {
+		if left.NetworkId == (Id{}) || leftNetworkIds[left.NetworkId] {
+			return nil, errStateJsonFormat
+		}
+		leftNetworkIds[left.NetworkId] = true
 	}
 	for i, retained := range document.RetainedNetworks {
 		if !retained.valid() || document.retainedDeviceIndex(retained.NetworkId, retained.OldSidecarId) != i {

@@ -5,6 +5,7 @@ package sidecar_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -15,6 +16,8 @@ import (
 func TestProgramPageNamesTheLinksOfTheMembersShares(t *testing.T) {
 	ctx := t.Context()
 	world := newTestShareWorld(t)
+	// the enrolled device's test policy is signed then, and not current before
+	world.records.clock.Advance(time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC).Sub(world.records.clock.Now()))
 	shared := world.approve(world.reviewWide())
 	world.versions()
 

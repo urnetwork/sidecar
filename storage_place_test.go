@@ -1,0 +1,234 @@
+//go:build !sidecar_http && !sidecar_page && !js && !ios && !android && !sdk_mobile_bind && !ios_extension
+
+package sidecar
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+// A network's stores at two places are apart: one goes and is counted without the other, a removal cut short or asked for
+// again answers nil, and an erase of the network takes both. sidecar.json keeps the place with the record.
+func TestAStoreAtAPlaceGoesAlone(t *testing.T) {
+	osBackend, err := newSidecarOsBackend(t.TempDir(), syncOsDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance := newInstanceOn(t, osBackend, newFakeKeyStore())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, instance, testNetworkId)
+	networkId, placeId, otherNetworkId := testNetworkId, NewId(), NewId()
+	files := map[string]int{
+		storePlaceName(networkId, Id{}):      3,
+		storePlaceName(networkId, placeId):   5,
+		storePlaceName(networkId, NewId()):   7,
+		storePlaceName(otherNetworkId, Id{}): 11,
+	}
+	path := func(name string) string {
+		return filepath.Join(osBackend.directory, storeTreeName, name, "seg", "object")
+	}
+	for name, byteCount := range files {
+		if err := os.MkdirAll(filepath.Dir(path(name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path(name), make([]byte, byteCount), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if first, second, all := osBackend.networkStoreByteCountAt(networkId, Id{}), osBackend.networkStoreByteCountAt(networkId, placeId),
+		osBackend.networkStoresByteCount(networkId); first != 3 || second != 5 || all != 15 {
+		t.Fatalf("the sizes %d, %d and %d", first, second, all)
+	}
+	for range 2 {
+		if err := instance.removeStoreAt(networkId, placeId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireError(t, instance.removeStoreAt(Id{}, placeId), ErrSidecarStoreName)
+	for name := range files {
+		_, err := os.Stat(path(name))
+		if gone := os.IsNotExist(err); gone != (name == storePlaceName(networkId, placeId)) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := osBackend.eraseNetworkStores(networkId); err != nil {
+		t.Fatal(err)
+	}
+	if left := osBackend.networkStoresByteCount(networkId); left != 0 || osBackend.networkStoresByteCount(otherNetworkId) != 11 {
+		t.Fatalf("%d bytes left after the erase, or another network's went", left)
+	}
+
+	document := instance.currentDocument().clone()
+	document.NetworkRecords[0].StorePlaceId = placeId
+	encoded, err := document.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := decodeStateDocument(encoded)
+	if err != nil || read.NetworkRecords[0] != document.NetworkRecords[0] {
+		t.Fatalf("the record read back: %+v, %v", read, err)
+	}
+}
+
+// The new device goes on in the old storage only where its log can take it: one that never began, that knows it already, or
+// that another device of a person uses. Where only devices whose keys are kept here stand in it, nobody could let it in.
+func TestAStoreTakesANewDeviceOnlyWhereSomebodyCanLetItIn(t *testing.T) {
+	net := newTestConfigNet(t)
+	newDevice := net.device("replacement", net.ownerMemberId)
+	keptIds := []Id{testConfigId("an older one"), net.owner.sidecarId}
+	if !storeTakesDevice(nil, newDevice.sidecarId, keptIds) {
+		t.Error("a store that never began")
+	}
+	if storeTakesDevice(net.log.State(), newDevice.sidecarId, keptIds) {
+		t.Error("a log that names only the old device")
+	}
+	if !storeTakesDevice(net.log.State(), newDevice.sidecarId, nil) {
+		t.Error("a log whose device isn't kept here, so it is elsewhere and can let this one in")
+	}
+	net.admitDevice(net.owner, newDevice, 0)
+	if !storeTakesDevice(net.log.State(), newDevice.sidecarId, keptIds) {
+		t.Error("a log that knows the new device")
+	}
+	if !storeTakesDevice(net.log.State(), testConfigId("another replacement"), keptIds) {
+		t.Error("a log that another device of the person uses")
+	}
+}
+
+// A storage component of a device that started over in testNetworkId, on a disk of its own.
+type testStorePlaceWorld struct {
+	instance  *SidecarInstance
+	component *storageComponent
+	directory string
+	record    SidecarNetworkRecord
+}
+
+func newTestStorePlaceWorld(t *testing.T) *testStorePlaceWorld {
+	t.Helper()
+	instance, _, _ := enrolledInstance(t)
+	record := instance.Networks()[0]
+	func() {
+		instance.operationLock.Lock()
+		defer instance.operationLock.Unlock()
+		if err := instance.editDocumentWithLock(func(document *sidecarStateDocument) error {
+			document.RetainedNetworks = append(document.RetainedNetworks,
+				sidecarRetainedNetwork{NetworkId: record.NetworkId, OldSidecarId: NewId(), ReplacementCommitted: true})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	sidecar := newTestStorageSidecar(t, instance, record.SidecarId)
+	if err := sidecar.updateStorageStateRecord(func(state *StorageStateRecord) {
+		state.LastMode, state.LastHolderId = string(StorageModeIsland), &record.SidecarId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	directory := t.TempDir()
+	disk, err := NewStorageOsFs(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.fs = disk
+	return &testStorePlaceWorld{instance: instance, component: component, directory: directory, record: record}
+}
+
+func (self *testStorePlaceWorld) open() *StorageService {
+	self.component.Opened(&SidecarStoreEnv{NetworkId: self.record.NetworkId, Log: NewNoopLogger()})
+	return self.component.Service()
+}
+
+// The place in sidecar.json, and the open store's directory, which have to agree.
+func (self *testStorePlaceWorld) requirePlace(t *testing.T, service *StorageService, placeId Id) {
+	t.Helper()
+	if service == nil {
+		t.Fatalf("no store opened: %v", self.component.openErr)
+	}
+	if place := self.instance.Networks()[0].StorePlaceId; place != placeId || service.Directory() != storePlaceName(self.record.NetworkId, placeId) {
+		t.Fatalf("the place is %s and the store open is %s, want %s", place, service.Directory(), placeId)
+	}
+}
+
+// The old device's storage doesn't read, so the new device starts its own beside it, stays there at the next opening and in
+// its next generation, and never touches the old one. A sign-out then can't say what the old one holds, and takes neither
+// for a move; a store of nobody here is one.
+func TestANewDeviceStartsAStorageBesideAnOldOneItCantJoin(t *testing.T) {
+	world := newTestStorePlaceWorld(t)
+	file := filepath.Join(world.directory, storePlaceName(world.record.NetworkId, Id{}), "seg", "object")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("the old device's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		world.requirePlace(t, world.open(), world.record.SidecarId)
+		world.component.Locked()
+	}
+	next := world.record
+	next.Generation, next.StorePlaceId = 2, Id{}
+	if err := world.instance.commitNetworkRecord(next, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.requirePlace(t, world.open(), world.record.SidecarId)
+	if held, err := world.component.logoutStorage(t.Context(), world.record.NetworkId); err != nil || held.State != SidecarLogoutStorageUnknown || held.Moving {
+		t.Fatalf("a sign-out reads %+v, %v", held, err)
+	}
+	if err := os.Mkdir(filepath.Join(world.directory, storePlaceName(world.record.NetworkId, NewId())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if content, err := os.ReadFile(file); err != nil || !bytes.Equal(content, []byte("the old device's")) {
+		t.Fatalf("the old storage holds %q, %v", content, err)
+	}
+	if err := os.RemoveAll(filepath.Dir(filepath.Dir(file))); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := world.component.logoutStorage(t.Context(), world.record.NetworkId); err != nil || held.State != SidecarLogoutStorageUnknown || !held.Moving {
+		t.Fatalf("with a store of no device here a sign-out reads %+v, %v", held, err)
+	}
+}
+
+// Nothing to join and nothing to leave alone: with no old storage, or one that never began, the first place is this
+// device's. While something else has the old one open nothing is chosen, and the next opening asks again.
+func TestANewDeviceTakesTheFirstPlaceOfAStorageThatNeverBegan(t *testing.T) {
+	world := newTestStorePlaceWorld(t)
+	world.requirePlace(t, world.open(), Id{})
+	world.component.Locked()
+
+	held, err := OpenStorageBackend(world.component.fs, storePlaceName(world.record.NetworkId, Id{}), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service := world.open(); service != nil {
+		t.Fatal("a store that something else has open was opened")
+	}
+	requireError(t, world.component.openErr, ErrStorageHeld)
+	if place := world.instance.Networks()[0].StorePlaceId; place != (Id{}) {
+		t.Fatalf("a place was chosen without reading the old storage: %s", place)
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	world.component.Locked()
+	world.requirePlace(t, world.open(), Id{})
+}
+
+// The places of a network's devices here: the one in place first, then the old ones', newest first, each once.
+func TestTheStorePlacesOfANetworksDevices(t *testing.T) {
+	networkId, first, second := NewId(), NewId(), NewId()
+	retained := func(networkId Id, sidecarId Id, placeId Id) sidecarRetainedNetwork {
+		return sidecarRetainedNetwork{NetworkId: networkId, OldSidecarId: sidecarId, Record: SidecarNetworkRecord{NetworkId: networkId, SidecarId: sidecarId, StorePlaceId: placeId}}
+	}
+	document := &sidecarStateDocument{
+		NetworkRecords:   []SidecarNetworkRecord{{NetworkId: networkId, StorePlaceId: second}},
+		RetainedNetworks: []sidecarRetainedNetwork{retained(networkId, NewId(), Id{}), retained(networkId, first, first), retained(networkId, NewId(), first), retained(NewId(), NewId(), NewId())},
+	}
+	if placeIds := document.storePlaceIds(networkId); !slices.Equal(placeIds, []Id{second, first, {}}) {
+		t.Fatalf("the places are %v", placeIds)
+	}
+}

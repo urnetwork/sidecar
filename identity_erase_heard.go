@@ -155,7 +155,7 @@ func sidecarJwtNetwork(byJwt string) Id {
 // store that a sign-out left, or what an erase still has to take.
 func (self *SidecarInstance) keepsNetwork(networkId Id) (bool, error) {
 	if document := self.currentDocument(); document != nil &&
-		(document.erasesNetwork(networkId) || 0 <= document.retainedNetworkIndex(networkId)) {
+		(document.erasesNetwork(networkId) || 0 <= document.retainedNetworkIndex(networkId) || 0 <= document.leftStoresIndex(networkId)) {
 		return true, nil
 	}
 	entries, err := self.backend.List(networkDirectoryPath(networkId) + "/")

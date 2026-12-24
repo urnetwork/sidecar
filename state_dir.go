@@ -31,6 +31,15 @@ const (
 	keychainRecordsName = "keychain.ur"
 )
 
+// A place under store/ for one store of networkId's own: <network_id> for the first, <network_id>-<sidecar_id> for one that
+// a later device started beside it (SidecarNetworkRecord.StorePlaceId). An erase of the network takes each by its prefix.
+func storePlaceName(networkId Id, placeId Id) string {
+	if placeId == (Id{}) {
+		return networkId.String()
+	}
+	return networkId.String() + "-" + placeId.String()
+}
+
 // Inside net/<network_id>: the scratch directory, files no restart reads, a blob's chunks and a
 // push's parts in flight among them (state_store.go's scratch stores). They are sealed as any file
 // is, at their own path in it, but written with no fsync of the file or its directory, since an

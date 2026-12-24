@@ -7,7 +7,8 @@
 // rule that refused. The Harness and the gateway turn a code into §7.4's choice or each API's own error; nothing turns
 // one into a call to another model (R-INFER-3).
 //
-// A message is the router's or a path's own words, never text a provider or a server sent.
+// A message is the router's or a path's own words, never text a provider or a server sent. What the provider of a
+// person's own key said has a field of its own, ProviderText.
 
 package sidecar
 
@@ -15,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // A pause affects paid requests only, on every device including the web build.
@@ -36,6 +38,17 @@ const (
 	InferErrorPlanNotAllowed InferErrorCode = "plan_not_allowed"
 	// The company gave the time at which the subscription's limit resets.
 	InferErrorPlanLimit InferErrorCode = "plan_limit"
+	// A call on the person's own provider key (DESIGN-THIRD-PASS §56.7): the key's monthly limit or the provider's own is
+	// reached, which Reason tells apart, with a time where one is known.
+	InferErrorKeyLimit InferErrorCode = "key_limit"
+	// The provider doesn't take the key, or this device has none it may use, which Reason says.
+	InferErrorKeyRefused InferErrorCode = "key_refused"
+	// The provider doesn't serve the place the call left from.
+	InferErrorKeyRegion InferErrorCode = "key_region"
+	// The model is not at the provider, or not open to this key.
+	InferErrorModelUnavailable InferErrorCode = "model_unavailable"
+	// The provider refused this very request, and another try would be refused too.
+	InferErrorRequestRefused InferErrorCode = "request_refused"
 	// The balance, a budget or open holds stand in the way: Reason says which (§6.6).
 	InferErrorInsufficientQuota InferErrorCode = "insufficient_quota"
 	// The request is too large for the model, or for the direct path's window.
@@ -78,7 +91,9 @@ const (
 type InferError struct {
 	// Only the checked device's plan path can supply a standing wait.
 	planWait bool
-	Code     InferErrorCode `json:"code"`
+	// The call cost nothing: its path sent nothing, or was refused unpaid. Only a provider key's path says so.
+	unspent bool
+	Code    InferErrorCode `json:"code"`
 	// Why, in the router's or the path's own words.
 	Message string `json:"message"`
 	// The canonical name the call ran under, or the name asked where none resolved.
@@ -93,6 +108,32 @@ type InferError struct {
 	// disclosure_required: the disclosure and its current version.
 	DisclosureId      string `json:"disclosure_id,omitempty"`
 	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
+	// What the provider of a person's own key said. Never part of Message or Error, which a model may read.
+	ProviderText ProviderWords `json:"provider_text,omitempty"`
+}
+
+// What a provider said about a call on a person's own key: untrusted text, already without anything of the key
+// (providerKeyErrorText), that may still quote what the person sent. It goes to their own session and screen and nowhere
+// else, by Shown or as JSON. Formatted, as in a log line, an error's text or a panic's value, it is only that a provider
+// said something. It stands in exported fields alone, since fmt asks no method of an unexported one's value.
+type ProviderWords string
+
+// That there are words, and none of them.
+func (self ProviderWords) String() string {
+	if self == "" {
+		return ""
+	}
+	return "[a provider's words]"
+}
+
+// String under every verb and flag, those that would show the value as Go code or as bytes too.
+func (self ProviderWords) Format(state fmt.State, verb rune) {
+	_, _ = io.WriteString(state, self.String())
+}
+
+// The words, for the screen or the session of the person who made the call.
+func (self ProviderWords) Shown() string {
+	return string(self)
 }
 
 // The code and why.

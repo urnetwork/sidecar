@@ -1,0 +1,199 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// A scripted router that binds a call to its selection, as a Sidecar's does.
+type testTrialModels struct {
+	*harnessScriptedRouter
+}
+
+// See harnessSelectionRouter.
+func (self *testTrialModels) inferObserved(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
+	return self.Infer(ctx, request)
+}
+
+// What Admit was asked and what each call settled at.
+type testTrialAdmits struct {
+	stateLock sync.Mutex
+	worst     []uint64
+	settled   []*InferUsage
+	// the calls admitted before the refusal, negative for no limit
+	limit int
+}
+
+// See HarnessTrialArgs.
+func (self *testTrialAdmits) admit(ctx context.Context, worstNanoUsd uint64) (func(usage *InferUsage), error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.worst) == self.limit {
+		return nil, errors.New("no more")
+	}
+	self.worst = append(self.worst, worstNanoUsd)
+	return func(usage *InferUsage) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.settled = append(self.settled, usage)
+	}, nil
+}
+
+// Runs one trial on scripted calls, and checks that nothing of it is left on the disk.
+func runTestTrial(t *testing.T, models *testTrialModels, admits *testTrialAdmits, change func(args *HarnessTrialArgs)) *HarnessTrialResult {
+	t.Helper()
+	parent := t.TempDir()
+	args := &HarnessTrialArgs{Model: harnessTestModel, Prompt: "Rename port to listen.", Files: map[string][]byte{"conf/a.txt": []byte("port 1\n"), "note.md": []byte("keep\n")},
+		Parent: parent, ByteCount: 1 << 20, MaxTurnCount: 40, Timeout: time.Minute, Admit: admits.admit}
+	if change != nil {
+		change(args)
+	}
+	result, err := runHarnessTrial(t.Context(), models, DefaultHarnessSettings(), nil, NewNoopLogger(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(parent); err != nil || len(left) != 0 {
+		t.Fatalf("the trial left %v, %v", left, err)
+	}
+	if len(admits.worst) != len(admits.settled) {
+		t.Fatalf("%d calls admitted and %d settled", len(admits.worst), len(admits.settled))
+	}
+	return result
+}
+
+// TUNE-4. A trial has six tools and one folder. A path out of it, an absolute path and every other tool of the product
+// fail inside the loop, and the run ends with the folder's files.
+func TestHarnessTrialIsAlone(t *testing.T) {
+	models := &testTrialModels{newHarnessScriptedRouter(t)}
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	calls := [][3]string{
+		{"1", "write", `{"path":"conf/a.txt","content":"listen 1\n"}`},
+		{"2", "write", `{"path":"../escape.txt","content":"x"}`},
+		{"3", "write", `{"path":"` + filepath.ToSlash(outside) + `","content":"x"}`},
+		{"4", "read", `{"path":"../../../../../../etc/hostname"}`},
+	}
+	for i, name := range slices.Sorted(maps.Keys(harnessToolSpecs)) {
+		if !slices.Contains(harnessTrialToolNames, name) {
+			calls = append(calls, [3]string{"other-" + string(rune('a'+i%26)) + name, name, `{}`})
+		}
+	}
+	models.script(harnessToolsCall(calls...), harnessTextCall("Done."))
+	admits := &testTrialAdmits{limit: -1}
+	result := runTestTrial(t, models, admits, nil)
+	if result.End != HarnessTrialDone || result.Failure != nil || result.Turns != 2 || result.Usage.Calls != 2 || result.Elapsed <= 0 {
+		t.Fatalf("%+v", result)
+	}
+	if len(result.Files) != 2 || string(result.Files["conf/a.txt"]) != "listen 1\n" || string(result.Files["note.md"]) != "keep\n" {
+		t.Fatalf("files %q", result.Files)
+	}
+	if _, err := os.Stat(outside); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a file outside the folder: %v", err)
+	}
+	made := models.made()
+	names := []string{}
+	for _, tool := range made[0].Tools {
+		names = append(names, tool.Name)
+	}
+	slices.Sort(names)
+	if want := slices.Sorted(slices.Values(harnessTrialToolNames)); !slices.Equal(names, want) {
+		t.Fatalf("the model was offered %v", names)
+	}
+	last := made[1].Messages[len(made[1].Messages)-1]
+	if len(made) != 2 || !made[0].trial || !made[1].trial || last == nil {
+		t.Fatalf("%d requests, the last after %+v", len(made), last)
+	}
+}
+
+// TUNE-5. Only the model on trial can be named, and a plan's limit ends the trial at once with its time, without a retry
+// and without another model.
+func TestHarnessTrialAsksNoOtherModel(t *testing.T) {
+	models := &testTrialModels{newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh),
+		testInferRemoteEntry("chutes", "kimi-3", ComputeLabelA1, InferEffortHigh))}
+	models.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorPlanLimit, Message: "limit", RetryAtMs: 1234}}, harnessTextCall("Never."))
+	result := runTestTrial(t, models, &testTrialAdmits{limit: -1}, nil)
+	if result.End != HarnessTrialModel || result.Failure == nil || result.Failure.Code != InferErrorPlanLimit || result.Failure.RetryAtMs != 1234 {
+		t.Fatalf("%+v", result)
+	}
+	if made := models.made(); len(made) != 1 {
+		t.Fatalf("%d calls after a plan's limit", len(made))
+	}
+	args := &HarnessTrialArgs{Model: harnessTestModel, Admit: (&testTrialAdmits{limit: -1}).admit}
+	router, err := newHarnessTrialRouter(t.Context(), func() {}, models, clockOrReal(nil), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := router.Catalog(t.Context())
+	if err != nil || len(catalog.Entries()) != 1 {
+		t.Fatalf("the trial sees %d models, %v", len(catalog.Entries()), err)
+	}
+	other := &InferRequest{Model: "chutes-kimi-3-high"}
+	if err := router.Check(t.Context(), other); InferErrorCodeOf(err) != InferErrorModelRefused {
+		t.Fatalf("another model checks as %v", err)
+	}
+	if _, err := router.inferObserved(t.Context(), other, &InferCatalogResolution{}, nil); InferErrorCodeOf(err) != InferErrorModelRefused {
+		t.Fatalf("another model is called: %v", err)
+	}
+	if _, err := newHarnessTrialRouter(t.Context(), func() {}, models, clockOrReal(nil), &HarnessTrialArgs{Model: "engy-glm-5.2"}); err == nil {
+		t.Fatal("a model without its effort was taken")
+	}
+}
+
+// TUNE-6. The gate is asked before each call with a cost no call can pass, and a refusal sends nothing more.
+func TestHarnessTrialStopsAtTheLimit(t *testing.T) {
+	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	models := &testTrialModels{newHarnessScriptedRouter(t, entry)}
+	models.script(harnessToolsCall([3]string{"1", "ls", `{}`}), harnessTextCall("Never."))
+	admits := &testTrialAdmits{limit: 1}
+	result := runTestTrial(t, models, admits, nil)
+	if result.End != HarnessTrialLimit || result.Usage.Calls != 1 || len(models.made()) != 1 {
+		t.Fatalf("%+v after %d calls", result, len(models.made()))
+	}
+	whole, _ := computeBudgetWorstCase(entry)
+	if admits.worst[0] == 0 || whole < admits.worst[0] {
+		t.Fatalf("the call was admitted at %d of at most %d", admits.worst[0], whole)
+	}
+	request := &InferRequest{Model: harnessTestModel, Messages: []*InferMessage{{Role: "user", Parts: []*InferPart{{Kind: InferPartText, Text: strings.Repeat("word ", 1000)}}}}}
+	bound, ok := harnessTrialWorstCase(entry, request)
+	written := uint64(entry.Remote.InputNanoUsdPerMillion)*2*5000/1_000_000 + uint64(entry.Remote.OutputNanoUsdPerMillion)*uint64(entry.MaxOutput)/1_000_000
+	if !ok || bound < written {
+		t.Fatalf("5,000 bytes written to the cache cost up to %d, and the bound is %d", written, bound)
+	}
+}
+
+// The turns and the time end a trial as a failed task, with what it used.
+func TestHarnessTrialEnds(t *testing.T) {
+	models := &testTrialModels{newHarnessScriptedRouter(t)}
+	models.script(harnessToolsCall([3]string{"1", "ls", `{}`}), harnessToolsCall([3]string{"2", "read", `{"path":"note.md"}`}), harnessTextCall("Never."))
+	result := runTestTrial(t, models, &testTrialAdmits{limit: -1}, func(args *HarnessTrialArgs) { args.MaxTurnCount = 2 })
+	if result.End != HarnessTrialTurns || result.Turns != 2 {
+		t.Fatalf("%+v", result)
+	}
+	held := &testTrialModels{newHarnessScriptedRouter(t)}
+	release := make(chan struct{})
+	defer close(release)
+	held.script(&harnessScriptedCall{events: harnessTextCall("Late.").events, release: release})
+	result = runTestTrial(t, held, &testTrialAdmits{limit: -1}, func(args *HarnessTrialArgs) { args.Timeout = 50 * time.Millisecond })
+	if result.End != HarnessTrialTime || result.Failure != nil {
+		t.Fatalf("%+v", result)
+	}
+}
+
+// The settings on trial lie over the release's as a person's row does, and aren't shown as the person's.
+func TestHarnessTrialSettings(t *testing.T) {
+	world := newHarnessStrengthTestWorld(t)
+	world.harness.trialSettings = &HarnessTunedSettings{ParseGates: HarnessSwitchOn, BatchReminders: HarnessSwitchOff}
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	if agent.controls.ParseGates != HarnessSwitchOn || agent.controls.BatchReminders != HarnessSwitchOff || agent.personal != nil {
+		t.Fatalf("%+v", agent.controls)
+	}
+}

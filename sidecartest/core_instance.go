@@ -25,6 +25,21 @@ type TestInstanceArgs struct {
 	// Runs on each Sidecar a start makes, the further one an enrollment takes and one per recorded network at a
 	// restart, before it enrolls or comes Online. An error ends that start. Nil for none.
 	Start func(running *sidecar.Sidecar) error
+	// The disk its state is on; nil for one in memory.
+	Backend sidecar.SidecarStoreBackend
+	// The policy each Sidecar's host names, as an app's does (sidecar.SidecarForegroundHost). ForegroundOnly false is a
+	// daemon's host, which names none.
+	Foreground sidecar.SidecarForegroundSettings
+}
+
+// A test host with an app role's policy.
+type testSidecarForegroundHost struct {
+	*testSidecarHost
+	foreground sidecar.SidecarForegroundSettings
+}
+
+func (self *testSidecarForegroundHost) SidecarForegroundSettings() sidecar.SidecarForegroundSettings {
+	return self.foreground
 }
 
 // One instance hosting a Sidecar per network (the file's comment).
@@ -50,8 +65,8 @@ type TestInstance struct {
 	closed     bool
 }
 
-// An instance on its own memory backend and key store, unlocked by the key store, hosting no network yet. args may be
-// nil.
+// An instance on its own backend, in memory unless args names one, and its own key store, unlocked by it, hosting no
+// network yet. args may be nil.
 func (self *Net) StartInstance(name string, args *TestInstanceArgs) (*TestInstance, error) {
 	api, err := self.Api()
 	if err != nil {
@@ -67,6 +82,9 @@ func (self *Net) StartInstance(name string, args *TestInstanceArgs) (*TestInstan
 		args:     args,
 		backend:  sidecar.NewSidecarMemoryBackend(),
 		keyStore: sidecar.NewSidecarMemoryKeyStore(),
+	}
+	if args.Backend != nil {
+		testInstance.backend = args.Backend
 	}
 	if err := testInstance.start(); err != nil {
 		return nil, err
@@ -135,7 +153,10 @@ func (self *TestInstance) start() error {
 // A Sidecar on the instance's store of networkId, nil for one that enrolls next, with Start run on it.
 func (self *TestInstance) startSidecar(ctx context.Context, instance *sidecar.SidecarInstance, networkId *sidecar.Id) (*sidecar.Sidecar, error) {
 	settings, _ := self.newSettings()
-	host := &testSidecarHost{store: instance.Store(networkId), keyStore: self.keyStore}
+	var host sidecar.SidecarHost = &testSidecarHost{store: instance.Store(networkId), keyStore: self.keyStore}
+	if self.args.Foreground.ForegroundOnly {
+		host = &testSidecarForegroundHost{testSidecarHost: host.(*testSidecarHost), foreground: self.args.Foreground}
+	}
 	running, err := sidecar.NewSidecar(ctx, host, nil, settings)
 	if err != nil {
 		return nil, err

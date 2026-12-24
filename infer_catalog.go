@@ -49,9 +49,17 @@ const (
 	InferCatalogKindDirect InferCatalogKind = "direct"
 	// A person's own connected subscription. No broker or price applies.
 	InferCatalogKindPlan InferCatalogKind = "plan"
+	// A person's own provider API key (DESIGN-THIRD-PASS §56). No broker applies, and the provider charges the person.
+	InferCatalogKindKey InferCatalogKind = "key"
 	// A search endpoint, not a model (§21).
 	InferCatalogKindSearch InferCatalogKind = "search"
 )
+
+// Whether the person's own account at the provider answers, a plan's or a key's: URnetwork holds and charges nothing
+// for it, only the person's own yes covers it, and nothing chooses it for them.
+func (self InferCatalogKind) personal() bool {
+	return self == InferCatalogKindPlan || self == InferCatalogKindKey
+}
 
 // A signed model's optional bench results (§31.8). The zero value always
 // takes the strength's defaults. A comparable value binds every option to the
@@ -348,6 +356,9 @@ type InferCatalogEntry struct {
 	plan       *planSelection
 	PlanName   string `json:"plan_name,omitempty"`
 	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
+	// Only the owner's own store can attach a key to an entry (provider_key_models.go), and what its row says of it.
+	key *providerKeySelection
+	Key *InferKeyModel `json:"key,omitempty"`
 	// The provider's slug: local for this device's models, a remote provider's, or a search endpoint's engine.
 	Provider string `json:"provider"`
 	// The model part of its names; empty for a search endpoint.
@@ -415,6 +426,7 @@ func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 	if self.Remote != nil {
 		clone.Remote = self.Remote.clone()
 	}
+	clone.Key = self.Key.clone()
 	if self.Search != nil {
 		searchClone := *self.Search
 		clone.Search = &searchClone
@@ -506,6 +518,9 @@ func (self *InferCatalogEntry) DisclosureId() string {
 	if self.Kind == InferCatalogKindPlan {
 		return PlanDisclosureId(self.Provider)
 	}
+	if self.Kind == InferCatalogKindKey && self.Key != nil {
+		return providerKeyDisclosurePrefix + self.Key.Provider
+	}
 	if self.Kind == InferCatalogKindSearch {
 		return searchDisclosurePrefix + self.Provider
 	}
@@ -542,6 +557,10 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 		return fmt.Sprintf("an entry whose name passes %d bytes", settings.NameMaxByteCount)
 	}
 	name := self.Provider + "-" + self.Model
+	if (self.Kind == InferCatalogKindKey) != ProviderKeySlug(self.Provider) || (self.Kind == InferCatalogKindKey) != (self.key != nil && self.Key != nil) {
+		// a name that ends its provider in key says that the person's own key pays, and no other entry may say it
+		return "the entry " + name + " mixing a person's own key with another kind"
+	}
 	switch self.Kind {
 	case InferCatalogKindLocal:
 		if self.Provider != computeLocalProvider || self.Label != ComputeLabelLocal || self.Local == nil ||
@@ -551,6 +570,10 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	case InferCatalogKindPlan:
 		if !planLoginIdKnown(self.Provider) || self.plan == nil || self.Label != ComputeLabelNone || self.Local != nil || self.Remote != nil || self.Search != nil || inferDropTeeMarks(self.Model) != self.Model {
 			return "an invalid personal plan model"
+		}
+	case InferCatalogKindKey:
+		if self.Label != ComputeLabelNone || self.plan != nil || self.Local != nil || self.Remote != nil || self.Search != nil || inferDropTeeMarks(self.Model) != self.Model {
+			return "an invalid model of a person's own key"
 		}
 	case InferCatalogKindTee, InferCatalogKindDirect:
 		labelFits := (self.Kind == InferCatalogKindTee && self.Label.Tee()) ||
@@ -642,6 +665,9 @@ func inferRefuseLocalEntries(entries []*InferCatalogEntry) error {
 	for _, entry := range entries {
 		if entry != nil && (entry.Kind == InferCatalogKindPlan || planLoginIdKnown(entry.Provider) || entry.Provider == PlanIdGoogle || entry.plan != nil || entry.PlanName != "" || entry.ModelsAtMs != 0) {
 			return fmt.Errorf("%w: a plan model outside the person's login", ErrInferCatalogInvalid)
+		}
+		if entry != nil && (entry.Kind == InferCatalogKindKey || ProviderKeySlug(entry.Provider) || entry.key != nil || entry.Key != nil) {
+			return fmt.Errorf("%w: a model of a person's own key outside their own store", ErrInferCatalogInvalid)
 		}
 		if entry != nil && (entry.Kind == InferCatalogKindLocal || entry.Label == ComputeLabelLocal ||
 			entry.Provider == computeLocalProvider) {
@@ -963,7 +989,7 @@ type InferCatalogFilter struct {
 
 // Whether the entry is a remote model.
 func (self *InferCatalogEntry) remote() bool {
-	return self.Kind == InferCatalogKindTee || self.Kind == InferCatalogKindDirect || self.Kind == InferCatalogKindPlan
+	return self.Kind == InferCatalogKindTee || self.Kind == InferCatalogKindDirect || self.Kind.personal()
 }
 
 // The entries filter shows, the catalog's device and local view with them. Where the catalog held a remote entry and

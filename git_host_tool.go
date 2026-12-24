@@ -165,7 +165,8 @@ func (self *gitHostCall) permit(ctx context.Context, open *gitHostOpenArgs) erro
 		if _, err := self.Authorize(ctx, &HarnessAuthorizeRequest{
 			Kind: SidecarActionGitRepositoryUse, Action: action, PolicyRisk: SidecarRiskHigh, AgentAskedRisk: SidecarRiskHigh, Uses: 1,
 			Effect: &gitRepositoryUseEffect{source: self.source, run: self.HarnessRun, address: ask.Address, use: use},
-		}); errors.Is(err, ErrHarnessApprovalRefused) {
+		}); errors.Is(err, ErrHarnessApprovalRefused) || errors.Is(err, ErrApprovalDenied) || errors.Is(err, ErrApprovalCancelled) {
+			// the gate says it by itself where the answer came before this call asked
 			refused = err
 		} else if err != nil {
 			return err
