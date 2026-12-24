@@ -44,6 +44,9 @@ func (self *ApprovalRender) Page() *ApprovalPage {
 	warnings := self.asked()
 	if self.Compute != nil {
 		warnings = slices.Concat(self.Compute.Exposures, self.Compute.Flags, warnings)
+		if self.Compute.Auto != nil {
+			warnings = append(warnings, self.Compute.Auto.Notes...)
+		}
 	}
 	return &ApprovalPage{
 		Subject:  self.subject(),
@@ -79,6 +82,10 @@ var approvalSubjectLines = map[SidecarActionKind][]string{
 	SidecarActionEnclaveDelete:          {"enclave.name"},
 	SidecarActionGitRepositoryUse:       {"repository.name"},
 	SidecarActionGitPush:                {"push.repository"},
+	SidecarActionProgramShare:           {"share.name"},
+	SidecarActionProgramSchedule:        {"schedule.name"},
+	SidecarActionThreadsFinish:          {"items[0].repository"},
+	SidecarActionListen:                 {"socket_name"},
 }
 
 // What the request is about. Only text stands for it, never an id: a request about nothing a person knows by name has

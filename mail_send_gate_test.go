@@ -456,7 +456,7 @@ func TestMailSubmitSendActionIsTheDrafts(t *testing.T) {
 func TestMailSubmitSendPreviewCutsAtARune(t *testing.T) {
 	args := &MailSendArgs{Subject: "Grüße", Text: strings.Repeat("日本", 1000)}
 	for _, maxByteCount := range []int{1, 2, 3, 4, 17, 18, 19, 20, 64, 2 * 1024} {
-		preview := mailSendPreview(args, maxByteCount)
+		preview := mailSendPreviewOf(args).preview(maxByteCount)
 		if maxByteCount < len(preview) || !utf8.ValidString(preview) {
 			t.Errorf("a preview within %d bytes is %d bytes, valid %t", maxByteCount, len(preview), utf8.ValidString(preview))
 		}
@@ -464,7 +464,7 @@ func TestMailSubmitSendPreviewCutsAtARune(t *testing.T) {
 			t.Errorf("a preview cut at %d bytes has no mark: %q", maxByteCount, preview)
 		}
 	}
-	if whole := mailSendPreview(&MailSendArgs{Subject: "s", Text: "t"}, 64); whole != "Subject: s\n\nt" {
+	if whole := mailSendPreviewOf(&MailSendArgs{Subject: "s", Text: "t"}).preview(64); whole != "Subject: s\n\nt" {
 		t.Errorf("a short preview reads %q", whole)
 	}
 
