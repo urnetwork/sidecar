@@ -53,7 +53,7 @@ func TestEvsQueueOfALeftDeviceBringsABranchAnImportWasCutOffOf(t *testing.T) {
 				t.Fatal(err)
 			}
 			take := func() (bool, error) {
-				return queue.takeLeft(ctx, [32]byte{3}, func(context.Context, *evsQueueLeftRepo) error { return nil })
+				return queue.takeLeft(ctx, [32]byte{3}, evsQueueTestNoneGone, func(context.Context, *evsQueueLeftRepo) error { return nil })
 			}
 
 			taken, err := take()
