@@ -263,6 +263,9 @@ type testHeadCheckSide struct {
 	stateLock  sync.Mutex
 	alarms     []SidecarEvent
 	candidates []HeadCheckCandidate
+	// how often what the candidates are read from was told to have changed, and how many starts waited for that
+	candidateChanges *MonitorValue[int]
+	awaitCount       *MonitorValue[int]
 	// each alarm as raised, for a test that waits on one
 	alarmEvents chan SidecarEvent
 }
@@ -295,6 +298,33 @@ func (self *testHeadCheckSide) awaitRounds(count uint64) {
 		case <-notify:
 		case <-time.After(testSubprotocolAwaitTimeout):
 			panic(fmt.Sprintf("%d rounds of %d", roundCount, count))
+		}
+	}
+}
+
+// The side's state names candidates from here on, and says that it changed.
+func (self *testHeadCheckSide) knows(candidates ...HeadCheckCandidate) {
+	self.stateLock.Lock()
+	self.candidates = candidates
+	self.stateLock.Unlock()
+	self.candidateChanges.Update(func(count int) int { return count + 1 })
+}
+
+// See HeadCheckEnv.AwaitCandidates.
+func (self *testHeadCheckSide) awaitCandidates(ctx context.Context, ready func() bool) bool {
+	for waits := false; ; {
+		_, changed := self.candidateChanges.Get()
+		if ready() {
+			return true
+		}
+		if !waits {
+			waits = true
+			self.awaitCount.Update(func(count int) int { return count + 1 })
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return false
 		}
 	}
 }
@@ -341,6 +371,10 @@ type testHeadCheckWorld struct {
 	api  *testHeadCheckApi
 	// who the network admits, so each side's peer state and api's identity lookup read them
 	sides []*testHeadCheckSide
+	// Whether a side added from here on hears its state change, as a shipped device does, and whom that state names
+	// as the side starts.
+	hearsState bool
+	known      []HeadCheckCandidate
 }
 
 func newTestHeadCheckWorldOf(t *testing.T, tip uint64) *testHeadCheckWorld {
@@ -356,7 +390,12 @@ func (self *testHeadCheckWorld) add(chain testHeadChain, version uint64, adjust 
 	self.pair.authority.admit(identity.sidecarId, identity.identitySeed, nil)
 	rpcSide := self.pair.add(identity, adjust)
 	source := newTestHeadCheckSourceDevice(identity.sidecarId, self.pair.networkId, self.api, chain, version)
-	side := &testHeadCheckSide{testRpcSide: rpcSide, source: source, alarmEvents: make(chan SidecarEvent, 64)}
+	side := &testHeadCheckSide{testRpcSide: rpcSide, source: source, alarmEvents: make(chan SidecarEvent, 64),
+		candidates: slices.Clone(self.known), candidateChanges: NewMonitorValue(0), awaitCount: NewMonitorValue(0)}
+	for _, other := range self.sides {
+		other.source.setPeer(side.sidecarId, HeadCheckPeer{Admitted: true})
+		source.setPeer(other.sidecarId, HeadCheckPeer{Admitted: true})
+	}
 	var transportRequestRound func()
 	stop, err := NewHeadStopState(t.Context(), &HeadStopStateEnv{
 		SidecarId: identity.sidecarId,
@@ -392,7 +431,7 @@ func (self *testHeadCheckWorld) add(chain testHeadChain, version uint64, adjust 
 	}
 	t.Cleanup(stop.Close)
 	side.stop = stop
-	detach, err := rpcSide.subprotocol.AttachHeadCheck(&HeadCheckEnv{
+	env := &HeadCheckEnv{
 		Stop: stop,
 		Candidates: func() []HeadCheckCandidate {
 			side.stateLock.Lock()
@@ -407,17 +446,17 @@ func (self *testHeadCheckWorld) add(chain testHeadChain, version uint64, adjust 
 			}
 			return nil, errors.New("no such sidecar")
 		},
-	})
+	}
+	if self.hearsState {
+		env.AwaitCandidates = side.awaitCandidates
+	}
+	detach, err := rpcSide.subprotocol.AttachHeadCheck(env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(detach)
 	side.detach = detach
 	transportRequestRound = rpcSide.subprotocol.headCheck.Load().requestRound
-	for _, other := range self.sides {
-		other.source.setPeer(side.sidecarId, HeadCheckPeer{Admitted: true})
-		source.setPeer(other.sidecarId, HeadCheckPeer{Admitted: true})
-	}
 	self.sides = append(self.sides, side)
 	return side
 }

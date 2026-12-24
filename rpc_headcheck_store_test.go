@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -815,6 +816,83 @@ func TestHeadCheckJoinsANativeDeviceOnTheHostedStore(t *testing.T) {
 		if err := running.headSealAllowed(NewId()); err != nil {
 			t.Fatalf("after generation %d, offline: %v", generation, err)
 		}
+	}
+}
+
+// A native device's dispatcher starts before its own log has loaded, as an app that opens again does. Its start's round
+// asks for the other device of the network as soon as the follower stands, with no clock moved, and once.
+func TestHeadCheckNativeStartRoundsOnceItsLogStands(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	settings := validSidecarSettings()
+	settings.Log = NewNoopLogger()
+	running := newSidecarBase(&testSidecarHost{}, settings)
+	running.instance = instance
+	identity := &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}
+	running.setIdentity(nil, identity)
+	running.leg = &sidecarConnectLeg{sidecar: running}
+	net := newTestConfigNet(t)
+	net.admitDevice(net.owner, testConfigDevice{sidecarId: identity.SidecarId, memberId: net.ownerMemberId, key: testConfigDeviceKey("laptop")}, 0)
+	client := &ConfigClient{cancel: func() {}, position: NewMonitorValue[uint64](0)}
+	follower := &SidecarConfigFollower{
+		ctx:    t.Context(),
+		cancel: func() {},
+		args: &SidecarConfigFollowerArgs{
+			HeadCheckClients: func() (*GkmGroupClient, *EvsClient) { return nil, nil },
+		},
+		state:      NewMonitorValue(SidecarConfigFollowerWaiting),
+		client:     client,
+		projection: &sidecarConfigFollowerProjection{source: running.headCheckStoreRef()},
+	}
+	running.configFollower.Store(follower)
+	remove, err := running.attachConfigFollower(follower)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	witness := running.headCheckStops().(*pageWitness)
+	world := newTestHeadCheckWorldOf(t, 10)
+	world.pair.authority.admit(net.owner.sidecarId, newTestRpcIdentity().identitySeed, nil)
+	dispatcher := world.pair.add(nil, nil)
+	// whom the device's rounds asked api for, which it does for each peer with no standing Hello
+	asked := make(chan string, 16)
+	api, err := newSidecarApi(settings, &evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		asked <- request.URL.Path
+		writer.WriteHeader(http.StatusNotFound)
+	})}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.byJwt = "a.b.c"
+	if err := witness.attach(&SidecarEnv{Ctx: t.Context(), Identity: identity, Subprotocol: dispatcher.subprotocol, SidecarApi: api}); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestPage(t, "the witness joined", witness.joinedCount, func(count int) bool { return count == 1 })
+	roundCount := dispatcher.subprotocol.headCheck.Load().roundCount
+	rounds := func(want uint64) {
+		t.Helper()
+		awaitTestPage(t, "a round", roundCount, func(count uint64) bool { return want <= count })
+	}
+	rounds(1)
+	client.configLog.Store(net.log)
+	client.position.Set(net.log.Pin().GetVersion())
+	follower.state.Set(SidecarConfigFollowerCatchingUp)
+	if len(asked) != 0 {
+		t.Fatalf("a device whose log has not loaded asked for %s", <-asked)
+	}
+	follower.state.Set(SidecarConfigFollowerStanding)
+	rounds(2)
+	if len(asked) != 1 {
+		t.Fatalf("the start asked for %d devices, not the network's other one", len(asked))
+	}
+	if path := <-asked; path != "/sidecar/identity/"+net.owner.sidecarId.String() {
+		t.Fatalf("the start asked for %s", path)
+	}
+	// the log moves on: the next round is the interval's
+	client.position.Set(net.log.Pin().GetVersion() + 1)
+	dispatcher.clock.Advance(dispatcher.settings.HeadCheckInterval)
+	rounds(3)
+	if count, _ := roundCount.Get(); count != 3 || len(asked) != 1 {
+		t.Fatalf("%d rounds and %d more asked for after an interval", count, len(asked))
 	}
 }
 
