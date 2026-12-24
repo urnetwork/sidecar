@@ -292,6 +292,8 @@ type storageJoin struct {
 	listenRetry  time.Duration
 	listenReason string
 	transition   *storageJoinTransition
+	// this device going over to an island of its own, nil for none (storage_leave.go)
+	leaving *storageLeaving
 	// when the move the tier asks for was last looked for (offerTierMove), zero for not under this tier
 	tierMoveOfferedAt time.Time
 	rebinding         atomic.Bool
@@ -833,6 +835,12 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 			return interval
 		}
 		return join.nextRetry(settings, interval)
+	}
+	if join.leaving != nil || known && tier == storageTierCommunity && self.networkStoreLeft() {
+		if !self.leaveNetworkStore(ctx) {
+			return join.nextRetry(settings, interval)
+		}
+		join.resetRetry()
 	}
 	switch {
 	case !known:

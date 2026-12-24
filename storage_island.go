@@ -85,7 +85,7 @@ func (self *Sidecar) storageBootstrapIsIsland(handle *StorageStoreHandle) (bool,
 		}
 		return false, nil
 	}
-	if ref.Mode != StorageModeIsland || !self.StorageIslandFirstUse() {
+	if ref.Mode != StorageModeIsland || !self.StorageIslandFirstUse() && !self.beginsOwnIsland(ref) {
 		// the network store's Genesis is its holder's, migrated or adopted, never a first use of this device
 		return false, fmt.Errorf("%w: the store is %s", ErrStorageIslandNotOwn, ref.Mode)
 	}

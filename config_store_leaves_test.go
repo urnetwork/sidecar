@@ -19,7 +19,9 @@ const (
 // joins that store under the key it had.
 func TestStoreIndexerLeavesMemberDevices(t *testing.T) {
 	net := newTestConfigNet(t)
-	laptop, phone := net.admitMemberDevice("laptop"), net.admitMemberDevice("phone")
+	laptop, phone := net.device("laptop", net.ownerMemberId), net.device("phone", net.ownerMemberId)
+	net.admitDevice(net.owner, laptop, 0)
+	net.admitDevice(net.owner, phone, 0)
 	leave := func(device testConfigDevice) *bridge.SidecarRevoke { return net.revocation(device, testReasonUnpaired) }
 	owns := func(device testConfigDevice, want bool) {
 		t.Helper()
@@ -94,10 +96,54 @@ func TestStoreIndexerLeavesMemberDevices(t *testing.T) {
 // A device lost after the store left it never comes back under the key it had.
 func TestStoreIndexerLeftDeviceIsLost(t *testing.T) {
 	net := newTestConfigNet(t)
-	laptop, phone := net.admitMemberDevice("laptop"), net.admitMemberDevice("phone")
+	laptop, phone := net.device("laptop", net.ownerMemberId), net.device("phone", net.ownerMemberId)
+	net.admitDevice(net.owner, laptop, 0)
+	net.admitDevice(net.owner, phone, 0)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(laptop))
 	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, testReasonUnpaired))
 	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, testReasonLost))
 	net.mustRefuse(laptop, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(phone, nil, false, 0, 0), ErrConfigRule)
 	net.everyVerifierAgrees()
+}
+
+// An Admin who admits a left device again gives it no consent of its member's: that ended as the store left it, and what
+// the device signed before stands.
+func TestStoreIndexerLeftDeviceComesBackWithoutConsent(t *testing.T) {
+	net := newTestConfigNet(t)
+	laptop, desk := net.device("laptop", net.ownerMemberId), net.device("desk", testConfigId("desk member"))
+	net.admitDevice(net.owner, laptop, 0)
+	net.admitMember(net.owner, desk.memberId, bridge.MemberRole_MEMBER_ROLE_ADMIN)
+	net.admitDevice(net.owner, desk, 0)
+	phone := net.device("phone", testConfigId("phone member"))
+	net.admitMember(net.owner, phone.memberId, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	net.admitDevice(net.owner, phone, configCapabilityFormer)
+	consented := func(want bool) *AclState {
+		t.Helper()
+		acl, err := net.log.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acl.ConsentedFor(phone.sidecarId, phone.memberId) != want {
+			t.Fatalf("at %d the phone is consented %t", net.n, !want)
+		}
+		return acl
+	}
+	consented(true)
+	signedAt := net.n
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(laptop))
+	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, testReasonUnpaired))
+	if acl := consented(false); !acl.ConsentedForBeforeRemoval(phone.sidecarId, phone.memberId, signedAt) {
+		t.Error("what the phone signed before the store left it does not stand")
+	}
+	net.admitDevice(desk, phone, 0)
+	acl := consented(false)
+	if !acl.consentSignerCounts(phone.sidecarId.Bytes(), phone.memberId, signedAt+1) {
+		t.Error("what the phone signed before it came back does not stand")
+	}
+	if acl.consentSignerCounts(phone.sidecarId.Bytes(), phone.memberId, net.n+1) {
+		t.Error("an Admin's admission gave the phone its member's consent")
+	}
+	net.fold(laptop, net.n, 1)
+	net.everyVerifierAgrees()
+	consented(false)
 }

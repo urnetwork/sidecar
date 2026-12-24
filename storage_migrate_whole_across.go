@@ -27,9 +27,8 @@
 //	          follow as its log is released, as any other device does at its first moved answer; its store stays open
 //	          to give the rest and to say where it went, in use by no one (StoreLeft)
 //
-// Incomplete: an island moved into another device's store (designated) and a store moved into one device's island
-// (store_removed). An island answers no other device's evs/store, so nothing can pull the first; the second retires
-// the designation, which leaves the other devices with no store named to follow to.
+// Incomplete: an island moved into another device's store (designated). An island answers no other device's evs/store,
+// so nothing can pull it.
 
 package sidecar
 
@@ -223,6 +222,14 @@ func (self *Sidecar) proposeStoreTake(ctx context.Context, engine *StorageMigrat
 		storageMigrateDriverStanding(state, identity.SidecarId, identity.IdentityPublicKey, self.clock.Now()) {
 		proposal = storageMoveTakeProposal(identity.SidecarId, inUse, initialized, state)
 	}
+	removal, err := self.standingStoreRemoval(engine, identity, inUse, state)
+	if err != nil {
+		return nil, err
+	}
+	if removal != nil {
+		// the store comes here to become this device's island: that move is the one the log's naming is of
+		proposal = nil
+	}
 	recorded, err := engine.List()
 	if err != nil {
 		return nil, err
@@ -240,7 +247,7 @@ func (self *Sidecar) proposeStoreTake(ctx context.Context, engine *StorageMigrat
 		}
 	}
 	if proposal == nil {
-		return nil, nil
+		return removal, nil
 	}
 	repos, err := self.storageWholeReposOf(state, identity.SidecarId)
 	if err != nil {

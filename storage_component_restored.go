@@ -38,11 +38,23 @@ type storageRestoredStore struct {
 	imported *storageStateRestored
 }
 
-// The Genesis digest that names the directory of the store ref names: the restored store's own and that of one that
-// arrived whole from another device, nil for store/<network_id>/.
+// What names the directory of the store of genesisSha256: the restored store's own Genesis and that of one that arrived
+// whole from another device, what an island begun since drew for its own, nil for store/<network_id>/. An island whose
+// Genesis is still to be made has none to ask by.
 func (self *StorageStateRecord) storeDirectoryGenesis(genesisSha256 []byte) []byte {
-	if self == nil || len(genesisSha256) == 0 {
+	if self == nil {
 		return nil
+	}
+	if len(genesisSha256) == 0 {
+		if begun := self.ownStoreBegun(); begun != nil {
+			return bytes.Clone(begun.Directory)
+		}
+		return nil
+	}
+	for _, own := range self.StoresOwn {
+		if bytes.Equal(own.GenesisSha256, genesisSha256) {
+			return bytes.Clone(own.Directory)
+		}
 	}
 	if self.StoreRestored != nil && bytes.Equal(self.StoreRestored.GenesisSha256, genesisSha256) ||
 		slices.ContainsFunc(self.StoresBeside, func(beside []byte) bool { return bytes.Equal(beside, genesisSha256) }) {

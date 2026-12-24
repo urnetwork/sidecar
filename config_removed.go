@@ -67,7 +67,8 @@ func configRemovedRefusal(route string, status int, body []byte) error {
 // Whether the verified log holds sidecarId revoked, or a refusal carried its removal and it verified (TakeRemoval).
 func (self *ConfigClient) Removed(sidecarId Id) bool {
 	if state := self.State(); state != nil && state.SidecarRow(sidecarId).GetRevokedAt() != 0 {
-		return true
+		// one the network's store left keeps its place in the network
+		return !configLeftMemberDevice(state.SidecarRow(sidecarId))
 	}
 	held := self.removed.Load()
 	return held != nil && *held == sidecarId

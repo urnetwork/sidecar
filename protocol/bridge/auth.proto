@@ -152,7 +152,7 @@ message RingRow {
 }
 
 message ConfirmationRow {
-  uint32 kind = 1;                       // 1 AdmissionConfirm, 2 OwnerConfirm
+  uint32 kind = 1;                       // 1 AdmissionConfirm, 2 OwnerConfirm, 3 an admission by signer, 4 left by the store (11.13.1)
   bytes  signer = 2;                     // the confirm_signer or owner_confirm_signer it set
   uint64 at = 3;                         // its entry
   bool   lifted_park = 4;                // the device was parked when it landed (7.9's lift row)

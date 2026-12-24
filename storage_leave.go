@@ -1,0 +1,233 @@
+//go:build !sidecar_http && !ios_extension
+
+// A device the network's store left (§11.13.1's move row; QD-1682): the device that holds the store took it back into its
+// own island (storage_migrate_keep.go), and its log says this one is unpaired. It goes on with an island of its own.
+//
+//	when     a pass of the storage join finds this device's verified state of the store in use holding its own admission
+//	         left (SidecarRevoke, reason unpaired) while its clients still use that store, on Community and with no move
+//	         of this device's open
+//	what     a new island, never one this device had before: the store it founded may be the very one that went, and what
+//	         an older one held went into the network's. Its directory is drawn first and kept in storage.state
+//	         (StoresOwn), then the clients are rebuilt on it, and its follower makes its Genesis as a first use does,
+//	         with this device its first Owner, the draft and the anchor its own (own_island_draft, the join anchor's
+//	         record), so the enrollment's anchor stays that of the store this device founded
+//	order    the directory, the store in use, the Genesis with its anchor before it: a stop between any two leaves what
+//	         the next start goes on from, by storage.state alone
+//	keeps    the files in its folders, and the changes it holds waiting (evs_queue_leave.go). It pairs with the others
+//	         again as any two islands do, once both sides compared the numbers
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	cryptorand "crypto/rand"
+	"crypto/sha256"
+	"errors"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The going over, until the island's follower stands. The join pass owns it.
+type storageLeaving struct {
+	identity *SidecarIdentity
+	follower *SidecarConfigFollower
+	start    func() error
+	selected bool
+	started  bool
+}
+
+// Whether the store this device's clients use left it, by that store's own log.
+func (self *Sidecar) networkStoreLeft() bool {
+	identity := self.currentIdentity()
+	inUse, initialized, provisional := self.storageJoinTracked()
+	if identity == nil || !initialized || provisional || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil ||
+		*inUse.HolderId == identity.SidecarId || len(inUse.GenesisSha256) != sha256.Size {
+		return false
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil || !storageJoinStateOf(state, inUse) {
+		return false
+	}
+	row := state.SidecarRow(identity.SidecarId)
+	return row != nil && configLeftMemberDevice(row) && configUnpairedAdmission(row, identity.SidecarId)
+}
+
+// Goes over to an island of this device's own, a step further each time; true once its follower stands on it.
+func (self *Sidecar) leaveNetworkStore(ctx context.Context) bool {
+	join := self.storageJoin()
+	identity := self.currentIdentity()
+	if leaving := join.leaving; leaving != nil && (identity == nil || identity.SidecarId != leaving.identity.SidecarId ||
+		identity.NetworkId != leaving.identity.NetworkId) {
+		self.finishLeaving(true)
+		return true
+	}
+	if join.leaving == nil {
+		follower := self.ConfigFollower()
+		if identity == nil || follower == nil {
+			return false
+		}
+		replica := self.registeredMemberReplica()
+		if (replica == nil || replica.follower != follower) && (follower.args == nil || follower.args.PrepareStoreJoin == nil) {
+			self.log.Warningf("[storage]the host cannot rebuild its clients for a store of this device's own")
+			return false
+		}
+		join.leaving = &storageLeaving{identity: identity, follower: follower}
+		join.rebinding.Store(true)
+		join.listIdentities.close()
+		self.pauseStoreJoinSealing()
+		self.log.Infof("[storage]the network's storage went back to the device that holds it: this device goes on with its own")
+	}
+	leaving := join.leaving
+	if leaving.start == nil {
+		start, err := self.prepareStorageJoinFollower(ctx, leaving.follower)
+		if err != nil {
+			self.log.Warningf("[storage]the clients of this device's own store could not be prepared: %v", err)
+			return false
+		}
+		leaving.start = start
+	}
+	if !leaving.selected {
+		if err := self.selectNewIsland(leaving.identity.SidecarId); err != nil {
+			self.log.Warningf("[storage]this device's own store was not taken into use: %v", err)
+			return false
+		}
+		leaving.selected = true
+	}
+	if !leaving.started {
+		if err := leaving.start(); err != nil {
+			self.log.Warningf("[storage]the clients of this device's own store could not start: %v", err)
+			return false
+		}
+		leaving.started = true
+	}
+	follower := self.ConfigFollower()
+	if follower == nil || follower.Client() == nil {
+		return false
+	}
+	inUse, _ := self.storageJoinInUse()
+	state := follower.Client().State()
+	if inUse.Mode != StorageModeIsland || len(inUse.GenesisSha256) != sha256.Size || state == nil || !storageJoinStateOf(state, inUse) {
+		return false
+	}
+	self.finishLeaving(false)
+	return true
+}
+
+// Ends the going over, with its sealing, and wakes what follows the store.
+func (self *Sidecar) finishLeaving(cancelled bool) {
+	join := self.storageJoin()
+	join.leaving = nil
+	self.finishStoreJoinSealing(cancelled)
+	join.rebinding.Store(false)
+	self.memberReplicaChanged()
+	if component := self.storageComponent(); component != nil {
+		component.reconcile()
+	}
+	self.StorageChanged()
+}
+
+// Draws a new island's directory, unless one is begun, and has this device's clients use the store there, which holds
+// nothing yet.
+func (self *Sidecar) selectNewIsland(sidecarId Id) error {
+	directory := make([]byte, sha256.Size)
+	if _, err := cryptorand.Read(directory); err != nil {
+		return err
+	}
+	// before the store in use changes: a join kept would name the network's holder again
+	if err := self.forgetStorageJoin(); err != nil {
+		return err
+	}
+	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+		if record.ownStoreBegun() == nil {
+			record.StoresOwn = append(record.StoresOwn, storageStateOwnStore{Directory: directory})
+		}
+	}); err != nil {
+		return err
+	}
+	if err := func() error {
+		tracker := self.storeTracker()
+		tracker.notifyLock.Lock()
+		defer tracker.notifyLock.Unlock()
+		island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &sidecarId}
+		// an empty Genesis, not none: the one this device followed is no more the store's
+		inUse, _, err := tracker.moveWithNotifyLock(&island, []byte{}, storageSwitchNamed, true)
+		if err != nil {
+			return err
+		}
+		if inUse.Mode != StorageModeIsland {
+			return ErrStorageMoveOpen
+		}
+		return nil
+	}(); err != nil {
+		return err
+	}
+	// the store this device gave to another answers here no more: the network's log is that one's island now
+	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreLeft = false }); err != nil {
+		return err
+	}
+	if component := self.storageComponent(); component != nil {
+		component.reconcile()
+	}
+	return nil
+}
+
+// Whether ref is the island this device begins, whose Genesis is still to be made.
+func (self *Sidecar) beginsOwnIsland(ref StorageStoreRef) bool {
+	identity := self.currentIdentity()
+	if identity == nil || ref.Mode != StorageModeIsland || ref.HolderId == nil || *ref.HolderId != identity.SidecarId || len(ref.GenesisSha256) != 0 {
+		return false
+	}
+	record, err := self.storageStateRecord()
+	return err == nil && record.ownStoreBegun() != nil
+}
+
+// Makes the Genesis of the island this device begins, with its first configuration, or finishes one an earlier start
+// kept the draft of.
+func (follower *SidecarConfigFollower) beginOwnIsland() error {
+	running := follower.sidecar
+	identity := running.currentIdentity()
+	if identity == nil || follower.ctx == nil {
+		return ErrSidecarNoIdentity
+	}
+	ctx, cancel := context.WithTimeout(follower.ctx, follower.settings.AnchorReadTimeout)
+	defer cancel()
+	source, err := running.firstUseStore(identity.NetworkId)
+	if err != nil {
+		return err
+	}
+	if !running.beginsOwnIsland(source.handle.Ref()) {
+		return ErrStorageMoveUnnamed
+	}
+	source.keepAnchor = func(genesisSha256 []byte, head *bridge.AuthPin) error {
+		if head.GetVersion() == 0 || len(head.GetChain()) != sha256.Size {
+			return ErrSidecarAnchorMalformed
+		}
+		store, networkId, err := running.storageStateStore()
+		if err != nil {
+			return err
+		}
+		if networkId != source.identity.NetworkId {
+			return ErrSidecarAnchorMismatch
+		}
+		keySha256 := sha256.Sum256(source.identity.IdentityPublicKey)
+		return writeStorageJoinAnchor(store, &storageJoinAnchorRecord{
+			Version: storageJoinAnchorRecordVersion, HolderId: source.identity.SidecarId, SidecarId: source.identity.SidecarId,
+			IdentitySha256: keySha256[:], GenesisSha256: bytes.Clone(genesisSha256),
+			HeadVersion: head.GetVersion(), HeadChain: bytes.Clone(head.GetChain()),
+		})
+	}
+	logClient, err := source.handle.LogClient()
+	if err != nil {
+		return err
+	}
+	projection, err := logClient.ReadConfigProjection(ctx, 0)
+	if projection == nil {
+		projection = &ConfigProjection{}
+	}
+	err = follower.trustFirstOwnerGenesis(ctx, source, projection.SignedGenesis, err)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return ErrStorageStoreUnreachable
+	}
+	return err
+}
