@@ -92,7 +92,8 @@ var _ daemonCallGuard = (*daemonContentGuard)(nil)
 func (self *Sidecar) HarnessAncestorOrNamed(ctx context.Context, pid int) bool {
 	if self.instance == nil {
 		// a Sidecar with no store keeps no runs: only a caller nobody can tell counts
-		_, err := toldProcessAncestors(ctx, self.settings.Ingest.processTable(), pid, self.settings.Ingest.AncestorDepthCount)
+		ingest := self.ingestSettings()
+		_, err := toldProcessAncestors(ctx, ingest.processTable(), pid, ingest.AncestorDepthCount)
 		return err != nil
 	}
 	under, err := self.readHarnessAncestor(ctx, pid)
@@ -104,6 +105,14 @@ func (self *Sidecar) HarnessAncestorOrNamed(ctx context.Context, pid int) bool {
 
 // How the daemon reads the programs above a caller.
 func (self *Daemon) ingestSettings() *SidecarIngestSettings {
+	if self.settings != nil && self.settings.Ingest != nil {
+		return self.settings.Ingest
+	}
+	return DefaultSidecarSettings().Ingest
+}
+
+// The same of a network's Sidecar.
+func (self *Sidecar) ingestSettings() *SidecarIngestSettings {
 	if self.settings != nil && self.settings.Ingest != nil {
 		return self.settings.Ingest
 	}
