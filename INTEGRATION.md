@@ -22957,9 +22957,9 @@ model that caches by itself.
 
 *P0 · before launch, on M13a · package tests · from CO-184, R-SKO-1, D-SKO-1; §54.2*
 
-**It holds when** — On records that each recorded release of Claude Code, Codex and sidecar's Harness wrote itself, a read that gave the model the skill's text counts. A failed read, a part of the text, a list with its path, another skill's text and one a person pasted don't. A run that broke, or whose record is missing or cut, is "not known" and never "not opened". The messages of sidecar's MCP server show an opening, and never that there was none. No skill of the release is taken for another.
+**It holds when** — On records that each recorded release of Claude Code, Codex and sidecar's Harness wrote itself, a read that gave the model the skill's text counts. A failed read, a part of the text, a list with its path, another skill's text and one a person pasted don't. A run that broke, or whose record is missing or cut, is "not known" and never "not opened". The messages of sidecar's MCP server show an opening, and never that there was none. No skill of the release is taken for another. A run in which most of our tools' answers were errors is "not known" too.
 
-*In* skill_opening_test.go: `TestSko1RecordedOpenings`, `TestSko1CutRecords`, `TestSko1McpMessages`, `TestSko1Traps`, `TestSkillTextsAreToldApart`.
+*In* skill_opening_test.go: `TestSko1RecordedOpenings`, `TestSko1CutRecords`, `TestSko1McpMessages`, `TestSko1Traps`, `TestSkillTextsAreToldApart`. *In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestToolErrorsMakeARunNotKnown`.
 
 <a id="sko-4"></a>
 
@@ -22967,9 +22967,9 @@ model that caches by itself.
 
 *P1 · before launch, on M13a · package tests · from CO-184, CO-186, R-SKO-3; §54.4*
 
-**It holds when** — On a scripted model that opens a skill for a goal and ignores a list of features, a description that lists features misses the check's goal, and its rewrite in goals meets it. One that claims too much misses it by its near misses. A skill with no known run is "not known".
+**It holds when** — On a scripted model that opens a skill for a goal and ignores a list of features, a description that lists features misses the check's goal, and its rewrite in goals meets it. One that claims too much misses it by its near misses. A skill with no known run is "not known". Every made-up answer fits the form the release announces for its tool, and the check starts neither with one that doesn't nor where an opening goes unseen. It ends after three runs whose tools mostly failed. A description with angle brackets is found in the prompt. The stand-in for `ur` allows our own tools alone, and its commands print the same answers.
 
-*In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestSko4DescriptionDecides`.
+*In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestSko4DescriptionDecides`, `TestToolAnswersFitTheirForms`, `TestCheckRefusesUnfitAnswers`, `TestCheckRefusesUnseenOpenings`, `TestCheckStopsWhenToolsFail`, `TestMeterReadsTheListing`, `TestStandInAllowsOurToolsAlone`, `TestStandInCommandsAnswer`.
 
 <a id="sko-5"></a>
 

@@ -22670,7 +22670,7 @@ A skill is opened when its text reached the model in that run, as a tool's answe
 - **Half of the text is enough.** An answer holds a skill's text when at least half of the skill's lines, without its front matter, are in it. The areas' skills share about a quarter of their lines, and a harness cuts a long answer in its middle, so half tells them apart. A text read in pieces is put together.
 - **A message is never an answer.** A skill's text that a person pasted opens nothing.
 - **Another skill's opening doesn't count,** nor does one whose name only starts the same. The harness's own skills are recorded apart.
-- **Not known** is a run whose record is missing, cut or unreadable, or that broke before its end. It is left out of the rate, and the number of such runs stands beside it.
+- **Not known** is a run whose record is missing, cut or unreadable, or that broke before its end. It is left out of the rate, and the number of such runs stands beside it. In the opening check, a run in which more than half of our tools' answers were errors is not known either, for every skill, and an empty answer counts as an error: its model may have gone by the failure and not by the descriptions.
 - **Text that is always in the prompt has no rate.** In sidecar's Harness that is the core skill, and the report says "always read".
 
 **Where it differs from the proposal.** Entry 3 read Codex by "a command that completes". That is what `codex exec --json` prints, and it misleads both ways: it calls a command completed when the model was given a cut answer, and failed when one of two files was read. So the check reads Codex's own rollout file. Entry 3 also counted `ur skills read <name>`, a weak harness's way to a skill (§15.1). That command isn't built. The detector has code for it, which no recording confirms.
@@ -22695,6 +22695,9 @@ stops      when a skill that serves the request opens, when the task is over, or
            stops when its skill opens. A run that takes over 10 minutes is ended and not known
 reading    each opening is read twice, from the harness's record and from the requests it sent the model. Where the
            two disagree, it is not known
+rehearsal  before every dry or real run, one free scripted run calls every one of our tools in the real harness and
+           opens every skill. The check doesn't start if the harness refuses an answer or an opening goes unseen
+failures   a check ends after 3 runs in which more than half of our tools' answers were errors
 goal       on the judging half, over all pairs: opened in at least 80% of the runs that need the skill, and in at most
            20% of the near misses
 money      a paid check needs a limit in dollars for each pair. The most a call can cost is held back before it is
@@ -22702,12 +22705,14 @@ money      a paid check needs a limit in dollars for each pair. The most a call 
 ```
 
 - **Where the requests are.** The first design kept them in a private repository. They are in this one, in the open ([owner decision 1137](DESIGN.md#od-1137)). Whoever rewrites a description, a model included, doesn't read the judging half. If one did, new requests are written first.
-- **Two reports.** The writer's has the rewriting half's requests, and what each run opened. The judging one has each skill's rates against the goal, the cost, and what is not known. Neither holds a word of a judging request.
+- **Two reports.** The writer's has the rewriting half's requests, and what each run opened. The judging one has each skill's rates against the goal, the cost, what is not known, and for each pair the calls of our tools and their errors. Neither holds a word of a judging request.
 - **The goal comes from the paper:** its tuned skills averaged 85%, and its weakest model reached about 64%. A skill has 36 judging runs that need it, enough to find one that is mostly ignored, not to rank two good ones.
 - **A miss is reported and fixed, and holds no release** (Q-SKO-5).
 - **Two texts make a model open a skill,** and both change together: the front matter's `description`, and the "Read … for …" line the core skill gives for it.
 - **How a description is written:** the goals a person would state, in their words; the kind of goal, never one of the check's requests; and no claim the skill's text doesn't deliver. The 300-character cap stays. Today's descriptions are older than this rule, and are rewritten where the check shows a miss.
 - **The core skill's rate** is counted in Claude Code and Codex only, in the runs that need any area. If it misses the goal, SessionStart's added context (DESIGN §16.7) is to carry one line, "Read the sidecar skill first", in the harnesses that take it. That line isn't built.
+- **The made-up answers have the release's forms.** Each is held to the output schema that the release's MCP server announces for its tool, before any run starts and when it is given. The check's plan holds a digest of the answers, so a check can't go on with others than it began with. The first real run showed why: Claude Code refused the form of 78 of the 79 tools' answers, so the model saw an error for each call.
+- **Tools that ask a person first.** The install makes Claude Code ask a person before our outward tools. A run has nobody to ask, so the check's stand-in for `ur` allows those calls, for our tools alone. The model then sees the server's own answer, that an approval is pending.
 - **What stands in for the world.** On Linux, Claude Code and Codex run in a sandbox with no network, and on a machine without `bwrap` they aren't run. sidecar's Harness runs inside the check's own process, with made-up answers behind the tools that would need a network. Claude Code's web search gets an empty answer.
 - **The key.** The provider's key comes from a file or a variable that whoever starts the check names. It stays in the check's process: the harness gets a placeholder, and no record or report holds the key. The check uses no sign-in of the machine.
 - **The install.** The checkout's own install code places the skills. A release's `ur` can place its own instead, but only when a person starts the check, since `ur install --yes` refuses an agent. Nobody has run it that way yet.
