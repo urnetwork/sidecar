@@ -54,6 +54,9 @@ type EvsSettings struct {
 	ReadRetryMaxWait time.Duration
 	// The wait before a retry when evs names none: 1 s.
 	ReadRetryWait time.Duration
+	// What a cut answer must bring of the ranges a read asked for to count as no failed try, and the least one request
+	// then asks for (evs_read_resume.go): 64 KiB, the block evs sends ranges in. Positive.
+	ReadResumeByteCount int64
 	// The most one buffered reply may hold, 4 MiB. Read frames and log pages stream separately.
 	ReplyMaxByteCount int64
 	// Wire limit for a streamed GET .../log answer, 5 MiB. At 1,000 statements of 4,334 B with the widest
@@ -559,6 +562,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadRetryCount:           3,
 		ReadRetryMaxWait:         30 * time.Second,
 		ReadRetryWait:            1 * time.Second,
+		ReadResumeByteCount:      64 * 1024,
 		ReplyMaxByteCount:        4 * 1024 * 1024,
 		LogReplyMaxByteCount:     5 * 1024 * 1024,
 		LogRequestStatementCount: 128,

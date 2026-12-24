@@ -5,7 +5,8 @@
 //
 //	note     as the device goes over, once its clients for the store left are closed: each general repo the queue
 //	         writes files of or holds a git push of, its name, and the id its repo on the island will have (queue/left),
-//	         so a stop anywhere goes on from there
+//	         so a stop anywhere goes on from there. A device that was off as the store left has no clients and may read no
+//	         head by then: the note is written from the queue as it is kept, and each change kept its repo's name
 //	new id   the island's repo is another repo, with a group, keys and a history of its own, while the store left
 //	         still holds the old one: one id for both would have this device's pins and keys of the one refuse the
 //	         other. It takes the name, so should the two devices' storage come together they meet as two repos of one
@@ -28,6 +29,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -180,6 +182,7 @@ func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]
 	}
 	for _, record := range records {
 		name, fate := named(record.RepoId)
+		name = cmp.Or(name, record.RepoName)
 		if name != "" {
 			left.Names[record.RepoId.String()] = name
 		}
@@ -415,13 +418,55 @@ func (self *evsQueue) applyLeft(ctx context.Context, repo *EvsRepo, record *evsQ
 	return self.end(record)
 }
 
-// Notes what of the queue goes along, on the clients of the store this device leaves.
-func (self *storageLeaving) noteQueue() error {
-	if self.evs == nil || self.state == nil {
+// The write queue as store keeps it, for a device no evs client stands on. It delivers nothing.
+func evsQueueKept(store SidecarStore, clock Clock, log Logger, settings *EvsSettings) *evsQueue {
+	client := &EvsClient{args: &EvsClientArgs{Store: store}, clock: clock, log: log, settings: settings}
+	return &evsQueue{client: client, wake: make(chan struct{}, 1)}
+}
+
+// This device's write queue as it is kept, nil before it is enrolled.
+func (self *Sidecar) keptWriteQueue() (*evsQueue, error) {
+	networkId := self.enrolledNetworkId()
+	if networkId == nil {
+		return nil, nil
+	}
+	store, err := self.instance.Store(networkId).Directory(evsComponentName, evsComponentName)
+	if err != nil {
+		return nil, err
+	}
+	return evsQueueKept(store, self.clock, self.log, self.settings.Evs), nil
+}
+
+// Whether changes noted for this device's island wait for it, by the queue as it is kept.
+func (self *Sidecar) queueLeftWaits() bool {
+	queue, err := self.keptWriteQueue()
+	if err != nil || queue == nil {
+		return false
+	}
+	store, err := queue.store()
+	if err != nil {
+		return false
+	}
+	left, err := evsCacheReadJson[evsQueueLeft](store, evsQueueLeftName)
+	return err == nil && left != nil && 0 < len(left.Repos)
+}
+
+// Notes what of the queue goes along, on the clients of the store running leaves, or where none stand, as on a daemon
+// that has just started, on the queue as it is kept.
+func (self *storageLeaving) noteQueue(running *Sidecar) error {
+	if self.state == nil {
 		return nil
 	}
+	var queue *evsQueue
+	if self.evs != nil {
+		queue = self.evs.writeQueue()
+	} else if kept, err := running.keptWriteQueue(); err != nil || kept == nil {
+		return err
+	} else {
+		queue = kept
+	}
 	genesis, state := self.state.genesisChain, self.state
-	return self.evs.writeQueue().noteLeft(genesis, func(repoId Id) (string, evsQueueLeftFate) {
+	return queue.noteLeft(genesis, func(repoId Id) (string, evsQueueLeftFate) {
 		fate, row := evsQueueLeftStays, state.Repo(repoId)
 		switch {
 		case row.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS:
@@ -438,15 +483,19 @@ func (self *Sidecar) takeQueueLeft(ctx context.Context) bool {
 	client := self.EvsClient()
 	state, err := self.verifiedConfigState()
 	if client == nil || err != nil {
-		// no clients on this leg, or none yet: the pass its follower wakes comes back
-		return true
+		// no clients on this leg, or none yet: the pass its follower wakes comes back, and a daemon, which makes them at the
+		// first call, looks again while something waits
+		return !self.queueLeftWaits()
 	}
 	taken, err := client.writeQueue().takeLeft(ctx, state.genesisChain, func(ctx context.Context, repo *evsQueueLeftRepo) error {
 		state, err := self.verifiedConfigState()
 		if err != nil {
 			return err
 		}
-		args := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: repo.Name, Confirmed: true}
+		// a daemon's client has no poster, so the filing is this one's own
+		args := &EvsCreateRepoArgs{
+			Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: repo.Name, Confirmed: true, FileStatement: self.fileLeftRepo,
+		}
 		if row := state.Repo(repo.IslandRepoId); row == nil {
 			args.proposedRepoId = &repo.IslandRepoId
 		} else {

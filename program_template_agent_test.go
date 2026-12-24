@@ -27,6 +27,7 @@ type templateAgentTestContainer struct {
 	commands  []string
 	folders   []string
 	entered   [][]string
+	processes []*testHarnessBashProcess
 }
 
 // Advertise the fixed workspace layout, so the environment is inventoried as on an enclave.
@@ -37,7 +38,12 @@ func (self *templateAgentTestContainer) Exec(ctx context.Context, spec *EnclaveC
 	command := spec.Argv[len(spec.Argv)-1]
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	process := &testHarnessBashProcess{exited: make(chan struct{})}
+	process := &testHarnessBashProcess{exited: make(chan struct{}), killEnds: true}
+	if slices.Contains(spec.Argv, "-n") {
+		// the shell reads the command's syntax and runs nothing
+		process.exit(0)
+		return process, nil
+	}
 	switch command {
 	case harnessEnvironmentProbe:
 		io.WriteString(spec.Stdout, "go\nLinux\n")
@@ -49,11 +55,16 @@ func (self *templateAgentTestContainer) Exec(ctx context.Context, spec *EnclaveC
 		self.tree["api/user.go"] = "fixed"
 	case "revert":
 		self.tree["api/user.go"] = "old"
+	case "slow fix":
+		// it ends as the test says, and its file is there from then on
+		self.processes = append(self.processes, process)
+		return process, nil
 	}
-	if command != harnessEnvironmentProbe && !slices.Contains(spec.Argv, "-n") {
+	if command != harnessEnvironmentProbe {
 		self.commands = append(self.commands, command)
 		self.folders = append(self.folders, spec.Dir)
 		self.entered = append(self.entered, slices.Clone(spec.Argv))
+		self.processes = append(self.processes, process)
 	}
 	process.exit(0)
 	return process, nil
@@ -86,9 +97,23 @@ func (self *templateAgentTestWork) CheckTree(ctx context.Context, tree map[strin
 // A claimed run of the Guardrails test release and its world, with calls scripted for the model.
 func newTemplateAgentTest(t *testing.T, calls ...*harnessScriptedCall) (context.Context, *templateRun, *templateAgentTestWork, *harnessTestWorld) {
 	t.Helper()
+	container := &templateAgentTestContainer{tree: map[string]string{"api/user.go": "old", ".golangci.yml": "errcheck: on"}}
+	ctx, open, run, tools, world := newTemplateAgentTestOn(t, container, calls...)
+	agent, err := newProgramTemplateAgent(open, world.harness, templateAgentTestFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(agent.close)
+	work := &templateAgentTestWork{templateTestRunWork: tools, agent: agent, container: container}
+	run.work = work
+	return ctx, run, work, world
+}
+
+// The run and its world on a container, with the run's own context and the one that opens its agent.
+func newTemplateAgentTestOn(t *testing.T, container HarnessContainer, calls ...*harnessScriptedCall) (context.Context, context.Context, *templateRun, *templateTestRunWork, *harnessTestWorld) {
+	t.Helper()
 	router := newHarnessScriptedRouter(t)
 	router.script(calls...)
-	container := &templateAgentTestContainer{tree: map[string]string{"api/user.go": "old", ".golangci.yml": "errcheck: on"}}
 	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash]}, &HarnessArgs{Container: container})
 	run, tools := testTemplateRepair("clean")
 	program := &Program{Id: NewId(), Kind: ProgramKindTemplate, Name: "Guardrails", Entry: "fixer", Trusted: true, Template: run.template,
@@ -112,14 +137,7 @@ func newTemplateAgentTest(t *testing.T, calls ...*harnessScriptedCall) (context.
 	ctx, cancel := context.WithTimeout(origin.bind(t.Context()), time.Minute)
 	t.Cleanup(cancel)
 	open := context.WithValue(ctx, programTemplateRunKey{}, &programTemplateRunAccess{start: start, preview: &ProgramTemplatePreview{Checks: run.checks}})
-	agent, err := newProgramTemplateAgent(open, world.harness, templateAgentTestFolder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(agent.close)
-	work := &templateAgentTestWork{templateTestRunWork: tools, agent: agent, container: container}
-	run.work = work
-	return ctx, run, work, world
+	return ctx, open, run, tools, world
 }
 
 // The text of each message of a request.
@@ -197,6 +215,50 @@ func TestProgramTemplateAgentRun(t *testing.T) {
 	}
 	if !work.agent.agent.run.Tainted() {
 		t.Error("a run that read the repository is not tainted")
+	}
+}
+
+// An attempt ends once nothing the agent started runs: a command that went on after its turn wakes it again, its last
+// words are the attempt's, and what any command left behind is ended before the work is read.
+func TestProgramTemplateAgentRests(t *testing.T) {
+	ctx, _, work, world := newTemplateAgentTest(t,
+		harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"suppress"}`}),
+		harnessToolsCall([3]string{"call-2", harnessToolBash, `{"command":"slow fix","background":true}`}), harnessTextCall("The tests still run."), harnessTextCall("The returned error is handled."))
+	deadline, _ := ctx.Deadline()
+	request := &ProgramTemplateFixRequest{Goal: "Fix findings", Instructions: "Fix findings", Failure: "errcheck", Attempt: 1, Turns: 8, RemainingNanoUsd: 1, Deadline: deadline, Reply: &ProgramTemplateFixReply{}}
+	ended := make(chan error, 1)
+	go func() { ended <- work.agent.attempt(ctx, request) }()
+	awaitTestState(t, "the agent's third call", func() bool { return len(world.router.made()) >= 3 })
+	agent := func() *harnessAgent {
+		world.harness.stateLock.Lock()
+		defer world.harness.stateLock.Unlock()
+		for _, agent := range world.harness.agents {
+			return agent
+		}
+		return nil
+	}()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	started := func() []*testHarnessBashProcess {
+		work.container.stateLock.Lock()
+		defer work.container.stateLock.Unlock()
+		return slices.Clone(work.container.processes)
+	}
+	awaitTestState(t, "the agent's second command", func() bool { return len(started()) == 2 })
+	select {
+	case err := <-ended:
+		t.Fatalf("an attempt ended while its agent's command ran: %v", err)
+	default:
+	}
+	started()[1].exit(0)
+	if err := <-ended; err != nil || request.Reply.Text != "The returned error is handled." || len(world.router.made()) != 4 {
+		t.Fatalf("the attempt ended with %q after %d calls: %v", request.Reply.Text, len(world.router.made()), err)
+	}
+	for i, process := range started() {
+		if process.killCount() != 1 {
+			t.Errorf("what command %d left was ended %d times", i, process.killCount())
+		}
 	}
 }
 

@@ -20,6 +20,9 @@
 //	          its host gives its keys up until there is some (copyLease)
 //	wait      agent_wait reads agent:<id> among its own agent's calls alone: what it waits for may need any key of the
 //	          workspace the two share
+//	agent     agent_prompt and agent_stop write agent:<id>, the id also where the call gives the agent's name, so a
+//	          wait after a prompt in one batch waits for that prompt's answer. An agent of another Harness keeps the name
+//	          it was called by
 //	enclave   ssh_exec writes enclave:<host>. One that may run in several enclaves (§35.16) is a build or a shard of its
 //	          own, so it only keeps the order of its own agent's calls
 //	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
@@ -207,22 +210,12 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 			if tool.Name() == HarnessToolAgentWait && len(target.Agents) > 0 {
 				keys := make([]HarnessToolKey, 0, len(target.Agents))
 				for _, name := range target.Agents {
-					if agentTool, ok := tool.(*harnessAgentTool); ok {
-						if agent, err := agentTool.harness.agentByIdOrName(name); err == nil {
-							name = agent.id.String()
-						}
-					}
-					keys = append(keys, HarnessToolKey{Kind: "agent", Name: name, ownCalls: true})
+					keys = append(keys, HarnessToolKey{Kind: "agent", Name: harnessAgentKeyName(tool, name), ownCalls: true})
 				}
 				return keys
 			}
-			if agentTool, ok := tool.(*harnessAgentTool); ok {
-				if agent, err := agentTool.harness.agentByIdOrName(target.Agent); err == nil {
-					target.Agent = agent.id.String()
-				}
-			}
 			waits := tool.Name() == HarnessToolAgentWait
-			return []HarnessToolKey{{Kind: "agent", Name: target.Agent, Writes: !waits, ownCalls: waits}}
+			return []HarnessToolKey{{Kind: "agent", Name: harnessAgentKeyName(tool, target.Agent), Writes: !waits, ownCalls: waits}}
 		}
 	case "ssh_exec", "enclave_list", "enclave_create", "enclave_delete", "enclave_start", "enclave_stop":
 		var target struct {
@@ -254,6 +247,21 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 		return []HarnessToolKey{}
 	}
 	return []HarnessToolKey{{Kind: string(harnessKeyEvery), Writes: true}}
+}
+
+// The <id> of an agent: key for the agent a call names by its id or its name: its id where it is one of the tool's own
+// Harness, so every spelling of it is one key, else the name as given. The tool is asked by what it can do and not by
+// its type, for agent_prompt wraps the agent tool the others are (harness_tool_agent_prompt.go).
+func harnessAgentKeyName(tool HarnessTool, name string) string {
+	agentTool, ok := tool.(interface{ agentIdOf(name string) (Id, bool) })
+	if !ok {
+		return name
+	}
+	id, ok := agentTool.agentIdOf(name)
+	if !ok {
+		return name
+	}
+	return id.String()
 }
 
 // A file: key for a workspace path, or its whole workspace where the path does not read.

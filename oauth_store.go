@@ -1188,12 +1188,7 @@ func (self *connectionSidecarRepos) createRepo(ctx context.Context, memberId Id,
 	if err != nil {
 		return Id{}, err
 	}
-	owner := memberId
-	repo, err := client.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_SECRET, OwnerMemberId: &owner, Confirmed: confirmed})
-	if err != nil {
-		return Id{}, err
-	}
-	return repo.RepoId(), nil
+	return self.sidecar.createSecretRepo(ctx, client, EvsCreateRepoArgs{OwnerMemberId: &memberId, Confirmed: confirmed})
 }
 
 // See connectionRepos.

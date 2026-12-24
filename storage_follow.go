@@ -730,6 +730,7 @@ type storageMovedService struct {
 	service *StorageService
 }
 
+// Serves the stream with its peer marked as one of a store that moved up.
 func (self *storageMovedService) ServeStream(ctx context.Context, conn net.Conn, peer *StoragePeer) error {
 	if peer != nil {
 		peer = peer.clone()
@@ -738,10 +739,12 @@ func (self *storageMovedService) ServeStream(ctx context.Context, conn net.Conn,
 	return self.service.ServeStream(ctx, conn, peer)
 }
 
+// The service's own judgment of the peer.
 func (self *storageMovedService) ClassifyCaller(peer *StoragePeer) (*StoragePeer, error) {
 	return self.service.ClassifyCaller(peer)
 }
 
+// Mounts on the service itself.
 func (self *storageMovedService) Mount(pattern string, access StorageRouteAccess, handler http.Handler) error {
 	return self.service.Mount(pattern, access, handler)
 }

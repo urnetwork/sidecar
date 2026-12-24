@@ -131,6 +131,19 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 			cli.printf("nothing changed\n")
 			return nil
 		}
+		// what each sign-out loses beside the stores, as ur logout names it
+		reviews := map[sidecar.Id]*urLogoutReviewReply{}
+		for _, network := range status.Networks {
+			review, err := reviewUrLogout(ctx, cli, network.NetworkId.String())
+			if err != nil {
+				return fmt.Errorf("uninstall stopped: what signing out of network %s loses could not be read: %w", network.NetworkId, err)
+			}
+			if review.loses() {
+				cli.printf("network %s:\n", network.NetworkId)
+				review.print(cli.stdout, network.NetworkId.String())
+			}
+			reviews[network.NetworkId] = review
+		}
 		confirmed, err := confirmOnTty(cli, fmt.Sprintf("sign instance %s out of every network, remove its clients and delete all of its state?", cli.instance))
 		if err != nil {
 			return err
@@ -141,8 +154,10 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		}
 		// every network signs out and its client goes first, while the daemon still runs; a failure keeps everything
 		for _, network := range status.Networks {
-			params := &urNetworkParams{Network: network.NetworkId.String()}
-			if err := cli.callDaemon(ctx, urMethodLogout, params, true, nil); err != nil && !isNothingEnrolled(err) {
+			_, err := signOutUrNetwork(ctx, cli, network.NetworkId.String(), reviews[network.NetworkId], func(*urLogoutReviewReply) (bool, error) {
+				return false, sidecar.ErrSidecarLogoutReviewStale
+			})
+			if err != nil && !isNothingEnrolled(err) {
 				return fmt.Errorf("uninstall stopped: network %s did not sign out: %w", network.NetworkId, err)
 			}
 		}

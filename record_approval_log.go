@@ -10,7 +10,9 @@
 //	decision   back through that log, by the approver's device: a member's through the vault, copied to the team
 //	           record; an admin's into the team record, where only a requester that reads it finds it, so a member
 //	           device's admin-approved non-grant action stays pending until the ApprovalDelivery delta exists; read by
-//	           the requester by hint, and by Decision, the poll behind ur://approval/{id}
+//	           the requester by hint, and by Decision, the poll behind ur://approval/{id}; every one of them by
+//	           Decisions where the governing rule asks more than one approver, whose devices are shown the request
+//	           until it has them (record_approval_quorum.go)
 //	use        approval_use, after §16.6's Outcome, never instead of it
 //	auto       from M13, an automatic decision (DESIGN-COMPUTE §27.9, channel 4; SAFE-M13-09): the requester's own
 //	           classifier's decision and the request it decides, filed together by FileAutoDecided into the
@@ -41,6 +43,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
@@ -101,6 +104,12 @@ type RecordPendingApproval struct {
 	// This device's person answered the request, and evs does not hold the answer yet: it is kept and goes again on its
 	// own (RECORD.md section 5.3's retry row), and whoever asked hears of it then.
 	AnswerUnsent bool
+	// The log holds an approval of the request and neither a denial nor a cancel: Pending leaves it out, and
+	// approved answers it, since the rule that governs it may ask for more approvers (§16.6's k approvers).
+	Approved bool
+	// The approvals the log holds on it, each its Signed as stored, in the log's order: whether one verifies and counts
+	// is the caller's to check (record_approval_quorum.go).
+	Approvals [][]byte
 }
 
 // See approvalPollNoter.
@@ -465,27 +474,32 @@ func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingAppro
 	// the bytes of every request the logs before hold, waiting or not
 	held := map[string]bool{}
 	for _, logId := range logIds {
-		logPending, err := self.pendingIn(ctx, logId, held, unsent)
-		if err != nil {
+		if err := self.reader.Sync(ctx, logId); err != nil {
 			return nil, err
 		}
-		pending = append(pending, logPending...)
+		pending = append(pending, self.undecidedIn(logId, held, unsent)...)
 	}
-	return pending, nil
+	return slices.DeleteFunc(pending, func(waiting *RecordPendingApproval) bool { return waiting.Approved }), nil
 }
 
-// Pending's requests in one log, without those held has from the logs before it, and adds the log's own to held. unsent
-// names the approvals answered here whose answer waits.
-func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id, held map[string]bool, unsent map[Id]bool) ([]*RecordPendingApproval, error) {
-	if err := self.reader.Sync(ctx, logId); err != nil {
-		return nil, err
-	}
+// Pending's requests among the entries this device's reader holds of one log, and with them those an approval stands
+// on, Approved set, which nobody denied or cancelled: more approvers may be asked for them. Those held has from the logs
+// before it are left out, and the log's own are added to held. unsent names the approvals answered here whose answer
+// waits.
+func (self *RecordApprovals) undecidedIn(logId Id, held map[string]bool, unsent map[Id]bool) []*RecordPendingApproval {
 	nowMillis := self.writer.clock.Now().UnixMilli()
-	entries := self.reader.Entries(logId)
-	answered := map[Id]bool{}
+	entries, _ := self.reader.EntriesOfKinds(logId, 0, recordApprovalAskKinds...)
+	closed := map[Id]bool{}
+	approvals := map[Id][][]byte{}
 	for _, entry := range entries {
-		if approvalId, ok := recordAnswerApprovalId(entry); ok {
-			answered[approvalId] = true
+		approvalId, ok := recordAnswerApprovalId(entry)
+		if !ok {
+			continue
+		}
+		if recordEntryApproves(entry) {
+			approvals[approvalId] = append(approvals[approvalId], entry.Body)
+		} else {
+			closed[approvalId] = true
 		}
 	}
 	pending := []*RecordPendingApproval{}
@@ -514,9 +528,11 @@ func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id, held map[s
 			}
 			logHeld = append(logHeld, string(request.Bytes))
 		}
-		if answered[request.ApprovalId()] || request.Request.GetNotAfterMillis() <= nowMillis {
+		if closed[request.ApprovalId()] || request.Request.GetNotAfterMillis() <= nowMillis {
 			continue
 		}
+		item.Approvals = approvals[request.ApprovalId()]
+		item.Approved = 0 < len(item.Approvals)
 		if !sameAction {
 			item.Refused = fmt.Errorf("%w: the entry's action_id is not its request's", ErrRecordStoredInvalid)
 		} else if first := approvalIdItems[request.ApprovalId()]; first != nil && first.WriterSidecarId == item.WriterSidecarId &&
@@ -535,7 +551,19 @@ func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id, held map[s
 	for _, requestBytes := range logHeld {
 		held[requestBytes] = true
 	}
-	return pending, nil
+	return pending
+}
+
+// The kinds that say what an approver is asked and what was answered.
+var recordApprovalAskKinds = []RecordKind{RecordKindApproval, RecordKindApprovalDecision, RecordKindApprovalCancel}
+
+// Whether an answer's entry is a decision that approves.
+func recordEntryApproves(entry *RecordReadEntry) bool {
+	if entry.Kind() != RecordKindApprovalDecision {
+		return false
+	}
+	decision, err := ParseStoredApprovalDecision(entry.Body)
+	return err == nil && protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
 }
 
 // The approval_id a decision or cancel entry answers, false for another entry.
@@ -576,6 +604,16 @@ func (self *RecordApprovals) Decision(ctx context.Context, approvalId Id) (*Stor
 		return nil, err
 	}
 	return self.decisionIn(logId, approvalId, requestEntry)
+}
+
+// Decision, then every decision after it that names the request by its stored bytes, in the log's order up to a cancel:
+// what a requester reads whose governing rule asks more than one approver. Decision's errors.
+func (self *RecordApprovals) Decisions(ctx context.Context, approvalId Id) ([]*StoredApprovalDecision, error) {
+	logId, requestEntry, err := self.requestLog(ctx, approvalId)
+	if err != nil {
+		return nil, err
+	}
+	return self.decisionsIn(logId, approvalId, requestEntry, 0)
 }
 
 // The requester's poll for a cancel: the first ApprovalCancel on approvalId in its request's log, its Signed as stored,
@@ -655,16 +693,30 @@ func (self *RecordApprovals) requestLog(ctx context.Context, approvalId Id) (Id,
 
 // The first decision on approvalId in logId, beside its request's entry.
 func (self *RecordApprovals) decisionIn(logId Id, approvalId Id, requestEntry *RecordReadEntry) (*StoredApprovalDecision, error) {
+	decisions, err := self.decisionsIn(logId, approvalId, requestEntry, 1)
+	if err != nil {
+		return nil, err
+	}
+	return decisions[0], nil
+}
+
+// The first most decisions on approvalId in logId up to a cancel, beside its request's entry, every one for a most of 0:
+// one at least, or an error.
+func (self *RecordApprovals) decisionsIn(logId Id, approvalId Id, requestEntry *RecordReadEntry, most int) ([]*StoredApprovalDecision, error) {
 	request, err := ParseStoredApprovalRequest(requestEntry.Body)
 	if err != nil {
 		return nil, err
 	}
+	decisions := []*StoredApprovalDecision{}
 	for _, entry := range self.reader.Entries(logId) {
 		answered, ok := recordAnswerApprovalId(entry)
 		if !ok || answered != approvalId {
 			continue
 		}
 		if entry.Kind() == RecordKindApprovalCancel {
+			if 0 < len(decisions) {
+				break
+			}
 			return nil, fmt.Errorf("%w: %s", ErrRecordApprovalCancelled, approvalId)
 		}
 		decision, err := ParseStoredApprovalDecision(entry.Body)
@@ -673,7 +725,13 @@ func (self *RecordApprovals) decisionIn(logId Id, approvalId Id, requestEntry *R
 			self.writer.raise(SidecarRecordAlarmBadDecision, logId, &writerId)
 			continue
 		}
-		return decision, nil
+		decisions = append(decisions, decision)
+		if len(decisions) == most {
+			break
+		}
 	}
-	return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+	if len(decisions) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+	}
+	return decisions, nil
 }

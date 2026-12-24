@@ -279,3 +279,26 @@ func TestHarnessDeadlineCardReceiptReplay(t *testing.T) {
 		t.Fatalf("partial delivery restored as %+v, notified %t", agent.delivery.results, agent.delivery.notified)
 	}
 }
+
+// DUE-7. What an agent noted for later stands on the card its person reads in a
+// terminal too, with why, though no step of the plan is for it.
+func TestHarnessDeadlineCardNamesNotedItems(t *testing.T) {
+	at := time.Date(2026, time.April, 1, 14, 3, 0, 0, time.Local)
+	noted := HarnessCardLater{Text: "Restyle the docs\x1b[2J", Why: "outside the first pass", Kind: agentWorkIntentOffer}
+	card := HarnessRunCard{Clock: HarnessDeadline{Due: at.Add(20 * time.Minute)}, At: at,
+		Steps: []HarnessCardStep{{Id: "footer", Title: "Fix the footer"}, {Id: "sitemap", Title: "Draw the sitemap", Later: true, Estimate: 2}},
+		Later: []HarnessCardLater{{Text: "draw the sitemap", Kind: agentWorkIntentDo}, noted}}
+	if lines := strings.Join(card.Lines(), "\n"); !strings.Contains(lines, "Later\nDraw the sitemap · about 2 min\nRestyle the docs") ||
+		!strings.Contains(lines, " · offered · outside the first pass") || strings.Contains(lines, "draw the sitemap") || strings.Contains(lines, "\x1b") {
+		t.Fatalf("the card reads %q", lines)
+	}
+	card.Steps = card.Steps[:1]
+	card.Later = card.Later[1:]
+	if lines := strings.Join(card.Lines(), "\n"); !strings.Contains(lines, "Fix the footer\nLater\nRestyle the docs") {
+		t.Fatalf("with no later step the card reads %q", lines)
+	}
+	card.Left = []string{noted.Text}
+	if lines := strings.Join(card.Lines(), "\n"); strings.Contains(lines, "offered") || strings.Count(lines, "Restyle the docs") != 1 {
+		t.Fatalf("a stopped run's card reads %q", lines)
+	}
+}

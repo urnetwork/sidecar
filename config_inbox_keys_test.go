@@ -185,9 +185,6 @@ func TestLogoutInboxesNamesTheKeysNobodyElseHolds(t *testing.T) {
 	adminInbox := net.inbox(admin, "the admin inbox", protocol.RepoInbox_REPO_INBOX_ADMIN)
 	alone := net.inbox(admin, "a group of one", protocol.RepoInbox_REPO_INBOX_GROUP)
 	sidecar, _, _, _ := newTestMemberRemoveSidecar(t, net)
-	if sidecar.ctx == nil {
-		sidecar.ctx = t.Context()
-	}
 	handedOn := []Id{}
 	taken := false
 	sidecar.revokePlans.inboxKeyHandOn = func(ctx context.Context, repoId Id) (bool, error) {
@@ -218,5 +215,56 @@ func TestLogoutInboxesNamesTheKeysNobodyElseHolds(t *testing.T) {
 	}
 	if before.digest(1) == after.digest(1) {
 		t.Error("a review that loses one inbox fewer confirms the same")
+	}
+}
+
+// Another admin who is asked to sign a removal, or a change of roles, reads on their own device which shared inboxes may
+// lose their keys once it lands: the group only the removed member reads, and the admin inbox while its key has not
+// reached the cosigner. It is shown and holds nothing, and what the cosign signs is the same.
+func TestMemberProposalsNameTheInboxesTheyMayLose(t *testing.T) {
+	// what the second admin's device reads of the one change the owner proposed
+	read := func(team *testConfigTeam, keyErr error) map[Id]string {
+		t.Helper()
+		cosigner, _, _ := newTestMemberRoleSidecar(t, team.testConfigNet, team.adminB)
+		cosigner.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error { return keyErr }
+		open, err := cosigner.MemberProposals()
+		if err != nil {
+			t.Fatal(err)
+		}
+		proposals, err := cosigner.ReadMemberProposals(t.Context())
+		if err != nil || len(proposals) != 1 || len(open) != 1 || !proposals[0].MaySign || proposals[0].Effect != open[0].Effect || len(open[0].Inboxes) != 0 {
+			t.Fatalf("the open changes: %+v, %v", proposals, err)
+		}
+		inboxes := map[Id]string{}
+		for _, inbox := range proposals[0].Inboxes {
+			inboxes[inbox.RepoId] = inbox.Keys
+		}
+		return inboxes
+	}
+
+	team := newTestConfigTeam(t)
+	adminInbox := team.inbox(team.owner, "the admin inbox", protocol.RepoInbox_REPO_INBOX_ADMIN)
+	verdict, _ := team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT,
+		&protocol.MemberAdmit{Header: team.header(), MemberId: team.adminC.memberId.Bytes(), Role: testRoleMember})
+	if verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	if inboxes := read(team, nil); len(inboxes) != 0 {
+		t.Errorf("a role taken away with the key here: %v", inboxes)
+	}
+	if inboxes := read(team, ErrGkmUnavailable); len(inboxes) != 1 || inboxes[adminInbox] != InboxKeysWaiting {
+		t.Errorf("a role taken away before the key came: %v", inboxes)
+	}
+
+	team = newTestConfigTeam(t)
+	team.inbox(team.owner, "the admin inbox", protocol.RepoInbox_REPO_INBOX_ADMIN)
+	ownGroup := team.inbox(team.adminC, "the leaving admin's own group", protocol.RepoInbox_REPO_INBOX_GROUP)
+	verdict, _ = team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE,
+		&bridge.MemberRevoke{Header: team.header(), MemberId: team.adminC.memberId.Bytes()})
+	if verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	if inboxes := read(team, nil); len(inboxes) != 1 || inboxes[ownGroup] != InboxKeysNobody {
+		t.Errorf("a removal of the one who reads a group's inbox alone: %v", inboxes)
 	}
 }

@@ -1020,6 +1020,11 @@ func (self *deviceSealSidecarStore) readFile(ctx context.Context, repoId Id, pat
 	if err != nil && self.refusedAsDeleted(ctx, repoId, err) {
 		return nil, nil
 	}
+	if finished, finishErr := self.finishRepo(ctx, client, repoId, err); finishErr != nil {
+		return nil, finishErr
+	} else if finished {
+		return readDeviceSealFile(ctx, client, repoId, path, maxByteCount)
+	}
 	return file, err
 }
 

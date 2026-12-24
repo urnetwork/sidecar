@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -19,6 +20,8 @@ type importSetupFixture struct {
 	owner *programImportOwner
 	// Fails the next setup's phase of this name.
 	fails error
+	// Where the next setup answers nothing before its context ends: "setup" or "install".
+	hangs string
 	seen  []string
 }
 
@@ -73,7 +76,19 @@ func (self *importSetupFixture) Setup(ctx context.Context, request *ProgramImpor
 	if err := self.importRunnerFixture.Setup(ctx, request); err != nil {
 		return err
 	}
+	if self.hangs == "setup" {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	return self.fails
+}
+
+func (self *importSetupFixture) Install(ctx context.Context, request *ProgramImportInstall) error {
+	if self.hangs == "install" {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return self.importRunnerFixture.Install(ctx, request)
 }
 
 // Each phase leaves its lines, with each host the setup reached and each it tried, on the page of the installed import;
@@ -141,8 +156,8 @@ func TestProgramImportSetupFailedPage(t *testing.T) {
 	if rows, err := settings.ShownPacks(ctx, ""); err != nil || len(rows) != 0 {
 		t.Fatal("a declined import left a page", rows, err)
 	}
-	host.block, host.fails = "", fmt.Errorf("%w: said the pack", context.DeadlineExceeded)
-	if _, err := settings.GetPack(ctx, review.Reference, review.Offer, true); !errors.Is(err, context.DeadlineExceeded) {
+	host.block, host.fails = "", fmt.Errorf("%w: said the pack", ErrHarnessWaitDeadline)
+	if _, err := settings.GetPack(ctx, review.Reference, review.Offer, true); !errors.Is(err, ErrHarnessWaitDeadline) {
 		t.Fatal(err)
 	}
 	page := func() *ProgramImportProgress {
@@ -176,7 +191,7 @@ func TestProgramImportSetupFailedPage(t *testing.T) {
 		t.Fatal("a Retry of another page", err)
 	}
 	// it fails again, and the page's Retry is a new one
-	if _, err := settings.ControlPack(ctx, retry, true); !errors.Is(err, context.DeadlineExceeded) || len(host.broker) != approvals+1 {
+	if _, err := settings.ControlPack(ctx, retry, true); !errors.Is(err, ErrHarnessWaitDeadline) || len(host.broker) != approvals+1 {
 		t.Fatal("a Retry asked for no approval", err)
 	}
 	if again := page(); again.Live.Actions[0].Review == retry.Review {
@@ -276,6 +291,31 @@ func TestProgramImportSetupRecords(t *testing.T) {
 	}
 }
 
+// A setup's four phases have one limit together (K-122), and the page of one that reached it names the phase it was in
+// and the limit: the device's own stop is another thing.
+func TestProgramImportSetupPastItsLimit(t *testing.T) {
+	limit := DefaultProgramImportSettings().SetupTimeout
+	for _, phase := range []string{"setup", "install"} {
+		synctest.Test(t, func(t *testing.T) {
+			settings, host := DefaultProgramSettings(), newImportSetupFixture(t)
+			settings.ImportHost, host.hangs = host, phase
+			options := ProgramImportOptions{Harness: "claude", SetupHosts: []string{"registry.example"}, Items: map[string]bool{"setup": true}}
+			review, err := settings.DetectPack(t.Context(), &ProgramPackRequest{Input: "fixtures/folding", Options: options})
+			if err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			if _, err := settings.GetPack(t.Context(), review.Reference, review.Offer, true); !errors.Is(err, ErrHarnessWaitDeadline) || time.Since(began) != limit {
+				t.Fatalf("a setup that hangs in %s ends after %v: %v", phase, time.Since(began), err)
+			}
+			rows, err := settings.ShownPacks(t.Context(), "")
+			if err != nil || len(rows) != 1 || rows[0].Phase != "failed" || rows[0].Live == nil || rows[0].Live.SetupStep != phase || !strings.HasSuffix(rows[0].Live.Log, " It ran past its 20 minutes.") {
+				t.Fatalf("its page after a hang in %s: %+v, %v", phase, rows, err)
+			}
+		})
+	}
+}
+
 // Every failure's page has a step, a sentence, and no word of a program's or a host's.
 func TestProgramImportSetupFailures(t *testing.T) {
 	said := errors.New("said by the pack")
@@ -288,6 +328,9 @@ func TestProgramImportSetupFailures(t *testing.T) {
 		{step: "start", err: said, code: "start", why: ""}, {step: "fetch", err: ErrProgramImportChanged, code: "source", why: ErrProgramImportChanged.Error()}, {step: "fetch", err: said, code: "source", why: ""},
 		{step: "setup", err: errors.Join(ErrProgramImportSetupFailed, said), code: "setup", why: ""}, {step: "install", err: ErrProgramImportNoDriver, code: "install", why: "This enclave's release cannot run an import's harness."},
 		{step: "snapshot", err: ErrProgramImportSnapshotSize, code: "snapshot", why: "The installed import is too large to keep."}, {step: "ready", err: said, code: "install", why: ""},
+		{step: "fetch", err: &harnessCutWork{work: context.Canceled, wait: ErrHarnessWaitDeadline}, code: "source", why: "It ran past its 20 minutes."},
+		{step: "install", err: &harnessCutWork{work: context.Canceled, wait: errHarnessWaitRunLimit}, code: "install", why: "This device ended it."},
+		{step: "install", err: context.DeadlineExceeded, code: "install", why: ""},
 	} {
 		code, why := importSetupFailure(sample.step, sample.err)
 		if step, sentence := importFailure(code); code != sample.code || why != sample.why || step == "" || sentence == "" || strings.Contains(why, "said") {

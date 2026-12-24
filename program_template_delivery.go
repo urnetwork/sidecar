@@ -572,7 +572,12 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 		}
 	}
 	prior := self.prior
-	if prior != nil && prior.Reason == ProgramTemplateDeliveryUncertain && len(prior.Unpushed) != 0 && self.state != nil {
+	uncertain := prior != nil && prior.Reason == ProgramTemplateDeliveryUncertain && len(prior.Unpushed) != 0
+	if uncertain && self.state == nil && prior.Request != nil {
+		// the person answered for it, so it may be there: a commit built over it now would hide which one the host holds
+		return nil, prior.clone(), nil
+	}
+	if uncertain && self.state != nil {
 		confirmed, err := self.confirmed(ctx, prior)
 		if err != nil {
 			// it may be there: starting over now could open a second one
@@ -888,7 +893,7 @@ func (self *templateDelivery) propose(ctx context.Context, kept *ProgramTemplate
 	case errors.Is(err, errTemplateDeclined):
 		result.Reason = ProgramTemplateDeliveryDeclined
 		return result, nil
-	case errors.Is(err, errTemplateNoHost):
+	case errors.Is(err, errTemplateNoHost) && (delivered == nil || delivered.Request == (Id{})):
 		result.Reason = ProgramTemplateDeliveryNoHost
 		return result, nil
 	case errors.Is(err, errTemplateSecret):

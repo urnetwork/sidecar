@@ -206,6 +206,8 @@ func (self *Sidecar) PlanMemberRole(ctx context.Context, memberId Id, role bridg
 	return self.planMemberRole(ctx, memberId, role, true)
 }
 
+// The plan at the newest verified state. lookForKeys has it wait a moment for the admin inbox's key where the member stops
+// reading that inbox.
 func (self *Sidecar) planMemberRole(ctx context.Context, memberId Id, role bridge.MemberRole, lookForKeys bool) (*MemberRolePlan, error) {
 	state, err := self.memberRevokeState()
 	if err != nil {
@@ -220,7 +222,7 @@ func (self *Sidecar) planMemberRole(ctx context.Context, memberId Id, role bridg
 		return nil, err
 	}
 	if lookForKeys && configRoleAdmitsMembers(plan.Role) && !configRoleAdmitsMembers(role) {
-		plan.Inboxes, err = self.inboxKeysLost(ctx, state.inboxesLosingAdmin(memberId, identity.SidecarId), self.inboxKeyWait())
+		plan.Inboxes, err = self.inboxKeysLost(ctx, state.inboxesLosingAdmin(identity.SidecarId, memberId), self.inboxKeyWait())
 		if err != nil {
 			return nil, err
 		}

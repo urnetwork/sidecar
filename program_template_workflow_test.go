@@ -21,6 +21,7 @@ type testTemplateJob struct {
 	Name  string
 	If    string
 	Needs []string
+	Env   map[string]string
 	Steps []struct{ Run string }
 }
 
@@ -309,6 +310,58 @@ exit 10`
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Errorf("%s's job is no shell: %v %s", row.Id, err, output)
 		}
+	}
+}
+
+// A checkout has none of a repository's packages, so the job installs what its lockfile names before the first check,
+// frozen and without install scripts, and no check of its own may fetch (§41.21).
+func TestProgramTemplateWorkflowInstallsThePackages(t *testing.T) {
+	manager := `echo "${0##*/} $*" >> "$HOME/log.txt"
+mkdir -p node_modules/.bin
+printf '#!/bin/sh\necho "vitest $*" >> "$HOME/log.txt"\n' > node_modules/.bin/vitest
+chmod +x node_modules/.bin/vitest`
+	vitest := ProgramTemplateCheck{Tool: "Vitest", Language: "TypeScript and JavaScript", Command: []string{"vitest", "run"}, Holds: true}
+	pytest := ProgramTemplateCheck{Tool: "pytest", Language: "Python", Command: []string{"uv", "run", "--locked", "pytest"}, Holds: true}
+	uv := `echo "uv $* offline=${UV_OFFLINE:-}" >> "$HOME/log.txt"`
+	log := func(check ProgramTemplateCheck, tools map[string]string) (string, bool) {
+		home := t.TempDir()
+		job := testTemplateWorkflowJobs(t, templateWorkflow(&ProgramTemplatePreview{Template: "properties", Checks: []ProgramTemplateCheck{check}}))["checks"]
+		output, passed := testTemplateStep(t, job, []string{"HOME=" + home, "UV_OFFLINE=" + job.Env["UV_OFFLINE"]}, tools)
+		lines, err := os.ReadFile(filepath.Join(home, "log.txt"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return string(lines) + output, passed
+	}
+	for _, row := range []struct {
+		tool  string
+		files []string
+		want  string
+	}{
+		{tool: "npm", files: []string{"package-lock.json"}, want: "npm ci --ignore-scripts --no-audit --no-fund\n"},
+		{tool: "pnpm", files: []string{"pnpm-lock.yaml"}, want: "pnpm install --frozen-lockfile --ignore-scripts\n"},
+		{tool: "yarn", files: []string{"yarn.lock"}, want: "yarn install --frozen-lockfile --ignore-scripts\n"},
+		{tool: "yarn", files: []string{"yarn.lock", ".yarnrc.yml"}, want: "yarn install --immutable --mode=skip-build\n"},
+		{tool: "bun", files: []string{"bun.lock"}, want: "bun install --frozen-lockfile --ignore-scripts\n"},
+	} {
+		tools := map[string]string{row.tool: manager}
+		for _, name := range row.files {
+			tools[name] = ""
+		}
+		if got, passed := log(vitest, tools); !passed || got != row.want+"vitest run\n" {
+			t.Errorf("%s: passed %v with %q", row.files, passed, got)
+		}
+		tools[row.tool] = "exit 1"
+		if got, passed := log(vitest, tools); passed || strings.Contains(got, "vitest") {
+			t.Errorf("%s that won't install: passed %v with %q", row.files, passed, got)
+		}
+	}
+	if got, passed := log(pytest, map[string]string{"uv": uv, "uv.lock": ""}); !passed || got != "uv sync --locked offline=\nuv run --locked pytest offline=1\n" {
+		t.Errorf("uv: passed %v with %q", passed, got)
+	}
+	// a repository's packages are no need of a check in another language
+	if got, passed := log(ProgramTemplateCheck{Tool: "Go", Language: "Go", Command: []string{"go", "test"}, Holds: true}, map[string]string{"go": "exit 0", "package-lock.json": "", "uv.lock": ""}); !passed || got != "" {
+		t.Errorf("Go: passed %v with %q", passed, got)
 	}
 }
 

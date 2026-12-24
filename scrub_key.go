@@ -135,7 +135,8 @@ type redactionKeyEntry struct {
 type redactionKeyStore struct {
 	store *ConnectionStore
 	list  *RedactionList
-	// Makes the member's secret repo as part of an act the person confirmed.
+	// Makes the member's secret repo as part of an act the person confirmed. An id beside an error is of a repo that may
+	// stand half made, which a later read finishes (finishRepo).
 	create func(ctx context.Context, memberId Id) (Id, error)
 
 	syncLock sync.Mutex
@@ -229,10 +230,12 @@ func (self *redactionKeyStore) syncOnce(ctx context.Context, confirmed bool) (bo
 		}
 		if self.madeId == nil || store.ownRepo(*self.madeId, memberId) != nil {
 			repoId, err := self.create(ctx, memberId)
+			if repoId != (Id{}) {
+				self.madeId = &repoId
+			}
 			if err != nil {
 				return false, err
 			}
-			self.madeId = &repoId
 		}
 		entries = append(entries, &redactionKeyEntry{repoId: *self.madeId, record: &redactionKeyRecord{Format: redactionKeyFormat}})
 	}

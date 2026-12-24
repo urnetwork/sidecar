@@ -42,6 +42,7 @@ type DaemonStorageLeftReply struct {
 	Refusal *DaemonStorageRefusal    `json:"refusal,omitempty"`
 }
 
+// The reply that lists items, and names dir as the folder an export of them made.
 func newDaemonStorageLeftReply(items []*StorageLeftItem, dir string) *DaemonStorageLeftReply {
 	reply := &DaemonStorageLeftReply{Items: []*DaemonStorageLeftItem{}, Dir: dir}
 	for _, item := range items {
@@ -73,6 +74,8 @@ func DaemonStorageLeftMethods(daemon *Daemon) []*DaemonMethod {
 			Name:    DaemonMethodStorageLeftExport,
 			Network: true,
 			Confirm: true,
+			// one cut short leaves a part of the content, readable, in a folder its caller never hears of
+			Long: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonStorageFolderParams{}
 				if err := decodeDaemonStorageParams(call, params); err != nil {

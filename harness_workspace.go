@@ -47,6 +47,9 @@ type harnessWorkspace struct {
 	root         *os.Root
 	capByteCount int64
 
+	// ends the watch for other programs' files and waits for its last scan; nil where none was started
+	endWatch func()
+
 	stateLock sync.Mutex
 	removed   bool
 	// the mutation queue: one write at a time per path
@@ -115,7 +118,12 @@ func (self *harnessWorkspace) closeWorkspace(remove bool) error {
 	if self.container != nil {
 		return self.container.Close()
 	}
-	if err := self.root.Close(); err != nil {
+	// a scan under way fails at its next name once the root is closed
+	err := self.root.Close()
+	if self.endWatch != nil {
+		self.endWatch()
+	}
+	if err != nil {
 		return err
 	}
 	if !remove {

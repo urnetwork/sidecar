@@ -1,0 +1,335 @@
+//go:build !ios_extension
+
+// §16.6's k approvers while a request gathers them. A rule may ask for more than one approver, and a grant that touches
+// others needs an admin among them (§8.6), so one approval need not settle a request. Both sides count the approvals so
+// far as the authorization log will count them (SpendRule; acl_grant.go's grantQuorum):
+//
+//	approver   a request stays on the list of each named approver whose approval would still help, until the set is
+//	           whole, someone denies or cancels it, or it expires (ApprovalApprover.waiting). An approver who has
+//	           answered is not asked again on any device
+//	requester  a request that lacks an approval stays pending: the inbox goes on asking its log, keeps each approver's
+//	           decision and passes over what comes once the set is whole, so a late denial takes nothing back
+//	           (ApprovalInbox.lacks)
+//
+// A device that holds no verified state counts nothing, and takes a request's first answer as the last.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The approvals a request's log holds, for the approver's side. RecordApprovals implements it; with a log that does not,
+// a request's first answer settles it for its approvers, and an activation embeds this device's approval alone.
+type approverApprovals interface {
+	// The requests an approval stands on, which nobody denied or cancelled and which have not expired, as this device
+	// last read the logs: Pending leaves them out.
+	approved() ([]*RecordPendingApproval, error)
+	// Each decision approving approvalId in logId, its Signed as stored, in the log's order.
+	approvals(logId Id, approvalId Id) [][]byte
+	// Whether sidecarId reads logId, and so finds there what its approvers file.
+	reads(logId Id, sidecarId Id) bool
+}
+
+var _ approverApprovals = (*RecordApprovals)(nil)
+
+// See approverApprovals.
+func (self *RecordApprovals) approved() ([]*RecordPendingApproval, error) {
+	logIds, err := self.approvalLogs()
+	if err != nil {
+		return nil, err
+	}
+	undecided := []*RecordPendingApproval{}
+	unsent := self.writer.unsentAnswers()
+	held := map[string]bool{}
+	for _, logId := range logIds {
+		undecided = append(undecided, self.undecidedIn(logId, held, unsent)...)
+	}
+	return slices.DeleteFunc(undecided, func(waiting *RecordPendingApproval) bool { return !waiting.Approved }), nil
+}
+
+// See approverApprovals, over the entries this device's reader holds.
+func (self *RecordApprovals) approvals(logId Id, approvalId Id) [][]byte {
+	entries, _ := self.reader.EntriesOfKinds(logId, 0, RecordKindApprovalDecision)
+	approvals := [][]byte{}
+	for _, entry := range entries {
+		if answered, ok := recordAnswerApprovalId(entry); ok && answered == approvalId && recordEntryApproves(entry) {
+			approvals = append(approvals, bytes.Clone(entry.Body))
+		}
+	}
+	return approvals
+}
+
+// See approverApprovals.
+func (self *RecordApprovals) reads(logId Id, sidecarId Id) bool {
+	return self.writer.auth().Reads(logId, sidecarId)
+}
+
+// Whether the approvals of approverIds make the set rule asks for: its count of approvers it names, and §8.6's admin
+// clause (spendableLocalSet's last two steps).
+func approvalSetWhole(rule SpendRule, approverIds []Id) bool {
+	return approvalNamedCount(rule, approverIds) >= rule.ApproverCount() && rule.AdminClauseMet(approverIds)
+}
+
+// How many of approverIds rule names.
+func approvalNamedCount(rule SpendRule, approverIds []Id) int {
+	namedCount := 0
+	for _, approverId := range approverIds {
+		if rule.Names(approverId) {
+			namedCount += 1
+		}
+	}
+	return namedCount
+}
+
+// The approvals of one request that the rule governing it counts.
+type approvalTally struct {
+	rule SpendRule
+	// each its Signed as stored, in the order given, an approver's first alone, with its approver and the device that
+	// signed it beside it
+	counted     [][]byte
+	approverIds []Id
+	signerIds   []Id
+	// every member the log holds an approval in the name of, counted or not: each member answers once
+	answeredIds []Id
+}
+
+// Counts the approvals among decisions, each its Signed as stored, for request under the rule that governs it at state
+// now. Nil where no rule there takes the request.
+func approvalTallyOf(state SpendState, request *StoredApprovalRequest, decisions [][]byte, now time.Time) *approvalTally {
+	requesterId := recordIdOf(request.Request.GetRequesterSidecarId())
+	rule, err := state.Govern(request.Action, requesterId, now)
+	if err != nil {
+		return nil
+	}
+	tally := &approvalTally{rule: rule}
+	evidence := rule.Evidence()
+	for _, storedSigned := range decisions {
+		decision, err := ParseStoredApprovalDecision(storedSigned)
+		if err != nil || protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+			continue
+		}
+		approverId := recordIdOf(decision.Decision.GetApproverMemberId())
+		tally.answeredIds = append(tally.answeredIds, approverId)
+		if slices.Contains(tally.approverIds, approverId) || !decision.Binds(request) || approvalVerifyDecision(decision, state, requesterId) != nil {
+			continue
+		}
+		if slices.Contains(evidence, protocol.ApprovalChannel(decision.Decision.GetChannel())) && (rule.Names(approverId) || rule.ClauseAdmin(approverId)) {
+			signerId, _ := IdFromBytes(decision.Signed.GetSignerId())
+			tally.counted = append(tally.counted, storedSigned)
+			tally.approverIds = append(tally.approverIds, approverId)
+			tally.signerIds = append(tally.signerIds, signerId)
+		}
+	}
+	return tally
+}
+
+// Whether the approvals make the set.
+func (self *approvalTally) whole() bool {
+	return approvalSetWhole(self.rule, self.approverIds)
+}
+
+// Whether the rule asks for more than any one approver's answer: more than one approver, or an admin beside the one.
+func (self *approvalTally) asksMany() bool {
+	return 1 < self.rule.ApproverCount() || !self.rule.AdminClauseMet(nil)
+}
+
+// Whether memberId has not answered and its approval would bring the set nearer: as one of the approvers still missing,
+// or for the admin clause. Where any one approver settles the request, the first answer has.
+func (self *approvalTally) wants(memberId Id) bool {
+	if !self.asksMany() || slices.Contains(self.answeredIds, memberId) || self.whole() {
+		return false
+	}
+	if self.rule.Names(memberId) && approvalNamedCount(self.rule, self.approverIds) < self.rule.ApproverCount() {
+		return true
+	}
+	return !self.rule.AdminClauseMet(self.approverIds) && self.rule.AdminClauseMet(append(slices.Clone(self.approverIds), memberId))
+}
+
+// P as this device counts a request's approvals: the installed gate's, and in an app with none, the verified state its
+// config follower holds. Nil where neither stands, or where the projection forked.
+func (self *ApprovalApprover) countingState() SpendState {
+	if state, err := self.sidecar.approvalSpendState(); err == nil && state != nil {
+		if state.Forked() {
+			return nil
+		}
+		return state
+	}
+	if _, err := self.sidecar.ApprovalGate(); err == nil {
+		// a gate that holds no state speaks for this device
+		return nil
+	}
+	follower := self.sidecar.ConfigFollower()
+	if follower == nil {
+		return nil
+	}
+	_, client := follower.StandingPolicy()
+	if client == nil || client.Fork() != nil || client.State() == nil {
+		return nil
+	}
+	state, err := NewConfigSpendState(client.State(), false)
+	if err != nil {
+		return nil
+	}
+	return state
+}
+
+// The requests that wait for this device's member: the log's unanswered ones, and those an approval stands on whose rule
+// still wants this member's.
+func (self *ApprovalApprover) waiting(ctx context.Context) ([]*RecordPendingApproval, error) {
+	pending, err := self.log.Pending(ctx)
+	if err != nil {
+		return nil, err
+	}
+	log, ok := self.log.(approverApprovals)
+	if !ok {
+		return pending, nil
+	}
+	_, _, own, err := self.standing()
+	state := self.countingState()
+	if err != nil || state == nil {
+		return pending, nil
+	}
+	approved, err := log.approved()
+	if err != nil {
+		// Pending read the same logs, and says why none can be
+		return pending, nil
+	}
+	for _, waiting := range approved {
+		if waiting.Request == nil || slices.ContainsFunc(pending, func(listed *RecordPendingApproval) bool {
+			return listed.Request != nil && listed.Request.ApprovalId() == waiting.Request.ApprovalId()
+		}) {
+			continue
+		}
+		if tally := approvalTallyOf(state, waiting.Request, waiting.Approvals, self.sidecar.clock.Now()); tally != nil && tally.wants(own.MemberId) {
+			pending = append(pending, waiting)
+		}
+	}
+	return pending, nil
+}
+
+// What an ApprovalLog may also answer: every decision on an approval, in its log's order up to a cancel, for a request
+// that more than one approver answers. Decision's errors.
+type ApprovalDecisionsLog interface {
+	Decisions(ctx context.Context, approvalId Id) ([]*StoredApprovalDecision, error)
+}
+
+var _ ApprovalDecisionsLog = (*RecordApprovals)(nil)
+
+// The decisions the log holds on approvalId, the first alone from a log that answers no more.
+func (self *ApprovalInbox) logDecisions(ctx context.Context, approvalId Id) ([]*StoredApprovalDecision, error) {
+	if log, ok := self.args.Approvals.(ApprovalDecisionsLog); ok {
+		return log.Decisions(ctx, approvalId)
+	}
+	decision, err := self.args.Approvals.Decision(ctx, approvalId)
+	if err != nil {
+		return nil, err
+	}
+	return []*StoredApprovalDecision{decision}, nil
+}
+
+// Keeps the decisions a poll read, in the log's order, until the request is settled: what comes after a set its rule
+// asks for, or after a denial, changes nothing. An approval that a rule asking for more than one answer does not count
+// is passed over, since the spend check would refuse the whole set with it.
+func (self *ApprovalInbox) receiveDecisions(ctx context.Context, approvalId Id, decisions []*StoredApprovalDecision) error {
+	for _, decision := range decisions {
+		storedSigned, err := proto.Marshal(decision.Signed)
+		if err != nil {
+			return err
+		}
+		if !self.passedOver(approvalId, storedSigned) {
+			if err := self.receivePolled(ctx, approvalId, storedSigned); err != nil {
+				return err
+			}
+		}
+		if self.settled(approvalId) {
+			return nil
+		}
+	}
+	return nil
+}
+
+// Whether storedSigned approves approvalId under a rule that asks for more than one answer and does not count it.
+func (self *ApprovalInbox) passedOver(approvalId Id, storedSigned []byte) bool {
+	state, err := self.args.Ledger.State(approvalId)
+	if err != nil || state.Request == nil {
+		return false
+	}
+	request, err := ParseStoredApprovalRequest(state.Request)
+	if err != nil {
+		return false
+	}
+	states, err := self.args.states()
+	if err != nil {
+		return false
+	}
+	tally := approvalTallyOf(states, request, [][]byte{storedSigned}, self.args.Clock.Now())
+	return tally != nil && tally.asksMany() && 0 < len(tally.answeredIds) && len(tally.counted) == 0
+}
+
+// Whether a request has its answer: a decision is kept, and no approver is still to be asked.
+func (self *ApprovalInbox) settled(approvalId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	indexed, ok := self.approvalIdRequests[approvalId]
+	return ok && indexed.decided && !indexed.lacking
+}
+
+// Whether the approval, whose rows are state, would spend but for an approver its rule still asks for. False where no
+// verified state says so, and the spend check decides then.
+func (self *ApprovalInbox) lacks(state *ApprovalLedgerState, request *StoredApprovalRequest, now time.Time) bool {
+	if !approvalUsable(state, self.logCancelled(state.ApprovalId), now) {
+		return false
+	}
+	states, err := self.args.states()
+	if err != nil {
+		return false
+	}
+	tally := approvalTallyOf(states, request, state.Decisions, now)
+	return tally != nil && tally.asksMany() && !tally.whole()
+}
+
+// Notes whether the approval lacks an approver as its rows stand now, for the polls (waits, Poll), and answers it.
+func (self *ApprovalInbox) noteLacking(approvalId Id) bool {
+	state, err := self.args.Ledger.State(approvalId)
+	if err != nil || state.Request == nil {
+		return false
+	}
+	request, err := ParseStoredApprovalRequest(state.Request)
+	if err != nil {
+		return false
+	}
+	lacking := self.lacks(state, request, self.args.Clock.Now())
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if indexed, ok := self.approvalIdRequests[approvalId]; ok {
+		indexed.lacking = lacking
+	}
+	return lacking
+}
+
+// approvalStatusOf for one of this inbox's requests: pending while it lacks an approver.
+func (self *ApprovalInbox) statusOf(state *ApprovalLedgerState, request *StoredApprovalRequest, now time.Time) *ApprovalStatus {
+	status := approvalStatusOf(state, request, self.logCancelled(state.ApprovalId), now)
+	if status.State == ApprovalStatusApproved && self.lacks(state, request, now) {
+		status.State = ApprovalStatusPending
+	}
+	return status
+}
+
+// The refusal err of an approval's spend, as *ApprovalPendingError beside it where the approval only lacks an approver:
+// its caller waits as for any request, and the refusal says what for.
+func (self *ApprovalInbox) lackingRefusal(state *ApprovalLedgerState, request *StoredApprovalRequest, now time.Time, err error) error {
+	if SpendRefusalCodeOf(err) != SpendRefusalQuorum || !self.lacks(state, request, now) {
+		return err
+	}
+	return errors.Join(&ApprovalPendingError{ApprovalId: state.ApprovalId}, err)
+}

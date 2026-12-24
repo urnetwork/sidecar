@@ -96,7 +96,7 @@ func TestEnclaveKeeperChoiceCurrentDevice(t *testing.T) {
 		review, err := test.settings.Plan(t.Context(), test.file.EnclaveId, next.String())
 		if err != nil || !review.Eligible || review.Current != test.file.Keeper.String() || review.Choice != next.String() ||
 			!review.ReserveDefault || !review.CommitmentKnown || review.CommitmentNanoUsd != test.amount ||
-			!strings.Contains(review.Terms, "cannot undo a stop") || strings.Contains(review.Terms, "Owners") != indexer {
+			!strings.Contains(review.Terms, "cannot undo a stop") || !strings.Contains(review.Terms, "keychain stays open") || strings.Contains(review.Terms, "Owners") != indexer {
 			t.Fatal("review", review, err)
 		}
 		raw, err := json.Marshal(review)

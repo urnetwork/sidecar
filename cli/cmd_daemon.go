@@ -51,8 +51,6 @@ const (
 	urMethodUnlock         = "unlock"
 	urMethodLock           = "lock"
 	urMethodEnroll         = "enroll"
-	urMethodLogout         = "logout"
-	urMethodLogoutReview   = "logout.review"
 	urMethodKeychainPass   = "keychain.pass"
 	urMethodKeychainRotate = "keychain.rotate"
 )
@@ -127,6 +125,9 @@ type urNetworkStatus struct {
 	// release does not implement. Nothing past it applies here before an update. Zero while the log follows on.
 	ConfigHeldAt uint64 `json:"config_held_at,omitempty"`
 	ConfigLacks  string `json:"config_lacks,omitempty"`
+	// Since when the network's K_sock has been due to change with no Owner's or Admin's device having done it (§9.4's
+	// socket_key_overdue), unix milliseconds. Absent while it is not overdue.
+	SocketKeyOverdueSinceMs int64 `json:"socket_key_overdue_since_ms,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -162,16 +163,6 @@ type urNetworkParams struct {
 	Network string `json:"network,omitempty"`
 }
 
-// What logout.review answers: each shared inbox whose keys may go with this device, in words for the person.
-type urLogoutReviewReply struct {
-	Inboxes []string `json:"inboxes,omitempty"`
-}
-
-// A daemon target that says what a sign-out would lose.
-type urLogoutReviewTarget interface {
-	reviewLogout(networkId sidecar.Id) (*sidecar.SidecarLogoutReview, error)
-}
-
 // An enrollment's reply.
 type urEnrollReply struct {
 	Generation int64 `json:"generation"`
@@ -186,8 +177,9 @@ type urDaemonTarget interface {
 	lock()
 	// Enrolls into network, a hosted one by name, or, empty, the one urDaemonNetwork.enroll picks.
 	enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error)
-	// Logs the hosted network networkId out, leaving the others running.
-	logout(ctx context.Context, networkId sidecar.Id) error
+	// Logs the hosted network networkId out, leaving the others running, as the person confirmed it: params names the
+	// review they read, and pid is the caller's, as the daemon read it.
+	logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, pid int) error
 	changePass(oldPass []byte, newPass []byte) error
 	rotateKeychain(ctx context.Context, pass []byte) error
 }
@@ -221,6 +213,9 @@ type urDaemonNetwork struct {
 	bridges *urBridgeDaemon
 	// between an indexer's launch and the process its Owner or Admin signed in to (cmd_enclave_key.go)
 	enclaveKeys *sidecar.EnclaveKeyRelay
+
+	// what callerUnderHarness reads a caller's process names from; nil is the system's
+	processes sidecar.ProcessTable
 
 	// one enrollment at a time, since the further network's Sidecar joins the registry when it lands
 	enrollLock sync.Mutex
@@ -312,6 +307,9 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
+			if since := followerStatus.SocketKeyOverdueSince; !since.IsZero() {
+				networkStatus.SocketKeyOverdueSinceMs = since.UnixMilli()
+			}
 			if client := follower.Client(); client != nil {
 				networkStatus.setConfigHold(client.Fork())
 			}
@@ -474,22 +472,13 @@ func (self *urDaemonNetwork) PairChildJoining(ctx context.Context, childJwt stri
 	return &sidecar.DaemonPairReply{NetworkId: networkId, Generation: target.BoundGeneration()}, nil
 }
 
-// What logging networkId out would lose, its shared inboxes' keys handed on first.
-func (self *urDaemonNetwork) reviewLogout(networkId sidecar.Id) (*sidecar.SidecarLogoutReview, error) {
-	running, ok := self.daemon.SidecarForNetwork(networkId)
-	if !ok {
-		return nil, fmt.Errorf("no sidecar runs for network %s", networkId)
-	}
-	return running.ReviewLogout()
-}
-
 // Logs networkId out (CORE-M2-07) and stops hosting it; the other networks run on.
-func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id) error {
+func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, pid int) error {
 	running, ok := self.daemon.SidecarForNetwork(networkId)
 	if !ok {
 		return fmt.Errorf("no sidecar runs for network %s", networkId)
 	}
-	if err := running.Logout(ctx); err != nil {
+	if err := signUrOut(ctx, running, params, self.callerUnderHarness(ctx, pid)); err != nil {
 		return err
 	}
 	if removed := self.daemon.RemoveSidecar(networkId); removed != nil && self.stop != nil {
@@ -660,31 +649,6 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					return nil, err
 				}
 				return &urEnrollReply{Generation: generation}, nil
-			},
-		},
-		{
-			Name:    urMethodLogoutReview,
-			Network: true,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				reply := &urLogoutReviewReply{}
-				reviewer, ok := target.(urLogoutReviewTarget)
-				if !ok {
-					return reply, nil
-				}
-				// a device that never verified its network, or is locked, has nothing to name here, and signs out as it can
-				if review, err := reviewer.reviewLogout(call.NetworkId); err == nil {
-					for _, inbox := range review.Inboxes {
-						reply.Inboxes = append(reply.Inboxes, inbox.Notice())
-					}
-				}
-				return reply, nil
-			},
-		},
-		{
-			Name:    urMethodLogout,
-			Network: true,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				return nil, target.logout(ctx, call.NetworkId)
 			},
 		},
 		{
