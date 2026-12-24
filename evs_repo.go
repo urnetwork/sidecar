@@ -469,6 +469,9 @@ type EvsMountInfo struct {
 // Imports a git repository's history as descending pushes, each under its own signed EvsImport (DESIGN-DETAILS
 // 8.2.6), through the mount registry's local tier: a client with none, head mode's among them, refuses.
 func (self *EvsRepo) Import(ctx context.Context, args *EvsImportArgs) (*EvsImportResult, error) {
+	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
+		return nil, err
+	}
 	mailbox, err := self.isMailbox()
 	if mailbox {
 		return nil, ErrEvsMailboxImport
@@ -502,6 +505,9 @@ func (self *EvsRepo) VerifiedSince(refId Id) time.Time {
 // §11.12's delete: files RepoDelete{repo_id, a new deletion_id, now}, then DELETE /evs/v1/repos/<id>, ?now=1 with
 // now. Members get a hint and stop syncing; without now, Restore may bring it back within 7 days.
 func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
+	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
+		return err
+	}
 	if self.client.args.FileStatement == nil {
 		return ErrEvsNoStatementPoster
 	}
@@ -525,6 +531,9 @@ func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
 // §11.12's restore: files RepoRestore of the deletion the newest verified config state holds for the repo, then
 // POST /evs/v1/repos/<id>/restore. A repo past deleted answers 409 SHREDDING.
 func (self *EvsRepo) Restore(ctx context.Context) error {
+	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
+		return err
+	}
 	if self.client.args.FileStatement == nil {
 		return ErrEvsNoStatementPoster
 	}

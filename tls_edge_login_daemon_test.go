@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -90,7 +91,7 @@ func (self *tlsEdgeLoginDaemonTestWorld) call(t *testing.T, mode string, params 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dispatchTest(self.daemon, mode, string(line))
+	return dispatchTestFrom(self.daemon, mode, string(line), os.Getpid())
 }
 
 // The params of a call for origin and nonce on the world's network.

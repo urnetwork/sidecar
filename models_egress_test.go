@@ -521,7 +521,9 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 		"models.set":            regexp.MustCompile(`"models\.set"`),
 	}
 	allowed := map[string][]string{
-		"infer_daemon.go":               {"InferSetModels", "DaemonMethodModelsSet", "models.set"},
+		"infer_daemon.go": {"InferSetModels", "DaemonMethodModelsSet", "models.set"},
+		// its row, which refuses it to an agent's shell and calls nothing
+		"daemon_method_rules.go":        {"models.set"},
 		"infer_models.go":               {"SetModelsKey"},
 		"cli/cmd_harness_cache.go":      {"DaemonMethodModelsSet"},
 		"cli/harness_console_picker.go": {"DaemonMethodModelsSet"},

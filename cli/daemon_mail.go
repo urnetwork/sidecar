@@ -43,7 +43,8 @@
 // mail.list and mail.read are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
 // answer holding any first taints, fsynced, each run whose harness process is the caller's ancestor, by the peer pid
 // the system reports and never one the caller writes (§5.8's control-mode reads, §16.7's pid ancestry), as
-// control-mode search does, and a caller whose process cannot be read gets none of it.
+// control-mode search does, and a caller whose process cannot be read gets none of it. The dispatch refuses the two, and
+// mail.send, to an agent's shell before that (the core's daemon_method_rules.go): an agent has mail tools of its own.
 //
 // The vault's readers are the mailbox owner's consented devices alone (§15.8), and none of its paths is an agent's
 // (QD-673): every vault method and mail.codes are Confirm methods, so only a control call a person confirmed in an

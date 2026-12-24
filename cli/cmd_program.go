@@ -13,9 +13,10 @@
 //
 // urProgramSubcommands is the table every later ur program subcommand registers into from its own file (export,
 // import, trust, run, share, unshare, schedule, unschedule). A person's act is called unconfirmed first; where the
-// daemon finds a harness process among ur's ancestors it refuses (person_act), and ur then asks on /dev/tty and calls
-// again confirmed, as ur support send does (§28.8). Every text a card's or a program's writer chose prints sanitized,
-// and --json prints terminal-safe JSON.
+// daemon reads a harness process among ur's ancestors it refuses (person_act), and ur then asks on /dev/tty and calls
+// again confirmed. That yes serves the person while a hosted network's keys are lost and every caller reads as a
+// harness's; an agent's shell gets the refusal again, since its confirmation counts for nothing (DESIGN §16.6). Every
+// text a card's or a program's writer chose prints sanitized, and --json prints terminal-safe JSON.
 
 package main
 
@@ -618,8 +619,8 @@ func runUrProgramItems(ctx context.Context, cli *urCli, options docopt.Opts, id 
 	return nil
 }
 
-// Calls a person's act: unconfirmed, then, where the daemon finds ur under a harness, confirmed once the person says
-// yes on /dev/tty. False where they said no.
+// Calls a person's act: unconfirmed, then, where the daemon reads ur as under a harness, confirmed once the person says
+// yes on /dev/tty (see the file header). False where they said no.
 func callUrProgramPersonAct(ctx context.Context, cli *urCli, method string, params any, question string, result any) (bool, error) {
 	err := cli.callDaemon(ctx, method, params, false, result)
 	var rpcErr *sidecar.DaemonRpcError
