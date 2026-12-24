@@ -7666,7 +7666,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1187. **What happens to the storage that a device holds when the person signs that device out?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: If only this device uses the storage, it is removed at sign-out. Before that, the page has named what is lost for good and the person has given a separate yes. Without a terminal that yes is `ur logout --delete-storage`.
-    - If others use it, or that can't be read, sign-out is refused until the storage is moved or those devices are removed.
+    - If others use it, sign-out is refused until the storage is moved or those devices are removed. A move that isn't finished refuses too.
+    - Changed by the lead the same day: storage that can't be read no longer refuses the sign-out. It is left on the device and never deleted, and a sign-in there to the same network finds it again.
     - A sign-in that merely ended removes nothing.
     - An agent's shell can't sign out at all.
     - Not in the code yet (2026-12-24).
