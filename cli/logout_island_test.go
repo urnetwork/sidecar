@@ -87,12 +87,23 @@ func TestSigningOutTheOnlyDeviceDeletesItsStoreOnlyWhenTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := evs.CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
-	if err != nil {
-		t.Fatal(err)
+	// the person's own yes, which a repository takes: ur repo create over the daemon's socket
+	var repoId sidecar.Id
+	daemon := startTestUrMethodsDaemon(t, shortTestDirectory(t), &testUrDaemonTarget{},
+		&sidecar.DaemonMethod{Name: sidecar.DaemonMethodGitRepositoriesCreate, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			created, err := evs.CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Confirmed: call.Confirmed})
+			if err != nil {
+				return nil, err
+			}
+			repoId = created.RepoId()
+			return &sidecar.DaemonGitRepositoriesReply{Repository: &sidecar.GitRepositoryView{RepoId: repoId, Name: "notes"}}, nil
+		}})
+	ur, _, stderr := newTestUrCli(daemon.socketPath)
+	if code := ur.main(ctx, []string{"ur", "repo", "create", "notes"}); code != urExitOk {
+		t.Fatalf("the first repository: exit %d: %s", code, stderr)
 	}
 	content := []byte("the only copy")
-	repo := evs.Repo(created.RepoId())
+	repo := evs.Repo(repoId)
 	if _, err := repo.Write(ctx, &sidecar.EvsWriteArgs{Path: "note.txt", Content: bytes.NewReader(content), Size: int64(len(content))}); err != nil {
 		t.Fatal(err)
 	}
