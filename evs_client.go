@@ -161,7 +161,10 @@ type EvsClientArgs struct {
 	// an error while a revocation it signed is still pending, so no queued write goes ahead of it. RegisterStatus adds
 	// the storage status's sources this client fills, "queue" and "cache" (EvsComponent), answering their removal:
 	// the Sidecar's RegisterStorageStatusSource. Each nil for none.
-	QueueChanged   func()
+	QueueChanged func()
+	// The name a repo has here, "" for none known, which a queued change keeps: should the store it waits for leave this
+	// device while it is off, no head is read any more that names the repo (evs_queue_leave.go). Nil for none.
+	QueueRepoName  func(repoId Id) string
 	QueueFirst     func(ctx context.Context) error
 	RegisterStatus func(name string, source StorageStatusSource) func()
 	// The cache's cap the person chose, 0 for none (storage.state; evs_mirror_cache.go), read as the cache opens. Nil,
