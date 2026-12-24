@@ -69,10 +69,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 		message, failure, fatal := self.call(ctx, !keepModel)
 		keepModel = false
 		if fatal != nil {
-			if ctx.Err() != nil {
-				return nil, self.aborted()
-			}
-			return nil, &harnessRunEnd{stopReason: harnessSessionStop(fatal), errorMessage: fatal.Error()}
+			return nil, self.fatalEnd(ctx, fatal)
 		}
 		if failure == nil {
 			if 0 < retries {

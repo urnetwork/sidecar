@@ -7,10 +7,12 @@ package sidecar_test
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -141,6 +143,7 @@ func newTestSessionActHost(t *testing.T, world *testRecordWorld, act *testSessio
 		Tools: map[string]*sidecar.HarnessToolSpec{tool.Name(): {Name: tool.Name(), Profiles: []sidecar.HarnessProfile{sidecar.HarnessProfileLocal},
 			New: func(harness *sidecar.Harness) (sidecar.HarnessTool, error) { return tool, nil }}},
 		TurnHooks: map[string]sidecar.HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
+		RunReader: &sidecar.RunFollowerForTest{Reader: host.record.SessionReader()},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +164,25 @@ func (self *testSessionActHost) ask(agent sidecar.HarnessAgent, text string) {
 	self.t.Helper()
 	self.calls.ask()
 	self.prompt(agent, text)
+}
+
+// The agent's model has been told text, and the agent is idle again.
+func (self *testSessionActHost) awaitHeard(agent sidecar.HarnessAgent, text string) {
+	self.t.Helper()
+	late := time.After(sidecar.ScaledForTest(20 * time.Second))
+	for !slices.ContainsFunc(self.router.made(), func(request *sidecar.InferRequest) bool {
+		return slices.ContainsFunc(testSessionContinueTexts(request), func(said string) bool { return strings.Contains(said, text) })
+	}) {
+		select {
+		case <-late:
+			self.t.Fatalf("the agent never hears: %s", text)
+		default:
+			runtime.Gosched()
+		}
+	}
+	if err := agent.WaitForIdle(self.t.Context()); err != nil {
+		self.t.Fatal(err)
+	}
 }
 
 // Goes on with run here, after silentId had it last without giving it up, the zero Id for a holder that did.
@@ -307,5 +329,160 @@ func TestSessionAsksAboutASilentDeviceUntilToldNotTo(t *testing.T) {
 	tablet.ask(onTablet, "Make the alias ada now.")
 	if act.done() != 1 || len(tablet.gate.Requests()) != 1 {
 		t.Fatalf("%d acts, %d requests after the person was asked for the last time", act.done(), len(tablet.gate.Requests()))
+	}
+}
+
+// The laptop comes back online with what it did while the phone went on with the session: its mail, and the end of its run. The phone's agent
+// doesn't do that act again, and asks the person nothing more.
+func TestSessionTakenOverHearsTheOldRunsEnd(t *testing.T) {
+	const isAway = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY
+	world := newTestRecordWorld(t)
+	act := &testSessionAct{}
+	laptop, phone := newTestSessionActHost(t, world, act), newTestSessionActHost(t, world, act)
+	agent, err := laptop.harness.NewAgent(t.Context(), &sidecar.HarnessAgentSpec{Model: testSessionContinueModel, Instructions: "Plan the launch."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop.prompt(agent, "Hello.")
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	laptop.device.tap.setDown(true)
+	laptop.ask(agent, "Make the alias ada.")
+	if act.done() != 1 {
+		t.Fatalf("the laptop did %d acts", act.done())
+	}
+
+	taken := phone.take(agent.Run().Id(), laptop.device.sidecarId)
+	phone.ask(taken, "Make the alias ada.")
+	phone.wantAsked(laptop.device.sidecarId, isAway, false)
+	if count, err := sidecar.LookAtAwayForTest(t.Context(), taken); err != nil || count != 1 {
+		t.Fatalf("%d devices are away, %v", count, err)
+	}
+
+	laptop.device.tap.setDown(false)
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := sidecar.LookAtAwayForTest(t.Context(), taken); err != nil || count != 1 {
+		t.Fatalf("the laptop has its run still, and %d devices are away, %v", count, err)
+	}
+	if err := sidecar.EndMovedForTest(agent, phone.device.sidecarId); err != nil {
+		t.Fatal(err)
+	}
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := sidecar.LookAtAwayForTest(t.Context(), taken); err != nil || count != 0 {
+		t.Fatalf("the laptop's run is over, and %d devices are away, %v", count, err)
+	}
+	// the call that waited is told so
+	phone.awaitHeard(taken, sidecar.ErrSessionActDone.Error())
+	if act.done() != 1 || len(phone.gate.Requests()) != 1 {
+		t.Fatalf("%d acts, %d requests: the laptop had done it", act.done(), len(phone.gate.Requests()))
+	}
+	phone.ask(taken, "Make it once more.")
+	if act.done() != 2 || len(phone.gate.Requests()) != 1 {
+		t.Fatalf("%d acts, %d requests: nothing is unknown any more", act.done(), len(phone.gate.Requests()))
+	}
+}
+
+// The laptop's agent had a child that acted. The phone goes on with the agent's session, and the child's own record says whether its act
+// has a result.
+func TestSessionTakenOverAsksAboutAChildsActs(t *testing.T) {
+	const noResult = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	for _, stays := range []bool{false, true} {
+		func() {
+			t.Log("the act's result is in the record", stays)
+			world := newTestRecordWorld(t)
+			act := &testSessionAct{}
+			laptop, phone := newTestSessionActHost(t, world, act), newTestSessionActHost(t, world, act)
+			agent, err := laptop.harness.NewAgent(t.Context(), &sidecar.HarnessAgentSpec{Model: testSessionContinueModel, Instructions: "Plan the launch."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			laptop.prompt(agent, "Hello.")
+			child, err := laptop.harness.Launch(t.Context(), agent.Id(), &sidecar.HarnessLaunchSpec{Name: "helper", Model: testSessionContinueModel})
+			if err != nil {
+				t.Fatal(err)
+			}
+			act.set(func() {
+				if err := laptop.record.Flush(t.Context()); err != nil {
+					t.Error(err)
+				}
+				if !stays {
+					laptop.device.tap.setDown(true)
+				}
+			})
+			laptop.ask(child, "Make the alias ada.")
+			act.set(nil)
+			if act.done() != 1 {
+				t.Fatalf("the child did %d acts", act.done())
+			}
+			if err := laptop.record.Flush(t.Context()); (err == nil) != stays {
+				t.Fatalf("the laptop's record: %v", err)
+			}
+			phone.ask(phone.take(agent.Run().Id(), sidecar.Id{}), "Is it done?")
+			if stays {
+				if act.done() != 2 || len(phone.gate.Requests()) != 0 {
+					t.Fatalf("%d acts, %d requests: nothing is open, so the grant covers it", act.done(), len(phone.gate.Requests()))
+				}
+				return
+			}
+			if act.done() != 1 {
+				t.Fatalf("%d acts, and nobody was asked", act.done())
+			}
+			phone.wantAsked(laptop.device.sidecarId, noResult, true)
+		}()
+	}
+}
+
+// A fork's agent knows as little as one that takes the session what the other device did since, unless that one gave the session up.
+func TestSessionForkAsksAboutADeviceThatMayHaveActed(t *testing.T) {
+	const isAway = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY
+	for _, isReleased := range []bool{false, true} {
+		func() {
+			t.Log("the laptop gave the session up", isReleased)
+			world := newTestRecordWorld(t)
+			act := &testSessionAct{}
+			laptop, phone := newTestSessionActHost(t, world, act), newTestSessionActHost(t, world, act)
+			agent, err := laptop.harness.NewAgent(t.Context(), &sidecar.HarnessAgentSpec{Model: testSessionContinueModel, Instructions: "Plan the launch."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			laptop.prompt(agent, "Hello.")
+			if err := laptop.record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			silentId := laptop.device.sidecarId
+			if isReleased {
+				silentId = sidecar.Id{}
+			}
+			phone.continues.SetSilentHolderForTest(silentId)
+			plan, err := phone.continues.Plan(t.Context(), &sidecar.SessionContinueSpec{RunId: agent.Run().Id()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			forked, err := phone.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: agent.Run().Id(),
+				Act: sidecar.SessionContinueActFork, At: plan.NodeId.String()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			onPhone, ok := phone.harness.Agent(forked.AgentId)
+			if !ok {
+				t.Fatal("the phone has no agent")
+			}
+			phone.ask(onPhone, "Make the alias ada.")
+			if isReleased {
+				if act.done() != 1 || len(phone.gate.Requests()) != 0 {
+					t.Fatalf("%d acts, %d requests: the laptop gave the session up", act.done(), len(phone.gate.Requests()))
+				}
+				return
+			}
+			if act.done() != 0 {
+				t.Fatalf("%d acts, and nobody was asked", act.done())
+			}
+			phone.wantAsked(laptop.device.sidecarId, isAway, false)
+		}()
 	}
 }

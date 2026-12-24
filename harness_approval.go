@@ -193,6 +193,13 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		})
 	}
 	defer removeCallback()
+	// so does the end of what isn't known about a device that was away
+	defer self.openActs.addCallback(func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})()
 
 	waiting := false
 	setWaiting := func(next bool) {
@@ -217,7 +224,12 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		if !self.lease.admitsAction(ctx) {
 			return nil, ErrSessionActionWaits
 		}
-		action.earlier = step.look()
+		actVersion := self.openActs.judgedVersion()
+		action.earlier = step.look(ctx)
+		action.asksPerson = step.asksPerson
+		if step.isDone() {
+			return nil, step.alreadyDone(ctx, announcedIds)
+		}
 		err := self.gate.Authorize(ctx, action, nil)
 		step.end(ctx, action.Outcome)
 		pending := &ApprovalPendingError{}
@@ -258,7 +270,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		// nothing new for the gate (no decision yet, or one it did not count): the loop parks the call where it may,
 		// else waits for the approval to move
 		if loopCall != nil && loopCall.parkable != nil && loopCall.parkable() {
-			return nil, &harnessParkedError{ApprovalId: approvalId, Kind: request.Kind, NotAfter: status.NotAfter}
+			return nil, &harnessParkedError{ApprovalId: approvalId, Kind: request.Kind, NotAfter: status.NotAfter, actVersion: actVersion}
 		}
 		setWaiting(true)
 		for moved := false; !moved; {
@@ -283,7 +295,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			if err != nil {
 				return nil, err
 			}
-			moved = harnessApprovalMoved(status, now)
+			moved = harnessApprovalMoved(status, now) || step.isJudged()
 			presentedWith = now
 		}
 		// the gate may be able to spend the approval and run the effect now
@@ -377,6 +389,9 @@ func (self *HarnessRun) emitResolved(approvalId Id) {
 	resolved := &HarnessApprovalResolved{ApprovalId: approvalId, State: string(ApprovalStatusApproved)}
 	if status, err := self.approvals.Status(approvalId); err == nil {
 		resolved.State = string(status.State)
+		if status.State == ApprovalStatusPending {
+			resolved.State = HarnessApprovalOutdated
+		}
 		automatic := 0 < len(status.Channels)
 		for _, channel := range status.Channels {
 			resolved.Channels = append(resolved.Channels, harnessApprovalChannelName(channel))

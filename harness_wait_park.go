@@ -107,6 +107,8 @@ type harnessParkedError struct {
 	Kind       SidecarActionKind
 	// the request's not_after, zero where it names none
 	NotAfter time.Time
+	// what was known of acts that may have been done, as the request was made (harnessOpenActs.judgedVersion)
+	actVersion uint64
 }
 
 // Names the approval it waits on.
@@ -246,6 +248,9 @@ func (self *HarnessRun) ParkUnderFor(row string, limit time.Duration) error {
 // One parked call and what remaking it needs.
 type harnessParkedCall struct {
 	calendar *calendarParkedSource
+	// harnessParkedError's, of its last request, and whether the call is made again since it changed
+	actVersion uint64
+	isJudged   bool
 	// The first registered kind 31 wait stays personal even if the
 	// original effect subsequently needs its own independent approval.
 	failedDelivery *HarnessReview
@@ -397,6 +402,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	pending, cancel := context.WithCancel(agent.lifeCtx)
 	entry := &harnessParkedCall{
 		calendar:   captureCalendarParkedSource(agent, tool),
+		actVersion: parked.actVersion,
 		mailOrigin: call.mailOrigin, mailPending: call.mailPending,
 		reviewRequired: call.reviewRequired, review: call.review,
 		enclaveLaunch: call.enclaveLaunch,
@@ -481,7 +487,7 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 	var movedLock sync.Mutex
 	var ready chan struct{}
 	missed := false
-	removeCallback := self.harness.approvals.AddUpdateCallback(func(approvalId Id) {
+	move := func() {
 		movedLock.Lock()
 		defer movedLock.Unlock()
 		if ready != nil {
@@ -490,8 +496,10 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		} else {
 			missed = true
 		}
-	})
-	defer removeCallback()
+	}
+	defer self.harness.approvals.AddUpdateCallback(func(approvalId Id) { move() })()
+	openActs := &entry.agent.run.openActs
+	defer openActs.addCallback(move)()
 
 	var seen *ApprovalStatus
 	for {
@@ -542,8 +550,10 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 			self.settle(ctx, entry, HarnessParkedExpired, "its approval expired with no decision, so it did not run")
 			return
 		}
-		if status.State != ApprovalStatusPending && (seen == nil || seen.ApprovalId != approvalId || harnessApprovalMoved(seen, status)) {
-			seen = status
+		actVersion := openActs.judgedVersion()
+		isJudged := actVersion != entry.actVersion
+		if isJudged || status.State != ApprovalStatusPending && (seen == nil || seen.ApprovalId != approvalId || harnessApprovalMoved(seen, status)) {
+			seen, entry.actVersion, entry.isJudged = status, actVersion, isJudged
 			if done := self.remake(ctx, entry); done {
 				return
 			}
@@ -591,6 +601,10 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	expired := "its approval expired before the call could run"
 	refused := "it was approved, and refused at its check: "
 	succeeded := "it was approved and ran: "
+	if entry.isJudged {
+		// what another device did before is known by now, and nobody may have decided
+		refused, succeeded = "it was refused at its check: ", "it needs no answer any more and ran: "
+	}
 	if entry.view.Row == "K-102" {
 		expired = "in_use: the edit wait expired before the call could run"
 		refused = "the editor released the file, but the write was refused: "
@@ -788,13 +802,19 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			entry.agent.run.emitResolved(was)
 		}
 		self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallResumed, &view))
-		self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s) changed what it would do since the person saw it, "+
-			"so it did not run: it waits on a new approval showing what changed, %s.", entry.toolCall.Id, entry.toolCall.Name,
+		why := "changed what it would do since the person saw it, so it did not run: it waits on a new approval showing what changed"
+		if entry.isJudged {
+			why = "did not run yet: what another device of the person did before is known by now, so it waits on a new approval that says so"
+		}
+		self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s) %s, %s.", entry.toolCall.Id, entry.toolCall.Name, why,
 			view.WaitingOn), nil, nil)
 		return false
 	case err != nil:
 		if !entry.timer.available() {
 			return true
+		}
+		if errors.Is(err, ErrSessionActDone) {
+			refused = ""
 		}
 		self.settle(ctx, entry, HarnessParkedRefused, refused+err.Error())
 		return true
