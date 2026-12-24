@@ -1665,8 +1665,8 @@ connect.bringyour.com         443  rungs 1-2: RPC, streams, sockets, mail, bridg
 sockets.bringyour.com         443  with sockets (§9), a Community store's evs/store among them (owner decision 816)
 dns.bringyour.com             443  with records or TLSA (§12.8)
 api.certspotter.com, crt.sh   443  with tls: the CT watch (§13)
-ur.io                         443  optional: install.sh, the release key, this list, `ur update`'s check
-github.com                    443  optional: install.sh's and `ur update`'s downloads, and the host GitHub
+ur.io                         443  optional: install.sh, the release key, this list
+github.com                    443  optional: `ur update`'s check, its and install.sh's downloads, and the host GitHub
                                    sends them to
 ```
 

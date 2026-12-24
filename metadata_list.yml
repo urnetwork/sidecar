@@ -1,4 +1,4 @@
-# metadata_list.yml v93; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v95; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -417,6 +417,10 @@
 # ext-18 is new: a git host outside URnetwork that a person listed (owner decision 1146). In the core, in no app yet.
 # v93, updated 2026-12-24 for who holds a network's log (owner decision 1188). api-7 gains when our servers took it, when
 # its person moved it home, and since when new networks keep their own. In the server, not joined yet.
+# v94, updated 2026-12-24 for releases of `ur` on GitHub (owner decision 1149). ext-17, GitHub, also sees `ur update`'s
+# daily read, and ext-11, Cloudflare in front of ur.io, no longer does.
+# v95, updated 2026-12-24 for the compute policy's address (owner decision 1199). ext-19 is new: the storage at apt.ur.io,
+# which serves the policy and its tickets in ur.io's place. Nothing is published there yet.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -1127,7 +1131,7 @@ ext-10:
 ext-11:
   service: Cloudflare, which terminates https://ur.io
   store: external
-  sees: every request to https://ur.io, page requests, smtp-7's fetches and `ur update`'s daily reads of `latest.json` among them, with the client's address and time; it can alter page script, and through it request views while that script runs; never the key origin's code, key or token, since sidecar.ur.io is served direct (EX7; §19.5's W10)
+  sees: every request to https://ur.io, page requests and smtp-7's fetches among them, with the client's address and time; it can alter page script, and through it request views while that script runs; never the key origin's code, key or token, since sidecar.ur.io is served direct (EX7; §19.5's W10)
   why: ur.io is served through it; the key origin is not (owner decision 211)
   ttl: Cloudflare's
   owner: §18.8
@@ -1169,8 +1173,8 @@ ext-16:
 ext-17:
   service: GitHub, which serves the release artifacts
   store: external
-  sees: per download, by install.sh or `ur update`, the client's address and time and the file's name, which names the release, the system and the architecture; no account, token, cookie or sidecar id
-  why: a release's artifacts are assets of its GitHub release, and `ur` checks each against the sums both release keys sign (§4.10; DESIGN-COMPUTE.md §45)
+  sees: per daily check of `ur`, the client's address and time, which say that the address runs `ur`; per download, by install.sh or `ur update`, those and the file's name, which names the release, the system and the architecture; no account, token, cookie or sidecar id
+  why: a release of `ur` is one of urnetwork/sidecar on GitHub, statement, sums, signatures and artifacts, and `ur` checks each against the sums both release keys sign (§4.10; DESIGN-COMPUTE.md §45; owner decision 1149)
   ttl: GitHub's
   owner: §4.10
 ext-18:
@@ -1180,6 +1184,13 @@ ext-18:
   why: the person listed that host and repository, and their agents clone and push there (owner decision 1146; DESIGN-COMPUTE.md §57)
   ttl: the host's own; a key or repository removed here ends nothing there
   owner: DESIGN-COMPUTE.md §57
+ext-19:
+  service: the storage and CDN at https://apt.ur.io, which serve URnetwork's public files, the compute policy and its daily tickets among them
+  store: external
+  sees: from a device whose person or agent has asked for remote models or a cloud computer, about every 6 hours, the address and time of the fetch and which policy version and which day's ticket it asks for; the monitoring's own reads; no account, token, cookie or sidecar id
+  why: a device needs the newest signed policy and a current ticket before any remote work, and trusts their signature and not the host (owner decision 1199; DESIGN-COMPUTE.md §5.4)
+  ttl: the provider's
+  owner: DESIGN-COMPUTE.md §5.4
 compute-1:
   service: compute (the broker, computeservice on server/cli/compute) and taskworker (compute_settle, compute_op_recover, compute_direct_settle, compute_rollup_day)
   store: compute_op, compute_charge (daily partitions), compute_charge_day and compute_direct_mismatch (MG-C1); compute_direct_usd_request and compute_usdc_request and compute_tee_grant (MG-C2); Redis {cmp_<network_id>} (the holds and unsettled charges, each under its operation key), {cmpd_<k_p>} (direct calls in flight, nonce to hash and hold, and the nonces used in the last 15 seconds) and {cmpp_<k_p>} (direct calls pending while their provider's lookup fails, nonce to hold, no hash; and each UTC day's counts of the provider's settled calls and failed receipts, the failures by network)

@@ -172,8 +172,8 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 - **Deferred.** A release log, named in §2.19's Later row and nowhere else in DESIGN.md. It has no requirement, D- item, task or FS row.
 - **Why.** DESIGN.md gives no reason beyond the Later row.
-- **Launch instead.** A release is promoted, its `SHA256SUMS` signed, and `install.sh` checks the signature before it installs (§4.10; owner decision 264). The two keys that sign the apps' releases will sign it, and a person confirms each release (owner decision 1149; not built).
-- **Lost.** A public record of every promoted release. A signed release offered to one host and to no one else leaves no trace that others can find.
+- **Launch instead.** Each release's `SHA256SUMS` is signed by the two keys that sign the apps' releases, a person confirming it, and `install.sh` checks the first signature before it installs (§4.10; owner decision 1149).
+- **Lost.** A public record of every signed release that nobody can change afterwards. A signed release offered to one host and to no one else leaves no trace that others can find.
 - **Dark in code.** Nothing is built.
 - **Held.** Nothing: no task or track waits on it.
 - **To bring back.** A design for the log and for who checks it, then a step in the promotion that §4.10 describes.
@@ -244,7 +244,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Lost.** `apt upgrade` and `dnf upgrade` never reach `ur`; `ur update` does instead.
 - **Dark in code.** Nothing is built.
 - **Held.** Nothing: no task or track waits on it.
-- **To bring back.** The owner's decision. Q-REPO-6's option (b) needs a second offline two-person GPG key, signing at promotion, and repository trees under ur.io/app.
+- **To bring back.** The owner's decision. Q-REPO-6's option (b) needs a GPG key of its own, signing at each release, and repository trees under ur.io/app.
 
 <a id="repo-v1"></a>
 ### §4's v1 set

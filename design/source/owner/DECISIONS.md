@@ -7437,7 +7437,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It amends owner decisions 264 and 820, by which the signed sums and the pointer to the newest release are on ur.io. It also replaces the two offline keys of 264, 821's answer 6 and 822, which were never made.
     - Cost: one person with that Mac can release alone, where the two offline keys would have taken two people.
     - Open: the old release key was also to certify the key that signs the compute policy (DESIGN-COMPUTE.md §5.4). The owner was asked about `ur`'s releases, so that certificate still needed an offline key, which doesn't exist. Owner decision 1199 answers it: the same two keys.
-    - Not built (2026-12-23), except that the full build on this release's branch already makes `ur`. Until its design is written, §§4.10 and 4.12 and DESIGN-COMPUTE.md §45 describe the way it was.
+    - Folded: §2.6, §2.8 (ext-11, ext-17), §4.10, §4.12, D-REPO-7, D-REPO-12; DESIGN-COMPUTE.md §45. Built; no release of `ur` is published yet, which only the owner can do.
 
 1150. **May ur.io/app receive a person's mail?**
     - Statement: asked whether ur.io in the browser may receive the mail that comes to a person's own addresses, the owner chose “Yes, while the page is open” (2026-12-23).
@@ -7744,12 +7744,13 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: The two keys that sign the apps' and `ur`'s releases (1149) vouch for the compute policy (DESIGN-COMPUTE.md §5.4). They take the place of the offline two-person key and of the four holders with hardware tokens, none of which was ever made.
     - It answers what 1149 left open, and changes CO-42's answer to Q-ATTEST-4.
     - Cost: the owner can sign alone on the release Mac, and whoever controls that Mac could point people's work at a wrong provider.
-    - Not built yet (2026-12-24), so every build still refuses every compute policy.
+    - Built on 2026-12-24. No policy has been signed or published yet, and until one is, every device refuses remote models and cloud computers.
+    - As built, the daily tickets are signed at most 14 days ahead, so the owner signs at least every 14 days. That is more often than the 90 days the question named.
 
 1200. **What signs a release?**
     - Statement: on the question of 1199, the owner added: “all release signings need to be done by the factury/release/main.go tool” (2026-12-24).
     - Answer: factury/release makes every signature a release needs: the apps' and `ur`'s (1149), and the compute policy's (1199).
-    - Not built yet for `ur` and the compute policy (2026-12-24).
+    - Built for `ur` and the compute policy too (2026-12-24). Nothing of either is published yet.
 
 1201. **Where does a person find their Go apps?**
     - Statement: the owner chose “On the Programs page (Recommended)” (2026-12-24; DESIGN-UI.md's Q-UI-138).

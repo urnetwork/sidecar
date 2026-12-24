@@ -3731,7 +3731,7 @@ FS-145 §7,11  cloud enclaves' evidence and lifecycle (owner decision 817): reco
               reports from GCP's and AWS's confidential VMs and TDX quotes from GCP's, beside  35
               DESIGN-COMPUTE.md §18's attestation vectors: the approving member device
               verifies each report or quote itself against a measurement that the release's
-              signed SHA256SUMS (§4.10's two-person signing, §19.11) and the signed policy
+              signed SHA256SUMS (§4.10, §19.11) and the signed policy
               (DESIGN-COMPUTE.md §5.4) both hold, and admits the incarnation, while a
               measurement outside either, a debug policy, a stale TCB, a forged or unchained
               signature, a report bound to another key or nonce, and a plain VM offering no
