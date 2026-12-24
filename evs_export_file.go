@@ -424,7 +424,12 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 		}
 		// a one-part push's record, or a push in parts' every part, a re-seeded push's reseed records included
 		// (QD-818), its changes joined in part order as one push's
-		payload, err := self.pushContent(ctx, head, statement)
+		var payload *EvsCheckedPayload
+		if scan != nil {
+			payload, err = self.pushContentDropped(ctx, head, statement, scan.held)
+		} else {
+			payload, err = self.pushContent(ctx, head, statement)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -490,6 +495,18 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 					}
 				}
 				forget(change.TokenPath)
+				continue
+			}
+			if change.Elided {
+				// a file's, as a drop takes no directory: its drop's stub, where its content would have exported
+				if changeIgnored || len(pathNames) == 0 || bytes.Equal(pathNames[0], []byte(evsExportSkippedDirectory)) {
+					continue
+				}
+				line, err := self.exportFormat2Elided(ctx, writer, scan, statement, change, pathNames, state)
+				if err != nil {
+					return nil, nil, err
+				}
+				noteLines = append(noteLines, line)
 				continue
 			}
 			entry := &protocol.EvsEntryVersion{}

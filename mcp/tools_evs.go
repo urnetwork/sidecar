@@ -227,6 +227,7 @@ var (
 	errMcpEvsNoRoom      = NewMcpError(McpCodeFailedPrecondition, "EVS_QUOTA_LIMIT: the store has no room for this write, so nothing of it was kept: a person may make room there, or raise its cap", false)
 	errMcpEvsDropFollow  = NewMcpError(McpCodeInvalidArguments, "follow, a dry run through renames, is not built: preview the path alone", false)
 	errMcpEvsDropLineage = NewMcpError(McpCodeFailedPrecondition, "the path's history cannot be previewed as one drop: evs cannot follow its lineage, or it is past one drop's bounds", false)
+	errMcpEvsDropFailed  = NewMcpError(McpCodeUnavailable, "evs could not finish the dry run, as while its clock is not known to be right: preview the path again later", true)
 	errMcpEvsDropScope   = NewMcpError(McpCodeRefused, "evs takes a drop's dry run only from the repo's admins", false)
 	errMcpEvsDropBudget  = NewMcpError(McpCodeRefused, "the repo's dry runs for today are spent: a person may preview it with ur history drop later", false)
 	errMcpEvsSecret      = NewMcpError(McpCodeRefused, "the content holds what reads as a secret, which a shared repo never takes: write it to your vault, or leave it out", false)
@@ -685,6 +686,8 @@ func mcpEvsDropPreviewError(err error) error {
 		return errMcpEvsDropFollow
 	case errors.Is(err, sidecar.ErrEvsDropUnlinked), errors.Is(err, sidecar.ErrEvsDropTooLarge):
 		return errMcpEvsDropLineage
+	case errors.Is(err, sidecar.ErrEvsDropPreviewFailed):
+		return errMcpEvsDropFailed
 	}
 	if evsError, ok := sidecar.EvsErrorOf(err); ok {
 		switch evsError.Code {

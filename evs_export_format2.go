@@ -23,9 +23,10 @@
 //	          blobs and pass through unchanged
 //
 // The scan reads each push's record once more before the replay writes anything, so a pointer or a stub is decided
-// before the commit holding it is written. Not built, failing closed: a record whose entry versions evs zeroed for a
-// dropped version that holds an inline record (DESIGN-DETAILS 10.2.9's records row) fails its payload check, so such a
-// ref's export fails; a file-mode ref past a path epoch refuses, as format 1's does.
+// before the commit holding it is written. A record whose entry version evs sends as zeros, a dropped version that held
+// an inline record (DESIGN-DETAILS 10.2.9's records row), exports as its drop's stub, the zeros held to that DROP
+// (evs_push_dropped.go); its mode went with its entry, so the stub takes the mode its path has in the replay, 100644
+// where it has none. Not built, failing closed: a file-mode ref past a path epoch refuses, as format 1's does.
 //
 // On every leg but ios_extension; only a desktop host runs it.
 
@@ -49,6 +50,8 @@ type evsExportFormat2 struct {
 	lastDelete  uint64
 	// the executed drops, oldest first
 	drops []*evsExportDrop
+	// every DROP of the ref, for the versions evs sends as zeros
+	held *evsRefDrops
 	// each version with an entry the replay passed, for the exactness check
 	replayed []*evsExportReplayed
 }
@@ -67,6 +70,9 @@ type evsExportReplayed struct {
 	version       *EvsDropReplayVersion
 }
 
+// The mode of a dropped version's stub whose own mode went with its entry version: git's plain file.
+const evsExportElidedMode = 0o100644
+
 // The git-lfs pointer of content whose SHA-256 is sum and whose size is size bytes (git-lfs's spec v1).
 func EvsLfsPointerText(sum []byte, size uint64) []byte {
 	return fmt.Appendf(nil, "version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", hex.EncodeToString(sum), size)
@@ -79,7 +85,7 @@ func EvsExportDroppedStub(dropId Id, entrySha256 []byte) []byte {
 
 // The scan of a file-mode ref's statements: every path's last change, and its drops, executed ones kept.
 func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHead) (*evsExportFormat2, error) {
-	scan := &evsExportFormat2{lastChanged: map[string]uint64{}}
+	scan := &evsExportFormat2{lastChanged: map[string]uint64{}, held: newEvsRefDrops(self, head)}
 	found := []*evsExportDrop{}
 	cancelled := map[string]bool{}
 	for _, statement := range head.Statements {
@@ -93,7 +99,7 @@ func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHea
 			// the replay refuses such a ref
 			return scan, nil
 		}
-		payload, err := self.pushContent(ctx, head, statement)
+		payload, err := self.pushContentDropped(ctx, head, statement, scan.held)
 		if err != nil {
 			return nil, err
 		}
@@ -164,6 +170,29 @@ func (self *evsExportFormat2) dropOf(epoch uint64, tokenPath EvsTokenPath, versi
 // Whether the version a change committed at commitVersion wrote is replaced: a later change of its path, or a DELETE.
 func (self *evsExportFormat2) replaced(tokenPath EvsTokenPath, commitVersion uint64) bool {
 	return commitVersion < self.lastChanged[string(tokenPath.Bytes())] || commitVersion < self.lastDelete
+}
+
+// The stub of a version evs sent as zeros: its drop's, and its note line.
+func (self *EvsRepo) exportFormat2Elided(ctx context.Context, writer *evsGitObjectWriter, scan *evsExportFormat2, statement *EvsVerifiedStatement, change *EvsCheckedChange, pathNames [][]byte, state evsExportState) (string, error) {
+	drop, err := scan.held.dropOf(ctx, statement, change)
+	if err != nil {
+		return "", err
+	}
+	entrySha256 := change.Change.GetEntrySha256()
+	scan.replayed = append(scan.replayed, &evsExportReplayed{commitVersion: statement.Version, version: &EvsDropReplayVersion{
+		Epoch: max(1, statement.Statement.Push.GetPathEpoch()), TokenPath: change.TokenPath,
+		Version: evsElidedVersion(statement.Statement, change), EntrySha256: entrySha256,
+	}})
+	oid, err := writer.write("blob", EvsExportDroppedStub(drop.dropId, entrySha256))
+	if err != nil {
+		return "", err
+	}
+	mode := uint32(evsExportElidedMode)
+	if held := state[evsExportKey(pathNames)]; held != nil {
+		mode = held.mode
+	}
+	state[evsExportKey(pathNames)] = &evsExportPath{names: pathNames, mode: mode, oid: oid}
+	return fmt.Sprintf("dropped %x %x %x", change.TokenPath.Bytes(), drop.dropId.Bytes(), entrySha256), nil
 }
 
 // One file change of a format-2 export: true when it wrote the path's blob here, a stub, a pointer or a versionless
