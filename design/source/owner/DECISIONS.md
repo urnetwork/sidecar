@@ -7956,7 +7956,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Every desktop app runs the sidecar inside itself and starts no `ur`: Windows, the Linux app as deb, rpm, Arch package, AppImage and Flatpak, and both Mac apps.
     - What the owner was told: mail and the Bot run only while the app runs. “Keep running in the background” keeps the app itself running, in the tray or the menu bar. `ur` stays a separate download. The release waits for this rebuild.
     - It amends 493 and 1098, §18.4 and DESIGN-UI.md's D-UI-50, and settles how 1218 is done.
-    - What happens where the person's own `ur` runs on the same computer is 1228. Open: whether the engine for local models stays a program of its own on desktops (DESIGN-COMPUTE.md §6.5).
+    - What happens where the person's own `ur` runs on the same computer is 1228. 1251 settles whether the engine for local models stays a program of its own.
     - Not built yet (2026-12-24).
 
 1228. **How do a desktop app and the person's own `ur` share one computer?**
@@ -8101,7 +8101,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1252. **How do Go apps run under the installed `ur` on a Mac?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: In the interpreter, which is slower. `ur` doesn’t take the entitlement for unsigned executable memory. The one for JIT may come later, if wazero can work with it.
-    - The Mac apps are to use the system’s web engine, which is still to be checked.
+    - The Mac apps use the system’s web engine, as the iPhone’s app does (read in the code, not run).
     - Written, not joined yet (2026-12-24).
 
 1253. **Do the Linux and Windows apps carry the Go compiler and library?**
@@ -8141,3 +8141,24 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: That of a device which the old log too allowed to form that repository’s group, or of the device itself where it runs the move.
     - Nothing calls the merge until this is read and tested.
     - Not built yet (2026-12-24).
+
+1260. **Does a desktop app ask before Quit while an agent works?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: No, on no desktop. Only the answer being written is lost. At the next start the session says that it stopped when the app closed, with Go on.
+    - One exception: while a cloud enclave is being made, the Windows and Linux apps ask first, because it can’t be finished afterwards and may go on costing money in the person’s cloud account. At the next start an unfinished enclave is shown, with Delete.
+    - Not joined yet (2026-12-24).
+
+1261. **How long is hosted storage charged after the credits ran out?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: For the 30 days that its reserve pays, and no longer, also while it waits for its deletion. So no debt builds up that the next top-up would pay first.
+    - It adds to 1203. Written, not joined yet (2026-12-24).
+
+1262. **May another page reach into a window of ur.io/app?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: No. ur.io/app sends `Cross-Origin-Opener-Policy: same-origin-allow-popups`.
+    - It joins only once every sign-in, paying, the extension and links into /app were tried in a browser with it. Not joined yet (2026-12-24).
+
+1263. **What does a device do with keys that a statement brings over from another log?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
+    - Answer: Until merging two storages is built, it refuses every such statement that it didn’t make itself. Once the merge is wired, 1259 takes the place of this.
+    - Not joined yet (2026-12-24).

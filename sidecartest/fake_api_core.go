@@ -145,6 +145,8 @@ type fakeApiCoreState struct {
 	forwardClients map[fakeApiForwardKey]*fakeApiClient
 	// clients whose session api ended: every route 401s them with session_revoked
 	endedSessionClientIds map[sidecar.Id]bool
+	// networks whose account was deleted: every route 401s their clients' tokens with network_deleted, expired or not
+	deletedNetworkIds map[sidecar.Id]bool
 	// clients whose refresh api refuses with a bare 401
 	refusedRefreshClientIds map[sidecar.Id]bool
 	// D-TRUST-3's preview_networks; nil while stage 2 is live, so every network enrolls
@@ -444,6 +446,17 @@ func (self *FakeApi) EndSession(clientId sidecar.Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.core.endedSessionClientIds[clientId] = true
+}
+
+// Deletes the network's account, as far as its clients' tokens tell: every route answers each token that api signed for
+// it, an expired one too, 401 with network_deleted, and anything else the plain 401.
+func (self *FakeApi) DeleteNetwork(networkId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.core.deletedNetworkIds == nil {
+		self.core.deletedNetworkIds = map[sidecar.Id]bool{}
+	}
+	self.core.deletedNetworkIds[networkId] = true
 }
 
 // Makes the client's refresh a refused credential: 401 with no code, which ends the generation as refused.
