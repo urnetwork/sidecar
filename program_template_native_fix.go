@@ -2,7 +2,8 @@
 
 // A run's agent (DESIGN-COMPUTE §41.8, §41.9, §41.29): it works in the run's own checkout in the agents' container, and
 // the tree it leaves is what the checks then read. The checkout stays between attempts, so an agent goes on from its own
-// work, and it is gone with the run.
+// work, and it is gone with the run. Its commands are root's in the container the checks run in, so each attempt ends with
+// all they started, and nothing that stood meanwhile judges its work.
 package sidecar
 
 import (
@@ -26,7 +27,10 @@ func (self *programTemplateNativeRun) Fix(ctx context.Context, request ProgramTe
 	if err != nil {
 		return nil, err
 	}
-	return self.sandbox.readTree(ctx, "tree")
+	if err := self.renew(ctx); err != nil {
+		return nil, err
+	}
+	return self.desk.readTree(ctx, "tree")
 }
 
 // Reads what the run's agent and its reviewer have spent.
@@ -46,7 +50,8 @@ func (self *programTemplateNativeRun) openAgent(ctx context.Context, request *Pr
 	if err != nil || harness.container == nil || harness.container != self.sandbox.container {
 		return errors.Join(templateRefusal(nil, "The checks found something to fix, and no agent can work on it in this enclave."), err)
 	}
-	agent, err := newProgramTemplateAgent(context.WithValue(ctx, programTemplateRunKey{}, self.access), harness, self.sandbox.folder())
+	desk := newProgramTemplateSandbox(self.sandbox.container, self.sandbox.clock, self.sandbox.settings, self.sandbox.searchPath)
+	agent, err := newProgramTemplateAgent(context.WithValue(ctx, programTemplateRunKey{}, self.access), harness, desk.folder())
 	if err != nil {
 		return err
 	}
@@ -56,15 +61,25 @@ func (self *programTemplateNativeRun) openAgent(ctx context.Context, request *Pr
 			return err
 		}
 	}
-	if err := self.sandbox.writeTree(ctx, "tree", tree, self.tree); err != nil {
+	return self.seatAgent(ctx, agent, desk, tree)
+}
+
+// Lays the tree the agent starts from in the directory of its own.
+func (self *programTemplateNativeRun) seatAgent(ctx context.Context, agent *programTemplateAgent, desk *programTemplateSandbox, tree map[string]string) error {
+	self.desk = desk
+	if err := desk.writeTree(ctx, "tree", tree, self.tree); err != nil {
 		return err
 	}
-	self.agent = agent
+	self.agent, self.attempted = agent, true
 	return nil
 }
 
 // Ends the agent before its checkout goes.
 func (self *programTemplateNativeRun) Close() error {
 	self.agent.close()
-	return self.programTemplateNativeGuest.Close()
+	var err error
+	if self.desk != nil {
+		err = self.desk.Close()
+	}
+	return errors.Join(err, self.programTemplateNativeGuest.Close())
 }

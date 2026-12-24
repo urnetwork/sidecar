@@ -25,8 +25,9 @@ type programTemplateNativeRun struct {
 	// What the run's agent used of the approval's budget and turns so far (program_template_native_fix.go).
 	usedNanoUsd uint64
 	usedTurns   int
-	// The run's agent, nil before its first attempt.
+	// The run's agent, nil before its first attempt, with the directory of its own that it works in.
 	agent *programTemplateAgent
+	desk  *programTemplateSandbox
 	// The commits an evaluation read last (program_template_eval_host.go).
 	evals programTemplateEvalTrees
 }

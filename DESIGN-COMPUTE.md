@@ -18826,7 +18826,12 @@ access      the enclave writes with the standing the member gave it on that repo
 base        the approval names the commit, the model and the runner. A main branch that moved, another pick of
             model or a second or renamed enclave doesn't void it; a base that is no longer in main's history does
 checkout    a new directory in the agents' container for each install and each run, removed at its end. Every
-            check runs in a copy of its own, without the check reports the repository already held
+            check runs in a copy of its own, without the check reports the repository already held. A run's agent
+            works in a directory of its own
+after an    everything the agent's commands started is ended, a command that went on as a job included, whose result
+attempt     the agent hears first. The checks then go on in a new directory: their tools are laid again from the
+            verified bytes, and their home and scratch are empty. A check that isn't a suite gets the same after a
+            suite, which runs the work's own tests
 model       the one the person's own picks give the template's task. None is chosen for them, so without a pick the
             preview asks for one first and nothing is filed; an update keeps the model its install was approved with
 tools       fetched by the runner through the enclave's own egress, over https at every step, with no cookie and
