@@ -26,6 +26,8 @@
 //	         but not in the worktree's judged history is not held
 //	refs     each fetched branch's tip lands in refs/remotes/origin/<branch>, by compare-and-swap; the local branches are
 //	         the porcelain's (clone, merge, pull)
+//	full     a full disk before the first of those refs moves is said in the same words on every system
+//	         (gitNothingAdded); past it, some branches have moved, and the error says no more than it knows
 //	journal  what a push left journaled is resolved first, before anything is replayed (git_journal.go, GIT-M13-03)
 //
 // The remote is ur:// alone (Q-GIT-2): any other answers "not supported by ur git" before anything is read or written.
@@ -241,10 +243,16 @@ func (self *GitRepository) followedBranches() ([]string, error) {
 
 // Reads every branch named (nil: those the worktree follows) from evs into the store, from where the last fetch of
 // each stopped: see the file header.
-func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFetchResult, error) {
+func (self *GitRepository) Fetch(ctx context.Context, branches []string) (result *GitFetchResult, err error) {
 	if gitHostRemote(self.state.Remote) {
 		return self.fetchHost(ctx, branches)
 	}
+	moved := false
+	defer func() {
+		if !moved {
+			err = gitNothingAdded(err)
+		}
+	}()
 	evsArgs, repo, err := self.connected()
 	if err != nil {
 		return nil, err
@@ -313,7 +321,7 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 	replayer := newEvsGitReplayerWith(repo, sink, options)
 	defer replayer.release()
 	client := evsArgs.Evs
-	result := &GitFetchResult{Resolved: resolved}
+	result = &GitFetchResult{Resolved: resolved}
 	for _, branch := range branches {
 		refName := []byte(branch)
 		refId, err := repo.RefIdOf(ctx, refName)
@@ -394,10 +402,13 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 			err = self.refs.Delete(name, fetched.OldTip)
 		case fetched.Tip != nil && !gitOidEqual(fetched.Tip, fetched.OldTip):
 			err = self.refs.Update(name, *fetched.Tip, fetched.OldTip)
+		default:
+			continue
 		}
 		if err != nil {
 			return nil, err
 		}
+		moved = true
 	}
 	return result, nil
 }
