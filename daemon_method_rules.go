@@ -390,7 +390,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"devices.cosign":                    methodConfirm,
 	"devices.cosign.begin":              methodConfirm,
 	"devices.cosign.finish":             methodConfirm,
-	"devices.keep":                      methodPlain,
+	"devices.keep":                      methodPersonOnly, // what it shows is what a removal keeps
 	"devices.list":                      methodPlain,
 	"devices.preview":                   methodPlain,
 	"devices.proposal":                  methodPlain,
