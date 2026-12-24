@@ -21,67 +21,15 @@ import (
 
 // testSafetyApprovalWorld holds a native read owner, a signed member config log and an in-process EVS vault.
 type testSafetyApprovalWorld struct {
-	core      *Sidecar
-	vault     *evsTestWorld
-	attest    *testAttestStoreWorld
-	policy    *ComputePolicyStore
-	config    *testConfigNet
-	forkEntry []byte
+	*testMemberConfigCore
+	attest *testAttestStoreWorld
+	policy *ComputePolicyStore
 }
 
-// newTestSafetyApprovalWorld attaches the real components to a verified local identity. EVS serves signed, encrypted
-// fixture bytes over its test transport. The policy store verifies the synthetic policy signature.
+// newTestSafetyApprovalWorld adds the disclosures and a signed policy to the member's config on their own device. The
+// policy store verifies the synthetic policy signature.
 func newTestSafetyApprovalWorld(t *testing.T, data string) *testSafetyApprovalWorld {
 	t.Helper()
-	net := newTestConfigNet(t)
-	forkEntry := net.makeEntry(bridge.AuthEntryKindStatement,
-		net.sign(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.memberAdmitStatement("conflicting member")))
-	vault := newEvsTestWorld(t)
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
-		Header: net.header(), RepoId: vault.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
-	})
-	state := net.log.State()
-	pin := state.Pin()
-	vault.signer = &evsTestSigner{sidecarId: net.owner.sidecarId, privateKey: net.owner.key}
-	vault.authVersion, vault.authChain = pin.GetVersion(), pin.GetChain()
-	vault.config.repo = state.Repo(vault.repoId)
-	vault.config.identityKeys = map[Id][]byte{net.owner.sidecarId: state.IdentityKey(net.owner.sidecarId)}
-	vault.config.writers, vault.config.readers = []Id{net.owner.sidecarId}, []Id{net.owner.sidecarId}
-
-	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
-	if err := instance.Unlock(testPass); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := instance.createKeychain(net.networkId); err != nil {
-		t.Fatal(err)
-	}
-	keys := &sidecarIdentityKeys{
-		identitySeed:  net.owner.key.Seed(),
-		clientKeySeed: testConfigDeviceKey("approvals settings client").Seed(),
-	}
-	defer keys.erase()
-	clientId := testConfigId("approvals settings client")
-	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
-		NetworkId: net.networkId, SidecarId: net.owner.sidecarId, ClientId: clientId,
-		Generation: 1, IssuedAt: testAttestNow,
-	}, keys.identitySeed, keys.clientKeySeed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secrets := instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
-	identity, err := persistSidecarIdentity(secrets, keys, binding)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := instance.RecordNetwork(SidecarNetworkRecord{
-		NetworkId: net.networkId, SidecarId: net.owner.sidecarId, ClientId: clientId,
-		Generation: 1, ConnectInstanceId: testConfigId("approvals settings instance"),
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
 	attest := newTestAttestStoreWorld(t)
 	policy := attest.open(t, 0)
 	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{
@@ -90,38 +38,15 @@ func newTestSafetyApprovalWorld(t *testing.T, data string) *testSafetyApprovalWo
 	if err != nil {
 		t.Fatal(err)
 	}
-	core := &Sidecar{
-		ctx: ctx, cancel: cancel, instance: instance, networkId: &net.networkId, identity: identity,
-		coreSecrets: secrets, settings: cheapKeychainSettings(), clock: attest.clock, log: NewNoopLogger(),
-	}
-	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
-	client.configLog.Store(net.log)
-	core.authorities.authority = client.Authority()
-	reader := vault.reader(t, net.owner.sidecarId)
-	reader.client.args.NetworkId = net.networkId
-	reader.client.args.Identity = core.Identity
-	reader.client.args.Config = func() GkmAuthView { return client.State() }
-	core.memberReplica = &MemberReplica{
-		running: core, ctx: ctx, identity: *identity.clone(), evs: reader.client,
-		follower: &SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding), client: client},
-	}
-
-	registrations := []*sidecarComputeRegistration{
-		newSidecarComputeRegistration(sidecarModelsComponentName, newSidecarModels, nil),
-		newSidecarComputeRegistration(computeDisclosureComponentName, newComputeDisclosureComponent, nil),
-		newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
-			return &ComputeAttest{store: policy, gate: gate}, nil
-		}, nil),
-	}
-	core.compute.Store(newSidecarComputeComponents(core, registrations))
 	world := &testSafetyApprovalWorld{
-		core: core, vault: vault, attest: attest, policy: policy, config: net, forkEntry: forkEntry,
+		testMemberConfigCore: newTestMemberConfigCore(t, data, attest.clock,
+			newSidecarComputeRegistration(computeDisclosureComponentName, newComputeDisclosureComponent, nil),
+			newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
+				return &ComputeAttest{store: policy, gate: gate}, nil
+			}, nil)),
+		attest: attest, policy: policy,
 	}
 	world.offerPolicy(t, 3, 1)
-	vault.push(
-		&evsTestChange{path: "harness", children: []string{"config.json"}},
-		&evsTestChange{path: MemberHarnessConfigPath, content: []byte(data)},
-	)
 	return world
 }
 
@@ -129,15 +54,7 @@ func newTestSafetyApprovalWorld(t *testing.T, data string) *testSafetyApprovalWo
 func newTestSafetyApprovalWriter(t *testing.T, data string) (*testSafetyApprovalWorld, *evsTestPushServer) {
 	t.Helper()
 	world := newTestSafetyApprovalWorld(t, data)
-	server := newEvsTestPushServer(t, world.vault)
-	server.know(MemberHarnessConfigPath)
-	replica := world.core.MemberReplica()
-	client := replica.evs
-	client.args.Gkm = newEvsTestWriteGkm()
-	client.args.Identity = replica.activeIdentity
-	client.args.Sign = world.core.Sign
-	client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: server})
-	return world, server
+	return world, world.writer(t)
 }
 
 // TestSetSafetyApprovalSettingsKeepsOtherKeys verifies the actual signed write and the byte splice after a path conflict.

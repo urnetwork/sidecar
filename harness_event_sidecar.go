@@ -201,6 +201,8 @@ type HarnessApprovalPending struct {
 	Kind string
 	// The canonical action's text, as an approver's device renders it (ApprovalRender.Text).
 	Text string
+	// The same as an app draws it (ApprovalRender.Page); nil where the request did not render.
+	Page *ApprovalPage
 	// The channels a decision may come by: device, presence, and harness where the run may take it.
 	Evidence []string
 	// Filed in a tainted run (TS1).
@@ -217,6 +219,9 @@ func NewHarnessApprovalPendingEvent(pending *HarnessApprovalPending) *HarnessEve
 	}
 	event := newHarnessEventOf(HarnessEventApprovalPending, "approvalId", pending.ApprovalId.String(),
 		"kind", pending.Kind, "text", pending.Text, "evidence", evidence, "tainted", pending.Tainted)
+	if pending.Page != nil {
+		event.fields.set("page", pending.Page)
+	}
 	if pending.Earlier != nil {
 		event.fields.set("earlier", pending.Earlier.view())
 	}

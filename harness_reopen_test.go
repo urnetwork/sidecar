@@ -4,6 +4,10 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -64,8 +68,8 @@ func (self *harnessTestRunReader) Nodes(ctx context.Context, runId Id) ([]*Harne
 }
 
 // A daemon that stops with a run open takes it up at its restart: the same agent and run, its session tree restored,
-// its next call carrying the conversation before the restart, the run's downtime counted as its gap; a closed run is
-// not reopened.
+// its next call carrying the conversation before the restart and a note that its folder is gone, the run's downtime
+// counted as its gap; a closed run is not reopened.
 func TestHarnessRunReopenedAfterDaemonRestart(t *testing.T) {
 	openRuns := newHarnessTestOpenRuns()
 	router := newHarnessScriptedRouter(t)
@@ -116,7 +120,7 @@ func TestHarnessRunReopenedAfterDaemonRestart(t *testing.T) {
 	}
 	joined := strings.Join(texts, "\n")
 	if !strings.Contains(joined, "the question before the restart") || !strings.Contains(joined, "the answer before the restart") ||
-		!strings.HasSuffix(joined, "the question after the restart") {
+		!strings.HasSuffix(joined, "the question after the restart\n"+harnessWorkspaceGoneNote) {
 		t.Fatalf("the reopened run's call: %q", joined)
 	}
 	if err := again.WaitForIdle(context.Background()); err != nil {
@@ -125,5 +129,72 @@ func TestHarnessRunReopenedAfterDaemonRestart(t *testing.T) {
 	// a second reopen takes nothing it holds open already
 	if more, err := restarted.Reopen(context.Background()); err != nil || len(more) != 0 {
 		t.Fatalf("a second reopen: %d, %v", len(more), err)
+	}
+}
+
+// A Harness that stops closes no run: what somebody closed is over, and every other run stays registered with its
+// workspace, comes back at the next start and waits there, nothing called for it. One that a schedule runs ends with
+// the stop, and on a device that left the network nothing stays.
+func TestHarnessStopLeavesItsRunsOpen(t *testing.T) {
+	openRuns := newHarnessTestOpenRuns()
+	router := newHarnessScriptedRouter(t)
+	left := false
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{OpenRuns: openRuns, Left: func() bool { return left }})
+	world.harness.runReader = &harnessTestRunReader{journal: world.journal}
+	keeper := world.agent(t, &HarnessAgentSpec{Name: "keeper"}).(*harnessAgent)
+	closed := world.agent(t, &HarnessAgentSpec{Name: "closed"}).(*harnessAgent)
+	router.script(harnessTextCall("begun"))
+	if err := keeper.Prompt(context.Background(), "begin", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := keeper.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keeper.workspace.WriteFile("draft.txt", []byte("unsaved")); err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	if _, err := os.Stat(closed.workspace.HostPath()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a closed run's workspace stayed: %v", err)
+	}
+	keeper.run.schedule = &programScheduledRun{}
+	if outcome := keeper.closeOutcome(true); outcome != harnessRunEnds {
+		t.Errorf("a scheduled run comes to %d at a stop", outcome)
+	}
+	keeper.run.schedule = nil
+
+	world.harness.Close()
+	if runs, _ := openRuns.List(); len(runs) != 1 || runs[0].RunId != keeper.Run().Id() {
+		t.Fatalf("the registry holds %d runs after the stop", len(runs))
+	}
+	if content, err := os.ReadFile(filepath.Join(keeper.workspace.HostPath(), "draft.txt")); err != nil || string(content) != "unsaved" {
+		t.Fatalf("an open run's workspace after the stop: %q, %v", content, err)
+	}
+
+	calls := len(router.made())
+	restarted, err := NewHarness(&HarnessArgs{Router: router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Clock: world.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
+		WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: &harnessTestRunReader{journal: world.journal}, Left: func() bool { return left }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := restarted.Reopen(context.Background())
+	if err != nil || len(reopened) != 1 || reopened[0].Id() != keeper.Id() {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	if err := reopened[0].WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(router.made()) != calls {
+		t.Errorf("a start made %d model calls", len(router.made())-calls)
+	}
+
+	left = true
+	restarted.Close()
+	if runs, _ := openRuns.List(); len(runs) != 0 {
+		t.Errorf("%d runs stayed on a device that left the network", len(runs))
+	}
+	if _, err := os.Stat(reopened[0].(*harnessAgent).workspace.HostPath()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a workspace stayed on a device that left the network: %v", err)
 	}
 }

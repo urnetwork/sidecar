@@ -1,14 +1,16 @@
-// The storage service's engines on a daemon (§5.4's SidecarConnectSettings.StorageEngines, D-CORE-21): evs and gkm,
-// built over the ServiceHost the root's storage service filled for one held store, with the local write order as its
-// Budget. This file is the one place the CLI links an engine (§4.4's exception for D-REPO-10, which check's layering
-// rule names): evsservice's NewLocalEvs, with gkmservice.ShredGroup as its group shredding and dropverify.Verify as
-// its format 2 drop verifier, as taskworker injects them for the hosted store, and gkmservice's NewLocalGkm over evs's
-// verified gate cache. Each engine's revocation reader is the store's authenticator, which reads the store's log alone.
-// Evs takes a local store's own routes, GET /evs/v1/store/objects and /evs/v1/store/object/<key> (§11.12's store row;
+// Package storageengines builds the engines of a store that a device holds (§5.4's SidecarConnectSettings.StorageEngines,
+// D-CORE-21, D-REPO-10): evs and gkm, over the ServiceHost that the root's storage service filled for one store, with
+// the local write order as its Budget. ur's daemon, the apps' Sidecar on a phone and ur.io's page Worker all take them
+// from here, so a store runs the same code whichever device holds it (owner decision 816). It is the one client package
+// that links an engine (§4.4, check's layering rule); the iOS forwarding extension and the HTTP-only Worker don't link it.
+//
+// Evs is evsservice's NewLocalEvs, with gkmservice.ShredGroup as its group shredding and dropverify.Verify as its format
+// 2 drop verifier, as taskworker injects them for the hosted store; gkm is gkmservice's NewLocalGkm over evs's verified
+// gate cache. Each engine's revocation reader is the store's authenticator, which reads the store's log alone. Evs takes
+// a local store's own routes, GET /evs/v1/store/objects and /evs/v1/store/object/<key> (§11.12's store row;
 // EvsSettings.LocalStoreRoutes), which it refuses 403 SCOPE, failing closed, until a store reader for the config log's
 // Owner and consent rows is supplied (cacl-m14-01; evsservice/store_objects.go).
-
-package main
+package storageengines
 
 import (
 	"context"
@@ -21,17 +23,29 @@ import (
 )
 
 // The revocation reader both engines take.
-type urStorageRevocations interface {
+type revocationReader interface {
 	Check(ctx context.Context, principal *sidecar.Principal) error
 }
 
-// Builds a held store's evs and gkm. See the file header.
-func urStorageEngines(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.HttpEngine, error) {
+// The engines for a host whose storage settings are settings, nil for this build's own defaults: evs's caches are sized
+// from MemoryByteCount, which is 64 MiB on a daemon and 4 MiB on a phone and in a browser.
+func New(settings *sidecar.SidecarStorageSettings) sidecar.SidecarStorageEngines {
+	if settings == nil {
+		settings = sidecar.DefaultSidecarStorageSettings()
+	}
+	memoryByteCount := settings.MemoryByteCount
+	return func(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.HttpEngine, error) {
+		return open(host, memoryByteCount)
+	}
+}
+
+// Builds a held store's evs and gkm.
+func open(host *sidecar.ServiceHost, memoryByteCount int64) (sidecar.HttpEngine, sidecar.HttpEngine, error) {
 	networkId, ok := sidecar.StorageHostNetworkId(host)
 	if !ok {
 		return nil, nil, errors.New("storage engines: the host is no storage service's")
 	}
-	revocations, ok := host.Authenticator.(urStorageRevocations)
+	revocations, ok := host.Authenticator.(revocationReader)
 	if !ok {
 		return nil, nil, errors.New("storage engines: the host's authenticator reads no revocations")
 	}
@@ -43,12 +57,12 @@ func urStorageEngines(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.Ht
 		host.Budget = budget
 	}
 	ctx := context.Background()
-	evs, err := evsservice.NewLocalEvs(ctx, host, urStorageEvsSettings(), evsservice.LocalEvsDeps{
+	evs, err := evsservice.NewLocalEvs(ctx, host, evsSettings(memoryByteCount), evsservice.LocalEvsDeps{
 		Revocations: revocations,
 		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
 			return gkmservice.ShredGroup(ctx, host, cluster, repoId, final, nil)
 		},
-		DropVerifier: urStorageDropVerifier{},
+		DropVerifier: dropVerifier{},
 	})
 	if err != nil {
 		return nil, nil, err
@@ -63,18 +77,17 @@ func urStorageEngines(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.Ht
 	return evs, gkm, nil
 }
 
-// A held store's evs settings: the local defaults for the store's in-process state, NewLocalEvs's own, with a local
-// store's own routes taken (see the file header).
-func urStorageEvsSettings() *evsservice.LocalEvsHostSettings {
-	settings := evsservice.LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
+// A held store's evs settings: the local ones for memoryByteCount, with a local store's own routes taken.
+func evsSettings(memoryByteCount int64) *evsservice.LocalEvsHostSettings {
+	settings := evsservice.LocalEvsSettings(memoryByteCount)
 	settings.Engine.LocalStoreRoutes = true
 	return settings
 }
 
 // dropverify.Verify behind evsservice.DropVerifier, as taskworker injects it.
-type urStorageDropVerifier struct{}
+type dropVerifier struct{}
 
-func (urStorageDropVerifier) Verify(ctx context.Context, request *evsservice.DropVerifyRequest) (*evsservice.DropVerifyResult, error) {
+func (dropVerifier) Verify(ctx context.Context, request *evsservice.DropVerifyRequest) (*evsservice.DropVerifyResult, error) {
 	drops := make([]*dropverify.Drop, 0, len(request.Drops))
 	for _, drop := range request.Drops {
 		drops = append(drops, &dropverify.Drop{DropId: drop.DropId, RefId: drop.RefId, Version: drop.Version})

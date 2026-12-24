@@ -540,16 +540,11 @@ func (self *harnessAgent) nameChild(ctx context.Context, runId Id) error {
 	return nil
 }
 
-// A child has closed. The root run asks about its open acts from here on, those among them whose calls it was closed in, and the root's
-// record goes on naming the child until they are settled. A Harness that closes says nothing, since its runs open again as they were.
+// A child's run is over. The root run asks about its open acts from here on, those among them whose calls it was closed in, and the root's
+// record goes on naming the child until they are settled.
 func (self *Harness) actsClosed(child *harnessAgent) {
-	isClosing := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.closed
-	}()
 	root := child.openRoot()
-	if isClosing || root == nil {
+	if root == nil {
 		return
 	}
 	acts := child.run.openActs.atClose()

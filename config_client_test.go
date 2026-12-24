@@ -226,6 +226,13 @@ func (self *testConfigProjection) publish(net *testConfigNet) {
 	}
 }
 
+// Hides the entries from position from on, none for 0.
+func (self *testConfigProjection) withhold(from uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.withheldFrom = from
+}
+
 // How many reads api answered.
 func (self *testConfigProjection) readCount() int {
 	self.stateLock.Lock()

@@ -65,8 +65,7 @@ func TestTeePlacementExcludedPlaceUnderAnOldCode(t *testing.T) {
 }
 
 // §4.3.1. EZ and UN name no country, so nobody can say that a paid host recorded under one is outside the excluded
-// places. It is refused where no residency rule stands, and an excluded place is still named first. A custodian without
-// a country never gets this far as one: its evidence isn't taken.
+// places. It is refused where no residency rule stands, and an excluded place is still named first.
 func TestTeePlacementUnknownCountry(t *testing.T) {
 	for _, country := range []string{"EZ", "UN"} {
 		if !computeResidencyCountry(country) {
@@ -83,7 +82,42 @@ func TestTeePlacementUnknownCountry(t *testing.T) {
 			t.Errorf("a custodian in %s, Crimea: %q", country, reason)
 		}
 	}
-	if computeResidencyCountry("") {
-		t.Error("evidence without a country is taken")
+}
+
+// §4.3.1. Evidence that is there but not valid refuses a host, never as an anonymous holder: what it says that excludes
+// the host is named first, whatever the country is, and a code in small letters is no country to be guessed at. Only a
+// host without any evidence is an anonymous holder.
+func TestTeePlacementUnreadEvidence(t *testing.T) {
+	const unread = "the host's evidence doesn't read"
+	for _, c := range []struct {
+		name    string
+		custody *inferTeeCustody
+		reason  string
+		unread  string
+	}{
+		{"Crimea without a country", &inferTeeCustody{place: "Crimea"}, "sanctions", "sanctions"},
+		{"an excluded entity without a country", &inferTeeCustody{place: "a data center", prohibitedEntity: true}, "entity", "entity"},
+		{"no licence and no country", &inferTeeCustody{place: "a data center", licenseRequired: true}, "GPU licence", "GPU licence"},
+		{"cn", &inferTeeCustody{country: "cn", place: "a data center"}, unread, unread},
+		{"pt", &inferTeeCustody{country: "pt", place: "Lisbon"}, unread, unread},
+		{"a name for a code", &inferTeeCustody{country: "China", place: "a data center"}, unread, unread},
+		{"an empty record", &inferTeeCustody{}, unread, unread},
+		// what valid refuses for something else than its country: another chip, another policy, its end
+		{"a country that reads", &inferTeeCustody{country: "PT", place: "Lisbon"}, "", unread},
+		{"SU for another chip", &inferTeeCustody{country: "SU", place: "a data center"}, "country-of-concern", "country-of-concern"},
+	} {
+		// where an anonymous holder would be paid
+		allowed := inferTeePlacement{outsideEuAndUk: true, anonymousPrivate: true}
+		for _, reason := range []string{c.custody.refusal(), allowed.refusal(c.custody)} {
+			if (reason == "") != (c.reason == "") || !strings.Contains(reason, c.reason) {
+				t.Errorf("%s: %q", c.name, reason)
+			}
+		}
+		if reason := c.custody.unread(); !strings.Contains(reason, c.unread) {
+			t.Errorf("%s, not valid: %q", c.name, reason)
+		}
+	}
+	if reason := (inferTeePlacement{outsideEuAndUk: true}).refusal(nil); reason != "" {
+		t.Errorf("no record at all: %q", reason)
 	}
 }

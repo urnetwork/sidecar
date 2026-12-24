@@ -379,7 +379,7 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 
 // The harness decision MCP-M3-10's evidence signs on request, its Signed as stored, nil for none.
 func (self *ApprovalGate) harnessDecision(ctx context.Context, action *SidecarAction, request *StoredApprovalRequest) []byte {
-	if action.Kind == SidecarActionDeliveryReview || self.harness == nil {
+	if approvalPersonAlone(action.Kind) || self.harness == nil {
 		return nil
 	}
 	storedSigned, err := self.harness.HarnessDecision(ctx, action, request)
