@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -236,8 +237,9 @@ func TestPolicyBuilderRefusesUnreviewedProfile(t *testing.T) {
 
 // A disclosure whose fact changed keeps no version it had: a fact change at the same version is refused, as is one
 // past the next version or not at revision 0; a change of words alone may not raise the version, change the grace,
-// skip a revision or change no word; a new disclosure is a fact at version 1. The changes that follow the rules are
-// taken, a fact's version in effect from the signing and a revision keeping its version's instant.
+// skip a revision or change no word; a new disclosure is a fact with a version. The changes that follow the rules are
+// taken, a fact's version in effect from the signing and a revision keeping its version's instant, and a new disclosure
+// at the version its draft reached, from which it then rises by one like any other.
 func TestPolicyBuilderRefusesChangedFactWithoutVersion(t *testing.T) {
 	builder, _, clock := newTestAttestBuilder(t, false, testAttestNow)
 	first := testAttestBuildFirst(t, builder)
@@ -261,8 +263,10 @@ func TestPolicyBuilderRefusesChangedFactWithoutVersion(t *testing.T) {
 			Change: ComputePolicyDisclosureWords, Disclosure: testAttestBuildDisclosure("inference:teetest", 1, 1, 14, "teetest one")}},
 		{name: "a new disclosure as words", change: &ComputePolicyDisclosureChange{
 			Change: ComputePolicyDisclosureWords, Disclosure: testAttestBuildDisclosure("enclave:teetest", 1, 0, 14, "enclave one")}},
-		{name: "a new disclosure past version 1", change: &ComputePolicyDisclosureChange{
-			Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure("enclave:teetest", 2, 0, 14, "enclave one")}},
+		{name: "a new disclosure without a version", change: &ComputePolicyDisclosureChange{
+			Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure("enclave:teetest", 0, 0, 14, "enclave one")}},
+		{name: "a new disclosure past revision 0", change: &ComputePolicyDisclosureChange{
+			Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure("enclave:teetest", 3, 1, 14, "enclave one")}},
 	}
 	for _, c := range refused {
 		_, err := builder.Build(&ComputePolicyBuildArgs{
@@ -308,6 +312,30 @@ func TestPolicyBuilderRefusesChangedFactWithoutVersion(t *testing.T) {
 	}
 	if disclosure := words.Policy.Disclosure("support:urnetwork"); disclosure.Version != 1 || disclosure.SinceMs != testAttestNow.UnixMilli() {
 		t.Errorf("a disclosure no change named moved: %+v", disclosure)
+	}
+
+	// a draft that reached version 3 before any policy carried it, then its next version and no later one
+	enclave := func(previous *ComputePolicy, version uint32, text string) (*ComputePolicyBuild, error) {
+		return builder.Build(&ComputePolicyBuildArgs{
+			Previous: previous,
+			Changes: &ComputePolicyChangeSet{Disclosures: []*ComputePolicyDisclosureChange{{
+				Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure("enclave:teetest", version, 0, 14, text),
+			}}},
+		})
+	}
+	drafted, err := enclave(words.Policy, 3, "enclave three")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disclosure := drafted.Policy.Disclosure("enclave:teetest"); disclosure == nil || disclosure.Version != 3 || disclosure.SinceMs != clock.Now().UnixMilli() {
+		t.Errorf("the draft at version 3: %+v", disclosure)
+	}
+	for _, version := range []uint32{1, 3, 5} {
+		_, err := enclave(drafted.Policy, version, "enclave changed")
+		testAttestWantBuildRefused(t, fmt.Sprintf("version %d after 3", version), err, errComputePolicyBuildDisclosure)
+	}
+	if next, err := enclave(drafted.Policy, 4, "enclave four"); err != nil || next.Policy.Disclosure("enclave:teetest").Version != 4 {
+		t.Errorf("version 4 after 3: %v", err)
 	}
 }
 

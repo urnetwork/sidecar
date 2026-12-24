@@ -271,7 +271,7 @@ func threadDropRemoveFile(root *os.Root, name string, digest [sha256.Size]byte) 
 	if err != nil || !info.Mode().IsRegular() {
 		return ErrThreadReviewChanged
 	}
-	file, err := root.Open(name)
+	file, err := threadOpen(root, name)
 	if err != nil {
 		return err
 	}

@@ -473,8 +473,15 @@ func (self *GatewayFronts) prepare(request *http.Request, caller *GatewayCaller,
 		}
 		inferRequest.gatewayPlan = caller.allowsPlan
 		prepared.restorePlanCarry(filtered)
+	} else if ProviderKeySlug(id) {
+		// the same words, whether there is such a key or not
+		if !caller.namesKey(id) {
+			return nil, self.callError(ctx, prepared, newInferError(InferErrorModelRefused, "the requested model is unavailable"))
+		}
+		inferRequest.gatewayKey = caller.allowsKey
+		prepared.restorePlanCarry(filtered)
 	}
-	catalogCtx := context.WithValue(ctx, planCatalogGrantKey{}, caller.allowsPlan)
+	catalogCtx := caller.personalCatalog(ctx)
 	if refusal := self.checkGrantModel(catalogCtx, caller.Grant, router, inferRequest); refusal != nil {
 		return nil, refusal
 	}

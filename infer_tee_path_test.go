@@ -2291,6 +2291,8 @@ func TestTeePathWritesItsCodesToTheSupportLog(t *testing.T) {
 		// run once the world is built, before the call
 		before func(world *testTeePathWorld)
 		want   []string
+		// the broker took the call and did not refuse it, so its error says that it may have been charged
+		taken bool
 	}{
 		{why: "a call served whole", want: []string{}},
 		{why: "no signed transport", change: func(world *testTeePathWorld) { world.provider("teeone").unsigned = true },
@@ -2314,25 +2316,31 @@ func TestTeePathWritesItsCodesToTheSupportLog(t *testing.T) {
 		{why: "prepare refused", before: func(world *testTeePathWorld) { world.broker.prepareErr = errors.New("refused") },
 			want: []string{"tee_refused prepare"}},
 		{why: "invoke refused", before: func(world *testTeePathWorld) { world.broker.invokeErr = errors.New("refused") },
-			want: []string{"tee_refused invoke"}},
+			want: []string{"tee_refused invoke"}, taken: true},
+		{why: "refused by the broker", before: func(world *testTeePathWorld) {
+			world.broker.invokeErr = &ComputeServiceError{Route: "POST /v1/infer", Status: http.StatusServiceUnavailable, Code: "capacity"}
+		}, want: []string{"tee_refused invoke"}},
+		{why: "a server error in nobody's words", before: func(world *testTeePathWorld) {
+			world.broker.invokeErr = &ComputeServiceError{Route: "POST /v1/infer", Status: http.StatusGatewayTimeout, Code: "unavailable"}
+		}, want: []string{"tee_refused invoke"}, taken: true},
 		{why: "an answer of another status", change: func(world *testTeePathWorld) { world.provider("teeone").status = http.StatusBadGateway },
-			want: []string{"tee_refused answer_status"}},
+			want: []string{"tee_refused answer_status"}, taken: true},
 		{why: "a ticket lapsed at the send", before: func(world *testTeePathWorld) {
 			world.broker.onPrepare = func() { world.pathGate.lapse(errors.New("lapsed")) }
 		}, want: []string{"tee_refused ticket"}},
 		{why: "an answer from another route", before: func(world *testTeePathWorld) { world.broker.offRoute = true },
-			want: []string{"tee_refused answer_route"}},
+			want: []string{"tee_refused answer_route"}, taken: true},
 		{why: "an answer that does not open", before: func(world *testTeePathWorld) {
 			world.broker.offRoute = true
 			world.broker.reportSigned = true
-		}, want: []string{"tee_refused answer_sealing"}},
+		}, want: []string{"tee_refused answer_sealing"}, taken: true},
 		{why: "an answer cut before its end", change: func(world *testTeePathWorld) { world.provider("teeone").truncate = true },
-			want: []string{"tee_refused answer_sealing"}},
+			want: []string{"tee_refused answer_sealing"}, taken: true},
 		{why: "every instance busy", change: func(world *testTeePathWorld) {
 			world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true, "instance-a3": true}
 		}, want: []string{"tee_instance_busy", "tee_instance_busy", "tee_capacity 2-9"}},
 		{why: "no sealed usage", change: func(world *testTeePathWorld) { world.provider("teeone").sealedUsage = nil },
-			want: []string{"tee_usage_unsealed", "tee_refused answer_sealing"}},
+			want: []string{"tee_usage_unsealed", "tee_refused answer_sealing"}, taken: true},
 	} {
 		log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
 		world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
@@ -2344,7 +2352,10 @@ func TestTeePathWritesItsCodesToTheSupportLog(t *testing.T) {
 		if test.before != nil {
 			test.before(world)
 		}
-		world.infer(t, "teeone")
+		_, err := world.infer(t, "teeone")
+		if failure := (*InferError)(nil); errors.As(err, &failure) && failure.taken != test.taken || err == nil && test.taken {
+			t.Fatalf("%s: the call ended with %+v, want one that may have been charged: %v", test.why, err, test.taken)
+		}
 		world.watch.Wait()
 		if codes := testTeeSupportLogCodes(t, log); !slices.Equal(codes, test.want) {
 			t.Fatalf("%s: the support log holds %q, want %q", test.why, codes, test.want)

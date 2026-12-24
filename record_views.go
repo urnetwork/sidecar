@@ -19,7 +19,7 @@ import (
 
 // §8.4's action of a name: dial, listen, route, read, write, admin, deposit, publish or send.
 func ParseAclAction(text string) (protocol.AclAction, error) {
-	return parseAclAction(text)
+	return parseAclCheckAction(text)
 }
 
 // §8.4's resource of a text form, as a policy's dst writes it: *, sock:, ip:, evs: and the rest.

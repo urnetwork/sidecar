@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Exercises normal command dispatch with a test-owned Unix terminal and a synthetic view.
-package main
+package cli
 
 import (
 	"context"

@@ -27,7 +27,7 @@
 // Incomplete: a config merge's review (ST9) has no daemon method, so the wizard names it and stops there; storage.import
 // checks an export but does not yet register it as a migration source, which the daemon answers as STORAGE_REFUSED.
 
-package main
+package cli
 
 import (
 	"context"

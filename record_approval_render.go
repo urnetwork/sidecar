@@ -144,6 +144,9 @@ type ApprovalRender struct {
 	Risk               SidecarRisk
 	// Filed in a tainted run (TS1).
 	Tainted bool
+	// An act that may already have been done, which this one may repeat (approval_earlier_act.go); nil for none. A device that asks for
+	// the approval must show it.
+	Earlier *ApprovalEarlierAct
 	// The entry carrying it is flagged.
 	Flagged   bool
 	NotAfter  time.Time
@@ -189,6 +192,9 @@ func approvalKindName(kind SidecarActionKind) string {
 	return strings.ToLower(strings.TrimPrefix(name, "SIDECAR_ACTION_KIND_"))
 }
 
+// The grant_dst of a mail receiver's listen, a Team scope's beneath it (§15.5).
+const approvalRenderMailSocket = "sock:smtp/25/mx"
+
 // What approving action allows, in words around its daemon-built fields: mail_tls_unauthenticated's sentence
 // (QD-729), egress_change's (QD-799) and a share's, which half it is and the other network (QD-820), and empty for a
 // kind whose fields say it themselves.
@@ -215,6 +221,19 @@ func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 			return meaning
 		case bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE:
 			return fmt.Sprintf("Give sidecar %s no route to the internet", subject)
+		}
+	case SidecarActionListen:
+		// the network's mail, or a Team scope's (§15.5), for as long as the card says
+		if grantDst := action.GetGrantDst(); len(grantDst) == 1 && (grantDst[0] == approvalRenderMailSocket || strings.HasPrefix(grantDst[0], approvalRenderMailSocket+".")) {
+			meaning := fmt.Sprintf("Let device %x receive the network's mail", action.GetSubject())
+			switch endMs := action.GetExpiresMillis(); {
+			case endMs == 0:
+				return meaning
+			case AclGrantHasNoEnd(endMs):
+				return meaning + " until mail is turned off there, the device is removed or an admin takes this back"
+			default:
+				return meaning + " until " + time.UnixMilli(endMs).UTC().Format(time.RFC3339)
+			}
 		}
 	case SidecarActionForward:
 		// a share's grant (§8.11; QD-820): the other network, which the fields below name again by id
@@ -330,6 +349,7 @@ func approvalRenderHead(request *StoredApprovalRequest) *ApprovalRender {
 		Risk:               SidecarRisk(request.Request.GetRisk()),
 		Tainted:            request.Request.GetTainted(),
 		NotAfter:           time.UnixMilli(request.Request.GetNotAfterMillis()),
+		Earlier:            approvalEarlierActOf(request.Request),
 	}
 	if render.Kind == SidecarActionMail {
 		render.mailPreview = action.GetPreview()
@@ -454,6 +474,9 @@ func (self *ApprovalRender) Text() string {
 	// the reasons a version-5 render did not print above
 	for _, reason := range self.reasons()[withheldCount:] {
 		lines = append(lines, "  "+reason.Text+", so it takes no approval here")
+	}
+	if self.Earlier != nil {
+		lines = append(lines, self.Earlier.note(self.KindName).Text)
 	}
 	asked := fmt.Sprintf("asked by sidecar %s", self.RequesterSidecarId)
 	if self.RunId != (Id{}) {

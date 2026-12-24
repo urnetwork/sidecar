@@ -81,7 +81,8 @@ func TestDaemonHostsRemoteSearchFromSignedDesignationAndHeldIndex(t *testing.T) 
 		t.Fatal(err)
 	}
 	t.Cleanup(removeEngine)
-	daemon := &Daemon{}
+	// a device with a leg takes the daemon's own context for what it keeps of its enclaves
+	daemon := &Daemon{ctx: t.Context()}
 	if err := daemon.AddSidecar(net.networkId, running); err != nil {
 		t.Fatal(err)
 	}

@@ -7,8 +7,8 @@
 //	                             check failed
 //	ur update --dry-run          the preview, every step as it would run, and nothing done, with no sudo
 //	ur update --rollback [--yes] a script install back to the kept previous release, after one question
-//	ur update --self-test        what the update runs on a new release once its link moved: this build's pinned release
-//	                             keys parse, and its folder holds itself
+//	ur update --self-test        what the update runs on a new release once its link moved: it starts, and its folder
+//	                             holds itself
 //	ur update --restart now      after the check and any update, the person's daemons restart at once, whatever is
 //	                             open, instead of at their idle minute (45.8, D-UPD-9)
 //	ur update --daily on|off     this person's daily check (45.10, D-UPD-11); on is refused while /etc/ur/update.json
@@ -16,7 +16,8 @@
 //
 // Who updates which ur is cmd_update_install.go's (45.5): ur writes files only for a script install on Linux and runs
 // a package manager only for a package of URnetwork's it recognizes; everywhere else it checks and names who updates
-// it. The check and its trust are cmd_update_check.go's and cmd_update_keys.go's (45.7), the script install's switch
+// it. The ur of URnetwork's app and a build from source name it without a check: they take no release of ur's. The
+// check and its trust are cmd_update_check.go's and cmd_update_keys.go's (45.7), the script install's switch
 // cmd_update_switch.go's (45.8), the package install's cmd_update_package.go's (45.9), and the rule that keeps an
 // agent from answering for the person cmd_update_caller.go's (45.12).
 //
@@ -30,7 +31,7 @@
 // cmd_update_status.go's, and the daemon's half, the daily check's runs and the restart at its idle minute once another
 // release is at ur's stable path, daemon_update.go's (45.8, D-UPD-9).
 
-package main
+package cli
 
 import (
 	"context"
@@ -46,6 +47,7 @@ import (
 
 	"github.com/docopt/docopt-go"
 
+	"github.com/urnetwork/connect/releasesig"
 	"github.com/urnetwork/sidecar"
 )
 
@@ -58,28 +60,19 @@ var errUrUpdateUnderHarness = errors.New("ur update installs only at the person'
 // ur update's tunables and the places it reads and writes (§45.6, §45.7). The paths are settings so a test lays an
 // install out under a temporary folder; their defaults are §45.6's.
 type urUpdateSettings struct {
-	// Where the release statement and the signed sums are read: https://ur.io/app/ur, holding latest.json,
-	// <version>/SHA256SUMS with both its signatures, and keys/release-keys-<n>.json (DESIGN §4.10).
-	StatementBaseUrl string
-	// Where a release's archives and packages are fetched: the GitHub release of the build repository, each file at
-	// v<version>/<name> (DESIGN §2.8's ext-17).
-	ArtifactBaseUrl string
-	// The release notes' link the preview names, v<version> after it.
-	ReleaseNotesBaseUrl string
+	// Where ur's releases are, and the one place their address is written: the releases of the sidecar's own repository
+	// on GitHub (owner decision 1149, DESIGN §2.8's ext-17). latestFileUrl, releaseFileUrl and releaseNotesUrl make
+	// every address from it.
+	ReleasesBaseUrl string
 
-	// latest.json's cap before it is verified: 64 KiB (D-UPD-17).
+	// ur-release.json's cap before it is verified: 64 KiB (D-UPD-17).
 	StatementByteCount int64
 	// SHA256SUMS's cap before it is verified: 1 MiB, as ur release verify reads it (D-UPD-17).
 	SumsByteCount int64
 	// Each signature's cap before it is verified: 16 KiB (D-UPD-17).
 	SignatureByteCount int64
-	// Each key statement's cap before it is verified: 64 KiB (D-UPD-17).
-	KeyStatementByteCount int64
-	// The most key statements one check reads past this build's pair: 64, far past a rotation a year; a chain longer
-	// than this stops the check, which names it.
-	KeyStatementCount int
 
-	// How long one read of a statement, the sums, a signature or a key statement may take: 1 min.
+	// How long one read of a statement, the sums or a signature may take: 1 min.
 	FileTimeout time.Duration
 	// How long one archive or package download may take: 30 min, a release on a slow link.
 	ArtifactTimeout time.Duration
@@ -168,15 +161,11 @@ type urUpdateSettings struct {
 // The defaults, a fresh value each call.
 func defaultUrUpdateSettings() *urUpdateSettings {
 	return &urUpdateSettings{
-		StatementBaseUrl:    "https://ur.io/app/ur",
-		ArtifactBaseUrl:     "https://github.com/urnetwork/build/releases/download",
-		ReleaseNotesBaseUrl: "https://github.com/urnetwork/build/releases/tag",
+		ReleasesBaseUrl: "https://github.com/urnetwork/sidecar/releases",
 
-		StatementByteCount:    64 * 1024,
-		SumsByteCount:         1024 * 1024,
-		SignatureByteCount:    16 * 1024,
-		KeyStatementByteCount: 64 * 1024,
-		KeyStatementCount:     64,
+		StatementByteCount: 64 * 1024,
+		SumsByteCount:      1024 * 1024,
+		SignatureByteCount: 16 * 1024,
 
 		FileTimeout:              1 * time.Minute,
 		ArtifactTimeout:          30 * time.Minute,
@@ -219,6 +208,22 @@ func defaultUrUpdateSettings() *urUpdateSettings {
 	}
 }
 
+// A file of the release GitHub marks Latest. GitHub never marks a draft or a prerelease Latest, and it answers this
+// address without its API, whose limit for a computer that is not signed in is 60 requests an hour.
+func (self *urUpdateSettings) latestFileUrl(name string) string {
+	return self.ReleasesBaseUrl + "/latest/download/" + name
+}
+
+// A file of exactly version's release, by its tag.
+func (self *urUpdateSettings) releaseFileUrl(version urUpdateVersion, name string) string {
+	return self.ReleasesBaseUrl + "/download/v" + version.text + "/" + name
+}
+
+// The page of version's release, with its notes.
+func (self *urUpdateSettings) releaseNotesUrl(version urUpdateVersion) string {
+	return self.ReleasesBaseUrl + "/tag/v" + version.text
+}
+
 // What ur update reads of the computer and runs on it: the system's in production, a test's stand-ins otherwise.
 type urUpdateHost struct {
 	// The system and architecture this ur was built for: runtime's.
@@ -239,8 +244,8 @@ type urUpdateHost struct {
 	// This person's update state and download folders: $XDG_STATE_HOME/ur and $XDG_CACHE_HOME/ur/update on Linux.
 	stateDirectory func(cli *urCli) (string, error)
 	cacheDirectory func(cli *urCli) (string, error)
-	// This build's release key pair and its number (cmd_update_keys.go): the pins, none in a source build.
-	releaseKeys func() (*urUpdateKeyPair, error)
+	// The public keys a release is checked with (cmd_update_keys.go): releasesig.ReleaseKeys, a source build's too.
+	releaseKeys releasesig.Keys
 	// The api's time from a recent reply (§45.7). Nil selects the instance's running daemon.
 	apiTime func(ctx context.Context) (time.Time, bool)
 	// Whether a harness process is among this process's ancestors (cmd_update_caller.go). An error refuses.
@@ -277,7 +282,7 @@ func newUrUpdateHost() *urUpdateHost {
 			}
 			return filepath.Join(directory, "ur", "update"), nil
 		},
-		releaseKeys:  urUpdateBuiltInKeys,
+		releaseKeys:  releasesig.ReleaseKeys,
 		underHarness: urUpdateUnderHarness,
 		daemonsLine:  urUpdateDaemonsLine,
 		random:       rand.Int64N,
@@ -400,8 +405,9 @@ func (self *urUpdater) update(ctx context.Context, check bool, dryRun bool, roll
 	if rollback {
 		return self.rollback(ctx, install, yes)
 	}
-	if install.kind == urUpdateInstallSource {
-		// nothing to compare a release with, and nothing to update
+	if install.kind == urUpdateInstallSource || install.kind == urUpdateInstallApp {
+		// a build from source has no release to compare, and the app's own ur would never install one of ur's: neither
+		// asks GitHub anything
 		if check {
 			return &urExitError{code: urExitFailed, err: errors.New(install.who)}
 		}

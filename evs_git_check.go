@@ -512,18 +512,15 @@ func EvsGitCheckUpdate(ctx context.Context, args *EvsGitUpdateArgs) (*EvsGitChec
 // the held ones' through parents. A commit neither carried nor held ends its line of the walk.
 func evsGitDescends(ctx context.Context, ancestor EvsGitOid, descendant EvsGitOid, carried map[EvsGitOid]*EvsGitCarriedCommit, parents func(ctx context.Context, oid EvsGitOid) ([]EvsGitOid, error)) (bool, error) {
 	visited := map[EvsGitOid]bool{}
-	for walk := []EvsGitOid{descendant}; 0 < len(walk); {
-		oid := walk[0]
-		walk = walk[1:]
+	walk := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return visited[oid] }, descendant)
+	for 0 < walk.count() {
+		oid := walk.takeFirst()
 		if oid == ancestor {
 			return true, nil
 		}
-		if visited[oid] {
-			continue
-		}
 		visited[oid] = true
 		if commit := carried[oid]; commit != nil {
-			walk = append(walk, commit.ParentOids...)
+			walk.push(commit.ParentOids...)
 			continue
 		}
 		if parents == nil {
@@ -535,7 +532,7 @@ func evsGitDescends(ctx context.Context, ancestor EvsGitOid, descendant EvsGitOi
 		case err != nil:
 			return false, err
 		default:
-			walk = append(walk, heldParents...)
+			walk.push(heldParents...)
 		}
 	}
 	return false, nil

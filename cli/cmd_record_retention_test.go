@@ -2,7 +2,7 @@
 // does, a shortening named as one, and signs only on a yes there, never with no terminal; a class no policy takes and
 // a count that is no number are refused before any call; and only the set method is a Confirm one.
 
-package main
+package cli
 
 import (
 	"context"

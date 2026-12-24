@@ -111,6 +111,36 @@ func (self *gitStoreOsHost) openWorktree(directory string) (GitFileSystem, func(
 	return fileSystem, closeFileSystem, gitPathlessError(err)
 }
 
+// A fetch or a clone a full disk stopped before any of it showed, in the same words on every system and naming no path.
+// What was packed by then stays in the store, reached by nothing.
+type gitNothingAddedError struct {
+	cause error
+}
+
+// See error.
+func (self *gitNothingAddedError) Error() string {
+	return ErrGitDiskFull.Error() + ": nothing was added; free some space and run the command again"
+}
+
+// ErrGitDiskFull and the system's own error.
+func (self *gitNothingAddedError) Unwrap() []error {
+	return []error{ErrGitDiskFull, self.cause}
+}
+
+// Whether a full disk is what err says, this system's own or a container's.
+func gitDiskFull(err error) bool {
+	return errors.Is(err, ErrGitDiskFull) || gitOsDiskFull(err)
+}
+
+// err, as a gitNothingAddedError where a full disk is what stopped the command.
+func gitNothingAdded(err error) error {
+	worded := (*gitNothingAddedError)(nil)
+	if errors.As(err, &worded) || !gitDiskFull(err) {
+		return err
+	}
+	return &gitNothingAddedError{cause: err}
+}
+
 // err with no path of this host, which an agent or a log would read (I-13).
 func gitPathlessError(err error) error {
 	if held := (*fs.PathError)(nil); errors.As(err, &held) {

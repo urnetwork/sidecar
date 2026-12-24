@@ -48,6 +48,8 @@ type testChutesTeeApi struct {
 	body   string
 	// the evidence route's answer, which takes no key; nil answers one entry an instance of the relay world's keys
 	evidence func(writer http.ResponseWriter, request *http.Request)
+	// the public model list's answer, which takes no key; nil answers 404
+	models func(writer http.ResponseWriter)
 
 	stateLock sync.Mutex
 	received  []*testChutesTeeReceived
@@ -63,8 +65,16 @@ func newTestChutesTeeApi(t *testing.T, keys []*ComputeInstanceKey, body string) 
 		api.received = append(api.received, &testChutesTeeReceived{
 			method: request.Method, host: request.Host, path: request.URL.Path, header: request.Header.Clone(), body: read,
 		})
-		list, answer, evidence, body := api.list, api.answer, api.evidence, api.body
+		list, answer, evidence, models, body := api.list, api.answer, api.evidence, api.models, api.body
 		api.stateLock.Unlock()
+		if request.Method == http.MethodGet && request.URL.Path == "/v1/models" {
+			if models == nil {
+				writer.WriteHeader(http.StatusNotFound)
+				return
+			}
+			models(writer)
+			return
+		}
 		if request.Host == testChutesTeeHost && request.Method == http.MethodGet &&
 			request.URL.Path == "/chutes/chute-test-0001/evidence" {
 			if evidence != nil {

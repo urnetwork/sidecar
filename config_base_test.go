@@ -1264,7 +1264,9 @@ func TestReapplyFoldsAGrantWhereItsCheckWouldRefuse(t *testing.T) {
 	if !bytes.Equal(testConfigMarshal(t, state.aclRows), activated) {
 		t.Error("the re-applied grant folds other rows than its activation did")
 	}
-	net.everyReaderAgreesUnder(testConfigSpendingLogSettings(), testConfigLogSettings())
+	unspending := testConfigLogSettings()
+	unspending.AclSpendCheck = nil
+	net.everyReaderAgreesUnder(testConfigSpendingLogSettings(), unspending)
 }
 
 // DESIGN-DETAILS 5.6's TestAFoldHoldsItsBaseRecords: a reader's head check needs the BASE entries among a fold's

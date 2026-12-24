@@ -5,10 +5,11 @@
 // when the measurement its evidence matched is held both by the release's signed sums, through the image manifest
 // they list, and by the signed policy.
 //
-//	release    SHA256SUMS under both release keys (owner decisions 821 and 822, as ur release verify checks them):
-//	           SHA256SUMS.sig, the RSA key's SSHSIG under ur-release (attest_release.go), and SHA256SUMS.mldsa, the
-//	           ML-DSA-87 key's line "ml-dsa-87 ur-release <base64>" under FIPS 204 context ur-release; then
-//	           ur-cloud-images.json, the exact bytes the sums list for it, the sums' rows held to ursums' form
+//	release    SHA256SUMS under both of the keys every app of ours is released with (owner decision 1149, as ur
+//	           update and ur release verify check them with connect's releasesig): SHA256SUMS.sig, the Ed25519
+//	           signature, and SHA256SUMS.sigs, both signatures with their keys' ids; the sums must list this
+//	           version's archive of ur; then ur-cloud-images.json, the exact bytes the sums list for it, the sums'
+//	           rows held to ursums' form
 //	manifest   ur-cloud-images.json as cloud-images' manifest tool writes it (build/cloud/manifest, format 1), read
 //	           strictly: no unknown member, nothing after it, its version the release's
 //	evidence   by cloud and CPU: Google's TDX through attest_gce.go's endorsement and the TDX verifier; Google's
@@ -26,8 +27,11 @@
 // AP on SEV-SNP, Google's vTPM or AWS and the account's holder vouching for the boot chain (D-ENC-20).
 //
 // Not here: fetching the files, the endorsement and the vTPM's evidence from the VM's console (cloud-enclave-provider,
-// T71), the release's signed expiry (DESIGN-SECOND-PASS entry 17), and the release keys this build pins: the caller
-// passes them, ComputeReleaseKeys for the RSA key, the ML-DSA-87 key being pinned nowhere in this package yet.
+// T71), the release's signed expiry (DESIGN-SECOND-PASS entry 17), and the release keys: the caller passes them,
+// releasesig.ReleaseKeys, which every updater of ours is built with.
+//
+// VerifyComputeOperatorSignature, an operator's own key pair (computeservice/chain_stop.go), is here for its ML-DSA-87
+// line and has nothing to do with a release's keys.
 
 package sidecar
 
@@ -42,12 +46,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/urnetwork/connect/releasesig"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -68,13 +73,13 @@ const (
 )
 
 // The lowercase digest, two spaces and plain file name that build/all/ursums emits.
-var cloudReleaseSumLine = regexp.MustCompile(`^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._+-]*$`)
+var cloudReleaseSumLine = &lazyRegexp{expression: `^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._+-]*$`}
 
 // The manifest's own patterns, its tool's.
 var (
-	cloudReleaseSha256Pattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	cloudReleaseMeasurementPattern = regexp.MustCompile(`^[0-9a-f]{96}$`)
-	cloudReleaseMachinePattern     = regexp.MustCompile(`^[a-z][a-z0-9]*\.[0-9]*[a-z]+$`)
+	cloudReleaseSha256Pattern      = &lazyRegexp{expression: `^[0-9a-f]{64}$`}
+	cloudReleaseMeasurementPattern = &lazyRegexp{expression: `^[0-9a-f]{96}$`}
+	cloudReleaseMachinePattern     = &lazyRegexp{expression: `^[a-z][a-z0-9]*\.[0-9]*[a-z]+$`}
 )
 
 // The sums do not list the manifest's exact bytes once, in ursums' form.
@@ -101,12 +106,8 @@ func cloudReleaseRefusal(reason error, format string, args ...any) error {
 	return fmt.Errorf("%w: %w: %s", ErrCloudReleaseRefused, reason, fmt.Sprintf(format, args...))
 }
 
-// Checks the SSH signature over SHA256SUMS and the digest of the exact manifest artifact named by those sums.
-// The caller bounds the input sizes. VerifyCloudRelease adds the ML-DSA-87 signature and the manifest's own format.
-func verifyCloudReleaseManifestSsh(sums []byte, signature []byte, manifest []byte, releaseKeys []ssh.PublicKey) error {
-	if err := VerifyComputeReleaseSignature(sums, signature, releaseKeys); err != nil {
-		return err
-	}
+// Checks that signed sums, in ursums' form, list the exact manifest. The caller has checked their signatures.
+func verifyCloudReleaseManifestSum(sums []byte, manifest []byte) error {
 	if len(manifest) == 0 {
 		return fmt.Errorf("%w: empty manifest", errCloudReleaseManifestHash)
 	}
@@ -141,7 +142,7 @@ func verifyCloudReleaseManifestSsh(sums []byte, signature []byte, manifest []byt
 	return nil
 }
 
-// Nil only when signature, a SHA256SUMS.mldsa line "ml-dsa-87 ur-release <base64>" with one newline or none, is key's
+// Nil only when signature, a line "ml-dsa-87 ur-release <base64>" with one newline or none, is key's
 // ML-DSA-87 signature over message under FIPS 204 context ur-release, as cmd/ur-sign writes it.
 func verifyCloudReleaseMldsa(message []byte, signature []byte, key *mldsa.PublicKey) error {
 	if key == nil {
@@ -165,7 +166,7 @@ func verifyCloudReleaseMldsa(message []byte, signature []byte, key *mldsa.Public
 	return nil
 }
 
-// Check both halves of a release-format signature against one configured pair (QD-1739).
+// Checks both halves of an operator's signature, in cmd/ur-sign's form, against its one configured pair (QD-1739).
 // The caller supplies domain-separated bytes and bounds both files before verification.
 func VerifyComputeOperatorSignature(message []byte, sshSignature []byte, mldsaSignature []byte, sshKey ssh.PublicKey, mldsaKey *mldsa.PublicKey) error {
 	if err := VerifyComputeReleaseSignature(message, sshSignature, []ssh.PublicKey{sshKey}); err != nil {
@@ -176,20 +177,12 @@ func VerifyComputeOperatorSignature(message []byte, sshSignature []byte, mldsaSi
 
 // A release's signed files for its cloud images, as the device fetched them.
 type CloudReleaseFiles struct {
-	// SHA256SUMS; SHA256SUMS.sig, the RSA key's armored SSHSIG; SHA256SUMS.mldsa, the ML-DSA-87 key's line.
-	Sums           []byte
-	SshSignature   []byte
-	MldsaSignature []byte
+	// SHA256SUMS; SHA256SUMS.sig, the Ed25519 signature; SHA256SUMS.sigs, both signatures.
+	Sums       []byte
+	Signature  []byte
+	Signatures []byte
 	// ur-cloud-images.json.
 	Manifest []byte
-}
-
-// The release keys a device checks the sums under, both required.
-type CloudReleaseKeys struct {
-	// The RSA key's authorized_keys line or lines, parsed: ComputeReleaseKeys in a build.
-	Ssh []ssh.PublicKey
-	// The ML-DSA-87 key.
-	Mldsa *mldsa.PublicKey
 }
 
 // ur-cloud-images.json, format 1, as cloud-images' manifest tool writes it. Read-only once returned.
@@ -333,9 +326,10 @@ func parseCloudReleaseManifest(manifest []byte, version string) (*CloudReleaseMa
 	return parsed, nil
 }
 
-// Verifies files under keys and reads the manifest of release version: both signatures over the sums, the manifest's
-// bytes the ones the sums list, and its format. Each refusal wraps ErrCloudReleaseRefused and its reason.
-func VerifyCloudRelease(files *CloudReleaseFiles, keys *CloudReleaseKeys, version string, settings *AttestSettings) (*CloudReleaseManifest, error) {
+// Verifies files under keys and reads the manifest of release version: both signatures over the sums, whatever
+// releasesig's DefaultPolicy asks of the apps, the manifest's bytes the ones the sums list, and its format. Each
+// refusal wraps ErrCloudReleaseRefused and its reason.
+func VerifyCloudRelease(files *CloudReleaseFiles, keys *releasesig.Keys, version string, settings *AttestSettings) (*CloudReleaseManifest, error) {
 	if settings == nil {
 		settings = DefaultAttestSettings()
 	}
@@ -348,19 +342,26 @@ func VerifyCloudRelease(files *CloudReleaseFiles, keys *CloudReleaseKeys, versio
 		limit int
 	}{
 		{name: "SHA256SUMS", data: files.Sums, limit: settings.CloudReleaseSumsMaxByteCount},
-		{name: "SHA256SUMS.sig", data: files.SshSignature, limit: settings.CloudReleaseSignatureMaxByteCount},
-		{name: "SHA256SUMS.mldsa", data: files.MldsaSignature, limit: settings.CloudReleaseSignatureMaxByteCount},
+		{name: releasesig.SigName, data: files.Signature, limit: settings.CloudReleaseSignatureMaxByteCount},
+		{name: releasesig.SigsName, data: files.Signatures, limit: settings.CloudReleaseSignatureMaxByteCount},
 		{name: cloudReleaseManifestName, data: files.Manifest, limit: settings.CloudReleaseManifestMaxByteCount},
 	} {
 		if len(bound.data) == 0 || bound.limit < len(bound.data) {
 			return nil, cloudReleaseRefusal(errCloudReleaseSignature, "%s is absent or past %d bytes", bound.name, bound.limit)
 		}
 	}
-	// both are checked before either answers, so neither alone passes a release
-	sshErr := verifyCloudReleaseManifestSsh(files.Sums, files.SshSignature, files.Manifest, keys.Ssh)
-	mldsaErr := verifyCloudReleaseMldsa(files.Sums, files.MldsaSignature, keys.Mldsa)
-	if sshErr != nil || mldsaErr != nil {
-		return nil, errors.Join(cloudReleaseRefusal(errCloudReleaseSignature, "SHA256SUMS.sig and SHA256SUMS.mldsa must both verify"), sshErr, mldsaErr)
+	// every release of ur lists this archive, so another version's sums, or another app's, are refused here
+	_, err := releasesig.Check(releasesig.Policy{State: releasesig.State2}, *keys, releasesig.Release{
+		Version:    version,
+		Sha256Sums: files.Sums,
+		Sig:        files.Signature,
+		Sigs:       files.Signatures,
+	}, "ur-"+version+"-linux-amd64.tar.gz")
+	if err != nil {
+		return nil, errors.Join(cloudReleaseRefusal(errCloudReleaseSignature, "SHA256SUMS is not signed by both release keys as release %s of ur", version), err)
+	}
+	if err := verifyCloudReleaseManifestSum(files.Sums, files.Manifest); err != nil {
+		return nil, errors.Join(cloudReleaseRefusal(errCloudReleaseSignature, "SHA256SUMS does not list the manifest"), err)
 	}
 	return parseCloudReleaseManifest(files.Manifest, version)
 }
@@ -408,7 +409,7 @@ type CloudEnclaveEvidenceArgs struct {
 	// The release the image is from: its version, its signed files and the keys they are checked under.
 	ReleaseVersion string
 	Release        *CloudReleaseFiles
-	ReleaseKeys    *CloudReleaseKeys
+	ReleaseKeys    *releasesig.Keys
 	// The newest verified policy.
 	Policy *ComputePolicy
 	// The binding scheme's checks of the verified claims (§5.5); nil refuses every piece of evidence of that CPU type.

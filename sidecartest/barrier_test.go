@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -501,10 +502,20 @@ func stallTestSettings() *BarrierDriverSettings {
 	return settings
 }
 
+// One turn of a loop that stands for work. js/wasm has one thread and no preemption, so a loop there that never gives
+// way keeps the driver, its clock and go test's own time limit from ever running: the test hangs until its process is
+// killed. Given way there the goroutine reads as runnable, which is work as running is. Elsewhere it stays busy.
+func workOn() {
+	if runtime.GOOS == "js" {
+		runtime.Gosched()
+	}
+}
+
 // Works, on the calling goroutine and with no barrier, until the driver has read actorName's goroutines
 // past the stall bound and found it working, or stop is set.
 func workUntilFoundSlow(driver *BarrierDriver, actorName string, stop *atomic.Bool) {
 	for !stop.Load() && !slices.Contains(driver.SlowActors(), actorName) {
+		workOn()
 	}
 }
 
@@ -657,6 +668,7 @@ func TestAnActorWorkingPastTheAwaitTimeoutFailsTheWait(t *testing.T) {
 	stop := &atomic.Bool{}
 	writerA := driver.Start(table.Actor(t.Context(), "writerA"), func() error {
 		for !stop.Load() {
+			workOn()
 		}
 		return nil
 	})

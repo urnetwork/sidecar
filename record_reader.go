@@ -947,9 +947,13 @@ func (self *RecordReader) viewSynced(ctx context.Context, logId Id, bound func(c
 	return nil
 }
 
-// Takes lock once its holder lets it go, or answers ctx's error where ctx ends first; the lock, taken after that, goes
-// back at once. The goroutine waiting for it ends as the holder lets go.
+// Takes lock: at once where nobody holds it, an ended ctx too, which bounds the wait alone. Else once its holder lets it
+// go, or answers ctx's error where ctx ends first; the lock, taken after that, goes back at once. The goroutine waiting
+// for it ends as the holder lets go.
 func recordLockContext(ctx context.Context, lock *sync.Mutex) error {
+	if lock.TryLock() {
+		return nil
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

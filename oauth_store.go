@@ -370,7 +370,10 @@ func (self *ConnectionStore) policyDefinition(id string) (*ServiceDefinition, ui
 type ConnectionSaveArgs struct {
 	// The person confirmed the act on /dev/tty or in an app's UI. False is refused.
 	Confirmed bool
-	Label     string
+	// The member the sign-in began for. Another by the time it is saved is refused with ErrSidecarOtherMember: the
+	// device was signed in again meanwhile, and the account is the first one's. Nil holds it to none.
+	MemberId *Id
+	Label    string
 	// The service: a policy's definition by its id, which the newest verified policy must list now; or a person's own
 	// definition (ServiceDefinitionDiscover) in its place, on a desktop alone.
 	ServiceId     string
@@ -521,6 +524,9 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 	if err != nil {
 		return nil, err
 	}
+	if args.MemberId != nil && *args.MemberId != memberId {
+		return nil, ErrSidecarOtherMember
+	}
 	if me.Platform == DeviceSealPlatformPage {
 		return nil, ErrConnectionRefused
 	}
@@ -555,11 +561,20 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 	if max(0, self.settings.ConnectionMaxCount) <= len(entries) {
 		return nil, ErrConnectionMaxCount
 	}
-	repoId, err := self.repos.createRepo(ctx, memberId, args.Confirmed)
+	if err := ctx.Err(); err != nil {
+		// the person left, and nothing was made
+		return nil, err
+	}
+	// The repo and its file are one save. The person may leave from here on, or their app's connection end, and it is
+	// finished, or undone: never a repo without its file.
+	saveCtx, end := self.saveContext(ctx)
+	defer end()
+	repoId, err := self.repos.createRepo(saveCtx, memberId, args.Confirmed)
 	if err != nil {
 		return nil, err
 	}
 	entry, err := func() (*ConnectionEntry, error) {
+		ctx := saveCtx
 		connection := draft.Clone()
 		now := self.clock.Now().UnixMilli()
 		connection.Saved = &ConnectionSaved{ConnectedBy: me.SidecarId, ConnectedAtMs: now, WrittenBy: me.SidecarId, WrittenAtMs: now}
@@ -584,13 +599,27 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 		return entry, err
 	}()
 	if err != nil {
-		if deleteErr := self.repos.deleteRepo(ctx, repoId); deleteErr != nil {
+		// a bound of its own: the save's may be what ended it
+		undoCtx, end := self.saveContext(ctx)
+		defer end()
+		if deleteErr := self.repos.deleteRepo(undoCtx, repoId); deleteErr != nil {
 			self.log.Warningf("[connections]a connection's repo %s left without its file was not deleted: %s", repoId, deleteErr)
 		}
 		return nil, err
 	}
 	self.poke()
 	return entry, nil
+}
+
+// A context for a write that is finished once it began: ctx's values, ended by SaveTimeout or the returned function, and
+// not by ctx.
+func (self *ConnectionStore) saveContext(ctx context.Context) (context.Context, func()) {
+	saveCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := self.clock.AfterFunc(self.settings.SaveTimeout, cancel)
+	return saveCtx, func() {
+		stop()
+		cancel()
+	}
 }
 
 // Writes connection.json after checking its format and settings. Creation has no existing head and uses

@@ -29,7 +29,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 )
 
@@ -48,7 +47,7 @@ type SupportPolicyLine struct {
 }
 
 // A host as the line names it: lowercase DNS labels, as attest_policy.go's hosts are.
-var supportPolicyHostPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
+var supportPolicyHostPattern = &lazyRegexp{expression: `^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`}
 
 // The support line's raw JSON read strictly: one object, every member known, a host of DNS labels and each
 // subprocessor named with its purpose and retention.

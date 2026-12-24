@@ -8,28 +8,27 @@ import "context"
 
 // Ends each session of the network this Sidecar just left and removes the folders workspaces.json says the person had
 // erased, those of sessions closed long ago too. The Harness itself goes on, for a network this Sidecar may join later.
-// False when ctx ended first; what is left goes at the next start.
-func (self *Sidecar) endErasedSessions(ctx context.Context) bool {
+// ctx's error when it ended first, and errSessionFolderLeft where a folder didn't go: what is left goes at the next start.
+func (self *Sidecar) endErasedSessions(ctx context.Context) error {
 	component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
 	if err != nil {
 		// no Harness ran here, and the first one that does takes the folders
-		return true
+		return nil
 	}
-	ended := make(chan struct{})
+	ended := make(chan error, 1)
 	go func() {
-		defer close(ended)
-		component.harness.endErasedRuns()
+		ended <- component.harness.endErasedRuns()
 	}()
 	select {
-	case <-ended:
-		return true
+	case err := <-ended:
+		return err
 	case <-ctx.Done():
-		return false
+		return ctx.Err()
 	}
 }
 
 // See Sidecar.endErasedSessions.
-func (self *Harness) endErasedRuns() {
+func (self *Harness) endErasedRuns() error {
 	agents := func() []*harnessAgent {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -43,5 +42,8 @@ func (self *Harness) endErasedRuns() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
-	self.sweepWorkspacesOf(context.Background(), true)
+	if !self.sweepWorkspacesOf(context.Background(), true) {
+		return errSessionFolderLeft
+	}
+	return nil
 }

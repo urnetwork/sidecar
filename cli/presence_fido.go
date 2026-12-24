@@ -23,7 +23,7 @@
 // its user only by a PIN answers refused, and nothing registers or signs, failing closed. Every CTAPHID wait ends with
 // its caller's context. Safe for concurrent use.
 
-package main
+package cli
 
 import (
 	"bytes"

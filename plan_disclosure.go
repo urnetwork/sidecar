@@ -36,10 +36,11 @@ func PlanDisclosureId(planId string) string {
 	return string(ComputeDisclosureFamilyPlan) + ":" + planId
 }
 
-// Whether id is a plan's disclosure, plan:<id>, which only its person's own acknowledgment covers.
-func planDisclosurePersonal(id string) bool {
+// Whether only its person's own acknowledgment covers id: a plan's disclosure, plan:<id>, or their own key's,
+// key:<provider>.
+func computeDisclosurePersonal(id string) bool {
 	family, _, found := strings.Cut(id, ":")
-	return found && ComputeDisclosureFamily(family) == ComputeDisclosureFamilyPlan
+	return found && (ComputeDisclosureFamily(family) == ComputeDisclosureFamilyPlan || ComputeDisclosureFamily(family) == ComputeDisclosureFamilyKey)
 }
 
 // The check a plan's connection and its calls wait on. See the file header.

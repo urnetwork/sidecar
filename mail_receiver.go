@@ -8,9 +8,10 @@
 //	          smtp-starttls and max_streams 16, which burners share. Sidecar.Listen goes through §5.4's Authorize
 //	          first (I-8), and may answer *ApprovalPendingError: Start answers it to its caller, which surfaces it, and
 //	          the receiver asks again every ApprovalRetryInterval until a person's decision lets it through. Under a
-//	          requests rule the grant asked lasts ListenExpires, 7 days, held to the rule's maxExpiry, so a person
-//	          approves the receiver once a week (owner decision 687). A listen that fails otherwise, or ends, is asked
-//	          again after ListenRetryInterval
+//	          requests rule the grant asked has no end, so a person approves the receiver once (owner decision 1152), or
+//	          under a rule that gives less the longest it gives (askListen). What it asked is kept across restarts, a no
+//	          included (mail_receiver_ask.go). A listen that fails otherwise, or ends, is asked again after
+//	          ListenRetryInterval
 //	serving   the registration starts not serving, so it takes no ticket, and serves only once a key is live
 //	          (mail_receiver_keys.go): a new key never serves before its TLSA is live, so a DANE sender never fails on
 //	          a key it cannot match. With no key live it stops serving again, and a stream ticketed before meets a
@@ -95,12 +96,13 @@ type MailReceiverSettings struct {
 	// The registration's max_streams: sessions at once on this receiver (§15.5's 16), which bounds what one
 	// receiver's checks and spool hold.
 	MaxStreams int
-	// How long the grant the listen asks lasts, its SocketListenSettings.Expires (§15.5, §9.9; owner decision 687):
-	// 7 days, the longest the implicit document's requests rule gives a tls/ or smtp/ listen, so a receiver under that
-	// rule is approved once a week rather than every hour, its expiresDefault. MatchAclRequest holds it to the rule's
-	// maxExpiry, refusing a listen past it, so under a document whose rule gives less it must be at most that. 0 asks
-	// the rule's expiresDefault. A standing grant passes the listen whatever this asks.
+	// How long the grant the listen asks lasts (§15.5, §9.9): AclMaxExpiryNone, with no end, so a person says yes once
+	// (owner decision 1152). A requests rule that gives less is asked for the longest it gives. 0 asks the rule's
+	// expiresDefault. A standing grant passes the listen whatever this asks.
 	ListenExpires time.Duration
+	// How long an ask nobody answered stands before it is asked with a new end: the time its request lapses at,
+	// SidecarMcpSettings.ApprovalRequestTimeout's 24 h.
+	UnansweredAskTimeout time.Duration
 	// The TTL §12 publishes a receiver key's TLSA with (§15.5's 300 s), which dns.yml's tlsa sets server side.
 	TlsaTtl time.Duration
 	// The TTLs after its publication at which a key goes live: RFC 7671 §8.1's 2.
@@ -128,7 +130,8 @@ type MailReceiverSettings struct {
 func DefaultMailReceiverSettings() *MailReceiverSettings {
 	return &MailReceiverSettings{
 		MaxStreams:            16,
-		ListenExpires:         7 * 24 * time.Hour,
+		ListenExpires:         AclMaxExpiryNone,
+		UnansweredAskTimeout:  24 * time.Hour,
 		TlsaTtl:               300 * time.Second,
 		TlsaLiveTtlCount:      2,
 		ApprovalRetryInterval: time.Minute,
@@ -142,7 +145,7 @@ func DefaultMailReceiverSettings() *MailReceiverSettings {
 
 // Whether every field is in range.
 func (self *MailReceiverSettings) valid() bool {
-	return self != nil && 0 < self.MaxStreams && 0 <= self.ListenExpires && 0 < self.TlsaTtl && 0 < self.TlsaLiveTtlCount &&
+	return self != nil && 0 < self.MaxStreams && 0 <= self.ListenExpires && 0 < self.UnansweredAskTimeout && 0 < self.TlsaTtl && 0 < self.TlsaLiveTtlCount &&
 		0 < self.ApprovalRetryInterval && 0 < self.ListenRetryInterval && 0 < self.PublishRetryInterval &&
 		0 < self.RetiredKeyRetention && 0 < self.KeyCheckInterval && 0 < self.HandshakeTimeout
 }
@@ -190,6 +193,9 @@ type MailReceiverArgs struct {
 	// The mail component's sealed directory, which keeps the TLSA publication times. Nil keeps them in memory only,
 	// so a restart publishes again and waits again.
 	Store SidecarStore
+	// What this receiver asked a person, which its mail component shares so that a person's new choice reaches it; nil
+	// keeps them in Store.
+	Asks *mailReceiverAsks
 	// Called once a key serves, so the zone watch holds its TLSA (DnsWatch.WatchMailHost); nil for none.
 	Watch func(host string, spkiSha256 []byte)
 	// Each stream past its handshake, on its own goroutine, until ctx ends: §15.5's session (MAIL-M7-14), which owns
@@ -230,8 +236,13 @@ type MailReceiverStatus struct {
 	Serving bool
 	// The listen waits on this approval (§5.4), nil when it does not.
 	ApprovalId *Id
+	// A person said no to it receiving, or took the grant back: it asks nothing more until chosen again
+	// (mail_receiver_ask.go).
+	Refused bool
 	// The SHA-256 of the served key's SPKI, nil while none serves.
 	SpkiSha256 []byte
+	// When the grant the held registration stands under ends, zero for one with no end.
+	GrantEndTime time.Time
 	// Why the last listen or key pass failed, empty when it did not. Names no host or key (I-13).
 	Problem string
 }
@@ -252,6 +263,7 @@ type MailReceiver struct {
 	tlsSettings *SidecarTlsSettings
 	clock       Clock
 	log         Logger
+	asks        *mailReceiverAsks
 	tlsConfig   *tls.Config
 	// asks the key pass to run now: a rotation, a restore's re-registration
 	keyWake chan struct{}
@@ -274,6 +286,7 @@ type MailReceiver struct {
 	indexerDrained  bool
 	served          *mailReceiverServedKey
 	approvalId      *Id
+	refused         bool
 	problem         string
 	// the store the held listen was admitted from under Community's rule, nil where the rule did not hold for it
 	communityStore *MailCommunityStore
@@ -312,7 +325,12 @@ func NewMailReceiver(args *MailReceiverArgs) (*MailReceiver, error) {
 		(community.ListListeners == nil || community.Holder == nil || community.Store == nil || (community.Settings != nil && !community.Settings.valid())) {
 		return nil, fmt.Errorf("%w: Community's rule needs its list, holder and store", ErrMailReceiverInvalid)
 	}
+	asks := args.Asks
+	if asks == nil {
+		asks = newMailReceiverAsks(args.Store)
+	}
 	self := &MailReceiver{
+		asks:          asks,
 		done:          make(chan struct{}),
 		args:          args,
 		settings:      settings,
@@ -419,7 +437,11 @@ func (self *MailReceiver) Status() MailReceiverStatus {
 	status := MailReceiverStatus{
 		Listening: self.listener != nil,
 		Serving:   self.served != nil,
+		Refused:   self.refused,
 		Problem:   self.problem,
+	}
+	if listener, ok := self.listener.(interface{ GrantExpires() time.Time }); ok {
+		status.GrantEndTime = listener.GrantExpires()
 	}
 	if self.approvalId != nil {
 		approvalId := *self.approvalId
@@ -463,21 +485,16 @@ func (self *MailReceiver) listen(ctx context.Context) (MailReceiverListener, err
 		store, err = self.communityAdmit(ctx)
 	}
 	var listener MailReceiverListener
+	refused := false
 	if err == nil {
-		listener, err = self.args.Listen(ctx, mailReceiverListenPrefix+self.args.Host, &SocketListenSettings{
-			Protocol:   socketListenSmtpProtocol,
-			MaxStreams: self.settings.MaxStreams,
-			Expires:    self.settings.ListenExpires,
-		})
-		if err == nil && listener == nil {
-			err = fmt.Errorf("%w: the listen answered no listener", ErrMailReceiverInvalid)
-		}
+		listener, refused, err = self.askListen(ctx)
 	}
 	prePost := false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.approvalId = nil
+		self.refused = refused
 		self.problem = ""
 		var pending *ApprovalPendingError
 		var refusal *mailReceiverCommunityRefusal
@@ -502,6 +519,46 @@ func (self *MailReceiver) listen(ctx context.Context) (MailReceiverListener, err
 		return nil, err
 	}
 	return listener, nil
+}
+
+// The listen itself, asking the end this receiver keeps for its grant (mail_receiver_ask.go), and whether a person's no
+// stands against it.
+func (self *MailReceiver) askListen(ctx context.Context) (MailReceiverListener, bool, error) {
+	settings := &SocketListenSettings{Protocol: socketListenSmtpProtocol, MaxStreams: self.settings.MaxStreams}
+	refused := false
+	var listener MailReceiverListener
+	var err error
+	for length := self.settings.ListenExpires; ; {
+		if 0 < length {
+			settings.ExpiresAt, refused, err = self.asks.end(self.args.Host, self.clock.Now(), length, self.settings.UnansweredAskTimeout)
+			if err != nil {
+				return nil, false, err
+			}
+		}
+		listener, err = self.args.Listen(ctx, mailReceiverListenPrefix+self.args.Host, settings)
+		var past *AclGrantMaxExpiryError
+		if !errors.As(err, &past) || past.MaxExpiry <= 0 || length <= past.MaxExpiry {
+			break
+		}
+		// the network's rule gives less: ask for as long as it does
+		length = past.MaxExpiry
+	}
+	switch {
+	case err == nil && listener == nil:
+		return nil, false, fmt.Errorf("%w: the listen answered no listener", ErrMailReceiverInvalid)
+	case err == nil:
+		refused = false
+	case errors.Is(err, ErrApprovalDenied), errors.Is(err, ErrApprovalCancelled), errors.Is(err, ErrAclGrantEnded):
+		refused = true
+	default:
+		return nil, refused, err
+	}
+	if !settings.ExpiresAt.IsZero() {
+		if keepErr := self.asks.decided(self.args.Host, settings.ExpiresAt, !refused); keepErr != nil {
+			self.log.Warningf("[mail]what became of the receiver's ask was not kept: %v", keepErr)
+		}
+	}
+	return listener, refused, err
 }
 
 // The receiver's loop: serves each listen until it ends, and asks again for one that waits, fails or ends. No listen

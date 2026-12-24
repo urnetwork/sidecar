@@ -5,7 +5,7 @@
 // environment. No service of URnetwork's is dialed: every service url is a closed port of this host's, or a test's own.
 // The sdk's opener is driven over the same image (sdk's sidecar_daemon_e2e_test.go).
 
-package main
+package cli
 
 import (
 	"bufio"

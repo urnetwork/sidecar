@@ -28,7 +28,7 @@
 // ur_enclave, as the enclave image's ur has it. In any other build the boot ends, failed, once enrolled, so no
 // incarnation runs half-joined and its device's readiness check fails it at joining's timeout (§11.6).
 
-package main
+package cli
 
 import (
 	"context"

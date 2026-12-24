@@ -3,7 +3,7 @@
 // changes nothing; a window that is no number is refused before anything is sent; and the lines name each root's
 // state. What the methods do against evs is the root package's (evs_index_build_test.go).
 
-package main
+package cli
 
 import (
 	"context"

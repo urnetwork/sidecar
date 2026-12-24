@@ -21,7 +21,7 @@
 // A harness line past RelayRequestByteCount is answered as an invalid request and goes no further; a daemon line past
 // RelayAnswerByteCount counts as the daemon lost. A daemon of another version ends the relay.
 
-package main
+package cli
 
 import (
 	"bufio"

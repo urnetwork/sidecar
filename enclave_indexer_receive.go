@@ -81,7 +81,7 @@ func (self *enclaveIndexerHost) receive(client *MailClient, run *mailComponentRu
 	}
 	receiver, closeParts, err := newMailSidecarReceiverFactory(self.running)(&mailReceiverFactoryArgs{
 		Indexer: gate, Evs: binding.Evs, Config: config, Api: binding.Api, Store: client.store, Settings: client.settings.Receive,
-		Clock: client.clock, Log: client.log,
+		Clock: client.clock, Log: client.log, Asks: client.receiverAsks,
 	})
 	if err != nil {
 		return false

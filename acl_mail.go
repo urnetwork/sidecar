@@ -10,7 +10,7 @@
 //	receivers, local server   mail:<alias> for send or listen through AclEngine.AllowAlias, which reads the aliases
 //	                          AclLocalPolicy keeps on the device (§15.10)
 //	mailcfg records           a receiver honors a creator-signed record for an alias only while policy grants its
-//	                          creator mail:<alias>#listen (§15.10): HonorsMailcfgRecord
+//	                          creator mail:<alias>#listen (§15.10): AclEngine.HonorsMailcfgRecord
 //
 // Rows carry only mail_send, so no gate is ever handed an alias, and none of these takes one at a gate. A Find for
 // ur/smtpedge needs no §8 grant (§9.4): it is smtpedge's service name, which the service authorizes.
@@ -21,8 +21,6 @@ package sidecar
 
 import (
 	"time"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Whether a receiver may take a network's mail: listen on smtp/25/mx, or for a Team scope smtp/25/mx.<scope>, which in
@@ -134,10 +132,4 @@ func (self *AclGateView) MaySendMailWithScopes(networkId Id, subject AclSubject,
 		return decision, nil
 	}
 	return decision, snapshot.Config.TeamScopeLabels()
-}
-
-// Whether a receiver honors a mailcfg record its creator signed for an alias (§15.10): only while policy grants the
-// creator mail:<alias>#listen, judged at each read on the installed state, so a record outlives no grant.
-func (self *AclEngine) HonorsMailcfgRecord(creatorSidecarId Id, alias string, now time.Time) bool {
-	return self.AllowAlias(AclSidecarSubject(creatorSidecarId), protocol.AclAction_ACL_ACTION_LISTEN, alias, now).Allowed
 }

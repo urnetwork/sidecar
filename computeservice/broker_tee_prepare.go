@@ -145,6 +145,11 @@ type computeTeeAdapter interface {
 	invoke(context.Context, computeTeeDispatch, time.Time, ComputeInvoke) (*ComputeInvokeStream, computeTeeDispatch, error)
 }
 
+// An adapter whose account limits what a call may cost, asked once the account's reservation stands.
+type computeTeeSpendAdapter interface {
+	permitSpend(context.Context, computeTeeDispatch) error
+}
+
 // No clear provider nonce or key in a grant. The same nonce text on two instances is distinct.
 type computeTeePick struct {
 	terms     computeTeeTerms
@@ -182,6 +187,16 @@ type computeTeeDispatch struct {
 	instance     string
 	keyHash      [sha256.Size]byte
 	nonceHash    [sha256.Size]byte
+	// The most the call can cost us, as reserved on the account; 0 outside an admitted operation.
+	reserveNanoUsd int64
+}
+
+// The call's cost as K_P's signer judges it: nil for a dispatch no operation reserved.
+func (self computeTeeDispatch) spend() *ComputeHotkeySpend {
+	if self.opKey == (sidecar.Id{}) || self.reserveNanoUsd <= 0 {
+		return nil
+	}
+	return &ComputeHotkeySpend{RequestId: self.opKey, NanoUsd: self.reserveNanoUsd}
 }
 
 // Project only the provider and account binding from the committed grant.
@@ -191,6 +206,7 @@ func (self computeTeeOperation) dispatch() computeTeeDispatch {
 		opKey: self.opKey, lookupId: self.lookupId, account: pick.terms.account,
 		billingScope: pick.terms.billingScope, route: pick.terms.route, instance: pick.instance,
 		keyHash: self.grant.keyHash, nonceHash: pick.nonceHash,
+		reserveNanoUsd: int64(pick.terms.reserveUnits) * pick.terms.nanoUsdPerUnit,
 	}
 }
 

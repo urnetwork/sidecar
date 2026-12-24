@@ -20,7 +20,7 @@
 // are ur search's. --scope takes network or repo, which names its --repo; --scope all, --network's fan-out and --more
 // are refused as not built yet, since the daemon's search_agents takes neither.
 
-package main
+package cli
 
 import (
 	"context"

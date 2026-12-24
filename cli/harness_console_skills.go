@@ -1,6 +1,6 @@
 // The personal skills picker owns its terminal keys. It never starts a
 // Harness or forwards a selection, disclosure or answer to one.
-package main
+package cli
 
 import (
 	"cmp"

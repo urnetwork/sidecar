@@ -1,0 +1,13 @@
+--- a/cmd/internal/obj/sym.go
++++ b/cmd/internal/obj/sym.go
+@@ -49,7 +49,9 @@
+ 	ctxt := new(Link)
+ 	ctxt.statichash = make(map[string]*LSym)
+ 	ctxt.Arch = arch
+-	ctxt.Pathname = objabi.WorkingDir()
++	// left empty: a file is recorded under the relative name it is given by, whatever directory the tool runs in, so
++	// every device's compiler writes the same bytes
++	ctxt.Pathname = ""
+ 
+ 	if err := ctxt.Headtype.Set(buildcfg.GOOS); err != nil {
+ 		log.Fatalf("unknown goos %s", buildcfg.GOOS)

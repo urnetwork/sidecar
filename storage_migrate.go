@@ -93,18 +93,6 @@ func (self SidecarMigrationReason) Valid() bool {
 	return false
 }
 
-// A migration's state (§18's SidecarMigration.state).
-type SidecarMigrationState string
-
-const (
-	SidecarMigrationPending SidecarMigrationState = "pending"
-	SidecarMigrationClashed SidecarMigrationState = "clash"
-	SidecarMigrationRunning SidecarMigrationState = "running"
-	SidecarMigrationPaused  SidecarMigrationState = "paused"
-	SidecarMigrationDone    SidecarMigrationState = "done"
-	SidecarMigrationFailed  SidecarMigrationState = "failed"
-)
-
 // One repo's step, recorded before the next starts.
 type SidecarMigrationStep string
 

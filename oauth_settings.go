@@ -78,6 +78,8 @@ type OauthSettings struct {
 	// (EXACT_HEAD), reads the record again and decides again: 3, as the seal's keeper and a calendar link do. Past it the
 	// write fails, and the call it serves with it. Negative counts as 0.
 	ConnectionWriteRetryCount int
+	// The bound of one save, and of undoing one, which go on when the person leaves: 60 s, a reading.
+	SaveTimeout time.Duration
 	// A strict definition's refresh attempt (§25.6, §25.7): its id of 16 random bytes; and how long another device
 	// waits for the attempt's written answer, 30 s, past which (and any grace since the attempt's time) a device that
 	// finds the attempt marks the connection rejected for a lost refresh.
@@ -244,6 +246,7 @@ func DefaultOauthSettings() *OauthSettings {
 		ConnectionMaxCount:        16,
 		ConnectionTokenMaxCount:   8,
 		ConnectionWriteRetryCount: 3,
+		SaveTimeout:               60 * time.Second,
 		RefreshAttemptIdByteCount: 16,
 		StrictAttemptWait:         30 * time.Second,
 		StrictAttemptPollInterval: 2 * time.Second,

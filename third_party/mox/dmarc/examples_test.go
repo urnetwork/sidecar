@@ -1,3 +1,5 @@
+//go:build !js
+
 package dmarc_test
 
 import (

@@ -10,7 +10,7 @@
 //
 // Every wait is on a call's return or a client's log, bounded by a real-time guard only a broken wiring reaches.
 
-package main
+package cli
 
 import (
 	"bytes"

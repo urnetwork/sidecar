@@ -328,3 +328,7 @@ func (self *ApprovalWorldRequests) FileDecision(ctx context.Context, logId sidec
 func (self *ApprovalWorldRequests) FileCancel(ctx context.Context, logId sidecar.Id, storedSigned []byte) (*sidecar.RecordEntryRef, error) {
 	return nil, errors.New("the approval world's second device files no cancel")
 }
+
+func (self *ApprovalWorldRequests) VaultRequest(ctx context.Context, approvalId sidecar.Id) (sidecar.Id, *sidecar.StoredApprovalRequest, error) {
+	return sidecar.Id{}, nil, sidecar.ErrRecordApprovalUnknown
+}

@@ -98,7 +98,7 @@ func TestMailSecretWaitsForAnotherNetworksLostKeys(t *testing.T) {
 		between func(t *testing.T, world *startOverTestWorld)
 	}{
 		{when: "opened again", mend: func(t *testing.T, world *startOverTestWorld) {
-			putBackendFile(t, world.backend, keychainWrapPath(world.api.networkId), world.lostWrap)
+			putBackendFile(t, world.backend, keychainWrapPath(world.api.networkId), world.keychainWrap)
 		}},
 		{when: "started new", between: func(t *testing.T, world *startOverTestWorld) {
 			world.confirm(t)

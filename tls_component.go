@@ -883,12 +883,18 @@ func (self *Sidecar) ListenTls(ctx context.Context, address string, settings *Tl
 			}
 			return listener, nil
 		},
-		Policy: NewTlsFrontConfigPolicy(sidecarId, func() *ConfigState {
+		Policy: NewTlsFrontConfigPolicyWithLocal(sidecarId, func() *ConfigState {
 			state, err := self.configState()
 			if err != nil {
 				return nil
 			}
 			return state
+		}, func() *AclLocalPolicy {
+			// the endpoint's route table and invite list (owner decision 811), as for a publish to a local service
+			if follower := self.ConfigFollower(); follower != nil {
+				return follower.AclLocal()
+			}
+			return nil
 		}),
 		Secrets:   secrets,
 		IssuerUrl: self.settings.AuthUrl,

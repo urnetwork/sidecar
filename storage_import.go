@@ -620,6 +620,7 @@ func (self *StorageImportOffer) RestoreInto(ctx context.Context, destination *St
 		if err != nil {
 			return written, err
 		}
+		workProgressed(ctx)()
 		if wrote {
 			written += 1
 		}

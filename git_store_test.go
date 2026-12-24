@@ -279,7 +279,9 @@ func TestStorePackCountIsNoAllocation(t *testing.T) {
 	store := gitStoreTestOpen(t, directory, &limited)
 	header := append(slices.Clone(gitPackIndexMagic), bytes.Repeat([]byte{0xff}, 4*256)...)
 	packHeader := []byte{'P', 'A', 'C', 'K', 0, 0, 0, 2, 0xff, 0xff, 0xff, 0xff}
-	claimed, err := newGitPack("claimed", &gitPackTestFile{Reader: bytes.NewReader(header), size: 1 << 40}, &gitPackTestFile{Reader: bytes.NewReader(packHeader), size: 1 << 40})
+	// as long as an index of so many objects is
+	claimedByteCount := int64(gitPackIndexHeaderByteCount + 0xffffffff*gitPackIndexRowByteCount + 2*20)
+	claimed, err := newGitPack("claimed", &gitPackTestFile{Reader: bytes.NewReader(header), size: claimedByteCount}, &gitPackTestFile{Reader: bytes.NewReader(packHeader), size: 1 << 40})
 	if err != nil {
 		t.Fatal(err)
 	}

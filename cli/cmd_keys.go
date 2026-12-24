@@ -19,7 +19,7 @@
 // client. Files keep the keys they were written under until their next write after a remove generation, or
 // until `ur evs rekey`.
 
-package main
+package cli
 
 import (
 	"context"

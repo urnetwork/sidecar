@@ -29,7 +29,8 @@ import (
 // What the model reads of the tool.
 const inferModelsListDescription = "List the models this agent may call, local and remote, each with its label (local, " +
 	"A2, A1, AP or none), provider, efforts, context window, whether it calls tools, its prices per million tokens and " +
-	"whether its provider's disclosure is acknowledged. Optional filter: local, tee, or a provider's name."
+	"whether its provider's disclosure is acknowledged. own_key means that the person pays its provider for it, and no price " +
+	"there means that the price is unknown. Optional filter: local, tee, or a provider's name."
 
 // The tool's arguments' schema.
 const inferModelsListSchema = `{"type":"object","properties":{"filter":{"type":"string","description":"local, tee, or a provider's name"}},"additionalProperties":false}`
@@ -158,7 +159,15 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		if entry.Kind == InferCatalogKindSearch || entry.Unavailable != "" || !inferModelsListPasses(entry, read.Filter) {
 			continue
 		}
+		if entry.Kind == InferCatalogKindKey {
+			// one this agent could not start a child on is not offered
+			call, ok := HarnessCallFromContext(ctx)
+			if !ok || call.agent == nil || !call.agent.harness.childMayUseKey(ctx, call.agent, entry.Name(entry.DefaultEffort)) {
+				continue
+			}
+		}
 		listed := &inferModelsListEntry{
+			OwnKey:   entry.Kind == InferCatalogKindKey,
 			PlanName: entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
 			Label:           entry.Label,
 			Provider:        entry.Provider,
@@ -201,7 +210,7 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		// refused before any other check
 		signed := entry.Kind == InferCatalogKindLocal || entry.remote()
 		name, ok := self.nameText(entry.Name(effort), signed)
-		if ok && entry.Kind == InferCatalogKindPlan {
+		if ok && entry.Kind.personal() {
 			name = (&ComputeDisplayName{Text: name, Trust: ComputeNameMarked, Writer: entry.Provider}).ModelText()
 		}
 		if !ok {
@@ -213,7 +222,8 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		listed.Tags = make(map[PickerTask]inferModelsListTag)
 		for _, task := range PickerTasks() {
 			tag := PickerTag{Status: "No tag yet"}
-			if table != nil && signed {
+			// no measured result is lent to a model of a person's own key, whatever the table names
+			if table != nil && signed && entry.Kind != InferCatalogKindKey {
 				tag = table.Lookup(task, entry.Name(effort))
 			}
 			listed.Tags[task] = inferModelsListTag{Display: tag.Display, Status: tag.Status, Projected: tag.Projected, Measured: tag.Measured}
@@ -222,6 +232,11 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 			listed.InputNanoUsdPerMillion = entry.Remote.InputNanoUsdPerMillion
 			listed.OutputNanoUsdPerMillion = entry.Remote.OutputNanoUsdPerMillion
 			listed.CachedInputNanoUsdPerMillion = entry.Remote.CachedInputNanoUsdPerMillion
+		}
+		if entry.Key != nil && entry.Key.Price != nil {
+			listed.InputNanoUsdPerMillion = entry.Key.Price.InputNanoUsdPerMillion
+			listed.OutputNanoUsdPerMillion = entry.Key.Price.OutputNanoUsdPerMillion
+			listed.CachedInputNanoUsdPerMillion = entry.Key.Price.CacheReadNanoUsdPerMillion
 		}
 		answer.Models = append(answer.Models, listed)
 	}

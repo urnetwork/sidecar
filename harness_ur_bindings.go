@@ -34,6 +34,7 @@ type inferModelsListEntry struct {
 	Session         string                            `json:"session,omitempty"`
 	PlanName        string                            `json:"plan_name,omitempty"`
 	ModelsAtMs      int64                             `json:"models_at_ms,omitempty"`
+	OwnKey          bool                              `json:"own_key,omitempty"`
 	Local           bool                              `json:"local"`
 	Free            bool                              `json:"free"`
 	Tags            map[PickerTask]inferModelsListTag `json:"tags"`

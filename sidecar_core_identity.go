@@ -44,14 +44,13 @@ func (self *Sidecar) reconcileOpen() {
 		// committed network record and receipt can make it this Sidecar's identity.
 		self.stopGeneration()
 		if self.instance.startOverPending(*networkId) {
-			self.clearLostIdentity()
-			self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled})
+			self.leaveForStartOver()
 		} else {
 			self.wake()
 		}
 		return
 	}
-	if err := self.instance.finishRetainedStartOver(*networkId); err != nil {
+	if err := self.instance.settleStartOver(*networkId); err != nil {
 		if errors.Is(err, ErrSidecarStoreLocked) {
 			self.stopGeneration()
 			self.enterLockedWithInstance()
@@ -60,6 +59,7 @@ func (self *Sidecar) reconcileOpen() {
 		}
 		return
 	}
+	self.dropAdmittedStartOver(*networkId)
 	runGeneration := true
 	if foreground != nil {
 		running := self.runningGeneration()

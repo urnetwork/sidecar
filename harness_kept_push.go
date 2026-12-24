@@ -148,10 +148,6 @@ func (self *Harness) makeKeptPush(ctx context.Context, workspace *harnessWorkspa
 	if !ok || !git || tool == nil {
 		return nil, ErrGitHostNone
 	}
-	source, _ := tool.outside()
-	if source == nil {
-		return nil, ErrGitHostNone
-	}
 	opened, _, err := openGitWorkspaceWorktree(workspace, directory)
 	if err != nil {
 		return nil, err
@@ -173,6 +169,10 @@ func (self *Harness) makeKeptPush(ctx context.Context, workspace *harnessWorkspa
 	}
 	if !gitHostRemote(repository.Remote()) {
 		return nil, ErrHarnessKeptNothing
+	}
+	source, _ := tool.outside()
+	if source == nil {
+		return nil, ErrGitHostNone
 	}
 	if err := connectKeptHost(repository, source, session, opened); err != nil {
 		return nil, err

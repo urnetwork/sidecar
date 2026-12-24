@@ -4,7 +4,7 @@
 // them; and the dry run's, the drop's and the listing's lines. What the drop does against evs is the root's
 // (evs_drop_push_test.go).
 
-package main
+package cli
 
 import (
 	"context"

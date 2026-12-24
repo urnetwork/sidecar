@@ -148,6 +148,13 @@ func testHarnessManagementHost(t *testing.T, world *testSshDevices, requested bo
 	return cards, source, target, registration
 }
 
+// The agent is in a turn, so what a person writes to it waits in its queue. At rest it would begin a turn of its own.
+func testHarnessAtWork(agent *harnessAgent) {
+	agent.stateLock.Lock()
+	defer agent.stateLock.Unlock()
+	agent.running = true
+}
+
 // The actual encrypted connection uses a device-authenticated management
 // link and a separate signed push. A busy prompt never becomes a follow-up.
 func TestHarnessManagementThreadOverSsh(t *testing.T) {
@@ -163,16 +170,18 @@ func TestHarnessManagementThreadOverSsh(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
+	// at work, so that what comes is queued and starts no run
+	world.agent.stateLock.Lock()
+	world.agent.running = true
+	world.agent.stateLock.Unlock()
 	id := registration.AgentId
+	testHarnessAtWork(world.agent)
 	if _, err := session.ManageAgent(ctx, id, HarnessRpcSteer, "review the patch"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := session.ManageAgent(ctx, id, HarnessRpcFollowUp, "then check"); err != nil {
 		t.Fatal(err)
 	}
-	world.agent.stateLock.Lock()
-	world.agent.running = true
-	world.agent.stateLock.Unlock()
 	if _, err := session.ManageAgent(ctx, id, HarnessRpcPrompt, "busy"); !errors.Is(err, ErrHarnessRpcRefused) {
 		t.Fatalf("busy prompt: %v", err)
 	}
@@ -248,6 +257,7 @@ func TestHarnessManagementThreadOrdering(t *testing.T) {
 	for _, order := range []string{"command", "watch", "changed", "revoked", "reconnected", "stale run", "missing"} {
 		world := newTestSshDevices(t)
 		cards, source, target, registration := testHarnessManagementHost(t, world, false)
+		testHarnessAtWork(world.agent)
 		approved := true
 		link := &sshDeviceLink{
 			grant:    &sshDeviceGrant{source: AclSidecarSubject(world.local.device), target: world.server.local.device, local: world.server.local},

@@ -27,6 +27,14 @@ func lockGkmRepoRecords(repoId Id) func() {
 	}
 }
 
+// Under gkm's own namespace, where each store a move opens has its records (storage_migrate_clients.go).
+const gkmMigrationSecretsPrefix = "migrate/"
+
+// The keychain namespace of one such store, by its scope's digest in hex.
+func gkmMigrationSecretsNamespace(scope string) string {
+	return gkmUpkeepSecretsNamespace + "/" + gkmMigrationSecretsPrefix + scope
+}
+
 // A network's GKM client files under the same seal class as its MLS state. Clients composed with only a
 // SidecarSecrets keep using that interface. A Sidecar supplies the sealed files through GkmGroupClientArgs.
 type gkmClientRecords struct {
@@ -204,4 +212,34 @@ func (self gkmClientRecords) forget(repoId Id) error {
 		}
 	}
 	return self.secrets.Delete(pinsName)
+}
+
+// Erases the repo from every namespace a move's clients opened beside this one (storageMigrationGroupClient), each with a
+// marker of its own, so a move still running puts nothing back. Only the network's own client does, not a move's.
+func (self gkmClientRecords) forgetMoved(repoId Id) error {
+	scoped, ok := self.secrets.(*keychainSecrets)
+	if !ok || scoped.prefix != gkmUpkeepSecretsNamespace+"/" {
+		return nil
+	}
+	names, err := scoped.List(gkmMigrationSecretsPrefix)
+	if err != nil {
+		return err
+	}
+	// sorted, so a namespace's names stand together
+	last := ""
+	for _, name := range names {
+		scope, _, _ := strings.Cut(strings.TrimPrefix(name, gkmMigrationSecretsPrefix), "/")
+		if scope == last {
+			continue
+		}
+		last = scope
+		records, err := newGkmClientRecords(scoped.networkId, nil, scoped.instance.secrets(scoped.networkId, gkmMigrationSecretsNamespace(scope)))
+		if err != nil {
+			return err
+		}
+		if err := records.forget(repoId); err != nil {
+			return err
+		}
+	}
+	return nil
 }

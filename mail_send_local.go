@@ -65,7 +65,7 @@ func MailSameNetworkDeposit(message []byte, mailFrom string, recipients []string
 type MailSendAuthority interface {
 	// Whether senderSidecarId may send as fromAddress, an address of this network (mail:<alias>#send, §15.10 step 1):
 	// the rule ingest holds a same-network deposit's signer to (MailIngestAuthority.MaySendAs).
-	MaySendAs(senderSidecarId Id, fromAddress string) bool
+	MaySendAs(ctx context.Context, senderSidecarId Id, fromAddress string) (bool, error)
 	// What a deposit by senderSidecarId into repoId comes to: MailSendDelivered where it may deposit there, else the
 	// refusal's outcome. See the file header's rights and receipts rows.
 	MayDeposit(senderSidecarId Id, repoId Id) MailSendOutcome
@@ -80,17 +80,19 @@ type MailSendAclAuthority struct {
 	Root string
 	// Whether a zone is this network's own; nil refuses every From.
 	OwnZone func(zone MailZone) bool
+	// MailIngestAclAuthority's.
+	Mailbox func(ctx context.Context, address MailRecipient) (Id, error)
 	// Nil is real time.
 	Clock Clock
 }
 
 // The rule ingest holds the deposit's signer to, so the two ends agree.
-func (self *MailSendAclAuthority) MaySendAs(senderSidecarId Id, fromAddress string) bool {
+func (self *MailSendAclAuthority) MaySendAs(ctx context.Context, senderSidecarId Id, fromAddress string) (bool, error) {
 	if self == nil {
-		return false
+		return false, nil
 	}
-	ingest := &MailIngestAclAuthority{Engine: self.Engine, Root: self.Root, OwnZone: self.OwnZone, Clock: self.Clock}
-	return ingest.MaySendAs(senderSidecarId, fromAddress)
+	ingest := &MailIngestAclAuthority{Engine: self.Engine, Root: self.Root, OwnZone: self.OwnZone, Mailbox: self.Mailbox, Clock: self.Clock}
+	return ingest.MaySendAs(ctx, senderSidecarId, fromAddress)
 }
 
 // See MailSendAuthority and the file header's rights and receipts rows.

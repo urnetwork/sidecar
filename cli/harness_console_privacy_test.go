@@ -1,6 +1,6 @@
 // CN10 and CN11 exercise a real decoder and viewport. No private
 // keyboard bytes enter a draft intent, a rendered row or the scrollback.
-package main
+package cli
 
 import (
 	"bytes"

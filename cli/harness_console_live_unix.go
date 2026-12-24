@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Binds one foreground terminal to one attended Harness event session.
-package main
+package cli
 
 import (
 	"context"
@@ -177,12 +177,12 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 				return err
 			}
 			*size = next
-		case review, ok := <-threadFeed:
+		case left, ok := <-threadFeed:
 			if !ok {
 				threadFeed = nil
 				continue
 			}
-			self.threadSnapshot(review)
+			self.threadSnapshot(left)
 		case poll, ok := <-polls:
 			if !ok {
 				return ctx.Err()

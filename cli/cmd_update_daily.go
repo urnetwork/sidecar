@@ -16,12 +16,12 @@
 //	restart   `ur update --restart now` keeps its time in the state, and each daemon of the person's started before it
 //	          restarts at once (daemon_update.go)
 //
-// A check is cmd_update_check.go's: one GET of latest.json, with the sums and their signatures where a release needs
+// A check is cmd_update_check.go's: one GET of the statement, ur-release.json, with the sums and their signatures where a release needs
 // verifying, User-Agent ur and nothing else, over the computer's own routes and HTTPS_PROXY. The lock is held from
 // reading the state to writing it, by the daily check and by `ur update` alike, so no two checks can lower the floor
 // between them.
 
-package main
+package cli
 
 import (
 	"context"

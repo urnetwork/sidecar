@@ -204,6 +204,15 @@ type SidecarAdmissionAuthority interface {
 	AdmissionProposals() []*SidecarAdmissionProposal
 }
 
+// An authority that also answers who holds which role and who may let a new person in: §7.9's MemberAdmit row
+// (ConfigState.MemberAdmitSigning). Optional: under an authority without it this device lets nobody new in.
+type SidecarMemberAuthority interface {
+	// The member's role at the newest state, false for one it does not hold.
+	MemberRole(memberId Id) (bridge.MemberRole, bool)
+	// What signerId's signature is worth on a MemberAdmit of memberId.
+	MemberAdmitSigning(signerId Id, memberId Id) SidecarAdmissionSigning
+}
+
 // The Sidecar's installed authority, under its own lock.
 type sidecarAuthorities struct {
 	stateLock sync.Mutex

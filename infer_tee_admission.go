@@ -209,6 +209,8 @@ type inferTeeVerifiedInvocation struct {
 	publicKey   []byte
 	attestation *protocol.AttestationResult
 	expires     time.Time
+	// The broker took the request sealed to this instance, and did not refuse it.
+	taken bool
 	// the selection this instance came from, whose coverage every send holds again
 	selection *inferTeeSelection
 	// the selection's other verified instances in a random order, each with its own key, nonce and expiry: where the

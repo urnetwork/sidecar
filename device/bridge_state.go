@@ -482,3 +482,12 @@ func (self *Bridge) SetFork(fork bool) error {
 		return decision, false, err
 	})
 }
+
+// The sidecar role refused the base at from: a state at or past it is dropped (Posture.DropState), and the flows it opened
+// end.
+func (self *Bridge) DropState(from uint64) error {
+	return self.apply(func() (PostureDecision, bool, error) {
+		decision, err := self.posture.DropState(from)
+		return decision, false, err
+	})
+}

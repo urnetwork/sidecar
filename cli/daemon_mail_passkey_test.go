@@ -1,7 +1,7 @@
 // A vault entry's reply carries its passkey's public parts and never its private key (daemon_mail.go). The passkey
 // calls themselves are the core's (mail_passkey_daemon.go), each behind an unlock.
 
-package main
+package cli
 
 import (
 	"bytes"

@@ -122,6 +122,9 @@ func (self *programStandingRegistryModels) StandingModel(model string) (*Program
 	id := inferDisclosurePrefix + name.Provider
 	if ProgramPlanModel(model) {
 		id = PlanDisclosureId(name.Provider)
+		if programKeyModel(model) {
+			id = providerKeyDisclosureIdOfSlug(name.Provider)
+		}
 	}
 	disclosure, err := registry.Disclosure(id)
 	if err != nil {
@@ -239,6 +242,8 @@ type ProgramStandingStart struct {
 	// For Proceed from Check, the scope the run holds to, as ProgramStandingEffective answers it: the approval's, with
 	// the version's windows and its narrowed tools, scope and budgets where it has them. Nil otherwise.
 	Scope *ProgramStandingApproval
+	// for Unproved, the history isn't whole on this device yet: more of it may say otherwise
+	partial bool
 }
 
 // What a ProgramStanding runs on, which newSidecarProgramStanding fills from its Sidecar and a test from fakes.
@@ -262,6 +267,7 @@ type ProgramStanding struct {
 	// Nil until compatible readers and a real seller contract exist.
 	timing           programTimingSource
 	changes          programScheduleChanges
+	runs             programScheduleRuns
 	notices          CallbackList[func()]
 	schedules        *ProgramSchedules
 	reviewers        programReviewers
@@ -1192,7 +1198,7 @@ func (self *ProgramStanding) check(ctx context.Context, store *ProgramStore, app
 		return nil, self.logReadFailure(approvalId, err)
 	}
 	if reason := view.unproved(schedule.ProgramEntryId); reason != "" {
-		return &ProgramStandingStart{Verdict: ProgramStandingUnproved, Reason: reason}, nil
+		return &ProgramStandingStart{Verdict: ProgramStandingUnproved, Reason: reason, partial: !view.complete}, nil
 	}
 	keeps := func(version *ProgramVersion) bool {
 		digest, err := ProgramManifestSha256(version.Program)

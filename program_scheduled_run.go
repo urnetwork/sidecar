@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -20,12 +21,18 @@ import (
 var (
 	ErrProgramScheduleRefused       = errors.New("the current device cannot run this schedule")
 	ErrProgramSchedulePausedTimeout = errors.New("the scheduled run reached its pause limit")
+
+	// The schedule is off, paused, replaced or another device's, so nothing here waits for it any more.
+	errProgramScheduleOver = fmt.Errorf("%w: it no longer names this activation on this device", ErrProgramScheduleRefused)
+	// The run is over and its outcome isn't in the schedule yet. The next wake records it (settleInterrupted).
+	errProgramScheduleUnrecorded = errors.New("the scheduled run's outcome is not recorded yet")
 )
 
 // Only a runner host with verified local enrollment, access to the signed
 // decision and an installed scheduled-run gate can supply these callbacks.
 // The terminal callback runs outside the writer lock. A refusal or error
-// consumes that occurrence and is returned for display to the person.
+// consumes that occurrence alone and is returned for display to the person
+// (program_schedule_failure.go).
 type ProgramScheduler struct {
 	// Timer workers that currently keep a desktop runner active.
 	activity func(int64)
@@ -41,9 +48,11 @@ type ProgramScheduler struct {
 	RunnerId   Id
 	// Recheck the active device, host leg and Community reach on each wake.
 	Eligible func(context.Context, Id) error
+	// Whether a device was removed from the network. Nil says it of none.
+	removed func(Id) bool
 	// Read the committed decision and return the exact canonical kind 29 bytes.
 	Decision func(context.Context, Id) ([]byte, error)
-	// Run through the terminal outcome. A model or plan refusal stops here.
+	// Run through the terminal outcome, once: its error is what it failed with.
 	Run func(context.Context, *ProgramScheduledStart) error
 }
 
@@ -67,6 +76,12 @@ type ProgramScheduleResult struct {
 	Missed  bool
 	Outcome string
 	RunId   Id
+	// Why a run that stopped didn't complete, a ProgramScheduleReason; "" for any other outcome.
+	Reason string
+	// The schedule paused with Reason, so it has no next time until a person sets it again.
+	Paused bool
+	// The error behind Reason, for the local caller alone.
+	Err error
 }
 
 // One stable view of all schedules, including signed records still in the
@@ -136,6 +151,10 @@ func (self *programScheduleView) write(ctx context.Context, head *programSchedul
 	body.Replaces = head.entryId.Bytes()
 	body.LastTimeMillis = max(body.LastTimeMillis, result.Due.UnixMilli())
 	body.LastOutcome = result.Outcome
+	body.OffReason = result.Reason
+	if result.Paused && body.GetState() == programScheduleStateActive {
+		body.State = programScheduleStatePaused
+	}
 	if result.RunId != (Id{}) {
 		body.LastRunId = result.RunId.Bytes()
 	}
@@ -186,7 +205,10 @@ func (self *programScheduleView) appendChecked(ctx context.Context, body *protoc
 
 // Obtain the verified activation and the current head before taking the
 // writer lock. Neither the enrollment check nor a provider callback can
-// execute while the signed writer is held.
+// execute while the signed writer is held. An approval that no longer covers
+// the program doesn't stand in the way: the claim takes the due time, and
+// checked then ends it with that reason. Where this device can't tell, it
+// takes nothing.
 func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, error) {
 	if err := self.Eligible(ctx, self.RunnerId); err != nil {
 		return Id{}, err
@@ -201,14 +223,14 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 	}
 	head := view.history.heads[scheduleId]
 	if head == nil || head.body.GetState() != programScheduleStateActive || !bytes.Equal(head.body.GetRunnerSidecarId(), self.RunnerId.Bytes()) {
-		return Id{}, ErrProgramScheduleRefused
+		return Id{}, errProgramScheduleOver
 	}
 	activation, err := view.history.activation(head)
 	if err != nil {
 		return Id{}, err
 	}
 	if self.activation != (Id{}) && self.activation != activation.entryId {
-		return Id{}, ErrProgramScheduleRefused
+		return Id{}, errProgramScheduleOver
 	}
 	approvalId, err := IdFromBytes(activation.body.GetApprovalId())
 	if err != nil || approvalId == (Id{}) {
@@ -226,8 +248,8 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 	if err != nil {
 		return Id{}, err
 	}
-	if start.Verdict != ProgramStandingProceed || start.Scope == nil || start.Version == nil {
-		return Id{}, ErrProgramScheduleRefused
+	if start.partial {
+		return Id{}, ErrProgramStandingHistoryUnproved
 	}
 	return head.entryId, nil
 }
@@ -235,7 +257,9 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 // Recompute the due time from verified history. Calls on the same device
 // serialize this read and the signed claim with every program publication.
 // The returned body belongs to the immutable view, outside the lock.
-func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected Id) (*ProgramScheduleResult, *programScheduleVersion, error) {
+// woke is when the timer of the due time fired, zero without one: the reads
+// between it and this claim don't make a run late.
+func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected Id, woke time.Time) (*ProgramScheduleResult, *programScheduleVersion, error) {
 	record, store, err := self.openRunner()
 	if err != nil {
 		return nil, nil, err
@@ -248,7 +272,7 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	}
 	head := view.history.heads[scheduleId]
 	if head == nil || head.body.GetState() != programScheduleStateActive || !bytes.Equal(head.body.GetRunnerSidecarId(), self.RunnerId.Bytes()) {
-		return nil, nil, ErrProgramScheduleRefused
+		return nil, nil, errProgramScheduleOver
 	}
 	activation, err := view.history.activation(head)
 	if err != nil {
@@ -269,7 +293,7 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	if expected != head.entryId {
 		return nil, nil, ErrProgramStandingHistoryUnproved
 	}
-	outcome, err := view.history.permitted(recordIdOf(body.GetProgramId()), now, settings.ScheduleRunDayMaxCount)
+	outcome, err := view.history.permitted(recordIdOf(body.GetProgramId()), now, settings.ScheduleRunDayMaxCount, self.over)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -278,8 +302,9 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	if catchUp < settings.CatchUpMin || catchUp > settings.CatchUpMax || pause < settings.PauseLimitMin || pause > settings.PauseLimitMax {
 		return nil, nil, ErrProgramScheduleRefused
 	}
+	onTime := !woke.Before(times.due) && !woke.After(times.due.Add(settings.ScheduleWakeGrace))
 	switch {
-	case now.UnixMilli() > times.due.Add(catchUp).UnixMilli():
+	case !onTime && now.UnixMilli() > times.due.Add(catchUp).UnixMilli():
 		result.Outcome = ProgramScheduleSkippedLate
 	default:
 		result.Outcome = outcome
@@ -287,7 +312,12 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 			result.RunId = NewId()
 		}
 	}
+	if result.RunId != (Id{}) {
+		// before its claim can be read: a claim that isn't among them ended with its process
+		self.Standing.runs.begin(result.RunId)
+	}
 	if err := view.write(ctx, head, result); err != nil {
+		self.Standing.runs.end(result.RunId)
 		return nil, nil, err
 	}
 	return result, activation, nil
@@ -332,7 +362,13 @@ func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result
 	if err != nil {
 		return nil, err
 	}
-	if start.Verdict != ProgramStandingProceed || start.Scope == nil || start.Version == nil {
+	if start.partial {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
+	if start.Verdict != ProgramStandingProceed {
+		return nil, fmt.Errorf("%w: %w: %s", ErrProgramScheduleRefused, ErrProgramStandingNotCovered, start.Reason)
+	}
+	if start.Scope == nil || start.Version == nil {
 		return nil, ErrProgramScheduleRefused
 	}
 	if err := ctx.Err(); err != nil {
@@ -388,25 +424,40 @@ func (self *ProgramScheduler) finish(ctx context.Context, scheduleId Id, result 
 			result.Missed = true
 		}
 		result.Next = times.next
+		if terminal.Paused {
+			result.Next = time.Time{}
+		}
+	} else {
+		result.Paused = false
 	}
 	return view.write(ctx, head, &terminal)
 }
 
 // Run at most one due occurrence. A rollback or simultaneous wake cannot
-// consume the same signed claim twice. An uncertain finish leaves the claim
-// held for reconciliation, without another start.
+// consume the same signed claim twice, and a run that failed isn't tried
+// again. An uncertain finish leaves the claim held for reconciliation,
+// without another start.
 func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*ProgramScheduleResult, error) {
+	return self.runDue(ctx, scheduleId, time.Time{})
+}
+
+// RunDue, for a timer that fired at woke, zero for none.
+func (self *ProgramScheduler) runDue(ctx context.Context, scheduleId Id, woke time.Time) (*ProgramScheduleResult, error) {
 	if self == nil || self.Standing == nil || self.Eligible == nil || self.Decision == nil || self.Run == nil || scheduleId == (Id{}) {
 		return nil, ErrProgramScheduleRefused
+	}
+	if err := self.settleInterrupted(ctx, scheduleId); err != nil {
+		return nil, err
 	}
 	expected, err := self.prepare(ctx, scheduleId)
 	if err != nil {
 		return nil, err
 	}
-	result, activation, err := self.claim(ctx, scheduleId, expected)
+	result, activation, err := self.claim(ctx, scheduleId, expected, woke)
 	if err != nil || result.Outcome != ProgramScheduleRunning {
 		return result, err
 	}
+	defer self.Standing.runs.end(result.RunId)
 	start, err := self.checked(ctx, scheduleId, result, activation)
 	if err == nil {
 		origin := start.origin()
@@ -441,13 +492,27 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 			err = self.Run(origin.bind(ctx), start)
 		}
 	}
-	switch {
-	case err == nil:
+	if err == nil {
 		result.Outcome = ProgramScheduleCompleted
-	case errors.Is(err, ErrProgramSchedulePausedTimeout):
-		result.Outcome = ProgramSchedulePausedTimeout
-	default:
+	} else {
 		result.Outcome = ProgramScheduleStopped
+		if errors.Is(err, ErrProgramSchedulePausedTimeout) {
+			result.Outcome = ProgramSchedulePausedTimeout
+		}
+		result.Reason, result.Err = programScheduleReasonOf(err), err
+		result.Paused = programScheduleReasonLasts(result.Reason)
 	}
-	return result, errors.Join(err, self.finish(ctx, scheduleId, result))
+	if ctx.Err() == nil {
+		// one that ended because its watch did was interrupted, whatever it says itself
+		self.Standing.runs.keep(*result)
+	}
+	if unrecorded := self.finish(ctx, scheduleId, result); unrecorded != nil {
+		return result, errors.Join(err, errProgramScheduleUnrecorded, unrecorded)
+	}
+	self.Standing.runs.recorded(result.RunId)
+	if err != nil {
+		// the watch tells the person
+		self.Standing.changes.changed()
+	}
+	return result, err
 }

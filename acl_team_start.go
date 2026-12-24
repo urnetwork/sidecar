@@ -5,18 +5,20 @@
 //	start        D-ACL-2 makes a tier's defaults a starting document. Team's, acl_team_start.hujson, holds §8.5's
 //	             grant 1 with plan-ACL-team-grant1-src's src and its via, autogroup:self, so a member's devices route
 //	             through each other as well as dial each other (owner decision 344), R-ACL-3's tag:sidecar default,
-//	             owned by every member so a member's agents may carry it, and the implicit document's last rule, the
-//	             team directory's reach requests with autogroup:dst-owner. The first Owner's device saves it as the
-//	             network's first document through AclSave (acl_save.go's SaveAclTeamStart), so has_document holds
-//	             from then on; a Team narrows any rule, gives one two approvers or removes it as its own document, the
-//	             starting one never written again
+//	             owned by every member so a member's agents may carry it, each member's own mail addresses, the
+//	             implicit document's last rule, the team directory's reach requests with autogroup:dst-owner, and the
+//	             rule by which a device asks to receive mail (§15.5), which an admin approves. The first Owner's
+//	             device saves it as the network's first document through AclSave (acl_save.go's SaveAclTeamStart),
+//	             so has_document holds from then on; a Team narrows any rule, gives one two approvers or removes it
+//	             as its own document, the starting one never written again
 //	features     the rules an authorization feature adds (DESIGN-COMPUTE §16.5's Team column) stand in the source
 //	             between a line "// +<feature>" and a line "// -<feature>", and the document a writer saves holds them
 //	             only where its head turns that feature on (AclTeamStartDocumentFor), the marker lines never, so a Team
 //	             a release creates before a feature is on saves a document every reader compiles, as the compile
 //	             refuses the feature's forms until then: agent_repos' deposit of autogroup:member into every agent repo,
-//	             evs:kind:agent (QD-1433), which a Team narrows per agent; and listeners' rule, every client to
-//	             listener:* (DESIGN-COMPUTE §26.7), which a Team narrows by source, host or port
+//	             evs:kind:agent (QD-1433), which a Team narrows per agent; listeners' rule, every client to
+//	             listener:* (DESIGN-COMPUTE §26.7), which a Team narrows by source, host or port; and enclaves' rule,
+//	             attach on autogroup:self (DESIGN-COMPUTE §7.10; owner decision 1144)
 //	approvers    a requests rule's approvers: 2 lights up on Team: ACL-M2-07's quorum counts k, and validation takes
 //	             it only under acl_approvers_two
 //	scope hosts  Q-TLS-3's <host>.<scope> and *.<scope> as dns: hosts, the matching tls/<port>/ names and

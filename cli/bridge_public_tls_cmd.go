@@ -36,7 +36,7 @@
 // (question tls-signin-cli-yes-flag). --rules and the --invite flag are readings: §13.10 names neither, and invited
 // needs a list.
 
-package main
+package cli
 
 import (
 	"context"

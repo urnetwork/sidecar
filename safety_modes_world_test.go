@@ -75,6 +75,7 @@ func newTestMemberConfigCore(t *testing.T, data string, clock Clock, more ...*si
 	core := &Sidecar{
 		ctx: ctx, cancel: cancel, instance: instance, networkId: &net.networkId, identity: identity,
 		coreSecrets: secrets, settings: cheapKeychainSettings(), clock: clock, log: NewNoopLogger(),
+		eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)](),
 	}
 	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
 	client.configLog.Store(net.log)

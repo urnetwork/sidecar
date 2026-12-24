@@ -3,7 +3,7 @@
 // ur bridge devices and ur bridge discovery mark. A network whose bridge the daemon has not built runs no discovery, so
 // publishes nothing and shows nothing.
 
-package main
+package cli
 
 import (
 	"bytes"

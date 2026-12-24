@@ -1,6 +1,6 @@
 // The first boot reader (§22.6) takes only synthetic metadata through the
 // bounded transport. No seed can start enrollment or reach a real endpoint.
-package main
+package cli
 
 import (
 	"bytes"

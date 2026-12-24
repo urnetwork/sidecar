@@ -390,6 +390,7 @@ func fullTestSidecarEvent(t *testing.T) SidecarEvent {
 					State:       "waiting",
 					ObjectsLeft: 7,
 					BytesLeft:   8192,
+					Unreached:   at.Add(time.Second),
 					NextTry:     at.Add(time.Minute),
 					Finish:      at.Add(time.Hour),
 				}))
@@ -552,7 +553,7 @@ func TestDaemonEventsReplyHoldsNoSecret(t *testing.T) {
 		erasureKeys = append(erasureKeys, key)
 	}
 	slices.Sort(erasureKeys)
-	if want := []string{"bytes_left", "erasure_id", "finish_ms", "next_try_ms", "objects_left", "state"}; !slices.Equal(erasureKeys, want) {
+	if want := []string{"bytes_left", "erasure_id", "finish_ms", "next_try_ms", "objects_left", "state", "unreached_ms"}; !slices.Equal(erasureKeys, want) {
 		t.Errorf("an erasure's keys %v, want %v", erasureKeys, want)
 	}
 }

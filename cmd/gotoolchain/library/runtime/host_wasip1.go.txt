@@ -1,0 +1,137 @@
+// A Go app and its host (sidecar's DESIGN-COMPUTE.md §58.5, CO-195).
+//
+// A web engine can't wait inside a call, so a Go app gives control back whenever all its goroutines wait. It is built as
+// a reactor (-buildmode=c-shared), and the host calls it:
+//
+//	_initialize   sets the runtime up and runs the package initializers
+//	ur_start      lets main.main run
+//	ur_wake       the time that idle named has come
+//	ur_done       the ur package's: the answer to a call is there
+//
+// Each runs goroutines until all wait, tells the host with idle when the next timer is due, and returns. When main
+// returns, the program exits through proc_exit as any other does. A program built without c-shared never pauses, and
+// waits inside poll_oneoff as WASI programs do.
+//
+// The host calls no export while another runs, so nothing here is reentrant, and no lock guards it: wasm has one thread
+// and no preemption.
+
+//go:build wasip1
+
+package runtime
+
+import (
+	"internal/runtime/sys"
+	"unsafe"
+)
+
+// The goroutine that runs the host's current call, once it has nothing left to do but wait for the others. The wasm
+// stack belongs to it, so it alone can return to the host.
+var hostCaller *g
+
+// True from ur_start on.
+var hostStarted bool
+
+// main's goroutine, while it waits for ur_start.
+var hostMain *g
+
+// True once _initialize has returned. From then on the goroutine that paused runs the host's calls.
+var hostPaused bool
+
+// When control last went back to the host, for the scheduler's count of idle time.
+var hostIdleStart int64
+
+// Tells the host that every goroutine waits, just before control returns to it: due is the time to the next timer in
+// nanoseconds, and -1 when there is none.
+//
+//go:wasmimport ur.rt idle
+func hostIdle(due int64)
+
+//go:wasmexport ur_start
+func hostStart() {
+	if hostStarted {
+		throw("ur_start called twice")
+	}
+	hostStarted = true
+	if hostMain != nil {
+		gp := hostMain
+		hostMain = nil
+		goready(gp, 1)
+	}
+	hostSettle()
+}
+
+//go:wasmexport ur_wake
+func hostWake() {
+	// the scheduler looks at the timers itself
+	hostSettle()
+}
+
+// Lets the other goroutines run until all of them wait, and is the last thing that a function called by the host does.
+// The ur package calls it at the end of its own exports. Such a function must not wait for anything before this call.
+//
+//go:linkname hostSettle
+func hostSettle() {
+	if hostIdleStart != 0 {
+		sched.idleTime.Add(nanotime() - hostIdleStart)
+		hostIdleStart = 0
+	}
+	hostCaller = getg()
+	gopark(nil, nil, waitReasonZero, traceBlockGeneric, 1)
+}
+
+// Called by main's goroutine once the initializers have run. Reports that main.main shall run, which is so for every
+// program built as a reactor.
+func hostStartWait() bool {
+	if !hostStarted {
+		hostMain = getg()
+		gopark(nil, nil, waitReasonZero, traceBlockGeneric, 1)
+	}
+	return true
+}
+
+// Parks the calling goroutine until notewakeup, which finds it in the note's key.
+func hostNoteWait(n *note) {
+	for n.key != 1 {
+		n.key = uintptr(unsafe.Pointer(getg()))
+		gopark(nil, nil, waitReasonZero, traceBlockGeneric, 1)
+	}
+}
+
+// Called by the scheduler when no goroutine can run. Returns the goroutine that goes back to the host, or reports with
+// otherReady that one has been started which does. The write barriers are those of lock_js.go's beforeIdle, which starts
+// a goroutine here too.
+//
+//go:yeswritebarrierrec
+func beforeIdle(now, pollUntil int64) (gp *g, otherReady bool) {
+	// a goroutine that waits for a file descriptor is woken by poll_oneoff alone
+	if !islibrary || netpollAnyWaiters() {
+		return nil, false
+	}
+	if hostCaller == nil {
+		if hostPaused {
+			// the wasm stack below is that call's, and pausing from another goroutine would lose it
+			throw("a function called by the host waits before its hostSettle")
+		}
+		// _initialize runs on g0's stack and has no goroutine to go back to
+		hostPaused = true
+		go hostPause()
+		return nil, true
+	}
+	due := int64(-1)
+	if pollUntil != 0 {
+		due = max(0, pollUntil-now)
+	}
+	hostIdleStart = nanotime()
+	gp = hostCaller
+	hostCaller = nil
+	hostIdle(due)
+	return gp, false
+}
+
+// Returns from _initialize to the host. The host's next call runs on this goroutine, as if goexit had called it
+// (runtime.main does the same when a library's initializers are done).
+func hostPause() {
+	hostCaller = getg()
+	gopark(nil, nil, waitReasonZero, traceBlockGeneric, 1)
+	pause(sys.GetCallerSP() - 16)
+}

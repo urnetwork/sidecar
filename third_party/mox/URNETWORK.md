@@ -5,8 +5,8 @@ This directory holds ten packages of `github.com/mjl-/mox v0.0.17` (module zip
 proxy.golang.org and checked against Go's checksum database): `dkim`, `dmarc`
 and `spf`, which D-MAIL-3 names, and the seven they import, `dns`, `message`,
 `mlog`, `moxio`, `publicsuffix`, `smtp` and `stub`. Each is as published, its
-tests included, except for the changes to `mlog/log.go` and
-`publicsuffix/list.go` below. Beside them are
+tests included, except for the changes to `mlog/log.go`,
+`publicsuffix/list.go` and `dns` below. Beside them are
 mox's two license files, `testdata/message/`'s two messages, which `message`'s
 tests read, a `go.mod` naming only what these packages need, and this file.
 Nothing else of mox is here. The module path stays `github.com/mjl-/mox`, so a
@@ -40,6 +40,17 @@ of an 8.4 MiB idle heap (2026-11-21). `publicsuffix/list.go` parses the list
 at the first `Lookup` instead, once, under a `sync.Once`. The list, the parse
 and every answer are unchanged.
 
+As published, `dns` takes its record types from `github.com/mjl-/adns` and has
+a `StrictResolver` over adns's resolver, which does not compile on js: a
+browser opens no sockets. A page Worker checks SPF, DKIM, DMARC and ARC with
+a `Resolver` of its own, over DNS over HTTPS, and needs only the types. So
+`resolver.go`, `StrictResolver` and its metrics, is `!js`; its `Resolver`
+interface is in `interface.go`; `dns.go` and `mock.go` name `Result`,
+`DNSError` and `TLSA` as this package's; and those are aliases of adns's in
+`adns.go` everywhere but js, and the same fields, methods and error text in
+`types_js.go` there. Off js the package's types and answers are unchanged.
+`spf`'s and `dmarc`'s example tests, which name `StrictResolver`, are `!js`.
+
 `go.mod` requires `github.com/mjl-/adns`, `github.com/mjl-/flate`,
 `golang.org/x/net` and `golang.org/x/text`, and no other module, so a
 consumer's module graph gains none of mox's server dependencies (bbolt,
@@ -54,10 +65,10 @@ v0.58.0, v0.41.0 and v0.47.0; those releases declare `go 1.26.0`, so the
 - `go list -deps ./dkim ./dmarc ./spf` on darwin/arm64, linux/amd64,
   windows/amd64, android/arm64, ios/arm64 and js/wasm holds no prometheus, no
   bbolt and no template package, and no third-party module but adns and flate.
-- `go build ./...` passes on each of those but js/wasm, where
-  `github.com/mjl-/adns` does not compile (`lookupProtocol` and `lookupHost`
-  have no js implementation). A file that links these packages must therefore
-  stay off js as well as off `sidecar_http`.
+- As published, `go build ./...` passes on each of those but js/wasm, where
+  adns does not compile. With the change to `dns` above, `dns`, `dkim`,
+  `dmarc` and `spf` build on js/wasm too, where the root links them. Their
+  tests have not run there.
 - `go test ./...` here passes. The `Example` functions that would resolve
   through the system resolver have no `Output` comment, so they compile and
   never run, and every test resolves through `dns.MockResolver`. `message`'s

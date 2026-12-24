@@ -10,22 +10,25 @@
 //	compute:search        query: run a web search (§21)
 //	a subject             ssh, with users among agent, root and edit and an optional check period (§12.5), the dst
 //	                      usually tag:enclave or tag:enclave-<id>
+//	autogroup:self        attach: open one's own Bot sessions on one's other devices (§7.10; owner decision 1144)
 //	listener:<selector>   dial: each listed socket and map entry of the subjects *, tag:, group:, user:, sidecar: or
 //	                      autogroup: name, at their overlay addresses, an ip field narrowing the ports (§26.7)
 //
 // A rule naming one of these names that kind of destination alone, and only its own actions: infer on model:, create
 // and admin on compute:enclave, buy on compute:buy, query on compute:search, ssh on subjects, dial on listener:; and
-// §16.2's actions stand on no other destination. `*` in allow stays §8.4's nine actions, so no document that wrote it,
-// the frozen implicit one among them, compiles another row at a release.
+// §16.2's actions stand on no other destination. An attach grant names nothing but id, note, src, dst and allow, is no
+// request, and gives no dial, no ssh and no login: AllowsDeviceHarnessAttach alone reads it. `*` in allow stays §8.4's
+// nine actions, so no document that wrote it, the frozen implicit one among them, compiles another row at a release.
 //
 // What rows carry: model_glob, compute_resource and listener (an atom, as atom holds one) targets, each its own kind,
 // and the actions by number. What stays on the device, as ports and prefixes do: an ssh grant's users and check period
 // (AclLocalSsh), a compute:enclave rule's shapes and a listener grant's ports (AclLocalRule).
 //
-// Every reader refuses them before their feature's base alike: listener: under listeners, the rest under
-// compute_policy (§16.6's table), a head naming one while its feature is off compiling in no reader; a reader built
-// before them refuses the resource or the action as unknown. The compute_policy feature's implicit rules are
-// acl_compute_implicit.hujson's, which compile after the frozen implicit document once the feature is on.
+// Every reader refuses them before their feature's base alike: listener: under listeners, attach under enclaves, which
+// no release had before it knew the word, the rest under compute_policy (§16.6's table). A head naming one while its
+// feature is off compiles in no reader; a reader built before them refuses the resource or the action as unknown. The
+// compute_policy feature's implicit rules are acl_compute_implicit.hujson's, which compile after the frozen implicit
+// document once the feature is on.
 //
 // On every leg, as the policy's parse is: root Id, no connect type. A refusal names no value (I-13).
 
@@ -57,6 +60,7 @@ var aclComputeNameActions = map[string]protocol.AclAction{
 	"buy":    protocol.AclAction_ACL_ACTION_BUY,
 	"query":  protocol.AclAction_ACL_ACTION_QUERY,
 	"ssh":    protocol.AclAction_ACL_ACTION_SSH,
+	"attach": protocol.AclAction_ACL_ACTION_ATTACH,
 }
 
 // compute:<name>'s resources.
@@ -75,6 +79,11 @@ var aclComputeResourceActions = map[protocol.AclComputeResource][]protocol.AclAc
 
 // An ssh grant's users (§12.5).
 var aclComputeSshUsers = []string{"agent", "root", "edit"}
+
+// autogroup:self as a rule's dst, the only one attach takes.
+var aclSelfResource = AclResource{Kind: AclResourceSubject, Subject: AclSelector{
+	Kind: AclSelectorAutogroup, Autogroup: protocol.AclAutogroup_ACL_AUTOGROUP_SELF,
+}}
 
 // The name compute:<name> writes for a resource, "" for none.
 func aclComputeResourceName(resource protocol.AclComputeResource) string {
@@ -233,7 +242,8 @@ func (self *aclPolicyReader) readComputeRuleField(key string, keys *aclComputeRu
 
 // Refuses a rule whose compute destinations or actions do not go together (the file header): a compute destination
 // beside another kind, an action its destination does not take, one of §16.2's actions on any other destination, an
-// ssh grant without users or an ssh rule with any other action, and users, check or shapes on a rule they do not fit.
+// ssh grant without users or an ssh rule with any other action, users, check or shapes on a rule they do not fit, and
+// attach beside another action, on another destination or in a request.
 // A requests rule names no users: the filed request carries its own.
 func (self *aclPolicyReader) checkComputeDestinations(rule *aclPolicyRule, keys *aclComputeRuleKeys, request bool) error {
 	kinds := map[AclResourceKind]bool{}
@@ -246,7 +256,10 @@ func (self *aclPolicyReader) checkComputeDestinations(rule *aclPolicyRule, keys 
 	}
 	computeKind := kinds[AclResourceModel] || kinds[AclResourceCompute] || kinds[AclResourceListener]
 	ssh := slices.Contains(rule.allow, protocol.AclAction_ACL_ACTION_SSH)
+	attach := slices.Contains(rule.allow, protocol.AclAction_ACL_ACTION_ATTACH)
 	switch {
+	case attach && (request || len(rule.allow) != 1 || !slices.Equal(rule.dst, []AclResource{aclSelfResource})):
+		return self.refuse(aclPolicyRefusal("attach stands alone, in a grant on autogroup:self"))
 	case computeKind && len(kinds) != 1:
 		return self.refuse(aclPolicyRefusal("a model:, compute: or listener: destination beside another kind"))
 	case kinds[AclResourceCompute] && len(resources) != 1:
@@ -275,7 +288,7 @@ func (self *aclPolicyReader) checkComputeDestinations(rule *aclPolicyRule, keys 
 		switch {
 		case own != nil && !slices.Contains(own, action):
 			return self.refuse(aclPolicyRefusal("an action this destination does not take"))
-		case own == nil && aclComputeAction(action) && action != protocol.AclAction_ACL_ACTION_SSH:
+		case own == nil && aclComputeAction(action) && !ssh && !attach:
 			return self.refuse(aclPolicyRefusal("an action of §16.2's on a destination that does not take it"))
 		}
 	}
@@ -303,13 +316,17 @@ func (self *aclCompiler) computeTargets(resource AclResource) ([]*protocol.AclTa
 	return nil, aclCompileRefusal("a resource of no kind")
 }
 
-// Refuses one of §16.2's actions while the head does not turn compute_policy on (§16.6's before row).
+// Refuses one of §16.2's actions while the head does not turn its feature on (§16.6's before row): enclaves for attach,
+// compute_policy for the others.
 func (self *aclCompiler) checkComputeActions(actions []protocol.AclAction) error {
-	if self.input.AuthFeatures&AuthFeatureComputePolicy != 0 {
-		return nil
-	}
-	if slices.ContainsFunc(actions, aclComputeAction) {
-		return aclCompileRefusal("an action of §16.2's while the network's compute_policy feature is off")
+	for _, action := range actions {
+		feature := AuthFeatureComputePolicy
+		if action == protocol.AclAction_ACL_ACTION_ATTACH {
+			feature = AuthFeatureEnclaves
+		}
+		if aclComputeAction(action) && self.input.AuthFeatures&feature == 0 {
+			return aclCompileRefusal("an action of §16.2's while the network's %s feature is off", feature)
+		}
 	}
 	return nil
 }

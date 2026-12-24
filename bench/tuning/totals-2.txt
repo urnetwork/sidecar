@@ -1,0 +1,108 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: totals-2
+kind: totals
+date: 2026-12-23
+license: MPL-2.0
+csv: hours.csv
+
+`weeks/` has our time sheets. Make a table of the hours each person worked: `hours.csv` with the columns `person`, `44`, `45`, `46`, `47` and `sum`. Sort by person. Breaks aren't working time. Write hours as decimal numbers with two places, so seven and a half hours are `7.50`, and `0.00` for a week without work.
+-- before/weeks/44.txt --
+Week 44
+
+Mon  Bo    09:15 - 15:45
+Mon  Ada   09:45 - 13:30  break 30 min
+
+Tue  Bo    07:00 - 12:30
+Tue  Dan   09:00 - 17:15  break 45 min
+
+Wed  Ada   08:00 - 14:15
+Wed  Cleo  07:30 - 11:15
+Wed  Dan   09:45 - 15:15  break 30 min
+Wed  Bo    08:00 - 12:15  break 45 min
+
+Thu  Bo    09:30 - 18:00
+Thu  Dan   08:30 - 11:45  break 30 min
+Thu  Cleo  09:00 - 12:15  break 45 min
+
+Fri  Cleo  08:30 - 16:45
+Fri  Dan   08:00 - 15:30  break 30 min
+Fri  Bo    08:30 - 16:00
+-- before/weeks/45.txt --
+Week 45
+
+Mon  Dan   07:15 - 10:45  break 45 min
+Mon  Cleo  08:15 - 12:00  break 45 min
+Mon  Bo    08:30 - 11:45
+
+Tue  Bo    08:45 - 13:15
+Tue  Dan   07:00 - 14:15  break 45 min
+Tue  Ada   08:15 - 12:30  break 30 min
+Tue  Cleo  08:15 - 16:15
+
+Wed  Ada   09:30 - 18:15
+Wed  Dan   09:30 - 18:00
+Wed  Cleo  07:00 - 11:30  break 45 min
+
+Thu  Bo    08:45 - 12:00
+Thu  Cleo  08:45 - 17:15
+
+Fri  Cleo  09:45 - 13:15  break 30 min
+Fri  Dan   07:15 - 15:00  break 30 min
+Fri  Bo    07:15 - 10:15
+Fri  Ada   09:00 - 14:45
+-- before/weeks/46.txt --
+Week 46
+
+Mon  Ada   09:45 - 14:45
+Mon  Dan   07:00 - 10:30
+Mon  Bo    08:15 - 16:30
+
+Tue  Cleo  07:15 - 11:30
+Tue  Bo    08:00 - 11:45  break 45 min
+
+Wed  Bo    09:45 - 16:45
+Wed  Dan   07:00 - 11:45  break 45 min
+Wed  Cleo  09:15 - 12:30
+Wed  Ada   07:45 - 14:30  break 45 min
+
+Thu  Dan   08:00 - 12:45
+Thu  Bo    07:15 - 12:15
+
+Fri  Bo    07:00 - 13:45
+Fri  Ada   09:15 - 14:15
+Fri  Dan   08:45 - 17:15
+Fri  Cleo  08:00 - 11:00
+-- before/weeks/47.txt --
+Week 47
+
+Mon  Dan   09:00 - 15:15
+Mon  Cleo  08:15 - 13:45  break 30 min
+Mon  Ada   09:45 - 12:45  break 45 min
+Mon  Bo    09:15 - 17:15
+
+Tue  Cleo  09:00 - 14:00
+Tue  Bo    08:00 - 13:00
+
+Wed  Dan   07:30 - 14:45
+Wed  Cleo  08:45 - 14:45  break 30 min
+Wed  Bo    07:15 - 13:15
+
+Thu  Bo    08:15 - 13:00
+Thu  Ada   09:00 - 16:00
+Thu  Cleo  07:45 - 15:00  break 30 min
+Thu  Dan   09:15 - 12:15  break 30 min
+
+Fri  Ada   09:30 - 12:45
+Fri  Cleo  07:15 - 14:45
+-- after/hours.csv --
+person,44,45,46,47,sum
+Ada,9.50,18.25,16.00,12.50,56.25
+Bo,31.50,14.00,30.00,23.75,99.25
+Cleo,14.50,26.25,10.50,29.75,81.00
+Dan,22.25,25.00,20.75,16.00,84.00
+-- wrong/hours.csv --
+person,44,45,46,47,sum
+Ada,10.00,18.75,16.75,13.25,58.75
+Bo,32.25,14.00,30.75,23.75,100.75
+Cleo,15.25,28.25,10.50,31.25,85.25
+Dan,24.50,27.00,21.50,16.50,89.50

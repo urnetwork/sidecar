@@ -309,6 +309,10 @@ type ComputeLedgerSettings struct {
 	// lead.
 	StorageSuspendDeleteAfter     time.Duration
 	StorageSuspendWarningLeadDays []int
+	// Since when a person can bring their network's hosted storage home to their own devices (owner decisions 1188 and
+	// 1203): the days above count from it where the suspension is older. Zero, the default, says that nobody can yet, and
+	// then no hosted store is deleted for a suspension, warned of or given a day: it stays, read-only.
+	StorageMoveHomeTime time.Time
 	// §48.13's month reserve: 30 days of the shape's price, renewed at the period's end, the sponsor's devices and the
 	// billing contacts told MonthReserveWarning (3 days) before when available cannot cover the next (D-TIER-6).
 	MonthReserveTime    time.Duration
@@ -631,6 +635,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 
 		StorageSuspendDeleteAfter:     30 * day,
 		StorageSuspendWarningLeadDays: []int{14, 7, 1},
+		StorageMoveHomeTime:           time.Time{},
 
 		DisputeNetworkDayMaxCount: 10,
 		DisputePageNetworkCount:   3,

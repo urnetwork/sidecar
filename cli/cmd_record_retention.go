@@ -10,7 +10,7 @@
 // the pid it read off the socket, and no MCP tool reaches it. On the team record a life from 1 to 364 days, or
 // searchable from 1 to 89, is refused; 0 keeps entries, or leaves them searchable, with no limit.
 
-package main
+package cli
 
 import (
 	"context"

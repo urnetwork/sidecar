@@ -24,7 +24,7 @@
 //
 // Safe for concurrent use.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -42,10 +42,12 @@ import (
 // A refresh's not now (see the file header): nothing written or said, and the next wake reads again.
 var errUrGatewayRefreshNotNow = errors.New("the gateway's harness settings are not rendered now")
 
-// What a refresh reads of the network a grant stands on: its models key and its catalog (*sidecar.Sidecar).
+// What a refresh reads of the network a grant stands on: its models key, its catalog and the person's own provider keys
+// (*sidecar.Sidecar).
 type urGatewayModelsSource interface {
 	InferModelsSettings(ctx context.Context) (*sidecar.InferModelsSettings, error)
 	InferModels(ctx context.Context, filter *sidecar.InferModelsFilter, pull *sidecar.InferPull) (*sidecar.InferModelsListing, error)
+	ProviderKeyViews(ctx context.Context) ([]*sidecar.ProviderKeyView, error)
 }
 
 // What a urGatewayRefresher runs on.
@@ -104,6 +106,9 @@ func (self *urGatewayRefresher) render(ctx context.Context, harness string, seal
 	listing, err := source.InferModels(ctx, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("the catalog: %w", err)
+	}
+	if err := urGatewayKeyRows(harness, listing, func() ([]*sidecar.ProviderKeyView, error) { return source.ProviderKeyViews(ctx) }); err != nil {
+		return nil, err
 	}
 	tiers, models, _, err := urGatewayModels(harness, settings, listing)
 	if err != nil {

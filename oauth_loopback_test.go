@@ -7,9 +7,13 @@
 package sidecar_test
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -51,6 +55,32 @@ func TestConnectLoopbackOneRequestThenClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// a connection the browser had open already, which outlives the listener
+	opened, err := net.Dial("tcp4", address.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	openedReader := bufio.NewReader(opened)
+	answered := func(path string) (int, string) {
+		t.Helper()
+		if _, err := fmt.Fprintf(opened, "GET %s HTTP/1.1\r\nHost: %s\r\n\r\n", path, address); err != nil {
+			t.Fatal(err)
+		}
+		response, err := http.ReadResponse(openedReader, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, string(body)
+	}
+	if status, _ := answered("/robots.txt"); status != http.StatusNotFound {
+		t.Fatalf("another path on the opened connection answered %d", status)
+	}
 	favicon := *redirect
 	favicon.Url = "http://" + address.String() + "/favicon.ico"
 	delivery, err := connect.google.Deliver(ctx, &favicon)
@@ -73,6 +103,12 @@ func TestConnectLoopbackOneRequestThenClosed(t *testing.T) {
 	}
 	if _, err := connect.google.Deliver(ctx, redirect); err == nil {
 		t.Fatal("the port answered a request after the one it took")
+	}
+	// the opened connection's second redirect is told that the sign-in was used, and is not taken
+	status, page := answered("/cb/google?code=another&state=another")
+	if status != http.StatusGone || !strings.Contains(page, "This sign-in was already used.") ||
+		strings.Contains(page, "another") || strings.Contains(strings.ToLower(page), "<script") {
+		t.Fatalf("a second redirect was answered %d %s", status, page)
 	}
 	if result, err := flow.Wait(ctx); err != nil || result.Entry == nil {
 		t.Fatalf("the flow after its one request: %v", err)

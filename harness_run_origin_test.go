@@ -36,7 +36,8 @@ func TestHarnessRunCardAndLegacySupportApproval(t *testing.T) {
 		t.Cleanup(harness.Close)
 		return harness
 	}
-	ask := func(agent HarnessAgent, prompt, answer string) *InferRequest {
+	// notes are what the agent hears after the prompt
+	ask := func(agent HarnessAgent, prompt, answer string, notes ...string) *InferRequest {
 		t.Helper()
 		before := len(router.made())
 		call := harnessTextCall(answer)
@@ -68,10 +69,13 @@ func TestHarnessRunCardAndLegacySupportApproval(t *testing.T) {
 			t.Fatalf("scripted calls for %q = %d", prompt, len(made)-before)
 		}
 		request := made[before]
+		last := []string{}
+		for _, message := range request.Messages[max(0, len(request.Messages)-1-len(notes)):] {
+			last = append(last, message.Text())
+		}
 		if request.RunId == nil || *request.RunId != agent.Run().Id() || request.AgentId == nil || *request.AgentId != agent.Id() ||
-			request.Model != harnessTestModel || request.Budget != nil || len(request.Messages) == 0 ||
-			request.Messages[len(request.Messages)-1].Text() != prompt {
-			t.Fatalf("wrong scripted request for %q", prompt)
+			request.Model != harnessTestModel || request.Budget != nil || !slices.Equal(last, append([]string{prompt}, notes...)) {
+			t.Fatalf("wrong scripted request for %q, which ends in %q", prompt, last)
 		}
 		return request
 	}
@@ -105,7 +109,8 @@ func TestHarnessRunCardAndLegacySupportApproval(t *testing.T) {
 	if again.Id() != agent.Id() || again.Run().Id() != runId || again.Name() != agent.Name() {
 		t.Fatal("reopen lost the agent or run identity")
 	}
-	request := ask(again, "What did you remember?", "The draft.")
+	// its app starts with an empty folder for workspaces
+	request := ask(again, "What did you remember?", "The draft.", harnessWorkspaceGoneNote)
 	if !slices.ContainsFunc(request.Messages, func(message *InferMessage) bool {
 		return message.Role == InferRoleAssistant && message.Text() == "The draft is ready."
 	}) {

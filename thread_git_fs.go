@@ -190,6 +190,11 @@ func threadGitDirOf(worktree *os.Root, worktreePath string, settings *ThreadScan
 	return filepath.Clean(named), nil
 }
 
+// Opens name of root to read, a file or a directory, without waiting for the other end of a pipe that stands there.
+func threadOpen(root *os.Root, name string) (*os.File, error) {
+	return root.OpenFile(name, gitCloneOpenFlags, 0)
+}
+
 // A small regular file's bytes, refused past limit.
 func threadReadSmall(root *os.Root, name string, limit int64) ([]byte, error) {
 	info, err := root.Lstat(name)
@@ -202,7 +207,7 @@ func threadReadSmall(root *os.Root, name string, limit int64) ([]byte, error) {
 	if limit < info.Size() {
 		return nil, fmt.Errorf("%w: %s of %d bytes, past %d", ErrGitFileTooLarge, name, info.Size(), limit)
 	}
-	file, err := root.Open(name)
+	file, err := threadOpen(root, name)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +280,7 @@ func (self *threadGitFileSystem) Open(name string) (io.ReadCloser, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%w: %s is not a regular file", fs.ErrInvalid, name)
 	}
-	return root.Open(within)
+	return threadOpen(root, within)
 }
 
 // Lists name, inside its wall.
@@ -284,7 +289,7 @@ func (self *threadGitFileSystem) ReadDir(name string) ([]fs.DirEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	directory, err := root.Open(within)
+	directory, err := threadOpen(root, within)
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +401,7 @@ func (self *threadGitFileSystem) openBorrowed(oid EvsGitOid) (io.ReadCloser, err
 			return nil, err
 		}
 		if info.Mode().IsRegular() {
-			return alternate.Open(name)
+			return threadOpen(alternate, name)
 		}
 	}
 	return nil, nil
@@ -482,7 +487,7 @@ func (self *threadGitFileSystem) openAlternates(root *os.Root, name string, dire
 
 // The packs in directory of root, by name, after held.
 func (self *threadGitFileSystem) openPacks(root *os.Root, directory string, held []*gitPack) ([]*gitPack, error) {
-	opened, err := root.Open(directory)
+	opened, err := threadOpen(root, directory)
 	if errors.Is(err, fs.ErrNotExist) {
 		return held, nil
 	}
@@ -533,7 +538,7 @@ func threadOpenPack(root *os.Root, name string) (*gitPack, error) {
 			closeAll()
 			return nil, err
 		}
-		file, err := root.Open(name + extension)
+		file, err := threadOpen(root, name+extension)
 		if err != nil {
 			closeAll()
 			return nil, err

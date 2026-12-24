@@ -1,6 +1,6 @@
 // Terminal access to the person's clock. A change references the exact run
 // and revision printed on the terminal, even if the name is reused.
-package main
+package cli
 
 import (
 	"context"

@@ -35,7 +35,8 @@ var (
 
 // The providers' tunables and switches.
 type ComputeProviderSettings struct {
-	// Chutes' confirmed adapter facts. Leaving this nil keeps the invocation header unconfirmed.
+	// Chutes' confirmed adapter facts and gamma account, as compute_gamma.yml gives them (WithTreasury). Nil leaves
+	// them unconfirmed, so its adapter does not build.
 	Chutes *ComputeChutesProviderSettings
 	// The env this engine or job serves, as WARP_ENV names it, which its host sets. Empty names no env, and so reads
 	// as production and enables no adapter.
@@ -46,9 +47,11 @@ type ComputeProviderSettings struct {
 	EnvironmentKinds map[string]ComputeDeploymentKind
 	// The envs each provider's adapter is enabled in, by slug. A provider the map does not name, or names with no env,
 	// is enabled nowhere: every Bittensor provider by default, until its gate passes and a release enables it (§4.7,
-	// compute-plan-adapters-before-commitment). The reference provider may name only envs of the development, CI and
-	// staging kinds; by default it is enabled in local alone. Enabled is not serving: an adapter serves only while its
-	// compute_provider row reads gated too.
+	// compute-plan-adapters-before-commitment). Cathedral is enabled in main, which sells its rooms as offered (§11.3,
+	// CO-143, owner decision 1211), and so is Chutes (CO-83, CO-97), whose adapter builds only with what
+	// compute_gamma.yml confirms. The reference provider may name only envs of the development, CI and staging kinds;
+	// by default it is enabled in local alone. Enabled is not serving: an adapter serves only while its
+	// compute_provider row reads gated too, and a room starts only under a signed policy that pins its host and image.
 	ProviderEnvironments map[ComputeProviderId][]string
 	// Each provider's payment setup, by slug, as read at its gate (D-PROV-4) from compute_gamma.yml (§10.5): gamma's
 	// triples, and the prepaid accounts an operator tops up by hand (QD-1637), which GammaTreasuryConfig.Payments
@@ -92,6 +95,8 @@ func DefaultComputeProviderSettings() *ComputeProviderSettings {
 			"canary": ComputeDeploymentStaging,
 		},
 		ProviderEnvironments: map[ComputeProviderId][]string{
+			ComputeProviderIdCathedral: {"main"},
+			ComputeProviderIdChutes:    {"main"},
 			ComputeProviderIdReference: {"local"},
 		},
 		Payments:                    map[ComputeProviderId]*ComputeProviderPayment{},
@@ -133,6 +138,34 @@ func (self *ComputeProviderSettings) Payment(id ComputeProviderId) ComputeProvid
 		return *payment
 	}
 	return ComputeProviderPayment{Method: ComputeProviderPaymentNone}
+}
+
+// A copy with what compute_gamma.yml says: each listed provider's payment and, where it lists Chutes in gamma, Chutes'
+// account and the facts a real call has confirmed. A nil config changes nothing. The file is checked where it is
+// parsed, and Chutes' own members by its adapter, so a wrong one closes Chutes alone.
+func (self *ComputeProviderSettings) WithTreasury(config *GammaTreasuryConfig) *ComputeProviderSettings {
+	settings := *self
+	if config == nil {
+		return &settings
+	}
+	settings.Payments = config.Payments()
+	listed := config.Provider(ComputeProviderIdChutes)
+	if listed == nil || listed.Triple == nil {
+		return &settings
+	}
+	chutes := DefaultComputeChutesProviderSettings()
+	if self.Chutes != nil {
+		chutesCopy := *self.Chutes
+		chutes = &chutesCopy
+	}
+	tee := DefaultComputeChutesTeeSettings()
+	if chutes.Tee != nil {
+		*tee = *chutes.Tee
+	}
+	tee.Usage, tee.InvocationIdHeader = listed.Usage, listed.InvocationIdHeader
+	chutes.Gamma, chutes.UsdcFallback, chutes.Tee = config, false, tee
+	settings.Chutes = chutes
+	return &settings
 }
 
 // An error for settings no registry may run under: an unknown kind or slug, an adapter enabled for web search, which

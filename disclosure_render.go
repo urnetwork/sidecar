@@ -41,6 +41,7 @@ var computeDisclosureAsksWords = map[ComputeDisclosureFamily]string{
 	ComputeDisclosureFamilySupport:   "asks before the first message you or your agents send to support",
 	ComputeDisclosureFamilyHarness:   "asks before the first run there",
 	ComputeDisclosureFamilyPlan:      "asks before connecting",
+	ComputeDisclosureFamilyKey:       "asks before connecting",
 }
 
 // A header line's words for a disclosure that asks nothing.

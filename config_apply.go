@@ -181,6 +181,8 @@ type configStatement struct {
 	// the entry it takes effect at
 	n      uint64
 	timeMs int64
+	// its signature, header and signer passed, so its type's rule alone can refuse it (judgeStatement)
+	stands bool
 	// the Signed as received; nil for a proposal's statement
 	signed *bridge.Signed
 	// a proposal or cosign that completed its proposal here: the proposed statement as it took effect, which a base's
@@ -718,6 +720,14 @@ func (self *ConfigLog) applyStatement(state *ConfigState, kept *configKeptEntry)
 	if statement != nil {
 		kept.verdict.SignedType = statement.signedType
 		kept.verdict.StatementId = statement.id
+		if statement.stands && self.restsOnUnjudged(state, statement) {
+			err = fmt.Errorf("%w: it is about a grant this reader could not judge: %w", ErrConfigAuthority, ErrAclSpendCheckUnbuilt)
+		}
+	}
+	// A reader with no spend check can't say what an approval came to where nothing else refuses it, nor what a later
+	// statement about its grant did. It holds nothing against the next base, and changes nothing before that.
+	if errors.Is(err, ErrAclSpendCheckUnbuilt) {
+		kept.verdictHeld = false
 	}
 	if err == nil {
 		next := newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs())
@@ -733,6 +743,58 @@ func (self *ConfigLog) applyStatement(state *ConfigState, kept *configKeptEntry)
 	}
 	kept.verdict.Refusal = err
 	return newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs()).finish()
+}
+
+// Whether statement is about a grant that a statement since the newest base is about whose verdict this reader left open.
+func (self *ConfigLog) restsOnUnjudged(state *ConfigState, statement *configStatement) bool {
+	grantIds := configStatementGrantIds(statement)
+	if len(grantIds) == 0 {
+		return false
+	}
+	baseN := uint64(0)
+	if state.base != nil {
+		baseN = state.base.n
+	}
+	for n := state.n; baseN < n; n -= 1 {
+		kept := self.keptEntry(n)
+		if kept == nil {
+			return false
+		}
+		if kept.verdictHeld || kept.entry.GetKind() != bridge.AuthEntryKindStatement {
+			continue
+		}
+		open, err := configParseStatementUnverified(kept.entry)
+		if err != nil {
+			continue
+		}
+		for _, openId := range configStatementGrantIds(open) {
+			if slices.ContainsFunc(grantIds, func(grantId []byte) bool { return bytes.Equal(grantId, openId) }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The grants a statement's rule reads and its effect changes: a GrantActivate's own and the one its fold retires, and
+// the one a GrantRevoke ends. None for every other type, and for a GrantActivate that doesn't hold together, which every
+// reader refuses.
+func configStatementGrantIds(statement *configStatement) [][]byte {
+	switch body := statement.body.(type) {
+	case *bridge.GrantRevoke:
+		return [][]byte{body.GetGrantId()}
+	case *protocol.GrantActivate:
+		activation, err := aclParseGrantActivate(body)
+		if err != nil || !bytes.Equal(body.GetGrantId(), activation.grantId[:]) {
+			return nil
+		}
+		grantIds := [][]byte{activation.grantId[:]}
+		if retiredId := aclGrantRetireOf(activation); retiredId != nil {
+			grantIds = append(grantIds, retiredId)
+		}
+		return grantIds
+	}
+	return nil
 }
 
 // The id of the proposal a statement completed: its own for an AuthorityProposal, its proposal_id for a cosign.
@@ -790,6 +852,7 @@ func (self *ConfigLog) judgeStatement(state *ConfigState, entry *bridge.AuthEntr
 	if err := configPresenceCheck(state, statement); err != nil {
 		return statement, err
 	}
+	statement.stands = true
 	return statement, configCheckStatement(state, statement)
 }
 

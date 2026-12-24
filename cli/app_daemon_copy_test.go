@@ -1,6 +1,6 @@
 // The copy of the app's ur a daemon runs from on Windows (app_daemon_copy.go), over files of the test's own.
 
-package main
+package cli
 
 import (
 	"errors"
@@ -42,7 +42,9 @@ func TestAppDaemonRunsFromACopyOnWindows(t *testing.T) {
 	world := newTestAppDaemonWorld(t)
 	root := t.TempDir()
 	installed, cache := filepath.Join(root, "URnetwork"), filepath.Join(root, "cache")
-	writeTestAppPrograms(t, installed, map[string]string{"URnetwork.exe": "app", "ur.exe": "ur one", "ur-engine.exe": "engine one"})
+	writeTestAppPrograms(t, installed, map[string]string{
+		"URnetwork.exe": "app", "ur.exe": "ur one", "ur-engine.exe": "engine one", "ur-go-tool.exe": "tool one", "ur-go-library.zip": "library one",
+	})
 	program := filepath.Join(installed, "ur.exe")
 	world.cli.updateHost = newUrUpdateHost()
 	world.cli.updateHost.goos = "windows"
@@ -77,7 +79,8 @@ func TestAppDaemonRunsFromACopyOnWindows(t *testing.T) {
 
 	first := start()
 	if filepath.Dir(filepath.Dir(first)) != filepath.Join(cache, "app") || read(first) != "ur one" ||
-		read(filepath.Join(filepath.Dir(first), "ur-engine.exe")) != "engine one" {
+		read(filepath.Join(filepath.Dir(first), "ur-engine.exe")) != "engine one" || read(filepath.Join(filepath.Dir(first), "ur-go-tool.exe")) != "tool one" ||
+		read(filepath.Join(filepath.Dir(first), "ur-go-library.zip")) != "library one" {
 		t.Fatalf("the copy is %s", first)
 	}
 	if start() != first || len(testFolderNames(t, filepath.Join(cache, "app"))) != 1 {
@@ -90,10 +93,12 @@ func TestAppDaemonRunsFromACopyOnWindows(t *testing.T) {
 		t.Fatalf("a broken copy was run: %q", read(first))
 	}
 
-	// the app's update, on an architecture with no engine
+	// the app's update, with nothing beside ur
 	writeTestAppPrograms(t, installed, map[string]string{"ur.exe": "ur two"})
-	if err := os.Remove(filepath.Join(installed, "ur-engine.exe")); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"ur-engine.exe", "ur-go-tool.exe", "ur-go-library.zip"} {
+		if err := os.Remove(filepath.Join(installed, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	second := start()
 	if second == first || read(second) != "ur two" || !slices.Equal(testFolderNames(t, filepath.Dir(second)), []string{"ur.exe"}) {

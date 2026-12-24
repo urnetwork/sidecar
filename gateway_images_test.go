@@ -554,6 +554,58 @@ func TestImageRefusals(t *testing.T) {
 	}
 }
 
+// An image within the pixels the gateway reads, whose decoder can still take more memory than ImageDecodeMaxByteCount, is
+// refused undecoded, whatever its format; a plain one of the same size is not refused for it. Each is headers alone, so
+// one that was decoded would be refused as an image that does not decode.
+func TestImageRefusedByTheMemoryItsDecoderTakes(t *testing.T) {
+	const width, height = 8000, 8000
+	settings := DefaultGatewaySettings()
+	if settings.ImageDecodePixelCount < width*height {
+		t.Fatal("the images are past the pixels the gateway reads")
+	}
+	pngHeader := func(depth byte, colorType byte, interlace byte) []byte {
+		header := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+		header = binary.BigEndian.AppendUint32(header, width)
+		header = binary.BigEndian.AppendUint32(header, height)
+		header = append(header, depth, colorType, 0, 0, interlace)
+		return binary.BigEndian.AppendUint32(header, crc32.ChecksumIEEE(header[12:]))
+	}
+	jpegHeader := func(marker byte, samplings ...byte) []byte {
+		// JFIF's note, so the header's reader ends at the frame
+		return bytes.Join([][]byte{{0xff, 0xd8}, testMailSentSegment(0xe0, []byte("JFIF\x00\x01\x02\x00\x00\x01\x00\x01\x00\x00")...),
+			testMailSentFrame(marker, width, height, "\x01\x02\x03", samplings...)}, nil)
+	}
+	const refused, undecoded = "bytes of memory to read", "does not decode"
+	for _, each := range []struct {
+		name string
+		data []byte
+		want string
+	}{
+		{name: "a PNG of 8 bits", data: pngHeader(8, 6, 0), want: undecoded},
+		{name: "a PNG of 16 bits", data: pngHeader(16, 6, 0), want: refused},
+		{name: "an interlaced PNG", data: pngHeader(8, 6, 1), want: refused},
+		{name: "a plain JPEG", data: jpegHeader(0xc0, 0x22, 0x11, 0x11), want: undecoded},
+		{name: "a JPEG stored in passes", data: jpegHeader(0xc2, 0x22, 0x11, 0x11), want: refused},
+		{
+			name: "a lossless WebP",
+			data: testGatewayWebpFile(testGatewayWebpChunk{fourcc: "VP8L", data: testGatewayVp8lNamingGroup(width, height, 0)}),
+			want: refused,
+		},
+	} {
+		testGatewayImageRefused(t, settings, each.name, each.data, each.want)
+	}
+
+	// what fits the input size is sent as it came, and never decoded
+	settings.ImageMaxEdgePixelCount, settings.ImageMaxPixelCount = width, width*height
+	if _, same, err := gatewayReencodeImage(settings, pngHeader(16, 6, 1)); err != nil || !bytes.Equal(same, pngHeader(16, 6, 1)) {
+		t.Errorf("an image that needs no re-encode: %v", err)
+	}
+	// and no memory given refuses every image that needs one
+	settings = DefaultGatewaySettings()
+	settings.ImageDecodeMaxByteCount = 0
+	testGatewayImageRefused(t, settings, "with no memory given", testGatewayEncoded(t, gatewayImageFormatPng, testGatewayPicture(1600, 10)), refused)
+}
+
 // A request's oversized screenshot is re-encoded in the routed body the call records and the model receives.
 func TestImageReencodedInTheRoutedBody(t *testing.T) {
 	settings := DefaultGatewaySettings()

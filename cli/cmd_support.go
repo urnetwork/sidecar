@@ -17,7 +17,7 @@
 // /dev/tty, never to stdout, which an agent's shell would read. The daemon's ring lives under <state>/support-log,
 // opened when the daemon starts (startUrSupportLog), and every Sidecar the daemon hosts writes through it.
 
-package main
+package cli
 
 import (
 	"bytes"

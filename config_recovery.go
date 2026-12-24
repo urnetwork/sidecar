@@ -236,7 +236,7 @@ func configCheckRecoveryBinding(state *ConfigState, statement *configStatement) 
 	if boundTo, bound := state.recoveryKeyMember(keySha256); bound && boundTo != memberId {
 		return fmt.Errorf("%w: another member's recovery key", ErrConfigRule)
 	}
-	acl, err := state.Acl()
+	acl, err := state.aclOf(statement.signers)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
@@ -345,7 +345,7 @@ func (self *ConfigState) recoveryProposalKind(signer ConfigSigner, proposed *con
 	if admission.tagged || admission.ephemeral || admission.memberId != signer.MemberId {
 		return 0, fmt.Errorf("%w: a recovery key proposes only its member's untagged device", ErrConfigAuthority)
 	}
-	if !self.SelfAdmit() {
+	if self.selfAdmitOff() {
 		return bridge.ProposalKind_PROPOSAL_KIND_RECOVERY_SCOPED, nil
 	}
 	return 0, fmt.Errorf("%w: with self_admit on the key admits by a plain SidecarAdmit", ErrConfigRule)

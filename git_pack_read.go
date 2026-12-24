@@ -3,10 +3,14 @@
 // Reading git's packs (DESIGN-COMPUTE §13.4, §52.2; gitformat-pack): version 2 indexes and version 2 and 3 packs, for
 // the device's store (git_store.go) and the scan of a person's repository (thread_git_fs.go).
 //
-//	find     an oid's place by the index's fanout and a binary search; an index up to PackIndexCacheByteCount is read
-//	         whole at its first search, a larger one searched where it lies
+//	find     an oid's place by the index's fanout and a binary search. A set's indexes share PackIndexCacheByteCount:
+//	         those it has room for, in the packs' order, are each read whole at their first search and keep that room
+//	         while their pack is in the set, and the others are searched where they lie
+//	index    as long as its objects make it: their rows, a 64-bit offset for all but the first at most, two checksums
 //	resolve  an object inflated to exactly its size, or its base resolved and its deltas applied (EvsGitDeltaApply), the
-//	         chain held to PackChainCount and every size to its limit before a byte of it is allocated
+//	         chain held to PackChainCount and every size to its limit before a byte of it is allocated. The chain is
+//	         followed by its entries' headers and each delta inflated when its turn comes, so one base, one delta and
+//	         one result are in memory at a time
 //	bases    a ref delta's base may stand in another pack or loose: the owner's base function reads it
 //	check    nothing here hashes an object against its oid: the object stores do, on every read
 //
@@ -102,8 +106,13 @@ func newGitPack(name string, index gitPackFile, pack gitPackFile) (*gitPack, err
 		return refused("an index with no size")
 	}
 	opened.indexByteCount = indexInfo.Size()
-	if opened.indexByteCount < opened.bigOffset()+2*20 {
+	bigOffsets := opened.indexByteCount - opened.bigOffset() - 2*20
+	if bigOffsets < 0 {
 		return refused("an index shorter than its object count")
+	}
+	// the first object of a pack stands at its head, so its offset never needs the wide table
+	if bigOffsets%8 != 0 || 8*max(int64(opened.count)-1, 0) < bigOffsets {
+		return refused("an index longer than its object count")
 	}
 	packInfo, err := pack.Stat()
 	if err != nil {
@@ -121,6 +130,13 @@ func newGitPack(name string, index gitPackFile, pack gitPackFile) (*gitPack, err
 		return refused("an index of another count than its pack's")
 	}
 	return opened, nil
+}
+
+// Lets the index in memory go; a read that holds it still reads it.
+func (self *gitPack) dropIndex() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.indexBytes = nil
 }
 
 // Closes both files.
@@ -333,7 +349,7 @@ type gitPackLimits struct {
 	chainCount int
 	// The most bytes of resolved objects kept for the deltas that follow; non-positive keeps none.
 	cacheByteCount int64
-	// The largest index read whole.
+	// The most bytes of indexes read whole, a set's together.
 	indexCacheByteCount int64
 	// The largest object read into memory, of any kind.
 	objectByteCount int64
@@ -345,8 +361,10 @@ type gitPackSet struct {
 	// Reads a ref delta's base no pack of the set holds; nil refuses one. depth counts the deltas that led to it.
 	base func(ctx context.Context, oid EvsGitOid, depth int) (*gitPackedObject, error)
 
-	stateLock      sync.Mutex
-	packs          []*gitPack
+	stateLock sync.Mutex
+	packs     []*gitPack
+	// the packs whose indexes may be whole in memory, together within indexCacheByteCount
+	indexed        map[*gitPack]bool
 	places         map[gitPackPlace]*gitPackedObject
 	placeOrder     []gitPackPlace
 	cacheByteCount int64
@@ -364,7 +382,9 @@ func (self *gitPackSet) list() []*gitPack {
 	return self.packs
 }
 
-// Takes packs as the set's. A pack no longer in it is not closed, since a read may still hold it: answers those.
+// Takes packs as the set's, and shares the room for whole indexes out anew: a pack that had some keeps it, and what is
+// left goes to the others in their order. A pack no longer in it is not closed, since a read may still hold it: answers
+// those.
 func (self *gitPackSet) replace(packs []*gitPack) []*gitPack {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -376,10 +396,31 @@ func (self *gitPackSet) replace(packs []*gitPack) []*gitPack {
 	for _, pack := range self.packs {
 		if !kept[pack] {
 			dropped = append(dropped, pack)
+			pack.dropIndex()
 		}
 	}
-	self.packs = packs
+	indexed, byteCount := map[*gitPack]bool{}, int64(0)
+	for _, before := range []bool{true, false} {
+		for _, pack := range packs {
+			if self.indexed[pack] == before && !indexed[pack] && byteCount+pack.indexByteCount <= self.limits.indexCacheByteCount {
+				indexed[pack] = true
+				byteCount += pack.indexByteCount
+			}
+		}
+	}
+	self.packs, self.indexed = packs, indexed
 	return dropped
+}
+
+// pack's index to search: whole in memory where the set has room for it, and where it lies otherwise.
+func (self *gitPackSet) indexReader(pack *gitPack) io.ReaderAt {
+	self.stateLock.Lock()
+	indexed := self.indexed[pack]
+	self.stateLock.Unlock()
+	if !indexed {
+		return pack.index
+	}
+	return pack.indexReader(self.limits.indexCacheByteCount)
 }
 
 // Closes every pack.
@@ -399,7 +440,7 @@ func (self *gitPackSet) find(oid EvsGitOid) (gitPackPlace, bool, error) {
 // Where one of packs, the set's, holds oid.
 func (self *gitPackSet) findIn(packs []*gitPack, oid EvsGitOid) (gitPackPlace, bool, error) {
 	for _, pack := range packs {
-		index := pack.indexReader(self.limits.indexCacheByteCount)
+		index := self.indexReader(pack)
 		at, found, err := pack.search(index, oid[:])
 		if err != nil {
 			return gitPackPlace{}, false, err
@@ -420,7 +461,7 @@ func (self *gitPackSet) findIn(packs []*gitPack, oid EvsGitOid) (gitPackPlace, b
 func (self *gitPackSet) prefixed(prefix EvsGitOid, digitCount int, limit int) ([]EvsGitOid, error) {
 	oids := []EvsGitOid{}
 	for _, pack := range self.list() {
-		index := pack.indexReader(self.limits.indexCacheByteCount)
+		index := self.indexReader(pack)
 		at, _, err := pack.search(index, prefix[:])
 		if err != nil {
 			return nil, err
@@ -532,9 +573,10 @@ func (self *gitPackSet) object(ctx context.Context, place gitPackPlace, depth in
 
 // As object, of at most byteCount bytes, each delta and base on the way too.
 func (self *gitPackSet) objectWithin(ctx context.Context, place gitPackPlace, depth int, byteCount int64) (*gitPackedObject, error) {
+	// a delta by where it lies and its size, inflated when it is applied
 	type link struct {
 		place gitPackPlace
-		delta []byte
+		entry *gitPackEntry
 	}
 	chain := []link{}
 	var base *gitPackedObject
@@ -555,16 +597,16 @@ func (self *gitPackSet) objectWithin(ctx context.Context, place gitPackPlace, de
 		if byteCount < entry.size {
 			return nil, fmt.Errorf("%w: a packed object of %d bytes, past %d", ErrGitFileTooLarge, entry.size, byteCount)
 		}
-		content, err := place.pack.inflate(entry.dataOffset, entry.size)
-		if err != nil {
-			return nil, err
-		}
 		if kind := gitPackKind(entry.packType); kind != "" {
+			content, err := place.pack.inflate(entry.dataOffset, entry.size)
+			if err != nil {
+				return nil, err
+			}
 			base = &gitPackedObject{kind: kind, content: content}
 			self.remember(place, base)
 			break
 		}
-		chain = append(chain, link{place: place, delta: content})
+		chain = append(chain, link{place: place, entry: entry})
 		if entry.packType == gitPackOfsDelta {
 			place.offset = entry.baseOffset
 			continue
@@ -582,12 +624,20 @@ func (self *gitPackSet) objectWithin(ctx context.Context, place gitPackPlace, de
 		}
 	}
 	for at := len(chain) - 1; 0 <= at; at -= 1 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		pack, entry := chain[at].place.pack, chain[at].entry
+		delta, err := pack.inflate(entry.dataOffset, entry.size)
+		if err != nil {
+			return nil, err
+		}
 		result := &bytes.Buffer{}
-		if _, err := EvsGitDeltaApply(bytes.NewReader(base.content), bytes.NewReader(chain[at].delta), byteCount, result, DefaultEvsGitDeltaSettings()); err != nil {
+		if _, err := EvsGitDeltaApply(bytes.NewReader(base.content), bytes.NewReader(delta), byteCount, result, DefaultEvsGitDeltaSettings()); err != nil {
 			if errors.Is(err, ErrEvsGitDeltaTooLarge) {
 				return nil, fmt.Errorf("%w: a packed object past %d bytes", ErrGitFileTooLarge, byteCount)
 			}
-			return nil, fmt.Errorf("%w: %s: %v", ErrGitPackCorrupt, chain[at].place.pack.name, err)
+			return nil, fmt.Errorf("%w: %s: %v", ErrGitPackCorrupt, pack.name, err)
 		}
 		base = &gitPackedObject{kind: base.kind, content: result.Bytes()}
 		self.remember(chain[at].place, base)

@@ -218,7 +218,20 @@ func (self *MailClient) smtpReachGrant(outbound *SmtpOutboundMessage) *SmtpReach
 	if !ok {
 		return nil
 	}
-	decision := binding.Engine.AllowAlias(AclSidecarSubject(self.sidecarId), protocol.AclAction_ACL_ACTION_SEND, local, self.clock.Now())
+	// where the address leads as last read: a receipt's grant waits on no read
+	sendAs := AclMailAddress{Alias: dnsAsciiLower(local)}
+	if config, err := self.mailConfig(); err == nil {
+		row := self.networkRow()
+		address, err := ParseMailRecipient(row.Root, from)
+		if err != nil {
+			// a custom domain's From is the network's own alias (mailVerifiedCustomFrom)
+			address, err = ParseMailRecipient(row.Root, local+"@"+row.Label+"."+row.Root)
+		}
+		if err == nil {
+			sendAs = AclMailAddress{Alias: address.LocalPart, MailboxRepoId: config.heldMailbox(address), InScope: address.Zone.Scope != ""}
+		}
+	}
+	decision := binding.Engine.AllowAlias(AclSidecarSubject(self.sidecarId), protocol.AclAction_ACL_ACTION_SEND, sendAs, self.clock.Now())
 	if !decision.Allowed || state != binding.Engine.State() || len(decision.Rule.GetRuleId()) != sha256.Size {
 		return nil
 	}

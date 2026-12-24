@@ -1,6 +1,6 @@
 // Terminal and console entry points share the no-echo read and confirmation.
 // Only synthetic text crosses the test daemon.
-package main
+package cli
 
 import (
 	"bytes"

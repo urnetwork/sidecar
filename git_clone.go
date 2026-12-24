@@ -15,7 +15,8 @@
 //	          it writes, and history's contents are fetched when first read. A repo the person keeps offline is
 //	          fetched whole (DESIGN-COMPUTE §52.2, Q-JJ-8)
 //	empty     a branch evs does not hold yet leaves HEAD on it, unborn, as stock git clones an empty repository
-//	failure   a clone that fails removes what it made, as stock git's does, but never a taint it took
+//	failure   a clone that fails removes what it made, as stock git's does, but never a taint it took. A full disk is
+//	          said in the same words on every system (gitNothingAdded)
 //
 // Not safe for concurrent use: one command's.
 
@@ -96,7 +97,7 @@ func GitClone(ctx context.Context, args *GitCloneArgs) (*GitRepository, *GitClon
 	})
 	if err != nil {
 		gitRemoveAll(args.FileSystem, ".")
-		return nil, nil, err
+		return nil, nil, gitNothingAdded(err)
 	}
 	var result *GitCloneResult
 	if args.Host != nil {
@@ -107,7 +108,7 @@ func GitClone(ctx context.Context, args *GitCloneArgs) (*GitRepository, *GitClon
 	if err != nil {
 		repository.Close()
 		gitRemoveAll(args.FileSystem, ".")
-		return nil, nil, err
+		return nil, nil, gitNothingAdded(err)
 	}
 	return repository, result, nil
 }

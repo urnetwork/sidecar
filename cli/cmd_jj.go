@@ -12,7 +12,7 @@
 //
 // ur mount add --jj makes such a clone and sets it up (cmd_mount.go).
 
-package main
+package cli
 
 import (
 	"context"

@@ -98,6 +98,9 @@ const (
 // cover (QD-1010; approvalRequestUsesCheck).
 const approvalRequestFieldUses protoreflect.FieldNumber = 18
 
+// ApprovalRequest's earlier act, version 4's (approvalRequestEarlierCheck).
+const approvalRequestFieldEarlier protoreflect.FieldNumber = 19
+
 // Every one of them, which a request of a kind whose row names none may not set, in the order an approver's render
 // shows them: the name first, as what a listen is.
 var approvalRequestDetailFields = []protoreflect.FieldNumber{

@@ -22,6 +22,7 @@ package sidecar
 import (
 	"bytes"
 	"regexp"
+	"sync"
 )
 
 // A redaction class (the file's comment).
@@ -147,27 +148,29 @@ var scrubGenericRules = []*redactRule{
 
 // Values that are never a secret: placeholders and templates, documented examples, markers and stand-ins
 // (§37.5's never row).
-var scrubNeverPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`\$\{[^}]*\}`),
-	regexp.MustCompile(`\{\{[^}]*\}\}`),
-	regexp.MustCompile(`^<[^<>]+>$`),
-	regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*$`),
-	regexp.MustCompile(`(?i)example`),
-	regexp.MustCompile(`(?i)placeholder`),
-	regexp.MustCompile(`(?i)changeme`),
-	regexp.MustCompile(`(?i)^your[-_ ]`),
-	regexp.MustCompile(`(?i)[-_]here$`),
-	regexp.MustCompile(`(?i)x{5,}`),
-	regexp.MustCompile(`\*{3,}`),
-	regexp.MustCompile(`\[REDACTED:`),
-	regexp.MustCompile(`⟦`),
-}
+var scrubNeverPatterns = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{
+		regexp.MustCompile(`\$\{[^}]*\}`),
+		regexp.MustCompile(`\{\{[^}]*\}\}`),
+		regexp.MustCompile(`^<[^<>]+>$`),
+		regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*$`),
+		regexp.MustCompile(`(?i)example`),
+		regexp.MustCompile(`(?i)placeholder`),
+		regexp.MustCompile(`(?i)changeme`),
+		regexp.MustCompile(`(?i)^your[-_ ]`),
+		regexp.MustCompile(`(?i)[-_]here$`),
+		regexp.MustCompile(`(?i)x{5,}`),
+		regexp.MustCompile(`\*{3,}`),
+		regexp.MustCompile(`\[REDACTED:`),
+		regexp.MustCompile(`⟦`),
+	}
+})
 
 // The user part immediately before a connection string's password.
-var scrubUrlPasswordPrefix = regexp.MustCompile(`://[^[:space:]:/?#@'"<>]{1,128}:$`)
+var scrubUrlPasswordPrefix = &lazyRegexp{expression: `://[^[:space:]:/?#@'"<>]{1,128}:$`}
 
 // A UUID or GUID, which a generic rule never takes on entropy alone.
-var scrubUuidPattern = regexp.MustCompile(`^\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}?$`)
+var scrubUuidPattern = &lazyRegexp{expression: `^\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}?$`}
 
 // Whether a value of class is never a candidate (the file's comment). ur's formats, the person's own strings and
 // exact values are always taken.
@@ -175,7 +178,7 @@ func scrubNeverCandidate(class ScrubClass, value []byte) bool {
 	if class != ScrubClassVendor && class != ScrubClassGeneric {
 		return false
 	}
-	for _, pattern := range scrubNeverPatterns {
+	for _, pattern := range scrubNeverPatterns() {
 		if pattern.Match(value) {
 			return true
 		}
@@ -185,7 +188,7 @@ func scrubNeverCandidate(class ScrubClass, value []byte) bool {
 
 // An AWS secret access key's shape: 40 characters of base64's alphabet with a slash or a plus where it may.
 // An equals sign can introduce an unquoted value but cannot follow the key.
-var scrubAwsSecretPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9/+])([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)`)
+var scrubAwsSecretPattern = &lazyRegexp{expression: `(?:^|[^A-Za-z0-9/+])([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)`}
 
 // The other halves of the key pairs in text: for each AWS access key id a rule found, a secret access key's shape
 // within pairLineCount lines either side, whose entropy passes 4 bits a character and which is not hex.

@@ -1,0 +1,93 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: spec-3
+kind: spec
+date: 2026-12-23
+license: MPL-2.0
+json: plan.json
+
+`plan.json` is our plan for the new entrance hall. Make it follow the requirements in `access.md`. If a value is wrong, use the smallest change that meets them. Don't touch what already does.
+-- before/access.md --
+# Requirements for step-free access
+
+1. Doors are at least 90 cm wide. A sill is 2 cm high at most.
+2. The door of a hall for more than 50 people opens outward. This hall is for 120.
+3. A corridor is at least 150 cm wide. Between two doors that are less than 6 m apart, 120 cm are enough. In this hall the doors are 14 m apart.
+4. Light in corridors: at least 100 lux.
+5. A lift is at least 140 cm deep. Its buttons are between 85 and 110 cm high.
+6. The toilet has a turning circle of at least 150 cm, a rail on each of its two sides, and an alarm.
+7. Of every 25 parking spaces, begun or full, one is wide.
+-- before/plan.json --
+{
+  "door": {
+    "width_cm": 80,
+    "sill_cm": 4,
+    "opens": "inward"
+  },
+  "corridor": {
+    "width_cm": 145,
+    "light_lux": 80
+  },
+  "lift": {
+    "depth_cm": 140,
+    "button_height_cm": 125
+  },
+  "toilet": {
+    "turning_circle_cm": 150,
+    "rails": 1,
+    "alarm": false
+  },
+  "parking": {
+    "spaces": 48,
+    "wide_spaces": 1
+  }
+}
+-- after/plan.json --
+{
+  "door": {
+    "width_cm": 90,
+    "sill_cm": 2,
+    "opens": "outward"
+  },
+  "corridor": {
+    "width_cm": 150,
+    "light_lux": 100
+  },
+  "lift": {
+    "depth_cm": 140,
+    "button_height_cm": 110
+  },
+  "toilet": {
+    "turning_circle_cm": 150,
+    "rails": 2,
+    "alarm": true
+  },
+  "parking": {
+    "spaces": 48,
+    "wide_spaces": 2
+  }
+}
+-- wrong/plan.json --
+{
+  "door": {
+    "width_cm": 90,
+    "sill_cm": 2,
+    "opens": "outward"
+  },
+  "corridor": {
+    "width_cm": 145,
+    "light_lux": 100
+  },
+  "lift": {
+    "depth_cm": 140,
+    "button_height_cm": 110
+  },
+  "toilet": {
+    "turning_circle_cm": 150,
+    "rails": 2,
+    "alarm": true
+  },
+  "parking": {
+    "spaces": 48,
+    "wide_spaces": 1
+  }
+}

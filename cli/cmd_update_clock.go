@@ -1,6 +1,6 @@
 // The release clock uses only replies already received by the instance's sidecars (§45.7, QD-2001).
 // Neither the release servers nor a host probe supply time.
-package main
+package cli
 
 import (
 	"context"

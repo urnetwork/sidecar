@@ -38,7 +38,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,10 +75,10 @@ const (
 var inferOpenAiToolChoiceWords = []string{"auto", "none", "required"}
 
 // An image part's media type, as a data URL may carry it without breaking its form.
-var inferOpenAiMediaTypePattern = regexp.MustCompile(`^[a-z]+/[a-z0-9.+-]+$`)
+var inferOpenAiMediaTypePattern = &lazyRegexp{expression: `^[a-z]+/[a-z0-9.+-]+$`}
 
 // A routing key's form, InferCacheSaltRoutingKey's hex.
-var inferOpenAiRoutingKeyPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var inferOpenAiRoutingKeyPattern = &lazyRegexp{expression: `^[0-9a-f]{64}$`}
 
 // The bounds an OpenAI-shaped half reads a provider's answer within.
 type InferProviderOpenAiSettings struct {

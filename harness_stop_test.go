@@ -3,12 +3,15 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -325,8 +328,11 @@ func TestHarnessStopEndsASummaryWrittenAhead(t *testing.T) {
 	router := newHarnessScriptedRouter(t, entry)
 	world := newHarnessTestWorld(t, router, nil, nil)
 	agent := world.agent(t, nil).(*harnessAgent)
-	if _, err := agent.journalMessage(ctx, NewHarnessPiUserMessage(strings.Repeat("A", 84000), nil, world.clock.Now().UnixMilli()), false, ""); err != nil {
-		t.Fatal(err)
+	// the newest message is kept as it is, so a summary needs one before it
+	for _, text := range []string{strings.Repeat("A", 71000), strings.Repeat("B", 13000)} {
+		if _, err := agent.journalMessage(ctx, NewHarnessPiUserMessage(text, nil, world.clock.Now().UnixMilli()), false, ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 	held := harnessTextCall("never")
 	held.release = make(chan struct{})
@@ -455,6 +461,211 @@ func TestHarnessStopTakesBackWhatItAskedFor(t *testing.T) {
 			agent.Abort()
 			if err := agent.WaitForIdle(ctx); err != nil {
 				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// Stops an agent while its call's request is being made, which names its approvers before the inbox has it.
+type harnessStoppedByApprovers struct {
+	ApprovalStates
+	stop func()
+}
+
+func (self *harnessStoppedByApprovers) Approvers(action *StoredCanonicalAction, sidecarId Id, now time.Time) ([]Id, error) {
+	self.stop()
+	return self.ApprovalStates.Approvers(action, sidecarId, now)
+}
+
+// A request that is filed as its agent's stop goes through is taken back too, whether its call would then park or wait.
+func TestHarnessStopTakesBackWhatIsFiledMeanwhile(t *testing.T) {
+	for _, park := range []bool{true, false} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		approval := newTestApprovalWorld(t)
+		spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{
+			name: "held", tier: HarnessToolTierOutward,
+			outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) {
+				return &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: approval.mailAction("someone@example.com"),
+					PolicyRisk: SidecarRiskNormal, Effect: approval.effect}, nil
+			},
+		}}, false, HarnessProfileLocal)
+		settings := DefaultHarnessSettings()
+		settings.ParkCalls = park
+		world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{spec.Name: spec}, &HarnessArgs{
+			Settings: settings, Gate: approval.gate, Approvals: &harnessGateApprovals{gate: approval.gate},
+		})
+		agent := world.agent(t, nil).(*harnessAgent)
+		stopped := &harnessStoppedByApprovers{ApprovalStates: approval.states, stop: sync.OnceFunc(func() { agent.AbortAs(HarnessPersonOrigin()) })}
+		approval.args.States = func() (ApprovalStates, error) { return stopped, nil }
+		world.router.script(harnessToolsCall([3]string{"send", spec.Name, "{}"}), harnessTextCall("never"))
+		if err := agent.Prompt(ctx, "send a note", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		agent.parkedWorkers.Wait()
+		if err := approval.inbox.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if filed, told := approval.log.filedCount(), approval.log.withdrawnIds(); filed != 1 || len(told) != 1 {
+			t.Fatalf("park %t: %d requests, and %v taken back", park, filed, told)
+		}
+		if calls := world.harness.ParkedCalls(agent.run.Id()); len(calls) != 0 {
+			t.Fatalf("park %t: %d calls wait after the stop", park, len(calls))
+		}
+	}
+}
+
+// Counts who asked how an approval stands: a call that waits for one has asked once.
+type harnessCountedApprovals struct {
+	*harnessGateApprovals
+	statuses atomic.Int64
+}
+
+func (self *harnessCountedApprovals) Status(approvalId Id) (*ApprovalStatus, error) {
+	self.statuses.Add(1)
+	return self.harnessGateApprovals.Status(approvalId)
+}
+
+// A tool whose calls share nothing, so that two of one turn wait at the same time.
+type harnessApartOutwardTool struct {
+	*harnessTestOutwardTool
+}
+
+// See HarnessToolKeyed.
+func (self *harnessApartOutwardTool) Keys(args []byte) []HarnessToolKey {
+	return []HarnessToolKey{{Kind: string(harnessKeyFile), Name: string(args), Writes: true}}
+}
+
+// See harnessApartOutwardTool.
+type harnessApartTool struct {
+	*harnessTestTool
+}
+
+// See HarnessToolKeyed.
+func (self *harnessApartTool) Keys(args []byte) []HarnessToolKey {
+	return []HarnessToolKey{{Kind: string(harnessKeyFile), Name: string(args), Writes: true}}
+}
+
+// Two calls of one turn wait at the same time, each for its own request or both for the same, and the person stops the
+// run here or on another device: neither asks again or reserves a use, however the withdrawal wakes them. The calls are
+// parked, hold their turn before they run, or ask while they run.
+func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
+	for _, form := range []string{"parked", "held", "running"} {
+		for _, same := range []bool{false, true} {
+			for _, remote := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s same %t remote %t", form, same, remote), func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+					defer cancel()
+					approval := newTestApprovalWorld(t)
+					mail := func(args []byte) *HarnessAuthorizeRequest {
+						recipient := "a@example.com"
+						if !same && bytes.Contains(args, []byte("second")) {
+							recipient = "b@example.com"
+						}
+						return &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: approval.mailAction(recipient),
+							PolicyRisk: SidecarRiskNormal, Effect: approval.effect}
+					}
+					var tool HarnessTool = &harnessApartOutwardTool{harnessTestOutwardTool: &harnessTestOutwardTool{harnessTestTool: &harnessTestTool{
+						name: "send_it", tier: HarnessToolTierOutward,
+						outward: func(_ *HarnessCall, args []byte) (*HarnessAuthorizeRequest, error) { return mail(args), nil },
+					}}}
+					if form == "running" {
+						tool = &harnessApartTool{harnessTestTool: &harnessTestTool{name: "send_it", tier: HarnessToolTierWrite,
+							execute: func(ctx context.Context, _ string, args []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+								call, _ := HarnessCallFromContext(ctx)
+								if _, err := call.Run().Authorize(ctx, mail(args)); err != nil {
+									return nil, err
+								}
+								return &HarnessToolResult{Text: "sent", Trust: HarnessToolTrusted}, nil
+							}}}
+					}
+					spec := harnessTestSpec(tool, false, HarnessProfileLocal)
+					settings := DefaultHarnessSettings()
+					settings.ParkCalls = form == "parked"
+					approvals := &harnessCountedApprovals{harnessGateApprovals: &harnessGateApprovals{gate: approval.gate}}
+					world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{spec.Name: spec}, &HarnessArgs{
+						Settings: settings, Gate: approval.gate, Approvals: approvals,
+					})
+					agent := world.agent(t, nil).(*harnessAgent)
+					log := harnessCollect(t, agent)
+					world.router.script(harnessToolsCall([3]string{"one", spec.Name, `{"which":"first"}`}, [3]string{"two", spec.Name, `{"which":"second"}`}),
+						harnessTextCall("Waiting."), harnessTextCall("never"))
+					if err := agent.Prompt(ctx, "send two notes", nil); err != nil {
+						t.Fatal(err)
+					}
+					if form == "parked" {
+						log.until(t, HarnessEventCallParked)
+						log.until(t, HarnessEventCallParked)
+						if err := agent.WaitForIdle(ctx); err != nil {
+							t.Fatal(err)
+						}
+					}
+					for approvals.statuses.Load() < 2 {
+						if ctx.Err() != nil {
+							t.Fatalf("the two calls never waited, %d requests", approval.log.filedCount())
+						}
+						time.Sleep(time.Millisecond)
+					}
+					want := 2
+					if same {
+						want = 1
+					}
+					if filed := approval.log.filedCount(); filed != want {
+						t.Fatalf("%d requests before the stop", filed)
+					}
+					if remote {
+						command := NewHarnessRpcCommand("stop", HarnessRpcAbort)
+						command.Origin = HarnessPersonOrigin()
+						if response, err := agent.remoteSessionCommand(ctx, command); err != nil || !response.Success {
+							t.Fatalf("the other device's stop: %+v, %v", response, err)
+						}
+					} else if err := agent.abortUntilStopped(ctx, HarnessPersonOrigin()); err != nil {
+						t.Fatal(err)
+					}
+					if err := agent.WaitForIdle(ctx); err != nil {
+						t.Fatal(err)
+					}
+					agent.parkedWorkers.Wait()
+					calls := len(world.router.made())
+					if err := approval.inbox.Poll(ctx); err != nil {
+						t.Fatal(err)
+					}
+					approval.log.stateLock.Lock()
+					requests := slices.Clone(approval.log.filed)
+					approval.log.stateLock.Unlock()
+					if len(requests) != want || len(approval.log.withdrawnIds()) != want {
+						t.Fatalf("%d requests and %v taken back", len(requests), approval.log.withdrawnIds())
+					}
+					// an approval that comes now is spent by neither
+					for _, filed := range requests {
+						id := filed.ApprovalId()
+						request, err := ParseStoredApprovalRequest(approval.state(id).Request)
+						if err != nil {
+							t.Fatal(err)
+						}
+						approval.log.putDecision(id, approval.approve(request))
+						if _, err := approval.inbox.Receive(ctx, approval.approve(request)); err != nil {
+							t.Fatal(err)
+						}
+						if state := approval.state(id); len(state.Reserves) != 0 {
+							t.Fatalf("a use of %s is reserved", id)
+						}
+					}
+					agent.parkedWorkers.Wait()
+					settled := HarnessStopAborted
+					if form == "parked" {
+						// the turn had ended while its calls waited on
+						settled = HarnessStopEnded
+					}
+					if _, effects := approval.effect.counts(); effects != 0 || agent.Running() || agent.lastStopReason != settled ||
+						len(world.router.made()) != calls || approval.log.filedCount() != want {
+						t.Fatalf("%d effects, running %t, settled %s, %d calls more, %d requests", effects, agent.Running(), agent.lastStopReason,
+							len(world.router.made())-calls, approval.log.filedCount())
+					}
+				})
 			}
 		}
 	}

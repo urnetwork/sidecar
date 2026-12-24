@@ -7,7 +7,6 @@ package sidecar
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -20,8 +19,8 @@ const harnessDeadlineGuidance = "This run has a deadline. Fix the first pass in 
 // answer from a free-form phrase inside an option's description or preview.
 var harnessGoOnChoices = []string{"go on", "continue", "continue with the plan", "continue with the remaining steps", "keep going", "finish the plan"}
 var harnessStopChoices = []string{"stop", "stop here", "pause", "pause here", "stop here for now", "next session", "leave the rest for another session", "pick this up next session"}
-var harnessLaterOffer = regexp.MustCompile(`(?i)^should i also (.{1,240})\?$`)
-var harnessGoingOn = regexp.MustCompile(`(?i)^(?:shall i |should i )?(?:go on|continue|keep going|finish the plan)(?: with (?:the )?(?:plan|remaining steps|agreed work))?(?:,? or (?:stop|pause|leave the rest|pick this up)(?: here)?(?: for now| for another session| next session)?)?\??$`)
+var harnessLaterOffer = &lazyRegexp{expression: `(?i)^should i also (.{1,240})\?$`}
+var harnessGoingOn = &lazyRegexp{expression: `(?i)^(?:shall i |should i )?(?:go on|continue|keep going|finish the plan)(?: with (?:the )?(?:plan|remaining steps|agreed work))?(?:,? or (?:stop|pause|leave the rest|pick this up)(?: here)?(?: for now| for another session| next session)?)?\??$`}
 
 // Normalize whitespace only. Additional actions in a question prevent
 // a match and go through the normal person-only question path.

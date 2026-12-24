@@ -145,7 +145,7 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 		}
 		fullArgs = append([]string{"-C", args.Dir}, args.Args...)
 	}
-	command := exec.CommandContext(runCtx, self.gitPath, fullArgs...)
+	command := CommandWithoutWindow(exec.CommandContext(runCtx, self.gitPath, fullArgs...))
 	command.Env = append(self.environment(), args.Env...)
 	command.Dir = self.home
 	command.Stdin = args.Input
@@ -241,7 +241,7 @@ func (self *EvsGitRunner) StartWith(ctx context.Context, dir string, env []strin
 		return nil, fmt.Errorf("%w: a git directory by a relative path", errInvalidSettings)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	command := exec.CommandContext(runCtx, self.gitPath, append([]string{"-C", dir}, args...)...)
+	command := CommandWithoutWindow(exec.CommandContext(runCtx, self.gitPath, append([]string{"-C", dir}, args...)...))
 	command.Env = append(self.environment(), env...)
 	command.Dir = self.home
 	command.Stderr = io.Discard

@@ -19,7 +19,7 @@
 //	         any evs write; the oids are SHA-1, which the repository's format holds to (owner decision 249)
 //	run      the push's sealed provenance carries the writing run's tainted bit and agent id (GitPushArgs)
 //	journal  each attempt is recorded in .git/ur/journal before its first POST; an answer resolves it, else the next
-//	         fetch or push does (git_journal.go)
+//	         fetch or push does. A committed one leaves it once the worktree's replay state is past it (git_journal.go)
 //	inbox    a net change under inbox/ in an agents' repo meets AgentsInboxGuard in the write planner, refused before
 //	         any evs write (§20.4)
 //	after    a committed push moves refs/remotes/origin/<branch>, and the branch is fetched again so the worktree's
@@ -189,16 +189,17 @@ func (self *GitRepository) push(ctx context.Context, args *GitPushArgs, refetch 
 
 	// what an earlier attempt left is resolved first; one of this ref's that committed is fetched, so the push is
 	// built on it rather than refused as a moved tip
-	if result.Resolved, err = self.resolveJournal(ctx); err != nil {
+	if result.Resolved, err = self.judgeJournal(ctx); err != nil {
 		return nil, err
 	}
-	for _, resolution := range result.Resolved {
-		if resolution.Attempt.RefId == refId && resolution.Outcome == GitJournalCommitted {
-			if _, err := self.Fetch(ctx, []string{remoteBranch}); err != nil {
-				return nil, err
-			}
-			break
+	if slices.ContainsFunc(result.Resolved, func(resolution *GitJournalResolution) bool {
+		return resolution.Attempt.RefId == refId && resolution.Outcome == GitJournalCommitted
+	}) {
+		if _, err := self.fetch(ctx, []string{remoteBranch}, result.Resolved); err != nil {
+			return nil, err
 		}
+	} else if err := self.journal().settle(result.Resolved); err != nil {
+		return nil, err
 	}
 
 	states, err := self.readReplayStates()
@@ -273,9 +274,7 @@ func (self *GitRepository) push(ctx context.Context, args *GitPushArgs, refetch 
 		// any other failure leaves the attempts journaled: their outcome is the next fetch's or push's to resolve
 		return nil, err
 	}
-	if err := journal.drop(refId); err != nil {
-		return nil, err
-	}
+	// the journal keeps the attempt until the worktree holds what it committed (git_journal.go's answer row)
 	result.PushId, result.Version, result.Commits = published.PushId, published.Version, published.Commits
 	tracked, err := self.refs.Read(GitRemotePrefix + remoteBranch)
 	if err != nil {
@@ -291,10 +290,14 @@ func (self *GitRepository) push(ctx context.Context, args *GitPushArgs, refetch 
 			return nil, err
 		}
 	}
-	if refetch {
-		if _, err := self.Fetch(ctx, []string{remoteBranch}); err != nil {
-			result.RefetchErr = err
-		}
+	if !refetch {
+		return result, journal.drop(refId)
+	}
+	committed := &GitJournalResolution{
+		Attempt: &GitJournalAttempt{RefId: refId, PushId: published.PushId}, Outcome: GitJournalCommitted, Version: published.Version,
+	}
+	if _, err := self.fetch(ctx, []string{remoteBranch}, []*GitJournalResolution{committed}); err != nil {
+		result.RefetchErr = err
 	}
 	return result, nil
 }
@@ -613,16 +616,12 @@ func (self *gitPushSource) carriedBlobs(ctx context.Context, commits []EvsGitOid
 		return trees, nil
 	}
 	walk := func(roots []EvsGitOid, skip map[EvsGitOid]bool, seen map[EvsGitOid]bool, blobs map[EvsGitOid]bool) error {
-		stack := slices.Clone(roots)
-		for 0 < len(stack) {
+		queue := newEvsGitObjectQueue(func(tree EvsGitOid) bool { return seen[tree] || skip[tree] }, roots...)
+		for 0 < queue.count() {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			tree := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if seen[tree] || skip[tree] {
-				continue
-			}
+			tree := queue.takeLast()
 			seen[tree] = true
 			entries, err := self.store.ReadTree(ctx, tree)
 			if err != nil {
@@ -631,7 +630,7 @@ func (self *gitPushSource) carriedBlobs(ctx context.Context, commits []EvsGitOid
 			for _, entry := range entries {
 				switch entry.CanonMode {
 				case EvsGitModeDirectory:
-					stack = append(stack, entry.Oid)
+					queue.push(entry.Oid)
 				case EvsGitModeGitlink:
 				default:
 					blobs[entry.Oid] = true

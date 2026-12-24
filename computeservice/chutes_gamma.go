@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -124,12 +125,26 @@ func (self *chutesProvider) gammaReceiver(ctx context.Context, payment ComputePr
 	return receiver, nil
 }
 
-// Sign the exact wire target and raw relay bytes. A failed signature never tries a bearer key.
-func (self *chutesProvider) authorizeGammaRequest(payment ComputeProviderPayment) func(context.Context, *http.Request, []byte) error {
+// Ask the signer for a call's cost before its stream opens, or nothing where Chutes is not paid in gamma.
+func (self *chutesProvider) permitGammaSpend(payment ComputeProviderPayment) func(context.Context, ComputeHotkeySpend) error {
+	if payment.Method != ComputeProviderPaymentGamma {
+		return nil
+	}
+	return func(ctx context.Context, spend ComputeHotkeySpend) error {
+		if self.args.HotkeySigner == nil {
+			return errors.New("chutes: no btauth signer installed")
+		}
+		return self.args.HotkeySigner.Permit(ctx, self.Id(), spend)
+	}
+}
+
+// Sign the exact wire target and raw relay bytes, for the call spend names or, with none, for a read. A failed
+// signature never tries a bearer key.
+func (self *chutesProvider) authorizeGammaRequest(payment ComputeProviderPayment) func(context.Context, *http.Request, []byte, *ComputeHotkeySpend) error {
 	if payment.Method == ComputeProviderPaymentDirect {
 		return nil
 	}
-	return func(ctx context.Context, request *http.Request, body []byte) error {
+	return func(ctx context.Context, request *http.Request, body []byte, spend *ComputeHotkeySpend) error {
 		receiver, err := self.gammaReceiver(ctx, payment)
 		if err != nil {
 			return err
@@ -153,9 +168,9 @@ func (self *chutesProvider) authorizeGammaRequest(payment ComputeProviderPayment
 		if request.Method == http.MethodPost && !self.canInvoke(ctx) {
 			return errComputeTeeRefused
 		}
-		signature, err := signer.SignBtauth(ctx, self.Id(), message)
+		signature, err := signer.SignBtauth(ctx, self.Id(), message, spend)
 		if err != nil {
-			return errors.New("chutes: btauth signature refused")
+			return fmt.Errorf("chutes: btauth signature refused: %w", err)
 		}
 		signed, err := computeBtauthHeaders(key, receiver, nonce, signature)
 		if err != nil {
@@ -186,7 +201,7 @@ func (self *chutesProvider) Balance(ctx context.Context) (operator.NanoCents, er
 	if err != nil {
 		return 0, err
 	}
-	if err := self.authorizeGammaRequest(payment)(ctx, request, nil); err != nil {
+	if err := self.authorizeGammaRequest(payment)(ctx, request, nil, nil); err != nil {
 		return 0, err
 	}
 	answer := &computeChutesGammaAnswer{}

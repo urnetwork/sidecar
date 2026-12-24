@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Adapts an owned Unix terminal to the Harness Console guard.
-package main
+package cli
 
 import (
 	"bytes"

@@ -60,7 +60,7 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 
 // Carry the original run origin and its private receipts together.
 func (self *harnessQueued) wakeInput() *harnessInput {
-	return &harnessInput{wake: true, text: self.text, origin: self.origin, step: self.step, job: self.job, calendar: self.calendar}
+	return &harnessInput{wake: true, text: self.text, origin: self.origin, step: self.step, job: self.job, calendar: self.calendar, resultOf: self.resultOf}
 }
 
 // The preceding turn may have drained its queues just before a person wrote

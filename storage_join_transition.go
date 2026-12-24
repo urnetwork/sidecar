@@ -47,9 +47,9 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 	}
 	join.rebinding.Store(true)
 	join.switchingSince = self.clock.Now()
-	join.stopSwitching = self.clock.AfterFunc(self.storageSwitchingWaitsAfter(), join.changed)
+	join.stopSwitching = self.clock.AfterFunc(self.storageSwitchingWaitsAfter(), join.switchingChanged)
 	join.stateLock.Unlock()
-	join.changed()
+	join.switchingChanged()
 	if err := self.keepStorageJoinAnchor(candidate); err != nil {
 		join.endSwitching()
 		self.log.Warningf("[storage]the join anchor was not kept: %s", err)
@@ -161,7 +161,16 @@ func (self *storageJoin) endSwitching() {
 			self.stopSwitching = nil
 		}
 	}()
+	self.switchingChanged()
+}
+
+// Tells the join's callers and raises the storage event, which carries the change of stores to every app. Called with
+// no lock held but the pass's own.
+func (self *storageJoin) switchingChanged() {
 	self.changed()
+	if sidecar := self.sidecar.Value(); sidecar != nil {
+		sidecar.StorageChanged()
+	}
 }
 
 func (self *Sidecar) storageSwitchingWaitsAfter() time.Duration {
@@ -171,25 +180,33 @@ func (self *Sidecar) storageSwitchingWaitsAfter() time.Duration {
 	return DefaultSidecarStorageSettings().Device.SwitchingWaitsAfter
 }
 
-// The change of stores under way as a failure and the join's status tell it, nil for none (storageJoinSwitching).
-func (self *Sidecar) storageSwitching() *StorageSwitchingError {
+// See fillStorageSwitching.
+func (self *Sidecar) fillStorageSwitchingOf(state *SidecarStorageState) {
 	join := self.storageJoin()
-	since, switching := func() (time.Time, bool) {
+	var since time.Time
+	func() {
 		join.stateLock.Lock()
 		defer join.stateLock.Unlock()
-		return join.switchingSince, join.rebinding.Load()
+		since, state.Switching = join.switchingSince, join.rebinding.Load()
+		state.FinishingWrites = state.Switching && join.finishingWrites
 	}()
-	if !switching {
+	state.SwitchingWaits = state.Switching && state.HolderId != nil && !state.HolderThis && !state.HolderReachable &&
+		self.storageSwitchingWaitsAfter() <= self.clock.Now().Sub(since)
+}
+
+// The change of stores under way as a failure and the join's status tell it, nil for none (storageJoinSwitching).
+func (self *Sidecar) storageSwitching() *StorageSwitchingError {
+	if !self.storageJoin().rebinding.Load() {
 		return nil
 	}
-	if self.clock.Now().Sub(since) < self.storageSwitchingWaitsAfter() {
-		return &StorageSwitchingError{}
-	}
 	state := self.StorageStatus()
-	if state.HolderId == nil || state.HolderThis || state.HolderReachable {
-		return &StorageSwitchingError{}
+	switch {
+	case !state.Switching:
+		return nil
+	case state.SwitchingWaits:
+		return &StorageSwitchingError{Waits: true, HolderId: state.HolderId}
 	}
-	return &StorageSwitchingError{Waits: true, HolderId: state.HolderId}
+	return &StorageSwitchingError{}
 }
 
 // Retires the old follower and obtains a function to start the replacement clients.
@@ -395,7 +412,7 @@ func (self *Sidecar) AwaitRetiredStorageWrites(writes <-chan struct{}) {
 			defer join.stateLock.Unlock()
 			join.finishingWrites = finishing
 		}()
-		join.changed()
+		join.switchingChanged()
 	}
 	finishing(true)
 	defer finishing(false)

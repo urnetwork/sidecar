@@ -358,6 +358,8 @@ type approvalDevicesLog struct {
 	// another device's own requests, waiting until the world's log holds a decision on each
 	extra []*sidecar.RecordPendingApproval
 	filed [][]byte
+	// the cancels filed on another device's own requests, which wait no more
+	cancelled []*bridge.Signed
 }
 
 func (self *approvalDevicesLog) Pending(ctx context.Context) ([]*sidecar.RecordPendingApproval, error) {
@@ -387,8 +389,30 @@ func (self *approvalDevicesLog) FileDecision(ctx context.Context, logId sidecar.
 	return self.requests.FileDecision(ctx, logId, storedSigned, runId)
 }
 
+// Withdraws one of extra. The world's own requests take no cancel here.
 func (self *approvalDevicesLog) FileCancel(ctx context.Context, logId sidecar.Id, storedSigned []byte) (*sidecar.RecordEntryRef, error) {
-	return self.requests.FileCancel(ctx, logId, storedSigned)
+	signed, cancel := &bridge.Signed{}, &protocol.ApprovalCancel{}
+	if err := errors.Join(proto.Unmarshal(storedSigned, signed), proto.Unmarshal(signed.GetBody(), cancel)); err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	i := slices.IndexFunc(self.extra, func(waiting *sidecar.RecordPendingApproval) bool {
+		return waiting.LogId == logId && bytes.Equal(waiting.Request.Request.GetApprovalId(), cancel.GetApprovalId())
+	})
+	if i < 0 {
+		return self.requests.FileCancel(ctx, logId, storedSigned)
+	}
+	self.extra = slices.Delete(self.extra, i, i+1)
+	self.cancelled = append(self.cancelled, signed)
+	return &sidecar.RecordEntryRef{LogId: logId, EntryId: sidecar.NewId()}, nil
+}
+
+// The cancels filed through the log so far.
+func (self *approvalDevicesLog) cancels() []*bridge.Signed {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.cancelled)
 }
 
 // The decisions filed through the log so far, parsed.

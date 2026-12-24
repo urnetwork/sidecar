@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Drive the foreground model chooser over the normal console connection.
-package main
+package cli
 
 import (
 	"context"

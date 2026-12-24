@@ -50,6 +50,8 @@ type harnessChildCompletion struct {
 	Marks   HarnessMark `json:"marks"`
 	Tainted bool        `json:"tainted"`
 	Text    string      `json:"text"`
+	// whether it leaves an outward act whose outcome isn't known, which the parent's session goes on asking about
+	Open bool `json:"open,omitempty"`
 }
 
 // The exact card, run and assigned name must all be present.

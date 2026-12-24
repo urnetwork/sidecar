@@ -104,15 +104,10 @@ func threadDropChildren(obj threadDropObject) ([]EvsGitOid, error) {
 
 // Iterative walk with a shared set across all refs. A short or changed object prevents removal.
 func (self *threadDropSnapshot) walkObjects(visit func(oid EvsGitOid) (threadDropObject, error)) error {
-	pending := slices.Collect(maps.Values(self.Refs))
 	seen := map[EvsGitOid]bool{}
-	for len(pending) > 0 {
-		last := len(pending) - 1
-		oid := pending[last]
-		pending = pending[:last]
-		if seen[oid] {
-			continue
-		}
+	pending := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return seen[oid] }, slices.Collect(maps.Values(self.Refs))...)
+	for 0 < pending.count() {
+		oid := pending.takeLast()
 		seen[oid] = true
 		obj, err := visit(oid)
 		if err != nil {
@@ -125,7 +120,7 @@ func (self *threadDropSnapshot) walkObjects(visit func(oid EvsGitOid) (threadDro
 		if err != nil {
 			return err
 		}
-		pending = append(pending, next...)
+		pending.push(next...)
 	}
 	if len(seen) != len(self.Objects) {
 		return ErrThreadInvalid

@@ -3,7 +3,7 @@
 // build constraint so the pins and each architecture's lookup are tested on every GOOS a CI leg runs, none of which is
 // Windows; the signature, the file held against writers and the load itself stay in tun_windows.go.
 
-package main
+package cli
 
 import (
 	"crypto/sha256"

@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/urnetwork/sidecar"
 )
 
@@ -48,11 +46,10 @@ func TestComputeModelReleaseManifestHarnessStrength(t *testing.T) {
 		return bytes.Replace(data, anchor, replacement, 1)
 	}
 	sumsFor := func(data []byte) []byte {
-		return []byte(testComputeModelSha256(data) + "  " + manifestName + "\n")
+		return []byte(testComputeModelReleaseArchiveLine() + testComputeModelSha256(data) + "  " + manifestName + "\n")
 	}
 
-	release := testComputeModelReleaseKey(t, "harness strength")
-	keys := []ssh.PublicKey{release.PublicKey()}
+	release := newTestComputeModelReleaseSigner(t)
 	mirrorSettings := DefaultComputeModelMirrorSettings()
 	device := &sidecar.InferDeviceCapabilities{
 		Platform:        "ios/arm64",
@@ -89,9 +86,8 @@ func TestComputeModelReleaseManifestHarnessStrength(t *testing.T) {
 			continue
 		}
 
-		sums := sumsFor(expected)
-		signature := testComputeModelReleaseSign(t, release, "ur-release", sums)
-		verified, err := VerifyComputeModelReleaseSums(sums, signature, keys, mirrorSettings)
+		files := release.signed(t, sumsFor(expected))
+		verified, err := VerifyComputeModelReleaseSums(files, release.keys, mirrorSettings)
 		if err != nil {
 			t.Errorf("%s: verify release sums: %v", tc.name, err)
 			continue
@@ -141,8 +137,9 @@ func TestComputeModelReleaseManifestHarnessStrength(t *testing.T) {
 			t.Errorf("%s: the verified sums listed a manifest with a changed strength", tc.name)
 			continue
 		}
-		_, err = VerifyComputeModelReleaseSums(sumsFor(edited), signature, keys, mirrorSettings)
-		if !errors.Is(err, ErrComputeModelReleaseRefused) || !errors.Is(err, sidecar.ErrComputeReleaseSignatureRefused) {
+		files.Sums = sumsFor(edited)
+		_, err = VerifyComputeModelReleaseSums(files, release.keys, mirrorSettings)
+		if !errors.Is(err, ErrComputeModelReleaseRefused) || !errors.Is(err, errComputeModelReleaseSignature) {
 			t.Errorf("%s: the rewritten sums should fail signature verification: %v", tc.name, err)
 			continue
 		}

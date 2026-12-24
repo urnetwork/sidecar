@@ -5010,8 +5010,9 @@ type EvsSealedMetadata struct {
 	RefName      []byte             `protobuf:"bytes,6,opt,name=ref_name,json=refName,proto3" json:"ref_name,omitempty"`                // a creating push: the ref name's bytes, the signed copy of payload section 15
 	Base         *EvsOverlay        `protobuf:"bytes,7,opt,name=base,proto3" json:"base,omitempty"`                                     // a creating push of an overlay: the signed copy of payload section 16
 	ErasureNote  []byte             `protobuf:"bytes,8,opt,name=erasure_note,json=erasureNote,proto3" json:"erasure_note,omitempty"`    // an ERASE's or a CLOSURE's note (11.12; QD-682): erasure id 16 B, and for an
-	// ERASE complete u8 (1 when this push ends the erasure) and the caller's note
-	// bytes; a CLOSURE's is its erasure id alone
+	// ERASE flags u8 (1 when this push ends the erasure, 2 where a stretch of
+	// erased versions follows), the stretch and the caller's note bytes; a
+	// CLOSURE's is its erasure id alone
 	WrittenOver   [][]byte `protobuf:"bytes,9,rep,name=written_over,json=writtenOver,proto3" json:"written_over,omitempty"` // a repair form's (DESIGN-DETAILS 16.2.7; QD-833): the push ids of the ignored
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

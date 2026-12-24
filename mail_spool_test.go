@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // MAIL-M7-14's spool: a 50 MiB message in 64 KiB segments within one chunk of memory, its hash as received, reads
 // at any offset and a replay from the start equal to what was written; chunks that open only under their own

@@ -39,6 +39,10 @@ func (self *Daemon) addEnclaveKeeperLocked(network Id, device *Sidecar) error {
 	if settings.Client == nil || settings.Client.Provision == nil && !settings.Client.Rooms {
 		return nil
 	}
+	if _, ok := device.leg.(*sidecarConnectLeg); !ok {
+		// it runs no generation, so no pass could ever be due
+		return nil
+	}
 	if self.closed || self.ctx == nil || self.ctx.Err() != nil || settings.UnreachableAfter <= 0 || device.clock == nil {
 		return ErrDaemonRegistration
 	}

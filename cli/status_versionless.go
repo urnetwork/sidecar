@@ -6,7 +6,7 @@
 // network: urDaemonVersionless is that seam, as urDaemonCoverage is coverage's. No host builds one yet (CORE's), so until
 // it does the daemon answers that it keeps no evs client and `ur status` says so in one line.
 
-package main
+package cli
 
 import (
 	"context"

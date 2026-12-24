@@ -660,8 +660,8 @@ CanonicalAction.kind        1 publish, 2 listen, 3 forward, 4 expose, 5 egress_c
                             (SidecarActionKind in §5.4's order, QD-1923. New kinds append.)
 ApprovalRequest.risk        1 normal, 2 high (SidecarRisk; numeric order is the max §5.4 takes)
 ApprovalDecision.decision   1 approve, 2 deny (ApprovalVerdict)
-ApprovalDecision.channel    1 device, 2 presence, 3 harness, 4 auto, 5 standing (ApprovalChannel, which AclRequestRule.evidence
-                            takes too; §16.6)
+ApprovalDecision.channel    1 device, 2 presence, 3 harness, 4 auto, 5 standing, 6 unlock (ApprovalChannel, which
+                            AclRequestRule.evidence takes too; §16.6)
 ReachReceipt.kind           1 listen, 2 publish, 3 forward, 4 route, 5 send, 6 receive, 7 ssh (§16.8's four
                             endpoints, and DESIGN-COMPUTE.md 12.7's SSH sessions, one receipt a session; section 21)
 RetentionPolicy.class       section 8
@@ -669,7 +669,7 @@ zero                        as §6.11's edge codes: no writer sets 0 where this 
                             as unknown
 ```
 
-`CanonicalAction.kind`, `ApprovalRequest.risk` and `ApprovalDecision.decision` and `channel` stay uint32 on the wire, as §16.8 writes them, and `record.proto` declares the four enums whose values they carry, `SidecarActionKind`, `SidecarRisk`, `ApprovalVerdict` and `ApprovalChannel`, each 0 UNSPECIFIED, which no one writes (QD-429). `publish` and `listen` cover tls/ and smtp/ alike, `alias_create` covers burners too (§15.8), and kind 18 is §14.4's TL4 allowance (owner decision 436). Kinds 19 to 29, 31 and 32, and channel 4 `auto` are DESIGN-COMPUTE.md's (section 21), 27, `support_send`, being the support skill's outward kind (owner decision 783), the kinds at `CanonicalAction` version 5 alone and `auto` at `ApprovalDecision` version 3 alone (§16.8's Compute's record primitives). §16.8's `values` row gives the rest: how `audience` and `app_mode` hold acl.proto's values, what an approver, spender or gate refuses, and which kinds `NewCanonicalAction` refuses until their owners name their fields.
+`CanonicalAction.kind`, `ApprovalRequest.risk` and `ApprovalDecision.decision` and `channel` stay uint32 on the wire, as §16.8 writes them, and `record.proto` declares the four enums whose values they carry, `SidecarActionKind`, `SidecarRisk`, `ApprovalVerdict` and `ApprovalChannel`, each 0 UNSPECIFIED, which no one writes (QD-429). `publish` and `listen` cover tls/ and smtp/ alike, `alias_create` covers burners too (§15.8), and kind 18 is §14.4's TL4 allowance (owner decision 436). Kinds 19 to 29, 31 and 32, and channel 4 `auto` are DESIGN-COMPUTE.md's (section 21), 27, `support_send`, being the support skill's outward kind (owner decision 783), the kinds at `CanonicalAction` version 5 alone and `auto` at `ApprovalDecision` version 3 alone (§16.8's Compute's record primitives). Channel 6 `unlock`, the requesting computer's own unlock, is §16.6's (owner decision 1151), at `ApprovalDecision` version 5 alone. §16.8's `values` row gives the rest: how `audience` and `app_mode` hold acl.proto's values, what an approver, spender or gate refuses, and which kinds `NewCanonicalAction` refuses until their owners name their fields.
 
 ### 6.3 The registry
 
@@ -762,7 +762,7 @@ problem   0, no subtype. Group by normalized title and program (empty outside a 
           A changed replay or a sixth distinct call in the run is refused.
 ```
 
-`ThreadClose.evidence` is 1 the person's answer, 2 the agent's withdrawal, 3 the person's next message, 4 reachable from the default branch, 5 a merged pull request, 6 each commit's patch id, 7 the whole diff's patch id, 8 pushed, 9 a settled leftover, 10 dropped, 11 finished or 12 cleared (committed changes, cleared stash, cleaned or removed worktree, repository readable again). Keep the evidence in Recently closed. A deleted branch whose work is missing or a pull request closed unmerged stays counted.
+`ThreadClose.evidence` is 1 the person's answer, 2 the agent's withdrawal, 3 the person's next message, 4 reachable from the default branch, 5 a merged pull request, 6 each commit's patch id, 7 the whole diff's patch id, 8 pushed, 9 a settled leftover, 10 dropped, 11 finished, 12 cleared (committed changes, cleared stash, cleaned or removed worktree, repository readable again), and, of a waiting action that the person dropped on another device than the one that asked for it, that device's own word: 13 its request is taken back or 14 the action had already started. Keep the evidence in Recently closed. A deleted branch whose work is missing or a pull request closed unmerged stays counted.
 
 **Program versions (CA-115, QD-1516).** The registry includes `program` (58), `program_schedule` (59) and `program_share` (60) under the exception in section 6.1. Each is class 2, action, owner-bound, sealed and V only in both modes. A member’s device writes them. Personal acts use the approver source. Observe the prompt at start and record the person’s acts, reading launches from the run as QD-1647 requires. Each version names the entry it replaces, empty on the first. Use section 5.5’s newest row.
 
@@ -1039,6 +1039,7 @@ message ThreadWhere {
   bool at_risk = 9;                         // a worktree under a temporary folder
   int64 refs_read_ms = 10;                  // the remote-tracking refs' age where the host was not read; 0 where it was
   bytes fingerprint = 11;                   // SHA-256 of uncommitted state, or the problem digest above
+  repeated bytes approval_ids = 12;         // a parked call's requests, the newest last: its Drop takes them back
 }
 
 message ThreadClose {
@@ -1774,7 +1775,7 @@ T           per-run totals (tokens by model and reported amounts) go to T by def
             keeps in the vault, so P5:845's per-client cost and MK2:688's cost in the ledger hold (section 6.3); a Team
             turns that off with ServiceSettings.record_cost (§7.9's field 8), signed by an Owner or Admin, and every
             member's ur status names the setting; every Team's admins then hold a per-person cost series from the
-            first run; counsel reviews alongside (Q-RECORD-6; owner decisions 302, 1196)
+            first run; counsel reviews alongside (Q-RECORD-6; owner decision 302; owner decision 1196)
 ```
 
 ```text

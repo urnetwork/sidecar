@@ -1,5 +1,5 @@
 // Local, synthetic catalogue and approvals for the attended import console.
-package main
+package cli
 
 import (
 	"bytes"

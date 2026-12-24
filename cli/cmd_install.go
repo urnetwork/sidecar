@@ -56,7 +56,7 @@
 // replaced for ur uninstall <harness> --gateway to restore (cmd_uninstall.go). --network names the network the
 // grant and the models key are read on.
 
-package main
+package cli
 
 import (
 	"context"
@@ -99,7 +99,7 @@ func newUrInstallCommand(prepare urGatewayInstaller) *urCommand {
 
 // ur's own absolute path, which every command the install writes names. A test replaces it.
 var urHarnessExecutable = func() (string, error) {
-	executable, err := os.Executable()
+	executable, err := urRunningExecutable()
 	if err != nil {
 		return "", err
 	}

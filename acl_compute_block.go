@@ -6,7 +6,8 @@
 //
 //	assurance_floor          none, AP, A1 or A2: the lowest label remote inference may use; none, every label, by
 //	                         default (CO-18, Q-CACL-3's (a))
-//	providers                `*` alone, or remote inference providers or attached harness selectors
+//	providers                `*`, or remote inference providers or attached harness selectors; beside either,
+//	                         no-provider-keys, which leaves out the keys members connect themselves (§56.9)
 //	egress                   any, exits, auto or device: which model egress a Team allows (§30.8)
 //	enclave_assurance_floor  AP, A1 or A2: AP by default (Q-PROV-2), which a network may only raise
 //	budgets                  [{subjects, per, day_usd, month_usd}]: per subject, agent, member or network, an amount per
@@ -127,6 +128,10 @@ const (
 
 // Every provider, every service: `*`.
 const aclComputeEvery = "*"
+
+// Beside `*` or names in the list of providers: no provider key of a member's own (DESIGN-THIRD-PASS §56.9). It holds
+// hyphens, which no provider's slug does, so it can't be taken for one.
+const AclComputeNoProviderKeys = "no-provider-keys"
 
 // What a budget is per (§16.4), AclComputeBudgetRow.per's values.
 type AclComputeBudgetPer uint32
@@ -364,7 +369,7 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 			}
 		case "providers":
 			return func() (err error) {
-				block.Providers, err = self.readComputeNames(settings.ProviderMaxCount, settings.ProviderMaxByteCount, true, aclComputeProviderSelector)
+				block.Providers, err = self.readComputeProviders(settings)
 				return err
 			}
 		case "egress":
@@ -524,18 +529,47 @@ func (self *aclPolicyReader) readComputeNamesAllowEmpty(maxCount int, maxByteCou
 	if err != nil {
 		return nil, err
 	}
+	return names, self.checkComputeNames(names, maxCount)
+}
+
+// What such a list's names have to be together.
+func (self *aclPolicyReader) checkComputeNames(names []string, maxCount int) error {
 	switch {
 	case maxCount < len(names):
-		return nil, self.refuse(aclPolicyRefusal("more names than the list holds"))
+		return self.refuse(aclPolicyRefusal("more names than the list holds"))
 	case slices.Contains(names, aclComputeEvery) && len(names) != 1:
-		return nil, self.refuse(aclPolicyRefusal("* beside names"))
+		return self.refuse(aclPolicyRefusal("* beside names"))
 	}
 	sorted := slices.Clone(names)
 	slices.Sort(sorted)
 	if len(slices.Compact(sorted)) != len(names) {
-		return nil, self.refuse(aclPolicyRefusal("a name given twice"))
+		return self.refuse(aclPolicyRefusal("a name given twice"))
 	}
-	return names, nil
+	return nil
+}
+
+// The providers: such a list, `*` or names, with AclComputeNoProviderKeys once beside them. That word names nobody, so it
+// is no part of their count, and refused alone.
+func (self *aclPolicyReader) readComputeProviders(settings *AclComputeBlockSettings) ([]string, error) {
+	names, err := aclPolicyReadList(self, func(text string) (string, error) {
+		switch {
+		case text == aclComputeEvery, text == AclComputeNoProviderKeys:
+			return text, nil
+		case settings.ProviderMaxByteCount < len(text) || !aclComputeProviderSelector(text):
+			return "", aclPolicyRefusal("not a name this list takes")
+		}
+		return text, nil
+	}, false)
+	if err != nil {
+		return nil, err
+	}
+	named := names
+	if index := slices.Index(names, AclComputeNoProviderKeys); 0 <= index {
+		if named = slices.Delete(slices.Clone(names), index, index+1); len(named) == 0 {
+			return nil, self.refuse(aclPolicyRefusal("a list that names no provider"))
+		}
+	}
+	return names, self.checkComputeNames(named, settings.ProviderMaxCount)
 }
 
 // One budget.

@@ -1,6 +1,6 @@
 // The local terminal flow for a reviewed program editor. Only the terminal shows private input,
 // the model, its disclosure and a proposed diff. A choice to read history cannot add it to the file.
-package main
+package cli
 
 import (
 	"context"

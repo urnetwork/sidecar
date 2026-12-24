@@ -27,7 +27,7 @@
 // still arriving, and the far side's end ends the relay. Nothing here logs an address or a name (I-13). The daemon's
 // socket and share methods register from here (C-21), and the daemon's shares resume with them.
 
-package main
+package cli
 
 import (
 	"context"

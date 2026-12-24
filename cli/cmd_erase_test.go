@@ -1,7 +1,8 @@
-package main
+package cli
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -13,10 +14,13 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A daemon's target whose one network is in reason, recording each erase.
+// A daemon's target with one network, recording each erase.
 type testUrEraseTarget struct {
 	*testUrDaemonTarget
-	reason sidecar.SidecarStateReason
+	// why the network is not erased: what hearing the server gave
+	heard error
+	// the sign-in each call gave for that question
+	byJwts []string
 	// the network and the deleted network of each erase
 	erased [][2]sidecar.Id
 	// the network of each erase of what a login that was cut off left
@@ -26,16 +30,16 @@ type testUrEraseTarget struct {
 	workErr error
 }
 
-func (self *testUrEraseTarget) reasonOf(networkId sidecar.Id) sidecar.SidecarStateReason {
-	return self.reason
-}
-
-func (self *testUrEraseTarget) erase(ctx context.Context, networkId sidecar.Id, deletedNetworkId sidecar.Id, peerPid int) error {
+func (self *testUrEraseTarget) erase(ctx context.Context, networkId sidecar.Id, deletedNetworkId sidecar.Id, byJwt string, peerPid int) error {
+	if self.byJwts = append(self.byJwts, byJwt); self.heard != nil {
+		return self.heard
+	}
 	self.erased = append(self.erased, [2]sidecar.Id{networkId, deletedNetworkId})
 	return nil
 }
 
-func (self *testUrEraseTarget) eraseUnenrolled(ctx context.Context, deletedNetworkId sidecar.Id, peerPid int) error {
+func (self *testUrEraseTarget) eraseUnenrolled(ctx context.Context, deletedNetworkId sidecar.Id, byJwt string, peerPid int) error {
+	self.byJwts = append(self.byJwts, byJwt)
 	self.leftovers = append(self.leftovers, deletedNetworkId)
 	return nil
 }
@@ -46,7 +50,7 @@ func (self *testUrEraseTarget) unsavedWork(ctx context.Context, networkId sideca
 
 // What isn't saved goes too, and the person reads it before they answer. A count that couldn't be made is never silence.
 func TestEraseSaysWhatIsntSavedFirst(t *testing.T) {
-	target := &testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, reason: sidecar.SidecarReasonNetworkDeleted}
+	target := &testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}}
 	daemon := startTestControlDaemon(t, target, nil)
 	if err := daemon.daemon.AddSidecar(sidecar.NewId(), &sidecar.Sidecar{}); err != nil {
 		t.Fatal(err)
@@ -85,8 +89,9 @@ func TestEraseSaysWhatIsntSavedFirst(t *testing.T) {
 	}
 }
 
-// ur erase asks on the terminal first, and erases only what this computer heard was deleted. An app that deleted the
-// account names the network the server's answer named, which goes on to the core's own check.
+// ur erase asks on the terminal first, and nothing is erased where the server didn't say that the account is gone. An app
+// that deleted the account names the network the server's answer named and gives its sign-in, and both go on to the core's
+// own check.
 func TestEraseNeedsAPersonAndADeletedAccount(t *testing.T) {
 	target := &testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, work: &sidecar.SidecarUnsavedWork{}}
 	daemon := startTestControlDaemon(t, target, nil)
@@ -94,46 +99,62 @@ func TestEraseNeedsAPersonAndADeletedAccount(t *testing.T) {
 	if err := daemon.daemon.AddSidecar(networkId, &sidecar.Sidecar{}); err != nil {
 		t.Fatal(err)
 	}
-	cli, _, _ := newTestUrCli(daemon.socketPath)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	erase := func(answer string) int {
 		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{answer}}, nil }
 		return cli.main(t.Context(), []string{"ur", "erase"})
 	}
-	target.reason = sidecar.SidecarReasonNetworkDeleted
-	if code := erase("n"); code != urExitOk || len(target.erased) != 0 {
+	if code := erase("n"); code != urExitOk || len(target.erased) != 0 || len(target.byJwts) != 0 {
 		t.Fatalf("a no erased: exit %d, %v", code, target.erased)
 	}
-	for _, reason := range []sidecar.SidecarStateReason{"", sidecar.SidecarReasonParentLost, sidecar.SidecarReasonSessionEnded} {
-		target.reason = reason
+	for _, heard := range []error{sidecar.ErrSidecarAccountStands, sidecar.ErrSidecarDeletionUnheard, sidecar.ErrSidecarDeletionNoSignIn} {
+		target.heard = heard
 		if code := erase("yes"); code != urExitFailed || len(target.erased) != 0 {
-			t.Fatalf("a network in %q was erased: exit %d, %v", reason, code, target.erased)
+			t.Fatalf("erased after %q: exit %d, %v", heard, code, target.erased)
+		}
+		if said := stderr.String(); !strings.Contains(said, heard.Error()) {
+			t.Errorf("the person reads %q, without %q", said, heard)
 		}
 	}
-	target.reason = sidecar.SidecarReasonNetworkDeleted
+	target.heard, target.byJwts = nil, nil
 	if code := erase("yes"); code != urExitOk || len(target.erased) != 1 || target.erased[0] != [2]sidecar.Id{networkId, networkId} {
 		t.Fatalf("a yes: exit %d, %v", code, target.erased)
 	}
 
-	// as the app that deleted the account calls it, before this computer's own token is refused
-	target.reason = ""
+	// as the app that deleted the account calls it
 	deletedId := sidecar.NewId()
-	if err := cli.callDaemon(t.Context(), urMethodErase, &urEraseParams{DeletedNetworkId: &deletedId}, false, nil); err == nil || len(target.erased) != 1 {
+	const byJwt = "synthetic-sign-in-canary"
+	if err := cli.callDaemon(t.Context(), urMethodErase, &urEraseParams{DeletedNetworkId: &deletedId, ByJwt: byJwt}, false, nil); err == nil || len(target.erased) != 1 {
 		t.Fatalf("an unconfirmed call erased: %v, %v", err, target.erased)
 	}
-	if err := cli.callDaemon(t.Context(), urMethodErase, &urEraseParams{DeletedNetworkId: &deletedId}, true, nil); err != nil {
+	for heard, reason := range map[error]string{
+		sidecar.ErrSidecarAccountStands: "account_stands", sidecar.ErrSidecarDeletionUnheard: "deletion_unheard", sidecar.ErrSidecarDeletionNoSignIn: "deletion_no_sign_in",
+	} {
+		// an app tells them apart by their fixed ids
+		target.heard = heard
+		err := cli.callDaemon(t.Context(), urMethodErase, &urEraseParams{DeletedNetworkId: &deletedId, ByJwt: byJwt}, true, nil)
+		if refusal := (*sidecar.DaemonRpcError)(nil); !errors.As(err, &refusal) || refusal.Data == nil || refusal.Data.Reason != reason || !errors.Is(err, heard) {
+			t.Errorf("the app reads %v, want %s", err, reason)
+		}
+	}
+	target.heard, target.byJwts = nil, target.byJwts[:1]
+	if err := cli.callDaemon(t.Context(), urMethodErase, &urEraseParams{DeletedNetworkId: &deletedId, ByJwt: byJwt}, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(target.erased) != 2 || target.erased[1] != [2]sidecar.Id{networkId, deletedId} {
 		t.Fatalf("the app's call: %v", target.erased)
 	}
 	for _, confirmed := range []bool{false, true} {
-		err := cli.callDaemon(t.Context(), urMethodEraseUnenrolled, &urEraseUnenrolledParams{DeletedNetworkId: deletedId}, confirmed, nil)
+		err := cli.callDaemon(t.Context(), urMethodEraseUnenrolled, &urEraseUnenrolledParams{DeletedNetworkId: deletedId, ByJwt: byJwt}, confirmed, nil)
 		if (err == nil) != confirmed || (len(target.leftovers) != 0) != confirmed {
 			t.Fatalf("a cut-off login's leftovers, confirmed %t: %v, %v", confirmed, err, target.leftovers)
 		}
 	}
 	if len(target.erased) != 2 || target.leftovers[0] != deletedId {
 		t.Fatalf("the leftovers' call: %v, %v", target.erased, target.leftovers)
+	}
+	if !slices.Equal(target.byJwts, []string{"", byJwt, byJwt}) {
+		t.Fatalf("the sign-ins that went on to the check: %q", target.byJwts)
 	}
 }
 
@@ -148,7 +169,7 @@ func TestEraseEndsTheDaemonsNetwork(t *testing.T) {
 	}
 	networkId := world.net.DefaultNetworkId()
 	running := network.hosted()[0].Sidecar
-	if err := network.erase(world.ctx, networkId, sidecar.NewId(), os.Getpid()); !errors.Is(err, sidecar.ErrSidecarEraseOtherNetwork) {
+	if err := network.erase(world.ctx, networkId, sidecar.NewId(), "", os.Getpid()); !errors.Is(err, sidecar.ErrSidecarEraseOtherNetwork) {
 		t.Fatalf("an erase for another network: %v", err)
 	}
 	other := sidecar.SidecarNetworkRecord{NetworkId: sidecar.NewId(), ClientId: sidecar.NewId(), SidecarId: sidecar.NewId(), ConnectInstanceId: sidecar.NewId()}
@@ -165,7 +186,7 @@ func TestEraseEndsTheDaemonsNetwork(t *testing.T) {
 	unmarked()
 	call := func(method string, networkId sidecar.Id, params any) error {
 		t.Helper()
-		methods := urEraseMethods(network)
+		methods := append(urEraseMethods(network), urStorageKeptMethods(network)...)
 		index := slices.IndexFunc(methods, func(candidate *sidecar.DaemonMethod) bool { return candidate.Name == method })
 		encoded, err := json.Marshal(params)
 		if index < 0 || err != nil {
@@ -202,17 +223,34 @@ func TestEraseEndsTheDaemonsNetwork(t *testing.T) {
 	if err := call(urMethodEraseUnenrolled, sidecar.Id{}, &urEraseUnenrolledParams{DeletedNetworkId: sidecar.NewId()}); !errors.Is(err, sidecar.ErrSidecarActMode) {
 		t.Fatalf("a call from under an agent: %v", err)
 	}
+	keptDelete := func() error {
+		return call(urMethodStorageKeptDelete, sidecar.Id{}, &urStorageKeptDeleteParams{NetworkId: sidecar.NewId()})
+	}
+	if err := keptDelete(); !errors.Is(err, sidecar.ErrSidecarActMode) {
+		t.Fatalf("an agent deletes kept storage: %v", err)
+	}
 	if err := runs.SetProcess(world.ctx, run.RunId, sidecar.ProcessIdentity{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := call(urMethodEraseUnenrolled, sidecar.Id{}, &urEraseUnenrolledParams{DeletedNetworkId: sidecar.NewId()}); err != nil {
 		t.Fatalf("a network with nothing here: %v", err)
 	}
+	if err := keptDelete(); !errors.Is(err, sidecar.ErrSidecarNoKeptStorage) {
+		t.Fatalf("a person deletes storage that isn't kept here: %v", err)
+	}
 	unmarked()
 	if err := running.EraseDeletedNetwork(world.ctx, networkId, sidecar.SidecarActMcp, false); !errors.Is(err, sidecar.ErrSidecarActMode) {
 		t.Fatalf("an agent's erase: %v", err)
 	}
-	if err := network.erase(world.ctx, networkId, networkId, os.Getpid()); err != nil {
+	// the app's word, and a sign-in that the server never made, erase nothing of an account that stands
+	for _, byJwt := range []string{"", testUrNetworkJwt(networkId)} {
+		if err := call(urMethodErase, networkId, &urEraseParams{DeletedNetworkId: &networkId, ByJwt: byJwt}); !errors.Is(err, sidecar.ErrSidecarAccountStands) {
+			t.Fatalf("an account that stands: %v", err)
+		}
+		unmarked()
+	}
+	world.api.DeleteNetwork(networkId)
+	if err := call(urMethodErase, networkId, &urEraseParams{DeletedNetworkId: &networkId}); err != nil {
 		t.Fatal(err)
 	}
 	if records := network.instance.Networks(); len(network.hosted()) != 0 || len(records) != 1 || records[0].NetworkId != other.NetworkId {
@@ -221,4 +259,10 @@ func TestEraseEndsTheDaemonsNetwork(t *testing.T) {
 	if further, err := network.furtherSidecar(); err != nil || further == nil || further.NetworkId() != nil {
 		t.Fatalf("no unenrolled Sidecar waits for the next login: %v", err)
 	}
+}
+
+// A sign-in to networkId that no server signed.
+func testUrNetworkJwt(networkId sidecar.Id) string {
+	encode := base64.RawURLEncoding.EncodeToString
+	return encode([]byte(`{"alg":"ES256","typ":"JWT"}`)) + "." + encode([]byte(`{"network_id":"`+networkId.String()+`"}`)) + "." + encode([]byte("synthetic"))
 }

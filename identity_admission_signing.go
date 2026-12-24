@@ -8,6 +8,8 @@
 //	                It is an admission item on every device whose member may still count, read from the state at each
 //	                read, so one filed before this device enrolled is there too
 //	one cosign      a device its member's recovery key proposed while self_admit is off
+//	an invite       an invited person's first device: the inviting device alone, which holds the invite's join secret, and
+//	                with it the person (identity_member_invite.go)
 //
 // On every leg: root Id, no connect type.
 
@@ -22,9 +24,24 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// What this device may sign on the item's admission: what its signature is worth, and nothing where the admission would
+// leave the member a device no one can consent (identity_first_device.go).
+func (self *Sidecar) admissionSigning(authority SidecarAuthority, item *sidecarApprovalRecord) SidecarAdmissionSigning {
+	signing := SidecarAdmissionSigning{}
+	if item.Join != nil {
+		signing = self.memberJoinSigning(authority, item)
+	} else {
+		signing = self.admissionWorth(authority, item)
+	}
+	if signing.Counts && self.firstDeviceRefusal(authority, item) != nil {
+		signing.Counts = false
+	}
+	return signing
+}
+
 // What this device's signature is worth on the item's admission, as the verified state counts it. A browser's
 // admission, and any under an authority that does not say, is the member's own consented device's alone (§8.5).
-func (self *Sidecar) admissionSigning(authority SidecarAuthority, item *sidecarApprovalRecord) SidecarAdmissionSigning {
+func (self *Sidecar) admissionWorth(authority SidecarAuthority, item *sidecarApprovalRecord) SidecarAdmissionSigning {
 	identity := self.currentIdentity()
 	if identity == nil || item.SidecarId == nil || item.MemberId == nil {
 		return SidecarAdmissionSigning{}

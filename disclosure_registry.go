@@ -15,6 +15,10 @@
 //	         which ATTEST's ComputePolicyStore satisfies: no event, tool result, model, remote Harness or server answer
 //	         can put text here. With no verified policy every read answers ErrComputeDisclosurePolicyUnavailable and
 //	         nothing renders
+//	keys     key:<provider>, a person's own provider key's (DESIGN-THIRD-PASS §56.9), is the one family this build ships
+//	         texts for (provider_key_disclosure.go), since a key needs no policy. A verified policy's entry stands in
+//	         their place only where it is newer. They are answered by id alone and never listed: a key's own page shows its
+//	         text
 //	taken    an entry whose id is §2.8's, whose English text comes first with a one-line summary and no empty item, and
 //	         which holds none of the design's form placeholders (<provider>, <inside>, <cloud>, <account>, <label>,
 //	         <service>, <revocation>, <retention>, <binary>, <harness>, <vendor>, <readers>, <training>), so an unfilled form never
@@ -70,6 +74,8 @@ const (
 	ComputeDisclosureFamilyHarness ComputeDisclosureFamily = "harness"
 	// A person's own plan, plan:<id> (§30.13, §46.14).
 	ComputeDisclosureFamilyPlan ComputeDisclosureFamily = "plan"
+	// A person's own provider key, key:<provider>, key:custom for every address (DESIGN-THIRD-PASS §56.9).
+	ComputeDisclosureFamilyKey ComputeDisclosureFamily = "key"
 )
 
 // The slugs §2.8 names for each family with a fixed set of ids.
@@ -80,6 +86,8 @@ var computeDisclosureFixedSlugs = map[ComputeDisclosureFamily][]string{
 	ComputeDisclosureFamilySupport:   {"urnetwork"},
 	ComputeDisclosureFamilyHarness:   {"claude", "codex", "grok", "agy", "gemini", "copilot"},
 	ComputeDisclosureFamilyPlan:      {PlanIdChatGpt, PlanIdGrok, PlanIdGoogle},
+	ComputeDisclosureFamilyKey: {ProviderKeyAnthropic, ProviderKeyOpenAi, ProviderKeyGemini, ProviderKeyXai,
+		ProviderKeyOpenRouter, ProviderKeyCustom},
 }
 
 // The families that take any slug.
@@ -294,7 +302,7 @@ func computeDisclosureAsks(id ComputeDisclosureId, policy *ComputePolicy) (bool,
 			return true, provider.Label
 		}
 		return true, ""
-	case ComputeDisclosureFamilyHarness, ComputeDisclosureFamilyPlan:
+	case ComputeDisclosureFamilyHarness, ComputeDisclosureFamilyPlan, ComputeDisclosureFamilyKey:
 		return true, ComputeLabelNone
 	}
 	return true, ""
@@ -323,17 +331,49 @@ func computeDisclosureTextFault(text *ComputePolicyDisclosureText) string {
 	return ""
 }
 
+// entry's id and the texts a surface may show, English first, or why the registry does not take it.
+func computeDisclosureEntryTake(entry *ComputePolicyDisclosure, settings *ComputeDisclosureSettings) (ComputeDisclosureId, []*ComputePolicyDisclosureText, string) {
+	refused := func(fault string) (ComputeDisclosureId, []*ComputePolicyDisclosureText, string) {
+		return ComputeDisclosureId{}, nil, fault
+	}
+	id, err := ParseComputeDisclosureId(entry.Id, settings)
+	if err != nil {
+		return refused(err.Error())
+	}
+	if entry.Version == 0 {
+		return refused("version 0")
+	}
+	if len(entry.Locales) == 0 || entry.Locales[0] == nil || entry.Locales[0].Locale != computePolicyEnglish {
+		return refused("no English text first")
+	}
+	if fault := computeDisclosureTextFault(entry.Locales[0]); fault != "" {
+		return refused("its English text has " + fault)
+	}
+	texts := []*ComputePolicyDisclosureText{entry.Locales[0]}
+	for _, text := range entry.Locales[1:] {
+		if text == nil || computeDisclosureLocaleTag(text.Locale, settings) == "" || computeDisclosureTextFault(text) != "" {
+			// a translation the registry does not take: its locale shows English, whole
+			continue
+		}
+		texts = append(texts, text)
+	}
+	return id, texts, ""
+}
+
 // One policy's disclosures as the registry takes them.
 type computeDisclosureSnapshot struct {
+	// nil for the snapshot of a registry whose source holds none, which answers keys alone
 	policy      *ComputePolicy
 	disclosures []*ComputeDisclosure
+	// the key family's, each the newer of this build's and the policy's
+	keys []*ComputeDisclosure
 	// by id, why an entry the policy carries is refused
 	idFaults map[string]string
 }
 
 // The disclosure of id in the snapshot, or why there is none.
 func (self *computeDisclosureSnapshot) disclosure(id string) (*ComputeDisclosure, error) {
-	for _, disclosure := range self.disclosures {
+	for _, disclosure := range slices.Concat(self.disclosures, self.keys) {
 		if disclosure.Id.String() == id {
 			return disclosure, nil
 		}
@@ -363,6 +403,8 @@ type ComputeDisclosureRegistry struct {
 	stateLock sync.Mutex
 	// the snapshot of the policy the source last answered, rebuilt for another
 	snapshot *computeDisclosureSnapshot
+	// what answers a key's id with no policy: this build's texts alone
+	shipped *computeDisclosureSnapshot
 }
 
 // A registry over args.
@@ -378,7 +420,9 @@ func NewComputeDisclosureRegistry(args *ComputeDisclosureRegistryArgs) (*Compute
 	if log == nil {
 		log = NewNoopLogger()
 	}
-	return &ComputeDisclosureRegistry{source: args.Source, settings: settings, log: log}, nil
+	registry := &ComputeDisclosureRegistry{source: args.Source, settings: settings, log: log}
+	registry.shipped = registry.take(nil)
+	return registry, nil
 }
 
 // The registry's settings.
@@ -412,50 +456,57 @@ func (self *ComputeDisclosureRegistry) current() (*computeDisclosureSnapshot, er
 	return snapshot, nil
 }
 
-// policy's disclosures as the registry takes them, each refusal logged once, as the snapshot is built.
+// The snapshot that answers id: the newest verified policy's, and with none this build's own texts, for a key alone.
+func (self *ComputeDisclosureRegistry) currentFor(id string) (*computeDisclosureSnapshot, error) {
+	snapshot, err := self.current()
+	if errors.Is(err, ErrComputeDisclosurePolicyUnavailable) && providerKeyDisclosureId(id) {
+		return self.shipped, nil
+	}
+	return snapshot, err
+}
+
+// policy's disclosures as the registry takes them, each refusal logged once, as the snapshot is built. A nil policy has
+// none, and leaves this build's own.
 func (self *ComputeDisclosureRegistry) take(policy *ComputePolicy) *computeDisclosureSnapshot {
 	snapshot := &computeDisclosureSnapshot{policy: policy, idFaults: map[string]string{}}
-	for _, entry := range policy.Disclosures {
-		if entry == nil {
-			continue
-		}
-		fault := func() string {
-			id, err := ParseComputeDisclosureId(entry.Id, self.settings)
-			if err != nil {
-				return err.Error()
-			}
-			if entry.Version == 0 {
-				return "version 0"
-			}
-			if len(entry.Locales) == 0 || entry.Locales[0] == nil || entry.Locales[0].Locale != computePolicyEnglish {
-				return "no English text first"
-			}
-			if fault := computeDisclosureTextFault(entry.Locales[0]); fault != "" {
-				return "its English text has " + fault
-			}
-			texts := []*ComputePolicyDisclosureText{entry.Locales[0]}
-			for _, text := range entry.Locales[1:] {
-				if text == nil || computeDisclosureLocaleTag(text.Locale, self.settings) == "" || computeDisclosureTextFault(text) != "" {
-					// a translation the registry does not take: its locale shows English, whole
-					continue
-				}
-				texts = append(texts, text)
-			}
-			asks, label := computeDisclosureAsks(id, policy)
-			snapshot.disclosures = append(snapshot.disclosures, &ComputeDisclosure{
-				Id:            id,
-				Entry:         entry,
-				PolicyVersion: policy.Version,
-				Asks:          asks,
-				Label:         label,
-				texts:         texts,
-				settings:      self.settings,
-			})
-			return ""
-		}()
+	take := func(entry *ComputePolicyDisclosure, policyVersion uint64) (*ComputeDisclosure, string) {
+		id, texts, fault := computeDisclosureEntryTake(entry, self.settings)
 		if fault != "" {
-			snapshot.idFaults[entry.Id] = fault
-			self.log.Warningf("[disclosure]policy version %d: a disclosure is not shown: %s", policy.Version, fault)
+			return nil, fault
+		}
+		asks, label := computeDisclosureAsks(id, policy)
+		return &ComputeDisclosure{
+			Id:            id,
+			Entry:         entry,
+			PolicyVersion: policyVersion,
+			Asks:          asks,
+			Label:         label,
+			texts:         texts,
+			settings:      self.settings,
+		}, ""
+	}
+	if policy != nil {
+		for _, entry := range policy.Disclosures {
+			if entry == nil {
+				continue
+			}
+			disclosure, fault := take(entry, policy.Version)
+			switch {
+			case fault != "":
+				snapshot.idFaults[entry.Id] = fault
+				self.log.Warningf("[disclosure]policy version %d: a disclosure is not shown: %s", policy.Version, fault)
+			case disclosure.Id.Family != ComputeDisclosureFamilyKey:
+				snapshot.disclosures = append(snapshot.disclosures, disclosure)
+			}
+		}
+	}
+	for _, shipped := range providerKeyDisclosures {
+		entry, policyVersion := providerKeyDisclosureOf(policy, shipped.Id, self.settings), uint64(0)
+		if entry != shipped {
+			policyVersion = policy.Version
+		}
+		if disclosure, fault := take(entry, policyVersion); fault == "" {
+			snapshot.keys = append(snapshot.keys, disclosure)
 		}
 	}
 	return snapshot
@@ -477,7 +528,7 @@ func (self *ComputeDisclosureRegistry) Disclosure(id string) (*ComputeDisclosure
 	if _, err := ParseComputeDisclosureId(id, self.settings); err != nil {
 		return nil, err
 	}
-	snapshot, err := self.current()
+	snapshot, err := self.currentFor(id)
 	if err != nil {
 		return nil, err
 	}

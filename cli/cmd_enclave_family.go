@@ -4,7 +4,7 @@
 // person's create, ls, show, stop, start, rm, egress, keeper and the rest (ENC-M14-27). The command registers with its
 // first subcommand, so a build with none, every build but the enclave's until ENC-M14-27 lands, has no ur enclave.
 
-package main
+package cli
 
 import (
 	"context"

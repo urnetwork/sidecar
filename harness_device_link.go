@@ -18,6 +18,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -165,7 +166,7 @@ func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (HarnessD
 			shortId = deviceId.String()[:harnessLinkShortIdLength]
 		}
 	}
-	if target.Name == "" {
+	if mailSecretLine(target.Name) == "" {
 		shortId = deviceId.String()[:harnessLinkShortIdLength]
 	}
 	if found == nil {
@@ -313,8 +314,27 @@ func (self *harnessDeviceLinks) recordLink(session *HarnessRemoteSession) error 
 	return nil
 }
 
-// How the daemon asks for the computer's unlock before a link, nil for a computer with none. ur has no call for it until
-// the unlock that shows a login's password is in: until then every link is refused, and a listing says so beforehand.
+// How the daemon asks for the computer's unlock before a link, nil for a computer with none: every link is refused there,
+// and a listing says so beforehand.
 func (self *Daemon) deviceLinkAsk() harnessLinkAsk {
-	return nil
+	if self.PersonUnlock() == nil {
+		return nil
+	}
+	return self.askDeviceLink
+}
+
+// Asks at the daemon's one desk, which a login's password uses too: one prompt at a time, and one limit on them. A device
+// whose name has nothing to show is named by its short id.
+func (self *Daemon) askDeviceLink(ctx context.Context, device string, shortId string) string {
+	prompt := &PersonUnlockPrompt{Purpose: PersonUnlockDeviceLink, Device: device, DeviceShortId: shortId}
+	if mailSecretLine(device) == "" {
+		prompt.Device, prompt.DeviceShortId = shortId, ""
+	}
+	err := self.askPerson(ctx, prompt)
+	if err == nil {
+		return ""
+	}
+	refusal := &PersonUnlockRefusal{Reason: PersonUnlockFailed}
+	errors.As(err, &refusal)
+	return HarnessLinkUnlockPrefix + string(refusal.Reason)
 }

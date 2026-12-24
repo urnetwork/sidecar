@@ -34,6 +34,9 @@ func NewStorageMigrateVerifiedGkmKeys(args *StorageMigrateGkmCarryArgs) (Storage
 		args.Source.args.NetworkId != args.Destination.args.NetworkId || args.Source.args.SidecarId != args.Destination.args.SidecarId) {
 		return nil, ErrStorageMigrationIncomplete
 	}
+	if args.Destination.args.HeldKey != nil {
+		return nil, fmt.Errorf("%w: a merge's destination opens by this device's own keys", ErrStorageMigrationIncomplete)
+	}
 	if args.Source != nil {
 		from, fromNative := args.Source.args.Secrets.(*keychainSecrets)
 		to, toNative := args.Destination.args.Secrets.(*keychainSecrets)

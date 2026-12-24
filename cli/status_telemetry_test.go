@@ -1,4 +1,4 @@
-package main
+package cli
 
 // `ur status`'s telemetry line (QD-822): the listener's port and whether it serves, why not where it does not, and
 // nothing while model calls are off with no pair sealed; through a daemon, the line its listener answers.

@@ -2,7 +2,7 @@
 
 // The sidecar_testhooks half of this package's test seams: each forwards to the root's entry point.
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

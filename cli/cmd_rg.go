@@ -1,6 +1,6 @@
 // Pass through the argument vector exactly, including repeated options,
 // -- and operands that happen to start with punctuation.
-package main
+package cli
 
 import (
 	"context"

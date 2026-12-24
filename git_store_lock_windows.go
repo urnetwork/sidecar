@@ -22,3 +22,9 @@ func gitLockFile(file *os.File, exclusive bool) (bool, error) {
 	}
 	return err == nil, err
 }
+
+// Whether err says the disk, or this user's quota on it, has no room.
+func gitOsDiskFull(err error) bool {
+	return errors.Is(err, windows.ERROR_DISK_FULL) || errors.Is(err, windows.ERROR_HANDLE_DISK_FULL) ||
+		errors.Is(err, windows.ERROR_DISK_QUOTA_EXCEEDED)
+}

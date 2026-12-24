@@ -2,7 +2,7 @@
 // lists, beside its entries, the nodes left without their item, the calls whose context it cuts and the runs that
 // continue it; the erasure, after a yes on the terminal, takes the entries the plan listed and names no run.
 
-package main
+package cli
 
 import (
 	"context"

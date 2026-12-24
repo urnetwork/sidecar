@@ -4,6 +4,8 @@
 
 *2026-12-16: entry 17 is folded in, in commit c8f8f8efc (QD-1838): §45 now stands in DESIGN-COMPUTE.md, under the headings the links below name, its changes in DESIGN.md, DESIGN-DEFER.md and DESIGN-UI.md, and UPD-1 to UPD-13 in [INTEGRATION.md](INTEGRATION.md#upd-1) section 10. The entry's own text, its Summary, "When it lands" and numbered items among it, is DESIGN-SECOND-PASS.md as of that commit.*
 
+*2026-12-23: [owner decision 1149](DESIGN.md#od-1149) changes part of this. `ur`'s releases are on GitHub, in the sidecar repository, and the two keys that sign the apps' releases sign them, Ed25519 and ML-DSA-87. What this page says about RSA-4096, release files on ur.io, promotions and key statements is the older plan. [§45](DESIGN-COMPUTE.md#455-how-ur-came-and-who-updates-it) has the text that holds.*
+
 ## What was decided
 
 On 2026-12-09 the owner answered Q-REPO-6, how Linux users update `ur` when version 1 ships no apt or yum repository ([owner decision 213](DESIGN.md#od-213)). The owner chose "A self-updater", whose option read: "`ur` checks the signed SHA256SUMS file and updates itself." (CO-105). The recommended answer, re-running install.sh, had stood as the design, marked "proposed".

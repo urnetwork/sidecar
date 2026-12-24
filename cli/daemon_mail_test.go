@@ -7,7 +7,7 @@
 // requires confirmation and a caller outside the Harness, then names each message by its id and reaches the core.
 // The member's private inbox settings can only be read or changed over confirmed control.
 
-package main
+package cli
 
 import (
 	"context"
@@ -974,8 +974,8 @@ func TestUrMailFlagsCheckAllHostedRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// AddSidecar supplies the real daemon registry here. There is no listening socket.
-	daemon := &sidecar.Daemon{}
+	// AddSidecar supplies the real daemon registry here. The daemon never runs.
+	daemon := newTestUrHostingDaemon(t)
 	for _, device := range []*sidecartest.TestSidecar{selected, other} {
 		if err := daemon.AddSidecar(device.NetworkId(), device.Sidecar()); err != nil {
 			t.Fatal(err)

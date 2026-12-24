@@ -22,6 +22,8 @@ type HarnessAgentState struct {
 	RunActivity     *HarnessRunActivity   `json:"run_activity,omitempty"`
 	Task            string                `json:"task,omitempty"`
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Which of them are the person's own (§55.6).
+	HarnessPersonal *HarnessTunedSettings `json:"harness_personal,omitempty"`
 	Agent           string                `json:"agent"`
 	Name            string                `json:"name"`
 	Model           string                `json:"model,omitempty"`
@@ -49,6 +51,7 @@ func (self *Harness) AgentStates(ctx context.Context) []*HarnessAgentState {
 			RunActivity:     activity,
 			Task:            HarnessAgentTask(agent),
 			HarnessSettings: HarnessAgentSettings(agent),
+			HarnessPersonal: HarnessAgentPersonalSettings(agent),
 			Agent:           agent.Id().String(),
 			Name:            agent.Name(),
 			Model:           HarnessAgentModel(agent),

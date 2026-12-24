@@ -1331,7 +1331,7 @@ ur setup</pre>
       <div class="trust">
         <div><b>Keys stay on your devices</b><span>Keys are made and held on devices you own; no server holds one that opens your data.</span></div>
         <div><b>Servers carry ciphertext</b><span>Hosted storage, relays and the edges see sealed bytes and the few headers routing needs.</span></div>
-        <div><b>Signed releases, open code</b><span>Two people sign each release offline, and the source is public.</span></div>
+        <div><b>Signed releases, open code</b><span>Each release has two signatures, and the CLI's own updates need both. The source is public.</span></div>
       </div>
     </div>
     <div class="s-sec">
@@ -1422,7 +1422,7 @@ ur setup</pre>
 <h1>Install ur</h1>
 <nav class="install-links" aria-label="Install guide"><a href="#install-linux">Linux</a><a href="#install-packages">Packages</a><a href="#install-update">Update</a><a href="#install-remove">Uninstall</a><a href="#w-cli">Back to CLI</a></nav>
 <h2 id="install-linux">Linux</h2>
-<p>Run the installer as yourself. It checks the release's signature against the pinned key and every file's checksum, prints the fingerprints of both release keys for you to compare, then installs the command and the engine together.</p>
+<p>Run the installer as yourself. It checks one of the release's two signatures and every file's checksum, prints the fingerprint of the key it uses for you to compare, then installs the command and the engine together.</p>
 <pre>curl -fsSL https://ur.io/app/install.sh | sh
 ur setup</pre>
 <h2 id="install-packages">Packages</h2>
@@ -1434,7 +1434,7 @@ ur update</pre>
 <p>The preview identifies your installation, checks both release signatures and lists each step that needs sudo. Only the second command asks whether to update. Press Enter to decline. Run ur as yourself.</p>
 <dl>
   <dt>Installed by script</dt><dd>The new folder is verified before the link moves. A failed self-test restores the link immediately. Use <code>ur update --rollback</code> to return to the previous release later.</dd>
-  <dt>Installed by package</dt><dd>The manager installs the checked local file. To return to 0.4.2, use the previous package from <a href="https://github.com/urnetwork/build/releases/tag/v0.4.2">its release page</a> with the same manager.</dd>
+  <dt>Installed by package</dt><dd>The manager installs the checked local file. To return to 0.4.2, use the previous package from <a href="https://github.com/urnetwork/sidecar/releases/tag/v0.4.2">its release page</a> with the same manager.</dd>
   <dt>Installed another way</dt><dd>Homebrew users run <code>brew upgrade ur</code>. A cloud VM moves to a new image through the wizard. Snap, macOS and Windows keep their own update channels.</dd>
 </dl>
 <p>Your daemons restart at the next idle minute, within 24 hours. Check <code>ur status</code> to see which version is running. To restart immediately, add <code>--restart now</code> to the update.</p>

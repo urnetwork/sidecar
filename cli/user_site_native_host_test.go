@@ -3,7 +3,7 @@
 // SITE-4 exercises the shipped native messaging relay on private streams and
 // the real daemon on a private socket. The local API fixture sequences the
 // phone's signed revocation. Synthetic IDs supply the host's extension list.
-package main
+package cli
 
 import (
 	"context"

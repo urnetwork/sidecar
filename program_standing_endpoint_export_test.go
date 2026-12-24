@@ -66,7 +66,7 @@ func standingHostFromIdentity(t *testing.T, instance *SidecarInstance, identity 
 	host := &Sidecar{
 		ctx: t.Context(), instance: instance, networkId: &network, identity: identity, coreSecrets: secrets,
 		lifecycle: sidecarLifecycle{state: SidecarStateOffline, generation: 1},
-		settings:  settings, clock: clock, log: NewNoopLogger(),
+		settings:  settings, clock: clock, log: NewNoopLogger(), eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)](),
 	}
 
 	// Use the signed policy vector and its test root. There is no policy fetcher.
@@ -88,7 +88,7 @@ func standingHostFromIdentity(t *testing.T, instance *SidecarInstance, identity 
 	}
 	for _, registration := range sidecarComputeRegistrations {
 		switch registration.name {
-		case computeDisclosureComponentName, programStandingComponentName:
+		case computeDisclosureComponentName, programStandingComponentName, programSharesComponentName:
 			registrations = append(registrations, registration)
 		}
 	}
@@ -163,7 +163,6 @@ func EnrolledStandingDeviceForTest(t *testing.T, network, writer Id, seed []byte
 
 func attachStandingAuthority(t *testing.T, host *Sidecar, authority SidecarAuthority) *Sidecar {
 	t.Helper()
-	host.eventCallbacks = NewCallbackList[func(sidecarQueuedEvent)]()
 	t.Cleanup(host.InstallAuthority(authority))
 	return host
 }

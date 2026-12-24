@@ -13,7 +13,9 @@
 //	          store, a mount's and the worktrees' registered tips, and what each registered worktree's own files name
 //	          now, read there. The walk reads every commit and tree they reach: one that is missing or does not read,
 //	          a worktree whose files do not read, or anything here that names objects this file does not know (a
-//	          linked worktree's directory, a shallow file) ends the prune with nothing taken. What is unreached goes
+//	          linked worktree's directory, a shallow file) ends the prune with nothing taken. Only what is missing of a
+//	          history the store lost and a worktree has yet to fetch again (git_borrow.go's refill) ends none: what
+//	          stands of it stays, and the fetch brings the rest. What is unreached goes
 //	          once its file is older than StorePruneAge, as git's own does, which is stock git's grace too
 //	graph     git's commit-graph is written again where packs newer than it hold enough (git_commit_graph.go)
 //	forget    a worktree whose directory is gone, or holds another, stays registered StoreForgetAge from when a
@@ -223,7 +225,7 @@ func (self *GitStore) dropLoose(oids []EvsGitOid) error {
 // The objects of a pack, in its index's order, each with where it stands. The index's count is its word alone, a
 // container's among them, so nothing is allocated by it.
 func (self *GitStore) packObjects(pack *gitPack) ([]gitPackIndexRow, error) {
-	index := pack.indexReader(self.settings.PackIndexCacheByteCount)
+	index := self.packs.indexReader(pack)
 	rows := []gitPackIndexRow{}
 	for at := range pack.count {
 		oid, err := pack.oidAt(index, at)
@@ -773,7 +775,16 @@ func (self *GitStore) walkWorktree(ctx context.Context, id Id, worktree *gitStor
 		}
 		return kind, size, content, err
 	}
-	if err := gitWalkReached(ctx, open, walks, reached); err != nil {
+	borrowed, err := repository.readBorrowState()
+	if err != nil {
+		return false, fmt.Errorf("%w: a worktree does not read: %w", ErrGitStoreUnproven, err)
+	}
+	if borrowed != nil && 0 < len(borrowed.Refill) {
+		err = gitWalkStanding(ctx, open, walks, reached)
+	} else {
+		err = gitWalkReached(ctx, open, walks, reached)
+	}
+	if err != nil {
 		return false, err
 	}
 	tips, err := self.registeredTips(id)
@@ -846,20 +857,37 @@ func (self *GitStore) openWorktree(id Id, worktree *gitStoreWorktree) (*GitRepos
 	return repository, closeFileSystem, nil
 }
 
+// Marks what stands of all that roots reach, for a worktree some of whose history the store lacks (git_borrow.go's
+// refill): what is missing names nothing, and a fetch replays all of it again. Nothing is marked as walked, so whoever
+// else reaches the same is still held to it whole.
+func gitWalkStanding(ctx context.Context, open gitObjectOpen, roots []EvsGitOid, reached map[EvsGitOid]bool) error {
+	standing := map[EvsGitOid]bool{}
+	err := gitWalkReached(ctx, func(ctx context.Context, oid EvsGitOid) (string, int64, io.ReadCloser, error) {
+		kind, size, content, err := open(ctx, oid)
+		if errors.Is(err, ErrEvsGitObjectMissing) {
+			return evsGitBlobKind, 0, io.NopCloser(bytes.NewReader(nil)), nil
+		}
+		return kind, size, content, err
+	}, roots, standing)
+	if err != nil {
+		return err
+	}
+	for oid := range standing {
+		reached[oid] = reached[oid]
+	}
+	return nil
+}
+
 // Marks every object roots reach, reading each commit, tag and tree once: ErrGitStoreUnproven where one of those is
 // missing or does not read, since what it names cannot be told then. A blob is in the map by the tree that names it,
 // true only where it was read.
 func gitWalkReached(ctx context.Context, open gitObjectOpen, roots []EvsGitOid, reached map[EvsGitOid]bool) error {
-	queue := slices.Clone(roots)
-	for 0 < len(queue) {
+	queue := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return reached[oid] }, roots...)
+	for 0 < queue.count() {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		oid := queue[len(queue)-1]
-		queue = queue[:len(queue)-1]
-		if reached[oid] {
-			continue
-		}
+		oid := queue.takeLast()
 		kind, size, content, err := open(ctx, oid)
 		if errors.Is(err, ErrEvsGitObjectMissing) {
 			return fmt.Errorf("%w: an object a root names is missing", ErrGitStoreUnproven)
@@ -888,7 +916,7 @@ func gitWalkReached(ctx context.Context, open gitObjectOpen, roots []EvsGitOid, 
 				switch EvsGitCanonMode(entry.Mode) {
 				case EvsGitModeGitlink:
 				case EvsGitModeDirectory:
-					queue = append(queue, entry.Oid)
+					queue.push(entry.Oid)
 				default:
 					// a tree may call by a blob's mode what is none, so only a read marks it walked
 					reached[entry.Oid] = reached[entry.Oid]
@@ -899,13 +927,14 @@ func gitWalkReached(ctx context.Context, open gitObjectOpen, roots []EvsGitOid, 
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrGitStoreUnproven, err)
 			}
-			queue = append(append(queue, treeOid), parentOids...)
+			queue.push(treeOid)
+			queue.push(parentOids...)
 		case evsGitTagKind:
 			tag, err := EvsGitTagDecode(buffer.Bytes())
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrGitStoreUnproven, err)
 			}
-			queue = append(queue, tag.ObjectOid)
+			queue.push(tag.ObjectOid)
 		}
 	}
 	return nil

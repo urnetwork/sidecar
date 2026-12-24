@@ -1,14 +1,16 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// The rule plan's own parts: the document edit, the listeners rule it writes as Team's starting document holds it, and
-// the daemon's rule methods over a component with no reach installed.
+// The rule plan's own parts: the document edit, the listeners rule it writes as Team's starting document holds it, the
+// daemon's rule methods over a component with no reach installed, and what a browser asks the person's key before an add.
 
 package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -155,5 +157,44 @@ func TestListenersRuleReachesTheDaemon(t *testing.T) {
 	reply, err := call(DaemonMethodListenersAddRule, add, true)
 	if result, ok := reply.(*ListenersRuleResult); err != nil || !ok || result.Result != ListenersRuleStale {
 		t.Errorf("an unknown plan: %+v, %v", reply, err)
+	}
+}
+
+// In a browser the person's own key confirms a rule over the exact document and the head it goes onto, and an answer to
+// another question confirms nothing (owner decision 1165). An app asks nothing here.
+func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
+	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
+	document, base := []byte(`{"grants":[]}`), &ListenersRuleBase{Version: 7, Chain: [sha256.Size]byte{1}}
+	confirm := func(document []byte, base *ListenersRuleBase) error {
+		asked, err := world.core.confirmListenersRule(t.Context(), document, base)
+		if !asked {
+			t.Error("nobody was asked")
+		}
+		return err
+	}
+	if err := confirm(document, base); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(saver.asked, []HarnessSave{HarnessSaveAccessRule}) {
+		t.Fatalf("asked for %v", saver.asked)
+	}
+	saver.message = saver.seen[0]
+	for name, err := range map[string]error{
+		"another document": confirm([]byte(`{"grants":[{}]}`), base),
+		"another version":  confirm(document, &ListenersRuleBase{Version: 8, Chain: base.Chain}),
+		"another head":     confirm(document, &ListenersRuleBase{Version: 7, Chain: [sha256.Size]byte{2}}),
+		"the same again":   confirm(document, base),
+	} {
+		if !errors.Is(err, ErrSidecarActPresence) {
+			t.Errorf("%s took the first answer: %v", name, err)
+		}
+	}
+	saver.key = nil
+	if err := confirm(document, base); !errors.Is(err, ErrSidecarActPresence) {
+		t.Errorf("a browser without the key: %v", err)
+	}
+	world.core.SetHarnessSavePresence(nil)
+	if asked, err := world.core.confirmListenersRule(t.Context(), document, base); asked || err != nil {
+		t.Errorf("in an app: asked %t, %v", asked, err)
 	}
 }

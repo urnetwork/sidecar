@@ -9,7 +9,7 @@
 // <block>.0.53, and the tun hands it the mDNS queries the host sends from the tun's own address of the /48, or from a
 // link-local one (tun_device.go's handMdns).
 
-package main
+package cli
 
 import (
 	"encoding/json"

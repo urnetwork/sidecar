@@ -112,6 +112,9 @@ type daemonHelloAnswer struct {
 	UrLocal int    `json:"ur_local"`
 	Version string `json:"version"`
 	Error   string `json:"error,omitempty"`
+	// With an error: the daemon runs in the URnetwork app's own process, so the app is what to update or quit. A ur of a
+	// release before this field reads past it.
+	InApp bool `json:"in_app,omitempty"`
 }
 
 // Decodes and checks one hello line against version: exactly one JSON object of at most maxByteCount bytes

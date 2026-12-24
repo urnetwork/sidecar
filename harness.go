@@ -492,8 +492,13 @@ type Harness struct {
 	firstPassWake func()
 	deadlineZone  *time.Location
 	durations     harnessDurationHistory
+	// A tuning's own Harness alone: the fields on trial, laid over the release's as a person's row would be
+	// (harness_trial.go). Set before its first run.
+	trialSettings *HarnessTunedSettings
 	// Shared claims are installed on every Sidecar before activation.
-	sessionClaims   *harnessSessionClaims
+	sessionClaims *harnessSessionClaims
+	// what a Harness without them is told of a session, nil for nothing (sessionAvailable)
+	available       harnessSessionAvailable
 	cacheBursts     harnessCacheBursts
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
@@ -571,6 +576,10 @@ type Harness struct {
 	agents           map[Id]*harnessAgent
 	closed           bool
 	closeDone        chan struct{}
+	// the sessions that other devices took, followed until followCtx ends with the Harness (harness_session_moved.go)
+	followCtx    context.Context
+	followCancel context.CancelFunc
+	followers    sync.WaitGroup
 }
 
 // A Harness over args. Its tools are built for it from their registrations.
@@ -638,6 +647,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		agents:          map[Id]*harnessAgent{},
 		hostSet:         make(chan struct{}),
 	}
+	harness.followCtx, harness.followCancel = context.WithCancel(context.Background())
 	liveCheck, err := NewScrubLiveCheck(args.Redactions, nil, cryptorand.Reader)
 	if err != nil {
 		return nil, err
@@ -836,6 +846,20 @@ func (self *Harness) Active() bool {
 	return false
 }
 
+// Whether an agent works on a turn now. An open run that waits for its person doesn't.
+func (self *Harness) Working() bool {
+	agents := func() []HarnessAgent {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		agents := make([]HarnessAgent, 0, len(self.agents))
+		for _, agent := range self.agents {
+			agents = append(agents, agent)
+		}
+		return agents
+	}()
+	return slices.ContainsFunc(agents, func(agent HarnessAgent) bool { return agent.Running() })
+}
+
 // The agent of id, or false.
 func (self *Harness) Agent(id Id) (HarnessAgent, bool) {
 	self.stateLock.Lock()
@@ -877,6 +901,7 @@ func (self *Harness) Close() {
 	}
 	self.stateLock.Unlock()
 	defer close(done)
+	self.followCancel()
 	// after closed is set, so no agent's start listens again
 	self.unlistenSupport()
 	self.threads.close()
@@ -884,6 +909,7 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.followers.Wait()
 	self.kept.close()
 	if self.leftNetwork() {
 		self.sweepWorkspaces(context.Background())

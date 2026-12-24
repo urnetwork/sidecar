@@ -1,7 +1,7 @@
 // SAFE-M13-09 and QD-1676. Exercise the spending daemon's registered gate. Synthetic signatures stand in
 // for issuance. The person's settings and acknowledgment (SAFE-M13-10) are outside this test.
 
-package main
+package cli
 
 import (
 	"bytes"

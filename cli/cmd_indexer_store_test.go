@@ -1,4 +1,4 @@
-package main
+package cli
 
 // `ur indexer add --store` (STORAGE-814 T44; owner decision 816; D-TEAM-35): an Owner's daemon on Community designates
 // itself the network's store indexer on its host, which `ur indexer ls` marks and a later re-designation without --store

@@ -217,7 +217,7 @@ func TestAdminSettingsFeatureRefused(t *testing.T) {
 		{name: "unconfirmed", state: state, core: core, sidecarId: team.owner.sidecarId, args: &AuthFeatureTurnOnArgs{Feature: AuthFeatureAgentRepos}, want: ErrAuthFeatureTurnOnUnconfirmed},
 		{name: "under a harness", state: state, core: core, sidecarId: team.owner.sidecarId, args: &AuthFeatureTurnOnArgs{Feature: AuthFeatureAgentRepos, Confirmed: true, HarnessAncestor: true}, want: ErrSidecarActMode},
 		{name: "two features", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeatureAgentRepos | AuthFeatureListeners), want: ErrAuthFeatureUnknown},
-		{name: "a bit the format does not name", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeature(32)), want: ErrAuthFeatureUnknown},
+		{name: "a bit the format does not name", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeature(64)), want: ErrAuthFeatureUnknown},
 		{name: "no verified state", state: nil, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeatureAgentRepos), want: ErrSidecarActNoAuthority},
 		{name: "a Member's device", state: state, core: core, sidecarId: member.sidecarId, args: confirmed(AuthFeatureAgentRepos), want: ErrServiceSettingsSigner, names: true},
 		{name: "a bit this release lacks", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeatureListeners), want: ErrAuthFeatureUnsupported, names: true},
@@ -366,10 +366,10 @@ func TestAuthFeatureRequiredNamesAdmins(t *testing.T) {
 		t.Fatalf("a Member's Sidecar: %v", err)
 	}
 	statuses, err := memberSidecar.AuthFeatureStatuses()
-	if err != nil || len(statuses) != 5 {
+	if err != nil || len(statuses) != 6 {
 		t.Fatalf("the statuses: %v", err)
 	}
-	for i, name := range []string{"agent_repos", "compute_policy", "listeners", "enclaves", "implicit_tag_owners"} {
+	for i, name := range []string{"agent_repos", "compute_policy", "listeners", "enclaves", "implicit_tag_owners", "mail_rules"} {
 		if statuses[i].Name != name || statuses[i].On || statuses[i].MayTurnOn {
 			t.Errorf("status %d: %+v", i, statuses[i])
 		}

@@ -33,7 +33,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -46,7 +45,7 @@ const InferSaygmUpstreamHeader = "X-GM-Providers"
 
 // An upstream's name as SayGM writes them (bedrock, azure, foundry, anthropic, openai, google, kubetee, chutes, near,
 // deepinfra): lowercase letters, digits and hyphens.
-var inferSaygmUpstreamPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var inferSaygmUpstreamPattern = &lazyRegexp{expression: `^[a-z0-9][a-z0-9-]*$`}
 
 // Registers SayGM's half.
 func init() {

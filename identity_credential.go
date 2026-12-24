@@ -91,10 +91,15 @@ type SidecarEnrollCredential struct {
 	// of making its own, so the client is bound under the attested ClientKey. Only a first enrollment on a keychain in
 	// memory takes them (ErrSidecarEnrollAttested). Nil for every other enrollment.
 	AttestedKeys *SidecarAttestedKeys
+	// The child is a pairing's (Pair), which the app's own readable credentials beside this instance don't refuse.
+	paired bool
 	// An agent's program asks (owner decision 1173): Enroll takes the key only as the first enrollment of an instance in
 	// memory, and keeps nothing where the server's answer doesn't make the device an ephemeral one, whatever Ephemeral
 	// says (ErrSidecarEnrollFirstEphemeral).
 	FirstEphemeral bool
+	// The person has an export to restore here (`ur storage restore`): a device that starts its network by itself where
+	// none stands then starts none, until the export is in or ReleaseNetworkStart. A first enrollment's alone.
+	HoldsStart bool
 }
 
 // The keys an enclave's measured init made and its evidence bound, each a seed, with the sidecar id its admission names

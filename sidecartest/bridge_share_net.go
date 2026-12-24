@@ -142,13 +142,13 @@ type BridgeShareNet struct {
 	readerClientIds map[sidecar.Id]connect.Id
 }
 
-// The implicit document's shares rule (§8.5), its third requests rule after four grants: rule i takes the first 16
+// The implicit document's shares rule (§8.5), its third requests rule after five grants: rule i takes the first 16
 // bytes of SHA-256("urnetwork-sidecar-v1/acl-implicit-rule" || 0x00 || u32be(i)) (acl_implicit.go).
 func bridgeShareNetImplicitSharesRule() []byte {
 	hash := sha256.New()
 	hash.Write([]byte("urnetwork-sidecar-v1/acl-implicit-rule"))
 	hash.Write([]byte{0x00})
-	hash.Write(binary.BigEndian.AppendUint32(nil, 6))
+	hash.Write(binary.BigEndian.AppendUint32(nil, 7))
 	return hash.Sum(nil)[:16]
 }
 

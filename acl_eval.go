@@ -242,6 +242,18 @@ func (self *AclState) resolve(subject *AclSubject, nowMs int64) aclResolved {
 	return resolved
 }
 
+// Resolves the sidecar that made a record, for what the record may still claim (§15.8): its member or its tags, which its
+// row keeps after the device is gone. One that was revoked, ended, parked or suspended does nothing more itself and
+// leaves what it made standing; one whose member left the network leaves nothing.
+func (self *AclState) resolveMaker(sidecarId Id, nowMs int64) aclResolved {
+	subject := AclSidecarSubject(sidecarId)
+	resolved := self.resolve(&subject, nowMs)
+	if resolved.sidecar != nil && resolved.sidecar.valid && !resolved.sidecar.memberGone {
+		resolved.deny = 0
+	}
+	return resolved
+}
+
 // The hard deny the state shows for a sidecar at nowMs, or zero.
 func (self *aclSidecarState) hardDeny(nowMs int64) AclReason {
 	switch {
@@ -515,10 +527,15 @@ func (self *AclState) nextResourceRule(resolved *aclResolved, nowMs int64, actio
 // A resource check's answer for a resolved subject.
 func (self *AclState) resourceDecision(subject AclSubject, nowMs int64, action protocol.AclAction, match func(rule *aclRule) bool) AclDecision {
 	resolved := self.resolve(&subject, nowMs)
+	return self.resolvedResourceDecision(&resolved, nowMs, action, match)
+}
+
+// resourceDecision for a subject already resolved.
+func (self *AclState) resolvedResourceDecision(resolved *aclResolved, nowMs int64, action protocol.AclAction, match func(rule *aclRule) bool) AclDecision {
 	if resolved.deny != 0 {
 		return aclDeny(resolved.deny)
 	}
-	if rule := self.findResourceRule(&resolved, nowMs, action, match); rule != nil {
+	if rule := self.findResourceRule(resolved, nowMs, action, match); rule != nil {
 		return aclAllowRule(rule)
 	}
 	return aclDeny(AclReasonNoGrant)

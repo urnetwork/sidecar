@@ -329,7 +329,7 @@ func mcpSocketGrantExpires(call *McpCall, grantId []byte, now time.Time) string 
 		return ""
 	}
 	for _, grant := range list.Grants(now) {
-		if bytes.Equal(grant.GrantId, grantId) && 0 < grant.ExpiresMs {
+		if bytes.Equal(grant.GrantId, grantId) && !sidecar.AclGrantHasNoEnd(grant.ExpiresMs) {
 			return time.UnixMilli(grant.ExpiresMs).UTC().Format(time.RFC3339)
 		}
 	}
@@ -340,7 +340,7 @@ func mcpSocketGrantExpires(call *McpCall, grantId []byte, now time.Time) string 
 // activated ends at; "" for an action that names none.
 func mcpSocketActionExpires(action *sidecar.SidecarAction) string {
 	stored, err := sidecar.ParseStoredCanonicalAction(action.Canonical)
-	if err != nil || len(stored.Action.GetRuleId()) == 0 || stored.Action.GetExpiresMillis() <= 0 {
+	if err != nil || len(stored.Action.GetRuleId()) == 0 || sidecar.AclGrantHasNoEnd(stored.Action.GetExpiresMillis()) {
 		return ""
 	}
 	return time.UnixMilli(stored.Action.GetExpiresMillis()).UTC().Format(time.RFC3339)

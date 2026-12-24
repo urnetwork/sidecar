@@ -2,7 +2,7 @@
 
 // No daemon unit on a system ur is not released for, and no socket one hands over.
 
-package main
+package cli
 
 import (
 	"errors"

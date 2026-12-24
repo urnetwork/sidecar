@@ -1,7 +1,7 @@
 // ur uninstall removes the selected user or project installs in one approval. The gateway-only
 // form restores the default and revokes grants while leaving ordinary configuration in place.
 
-package main
+package cli
 
 import (
 	"context"

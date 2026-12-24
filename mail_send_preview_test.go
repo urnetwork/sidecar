@@ -157,7 +157,7 @@ func TestMailSendPreviewTexts(t *testing.T) {
 		Files: []*MailDraftFile{{Name: "a.pdf", ByteCount: 1}, {Name: "b.pdf", ByteCount: 2}}}
 	parts := parseMailSendPreview(mailSendPreviewOf(args).preview(2048))
 	parts.answersTo, parts.textUnshown = "bo@y.example", true
-	want := []string{"subject: Files: 9, 9 bytes: x\\u{202e}", "reply in the conversation: Lease", "answers go to: bo@y.example", "files: 2, 3 bytes",
+	want := []string{"subject: Files: 9, 9 bytes: x\\u{202E}", "reply in the conversation: Lease", "answers go to: bo@y.example", "files: 2, 3 bytes",
 		"file names: a.pdf, b.pdf", "not shown here: another version of the text, which can say something else", "text, each line after a bar:", "  | Hi", "  | files: 3"}
 	if texts := parts.texts(); !slices.Equal(texts, want) {
 		t.Errorf("%q", texts)

@@ -107,6 +107,8 @@ type harnessParkedError struct {
 	Kind       SidecarActionKind
 	// the request's not_after, zero where it names none
 	NotAfter time.Time
+	// what was known of acts that may have been done, as the request was made (harnessOpenActs.judgedVersion)
+	actVersion uint64
 }
 
 // Names the approval it waits on.
@@ -246,6 +248,9 @@ func (self *HarnessRun) ParkUnderFor(row string, limit time.Duration) error {
 // One parked call and what remaking it needs.
 type harnessParkedCall struct {
 	calendar *calendarParkedSource
+	// harnessParkedError's, of its last request, and whether the call is made again since it changed
+	actVersion uint64
+	isJudged   bool
 	// The first registered kind 31 wait stays personal even if the
 	// original effect subsequently needs its own independent approval.
 	failedDelivery *HarnessReview
@@ -262,9 +267,11 @@ type harnessParkedCall struct {
 	cancel    context.CancelFunc
 	threadId  Id
 	executing bool
-	tier      string
-	dialog    *HarnessUiRequest
-	answer    *harnessDialogAnswer
+	// every request the call waited on, the newest last
+	approvalIds []Id
+	tier        string
+	dialog      *HarnessUiRequest
+	answer      *harnessDialogAnswer
 	// It waits for a yes to an outside repository, which the person may put on their list instead: a request that was
 	// withdrawn has the call made again, and the list says whether it runs (git_host_tool.go).
 	repositoryUse bool
@@ -397,6 +404,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	pending, cancel := context.WithCancel(agent.lifeCtx)
 	entry := &harnessParkedCall{
 		calendar:   captureCalendarParkedSource(agent, tool),
+		actVersion: parked.actVersion,
 		mailOrigin: call.mailOrigin, mailPending: call.mailPending,
 		reviewRequired: call.reviewRequired, review: call.review,
 		enclaveLaunch: call.enclaveLaunch,
@@ -408,6 +416,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn, Need: need, NeedOf: needOf,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
 		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog, human: call.human, tier: call.tier,
+		approvalIds: threadApprovalIds(nil, []Id{parked.ApprovalId}),
 	}
 	if call.run.schedule != nil && parked.Kind == SidecarActionDeliveryReview && call.reviewRequired &&
 		call.review != nil && call.review.review != nil && parked.ApprovalId != (Id{}) {
@@ -481,7 +490,7 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 	var movedLock sync.Mutex
 	var ready chan struct{}
 	missed := false
-	removeCallback := self.harness.approvals.AddUpdateCallback(func(approvalId Id) {
+	move := func() {
 		movedLock.Lock()
 		defer movedLock.Unlock()
 		if ready != nil {
@@ -490,8 +499,10 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		} else {
 			missed = true
 		}
-	})
-	defer removeCallback()
+	}
+	defer self.harness.approvals.AddUpdateCallback(func(approvalId Id) { move() })()
+	openActs := &entry.agent.run.openActs
+	defer openActs.addCallback(move)()
 
 	var seen *ApprovalStatus
 	for {
@@ -528,6 +539,9 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		switch status.State {
 		case ApprovalStatusDenied, ApprovalStatusCancelled:
 			entry.agent.run.emitResolved(approvalId)
+			if status.State == ApprovalStatusCancelled && self.droppedElsewhere(entry) {
+				return
+			}
 			if status.State == ApprovalStatusCancelled && entry.repositoryUse {
 				entry.repositoryUse, entry.withdrawn = false, true
 				if self.remake(ctx, entry) {
@@ -542,8 +556,10 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 			self.settle(ctx, entry, HarnessParkedExpired, "its approval expired with no decision, so it did not run")
 			return
 		}
-		if status.State != ApprovalStatusPending && (seen == nil || seen.ApprovalId != approvalId || harnessApprovalMoved(seen, status)) {
-			seen = status
+		actVersion := openActs.judgedVersion()
+		isJudged := actVersion != entry.actVersion
+		if isJudged || status.State != ApprovalStatusPending && (seen == nil || seen.ApprovalId != approvalId || harnessApprovalMoved(seen, status)) {
+			seen, entry.actVersion, entry.isJudged = status, actVersion, isJudged
 			if done := self.remake(ctx, entry); done {
 				return
 			}
@@ -591,6 +607,10 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	expired := "its approval expired before the call could run"
 	refused := "it was approved, and refused at its check: "
 	succeeded := "it was approved and ran: "
+	if entry.isJudged {
+		// what another device did before is known by now, and nobody may have decided
+		refused, succeeded = "it was refused at its check: ", "it needs no answer any more and ran: "
+	}
 	if entry.view.Row == "K-102" {
 		expired = "in_use: the edit wait expired before the call could run"
 		refused = "the editor released the file, but the write was refused: "
@@ -603,7 +623,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		succeeded = "its request was withdrawn, and the call was made again: "
 	}
 
-	claim := entry.agent.workspaceRef.keyQueue.reserve(harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
+	var claim *harnessKeyClaim
 	release := func() { entry.agent.workspaceRef.keyQueue.release(claim) }
 	transferred := false
 	defer func() {
@@ -611,19 +631,34 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			release()
 		}
 	}()
-	if err := claim.acquireUntil(ctx, entry.agent, entry.view.Expires); err != nil {
-		if ctx.Err() == nil {
-			self.settle(ctx, entry, HarnessParkedExpired, expired)
+	var stopped error
+	for {
+		isHeld := entry.agent.awaitSession(ctx, entry)
+		claim = entry.agent.workspaceRef.keyQueue.reserve(harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
+		if err := claim.acquireUntil(ctx, entry.agent, entry.view.Expires); err != nil {
+			if ctx.Err() == nil {
+				self.settle(ctx, entry, HarnessParkedExpired, expired)
+			}
+			return true
 		}
-		return true
+		// Remaking bypasses invokeCall. The approval and the invocation keys cannot
+		// prove a suspended device still holds the session after another device took over.
+		stopped = entry.agent.sessionResumes(ctx, entry)
+		if !isHeld || !errors.Is(stopped, ErrSessionActionWaits) || !self.harness.clock.Now().Before(entry.view.Expires) {
+			break
+		}
+		// the network went while the call waited for its keys: others may have them until it is back
+		release()
 	}
-	// Remaking bypasses invokeCall. The approval and the invocation keys cannot
-	// prove a suspended device still holds the session after another device took over.
-	if entry.agent.lease != nil && !entry.agent.sessionHeld(ctx) {
+	if stopped != nil && (ctx.Err() != nil || !entry.agent.lease.open()) {
 		return true
 	}
 	if !self.harness.clock.Now().Before(entry.view.Expires) {
 		self.settle(ctx, entry, HarnessParkedExpired, expired)
+		return true
+	}
+	if stopped != nil {
+		self.settle(ctx, entry, HarnessParkedRefused, stopped.Error())
 		return true
 	}
 	if !entry.timer.available() {
@@ -757,6 +792,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			entry.view.ChangedFrom = &was
 		}
 		entry.view.ApprovalId = parked.ApprovalId
+		entry.approvalIds = threadApprovalIds(entry.approvalIds, []Id{parked.ApprovalId})
+		filed := entry.threadId != (Id{})
 		entry.view.WaitingOn = waitingOn
 		entry.view.Need, entry.view.NeedOf = parked.need()
 		if !parked.NotAfter.IsZero() && parked.NotAfter.Before(entry.view.Expires) {
@@ -773,13 +810,23 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			entry.agent.run.emitResolved(was)
 		}
 		self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallResumed, &view))
-		self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s) changed what it would do since the person saw it, "+
-			"so it did not run: it waits on a new approval showing what changed, %s.", entry.toolCall.Id, entry.toolCall.Name,
-			view.WaitingOn), nil)
+		why := "changed what it would do since the person saw it, so it did not run: it waits on a new approval showing what changed"
+		if entry.isJudged {
+			why = "did not run yet: what another device of the person did before is known by now, so it waits on a new approval that says so"
+		}
+		self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s) %s, %s.", entry.toolCall.Id, entry.toolCall.Name, why,
+			view.WaitingOn), nil, nil)
+		if filed {
+			// its Drop takes the new request back too
+			entry.agent.fileParkedThreads(ctx)
+		}
 		return false
 	case err != nil:
 		if !entry.timer.available() {
 			return true
+		}
+		if errors.Is(err, ErrSessionActDone) {
+			refused = ""
 		}
 		self.settle(ctx, entry, HarnessParkedRefused, refused+err.Error())
 		return true
@@ -788,8 +835,13 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	if answer.keep {
 		text = answer.text
 	}
+	resultOf := []string{entry.toolCall.Id}
+	if answer.isReceipt {
+		// it runs on as a job, whose own message brings the result
+		resultOf = nil
+	}
 	self.settleWithCalendar(ctx, entry, HarnessParkedRan, succeeded+harnessParkedResultText(text,
-		self.harness.settings.ParkedResultByteCount), answer.calendarProposals)
+		self.harness.settings.ParkedResultByteCount), answer.calendarProposals, resultOf)
 	return true
 }
 
@@ -807,11 +859,11 @@ func harnessParkedResultText(text string, limit int) string {
 
 // Ends entry with outcome: call_resumed, and the message.
 func (self *harnessParkedCalls) settle(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string) {
-	self.settleWithCalendar(ctx, entry, outcome, what, nil)
+	self.settleWithCalendar(ctx, entry, outcome, what, nil, []string{entry.toolCall.Id})
 }
 
 // Only a kept, verified result can accompany the one message reporting the final outcome.
-func (self *harnessParkedCalls) settleWithCalendar(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string, proposals *calendarProposalProjection) {
+func (self *harnessParkedCalls) settleWithCalendar(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string, proposals *calendarProposalProjection, resultOf []string) {
 	self.stateLock.Lock()
 	if entry.view.Outcome == HarnessParkedWithdrawn {
 		self.stateLock.Unlock()
@@ -827,11 +879,11 @@ func (self *harnessParkedCalls) settleWithCalendar(ctx context.Context, entry *h
 	}
 	text := fmt.Sprintf("[sidecar] Your call %s (%s, which waited on %s): %s", entry.toolCall.Id,
 		entry.toolCall.Name, view.WaitingOn, what)
-	self.tell(ctx, entry, text, entry.calendar.delivery(view, text, proposals))
+	self.tell(ctx, entry, text, entry.calendar.delivery(view, text, proposals), resultOf)
 }
 
 // Tells the agent between turns, logging a message that does not reach it.
-func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCall, text string, calendar *calendarParkedDelivery) {
+func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCall, text string, calendar *calendarParkedDelivery, resultOf []string) {
 	// The call_resumed event is the receipt. Do not launch another
 	// turn to report an independent verdict or a person's decision.
 	if entry.failedDelivery != nil || ctx.Err() != nil {
@@ -839,11 +891,11 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 	}
 	agent := entry.agent
 	// A denial can also wake a suspended agent, without going through remake.
-	if agent.lease != nil && !agent.sessionHeld(ctx) {
+	if !agent.sessionHears(ctx) {
 		return
 	}
 	origin := HarnessRunOrigin(agent.run.Id(), agent.id, agent.run.Tainted())
-	if err := agent.deliverWake(ctx, &harnessQueued{wake: true, origin: origin, text: text, calendar: calendar}); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
+	if err := agent.deliverWake(ctx, &harnessQueued{wake: true, origin: origin, text: text, calendar: calendar, resultOf: resultOf}); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 		self.harness.log.Warningf("[harness]a parked call's result did not reach its agent: %v", err)
 	}
 }
@@ -851,13 +903,20 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 // Drops entry from the parked calls.
 func (self *harnessParkedCalls) forget(entry *harnessParkedCall) {
 	self.stateLock.Lock()
-	threadId := entry.threadId
+	threadId, outcome := entry.threadId, entry.view.Outcome
 	delete(self.agents[entry.agent.id], entry.view.Id)
 	if len(self.agents[entry.agent.id]) == 0 {
 		delete(self.agents, entry.agent.id)
 	}
 	self.stateLock.Unlock()
-	self.closeThread(threadId)
+	if outcome == "" || outcome == HarnessParkedChanged {
+		// its agent closed, or the app ends: the request still waits for the person, and so does its thread
+		return
+	}
+	if version := self.closeThread(threadId); version != nil && outcome != HarnessParkedWithdrawn {
+		// a Drop that came while the call ran took nothing back
+		self.dropThread(version)
+	}
 }
 
 // Emits a parked-call event, logging one that does not emit.

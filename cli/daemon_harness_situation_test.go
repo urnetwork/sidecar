@@ -5,7 +5,7 @@
 // model behind INFER's own router, with the policy and catalog of the strength test (daemon_harness_test.go) and a
 // third model whose answer takes nearly all of its window.
 
-package main
+package cli
 
 import (
 	"context"
@@ -21,7 +21,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
-	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
 const (
@@ -155,16 +154,7 @@ func TestDaemonHarnessSituationThroughUrHarness(t *testing.T) {
 			t.Errorf("the writer did not close: %v", err)
 		}
 	}()
-	memberId := world.networks[0].Owner().MemberId
-	keys, err := urDaemonGkmClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &memberId,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	world.awaitVault(engines, writer)
 	restorePoster, err = sidecar.SetHarnessVaultTestStatementPoster(writer, func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		create, ok := body.(*protocol.RepoCreate)
 		if kind != bridge.SignedType_SIGNED_REPO_CREATE || !ok ||

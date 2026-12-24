@@ -1,0 +1,208 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: rename-3
+kind: rename
+date: 2026-12-23
+license: MPL-2.0
+
+Rename the class `Order` to `PurchaseOrder` in the whole project, with its imports, its uses, its docstrings and its mentions in the docs. Classes with other names, and the plain word "order", stay.
+-- before/README.md --
+# shop
+
+`checkout` makes an `Order` from a basket. An `Order` holds `OrderLine`s in order of their sku, and an empty basket raises `OrderError`.
+To place the same order again, use `reorder`.
+-- before/shop/checkout.py --
+from shop.models import Order, OrderError, OrderLine
+
+
+def checkout(number: str, customer: str, basket: dict[str, tuple[int, int]]) -> Order:
+    """Turns a basket into an Order, in order of sku."""
+    lines = [OrderLine(sku, count, cents) for sku, (count, cents) in sorted(basket.items())]
+    if not lines:
+        raise OrderError(number)
+    return Order(number, customer, lines)
+
+
+def reorder(order: Order, number: str) -> Order:
+    """Orders the same things again."""
+    return Order(number, order.customer, list(order.lines))
+-- before/shop/models.py --
+"""The shop's records."""
+from dataclasses import dataclass, field
+
+
+@dataclass
+class OrderLine:
+    """One line of an Order."""
+    sku: str
+    count: int
+    unit_cents: int
+
+
+@dataclass
+class Order:
+    """What a customer bought. An Order has at least one OrderLine."""
+    number: str
+    customer: str
+    lines: list[OrderLine] = field(default_factory=list)
+
+    def total_cents(self) -> int:
+        return sum(line.count * line.unit_cents for line in self.lines)
+
+
+class OrderError(Exception):
+    """Raised for an Order without lines."""
+-- before/shop/report.py --
+import shop.models as models
+
+
+def biggest(orders: list["models.Order"]) -> "models.Order | None":
+    """The Order with the largest total, or None."""
+    return max(orders, key=models.Order.total_cents, default=None)
+-- before/tests/test_checkout.py --
+from shop.checkout import checkout, reorder
+from shop.models import Order
+
+
+def test_checkout_sorts_lines():
+    order = checkout("A-1", "Mia", {"tea": (2, 350), "cup": (1, 900)})
+    assert isinstance(order, Order)
+    assert [line.sku for line in order.lines] == ["cup", "tea"]
+
+
+def test_reorder_is_a_new_order():
+    order = checkout("A-1", "Mia", {"tea": (2, 350)})
+    assert reorder(order, "A-2") is not order
+-- after/README.md --
+# shop
+
+`checkout` makes an `PurchaseOrder` from a basket. An `PurchaseOrder` holds `OrderLine`s in order of their sku, and an empty basket raises `OrderError`.
+To place the same order again, use `reorder`.
+-- after/shop/checkout.py --
+from shop.models import PurchaseOrder, OrderError, OrderLine
+
+
+def checkout(number: str, customer: str, basket: dict[str, tuple[int, int]]) -> PurchaseOrder:
+    """Turns a basket into an PurchaseOrder, in order of sku."""
+    lines = [OrderLine(sku, count, cents) for sku, (count, cents) in sorted(basket.items())]
+    if not lines:
+        raise OrderError(number)
+    return PurchaseOrder(number, customer, lines)
+
+
+def reorder(order: PurchaseOrder, number: str) -> PurchaseOrder:
+    """Orders the same things again."""
+    return PurchaseOrder(number, order.customer, list(order.lines))
+-- after/shop/models.py --
+"""The shop's records."""
+from dataclasses import dataclass, field
+
+
+@dataclass
+class OrderLine:
+    """One line of an PurchaseOrder."""
+    sku: str
+    count: int
+    unit_cents: int
+
+
+@dataclass
+class PurchaseOrder:
+    """What a customer bought. An PurchaseOrder has at least one OrderLine."""
+    number: str
+    customer: str
+    lines: list[OrderLine] = field(default_factory=list)
+
+    def total_cents(self) -> int:
+        return sum(line.count * line.unit_cents for line in self.lines)
+
+
+class OrderError(Exception):
+    """Raised for an PurchaseOrder without lines."""
+-- after/shop/report.py --
+import shop.models as models
+
+
+def biggest(orders: list["models.PurchaseOrder"]) -> "models.PurchaseOrder | None":
+    """The PurchaseOrder with the largest total, or None."""
+    return max(orders, key=models.PurchaseOrder.total_cents, default=None)
+-- after/tests/test_checkout.py --
+from shop.checkout import checkout, reorder
+from shop.models import PurchaseOrder
+
+
+def test_checkout_sorts_lines():
+    order = checkout("A-1", "Mia", {"tea": (2, 350), "cup": (1, 900)})
+    assert isinstance(order, PurchaseOrder)
+    assert [line.sku for line in order.lines] == ["cup", "tea"]
+
+
+def test_reorder_is_a_new_order():
+    order = checkout("A-1", "Mia", {"tea": (2, 350)})
+    assert reorder(order, "A-2") is not order
+-- wrong/README.md --
+# shop
+
+`checkout` makes an `PurchaseOrder` from a basket. An `PurchaseOrder` holds `PurchaseOrderLine`s in order of their sku, and an empty basket raises `PurchaseOrderError`.
+To place the same order again, use `reorder`.
+-- wrong/shop/checkout.py --
+from shop.models import PurchaseOrder, PurchaseOrderError, PurchaseOrderLine
+
+
+def checkout(number: str, customer: str, basket: dict[str, tuple[int, int]]) -> PurchaseOrder:
+    """Turns a basket into an PurchaseOrder, in order of sku."""
+    lines = [PurchaseOrderLine(sku, count, cents) for sku, (count, cents) in sorted(basket.items())]
+    if not lines:
+        raise PurchaseOrderError(number)
+    return PurchaseOrder(number, customer, lines)
+
+
+def reorder(order: PurchaseOrder, number: str) -> PurchaseOrder:
+    """PurchaseOrders the same things again."""
+    return PurchaseOrder(number, order.customer, list(order.lines))
+-- wrong/shop/models.py --
+"""The shop's records."""
+from dataclasses import dataclass, field
+
+
+@dataclass
+class PurchaseOrderLine:
+    """One line of an PurchaseOrder."""
+    sku: str
+    count: int
+    unit_cents: int
+
+
+@dataclass
+class PurchaseOrder:
+    """What a customer bought. An PurchaseOrder has at least one PurchaseOrderLine."""
+    number: str
+    customer: str
+    lines: list[PurchaseOrderLine] = field(default_factory=list)
+
+    def total_cents(self) -> int:
+        return sum(line.count * line.unit_cents for line in self.lines)
+
+
+class PurchaseOrderError(Exception):
+    """Raised for an PurchaseOrder without lines."""
+-- wrong/shop/report.py --
+import shop.models as models
+
+
+def biggest(orders: list["models.PurchaseOrder"]) -> "models.PurchaseOrder | None":
+    """The PurchaseOrder with the largest total, or None."""
+    return max(orders, key=models.PurchaseOrder.total_cents, default=None)
+-- wrong/tests/test_checkout.py --
+from shop.checkout import checkout, reorder
+from shop.models import PurchaseOrder
+
+
+def test_checkout_sorts_lines():
+    order = checkout("A-1", "Mia", {"tea": (2, 350), "cup": (1, 900)})
+    assert isinstance(order, PurchaseOrder)
+    assert [line.sku for line in order.lines] == ["cup", "tea"]
+
+
+def test_reorder_is_a_new_order():
+    order = checkout("A-1", "Mia", {"tea": (2, 350)})
+    assert reorder(order, "A-2") is not order

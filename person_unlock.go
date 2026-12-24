@@ -68,6 +68,8 @@ const (
 	PersonUnlockFirstPass PersonUnlockPurpose = "first_pass"
 	// A recovery code of the network that the prompt names, which takes the place of the one before it (owner decision 1151).
 	PersonUnlockRecoveryCode PersonUnlockPurpose = "recovery_code"
+	// The first set-up of the network that the prompt names, on this computer (daemon_network_start.go).
+	PersonUnlockNetworkStart PersonUnlockPurpose = "network_start"
 )
 
 // How the person ends what PersonUnlockMailReceive allows, as its prompt says it.
@@ -87,7 +89,7 @@ type PersonUnlockPrompt struct {
 	Act   string
 	Agent string
 	Code  string
-	// PersonUnlockRecoveryCode's: the network's name.
+	// PersonUnlockRecoveryCode's and PersonUnlockNetworkStart's: the network's name.
 	Network string
 }
 
@@ -107,7 +109,7 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return mailSecretLine(self.Device) != "" && (self.DeviceShortId == "" || personUnlockShortId(self.DeviceShortId))
 	case self.request():
 		return promptLine(self.Act) != "" && self.Code != ""
-	case self.Purpose == PersonUnlockRecoveryCode:
+	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart:
 		return mailSecretLine(self.Network) != ""
 	}
 	return true
@@ -136,6 +138,11 @@ func (self *PersonUnlockPrompt) device() string {
 	return name
 }
 
+// The network as a prompt names it, in quotes that its name can't close.
+func (self *PersonUnlockPrompt) network() string {
+	return "\"" + strings.ReplaceAll(mailSecretLine(self.Network), "\"", "?") + "\""
+}
+
 // The prompt in words, beginning small: the systems write it after the program's name, or as a sentence of its own.
 func (self *PersonUnlockPrompt) Words() string {
 	if self.Purpose == PersonUnlockDeviceLink {
@@ -155,8 +162,10 @@ func (self *PersonUnlockPrompt) Words() string {
 	case PersonUnlockFirstPass:
 		return "set a pass that opens all of ur's keys on this computer"
 	case PersonUnlockRecoveryCode:
-		return "make a recovery code for the network \"" + strings.ReplaceAll(mailSecretLine(self.Network), "\"", "?") +
-			"\", in the place of any older one. Whoever has the code can sign a device in as you"
+		return "make a recovery code for the network " + self.network() +
+			", in the place of any older one. Whoever has the code can sign a device in as you"
+	case PersonUnlockNetworkStart:
+		return "set up Burner, Bot and Storage for the network " + self.network() + " on this computer, as its first device"
 	}
 	words := "show a password"
 	switch self.Purpose {

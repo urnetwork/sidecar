@@ -32,6 +32,12 @@ type testChutesGamma struct {
 	lastNonce        int64
 	badBalance       string
 	publisherChanged bool
+	// what each call was permitted and signed for, and why neither is given
+	permitted []ComputeHotkeySpend
+	spends    []ComputeHotkeySpend
+	limit     error
+	// run while a request is signed; nil for none
+	signing func()
 }
 
 // Public synthetic accounts and one test-only signing key.
@@ -65,12 +71,33 @@ func (self *testChutesGamma) Hotkey(provider ComputeProviderId) (*ComputeHotkey,
 	return &ComputeHotkey{Ss58: self.account.Ss58(), PublicKey: self.account[:], Scheme: ComputeBtauthSchemeEd25519}, nil
 }
 
-// Sign only request authorizations under the synthetic K_P.
-func (self *testChutesGamma) SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte) ([]byte, error) {
+// Keep what each permitted call may cost, or refuse as a passed limit does.
+func (self *testChutesGamma) Permit(ctx context.Context, provider ComputeProviderId, spend ComputeHotkeySpend) error {
+	if self.limit != nil {
+		return self.limit
+	}
+	self.permitted = append(self.permitted, spend)
+	return ctx.Err()
+}
+
+// Sign only request authorizations under the synthetic K_P. A read never names a cost.
+func (self *testChutesGamma) SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte, spend *ComputeHotkeySpend) ([]byte, error) {
 	if provider != ComputeProviderIdChutes || !strings.HasPrefix(string(message), "btauth/1\n") {
 		return nil, errors.New("not an SN64 authorization")
 	}
+	if spend != nil {
+		if strings.Split(string(message), "\n")[2] != http.MethodPost {
+			return nil, errors.New("a read that names a cost")
+		}
+		if self.limit != nil {
+			return nil, self.limit
+		}
+		self.spends = append(self.spends, *spend)
+	}
 	self.signed++
+	if self.signing != nil {
+		self.signing()
+	}
 	return ed25519.Sign(self.key, message), ctx.Err()
 }
 
@@ -268,7 +295,7 @@ func TestChutesGammaConcurrentHoldsPageOnCapacity(t *testing.T) {
 	replies := make(chan *ComputeRefusal, 2)
 	for range 2 {
 		go func() {
-			replies <- account.admit(t.Context(), sidecar.NewId(), 8)
+			replies <- account.admit(t.Context(), sidecar.NewId(), sidecar.NewId(), 8)
 		}()
 	}
 	refusals := 0
@@ -283,5 +310,81 @@ func TestChutesGammaConcurrentHoldsPageOnCapacity(t *testing.T) {
 	exposure, count := store.exposure()
 	if pages.Load() != 1 || refusals != 1 || count != 1 || exposure.heldUnits != 8 {
 		t.Fatalf("pages %d refusals %d holds %d units %d", pages.Load(), refusals, count, exposure.heldUnits)
+	}
+}
+
+// A call through the broker is permitted and signed once, for its own reservation at the reserved amount. Past a limit
+// it is refused before it is sent: nothing reaches Chutes, both holds are released and the person is charged nothing,
+// whether the limit is met before the stream opens or only at the signature.
+func TestChutesGammaCallsAreSignedWithinTheirReservation(t *testing.T) {
+	for _, limited := range []bool{false, true} {
+		w := newTestTeeRelay(t)
+		api := newTestChutesGamma(t)
+		provider := api.provider(t, w)
+		adapter, err := provider.teeAdapter(w.pinned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.terms.nanoUsdPerUnit = 1
+		op := computeTeeOperation{opKey: sidecar.NewId(), grant: computeTeeGrant{pick: computeTeePick{terms: w.terms, instance: "first", nonceHash: testChutesTeeNonceHash("same")}}}
+		op.grant.pick.terms.route = w.pinned
+		want := ComputeHotkeySpend{RequestId: op.opKey, NanoUsd: int64(w.terms.reserveUnits) * w.terms.nanoUsdPerUnit}
+		if limited {
+			api.limit = errors.New("past day_max_usd")
+		}
+		if err := adapter.permitSpend(t.Context(), op.dispatch()); (err != nil) != limited {
+			t.Fatalf("limited %t: permitted %v", limited, err)
+		}
+		call := ComputeInvoke{ModelId: w.pinned.modelId, InstanceId: "first", E2eNonce: "same", Envelope: []byte("sealed")}
+		stream, submitted, err := adapter.invoke(t.Context(), op.dispatch(), w.now.Add(time.Minute), call)
+		if limited {
+			if stream != nil || submitted != (computeTeeDispatch{}) || !errors.Is(err, errComputeTeeRefused) || !strings.Contains(err.Error(), "day_max_usd") || api.lastNonce != 0 {
+				t.Fatalf("a call past its limit answered %v, %+v, nonce %d", err, submitted, api.lastNonce)
+			}
+			continue
+		}
+		if err != nil || submitted != op.dispatch() {
+			t.Fatalf("a call within its limits: %+v, %v", submitted, err)
+		}
+		stream.Body.Close()
+		if len(api.permitted) != 1 || api.permitted[0] != want || len(api.spends) != 1 || api.spends[0] != want {
+			t.Fatalf("permitted %+v and signed %+v, want %+v", api.permitted, api.spends, want)
+		}
+	}
+}
+
+// A send deadline that passes while the signature is made sends nothing and is a refusal before the send, on which the
+// broker gives both holds back at once; one that has not passed sends the same call.
+func TestChutesGammaDeadlineDuringTheSignatureIsARefusalBeforeTheSend(t *testing.T) {
+	for _, late := range []bool{true, false} {
+		w := newTestTeeRelay(t)
+		api := newTestChutesGamma(t)
+		adapter, err := api.provider(t, w).teeAdapter(w.pinned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := w.now
+		until := now.Add(time.Minute)
+		adapter.now = func() time.Time { return now }
+		api.signing = func() {
+			if late {
+				now = until
+			}
+		}
+		dispatch := computeTeeDispatch{opKey: sidecar.NewId(), route: w.pinned, instance: "first", nonceHash: testChutesTeeNonceHash("same")}
+		stream, submitted, err := adapter.invoke(t.Context(), dispatch, until,
+			ComputeInvoke{ModelId: w.pinned.modelId, InstanceId: "first", E2eNonce: "same", Envelope: []byte("sealed")})
+		if api.signed != 1 {
+			t.Fatalf("late %v: signed %d times: %v", late, api.signed, err)
+		}
+		if late && (!errors.Is(err, errComputeTeeRefused) || stream != nil || submitted != (computeTeeDispatch{}) || api.lastNonce != 0) {
+			t.Fatalf("a call past its deadline: %v, sent %t", err, api.lastNonce != 0)
+		}
+		if !late {
+			if err != nil || api.lastNonce == 0 {
+				t.Fatalf("a call before its deadline: %v", err)
+			}
+			stream.Body.Close()
+		}
 	}
 }

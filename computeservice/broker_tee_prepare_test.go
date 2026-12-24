@@ -17,6 +17,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -151,10 +152,10 @@ type testTeeAccountHistory struct {
 
 // Keep the original units under the same lock as the fixture's admission.
 func (self *testTeeAccountHistory) reserve(ctx context.Context, account computeUsdcAccountRef, requestId operator.Id,
-	units computeUsdcUnits, check func(*computeUsdcBalance, computeUsdcExposure) error) error {
+	units computeUsdcUnits, share *model.ComputeUsdcNetworkShare, check func(*computeUsdcBalance, computeUsdcExposure) error) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if err := self.testChutesUsdcStore.reserve(ctx, account, requestId, units, check); err != nil {
+	if err := self.testChutesUsdcStore.reserve(ctx, account, requestId, units, share, check); err != nil {
 		return err
 	}
 	self.reservations[requestId] = units

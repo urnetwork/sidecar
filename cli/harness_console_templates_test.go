@@ -1,6 +1,6 @@
 // The console shares the same preview and approval methods as ur program new.
 // A local fixture observes the confirmation boundary without any live runner.
-package main
+package cli
 
 import (
 	"context"

@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -369,10 +370,10 @@ func TestMlsStateWritesNoPlaintext(t *testing.T) {
 	}
 	state := groups[0].(*mlsRealGroup).state
 	secrets := map[string][]byte{
-		"exporter_secret": state.exporterSecret,
-		"init_secret":     state.initSecret,
-		"a leaf key":      state.tree.leafNode(state.ownLeaf()).encryptionKey[:64],
-		"a credential":    state.tree.leafNode(state.ownLeaf()).credential.urMlsCredential[:48],
+		"exporter_secret":    state.exporterSecret,
+		"init_secret":        state.initSecret,
+		"a leaf key":         state.tree.leafNode(state.ownLeaf()).encryptionKey[:64],
+		"a credential":       state.tree.leafNode(state.ownLeaf()).credential.urMlsCredential[:48],
 		"the signature seed": state.signatureKey.Seed(),
 	}
 	for path, content := range backendSnapshot(t, backend) {
@@ -585,4 +586,172 @@ func TestMlsStateDraftMatchReadsOnlyItsHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	mlsTestAgree(t, mlsTestFollow(t, groups, 1, adopted, other.Message()))
+}
+
+// A commit that adds many devices makes a draft header longer than one section, and the draft still writes and reads
+// back whole.
+func TestMlsStateDraftHoldsACommitLongerThanASection(t *testing.T) {
+	world := newMlsTestWorld(t)
+	a, b := world.sidecar(nil), world.sidecar(nil)
+	groups := mlsTestGroupOf(t, a, b)
+	commit, err := groups[0].Commit(&MlsCommitArgs{Path: true, AuthenticatedData: []byte("add")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, staged := a.engine, *commit.(*mlsRealStagedCommit).staged
+	groupId := groups[0].GroupId()
+	for _, byteCount := range []int{1, mlsStateSectionMaxByteCount, 2*mlsStateSectionMaxByteCount + 7} {
+		// a period no section's length is a multiple of, so a section lost, doubled or moved shows
+		staged.message = bytes.Repeat([]byte("message"), byteCount/7+1)[:byteCount]
+		staged.welcome = bytes.Repeat([]byte("a welcome"), byteCount/9+1)[:byteCount]
+		if err := engine.store.putDraft(groupId, &staged); err != nil {
+			t.Fatalf("%d bytes: %v", byteCount, err)
+		}
+		read, err := engine.store.draft(groupId, engine.suite, engine.groupSettings, engine.credentialValidator, func(draft *mlsStagedState) bool {
+			return bytes.Equal(draft.message, staged.message)
+		})
+		if err != nil {
+			t.Fatalf("%d bytes: %v", byteCount, err)
+		}
+		if read == nil {
+			t.Fatalf("%d bytes: another message", byteCount)
+		}
+		if !bytes.Equal(read.welcome, staged.welcome) || read.next.epoch() != staged.next.epoch() || !slices.Equal(read.added, staged.added) {
+			t.Errorf("%d bytes: another draft", byteCount)
+		}
+		read.next.erase()
+	}
+}
+
+// A long body reads back equal at each side of a section's length, and the next section after it is its file's own.
+func TestMlsStateBodyEndsWithAShorterSection(t *testing.T) {
+	for _, byteCount := range []int{0, 1, mlsStateSectionMaxByteCount - 1, mlsStateSectionMaxByteCount, mlsStateSectionMaxByteCount + 1, 2 * mlsStateSectionMaxByteCount} {
+		body := bytes.Repeat([]byte("message"), byteCount/7+1)[:byteCount]
+		written := &bytes.Buffer{}
+		if err := mlsWriteStateBody(written, body); err != nil {
+			t.Fatalf("%d bytes: %v", byteCount, err)
+		}
+		if want := byteCount + 4*(byteCount/mlsStateSectionMaxByteCount+1); written.Len() != want {
+			t.Errorf("%d bytes: %d written, not %d", byteCount, written.Len(), want)
+		}
+		if err := mlsWriteStateSection(written, []byte("next")); err != nil {
+			t.Fatal(err)
+		}
+		encoded := bytes.Clone(written.Bytes())
+		if read, err := mlsReadStateBody(written); err != nil || !bytes.Equal(read, body) {
+			t.Errorf("%d bytes: read %d, %v", byteCount, len(read), err)
+		}
+		if next, err := mlsReadStateSection(written); err != nil || string(next) != "next" {
+			t.Errorf("%d bytes: then %q, %v", byteCount, next, err)
+		}
+		// cut inside the body, it is a failure and never a shorter body
+		if _, err := mlsReadStateBody(bytes.NewReader(encoded[:4+byteCount/2])); byteCount != 0 && !errors.Is(err, errMlsStateFormat) {
+			t.Errorf("%d bytes cut: %v", byteCount, err)
+		}
+	}
+}
+
+// The one file at a path ending in suffix, in a test store.
+func mlsTestFile(t *testing.T, store *mlsTestStore, suffix string) []byte {
+	t.Helper()
+	store.shared.stateLock.Lock()
+	defer store.shared.stateLock.Unlock()
+	for path, content := range store.shared.pathContents {
+		if strings.HasSuffix(path, suffix) {
+			return bytes.Clone(content)
+		}
+	}
+	t.Fatalf("no %s", suffix)
+	return nil
+}
+
+// A draft read as versions of the app before the long header do: its header is the first section and no more. The
+// commit's message, and the first section.
+func mlsTestReadDraftOfOneSection(engine *mlsEngine, file []byte) ([]byte, []byte, error) {
+	reader := bytes.NewReader(file)
+	header, err := mlsReadStateSection(reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	staged, err := mlsDecodeDraftHeader(header)
+	if err != nil {
+		return nil, nil, err
+	}
+	if staged.next, err = mlsReadGroupState(reader, engine.suite, engine.groupSettings, engine.credentialValidator); err != nil {
+		return nil, nil, err
+	}
+	defer staged.next.erase()
+	return staged.message, header, mlsReadStateEnd(reader)
+}
+
+// An older version of the app refuses a draft whose header is longer than a section as a file it can't read, also where
+// the header ends with a full section, and takes none of it for a commit.
+func TestMlsStateLongDraftIsRefusedByAnOlderReader(t *testing.T) {
+	world := newMlsTestWorld(t)
+	a, b := world.sidecar(nil), world.sidecar(nil)
+	groups := mlsTestGroupOf(t, a, b)
+	commit, err := groups[0].Commit(&MlsCommitArgs{Path: true, AuthenticatedData: []byte("add")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := *commit.(*mlsRealStagedCommit).staged
+	put := func(byteCount int) []byte {
+		staged.message = bytes.Repeat([]byte{7}, byteCount)
+		if err := a.engine.store.putDraft(groups[0].GroupId(), &staged); err != nil {
+			t.Fatal(err)
+		}
+		return mlsTestFile(t, a.store.(*mlsTestStore), "/draft")
+	}
+	// what the header holds beside a message of this length, whose own length takes the same bytes at the bound
+	const halfByteCount = mlsStateSectionMaxByteCount / 2
+	besideByteCount := int(binary.BigEndian.Uint32(put(halfByteCount)[:4])) - halfByteCount
+	for _, byteCount := range []int{mlsStateSectionMaxByteCount - besideByteCount, mlsStateSectionMaxByteCount, 3 * mlsStateSectionMaxByteCount} {
+		file := put(byteCount)
+		if length := binary.BigEndian.Uint32(file[:4]); length != mlsStateSectionMaxByteCount {
+			t.Fatalf("%d bytes: a first section of %d bytes", byteCount, length)
+		}
+		if message, _, err := mlsTestReadDraftOfOneSection(a.engine, file); !errors.Is(err, errMlsStateFormat) || !errors.Is(err, ErrSidecarStoreFailed) || message != nil {
+			t.Errorf("%d bytes: an older reader gives a message of %d bytes, %v", byteCount, len(message), err)
+		}
+	}
+}
+
+// A group that grows a few devices a commit writes its drafts as before the long header: an older version of the app
+// reads each to its end, and the header is one section with its length and its bytes alone.
+func TestMlsStateSmallDraftIsWrittenAsBefore(t *testing.T) {
+	world := newMlsTestWorld(t)
+	a, b := world.sidecar(nil), world.sidecar(nil)
+	group := mlsTestGroupOf(t, a, b)[0]
+	for round := range 3 {
+		adds := [][]byte{}
+		for range 3 {
+			keyPackage, err := world.sidecar(nil).engine.CreateKeyPackage(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			adds = append(adds, keyPackage.Encoded)
+		}
+		commit, err := group.Commit(&MlsCommitArgs{Adds: adds, Path: true, AuthenticatedData: []byte("add")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := mlsTestFile(t, a.store.(*mlsTestStore), "/draft")
+		message, header, err := mlsTestReadDraftOfOneSection(a.engine, file)
+		if err != nil || !bytes.Equal(message, commit.Message()) {
+			t.Fatalf("round %d: an older reader: %v", round, err)
+		}
+		before := &bytes.Buffer{}
+		if err := mlsWriteStateSection(before, header); err != nil {
+			t.Fatal(err)
+		}
+		if err := mlsWriteGroupState(before, commit.(*mlsRealStagedCommit).staged.next); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(file, before.Bytes()) {
+			t.Errorf("round %d: %d bytes written, not the %d of before", round, len(file), before.Len())
+		}
+		if group, err = commit.Adopt(); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

@@ -40,7 +40,7 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 		if sourceNeeded && (authority.FreezeSource == nil || authority.RefileGrants == nil) {
 			return nil, fmt.Errorf("%w: a merge needs a source write fence and a destination grant writer", ErrStorageMigrationIncomplete)
 		}
-		target, err := self.OpenStorageMigrationStore(ctx, destination)
+		target, err := self.OpenStorageMergeDestination(ctx, destination)
 		if err != nil {
 			return nil, err
 		}

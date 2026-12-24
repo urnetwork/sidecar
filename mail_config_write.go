@@ -59,6 +59,9 @@ type MailConfigActionArgs struct {
 	Summary string
 	// A decision already in hand, nil for none.
 	Decision *bridge.Signed
+	// A send that may already have been done, and that this one may repeat, nil for none: only a person who is told of it lets
+	// this one go (approval_earlier_act.go). A Go app's run sets it (go_app_act.go).
+	earlier *ApprovalEarlierAct
 }
 
 // What CreateAddress creates.
@@ -307,7 +310,7 @@ func (self *MailConfig) CreateAddress(ctx context.Context, args *MailCreateAddre
 	if err := self.store.Writable(ctx); err != nil {
 		return nil, err
 	}
-	if self.authority == nil || !self.authority.HonorsRecord(self.sidecarId, name.alias, self.clock.Now()) {
+	if !self.mayCreate(name.alias, mailboxRepoId) {
 		return nil, ErrMailConfigNoGrant
 	}
 	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: localPart, AliasGroup: args.Group}
@@ -484,6 +487,10 @@ func (self *mailConfigCreateBurnerEffect) Run(ctx context.Context, effectKey []b
 	}
 	burner := proto.Clone(self.burner).(*protocol.MailBurner)
 	burner.EffectKey = bytes.Clone(effectKey)
+	mailboxRepoId, err := IdFromBytes(burner.GetMailbox())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w: no mailbox", ErrSidecarEffectNotDone, ErrMailConfigInvalid)
+	}
 	content, err := proto.MarshalOptions{Deterministic: true}.Marshal(burner)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
@@ -509,7 +516,7 @@ func (self *mailConfigCreateBurnerEffect) Run(ctx context.Context, effectKey []b
 	}
 	refusal := fmt.Errorf("%w: no label", ErrMailConfigAddressTaken)
 	for _, name := range names {
-		if config.authority == nil || !config.authority.HonorsRecord(config.sidecarId, name.alias, config.clock.Now()) {
+		if !config.mayCreate(name.alias, mailboxRepoId) {
 			refusal = ErrMailConfigNoGrant
 			continue
 		}

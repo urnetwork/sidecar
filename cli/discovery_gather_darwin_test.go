@@ -5,7 +5,7 @@
 // name, port, TXT, target and address, marked LocalOnly so the host never publishes it; its withdrawal leaves the next
 // report; an unlisted type never shows; and the gatherer returns when its context ends.
 
-package main
+package cli
 
 import (
 	"context"

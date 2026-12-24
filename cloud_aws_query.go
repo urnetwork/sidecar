@@ -23,7 +23,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,7 +36,7 @@ const (
 )
 
 // An EC2 instance id.
-var cloudAwsInstanceIdPattern = regexp.MustCompile(`^i-[0-9a-f]{8,17}$`)
+var cloudAwsInstanceIdPattern = &lazyRegexp{expression: `^i-[0-9a-f]{8,17}$`}
 
 // An AWS answer the adapter refused by its status, with AWS's own error code where the answer names one.
 type cloudAwsStatusError struct {
@@ -329,7 +328,7 @@ type cloudAwsVolume struct {
 }
 
 // A volume id.
-var cloudAwsVolumeIdPattern = regexp.MustCompile(`^vol-[0-9a-f]{8,17}$`)
+var cloudAwsVolumeIdPattern = &lazyRegexp{expression: `^vol-[0-9a-f]{8,17}$`}
 
 // The stack's volumes by its tag and, where volumeId is given, that volume alone, refused as the instances are.
 func cloudAwsDescribeVolumes(ctx context.Context, client *http.Client, settings *cloudAwsConfig,

@@ -2,7 +2,7 @@
 // had a network, once, with a key for an ephemeral device, as a cloud session's start does, and nothing else. A server's
 // own script, which has no terminal and no agent above it, signs its machine in as before.
 
-package main
+package cli
 
 import (
 	"context"
@@ -193,7 +193,7 @@ func TestAnAgentSignsInNothingElse(t *testing.T) {
 }
 
 // A server's own script or service has no terminal and no agent above it: its sign-in goes through, with a key for a
-// lasting device too, and also where the machine is in a network already.
+// lasting device too. Where the machine is in that network already, its own device says so, and not the rule for agents.
 func TestAServersScriptSignsItsMachineIn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no owner-only file mode")
@@ -202,7 +202,8 @@ func TestAServersScriptSignsItsMachineIn(t *testing.T) {
 	if code, stdout, stderr := machine.connect(t, false); code != urExitOk || !strings.Contains(stdout, machine.networkId.String()) {
 		t.Fatalf("exit %d, %q, %q", code, stdout, stderr)
 	}
-	if code, _, stderr := machine.connect(t, false, "--replace", "--network="+machine.networkId.String()); code != urExitOk {
+	if code, _, stderr := machine.connect(t, false, "--replace", "--network="+machine.networkId.String()); code == urExitOk ||
+		!strings.Contains(stderr, sidecar.ErrSidecarEnrolled.Error()) || strings.Contains(stderr, sidecar.ErrDaemonFirstSignIn.Error()) {
 		t.Errorf("again, replacing: exit %d, %q", code, stderr)
 	}
 	if _, ok := sidecar.DaemonEphemeralNetworkOf(machine.stateDirectory); ok {

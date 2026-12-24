@@ -1909,7 +1909,7 @@ Section 14 answers `evsb-m2-11-dead-record-shared-slot` (14.9), with none of its
 
 ## 3. Zero-knowledge proofs of TLS delivery for outbound mail (smtpproof; §14.5)
 
-Status: complete (2026-11-11)
+Status: complete (2026-11-11). **Being replaced (DESIGN.md [owner decision 1214](DESIGN.md#od-1214), 2026-12-24):** the proof moves to VOLE-in-the-head, on phones, in browsers and on computers. The problem (3.1), the parts, the gate over them and their order stay. The Groth16 circuits, the Pedersen commitments, the key sets, the ceremony and every measured time and size here are the code's until then, and go with it. DESIGN.md §14.5 says what takes their place.
 
 Tasks held until complete: SMTP-M9-07, SMTP-M9-08, SMTP-M9-09, SMTP-M9-13, SMTP-M9-32.
 

@@ -3,7 +3,7 @@
 // The Unix editor uses the real controlling terminal despite redirected input
 // and output, and receives the temporary path as one literal argument.
 
-package main
+package cli
 
 import (
 	"context"

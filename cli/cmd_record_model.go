@@ -10,7 +10,7 @@
 // the bytes on disk at hashing and not what the engine loaded. Nothing is ever shown as attested. Weight paths stay
 // on this host.
 
-package main
+package cli
 
 import (
 	"context"

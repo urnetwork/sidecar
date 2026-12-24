@@ -85,7 +85,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -170,7 +169,7 @@ const (
 const programPageCompressedRule = "compressed archive bytes"
 
 // A request's correlation id's letters: what the page Worker takes, letters, digits, _ and -.
-var programPageRequestIdPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var programPageRequestIdPattern = &lazyRegexp{expression: `^[A-Za-z0-9_-]+$`}
 
 var (
 	// The page host has closed with its page.
@@ -495,7 +494,10 @@ type ProgramPageRunner struct {
 // program_schedule_review's answer: the approval as kind 29's card shows it, with its review id.
 type ProgramPageScheduleReview struct {
 	// The person may confirm narrower terms under the existing approval.
-	Narrows  bool                     `json:"narrows,omitempty"`
+	Narrows bool `json:"narrows,omitempty"`
+	// With Narrows: the terms are the approval's as they are, which is how a person sets a paused schedule going again.
+	Unchanged bool `json:"unchanged,omitempty"`
+
 	ReviewId string                   `json:"review_id"`
 	Expires  time.Time                `json:"expires"`
 	Approval *ProgramStandingApproval `json:"approval"`

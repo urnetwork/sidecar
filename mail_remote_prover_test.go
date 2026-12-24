@@ -26,6 +26,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -221,7 +222,9 @@ func TestMailRemoteProverReceiverOutboxQueuesTheSend(t *testing.T) {
 	device := pair.paired.client
 	receiverActions := len(pair.receiver.gate.actions)
 
-	result, err := device.Send(ctx, testMailRemoteProverSend())
+	send := testMailRemoteProverSend()
+	send.Action.earlier = &ApprovalEarlierAct{Began: time.UnixMilli(1), Evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT}
+	result, err := device.Send(ctx, send)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,6 +235,9 @@ func TestMailRemoteProverReceiverOutboxQueuesTheSend(t *testing.T) {
 	}
 	if len(pair.paired.gate.actions) != 1 || pair.paired.gate.actions[0].Kind != SidecarActionMail || pair.paired.gate.runCount != 1 {
 		t.Fatalf("E's gate saw %d actions, ran %d", len(pair.paired.gate.actions), pair.paired.gate.runCount)
+	}
+	if earlier := pair.paired.gate.actions[0].earlier; earlier != send.Action.earlier {
+		t.Fatalf("E's gate is told of %+v", earlier)
 	}
 	if len(pair.receiver.gate.actions) != receiverActions {
 		t.Fatalf("R's gate was asked %d times", len(pair.receiver.gate.actions)-receiverActions)

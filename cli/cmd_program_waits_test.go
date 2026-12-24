@@ -1,6 +1,6 @@
 // CLI wait display is independent of the busy indicator and never treats server-provided text
 // as a trusted label. The person's action is resolved by its own authorized surface.
-package main
+package cli
 
 import (
 	"testing"

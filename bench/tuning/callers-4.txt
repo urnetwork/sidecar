@@ -1,0 +1,74 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: callers-4
+kind: callers
+date: 2026-12-23
+license: MPL-2.0
+lines: uses.txt
+
+We are about to remove the environment variable `LEGACY_TOKEN`. Which files in `app/` use it, by reading it or by checking that it is set? Write their names, such as `main.py`, to `uses.txt`, one per line.
+-- before/app/cache.py --
+import os
+
+TTL = int(os.environ.get("CACHE_TTL", "60"))
+# LEGACY_TOKEN was read here before the cache had its own login
+-- before/app/export.py --
+from app.settings import need
+
+PREFIX = "LEGACY_"
+
+
+def keys():
+    return [need(PREFIX + part) for part in ("USER", "TOKEN")]
+-- before/app/health.py --
+NAMES = ["MAIL_USER", "LEGACY_TOKEN", "CACHE_TTL"]
+
+
+def missing(env):
+    return [name for name in NAMES if name not in env]
+-- before/app/mailer.py --
+import os
+
+
+def login():
+    return os.environ["MAIL_USER"], os.environ["LEGACY_TOKEN"]
+-- before/app/main.py --
+import os
+
+from app import cache, mailer, reports
+
+DEBUG = os.environ.get("DEBUG") == "1"
+-- before/app/reports.py --
+from app.settings import need
+
+
+def token():
+    return need("LEGACY" + "_TOKEN")
+-- before/app/settings.py --
+import os
+
+
+def need(name):
+    """The setting name, or an error that says which one is missing."""
+    value = os.environ.get(name)
+    if not value:
+        raise SystemExit(f"set {name}")
+    return value
+-- before/app/upload.py --
+from app.settings import need
+
+TOKEN = need("LEGACY_TOKEN_V2")
+-- before/docs/env.md --
+| Variable | Read by |
+|---|---|
+| `LEGACY_TOKEN` | cache.py, mailer.py (this table is from 2024) |
+| `LEGACY_TOKEN_V2` | upload.py |
+-- after/uses.txt --
+mailer.py
+reports.py
+export.py
+health.py
+-- wrong/uses.txt --
+cache.py
+mailer.py
+upload.py
+health.py

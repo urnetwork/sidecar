@@ -1,6 +1,6 @@
 // Personal lifecycle commands use the same local admission as Get. Only the
 // controlling terminal can answer an approval question.
-package main
+package cli
 
 import (
 	"context"

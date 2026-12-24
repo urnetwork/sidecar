@@ -221,6 +221,11 @@ func (self *testBridgeSink) SetFork(fork bool) error {
 	return nil
 }
 
+func (self *testBridgeSink) DropState(from uint64) error {
+	self.events.add(fmt.Sprint("drop from ", from))
+	return nil
+}
+
 func (self *testBridgeSink) Decision() BridgeSinkDecision {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

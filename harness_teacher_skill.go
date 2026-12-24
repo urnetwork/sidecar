@@ -6,7 +6,6 @@ package sidecar
 
 import (
 	"errors"
-	"regexp"
 	"strings"
 )
 
@@ -18,7 +17,7 @@ type HarnessTeacherSkill struct {
 }
 
 // Names must be single path components that the command grammar can address without quoting.
-var harnessTeacherSkillName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+var harnessTeacherSkillName = &lazyRegexp{expression: `^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`}
 
 // Reserve all integration names, including every skill hidden by the current tier.
 func (self *HarnessTeacherContent) validateSkills() error {

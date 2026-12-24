@@ -1,5 +1,5 @@
 // A fixture control socket and the person's own terminal, without a token.
-package main
+package cli
 
 import (
 	"context"

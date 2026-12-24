@@ -155,6 +155,8 @@ func (self *gitPipeFS) reply(op string) (*gitPipeFrame, error) {
 		return nil, fs.ErrNotExist
 	case "exists":
 		return nil, fs.ErrExist
+	case "full":
+		return nil, ErrGitDiskFull
 	case "failure":
 		return nil, errGitPipe
 	case "eof":

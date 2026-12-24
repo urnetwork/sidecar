@@ -252,6 +252,9 @@ func (self *StorageHolderLink) dialOnce(ctx context.Context, kind protocol.Store
 	case storageHolderAway(err):
 		self.setOffline(true)
 		return nil, fmt.Errorf("%w: %w", ErrStorageHolderOffline, err)
+	case errors.Is(err, ErrSocketDenied) || errors.Is(err, ErrSocketBusy):
+		// a holder that refuses is there: left offline, its refusal would read as its absence
+		self.setOffline(false)
 	}
 	return nil, err
 }

@@ -26,7 +26,6 @@ import (
 	"encoding/json"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -38,7 +37,7 @@ type ComputePolicyOptionalLines map[string]json.RawMessage
 var computePolicyOptionalType = reflect.TypeFor[ComputePolicyOptionalLines]()
 
 // A name a line of the policy may have: lowercase words joined by underscores, as every member's is.
-var computePolicyLinePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
+var computePolicyLinePattern = &lazyRegexp{expression: `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`}
 
 // One optional line this build reads.
 type computePolicyOptionalReader struct {

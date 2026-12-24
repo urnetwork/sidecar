@@ -1,7 +1,7 @@
 //go:build linux && ur_enclave
 
 // Measured boot's daemon composition. The incarnation keeps the same process, memory Sidecar and firewall.
-package main
+package cli
 
 import (
 	"context"

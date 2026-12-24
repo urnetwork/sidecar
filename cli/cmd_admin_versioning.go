@@ -13,7 +13,7 @@
 // filed with --rules (D-TEAM-26; owner decision 699; QD-1207): the record stands under that signer, as every reader
 // holds it, until one of them files another.
 
-package main
+package cli
 
 import (
 	"context"

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -77,7 +76,7 @@ func (self *harnessAgent) durationKey(step AgentWorkStep) harnessDurationKey {
 }
 
 // The original test list and any required integrated checks stay in pass one.
-var harnessCheckStep = regexp.MustCompile(`(?i)\b(test|tests|check|checks|verify|verification|validate|validation|lint|assert|audit|review|smoke)\b`)
+var harnessCheckStep = &lazyRegexp{expression: `(?i)\b(test|tests|check|checks|verify|verification|validate|validation|lint|assert|audit|review|smoke)\b`}
 
 // Reopening a journal cannot double count a step already measured here.
 func (self *harnessDurationHistory) add(id string, sample harnessDurationSample, count int) {

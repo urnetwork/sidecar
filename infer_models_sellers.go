@@ -29,28 +29,13 @@ type InferModelsSellers struct {
 	Highest InferModelsSellerPrice `json:"highest"`
 }
 
-// The catalog's TEE offers a run could start at now, by the weights policy pins them to. It leaves out one that is
-// unavailable, asks no price, was not measured by the bench, or whose seller has no price of its own to check against.
+// The catalog's TEE offers a run could start at now, by the weights policy pins them to (inferTeeOfferOf).
 func inferModelsSellerOffers(catalog *InferCatalog, policy *ComputePolicy, now time.Time) map[string][]inferTeeOffer {
 	offers := map[string][]inferTeeOffer{}
 	for _, entry := range catalog.entries {
-		if entry.Kind != InferCatalogKindTee || entry.Unavailable != "" || entry.Remote == nil || entry.Remote.Weights == "" ||
-			inferTeePlaceRefusal(entry.Remote.RegionClaim) != "" || len(inferModelsPublicationProfiles(entry, policy, now)) == 0 {
-			continue
+		if offer, ok := inferTeeOfferOf(entry, entry.DefaultEffort, policy, now); ok {
+			offers[offer.weights] = append(offers[offer.weights], offer)
 		}
-		seller := policy.Provider(entry.Provider)
-		model := seller.Model(entry.Model)
-		if seller.PriceList == nil && seller.PriceKey == "" || model == nil || model.BenchScore == nil {
-			continue
-		}
-		tier := slices.IndexFunc(entry.Remote.Tiers, func(tier InferOfferTier) bool { return tier.Name == inferTierInteractive })
-		if tier < 0 || entry.Remote.Tiers[tier].InputNanoUsdPerMillion <= 0 || entry.Remote.Tiers[tier].OutputNanoUsdPerMillion <= 0 {
-			continue
-		}
-		offers[entry.Remote.Weights] = append(offers[entry.Remote.Weights], inferTeeOffer{
-			name: entry.Name(entry.DefaultEffort), provider: entry.Provider, weights: entry.Remote.Weights, label: entry.Label,
-			verified: true, allowed: true, bench: model.BenchTasks, score: int(*model.BenchScore), tier: entry.Remote.Tiers[tier],
-		})
 	}
 	return offers
 }
@@ -98,7 +83,7 @@ func (self InferModelsSellerPrice) below(other InferModelsSellerPrice) bool {
 // Gives the listing its sellers where a run could change its seller at all: one that can't read a seller's own price
 // stays with the seller its model names, so no other price is shown.
 func (self *sidecarInfer) addSellers(listing *InferModelsListing, catalog *InferCatalog, policy *ComputePolicy, settings *InferSettings, now time.Time) {
-	if self.sellerPrice != nil {
+	if self.router != nil && self.router.sellers != nil {
 		listing.addSellers(catalog, policy, settings, now)
 	}
 }
@@ -109,11 +94,7 @@ func (self *InferModelsListing) addSellers(catalog *InferCatalog, policy *Comput
 	if !slices.ContainsFunc(self.Entries, func(row *InferModelsEntry) bool { return row.SellerEligible }) {
 		return
 	}
-	tee := DefaultInferTeeSettings()
-	if settings != nil && settings.Tee != nil {
-		tee = settings.Tee
-	}
-	choice := &inferTeeSellerChoice{settings: tee, anySeller: true, now: now}
+	choice := &inferTeeSellerChoice{settings: settings.teeOrDefault(), anySeller: true, now: now}
 	offers := inferModelsSellerOffers(catalog, policy, now)
 	for _, row := range self.Entries {
 		if row.SellerEligible && row.Remote != nil {

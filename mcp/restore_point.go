@@ -335,8 +335,8 @@ func (self *RestorePoints) Remove(networkId sidecar.Id, runId sidecar.Id) error 
 
 // Runs git in dir with args, answering its stdout. The environment is the daemon's own, with no prompt.
 func (self *RestorePoints) runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	command := exec.CommandContext(ctx, self.git, append([]string{"-C", dir}, args...)...)
-	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	command := sidecar.CommandWithoutWindow(exec.CommandContext(ctx, self.git, append([]string{"-C", dir}, args...)...))
+	command.Env = append(sidecar.ProgramEnvironment(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 	stdout := &bytes.Buffer{}
 	command.Stdout = stdout
 	command.Stderr = io.Discard

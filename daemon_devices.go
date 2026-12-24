@@ -5,6 +5,7 @@
 // remote-mode app's control calls reach (CORE-M8-03, D-SDK-30).
 //
 //	devices.list      Devices(): this member's admitted sidecars, this one first
+//	devices.waiting   WaitingDevices(): the devices this member set up that wait to be let in, which api lists
 //	devices.preview   PreviewDeviceRevoke: the plan a person reads, of a device named by its sidecar_id or its config
 //	                  device name; signs nothing
 //	devices.revoke    RevokeDevice of a previewed plan: a Confirm method, so it runs only from a control call whose
@@ -48,6 +49,8 @@ import (
 const (
 	// ur devices.
 	DaemonMethodDevicesList = "devices.list"
+	// ur devices, for the ones that wait to be let in.
+	DaemonMethodDevicesWaiting = "devices.waiting"
 	// ur devices revoke, before the person confirms.
 	DaemonMethodDevicesPreview = "devices.preview"
 	// Beside the plan: whether the removal would leave notes or settings behind that the person may keep.
@@ -86,6 +89,8 @@ type DaemonDevice struct {
 	// It can answer this member's approvals. An older daemon leaves it out.
 	CanApprove bool   `json:"can_approve,omitempty"`
 	State      string `json:"state"`
+	// MemberDevice.RevokeReason. An older daemon leaves it out.
+	RevokeReason string `json:"revoke_reason,omitempty"`
 	// In milliseconds since the epoch; 0 for none seen.
 	AdmittedAtMs int64 `json:"admitted_at_ms,omitempty"`
 	LastChangeMs int64 `json:"last_change_ms,omitempty"`
@@ -103,6 +108,11 @@ type DaemonDevicesListReply struct {
 	Saving []Id `json:"saving,omitempty"`
 	// Those whose notes and settings the person kept in vain: see DeviceRevokesNotKept.
 	NotKept []Id `json:"not_kept,omitempty"`
+}
+
+// devices.waiting's reply. Its params are devices.list's.
+type DaemonDevicesWaitingReply struct {
+	Devices []*SidecarWaitingDevice `json:"devices"`
 }
 
 // One row of a plan.
@@ -275,6 +285,7 @@ func daemonDevicesOf(devices []MemberDevice) []*DaemonDevice {
 			Ephemeral:    device.Ephemeral,
 			CanApprove:   device.CanApprove,
 			State:        device.State,
+			RevokeReason: device.RevokeReason,
 			AdmittedAtMs: daemonDevicesMs(device.AdmittedAt),
 			LastChangeMs: daemonDevicesMs(device.LastChange),
 		})
@@ -454,6 +465,21 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 				reply.Saving, _ = call.Sidecar.DeviceRevokesSaving()
 				reply.NotKept, _ = call.Sidecar.DeviceRevokesNotKept()
 				return reply, nil
+			},
+		},
+		{
+			Name:    DaemonMethodDevicesWaiting,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonDevicesListParams{}
+				if err := decodeDaemonDevicesParams(call, params); err != nil {
+					return nil, err
+				}
+				devices, err := call.Sidecar.WaitingDevices(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonDevicesWaitingReply{Devices: devices}, nil
 			},
 		},
 		{

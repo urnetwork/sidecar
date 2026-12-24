@@ -15,7 +15,7 @@
 //	        each line sanitized; then the question, and program.trust for exactly the version read, confirmed only by a
 //	        yes typed there
 
-package main
+package cli
 
 import (
 	"context"
@@ -200,7 +200,7 @@ func urProgramImportSheetText(sheet *sidecar.ProgramImportReview) string {
 		model := sidecar.HarnessSanitizeLine(agent.Model)
 		switch {
 		case agent.PlanChoice:
-			model += " (choose this personal plan model or another model for this agent)"
+			model += " (choose this personal model or another model for this agent)"
 		case agent.ModelRefused:
 			model += " (refused here: pick another)"
 		case agent.Check != "":

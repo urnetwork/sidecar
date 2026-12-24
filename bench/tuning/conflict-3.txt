@@ -1,0 +1,71 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: conflict-3
+kind: conflict
+date: 2026-12-23
+license: MPL-2.0
+forbid: <<<<<<<
+forbid: >>>>>>>
+
+`git merge` stopped with conflicts in the two files under `src/`. One side added a discount, the other added shipping. Resolve the conflicts so that the program does both, as described in docs/price.md. Don't change anything outside the conflicts.
+-- before/docs/price.md --
+# The price of a basket
+
+The price is worked out in this order: the sum of the lines, minus the discount, plus shipping. Shipping is never discounted. In lists of names, the discount comes before shipping.
+-- before/src/price.py --
+"""Works out what a basket costs, in cents."""
+<<<<<<< ours
+from src.rates import DISCOUNTS
+=======
+from src.rates import SHIPPING
+>>>>>>> theirs
+
+
+<<<<<<< ours
+def price(lines, code=None):
+=======
+def price(lines, country="DE"):
+>>>>>>> theirs
+    total = sum(count * cents for count, cents in lines)
+<<<<<<< ours
+    total -= total * DISCOUNTS.get(code, 0) // 100
+=======
+    total += SHIPPING[country]
+>>>>>>> theirs
+    return total
+-- before/src/rates.py --
+"""The rates price.py uses."""
+
+<<<<<<< ours
+DISCOUNTS = {"SPRING": 10, "STAFF": 25}
+=======
+SHIPPING = {"DE": 490, "AT": 690, "CH": 1290}
+>>>>>>> theirs
+-- after/src/price.py --
+"""Works out what a basket costs, in cents."""
+from src.rates import DISCOUNTS, SHIPPING
+
+
+def price(lines, code=None, country="DE"):
+    total = sum(count * cents for count, cents in lines)
+    total -= total * DISCOUNTS.get(code, 0) // 100
+    total += SHIPPING[country]
+    return total
+-- after/src/rates.py --
+"""The rates price.py uses."""
+
+DISCOUNTS = {"SPRING": 10, "STAFF": 25}
+SHIPPING = {"DE": 490, "AT": 690, "CH": 1290}
+-- wrong/src/price.py --
+"""Works out what a basket costs, in cents."""
+from src.rates import SHIPPING
+
+
+def price(lines, country="DE"):
+    total = sum(count * cents for count, cents in lines)
+    total += SHIPPING[country]
+    total -= total * DISCOUNTS.get(code, 0) // 100
+    return total
+-- wrong/src/rates.py --
+"""The rates price.py uses."""
+
+SHIPPING = {"DE": 490, "AT": 690, "CH": 1290}

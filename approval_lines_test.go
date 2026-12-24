@@ -16,6 +16,7 @@ import (
 	"maps"
 	"math"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -264,6 +265,10 @@ func testApprovalLineRenders(t *testing.T) map[string]*ApprovalRender {
 	disclosures := testComputeDisclosures()
 	disclosures["inference:other"] = "Other keeps what it is sent for 30 days."
 	for name, stored := range forms {
+		if renders[name] != nil {
+			// a kind that both versions build, whose later form has a name of its own besides (testComputeRenderForms)
+			continue
+		}
 		request := testDeviceActionRequest(t, stored)
 		detail, err := testComputeDetailOpener{}.OpenActionDetail5(request.Action)
 		if err != nil {
@@ -303,14 +308,20 @@ func testApprovalLineText(line *ApprovalLine) string {
 	return text
 }
 
+// Whether a sentence of what page's action does says the field of that name, which has no line then.
+func testApprovalFieldMeant(page *ApprovalPage, name string) bool {
+	id := map[string]string{"took_tainted": ApprovalNoteDoesInternetAfter, "require_default_egress": ApprovalNoteDoesInternetKept}[name]
+	return id != "" && slices.ContainsFunc(page.Meanings, func(note *ApprovalNote) bool { return note.Id == id })
+}
+
 // Every field and section of a request's text has its line, of the same value, and every line has one: nothing stands
 // in the text alone. What the page has elsewhere is named here.
 func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 	kinds := map[SidecarActionKind]bool{}
 	for name, render := range testApprovalLineRenders(t) {
 		kinds[render.Kind] = true
-		lines := map[string]*ApprovalLine{}
-		for _, line := range render.Page().Lines {
+		lines, page := map[string]*ApprovalLine{}, render.Page()
+		for _, line := range page.Lines {
 			if line.Name == "" || len(line.Values) == 0 || lines[line.Name] != nil {
 				t.Errorf("%s: the line %s", name, testApprovalLineText(line))
 			}
@@ -326,6 +337,9 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 			if field.Name == "uses" || field.Name == "url.host" || strings.HasPrefix(field.Name, "calendar_") || device && slices.Contains([]string{"device_action.title", "device_action.target"}, field.Name) ||
 				device && strings.HasPrefix(field.Name, "device_action.lines[") {
 				// the page's count of uses, the host's line, and a calendar's cards (TestCalendarCardsHoldTheBlock)
+				continue
+			}
+			if testApprovalFieldMeant(page, field.Name) {
 				continue
 			}
 			line := lines[field.Name]
@@ -412,7 +426,7 @@ func TestApprovalLinesMail(t *testing.T) {
 		}), []string{"to | content alice@example.com | content bob@example.net",
 			"content_hash support | code " + strings.Repeat("42", 32), "from | content ops", "subject outside | content Re: Lease",
 			"conversation outside | content Lease", "files | count 2 | size 4096", "file_names outside | content lease.pdf, plan.pdf",
-			"content outside | content Hi Lee,\n\nboth attached\\u{202e}"}},
+			"content outside | content Hi Lee,\n\nboth attached\\u{202E}"}},
 		"mail_send with more files than can be named": {testApprovalMailPreview(&MailSendArgs{Subject: "Hi", Files: many}),
 			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
 				"from | content ops", "subject outside | content Hi", "files | count 4 | size 4", "file_names outside | content " + many[0].Name,
@@ -987,6 +1001,50 @@ func TestApprovalLinesOfDeviceActions(t *testing.T) {
 	got := slices.DeleteFunc(testApprovalLinesOfCompute(t, task), func(line string) bool { return strings.HasPrefix(line, "(auto.") })
 	if !slices.Equal(got, want) {
 		t.Errorf("a task for an attached session:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// What may already have been done stands before every other warning: by whom, when, how it is known, and whether it is this same act. The app
+// has words for each, and the text of ur approve says the same.
+func TestApprovalPageSaysWhatMayBeDone(t *testing.T) {
+	device, began := NewId(), time.UnixMilli(1762387200000)
+	want := map[protocol.ApprovalEarlierEvidence][2]string{
+		protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT:   {"act_unconfirmed_similar", "act_unconfirmed"},
+		protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN:   {"act_uncertain_similar", "act_uncertain"},
+		protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE:        {"act_done_similar", "act_done"},
+		protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY: {"act_offline", "act_offline"},
+	}
+	for value, name := range protocol.ApprovalEarlierEvidence_name {
+		evidence := protocol.ApprovalEarlierEvidence(value)
+		if value == 0 {
+			continue
+		}
+		for i, id := range want[evidence] {
+			if id == "" {
+				t.Fatalf("%s has no note", name)
+			}
+			earlier := &ApprovalEarlierAct{SidecarId: device, Began: began, Evidence: evidence, Same: i == 1}
+			values := []*ApprovalNoteValue{{Id: "device", Kind: "device", Text: device.String()}, {Id: "time", Kind: "time", Number: 1762387200000}}
+			if evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY {
+				earlier.Began, earlier.Same = time.Time{}, false
+				values = values[:1]
+			}
+			requested := testRecordRequest(t, buildTestAction(t, testBuildableActions()["alias_create"]).Bytes)
+			requested.Version, requested.Uses, requested.Earlier = 4, 1, earlier.proto(device)
+			requested.Risk = uint32(protocol.SidecarRisk_SIDECAR_RISK_HIGH)
+			request, err := ParseStoredApprovalRequest(testRecordStored(t, requested))
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			render := RenderApprovalRequest(request)
+			page := render.Page()
+			if len(page.Warnings) != 2 || page.Warnings[0].Id != id || !reflect.DeepEqual(page.Warnings[0].Values, values) ||
+				page.Warnings[1].Id != ApprovalNoteRequestHighRisk || !page.Worded(nil) {
+				t.Errorf("%s: %+v", name, page.Warnings)
+			} else if !strings.Contains(render.Text(), "\n"+page.Warnings[0].Text+"\n") {
+				t.Errorf("%s: the text is without %q", name, page.Warnings[0].Text)
+			}
+		}
 	}
 }
 

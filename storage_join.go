@@ -96,6 +96,7 @@ func init() {
 		sidecar.storageJoin().signal(false)
 	}
 	storageJoinSwitching = (*Sidecar).storageSwitching
+	fillStorageSwitching = (*Sidecar).fillStorageSwitchingOf
 	memberReplicaJoinPending = func(sidecar *Sidecar) bool {
 		return sidecar.storageJoin().rebinding.Load()
 	}
@@ -222,7 +223,8 @@ type StorageJoinStatus struct {
 	Switching bool
 	// Within Switching, once it has gone on for SidecarStorageDeviceSettings.SwitchingWaitsAfter: the device that holds
 	// the joined store, which doesn't answer, so the change goes on once it is online. Nil otherwise. A holder that
-	// answers, or goes away again, is told by the storage event, not by the join's own.
+	// answers, or goes away again, is told by the storage event, not by the join's own. SidecarStorageState says all of
+	// this too, and its event tells each change.
 	SwitchingWaitsFor *Id
 	// Within Switching: this device waits for the left store's answer to a write it had sent, which a person sees as the
 	// last upload being finished, at most EvsSettings.RequestTimeout.

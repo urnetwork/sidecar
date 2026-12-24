@@ -158,14 +158,17 @@ func (self *testComputeOverrunCatalog) Version(context.Context) (uint64, error) 
 	return self.version, nil
 }
 
-// The provider editor projects a paused provider and separate verified hardware
-// from the device's own inference component. Recheck the displayed observation
-// against the actual signed config writer before creating even a pending push.
-func TestComputeOverrunStopPreviewAtWriter(t *testing.T) {
-	ctx := t.Context()
+// An owner's device whose own inference component can tell what a stop of the paused provider engy does, over the
+// signed config writer. Each of keys is a live presence key of its member.
+func newTestComputeOverrunWriter(t *testing.T, keys ...*testPresenceKey) (*testNetworkDisclosureReview, *testComputeOverrunCatalog) {
+	t.Helper()
 	world := newTestNetworkDisclosureReview(t, false)
 	core := world.core
-	_, state, tip, err := core.aclSaveContext(ctx, true)
+	for _, key := range keys {
+		world.net.registerPresenceKey(world.net.owner, key)
+		world.ref.client.position.Set(world.net.n)
+	}
+	_, state, _, err := core.aclSaveContext(t.Context(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,6 +202,20 @@ func TestComputeOverrunStopPreviewAtWriter(t *testing.T) {
 			return &sidecarInfer{router: inference.router}, nil
 		}, nil),
 	}))
+	return world, catalog
+}
+
+// The provider editor projects a paused provider and separate verified hardware
+// from the device's own inference component. Recheck the displayed observation
+// against the actual signed config writer before creating even a pending push.
+func TestComputeOverrunStopPreviewAtWriter(t *testing.T) {
+	ctx := t.Context()
+	world, catalog := newTestComputeOverrunWriter(t)
+	core := world.core
+	_, state, tip, err := core.aclSaveContext(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	provider := &ComputeProviderStatus{Provider: "engy", State: "paused", Open: true}
 	view := &ComputeOverrunsView{Providers: []*ComputeProviderStatus{provider}, CanAnswer: true}
 	core.computeProviderPreviews(ctx, view, state, tip)

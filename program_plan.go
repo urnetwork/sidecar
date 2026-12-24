@@ -14,7 +14,7 @@ import (
 
 // A save needs a new choice. The caller can display ProgramPlanChoices
 // and submit only the choices the person confirmed.
-var ErrProgramPlanChoice = errors.New("choose this personal plan model for this program")
+var ErrProgramPlanChoice = errors.New("choose this personal model for this program")
 
 // The agent and the exact model to ask about on a derived program's save.
 type ProgramPlanChoice struct {
@@ -107,13 +107,24 @@ func checkProgramPlans(program *Program) error {
 var (
 	ErrScheduledPlanLimit = errors.New("This scheduled run stopped because your plan reached its limit. Review your plan before running it again.")
 	ErrScheduledPlanEnded = errors.New("This scheduled run stopped because the plan login or model is unavailable. Check your plan or choose another model.")
+	ErrScheduledKeyLimit  = errors.New("This scheduled run stopped because your provider key reached its limit. Review the key before running it again.")
+	ErrScheduledKeyEnded  = errors.New("This scheduled run stopped because your provider key or its model can't be used. Check the key or choose another model.")
+	// An unattended run spends only up to an amount the person set (DESIGN-THIRD-PASS §56.10).
+	ErrScheduledKeyUnbounded = errors.New("A scheduled run on a provider key needs a monthly limit on the key and a price for the model. Set both, then run it again.")
+	// Nothing for the person to change: the next time may find it.
+	ErrScheduledModelAway = errors.New("This scheduled run stopped because its model couldn't be reached.")
 )
 
-// All such refusals stop the schedule watch. A manual prompt may offer
-// alternatives. An unattended run never retries, waits or switches billing.
+// Each such refusal ends the run, and programScheduleReasonOf says whether the
+// schedule pauses with it. A manual prompt may offer alternatives. An unattended
+// run never retries, waits or switches billing. Nil for a failure that says
+// nothing of the plan or the key, which ends as any model's does.
 func scheduledPlanError(model string, err error) error {
-	if err == nil || !ProgramPlanModel(model) {
+	if err == nil || !ProgramPlanModel(model) || programScheduleModelAway(err) {
 		return nil
+	}
+	if programKeyModel(model) {
+		return scheduledKeyError(err)
 	}
 	failure := &InferError{}
 	if errors.As(err, &failure) {
@@ -126,6 +137,35 @@ func scheduledPlanError(model string, err error) error {
 	}
 	if errors.Is(err, ErrPlanNotConnected) {
 		return ErrScheduledPlanEnded
+	}
+	return nil
+}
+
+// The same of a run on one of the person's provider keys: nil for a failure that says nothing of the key, which ends as
+// any model's does.
+func scheduledKeyError(err error) error {
+	for _, own := range []error{ErrScheduledKeyLimit, ErrScheduledKeyEnded, ErrScheduledKeyUnbounded} {
+		if errors.Is(err, own) {
+			return own
+		}
+	}
+	failure := &InferError{}
+	if !errors.As(err, &failure) {
+		return nil
+	}
+	switch failure.Code {
+	case InferErrorKeyLimit:
+		if programScheduleReasonLasts(programScheduleInferReason(failure)) {
+			return ErrScheduledKeyEnded
+		}
+		return ErrScheduledKeyLimit
+	case InferErrorKeyRefused, InferErrorKeyRegion, InferErrorModelUnavailable:
+		return ErrScheduledKeyEnded
+	case InferErrorModelRefused:
+		if failure.Reason == inferRefusedRuleKeyPriceUnknown || failure.Reason == inferRefusedRuleKeyNoLimit {
+			return ErrScheduledKeyUnbounded
+		}
+		return ErrScheduledKeyEnded
 	}
 	return nil
 }

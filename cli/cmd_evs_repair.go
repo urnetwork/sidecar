@@ -11,7 +11,7 @@
 //
 // The path is the person's own and goes only between ur and its daemon on this device (I-13).
 
-package main
+package cli
 
 import (
 	"context"

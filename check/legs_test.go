@@ -71,9 +71,16 @@ func (self *buildLeg) environment() []string {
 	return goEnvironment("GOOS="+self.goos, "GOARCH="+self.goarch, "CGO_ENABLED="+cgo)
 }
 
-// The packages a client links: sdk imports the root and protocol in sidecar-role files, and device
-// and protocol/bridge in device files (§18.10).
-var clientPatterns = []string{".", "./protocol", "./protocol/bridge", "./device"}
+// The packages a client links: sdk imports the root, protocol and goapp in sidecar-role files, and device
+// and protocol/bridge in device files (§18.10). The page Worker's legs and the network extensions' have lists of
+// their own, without goapp (DESIGN-COMPUTE §58.3).
+var clientPatterns = []string{".", "./protocol", "./protocol/bridge", "./device", "./goapp"}
+
+// What a desktop's sdk links beside those: an app there builds and runs Go apps itself (DESIGN-COMPUTE §58.2, §58.3).
+var desktopPatterns = slices.Concat(clientPatterns, []string{"./goappbuilder", "./goappengine"})
+
+// What a Mac's sdk links beside those: its apps hear there what changed in the person's folders (owner decision 1227).
+var macPatterns = slices.Concat(desktopPatterns, []string{"./macfolders"})
 
 // The packages Apple's network extensions link (D-SDK-20; DESIGN-DETAILS 4.2.3): device and protocol/bridge whole, and
 // the root and protocol as the forwarding leg's list leaves them, every other file of theirs carrying !ios_extension.
@@ -103,9 +110,16 @@ const (
 // host, because a leg is what it names on any machine.
 func defaultBuildLegs() []*buildLeg {
 	clientLeg := func(name string, goos string, goarch string, cgoEnabled bool, tags ...string) *buildLeg {
+		patterns := clientPatterns
+		switch {
+		case goos == "darwin" || slices.Contains(tags, gomobileMacosTag):
+			patterns = macPatterns
+		case goos == "linux" || goos == "windows":
+			patterns = desktopPatterns
+		}
 		return &buildLeg{
 			name: name, moduleName: ".", goos: goos, goarch: goarch, cgoEnabled: cgoEnabled, tags: tags,
-			patterns: clientPatterns, class: classClient, ships: true,
+			patterns: patterns, class: classClient, ships: true,
 		}
 	}
 	deviceLeg := func(name string, goos string, goarch string, platformTags ...string) *buildLeg {

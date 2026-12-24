@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur approvals (DESIGN-COMPUTE §27.10, §27.11; SAFE-M13-10): the person's one switch for automatic approvals and their
 // acknowledgment of approvals:auto, as the daemon reads them from the member's vault (approvals.settings), and the

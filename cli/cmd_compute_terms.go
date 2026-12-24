@@ -13,7 +13,7 @@
 // A refusal prints its code and its fix. The clause's text reaches the terminal line by line through
 // HarnessSanitizeLine, so no byte of it acts on the terminal.
 
-package main
+package cli
 
 import (
 	"context"

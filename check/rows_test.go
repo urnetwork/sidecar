@@ -156,6 +156,21 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
+		row: "layering", item: "goapp beyond std and golang.org/x/mod (DESIGN-COMPUTE §58.3)",
+		rule:         (*repository).goAppImportFindings,
+		plantedTests: []string{"TestLayeringFailsOnGoappImportingTheRoot"},
+	},
+	{
+		row: "layering", item: "a network extension's or a Worker's leg linking what builds Go apps (DESIGN-COMPUTE §58.3; D-WASM-8)",
+		rule:         (*repository).goAppLegFindings,
+		plantedTests: []string{"TestLayeringFailsOnTheExtensionLinkingGoapp", "TestLayeringFailsOnThePageWorkerLinkingGoapp"},
+	},
+	{
+		row: "layering", item: "a phone's, a page's or a network extension's leg linking the desktops' engine for Go apps (DESIGN-COMPUTE §58.2; D-WASM-2, D-WASM-8)",
+		rule:         (*repository).goAppEngineLegFindings,
+		plantedTests: []string{"TestLayeringFailsOnAPhoneLinkingTheGoAppEngine"},
+	},
+	{
 		row: "layering", item: "a parent importing its child (R-REPO-5)",
 		rule:         (*repository).parentImportFindings,
 		plantedTests: []string{"TestLayeringFailsOnAParentImportingItsChild"},
@@ -341,10 +356,10 @@ var failsOnRows = []failsOnRow{
 		plantedTests: []string{"TestHygieneFailsOnAGoWorkFile"},
 	},
 	{
-		row: "hygiene", item: "a package beside cli's or mlsinterop's own, or a file naming one, which the release's rewrite would break (§4.9)",
+		row: "hygiene", item: "a package beside mlsinterop's own, or a file naming mlsinterop or cli so that the release's rewrite would break it (§4.9)",
 		rule: (*repository).untaggedSubpackageFindings,
 		plantedTests: []string{
-			"TestHygieneFailsOnASubpackageOfCli", "TestHygieneFailsOnASubpackageOfMlsinterop", "TestHygieneAllowsACommandBesideCli",
+			"TestHygieneAllowsASubpackageOfCli", "TestHygieneFailsOnASubpackageOfMlsinterop", "TestHygieneAllowsACommandBesideMlsinterop",
 			"TestHygieneFailsOnAnExternalTestImportingMlsinterop", "TestHygieneFailsOnAQuotedPathOfCliOutsideAnImport",
 			"TestHygieneFailsOnAnEscapedQuotedPathOfCli",
 		},

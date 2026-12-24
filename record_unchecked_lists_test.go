@@ -334,6 +334,60 @@ func TestProgramARemovedPhoneWroteStartsInNoText(t *testing.T) {
 	}
 }
 
+// In a browser the person's key is asked for a text that is kept: the phone's, which nobody checked, and the one before
+// it too, since with either the program starts again.
+func TestProgramKeptInABrowserTakesPresence(t *testing.T) {
+	for _, current := range []struct {
+		name    string
+		checked bool
+	}{{name: "the phone's text"}, {name: "the text before it", checked: true}} {
+		t.Run(current.name, func(t *testing.T) {
+			world := newTestRecordPastWorld(t)
+			laptop := newTestStandingDevice(t, world.testRecordWorld, world.laptop)
+			laptop.create()
+			program, checked := laptop.program, laptop.ref
+			world.flush(laptop.record)
+			phone := newTestStandingDevice(t, world.testRecordWorld, world.phone)
+			phone.program, phone.ref = program, checked
+			phone.edit(func(program *sidecar.Program) { program.Description = "The phone's text." })
+			version := phone.ref.EntryId
+			world.flush(phone.record)
+			world.removePhone()
+			if current.checked {
+				version = checked.EntryId
+			}
+
+			fresh := newTestStandingDevice(t, world.testRecordWorld, world.fresh)
+			list, err := sidecar.NewProgramList(&sidecar.ProgramListSources{
+				Definitions: fresh.store.List, Unchecked: fresh.store.Unchecked, Put: fresh.store.Put, SidecarId: world.fresh.sidecarId,
+				Now: world.clock.Now, Tagged: func() bool { return false },
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			person := sidecar.NewProgramSaverForTest(t, fresh.store)
+			answer := person.Refuse()
+			if _, err := list.Keep(t.Context(), program.Id, version, nil, true); !errors.Is(err, sidecar.ErrSidecarActPresence) || len(person.Asked()) != 1 {
+				t.Fatalf("refused: %v, asked %v", err, person.Asked())
+			}
+			if _, err := fresh.store.Get(t.Context(), program.Id); !errors.Is(err, sidecar.ErrProgramUnchecked) {
+				t.Fatalf("a text started that the person did not keep: %v", err)
+			}
+			answer()
+			if _, err := list.Keep(t.Context(), program.Id, version, nil, true); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(person.Asked(), []sidecar.HarnessSave{sidecar.HarnessSaveProgram, sidecar.HarnessSaveProgram}) {
+				t.Fatalf("asked %v", person.Asked())
+			}
+			world.flush(fresh.record)
+			if kept, err := fresh.store.Get(t.Context(), program.Id); err != nil || (kept.Program.Description == program.Description) != current.checked {
+				t.Fatalf("the kept text: %+v, %v", kept, err)
+			}
+		})
+	}
+}
+
 // A schedule approved for the text the laptop wrote does not start on the new device once the phone changed the text.
 func TestProgramScheduleHoldsForAProgramARemovedPhoneChanged(t *testing.T) {
 	world := newTestRecordPastWorld(t)

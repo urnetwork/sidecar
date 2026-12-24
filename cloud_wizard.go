@@ -197,6 +197,9 @@ func (self *CloudWizard) Clouds() []*CloudOffer {
 		}
 		slices.Sort(shapes)
 		_, signIn := adapter.(CloudSignInAdapter)
+		if named, ok := adapter.(CloudSignInNamed); ok {
+			signIn = signIn && named.SignsIn()
+		}
 		current := &CloudOffer{Cloud: cloud, Kinds: slices.Clone(offer.Kinds), KindRegions: offer.KindRegions, Shapes: shapes,
 			MachineTypes: maps.Clone(offer.ShapeMachineTypes), SignIn: signIn}
 		current.OrderEnclaveShapes()
@@ -438,6 +441,10 @@ func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*
 		if read, err = self.args.Stacks.Write(ctx, read, record); err != nil {
 			return nil, err
 		}
+		if next == CloudStepAdmit {
+			// admitted with its settings: what is left runs from the record on any later start
+			self.dropEnclaveRun(record.StackId)
+		}
 	}
 }
 
@@ -448,37 +455,6 @@ func (self *CloudWizard) keepPartial(ctx context.Context, read *CloudStackRead, 
 		return read, nil
 	}
 	return self.args.Stacks.Write(ctx, read, record)
-}
-
-// A copy of record that shares nothing with it.
-func cloneCloudStackRecord(record *CloudStackRecord) *CloudStackRecord {
-	copied := *record
-	copied.Services = slices.Clone(record.Services)
-	copied.Devices = slices.Clone(record.Devices)
-	if record.Resources != nil {
-		resources := *record.Resources
-		resources.Names = map[string]string{}
-		for role, name := range record.Resources.Names {
-			resources.Names[role] = name
-		}
-		copied.Resources = &resources
-	}
-	if record.SidecarId != nil {
-		id := *record.SidecarId
-		copied.SidecarId = &id
-	}
-	if record.ApprovalId != nil {
-		id := *record.ApprovalId
-		copied.ApprovalId = &id
-	}
-	if record.EnclaveId != nil {
-		id := *record.EnclaveId
-		copied.EnclaveId = &id
-	}
-	copied.Bootstrap = bytes.Clone(record.Bootstrap)
-	copied.Nonce = bytes.Clone(record.Nonce)
-	copied.EnclaveAction = bytes.Clone(record.EnclaveAction)
-	return &copied
 }
 
 // Whether two records encode to the same bytes.
@@ -772,8 +748,11 @@ type CloudStackStatus struct {
 	Running bool              `json:"running,omitempty"`
 	Pending string            `json:"pending,omitempty"`
 	Deleted bool              `json:"deleted,omitempty"`
-	Code    string            `json:"code,omitempty"`
-	Message string            `json:"message,omitempty"`
+	// An enclave this device made that can no longer be finished, since the process that verified it has ended: the
+	// person deletes the stack, which may cost money until then (QD-1669).
+	Unfinished bool   `json:"unfinished,omitempty"`
+	Code       string `json:"code,omitempty"`
+	Message    string `json:"message,omitempty"`
 	// In place of a record, with CLOUD_UNCHECKED: what a device wrote that counts no longer (cloud_claim.go).
 	Claim *CloudStackClaim `json:"claim,omitempty"`
 }
@@ -863,8 +842,21 @@ func (self *CloudWizard) Resize(ctx context.Context, stackId Id, shape string, d
 }
 
 // Deletes the stack (the file's comment): the store's holder only on the person's confirmation, the VM's sidecar
-// revoked first, then the VM and its disk, then this device's key, CA and credential for it, then its record.
+// revoked first, then the VM and its disk, then this device's key, CA and credential for it, then its record. A VM or
+// disk already gone in the cloud counts as deleted.
 func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore bool) error {
+	return self.deleteStack(ctx, stackId, deleteStore, false)
+}
+
+// Deletes the stack as Delete does, for a person who says they removed it in the cloud's own console: where the cloud
+// no longer lets this device in (CLOUD_ACCESS_REMOVED), so that no delete could ever succeed, the device's key and
+// credential and the stack's record go all the same. While the cloud still lets it in, the stack is deleted there.
+func (self *CloudWizard) DeleteRemoved(ctx context.Context, stackId Id, deleteStore bool) error {
+	return self.deleteStack(ctx, stackId, deleteStore, true)
+}
+
+// Delete and DeleteRemoved.
+func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStore bool, removed bool) error {
 	read, adapter, err := self.readStack(ctx, stackId)
 	if err != nil {
 		return err
@@ -892,7 +884,7 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 	key := hex.EncodeToString(stackId[:])
 	testHookBarrier("cloud.delete.vm", key)
 	if resources != nil {
-		if err := adapter.Delete(ctx, resources); err != nil {
+		if err := adapter.Delete(ctx, resources); err != nil && !(removed && CloudErrorCode(err) == CloudCodeAccessRemoved) {
 			return err
 		}
 	}
@@ -1114,6 +1106,28 @@ func (self *CloudWizard) SignInEnd(ctx context.Context, signInId Id, answer stri
 	}
 	self.clearCloudRefusals()
 	return credential, nil
+}
+
+// Lets go of the open sign-in signInId, which its person left: what its adapter holds goes at once. None is not an
+// error, since one may lapse or end meanwhile.
+func (self *CloudWizard) SignInLeave(signInId Id) {
+	start := func() *CloudSignInStart {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		start := self.signIns[signInId]
+		delete(self.signIns, signInId)
+		return start
+	}()
+	if start == nil {
+		return
+	}
+	adapter, _, err := self.adapter(start.Cloud)
+	if err != nil {
+		return
+	}
+	if leaver, ok := adapter.(CloudSignInLeaver); ok {
+		leaver.LeaveSignIn(start)
+	}
 }
 
 // The places the open sign-in signInId lets a stack go, for the person to pick one before SignInEnd (DESIGN-UI CL2:

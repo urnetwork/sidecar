@@ -1,5 +1,5 @@
 // Setup composes the same login and install entry points, with the caller's instance carried by the cli.
-package main
+package cli
 
 import (
 	"context"

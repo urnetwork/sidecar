@@ -2,7 +2,7 @@
 // plan into a temporary home, its gateway inputs prepared in memory, then a fake claude on PATH, a /bin/sh script that
 // writes down its arguments and environment, started by ur claude. Every path, model and key is synthetic.
 
-package main
+package cli
 
 import (
 	"bytes"

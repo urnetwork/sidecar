@@ -14,6 +14,7 @@ import (
 
 	operator "github.com/urnetwork/operator-core"
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
 )
 
 // One synthetic provider's endpoints and clear billing read.
@@ -202,7 +203,7 @@ func (self *ComputeTeeFixture) finish(ctx context.Context, op computeTeeOperatio
 
 // The fixture starts with one hundred prepaid units.
 func (self *ComputeTeeFixture) reserve(ctx context.Context, account computeUsdcAccountRef, key operator.Id, units computeUsdcUnits,
-	check func(*computeUsdcBalance, computeUsdcExposure) error) error {
+	share *model.ComputeUsdcNetworkShare, check func(*computeUsdcBalance, computeUsdcExposure) error) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if key != self.op.opKey || self.reservation != (computeTeeReservation{}) {
@@ -213,6 +214,12 @@ func (self *ComputeTeeFixture) reserve(ctx context.Context, account computeUsdcA
 	}
 	self.reservation = computeTeeReservation{account: account, requestId: key, reserveUnits: units, state: computeTeeReservationHeld}
 	return ctx.Err()
+}
+
+// The fixture makes one call, which no share holds.
+func (self *ComputeTeeFixture) networkFull(ctx context.Context, account computeUsdcAccountRef, share *model.ComputeUsdcNetworkShare,
+	units computeUsdcUnits) (bool, error) {
+	return false, ctx.Err()
 }
 
 // Reconcile the provider billing id before moving the account.

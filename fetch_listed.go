@@ -33,7 +33,6 @@ package sidecar
 
 import (
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -109,7 +108,7 @@ const (
 )
 
 // A URL in text: http or https, up to whitespace, a quote or an angle bracket.
-var fetchListedUrlPattern = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'\x60]+`)
+var fetchListedUrlPattern = &lazyRegexp{expression: `(?i)\bhttps?://[^\s<>"'\x60]+`}
 
 // What a URL found in text trails that is the text's, not the URL's.
 const fetchListedUrlTrailing = ".,;:!?)]}"

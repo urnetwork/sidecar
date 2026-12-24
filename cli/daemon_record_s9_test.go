@@ -1,6 +1,6 @@
 //go:build sidecar_e2e && (darwin || linux)
 
-package main
+package cli
 
 // S9 through ur hook and the daemon socket, with native EVS and GKM on enginenet. A scripted harness sends the
 // same events in both runs after a project install. One daemon goes away after the prompt and is rebuilt over the
@@ -36,7 +36,8 @@ func TestDaemonS9VaultCoverageAcrossRestart(t *testing.T) {
 	testDaemonS9Recording(t, true)
 }
 
-// Runs both schedules against the same fixture shape, with two like-typed, writable vaults for one member.
+// Runs both schedules against the same fixture shape, with two like-typed, writable vaults for one member: the one
+// their devices made, and one more.
 func testDaemonS9Recording(t *testing.T, restart bool) {
 	world, engines, devices := newDaemonSearchReaderWorld(t, 1, false)
 	pair := devices[0]
@@ -47,17 +48,13 @@ func testDaemonS9Recording(t *testing.T, restart bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	createVault := func() sidecar.Id {
-		t.Helper()
-		id, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-			Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return id
+	vaultId := world.awaitVault(engines, writer, reader)
+	alternateId, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
+		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	vaultId, alternateId := createVault(), createVault()
 	if _, err := reader.ConfigFollower().Client().WaitFor(world.ctx, writer.ConfigFollower().Client().Pin().GetVersion()); err != nil {
 		t.Fatal(err)
 	}

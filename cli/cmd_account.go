@@ -1,7 +1,7 @@
 // ur account: where on ur.io a person does what ur can't (owner decision 1148). The server takes each of these acts only
 // from a person's own sign-in, which ur never holds, so ur prints the page's address and opens nothing.
 
-package main
+package cli
 
 import (
 	"context"

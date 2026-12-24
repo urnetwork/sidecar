@@ -7,6 +7,8 @@
 //
 //	root     the OS file system opens every name beneath its root through an os.Root, so no name, and no link inside
 //	         the root, reaches out of it; the worktree still refuses to write through any link (git_worktree.go)
+//	waits    nothing waits on what another program put there: a named pipe in the place of a file or a directory, whose
+//	         open would last until its other end is opened, is refused as no file
 //	budget   every byte a write adds is reserved first from the workspace's budget (GitByteBudget), and what a
 //	         remove or a truncation frees is released, so a write past the workspace's cap fails before it lands
 //	         and leaves what was there; a nil budget reserves nothing past GitSettings' own limits
@@ -23,8 +25,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 )
+
+// A name that is no regular file, a named pipe among them, where one was to be read or written.
+var ErrGitNotFile = errors.New("git: not a regular file")
 
 // A write the workspace's budget refused before it landed.
 var ErrGitWorkspaceFull = errors.New("git: the write would pass the workspace's cap")
@@ -135,23 +142,41 @@ func (self *gitOsFileSystem) Lstat(name string) (fs.FileInfo, error) {
 	return self.root.Lstat(gitOsName(name))
 }
 
-// A regular file beneath the root, to read.
+// A regular file beneath the root, to read; ErrGitNotFile for anything else, which it never waits on.
 func (self *gitOsFileSystem) Open(name string) (io.ReadCloser, error) {
-	return self.root.Open(gitOsName(name))
+	return self.openFile(name, gitCloneOpenFlags, 0)
+}
+
+// Opens a regular file beneath the root with flags, which say not to wait.
+func (self *gitOsFileSystem) openFile(name string, flags int, perm fs.FileMode) (*os.File, error) {
+	file, err := self.root.OpenFile(gitOsName(name), flags, perm)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = &fs.PathError{Op: "open", Path: name, Err: ErrGitNotFile}
+	}
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
 }
 
 // A file beneath the root to write, its old size released from the budget where it is truncated, every write
 // reserved before it lands.
 func (self *gitOsFileSystem) Create(name string, perm fs.FileMode, exclusive bool) (GitFile, error) {
-	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC | gitOpenNoWaitFlag
 	if exclusive {
+		// nothing stands there to wait on
 		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	}
 	freed := int64(0)
 	if info, err := self.root.Lstat(gitOsName(name)); err == nil && info.Mode().IsRegular() && !exclusive {
 		freed = info.Size()
 	}
-	file, err := self.root.OpenFile(gitOsName(name), flags, perm)
+	file, err := self.openFile(name, flags, perm)
 	if err != nil {
 		return nil, err
 	}
@@ -200,9 +225,16 @@ func (self *gitOsFileSystem) MkdirAll(name string, perm fs.FileMode) error {
 	return self.root.MkdirAll(gitOsName(name), perm)
 }
 
-// A directory's entries beneath the root, sorted by name.
+// A directory's entries beneath the root, sorted by name, opened without waiting on what stands in its place.
 func (self *gitOsFileSystem) ReadDir(name string) ([]fs.DirEntry, error) {
-	return fs.ReadDir(self.root.FS(), path.Clean(name))
+	directory, err := self.root.OpenFile(gitOsName(name), gitCloneOpenFlags, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	entries, err := directory.ReadDir(-1)
+	slices.SortFunc(entries, func(a fs.DirEntry, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return entries, err
 }
 
 // Makes a link beneath the root holding target, which the worktree held to its rules first.

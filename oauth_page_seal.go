@@ -11,6 +11,9 @@ const DeviceSealPlatformPage DeviceSealPlatform = "page"
 // A keeper checks a Worker request against the parsed record before asking
 // gkm for its key. An unrelated secret record is never sent to a Worker.
 func pageCanAsk(record DeviceSealRecord) bool {
+	if key, ok := record.(*ProviderKeyRecord); ok {
+		return key != nil && providerKeyPagePurpose(key.Key)
+	}
 	connection, ok := record.(*Connection)
 	if !ok || connection == nil || connection.checkSealed() != nil {
 		return false

@@ -1,0 +1,149 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: rename-4
+kind: rename
+date: 2026-12-23
+license: MPL-2.0
+
+The host `mail.internal.example` is being replaced by `post.internal.example`. Change it in every file here. Hosts with other names stay, also where the old name is a part of theirs.
+-- before/deploy/app.yaml --
+services:
+  web:
+    image: web:4.2
+    env:
+      SMTP_HOST: mail.internal.example
+      SMTP_FALLBACK: mail.internal.example.backup.example
+  worker:
+    image: worker:4.2
+    env:
+      SMTP_HOST: mail.internal.example
+      ARCHIVE_HOST: webmail.internal.example
+-- before/deploy/hosts --
+10.0.4.10  mail.internal.example mail
+10.0.4.11  webmail.internal.example webmail
+10.0.4.12  old-mail.internal.example
+-- before/docs/runbook.md --
+# Mail runbook
+
+1. Check that mail.internal.example answers on port 25.
+2. If it doesn't, look at old-mail.internal.example, which still takes mail for the archive.
+3. People read their mail at https://webmail.internal.example/.
+
+Certificates for `mail.internal.example` renew on the first of each month.
+-- before/monitoring/checks.json --
+{
+  "checks": [
+    {
+      "name": "smtp",
+      "target": "mail.internal.example:25",
+      "every": "1m"
+    },
+    {
+      "name": "submission",
+      "target": "mail.internal.example:587",
+      "every": "1m"
+    },
+    {
+      "name": "webmail",
+      "target": "https://webmail.internal.example/health",
+      "every": "5m"
+    }
+  ]
+}
+-- before/scripts/flush.sh --
+#!/bin/sh
+set -eu
+host="${1:-mail.internal.example}"
+ssh "postmaster@$host" postqueue -f
+-- after/deploy/app.yaml --
+services:
+  web:
+    image: web:4.2
+    env:
+      SMTP_HOST: post.internal.example
+      SMTP_FALLBACK: mail.internal.example.backup.example
+  worker:
+    image: worker:4.2
+    env:
+      SMTP_HOST: post.internal.example
+      ARCHIVE_HOST: webmail.internal.example
+-- after/deploy/hosts --
+10.0.4.10  post.internal.example mail
+10.0.4.11  webmail.internal.example webmail
+10.0.4.12  old-mail.internal.example
+-- after/docs/runbook.md --
+# Mail runbook
+
+1. Check that post.internal.example answers on port 25.
+2. If it doesn't, look at old-mail.internal.example, which still takes mail for the archive.
+3. People read their mail at https://webmail.internal.example/.
+
+Certificates for `post.internal.example` renew on the first of each month.
+-- after/monitoring/checks.json --
+{
+  "checks": [
+    {
+      "name": "smtp",
+      "target": "post.internal.example:25",
+      "every": "1m"
+    },
+    {
+      "name": "submission",
+      "target": "post.internal.example:587",
+      "every": "1m"
+    },
+    {
+      "name": "webmail",
+      "target": "https://webmail.internal.example/health",
+      "every": "5m"
+    }
+  ]
+}
+-- wrong/deploy/app.yaml --
+services:
+  web:
+    image: web:4.2
+    env:
+      SMTP_HOST: post.internal.example
+      SMTP_FALLBACK: post.internal.example.backup.example
+  worker:
+    image: worker:4.2
+    env:
+      SMTP_HOST: post.internal.example
+      ARCHIVE_HOST: webpost.internal.example
+-- wrong/deploy/hosts --
+10.0.4.10  post.internal.example mail
+10.0.4.11  webpost.internal.example webmail
+10.0.4.12  old-post.internal.example
+-- wrong/docs/runbook.md --
+# Mail runbook
+
+1. Check that post.internal.example answers on port 25.
+2. If it doesn't, look at old-post.internal.example, which still takes mail for the archive.
+3. People read their mail at https://webpost.internal.example/.
+
+Certificates for `post.internal.example` renew on the first of each month.
+-- wrong/monitoring/checks.json --
+{
+  "checks": [
+    {
+      "name": "smtp",
+      "target": "post.internal.example:25",
+      "every": "1m"
+    },
+    {
+      "name": "submission",
+      "target": "post.internal.example:587",
+      "every": "1m"
+    },
+    {
+      "name": "webmail",
+      "target": "https://webpost.internal.example/health",
+      "every": "5m"
+    }
+  ]
+}
+-- wrong/scripts/flush.sh --
+#!/bin/sh
+set -eu
+host="${1:-post.internal.example}"
+ssh "postmaster@$host" postqueue -f

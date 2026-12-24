@@ -1,8 +1,8 @@
-// ur-sign makes and checks a release's ML-DSA-87 signature (DESIGN §4.10, D-REPO-12; owner decisions 821's answer 6
-// and 822). When both holders of the offline two-person release keys pick a release, they sign its SHA256SUMS twice:
-// once by the RSA-4096 key with `ssh-keygen -Y sign -n ur-release`, and once by the ML-DSA-87 key with this, under
-// FIPS 204 context ur-release. It links nothing but Go's standard library, so the offline machine builds it from a
-// reviewed tree with nothing fetched.
+// ur-sign makes and checks the ML-DSA-87 half of a file's two offline signatures (owner decisions 821's answer 6 and
+// 822): one by an RSA-4096 key with `ssh-keygen -Y sign -n ur-release`, one by an ML-DSA-87 key with this, under FIPS
+// 204 context ur-release. ur's own releases aren't signed this way since owner decision 1149. An operator's clearing of
+// a compute stop is (computeservice/chain_stop.go), and VerifyComputeOperatorSignature (cloud_release.go) checks both. It
+// links nothing but Go's standard library, so an offline machine builds it from a reviewed tree with nothing fetched.
 //
 //	ur-sign keygen <private> <public>         a new key: the private seed and the public line, neither overwritten
 //	ur-sign public <private>                   prints the public line of a private key
@@ -12,11 +12,11 @@
 //
 // The file forms, each one line of space-separated fields:
 //
-//	RELEASE-KEY.mldsa  ml-dsa-87 <base64 public key, 2592 bytes> [comment]
+//	public key         ml-dsa-87 <base64 public key, 2592 bytes> [comment]
 //	private key        ml-dsa-87-private <base64 seed, 32 bytes>
-//	SHA256SUMS.mldsa   ml-dsa-87 ur-release <base64 signature, 4627 bytes>
+//	signature          ml-dsa-87 ur-release <base64 signature, 4627 bytes>
 //
-// Any other form is refused, an ML-DSA-65 key above all: the release key is ML-DSA-87 (owner decision 822), apart
+// Any other form is refused, an ML-DSA-65 key above all: these keys are ML-DSA-87 (owner decision 822), apart
 // from the ML-DSA-65 statement and token contracts. Generating a key here is the key ceremony's step, the holders'
 // alone: tests make throwaway keys in temporary directories, and no key is written to this repository.
 //

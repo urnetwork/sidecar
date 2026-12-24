@@ -13,15 +13,18 @@ type ComputePlan struct {
 	// the answer leaves it out (MarshalJSON).
 	MonthNanoUsd int64 `json:"month_nano_usd"`
 	YearNanoUsd  int64 `json:"year_nano_usd,omitempty"`
-	// Team's alone: the seats its month's price covers, and each further
-	// seat's month. Zero is a number the server has none of.
-	IncludedSeats     int64  `json:"included_seats,omitempty"`
-	SeatMonthNanoUsd  int64  `json:"seat_month_nano_usd,omitempty"`
-	Tier              string `json:"tier,omitempty"`
-	ComputeCredits    int64  `json:"compute_credits,omitempty"`
-	GrantNanoUsd      int64  `json:"grant_nano_usd,omitempty"`
-	AppStoreProductId string `json:"app_store_product_id,omitempty"`
-	PlayProductId     string `json:"play_product_id,omitempty"`
+	// Team's alone: the seats its price covers, each further seat's month
+	// and year, and a TiB past its data's pool, which only a Team paid by
+	// the month can use. Zero is a number the server has none of.
+	IncludedSeats      int64  `json:"included_seats,omitempty"`
+	SeatMonthNanoUsd   int64  `json:"seat_month_nano_usd,omitempty"`
+	SeatYearNanoUsd    int64  `json:"seat_year_nano_usd,omitempty"`
+	TransferTibNanoUsd int64  `json:"transfer_tib_nano_usd,omitempty"`
+	Tier               string `json:"tier,omitempty"`
+	ComputeCredits     int64  `json:"compute_credits,omitempty"`
+	GrantNanoUsd       int64  `json:"grant_nano_usd,omitempty"`
+	AppStoreProductId  string `json:"app_store_product_id,omitempty"`
+	PlayProductId      string `json:"play_product_id,omitempty"`
 }
 
 // Whether the plan costs nothing. A paid plan whose price is missing isn't free.

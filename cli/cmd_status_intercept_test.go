@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur status through a TLS-intercepting proxy, sidecartest's InterceptingProxy standing in for a cloud sandbox's
 // (TEST-M4-02; §22.7's CC4, §18.9, §2.4's sandbox row): the proxy terminates each probe's TLS with its own CA, which

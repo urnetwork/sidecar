@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur calendar's listing (cmd_calendar_list.go; MAILCAL-M13-10; D-MCP-23): the root's calendar.list over a real
 // CalendarTools, its runs tainted by the pid the system reports for ur's socket before any link is opened, and a failed

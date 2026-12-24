@@ -24,7 +24,8 @@ const inferMarkLimitedUse = "limited_use"
 // The marks a call carries: its binding's union, else its run's, else none.
 func (self *inferSourceChecker) callMarks(ctx context.Context, request *InferRequest) ([]string, error) {
 	switch {
-	case request == nil:
+	case request == nil || request.trial:
+		// a tuning's run reads no service, so it carries no mark, and no store holds it
 		return nil, nil
 	case request.Binding != nil:
 		return self.sources.Marks.BindingMarks(ctx, request.Binding)
@@ -44,7 +45,7 @@ func (self *inferSourceChecker) checkMarks(ctx context.Context, call *InferCall,
 	if call.Entry.Kind == InferCatalogKindTee {
 		call.placement.private = slices.Contains(marks, "private")
 	}
-	if !slices.Contains(marks, inferMarkLimitedUse) || (call.Entry.Kind != InferCatalogKindPlan && policy.LimitedUse(call.Entry.Provider, call.Entry.Model)) {
+	if !slices.Contains(marks, inferMarkLimitedUse) || (!call.Entry.Kind.personal() && policy.LimitedUse(call.Entry.Provider, call.Entry.Model)) {
 		return nil
 	}
 	return &InferError{

@@ -266,7 +266,7 @@ func (self *harnessJob) publishWithLock() {
 	view, untrusted := self.viewWithLock()
 	view.SoFar = harnessJobExcerpt(view.SoFar, self.agent.harness.settings.JobExcerptByteCount)
 	data, _ := json.Marshal(view)
-	self.foreground <- &harnessCallResult{toolCall: self.call, keep: true, text: string(data), details: data, untrusted: untrusted}
+	self.foreground <- &harnessCallResult{toolCall: self.call, keep: true, text: string(data), details: data, untrusted: untrusted, isReceipt: true}
 	jobs.changedWithLock()
 }
 
@@ -335,7 +335,8 @@ func (self *harnessJob) deliverCompletion() {
 		return
 	}
 	origin := HarnessRunOrigin(self.agent.run.Id(), self.agent.id, untrusted)
-	if err := self.agent.deliverResultMessage(self.agent.lifeCtx, origin, fmt.Sprintf("Job result\n%s", data), nil, self.id); err != nil && self.agent.lifeCtx.Err() == nil {
+	if err := self.agent.deliverWake(self.agent.lifeCtx, &harnessQueued{wake: true, origin: origin, text: fmt.Sprintf("Job result\n%s", data),
+		job: self.id, resultOf: []string{self.call.Id}}); err != nil && self.agent.lifeCtx.Err() == nil {
 		self.agent.harness.log.Warningf("[harness]a job result was not delivered: %v", err)
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
-	"regexp"
 	"strconv"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -31,10 +30,10 @@ const (
 
 // Runs the base64 and hex decoders try. The run's least length is a setting, checked after the match.
 var (
-	scrubBase64RunPattern  = regexp.MustCompile(`[A-Za-z0-9+/_-]+={0,2}`)
-	scrubHexRunPattern     = regexp.MustCompile(`[0-9A-Fa-f]+`)
-	scrubPercentRunPattern = regexp.MustCompile(`[^\s"'<>]*%[0-9A-Fa-f]{2}[^\s"'<>]*`)
-	scrubHtmlEntityPattern = regexp.MustCompile(`&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|amp|lt|gt|quot|apos|#39);`)
+	scrubBase64RunPattern  = &lazyRegexp{expression: `[A-Za-z0-9+/_-]+={0,2}`}
+	scrubHexRunPattern     = &lazyRegexp{expression: `[0-9A-Fa-f]+`}
+	scrubPercentRunPattern = &lazyRegexp{expression: `[^\s"'<>]*%[0-9A-Fa-f]{2}[^\s"'<>]*`}
+	scrubHtmlEntityPattern = &lazyRegexp{expression: `&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|amp|lt|gt|quot|apos|#39);`}
 )
 
 // One decoded form of part of a text: its bytes, and for each byte the span of the original text it came from.

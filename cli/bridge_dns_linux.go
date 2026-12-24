@@ -12,7 +12,7 @@
 // Its queries ride connect's dialer, so while the default route rides the tun under exits they carry connect's egress
 // mark and keep the host's own route, as the daemon's transport does (QD-800).
 
-package main
+package cli
 
 import (
 	"context"

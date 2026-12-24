@@ -10,7 +10,7 @@
 // and --network are this file's, as cli/UI.md records (plan-CORE-cli-ui-missing). The addresses go to the person's
 // own terminal alone, and nothing logs one (I-13).
 
-package main
+package cli
 
 import (
 	"context"

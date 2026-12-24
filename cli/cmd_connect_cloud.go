@@ -4,7 +4,7 @@
 // so the key is gone from the VM before the agent's first turn (mcp's harness_cloud.go). While an auth key's prefix
 // appears anywhere in ur's own environment ur enrolls nothing, since the agent's processes inherit that environment.
 
-package main
+package cli
 
 import (
 	"errors"

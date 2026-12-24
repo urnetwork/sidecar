@@ -4,7 +4,7 @@
 // may publish it, before it starts accepting commands. The wizard verifies the identity binding and decides
 // admission separately, and the daemon serves on enrolled and unadmitted until a member device admits it.
 
-package main
+package cli
 
 import (
 	"bytes"

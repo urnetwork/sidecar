@@ -18,7 +18,7 @@
 // harness's; an agent's shell gets the refusal again, since its confirmation counts for nothing (DESIGN §16.6). Every
 // text a card's or a program's writer chose prints sanitized, and --json prints terminal-safe JSON.
 
-package main
+package cli
 
 import (
 	"context"

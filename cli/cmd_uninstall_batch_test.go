@@ -1,6 +1,6 @@
 // Real dispatcher, private fixture homes, and the recorded adapters, including the three
 // still awaiting live conformance. No installed programs or ambient settings are used.
-package main
+package cli
 
 import (
 	"bytes"

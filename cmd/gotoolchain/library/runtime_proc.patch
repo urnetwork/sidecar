@@ -1,0 +1,12 @@
+--- a/runtime/proc.go
++++ b/runtime/proc.go
+@@ -282,7 +282,8 @@
+ 	needUnlock = false
+ 	unlockOSThread()
+ 
+-	if isarchive || islibrary {
++	// sidecar: a Go app's main runs once its host asks for it (host_wasip1.go)
++	if (isarchive || islibrary) && !hostStartWait() {
+ 		// A program compiled with -buildmode=c-archive or c-shared
+ 		// has a main, but it is not executed.
+ 		if GOARCH == "wasm" {

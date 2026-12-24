@@ -2,7 +2,7 @@
 // builds no evs client; git-remote-ur needs git's two arguments; ur mount share refuses until the statement poster
 // lands; and git's credential helper does nothing for store and erase.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -31,6 +31,19 @@ func TestGitRemoteUrNeedsItsArguments(t *testing.T) {
 	cli.stderr = &bytes.Buffer{}
 	if code := runGitRemoteUr(context.Background(), cli, []string{"origin"}); code != urExitUsage {
 		t.Fatalf("one argument: %d", code)
+	}
+}
+
+// Every package puts git-credential-ur on PATH beside ur (§4.10), and git runs it with its operation alone: it is ur
+// git-credential, not a command of that operation's name.
+func TestGitCredentialUrIsTheCredentialHelper(t *testing.T) {
+	for _, name := range []string{"git-credential-ur", "/usr/bin/git-credential-ur", "git-credential-ur.exe", "Git-Credential-Ur.EXE"} {
+		for _, operation := range []string{"store", "erase"} {
+			cli, stdout, stderr := newTestUrCli("")
+			if code := cli.main(context.Background(), []string{name, operation}); code != urExitOk || stdout.String() != "" || stderr.String() != "" {
+				t.Errorf("%s %s: %d %q %q", name, operation, code, stdout.String(), stderr.String())
+			}
+		}
 	}
 }
 

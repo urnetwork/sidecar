@@ -36,7 +36,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 	"time"
 
@@ -65,7 +64,7 @@ const (
 var WebSearchModes = []string{WebSearchModeFast, WebSearchModeTurbo, WebSearchModeBasic, WebSearchModeAdvanced}
 
 // A host of lowercase DNS labels, as ATTEST's pattern.
-var webSearchHostPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
+var webSearchHostPattern = &lazyRegexp{expression: `^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`}
 
 var (
 	// The policy's search line does not read: a member unknown, missing or twice, a value not of its format.

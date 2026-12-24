@@ -151,6 +151,11 @@ type GatewaySettings struct {
 	// one is refused 400 unread, so a small file that declares a vast image takes no memory. Non-positive refuses every
 	// image that needs a re-encode.
 	ImageDecodePixelCount int
+	// The most memory such an image's decoder may take, counted from its own bytes before it decodes: 256 MiB, what 64 Mi
+	// pixels take at 4 bytes each. Pixels alone don't bound it: a PNG of 16 bits holds 8 bytes for each, an interlaced one
+	// twice that, a JPEG stored in passes up to 24. An 8K screenshot fits as a PNG or a plain JPEG. A larger one is refused
+	// 400 undecoded; non-positive refuses every image that needs a re-encode.
+	ImageDecodeMaxByteCount int64
 	// The quality a JPEG is re-encoded at, 1 to 100: 85.
 	ImageJpegQuality int
 
@@ -267,10 +272,11 @@ func DefaultGatewaySettings() *GatewaySettings {
 		ModelsPageCount:        20,
 		ModelsPageMaxCount:     1000,
 
-		ImageMaxEdgePixelCount: 1568,
-		ImageMaxPixelCount:     1092 * 1092,
-		ImageDecodePixelCount:  64 * 1024 * 1024,
-		ImageJpegQuality:       85,
+		ImageMaxEdgePixelCount:  1568,
+		ImageMaxPixelCount:      1092 * 1092,
+		ImageDecodePixelCount:   64 * 1024 * 1024,
+		ImageDecodeMaxByteCount: 256 * 1024 * 1024,
+		ImageJpegQuality:        85,
 
 		KeptResponseLife:      10 * time.Minute,
 		KeptResponseByteCount: 16 * 1024 * 1024,

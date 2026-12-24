@@ -127,7 +127,8 @@ const humanInputPurpose = "human-input"
 // key_id empty: the double signature, Ed25519 and ML-DSA-65, 3,373 bytes, its ML-DSA half hedged, so two signings of
 // one body differ and each verifies (owner decision 821). Refuses, before reading any key, a pair the identity key
 // does not sign (ErrSidecarSignRefused) and, on a read_only device, a statement verifiers refuse from one
-// (ErrSidecarSignReadOnly); on a device recovering by code, anything but its ReaderKey and its sign-out until its
+// (ErrSidecarSignReadOnly); on every device, an admission its member could never use as its own
+// (identity_first_device.go); on a device recovering by code, anything but its ReaderKey and its sign-out until its
 // recovery anchor passes (ErrSidecarRecoveryUnanchored); answers a clean error wrapping ErrSidecarStoreLocked while
 // Locked, and ErrSidecarNoIdentity before enrollment. agentId is the caller's provenance label (source =
 // agent_asserted, §5.5) and selects no key: an agent's subkey signs only sealed provenance (SignProvenance), never a
@@ -151,6 +152,14 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 	}
 	// a read_only device's courtesy refusal of what every verifier refuses from it (identity_readonly.go)
 	if err := self.checkReadOnlySign(signedType, body); err != nil {
+		return nil, err
+	}
+	// an admission that would leave its member a device no one can consent (identity_first_device.go)
+	if err := self.checkFirstDeviceSign(signedType, body); err != nil {
+		return nil, err
+	}
+	// a set of roles an earlier signature would leave open, or that could lock the admins out (identity_admin_set_sign.go)
+	if err := self.checkAdminSetSign(signedType, body); err != nil {
 		return nil, err
 	}
 	var state SidecarState

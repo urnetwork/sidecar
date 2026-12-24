@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Drive the editor's actual terminal decoder on a disposable raw PTY.
-package main
+package cli
 
 import (
 	"bufio"

@@ -55,9 +55,9 @@ func TestAclTeamStartFeatureBlocks(t *testing.T) {
 		!slices.Equal(deposit.Allow, []protocol.AclAction{protocol.AclAction_ACL_ACTION_DEPOSIT}) {
 		t.Fatalf("agent_repos' rule: %+v", deposit)
 	}
-	// every feature but agent_repos, compute_policy and listeners, whose blocks acl_compute_resources_test.go and
-	// acl_compute_listeners_test.go hold, adds nothing
-	if !bytes.Equal(AclTeamStartDocumentFor(AuthFeatureEnclaves), off) {
+	// every feature but agent_repos, compute_policy, listeners and enclaves, whose blocks acl_compute_resources_test.go,
+	// acl_compute_listeners_test.go and acl_compute_attach_test.go hold, adds nothing
+	if !bytes.Equal(AclTeamStartDocumentFor(AuthFeatureImplicitTagOwners), off) {
 		t.Fatal("a feature with no block changed the document")
 	}
 	for _, source := range []string{

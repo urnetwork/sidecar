@@ -3,8 +3,9 @@
 // How many sessions of a network have work on this device that stands nowhere else, for the page that erases the network
 // here and for ur erase (owner decisions 1177, 1181): both say it before the person confirms, since it goes too.
 //
-//	which    the folders such an erase takes: those of this device in the network, open sessions' among them. A folder
-//	         whose lock file doesn't read, or names another device, stays after the erase and doesn't count
+//	which    the folders such an erase takes: those of this installation in the network, open sessions' among them, also
+//	         where an earlier device of it left one. A folder whose lock file doesn't read, or names another installation,
+//	         stays after the erase and doesn't count
 //	unsaved  by the rule that keeps a folder at a start (harnessFolderUnsaved)
 //	unread   a folder that can't be read to the end is counted apart, and a place that can't be listed is an error:
 //	         neither is ever told as nothing unsaved
@@ -19,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -98,10 +100,7 @@ func (self *harnessUnsavedReading) read(ctx context.Context, instance *SidecarIn
 	if document == nil {
 		return nil, ErrSidecarStoreFailed
 	}
-	work, device := &SidecarUnsavedWork{}, document.workspaceDevice(networkId)
-	if device == "" {
-		return work, nil
-	}
+	work := &SidecarUnsavedWork{}
 	directory := (&harnessWorkspaceArgs{Parent: self.parent}).parent()
 	parent, err := os.OpenRoot(directory)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -126,8 +125,7 @@ func (self *harnessUnsavedReading) read(ctx context.Context, instance *SidecarIn
 				continue
 			}
 		}
-		// each device's name is made with its installation's, so one says both
-		if mark.Device != device || mark.Going {
+		if !document.workspaceOf(mark, networkId) || mark.Going {
 			continue
 		}
 		if _, err := statHarnessFolder(parent, name); errors.Is(err, fs.ErrNotExist) {
@@ -141,6 +139,39 @@ func (self *harnessUnsavedReading) read(ctx context.Context, instance *SidecarIn
 		}
 	}
 	return work, nil
+}
+
+// Whether a folder of that mark is one of this installation in networkId, whichever device it was there.
+func (self *sidecarStateDocument) workspaceOf(mark *harnessFolderMark, networkId Id) bool {
+	return mark.Instance == workspaceOwnerName(self.InstanceId, Id{}) && mark.Network == workspaceOwnerName(self.InstanceId, networkId)
+}
+
+// The devices this installation was in networkId whose folders stand where its Harness keeps them. Those that can't be
+// listed are left out: the sweep, which can't list them either, says that something is left.
+func (self *SidecarInstance) workspaceDevicesStanding(document *sidecarStateDocument, networkId Id) []string {
+	directory := (&harnessWorkspaceArgs{Parent: self.workspaceDirectory()}).parent()
+	parent, err := os.OpenRoot(directory)
+	if err != nil {
+		return nil
+	}
+	defer parent.Close()
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return nil
+	}
+	devices := []string{}
+	for _, entry := range entries {
+		name, isLock := strings.CutSuffix(entry.Name(), harnessWorkspaceLockSuffix)
+		if !isLock || !harnessWorkspaceFolderName(name) {
+			continue
+		}
+		// one that a session of this process holds doesn't read on Windows: it is the device's of now, which its record names
+		mark, err := readHarnessFolderMark(parent, name)
+		if err == nil && document.workspaceOf(mark, networkId) && mark.Device != "" && !slices.Contains(devices, mark.Device) {
+			devices = append(devices, mark.Device)
+		}
+	}
+	return devices
 }
 
 // What the lock file of the folder of that name in parent says, whoever holds it.

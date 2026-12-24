@@ -8,8 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math/rand/v2"
 	"slices"
+
+	"github.com/urnetwork/sidecar/bench/paired"
 )
 
 // The switch and round the runner must vary. Trial, including the chosen effort, stays the same.
@@ -122,8 +123,8 @@ func settingReports(tasks []settingTask) (SettingReport, SettingReport, error) {
 	return a, b, err
 }
 
-// The paired central interval must show a goodput gain without crossing the allowed success loss.
-// The sampling seed is fixed solely for this benchmark so its published report can be reproduced.
+// The paired central interval must show a goodput gain without crossing the allowed success loss. The rule and the
+// resampling are bench/paired's, which a person's own tuning reads too (DESIGN-THIRD-PASS entry 4).
 func (self scoreSettings) decideSetting(ctx context.Context, name string, current bool, tasks []settingTask, draws int) (*SettingDecision, error) {
 	off, on, err := settingReports(tasks)
 	if err != nil {
@@ -134,45 +135,43 @@ func (self scoreSettings) decideSetting(ctx context.Context, name string, curren
 		result.Reason = "reported only, separate decision"
 		return result, nil
 	}
-	source := rand.New(rand.NewPCG(42, 9))
-	sample := make([]settingTask, len(tasks))
-	gains := make([]float64, draws)
-	deltas := make([]float64, draws)
-	for i := range draws {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		for j := range sample {
-			sample[j] = tasks[source.IntN(len(tasks))]
-		}
-		a, b, err := settingReports(sample)
-		if err != nil {
-			return nil, err
-		}
-		gains[i] = b.Goodput - a.Goodput
-		deltas[i] = float64(b.Passed-a.Passed) / float64(a.Runs)
+	pairs := make([]paired.Task, len(tasks))
+	for i, task := range tasks {
+		pairs[i] = paired.Task{Off: settingRuns(task.off), On: settingRuns(task.on)}
 	}
-	slices.Sort(gains)
-	slices.Sort(deltas)
-	tail := draws * (100 - self.PairedConfidencePercent) / 200
-	result.GoodputLower, result.GoodputUpper = gains[tail], gains[draws-tail-1]
-	result.SuccessLower, result.SuccessUpper = deltas[tail], deltas[draws-tail-1]
+	intervals, err := paired.Resample(ctx, pairs, draws, self.PairedConfidencePercent)
+	if err != nil {
+		return nil, err
+	}
+	result.GoodputLower, result.GoodputUpper = intervals.Goodput.Lower, intervals.Goodput.Upper
+	result.SuccessLower, result.SuccessUpper = intervals.Success.Lower, intervals.Success.Upper
 	margin := float64(self.MinPairedScorePercentagePoints) / 100
-	switch {
-	case result.GoodputLower > 0 && result.SuccessLower >= margin:
-		result.Enabled, result.Measured = true, true
+	verdict, reason := (&paired.Rule{SuccessLower: margin, SuccessMeasured: -1, SuccessLost: margin}).Decide(intervals, on.Success-off.Success)
+	result.Measured = verdict != paired.CantTell
+	if result.Measured {
+		result.Enabled = verdict == paired.Better
+	}
+	switch reason {
+	case paired.ReasonGain:
 		result.Reason = "higher goodput within the success margin"
-	case result.GoodputUpper <= 0:
-		result.Enabled, result.Measured = false, true
+	case paired.ReasonNoGain:
 		result.Reason = "no goodput gain"
-	case result.SuccessUpper < margin:
-		result.Enabled, result.Measured = false, true
+	case paired.ReasonSuccess:
 		result.Reason = "success below the margin"
 	default:
 		result.Reason = "interval inconclusive, kept current setting"
 	}
 	result.Retired = current && result.Measured && !result.Enabled
 	return result, nil
+}
+
+// The observations as the comparison counts them. Their evidence was checked when they were reported.
+func settingRuns(observations []CalibrationObservation) []paired.Run {
+	runs := make([]paired.Run, len(observations))
+	for i, observation := range observations {
+		runs[i] = observation.paired()
+	}
+	return runs
 }
 
 // A release with no usage is a removal candidate only after two complete catalog snapshots. A later

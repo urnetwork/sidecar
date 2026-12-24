@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur infer (cmd_infer.go; INFER-M11-08): the answer streamed as terminal text, a call the daemon did not record said
 // so, and a model labeled none whose disclosure waits: its whole text on /dev/tty, the person's answer taken through

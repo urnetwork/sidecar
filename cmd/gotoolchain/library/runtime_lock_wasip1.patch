@@ -1,0 +1,53 @@
+--- a/runtime/lock_wasip1.go
++++ b/runtime/lock_wasip1.go
+@@ -6,6 +6,8 @@
+ 
+ package runtime
+ 
++import "unsafe"
++
+ // wasm has no support for threads yet. There is no preemption.
+ // See proposal: https://github.com/WebAssembly/threads
+ // Waiting for a mutex or timeout is implemented as a busy loop
+@@ -69,11 +71,16 @@
+ }
+ 
+ func notewakeup(n *note) {
+-	if n.key != 0 {
++	// sidecar: the key is 1 once woken, and before that the goroutine that waits, if hostNoteWait parked one
++	key := n.key
++	if key == 1 {
+ 		print("notewakeup - double wakeup (", n.key, ")\n")
+ 		throw("notewakeup - double wakeup")
+ 	}
+ 	n.key = 1
++	if key != 0 {
++		goready((*g)(unsafe.Pointer(key)), 1)
++	}
+ }
+ 
+ func notesleep(n *note) {
+@@ -92,6 +99,12 @@
+ 		throw("notetsleepg on g0")
+ 	}
+ 
++	// sidecar: the loop below never lets the host have control, and os/signal's receiver waits here forever
++	if islibrary && ns < 0 {
++		hostNoteWait(n)
++		return true
++	}
++
+ 	deadline := nanotime() + ns
+ 	for {
+ 		if n.key != 0 {
+@@ -107,10 +120,6 @@
+ 	}
+ }
+ 
+-func beforeIdle(int64, int64) (*g, bool) {
+-	return nil, false
+-}
+-
+ func checkTimeouts() {}
+ 
+ //go:wasmimport wasi_snapshot_preview1 sched_yield

@@ -2,7 +2,7 @@
 
 // The terminal on Unix: /dev/tty, with echo turned off through termios while a pass is typed.
 
-package main
+package cli
 
 import (
 	"bufio"

@@ -88,6 +88,10 @@ func (self *SidecarInstance) rotateWithLock(ctx context.Context, passphrase []by
 	if err := self.stateError(); err != nil {
 		return err
 	}
+	// a start over that was taken back holds a keychain.wrap under the U this would drop
+	if err := self.finishStartOverReturnsWithLock(); err != nil {
+		return err
+	}
 	wrap, err := self.readUnlockWrap()
 	if err != nil {
 		return err
@@ -115,10 +119,44 @@ func (self *SidecarInstance) rotateWithLock(ctx context.Context, passphrase []by
 			failed = err
 		}
 	}
+	if failed == nil {
+		failed = self.rewrapRetainedWithLock()
+	}
 	if failed != nil {
 		return failed
 	}
 	return self.finishRotationWithLock(networkIds)
+}
+
+// The devices kept beside the ones in place move under the current U as a lost network does: their files stay where they
+// are, under the roots they have, and each keeps a wrap that something opens once step 3 drops the old U. Written on every
+// run. One whose wrap doesn't read, or that no U in use opens, stays as it is.
+func (self *SidecarInstance) rewrapRetainedWithLock() error {
+	for _, retained := range self.currentDocument().RetainedNetworks {
+		wrap, err := self.readRetainedWrap(retained)
+		if errors.Is(err, ErrSidecarStoreAbsent) || errors.Is(err, errKeychainWrapFormat) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !self.holdsKeysOf(wrap) {
+			continue
+		}
+		roots, err := self.openRoots(wrap)
+		if err != nil {
+			return err
+		}
+		next, err := self.rewrappedWithLock(wrap, roots)
+		clearUnlockKeys(roots)
+		if err != nil {
+			return err
+		}
+		if err := self.writeWrapWithLock(retained.path()+"/"+keychainWrapName, next.encode()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Every network with a keychain.wrap on disk, recorded or not, since a killed enrollment's still rides
@@ -296,7 +334,8 @@ func (self *SidecarInstance) rotateNetworkWithLock(ctx context.Context, networkI
 // A network whose keychain.ur is lost keeps its keychain.wrap, and that wrap's roots move under the
 // current U, its files staying where they are: it stays a loss the person can confirm, or CORE-M2-05's
 // code may open, and not a wrap naming a U that step 3 drops. Written on every run, so a write that
-// failed after its rename is made durable before step 3.
+// failed after its rename is made durable before step 3. One under a U that was given up stays as it is:
+// a rotation neither holds that U nor drops it (keys_lost.go).
 func (self *SidecarInstance) rewrapLostNetworkWithLock(networkId Id) error {
 	wrap, err := self.readKeychainWrap(networkId)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
@@ -305,30 +344,16 @@ func (self *SidecarInstance) rewrapLostNetworkWithLock(networkId Id) error {
 	if err != nil {
 		return err
 	}
-	unlockKey, unlockGeneration, err := self.durableUnlockKeyWithLock()
-	if err != nil {
-		return err
-	}
-	defer clear(unlockKey)
 	roots, err := self.openRoots(wrap)
+	if errors.Is(err, ErrSidecarKeystoreLost) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	defer func() {
-		for _, root := range roots {
-			clear(root)
-		}
-	}()
-	next := &keychainWrap{networkId: wrap.networkId, recovery: wrap.recovery}
-	for i := range wrap.roots {
-		generation := wrap.roots[i].generation
-		rewrapped, err := wrapKeychainRoot(wrap.networkId, generation, roots[generation], unlockGeneration, unlockKey, self.random)
-		if err != nil {
-			return storeFault(err)
-		}
-		next.roots = append(next.roots, *rewrapped)
-	}
-	return self.writeWrapWithLock(keychainWrapPath(networkId), next.encode())
+	defer clearUnlockKeys(roots)
+	_, err = self.rewrapRootsWithLock(wrap, roots)
+	return err
 }
 
 // keychain.wrap gains a new root unless it has one under the current U, which a resumed run finds. The
@@ -713,8 +738,8 @@ func (self *SidecarInstance) holdsOlderUnlockKey(generation uint64) bool {
 	return false
 }
 
-// Refuses unless U of generation is current and every keychain.wrap of networkIds names it alone, so
-// an older U can go with nothing on disk still under it.
+// Refuses unless U of generation is current and every keychain.wrap of networkIds names it alone, or one
+// that was given up and no rotation holds, so an older U can go with nothing on disk still under it.
 func (self *SidecarInstance) requireOnlyUnlockGenerationWithLock(networkIds []Id, generation uint64) error {
 	if self.currentUnlockGeneration() != generation {
 		return errRotateUnfinished
@@ -728,7 +753,7 @@ func (self *SidecarInstance) requireOnlyUnlockGenerationWithLock(networkIds []Id
 			return err
 		}
 		for _, root := range wrap.roots {
-			if root.unlockGeneration != generation {
+			if root.unlockGeneration != generation && !self.unlockKeyGivenUp(root.unlockGeneration) {
 				return errRotateUnfinished
 			}
 		}

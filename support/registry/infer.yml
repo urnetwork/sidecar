@@ -1,5 +1,5 @@
 # infer owns identifiers 24000–24999. Bump version when adding definitions.
-version: 2
+version: 3
 
 enums:
   # why §6.6's TEE path (infer_tee_path.go) refused a call: the class of the step that refused it, never its text
@@ -66,3 +66,5 @@ codes:
   - {code: tee_usage_unsealed, number: 24003, severity: degraded, fields: []}
   # the call's charge went unchecked
   - {code: tee_charge_unchecked, number: 24004, severity: degraded, fields: [tee_charge]}
+  # a seller's own price differs from the catalog's, so no run was moved to it or away from it
+  - {code: tee_seller_price, number: 24005, severity: degraded, fields: []}

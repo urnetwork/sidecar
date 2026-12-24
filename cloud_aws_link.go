@@ -26,7 +26,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,16 +46,16 @@ const cloudAwsNonceByteCount = 32
 
 var (
 	// An AWS commercial region's name: us-east-2, eu-west-1, ap-southeast-3.
-	cloudAwsRegionPattern = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
+	cloudAwsRegionPattern = &lazyRegexp{expression: `^[a-z]{2}(-[a-z]+)+-[0-9]$`}
 	// A 12-digit account number.
-	cloudAwsAccountPattern = regexp.MustCompile(`^[0-9]{12}$`)
+	cloudAwsAccountPattern = &lazyRegexp{expression: `^[0-9]{12}$`}
 	// A stack name the link gives: ur- and the stack id in Id's 8-4-4-4-12 form.
-	cloudAwsStackNamePattern = regexp.MustCompile(`^ur-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	cloudAwsStackNamePattern = &lazyRegexp{expression: `^ur-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`}
 	// A Roles Anywhere resource id, a lowercase UUID.
-	cloudAwsResourceIdPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	cloudAwsResourceIdPattern = &lazyRegexp{expression: `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`}
 	// What an invite may hold: printable ASCII with no space, as the template's Invite allows; its length is the
 	// template's to bound.
-	cloudAwsInvitePattern = regexp.MustCompile(`^[!-~]+$`)
+	cloudAwsInvitePattern = &lazyRegexp{expression: `^[!-~]+$`}
 )
 
 // What one quick-create link carries.

@@ -542,8 +542,8 @@ func TestABridgeApprovalVerifiesAsAGrantActivateDoes(t *testing.T) {
 	route := bridge.SignedType_SIGNED_BRIDGE_ROUTE
 	notAfter := net.timeMs + testBridgeDayMs
 
-	// no spend check is installed yet, so the judge refuses every decision where its entry lands: an unbuilt check
-	// fails closed
+	// with no spend check the judge refuses every decision where its entry lands: an unbuilt check fails closed
+	net.log.settings.AclSpendCheck = nil
 	unbuiltApproval, unbuiltId := testBridgeExposeApproval(t, "unbuilt", laptop.sidecarId, []string{"192.168.0.0/16"}, laptop.sidecarId, member, notAfter)
 	unbuiltBody := testBridgeSubnet(testBridgePrefix(192, 168, 6, 0, 24), "site")
 	unbuiltBody.Approval = unbuiltApproval

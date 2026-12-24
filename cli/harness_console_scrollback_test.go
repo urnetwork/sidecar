@@ -1,6 +1,6 @@
 // Exercises bounded Console scrollback through the existing pure input and frame.
 
-package main
+package cli
 
 import (
 	"reflect"

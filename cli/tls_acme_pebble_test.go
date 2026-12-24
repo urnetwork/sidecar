@@ -3,7 +3,7 @@
 // renewal window, a revocation, a dead order after its authorization is deactivated, and the account key changed
 // with the old key no longer the account's. Pebble neither reuses orders nor limits, so those are the scripted CA's.
 
-package main
+package cli
 
 import (
 	"context"

@@ -4,7 +4,7 @@
 // for sending them is designed; they help a person choose what the bundled git adds next. Nothing is printed while none
 // is counted or no daemon answers.
 
-package main
+package cli
 
 import (
 	"context"

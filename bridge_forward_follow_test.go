@@ -50,6 +50,8 @@ type testForwarderSink struct {
 	decision  BridgeSinkDecision
 	// run inside SetState before the state is taken; an error refuses it
 	onState func(state *bridge.BridgeState) error
+	// what DropState answers, with nothing dropped, nil for none
+	dropErr error
 }
 
 func (self *testForwarderSink) SetPending(pending *bridge.Pending) error {
@@ -126,6 +128,19 @@ func (self *testForwarderSink) SetFork(fork bool) error {
 	self.decision.Fork = fork
 	self.stateLock.Unlock()
 	self.events.add(fmt.Sprint("fork ", fork))
+	return nil
+}
+
+func (self *testForwarderSink) DropState(from uint64) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.dropErr != nil {
+		return self.dropErr
+	}
+	if self.decision.State == BridgeSinkEnforcing && from <= self.decision.StatePin.GetVersion() {
+		self.decision.State, self.decision.StatePin, self.decision.Pin = BridgeSinkPending, nil, nil
+	}
+	self.events.add(fmt.Sprint("drop from ", from))
 	return nil
 }
 
@@ -726,6 +741,81 @@ func TestAWitnessReportsAPinOffItsChainAndHoldsCompilesWhileForked(t *testing.T)
 	events = world.events.list()
 	if events[len(events)-2] != "fork false" || events[len(events)-1] != fmt.Sprintf("state %d of %d entries", net.n, net.n) {
 		t.Fatalf("the witness that cleared the fork: %v", events)
+	}
+}
+
+// The base the app refused takes what was compiled from it with it, over a restart too: the end of the fork brings none of
+// it back, and only a new compile opens anything.
+func TestABaseTheAppRefusedTakesTheCompiledStateWithIt(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	forwarder := world.forwarder()
+	refused, err := forwarder.records.pinAt(world.net.log.State().Base().GetVersion())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := forwarder.Witness(&bridge.AuthPin{}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := forwarder.WitnessRefused(refused); err != nil {
+		t.Fatal(err)
+	}
+	status := forwarder.Status()
+	if status.CompiledPin != nil || status.Decision.State != BridgeSinkPending || len(world.stored(forwarderCompiledName)) != 0 {
+		t.Fatalf("after the refusal: %+v", status)
+	}
+	if len(world.stored(forwarderLogPrefix)) == 0 {
+		t.Error("the stored log went with it")
+	}
+	forwarder.Close()
+	restarted := world.forwarder()
+	if status := restarted.Status(); status.CompiledPin != nil || status.Decision.State != BridgeSinkPending {
+		t.Fatalf("a restart brought it back: %+v", status)
+	}
+	compiles := world.stateCount()
+	if err := restarted.Witness(world.net.log.State().Pin(), false); err != nil {
+		t.Fatal(err)
+	}
+	world.settle(restarted)
+	if status := restarted.Status(); world.stateCount() != compiles+1 || status.Decision.State != BridgeSinkEnforcing || status.CompiledPin.GetVersion() != world.net.n {
+		t.Errorf("after the fork ended: %+v, %v", status, world.events.list())
+	}
+}
+
+// A state compiled before the refused base stays, held by the fork, and so does one on another chain than the base's.
+func TestARefusedBaseTakesNothingItIsNotUnder(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	forwarder := world.forwarder()
+	tip := world.net.log.State().Pin()
+	if err := forwarder.WitnessRefused(&bridge.AuthPin{Version: tip.GetVersion() + 1, Chain: bytes.Repeat([]byte{4}, sha256.Size)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := forwarder.WitnessRefused(&bridge.AuthPin{Version: tip.GetVersion(), Chain: bytes.Repeat([]byte{4}, sha256.Size)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := forwarder.WitnessRefused(nil); err != nil {
+		t.Fatal(err)
+	}
+	if status := forwarder.Status(); status.CompiledPin == nil || status.Decision.State != BridgeSinkEnforcing || len(world.stored(forwarderCompiledName)) != 1 {
+		t.Errorf("status %+v", status)
+	}
+}
+
+// A device role that couldn't drop its state says so, and the app tells it again.
+func TestAStateThatIsNotDroppedIsAnError(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	forwarder := world.forwarder()
+	pin := world.net.log.State().Pin()
+	world.sink.stateLock.Lock()
+	world.sink.dropErr = errors.New("a full disk")
+	world.sink.stateLock.Unlock()
+	if err := forwarder.WitnessRefused(pin); err == nil || forwarder.Status().CompiledPin == nil {
+		t.Fatalf("a drop that failed: %v, %+v", err, forwarder.Status())
+	}
+	world.sink.stateLock.Lock()
+	world.sink.dropErr = nil
+	world.sink.stateLock.Unlock()
+	if err := forwarder.WitnessRefused(pin); err != nil || forwarder.Status().CompiledPin != nil {
+		t.Errorf("the next: %v, %+v", err, forwarder.Status())
 	}
 }
 

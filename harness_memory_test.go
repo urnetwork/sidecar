@@ -195,7 +195,7 @@ func TestHarnessMemoryOfAMemberWithNoVault(t *testing.T) {
 // is older than the vault, not while it can't learn the newest one, and not before the vault's keys have come.
 func TestHarnessMemoryOfAVaultThisDeviceHasNotYet(t *testing.T) {
 	world := newTestMemberConfigWorld(t)
-	kept := []byte(`{"memory":{"entries":[{"id":"` + NewId().String() + `","run":"` + NewId().String() + `","source":"human","kind":"preference","text":"short"}]}}`)
+	kept := []byte(`{"version":1,"memory":{"entries":[{"id":"` + NewId().String() + `","run":"` + NewId().String() + `","source":"human","kind":"preference","text":"short"}]}}`)
 	world.vault.put(world.laptop, kept)
 	newest := *world.authority
 	newest.vaults = map[Id]Id{world.member: world.vaultId}
@@ -241,11 +241,11 @@ func TestHarnessMemoryOfAVaultThatDoesNotOpen(t *testing.T) {
 	if memory, err := world.memory(t); !errors.Is(err, ErrHarnessConfigUnreadable) {
 		t.Errorf("a file that does not read: %+v, %v", memory, err)
 	}
-	// more versions than the store reads, none by a device it takes from
+	// more versions than the store reads, none by a device it takes from: what is older isn't known yet, and isn't empty
 	for range world.settings.ConfigReadVersionMaxCount + 1 {
 		world.vault.put(world.tagged, []byte("{}"))
 	}
-	if memory, err := world.memory(t); !errors.Is(err, ErrHarnessConfigUnreadable) {
+	if memory, err := world.memory(t); err != nil || !memory.isNotRead || memory.OlderBelow == 0 || len(memory.Entries) != 0 {
 		t.Errorf("past the versions it reads: %+v, %v", memory, err)
 	}
 	world.authority.consented[world.phone] = false

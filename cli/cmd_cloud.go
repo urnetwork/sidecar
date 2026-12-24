@@ -10,7 +10,7 @@
 // The yes is never read from stdin, argv or MCP. What is shown before it is the cloud's word, not the record's, and the
 // daemon deletes only the server it was shown.
 
-package main
+package cli
 
 import (
 	"context"

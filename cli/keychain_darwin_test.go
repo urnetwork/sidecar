@@ -1,6 +1,6 @@
 //go:build darwin && !ios && !sdk_mobile_bind
 
-package main
+package cli
 
 import (
 	"crypto/rand"

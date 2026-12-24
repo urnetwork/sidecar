@@ -337,16 +337,18 @@ func TestARestartReadsAgainAHeadVerifiedWithoutItsRecordHashes(t *testing.T) {
 	headSha256 := func(label string) []byte {
 		return testCarrySha256([]byte("config head " + label))
 	}
+	baseChain := sha256.Sum256([]byte("the base it was checked at"))
 	document := &configClientDocument{
 		Version:       configClientDocumentVersion,
 		NetworkId:     net.networkId,
 		SignedGenesis: net.signedGenesis,
 		VerifiedHeads: []*configClientHeadRecord{
-			{ConfigHeadSha256: headSha256("kept"), ConfigVersion: 2, Settings: settingsBytes, VersioningRules: rulesBytes, SettingsRecordSha256: settingsSha256, VersioningRulesRecordSha256: rulesSha256, RecordsKnown: true},
-			{ConfigHeadSha256: headSha256("empty"), ConfigVersion: 3, SettingsRecordSha256: settingsSha256, RecordsKnown: true},
-			{ConfigHeadSha256: headSha256("none"), ConfigVersion: 4, RecordsKnown: true},
-			{ConfigHeadSha256: headSha256("older"), ConfigVersion: 5, Settings: settingsBytes},
-			{ConfigHeadSha256: headSha256("short"), ConfigVersion: 6, Settings: settingsBytes, SettingsRecordSha256: settingsSha256[:16], RecordsKnown: true},
+			{ConfigHeadSha256: headSha256("kept"), ConfigVersion: 2, Settings: settingsBytes, VersioningRules: rulesBytes, SettingsRecordSha256: settingsSha256, VersioningRulesRecordSha256: rulesSha256, RecordsKnown: true, BaseChain: baseChain[:]},
+			{ConfigHeadSha256: headSha256("empty"), ConfigVersion: 3, SettingsRecordSha256: settingsSha256, RecordsKnown: true, BaseChain: baseChain[:]},
+			{ConfigHeadSha256: headSha256("none"), ConfigVersion: 4, RecordsKnown: true, BaseChain: baseChain[:]},
+			{ConfigHeadSha256: headSha256("older"), ConfigVersion: 5, Settings: settingsBytes, BaseChain: baseChain[:]},
+			{ConfigHeadSha256: headSha256("short"), ConfigVersion: 6, Settings: settingsBytes, SettingsRecordSha256: settingsSha256[:16], RecordsKnown: true, BaseChain: baseChain[:]},
+			{ConfigHeadSha256: headSha256("no base"), ConfigVersion: 7, SettingsRecordSha256: settingsSha256, RecordsKnown: true},
 		},
 	}
 	data, err := json.Marshal(document)
@@ -362,24 +364,30 @@ func TestARestartReadsAgainAHeadVerifiedWithoutItsRecordHashes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	kept := client.verifiedHead(headSha256("kept"), 2)
+	kept := client.verifiedHead(headSha256("kept"), 2, baseChain)
 	if kept == nil || !proto.Equal(kept.settings, testCarrySettings()) || !proto.Equal(kept.versioningRules, testCarryRules()) ||
 		!bytes.Equal(kept.settingsRecordSha256, settingsSha256) || !bytes.Equal(kept.versioningRulesRecordSha256, rulesSha256) {
 		t.Fatalf("the head kept with its hashes came back as %+v", kept)
 	}
-	empty := client.verifiedHead(headSha256("empty"), 3)
+	empty := client.verifiedHead(headSha256("empty"), 3, baseChain)
 	if empty == nil || empty.settings == nil || !proto.Equal(empty.settings, &protocol.ServiceSettings{}) ||
 		!bytes.Equal(empty.settingsRecordSha256, settingsSha256) || empty.versioningRules != nil || empty.versioningRulesRecordSha256 != nil {
 		t.Fatalf("the head holding a record of no field set came back as %+v", empty)
 	}
-	none := client.verifiedHead(headSha256("none"), 4)
+	none := client.verifiedHead(headSha256("none"), 4, baseChain)
 	if none == nil || none.settings != nil || none.versioningRules != nil || none.settingsRecordSha256 != nil || none.versioningRulesRecordSha256 != nil {
 		t.Fatalf("the head holding neither record came back as %+v", none)
 	}
-	if older := client.verifiedHead(headSha256("older"), 5); older != nil {
+	if older := client.verifiedHead(headSha256("older"), 5, baseChain); older != nil {
 		t.Error("a head kept before its record hashes stands for an anchor")
 	}
-	if short := client.verifiedHead(headSha256("short"), 6); short != nil {
+	if short := client.verifiedHead(headSha256("short"), 6, baseChain); short != nil {
 		t.Error("a head kept with a short hash stands for an anchor")
+	}
+	if noBase := client.verifiedHead(headSha256("no base"), 7, baseChain); noBase != nil {
+		t.Error("a head kept before its base was named stands for an anchor")
+	}
+	if other := client.verifiedHead(headSha256("kept"), 2, sha256.Sum256([]byte("another base over the same head"))); other != nil {
+		t.Error("a head stands for the rows of a base it wasn't checked at")
 	}
 }

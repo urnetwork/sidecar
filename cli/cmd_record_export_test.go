@@ -2,7 +2,7 @@
 // terminal first and go as confirmed calls; lines go to a file that is never replaced, or to stdout; and --follow
 // hands the daemon an absolute path.
 
-package main
+package cli
 
 import (
 	"context"

@@ -180,6 +180,7 @@ type sshDeviceLink struct {
 	conn       net.Conn
 	header     HarnessAttachHeader
 	once       sync.Once
+	closed     atomic.Bool
 	stop       func() bool
 	idle       time.Duration
 	read       atomic.Uint64
@@ -258,9 +259,26 @@ func (self *sshDeviceLink) sent(n int) {
 	}
 }
 
+// Closes the link at the first interval that allowed no longer holds at. Each command and event is checked as it passes,
+// but a link nobody uses passes none, and it would stay open after a rule was removed or a device suspended.
+func (self *sshDeviceLink) recheck(clock Clock, interval time.Duration, allowed func() bool) {
+	var check func()
+	check = func() {
+		switch {
+		case self.closed.Load():
+		case !allowed():
+			self.Close()
+		default:
+			clock.AfterFunc(interval, check)
+		}
+	}
+	clock.AfterFunc(interval, check)
+}
+
 // End both directions exactly once.
 func (self *sshDeviceLink) Close() error {
 	self.once.Do(func() {
+		self.closed.Store(true)
 		self.stop()
 		self.conn.Close()
 	})

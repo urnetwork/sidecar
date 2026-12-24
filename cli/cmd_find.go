@@ -1,5 +1,5 @@
 // Find a file by a glob or by the words used to describe it.
-package main
+package cli
 
 import (
 	"context"

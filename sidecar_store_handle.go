@@ -502,8 +502,41 @@ func (self *Sidecar) trustFirstUseAtStore(source *storageFirstUse, genesisSha256
 	return trustFirstUseInSecrets(source.secrets, genesisSha256)
 }
 
-// Adds a listener of InUse's changes, called outside any lock with the new handle, in order of change. The answer
-// removes it.
+// Tells the listeners of the store in use again, once the service on this device that holds it opened. One told of the
+// store before that got a handle it couldn't reach, and stayed where it was; one that has the transport of a service
+// closed since takes this one's. Nothing where the store in use isn't this device's.
+func (self *Sidecar) ownStoreOpened() {
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+
+	tracker.stateLock.Lock()
+	selection := tracker.selection
+	listeners := slices.Clone(tracker.listeners)
+	tracker.stateLock.Unlock()
+	known := self.storageModeKnown()
+	current := self.currentStoreRef()
+	inUse, _, err := tracker.moveWithNotifyLock(&current, nil, storageSwitchRefresh, known)
+	if err != nil {
+		self.log.Warningf("[storage]the store selection was not kept: %s", err)
+		return
+	}
+	identity := self.currentIdentity()
+	if identity == nil || storageRefHosted(inUse) || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
+		return
+	}
+	handle := self.activeStoreHandle(inUse)
+	if handle.Err() != nil || handle.selection != selection {
+		// closed again, or a change of InUse, which the listeners heard with the open service
+		return
+	}
+	for _, entry := range listeners {
+		entry.listener(handle)
+	}
+}
+
+// Adds a listener of InUse's changes, called outside any lock with the new handle, in order of change, and again as
+// the service that holds InUse on this device opens. The answer removes it.
 func (self *Sidecar) AddStoreListener(listener func(*StorageStoreHandle)) func() {
 	if listener == nil {
 		return func() {}

@@ -483,6 +483,45 @@ func (self *MailClient) listMailReceivers(ctx context.Context) (*SocketListeners
 	return self.sidecar.ListSocketListeners(ctx, &SocketAddress{Name: mailReceiverListenPrefix + "mx"})
 }
 
+// Whether another device of the network receives its mail now, what a person hears before and after they turn mail off
+// on one device. Format values: ur and the apps read them.
+type MailOtherReceivers string
+
+const (
+	// Not known: the list did not read whole, or the only others are still starting. No word that nobody does.
+	MailOtherReceiversUnknown MailOtherReceivers = ""
+	// Another device serves, whoever's it is.
+	MailOtherReceiversSome MailOtherReceivers = "some"
+	// None listens now. A computer that is asleep or off is none either.
+	MailOtherReceiversNone MailOtherReceivers = "none"
+)
+
+// Reads the live list of smtp/25/mx for the devices beside this one that serve it.
+func (self *MailClient) OtherReceivers(ctx context.Context) (MailOtherReceivers, error) {
+	others, _, err := self.otherReceiver(ctx)
+	return others, err
+}
+
+// OtherReceivers, and the first device that serves, nil where none is known to.
+func (self *MailClient) otherReceiver(ctx context.Context) (MailOtherReceivers, *SocketListenerInfo, error) {
+	listing, err := self.listMailReceivers(ctx)
+	if err != nil {
+		return MailOtherReceiversUnknown, nil, err
+	}
+	if listing == nil || !listing.Complete {
+		return MailOtherReceiversUnknown, nil, nil
+	}
+	others := mailCommunityOthers(listing.Listeners, self.sidecarId)
+	if len(others) == 0 {
+		return MailOtherReceiversNone, nil, nil
+	}
+	index := slices.IndexFunc(others, func(other *SocketListenerInfo) bool { return other.Serving })
+	if index < 0 {
+		return MailOtherReceiversUnknown, nil, nil
+	}
+	return MailOtherReceiversSome, others[index], nil
+}
+
 // A reader's re-list as mail arrives (the file header's readers row): at most once a RelistInterval, within
 // ListTimeout, raising listed for each device of the network on smtp/25/mx where more than one is. A list that did not
 // read whole raises nothing.
@@ -557,5 +596,5 @@ func (self *MailClient) ChooseReceiverHere(ctx context.Context, origin SidecarAc
 	if 0 < len(mailCommunityOthers(listing.Listeners, self.sidecarId)) {
 		return nil, fmt.Errorf("%w: another device of the network receives; move the mail repos through the wizard", ErrMailReceiverChoice)
 	}
-	return self.enable(ctx, true)
+	return self.enable(ctx, true, nil)
 }

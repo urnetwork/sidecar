@@ -4,7 +4,7 @@
 // sidecar's own with the computer's unlock (approvals_unlock_daemon.go). ur approve keeps its own methods
 // (cmd_approve_request.go) beside that one, and ur native-host relays none.
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

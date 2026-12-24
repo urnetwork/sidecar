@@ -293,6 +293,10 @@ func (self *Sidecar) reviewerEdit(ctx context.Context, params *HarnessReviewerPa
 				return nil, ErrHarnessReviewUnavailable
 			}
 			view.Choice.Model = model.Name
+			if model.Entry.Kind == InferCatalogKindKey {
+				// a person's own key reviews nothing yet
+				return nil, ErrHarnessReviewUnavailable
+			}
 			if model.Entry.Kind == InferCatalogKindPlan {
 				if harness.router == nil || model.Alias || params.Template || params.Program != "" || !planLoginIdKnown(model.Entry.Provider) {
 					return nil, ErrHarnessReviewUnavailable

@@ -3,7 +3,7 @@
 // with echo off and approves nothing: it only opens U (owner decisions 47, 75). A confirmation is what a Confirm
 // method's call carries as ur_confirmed, which any same-uid process can forge (owner decision 47's residual).
 
-package main
+package cli
 
 import (
 	"bufio"

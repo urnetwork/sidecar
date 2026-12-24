@@ -48,8 +48,8 @@ type harnessWorkspaceOwners struct {
 	owner harnessWorkspaceOwner
 	// Every network enrolled in the installation, or that the person may still take a start over back to.
 	networks map[string]bool
-	// The installations this one was before its keys were lost.
-	former map[string]bool
+	// The devices whose files a start over keeps, and which may still come back to the sessions in their folders.
+	kept map[string]bool
 	// The devices whose folders the person had erased here, saved or not.
 	erased map[string]bool
 }

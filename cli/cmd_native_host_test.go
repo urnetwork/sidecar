@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur native-host against an in-process daemon: what it relays and what it refuses at the relay, every Confirm method
 // and every revocation among them; that no reply carries a secret; that stdout carries frames alone; and the manifests

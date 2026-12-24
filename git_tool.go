@@ -376,17 +376,15 @@ func (self *Harness) gitStoreDirectory(url string) string {
 // it: held by the network's state, never one the guard keeps from agents, and readable by §8's local allow.
 func (self *GitTool) networkEvs(ctx context.Context, call *HarnessCall, remote *GitRemoteUrl) (*EvsClient, error) {
 	network := self.harness.network
+	readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, AclResource{Kind: AclResourceRepo, RepoId: remote.RepoId}, self.harness.clock.Now())
+	if !installed {
+		// nothing is listed either before a policy stands, which says nothing of this repository
+		return nil, errHarnessDesignNoPolicy
+	}
 	listed := harnessGuardOmit(network.RepoIds(), func(held Id) harnessGuardTarget {
 		return harnessEvsTarget(ctx, network, held, harnessRepoName, "")
 	})
-	if !slices.Contains(listed, remote.RepoId) {
-		return nil, errGitToolRepoUnlisted
-	}
-	readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, AclResource{Kind: AclResourceRepo, RepoId: remote.RepoId}, self.harness.clock.Now())
-	if !installed {
-		return nil, errHarnessDesignNoPolicy
-	}
-	if !readable.Allowed {
+	if !readable.Allowed || !slices.Contains(listed, remote.RepoId) {
 		return nil, errGitToolRepoUnlisted
 	}
 	sidecarNetwork, ok := network.(*harnessSidecarNetwork)

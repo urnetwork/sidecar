@@ -18,9 +18,6 @@ import (
 	"strings"
 )
 
-// The core keychain namespace's record prefix of a stack's kept credential.
-const cloudCredentialRecordPrefix = "cloud_credential/"
-
 // A credential this device keeps for a stack: the cloud's identifiers, which the adapter's calls name, never a key or
 // a token.
 type CloudCredential struct {

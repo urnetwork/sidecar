@@ -3,7 +3,7 @@
 // migrate's wizard where one waits; and --purge names each store this device holds with its size, offers ur storage
 // export, and deletes nothing until the person confirms the loss, a no or an unreadable store keeping everything.
 
-package main
+package cli
 
 import (
 	"context"
@@ -144,6 +144,10 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		status *sidecar.DaemonStorageReply
+		// what a sign-out reads of the storage, "" for none
+		signOut sidecar.SidecarLogoutStorageState
+		// storage of another network that an earlier sign-out left
+		kept   bool
 		lines  []string
 		purged bool
 		failed bool
@@ -155,11 +159,22 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		{name: "a yes to both", status: island, lines: []string{"y", "y"}, purged: true, warned: true},
 		{name: "another device holds it", status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "network", HolderId: &holderId}},
 			lines: []string{"y"}, purged: true},
+		{name: "others use it", status: island, signOut: sidecar.SidecarLogoutStorageShared, failed: true},
+		{name: "who uses it can't be read", status: island, signOut: sidecar.SidecarLogoutStorageUnknown, failed: true},
+		{name: "storage an earlier sign-out left", status: island, kept: true, failed: true},
+		{name: "an older store left here", status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "hosted"}},
+			signOut: sidecar.SidecarLogoutStorageOwn, lines: []string{"n"}},
 	} {
 		runner := &testUnitRunner{}
 		target := &testStoreUrDaemonTarget{
 			testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner},
 			networks:                  []urNetworkStatus{{NetworkId: networkId, State: "running"}},
+		}
+		if c.kept {
+			target.kept = []sidecar.SidecarKeptStorage{{NetworkId: sidecar.NewId(), KeptAtMs: 1}}
+		}
+		if c.signOut != "" {
+			target.storage = &sidecar.SidecarLogoutStorage{State: c.signOut, StoreByteCount: 1 << 20}
 		}
 		migrations := &testUrMigrations{status: c.status}
 		daemon := startTestStoreUrDaemon(t, target, migrations)
@@ -197,7 +212,14 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 				t.Errorf("%s: stdout %q", c.name, stdout.String())
 			}
 		}
-		if c.failed && (tty.written.Len() != 0 || !strings.Contains(stderr.String(), "never deleted unseen")) {
+		refusal := "never deleted unseen"
+		switch c.signOut {
+		case sidecar.SidecarLogoutStorageShared:
+			refusal = "other devices use the storage"
+		case sidecar.SidecarLogoutStorageUnknown:
+			refusal = "can't read who else uses"
+		}
+		if c.failed && (tty.written.Len() != 0 || !strings.Contains(stderr.String(), refusal)) {
 			t.Errorf("%s: asked %q, %q", c.name, tty.written.String(), stderr.String())
 		}
 		warned := strings.Contains(stdout.String(), "this device holds its island, 3 MiB, with no other copy") &&

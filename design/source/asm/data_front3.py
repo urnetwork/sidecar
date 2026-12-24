@@ -46,7 +46,7 @@ Hard constraints (CONVENTIONS.md §1); the sections do not re-litigate them.
 2. **Dependency direction.** `sidecar` depends on `connect`, never on `server` or `sdk`; `server` and `sdk` import `sidecar`.
 3. **Deleted code.** The message repo and connect/MESSAGEREVIEW.md are being deleted; nothing uses, cites or reuses them.
 4. **Branches.** All sidecar work happens on a branch named `sidecar` in every repo it touches.
-5. **Layout.** PLAN.md's tree: `go.mod`, `sidecar.go`, `protocol/`, `mcp/`, `cli/main.go`; server-only engines go in child packages (@@OD:104@@, §4.4).
+5. **Layout.** PLAN.md's tree: `go.mod`, `sidecar.go`, `protocol/`, `mcp/`, `cli/`, a library whose programs are `cli/ur/main.go`, `cli/ur-engine/main.go` and, on Linux, `cli/ur-unlock/`; server-only engines go in child packages (@@OD:104@@, §4.4).
 6. **Scope.** The apps are out of scope; they use the sidecar directly, and the extension runs it as a web worker. This design covers their seams, not their UI.
 7. **Product facts.** recURd is not tokenized and uses the URnetwork network for worldwide reach.
 8. **PLAN.md is the default.** PLAN.md statements are requirements; a technical problem with one keeps the PLAN position visible and goes to the owner as a Q- item."""

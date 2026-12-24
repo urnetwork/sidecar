@@ -137,3 +137,39 @@ func TestBridgeHarnessRequestedCompilation(t *testing.T) {
 		t.Fatal("caller lost exact grant scope or expiry")
 	}
 }
+
+// Under an access policy with the attach rule a sponsor's device and its enclave reach each other's private endpoint as
+// without a policy, for no longer than the incarnation stands. Without the rule neither does, and nobody else ever.
+func TestBridgeHarnessAttachRuleCompilation(t *testing.T) {
+	net, compile, host := testBridgeHarnessNetwork(t)
+	local := compile.local()
+	local.DedicatedHarness = true
+	for _, rules := range [][]*protocol.AclRule{{testAclAttachRule()}, nil} {
+		view := compile.view()
+		rows := aclRowsCopy(testConsentReplayAcl(t, net.log.State()).rows)
+		rows.HasDocument, rows.Rules = true, rules
+		acl, err := NewAclState(rows, net.log.State())
+		if err != nil {
+			t.Fatal(err)
+		}
+		view.acl = acl
+		local.SidecarId = net.sponsorDevice.sidecarId
+		_, sender := testBridgeCompile(t, view, local)
+		local.SidecarId = net.owner.sidecarId
+		_, other := testBridgeCompile(t, view, local)
+		local.SidecarId = host.sidecarId
+		_, receiver := testBridgeCompile(t, view, local)
+		targets, callers := sender.GetHarnessTargets(), receiver.GetHarnessCallers()
+		if len(targets) != len(rules) || len(callers) != len(rules) || len(other.GetHarnessTargets()) != 0 {
+			t.Fatalf("%d rules: the sponsor reaches %d, the host takes %d, another %d", len(rules), len(targets), len(callers), len(other.GetHarnessTargets()))
+		}
+		if len(rules) == 0 {
+			continue
+		}
+		reach := callers[0].GetDial()[0]
+		if !bytes.Equal(callers[0].GetSidecarId(), net.sponsorDevice.sidecarId.Bytes()) || len(reach.GetGrantId()) != 0 ||
+			reach.GetExpires() != view.state.SidecarRow(host.sidecarId).GetNotAfter() {
+			t.Fatalf("the host's caller: %v", callers[0])
+		}
+	}
+}

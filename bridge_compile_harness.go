@@ -25,7 +25,8 @@ func bridgeSupportsDedicatedHarness(sink any) bool {
 // The one TCP port of the private Harness receiver.
 const bridgeHarnessPort = 22
 
-// Check both live roles independently. A requested grant can only be
+// Check both live roles independently. A sponsor reaches its own where the
+// network lets people open their own sessions. A requested grant can only be
 // used until its expiry, under the matching active approval.
 func (self *bridgeCompiler) harnessReach(caller, target Id) *bridge.BridgeRuleReach {
 	if caller == (Id{}) || target == (Id{}) || caller == target || self.acl == nil {
@@ -37,7 +38,11 @@ func (self *bridgeCompiler) harnessReach(caller, target Id) *bridge.BridgeRuleRe
 	if member == (Id{}) || owner == (Id{}) {
 		return nil
 	}
-	grant := self.acl.requestedHarnessGrant(source, destination, self.now, nil)
+	var grant []byte
+	own := member == owner && self.acl.deviceHarnessDeniedBy(source, self.now) == ""
+	if !own {
+		grant = self.acl.requestedHarnessGrant(source, destination, self.now, nil)
+	}
 	expires := self.state.SidecarRow(target).GetNotAfter()
 	if expires <= self.t {
 		return nil
@@ -45,7 +50,18 @@ func (self *bridgeCompiler) harnessReach(caller, target Id) *bridge.BridgeRuleRe
 	if limit := self.state.SidecarRow(caller).GetNotAfter(); limit != 0 {
 		expires = min(expires, limit)
 	}
-	if self.hasDocument && len(grant) == 0 {
+	switch {
+	case own:
+	case len(grant) != 0:
+		limit := int64(0)
+		for _, active := range self.acl.rules {
+			if bytes.Equal(active.row.GetRuleId(), grant) {
+				limit = active.row.GetExpires()
+				break
+			}
+		}
+		expires = min(expires, limit)
+	case self.hasDocument:
 		// A private user rule may reach this same endpoint, never its
 		// management handler. The server checks the exact user anew.
 		rule := self.acl.enclaveLoginRule(self.aclLocal, source, destination, "agent", self.now)
@@ -58,16 +74,7 @@ func (self *bridgeCompiler) harnessReach(caller, target Id) *bridge.BridgeRuleRe
 		if rule.expiresMs > 0 {
 			expires = min(expires, rule.expiresMs)
 		}
-	} else if self.hasDocument {
-		limit := int64(0)
-		for _, active := range self.acl.rules {
-			if bytes.Equal(active.row.GetRuleId(), grant) {
-				limit = active.row.GetExpires()
-				break
-			}
-		}
-		expires = min(expires, limit)
-	} else if member != owner {
+	default:
 		return nil
 	}
 	if expires <= self.t {

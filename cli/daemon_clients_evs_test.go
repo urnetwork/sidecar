@@ -20,7 +20,7 @@
 // Every wait is on a monitor, a channel or a follow the test asks for, bounded by a real-time guard only a broken
 // wiring reaches.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -822,6 +822,60 @@ func TestDaemonsFirstNetworkRetriesUnderItsDraft(t *testing.T) {
 	if err != nil || key.GroupId() != cut.DraftedKey.GroupId() || !bytes.Equal(statement.Push.GetGenerationCommitment(), cut.DraftedKey.Commitment()) ||
 		!bytes.Equal(key.Commitment(), cut.DraftedKey.Commitment()) {
 		t.Fatalf("generation 1 after the retry: %v", err)
+	}
+}
+
+// A publisher after whose base the device is held up: its next step comes half an hour later.
+type testUrHeldUpPublisher struct {
+	sidecar.ConfigBasePublisher
+	clock *sidecartest.FakeClock
+}
+
+func (self *testUrHeldUpPublisher) PublishConfigBase(ctx context.Context, base *sidecar.ConfigBasePublish) (*bridge.AuthPin, error) {
+	pin, err := self.ConfigBasePublisher.PublishConfigBase(ctx, base)
+	self.clock.Advance(30 * time.Minute)
+	return pin, err
+}
+
+// A first device held up between its base 1 and its first head finishes: evs takes the head that the log's first entry
+// names though it was signed long ago, since the device can sign no other in its place.
+func TestDaemonsFirstNetworkFinishesAfterAHoldUp(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
+	defer cancel()
+	net := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(net.Close)
+	engines := enginenet.NewEngines(t, net, nil)
+	instance, err := net.StartInstance("daemon", &sidecartest.TestInstanceArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.Close)
+	networkId := sidecar.NewId()
+	running, err := instance.AddSidecarIn(networkId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gkm, err := urDaemonGkmClient(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := engines.Bootstrap(ctx, &enginenet.BootstrapArgs{
+		Sidecar: running, Gkm: gkm, OwnerMemberId: sidecar.NewId(),
+		Publisher: &testUrHeldUpPublisher{ConfigBasePublisher: &sidecartest.FakeApiConfigPublisher{Api: engines.Api(), NetworkId: networkId}, clock: net.Clock()},
+	}, nil)
+	if err != nil {
+		t.Fatalf("a set-up held up after its base: %v", err)
+	}
+	statement, err := sidecar.ParseEvsStatement(result.Bootstrap.Push.SignedPush)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held := net.Clock().Now().Sub(time.UnixMilli(statement.Push.GetTimeMs())); held < 30*time.Minute {
+		t.Fatalf("the head went out after %s", held)
+	}
+	heads, err := engines.RefHeads(ctx, result.ConfigRepoId)
+	if err != nil || len(heads) != 1 || heads[0].GetVersion() != 1 || !bytes.Equal(heads[0].GetChain(), result.Chain[:]) {
+		t.Fatalf("the config repo's heads: %v %v", heads, err)
 	}
 }
 

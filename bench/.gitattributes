@@ -1,0 +1,3 @@
+# the same bytes on every computer: the set is named by its hash
+tuning/*.txt text eol=lf
+check/*.txt text eol=lf

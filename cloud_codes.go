@@ -49,6 +49,10 @@ const (
 	CloudCodeFactsChanged = "CLOUD_FACTS_CHANGED"
 	// The person denied the VM's admission.
 	CloudCodeDenied = "CLOUD_DENIED"
+	// Another sign-in was begun on this device, which ended this one.
+	CloudCodeReplaced = "CLOUD_REPLACED"
+	// The app is signed in as another member than the one this device belongs to.
+	CloudCodeOtherMember = "CLOUD_OTHER_MEMBER"
 )
 
 // Every CloudError, for errors.Is.

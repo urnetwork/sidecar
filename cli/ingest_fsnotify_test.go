@@ -1,4 +1,4 @@
-package main
+package cli
 
 // The daemon's fsnotify watch (MCP-M6-03): a write in the worktree and in a directory made after the watch began are
 // reported relative to the root, git's own directory never is, and a worktree past the directory cap is refused.

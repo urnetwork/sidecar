@@ -7,7 +7,9 @@ package sidecar
 import (
 	"context"
 	"crypto/ed25519"
+	"net"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
@@ -173,5 +175,237 @@ func TestSshEnclaveOnlyAdmittedSponsor(t *testing.T) {
 	destination.Deny = AclReasonAbuseHalt
 	if acl.allowsSponsorAttach(source, destination, host.id, now) {
 		t.Fatal("destination denial ignored")
+	}
+}
+
+// An ssh rule for everybody in the network, which names the incarnation's device: its row holds no atom that a rule for
+// the enclave's tag could name.
+func testSshEnclaveRule(id string, device Id) *protocol.AclRule {
+	return &protocol.AclRule{
+		RuleId: testConfigId(id).Bytes(), Actions: []uint32{uint32(protocol.AclAction_ACL_ACTION_SSH)},
+		SrcAtoms: [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()},
+		Targets:  []*protocol.AclTarget{{SidecarId: device.Bytes()}},
+	}
+}
+
+// Publishes a policy of rules and installs it on both ends, each ssh rule for the user agent.
+func (self *testSshDevices) installPolicy(t *testing.T, rules ...*protocol.AclRule) {
+	t.Helper()
+	self.net.setPolicyRules(rules...)
+	local := &AclLocalPolicy{HasDocument: true}
+	for _, rule := range rules {
+		detail := AclLocalRule{RuleId: Id(rule.GetRuleId())}
+		if rule.GetActions()[0] == uint32(protocol.AclAction_ACL_ACTION_SSH) {
+			detail.Ssh = &AclLocalSsh{Users: []string{"agent"}}
+		}
+		local.Rules = append(local.Rules, detail)
+	}
+	client := self.local.registry.client
+	core, engine := newSidecarBase(nil, validSidecarSettings()), NewAclEngine(self.local.device, nil, nil, nil)
+	engine.installed.Store(&aclEngineInstall{state: testConsentReplayAcl(t, client.Log().State()), local: local})
+	core.configFollower.Store(&SidecarConfigFollower{
+		sidecar: core, client: client, aclEngine: engine, state: NewMonitorValue(SidecarConfigFollowerStanding),
+	})
+	self.local.core, self.server.local.core = core, core
+}
+
+// Under an access policy a sponsor opens the sessions of their own cloud computer where the policy holds the attach
+// rule for them, and nobody else does: not a colleague, an Admin, an Auditor or the network's Owner. No other form of
+// rule gives it, an ssh rule included, and the enclave's tag still has to be the one its admission names.
+func TestSshEnclaveOpensForItsSponsorAloneUnderAPolicy(t *testing.T) {
+	caller, _, host := testSshIncarnation(t)
+	network := caller.net
+	others := []testConfigDevice{network.owner, network.admitAdmin("an admin"), network.admitMemberDevice("a colleague")}
+	auditor := network.device("the auditor's device", testConfigId("the auditor"))
+	network.admitMember(network.owner, auditor.memberId, bridge.MemberRole_MEMBER_ROLE_AUDITOR)
+	network.admitDevice(network.owner, auditor, 0)
+	others = append(others, auditor)
+	allows := func(device testConfigDevice, enclave Id) bool {
+		state, at := caller.local.registry.current()
+		return testConsentReplayAcl(t, state).allowsSponsorAttach(AclSidecarSubject(device.sidecarId), AclSidecarSubject(host.device), enclave, aclTime(at))
+	}
+	narrow := testAclAttachRule()
+	narrow.SrcAtoms = [][]byte{AclDerivedAtom(AclDerivedAtomMember, network.member.Bytes()).Bytes()}
+	colleagues := testAclAttachRule()
+	colleagues.SrcAtoms = [][]byte{AclDerivedAtom(AclDerivedAtomMember, others[2].memberId.Bytes()).Bytes()}
+	ending := testAclAttachRule()
+	ending.Expires = network.timeMs + time.Hour.Milliseconds()
+	for _, test := range []struct {
+		name  string
+		rules []*protocol.AclRule
+		opens bool
+	}{
+		{name: "the rule", rules: []*protocol.AclRule{testAclAttachRule()}, opens: true},
+		{name: "the rule for the sponsor alone", rules: []*protocol.AclRule{narrow}, opens: true},
+		{name: "no rule"},
+		{name: "the rule for a colleague", rules: []*protocol.AclRule{colleagues}},
+		{name: "a rule that ends", rules: []*protocol.AclRule{ending}},
+		{name: "an ssh rule", rules: []*protocol.AclRule{testSshEnclaveRule("ssh", host.device)}},
+	} {
+		network.setPolicyRules(test.rules...)
+		if allows(network.sponsorDevice, host.id) != test.opens {
+			t.Errorf("%s: the sponsor: %t", test.name, !test.opens)
+		}
+		if allows(network.sponsorDevice, testConfigId("another enclave")) {
+			t.Errorf("%s: another enclave's tag", test.name)
+		}
+		for _, other := range others {
+			if allows(other, host.id) {
+				t.Errorf("%s: device %s of another person", test.name, other.sidecarId)
+			}
+		}
+	}
+}
+
+// A colleague's device gets no session under the attach rule and isn't asked for evidence. The sponsor's does, once the
+// evidence stands.
+func TestSshEnclaveUnderAPolicyAsksForItsEvidence(t *testing.T) {
+	caller, world, host := testSshIncarnation(t)
+	network := caller.net
+	colleague := network.admitMemberDevice("a colleague")
+	key := testConfigDeviceKey("the colleague's ssh")
+	testFileSshKey(network, colleague, testConfigId("the colleague's ssh"), key.Public().(ed25519.PublicKey))
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller.server.commands = &testSshCommandHost{}
+	caller.installPolicy(t, testAclAttachRule())
+	quote, quotes := caller.server.quote, 0
+	open := func(local *sshDeviceIdentity) (*HarnessRemoteSessionArgs, error) {
+		ctx, conn, done := caller.connect(t)
+		args, err := local.openAttachChannel(ctx, conn, host.device, Id{}, caller.sign, HarnessPersonOrigin(), false, host, world.verifier)
+		if err != nil {
+			<-done
+		}
+		return args, err
+	}
+
+	caller.server.quote = func(ctx context.Context, nonce, exchange []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+		quotes++
+		return nil, ErrEnclaveEvidenceInvalid
+	}
+	other := *caller.local
+	other.device, other.signer = colleague.sidecarId, signer
+	flow := caller.server.flow
+	caller.server.flow = func(context.Context, net.Conn) (Id, AclSubject, error) {
+		return network.networkId, AclSidecarSubject(colleague.sidecarId), nil
+	}
+	if args, err := open(&other); err == nil || args != nil || quotes != 0 {
+		t.Fatalf("a colleague's session: %v, evidence asked for %d times", err, quotes)
+	}
+	caller.server.flow = flow
+	if args, err := open(caller.local); err == nil || args != nil || quotes != 1 || len(caller.receipts) != 0 {
+		t.Fatalf("a session without evidence: %v, asked for %d times", err, quotes)
+	}
+	caller.server.quote = quote
+	args, err := open(caller.local)
+	if err != nil || !args.enclaveEntry {
+		t.Fatalf("the sponsor's session: %v", err)
+	}
+	args.Link.Close()
+}
+
+// An open session on a cloud computer ends at the next recheck when the rule goes, when the sponsor leaves the team and
+// when the policy leaves the sponsor out.
+func TestSshEnclaveSessionEndsWithItsRight(t *testing.T) {
+	for _, ends := range []string{"the rule out", "the sponsor out of the team", "the rule for another"} {
+		caller, world, host := testSshIncarnation(t)
+		network := caller.net
+		colleague := network.admitMemberDevice("a colleague")
+		network.setPolicyRules(testAclAttachRule())
+		ctx, conn, done := caller.connect(t)
+		args, err := caller.local.openAttachChannel(ctx, conn, host.device, Id{}, caller.sign, HarnessPersonOrigin(), false, host, world.verifier)
+		if err != nil {
+			t.Fatalf("%s: %v", ends, err)
+		}
+		clock, interval := caller.server.clock.(*testConfigClock), caller.local.settings.CommandRecheckInterval
+		testSshDeviceRecheck(ctx, t, clock, interval)
+		select {
+		case err := <-done:
+			t.Fatalf("%s: a session whose right stands ended: %v", ends, err)
+		default:
+		}
+		switch ends {
+		case "the sponsor out of the team":
+			network.mustPost(network.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: network.header(), MemberId: network.member.Bytes()})
+		case "the rule for another":
+			rule := testAclAttachRule()
+			rule.SrcAtoms = [][]byte{AclDerivedAtom(AclDerivedAtomMember, colleague.memberId.Bytes()).Bytes()}
+			network.setPolicyRules(rule)
+		default:
+			network.setPolicyRules()
+		}
+		testSshDeviceRecheck(ctx, t, clock, interval)
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatalf("%s: the session stayed open", ends)
+		}
+		args.Link.Close()
+		ctx, conn, done = caller.connect(t)
+		if args, err := caller.local.openAttachChannel(ctx, conn, host.device, Id{}, caller.sign, HarnessPersonOrigin(), false, host, world.verifier); err == nil || args != nil {
+			t.Errorf("%s: a new session opened", ends)
+		}
+		<-done
+	}
+}
+
+// The attach rule gives no command, and an ssh rule no session. With both, each is judged by its own: the session opens,
+// a command runs, and a command whose rule another one replaced ends.
+func TestSshEnclaveCommandNeedsItsOwnRule(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		attach, sshRule bool
+	}{
+		{name: "attach", attach: true}, {name: "ssh", sshRule: true}, {name: "both", attach: true, sshRule: true}, {name: "neither"},
+	} {
+		world := newTestSshCommand(t)
+		caller := world.caller
+		rules := []*protocol.AclRule{}
+		if test.attach {
+			rules = append(rules, testAclAttachRule())
+		}
+		if test.sshRule {
+			rules = append(rules, testSshEnclaveRule("ssh", world.host.device))
+		}
+		caller.installPolicy(t, rules...)
+		if err := world.invoke(t, world.client("exec"), nil); (err == nil) != test.sshRule || (world.backend.calls != 0) != test.sshRule {
+			t.Errorf("%s: a command: %v, run %d times", test.name, err, world.backend.calls)
+		}
+		ctx, conn, done := caller.connect(t)
+		args, err := caller.local.openAttachChannel(ctx, conn, world.host.device, Id{}, caller.sign, HarnessPersonOrigin(), false, world.host, world.world.verifier)
+		if (err == nil) != test.attach {
+			t.Errorf("%s: a session: %v", test.name, err)
+		}
+		if args != nil {
+			args.Link.Close()
+		}
+		<-done
+
+		// the host's own word on a command, whatever the caller's device let through
+		grant := &sshDeviceGrant{
+			local: caller.server.local, enclave: world.host, source: AclSidecarSubject(caller.local.device), target: world.host.device,
+			sourceKey: caller.local.signer.PublicKey(), targetKey: caller.server.local.signer.PublicKey(),
+		}
+		if err := grant.verify(); (err == nil) != test.attach {
+			t.Errorf("%s: the host's session: %v", test.name, err)
+		} else if err != nil {
+			continue
+		}
+		login, err := grant.command()
+		if (err == nil) != test.sshRule {
+			t.Errorf("%s: the host's command: %v", test.name, err)
+		}
+		if err != nil {
+			continue
+		}
+		caller.installPolicy(t, testAclAttachRule(), testSshEnclaveRule("another ssh", world.host.device))
+		if login.verify() == nil {
+			t.Errorf("%s: a command went on under a rule it did not begin with", test.name)
+		}
+		if err := grant.verify(); err != nil {
+			t.Errorf("%s: the session whose rule stands: %v", test.name, err)
+		}
 	}
 }

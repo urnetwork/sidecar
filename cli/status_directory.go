@@ -2,9 +2,11 @@
 // each hosted team network, this device's revocations still waiting for the directory's erasure runner, each with its
 // age, and on a directory admin's device each erasure request waiting past 24 h and the oldest waiting
 // (sidecar.DirectoryClient.ErasureStatusLines). A personal network, or a team whose directory does not exist yet,
-// prints nothing. The lines carry ids and ages only (I-13).
+// has none of these. Under them, for every network, each erasure this device ran or tried that isn't done, with what is
+// left, when it goes on, and since when a part of it couldn't be reached (§11.12's reconcile row; §5.4's erasure event;
+// sidecar.Sidecar.StandingErasures). The lines carry ids, counts and times only (I-13).
 
-package main
+package cli
 
 import (
 	"context"
@@ -27,6 +29,9 @@ type urNetworkDirectoryLines struct {
 	Lines     []string   `json:"lines,omitempty"`
 }
 
+// How an erasure's line writes a time.
+const urStatusErasureTimeLayout = "2006-01-02 15:04 UTC"
+
 // status.directory's reply: each hosted network with a line to show.
 type urStatusDirectoryReply struct {
 	Networks []*urNetworkDirectoryLines `json:"networks,omitempty"`
@@ -42,7 +47,9 @@ func urStatusDirectoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodStatusDirectory,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				return urStatusDirectoryOf(hosting.hosted(), urDirectoryErasureLines), nil
+				return urStatusDirectoryOf(hosting.hosted(), func(running *sidecar.Sidecar) []string {
+					return append(urDirectoryErasureLines(running), urStandingErasureLines(running)...)
+				}), nil
 			},
 		},
 	}
@@ -58,6 +65,33 @@ func urDirectoryErasureLines(running *sidecar.Sidecar) []string {
 		return nil
 	}
 	return client.ErasureStatusLines(nil)
+}
+
+// A hosted Sidecar's erasures that aren't done.
+func urStandingErasureLines(running *sidecar.Sidecar) []string {
+	if running == nil {
+		return nil
+	}
+	lines := []string{}
+	for _, standing := range running.StandingErasures() {
+		lines = append(lines, urStandingErasureLine(standing.RepoId, standing.Erasure))
+	}
+	return lines
+}
+
+// One erasure's line.
+func urStandingErasureLine(repoId sidecar.Id, erasure *sidecar.SidecarErasure) string {
+	line := fmt.Sprintf("erasure:    still erasing in repo %s", repoId)
+	if 0 < erasure.ObjectsLeft {
+		line += fmt.Sprintf(", %d files left", erasure.ObjectsLeft)
+	}
+	if erasure.State == sidecar.SidecarErasureWaiting && !erasure.NextTry.IsZero() {
+		line += fmt.Sprintf(", goes on at %s", erasure.NextTry.UTC().Format(urStatusErasureTimeLayout))
+	}
+	if !erasure.Unreached.IsZero() {
+		line += fmt.Sprintf("; a part is left that couldn't be reached, last tried %s", erasure.Unreached.UTC().Format(urStatusErasureTimeLayout))
+	}
+	return line
 }
 
 // Each hosted network's lines through lines, a network with none left out.

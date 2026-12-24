@@ -1,7 +1,7 @@
 // What ur says and does with an install that stopped before its end. mcp's tests stop real ones at every write; these
 // write such a record by hand.
 
-package main
+package cli
 
 import (
 	"context"

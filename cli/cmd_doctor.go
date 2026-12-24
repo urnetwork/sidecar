@@ -1,5 +1,5 @@
 // Local diagnostics and a single approval for reversible setup repairs (DESIGN-COMPUTE §38.16).
-package main
+package cli
 
 import (
 	"context"

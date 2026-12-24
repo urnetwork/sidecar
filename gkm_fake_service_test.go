@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -114,6 +115,8 @@ type gkmFakeStore struct {
 	// what a test runs once just before the next call of a route acts, with no lock held: another device's flow, so
 	// two race at one object in the order the test chose
 	routeHooks map[string]func()
+	// what a test reads of each creation as it is sent, before anything planted answers it; nil for none
+	onCreate func(request *protocol.GkmGroupCreateRequest)
 
 	groupOwnerRepoIds map[sidecar.Id]sidecar.Id
 	repoForms         map[sidecar.Id][]*bridge.Signed
@@ -380,6 +383,9 @@ func gkmFakeRefusal(status int, winner proto.Message) error {
 }
 
 func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, request *protocol.GkmGroupCreateRequest) error {
+	if self.store.onCreate != nil {
+		self.store.onCreate(request)
+	}
 	return self.call("CreateGroup", func() error {
 		store := self.store
 		form := &protocol.GroupForm{}
@@ -387,6 +393,14 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 			return gkmFakeRefusal(http.StatusBadRequest, nil)
 		}
 		groupId := sidecar.Id(form.GetGroupId())
+		// gen/1's time before anything is read or written, as gkm judges it (§10.6)
+		signedRotate := &protocol.GenRotate{}
+		if err := proto.Unmarshal(request.GetGenRotate().GetBody(), signedRotate); err != nil {
+			return gkmFakeRefusal(http.StatusBadRequest, nil)
+		}
+		if sidecar.GkmClockSkew < store.clock.Now().Sub(time.UnixMilli(signedRotate.GetTimeMs())).Abs() {
+			return gkmFakeRefusal(http.StatusForbidden, nil)
+		}
 		// the owner marker first: a group belongs to one repo
 		if ownerRepoId, taken := store.groupOwnerRepoIds[groupId]; taken && ownerRepoId != repoId {
 			return gkmFakeRefusal(http.StatusConflict, nil)

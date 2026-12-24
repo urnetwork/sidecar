@@ -20,7 +20,7 @@
 // device endpoint is refused here, naming it. Nothing here prints the token, the device code or the command's answer:
 // the person reads the url, the user code, the consent code and errors, which carry statuses and codes, never a body.
 
-package main
+package cli
 
 import (
 	"context"
@@ -296,41 +296,15 @@ func urcliDevicePoll(ctx context.Context, env *urcliDeviceEnv, metadata *urcliDe
 }
 
 // ur login --device's ur-cli: an auth key of at most 5 minutes for the daemon, minted under a token the device grant
-// got, and drop, which erases the token and its DPoP key. --invite joins a Team's network, TEAM-M6-04's, and refuses
-// until then, as PKCE's login does.
-func urcliDeviceLogin(ctx context.Context, cli *urCli, invite string) (authKey string, drop func(), err error) {
-	if invite != "" {
-		return "", nil, errors.New("ur login --invite joins a Team, which is not built yet")
-	}
+// got, and drop, which erases the token and its DPoP key. An invite's key is for its Team's network.
+func urcliDeviceLogin(ctx context.Context, cli *urCli, invite *urLoginInvite) (authKey string, drop func(), err error) {
 	env, err := newUrcliDeviceEnv(cli)
 	if err != nil {
 		return "", nil, err
 	}
-	command, err := urcliLoginCommand()
-	if err != nil {
-		return "", nil, err
-	}
-	grant, err := urcliDeviceToken(ctx, env, command)
-	if err != nil {
-		return "", nil, err
-	}
-	drop = grant.erase
-	body, err := urcliRunCommand(ctx, env.urcliEnv, grant)
-	if err != nil {
-		return "", drop, err
-	}
-	result := &urcliAuthKeyResult{}
-	if err := json.Unmarshal(body, result); err != nil {
-		return "", drop, errors.New("ur-cli: the auth key answer does not parse")
-	}
-	if result.Error != nil {
-		// the model's refusal, which names a rule and never a key
-		return "", drop, fmt.Errorf("ur-cli: the auth key was refused: %s", result.Error.Message)
-	}
-	if _, err := sidecar.ParseAuthKey(result.AuthKey, nil); err != nil {
-		return "", drop, errors.New("ur-cli: the answer holds no auth key")
-	}
-	return result.AuthKey, drop, nil
+	return urcliLoginKey(ctx, env.urcliEnv, invite, func(command *sidecar.AdminCommand) (*urcliAdminGrant, error) {
+		return urcliDeviceToken(ctx, env, command)
+	})
 }
 
 func init() {

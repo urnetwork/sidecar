@@ -27,7 +27,7 @@ D.update({
 'D-CORE-10': "A random root key per network seals local files, wrapped by the instance unlock key and that network's recovery key.",
 'D-CORE-12': "macOS wraps the unlock key in the data protection keychain via purego, from a bundled `ur`.",
 'D-CORE-14': "Local roots are per network under one instance unlock key, so one network's recovery code opens no other's keys.",
-'D-CORE-15': "Only store state `Absent`, with no recorded sidecar_id, creates a root key; a lost item asks before a new identity.",
+'D-CORE-15': "Only store state `Absent`, with no recorded sidecar_id, creates a root key; a lost item asks before a new identity or a new U.",
 # §6
 'D-PROTO-5': "Push follows §6.8: ControlId hints, a long-poll answering 200 `PollResponse`, and wakes for unacked wake-class hints.",
 'D-PROTO-7': "Statements others act on carry a typed Signed envelope whose signed bytes name the message type.",

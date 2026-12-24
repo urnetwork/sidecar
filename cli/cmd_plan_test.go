@@ -1,6 +1,6 @@
 // Test ur plan through its registered command, using a local daemon and
 // the same fixture disclosure that the signed policy tests render.
-package main
+package cli
 
 import (
 	"context"
@@ -98,6 +98,24 @@ func TestPlanConnectRefusedUnderHarness(t *testing.T) {
 	}
 	if len(pending) != 0 {
 		t.Fatalf("unguarded methods %v", pending)
+	}
+}
+
+// A harness of another network ur hosts is refused as one of the call's own: here a caller the daemon cannot name.
+func TestPlanConnectRefusedUnderAnyHostedNetworksHarness(t *testing.T) {
+	started, stop := startTestUrSupportDaemon(t, shortTestDirectory(t))
+	defer stop(sidecar.SupportLogStopReasonClosed)
+	old := urConnectionsUnderHarness
+	defer func() { urConnectionsUnderHarness = old }()
+	urConnectionsUnderHarness = func(context.Context, *sidecar.DaemonCall) bool { return false }
+	for _, method := range urPlanGatewayMethods(&urDaemonNetwork{daemon: started.daemon}) {
+		call := &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, Confirmed: true}
+		if !method.Confirm {
+			continue
+		}
+		if _, err := method.Handler(t.Context(), call); !errors.Is(err, errUrConnectionsUnderHarness) {
+			t.Errorf("%s: %v", method.Name, err)
+		}
 	}
 }
 

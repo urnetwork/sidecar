@@ -4,5 +4,9 @@ package sidecar
 
 import "os"
 
-// How a file is opened: the page has no pipes.
-const gitCloneOpenFlags = os.O_RDONLY
+const (
+	// No flag: the page has no pipes.
+	gitOpenNoWaitFlag = 0
+	// How a file is opened to read.
+	gitCloneOpenFlags = os.O_RDONLY
+)

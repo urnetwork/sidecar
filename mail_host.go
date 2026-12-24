@@ -13,6 +13,8 @@
 //	ios      is never a mail indexer, so SetReceiverEnabled refuses, and in the background it registers no listener.
 //	         A wake on either only resyncs: ingest runs, nothing listens (Resync), so nothing here promises delivery
 //	         on a phone, and coverage says so (mail_coverage.go)
+//	page     ur.io's page Worker receives while its page is open (D-SOCK-18; owner decision 1150), hidden or not, with a
+//	         phone's bounds, and is never a mail indexer. Nothing receives there once the page is closed
 //
 // What SetReceiverEnabled files keeps the designation's other services: it reads the standing designation's services
 // with the binding's MailIndexerServices, adds or removes mail, and files the rest, retiring the designation once
@@ -47,6 +49,8 @@ const (
 	MailHostProfileAndroid MailHostProfile = "android"
 	// The iOS app.
 	MailHostProfileIos MailHostProfile = "ios"
+	// ur.io's page Worker.
+	MailHostProfilePage MailHostProfile = "page"
 )
 
 // Whether the host may be a mail indexer: an always-on daemon, never an app (owner decisions 150, 197).
@@ -54,8 +58,14 @@ func (self MailHostProfile) MayIndex() bool {
 	return self == MailHostProfileDaemon || self == ""
 }
 
-// Whether the host listens only while its app is open.
+// Whether the host listens only while its app, or its page, is open.
 func (self MailHostProfile) ForegroundOnly() bool {
+	return self == MailHostProfileAndroid || self == MailHostProfileIos || self == MailHostProfilePage
+}
+
+// Whether the idle lock ends the host's receiver, as it does a phone's: senders try again later, and the next unlock
+// starts it. A page that receives keeps its keys for as long as it is open, and one that doesn't receive locks as ever.
+func (self MailHostProfile) YieldsToIdleLock() bool {
 	return self == MailHostProfileAndroid || self == MailHostProfileIos
 }
 

@@ -96,10 +96,10 @@ func DefaultMailSignInSettings() *MailSignInSettings {
 var mailSignInRules = DefaultMailSignInSettings()
 
 // A URL in mail text: http or https up to a space, a quote or a bracket.
-var mailSignInUrlPattern = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'()\[\]{}]+`)
+var mailSignInUrlPattern = &lazyRegexp{expression: `(?i)\bhttps?://[^\s<>"'()\[\]{}]+`}
 
 // The separators a link's path, query and fragment split into tokens at.
-var mailSignInTokenPattern = regexp.MustCompile(`[/?&=._+;:#%]+`)
+var mailSignInTokenPattern = &lazyRegexp{expression: `[/?&=._+;:#%]+`}
 
 // The words of text, a link's path, query or fragment: its tokens, and the parts of a token of few enough.
 func (self *MailSignInSettings) words(text string) map[string]bool {

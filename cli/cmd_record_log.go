@@ -11,7 +11,7 @@
 // verifier keys a recipient or a witness's operator pins, both, each witness with what it last answered, and each
 // finding the monitor raised. --log takes "team", the default, or a log's id.
 
-package main
+package cli
 
 import (
 	"context"

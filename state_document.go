@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -227,14 +228,19 @@ func (self *SidecarInstance) noteLogged(networkId Id) error {
 	})
 }
 
-// Writes every document that has changes whole, so a close leaves none.
-func (self *SidecarInstance) foldDocuments() {
-	folds := func() map[storeDocumentFold]func() error {
+// Writes every document of the networks that ends names whole where it has changes, so their close leaves none.
+func (self *SidecarInstance) foldDocuments(ends func(networkId Id) bool) {
+	folds := map[storeDocumentFold]func() error{}
+	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		folds := self.documentFolds
-		self.documentFolds = map[storeDocumentFold]func() error{}
-		return folds
+		maps.DeleteFunc(self.documentFolds, func(key storeDocumentFold, fold func() error) bool {
+			if !ends(key.networkId) {
+				return false
+			}
+			folds[key] = fold
+			return true
+		})
 	}()
 	for _, fold := range folds {
 		if err := fold(); err != nil {

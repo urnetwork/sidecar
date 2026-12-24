@@ -39,7 +39,6 @@ import (
 	"fmt"
 	"math"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -89,13 +88,13 @@ var inferModalities = []InferModality{InferModalityText, InferModalityImage}
 
 // A file's name in the state directory: a letter or digit first, then letters, digits, ".", "_" and "-", so no name
 // is a path, hidden, "." or "..".
-var inferManifestFileNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+var inferManifestFileNamePattern = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._-]*$`}
 
 // A SHA-256, in lowercase hex.
-var inferManifestSha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var inferManifestSha256Pattern = &lazyRegexp{expression: `^[0-9a-f]{64}$`}
 
 // A pinned engine version: LiteRT-LM's, such as v0.19.1.
-var inferManifestEngineVersionPattern = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.]+)?$`)
+var inferManifestEngineVersionPattern = &lazyRegexp{expression: `^v?[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.]+)?$`}
 
 // A manifest that does not parse, or an entry in it that is not whole. The message names the first fault, and never
 // repeats the document's bytes.

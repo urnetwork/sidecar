@@ -771,6 +771,44 @@ func TestCloudDeleteRefusesStoreHolder(t *testing.T) {
 	}
 }
 
+// A stack the person removed in the cloud's console leaves the vault once they say so, though the cloud lets this device
+// in no more. Without their word, or where the cloud refuses for another reason, it stays; where the cloud still lets
+// the device in, their word deletes it there.
+func TestCloudDeleteOfAStackRemovedInTheConsole(t *testing.T) {
+	accessRemoved := cloudRefusal(CloudCodeAccessRemoved, "removed in the console")
+	for _, c := range []struct {
+		name    string
+		removed bool
+		refusal error
+		gone    bool
+	}{
+		{"without the person's word", false, accessRemoved, false},
+		{"removed in the console", true, accessRemoved, true},
+		{"still attached", true, cloudRefusal(CloudCodeConflict, "in use"), false},
+		{"still there", true, nil, true},
+	} {
+		world := newTestCloudWizardWorld(t)
+		result, err := world.wizard.Create(t.Context(), testCloudCreateParams())
+		if err != nil {
+			t.Fatal(err)
+		}
+		stackId := result.Record.StackId
+		if c.refusal != nil {
+			world.adapter.failOnce["delete"] = c.refusal
+		}
+		remove := world.wizard.Delete
+		if c.removed {
+			remove = world.wizard.DeleteRemoved
+		}
+		if err := remove(t.Context(), stackId, false); (err == nil) != c.gone || world.adapter.count("delete") != 1 {
+			t.Fatalf("%s: %v after %d deletes", c.name, err, world.adapter.count("delete"))
+		}
+		if (world.record(t, stackId) == nil) != c.gone {
+			t.Fatalf("%s: the record gone is not %v", c.name, c.gone)
+		}
+	}
+}
+
 // The record the vault holds after a whole create names resources, steps and fingerprints, and none of the invite, the
 // device's key or a credential.
 func TestCloudStackRecordHoldsNoSecret(t *testing.T) {

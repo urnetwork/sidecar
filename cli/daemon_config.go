@@ -18,12 +18,13 @@
 // names does it install SCIM's queue source over the Sidecar's api, GET /sidecar/scim-changes (urDaemonScimSource), which
 // its ConfigScimSigner signs the queued removals of members outside the AdminSet from (§7.6, D-TEAM-25).
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -71,8 +72,9 @@ func startUrScimSigner(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.Si
 	return scimSigner
 }
 
-// The daemon builds each store's follower over that store's head reader, keys, and file client.
-func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.SidecarConfigFollowerArgs {
+// The daemon builds each store's follower over that store's head reader, keys, and file client. followed hears the
+// follower that takes this one's place when the device joins another store.
+func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger, followed ...func(follower *sidecar.SidecarConfigFollower)) *sidecar.SidecarConfigFollowerArgs {
 	args := &sidecar.SidecarConfigFollowerArgs{Settings: urConfigFollowerSettings(), BootstrapFirstOwner: true}
 	if urDaemonGkmClient != nil {
 		args.RecordEvs = func() (*sidecar.EvsClient, error) {
@@ -106,7 +108,7 @@ func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger) *sidecar
 					return err
 				}
 			}
-			joinedArgs := urConfigFollowerArgs(running, log)
+			joinedArgs := urConfigFollowerArgs(running, log, followed...)
 			joinedArgs.BootstrapFirstOwner = false
 			follower, err := running.FollowConfig(joinedArgs)
 			if err != nil {
@@ -114,17 +116,22 @@ func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger) *sidecar
 				return err
 			}
 			startUrConfigMounts(running, follower, log)
+			for _, call := range followed {
+				call(follower)
+			}
 			return nil
 		}, nil
 	}
 	return args
 }
 
-// Starts the first config follower and the network components that follow its published authority.
-func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.SidecarConfigFollower {
+// Starts the first config follower and the network components that follow its published authority. followed hears this
+// follower, and each one after it that takes its place as the device joins another store: what is built over one
+// follower reads nothing once that has closed, so it is built again over the next (urFollowedParts).
+func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger, followed ...func(follower *sidecar.SidecarConfigFollower)) *sidecar.SidecarConfigFollower {
 	// The exit components run beside every store's config follower.
 	installUrFetchExits(running, log)
-	follower, err := running.FollowConfig(urConfigFollowerArgs(running, log))
+	follower, err := running.FollowConfig(urConfigFollowerArgs(running, log, followed...))
 	if err != nil {
 		log.Warningf("[ur]a network follows no config, and nothing is admitted on it: %s", err)
 		return nil
@@ -150,7 +157,34 @@ func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger) *sideca
 	}
 	startUrScimSigner(running, log)
 	startUrConfigMounts(running, follower, log)
+	for _, call := range followed {
+		call(follower)
+	}
 	return follower
+}
+
+// What the daemon builds over a network's config follower: ended and built again over the follower that takes its place.
+type urFollowedParts struct {
+	running *sidecar.Sidecar
+	// builds them over follower; the answer ends them, nil for nothing to end
+	start func(follower *sidecar.SidecarConfigFollower) func()
+
+	// orders the starts, each of which waits for the parts before it to end; no part takes it
+	startLock sync.Mutex
+	end       func()
+}
+
+// Builds the parts over follower, unless another took its place already.
+func (self *urFollowedParts) follow(follower *sidecar.SidecarConfigFollower) {
+	self.startLock.Lock()
+	defer self.startLock.Unlock()
+	if self.running.ConfigFollower() != follower {
+		return
+	}
+	if self.end != nil {
+		self.end()
+	}
+	self.end = self.start(follower)
 }
 
 func startUrConfigMounts(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, log sidecar.Logger) {
@@ -234,6 +268,7 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 		if err != nil {
 			return nil, err
 		}
+		network.current = func() bool { return running.ConfigFollower() == follower }
 		removeSsh, err := args.installDeviceSsh(ctx, running, network, wire.bridge)
 		if err != nil {
 			// A missing roster disables the device client. Preserve the

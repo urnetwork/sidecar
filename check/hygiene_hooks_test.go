@@ -614,7 +614,7 @@ func hostBinaryFindings(t testing.TB, cliDirectory string, base []string) []stri
 	t.Helper()
 	binaryPath := filepath.Join(t.TempDir(), "ur")
 	environment := append(slices.Clone(base), "GOWORK=off", "GOTOOLCHAIN=local", "CGO_ENABLED=0")
-	if _, err := runGo(cliDirectory, environment, "build", "-mod=readonly", "-o", binaryPath, "."); err != nil {
+	if _, err := runGo(cliDirectory, environment, "build", "-mod=readonly", "-o", binaryPath, "./ur"); err != nil {
 		return []string{findingf("building ur as this host builds: %v", err)}
 	}
 	return releaseBinaryFindings(binaryPath)

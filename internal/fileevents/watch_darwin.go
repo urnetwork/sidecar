@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build (!ios || macos) && !ios_extension && !sidecar_http
 
 // Package fileevents reads Apple's file-level stream on one serial
 // dispatch queue. No file names are kept outside the watcher's callback.

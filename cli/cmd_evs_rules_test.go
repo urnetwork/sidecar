@@ -4,7 +4,7 @@
 // (evs_prefix_repair_test.go, evs_local_pin_test.go). At launch (QD-1032) the daemon's composition keeps the rules dark,
 // and every form refuses through its method, naming the deferral, before anything is asked.
 
-package main
+package cli
 
 import (
 	"context"

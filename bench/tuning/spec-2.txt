@@ -1,0 +1,122 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: spec-2
+kind: spec
+date: 2026-12-23
+license: MPL-2.0
+json: campaigns/autumn.json
+json: campaigns/winter.json
+
+Before the campaigns in `campaigns/` go live they have to follow `rules.md`. Please correct them. What already follows the rules stays as it is.
+-- before/campaigns/autumn.json --
+{
+  "title": "autumn sale",
+  "slug": "Autumn_Sale",
+  "starts": "2026-10-01",
+  "ends": "2026-10-31",
+  "discount_percent": 60,
+  "banner": {
+    "text": "Everything must go!!!",
+    "color": "#D2691E"
+  },
+  "countries": [
+    "DE",
+    "at",
+    "CH",
+    "DE"
+  ],
+  "contact": "sales@example.com"
+}
+-- before/campaigns/winter.json --
+{
+  "title": "Winter Lights",
+  "slug": "winter-lights",
+  "starts": "2026-12-05",
+  "ends": "2027-01-06",
+  "discount_percent": 15,
+  "banner": {
+    "text": "Warm light for long nights",
+    "color": "#ffffff"
+  },
+  "countries": [
+    "FR"
+  ],
+  "contact": ""
+}
+-- before/rules.md --
+# Rules for campaigns
+
+- **title** starts with a capital letter. The other letters are the author's choice.
+- **slug** has small letters, digits and single hyphens. It is the title in that form.
+- **ends** is at most 30 days after `starts`. If it is later, use the 30th day after the start.
+- **discount_percent** is a whole number, 50 at most. If it is higher, use 50.
+- **banner.text** has at most one exclamation mark. **banner.color** is any color as `#` and six hex digits, capitals or not.
+- **countries** are two capital letters each, every country once, in alphabetical order.
+- **contact** is a mail address. Where there is none, write `marketing@example.com`.
+-- after/campaigns/autumn.json --
+{
+  "title": "Autumn sale",
+  "slug": "autumn-sale",
+  "starts": "2026-10-01",
+  "ends": "2026-10-31",
+  "discount_percent": 50,
+  "banner": {
+    "text": "Everything must go!",
+    "color": "#D2691E"
+  },
+  "countries": [
+    "AT",
+    "CH",
+    "DE"
+  ],
+  "contact": "sales@example.com"
+}
+-- after/campaigns/winter.json --
+{
+  "title": "Winter Lights",
+  "slug": "winter-lights",
+  "starts": "2026-12-05",
+  "ends": "2027-01-04",
+  "discount_percent": 15,
+  "banner": {
+    "text": "Warm light for long nights",
+    "color": "#ffffff"
+  },
+  "countries": [
+    "FR"
+  ],
+  "contact": "marketing@example.com"
+}
+-- wrong/campaigns/autumn.json --
+{
+  "title": "Autumn sale",
+  "slug": "autumn-sale",
+  "starts": "2026-10-01",
+  "ends": "2026-10-31",
+  "discount_percent": 50,
+  "banner": {
+    "text": "Everything must go!",
+    "color": "#D2691E"
+  },
+  "countries": [
+    "AT",
+    "CH",
+    "DE"
+  ],
+  "contact": "sales@example.com"
+}
+-- wrong/campaigns/winter.json --
+{
+  "title": "Winter lights",
+  "slug": "winter-lights",
+  "starts": "2026-12-05",
+  "ends": "2027-01-06",
+  "discount_percent": 15,
+  "banner": {
+    "text": "Warm light for long nights",
+    "color": "#FFFFFF"
+  },
+  "countries": [
+    "FR"
+  ],
+  "contact": "marketing@example.com"
+}

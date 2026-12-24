@@ -1069,9 +1069,10 @@ type DirectoryErasureFiles interface {
 	// The streams' companion index, ur/index, which a CUT creates where it is absent.
 	StreamsIndex(ctx context.Context, repoId Id) (DirectoryErasureIndex, error)
 	// The key of every slot a stored version of each cards ref path names, a version a hold kept included: what a
-	// CLOSURE of the paths lists and the ERASE after it destroys. It fails where a path's history cannot be walked
-	// whole, so no list reads complete that is not.
-	CardKeys(ctx context.Context, repoId Id, paths []string) ([]*EvsErasedKey, error)
+	// CLOSURE of the paths lists and the ERASE after it destroys. Where the paths had more versions than one ERASE
+	// takes, it destroys the older ones' keys first, by ERASEs of erasureId under note, and names those left. It fails
+	// where a path's history cannot be walked whole, so no list reads complete that is not.
+	CardKeys(ctx context.Context, repoId Id, erasureId Id, note []byte, paths []string) (*EvsEraseOlderResult, error)
 	// A CLOSURE on the cards ref for erasureId, which its note names: write's file written again in place, by its path
 	// CAS, under a fresh key in a new slot, the push listing keys for the ERASE that follows. Answers the path's new
 	// version. Another push at the path is PATH_CONFLICT, with nothing rewritten.
@@ -1923,6 +1924,16 @@ func (self *DirectoryClient) eraseFiles(ctx context.Context, work *directoryEras
 		return nil
 	}
 
+	// the keys the ERASE after path's CLOSURE or removal takes, older versions' past one ERASE's destroyed
+	keysOf := func(path string) ([]*EvsErasedKey, error) {
+		left, err := files.CardKeys(ctx, directoryId, work.erasureId, note, []string{path})
+		if err != nil {
+			return nil, err
+		}
+		result.ErasedKeyCount += left.ErasedKeyCount
+		return left.Keys, nil
+	}
+
 	// the reconcile row: an ERASE first for each CLOSURE of the cards ref no ERASE followed, by evs's state, once a
 	// process an erasure and whenever a CLOSURE of this device may stand alone. Where nothing else of the erasure is
 	// owed at this call, as after a kill between its last CLOSURE and that CLOSURE's ERASE, that ERASE says it complete
@@ -2154,7 +2165,7 @@ func (self *DirectoryClient) eraseFiles(ctx context.Context, work *directoryEras
 	pin := auth.Pin()
 	for index, erasureFile := range closes {
 		path := erasureFile.file.Path
-		keys, err := files.CardKeys(ctx, directoryId, []string{path})
+		keys, err := keysOf(path)
 		if err != nil {
 			return result, err
 		}
@@ -2195,7 +2206,7 @@ func (self *DirectoryClient) eraseFiles(ctx context.Context, work *directoryEras
 		if _, ok := directoryCardPathSidecar(path); !ok {
 			continue
 		}
-		keys, err := files.CardKeys(ctx, directoryId, []string{path})
+		keys, err := keysOf(path)
 		if err != nil {
 			return result, err
 		}
@@ -2276,7 +2287,7 @@ type DirectoryEvsErasureArgs struct {
 }
 
 // DirectoryErasureFiles over the directory repo's EvsRepo: the cards ref's CLOSUREs and the ERASEs through
-// EvsRepo.Closure, EvsRepo.Erase and EvsRepo.SlotKeysOf, and each index ref's eraser over EvsRepo's index store, as
+// EvsRepo.Closure, EvsRepo.Erase and EvsRepo.EraseOlderVersions, and each index ref's eraser over EvsRepo's index store, as
 // the index's own erasers are built (evs_index_store_evs.go). evs holds each call to admin.
 type DirectoryEvsErasure struct {
 	cards       *DirectoryEvsCards
@@ -2391,18 +2402,20 @@ func (self *DirectoryEvsErasure) StreamsIndex(ctx context.Context, repoId Id) (D
 	return self.index(ctx, repoId, nil, true)
 }
 
-// EvsRepo.SlotKeysOf over the cards ref, which fails where a path's history is not walked to its first version.
-func (self *DirectoryEvsErasure) CardKeys(ctx context.Context, repoId Id, paths []string) ([]*EvsErasedKey, error) {
+// EvsRepo.EraseOlderVersions over the cards ref.
+func (self *DirectoryEvsErasure) CardKeys(ctx context.Context, repoId Id, erasureId Id, note []byte, paths []string) (*EvsEraseOlderResult, error) {
 	for _, path := range paths {
 		if !directoryCardPathKept(path) {
 			return nil, directoryEvsInvalid()
 		}
 	}
-	keys, err := self.cards.client.Repo(repoId).SlotKeysOf(ctx, DirectoryCardsRefName(), paths)
+	left, err := self.cards.client.Repo(repoId).EraseOlderVersions(ctx, &EvsEraseOlderArgs{
+		ErasureId: erasureId, Note: note, RefName: DirectoryCardsRefName(), Paths: paths,
+	})
 	if err != nil {
 		return nil, recordEvsRefusal(err)
 	}
-	return keys, nil
+	return left, nil
 }
 
 // One CLOSURE of one file of the cards ref: see DirectoryErasureFiles. The rewrite keeps the path's setting, so a

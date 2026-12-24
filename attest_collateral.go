@@ -81,7 +81,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -234,9 +233,9 @@ var (
 
 // The parameters' patterns: an FMSPC, a chip id, a RIM id.
 var (
-	attestCollateralFmspcPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
-	attestCollateralHwidPattern  = regexp.MustCompile(`^[0-9a-f]{128}$`)
-	attestCollateralRimIdPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	attestCollateralFmspcPattern = &lazyRegexp{expression: `^[0-9a-f]{12}$`}
+	attestCollateralHwidPattern  = &lazyRegexp{expression: `^[0-9a-f]{128}$`}
+	attestCollateralRimIdPattern = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._-]*$`}
 )
 
 // How an item ages.
@@ -426,7 +425,7 @@ func attestCollateralParamNames(params map[string]string, names ...string) error
 }
 
 // name's value matches pattern.
-func attestCollateralParamMatch(params map[string]string, name string, pattern *regexp.Regexp) error {
+func attestCollateralParamMatch(params map[string]string, name string, pattern *lazyRegexp) error {
 	if !pattern.MatchString(params[name]) {
 		return fmt.Errorf("%s is not of its form", name)
 	}

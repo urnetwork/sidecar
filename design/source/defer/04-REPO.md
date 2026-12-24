@@ -26,7 +26,7 @@ Stage: Later
 - **Lost:** `apt upgrade` and `dnf upgrade` never reach `ur`; `ur update` does instead.
 - **Dark in code:** Nothing is built.
 - **Held:** Nothing: no task or track waits on it.
-- **To bring back:** The owner's decision. Q-REPO-6's option (b) needs a second offline two-person GPG key, signing at promotion, and repository trees under ur.io/app.
+- **To bring back:** The owner's decision. Q-REPO-6's option (b) needs a GPG key of its own, signing at each release, and repository trees under ur.io/app.
 
 ### repo-v1: §4's v1 set
 Stage: v1 (M6, M7, M10)

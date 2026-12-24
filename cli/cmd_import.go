@@ -1,7 +1,7 @@
 // The person's link imports (§43.17). Detect is read-only. A yes on the terminal
 // submits exactly the reference that was reviewed, never a new branch resolution.
 
-package main
+package cli
 
 import (
 	"context"

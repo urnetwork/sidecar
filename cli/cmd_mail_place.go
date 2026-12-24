@@ -11,7 +11,7 @@
 // (STORAGE-814.md section 7's reading; the apps resolve it). The command and its flag are this file's, as cli/UI.md
 // records the mail commands' (plan-CORE-cli-ui-missing). mail.place is a plain read: it signs and changes nothing.
 
-package main
+package cli
 
 import (
 	"context"

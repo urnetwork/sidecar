@@ -45,7 +45,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"sync"
 )
 
@@ -80,7 +79,7 @@ const (
 const harnessPageEventKind = "harness_event"
 
 // A request's correlation id's letters: what the page Worker takes, letters, digits, _ and -.
-var harnessPageRequestIdPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var harnessPageRequestIdPattern = &lazyRegexp{expression: `^[A-Za-z0-9_-]+$`}
 
 var (
 	// The page host has closed with its page.

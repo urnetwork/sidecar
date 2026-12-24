@@ -1,6 +1,6 @@
 // The common person-only review and confirmation used by a saved enclave's
 // keeper and egress commands. A daemon call never supplies its own actor.
-package main
+package cli
 
 import (
 	"context"

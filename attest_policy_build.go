@@ -23,8 +23,9 @@
 // (attest_policy_production_release.go). A production release's own rules, the operator's staging-only identifiers,
 // the approved display identities and the audit's line, are checked when a policy is signed (CheckSignable) and
 // published (CheckProductionRelease). A provider line's transport descriptor (§6.6) is refused by Build and by
-// CheckSignable, naming the provider, until a sitting sets ComputePolicyBuildSettings.TeeTransportSignable once the
-// oldest release in use reads it (QD-1794): a release from before its reader refuses a whole policy carrying it. A
+// CheckSignable, naming the provider, while ComputePolicyBuildSettings.TeeTransportSignable is off, since a release from
+// before its reader refuses a whole policy carrying it (QD-1794). It is on: the first release that reads a policy at all
+// reads the descriptor (lead's decision 1248). A
 // profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
 // CloudEndorsementSignable.
 //
@@ -93,6 +94,8 @@ var (
 	errComputePolicyBuildCloudEndorsement = errors.New("cloud endorsement signing is disabled")
 	// Releases predating §43.14's policy line reject the entire document.
 	errComputePolicyBuildFeaturedDelistings = errors.New("featured withdrawals signing is disabled")
+	// The same for DESIGN-THIRD-PASS §56.2's line.
+	errComputePolicyBuildProviderKeys = errors.New("provider_keys signing is disabled")
 	// An optional line this release has no reader for: only its reader's entry says that it takes nothing away.
 	errComputePolicyBuildOptional = errors.New("an optional line has no reader")
 	// The signing certificate or what came back from signing is not what the pipeline signs with.
@@ -123,11 +126,11 @@ type ComputePolicyBuildSettings struct {
 	// How near its batch's expiry the newest ticket's horizon is reported as near: 7 days, the page §14.7 names, the
 	// slack a missed weekly sitting leaves (§14.10). Non-positive reports only a horizon passed.
 	TicketHorizonWarning time.Duration
-	// Whether Build and CheckSignable take a provider line that carries a transport descriptor (§6.6, D-TEEP-4): false,
-	// so both refuse one, naming the provider, since a release from before the one that reads the descriptor refuses a
-	// whole policy carrying it (attest_policy.go's strict parse) and would take no newer policy. A sitting turns it on,
-	// deliberately, once the release that reads the descriptor is the oldest one in use (QD-1794). It holds staging
-	// and production alike.
+	// Whether Build and CheckSignable take a provider line that carries a transport descriptor (§6.6, D-TEEP-4). Off,
+	// both refuse one, naming the provider, since a release from before the one that reads the descriptor refuses a
+	// whole policy carrying it (attest_policy.go's strict parse) and would take no newer policy (QD-1794). On since no
+	// release reads a policy without reading the descriptor (lead's decision 1248). It holds staging and production
+	// alike.
 	TeeTransportSignable bool
 	// Whether all releases in use can read the new provider and model fields (QD-2130).
 	SellerPolicySignable bool
@@ -142,6 +145,8 @@ type ComputePolicyBuildSettings struct {
 	// Off for staging and production until every supported release reads
 	// featured_delistings. An empty line still requires the new reader.
 	FeaturedDelistingsSignable bool
+	// Off until every supported release reads provider_keys, as for featured_delistings.
+	ProviderKeysSignable bool
 }
 
 // The pipeline's defaults, the only place one is set.
@@ -152,11 +157,12 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		PolicyMaxLifetime:          90 * 24 * time.Hour,
 		PolicyExpiryWarning:        14 * 24 * time.Hour,
 		TicketHorizonWarning:       7 * 24 * time.Hour,
-		TeeTransportSignable:       false,
+		TeeTransportSignable:       true,
 		SellerPolicySignable:       false,
 		CacheSignable:              false,
 		CloudEndorsementSignable:   false,
 		FeaturedDelistingsSignable: false,
+		ProviderKeysSignable:       false,
 	}
 }
 
@@ -207,6 +213,7 @@ type ComputePolicyChangeSet struct {
 	Plans              json.RawMessage `json:"plans,omitempty"`
 	Support            json.RawMessage `json:"support,omitempty"`
 	FeaturedDelistings json.RawMessage `json:"featured_delistings,omitempty"`
+	ProviderKeys       json.RawMessage `json:"provider_keys,omitempty"`
 	// Disclosure texts, each put by its id at a new version or a new revision.
 	Disclosures []*ComputePolicyDisclosureChange `json:"disclosures,omitempty"`
 	// Custody registries, each put whole by its provider.
@@ -294,6 +301,7 @@ type ComputePolicyRemovals struct {
 	Plans              bool `json:"plans,omitempty"`
 	Support            bool `json:"support,omitempty"`
 	FeaturedDelistings bool `json:"featured_delistings,omitempty"`
+	ProviderKeys       bool `json:"provider_keys,omitempty"`
 	// Optional lines by name.
 	Optional []string `json:"optional,omitempty"`
 	// Revocations withdrawn, which widens what passes: the holders' review says why.
@@ -616,6 +624,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "plans", raw: changes.Plans, field: &policy.Plans},
 		{name: "support", raw: changes.Support, field: &policy.Support},
 		{name: "featured_delistings", raw: changes.FeaturedDelistings, field: &policy.FeaturedDelistings},
+		{name: "provider_keys", raw: changes.ProviderKeys, field: &policy.ProviderKeys},
 	} {
 		if len(line.raw) == 0 {
 			continue
@@ -707,6 +716,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "plans", remove: removals.Plans, field: &policy.Plans},
 		{name: "support", remove: removals.Support, field: &policy.Support},
 		{name: "featured_delistings", remove: removals.FeaturedDelistings, field: &policy.FeaturedDelistings},
+		{name: "provider_keys", remove: removals.ProviderKeys, field: &policy.ProviderKeys},
 	} {
 		if !line.remove {
 			continue
@@ -941,7 +951,8 @@ func computePolicyCheckLabelMoves(policy *ComputePolicy, previous *ComputePolicy
 // Puts one disclosure's text, its version and revision held to what changed (§2.8): a fact change raises the version
 // by one, starts at revision 0 and takes the signing as the instant its grace runs from (QD-1242); a change of words
 // raises the revision by one and keeps the version, its grace and its instant, and must change some word. A new id is
-// a fact, at version 1. Answers what it did.
+// a fact, at the version its draft carries, 1 or later: a draft may have moved on before any policy was signed, and
+// nobody can have acknowledged a version no policy carried. Answers what it did.
 func (self *ComputePolicyBuilder) applyDisclosure(policy *ComputePolicy, previous *ComputePolicy, change *ComputePolicyDisclosureChange, signedAt time.Time) (string, error) {
 	if change == nil || change.Disclosure == nil || change.Disclosure.Id == "" {
 		return "", computePolicyBuildError(errComputePolicyBuildChange, "a disclosure change names no disclosure")
@@ -967,15 +978,13 @@ func (self *ComputePolicyBuilder) applyDisclosure(policy *ComputePolicy, previou
 	applied := ""
 	switch change.Change {
 	case ComputePolicyDisclosureFact:
-		want := uint32(1)
-		if before != nil {
-			want = before.Version + 1
-		}
 		switch {
+		case before == nil && disclosure.Version < 1:
+			return "", refuse("a new disclosure has no version")
 		case before != nil && disclosure.Version <= before.Version:
-			return "", refuse("a fact changed and its version stayed at %d, where it must rise to %d", disclosure.Version, want)
-		case disclosure.Version != want:
-			return "", refuse("a fact change takes version %d, not %d", want, disclosure.Version)
+			return "", refuse("a fact changed and its version stayed at %d, where it must rise to %d", disclosure.Version, before.Version+1)
+		case before != nil && disclosure.Version != before.Version+1:
+			return "", refuse("a fact change takes version %d, not %d", before.Version+1, disclosure.Version)
 		case disclosure.Revision != 0:
 			return "", refuse("a new version starts at revision 0, not %d", disclosure.Revision)
 		}
@@ -985,7 +994,7 @@ func (self *ComputePolicyBuilder) applyDisclosure(policy *ComputePolicy, previou
 	case ComputePolicyDisclosureWords:
 		switch {
 		case before == nil:
-			return "", refuse("a new disclosure is a fact: change fact, at version 1")
+			return "", refuse("a new disclosure is a fact: change fact")
 		case disclosure.Version != before.Version:
 			return "", refuse("its words alone changed and its version moved from %d to %d: a version rises only when a fact changes", before.Version, disclosure.Version)
 		case disclosure.GraceDays != before.GraceDays:
@@ -1116,6 +1125,7 @@ func computePolicyChangeKeysOnce(changes *ComputePolicyChangeSet, removals *Comp
 		{name: "plans", put: 0 < len(changes.Plans), remove: removals.Plans},
 		{name: "support", put: 0 < len(changes.Support), remove: removals.Support},
 		{name: "featured_delistings", put: 0 < len(changes.FeaturedDelistings), remove: removals.FeaturedDelistings},
+		{name: "provider_keys", put: 0 < len(changes.ProviderKeys), remove: removals.ProviderKeys},
 	} {
 		if line.put && line.remove {
 			checks = append(checks, computePolicyBuildError(errComputePolicyBuildChange, "the %s line is both put and removed", line.name))
@@ -1607,6 +1617,9 @@ func ComputePolicyReleaseCopyNames(staging bool) (document string, signature str
 func (self *ComputePolicyBuilder) checkFeaturedReaders(policy *ComputePolicy) error {
 	if policy.FeaturedDelistings != nil && !self.settings.FeaturedDelistingsSignable {
 		return computePolicyBuildError(errComputePolicyBuildFeaturedDelistings, "every supported release must read featured_delistings before signing")
+	}
+	if policy.ProviderKeys != nil && !self.settings.ProviderKeysSignable {
+		return computePolicyBuildError(errComputePolicyBuildProviderKeys, "every supported release must read provider_keys before signing")
 	}
 	return nil
 }

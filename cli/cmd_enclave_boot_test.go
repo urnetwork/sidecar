@@ -1,6 +1,6 @@
 //go:build linux && ur_enclave
 
-package main
+package cli
 
 import (
 	"context"

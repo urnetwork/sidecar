@@ -1,9 +1,10 @@
 //go:build !ios_extension && !sidecar_http
 
-// The memory a stranger's picture takes to decode (mail_sent_picture.go), counted from its bytes before a decoder
-// allocates for it: the most image/png, image/jpeg, image/gif and x/image/webp hold, each as its own source allocates.
-// Whoever sent the file wrote its headers too, so what does not plainly take less counts as the most its format can
-// take, and nothing is counted from a header that the decoder may not be the one to read:
+// The memory a stranger's picture takes to decode (mail_sent_picture.go, and the gateway's gateway_images.go), counted
+// from its bytes before a decoder allocates for it: the most image/png, image/jpeg, image/gif and x/image/webp hold,
+// each as its own source allocates. Whoever sent the file wrote its headers too, so what does not plainly take less
+// counts as the most its format can take, and nothing is counted from a header that the decoder may not be the one to
+// read:
 //
 //	PNG    a byte a pixel for gray and for a palette, 4 for color, twice that at 16 bits. Where the file names a clear
 //	       color (tRNS), gray is decoded as color, whatever its header says. An interlaced one holds its passes beside it

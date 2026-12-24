@@ -1,6 +1,6 @@
 // The controlling terminal owns raw mode only while ur's built-in
 // editor is visible. Prompts and platform operations run outside it.
-package main
+package cli
 
 import (
 	"bufio"

@@ -1,5 +1,5 @@
 // A private daemon and a terminal recording the exact egress question.
-package main
+package cli
 
 import (
 	"context"

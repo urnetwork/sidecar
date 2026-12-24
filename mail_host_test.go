@@ -166,7 +166,7 @@ func TestMailHostLeavesADesignationItCannotReadAlone(t *testing.T) {
 
 // No app is a mail indexer (owner decision 197), and a designation is a person's act, never MCP's or a hook's.
 func TestMailHostAnAppIsNeverAnIndexer(t *testing.T) {
-	for _, profile := range []MailHostProfile{MailHostProfileAndroid, MailHostProfileIos} {
+	for _, profile := range []MailHostProfile{MailHostProfileAndroid, MailHostProfileIos, MailHostProfilePage} {
 		client, designator := newTestMailHostClient(t, profile)
 		if err := client.SetReceiverEnabled(context.Background(), true, SidecarActConfirmed, nil); !errors.Is(err, ErrMailHostNotIndexer) || len(designator.filed) != 0 {
 			t.Errorf("%s: %v", profile, err)
@@ -231,7 +231,7 @@ func TestMailHostAnIosHostTakesMailInTheForegroundOnly(t *testing.T) {
 // an app listens while open; the defaults are a daemon's, as they were, but on the phone legs, whose defaults are their
 // app's (owner decision 815).
 func TestMailHostMobileSettingsKeepTheReceiverBounds(t *testing.T) {
-	for _, profile := range []MailHostProfile{MailHostProfileAndroid, MailHostProfileIos} {
+	for _, profile := range []MailHostProfile{MailHostProfileAndroid, MailHostProfileIos, MailHostProfilePage} {
 		settings := DefaultMailSettings()
 		ApplyMobileMailSettings(settings, profile)
 		receive := settings.Receive

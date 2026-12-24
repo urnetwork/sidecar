@@ -29,6 +29,7 @@ func SidecarStateMember(args *SidecarInstanceArgs, networkId Id) (Id, error) {
 		return Id{}, err
 	}
 	defer instance.Close()
+	instance.onlyReads = true
 	document := instance.currentDocument()
 	if document == nil {
 		return Id{}, ErrSidecarStoreFailed

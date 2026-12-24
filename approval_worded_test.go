@@ -86,7 +86,7 @@ func TestApprovalPageWorded(t *testing.T) {
 				// English around values, which TestApprovalLinesOfDeviceActions and TestApprovalLinesOfGitHosts find on the body's lines
 				continue
 			}
-			if field.Name == "uses" && field.Value == strconv.Itoa(int(page.Uses)) {
+			if field.Name == "uses" && field.Value == strconv.Itoa(int(page.Uses)) || testApprovalFieldMeant(page, field.Name) {
 				continue
 			}
 			parts := []string{}

@@ -694,7 +694,8 @@ func recoveryCatchUp(ctx context.Context, authority SidecarAuthority) {
 // be the person's confirmation, on /dev/tty or in an app's UI (D-CORE-13); a recovery key's statements carry no
 // presence countersignature. Answers where the recovery stands. Refusals: ErrSidecarActMode, ErrSidecarNoIdentity,
 // ErrSidecarActNoAuthority, ErrSidecarRecoveryUnavailable, ErrSidecarRecoveryOtherCode, ErrSidecarRecoveryUnbound,
-// ErrSidecarRecoveryAdmitted, ErrSidecarRecoveryRefused and ErrSidecarActRefused, each with nothing new signed or kept;
+// ErrSidecarRecoveryAdmitted, ErrSidecarRecoveryRefused and ErrSidecarActRefused, each with nothing new signed or kept, a
+// wrong code's count apart; ErrSidecarPassLimited once those are too many;
 // ErrSidecarRevoked for a device removed since it was let in, and the log's own error where a request that seems over could
 // not be looked up, both with the result and nothing filed;
 // ErrSidecarRecoveryStopped once the anchor failed; and, from an anchor or a pass that could not run, its error, with
@@ -744,8 +745,8 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 		}
 	}
 	if record != nil {
-		if !bytes.Equal(record.KeySha256, keySha256) {
-			return nil, ErrSidecarRecoveryOtherCode
+		if err := self.instance.checkRecoveryCode(keySha256, record.KeySha256, ErrSidecarRecoveryOtherCode); err != nil {
+			return nil, err
 		}
 		if record.Phase == SidecarRecoveryStopped {
 			return self.recoveryResult(record, authority), ErrSidecarRecoveryStopped
@@ -908,8 +909,8 @@ func (self *Sidecar) fileRecovery(ctx context.Context, identity *SidecarIdentity
 	if binding == nil {
 		return nil, nil, ErrSidecarRecoveryNoBinding
 	}
-	if !bytes.Equal(binding.GetKeySha256(), keySha256) {
-		return nil, nil, ErrSidecarRecoveryUnbound
+	if err := self.instance.checkRecoveryCode(keySha256, binding.GetKeySha256(), ErrSidecarRecoveryUnbound); err != nil {
+		return nil, nil, err
 	}
 	pin := authority.Pin()
 	if pin == nil {

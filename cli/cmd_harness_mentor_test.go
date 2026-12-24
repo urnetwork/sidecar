@@ -1,5 +1,5 @@
 // Confirmed and declined mentor commands through a local fake daemon.
-package main
+package cli
 
 import (
 	"context"

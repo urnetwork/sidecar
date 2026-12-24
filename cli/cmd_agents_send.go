@@ -25,7 +25,7 @@
 // untrusted writer's text withheld off a terminal unless --untrusted include, which taints first each run this ur's
 // ancestry binds, as ur agents ls does. Every text is printed safe: controls and bidi controls dropped.
 
-package main
+package cli
 
 import (
 	"context"

@@ -1,4 +1,4 @@
-package main
+package cli
 
 // cmd_support_erase.go's support.erase and support.erase_progress (QD-1761; AN-48) on an admitted device's daemon
 // methods: support.erase a Network Confirm method, erase_progress a Network read; an unconfirmed call, a caller the

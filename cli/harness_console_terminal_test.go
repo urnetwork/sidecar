@@ -1,6 +1,6 @@
 // Checks terminal ownership and frame placement using supplied session events.
 
-package main
+package cli
 
 import (
 	"context"

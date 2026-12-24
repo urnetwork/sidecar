@@ -1,21 +1,21 @@
-//go:build !sidecar_http && !js && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The receiver the mail component starts over a Sidecar (MAIL-M7-17; §15.5): MailReceiver on Sidecar.Listen, the
 // device's TLS key and POST /dns/key-record through the network's DnsClient, its sessions on mailcfg's Resolve and the
 // mail routes, its reception-time checks and mail.strict's chain over a resolver of its own (mail_receiver_resolver.go;
-// CODESTYLE's DoH rule: one owner, one cache), and its deposits through the network's EvsClient. Off the js leg, where
-// mox's resolver does not build, so a js host runs no receiver; the component there reads mail and ingests it as any
-// device does.
+// CODESTYLE's DoH rule: one owner, one cache), and its deposits through the network's EvsClient. ur.io's page Worker runs
+// it while its page is open (D-SOCK-18; owner decision 1150): what differs there, the resolver and direct MX, which a
+// browser can't answer, is in mail_component_receive_js.go.
 //
 // On Community the receiver holds itself to §15.4's one receiver (mail_receiver_community.go) over the Sidecar's
 // listeners list, storage status and mail repos, its sessions' full check reads the holder's cap, its deposits tell it
 // of its mail repos' move, and it registers its hook with the Sidecar's migration engine (mail_receiver_move.go).
 //
-// The resolver is what MailReceiveSettings.ResolverFactory builds, else a DohCache over connect's default resolvers,
-// public ones (§2.8 ext-3). In a test binary that default is refused before any part is built
-// (ErrMailReceiverPublicResolver): testing.Testing reads true only in a binary go test linked, so production's
-// receivers ask what they always have, while a test that would query public resolvers from the test host gets no
-// receiver and fails, the e2e world's included, until it names its own DNS.
+// The resolver is what MailReceiveSettings.ResolverFactory builds, else the leg's own (newMailReceiverDoh) over public
+// resolvers (§2.8 ext-3): a DohCache over connect's defaults, in a page MailPageDoh. In a test binary that default is
+// refused before any part is built (ErrMailReceiverPublicResolver): testing.Testing reads true only in a binary go test
+// linked, so production's receivers ask what they always have, while a test that would query public resolvers from the
+// test host gets no receiver and fails, the e2e world's included, until it names its own DNS.
 
 package sidecar
 
@@ -23,16 +23,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/netip"
 	"sync/atomic"
 	"testing"
-
-	"github.com/urnetwork/connect"
 )
-
-// connect's own cache is what a receiver asks by default.
-var _ MailReceiverDoh = (*connect.DohCache)(nil)
 
 // The component builds its receivers here on the legs whose sessions build.
 func init() {
@@ -52,8 +45,8 @@ type mailReceiverLookups struct {
 	close         func()
 }
 
-// The resolver a receiver on settings asks: settings' ResolverFactory's, else a DohCache of the receiver's own over
-// connect's default resolvers. inTest, a test binary's, refuses that default with ErrMailReceiverPublicResolver before
+// The resolver a receiver on settings asks: settings' ResolverFactory's, else one of the receiver's own over the leg's
+// default resolvers. inTest, a test binary's, refuses that default with ErrMailReceiverPublicResolver before
 // anything is built. A factory's error comes back as it was given, and a resolver without its Doh is refused, released
 // first.
 func newMailReceiverResolver(settings *MailReceiveSettings, inTest bool) (*MailReceiverResolver, error) {
@@ -73,8 +66,7 @@ func newMailReceiverResolver(settings *MailReceiveSettings, inTest bool) (*MailR
 	if inTest {
 		return nil, ErrMailReceiverPublicResolver
 	}
-	cache := connect.NewDohCache(connect.DefaultDohSettings())
-	return &MailReceiverResolver{Doh: cache, Close: cache.Close}, nil
+	return newMailReceiverDoh(), nil
 }
 
 // A receiver's lookups on settings over newMailReceiverResolver's resolver, their time on clock, real time when nil.
@@ -214,7 +206,7 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 		}
 		networkId := identity.NetworkId
 		receiver, err := NewMailReceiver(&MailReceiverArgs{
-			Host: "mx", Indexer: args.Indexer,
+			Host: mailReceiverHost, Indexer: args.Indexer,
 			Listen: func(ctx context.Context, address string, settings *SocketListenSettings) (MailReceiverListener, error) {
 				settings.YieldsToIdleLock = args.YieldsToIdleLock
 				listener, err := sidecar.Listen(ctx, address, settings)
@@ -229,6 +221,7 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 				return mailReceiverZoneNames(ctx, dns)
 			},
 			Store: args.Store,
+			Asks:  args.Asks,
 			Watch: func(host string, spkiSha256 []byte) {
 				select {
 				case args.recordsWake <- struct{}{}:
@@ -254,7 +247,7 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 			closeParts()
 			return nil, nil, err
 		}
-		receiver.recordLookup = newMailAuthority(root(), lookups.doh, args.Clock, DefaultDnsWatchStrictSettings().LookupTimeout).lookup
+		receiver.recordLookup = mailReceiverRecordLookup(root(), lookups, args.Clock)
 		made.Store(receiver)
 		if engine := sidecar.StorageMigrations(); engine != nil {
 			removeHook := engine.RegisterStorageMigrationHook("mail-receiver", receiver.migrationHook(identity.SidecarId))
@@ -264,42 +257,7 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 				closeLookups()
 			}
 		}
-		if args.DirectMxEligible != nil {
-			receiver.runDirect = func(ctx context.Context) {
-				// A receiver can start before its zone arrives. Its public greeting uses the assigned MX name.
-				var zone MailZone
-				var err error
-				for {
-					zone, _, err = config.zone()
-					if err == nil {
-						break
-					}
-					select {
-					case <-ctx.Done():
-						return
-					case <-sessions.clock.After(sessions.settings.StatusInterval):
-					}
-				}
-				direct, err := NewMailDirectListener(&MailDirectListenerArgs{
-					Receiver: receiver, Sessions: sessions, HostName: "mx." + zone.Domain(),
-					Clock: args.Clock, Log: args.Log, Settings: receive.Direct,
-				})
-				if err != nil {
-					sessions.log.Warningf("[mail]direct MX listener settings: %v", err)
-					return
-				}
-				direct.runAssigned(ctx, sessions.settings.StatusInterval, func(ctx context.Context) []netip.Addr {
-					if !args.DirectMxEligible() {
-						return nil
-					}
-					status, err := sessions.networkStatus(ctx)
-					if err != nil || !status.Enabled {
-						return nil
-					}
-					return status.DirectMxAddresses
-				}, (&net.ListenConfig{}).Listen)
-			}
-		}
+		serveMailReceiverDirect(receiver, sessions, config, args)
 		return receiver, closeParts, nil
 	}
 }

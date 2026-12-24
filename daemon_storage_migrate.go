@@ -266,7 +266,7 @@ type DaemonStorageImportReply struct {
 	Refusal *DaemonStorageRefusal     `json:"refusal,omitempty"`
 }
 
-// The storage jobs a daemon runs: each network's export, and each migration's act. Safe for concurrent use.
+// The storage jobs a daemon runs: each network's export and restore, and each migration's act. Safe for concurrent use.
 type daemonStorageJobs struct {
 	// The daemon's context: its end stops every job, as a kill would.
 	ctx context.Context
@@ -280,6 +280,8 @@ type daemonStorageJobs struct {
 	stateLock  sync.Mutex
 	exports    map[Id]*daemonStorageExportJob
 	migrations map[Id]*daemonStorageMigrationJob
+	// each network's restore from an export (daemon_storage_restore.go)
+	restores map[Id]*daemonStorageRestore
 	// the jobs' goroutines, which wait joins
 	group sync.WaitGroup
 }
@@ -356,6 +358,11 @@ func (self *daemonStorageJobs) active() bool {
 	}
 	for _, job := range self.migrations {
 		if job.active {
+			return true
+		}
+	}
+	for _, restore := range self.restores {
+		if restore.act != "" {
 			return true
 		}
 	}

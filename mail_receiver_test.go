@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // MAIL-M7-13's receiver on fakes of its listen, keys and POST /dns/key-record, over the in-memory stream seam and a
 // fake clock: serving stays false until 2 TTLs after the key's TLSA went out; a self-signed leaf then §13's issued

@@ -1,4 +1,4 @@
-package main
+package cli
 
 // DESIGN-COMPUTE §15.1's commands held to ur's registry (CSURF-M11-02): every form §15.1 gives, with the task that
 // builds it, is a registered command whose docopt usage holds the form's words, else it is listed unbuilt, so a form

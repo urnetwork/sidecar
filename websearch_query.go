@@ -21,7 +21,6 @@ package sidecar
 import (
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
 )
 
@@ -29,7 +28,7 @@ import (
 var webSearchPersonalRules = []string{"pii-email", "pii-phone"}
 
 // A URL, or a bare host of labels ending in a letters-only top-level label.
-var webSearchUrlPattern = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'\x60]+|\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\b`)
+var webSearchUrlPattern = &lazyRegexp{expression: `(?i)\bhttps?://[^\s<>"'\x60]+|\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\b`}
 
 // One finding: the field it was in and the rule that matched.
 type WebSearchQueryFinding struct {

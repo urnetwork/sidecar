@@ -4,7 +4,7 @@
 // for a share, is refused; a mint whose answer does not mark admin_refused and strict_exp is refused; and the sink
 // adapter reads the device role's decision.
 
-package main
+package cli
 
 import (
 	"bytes"

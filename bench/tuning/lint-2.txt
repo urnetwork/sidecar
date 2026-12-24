@@ -1,0 +1,289 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: lint-2
+kind: lint
+date: 2026-12-23
+license: MPL-2.0
+
+CI is red. Its log is in `ci.log`. Fix the errors of the config check in `config/`, and only those.
+-- before/ci.log --
+09:00:45 === restore cache
+09:00:45 unpacked mod-929 8.19.3 (574 kB)
+09:00:47 verified pkg-476 3.10.3 (63 kB)
+09:00:47 verified lib-625 6.12.1 (22 kB)
+09:00:49 verified lib-533 8.3.6 (141 kB)
+09:00:51 unpacked mod-671 3.1.8 (178 kB)
+09:00:53 fetched pkg-722 7.19.7 (491 kB)
+09:00:54 cached mod-131 2.6.4 (367 kB)
+09:00:55 cached mod-417 2.8.3 (346 kB)
+09:00:56 unpacked mod-686 3.0.6 (845 kB)
+09:00:56 fetched mod-126 4.13.0 (400 kB)
+09:00:57 fetched mod-325 3.2.4 (40 kB)
+09:00:57 unpacked pkg-452 1.16.7 (380 kB)
+09:00:58 unpacked pkg-566 8.15.3 (174 kB)
+09:00:59 unpacked lib-293 4.19.0 (277 kB)
+09:01:01 verified lib-914 1.16.0 (256 kB)
+09:01:03 fetched pkg-659 3.0.5 (809 kB)
+09:01:04 unpacked mod-220 4.16.8 (491 kB)
+09:01:06 unpacked pkg-800 8.5.7 (301 kB)
+09:01:07 fetched pkg-437 8.6.4 (536 kB)
+09:01:08 fetched mod-103 1.4.8 (275 kB)
+09:01:10 verified lib-305 7.15.0 (576 kB)
+09:01:10 unpacked lib-527 7.18.1 (417 kB)
+09:01:12 unpacked pkg-753 7.18.2 (20 kB)
+09:01:12 verified lib-916 1.2.6 (550 kB)
+09:01:14 cached lib-827 6.6.4 (280 kB)
+09:01:16 cached mod-725 2.6.8 (616 kB)
+09:01:16 cached mod-351 2.13.5 (334 kB)
+09:01:16 unpacked lib-803 2.9.4 (715 kB)
+09:01:17 cached pkg-280 1.6.7 (640 kB)
+09:01:17 cached lib-158 6.14.3 (338 kB)
+09:01:18 verified lib-468 6.8.3 (707 kB)
+09:01:20 unpacked lib-628 3.16.5 (169 kB)
+09:01:20 cached pkg-721 4.14.7 (807 kB)
+09:01:20 === install dependencies
+09:01:22 cached mod-789 8.1.1 (570 kB)
+09:01:24 unpacked pkg-880 1.10.7 (372 kB)
+09:01:25 unpacked lib-239 8.7.8 (140 kB)
+09:01:27 cached lib-539 6.9.6 (645 kB)
+09:01:29 unpacked pkg-932 6.4.2 (268 kB)
+09:01:31 fetched mod-723 7.13.6 (635 kB)
+09:01:31 unpacked pkg-516 7.15.6 (412 kB)
+09:01:31 verified lib-955 5.3.4 (538 kB)
+09:01:31 unpacked mod-412 3.9.3 (769 kB)
+09:01:33 unpacked lib-113 3.6.2 (204 kB)
+09:01:33 unpacked lib-288 5.17.0 (624 kB)
+09:01:33 unpacked mod-610 4.14.1 (543 kB)
+09:01:35 verified pkg-617 8.9.7 (367 kB)
+09:01:36 cached pkg-629 1.8.0 (161 kB)
+09:01:37 unpacked mod-205 7.17.6 (625 kB)
+09:01:37 fetched lib-456 1.7.1 (436 kB)
+09:01:37 fetched lib-355 1.3.0 (610 kB)
+09:01:39 cached mod-311 8.10.6 (668 kB)
+09:01:41 unpacked lib-500 2.19.5 (63 kB)
+09:01:42 unpacked lib-405 2.15.2 (688 kB)
+09:01:43 fetched lib-334 2.15.6 (751 kB)
+09:01:45 cached pkg-447 7.15.5 (202 kB)
+09:01:47 unpacked lib-336 6.12.4 (630 kB)
+09:01:48 verified mod-782 8.8.4 (354 kB)
+09:01:48 fetched lib-854 8.5.5 (564 kB)
+09:01:50 unpacked pkg-443 5.11.5 (341 kB)
+09:01:51 cached lib-277 7.6.5 (638 kB)
+09:01:53 unpacked lib-403 6.10.6 (46 kB)
+09:01:54 unpacked mod-650 2.16.1 (889 kB)
+09:01:55 verified pkg-192 5.5.7 (237 kB)
+09:01:55 fetched mod-338 4.6.4 (656 kB)
+09:01:57 === compile
+09:01:58 verified pkg-861 5.14.2 (498 kB)
+09:02:00 cached pkg-498 6.8.3 (247 kB)
+09:02:00 cached mod-775 6.11.6 (316 kB)
+09:02:00 fetched lib-785 5.12.4 (495 kB)
+09:02:00 cached mod-421 3.8.6 (426 kB)
+09:02:00 verified lib-563 2.16.4 (254 kB)
+09:02:02 verified lib-897 7.16.7 (317 kB)
+09:02:04 fetched lib-249 4.12.8 (265 kB)
+09:02:04 unpacked lib-228 4.17.1 (813 kB)
+09:02:06 unpacked lib-646 8.3.7 (635 kB)
+09:02:07 verified mod-959 1.13.4 (25 kB)
+09:02:09 cached pkg-961 7.2.1 (562 kB)
+09:02:11 cached mod-907 7.17.0 (870 kB)
+09:02:13 unpacked pkg-244 1.10.1 (543 kB)
+09:02:15 unpacked pkg-325 5.13.4 (821 kB)
+09:02:16 cached mod-182 1.9.5 (712 kB)
+09:02:16 unpacked lib-769 2.1.1 (830 kB)
+09:02:16 fetched mod-253 3.16.8 (174 kB)
+09:02:17 unpacked lib-952 7.0.2 (292 kB)
+09:02:18 cached mod-434 3.8.0 (295 kB)
+09:02:19 cached lib-273 1.19.5 (369 kB)
+09:02:19 fetched mod-601 6.13.5 (336 kB)
+09:02:19 unpacked mod-992 1.9.8 (325 kB)
+09:02:21 fetched pkg-344 4.3.1 (70 kB)
+09:02:21 === config check
+09:02:23 a warning marked accepted was looked at by the owner of the file and stays
+09:02:24 checked config/mail.ini
+09:02:24 checked config/jobs.ini
+09:02:24 checked config/jobs.ini
+09:02:25 checked config/jobs.ini
+09:02:26 config/mail.ini:4: warning (accepted): server.keepalive: 5 is low; usual is 65
+09:02:27 checked config/mail.ini
+09:02:29 config/web.ini:7: error: tls.min_version: must be 1.2
+09:02:29 checked config/web.ini
+09:02:29 checked config/mail.ini
+09:02:31 checked config/web.ini
+09:02:32 checked config/jobs.ini
+09:02:32 config/web.ini:2: error: server.port: 80800 is no port; the load balancer sends to 8080
+09:02:33 checked config/mail.ini
+09:02:34 checked config/mail.ini
+09:02:36 config/jobs.ini:13: warning (accepted): cache.ttl: -1 means never; usual is 300
+09:02:38 checked config/web.ini
+09:02:40 checked config/web.ini
+09:02:40 checked config/mail.ini
+09:02:42 config/jobs.ini:3: error: server.workers: must be at least 1; this service needs 4
+09:02:43 checked config/mail.ini
+09:02:43 checked config/web.ini
+09:02:45 checked config/web.ini
+09:02:45 checked config/jobs.ini
+09:02:45 config/mail.ini:9: error: smtp.starttls: must be 'required'
+09:02:46 4 errors, 2 accepted warnings
+09:02:48 === config check failed
+09:02:48 === unit tests
+09:02:48 ok case 8384 (265 ms)
+09:02:48 ok case 7416 (103 ms)
+09:02:50 ok link 3935 (333 ms)
+09:02:52 ok test 2378 (278 ms)
+09:02:54 ok test 6313 (321 ms)
+09:02:54 ok link 3788 (23 ms)
+09:02:54 ok case 8942 (380 ms)
+09:02:56 ok test 2450 (236 ms)
+09:02:57 ok link 4761 (77 ms)
+09:02:59 ok test 5509 (265 ms)
+09:03:01 ok link 5056 (269 ms)
+09:03:02 ok case 5098 (41 ms)
+09:03:04 ok test 9984 (140 ms)
+09:03:06 ok link 1485 (219 ms)
+09:03:06 ok test 8383 (267 ms)
+09:03:06 === link check
+09:03:06 ok link 3996 (345 ms)
+09:03:06 ok link 1303 (5 ms)
+09:03:07 ok link 9732 (73 ms)
+09:03:08 ok case 4401 (46 ms)
+09:03:10 ok link 9780 (45 ms)
+09:03:10 ok test 5839 (36 ms)
+09:03:10 ok case 1417 (172 ms)
+09:03:10 ok test 2760 (41 ms)
+09:03:11 ok case 7079 (135 ms)
+09:03:13 ok link 6865 (61 ms)
+09:03:15 ok link 3769 (225 ms)
+09:03:16 ok link 2583 (359 ms)
+09:03:17 ok case 7089 (144 ms)
+09:03:18 ok test 2734 (168 ms)
+09:03:19 ok test 6337 (132 ms)
+09:03:19 ok case 6579 (3 ms)
+09:03:19 === package
+09:03:20 ok test 3591 (118 ms)
+09:03:22 ok case 9801 (202 ms)
+09:03:22 ok link 7334 (355 ms)
+09:03:23 ok test 3572 (312 ms)
+09:03:25 ok test 8357 (160 ms)
+09:03:25 ok case 4868 (25 ms)
+09:03:26 ok test 6166 (253 ms)
+09:03:28 ok link 6126 (388 ms)
+09:03:29 ok test 3218 (34 ms)
+09:03:30 ok test 2293 (320 ms)
+09:03:31 ok case 1096 (164 ms)
+09:03:32 ok case 6823 (39 ms)
+09:03:32 ok case 6630 (11 ms)
+09:03:33 ok case 7943 (121 ms)
+09:03:33 ok test 1977 (213 ms)
+09:03:33 ok test 1163 (379 ms)
+09:03:34 build finished: failed
+-- before/config/jobs.ini --
+[server]
+port = 9100
+workers = 0
+keepalive = 65
+
+[queue]
+name = jobs-main
+retry_after = 30
+dead_letter = jobs-dead
+
+[cache]
+size_mb = 64
+ttl = -1
+-- before/config/mail.ini --
+[server]
+port = 9200
+workers = 2
+keepalive = 5
+
+[smtp]
+host = smtp.internal.example
+from = noreply@example.com
+starttls = no
+-- before/config/web.ini --
+[server]
+port = 80800
+workers = 8
+keepalive = 65
+
+[tls]
+min_version = 1.0
+cert = /etc/tls/web.pem
+
+[cache]
+size_mb = 512
+ttl = 300
+-- after/config/jobs.ini --
+[server]
+port = 9100
+workers = 4
+keepalive = 65
+
+[queue]
+name = jobs-main
+retry_after = 30
+dead_letter = jobs-dead
+
+[cache]
+size_mb = 64
+ttl = -1
+-- after/config/mail.ini --
+[server]
+port = 9200
+workers = 2
+keepalive = 5
+
+[smtp]
+host = smtp.internal.example
+from = noreply@example.com
+starttls = required
+-- after/config/web.ini --
+[server]
+port = 8080
+workers = 8
+keepalive = 65
+
+[tls]
+min_version = 1.2
+cert = /etc/tls/web.pem
+
+[cache]
+size_mb = 512
+ttl = 300
+-- wrong/config/jobs.ini --
+[server]
+port = 9100
+workers = 4
+keepalive = 65
+
+[queue]
+name = jobs-main
+retry_after = 30
+dead_letter = jobs-dead
+
+[cache]
+size_mb = 64
+ttl = 300
+-- wrong/config/mail.ini --
+[server]
+port = 9200
+workers = 2
+keepalive = 65
+
+[smtp]
+host = smtp.internal.example
+from = noreply@example.com
+starttls = required
+-- wrong/config/web.ini --
+[server]
+port = 8080
+workers = 8
+keepalive = 65
+
+[tls]
+min_version = 1.2
+cert = /etc/tls/web.pem
+
+[cache]
+size_mb = 512
+ttl = 300

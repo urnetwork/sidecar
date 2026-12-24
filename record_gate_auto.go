@@ -211,7 +211,11 @@ func (self *ApprovalRouter) findOrRecord(ctx context.Context, action *SidecarAct
 	}
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
-	if waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now()); waiting != nil {
+	if waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now(),
+		func(request *StoredApprovalRequest) bool {
+			// one that names an earlier act is the person's from the start
+			return request.Request.GetEarlier() == nil
+		}); waiting != nil {
 		return waiting.request, waiting.filed, nil
 	}
 	request, err := self.newRequest(action, stored, tainted, uses, approvalRequestVersion2)

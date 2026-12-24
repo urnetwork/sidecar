@@ -31,7 +31,8 @@ type inferTeeSellerRun struct {
 func (self *inferTeeSellerChoice) begin(ctx context.Context, picked inferTeeOffer, offers []inferTeeOffer) (*inferTeeSellerRun, inferTeeOffer) {
 	chosen := self.choose(ctx, picked, offers)
 	holder := inferTeeAnonymous
-	if chosen.custody != nil {
+	if chosen.custody != nil || picked.holder == inferTeeCustodian {
+		// a run that leaves a custodian needs proof of another at each call
 		holder = inferTeeCustodian
 	}
 	run := &inferTeeSellerRun{provider: chosen.provider, model: chosen.name, weights: chosen.weights, label: chosen.label, holder: holder, anySeller: self.anySeller, chosen: chosen}

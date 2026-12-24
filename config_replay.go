@@ -368,6 +368,8 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	if err != nil {
 		return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
 	}
+	// b's rows alone, before the tail applies on next: what the records of its head are held to
+	foldedState := configFoldedState(next)
 
 	// b's signer, judged where a reader present at b-1 judges it (applyBase; QD-1192): a config writer at S(b-1), whose
 	// identity key there verifies b's signature. b's rows alone are S(folded_through)'s, and a writer may keep the fold
@@ -387,7 +389,8 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	if !signerJudge.IsConfigWriter(signerId) {
 		return fmt.Errorf("%w: base %d's signer is no config writer at %d, b's rows with its tail re-applied", ErrConfigFork, baseN, baseN-1)
 	}
-	if _, err := bridge.VerifyBaseKeylessDigest(baseEntry, signerJudge.IdentityKey(signerId), rowsSha256[:], rowsByteCount, previousHeader); err != nil {
+	signerKey := signerJudge.IdentityKey(signerId)
+	if _, err := bridge.VerifyBaseKeylessDigest(baseEntry, signerKey, rowsSha256[:], rowsByteCount, previousHeader); err != nil {
 		return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
 	}
 
@@ -408,6 +411,11 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 			Anchor: rebuilt,
 			// and at which this reader judges the head's bridge block as one a head first holds (QD-1205)
 			AnchorState: rebuilt,
+			baseChain:   start.chain,
+			records: newConfigRecordsReplay(self, &configRecordsReplayArgs{
+				Base: start, Header: header, SignerId: signerId, SignerKeySha256: bridge.SigningKeyHash(signerKey),
+				Rows: rows, Folded: foldedState, Verdicts: verdicts,
+			}),
 		})
 		if errors.Is(err, ErrConfigHeadUnavailable) {
 			return err

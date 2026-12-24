@@ -1133,6 +1133,11 @@ func checkConfigAnchorRecords(head *ConfigHead, check configHeadVerification) (*
 			recordErr = fmt.Errorf("%w: the head holds no record at %d, so no chain through it", ErrConfigHeadMismatch, n)
 			return false
 		}
+		if check.records != nil {
+			if recordErr = check.records.apply(record); recordErr != nil {
+				return false
+			}
+		}
 		if n < from {
 			next, err := bridge.AuthChainDigest(n, chain[:], record.GetKind(), record.GetTimeMs(), record.GetBody())
 			if err != nil {
@@ -1176,6 +1181,12 @@ func checkConfigAnchorRecords(head *ConfigHead, check configHeadVerification) (*
 	}
 
 	facts := &ConfigHeadFacts{}
+	if check.records != nil {
+		if err := check.records.finish(); err != nil {
+			return nil, err
+		}
+		facts.decided = check.records.decided
+	}
 	settings, _, err := head.ServiceSettings()
 	if err != nil {
 		return nil, err

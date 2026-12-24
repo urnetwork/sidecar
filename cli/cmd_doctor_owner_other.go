@@ -1,7 +1,7 @@
 //go:build !unix
 
 // Non-Unix hosts rely on ACLs. There is no Unix mode repair.
-package main
+package cli
 
 import "os"
 

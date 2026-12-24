@@ -110,6 +110,8 @@ var (
 	ErrConnectAccountMissing = errors.New("connect: this device holds no such account")
 	// The person backed out of the provider's consent.
 	ErrConnectDeclined = errors.New("connect: the person declined")
+	// The person began another sign-in on this device before this one's page came back.
+	ErrConnectReplaced = errors.New("connect: another sign-in was begun on this device")
 )
 
 // A sign-in's request, made in memory and kept only while its flow lives (§25.5's request row): the PKCE verifier and
@@ -360,6 +362,9 @@ type ConnectArgs struct {
 	// The person's confirmation of the act: SidecarActConfirmed alone.
 	Origin  SidecarActOrigin
 	Purpose ConnectPurpose
+	// The member the caller's app is signed in as, where it is not this device's own process: refused with
+	// ErrSidecarOtherMember when this device is another's. Nil names none.
+	MemberId *Id
 	// A new connection: a policy's service by id, or a person's own definition (ServiceDefinitionDiscover) on a
 	// desktop, one of them.
 	ServiceId     string
@@ -412,6 +417,28 @@ func (self *Connector) who(origin SidecarActOrigin, store *ConnectionStore) (*de
 	return me, memberId, nil
 }
 
+// Holds a person's act to the member their app is signed in as, before anything else is read: ErrSidecarOtherMember where
+// this device is another's. A nil memberId names none, as a terminal of this device's own person does.
+func (self *Connector) forMember(origin SidecarActOrigin, store *ConnectionStore, memberId *Id) error {
+	if origin != SidecarActConfirmed {
+		return ErrConnectRefused
+	}
+	if memberId == nil {
+		return nil
+	}
+	me, err := store.sealer.host.self()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrConnectRefused, err)
+	}
+	if me.MemberId == nil {
+		return ErrConnectRefused
+	}
+	if *me.MemberId != *memberId {
+		return ErrSidecarOtherMember
+	}
+	return nil
+}
+
 // The network's connect key, read before anything else of the network: nil, and the refusal, where the policy is not
 // read yet.
 func (self *Connector) connectPolicy() (*ComputeConnectPolicy, error) {
@@ -431,6 +458,7 @@ type ConnectFlow struct {
 	store      *ConnectionStore
 	purpose    ConnectPurpose
 	me         *deviceSealSelf
+	memberId   Id
 	definition *ServiceDefinition
 	client     *ServiceDefinitionClient
 	// A new connection's own definition, its label, features and choices.
@@ -475,6 +503,9 @@ func (self *Connector) Begin(ctx context.Context, args *ConnectArgs) (*ConnectFl
 	if err != nil {
 		return nil, err
 	}
+	if err := self.forMember(args.Origin, store, args.MemberId); err != nil {
+		return nil, err
+	}
 	me, memberId, err := self.who(args.Origin, store)
 	if err != nil {
 		return nil, err
@@ -490,7 +521,7 @@ func (self *Connector) Begin(ctx context.Context, args *ConnectArgs) (*ConnectFl
 	if purpose == "" {
 		purpose = ConnectPurposeNew
 	}
-	flow := &ConnectFlow{connector: self, store: store, purpose: purpose, me: me, ended: make(chan struct{})}
+	flow := &ConnectFlow{connector: self, store: store, purpose: purpose, me: me, memberId: memberId, ended: make(chan struct{})}
 	var route *ServiceRoute
 	var keepExit func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error)
 	switch purpose {
@@ -726,8 +757,12 @@ func (self *ConnectFlow) readEndpoints(ctx context.Context) error {
 	return nil
 }
 
-// The redirect the platform's client takes, and the authorization URL that names it.
+// The redirect the platform's client takes, and the authorization URL that names it. That URL is what a browser is sent
+// to, so its host is held to the definition's once more, wherever the endpoint was read.
 func (self *ConnectFlow) makeRedirect(args *ConnectArgs) error {
+	if err := self.definition.checkEndpointUrl(self.endpoints.Authorization, true); err != nil {
+		return serviceDefinitionRefusal("the sign-in's page: %v", err)
+	}
 	redirect := self.client.Redirect
 	switch redirect.Kind {
 	case ServiceRedirectLoopback:
@@ -1020,6 +1055,7 @@ func (self *ConnectFlow) save(ctx context.Context, answer *connectTokenAnswer, i
 	if self.existing == nil {
 		saved, err := self.store.Save(ctx, &ConnectionSaveArgs{
 			Confirmed:     true,
+			MemberId:      &self.memberId,
 			Label:         self.label,
 			ServiceId:     connectServiceId(self.definition),
 			OwnDefinition: self.ownDefinition,
@@ -1059,7 +1095,13 @@ func (self *ConnectFlow) save(ctx context.Context, answer *connectTokenAnswer, i
 		case ConnectPurposeReplace:
 			kind = ConnectionEventReplaced
 		}
-		written, err := self.writeSignedIn(ctx, answer, features)
+		if err := ctx.Err(); err != nil {
+			// the person left, and nothing was written
+			return nil, err
+		}
+		writeCtx, end := self.store.saveContext(ctx)
+		defer end()
+		written, err := self.writeSignedIn(writeCtx, answer, features)
 		if err != nil {
 			return nil, err
 		}
@@ -1152,7 +1194,7 @@ func (self *Connector) ConnectAndroid(ctx context.Context, args *ConnectAndroidA
 	if err != nil {
 		return nil, err
 	}
-	flow := &ConnectFlow{connector: self, store: store, purpose: ConnectPurposeNew, me: me, ended: make(chan struct{})}
+	flow := &ConnectFlow{connector: self, store: store, purpose: ConnectPurposeNew, me: me, memberId: memberId, ended: make(chan struct{})}
 	if _, err := flow.beginNew(ctx, &ConnectArgs{ServiceId: args.Service, Features: args.Features, Label: args.Label, Egress: args.Egress}, memberId, connect); err != nil {
 		return nil, err
 	}
@@ -1208,6 +1250,7 @@ func (self *Connector) ConnectAndroid(ctx context.Context, args *ConnectAndroidA
 	}
 	entry, err := store.Save(ctx, &ConnectionSaveArgs{
 		Confirmed: true,
+		MemberId:  &flow.memberId,
 		Label:     flow.label,
 		ServiceId: flow.definition.Id,
 		Iss:       flow.definition.Issuer.Url,

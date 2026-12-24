@@ -49,6 +49,14 @@ type SidecarActiveComponent interface {
 	Active() bool
 }
 
+// Optional beside SidecarComponent: whether the component is at work that the end of the process would cut short. It is
+// less than SidecarActiveComponent, which mail and an open session are without doing anything. A component without it
+// has none.
+type SidecarWorkingComponent interface {
+	// Whether it works now. It must not block.
+	Working() bool
+}
+
 // Optional beside SidecarComponent: a component that serves from the instance's store itself, before and apart from any
 // client generation, as the storage component serves the store this device holds, so an island serves its own Sidecar
 // offline (§5.4's Storage; D-CORE-21). The run loop calls Opened once the instance is open and the Sidecar names its
@@ -90,6 +98,16 @@ func (self *sidecarConnectLeg) storeLocked() {
 func (self *sidecarConnectLeg) componentsActive() bool {
 	for _, component := range self.componentList() {
 		if active, ok := component.(SidecarActiveComponent); ok && active.Active() {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether any listed component is at work.
+func (self *sidecarConnectLeg) componentsWorking() bool {
+	for _, component := range self.componentList() {
+		if working, ok := component.(SidecarWorkingComponent); ok && working.Working() {
 			return true
 		}
 	}

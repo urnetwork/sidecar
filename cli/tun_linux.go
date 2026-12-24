@@ -43,7 +43,7 @@
 // resolver and closes the device, which the kernel deletes with whatever was left on it but the throws, which name no
 // device.
 
-package main
+package cli
 
 import (
 	"encoding/binary"

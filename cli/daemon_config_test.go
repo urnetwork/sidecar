@@ -7,7 +7,7 @@
 // bridges come up; and a Sidecar takes one follower. Every wait is on a channel or a monitor, bounded by a real-time
 // guard only a broken wiring reaches.
 
-package main
+package cli
 
 import (
 	"bytes"

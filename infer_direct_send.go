@@ -318,7 +318,13 @@ func (self *InferDirectPath) send(ctx context.Context, call *InferCall, plan *in
 		case ctx.Err() != nil:
 			return nil, false, inferErrorOf(ctx.Err())
 		}
-		return nil, false, newInferError(InferErrorCapacity, "the provider did not answer the request")
+		failure := newInferError(InferErrorCapacity, "the provider did not answer the request")
+		if written == 0 {
+			// the connection had ended, so nothing of the request left the device
+			return nil, false, failure
+		}
+		// it may have the whole request, and nobody can tell what it did with it
+		return nil, false, inferMaybeCharged(failure)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized {
@@ -330,6 +336,12 @@ func (self *InferDirectPath) send(ctx context.Context, call *InferCall, plan *in
 	}
 	answer := &InferProviderAnswer{StatusCode: response.StatusCode, Header: response.Header, Body: response.Body}
 	end, err := plan.half.ReadStream(callCtx, answer, emit)
+	failed := func(err error) error {
+		if response.StatusCode == http.StatusOK || inferStatusFailedInside(response.StatusCode) {
+			return inferMaybeCharged(err)
+		}
+		return err
+	}
 	switch {
 	case bounded.Load():
 		if end == nil {
@@ -340,11 +352,11 @@ func (self *InferDirectPath) send(ctx context.Context, call *InferCall, plan *in
 	case err != nil && ctx.Err() != nil:
 		return end, false, inferErrorOf(ctx.Err())
 	case err != nil && InferErrorCodeOf(err) == "":
-		return end, false, inferDirectStatusError(call, response.StatusCode)
+		return end, false, failed(inferDirectStatusError(call, response.StatusCode))
 	case err != nil:
-		return end, false, err
+		return end, false, failed(err)
 	case response.StatusCode != http.StatusOK || end == nil:
-		return end, false, inferDirectStatusError(call, response.StatusCode)
+		return end, false, failed(inferDirectStatusError(call, response.StatusCode))
 	}
 	return end, false, nil
 }

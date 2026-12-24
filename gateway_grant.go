@@ -82,12 +82,14 @@ var (
 // A grant: see the file header. Nothing in it is secret.
 type GatewayGrant struct {
 	// Device-only switches. Grant creation cannot supply these.
-	Plans      []string `json:"plans,omitempty"`
-	Container  bool     `json:"container,omitempty"`
-	GrantId    Id       `json:"grant_id"`
-	Harness    string   `json:"harness"`
-	AgentLabel string   `json:"agent_label"`
-	AgentId    Id       `json:"agent_id"`
+	Plans []string `json:"plans,omitempty"`
+	// The person's own provider keys the program may spend from (gateway_key.go).
+	Keys       []*GatewayKeySwitch `json:"keys,omitempty"`
+	Container  bool                `json:"container,omitempty"`
+	GrantId    Id                  `json:"grant_id"`
+	Harness    string              `json:"harness"`
+	AgentLabel string              `json:"agent_label"`
+	AgentId    Id                  `json:"agent_id"`
 	// §16.4's globs; empty for every model the person's models key allows.
 	Models []string `json:"models,omitempty"`
 	// Nil for the agent's default (§16.4).
@@ -114,6 +116,11 @@ type GatewayGrantRaise struct {
 func (self *GatewayGrant) clone() *GatewayGrant {
 	cloned := *self
 	cloned.Plans = slices.Clone(self.Plans)
+	cloned.Keys = nil
+	for _, key := range self.Keys {
+		copied := *key
+		cloned.Keys = append(cloned.Keys, &copied)
+	}
 	cloned.Models = slices.Clone(self.Models)
 	if self.DayNanoUsd != nil {
 		day := *self.DayNanoUsd
@@ -458,7 +465,7 @@ func (self *GatewayGrantStore) Make(ctx context.Context, args *GatewayGrantArgs)
 				grant.GrantId = NewId()
 			}
 			if grant.Container || !grant.standsAt(now) || grant.AgentId != args.AgentId {
-				grant.Plans = nil
+				grant.Plans, grant.Keys = nil, nil
 			}
 		}
 		grant.Harness, grant.AgentLabel, grant.AgentId = args.Harness, args.AgentLabel, args.AgentId
@@ -550,6 +557,10 @@ func (self *GatewayGrantStore) Views(networkId Id) ([]*GatewayGrantView, error) 
 			continue
 		}
 		view := &GatewayGrantView{NetworkId: networkId, Grant: grant.clone(), BindCommand: GatewayTokenCommand(grant.Harness, grant.AgentLabel)}
+		for _, key := range view.Grant.Keys {
+			// a list names the key alone
+			key.RepoId, key.ReaderSha256 = Id{}, ""
+		}
 		for _, record := range self.hashTokens {
 			if record.GrantId != grant.GrantId || record.ExpiresMillis <= now.UnixMilli() {
 				continue

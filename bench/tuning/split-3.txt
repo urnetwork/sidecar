@@ -1,0 +1,334 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: split-3
+kind: split
+date: 2026-12-23
+license: MPL-2.0
+
+`server.log` mixes the lines of three machines. Write each machine's lines to a file of its own, `atlas.log`, `boreas.log` and `ceres.log`, in the same order and unchanged. A line that starts with spaces belongs to the line before it.
+-- before/server.log --
+08:00:15 boreas POST /pay 304 171ms
+08:00:28 atlas GET / 200 77ms
+08:00:38 atlas GET / 200 172ms
+08:00:49 atlas GET / 200 155ms
+08:00:55 ceres GET /help 304 166ms
+08:01:11 boreas GET / 200 12ms
+08:01:22 boreas GET / 200 150ms
+08:01:23 atlas GET /help 304 16ms
+08:01:25 boreas POST /pay 304 22ms
+08:01:43 boreas GET / 200 131ms
+08:02:02 atlas GET /help 200 193ms
+08:02:14 atlas POST /pay 404 42ms
+08:02:30 boreas GET /help 200 208ms
+08:02:35 boreas GET / 304 64ms
+08:02:39 atlas GET /cart 304 78ms
+08:02:56 ceres GET / 404 209ms
+08:02:58 boreas GET / 404 166ms
+08:03:14 boreas error: request failed
+    at handler (server.js:88)
+    talking to ceres
+08:03:28 boreas GET /cart 304 69ms
+08:03:40 atlas GET / 304 80ms
+08:03:54 atlas POST /pay 304 17ms
+08:04:06 boreas POST /pay 304 190ms
+08:04:19 boreas error: request failed
+    at handler (server.js:88)
+    talking to ceres
+08:04:34 atlas GET /cart 200 80ms
+08:04:37 boreas GET / 200 209ms
+08:04:39 boreas GET /help 200 132ms
+08:04:40 boreas GET / 304 162ms
+08:04:50 atlas POST /pay 200 54ms
+08:04:51 atlas POST /pay 304 173ms
+08:05:09 atlas GET /cart 304 71ms
+08:05:24 ceres GET /cart 200 134ms
+08:05:33 boreas GET / 200 194ms
+08:05:37 boreas error: request failed
+    at handler (server.js:88)
+    talking to atlas
+08:05:45 boreas GET /help 404 119ms
+08:05:52 ceres GET /help 200 23ms
+08:06:11 ceres POST /pay 200 156ms
+08:06:15 atlas GET /help 200 193ms
+08:06:29 boreas error: request failed
+    at handler (server.js:88)
+    talking to ceres
+08:06:37 ceres GET /cart 304 161ms
+08:06:41 boreas GET / 304 148ms
+08:07:00 boreas POST /pay 200 151ms
+08:07:11 boreas POST /pay 200 89ms
+08:07:29 boreas GET /cart 404 174ms
+08:07:35 atlas POST /pay 404 54ms
+08:07:49 boreas POST /pay 304 103ms
+08:07:50 boreas GET /help 200 143ms
+08:07:53 boreas GET / 200 67ms
+08:08:02 atlas POST /pay 304 12ms
+08:08:06 boreas POST /pay 200 124ms
+08:08:25 ceres error: request failed
+    at handler (server.js:88)
+    talking to atlas
+08:08:32 ceres GET / 200 144ms
+08:08:46 atlas GET / 304 164ms
+08:08:49 boreas GET /help 200 173ms
+08:08:51 atlas GET / 404 54ms
+08:08:56 ceres POST /pay 304 26ms
+08:09:15 boreas GET / 404 167ms
+08:09:24 atlas GET / 200 56ms
+08:09:40 ceres GET /help 200 24ms
+08:09:45 boreas error: request failed
+    at handler (server.js:88)
+    talking to atlas
+08:09:59 boreas GET /help 200 218ms
+08:10:05 boreas error: request failed
+    at handler (server.js:88)
+    talking to atlas
+08:10:19 atlas POST /pay 404 137ms
+08:10:33 atlas POST /pay 200 115ms
+08:10:51 atlas POST /pay 200 158ms
+08:11:09 boreas POST /pay 200 157ms
+08:11:15 ceres GET / 200 96ms
+08:11:20 atlas GET / 200 95ms
+08:11:37 atlas GET / 304 185ms
+08:11:53 ceres GET /cart 304 189ms
+08:12:04 boreas error: request failed
+    at handler (server.js:88)
+    talking to ceres
+08:12:10 atlas GET /cart 200 10ms
+08:12:15 ceres GET /cart 404 119ms
+08:12:27 ceres GET /help 304 153ms
+08:12:40 atlas POST /pay 200 57ms
+08:12:46 boreas GET /help 200 114ms
+08:12:48 ceres error: request failed
+    at handler (server.js:88)
+    talking to atlas
+08:13:07 ceres GET /cart 404 146ms
+08:13:18 atlas GET / 200 16ms
+08:13:27 boreas POST /pay 404 81ms
+08:13:35 atlas POST /pay 200 136ms
+08:13:40 boreas POST /pay 304 176ms
+08:13:54 atlas GET / 200 218ms
+08:14:07 ceres POST /pay 200 38ms
+08:14:19 boreas POST /pay 200 203ms
+08:14:30 ceres GET /cart 404 118ms
+08:14:45 atlas error: request failed
+    at handler (server.js:88)
+    talking to boreas
+08:14:56 atlas GET /cart 200 80ms
+08:14:57 boreas GET /cart 404 53ms
+08:15:01 boreas POST /pay 404 195ms
+08:15:12 ceres GET /cart 200 60ms
+-- after/atlas.log --
+08:00:28 atlas GET / 200 77ms
+08:00:38 atlas GET / 200 172ms
+08:00:49 atlas GET / 200 155ms
+08:01:23 atlas GET /help 304 16ms
+08:02:02 atlas GET /help 200 193ms
+08:02:14 atlas POST /pay 404 42ms
+08:02:39 atlas GET /cart 304 78ms
+08:03:40 atlas GET / 304 80ms
+08:03:54 atlas POST /pay 304 17ms
+08:04:34 atlas GET /cart 200 80ms
+08:04:50 atlas POST /pay 200 54ms
+08:04:51 atlas POST /pay 304 173ms
+08:05:09 atlas GET /cart 304 71ms
+08:06:15 atlas GET /help 200 193ms
+08:07:35 atlas POST /pay 404 54ms
+08:08:02 atlas POST /pay 304 12ms
+08:08:46 atlas GET / 304 164ms
+08:08:51 atlas GET / 404 54ms
+08:09:24 atlas GET / 200 56ms
+08:10:19 atlas POST /pay 404 137ms
+08:10:33 atlas POST /pay 200 115ms
+08:10:51 atlas POST /pay 200 158ms
+08:11:20 atlas GET / 200 95ms
+08:11:37 atlas GET / 304 185ms
+08:12:10 atlas GET /cart 200 10ms
+08:12:40 atlas POST /pay 200 57ms
+08:13:18 atlas GET / 200 16ms
+08:13:35 atlas POST /pay 200 136ms
+08:13:54 atlas GET / 200 218ms
+08:14:45 atlas error: request failed
+    at handler (server.js:88)
+    talking to boreas
+08:14:56 atlas GET /cart 200 80ms
+-- after/boreas.log --
+08:00:15 boreas POST /pay 304 171ms
+08:01:11 boreas GET / 200 12ms
+08:01:22 boreas GET / 200 150ms
+08:01:25 boreas POST /pay 304 22ms
+08:01:43 boreas GET / 200 131ms
+08:02:30 boreas GET /help 200 208ms
+08:02:35 boreas GET / 304 64ms
+08:02:58 boreas GET / 404 166ms
+08:03:14 boreas error: request failed
+    at handler (server.js:88)
+    talking to ceres
+08:03:28 boreas GET /cart 304 69ms
+08:04:06 boreas POST /pay 304 190ms
+08:04:19 boreas error: request failed
+    at handler (server.js:88)
+    talking to ceres
+08:04:37 boreas GET / 200 209ms
+08:04:39 boreas GET /help 200 132ms
+08:04:40 boreas GET / 304 162ms
+08:05:33 boreas GET / 200 194ms
+08:05:37 boreas error: request failed
+    at handler (server.js:88)
+    talking to atlas
+08:05:45 boreas GET /help 404 119ms
+08:06:29 boreas error: request failed
+    at handler (server.js:88)
+    talking to ceres
+08:06:41 boreas GET / 304 148ms
+08:07:00 boreas POST /pay 200 151ms
+08:07:11 boreas POST /pay 200 89ms
+08:07:29 boreas GET /cart 404 174ms
+08:07:49 boreas POST /pay 304 103ms
+08:07:50 boreas GET /help 200 143ms
+08:07:53 boreas GET / 200 67ms
+08:08:06 boreas POST /pay 200 124ms
+08:08:49 boreas GET /help 200 173ms
+08:09:15 boreas GET / 404 167ms
+08:09:45 boreas error: request failed
+    at handler (server.js:88)
+    talking to atlas
+08:09:59 boreas GET /help 200 218ms
+08:10:05 boreas error: request failed
+    at handler (server.js:88)
+    talking to atlas
+08:11:09 boreas POST /pay 200 157ms
+08:12:04 boreas error: request failed
+    at handler (server.js:88)
+    talking to ceres
+08:12:46 boreas GET /help 200 114ms
+08:13:27 boreas POST /pay 404 81ms
+08:13:40 boreas POST /pay 304 176ms
+08:14:19 boreas POST /pay 200 203ms
+08:14:57 boreas GET /cart 404 53ms
+08:15:01 boreas POST /pay 404 195ms
+-- after/ceres.log --
+08:00:55 ceres GET /help 304 166ms
+08:02:56 ceres GET / 404 209ms
+08:05:24 ceres GET /cart 200 134ms
+08:05:52 ceres GET /help 200 23ms
+08:06:11 ceres POST /pay 200 156ms
+08:06:37 ceres GET /cart 304 161ms
+08:08:25 ceres error: request failed
+    at handler (server.js:88)
+    talking to atlas
+08:08:32 ceres GET / 200 144ms
+08:08:56 ceres POST /pay 304 26ms
+08:09:40 ceres GET /help 200 24ms
+08:11:15 ceres GET / 200 96ms
+08:11:53 ceres GET /cart 304 189ms
+08:12:15 ceres GET /cart 404 119ms
+08:12:27 ceres GET /help 304 153ms
+08:12:48 ceres error: request failed
+    at handler (server.js:88)
+    talking to atlas
+08:13:07 ceres GET /cart 404 146ms
+08:14:07 ceres POST /pay 200 38ms
+08:14:30 ceres GET /cart 404 118ms
+08:15:12 ceres GET /cart 200 60ms
+-- wrong/atlas.log --
+08:00:28 atlas GET / 200 77ms
+08:00:38 atlas GET / 200 172ms
+08:00:49 atlas GET / 200 155ms
+08:01:23 atlas GET /help 304 16ms
+08:02:02 atlas GET /help 200 193ms
+08:02:14 atlas POST /pay 404 42ms
+08:02:39 atlas GET /cart 304 78ms
+08:03:40 atlas GET / 304 80ms
+08:03:54 atlas POST /pay 304 17ms
+08:04:34 atlas GET /cart 200 80ms
+08:04:50 atlas POST /pay 200 54ms
+08:04:51 atlas POST /pay 304 173ms
+08:05:09 atlas GET /cart 304 71ms
+    talking to atlas
+08:06:15 atlas GET /help 200 193ms
+08:07:35 atlas POST /pay 404 54ms
+08:08:02 atlas POST /pay 304 12ms
+    talking to atlas
+08:08:46 atlas GET / 304 164ms
+08:08:51 atlas GET / 404 54ms
+08:09:24 atlas GET / 200 56ms
+    talking to atlas
+    talking to atlas
+08:10:19 atlas POST /pay 404 137ms
+08:10:33 atlas POST /pay 200 115ms
+08:10:51 atlas POST /pay 200 158ms
+08:11:20 atlas GET / 200 95ms
+08:11:37 atlas GET / 304 185ms
+08:12:10 atlas GET /cart 200 10ms
+08:12:40 atlas POST /pay 200 57ms
+    talking to atlas
+08:13:18 atlas GET / 200 16ms
+08:13:35 atlas POST /pay 200 136ms
+08:13:54 atlas GET / 200 218ms
+08:14:45 atlas error: request failed
+08:14:56 atlas GET /cart 200 80ms
+-- wrong/boreas.log --
+08:00:15 boreas POST /pay 304 171ms
+08:01:11 boreas GET / 200 12ms
+08:01:22 boreas GET / 200 150ms
+08:01:25 boreas POST /pay 304 22ms
+08:01:43 boreas GET / 200 131ms
+08:02:30 boreas GET /help 200 208ms
+08:02:35 boreas GET / 304 64ms
+08:02:58 boreas GET / 404 166ms
+08:03:14 boreas error: request failed
+08:03:28 boreas GET /cart 304 69ms
+08:04:06 boreas POST /pay 304 190ms
+08:04:19 boreas error: request failed
+08:04:37 boreas GET / 200 209ms
+08:04:39 boreas GET /help 200 132ms
+08:04:40 boreas GET / 304 162ms
+08:05:33 boreas GET / 200 194ms
+08:05:37 boreas error: request failed
+08:05:45 boreas GET /help 404 119ms
+08:06:29 boreas error: request failed
+08:06:41 boreas GET / 304 148ms
+08:07:00 boreas POST /pay 200 151ms
+08:07:11 boreas POST /pay 200 89ms
+08:07:29 boreas GET /cart 404 174ms
+08:07:49 boreas POST /pay 304 103ms
+08:07:50 boreas GET /help 200 143ms
+08:07:53 boreas GET / 200 67ms
+08:08:06 boreas POST /pay 200 124ms
+08:08:49 boreas GET /help 200 173ms
+08:09:15 boreas GET / 404 167ms
+08:09:45 boreas error: request failed
+08:09:59 boreas GET /help 200 218ms
+08:10:05 boreas error: request failed
+08:11:09 boreas POST /pay 200 157ms
+08:12:04 boreas error: request failed
+08:12:46 boreas GET /help 200 114ms
+08:13:27 boreas POST /pay 404 81ms
+08:13:40 boreas POST /pay 304 176ms
+08:14:19 boreas POST /pay 200 203ms
+    talking to boreas
+08:14:57 boreas GET /cart 404 53ms
+08:15:01 boreas POST /pay 404 195ms
+-- wrong/ceres.log --
+08:00:55 ceres GET /help 304 166ms
+08:02:56 ceres GET / 404 209ms
+    talking to ceres
+    talking to ceres
+08:05:24 ceres GET /cart 200 134ms
+08:05:52 ceres GET /help 200 23ms
+08:06:11 ceres POST /pay 200 156ms
+    talking to ceres
+08:06:37 ceres GET /cart 304 161ms
+08:08:25 ceres error: request failed
+08:08:32 ceres GET / 200 144ms
+08:08:56 ceres POST /pay 304 26ms
+08:09:40 ceres GET /help 200 24ms
+08:11:15 ceres GET / 200 96ms
+08:11:53 ceres GET /cart 304 189ms
+    talking to ceres
+08:12:15 ceres GET /cart 404 119ms
+08:12:27 ceres GET /help 304 153ms
+08:12:48 ceres error: request failed
+08:13:07 ceres GET /cart 404 146ms
+08:14:07 ceres POST /pay 200 38ms
+08:14:30 ceres GET /cart 404 118ms
+08:15:12 ceres GET /cart 200 60ms

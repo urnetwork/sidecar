@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -417,5 +419,200 @@ func TestPackDamageIsRefused(t *testing.T) {
 		if err := check(pack, index[:random.IntN(len(index))]); err == nil {
 			t.Fatal("an index cut short passes")
 		}
+	}
+}
+
+// The indexes a set reads whole share one limit together, and a pack past it is searched where it lies, so many packs
+// cost no more memory than one: every object is found all the same, and a pack that leaves the set gives its room back.
+func TestPackIndexesShareOneMemoryLimit(t *testing.T) {
+	const packCount, rowCount = 6, 200
+	limits := gitPackTestLimits()
+	set := newGitPackSet(limits)
+	packs := []*gitPack{}
+	want := map[EvsGitOid]int64{}
+	for at := range packCount {
+		rows := []gitPackIndexRow{}
+		for row := range rowCount {
+			oid := EvsGitOid(sha1.Sum([]byte{byte(at), byte(row)}))
+			rows, want[oid] = append(rows, gitPackIndexRow{oid: oid, offset: int64(12 + row)}), int64(12+row)
+		}
+		index := &bytes.Buffer{}
+		if err := gitWritePackIndex(index, rows, [sha1.Size]byte{}); err != nil {
+			t.Fatal(err)
+		}
+		header := append([]byte("PACK"), 0, 0, 0, 2, 0, 0, 0, rowCount)
+		pack, err := newGitPack(fmt.Sprintf("pack-%d", at), &gitPackTestFile{Reader: bytes.NewReader(index.Bytes())},
+			&gitPackTestFile{Reader: bytes.NewReader(header), size: 1 << 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		packs = append(packs, pack)
+	}
+	// room for two whole indexes and a half
+	set.limits.indexCacheByteCount = packs[0].indexByteCount * 5 / 2
+	set.replace(packs)
+	held := func() (int64, int) {
+		byteCount, whole := int64(0), 0
+		for _, pack := range packs {
+			if pack.indexBytes != nil {
+				byteCount += int64(len(pack.indexBytes))
+				whole += 1
+			}
+		}
+		return byteCount, whole
+	}
+	findAll := func(in []*gitPack) {
+		t.Helper()
+		found := 0
+		for oid, offset := range want {
+			place, holds, err := set.find(oid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !holds {
+				continue
+			}
+			found += 1
+			if place.offset != offset || !slices.Contains(in, place.pack) {
+				t.Fatalf("%s is found at %d of %s, want %d", oid, place.offset, place.pack.name, offset)
+			}
+		}
+		if found != len(in)*rowCount {
+			t.Fatalf("%d of %d objects are found", found, len(in)*rowCount)
+		}
+	}
+	findAll(packs)
+	if byteCount, whole := held(); set.limits.indexCacheByteCount < byteCount || whole != 2 {
+		t.Fatalf("%d indexes are whole in memory, %d bytes of %d allowed", whole, byteCount, set.limits.indexCacheByteCount)
+	}
+	left := []*gitPack{}
+	for _, pack := range packs {
+		if pack.indexBytes == nil {
+			left = append(left, pack)
+		}
+	}
+	set.replace(left)
+	findAll(left)
+	if byteCount, whole := held(); set.limits.indexCacheByteCount < byteCount || whole != 2 {
+		t.Fatalf("once the packs changed %d indexes are whole in memory, %d bytes of %d allowed", whole, byteCount, set.limits.indexCacheByteCount)
+	}
+}
+
+// An index is as long as its objects make it, as git holds it: its rows, at most one 64-bit offset for each object but
+// the first, and its two checksums.
+func TestPackIndexOfAnotherLengthIsRefused(t *testing.T) {
+	rows := []gitPackIndexRow{}
+	for at := range 3 {
+		rows = append(rows, gitPackIndexRow{oid: EvsGitOid(sha1.Sum([]byte{byte(at)})), offset: int64(12 + at)})
+	}
+	index := &bytes.Buffer{}
+	if err := gitWritePackIndex(index, rows, [sha1.Size]byte{}); err != nil {
+		t.Fatal(err)
+	}
+	header := append([]byte("PACK"), 0, 0, 0, 2, 0, 0, 0, byte(len(rows)))
+	for _, test := range []struct {
+		more  int64
+		reads bool
+	}{{0, true}, {8, true}, {16, true}, {1, false}, {12, false}, {24, false}, {1 << 30, false}} {
+		_, err := newGitPack("pack-long", &gitPackTestFile{Reader: bytes.NewReader(index.Bytes()), size: int64(index.Len()) + test.more},
+			&gitPackTestFile{Reader: bytes.NewReader(header), size: 1 << 20})
+		if test.reads && err != nil || !test.reads && !errors.Is(err, ErrGitPackCorrupt) {
+			t.Errorf("an index %d bytes longer than its rows: %v", test.more, err)
+		}
+	}
+}
+
+// A file of a pack that calls at before each read that starts where an entry's data does.
+type gitPackWatchedFile struct {
+	gitPackTestFile
+	starts map[int64]bool
+	at     func(offset int64)
+}
+
+func (self *gitPackWatchedFile) ReadAt(p []byte, offset int64) (int, error) {
+	if self.starts[offset] {
+		self.at(offset)
+	}
+	return self.gitPackTestFile.ReadAt(p, offset)
+}
+
+// An object behind a long chain of large deltas is resolved with one base and one delta in memory at a time, not the
+// chain's.
+func TestPackChainHoldsOneDeltaAtATime(t *testing.T) {
+	const deltaCount, byteCount = 24, 2 << 20
+	oidOf := func(at int) EvsGitOid { return EvsGitOid(sha1.Sum([]byte{byte(at)})) }
+	pack := append([]byte("PACK"), 0, 0, 0, 2, 0, 0, 0, deltaCount+1)
+	rows := []gitPackIndexRow{}
+	starts := map[int64]bool{}
+	add := func(at int, packType byte, base []byte, content []byte) {
+		rows = append(rows, gitPackIndexRow{oid: oidOf(at), offset: int64(len(pack))})
+		starts[int64(len(pack)+len(evsGitPackEntryHeader(packType, int64(len(content))))+len(base))] = true
+		pack = append(pack, testGitPackEntry(packType, int64(len(content)), base, content)...)
+	}
+	add(0, evsGitPackBlob, nil, make([]byte, byteCount))
+	for at := range deltaCount {
+		// nothing of the base is copied: the delta holds its whole result
+		delta := binary.AppendUvarint(binary.AppendUvarint(nil, byteCount), byteCount)
+		for left := byteCount; 0 < left; left -= min(left, 127) {
+			delta = append(append(delta, byte(min(left, 127))), bytes.Repeat([]byte{byte(at + 1)}, min(left, 127))...)
+		}
+		base := oidOf(at)
+		add(at+1, gitPackRefDelta, base[:], delta)
+	}
+	pack = append(pack, make([]byte, sha1.Size)...)
+	index := &bytes.Buffer{}
+	if err := gitWritePackIndex(index, rows, [sha1.Size]byte{}); err != nil {
+		t.Fatal(err)
+	}
+
+	live := func() int64 {
+		runtime.GC()
+		stats := runtime.MemStats{}
+		runtime.ReadMemStats(&stats)
+		return int64(stats.HeapAlloc)
+	}
+	before, most, reads := live(), int64(0), 0
+	file := &gitPackWatchedFile{gitPackTestFile: gitPackTestFile{Reader: bytes.NewReader(pack)}, starts: starts}
+	file.at = func(offset int64) {
+		most = max(most, live()-before)
+		reads += 1
+	}
+	opened, err := newGitPack("pack-chain", &gitPackTestFile{Reader: bytes.NewReader(index.Bytes())}, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := gitPackTestLimits()
+	limits.cacheByteCount = 0
+	set := newGitPackSet(limits)
+	set.replace([]*gitPack{opened})
+	place, found, err := set.find(oidOf(deltaCount))
+	if err != nil || !found {
+		t.Fatalf("the chain's end: %v, %v", found, err)
+	}
+	object, err := set.object(context.Background(), place, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if object.kind != evsGitBlobKind || !bytes.Equal(object.content, bytes.Repeat([]byte{deltaCount}, byteCount)) {
+		t.Fatalf("the chain resolves to a %s of %d bytes", object.kind, len(object.content))
+	}
+	if reads != deltaCount+1 {
+		t.Fatalf("%d entries were read, not %d", reads, deltaCount+1)
+	}
+	if 8*byteCount < most {
+		t.Errorf("the chain holds %d bytes at once, its largest entry %d", most, byteCount)
+	}
+
+	// a command that ends stops part way through a chain
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reads = 0
+	file.at = func(offset int64) {
+		if reads += 1; reads == 3 {
+			cancel()
+		}
+	}
+	if _, err := set.object(ctx, place, 0); !errors.Is(err, context.Canceled) || deltaCount/2 < reads {
+		t.Errorf("a chain whose command ended read on through %d entries: %v", reads, err)
 	}
 }

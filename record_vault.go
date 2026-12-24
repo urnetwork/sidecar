@@ -17,7 +17,8 @@
 //	          this device's comes later in the log
 //	restart   the journal names the repo it filed and how far it got: Ensure resumes the creation or the deletion
 //	          from there, so a device killed between filing and deleting leaves no second live vault; a filing cut
-//	          short is filed again only while the client's verified state does not hold the repo
+//	          short is filed again only while the client's verified state does not hold the repo. A journal whose repo
+//	          the state holds as deleted is done with, whoever deleted it, and Ensure starts over by the rule
 //	waits     ErrRecordVaultWait when the state has not reached the RepoCreate within the waits: the journal keeps the
 //	          step, and the next Ensure goes on from it
 //
@@ -75,15 +76,19 @@ type RecordVaultSettings struct {
 	// RetryDelayMax (record_vault_member.go).
 	RetryDelay    time.Duration
 	RetryDelayMax time.Duration
+	// How long after its RepoCreate, or after this device first saw it so, a vault evs never took as active is left to the
+	// device that makes it (record_vault_unfinished.go).
+	UnfinishedWait time.Duration
 }
 
-// One second at a time, for a minute; then again after 5 s, doubling to 5 minutes.
+// One second at a time, for a minute; then again after 5 s, doubling to 5 minutes. An unfinished vault is left 2 minutes.
 func DefaultRecordVaultSettings() *RecordVaultSettings {
 	return &RecordVaultSettings{
 		StateWait:      time.Second,
 		StateWaitCount: 60,
 		RetryDelay:     5 * time.Second,
 		RetryDelayMax:  5 * time.Minute,
+		UnfinishedWait: 2 * time.Minute,
 	}
 }
 
@@ -193,6 +198,14 @@ func (self *RecordVault) Ensure(ctx context.Context) (Id, error) {
 	if err != nil {
 		return Id{}, err
 	}
+	if journal != nil && self.deleted(journal.RepoId) {
+		// done with: this device's own RepoDelete, whose answer it may have lost, or another device's of the member, which
+		// put a new vault in the place of one left unfinished (record_vault_unfinished.go)
+		if err := self.writeJournal(nil); err != nil {
+			return Id{}, err
+		}
+		journal = nil
+	}
 	if journal == nil {
 		auth := self.auth()
 		memberId, ok := auth.Member(self.sidecarId)
@@ -267,6 +280,15 @@ func (self *RecordVault) filed(repoId Id) bool {
 	}
 	state := self.client.args.Config()
 	return state != nil && state.Repo(repoId) != nil
+}
+
+// Whether the client's verified state holds a RepoDelete of repoId that no RepoRestore took back.
+func (self *RecordVault) deleted(repoId Id) bool {
+	if self.client.args.Config == nil {
+		return false
+	}
+	state := self.client.args.Config()
+	return state != nil && !aclRepoRowStands(state.Repo(repoId))
 }
 
 // The vault the rule names once a state sees one: see the file header's race row.

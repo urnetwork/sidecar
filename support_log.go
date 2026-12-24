@@ -43,7 +43,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"sync"
@@ -99,7 +98,7 @@ const (
 const supportLogSegmentMagic = "urnetwork-support-log-v1\n"
 
 // A segment's name: its first second, zero-padded so names sort by time, then a sequence for two in one second.
-var supportLogSegmentNamePattern = regexp.MustCompile(`^([0-9]{12})-([0-9]{6})\.seg$`)
+var supportLogSegmentNamePattern = &lazyRegexp{expression: `^([0-9]{12})-([0-9]{6})\.seg$`}
 
 // The ring's token key, beside its segments.
 const supportLogKeyFileName = "key"
@@ -107,7 +106,7 @@ const supportLogKeyFileName = "key"
 // A version as a version field takes it: digits and dots, an optional leading v, and an optional build suffix of
 // lowercase hex after + or -, as yyyy.m.d+code and a harness's semver are written. Anything else is held as invalid,
 // so no word reaches the ring through a version.
-var supportLogVersionPattern = regexp.MustCompile(`^v?[0-9]{1,6}(\.[0-9]{1,6}){0,3}([+-][0-9a-f]{1,16})?$`)
+var supportLogVersionPattern = &lazyRegexp{expression: `^v?[0-9]{1,6}(\.[0-9]{1,6}){0,3}([+-][0-9a-f]{1,16})?$`}
 
 // One field of an event. Only the registry's constructors build one (support_log_registry.go), and Event takes nothing
 // else: the zero value names no field and is refused.

@@ -37,6 +37,9 @@ func TestParseMailRecipientForms(t *testing.T) {
 		{address: "postmaster@k3j4h5g6f7.root.example", want: MailRecipient{Kind: MailAddressKindAdmin, LocalPart: "postmaster", Zone: labelZone}},
 		{address: "abuse@acme-labs.root.example", want: MailRecipient{Kind: MailAddressKindAdmin, LocalPart: "abuse", Zone: aliasZone}},
 		{address: "PostMaster@K3J4H5G6F7.Root.Example", want: MailRecipient{Kind: MailAddressKindAdmin, LocalPart: "postmaster", Zone: labelZone}},
+		{address: "administrator@k3j4h5g6f7.root.example", want: MailRecipient{Kind: MailAddressKindAdmin, LocalPart: "administrator", Zone: labelZone}},
+		{address: "webmaster@acme-labs.root.example", want: MailRecipient{Kind: MailAddressKindAdmin, LocalPart: "webmaster", Zone: aliasZone}},
+		{address: "HostMaster@k3j4h5g6f7.root.example", want: MailRecipient{Kind: MailAddressKindAdmin, LocalPart: "hostmaster", Zone: labelZone}},
 		{address: "ada@k3j4h5g6f7.root.example", want: MailRecipient{Kind: MailAddressKindName, LocalPart: "ada", Zone: labelZone}},
 		{address: "ada.lovelace_1-x@acme-labs.root.example", want: MailRecipient{Kind: MailAddressKindName, LocalPart: "ada.lovelace_1-x", Zone: aliasZone}},
 		{address: "0@k3j4h5g6f7.root.example", want: MailRecipient{Kind: MailAddressKindName, LocalPart: "0", Zone: labelZone}},
@@ -200,7 +203,7 @@ func TestMailLocalParts(t *testing.T) {
 			t.Errorf("%q: %v", localPart, ValidateNewMailLocalPart(localPart))
 		}
 	}
-	reserved := []string{"admin", "postmaster", "abuse", "mailer-daemon", "bounces", "r-", "r-x", "r-k5mzq7x2"}
+	reserved := []string{"admin", "postmaster", "abuse", "administrator", "webmaster", "hostmaster", "mailer-daemon", "bounces", "r-", "r-x", "r-k5mzq7x2"}
 	for _, localPart := range reserved {
 		if !IsReservedMailLocalPart(localPart) {
 			t.Errorf("%q is not reserved", localPart)
@@ -209,7 +212,7 @@ func TestMailLocalParts(t *testing.T) {
 			t.Errorf("%q: %v", localPart, ValidateNewMailLocalPart(localPart))
 		}
 	}
-	free := []string{"ada", "rx", "r", "radmin", "admins", "abuser", "bounce", "post-master", "mailer"}
+	free := []string{"ada", "rx", "r", "radmin", "admins", "administrators", "webmasters", "hostmasters", "abuser", "bounce", "post-master", "mailer"}
 	for _, localPart := range free {
 		if IsReservedMailLocalPart(localPart) || ValidateNewMailLocalPart(localPart) != nil {
 			t.Errorf("%q is refused: %v", localPart, ValidateNewMailLocalPart(localPart))

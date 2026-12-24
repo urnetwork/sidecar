@@ -2,7 +2,8 @@
 //
 //	ur mail address add <name> [--json] [--network=<net>]
 //	    <name>@<net>.<root>, with the network's mail turned on first where it is off, so that a new network has an
-//	    address after one command
+//	    address after one command. This computer then asks to receive the network's mail, once, and add asks its person
+//	    for that too
 //	ur mail address ls [--json] [--network=<net>]
 //	    every address of the network
 //	ur mail address rm <name> [--network=<net>]
@@ -12,13 +13,14 @@
 // on stderr what else mail from outside waits for, so that nobody hands out an address that takes none yet; the address
 // alone goes to stdout.
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -55,29 +57,52 @@ func runUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	return errors.New("ur mail address takes add, ls or rm")
 }
 
-// Turns the network's mail on where it is off.
-func enableUrMail(ctx context.Context, cli *urCli, network string) error {
+// Turns the network's mail on where it is off, asking the person what turnOnUrMail asks with ask. turnedOn is whether it
+// was off.
+func enableUrMail(ctx context.Context, cli *urCli, network string, ask bool) (turnedOn bool, err error) {
 	status := &urMailStatusReply{}
 	if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: network}, false, status); err != nil {
-		return err
+		return false, err
 	}
 	if status.Enabled {
-		return nil
+		return false, nil
 	}
-	if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, true, &urMailEnableReply{}); err != nil {
-		return err
+	if err := turnOnUrMail(ctx, cli, network, ask); err != nil {
+		return false, err
 	}
 	fmt.Fprintf(cli.stderr, "mail is on for the network\n")
-	return nil
+	return true, nil
+}
+
+// The network's mail status, read again for up to wait until this computer receives, asked its person whether it may, or
+// was told no: a computer whose mail was just turned on says none of these yet.
+func awaitUrMailReceiver(ctx context.Context, cli *urCli, network string, wait time.Duration) (*urMailStatusReply, error) {
+	end := time.Now().Add(wait)
+	for {
+		status := &urMailStatusReply{}
+		if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: network}, false, status); err != nil {
+			return nil, err
+		}
+		if status.Serving || status.ApprovalId != nil || status.Refused || status.OffHere || !time.Now().Before(end) {
+			return status, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(cli.settings.MailReceivingInterval):
+		}
+	}
 }
 
 func addUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
-	if err := enableUrMail(ctx, cli, network); err != nil {
+	// a program reads --json, and asks nobody
+	turnedOn, err := enableUrMail(ctx, cli, network, !urOptionBool(options, "--json"))
+	if err != nil {
 		return err
 	}
 	params := &urIdParams{Network: network, Name: urOptionString(options, "<name>")}
-	created, err := &urIdReply{}, error(nil)
+	created := &urIdReply{}
 	if urOptionBool(options, "--json") {
 		// a program reads the approval's id, and asks nobody
 		err = cli.callDaemon(ctx, urMethodIdCreate, params, false, created)
@@ -91,14 +116,8 @@ func addUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if created.Address != nil {
 		reply.Address = created.Address.Address
 	}
-	status := &urMailStatusReply{}
-	if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: network}, false, status); err != nil {
-		// the address stands whatever becomes of this
-		reply.ReceivingProblem = err.Error()
-	} else {
-		reply.Receiving, reply.ReceivingApprovalId, reply.ReceivingProblem = status.Serving, status.ApprovalId, status.Problem
-	}
 	if urOptionBool(options, "--json") {
+		reply.setReceiving(awaitUrMailReceiver(ctx, cli, network, 0))
 		if err := printUrMailJson(cli, reply); err != nil {
 			return err
 		}
@@ -111,14 +130,46 @@ func addUrMailAddress(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return err
 	}
 	cli.printf("%s\n", sidecar.HarnessSanitizeLine(reply.Address))
+	wait := time.Duration(0)
+	if turnedOn {
+		wait = cli.settings.MailReceivingWait
+	}
+	reply.setReceiving(awaitUrMailReceiver(ctx, cli, network, wait))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	where := ""
 	if reply.ReceivingApprovalId != nil {
-		where = urApproveWhere(ctx, cli, *reply.ReceivingApprovalId)
+		if where, err = askUrMailReceiving(ctx, cli, *reply.ReceivingApprovalId); err != nil {
+			return err
+		}
+		if where == "" {
+			reply.ReceivingApprovalId, reply.ReceivingProblem = nil, ""
+		}
 	}
 	for _, line := range urMailReceivingNotes(reply, where) {
 		fmt.Fprintf(cli.stderr, "%s\n", sidecar.HarnessSanitizeLine(line))
 	}
 	return nil
+}
+
+// Takes this computer's receiver from status. A failed read leaves the address standing.
+func (self *urMailAddressReply) setReceiving(status *urMailStatusReply, err error) {
+	if err != nil {
+		self.ReceivingProblem = err.Error()
+		return
+	}
+	self.Receiving, self.ReceivingApprovalId, self.ReceivingProblem = status.Serving, status.ApprovalId, status.Problem
+}
+
+// Asks this computer's person whether it may receive the network's mail, as ur approve <approvalId> does. where is "" once
+// they said yes, and else the command that asks again. Their no leaves the address, and the request waiting.
+func askUrMailReceiving(ctx context.Context, cli *urCli, approvalId sidecar.Id) (where string, err error) {
+	where, err = urApproveInPlace(ctx, cli, approvalId)
+	if err != nil && ctx.Err() == nil && urPersonSaidNo(err) {
+		return urApproveCommand(approvalId, true), nil
+	}
+	return where, err
 }
 
 // What a person who just made an address has to know about mail from outside. approveWhere is urApproveWhere's, for the

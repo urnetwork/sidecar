@@ -18,7 +18,8 @@ import (
 // A daemon with no listener, for dispatch tests.
 func newDispatchTestDaemon(t *testing.T) *Daemon {
 	t.Helper()
-	settings := &DaemonSettings{Instance: "default", StateDirectory: t.TempDir(), Local: DefaultSidecarSettings().LocalSettings, Ingest: cheapKeychainSettings().Ingest, Version: "synthetic-version"}
+	settings := &DaemonSettings{Instance: "default", StateDirectory: t.TempDir(), Local: DefaultSidecarSettings().LocalSettings, Ingest: cheapKeychainSettings().Ingest,
+		Version: "synthetic-version", EndedParamsFill: 0xff}
 	return newDaemonOn(context.Background(), settings, nopCloser{}, nil)
 }
 

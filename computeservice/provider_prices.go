@@ -34,6 +34,13 @@ type computeProviderCatalogRead struct {
 	PriceReads []*ComputeProviderPriceRead
 	// Why the read failed, its provider's last stored read standing; nil where it did not.
 	Err error
+	// When the provider's catalog last read, where this read failed; zero where no read of its is known.
+	LastReadTime time.Time
+}
+
+// Whether a provider whose read failed still keeps its models: its last good read is known and within maxAge of now.
+func (self *computeProviderCatalogRead) stands(maxAge time.Duration, now time.Time) bool {
+	return !self.LastReadTime.IsZero() && now.Sub(self.LastReadTime) <= maxAge
 }
 
 // Reads the catalog of every provider registry serves for new work now, each within the settings'

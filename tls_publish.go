@@ -152,6 +152,9 @@ type TlsPublishSettings struct {
 	// The publish's ApprovalDecision, when the caller holds one. nil lets the gate find a grant or a recorded
 	// decision. The publish's listen spends none: it asks its own grant, which the publish's covers.
 	Decision *bridge.Signed
+
+	// a program of this app's accepts the visitors' connections, so there is no Target (tls_publish_listen.go)
+	inProcess bool
 }
 
 // What a publish came to: §13.10 step 4's lines.
@@ -171,6 +174,9 @@ type TlsPublishResult struct {
 	// The grant's open_routes, and its visitors-pay mode's word: off, ask or required.
 	OpenRoutes  bool
 	VisitorPays string
+	// A re-file turned visitors' paying off, and api has not ended yet what they agreed to pay (tls_publish_refile.go's
+	// step 4; QD-1868).
+	ChargesToEnd bool
 	// TlsPublishPassthrough.
 	Passthrough string
 	// A raw link: the client key and certificate's file, mode 0600. Empty otherwise.
@@ -237,9 +243,6 @@ type tlsPublish struct {
 	alpn []string
 	// 16 random bytes naming this one live publication, which a re-file's action carries (publish_generation; QD-1867)
 	generation []byte
-	// a re-file turned its visitors' paying off and api has not ended the endpoint's charges yet (QD-1868); under the
-	// publisher's stateLock
-	chargesToEnd bool
 }
 
 // What a publish's action is kept by (GrantActionKeeper): the name, audience, app mode and sign-in fields its action
@@ -376,13 +379,20 @@ func newTlsPublishPlan(settings *TlsPublishSettings) (*tlsPublishPlan, error) {
 	}
 	plan := &tlsPublishPlan{name: name, host: host, port: port}
 
-	target := settings.Target
-	if !strings.Contains(target, ":") {
-		target = "127.0.0.1:" + target
-	}
-	plan.localAddress, err = netip.ParseAddrPort(target)
-	if err != nil || plan.localAddress.Port() == 0 {
-		return nil, fmt.Errorf("%w: a target is [<local ip>:]<local port>", ErrTlsPublishInvalid)
+	if settings.inProcess {
+		// a program of this app's accepts the connections (tls_publish_listen.go): no port of the device is involved
+		if settings.Target != "" || settings.Tcp {
+			return nil, fmt.Errorf("%w: a program that serves its own name has no target", ErrTlsPublishInvalid)
+		}
+	} else {
+		target := settings.Target
+		if !strings.Contains(target, ":") {
+			target = "127.0.0.1:" + target
+		}
+		plan.localAddress, err = netip.ParseAddrPort(target)
+		if err != nil || plan.localAddress.Port() == 0 {
+			return nil, fmt.Errorf("%w: a target is [<local ip>:]<local port>", ErrTlsPublishInvalid)
+		}
 	}
 
 	plan.audienceText = settings.Audience
@@ -594,47 +604,46 @@ func (self *tlsPublisher) settle(name string, publish *tlsPublish) {
 	self.publishes[name] = publish
 }
 
-// §13.10's four steps. *ApprovalPendingError while the request waits for a person: the same call made again after
-// the decision carries on from there.
-func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSettings) (*TlsPublishResult, error) {
-	// step 1
+// Step 1: the plan and the names it is served by, checked at the newest verified state before anything is filed.
+func (self *tlsPublisher) plan(ctx context.Context, settings *TlsPublishSettings) (*tlsPublishPlan, []string, error) {
 	plan, err := newTlsPublishPlan(settings)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	_, sidecarId, err := self.backend.identity()
-	if err != nil {
-		return nil, err
+	if _, _, err := self.backend.identity(); err != nil {
+		return nil, nil, err
 	}
 	clientNames, err := self.backend.clientNames()
 	if err != nil {
 		// with no names to check against, the check has not passed
-		return nil, fmt.Errorf("%w: no verified config to check the host against", ErrTlsPublishUnavailable)
+		return nil, nil, fmt.Errorf("%w: no verified config to check the host against", ErrTlsPublishUnavailable)
 	}
 	if slices.Contains(clientNames, plan.host) {
-		return nil, fmt.Errorf("%w: a client's name", ErrTlsPublishHostTaken)
+		return nil, nil, fmt.Errorf("%w: a client's name", ErrTlsPublishHostTaken)
 	}
 	names, err := self.backend.names(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the network's names cannot be read", ErrTlsPublishUnavailable)
+		return nil, nil, fmt.Errorf("%w: the network's names cannot be read", ErrTlsPublishUnavailable)
 	}
 	serverNames, err := tlsPublishServerNames(plan.host, names)
 	if err != nil {
+		return nil, nil, err
+	}
+	return plan, serverNames, nil
+}
+
+// Step 2, and step 4's lines: the publish past the gate, its grant in force where its listen reads it, and what it
+// came to. The caller holds the plan's name.
+func (self *tlsPublisher) grant(ctx context.Context, plan *tlsPublishPlan, serverNames []string, settings *TlsPublishSettings) (*TlsPublishResult, error) {
+	_, sidecarId, err := self.backend.identity()
+	if err != nil {
 		return nil, err
 	}
-	if !self.reserve(plan.name) {
-		return nil, ErrTlsPublishPublished
-	}
-	var publish *tlsPublish
-	defer func() {
-		self.settle(plan.name, publish)
-	}()
 	now := self.backend.now()
 	if !settings.ExpiresAt.IsZero() && !now.Before(settings.ExpiresAt) {
 		return nil, fmt.Errorf("%w: an end that is not ahead", ErrTlsPublishInvalid)
 	}
 
-	// step 2
 	base := &protocol.CanonicalAction{
 		Kind:        uint32(SidecarActionPublish),
 		Version:     1,
@@ -681,8 +690,7 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 	}
 	// the port and the ALPN ids ride the request, so the approval is of this target and these protocols
 	detail := &SidecarActionDetail{LocalPort: uint32(plan.localAddress.Port()), Alpn: slices.Clone(plan.alpn)}
-	key := plan.actionKey(settings)
-	stored, effect, err := self.grantAction(ctx, key, base, request, detail, settings, now)
+	stored, effect, err := self.grantAction(ctx, plan.actionKey(settings), base, request, detail, settings, now)
 	if err != nil {
 		return nil, err
 	}
@@ -731,6 +739,27 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 	} else {
 		result.Url = "https://" + serverNames[0] + ":" + strconv.Itoa(plan.port)
 	}
+	return result, nil
+}
+
+// §13.10's four steps. *ApprovalPendingError while the request waits for a person: the same call made again after
+// the decision carries on from there.
+func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSettings) (*TlsPublishResult, error) {
+	plan, serverNames, err := self.plan(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
+	if !self.reserve(plan.name) {
+		return nil, ErrTlsPublishPublished
+	}
+	var publish *tlsPublish
+	defer func() {
+		self.settle(plan.name, publish)
+	}()
+	result, err := self.grant(ctx, plan, serverNames, settings)
+	if err != nil {
+		return nil, err
+	}
 
 	// step 3
 	if err := self.backend.ensureCertificate(ctx); err != nil {
@@ -774,7 +803,7 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 		return nil, err
 	}
 	publish = &tlsPublish{
-		result: result, endpoint: endpoint, key: key, host: plan.host, port: plan.port, localAddress: plan.localAddress,
+		result: result, endpoint: endpoint, key: plan.actionKey(settings), host: plan.host, port: plan.port, localAddress: plan.localAddress,
 		alpn: slices.Clone(plan.alpn), generation: generation,
 	}
 	copied := *result

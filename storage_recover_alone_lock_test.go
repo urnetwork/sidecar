@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+//go:build sidecar_testhooks && !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // The lock-down of a store restored by a person's new device with no other left (storage_recover_alone.go): whom it
 // serves, what its ticks let in, when it ends, and what refuses the restore before anything is written. Synthetic

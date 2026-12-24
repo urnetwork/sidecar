@@ -1,7 +1,7 @@
 // The agents' CLI reaches only the daemon-owned socket in the image.
 // Preview and proof name the daemon's own network and loopback ports.
 // No key, credential file, grant id or desktop prompt is needed.
-package main
+package cli
 
 import (
 	"context"

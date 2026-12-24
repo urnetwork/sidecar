@@ -1,6 +1,6 @@
 // Featured skill choices are session-local. Only an explicit checklist
 // selection and a later controlling-terminal confirmation can file a Get.
-package main
+package cli
 
 import (
 	"context"

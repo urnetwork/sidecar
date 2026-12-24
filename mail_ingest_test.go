@@ -35,10 +35,12 @@ const (
 
 // One standing deposit of the test repo.
 type mailIngestTestDeposit struct {
-	id        Id
-	version   uint64
-	signerId  Id
-	plaintext []byte
+	id Id
+	// the slots of the versions its depositor wrote over, oldest first
+	olderSlotIds []Id
+	version      uint64
+	signerId     Id
+	plaintext    []byte
 	// its slot's key is gone, so it does not open
 	slotGone bool
 	// the slot its key sits in
@@ -240,10 +242,10 @@ func (self *mailIngestTestAuthority) DepositorClass(repoId Id, depositorId Id, p
 	return MailDepositorMail
 }
 
-func (self *mailIngestTestAuthority) MaySendAs(signerSidecarId Id, fromAddress string) bool {
+func (self *mailIngestTestAuthority) MaySendAs(ctx context.Context, signerSidecarId Id, fromAddress string) (bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.maySend[signerSidecarId.String()+" "+fromAddress]
+	return self.maySend[signerSidecarId.String()+" "+fromAddress], nil
 }
 
 // A mailbox, its deposit refs and one reader device.
@@ -1014,7 +1016,11 @@ func TestMailIngestAclAuthorityFailsClosedWithNoState(t *testing.T) {
 	var absent *MailIngestAclAuthority
 	unbound := &MailIngestAclAuthority{Root: testMailIngestRoot}
 	for _, authority := range []*MailIngestAclAuthority{absent, unbound} {
-		if authority.Ingests(NewId(), NewId()) || authority.MaySendAs(NewId(), testMailIngestRecipient) ||
+		maySend, err := authority.MaySendAs(t.Context(), NewId(), testMailIngestRecipient)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authority.Ingests(NewId(), NewId()) || maySend ||
 			authority.DepositorClass(NewId(), NewId(), nil) != MailDepositorUnknown {
 			t.Error("an authority with no engine answered")
 		}

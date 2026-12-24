@@ -2,7 +2,7 @@
 
 // The measured launch contract on memory-only records and synthetic
 // metadata. No network, real block device or terminal is touched.
-package main
+package cli
 
 import (
 	"bytes"

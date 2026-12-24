@@ -39,6 +39,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -113,7 +114,7 @@ var (
 
 // A run of either untrusted-data marker's words, in any case, with anything but a letter or a digit between them:
 // built from the root's constants, so the listeners' check and the Harness's fences name one marker.
-var listenersMarkerPattern = func() *regexp.Regexp {
+var listenersMarkerPattern = sync.OnceValue(func() *regexp.Regexp {
 	alternatives := []string{}
 	for _, marker := range []string{HarnessUntrustedBegin, HarnessUntrustedEnd} {
 		words := []string{}
@@ -123,7 +124,7 @@ var listenersMarkerPattern = func() *regexp.Regexp {
 		alternatives = append(alternatives, strings.Join(words, `[^\p{L}\p{N}]*`))
 	}
 	return regexp.MustCompile(`(?i)(?:` + strings.Join(alternatives, `|`) + `)`)
-}()
+})
 
 // The JSON a file is, its keys in the field numbers' order (the file's comment).
 type listenersFileJson struct {
@@ -234,7 +235,7 @@ func ListenersCleanDescription(text string, maxCharCount int) string {
 	for {
 		cleaned := listenersDescriptionSpaced(norm.NFKC.String(listenersDescriptionSpaced(text)))
 		for {
-			removed := listenersMarkerPattern.ReplaceAllString(cleaned, " ")
+			removed := listenersMarkerPattern().ReplaceAllString(cleaned, " ")
 			if removed == cleaned {
 				break
 			}

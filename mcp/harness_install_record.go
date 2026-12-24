@@ -15,7 +15,8 @@
 // The record holds what the files held, keys included. It is 0600 in a 0700 directory, and no error, log line or output
 // says any of it.
 //
-// The telemetry pair is not in it: it is the instance's, which every harness's install shares and an uninstall keeps.
+// The telemetry pair is not in it: it is the instance's, which every harness's install shares and an uninstall keeps. What
+// a stop left of writing it goes with the record.
 
 package mcp
 
@@ -240,8 +241,18 @@ func harnessSyncPath(directory string) {
 	}
 }
 
-// Takes the record away, and its directory with the last one.
+// Takes the record away, and its directory with the last one. What a writer that was stopped staged beside it goes first:
+// left behind, it would name an unfinished install for good.
 func (self *harnessInstallRecord) remove() error {
+	if err := removeHarnessRecordStages(self.path); err != nil {
+		return err
+	}
+	if self.ProjectDirectory == "" {
+		// a project's install writes no pair, and the others' writers hold the lock this one holds
+		if err := removeHarnessRecordStages(HarnessTelemetryPath(filepath.Dir(filepath.Dir(filepath.Dir(self.path))))); err != nil {
+			return err
+		}
+	}
 	if err := os.Remove(self.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -619,6 +630,12 @@ func (self *harnessInstallRecordFile) removeStages() error {
 	return nil
 }
 
+// removeStages for the record at path itself.
+func removeHarnessRecordStages(path string) error {
+	record := &harnessInstallRecordFile{Path: path, Directory: filepath.Dir(path)}
+	return record.removeStages()
+}
+
 // The random suffix and the file of a name harnessWriteStagedFile gives its stage, "" for any other name.
 func harnessInstallStageOf(name string) (string, string) {
 	at := strings.LastIndex(name, harnessInstallStageInfix)
@@ -773,8 +790,7 @@ func (self *HarnessUnfinishedInstall) Undo(grantRevoked bool) error {
 		return err
 	}
 	defer lock.Close()
-	stray := &harnessInstallRecordFile{Path: self.path, Directory: filepath.Dir(self.path)}
-	if err := stray.removeStages(); err != nil {
+	if err := removeHarnessRecordStages(self.path); err != nil {
 		return err
 	}
 	record, err := readHarnessInstallRecord(self.path, self.ingest)

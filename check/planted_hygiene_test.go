@@ -140,25 +140,38 @@ func TestHygieneFailsOnAGoWorkFile(t *testing.T) {
 	wantFindings(t, fixture.open().workFileFindings(t), "go.work changes what builds resolve")
 }
 
-// cli keeps its unversioned path at release, and the release's sed turns an import of
-// .../sidecar/cli/daemon into one under .../sidecar/v2026, which the root's tag does not hold.
-func TestHygieneFailsOnASubpackageOfCli(t *testing.T) {
+// cli keeps its unversioned path at release, and the release puts an import of .../sidecar/cli/daemon back after the
+// root's sed turned it into one under .../sidecar/v2026, which the root's tag does not hold. So cli holds packages, its
+// program imports cli itself, and each cli leg lists on the release tree as it does here.
+func TestHygieneAllowsASubpackageOfCli(t *testing.T) {
 	fixture := newFixture(t)
-	fixture.write("cli/daemon/daemon.go", "package daemon\n")
-	wantFindings(t, fixture.open().untaggedSubpackageFindings(t), "cli/daemon: a package beside cli's own")
+	fixture.keepLegs("cli linux/amd64", "tests cli linux/amd64")
+	fixture.write("cli/daemon/daemon.go", "package daemon\n\nimport _ \"@module@/protocol\"\n")
+	fixture.write("cli/serve.go", "package cli\n\nimport _ \"@module@/cli/daemon\"\n")
+	fixture.write("cli/daemon/outside_test.go", "package daemon_test\n\nimport _ \"@module@/cli/daemon\"\n")
+	wantFindings(t, fixture.open().untaggedSubpackageFindings(t))
+
+	fixture.toRelease()
+	release := fixture.openRelease()
+	wantFindings(t, release.untaggedSubpackageFindings(t))
+	for _, leg := range release.legs {
+		if _, err := release.listLeg(leg); err != nil {
+			t.Errorf("%s does not list on the release tree: %v", leg.name, err)
+		}
+	}
 }
 
-// A command beside cli's own, as cli/ur-unlock is: nothing can import it, so the rewrite breaks nothing. A file that
+// A command beside a module's own package: nothing can import it, so the rewrite breaks nothing. A file that
 // names it, its own external test too, and a package that is no command are findings still.
-func TestHygieneAllowsACommandBesideCli(t *testing.T) {
+func TestHygieneAllowsACommandBesideMlsinterop(t *testing.T) {
 	fixture := newFixture(t)
-	fixture.write("cli/unlock/main.go", "package main\n\nimport _ \"@module@/protocol\"\n\nfunc main() {}\n")
-	fixture.write("cli/unlock/main_test.go", "package main\n")
+	fixture.write("mlsinterop/unlock/main.go", "package main\n\nimport _ \"@module@/protocol\"\n\nfunc main() {}\n")
+	fixture.write("mlsinterop/unlock/main_test.go", "package main\n")
 	wantFindings(t, fixture.open().untaggedSubpackageFindings(t))
-	fixture.write("cli/unlock/outside_test.go", "package main_test\n\nimport _ \"@module@/cli/unlock\"\n")
-	fixture.write("cli/daemon/daemon.go", "package daemon\n")
-	wantFindings(t, fixture.open().untaggedSubpackageFindings(t), "cli/daemon: a package beside cli's own",
-		"cli/unlock/outside_test.go:3: the release's rewrite makes this \"@module@/v2026/cli/unlock\"")
+	fixture.write("mlsinterop/unlock/outside_test.go", "package main_test\n\nimport _ \"@module@/mlsinterop/unlock\"\n")
+	fixture.write("mlsinterop/peer/peer.go", "package peer\n")
+	wantFindings(t, fixture.open().untaggedSubpackageFindings(t), "mlsinterop/peer: a package beside mlsinterop's own",
+		"mlsinterop/unlock/outside_test.go:3: the release's rewrite makes this \"@module@/v2026/mlsinterop/unlock\"")
 }
 
 // One finding a package, its tests included, and testdata is no package.
@@ -192,20 +205,21 @@ func TestHygieneFailsOnAnExternalTestImportingMlsinterop(t *testing.T) {
 		"mlsinterop/doc_test.go:3: the release's rewrite makes this \"@module@/v2026/mlsinterop\"")
 }
 
-// The rewrite reads every quoted string, not just imports, and every Makefile.
+// The rewrite reads every quoted string, not just imports, and every Makefile. cli's own path goes back as a whole
+// string or one with a package behind it, and a version behind it is neither.
 func TestHygieneFailsOnAQuotedPathOfCliOutsideAnImport(t *testing.T) {
 	fixture := newFixture(t)
-	fixture.write("cli/version.go", "package main\n\nvar modulePath = \"@module@/cli\"\n")
+	fixture.write("cli/version.go", "package cli\n\nvar modulePath = \"@module@/cli\"\n\nvar peerPath = \"@module@/mlsinterop\"\n")
 	fixture.write("cli/Makefile", "install:\n\tgo install \"@module@/cli@latest\"\n")
 	wantFindings(t, fixture.open().untaggedSubpackageFindings(t),
-		"cli/version.go:3: the release's rewrite makes this \"@module@/v2026/cli\"",
+		"cli/version.go:5: the release's rewrite makes this \"@module@/v2026/mlsinterop\"",
 		"cli/Makefile:2: the release's rewrite makes this \"@module@/v2026/cli\"")
 }
 
 // The control: what the rewrite versions correctly, and a line it leaves alone, which holds /vN.
 func TestHygieneAllowsQuotedPathsTheRewriteKeeps(t *testing.T) {
 	fixture := newFixture(t)
-	fixture.write("cli/paths.go", "package main\n\nvar paths = []string{\"@module@/protocol\", \"@module@/smtpproof\"}\n\n// \"@module@/mlsinterop\" beside example.com/x/v2\n")
+	fixture.write("cli/paths.go", "package cli\n\nvar paths = []string{\"@module@/protocol\", \"@module@/smtpproof\"}\n\n// \"@module@/mlsinterop\" beside example.com/x/v2\n")
 	wantFindings(t, fixture.open().untaggedSubpackageFindings(t))
 }
 
@@ -443,7 +457,7 @@ func TestHygieneFailsOnAVulnerableCallOnALeg(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs("root linux/amd64", "cli linux/amd64", "cli windows/amd64")
 	fixture.settings.vulnDatabase = writeVulnDatabase(t)
-	fixture.write("cli/planted_windows.go", "package main\n\nimport \"strings\"\n\nfunc init() {\n\tprintln(strings.ToUpper(\"planted\"))\n}\n")
+	fixture.write("cli/planted_windows.go", "package cli\n\nimport \"strings\"\n\nfunc init() {\n\tprintln(strings.ToUpper(\"planted\"))\n}\n")
 	repository := fixture.open()
 	wantFindings(t, repository.vulnFindings(repository.installGovulncheck(t)), "cli windows/amd64:\n")
 }

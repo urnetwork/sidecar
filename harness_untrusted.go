@@ -16,7 +16,6 @@
 package sidecar
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 )
@@ -29,8 +28,8 @@ const (
 
 // A marker's words with any whitespace between them, in any case, and the whitespace a break replaces.
 var (
-	harnessUntrustedMarkerPattern = regexp.MustCompile(`(?i)(BEGIN|END)\s+UNTRUSTED\s+DATA`)
-	harnessUntrustedSpacePattern  = regexp.MustCompile(`\s+`)
+	harnessUntrustedMarkerPattern = &lazyRegexp{expression: `(?i)(BEGIN|END)\s+UNTRUSTED\s+DATA`}
+	harnessUntrustedSpacePattern  = &lazyRegexp{expression: `\s+`}
 )
 
 // text with every marker in it broken, so it cannot open or close a fence.

@@ -5,7 +5,15 @@
 
 package sidecartest
 
-import "github.com/urnetwork/sidecar"
+import (
+	"os"
+
+	"github.com/urnetwork/sidecar"
+)
+
+func init() {
+	testSidecarProcesses = ProcessesFrom(os.Getpid())
+}
 
 // The system's processes with topPid's at the top, as a terminal's shell is: it has no starter.
 func ProcessesFrom(topPid int) sidecar.ProcessTable {

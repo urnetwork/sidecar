@@ -546,6 +546,52 @@ func TestABuildWhoseTableNamesAnotherDigestRefusesTheShape(t *testing.T) {
 	}
 }
 
+func TestExtendFinishesASetupThatWasEndedEarly(t *testing.T) {
+	circuits := testFamilyKeySetCircuits(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	begun := slices.Clone(circuits)
+	second := *circuits[1]
+	compile := second.compile
+	second.compile = func() (constraint.ConstraintSystem, error) {
+		// the interrupt comes while the second shape is set up, which the run ends with
+		cancel()
+		return compile()
+	}
+	begun[1] = &second
+	directory := t.TempDir()
+	if _, err := runKeySetSetup(ctx, directory, []byte("a synthetic beacon"), testKeySetDomainSize, begun); !errors.Is(err, context.Canceled) {
+		t.Fatalf("an ended run returned %v", err)
+	}
+	encoded, err := os.ReadFile(filepath.Join(directory, keySetManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := &keySetManifest{}
+	if err := json.Unmarshal(encoded, early); err != nil {
+		t.Fatal(err)
+	}
+	if len(early.Shapes) != 2 || len(circuits) <= 2 {
+		t.Fatalf("the ended run left %d of %d shapes", len(early.Shapes), len(circuits))
+	}
+	id, err := extendKeySetSetup(context.Background(), directory, DefaultProofSettings(), testKeySetDomainSize, circuits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keySet := (&testKeySetMade{directory: directory, id: id, circuits: circuits}).open(t)
+	if len(keySet.manifest.Shapes) != len(circuits) || !reflect.DeepEqual(keySet.manifest.Phase1, early.Phase1) || keySet.manifest.Beacon != early.Beacon {
+		t.Errorf("%d shapes of %d, or another phase 1 or beacon", len(keySet.manifest.Shapes), len(circuits))
+	}
+	for i, entry := range early.Shapes {
+		if !reflect.DeepEqual(entry, keySet.manifest.Shapes[i]) {
+			t.Errorf("%s was made again", entry.Name)
+		}
+	}
+	if _, err := keySet.verifyingKeys(); err != nil {
+		t.Errorf("the finished set's verifying keys: %v", err)
+	}
+}
+
 func TestExtendLeavesEveryEntryAsItIs(t *testing.T) {
 	circuits := testFamilyKeySetCircuits(t)
 	aes := testFamilyOf(circuits, ShapeFamilyAes128Gcm)

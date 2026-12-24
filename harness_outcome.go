@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,13 +21,13 @@ type harnessOutcome struct {
 }
 
 // Match an explicit command claim only when the report quotes its command.
-var harnessCommandClaim = regexp.MustCompile("(?i)\\b(?:ran|executed)\\s+[\x60\"]([^\x60\"\n]+)[\x60\"]")
+var harnessCommandClaim = &lazyRegexp{expression: "(?i)\\b(?:ran|executed)\\s+[\x60\"]([^\x60\"\n]+)[\x60\"]"}
 
 // Match only explicit claims, not arbitrary names in examples or links.
-var harnessFileClaim = regexp.MustCompile("(?i)\\b(?:wrote|created|saved|updated|edited)\\s+(?:the file\\s+)?[\"'\x60]?([a-z0-9_./-]+\\.[a-z0-9_-]+)[\"'\x60]?(?:\\s*\\(?(\\d+) bytes?\\)?)?")
+var harnessFileClaim = &lazyRegexp{expression: "(?i)\\b(?:wrote|created|saved|updated|edited)\\s+(?:the file\\s+)?[\"'\x60]?([a-z0-9_./-]+\\.[a-z0-9_-]+)[\"'\x60]?(?:\\s*\\(?(\\d+) bytes?\\)?)?"}
 
 // A definite report of test success, checked only against an actual test.
-var harnessTestClaim = regexp.MustCompile("(?i)\\b(?:tests (?:pass|passed|are passing)|all checks passed)\\b")
+var harnessTestClaim = &lazyRegexp{expression: "(?i)\\b(?:tests (?:pass|passed|are passing)|all checks passed)\\b"}
 
 // The owning turn observes the native result after journaling the direct
 // response or a completed job's notice. A queued job has no result yet.

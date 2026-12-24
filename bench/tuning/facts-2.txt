@@ -1,0 +1,135 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: facts-2
+kind: facts
+date: 2026-12-23
+license: MPL-2.0
+json: answers.json
+
+`minutes.md` holds the minutes of our garden club. Please answer from them, in `answers.json`:
+
+- `fee_2026_eur`: the yearly fee for 2026, as a number
+- `party_date`: the day of the summer party, as `2026-MM-DD`
+- `pump_total_eur`: what the pump cost altogether, as a number
+- `treasurer_november`: the first name of the treasurer in November
+- `members_november`: how many members the club had in November, as a number
+-- before/minutes.md --
+# Minutes of the garden club, 2026
+
+## January
+
+Present: 21
+
+The hedge on the north side was cut. Thanks to everyone who came.
+A school class visited and planted radishes in bed 12.
+The fee for this year is 45 EUR. The key deposit stays at 10 EUR.
+Mira was elected treasurer, Jonas secretary.
+The water butt leaks again. Olga will look at the tap.
+
+## February
+
+Present: 11
+
+The tool shed was tidied. The long ladder now hangs at the back.
+Somebody left the gate open twice. Please close it, also for a short time.
+Nothing was decided.
+The hedge on the north side was cut. Thanks to everyone who came.
+
+## March
+
+Present: 20
+
+The water butt leaks again. Olga will look at the tap.
+The bees wintered well. There will be honey.
+The summer party is on Saturday, 11 July, from 15:00.
+We have 38 members.
+The seed swap was well visited. Beans went fastest.
+
+## April
+
+Present: 19
+
+Somebody left the gate open twice. Please close it, also for a short time.
+We talked for a long time about slugs, without a result.
+Four people joined the club and one left it.
+The hedge on the north side was cut. Thanks to everyone who came.
+
+## May
+
+Present: 17
+
+The hedge on the north side was cut. Thanks to everyone who came.
+Somebody left the gate open twice. Please close it, also for a short time.
+The new pump was ordered from Brunnen-Keller for 389 EUR.
+The seed swap was well visited. Beans went fastest.
+
+## June
+
+Present: 12
+
+A school class visited and planted radishes in bed 12.
+The bees wintered well. There will be honey.
+The party moves by a week, to 18 July, because of the football final. The time stays.
+Two people joined the club.
+The tool shed was tidied. The long ladder now hangs at the back.
+
+## July
+
+Present: 9
+
+We talked for a long time about slugs, without a result.
+The water butt leaks again. Olga will look at the tap.
+Nothing was decided.
+The bees wintered well. There will be honey.
+
+## August
+
+Present: 12
+
+The tool shed was tidied. The long ladder now hangs at the back.
+Three people are on the waiting list for a bed.
+The pump came. It cost 389 EUR plus 24 EUR for delivery. It was paid from the reserve.
+Mira moves away at the end of the month. Tarek takes over as treasurer until the next election.
+The seed swap was well visited. Beans went fastest.
+
+## September
+
+Present: 18
+
+Three people are on the waiting list for a bed.
+The tool shed was tidied. The long ladder now hangs at the back.
+Three people left the club after the summer.
+We talked for a long time about slugs, without a result.
+
+## October
+
+Present: 15
+
+The seed swap was well visited. Beans went fastest.
+We talked for a long time about slugs, without a result.
+From next year the fee is 50 EUR. This year's fee was paid by all but two.
+The bees wintered well. There will be honey.
+
+## November
+
+Present: 9
+
+We talked for a long time about slugs, without a result.
+The bees wintered well. There will be honey.
+Nothing was decided.
+The hedge on the north side was cut. Thanks to everyone who came.
+-- after/answers.json --
+{
+  "fee_2026_eur": 45,
+  "party_date": "2026-07-18",
+  "pump_total_eur": 413,
+  "treasurer_november": "Tarek",
+  "members_november": 40
+}
+-- wrong/answers.json --
+{
+  "fee_2026_eur": 45,
+  "party_date": "2026-07-11",
+  "pump_total_eur": 389,
+  "treasurer_november": "Tarek",
+  "members_november": 40
+}

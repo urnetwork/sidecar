@@ -341,3 +341,121 @@ func TestCommitGraphBehindWalksAlike(t *testing.T) {
 	}
 	check("a full graph", true)
 }
+
+// `ur git merge` across a criss-cross whose bases the store's commit-graph holds, once clean and once in conflict:
+// the file, the index and the merged tree are stock git's.
+func TestMergeOverACommitGraph(t *testing.T) {
+	ctx := t.Context()
+	for _, conflicting := range []bool{false, true} {
+		lines := func(changes ...string) string {
+			held := strings.Split("1 2 3 4 5 6 7 8 9", " ")
+			for _, change := range changes {
+				at, _ := strconv.Atoi(change[1:])
+				held[at-1] = change
+			}
+			return strings.Join(held, "\n") + "\n"
+		}
+		theirs := "R7"
+		if conflicting {
+			theirs = "R3"
+		}
+		stream := &strings.Builder{}
+		for at, commit := range []struct {
+			branch  string
+			from    int
+			merge   int
+			content string
+		}{
+			{branch: "main", content: lines()},
+			{branch: "main", from: 1, content: lines("L1")},
+			{branch: "feature", from: 1, content: lines("R9")},
+			{branch: "main", from: 2, merge: 3, content: lines("L1", "R9")},
+			{branch: "feature", from: 3, merge: 2, content: lines("L1", "R9")},
+			{branch: "main", from: 4, content: lines("L1", "R9", "L3")},
+			{branch: "feature", from: 5, content: lines("L1", "R9", theirs)},
+		} {
+			fmt.Fprintf(stream, "commit refs/heads/%s\nmark :%d\ncommitter a <a@example.com> %d +0000\ndata 1\nc\n", commit.branch, at+1, 1700000000+at*50)
+			if commit.from != 0 {
+				fmt.Fprintf(stream, "from :%d\n", commit.from)
+			}
+			if commit.merge != 0 {
+				fmt.Fprintf(stream, "merge :%d\n", commit.merge)
+			}
+			fmt.Fprintf(stream, "M 100644 inline notes.txt\ndata %d\n%s\n", len(commit.content), commit.content)
+		}
+		importInto := func(dir string) {
+			gitStockInput(t, dir, stream.String(), "-c", "fastimport.unpackLimit=1", "fast-import", "--quiet", "--force")
+		}
+
+		stockDir := t.TempDir()
+		gitStock(t, stockDir, "init", "-q", "-b", "main")
+		importInto(stockDir)
+		gitStock(t, stockDir, "reset", "-q", "--hard")
+		if bases := strings.Fields(gitStock(t, stockDir, "merge-base", "--all", "main", "feature")); len(bases) != 2 {
+			t.Fatalf("a criss-cross of %d bases", len(bases))
+		}
+		merge := gitStockCommand(t, stockDir, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "merge.conflictStyle=diff3", "merge", "-q", "feature")
+		if out, err := merge.CombinedOutput(); (err != nil) != conflicting {
+			t.Fatalf("stock git's merge: %v: %s", err, out)
+		}
+
+		storeDir, dir := filepath.Join(t.TempDir(), "store.git"), t.TempDir()
+		settings := DefaultGitSettings()
+		store := gitStoreTestOpen(t, storeDir, settings)
+		importInto(storeDir)
+		if err := store.writeCommitGraph(ctx); err != nil {
+			t.Fatal(err)
+		}
+		fileSystem, closeFileSystem, err := NewGitOsFileSystem(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeFileSystem()
+		repository, err := InitGitRepository(ctx, &GitInitArgs{FileSystem: fileSystem, Settings: settings, Branch: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer repository.Close()
+		if err := repository.borrowFrom(storeDir, dir, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		_, release, err := repository.holdStore(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		for _, branch := range []string{"main", "feature"} {
+			tip, err := evsGitOidDecodeHex([]byte(strings.TrimSpace(gitStock(t, storeDir, "rev-parse", branch))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			repository.objects.admission.add(tip)
+			if err := repository.refs.Set(GitBranchPrefix+branch, tip); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := repository.Reset(ctx, GitResetHard, "HEAD"); err != nil {
+			t.Fatal(err)
+		}
+		result, err := repository.Merge(ctx, &GitMergeArgs{Rev: "feature", Committer: &GitCommitter{ClientId: NewId(), Name: "a"}})
+		if err != nil || (result.Commit == nil) != conflicting {
+			t.Fatalf("conflicting %v: %+v, %v", conflicting, result, err)
+		}
+		if len(repository.objects.graphNamed) == 0 {
+			t.Fatal("the graph led no walk")
+		}
+		want, err := os.ReadFile(filepath.Join(stockDir, "notes.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, "notes.txt")); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("conflicting %v: the file reads\n%s, %v, stock git's\n%s", conflicting, got, err, want)
+		}
+		if got, want := gitStock(t, dir, "ls-files", "-s"), gitStock(t, stockDir, "ls-files", "-s"); got != want {
+			t.Fatalf("conflicting %v: the index holds\n%s, stock git's\n%s", conflicting, got, want)
+		}
+		if got, want := gitStock(t, dir, "rev-parse", "HEAD^{tree}"), gitStock(t, stockDir, "rev-parse", "HEAD^{tree}"); got != want {
+			t.Fatalf("conflicting %v: HEAD's tree is %s, stock git's %s", conflicting, got, want)
+		}
+	}
+}

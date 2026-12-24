@@ -261,6 +261,15 @@ func (self *Sidecar) forgetStorageStateRecord() {
 	self.storage.stateLock.Unlock()
 }
 
+// The cache cap in force on this device now: the person's, else settings'. 0 is unbounded.
+func (self *Sidecar) storageCacheCap() (int64, error) {
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return 0, err
+	}
+	return record.cacheByteCount(self.storageSettings()), nil
+}
+
 // The phone's backup switch: the person's, else settings'.
 func (self *Sidecar) storageBackupOn() bool {
 	settings := self.storageSettings()

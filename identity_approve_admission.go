@@ -18,6 +18,9 @@ import (
 // approve signs the new device's SidecarAdmit where one signature admits it, and for an AdminSet member's device files
 // the AuthorityProposal of it, or cosigns the one that is open already (identity_admission_signing.go).
 func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) error {
+	if item.Join != nil {
+		return self.decideMemberJoin(ctx, item, decision, origin, check)
+	}
 	if decision != SidecarDecisionApprove {
 		return nil
 	}
@@ -93,7 +96,8 @@ var (
 // it is said to be a device of: how a member's or an admin's device takes up one api lists. api's word for the member
 // and for the device is not trusted: the item carries the key the device's own binding signed, whose safety number the
 // person compares with the one the device shows, and the member it names is theirs to know. Refused before it is read
-// where this device's signature would not count. Answers the item's id, or the open proposal's of the same device.
+// where this device's signature would not count, and where no one could consent the device for its member, saying which
+// (identity_first_device.go). Answers the item's id, or the open proposal's of the same device.
 func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memberId Id) (Id, error) {
 	ready := func() (*SidecarIdentity, SidecarAuthority, error) {
 		identity, authority := self.currentIdentity(), self.authority()
@@ -104,8 +108,11 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 		if sidecarAdmissionSettled(authority, item) {
 			return nil, nil, ErrSidecarAdmissionSettled
 		}
-		if !self.admissionSigning(authority, item).Counts {
+		if !self.admissionWorth(authority, item).Counts {
 			return nil, nil, ErrSidecarApprovalNotEligible
+		}
+		if err := self.firstDeviceRefusal(authority, item); err != nil {
+			return nil, nil, err
 		}
 		return identity, authority, nil
 	}
@@ -113,17 +120,9 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 	if err != nil {
 		return Id{}, err
 	}
-	record, err := self.sidecarApi.GetIdentity(ctx, sidecarId, 0)
+	identityPublicKey, err := self.waitingDeviceKey(ctx, identity, sidecarId)
 	if err != nil {
 		return Id{}, err
-	}
-	if record.Status != "active" || record.IdentityAlg != configIdentityAlgDouble {
-		return Id{}, ErrSidecarAdmissionIdentity
-	}
-	binding, err := VerifySidecarIdentityBinding(record.Binding)
-	if err != nil || binding.NetworkId != identity.NetworkId || binding.SidecarId != sidecarId ||
-		!bytes.Equal(record.IdentityPublicKey, binding.IdentityPublicKey) {
-		return Id{}, ErrSidecarAdmissionIdentity
 	}
 	// the state may have moved while api answered
 	current, authority, err := ready()
@@ -133,7 +132,7 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 	if current.SidecarId != identity.SidecarId || current.NetworkId != identity.NetworkId {
 		return Id{}, ErrSidecarActNoAuthority
 	}
-	request := &SidecarAdmissionRequest{SidecarId: sidecarId, MemberId: memberId, IdentityPublicKey: binding.IdentityPublicKey}
+	request := &SidecarAdmissionRequest{SidecarId: sidecarId, MemberId: memberId, IdentityPublicKey: identityPublicKey}
 	if admissions, ok := authority.(SidecarAdmissionAuthority); ok {
 		for _, proposal := range admissions.AdmissionProposals() {
 			if proposal.SidecarId == sidecarId && proposal.MemberId == memberId && proposal.Capabilities == 0 &&
@@ -143,6 +142,24 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 		}
 	}
 	return self.OpenAdmission(request)
+}
+
+// The identity key of a device that enrolled in identity's network, which the device's own binding signed: api names the
+// binding, and nothing api says of the device counts without it.
+func (self *Sidecar) waitingDeviceKey(ctx context.Context, identity *SidecarIdentity, sidecarId Id) ([]byte, error) {
+	record, err := self.sidecarApi.GetIdentity(ctx, sidecarId, 0)
+	if err != nil {
+		return nil, err
+	}
+	if record.Status != "active" || record.IdentityAlg != configIdentityAlgDouble {
+		return nil, ErrSidecarAdmissionIdentity
+	}
+	binding, err := VerifySidecarIdentityBinding(record.Binding)
+	if err != nil || binding.NetworkId != identity.NetworkId || binding.SidecarId != sidecarId ||
+		!bytes.Equal(record.IdentityPublicKey, binding.IdentityPublicKey) {
+		return nil, ErrSidecarAdmissionIdentity
+	}
+	return binding.IdentityPublicKey, nil
 }
 
 // Opens an admission item for a member's new device, which PendingApprovals lists with its safety

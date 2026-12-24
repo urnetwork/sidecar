@@ -55,6 +55,9 @@ type GammaTreasurySettings struct {
 	// The largest whole-dollar floor compute_gamma.yml may set a provider: $1,000,000 a day, so a typo of many digits
 	// is refused rather than paging every hour.
 	FloorMaxUsd int64
+	// How much of a provider's day_max_usd the open calls of one network may hold where compute_gamma.yml does not say,
+	// in percent: 5 (owner decision 1266).
+	NetworkOpenPercent int64
 	// The longest reference, operator name or reason a recorded payment or a top-up's step holds, in bytes: 1024. A
 	// longer one is refused, never cut.
 	RecordTextMaxByteCount int
@@ -78,6 +81,7 @@ func DefaultGammaTreasurySettings() *GammaTreasurySettings {
 		ConfigMaxByteCount:       64 * 1024,
 		ConfigProviderMaxCount:   64,
 		FloorMaxUsd:              1_000_000,
+		NetworkOpenPercent:       5,
 		RecordTextMaxByteCount:   1024,
 		ClearWindow:              24 * time.Hour,
 		ChainWatchAttempts:       3,
@@ -98,6 +102,9 @@ func (self *GammaTreasurySettings) Validate() error {
 	}
 	if self.ManualTopUpTo <= self.ManualPageUnder {
 		return fmt.Errorf("compute treasury: a manual provider's top-up target, %s, must pass its page's %s", self.ManualTopUpTo, self.ManualPageUnder)
+	}
+	if self.NetworkOpenPercent < 1 || 100 < self.NetworkOpenPercent {
+		return fmt.Errorf("compute treasury: a network's share of a day, %d percent, is not from 1 to 100", self.NetworkOpenPercent)
 	}
 	if math.MaxInt64/int64(GammaUnitsPerGamma) < self.FloorMaxUsd {
 		return fmt.Errorf("compute treasury: a floor of $%d a day is past what nano-USD counts", self.FloorMaxUsd)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 )
 
 // The same enrollment as ur daemon holds it: no member replica, and its own follower and EVS component in its place.
@@ -497,5 +498,66 @@ func TestMemberTeamScopeRefusesAnotherReplicaForNone(t *testing.T) {
 	core.memberReplica = nil
 	if !scope.Current() {
 		t.Error("the scope ended with no replica registered")
+	}
+}
+
+// A clock that each wait moves on by its timeout, calling waited first.
+type testMemberReviewBusyClock struct {
+	RealClock
+	now    time.Time
+	waited func()
+}
+
+func (self *testMemberReviewBusyClock) Now() time.Time {
+	return self.now
+}
+
+func (self *testMemberReviewBusyClock) After(timeout time.Duration) <-chan time.Time {
+	self.waited()
+	self.now = self.now.Add(timeout)
+	fired := make(chan time.Time, 1)
+	fired <- self.now
+	return fired
+}
+
+// A lock held for an instant doesn't refuse a person's act: the scope is read again until it is free. One held for good
+// ends as busy, a refusal that lasts ends at once, and a caller that left is waited for no longer.
+func TestMemberReviewScopeWaitsOutAHeldLock(t *testing.T) {
+	core, _, net, _ := newTestMemberTeamScope(t)
+	identity := core.Identity()
+	call := &DaemonCall{Sidecar: core, NetworkId: identity.NetworkId}
+	params := &MemberReviewScope{
+		Network: identity.NetworkId.String(), SidecarId: identity.SidecarId, Generation: identity.Generation, MemberId: net.ownerMemberId,
+	}
+	waits := 0
+	clock := &testMemberReviewBusyClock{now: time.Unix(1700000000, 0), waited: func() {
+		waits += 1
+		if waits == 3 {
+			core.memberReplicaLock.Unlock()
+		}
+	}}
+	core.settings.Clock = clock
+
+	core.memberReplicaLock.Lock()
+	if scope, err := memberReviewScopeOf(t.Context(), call, params); err != nil || !scope.Current() || waits != 3 {
+		t.Fatalf("a lock let go after 3 looks answered %v after %d", err, waits)
+	}
+
+	stranger := *params
+	stranger.MemberId = testConfigId("unlisted team member")
+	if _, err := memberReviewScopeOf(t.Context(), call, &stranger); !errors.Is(err, ErrMemberTeamScopeRefused) || errors.Is(err, ErrMemberTeamScopeBusy) || waits != 3 {
+		t.Errorf("another member was answered %v after %d more looks", err, waits-3)
+	}
+
+	core.memberReplicaLock.Lock()
+	defer core.memberReplicaLock.Unlock()
+	start := clock.now
+	if _, err := memberReviewScopeOf(t.Context(), call, params); !errors.Is(err, ErrMemberTeamScopeBusy) || clock.now.Sub(start) != memberReviewScopeBusyWait {
+		t.Errorf("a lock held for good answered %v after %v", err, clock.now.Sub(start))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	clock.waited = cancel
+	if _, err := memberReviewScopeOf(ctx, call, params); !errors.Is(err, context.Canceled) {
+		t.Errorf("a caller that left was answered %v", err)
 	}
 }

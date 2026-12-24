@@ -7,7 +7,7 @@
 // An unsigned binary gets errSecMissingEntitlement on this keychain, which maps to Failed; the signed bundle's run is
 // the one that stores anything (§4.17).
 
-package main
+package cli
 
 import (
 	"runtime"

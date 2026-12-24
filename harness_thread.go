@@ -55,6 +55,8 @@ type HarnessThreads interface {
 	Change(ctx context.Context, id Id, source RecordSource, change func(thread *Thread) error) (*ThreadVersion, error)
 	Close(ctx context.Context, id Id, state ThreadState, close *ThreadClose, source RecordSource) (*ThreadVersion, error)
 	AddListener(listener func(*ThreadVersion)) func()
+	// This device, the writer of its versions; the zero id while there is no store yet.
+	Writer() Id
 	Settings() *ThreadSettings
 	Now() time.Time
 }
@@ -75,6 +77,8 @@ type harnessThreads struct {
 	reminders threadReminders
 	changed   chan struct{}
 	closed    bool
+	// ends the work that follows other devices' Drops
+	endDrops context.CancelFunc
 }
 
 // A workspace-relative name's host path, by the workspace's path rules; on a leg whose workspace has no host path, the
@@ -111,6 +115,11 @@ func newHarnessThreads(harness *Harness, store HarnessThreads) *harnessThreads {
 	self.reminders.changed = make(chan struct{}, 1)
 	self.reminders.wake = self.notifyReview
 	self.unlisten = store.AddListener(self.emit)
+	if source, ok := store.(interface{ dropsHeard() <-chan struct{} }); ok {
+		ctx, cancel := context.WithCancel(context.Background())
+		self.endDrops = cancel
+		go self.followDrops(ctx, source.dropsHeard())
+	}
 	return self
 }
 
@@ -128,6 +137,9 @@ func (self *harnessThreads) close() {
 	monitor, unlisten := self.monitor, self.unlisten
 	self.unlisten = nil
 	self.stateLock.Unlock()
+	if self.endDrops != nil {
+		self.endDrops()
+	}
 	if monitor != nil {
 		monitor.cancel()
 		<-monitor.done

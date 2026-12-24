@@ -1,7 +1,7 @@
 // ur record log: on and off ask on the terminal and reach the daemon only on a yes, as Confirm methods; a witness is
 // typed as name,url,vkey; checkpoint and status print what the daemon answers, both halves of the log key among it.
 
-package main
+package cli
 
 import (
 	"context"

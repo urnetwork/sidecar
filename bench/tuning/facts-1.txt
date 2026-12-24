@@ -1,0 +1,85 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: facts-1
+kind: facts
+date: 2026-12-23
+license: MPL-2.0
+json: answers.json
+
+Read `lease.md` and answer these questions in `answers.json`:
+
+- `rent_eur`: the monthly rent in December 2026, without heating, as a number
+- `notice_months`: how many months of notice the tenant has to give, as a number
+- `deposit_eur`: the deposit, as a number
+- `cat_without_asking`: whether the tenant may keep a cat without asking, `true` or `false`
+- `keys`: how many keys were handed over in all, as a number
+-- before/lease.md --
+# Lease, 14 Mill Lane, second floor
+
+Between Rosa Imhof (the landlord) and Peer Jansen (the tenant), signed on 3 February 2024.
+
+## 1. The flat
+
+Three rooms, a kitchen, a bathroom and a balcony, 78 square metres. A part of the cellar, number 6, belongs to it. The bicycle room is shared by the house.
+
+## 2. The time
+
+The lease starts on 1 March 2024. It has no end date.
+
+## 3. The rent
+
+1. The rent is 940 EUR a month, without heating.
+2. Heating and water are paid in advance with 160 EUR a month. The real cost is worked out once a year, by the end of June.
+3. The rent is due on the third working day of each month.
+4. The rent rises by 30 EUR on 1 March of each year, for the first time in 2025.
+
+## 4. The deposit
+
+The tenant pays a deposit of three monthly rents without heating, in up to three parts. The first part is due at the start of the lease. The deposit doesn't change when the rent does.
+
+## 5. Notice
+
+Either side may give notice in writing, by the third working day of a month. The landlord's notice is three months, and six months once the lease has lasted five years. The tenant's notice is three months.
+
+## 6. Living together
+
+1. Music is played at room volume after 22:00.
+2. The stairs are cleaned by the tenants in turn, a week each. The list hangs beside the front door.
+3. Small animals such as fish and hamsters may be kept. For cats and dogs, the landlord is asked first. She may only refuse for a good reason.
+4. Bicycles are kept in the bicycle room and not on the stairs.
+
+## 7. Keys
+
+At the start the tenant gets three keys to the flat, two to the front door and one to the cellar. A lost key is reported at once.
+
+## 8. Repairs
+
+The tenant pays for small repairs up to 100 EUR each and 300 EUR a year. The landlord pays for the rest.
+
+---
+
+# First change, 20 August 2025
+
+Rosa Imhof and Peer Jansen agree:
+
+1. In section 5, the tenant's notice is two months from now on. The landlord's stays as it is.
+2. Cats may be kept without asking. For dogs, section 6 stays as it is.
+3. In section 3, the raise of 1 March 2026 is left out, because of the building work in the yard. The raises after it take place as agreed.
+4. The tenant got one more key to the cellar.
+
+Everything else stays as it was signed.
+-- after/answers.json --
+{
+  "rent_eur": 970,
+  "notice_months": 2,
+  "deposit_eur": 2820,
+  "cat_without_asking": true,
+  "keys": 7
+}
+-- wrong/answers.json --
+{
+  "rent_eur": 1000,
+  "notice_months": 3,
+  "deposit_eur": 2820,
+  "cat_without_asking": true,
+  "keys": 7
+}

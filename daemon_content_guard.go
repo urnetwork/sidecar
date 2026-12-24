@@ -18,8 +18,8 @@
 //	         as a run, and what must taint it is refused, since no run is found to taint (toldProcessAncestors)
 //	lost     while a hosted network's keys are lost its runs do not read, and it judges a caller by the names of the
 //	         harness programs instead, so a person's git, exports and mail of the other networks go on (HarnessAncestorOrNamed)
-//	none     a daemon that hosts no network has no runs, and the first network is started, joined or recovered on one: there
-//	         the same names judge a caller (harnessNamedUnhosted)
+//	none     a daemon that hosts no network, or none with a store, has no runs, and the first network is started, joined or
+//	         recovered on one: there the same names judge a caller (harnessNamedUnhosted)
 //
 // The names are a stopgap in both places. They know Claude Code and Codex alone, a program that was renamed or that left
 // its harness has none, and a person's own node has one. The marks a harness gives what it starts take their place.
@@ -92,12 +92,6 @@ var _ daemonCallGuard = (*daemonContentGuard)(nil)
 // back to the keys. The name is the weaker sign (see the file header). So it is a check against misuse, and a login's
 // secret never asks it: there every caller is refused until the keys are back (owner decision 1102).
 func (self *Sidecar) HarnessAncestorOrNamed(ctx context.Context, pid int) bool {
-	if self.instance == nil {
-		// a Sidecar with no store keeps no runs: only a caller nobody can tell counts
-		ingest := self.ingestSettings()
-		_, err := toldProcessAncestors(ctx, ingest.processTable(), pid, ingest.AncestorDepthCount)
-		return err != nil
-	}
 	under, err := self.readHarnessAncestor(ctx, pid)
 	if !self.lostKeys(err) {
 		return under || err != nil
@@ -117,14 +111,6 @@ func (self *Daemon) harnessNamedUnhosted(ctx context.Context, pid int) bool {
 
 // How the daemon reads the programs above a caller.
 func (self *Daemon) ingestSettings() *SidecarIngestSettings {
-	if self.settings != nil && self.settings.Ingest != nil {
-		return self.settings.Ingest
-	}
-	return DefaultSidecarSettings().Ingest
-}
-
-// The same of a network's Sidecar.
-func (self *Sidecar) ingestSettings() *SidecarIngestSettings {
 	if self.settings != nil && self.settings.Ingest != nil {
 		return self.settings.Ingest
 	}
@@ -154,7 +140,8 @@ func init() {
 			sidecars: func() []daemonContentRuns {
 				runs := []daemonContentRuns{}
 				for _, network := range daemon.Sidecars() {
-					if network.Sidecar != nil {
+					// one without a store keeps no runs, so it can say of nobody that they are none: it counts as not hosted
+					if network.Sidecar != nil && network.Sidecar.instance != nil {
 						runs = append(runs, network.Sidecar)
 					}
 				}

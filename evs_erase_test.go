@@ -6,9 +6,9 @@
 //
 // SlotKeysOf's rule (QD-1109; EVS2-M10-12) on the evs stand-in, whose general repo names no slot, so a list is empty
 // and only whether it is a list shows: a path first created at version N past its ref's first push walks whole, as
-// does one created again whose first life began past 1; a walk cut at HistoryVersionCount, one ending where evs
-// answers nothing below a removal, and one ending where evs answers nothing for the version a listed one replaced are
-// refused. The lists' slots on the real engine are sidecartest/evs_erase_seam_test.go's.
+// does one created again whose first life began past 1; so does one of more versions than HistoryVersionCount, a page
+// after a page; one ending where evs answers nothing below a removal, and one ending where evs answers nothing for the
+// version a listed one replaced are refused. The lists' slots on the real engine are sidecartest/evs_erase_seam_test.go's.
 
 package sidecar
 
@@ -228,10 +228,9 @@ func TestEvsSlotKeysOfAPathBornPastVersionOneIsWhole(t *testing.T) {
 	}
 }
 
-// A walk cut at HistoryVersionCount read nothing below its last version, even where that is the path's creation, so
-// SlotKeysOf refuses it (QD-1109's "the walk not cut at HistoryVersionCount"); one version more and the walk reads
-// below the creation and is whole.
-func TestEvsSlotKeysOfRefusesAWalkCutAtItsBound(t *testing.T) {
+// One History cut at HistoryVersionCount read nothing below its last version, even where that is the path's creation, so
+// it isn't whole; SlotKeysOf goes on below it, so whoever writes a path often holds up no erasure of it.
+func TestEvsSlotKeysOfWalksOnPastItsBound(t *testing.T) {
 	world := newEvsTestWorld(t)
 	world.push(&evsTestChange{path: "a.txt", content: []byte("a")})
 	for _, content := range []string{"c one", "c two", "c three"} {
@@ -244,12 +243,11 @@ func TestEvsSlotKeysOfRefusesAWalkCutAtItsBound(t *testing.T) {
 	if err != nil || evsTestHistoryVersions(history) != "[4 3 2/created]" || history.Whole {
 		t.Fatalf("cut at 3: %s %v, whole %v", evsTestHistoryVersions(history), err, history != nil && history.Whole)
 	}
-	if keys, err := repo.SlotKeysOf(context.Background(), nil, []string{"c.txt"}); !errors.Is(err, ErrEvsSlotKeysIncomplete) || keys != nil {
-		t.Fatalf("slot keys of a walk cut at its bound: %v %v", keys, err)
-	}
-	reader.client.settings.HistoryVersionCount = 4
-	if keys, err := repo.SlotKeysOf(context.Background(), nil, []string{"c.txt"}); err != nil || len(keys) != 0 {
-		t.Fatalf("slot keys of the walk one version longer: %v %v", keys, err)
+	for _, versionCount := range []int{1, 2, 3, 4} {
+		reader.client.settings.HistoryVersionCount = versionCount
+		if keys, err := repo.SlotKeysOf(context.Background(), nil, []string{"c.txt"}); err != nil || keys == nil || len(keys) != 0 {
+			t.Fatalf("slot keys by pages of %d: %v %v", versionCount, keys, err)
+		}
 	}
 }
 

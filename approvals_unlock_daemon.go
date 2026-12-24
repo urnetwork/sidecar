@@ -24,7 +24,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"slices"
 	"time"
 )
 
@@ -166,7 +165,7 @@ func (self *approvalsUnlockDaemon) unlocked(ctx context.Context, call *DaemonCal
 	var selected []uint32
 	if params.Selected != nil {
 		// an empty list stays one, which is refused and never read as every event
-		selected = slices.Concat([]uint32{}, *params.Selected)
+		selected = append([]uint32{}, *params.Selected...)
 	}
 	prompt := &PersonUnlockPrompt{Purpose: PersonUnlockApprove, Act: asked.Act, Code: asked.Code}
 	switch {

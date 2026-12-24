@@ -31,7 +31,9 @@ func (self *ProgramSaverForTest) Open(open func()) {
 	self.saver.open = func(context.Context) { open() }
 }
 
-// The person closes the window from now on.
-func (self *ProgramSaverForTest) Refuse() {
+// The person closes the window from now on, until what is answered here is called.
+func (self *ProgramSaverForTest) Refuse() (accept func()) {
+	answer := self.saver.answer
 	self.saver.answer = func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, errors.New("the person closed the window") }
+	return func() { self.saver.answer = answer }
 }

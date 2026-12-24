@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js
+//go:build !sidecar_http
 
 // MAIL-M7-08's checks on FakeMailZone, the kit's signers and a fake clock: a message that passes everything, SPF's
 // identities and verdicts, the PTR forward-confirmed by the receiver itself, the SNI host's TLSA compared by SPKI,

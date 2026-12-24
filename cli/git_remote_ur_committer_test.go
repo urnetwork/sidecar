@@ -3,7 +3,7 @@
 // The committer git-remote-ur writes into a clone (§11.11's "set by" row): the first push from a plain git clone of a
 // ur:// url passes the mount's committer rule, and no other repository's config changes.
 
-package main
+package cli
 
 import (
 	"os"

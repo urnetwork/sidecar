@@ -3,34 +3,36 @@
 // A confirmed loss retains one network outside the live tree, for the person whose it is alone: the
 // receipt names them before anything moves, and only they enroll the new device. A process that stops
 // before the old record is dropped still reads the loss, and the same person's next confirmation goes
-// on from the receipt. Once sidecar.json drops that record, the retained tree waits for a new
-// enrollment. The enrollment's own commit authorizes removal.
+// on from the receipt. Once sidecar.json drops that record, the network waits for a new enrollment.
+//
+// The retained tree outlives that enrollment. A new device that nobody let in can do nothing in the
+// network, and on an account with one device nobody can let it in, so until the network's own log shows
+// the device in place admitted, the old one's files are the way back (identity_start_over_back.go). Only
+// that admission or the person's own act authorizes removal, and with the files go the receipts and what
+// was kept of a lost U for them. The admission takes no device that has a storage of its own
+// (goesWithAdmission). A device in place that loses its keys too is retained beside the first.
 
 package sidecar
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
 
-const (
-	startOverTreeName    = "retained-net"
-	startOverReceiptName = "start_over_replaces"
-)
+// Where an earlier build's replacement named the device it replaced, to authorize the removal at its enrollment.
+const startOverReceiptName = "start_over_replaces"
 
-// Retains ciphertext without opening or copying it. The move is retriable after a process stops or a
-// directory sync fails, and removal is retriable after some or all of it completed.
+// Retains ciphertext without opening or copying it. Each call is retriable after a process stops or a
+// directory sync fails, and after some or all of it completed.
 type sidecarStartOverBackend interface {
 	retainStartOverNetwork(livePath string, retainedPath string) error
+	// Puts the retained tree at livePath in place of whatever is there. With no retained tree the move was made
+	// already, and livePath stays as it is.
+	returnStartOverNetwork(retainedPath string, livePath string) error
 	removeStartOverNetwork(retainedPath string) error
-}
-
-// The retained path depends only on the network and old device ids. Store always addresses the live tree.
-func (self sidecarRetainedNetwork) path() string {
-	return startOverTreeName + "/" + self.NetworkId.String() + "/" + self.OldSidecarId.String()
 }
 
 // Clears only an interrupted candidate's live tree. The retired device is held separately.
@@ -43,20 +45,30 @@ func (self *SidecarInstance) resetStartOverCandidate(networkId Id) error {
 	if !self.startOverPending(networkId) {
 		return ErrSidecarEnrolled
 	}
-	self.stateLock.Lock()
-	opened := self.networkIdKeychains[networkId]
-	delete(self.networkIdKeychains, networkId)
-	self.stateLock.Unlock()
+	self.closeNetworkFilesWithLock(networkId)
+	return self.removeTreeWithLock(networkDirectoryPath(networkId) + "/")
+}
+
+// Forgets what this process has open of networkId's live tree, before another device's files take its place: nothing it
+// holds is written there any more.
+func (self *SidecarInstance) closeNetworkFilesWithLock(networkId Id) {
+	var opened *keychain
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		opened = self.networkIdKeychains[networkId]
+		delete(self.networkIdKeychains, networkId)
+		maps.DeleteFunc(self.documentFolds, func(fold storeDocumentFold, _ func() error) bool { return fold.networkId == networkId })
+	}()
 	if opened != nil {
 		opened.close()
 	}
 	self.forgetWrap(keychainWrapPath(networkId))
-	return self.removeTreeWithLock(networkDirectoryPath(networkId) + "/")
 }
 
 // Rechecks the one-network loss, whose sidecar it is and the caller's last checks before replacing the
-// record with the receipt. A lost instance unlock key cannot confirm that an individual network's
-// keychain is lost.
+// record with the receipt. Where the instance's own unlock key is lost, the act gives it up first
+// (keys_lost.go), and every other network stays as it is, lost until its own act or its key comes back.
 func (self *SidecarInstance) confirmNewNetworkDevice(networkId Id, signIn SidecarSignIn, check func() error) (Id, error) {
 	var oldSidecarId Id
 	err := self.withNetworkRecordChange(networkId, func() error {
@@ -73,7 +85,10 @@ func (self *SidecarInstance) confirmNewNetworkDeviceWithLock(networkId Id, signI
 	if err := check(); err != nil {
 		return Id{}, err
 	}
-	if err := self.stateError(); err != nil {
+	if err := self.stateError(); err != nil && !errors.Is(err, ErrSidecarKeystoreLost) {
+		return Id{}, err
+	}
+	if err := self.finishStartOverReturnWithLock(networkId); err != nil {
 		return Id{}, err
 	}
 	document := self.currentDocument()
@@ -83,18 +98,8 @@ func (self *SidecarInstance) confirmNewNetworkDeviceWithLock(networkId Id, signI
 	if index < 0 {
 		return Id{}, errNothingLost
 	}
-	self.stateLock.Lock()
-	opened := self.networkIdKeychains[networkId]
-	self.stateLock.Unlock()
-	if opened != nil {
-		return Id{}, errNothingLost
-	}
-	opened, _, err := self.readNetworkKeychainWithLock(networkId)
-	switch {
-	case err == nil:
-		opened.close()
-		return Id{}, errNothingLost
-	case !errors.Is(err, ErrSidecarKeystoreLost):
+	unlock, unlockLost, err := self.requireNetworkLostWithLock(networkId)
+	if err != nil {
 		return Id{}, err
 	}
 	backend, ok := self.backend.(sidecarStartOverBackend)
@@ -105,26 +110,33 @@ func (self *SidecarInstance) confirmNewNetworkDeviceWithLock(networkId Id, signI
 	if !ok || !owner.isPersonOf(signIn) {
 		return Id{}, ErrSidecarOtherMember
 	}
-	retained, ok := self.retainedStartOverNetwork(networkId)
-	if ok && retained.ReplacementCommitted {
-		return Id{}, ErrSidecarStartOverPending
-	}
-	if !ok {
-		retained = sidecarRetainedNetwork{
-			NetworkId:        networkId,
-			OldSidecarId:     document.NetworkRecords[index].SidecarId,
-			RetainedAtMillis: self.now().UnixMilli(),
-			MemberId:         signIn.MemberId,
+	if unlockLost {
+		// its own write before the receipt's: a stop between them leaves each network its loss, to confirm again
+		if err := self.giveUpUnlockKeyWithLock(unlock); err != nil {
+			return Id{}, err
 		}
+		document = self.currentDocument()
+	}
+	// an earlier start over's receipt stands beside this one: its device is not the one now lost
+	receiptIndex := document.retainedDeviceIndex(networkId, document.NetworkRecords[index].SidecarId)
+	if receiptIndex < 0 {
 		confirmed := document.clone()
 		// a record that named nobody names the person its own client just proved
 		confirmed.NetworkRecords[index].MemberId = signIn.MemberId
-		confirmed.RetainedNetworks = append(confirmed.RetainedNetworks, retained)
+		receiptIndex = len(confirmed.RetainedNetworks)
+		confirmed.RetainedNetworks = append(confirmed.RetainedNetworks, sidecarRetainedNetwork{
+			NetworkId:        networkId,
+			OldSidecarId:     confirmed.NetworkRecords[index].SidecarId,
+			RetainedAtMillis: self.now().UnixMilli(),
+			MemberId:         signIn.MemberId,
+			Record:           confirmed.NetworkRecords[index],
+		})
 		if err := self.writeStartOverDocumentWithLock(confirmed, check); err != nil {
 			return Id{}, err
 		}
 		document = confirmed
 	}
+	retained := document.RetainedNetworks[receiptIndex]
 	if err := check(); err != nil {
 		return Id{}, err
 	}
@@ -172,14 +184,19 @@ func (self *SidecarInstance) writeStartOverDocumentWithLock(document *sidecarSta
 		self.lockWithLock(false)
 		return self.settle(SidecarInstanceFailed, fmt.Errorf("%w: %w", ErrSidecarStartOverCommitPending, err))
 	}
-	self.setDocument(document)
+	self.setDurableDocument(document)
 	return nil
 }
 
-// Checks the replacement's local commit before deletion. A failed directory sync holds back launch.
-// A cleanup failure leaves the receipt for a later wake or open.
-func (self *SidecarInstance) finishRetainedStartOver(networkId Id) error {
-	if retained, ok := self.retainedStartOverNetwork(networkId); !ok || !retained.ReplacementCommitted {
+// Makes a replacement's local commit survive a power cut before its client starts, for a process that did not write it. A
+// failed directory sync holds back launch.
+func (self *SidecarInstance) settleStartOver(networkId Id) error {
+	durable := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.documentDurable
+	}
+	if retained, ok := self.retainedStartOverNetwork(networkId); !ok || !retained.ReplacementCommitted || durable() {
 		return nil
 	}
 	self.operationLock.Lock()
@@ -187,38 +204,67 @@ func (self *SidecarInstance) finishRetainedStartOver(networkId Id) error {
 	if err := self.stateError(); err != nil {
 		return err
 	}
-	retained, ok := self.retainedStartOverNetwork(networkId)
-	if !ok || !retained.ReplacementCommitted {
-		return nil
-	}
 	if err := self.backend.SyncDirectory(stateJsonPath); err != nil {
 		return err
 	}
-	if err := self.removeRetainedStartOverWithLock(retained); err != nil {
-		self.log.Warningf("[identity]retained network files could not be removed")
-	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.documentDurable = true
 	return nil
 }
 
-// The unsealed receipt locates the retained tree. A committed, matching live identity and its
-// sealed replacement receipt authorize removing it.
-func (self *SidecarInstance) removeRetainedStartOverWithLock(retained sidecarRetainedNetwork) error {
+// Whether networkId keeps anything that goes with the admission of the device in place.
+func (self *SidecarInstance) keepsForAdmission(networkId Id) bool {
 	document := self.currentDocument()
-	index := slices.IndexFunc(document.NetworkRecords, func(record SidecarNetworkRecord) bool {
-		return record.NetworkId == retained.NetworkId
+	if document == nil {
+		return false
+	}
+	record, recorded := document.networkRecord(networkId)
+	return recorded && slices.ContainsFunc(document.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
+		return retained.goesWithAdmission(record)
 	})
-	if index < 0 {
-		return ErrSidecarStoreFailed
+}
+
+// Removes what the start overs of networkId kept that goes with an admission, once the network's own log names admittedId,
+// the device in place, admitted: the trees, then the receipts, then what was kept of a lost U for them. A failure leaves
+// the receipts for a later wake or open.
+func (self *SidecarInstance) removeRetainedStartOvers(networkId Id, admittedId Id) error {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	if err := self.stateError(); err != nil {
+		return err
 	}
-	record := document.NetworkRecords[index]
-	if record.SidecarId == retained.OldSidecarId {
-		return ErrSidecarStoreFailed
+	if !self.keepsForAdmission(networkId) {
+		return nil
 	}
-	opened, err := self.keychainWithLock(retained.NetworkId)
+	opened, err := self.keychainWithLock(networkId)
 	if err != nil {
 		return err
 	}
-	secrets := opened.secrets(sidecarCoreSecretsNamespace)
+	record, recorded := self.currentDocument().networkRecord(networkId)
+	if !recorded || record.SidecarId != admittedId {
+		// another device is in place by now, and this admission says nothing of it
+		return nil
+	}
+	if err := requireRecordedIdentity(opened.secrets(sidecarCoreSecretsNamespace), record); err != nil {
+		return err
+	}
+	goes := func(retained sidecarRetainedNetwork) bool { return retained.goesWithAdmission(record) }
+	if err := self.removeRetainedTreesWithLock(goes); err != nil {
+		return err
+	}
+	if err := self.editDocumentWithLock(func(document *sidecarStateDocument) error {
+		document.RetainedNetworks = slices.DeleteFunc(document.RetainedNetworks, goes)
+		return nil
+	}); err != nil {
+		return err
+	}
+	self.forgetLostUnlocksWithLock()
+	return nil
+}
+
+// nil if the live keychain holds the identity and the token of the device that record names.
+func requireRecordedIdentity(secrets SidecarSecrets, record SidecarNetworkRecord) error {
 	identity, err := loadSidecarIdentity(secrets)
 	if err != nil {
 		return err
@@ -234,28 +280,96 @@ func (self *SidecarInstance) removeRetainedStartOverWithLock(retained sidecarRet
 		identity.identity.SidecarId != record.SidecarId || identity.identity.Generation != record.Generation {
 		return ErrSidecarStoreFailed
 	}
-	receipt, err := secrets.Get(startOverReceiptName)
-	if err != nil || !bytes.Equal(receipt, retained.OldSidecarId[:]) {
+	return nil
+}
+
+// Removes the kept tree of each device whose receipt goes. The receipts stand, so a removal cut short is made again.
+func (self *SidecarInstance) removeRetainedTreesWithLock(goes func(retained sidecarRetainedNetwork) bool) error {
+	for _, retained := range self.currentDocument().RetainedNetworks {
+		if !goes(retained) {
+			continue
+		}
+		backend, ok := self.backend.(sidecarStartOverBackend)
+		if !ok {
+			return ErrSidecarStartOverStore
+		}
+		if err := backend.removeStartOverNetwork(retained.path()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// finishStartOverReturnWithLock for every network.
+func (self *SidecarInstance) finishStartOverReturnsWithLock() error {
+	var failed error
+	if document := self.currentDocument(); document != nil {
+		for _, retained := range document.RetainedNetworks {
+			if err := self.finishStartOverReturnWithLock(retained.NetworkId); err != nil && failed == nil {
+				failed = err
+			}
+		}
+	}
+	return failed
+}
+
+// Finishes a start over its person took back, whose record stands again (identity_start_over_back.go). A device that its
+// person sets aside for it leaves the live place first, and its receipt says so before anything else moves. Then the old
+// tree takes that place, over what a new device that is gone left there, its keychain.wrap goes under the U in use, and the
+// receipt goes last. Each step may run again and none needs a key, so where a process stops in between, the next one
+// finishes. Until then nothing reads the network.
+func (self *SidecarInstance) finishStartOverReturnWithLock(networkId Id) error {
+	document := self.currentDocument()
+	if document == nil {
+		return nil
+	}
+	i := slices.IndexFunc(document.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
+		return retained.NetworkId == networkId && retained.Returning
+	})
+	if i < 0 {
+		return nil
+	}
+	retained := document.RetainedNetworks[i]
+	backend, ok := self.backend.(sidecarStartOverBackend)
+	if !ok || self.onlyReads {
+		// the instance that owns the files finishes it as it starts
 		return ErrSidecarStoreFailed
 	}
-	backend, ok := self.backend.(sidecarStartOverBackend)
-	if !ok {
-		return ErrSidecarStartOverStore
+	self.closeNetworkFilesWithLock(networkId)
+	for _, leaving := range document.RetainedNetworks {
+		if leaving.NetworkId != networkId || !leaving.Leaving {
+			continue
+		}
+		if err := backend.retainStartOverNetwork(networkDirectoryPath(networkId), leaving.path()); err != nil {
+			return err
+		}
+		if err := self.editDocumentWithLock(func(document *sidecarStateDocument) error {
+			document.RetainedNetworks[document.retainedDeviceIndex(networkId, leaving.OldSidecarId)].Leaving = false
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
-	if err := backend.removeStartOverNetwork(retained.path()); err != nil {
+	if err := backend.returnStartOverNetwork(retained.path(), networkDirectoryPath(networkId)); err != nil {
+		return err
+	}
+	if err := self.writeWrapWithLock(keychainWrapPath(networkId), retained.Wrap); err != nil {
 		return err
 	}
 	if err := self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		i := document.retainedNetworkIndex(retained.NetworkId)
+		i := document.retainedDeviceIndex(networkId, retained.OldSidecarId)
 		document.RetainedNetworks = slices.Delete(document.RetainedNetworks, i, i+1)
 		return nil
 	}); err != nil {
 		return err
 	}
-	return secrets.Delete(startOverReceiptName)
+	if self.state.Value() == SidecarInstanceOpen {
+		self.forgetLostUnlocksWithLock()
+	}
+	return nil
 }
 
-// Retries removal of a sealed receipt left after both the retained files and public receipt were removed.
+// Removes the sealed receipt an earlier build's replacement holds, once the public receipts are gone.
 func (self *SidecarInstance) finishStartOverReceipt(networkId Id, secrets SidecarSecrets) {
 	if _, present := self.retainedStartOverNetwork(networkId); present {
 		return
@@ -294,6 +408,31 @@ func (self *memoryStoreBackend) retainStartOverNetwork(livePath string, retained
 			self.pathContents[retainedPrefix+relative] = content
 			delete(self.pathContents, path)
 		}
+	}
+	return nil
+}
+
+// Puts the retained tree in the live one's place in one locked update of the memory backend.
+func (self *memoryStoreBackend) returnStartOverNetwork(retainedPath string, livePath string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	livePrefix, retainedPrefix := livePath+"/", retainedPath+"/"
+	returned := map[string][]byte{}
+	for path, content := range self.pathContents {
+		if relative, ok := strings.CutPrefix(path, retainedPrefix); ok {
+			returned[livePrefix+relative] = content
+		}
+	}
+	if len(returned) == 0 {
+		return nil
+	}
+	for path := range self.pathContents {
+		if strings.HasPrefix(path, livePrefix) || strings.HasPrefix(path, retainedPrefix) {
+			delete(self.pathContents, path)
+		}
+	}
+	for path, content := range returned {
+		self.pathContents[path] = content
 	}
 	return nil
 }

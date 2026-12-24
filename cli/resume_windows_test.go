@@ -3,7 +3,7 @@
 // powrprof's resume (resume_windows.go): the callback calls the watch its context names at both resume events, and
 // nothing at a suspend, at another event, or for a context no watch holds.
 
-package main
+package cli
 
 import (
 	"sync/atomic"

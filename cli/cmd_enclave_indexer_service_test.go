@@ -1,7 +1,7 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
 // Exercise the measured command's role selection without booting a guest.
-package main
+package cli
 
 import (
 	"context"

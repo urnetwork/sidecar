@@ -316,11 +316,12 @@ type SidecarRecordSettings struct {
 	DepositInterval time.Duration
 	// The most one deposit batch carries, unless one entry alone passes it: 1 MiB (section 5.4).
 	DepositByteCount int
-	// What a device keeps of the entries its ingest refused, a log (section 5.4's refused row): 1,024 entries of 64 MiB
-	// together, for 30 days. 0 entries keeps none.
+	// How many of the entries its ingest refused a device keeps, a log (section 5.4's refused row): 1,024. 0 keeps none.
 	RefusedEntryCount int
-	RefusedByteCount  int64
-	RefusedAge        time.Duration
+	// The most those entries hold together, a log: 64 MiB. An entry past a quarter of it is not kept.
+	RefusedByteCount int64
+	// How long one of them is kept: 30 days.
+	RefusedAge time.Duration
 	// A reader holds an opened body in RecordReadEntry.Body up to this; past it the body stays in
 	// RecordReadEntry.BodyBlob, streamed through its open, its commitment and an agent signature's hash and never held
 	// whole: 1 MiB (owner decision 815's follow-up 17; D-RECORD-17; §11.15's working set).

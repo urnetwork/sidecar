@@ -1,0 +1,80 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: callers-1
+kind: callers
+date: 2026-12-23
+license: MPL-2.0
+lines: callers.txt
+
+We want to switch off the endpoint `/v1/inventory` and everything below it. Which services still call it? Write their names to `callers.txt`, one per line. A service is a folder in `services/`.
+-- before/docs/moves.md --
+# Moves
+
+- May: search went from `/v1/inventory` to `/v2/inventory/batch`.
+- June: kiosk went to `/v2/inventory`.
+-- before/lib/http.ts --
+export const http = {
+  get: (path: string) => fetch(path),
+  post: (path: string, body: unknown) => fetch(path, { method: "POST", body: JSON.stringify(body) }),
+  put: (path: string, body: unknown) => fetch(path, { method: "PUT", body: JSON.stringify(body) }),
+};
+-- before/lib/paths.ts --
+export const paths = {
+  pages: "/v1/pages",
+  inventory: "/v1/inventory",
+  inventoryNext: "/v2/inventory",
+};
+-- before/services/billing/client.ts --
+import { http } from "../../lib/http";
+
+export const invoice = (id: string) => http.get(`/v1/invoices/${id}`);
+-- before/services/kiosk/client.ts --
+import { http } from "../../lib/http";
+import { paths } from "../../lib/paths";
+
+export const pages = () => http.get(paths.pages);
+export const stock = (sku: string) => http.get(`${paths.inventoryNext}/${sku}`);
+-- before/services/orders/client.ts --
+import { http } from "../../lib/http";
+
+export async function stock(sku: string) {
+  return http.get(`/v1/inventory/${sku}`);
+}
+-- before/services/partners/client.ts --
+import { http } from "../../lib/http";
+import { paths } from "../../lib/paths";
+
+export const feed = () => http.get(paths.inventory + "/feed");
+-- before/services/reports/client.ts --
+import { http } from "../../lib/http";
+
+export const history = (sku: string) => http.get(`/v1/inventory-history/${sku}`);
+-- before/services/search/client.ts --
+import { http } from "../../lib/http";
+
+// moved off /v1/inventory in May, see the note in docs/moves.md
+export async function stock(skus: string[]) {
+  return http.post("/v2/inventory/batch", { skus });
+}
+-- before/services/warehouse/client.ts --
+import { http } from "../../lib/http";
+
+export async function count(sku: string, n: number) {
+  // the old form, until the scanners are updated
+  return http.put("/v1/inventory/" + sku, { count: n });
+}
+-- before/services/web/client.ts --
+import { http } from "../../lib/http";
+
+const BASE = "/v1";
+
+export const pages = () => http.get(BASE + "/pages");
+export const stock = (sku: string) => http.get(BASE + "/inventory/" + sku);
+-- after/callers.txt --
+orders
+partners
+warehouse
+web
+-- wrong/callers.txt --
+orders
+search
+warehouse

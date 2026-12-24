@@ -132,7 +132,9 @@ ROUTES = [
 # §20
 ("`GET /network/usage`", "Network, read roles", "Usage and limits", "§20.14"),
 ("`GET /sidecar/limits`", "Client", "Limits for local pre-checks", "§20.14"),
+("`GET /network/team-billing`", "Network, Owner or Billing admin", "A Team's plan, its seats and what is for sale", "§20.14"),
 ("`POST /network/team-checkout`", "Network, Owner or Billing admin", "Team checkout", "§20.14"),
+("`POST /network/team-seats-quote`, `POST /network/team-seats`", "Network, Owner or Billing admin", "What a change of the seats costs, and the change", "§20.14"),
 # §21
 ("`POST /abuse/report`", "Public, rate-limited", "File an abuse report", "§21.16"),
 ("`GET /abuse/cases`", "Network, read roles", "The network's cases", "§21.16"),

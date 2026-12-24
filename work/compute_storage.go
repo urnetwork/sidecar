@@ -37,7 +37,7 @@ func ComputeStorageTask(ctx context.Context, settings *model.ComputeLedgerSettin
 	tap := &computeStorageSampleTap{sampler: deps.StorageSampler}
 	result, err := controller.ComputeStorageCharge(env, ctx, settings, tap)
 	if result != nil {
-		computeJobLog().Infof("[compute_storage] hour %s: %d networks sampled, %d charged, %d nano-USD", result.HourStart.UTC().Format("2006-01-02T15"), result.SampledCount, result.WrittenCount, result.AmountNanoUsd)
+		computeJobLog().Infof("[compute_storage] hour %s: %d networks sampled, %d charged, %d carried, %d nano-USD", result.HourStart.UTC().Format("2006-01-02T15"), result.SampledCount, result.WrittenCount, result.CarriedCount, result.AmountNanoUsd)
 	}
 	warned, warnErr := controller.ComputeStorageSuspendWarnRun(env, ctx, settings, tap.samples)
 	if warned != nil && 0 < warned.SuspendedCount {

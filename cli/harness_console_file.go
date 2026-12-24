@@ -1,6 +1,6 @@
 // The terminal guard stops and joins its keyboard worker, restores the
 // display and returns to this wrapper before any editor acquires a tty.
-package main
+package cli
 
 import (
 	"context"

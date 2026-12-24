@@ -244,16 +244,19 @@ func TestProgramScheduleSheetNarrowThenWiden(t *testing.T) {
 	before := draft.Tools
 	draft.Tools = []string{"fetch"}
 	smaller, err := sheet.Review(t.Context(), w.program.Id, draft)
-	if err != nil || !smaller.Narrows || len(smaller.Approval.Widens) != 0 {
+	if err != nil || !smaller.Narrows || smaller.Unchanged || len(smaller.Approval.Widens) != 0 {
 		t.Fatalf("narrower review = %+v, %v", smaller, err)
 	}
 	second, err := sheet.Schedule(t.Context(), smaller.ReviewId)
 	if err != nil || *second.ScheduleId != *first.ScheduleId || *second.ScheduleEntryId == *first.ScheduleEntryId || len(w.gate.presented) != 1 {
 		t.Fatalf("narrowing = %+v, %v", second, err)
 	}
+	if same, err := sheet.Review(t.Context(), w.program.Id, draft); err != nil || !same.Narrows || !same.Unchanged {
+		t.Fatalf("the same terms again = %+v, %v", same, err)
+	}
 	draft.Tools = before
 	wider, err := sheet.Review(t.Context(), w.program.Id, draft)
-	if err != nil || wider.Narrows || len(wider.Approval.Widens) == 0 {
+	if err != nil || wider.Narrows || wider.Unchanged || len(wider.Approval.Widens) == 0 {
 		t.Fatalf("widening = %+v, %v", wider, err)
 	}
 }

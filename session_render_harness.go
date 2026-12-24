@@ -411,7 +411,8 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool, meterS
 	case HarnessPiRoleAssistant:
 		rendered := &InferMessage{Role: InferRoleAssistant}
 		var carry planReasoning
-		if !item.Untrusted && !untrustedWriter && message.object.decode(harnessPlanReasoningMember, &carry) && planLoginIdKnown(carry.Provider) && message.object.str("provider") == carry.Provider {
+		if !item.Untrusted && !untrustedWriter && message.object.decode(harnessPlanReasoningMember, &carry) &&
+			(planLoginIdKnown(carry.Provider) || ProviderKeySlug(carry.Provider)) && message.object.str("provider") == carry.Provider {
 			rendered.planReasoning = &carry
 		}
 		texts, thinking := []string{}, []string{}

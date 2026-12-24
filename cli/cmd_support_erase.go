@@ -10,7 +10,7 @@
 //
 // No form of ur's calls them yet: `ur support delete` does not offer the erasure on /dev/tty.
 
-package main
+package cli
 
 import (
 	"context"

@@ -19,12 +19,13 @@
 //	           chose it (DesignateIndexer); an agents' enclave is designated nothing
 //
 // The verified pass, whether the admission was filed and the sealed settings live in the wizard's memory alone, by
-// stack: a create that waited for its admission goes on from them on this device, and a retry sends the same sealed
-// bytes, the only ones the incarnation takes. A create interrupted after its evidence, on a wizard built again, does not
-// resume from the record: the verifier spends each nonce once, so that evidence cannot pass again, and the owner chose a
-// retry from the start (QD-1669). Create then refuses CLOUD_EVIDENCE before anything is admitted, and the person deletes
-// the stack and creates again. The automatic restart (the VM deleted alone, a new nonce, the next incarnation on the same
-// data disk) is not built.
+// stack, until the settings are sent and the step is written: a create that waited for its admission goes on from them
+// on this device, and a retry sends the same sealed bytes, the only ones the incarnation takes. A create interrupted
+// after its evidence, on a wizard built again, does not resume from the record: the verifier spends each nonce once, so
+// that evidence cannot pass again, and the owner chose a retry from the start (QD-1669). Create then refuses
+// CLOUD_EVIDENCE before anything is admitted, and the person deletes the stack and creates again. While such a pass is
+// held Sidecar.EndingLosesEnclave says so, and CloudStackStatus.Unfinished names the stack once it is lost. The
+// automatic restart (the VM deleted alone, a new nonce, the next incarnation on the same data disk) is not built.
 //
 // Creating an enclave requires both a verifier and a signed decision before the first invite.
 
@@ -57,18 +58,42 @@ func (self *CloudWizard) enclaveRun(stackId Id) *cloudEnclaveRun {
 	return self.enclaveRuns[stackId]
 }
 
-// Keeps run as stackId's.
+// Keeps run as stackId's, which this process alone can finish from here (Sidecar.EndingLosesEnclave).
 func (self *CloudWizard) keepEnclaveRun(stackId Id, run *cloudEnclaveRun) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.enclaveRuns[stackId] = run
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.enclaveRuns[stackId] = run
+	}()
+	if self.args.Sidecar != nil {
+		self.args.Sidecar.unfinishedEnclaves.add(stackId, self.args.Now())
+	}
 }
 
-// Forgets stackId's run.
+// Forgets stackId's run: the enclave is admitted and has its settings, or its stack is gone.
 func (self *CloudWizard) dropEnclaveRun(stackId Id) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	delete(self.enclaveRuns, stackId)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.enclaveRuns, stackId)
+	}()
+	if self.args.Sidecar != nil {
+		self.args.Sidecar.unfinishedEnclaves.remove(stackId)
+	}
+}
+
+// Whether record is an enclave this device made that can no longer be finished: past its evidence, with no pass of it in
+// this process (QD-1669). It is left to be deleted.
+func (self *CloudWizard) enclaveUnfinished(record *CloudStackRecord) bool {
+	if !cloudEnclaveKind(record.Kind) || record.Step != CloudStepEvidence {
+		return false
+	}
+	selfId, err := self.network.cloudWizardSidecarId()
+	if err != nil || record.CreatorSidecarId != selfId {
+		return false
+	}
+	_, err = self.verifiedEnclaveRun(record)
+	return err != nil
 }
 
 // Whether record's create runs the enclave steps: an enclave kind whose B was made, on a wizard with a provider.
