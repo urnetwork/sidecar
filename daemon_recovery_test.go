@@ -2,7 +2,8 @@
 
 // A member's recovery code over ur daemon (daemon_recovery.go): the person's own app binds a code by its public half and
 // gets back in with its words, also while another network's keys are lost; an agent of any hosted network, a hook and an
-// unconfirmed call do neither; a call for another member is refused before anything is signed; and no word of a code
+// unconfirmed call do neither; the person unlocks the computer for a new code where the log asks for no presence key, and
+// without it none is bound; a call for another member is refused before anything is signed; and no word of a code
 // reaches a reply, an error or the log. The daemon's dispatch refuses the agents (agents-guard), so these go through a
 // real socket.
 
@@ -15,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -22,10 +24,52 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A daemon that serves the recovery methods of core's network.
+// The computer's unlock as a recovery test answers it: yes, until answer says otherwise.
+type testRecoveryUnlock struct {
+	stateLock sync.Mutex
+	prompts   []PersonUnlockPrompt
+	answer    func(ctx context.Context) error
+}
+
+func (self *testRecoveryUnlock) Unlock(ctx context.Context, prompt *PersonUnlockPrompt) error {
+	self.stateLock.Lock()
+	self.prompts = append(self.prompts, *prompt)
+	answer := self.answer
+	self.stateLock.Unlock()
+	if answer == nil {
+		return nil
+	}
+	return answer(ctx)
+}
+
+func (self *testRecoveryUnlock) setAnswer(answer func(ctx context.Context) error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.answer = answer
+}
+
+// The prompts shown so far.
+func (self *testRecoveryUnlock) shown() []PersonUnlockPrompt {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.prompts)
+}
+
+// The unlock of a daemon that startTestRecoveryDaemon started.
+func testRecoveryUnlockOf(t *testing.T, started *testDaemon) *testRecoveryUnlock {
+	t.Helper()
+	unlock, ok := started.daemon.PersonUnlock().(*testRecoveryUnlock)
+	if !ok {
+		t.Fatal("the daemon has another unlock")
+	}
+	return unlock
+}
+
+// A daemon that serves the recovery methods of core's network, on a computer whose person unlocks.
 func startTestRecoveryDaemon(t *testing.T, core *Sidecar, edit func(settings *DaemonSettings)) *testDaemon {
 	t.Helper()
 	started := startTestDaemon(t, edit)
+	started.daemon.SetPersonUnlock(&testRecoveryUnlock{})
 	for _, method := range started.daemon.RecoveryMethods() {
 		if err := started.daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
@@ -100,8 +144,9 @@ func TestDaemonRecoveryCodeIsThePersonsAlone(t *testing.T) {
 	if _, err := bindTestRecoveryCode(t, client, keys, false); err == nil {
 		t.Error("an unconfirmed call bound a code")
 	}
-	if posts := world.posted(t); len(posts) != 0 {
-		t.Fatalf("%d statements before a person confirmed", len(posts))
+	unlock := testRecoveryUnlockOf(t, started)
+	if posts := world.posted(t); len(posts) != 0 || len(unlock.shown()) != 0 {
+		t.Fatalf("%d statements and %d prompts before a person confirmed", len(posts), len(unlock.shown()))
 	}
 	reply, err := bindTestRecoveryCode(t, client, keys, true)
 	if err != nil {
@@ -131,8 +176,114 @@ func TestDaemonRecoveryCodeIsThePersonsAlone(t *testing.T) {
 	requireTestAgentRefused(t, err)
 	err = client.Call(t.Context(), DaemonMethodRecoveryRecover, &DaemonRecoverParams{Words: []byte(recoverTestWords(t, 0x24))}, true, nil)
 	requireTestAgentRefused(t, err)
-	if posts := world.posted(t); len(posts) != 1 {
-		t.Errorf("%d statements after an agent's calls", len(posts))
+	if posts := world.posted(t); len(posts) != 1 || len(unlock.shown()) != 1 {
+		t.Errorf("%d statements and %d prompts after an agent's calls", len(posts), len(unlock.shown()))
+	}
+}
+
+// A confirmation is any program's to send, so the person unlocks the computer for a new code, in ur's one call and in an
+// app's two, and the prompt names the network. While the prompt stands nothing is signed. A person who turns it down, a
+// computer with nothing to ask with and a caller that left bind none (owner decision 1151).
+func TestDaemonRecoveryCodeTakesTheComputersUnlock(t *testing.T) {
+	world, _, _ := newRecoveryBindWorld(t)
+	started := startTestRecoveryDaemon(t, world.sidecar, nil)
+	unlock := testRecoveryUnlockOf(t, started)
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	networkId, genesisSha256, err := world.sidecar.RecoveryAnchor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	paramsOf := func(first byte) (*DaemonRecoveryBindParams, *RecoveryKeys) {
+		keys := testRecoveryKeys(t, first)
+		genesisSig, err := keys.SignGenesis(networkId, genesisSha256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &DaemonRecoveryBindParams{SigningPublicKey: keys.SigningPublicKey(), XwingPublicKey: keys.XwingPublicKey(), GenesisSig: genesisSig}, keys
+	}
+	postCount := func() int { return len(world.posted(t)) }
+	params, _ := paramsOf(0x71)
+	bothRefused := func(name string, code string) {
+		t.Helper()
+		reply := &DaemonRecoveryBindReply{}
+		if err := client.Call(t.Context(), DaemonMethodRecoveryBind, params, true, reply); err != nil || reply.RefusalCode != code || len(reply.KeySha256) != 0 {
+			t.Errorf("%s: ur's call answered %+v, %v", name, reply, err)
+		}
+		begun := &DaemonPresenceBeginReply{}
+		if err := client.Call(t.Context(), DaemonMethodRecoveryBindBegin, params, true, begun); err != nil || begun.Refusal == nil ||
+			begun.Refusal.Code != code || begun.ActId != nil {
+			t.Errorf("%s: an app's first call answered %+v, %v", name, begun, err)
+		}
+		if posts := postCount(); posts != 0 {
+			t.Fatalf("%s: %d statements", name, posts)
+		}
+	}
+	unlock.setAnswer(func(ctx context.Context) error { return &PersonUnlockRefusal{Reason: PersonUnlockDeclined} })
+	bothRefused("turned down", "unlock_declined")
+	for _, prompt := range unlock.shown() {
+		if prompt.Purpose != PersonUnlockRecoveryCode || prompt.Network != networkId.String() {
+			t.Errorf("the prompt: %+v", prompt)
+		}
+	}
+	if shown := len(unlock.shown()); shown != 2 {
+		t.Errorf("%d prompts for two calls", shown)
+	}
+	started.daemon.SetPersonUnlock(nil)
+	bothRefused("nothing to ask with", "unlock_unsupported")
+	started.daemon.SetPersonUnlock(unlock)
+
+	// an app that goes while the prompt stands takes it along
+	asked, gone := make(chan struct{}), make(chan struct{})
+	unlock.setAnswer(func(ctx context.Context) error {
+		close(asked)
+		<-ctx.Done()
+		close(gone)
+		return ctx.Err()
+	})
+	left := dialTestDaemon(t, started, DaemonModeControl)
+	answered := make(chan error, 1)
+	go func() { answered <- left.Call(t.Context(), DaemonMethodRecoveryBindBegin, params, true, nil) }()
+	<-asked
+	left.Close()
+	<-gone
+	if err := <-answered; err == nil {
+		t.Error("a caller that left was answered")
+	}
+	if posts := postCount(); posts != 0 {
+		t.Fatalf("%d statements for a caller that left", posts)
+	}
+
+	// the person unlocks: ur's one call binds, and an app's first call still signs nothing
+	unlock.setAnswer(func(ctx context.Context) error {
+		if posts := postCount(); posts != 0 {
+			t.Errorf("%d statements while the prompt stood", posts)
+		}
+		return nil
+	})
+	bound, keys := paramsOf(0x72)
+	reply := &DaemonRecoveryBindReply{}
+	if err := client.Call(t.Context(), DaemonMethodRecoveryBind, bound, true, reply); err != nil || !slices.Equal(reply.KeySha256, keys.KeySha256()) {
+		t.Fatalf("ur's call after the unlock: %+v, %v", reply, err)
+	}
+	if posts := postCount(); posts != 1 {
+		t.Fatalf("%d statements for ur's one code", posts)
+	}
+	unlock.setAnswer(nil)
+	before := len(unlock.shown())
+	second, _ := paramsOf(0x73)
+	begun := &DaemonPresenceBeginReply{}
+	if err := client.Call(t.Context(), DaemonMethodRecoveryBindBegin, second, true, begun); err != nil || begun.ActId == nil || len(begun.Countersigned) != 0 {
+		t.Fatalf("an app's first call after the unlock: %+v, %v", begun, err)
+	}
+	if posts := postCount(); posts != 1 || len(unlock.shown()) != before+1 {
+		t.Fatalf("%d statements and %d prompts after an app's first call", posts, len(unlock.shown())-before)
+	}
+	// the second call asks nobody again
+	if err := client.Call(t.Context(), DaemonMethodRecoveryBindFinish, &DaemonPresenceFinishParams{ActId: *begun.ActId}, true, &DaemonRecoveryBindReply{}); err != nil {
+		t.Fatalf("an app's second call: %v", err)
+	}
+	if posts := postCount(); posts != 2 || len(unlock.shown()) != before+1 {
+		t.Errorf("%d statements and %d prompts for an app's one code", posts, len(unlock.shown())-before)
 	}
 }
 
@@ -409,6 +560,10 @@ func TestDaemonRecoveryCodeUnderTheAppsPresenceKey(t *testing.T) {
 		t.Errorf("the binding: %+v", reply)
 	}
 	posts := world.posted(t)
+	// the key was the person's yes: nobody was asked to unlock beside it
+	if shown := testRecoveryUnlockOf(t, started).shown(); len(shown) != 0 {
+		t.Errorf("%d prompts beside the presence key", len(shown))
+	}
 	if len(posts) != 1 || !presenceActTestChallengeIs(posts[0].GetWebauthn(), held.Countersigned) {
 		t.Fatalf("%d statements, or one under other bytes than the app was shown", len(posts))
 	}

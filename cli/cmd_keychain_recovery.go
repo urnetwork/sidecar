@@ -2,7 +2,8 @@
 // recovery code for this device's member, has the daemon sign its RecoveryBind or RecoveryRebind once the person
 // confirms on /dev/tty, and shows the code's 12 words on the terminal, once. ur draws the code and derives its keys
 // itself: the daemon is asked for what the genesis_sig signs (keychain.recovery_anchor) and handed only the two
-// public keys and that signature (keychain.recovery_bind, a Confirm method), so no word, code or private key
+// public keys and that signature (keychain.recovery_bind, a Confirm method, for which the person also unlocks this
+// computer where the log asks for no presence key), so no word, code or private key
 // crosses the control socket, reaches the daemon, stdout or a file. The words are written to the terminal only after
 // the daemon signed the binding, since a code whose binding was refused binds nothing.
 //
@@ -17,6 +18,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -102,8 +104,8 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 	if err != nil {
 		return err
 	}
-	reply := &sidecar.DaemonRecoveryBindReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryBind, params, true, reply); err != nil {
+	reply, err := bindUrRecoveryCode(ctx, cli, params)
+	if err != nil {
 		// nothing was signed: the code binds nothing and is not shown
 		return err
 	}
@@ -189,8 +191,8 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.D
 	if err != nil {
 		return err
 	}
-	reply := &sidecar.DaemonRecoveryBindReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryBind, params, true, reply); err != nil {
+	reply, err := bindUrRecoveryCode(ctx, cli, params)
+	if err != nil {
 		return err
 	}
 	switch {
@@ -224,5 +226,40 @@ func offerIslandRecoveryBind(ctx context.Context, cli *urCli) error {
 		cli.printf("no recovery code bound here: ur keychain recovery-bind binds an existing one, ur keychain recovery-rotate makes a new one\n")
 		return nil
 	}
-	return bindExistingRecoveryCode(ctx, cli, anchor)
+	err = bindExistingRecoveryCode(ctx, cli, anchor)
+	if refused := (*urRecoveryUnlockError)(nil); errors.As(err, &refused) {
+		// the login stands without a code
+		cli.printf("%s\n", refused)
+		return nil
+	}
+	return err
+}
+
+// A binding that nobody unlocked this computer for: nothing was signed, and no code counts that did not before.
+type urRecoveryUnlockError struct {
+	reason sidecar.PersonUnlockReason
+}
+
+func (self *urRecoveryUnlockError) Error() string {
+	text := "no recovery code was bound: " + urKeyUnlockRefusalWords(self.reason)
+	if self.reason.Unavailable() {
+		text += ". You can make one in the URnetwork app on another device of yours"
+	}
+	return text
+}
+
+// Has the daemon sign the binding of a code by its public half, once the person unlocked this computer for it
+// (*urRecoveryUnlockError where they did not), or answered their presence key's prompt where the log asks for one.
+func bindUrRecoveryCode(ctx context.Context, cli *urCli, params *sidecar.DaemonRecoveryBindParams) (*sidecar.DaemonRecoveryBindReply, error) {
+	reply := &sidecar.DaemonRecoveryBindReply{}
+	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodRecoveryBind, params, reply); err != nil {
+		return nil, err
+	}
+	if reason, ok := strings.CutPrefix(reply.RefusalCode, sidecar.DaemonRecoveryUnlockPrefix); ok {
+		return nil, &urExitError{code: urExitFailed, err: &urRecoveryUnlockError{reason: sidecar.PersonUnlockReason(reason)}}
+	}
+	if reply.RefusalCode != "" {
+		return nil, fmt.Errorf("no recovery code was bound: %s", reply.RefusalCode)
+	}
+	return reply, nil
 }

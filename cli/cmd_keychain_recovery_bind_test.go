@@ -126,6 +126,27 @@ func TestLoginOffersIslandRecoveryBind(t *testing.T) {
 	checkTestNoWordPrinted(t, words, stdout.String())
 }
 
+// A login whose code nobody unlocked the computer for stands all the same, and says that no code was bound.
+func TestLoginStandsWithoutTheUnlockForACode(t *testing.T) {
+	target := newTestIslandRecoveryTarget(true)
+	target.unlockRefused = sidecar.PersonUnlockNotSetUp
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+		return "ur-authkey-synthetic", func() {}, nil
+	}
+	words, _, _ := testRecoveryBindCode(t)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes", words}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "login"}); code != urExitOk || len(target.bindings) != 0 {
+		t.Fatalf("exit %d, %d bindings: %q", code, len(target.bindings), stderr.String())
+	}
+	if said := stdout.String(); !strings.Contains(said, "no recovery code was bound: "+urUnlockReasonWords[sidecar.PersonUnlockNotSetUp]) ||
+		!strings.Contains(said, "on another device of yours") {
+		t.Errorf("a login without a code says %q", said)
+	}
+	checkTestNoWordPrinted(t, words, stdout.String())
+}
+
 // Pro, Team, a network store or an island whose member is bound: ur login asks nothing.
 func TestLoginOffersNoRecoveryBindOffAnIsland(t *testing.T) {
 	target := newTestIslandRecoveryTarget(false)

@@ -28,6 +28,10 @@ const (
 	DaemonMethodRecoveryRecover = "recovery.recover"
 )
 
+// Before a PersonUnlockReason in a binding's refusal code: the person did not unlock this computer for the new code, or
+// it has nothing to ask with. Nothing was signed.
+const DaemonRecoveryUnlockPrefix = "unlock_"
+
 // What every recovery call names. An app says whom it is signed in as, and the daemon refuses another member's
 // (ErrSidecarOtherMember) before anything is asked, signed or read. ur in a terminal names nobody: its person is the one
 // whose computer it is.
@@ -73,8 +77,8 @@ type DaemonRecoveryBindReply struct {
 	Pending           bool                    `json:"pending,omitempty"`
 	RewrapPending     bool                    `json:"rewrap_pending,omitempty"`
 	Devices           []*DaemonRecoveryDevice `json:"devices,omitempty"`
-	// Why the second of two calls bound nothing, in the first call's codes: the presence check failed or was refused, or
-	// api refused the statement. The rest is empty then.
+	// Why nothing was bound, in the first call's codes: the presence check failed or was refused, or api refused the
+	// statement; or, for ur's one call, DaemonRecoveryUnlockPrefix's. The rest is empty then.
 	RefusalCode string `json:"refusal_code,omitempty"`
 }
 

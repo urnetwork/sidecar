@@ -28,6 +28,8 @@ type testUrRecoveryTarget struct {
 	pending           bool
 	// D-CORE-25's offer
 	offer bool
+	// Why the person did not unlock for the code, empty where they did.
+	unlockRefused sidecar.PersonUnlockReason
 }
 
 // The daemon's own methods over a target.
@@ -61,6 +63,9 @@ func (self *testUrRecoveryTarget) BindRecovery(ctx context.Context, binding *sid
 	if origin != sidecar.SidecarActConfirmed {
 		return nil, sidecar.ErrSidecarActMode
 	}
+	if self.unlockRefused != "" {
+		return nil, &sidecar.PersonUnlockRefusal{Reason: self.unlockRefused}
+	}
 	self.bindings = append(self.bindings, binding)
 	self.compromises = append(self.compromises, compromise)
 	return &sidecar.RecoveryRotation{
@@ -69,6 +74,29 @@ func (self *testUrRecoveryTarget) BindRecovery(ctx context.Context, binding *sid
 		Pending:           self.pending,
 		Devices:           self.devices,
 	}, nil
+}
+
+// Nobody unlocked the computer: no code is bound and none is shown, and ur says why, and where to go when this computer
+// has nothing to ask with (owner decision 1151).
+func TestKeychainRecoveryRotateWithoutTheUnlock(t *testing.T) {
+	genesisSha256 := sha256.Sum256([]byte("a synthetic Signed Genesis"))
+	for reason, elsewhere := range map[sidecar.PersonUnlockReason]bool{sidecar.PersonUnlockDeclined: false, sidecar.PersonUnlockNoAgent: true} {
+		target := &testUrRecoveryTarget{networkId: sidecar.NewId(), genesisSha256: genesisSha256[:], unlockRefused: reason}
+		daemon := startTestControlDaemon(t, target, nil)
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"yes"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "keychain", "recovery-rotate"}); code != urExitFailed || len(target.bindings) != 0 {
+			t.Errorf("%s: exit %d, %d bindings", reason, code, len(target.bindings))
+		}
+		if said := stderr.String(); !strings.Contains(said, "no recovery code was bound: "+urUnlockReasonWords[reason]) ||
+			strings.Contains(said, "on another device of yours") != elsewhere {
+			t.Errorf("%s: %q", reason, said)
+		}
+		if strings.Contains(tty.written.String(), "new recovery code, shown") || stdout.Len() != 0 {
+			t.Errorf("%s: a code that binds nothing was shown", reason)
+		}
+	}
 }
 
 func TestKeychainRecoveryRotateShowsTheCodeOnce(t *testing.T) {
