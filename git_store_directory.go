@@ -48,6 +48,16 @@ func (self *EvsClient) gitStoreDirectory(repoId Id) string {
 	return filepath.Join(self.args.GitDirectory, evsUrlId(repoId)+evsLocalBareRepoExtension)
 }
 
+// The store of a repository on an outside git host, by its address (git_host_remote.go): "" for none.
+func (self *EvsClient) gitHostStoreDirectory(url string) string {
+	settings := DefaultGitHostSettings()
+	address, err := ParseGitHostAddress(url, DefaultGitHosts(), settings)
+	if err != nil || self.args.GitDirectory == "" {
+		return ""
+	}
+	return filepath.Join(self.args.GitDirectory, gitHostStoreName(address.Name())+evsLocalBareRepoExtension)
+}
+
 // The settings of the network's git repositories on this device.
 func (self *EvsClient) gitSettings() *GitSettings {
 	if self.args.Git == nil {

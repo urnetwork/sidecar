@@ -14,6 +14,11 @@ func (self *EvsClient) gitStoreDirectory(repoId Id) string {
 	return ""
 }
 
+// None: see gitDirectory.
+func (self *EvsClient) gitHostStoreDirectory(url string) string {
+	return ""
+}
+
 // Nothing: see gitDirectory.
 func (self *EvsClient) runGitStores(ctx context.Context) {
 }

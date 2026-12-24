@@ -170,7 +170,7 @@ func (self *GitRepository) borrowAt(place gitStorePlace, directory string, tempo
 
 // The worktree on fileSystem as the Harness itself reads it: nothing of it is written or fetched, and with no run to
 // taint only what its refs reach is read. storeOf answers where its remote's store is, "" for none.
-func openGitView(fileSystem GitFileSystem, settings *GitSettings, storeOf func(remote *GitRemoteUrl) string) (*GitRepository, error) {
+func openGitView(fileSystem GitFileSystem, settings *GitSettings, storeOf func(remote string) string) (*GitRepository, error) {
 	view := &GitRepository{fileSystem: fileSystem, settings: settings, state: &gitRepositoryState{Version: gitRepositoryStateVersion}}
 	view.wire(&GitWorktreeHabits{})
 	view.objects.promisor = nil
@@ -185,11 +185,7 @@ func openGitView(fileSystem GitFileSystem, settings *GitSettings, storeOf func(r
 	if err := json.Unmarshal(content, view.state); err != nil {
 		return nil, fmt.Errorf("%w: .git/ur/state does not read", ErrGitNoRepository)
 	}
-	remote, err := ParseGitRemoteUrl(view.state.Remote)
-	if err != nil {
-		return nil, err
-	}
-	storeDirectory := storeOf(remote)
+	storeDirectory := storeOf(view.state.Remote)
 	if storeDirectory == "" {
 		return nil, ErrGitStoreAway
 	}

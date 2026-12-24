@@ -602,6 +602,7 @@ barrier gateway.kept.write.before gateway_kept.go
 barrier git.admission_taint git_admission.go
 barrier git.fetch_registered git_fetch.go
 barrier git.fetch_taint git_fetch.go
+barrier git.host_fetch_registered git_host_remote.go
 barrier git.journal_recorded git_journal.go
 barrier git.settle_registered git_borrow.go
 barrier git.settle_removed git_borrow.go
