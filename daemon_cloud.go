@@ -77,6 +77,8 @@ type DaemonCloudDeleteParams struct {
 	Network     string `json:"network,omitempty"`
 	StackId     Id     `json:"stack_id"`
 	DeleteStore bool   `json:"delete_store,omitempty"`
+	// The person says they removed the stack in the cloud's own console (CloudWizard.DeleteRemoved).
+	Removed bool `json:"removed,omitempty"`
 }
 
 // cloud.sign_in_begin's params.
@@ -222,7 +224,7 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 			return wizard.Resize(ctx, params.StackId, params.Shape, params.DataDiskGiB)
 		}),
 		daemonCloudMethod(DaemonMethodCloudDelete, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudDeleteParams) (any, error) {
-			return &DaemonCloudDoneReply{Done: true}, wizard.Delete(ctx, params.StackId, params.DeleteStore)
+			return &DaemonCloudDoneReply{Done: true}, wizard.deleteStack(ctx, params.StackId, params.DeleteStore, params.Removed)
 		}),
 		daemonCloudMethod(DaemonMethodCloudShare, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return &DaemonCloudDoneReply{Done: true}, wizard.Share(ctx, params.StackId)
