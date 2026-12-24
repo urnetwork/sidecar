@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -29,6 +30,8 @@ import (
 var (
 	ErrProgramClosed  = errors.New("the program was closed")
 	ErrProgramTimeout = errors.New("the program ran for too long")
+	// this computer has less memory free than the program needs, and would end this process or another one for it
+	ErrProgramMemory = errors.New("too little memory is free for the program")
 
 	errProgramStopped = errors.New("the program was stopped")
 )
@@ -39,8 +42,14 @@ type ProgramSettings struct {
 	MaxFileByteCount   int64
 	// one run, without the time that the program takes to load
 	RunTimeout time.Duration
-	// how many threads compile the program's file to machine code, at the first run after an update
+	// How many threads compile the program's file to machine code, once after an update: at least two, since the engine
+	// can't be stopped with one
 	CompileWorkerCount int
+	// how far that may let the heap of this process grow
+	CompileMemoryByteCount int64
+	// what has to be free of this computer's memory for a load and for a run beside those that are out. 0 asks nothing
+	LoadFreeByteCount int64
+	RunFreeByteCount  int64
 	// how long the loaded program stays in memory after its last run
 	IdleTimeout time.Duration
 	// how many passes of the program's loops may go by until it can be stopped (withYields)
@@ -49,12 +58,15 @@ type ProgramSettings struct {
 
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
-		MaxMemoryByteCount: 2 * 1024 * 1024 * 1024,
-		MaxFileByteCount:   1024 * 1024 * 1024,
-		RunTimeout:         10 * time.Minute,
-		CompileWorkerCount: max(1, runtime.NumCPU()/2),
-		IdleTimeout:        time.Minute,
-		YieldLoopCount:     100000,
+		MaxMemoryByteCount:     1024 * 1024 * 1024,
+		MaxFileByteCount:       512 * 1024 * 1024,
+		RunTimeout:             10 * time.Minute,
+		CompileWorkerCount:     2,
+		CompileMemoryByteCount: 500 * 1024 * 1024,
+		LoadFreeByteCount:      1000 * 1024 * 1024,
+		RunFreeByteCount:       300 * 1024 * 1024,
+		IdleTimeout:            time.Minute,
+		YieldLoopCount:         100000,
 	}
 }
 
@@ -83,6 +95,10 @@ type Program struct {
 }
 
 type loadedProgram struct {
+	// ends the load, once nobody waits for it any more
+	cancel context.CancelFunc
+	// thousandths of the load that are done, by an estimate
+	progress atomic.Int64
 	// closed once the fields up to err are set
 	ready chan struct{}
 	host  wazero.Runtime
@@ -90,7 +106,7 @@ type loadedProgram struct {
 	file  wazero.CompiledModule
 	err   error
 
-	// under Program.stateLock: the runs that use it or wait for it, and what lets go of it after the last
+	// under Program.stateLock: the runs and loads that use it or wait for it, and what lets go of it after the last
 	runCount int
 	idle     *time.Timer
 }
@@ -121,9 +137,70 @@ type ProgramEnd struct {
 	PathOutputs map[string][]byte
 }
 
+// Gets the program ready for its runs, which do so themselves otherwise. progress, which may be nil, hears how far that is
+// in thousandths, about once in a second and with 1000 at last, where the program's file is compiled to machine code: once
+// after an update of it, for a minute or more. From then on the code is read from Directory within seconds, and progress
+// hears nothing. Ending ctx ends it soon, unless others wait for it as well.
+func (self *Program) Load(ctx context.Context, progress func(thousandths int64)) error {
+	loaded, err := self.begin()
+	if err != nil {
+		return err
+	}
+	defer self.finish(loaded)
+	if progress == nil {
+		return loaded.wait(ctx)
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	isTold := false
+	for {
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-ticker.C:
+			if thousandths := loaded.progress.Load(); readProgress < thousandths {
+				isTold = true
+				progress(thousandths)
+			}
+		case <-loaded.ready:
+			if loaded.err == nil && isTold {
+				progress(1000)
+			}
+			return loaded.err
+		}
+	}
+}
+
+func (self *loadedProgram) wait(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-self.ready:
+		return self.err
+	}
+}
+
+// How many bytes the machine code takes on the disk, 0 before it was made.
+func (self *Program) KeptByteCount() int64 {
+	byteCount := int64(0)
+	_ = filepath.WalkDir(self.args.Directory, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry.Type().IsRegular() {
+			if info, err := entry.Info(); err == nil {
+				byteCount += info.Size()
+			}
+		}
+		return nil
+	})
+	return byteCount
+}
+
+// Removes the machine code from the disk. The next load makes it again. A program that is loaded goes on in memory.
+func (self *Program) RemoveKept() error {
+	return os.RemoveAll(self.args.Directory)
+}
+
 // Runs the program until it exits. An error means that it didn't run or was ended: by ctx, its time or a fault that a
-// program can't exit by itself with. A run that ctx ends is gone when this returns, except where the program was still
-// being loaded, which goes on for the next one.
+// program can't exit by itself with. A run that ctx ends is gone when this returns.
 func (self *Program) Run(ctx context.Context, run *ProgramRun) (*ProgramEnd, error) {
 	files, err := self.files(run)
 	if err != nil {
@@ -134,15 +211,13 @@ func (self *Program) Run(ctx context.Context, run *ProgramRun) (*ProgramEnd, err
 		return nil, err
 	}
 	defer self.finish(loaded)
-	select {
-	case <-ctx.Done():
-		return nil, context.Cause(ctx)
-	case <-loaded.ready:
-	}
-	if loaded.err != nil {
-		return nil, loaded.err
+	if err := loaded.wait(ctx); err != nil {
+		return nil, err
 	}
 
+	if !memoryIsFree(self.settings.RunFreeByteCount) {
+		return nil, ErrProgramMemory
+	}
 	runCtx, cancel := context.WithTimeoutCause(ctx, self.settings.RunTimeout, ErrProgramTimeout)
 	defer cancel()
 	// a call of the program's returns by a panic alone, which the engine turns into this run's error
@@ -156,7 +231,7 @@ func (self *Program) Run(ctx context.Context, run *ProgramRun) (*ProgramEnd, err
 		WithNanosleep(func(nanos int64) { sleepUntilDone(runCtx, nanos); endIfDone() }).
 		WithOsyield(func() { endIfDone(); runtime.Gosched() }).
 		WithFSConfig(wazero.NewFSConfig().(sysfs.FSConfig).WithSysFSMount(files, "/"))
-	instance, err := loaded.host.InstantiateModule(runCtx, loaded.file, config)
+	instance, err := loaded.host.InstantiateModule(experimental.WithMemoryAllocator(runCtx, experimental.MemoryAllocatorFunc(reserveMemory)), loaded.file, config)
 	if instance != nil {
 		defer instance.Close(context.WithoutCancel(ctx))
 	}
@@ -229,10 +304,10 @@ func (self *Program) begin() (*loadedProgram, error) {
 		return nil, ErrProgramClosed
 	}
 	if self.loaded == nil {
-		self.loaded = &loadedProgram{ready: make(chan struct{})}
+		ctx, cancel := context.WithCancel(context.Background())
+		self.loaded = &loadedProgram{cancel: cancel, ready: make(chan struct{})}
 		self.held.Add(1)
-		// compiling doesn't listen to a context, so who stops waiting leaves it behind
-		go self.load(self.loaded)
+		go self.load(ctx, self.loaded)
 	}
 	loaded := self.loaded
 	loaded.runCount += 1
@@ -257,6 +332,11 @@ func (self *Program) finish(loaded *loadedProgram) {
 			self.loaded = nil
 		}
 	default:
+		// nobody waits for it, and what it would make isn't worth a minute of two threads
+		loaded.cancel()
+		if self.loaded == loaded {
+			self.loaded = nil
+		}
 	}
 	if self.isClosed || self.loaded != loaded {
 		self.loaded = nil
@@ -276,6 +356,7 @@ func (self *Program) finish(loaded *loadedProgram) {
 // Gives a loaded program's memory back once it is no longer being loaded: wazero writes to its cache at a compile's end.
 func (self *Program) release(loaded *loadedProgram) {
 	defer self.held.Done()
+	loaded.cancel()
 	<-loaded.ready
 	ctx := context.Background()
 	// it holds memory alone, so there is nothing to tell anybody
@@ -287,7 +368,7 @@ func (self *Program) release(loaded *loadedProgram) {
 	}
 }
 
-// Forgets the program, after the runs that are out. It waits for them, and for a load that a stopped run left behind.
+// Forgets the program, after the runs that are out. It waits for them, and for the end of a load that was stopped.
 func (self *Program) Close() {
 	func() {
 		self.stateLock.Lock()
@@ -304,8 +385,12 @@ func (self *Program) Close() {
 	self.held.Wait()
 }
 
-func (self *Program) load(loaded *loadedProgram) {
+func (self *Program) load(ctx context.Context, loaded *loadedProgram) {
 	defer close(loaded.ready)
+	if !memoryIsFree(self.settings.LoadFreeByteCount) {
+		loaded.err = ErrProgramMemory
+		return
+	}
 	file, err := self.args.ReadFile()
 	if err != nil {
 		loaded.err = err
@@ -320,18 +405,22 @@ func (self *Program) load(loaded *loadedProgram) {
 		loaded.err = err
 		return
 	}
-	if loaded.err = self.compile(loaded, file); loaded.err != nil {
+	dropUnfinished(directory)
+	limit := limitHeap(self.settings.CompileMemoryByteCount)
+	defer limit.end()
+	watch := watchAllocations(int64(len(file))*compileAllocationFactor, &loaded.progress)
+	defer watch.end()
+	if loaded.err = self.compile(ctx, loaded, file); loaded.err != nil && ctx.Err() == nil {
 		// what was kept can be damaged, and is made again
 		loaded.host.Close(context.Background())
 		loaded.cache.Close(context.Background())
 		dropCompiled(directory, time.Now().Add(time.Hour))
-		loaded.err = self.compile(loaded, file)
+		loaded.err = self.compile(ctx, loaded, file)
 	}
 }
 
-func (self *Program) compile(loaded *loadedProgram, file []byte) error {
+func (self *Program) compile(ctx context.Context, loaded *loadedProgram, file []byte) error {
 	started := time.Now()
-	ctx := context.Background()
 	cache, err := wazero.NewCompilationCacheWithDir(self.args.Directory)
 	if err != nil {
 		return err
@@ -345,12 +434,23 @@ func (self *Program) compile(loaded *loadedProgram, file []byte) error {
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, loaded.host); err != nil {
 		return err
 	}
-	loaded.file, err = loaded.host.CompileModule(experimental.WithCompilationWorkers(ctx, self.settings.CompileWorkerCount), file)
+	// the engine looks at ctx before each function, with more than one worker
+	loaded.file, err = loaded.host.CompileModule(experimental.WithCompilationWorkers(ctx, max(2, self.settings.CompileWorkerCount)), file)
 	if err != nil {
 		return err
 	}
 	dropReplaced(self.args.Directory, started)
 	return nil
+}
+
+// Removes what a process that ended in the middle left of its writing. A folder belongs to one process at a time.
+func dropUnfinished(directory string) {
+	_ = filepath.WalkDir(directory, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".tmp") {
+			_ = os.Remove(path)
+		}
+		return nil
+	})
 }
 
 // Removes what another version left in directory, once a file was written there since started: it is this version's, and

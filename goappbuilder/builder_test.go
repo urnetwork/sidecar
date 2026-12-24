@@ -124,3 +124,42 @@ func TestBuilderNamesModulesThatDoNotCome(t *testing.T) {
 		t.Errorf("%d sessions opened and %d closed", openCount, session.closeCount)
 	}
 }
+
+// The compiler is made ready before a build, or in one, and the space it takes is the builder's to tell and to free.
+func TestBuilderPreparesItsCompiler(t *testing.T) {
+	prepareCount, kept := 0, int64(0)
+	builder := NewGoAppBuilder(&GoAppBuilderArgs{
+		ReadManifest: func(ctx context.Context) ([]byte, error) { return []byte(testManifest), nil }, Runner: &testRunner{},
+		Prepared: &PreparedCompiler{
+			Prepare: func(ctx context.Context, progress func(thousandths int64)) error {
+				if prepareCount += 1; kept == 0 {
+					progress(500)
+					progress(1000)
+				}
+				kept = 100
+				return ctx.Err()
+			},
+			KeptByteCount: func() int64 { return kept }, RemoveKept: func() error { kept = 0; return nil },
+		},
+	})
+	if err := builder.PrepareGoApps(t.Context(), nil); err != nil || builder.GoAppsKeptByteCount() != 100 {
+		t.Errorf("prepared: %v, %d bytes", err, builder.GoAppsKeptByteCount())
+	}
+	if err := builder.RemoveGoAppsKept(); err != nil || builder.GoAppsKeptByteCount() != 0 {
+		t.Errorf("removed: %v, %d bytes", err, builder.GoAppsKeptByteCount())
+	}
+	steps := []sidecar.GoAppBuildProgress{}
+	if _, err := builder.BuildGoApp(t.Context(), &sidecar.GoAppBuildRun{Source: testSource("fmt"), Progress: func(progress *sidecar.GoAppBuildProgress) {
+		steps = append(steps, *progress)
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(steps) < 3 || steps[0] != (sidecar.GoAppBuildProgress{Phase: GoAppPhasePrepare, DoneCount: 500, TotalCount: 1000}) || prepareCount != 2 {
+		t.Errorf("steps %+v after %d times", steps, prepareCount)
+	}
+	// a builder with nothing to prepare
+	builder = NewGoAppBuilder(&GoAppBuilderArgs{Runner: &testRunner{}})
+	if err := errors.Join(builder.PrepareGoApps(t.Context(), nil), builder.RemoveGoAppsKept()); err != nil || builder.GoAppsKeptByteCount() != 0 {
+		t.Errorf("nothing to prepare: %v", err)
+	}
+}

@@ -46,6 +46,8 @@ type DesktopToolchain struct {
 	// what Toolchain was read from
 	Manifest []byte
 	Runner   goapp.ToolRunner
+	// nil for a native compiler
+	Prepared *PreparedCompiler
 	// the library's zip, or this toolchain's part in a compiler that runs in this process; nil in a test's stand-in
 	library io.Closer
 }
@@ -116,7 +118,7 @@ type DesktopSettings struct {
 
 func DefaultDesktopSettings() *DesktopSettings {
 	settings := goapp.DefaultBuildSettings()
-	// each compile is a process that itself uses several threads
+	// each compile is a process that itself uses several threads, or takes a few hundred megabytes of this one
 	settings.CompileMaxCount = min(4, runtime.NumCPU())
 	return &DesktopSettings{Build: settings, CompiledMaxByteCount: 512 * 1024 * 1024}
 }
@@ -147,6 +149,7 @@ func NewDesktopGoAppBuilder(ctx context.Context, args *DesktopGoAppBuilderArgs) 
 		Settings:          settings.Build,
 		ReadManifest:      func(ctx context.Context) ([]byte, error) { return args.Toolchain.Manifest, nil },
 		Runner:            args.Toolchain.Runner,
+		Prepared:          args.Toolchain.Prepared,
 		OpenModuleSession: args.OpenModuleSession,
 		Store:             kept,
 		Cache:             kept,

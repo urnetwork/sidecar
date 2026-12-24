@@ -4,6 +4,7 @@ package goappbuilder
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,7 @@ import (
 	"testing/fstest"
 
 	"github.com/urnetwork/sidecar/goapp"
+	"github.com/urnetwork/sidecar/goappengine"
 )
 
 // A toolchain's folder whose compiler is content.
@@ -127,5 +129,14 @@ func TestDesktopToolchainInAMacsApp(t *testing.T) {
 		if path, err := besideProgram(filepath.Join(contents, "MacOS"), appFolder, name); err != nil || path != filepath.Join(contents, appFolder, name) {
 			t.Errorf("%s: %q, %v", name, path, err)
 		}
+	}
+}
+
+func TestTooLittleMemoryIsSaidPlainly(t *testing.T) {
+	if err := programFault(fmt.Errorf("compile: %w", goappengine.ErrProgramMemory)); !errors.Is(err, ErrTooLittleMemory) {
+		t.Errorf("fault %v", err)
+	}
+	if other := errors.New("other"); programFault(other) != other || programFault(nil) != nil {
+		t.Error("another fault changed")
 	}
 }

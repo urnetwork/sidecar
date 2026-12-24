@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -49,6 +50,7 @@ func newTestProgram(t *testing.T, directory string, change func(settings *Progra
 	}
 	settings := DefaultProgramSettings()
 	settings.MaxMemoryByteCount, settings.MaxFileByteCount = 128*1024*1024, 16*1024*1024
+	settings.LoadFreeByteCount, settings.RunFreeByteCount = 0, 0
 	if change != nil {
 		change(settings)
 	}
@@ -297,22 +299,77 @@ func TestProgramIsLoadedOnce(t *testing.T) {
 	}
 }
 
-// Who stops while the program is being loaded doesn't wait for that, and a close does.
-func TestProgramStoppedWhileItLoads(t *testing.T) {
-	program, _ := newTestProgram(t, t.TempDir(), nil)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := program.Run(ctx, &ProgramRun{Arguments: []string{"tool", "fail"}}); !errors.Is(err, context.Canceled) {
+// A load that nobody waits for any more ends, leaves nothing half made, and the next one starts over.
+func TestProgramsLoadIsStopped(t *testing.T) {
+	directory := t.TempDir()
+	program, readCount := newTestProgram(t, directory, nil)
+	errStop := errors.New("stopped by the test")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	time.AfterFunc(50*time.Millisecond, func() { cancel(errStop) })
+	if err := program.Load(ctx, nil); !errors.Is(err, errStop) {
+		t.Errorf("a stopped load: %v", err)
+	}
+	if _, err := program.Run(ctx, &ProgramRun{Arguments: []string{"tool", "fail"}}); !errors.Is(err, errStop) {
 		t.Errorf("a stopped run: %v", err)
 	}
-	loaded := program.loaded
-	program.Close()
-	select {
-	case <-loaded.ready:
-		if loaded.err != nil {
-			t.Error(loaded.err)
-		}
-	default:
-		t.Error("the close left a load behind")
+	// both are gone, and with them what they held
+	program.held.Wait()
+	if kept := testKeptFiles(t, directory); len(kept) != 0 {
+		t.Errorf("a stopped load left %q", kept)
+	}
+	// what an app that ended in the middle of its writing left
+	if err := os.WriteFile(filepath.Join(directory, "half.123.tmp"), []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := program.Load(t.Context(), func(int64) {}); err != nil {
+		t.Fatal(err)
+	}
+	if *readCount != 3 {
+		t.Errorf("the file was read %d times", *readCount)
+	}
+	kept := testKeptFiles(t, directory)
+	if len(kept) != 1 || strings.HasSuffix(kept[0], ".tmp") || program.KeptByteCount() < 1024 {
+		t.Errorf("kept %q of %d bytes", kept, program.KeptByteCount())
+	}
+	// it is loaded, so it runs without what is on the disk
+	if err := program.RemoveKept(); err != nil || program.KeptByteCount() != 0 {
+		t.Errorf("removed: %v, %d bytes", err, program.KeptByteCount())
+	}
+	if end, err := program.Run(t.Context(), &ProgramRun{Arguments: []string{"tool", "fail"}}); err != nil || end.ExitCode != 2 {
+		t.Errorf("after the removal: %+v, %v", end, err)
+	}
+}
+
+func TestProgramNeedsFreeMemory(t *testing.T) {
+	if _, err := freeMemory(); err != nil {
+		t.Skipf("this system isn't asked: %v", err)
+	}
+	program := sharedTestProgram(t, func(settings *ProgramSettings) { settings.LoadFreeByteCount = 1 << 50 })
+	if err := program.Load(t.Context(), nil); !errors.Is(err, ErrProgramMemory) {
+		t.Errorf("a load without memory: %v", err)
+	}
+	program = sharedTestProgram(t, func(settings *ProgramSettings) { settings.RunFreeByteCount = 1 << 50 })
+	if _, err := program.Run(t.Context(), &ProgramRun{Arguments: []string{"tool", "fail"}}); !errors.Is(err, ErrProgramMemory) {
+		t.Errorf("a run without memory: %v", err)
+	}
+}
+
+// The heap's limit is the process's own again after a compile, and one that somebody set meanwhile stays.
+func TestHeapLimitGoesBack(t *testing.T) {
+	before := debug.SetMemoryLimit(-1)
+	defer debug.SetMemoryLimit(before)
+	limit := limitHeap(1024 * 1024 * 1024)
+	if set := debug.SetMemoryLimit(-1); before <= set {
+		t.Errorf("the limit is %d, and was %d", set, before)
+	}
+	limit.end()
+	if after := debug.SetMemoryLimit(-1); after != before {
+		t.Errorf("the limit stayed at %d", after)
+	}
+	limit = limitHeap(1024 * 1024 * 1024)
+	debug.SetMemoryLimit(5 << 30)
+	limit.end()
+	if after := debug.SetMemoryLimit(-1); after != 5<<30 {
+		t.Errorf("somebody else's limit became %d", after)
 	}
 }
