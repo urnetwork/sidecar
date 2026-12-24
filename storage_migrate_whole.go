@@ -44,6 +44,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 var (
