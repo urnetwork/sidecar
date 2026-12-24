@@ -149,6 +149,11 @@ func storageHolderDriver(running *Sidecar) (*StorageMigrateDriver, Id, error) {
 		return nil, Id{}, nil
 	}
 	inUse, initialized := running.storageJoinInUse()
+	if store, followed := running.storeFollowed(); followed && initialized && storageRefHosted(inUse) {
+		// its clients went over in the middle of the move, whose bar and questions stay the holder's to answer
+		driver, err := running.followedStoreDriver(store)
+		return driver, *store.HolderId, err
+	}
 	if !initialized || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil || *inUse.HolderId == identity.SidecarId {
 		return nil, Id{}, nil
 	}
@@ -211,11 +216,17 @@ func (self *StorageMigrationJobs) List(ctx context.Context, running *Sidecar) (*
 	if err == nil && driver != nil {
 		var held []*SidecarMigration
 		held, err = driver.Migrations(ctx)
+		held = running.noteHeldMigrations(held, err)
 		running.NameStorageMigrations(held)
 		for _, migration := range held {
 			state, _ := storageHeldAnswer(holderId, migration, nil)
 			list.Migrations = append(list.Migrations, state)
 		}
+	}
+	if done, holderId, over := running.followedStoreDone(); over && driver == nil {
+		running.NameStorageMigrations([]*SidecarMigration{done})
+		state, _ := storageHeldAnswer(holderId, done, nil)
+		list.Migrations = append(list.Migrations, state)
 	}
 	if err != nil {
 		list.HolderError = err.Error()

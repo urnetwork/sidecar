@@ -228,8 +228,8 @@ request  {name | name_token, cursor}: a plaintext name (tls/, smtp/ or evs/store
          name it does not already hold; a <net>: prefix and ur/ names, which name another network, answer 400
 answer   {listeners: [{listener_client_id, sidecar_id, listen_id, protocol, version, alpn, app_mode,
          store_genesis, serving, draining, claim}], cursor}: every live lease of the name's group (9.8), at
-         most 1,024 a page in lease-key order, with the mark app_mode carries (network or island on
-         evs/store) and each registration's other fields, its load, weight, ejection state and certified and
+         most 1,024 a page in lease-key order, with the mark app_mode carries (network, island or, on the
+         old holder of a store that moved up, moved on evs/store, §11.13.1) and each registration's other fields, its load, weight, ejection state and certified and
          ACME names left out, which only route; claim is the Signed registration, which the caller may check
          against the listener's binding before acting (§5.5); a lease past its 45 s TTL is gone, so a
          listener that is offline is never listed, and the answer is a snapshot, true when read

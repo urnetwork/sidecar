@@ -1,0 +1,455 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+// A device that took the hosted store in the middle of its move, and the holder that answers for a store that moved
+// (storage_follow.go; §11.13.1's upgrade rows): a repo or a key group that has not moved yet is read and written at the old
+// holder, with none of the hosted store's tokens, until it answers MOVED; the move's bar and questions stay the holder's until
+// it says that the move is done, and then its last word stays; a holder that is away leaves them as they were; and under the
+// mark moved a peer hears how that one move ended and reaches nothing else. Synthetic values only.
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A store by its paths: what it answers for each, and the calls it took.
+type storageFollowTestStore struct {
+	stateLock sync.Mutex
+	// a repo's or group's path by what the store says of it: 0 serves it, else a refusal
+	refuses map[string]protocol.EvsRefusalCode
+	// the paths that are not named are not there
+	name       string
+	calls      []string
+	bodies     []string
+	headers    []http.Header
+	migrations []*SidecarMigration
+}
+
+// What the store says of path from now on.
+func (self *storageFollowTestStore) set(path string, code protocol.EvsRefusalCode) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.refuses == nil {
+		self.refuses = map[string]protocol.EvsRefusalCode{}
+	}
+	self.refuses[path] = code
+}
+
+// The calls since the last ask.
+func (self *storageFollowTestStore) took() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	calls := self.calls
+	self.calls = nil
+	return calls
+}
+
+func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *http.Request) {
+	body, _ := io.ReadAll(request.Body)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if request.URL.Path == StorageStoreMigrateRoute {
+		// the device's own ask for the move, which no client's call is
+		writeStorageMigrateDriverAnswer(w, http.StatusOK, &StorageMigrateDriverAnswer{Migrations: self.migrations})
+		return
+	}
+	self.calls = append(self.calls, request.Method+" "+request.URL.Path)
+	self.bodies = append(self.bodies, string(body))
+	self.headers = append(self.headers, request.Header.Clone())
+	for path, code := range self.refuses {
+		if !strings.Contains(request.URL.Path, path) {
+			continue
+		}
+		if code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
+			io.WriteString(w, self.name)
+			return
+		}
+		refusal, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: code})
+		w.WriteHeader(http.StatusConflict)
+		w.Write(refusal)
+		return
+	}
+	http.NotFound(w, request)
+}
+
+// The hosted store as a transport reaches it.
+func (self *storageFollowTestStore) RoundTrip(request *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	served := request.Clone(request.Context())
+	if served.Body == nil {
+		served.Body = http.NoBody
+	}
+	self.ServeHTTP(recorder, served)
+	return recorder.Result(), nil
+}
+
+// A device whose clients left the holder's network store for the hosted one while it moves up.
+type storageFollowTestWorld struct {
+	device *Sidecar
+	holder *storageCurrentRemoteTestHolder
+	left   *storageFollowTestStore
+	hosted *storageFollowTestStore
+	client *http.Client
+
+	stateLock sync.Mutex
+	// the marks the holder listens under
+	marks []string
+}
+
+func newStorageFollowTestWorld(t *testing.T) *storageFollowTestWorld {
+	t.Helper()
+	left := &storageFollowTestStore{name: "left"}
+	holder := newStorageCurrentRemoteTestHolder(t, left)
+	world := &storageFollowTestWorld{
+		device: newStorageCurrentRemoteTestDevice(t, holder, nil), holder: holder, left: left,
+		hosted: &storageFollowTestStore{name: "hosted"}, marks: []string{SocketStoreAppModeNetwork},
+	}
+	world.device.setStorageRemoteDial(func(checked *StorageHolder) StorageHolderDial {
+		dial := holder.remoteDial(checked)
+		return func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+			world.stateLock.Lock()
+			listens := slices.Contains(world.marks, checked.Mark)
+			world.stateLock.Unlock()
+			if !listens {
+				return nil, &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}
+			}
+			return dial(ctx, kind)
+		}
+	})
+	if handle := world.device.CurrentStore(); handle.Err() != nil || handle.Ref().Mode != StorageModeNetwork {
+		t.Fatalf("the store before the move: %+v, %v", handle.Ref(), handle.Err())
+	}
+	world.device.setStorageLimits(&QuotaLimits{Tier: storageTierPro})
+	if ref, err := world.device.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); err != nil || ref.Mode != StorageModeHosted {
+		t.Fatalf("the move to hosted: %+v, %v", ref, err)
+	}
+	handle := &StorageStoreHandle{
+		ref: StorageStoreRef{Mode: StorageModeHosted},
+		evs: StorageEndpoint{Url: "https://evs.example/base", Transport: world.hosted},
+		gkm: StorageEndpoint{Url: "https://gkm.example", Transport: world.hosted},
+	}
+	followedStoreHandle(world.device, handle)
+	world.client = &http.Client{Transport: handle.evs.Transport}
+	return world
+}
+
+// One call as an evs or gkm client makes it, and its answer.
+func (self *storageFollowTestWorld) call(t *testing.T, method string, path string, body string) (int, string, error) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), method, "https://evs.example/base"+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer a hosted token")
+	request.Header.Set("DPoP", "a hosted proof")
+	response, err := self.client.Do(request)
+	if err != nil {
+		return 0, "", err
+	}
+	defer response.Body.Close()
+	answer, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode, string(answer), nil
+}
+
+// Ends the holder's listening under every mark but these.
+func (self *storageFollowTestWorld) listen(marks ...string) {
+	self.stateLock.Lock()
+	self.marks = marks
+	self.stateLock.Unlock()
+	self.holder.goAway()
+	self.holder.comeBack()
+}
+
+func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
+	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+	world := newStorageFollowTestWorld(t)
+	moved, waiting := "/evs/v1/repos/"+evsUrlId(NewId()), "/evs/v1/repos/"+evsUrlId(NewId())
+	group := "/gkm/groups/" + evsUrlId(NewId())
+	world.hosted.set(moved, served)
+	world.left.set(moved, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	world.left.set(waiting, served)
+	world.left.set(group, served)
+
+	// what moved is the hosted store's alone
+	if status, answer, err := world.call(t, http.MethodGet, moved+"/refs", ""); err != nil || status != http.StatusOK || answer != "hosted" {
+		t.Fatalf("a repo that moved: %d %q, %v", status, answer, err)
+	}
+	if calls := world.left.took(); len(calls) != 0 {
+		t.Fatalf("a repo that moved was asked of its old holder: %v", calls)
+	}
+	world.hosted.took()
+
+	// what has not is the holder's, for a read, a write and a key group
+	for _, path := range []string{waiting + "/refs", waiting + "/push", group + "/state"} {
+		if status, answer, err := world.call(t, http.MethodPost, path, "what is sent"); err != nil || status != http.StatusOK || answer != "left" {
+			t.Fatalf("%s before its move: %d %q, %v", path, status, answer, err)
+		}
+	}
+	world.left.stateLock.Lock()
+	for i, header := range world.left.headers {
+		if header.Get("Authorization") != "" || header.Get("DPoP") != "" || world.left.bodies[i] != "what is sent" {
+			t.Errorf("the old holder's call %d, %s: %v, body %q", i, world.left.calls[i], header, world.left.bodies[i])
+		}
+	}
+	world.left.stateLock.Unlock()
+	if calls := world.hosted.took(); len(calls) != 2 {
+		t.Fatalf("the hosted store was asked again for what the holder answered: %v", calls)
+	}
+
+	// arriving in the hosted store is not there yet
+	arriving := "/evs/v1/repos/" + evsUrlId(NewId())
+	world.hosted.set(arriving, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	world.left.set(arriving, served)
+	if _, answer, err := world.call(t, http.MethodGet, arriving+"/refs", ""); err != nil || answer != "left" {
+		t.Fatalf("a repo that is arriving: %q, %v", answer, err)
+	}
+
+	// once it moved the hosted store answers, and is asked first from then on
+	world.hosted.set(waiting, served)
+	world.left.set(waiting, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	world.left.took()
+	for range 2 {
+		if _, answer, err := world.call(t, http.MethodGet, waiting+"/refs", ""); err != nil || answer != "hosted" {
+			t.Fatalf("after its move: %q, %v", answer, err)
+		}
+	}
+	if calls := world.left.took(); len(calls) != 1 {
+		t.Fatalf("the old holder was asked %v after the repo moved", calls)
+	}
+
+	// a write that waits out the repo's cut is told so, and another refusal of the hosted store's stands
+	moving, frozen := "/evs/v1/repos/"+evsUrlId(NewId()), "/evs/v1/repos/"+evsUrlId(NewId())
+	world.left.set(moving, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING)
+	world.hosted.set(frozen, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	for path, want := range map[string]protocol.EvsRefusalCode{
+		moving: protocol.EvsRefusalCode_EVS_REFUSAL_MOVING, frozen: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED,
+	} {
+		status, answer, err := world.call(t, http.MethodPost, path+"/push", "")
+		reply := &protocol.EvsRefusalReply{}
+		if err != nil || status != http.StatusConflict || proto.Unmarshal([]byte(answer), reply) != nil || reply.GetCode() != want {
+			t.Fatalf("a refusal: %d %v, want %v, %v", status, reply.GetCode(), want, err)
+		}
+	}
+
+	// a repo made since is placed in the hosted store, and one nobody holds is not found
+	world.left.took()
+	fresh := "/evs/v1/repos/" + evsUrlId(NewId())
+	if status, _, err := world.call(t, http.MethodPut, fresh, "a new repo"); err != nil || status != http.StatusNotFound || len(world.left.took()) != 0 {
+		t.Fatalf("a repo made since went to the old holder: %d, %v", status, err)
+	}
+	if status, _, err := world.call(t, http.MethodGet, fresh+"/refs", ""); err != nil || status != http.StatusNotFound {
+		t.Fatalf("a repo nobody holds: %d, %v", status, err)
+	}
+}
+
+func TestStorageFollowSaysThatAnUnmovedReposHolderIsAway(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	network := newTestConfigNet(t)
+	named := NewId()
+	network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: network.header(), RepoId: named.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+	})
+	world.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	world.listen()
+	_, _, err := world.call(t, http.MethodGet, "/evs/v1/repos/"+evsUrlId(named)+"/refs", "")
+	var offline *EvsHolderOfflineError
+	if !errors.As(err, &offline) || offline.HolderId != world.holder.holderId {
+		t.Fatalf("a repo whose holder is away: %v", err)
+	}
+	// one the network's log does not name is not there, whoever is away
+	status, _, err := world.call(t, http.MethodGet, "/evs/v1/repos/"+evsUrlId(NewId())+"/refs", "")
+	if err != nil || status != http.StatusNotFound {
+		t.Fatalf("a repo that is not the network's: %d, %v", status, err)
+	}
+}
+
+func TestStorageFollowKeepsTheHoldersMoveUntilItIsDone(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	store, followed := device.storeFollowed()
+	if !followed || *store.HolderId != world.holder.holderId {
+		t.Fatalf("the store left is not followed: %+v", store)
+	}
+	hosted := StorageStoreRef{Mode: StorageModeHosted}
+	move := &SidecarMigration{
+		MigrationId: NewId(), Whole: true, Source: store, Destination: &hosted, State: SidecarMigrationRunning,
+		Repos: []*SidecarMigrationRepo{{RepoId: NewId()}},
+	}
+	list := func() ([]*SidecarMigration, error) {
+		t.Helper()
+		driver, holderId, err := storageHolderDriver(device)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if driver == nil {
+			return nil, nil
+		}
+		if holderId != world.holder.holderId {
+			t.Fatalf("the move's holder: %v", holderId)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		held, err := driver.Migrations(ctx)
+		return device.noteHeldMigrations(held, err), err
+	}
+	world.left.stateLock.Lock()
+	world.left.migrations = []*SidecarMigration{move}
+	world.left.stateLock.Unlock()
+	if held, err := list(); err != nil || len(held) != 1 || held[0].MigrationId != move.MigrationId {
+		t.Fatalf("the move as its holder lists it: %+v, %v", held, err)
+	}
+	// away: the bar stays as it was
+	world.listen()
+	if held, err := list(); err == nil || len(held) != 1 || held[0].State != SidecarMigrationRunning {
+		t.Fatalf("the move while its holder is away: %+v, %v", held, err)
+	}
+	if _, _, over := device.followedStoreDone(); over {
+		t.Fatal("a holder that is away ended the move")
+	}
+	// the holder closed its store at the move's end, and says so under the mark moved
+	done := move.clone()
+	done.State = SidecarMigrationDone
+	world.left.stateLock.Lock()
+	world.left.migrations = []*SidecarMigration{done}
+	world.left.stateLock.Unlock()
+	world.listen(SocketStoreAppModeMoved)
+	if held, err := list(); err != nil || len(held) != 1 || held[0].State != SidecarMigrationDone {
+		t.Fatalf("the move's end: %+v, %v", held, err)
+	}
+	if _, followed := device.storeFollowed(); followed {
+		t.Fatal("the store is followed after its move ended")
+	}
+	if last, holderId, over := device.followedStoreDone(); !over || last.MigrationId != move.MigrationId || holderId != world.holder.holderId {
+		t.Fatalf("the move's last word: %+v of %v, %t", last, holderId, over)
+	}
+	if driver, _, err := storageHolderDriver(device); driver != nil || err != nil {
+		t.Fatalf("a driver after the move: %v", err)
+	}
+	// nothing goes to the old holder any more
+	world.left.set("/evs/v1/repos/", protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	world.left.took()
+	status, _, err := world.call(t, http.MethodGet, "/evs/v1/repos/"+evsUrlId(NewId())+"/refs", "")
+	if err != nil || status != http.StatusNotFound || len(world.left.took()) != 0 {
+		t.Fatalf("a call after the move: %d, %v", status, err)
+	}
+}
+
+func TestStorageFollowIsKeptAcrossARestart(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	restarted := newTestStorageSidecar(t, world.device.instance, world.holder.peer.SidecarId)
+	store, followed := restarted.storeFollowed()
+	if !followed || store.HolderId == nil || *store.HolderId != world.holder.holderId {
+		t.Fatalf("after a restart the store left is %+v, %t", store, followed)
+	}
+}
+
+func TestStorageMovedAnswersHowItsMoveEndedAlone(t *testing.T) {
+	engine := newStorageMigrateDriverTestEngine(t)
+	driverId, thisId := NewId(), NewId()
+	store := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId, GenesisSha256: storageCurrentTestGenesis("network store")}
+	route := newStorageMigrateDriverTestRoute(engine, driverId, nil)
+	defer route.close()
+	route.movedUp = func() (StorageStoreRef, bool) { return store, true }
+	peer := &StoragePeer{SidecarId: driverId, Class: StoragePeerAdmitted, moved: true}
+	answerOf := func(call *StorageMigrateDriverRequest) *StorageMigrateDriverAnswer {
+		t.Helper()
+		body, err := json.Marshal(call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, StorageStoreMigrateRoute, strings.NewReader(string(body)))
+		recorder := httptest.NewRecorder()
+		route.ServeHTTP(recorder, request.WithContext(WithStoragePeer(request.Context(), peer)))
+		answer := &StorageMigrateDriverAnswer{}
+		if err := json.Unmarshal(recorder.Body.Bytes(), answer); err != nil {
+			t.Fatalf("%d %s: %v", recorder.Code, recorder.Body.String(), err)
+		}
+		return answer
+	}
+	if answer := answerOf(&StorageMigrateDriverRequest{Method: StorageMigrateDriverMigrations}); answer.Refusal != "" || len(answer.Migrations) != 0 {
+		t.Fatalf("a store with no move of its own: %+v", answer)
+	}
+	migrationId := NewId()
+	for _, call := range []*StorageMigrateDriverRequest{
+		{Method: StorageMigrateDriverStart, MigrationId: &migrationId}, {Method: StorageMigrateDriverPause, MigrationId: &migrationId},
+		{Method: StorageMigrateDriverMove, Move: &StorageMoveParams{}},
+	} {
+		if answer := answerOf(call); answer.Refusal != StorageMigrateDriverRefused {
+			t.Errorf("%s under the mark moved: %+v", call.Method, answer)
+		}
+	}
+	// the move of this store up whole is the one it tells of
+	hosted, otherId := StorageStoreRef{Mode: StorageModeHosted}, NewId()
+	up := &SidecarMigration{Whole: true, Source: store, Destination: &hosted}
+	otherGenesis, otherHolder := store.clone(), store.clone()
+	otherGenesis.GenesisSha256, otherHolder.HolderId = storageCurrentTestGenesis("another"), &otherId
+	for name, test := range map[string]struct {
+		migration *SidecarMigration
+		want      bool
+	}{
+		"the move":              {up, true},
+		"one of a repo":         {&SidecarMigration{Source: store, Destination: &hosted}, false},
+		"another store's":       {&SidecarMigration{Whole: true, Source: otherGenesis, Destination: &hosted}, false},
+		"another holder's":      {&SidecarMigration{Whole: true, Source: otherHolder, Destination: &hosted}, false},
+		"to another computer":   {&SidecarMigration{Whole: true, Source: store, Destination: &otherHolder}, false},
+		"one that has no place": {&SidecarMigration{Whole: true, Source: store}, false},
+	} {
+		if moves := test.migration.movesUp(store); moves != test.want {
+			t.Errorf("%s takes the store up: %t", name, moves)
+		}
+	}
+}
+
+func TestStorageMovedAnswersForItsTime(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	device := newTestStorageSidecar(t, instance, thisId)
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	genesis := storageCurrentTestGenesis("network store")
+	held := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId, GenesisSha256: genesis}
+	hosted := StorageStoreRef{Mode: StorageModeHosted}
+	// a switch another device named is followed, and this device's own completed move is answered for
+	if followed, movedUp := storageStoreLeftFor(device, held, hosted, storageSwitchNamed); followed != nil || movedUp != nil {
+		t.Fatalf("a holder that did not move its store: %+v, %+v", followed, movedUp)
+	}
+	if followed, movedUp := storageStoreLeftFor(device, held, StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId}, storageSwitchComplete); followed != nil || movedUp != nil {
+		t.Fatalf("a store that moved to no hosted one: %+v, %+v", followed, movedUp)
+	}
+	followed, movedUp := storageStoreLeftFor(device, held, hosted, storageSwitchComplete)
+	if followed != nil || movedUp == nil {
+		t.Fatalf("a store this device moved up: %+v, %+v", followed, movedUp)
+	}
+	if err := device.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreMovedUp = movedUp }); err != nil {
+		t.Fatal(err)
+	}
+	if store, answers := device.storeMovedUp(); !answers || !store.Equal(held) {
+		t.Fatalf("right after the move: %+v, %t", store, answers)
+	}
+	age := device.storageMigrateSettings().MovedAnswerTime
+	movedUp.TimeMs = device.clock.Now().Add(-age).UnixMilli()
+	if err := device.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreMovedUp = movedUp }); err != nil {
+		t.Fatal(err)
+	}
+	if _, answers := device.storeMovedUp(); answers || age <= 0 {
+		t.Fatalf("after %s it still answers", age)
+	}
+}

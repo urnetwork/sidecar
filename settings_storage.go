@@ -184,6 +184,9 @@ type SidecarStorageMigrateSettings struct {
 	// 8 MiB: the largest record of one migration, its repos and clashes, about 20,000 repos, inside a driver's answer
 	// (storage_migrate_record.go). A move with more is refused as it is proposed.
 	RecordMaxByteCount int64
+	// 30 days: how long the holder of a store that moved up whole goes on telling the Owner's other devices how that move
+	// ended (storage_follow.go). A device away for longer reads it from the hosted store.
+	MovedAnswerTime time.Duration
 }
 
 // The cache's settings beyond its cap.
@@ -259,6 +262,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			DriverRequestMaxByteCount: 64 * 1024,
 			DriverAnswerMaxByteCount:  16 * 1024 * 1024,
 			RecordMaxByteCount:        8 * 1024 * 1024,
+			MovedAnswerTime:           30 * 24 * time.Hour,
 		},
 		Cache: &SidecarStorageCacheSettings{},
 		Queue: &SidecarStorageQueueSettings{},
