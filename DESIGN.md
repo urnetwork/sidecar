@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1200 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1201 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -1208,7 +1208,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1184"></a>1184 | 2026-12-24 | What does the plans or credits sheet show after a card payment page was opened in the browser? | That payment alone, until the server knows of it, the page has expired, or the person presses “Choose another plan”. Taken as recommended; not in the code yet. | §18 |
 | <a id="od-1185"></a>1185 | 2026-12-24 | Does ur.io also ask before it saves which models the person's agents use? | Yes, with the passkey, once for each save, as for a mentor or a program ([owner decision 1183](#od-1183)). Taken as recommended; not in the code yet. | §18 |
 | <a id="od-1186"></a>1186 | 2026-12-24 | Does ur.io also ask before it accepts what a provider sees, for the person's later runs? | Yes, with the passkey, once for each acceptance; withdrawing takes none. One press that accepts and saves takes one, naming both. Taken as recommended; not in the code yet. | §18 |
-| <a id="od-1187"></a>1187 | 2026-12-24 | What happens to the storage that a device holds when the person signs that device out? | Used by this device alone, it is removed after a separate yes to what is lost for good. Used by others, or where that can't be read, sign-out is refused until it is moved or those devices are removed. Taken as recommended; not in the code yet. | §5 |
+| <a id="od-1187"></a>1187 | 2026-12-24 | What happens to the storage that a device holds when the person signs that device out? | Used by this device alone, it is removed after a separate yes to what is lost for good. Where it can't be read, it is left on the device, and in a browser removing the browser refuses. Used by others, sign-out is refused until it is moved or those devices are removed. Taken as recommended; not in the code yet. | §5 |
 | <a id="od-1188"></a>1188 | 2026-12-24 | What happens to a free or Pro network whose log and files URnetwork's server already holds? | It stays there, as today, until moving it to the person's own devices is built and the person has run it. New networks come first. Taken as recommended; not in the code yet. | §20 |
 | <a id="od-1189"></a>1189 | 2026-12-24 | Does a run say when a note it kept couldn't be stored? | Yes: the run's result says so, and a one-shot `ur` prompt prints one line. Taken as recommended; not in the code yet. | §18 |
 | <a id="od-1190"></a>1190 | 2026-12-24 | What does the approval show of a device that asks to be let in? | The name it gave and the member's address, marked as what the request says. The safety number stays what is compared. Taken as recommended; not in the code yet. | §5 |
@@ -1222,6 +1222,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1198"></a>1198 | 2026-12-24 | What does the privacy page say about Burner and Bot? | “Yes, as written (Recommended)”: sections A to L, each live only once it is true of the running servers. | §2 |
 | <a id="od-1199"></a>1199 | 2026-12-24 | Who vouches for the compute policy? | “The app releases' keys (Recommended)”: in place of the offline two-person key and the four holders. The owner can sign alone on the release Mac. Not built. | §2, §4 |
 | <a id="od-1200"></a>1200 | 2026-12-24 | What signs a release? | “all release signings need to be done by the factury/release/main.go tool”. Not built yet for `ur` and the compute policy. | §4 |
+| <a id="od-1201"></a>1201 | 2026-12-24 | Where does a person find their Go apps? | “On the Programs page (Recommended)”: a second group with its own heading, below the programs. Not built yet. | §23 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -5305,7 +5306,8 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 
 **Signing out a device that holds storage ([owner decision 1187](#od-1187); not in the code yet, 2026-12-24).**
 - *Only this device uses it.* The storage is removed at sign-out. Before that, the page names what is lost for good and takes a separate yes. Without a terminal that yes is `ur logout --delete-storage`.
-- *Others use it, or that can't be read.* Sign-out is refused until the storage is moved or those devices are removed.
+- *Others use it.* Sign-out is refused until the storage is moved or those devices are removed. A move that isn't finished refuses too.
+- *It can't be read.* Signing out goes ahead, and the storage is left on the device, never deleted. A sign-in there to the same network finds it again. In a browser, "Also remove this browser" refuses with Try again while the storage can't be read, since nothing would open it later. Signing out with that switch off leaves everything there.
 - *A sign-in that merely ended* removes nothing. An agent's shell can't sign out at all.
 
 **What the approval of a new device shows ([owner decision 1190](#od-1190); not in the code yet, 2026-12-24).** It shows the name the device gave and the member's address, both marked as what the request says. Neither proves who is asking, so the safety number (below) stays what the person compares.
@@ -32742,7 +32744,7 @@ Each item gives (due; start).
 
 ### 23.16 Phasing
 
-Go apps (DESIGN-COMPUTE.md §58) is part of this release ([owner decision 1192](#od-1192)), and the iPhone app that carries them is submitted without asking Apple first ([owner decision 1193](#od-1193)). The entry was written with other numbers, which [owner decision 1191](#od-1191) maps. The opening check of our own skills runs again with Claude's small model, and once with its large one, which stops at $15 ([owner decision 1194](#od-1194)).
+Go apps (DESIGN-COMPUTE.md §58) is part of this release ([owner decision 1192](#od-1192)), and the iPhone app that carries them is submitted without asking Apple first ([owner decision 1193](#od-1193)). The entry was written with other numbers, which [owner decision 1191](#od-1191) maps. A person finds their Go apps on the Programs page ([owner decision 1201](#od-1201)). The opening check of our own skills runs again with Claude's small model, and once with its large one, which stops at $15 ([owner decision 1194](#od-1194)).
 
 23.6 is re-read at every Gn-in; work after M9 and M10, RS3 included, is 23.4's "Later"; M10's later cases are re-read at M5's, M6's, M7's and M8's Gn-in; [owner decision 816](#od-816)'s placement (D-PHASE-13), the owner's answer 17, is re-read at M2's and M5's Gn-in, and its last round's (D-PHASE-15) at M5's, M7's and M8's; [owner decision 817](#od-817)'s (R-PHASE-14, D-PHASE-14) is re-read at M8's Gn-in, with Google's verification (23.7).
 
