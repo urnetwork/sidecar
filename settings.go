@@ -291,6 +291,11 @@ type SidecarTokenRefreshSettings struct {
 	// of its stay 5 min of its 15 (§7.8). A token whose expires_in is shorter is kept no longer
 	// than that.
 	ServiceTokenCacheTimeout time.Duration
+	// How long after api refused the credential for good the device keeps asking whether the refusal carries its own
+	// signed removal (§5.6): 2 min, past which it stays signed out with no removal known.
+	RemovalCheckTimeout time.Duration
+	// The wait between two of those questions while api does not answer, or no verified state stands yet: 1 s.
+	RemovalCheckRetryInterval time.Duration
 }
 
 // The pass's Argon2id cost (§5.9) and the rules around it. Opening a keychain reads the parameters
@@ -1372,6 +1377,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 			RefreshRetryTimeout:        15 * time.Minute,
 			NoExpirationRefreshTimeout: 7 * 24 * time.Hour,
 			ServiceTokenCacheTimeout:   10 * time.Minute,
+			RemovalCheckTimeout:        2 * time.Minute,
+			RemovalCheckRetryInterval:  time.Second,
 		},
 		KeychainSettings: &SidecarKeychainSettings{
 			StateJsonMaxByteCount: 1024 * 1024,

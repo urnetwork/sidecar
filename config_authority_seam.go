@@ -86,6 +86,7 @@ var (
 	_ SidecarAuthorityProposals = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityRecovery  = (*ConfigAuthority)(nil)
 	_ SidecarAdmissionAuthority = (*ConfigAuthority)(nil)
+	_ SidecarRemovalAuthority   = (*ConfigAuthority)(nil)
 )
 
 // The authority over this client's verified state, which a host installs with Sidecar.InstallAuthority.
@@ -114,6 +115,16 @@ func (self *ConfigAuthority) Admission(sidecarId Id) *AclSidecar {
 // Reads the published admission for a hash comparison.
 func (self *ConfigAuthority) admissionForKeyHash(sidecarId Id) *AclSidecar {
 	return self.client.State().admissionForKeyHash(sidecarId)
+}
+
+// Whether sidecarId's signed removal verified here: ConfigClient.Removed.
+func (self *ConfigAuthority) Removed(sidecarId Id) bool {
+	return self.client.Removed(sidecarId)
+}
+
+// Verifies and keeps the removal a refusal carried: ConfigClient.TakeRemoval.
+func (self *ConfigAuthority) TakeRemoval(ctx context.Context, sidecarId Id, entryBytes []byte) error {
+	return self.client.TakeRemoval(ctx, sidecarId, entryBytes)
 }
 
 // Copies the verified row for a hash comparison. The Genesis supplies the owner's key if its row has no hash.

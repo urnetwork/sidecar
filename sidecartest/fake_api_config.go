@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -448,10 +449,57 @@ func (self *FakeApi) handleConfigProjectionPublish(writer http.ResponseWriter, r
 	fakeApiWriteJson(writer, http.StatusOK, fakeApiPinJson(pin))
 }
 
+// The signed entry that removed the sidecar a refused credential's client is bound to, nil where api names none (§7.10's
+// refused row): a credential never minted or past its end, a client no sidecar binds, a log a local store holds, and a
+// sidecar the log holds unrevoked or reaped by a tick.
+func (self *FakeApi) refusedRemoval(request *http.Request) []byte {
+	bearer, _ := strings.CutPrefix(request.Header.Get("Authorization"), "Bearer ")
+	now := self.clock.Now()
+	networkId, sidecarId, found := func() (sidecar.Id, sidecar.Id, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		client := self.bearerClients[bearer]
+		if client == nil || !now.Before(client.expireTime) || !self.removedClientIds[client.clientId] {
+			return sidecar.Id{}, sidecar.Id{}, false
+		}
+		binding := self.core.clientBindings[client.clientId]
+		if binding == nil {
+			return sidecar.Id{}, sidecar.Id{}, false
+		}
+		return client.networkId, binding.sidecarId, true
+	}()
+	if !found || self.LocalStore(networkId) {
+		return nil
+	}
+	state, err := self.configCore().State(request.Context(), networkId)
+	if err != nil || state == nil {
+		return nil
+	}
+	revokedAt := state.SidecarRow(sidecarId).GetRevokedAt()
+	if revokedAt == 0 {
+		return nil
+	}
+	read, err := self.ReadProjection(request.Context(), networkId, revokedAt-1, false)
+	if err != nil {
+		return nil
+	}
+	for _, entryBytes := range read.Entries {
+		entry := &bridge.AuthEntry{}
+		if proto.Unmarshal(entryBytes, entry) == nil && entry.GetN() == revokedAt && entry.GetKind() == bridge.AuthEntryKindStatement {
+			return entryBytes
+		}
+	}
+	return nil
+}
+
 // GET /network/config/projection?after=n: the entries after n, verified by the caller against its own pin.
 func (self *FakeApi) handleConfigProjection(writer http.ResponseWriter, request *http.Request) {
 	client := self.client(request)
 	if client == nil {
+		if entryBytes := self.refusedRemoval(request); entryBytes != nil {
+			fakeApiRefuse(writer, http.StatusUnauthorized, "sidecar_revoked", "Not authorized.", map[string]any{"revocation": entryBytes})
+			return
+		}
 		fakeApiRefuse(writer, http.StatusUnauthorized, "unauthorized", "Unauthorized.", nil)
 		return
 	}

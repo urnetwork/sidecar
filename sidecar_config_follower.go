@@ -1060,6 +1060,9 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		Settings:     settings,
 		beforeWork:   self.sidecar.awaitWorkItem,
 	}
+	if identity := self.sidecar.currentIdentity(); identity != nil && identity.NetworkId == networkId {
+		clientArgs.sidecarId = identity.SidecarId
+	}
 	if anchor.Source == SidecarAnchorStoreJoin && keepJoinedStoreFloor != nil {
 		clientArgs.keepJoinFloor = keepJoinedStoreFloor(self, anchor)
 		if noteJoinedStoreState != nil {
