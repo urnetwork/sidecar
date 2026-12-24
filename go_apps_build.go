@@ -426,6 +426,12 @@ func (self *GoApps) buildOf(key string) *GoAppBuild {
 	return shown
 }
 
+// Says that what the host's builder answers of its toolchain has changed, so that a page that shows it reads it again.
+// The builder may call it from any goroutine but the one that asked it.
+func (self *GoApps) BuilderChanged() {
+	self.notify("", false)
+}
+
 // How a file of the source differs from the one that the file before was built from.
 const (
 	GoAppChangeAdded   = "added"
