@@ -3610,6 +3610,7 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in Â
 - *Before the person confirms,* the page shows the export's date, the devices in it and when the device will be able to read and write. The restore refuses an export of a network with other members, and one older than the words.
 - *Mail in between may be lost.* Nothing receives it during the wait, and senders give up after 14 hours to 5 days.
 - *Without an export the data is gone,* and the app says so before it can happen.
+- *Where.* Every app and `ur` can bring an export back with the words, not ur.io alone (owner decision 1271; a condition of the first release, not joined yet).
 - *The clock.* The 72 hours end at a tick that the store's holder makes (D-TEAM-34). No code makes these ticks yet.
 
 **When somebody deletes their account (owner decision 1167; built in the server, not joined yet, 2026-12-24).** Before that every app says what is lost. With hosted storage it is the mail, saved logins, sessions and files on URnetwork, deleted for good. With local storage it says what goes and what stays on the person's own devices.
