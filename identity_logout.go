@@ -22,6 +22,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 )
@@ -118,6 +119,10 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 			testHookBarrier("identity.logout.remove.before", record.identity.SidecarId.String())
 			err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, record.identity.ClientId)
 			testHookBarrier("identity.logout.remove.after", record.identity.SidecarId.String())
+			if apiErr := (*SidecarApiError)(nil); err != nil && !errors.As(err, &apiErr) {
+				// no answer: the next sign-out goes on from here, whether or not the client is gone
+				return Id{}, fmt.Errorf("%w: %w", ErrSidecarLogoutPending, err)
+			}
 			if err != nil && !sidecarClientGone(err) {
 				return Id{}, err
 			}
