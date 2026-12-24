@@ -726,7 +726,10 @@ func TestStorageFollowListsTheMoveThatEndedUnderIt(t *testing.T) {
 	done := &SidecarMigration{MigrationId: NewId(), Whole: true, Source: store, Destination: &hosted, State: SidecarMigrationDone}
 	jobs := NewStorageMigrationJobs(t.Context(), nil)
 	jobs.holderDriver = func(running *Sidecar) (*StorageMigrateDriver, Id, error) {
-		transport := evsTestRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		transport := evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if !HolderWaited(request.Context()) {
+				t.Error("nobody waits for the holder in a list that a person looks at")
+			}
 			device.endStoreFollowed(store, done)
 			return nil, net.ErrClosed
 		})
@@ -738,6 +741,40 @@ func TestStorageFollowListsTheMoveThatEndedUnderIt(t *testing.T) {
 		if err != nil || len(list.Migrations) != 1 || list.Migrations[0].Migration.MigrationId != done.MigrationId || list.Migrations[0].Migration.State != SidecarMigrationDone {
 			t.Fatalf("the list the end came under: %+v, %v", list, err)
 		}
+	}
+}
+
+// A mover files in the network's log with a client of its own: its device has read what the move filed by the time the job is
+// over, at which the person is told that the repo is there.
+func TestStorageJobsEndHasTheMovesLogRead(t *testing.T) {
+	world := newTestConfigRollbackWorld(t)
+	client := world.client(nil)
+	world.caughtUp(client)
+	running := newTestSidecar(t)
+	running.configFollower.Store(&SidecarConfigFollower{sidecar: running, client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
+	ended := make(chan struct{}, 8)
+	running.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventStorage {
+			ended <- struct{}{}
+		}
+	})
+	jobs, migration := NewStorageMigrationJobs(t.Context(), nil), &SidecarMigration{MigrationId: NewId(), State: SidecarMigrationDone}
+	if _, err := jobs.run(running, newStorageMigrateDriverTestEngine(t), migration, func(context.Context) (*SidecarMigration, error) {
+		world.net.admitMember(world.net.owner, testConfigId("d"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		world.publish()
+		return migration, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for over := time.After(testSocketAwaitTimeout); jobs.state(running, migration).Running; {
+		select {
+		case <-ended:
+		case <-over:
+			t.Fatal("the job runs on")
+		}
+	}
+	if position := client.appliedPosition(); position != world.net.n {
+		t.Fatalf("at the job's end the device has read %d of the %d in the log", position, world.net.n)
 	}
 }
 
