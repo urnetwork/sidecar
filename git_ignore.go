@@ -73,6 +73,7 @@ type GitIgnoreMatch struct {
 
 // One worktree's ignore rules.
 type GitIgnore struct {
+	// nil for rules whose every file was given (newGitIgnoreOf)
 	fileSystem GitFileSystem
 	settings   *GitSettings
 	ignoreCase bool
@@ -91,6 +92,19 @@ func NewGitIgnore(fileSystem GitFileSystem, settings *GitSettings, ignoreCase bo
 	}
 	ignore.excludePatterns = patterns
 	return ignore, nil
+}
+
+// The rules of the .gitignore files among texts, each whole by its path, for a tree with no file system under it. There
+// is no info/exclude, and names match with their case.
+func newGitIgnoreOf(texts map[string]string, settings *GitSettings) *GitIgnore {
+	ignore := &GitIgnore{settings: settings, directoryPatterns: map[string][]*gitPattern{}}
+	for name, text := range texts {
+		if path.Base(name) == gitIgnoreFileName && int64(len(text)) <= settings.IgnoreFileByteCount {
+			base := strings.TrimSuffix(name, gitIgnoreFileName)
+			ignore.directoryPatterns[base] = gitParsePatterns([]byte(text), base, name)
+		}
+	}
+	return ignore
 }
 
 // Whether path, a file or with isDirectory a directory, is excluded.
@@ -186,7 +200,7 @@ func (self *GitIgnore) lastMatchingFromList(filePath string, basename string, is
 
 // A directory's patterns, its .gitignore read on first ask.
 func (self *GitIgnore) directory(base string) ([]*gitPattern, error) {
-	if patterns, ok := self.directoryPatterns[base]; ok {
+	if patterns, ok := self.directoryPatterns[base]; ok || self.fileSystem == nil {
 		return patterns, nil
 	}
 	patterns, err := self.readPatterns(base+gitIgnoreFileName, base)

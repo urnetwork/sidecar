@@ -652,7 +652,7 @@ func (self *searchTestRef) commitWithLock(signer Id, push *indexPush, content []
 		}
 		stored := &searchTestStored{
 			version: &indexFileVersion{
-				path: file.path, version: entryVersion, commitVersion: next.head.version, contentSha256: sha256.Sum256(file.plaintext),
+				path: file.path, version: entryVersion, commitVersion: next.head.version, baseVersion: push.baseVersion, contentSha256: sha256.Sum256(file.plaintext),
 				byteCount: len(file.plaintext), signerSidecarId: signer, signedTimeMs: push.signedTimeMs,
 			},
 			plaintext: bytes.Clone(file.plaintext),

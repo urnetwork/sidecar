@@ -201,6 +201,15 @@ func (self *harnessAgentTool) Execute(ctx context.Context, callId string, args [
 	return self.execute(ctx, self, call, caller, args)
 }
 
+// The id of the open agent of this Harness that name is the id or the name of, false for none or for two.
+func (self *harnessAgentTool) agentIdOf(name string) (Id, bool) {
+	agent, err := self.harness.agentByIdOrName(name)
+	if err != nil {
+		return Id{}, false
+	}
+	return agent.id, true
+}
+
 // The agent args name, never the caller.
 func (self *harnessAgentTool) target(caller *harnessAgent, name string) (*harnessAgent, error) {
 	agent, err := self.harness.agentByIdOrName(name)

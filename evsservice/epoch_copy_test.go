@@ -281,7 +281,7 @@ func TestEpochCopyTranslatesADirectorysRowsInTheirOwnEpochs(t *testing.T) {
 	}
 	childX := checkTestPath("p3", "d", "x")
 	childY := checkTestPath("p3", "d", "y")
-	index, err := newCopyMoveIndex(t.TempDir())
+	index, err := newCopyMoveIndex(spoolPlace{directory: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

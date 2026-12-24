@@ -395,6 +395,23 @@ func (self *SocketListener) nameTokens() [][]byte {
 	return tokenPaths
 }
 
+// The token paths an open stream is judged by as the state moves: this listener's name under each key of the ring that
+// stands, or of the last one that stood while the newest config's detail is read, and the path its ticket named. The
+// ticket's path alone reads as a grant taken once a head drops the key the stream was opened under, which any save
+// past a rotation's overlap does (§9.4), and the stream outlives that (D-SOCK-14).
+func (self *SocketListener) streamNameTokens(ticket *protocol.SocketTicket) [][]byte {
+	if !self.namespace.blinded() {
+		return nil
+	}
+	nameTokens := [][]byte{ticket.GetNameToken()}
+	if ring := self.component.standingKeyRing(); ring != nil {
+		if tokenPaths, err := ring.CompileTokenPaths(self.name); err == nil {
+			nameTokens = append(tokenPaths, nameTokens...)
+		}
+	}
+	return nameTokens
+}
+
 // One open of the target on generation's dispatcher: admission, then the accept queue.
 func (self *SocketListener) accept(ctx context.Context, generation *socketGeneration, incoming *StreamIncoming) error {
 	request := &socketAdmissionRequest{
@@ -467,7 +484,7 @@ func (self *SocketListener) acceptStream(ctx context.Context, generation *socket
 		// A policy update can finish its live-stream scan between the ticket check and
 		// tracking this stream. Check again once the stream is visible to every later scan.
 		_, current, _ := self.component.current()
-		if !self.admission.allows(current, request, generation.identity.SidecarId, verdict.ticket) {
+		if !self.admission.allows(current, request, generation.identity.SidecarId, nil) {
 			tracked.end()
 			return &StreamRejectError{Code: protocol.StreamRejectCode_SR_DENIED}
 		}
@@ -698,7 +715,7 @@ func (self *SocketListener) recheck(policy SocketPolicy) {
 		return streams
 	}()
 	for _, stream := range streams {
-		if !self.admission.allows(policy, stream.request, stream.generation.identity.SidecarId, stream.ticket) {
+		if !self.admission.allows(policy, stream.request, stream.generation.identity.SidecarId, self.streamNameTokens(stream.ticket)) {
 			stream.Reset(protocol.StreamResetCode_RST_REVOKED)
 		}
 	}

@@ -89,7 +89,8 @@ func (self *TemplateInstallPullForTest) Answer(yes bool) {
 }
 
 // The delivery of a daemon that just started: its pull request and the request it went out under. waits runs as it
-// begins to wait for the person, with what stops this daemon.
+// begins to wait for the person, with what stops this daemon. An error with a request says that its push may be at the
+// host.
 func (self *TemplateInstallPullForTest) Start(waits func(stop func())) (string, Id, error) {
 	self.t.Helper()
 	ctx, stop := context.WithCancel(self.t.Context())
@@ -100,6 +101,10 @@ func (self *TemplateInstallPullForTest) Start(waits func(stop func())) (string, 
 	sends.proposal = sends.proposal.clone()
 	delivered, err := host.deliver(ctx, &sends, &templatePullApprovals{gate: self.world.gate, secrets: testServiceSecrets{}, authorize: self.world.gate.Authorize})
 	if err != nil {
+		if delivered != nil {
+			// what it may have sent all the same
+			return "", delivered.Request, err
+		}
 		return "", Id{}, err
 	}
 	return delivered.Pull, delivered.Request, nil

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The history rewrite and what the person is told of it (DESIGN-COMPUTE §37.9; INTEGRATION.md SCRUB-4, SCRUB-10 and
 // SCRUB-12), over the share tests' world: the devices of one member over one vault, one of them its admin. Every value

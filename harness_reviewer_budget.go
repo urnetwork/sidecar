@@ -134,6 +134,11 @@ type harnessReviewCharge struct {
 	cost     uint64
 }
 
+// Whether a check the person approved is left.
+func (self *harnessReviewBudget) room() bool {
+	return self != nil && !self.closed.Load() && self.checks < 2
+}
+
 // A third delivery cannot consume a reservation the person never approved.
 func (self *harnessReviewBudget) start() (*harnessReviewCharge, error) {
 	if self == nil || self.closed.Load() {

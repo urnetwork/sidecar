@@ -280,6 +280,8 @@ func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harness
 		return
 	}
 	if self.delivery.laterActive != 0 {
+		// the prompt's delivery is behind it, so the item is reviewed as it is kept (reviewLater)
+		reviewer.judged = true
 		if before != nil {
 			reviewer.checkout, reviewer.request = before.checkout, before.task.Task.Request
 		}

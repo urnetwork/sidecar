@@ -220,7 +220,7 @@ func (self *Sidecar) planMemberRole(ctx context.Context, memberId Id, role bridg
 		return nil, err
 	}
 	if lookForKeys && configRoleAdmitsMembers(plan.Role) && !configRoleAdmitsMembers(role) {
-		plan.Inboxes, err = self.inboxKeysLost(ctx, state.inboxesLosingAdmin(memberId, identity.SidecarId), self.inboxKeyWait())
+		plan.Inboxes, err = self.inboxKeysLost(ctx, state.inboxesLosingAdmin(identity.SidecarId, memberId), self.inboxKeyWait())
 		if err != nil {
 			return nil, err
 		}

@@ -156,6 +156,7 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 	}
 	pipe := &output.harnessRgPipeOutput
 	printer := newRgPrintGnuOutput(ctx, args, patterns, compiled, harnessGnuGrepContextRequested(argv), gnu,
+		func(text []byte) ([]byte, error) { return self.redact(ctx, text) },
 		func(record rgPrintGnuRecord) rgPrintLineDecision {
 			count := record.byteCount()
 			if !output.fits(count) {
@@ -166,6 +167,7 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 			if !output.take(count) {
 				return rgPrintLineReject
 			}
+			output.keepLine(record.content, record.read, record.shown)
 			pipe.stdout = record.appendTo(pipe.stdout)
 			if output.stop != "" {
 				return rgPrintLineAcceptAndStop
@@ -184,7 +186,7 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 	}
 	result := harnessGnuGrepResult(output, printer.exitCode(output.failed), args.Quiet)
 	if access != nil {
-		if err := self.withheld(ctx, access, result.Text, nil); err != nil {
+		if err := self.withheld(ctx, access, result.Text, output); err != nil {
 			return nil, err
 		}
 	}

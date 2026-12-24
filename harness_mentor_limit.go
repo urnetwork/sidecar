@@ -180,11 +180,13 @@ func (self *harnessAgent) standInMentor(ctx context.Context, name string, failur
 	return nil
 }
 
-// Whether the person accepted a mentor whose label is not the worker's: at the pairing, or by naming a stand-in.
-func (self *harnessAgent) mentorLabelAcknowledged() bool {
+// Whether mentor may read the run beside a worker of another label: the person acknowledged that at the pairing, or picked
+// a local stand-in, whose reading stays on this device. A paid stand-in was offered for having the worker's label, so
+// picking it acknowledges no other.
+func (self *harnessAgent) mentorLabelAccepted(mentor *InferCatalogResolution) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.spec.MentorLabelAcknowledged || self.mentor.standIn != ""
+	return self.spec.MentorLabelAcknowledged || self.mentor.standIn == mentor.Name && mentor.Entry.Label == ComputeLabelLocal
 }
 
 // Closes the prompt's question about its mentor, unanswered. The next prompt a plan refuses asks again.

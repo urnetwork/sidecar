@@ -20,6 +20,9 @@
 //	rest       every other file of the root at the push's base goes, every writer's heads included, so R2 holds with
 //	           nothing more: a writer whose head went gets 409 and plans again on the built root. The settings stay,
 //	           since only an admin writes them, and the lock is freed in the same push
+//	names      a file-mode ref's names are those at the pin, and its manifest says that every push below its own is in it
+//	           (indexView.namesThrough), so that build commits right after the pin (indexPush.exact). A push that landed
+//	           meanwhile reruns it, whether or not it wrote an index file
 //
 // The build is a function of the view at its base, the content at the pins, its signed time, the builder and the pad
 // key, and two builders of one pin write equal shards and manifests (take and the tie order give that); only each
@@ -343,7 +346,7 @@ func (self *IndexBuilder) attempt(ctx context.Context, outcome *indexBuildOutcom
 	outcome.plan = plan
 	testHookBarrier("evs.index.build.built", self.barrierKey())
 
-	// 6: sent within the push's life, the lock freed in it
+	// 6: sent within the push's life, the lock freed in it, and with a ref's names right after their pin
 	free, err := indexLockFreeFile(root, outcome.lock)
 	if err != nil {
 		return false, err
@@ -356,6 +359,7 @@ func (self *IndexBuilder) attempt(ctx context.Context, outcome *indexBuildOutcom
 	if err != nil {
 		return false, err
 	}
+	push.exact = plan.namesWritten && !view.companion
 	committed, err := indexSendPush(ctx, self.args.store, push, signedTime, self.clock, self.args.format.PushLife)
 	switch {
 	case indexRefusalNamesLock(err, root):
@@ -615,6 +619,8 @@ type indexBuildPlan struct {
 	// The documents each bucket took, by start day, and all's.
 	bucketCounts map[uint32]int
 	allCount     int
+	// The files hold a names partition.
+	namesWritten bool
 }
 
 // Two builders at one pin write identical bucket, all and names files.
@@ -755,6 +761,7 @@ func indexPlanBuild(ctx context.Context, args *indexBuildPlanArgs) (*indexBuildP
 			return nil, err
 		}
 		files = append(files, &indexPushFile{path: fresh.paths.namesManifest(), plaintext: manifest})
+		plan.namesWritten = true
 	}
 
 	// the builder's head in the bucket of t, carrying the horizon rows

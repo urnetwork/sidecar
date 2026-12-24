@@ -30,12 +30,12 @@ type pathMapReadScratch struct {
 
 var _ sidecar.BlobSource = (*pathMapReadScratch)(nil)
 
-func spoolPathMapPart(object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher) (*pathMapReadScratch, [sha256.Size]byte, error) {
+func spoolPathMapPart(place spoolPlace, object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher) (*pathMapReadScratch, [sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
 	if object.ByteCount <= 0 || int64(sidecar.DefaultEvsFormatSettings().PathMapMaxByteCount) < object.ByteCount {
 		return nil, digest, fmt.Errorf("%w: a path map of %d bytes", sidecar.ErrEvsPushInvalid, object.ByteCount)
 	}
-	part, err := newPathMapReadScratch("")
+	part, err := newPathMapReadScratch(place)
 	if err != nil {
 		return nil, digest, err
 	}
@@ -61,7 +61,7 @@ func spoolPathMapPart(object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHash
 	return part, digest, nil
 }
 
-func newPathMapReadScratch(directory string) (*pathMapReadScratch, error) {
+func newPathMapReadScratch(place spoolPlace) (*pathMapReadScratch, error) {
 	var key [chacha20poly1305.KeySize]byte
 	if _, err := rand.Read(key[:]); err != nil {
 		return nil, err
@@ -71,7 +71,7 @@ func newPathMapReadScratch(directory string) (*pathMapReadScratch, error) {
 	if err != nil {
 		return nil, err
 	}
-	spool, err := newEvacuateSpool(directory)
+	spool, err := newEvacuateSpool(place)
 	if err != nil {
 		return nil, err
 	}

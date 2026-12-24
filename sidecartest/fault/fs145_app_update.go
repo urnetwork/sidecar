@@ -13,10 +13,12 @@
 //	moved          the next incarnation boots the newest image on a second VM while the first runs on with the disk; then
 //	               the disk moves, the settings go, the first incarnation is revoked and its VM deleted. The enclave
 //	               keeps its id, its label and its designation
-//	the store      the holder of the network's store is not moved, however new the image: CLOUD_HOLDS_STORE
+//	the store      the holder of the network's store is not moved, however new the image: CLOUD_HOLDS_STORE. She moves
+//	               the store home, updates and moves it back (DESIGN-COMPUTE §11.11's own-cloud row)
 //
-// What the schedule leaves out: a move cut off on the way, which cloud_enclave_update_test.go holds at each of its
-// steps, and Google Cloud's own calls, which cloud_gcp_update_test.go does.
+// What the schedule leaves out: the store's bytes, whose moves FS-132 and HOME-4 hold to every push; a move cut off on the
+// way, which cloud_enclave_update_test.go holds at each of its steps; and Google Cloud's own calls, which
+// cloud_gcp_update_test.go does.
 
 package fault
 
@@ -72,7 +74,11 @@ func fs145AppBeside(world *fs145World, name string, record *sidecar.CloudStackRe
 		*held.Vms[1] != (sidecartest.FakeStackVm{Name: next, State: sidecartest.FakeCloudRunning}) {
 		return fmt.Errorf("%s's VMs before its admission: %+v", name, held)
 	}
+	// the guests of the updates before this one have ended
 	guests := world.world.EnclaveVms(record.StackId)
+	for 2 < len(guests) && guests[0].Ended {
+		guests = guests[1:]
+	}
 	if len(guests) != 2 || guests[0].Ended || guests[0].SidecarId != record.Prior.SidecarId || !world.world.Admitted(guests[0].SidecarId) ||
 		guests[1].Ended || guests[1].SidecarId != *record.SidecarId || guests[1].SettingsTaken || guests[1].Mounted {
 		return fmt.Errorf("%s's guests before its admission: %+v", name, guests)
@@ -222,7 +228,7 @@ func fs145AppMoved(ctx context.Context, world *fs145World, kind string, name str
 // ENC-6's image update (the file's header). restart starts the device's daemon again between the two enclaves' moves.
 func Fs145AppUpdate(net *Net, app Fs145App, restart bool) *Schedule {
 	world, steps := newFs145AppWorld(app)
-	var second *fs145Image
+	var second, third *fs145Image
 	image := func() *fs145Image { return second }
 	person := func(body func(ctx context.Context) error) *Step {
 		return fsCloudDo("person", world.fsCloudWorld, body)
@@ -313,7 +319,7 @@ func Fs145AppUpdate(net *Net, app Fs145App, restart bool) *Schedule {
 			return fs145AppNoUpdate(ctx, world, sidecar.CloudKindIndexerEnclave, "indexer", sidecar.CloudCodeInvalid, "newest image already")
 		}),
 		person(func(ctx context.Context) error {
-			world.tee.release(fs145ThirdImageVersion)
+			third = world.tee.release(fs145ThirdImageVersion)
 			machine, stackId, err := fs145AppMachine(world, "indexer")
 			if err != nil {
 				return err
@@ -323,6 +329,32 @@ func Fs145AppUpdate(net *Net, app Fs145App, restart bool) *Schedule {
 				return err
 			}
 			return fs145AppNoUpdate(ctx, world, sidecar.CloudKindIndexerEnclave, "indexer", sidecar.CloudCodeHoldsStore, "move the store first")
+		}),
+		person(func(ctx context.Context) error {
+			home := world.world.Admission().Owner()
+			first, _, err := fs145AppMachine(world, "indexer")
+			if err != nil {
+				return err
+			}
+			fs145AppHolds(world, home, false)
+			fs145AppHolds(world, first, true)
+			if err := fs145AppMoved(ctx, world, sidecar.CloudKindIndexerEnclave, "indexer", func() *fs145Image { return third }); err != nil {
+				return fmt.Errorf("once the store is at home: %w", err)
+			}
+			if err := fsStorageStoreIndexer(world.world.Admission(), home, 0); err != nil {
+				return fmt.Errorf("during the update: %w", err)
+			}
+			// it moves back to the next incarnation, which then holds it as the first did
+			next, _, err := fs145AppMachine(world, "indexer")
+			if err != nil {
+				return err
+			}
+			fs145AppHolds(world, next, false)
+			fs145AppHolds(world, home, true)
+			if err := fsStorageStoreIndexer(world.world.Admission(), next, 0); err != nil {
+				return fmt.Errorf("after the update: %w", err)
+			}
+			return fs145AppStop(ctx, world, "indexer", sidecar.CloudCodeHoldsStore)
 		}),
 	)
 	return fs145AppSchedule("ENC-6 image update", world, steps)

@@ -90,7 +90,7 @@ func TestMigratePathMapRejectsMalformedBodiesBeforeMapperLookup(t *testing.T) {
 		if wrongHash {
 			push.PathMapSha256[0] ^= 1
 		}
-		_, err = readMigrationPathMap(t.Context(), &migrationTestMapCluster{raw: raw}, "private/", &sidecar.EvsStatement{Push: push}, testId("stage"), view, true)
+		_, err = readMigrationPathMap(t.Context(), spoolPlace{}, &migrationTestMapCluster{raw: raw}, "private/", &sidecar.EvsStatement{Push: push}, testId("stage"), view, true)
 		return err
 	}
 	if err := read([]byte{0x80}, false); !errors.Is(err, errMigrationPathMapInvalid) || view.lookups != 0 {
