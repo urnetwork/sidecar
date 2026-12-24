@@ -14,8 +14,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -84,15 +86,34 @@ type supportReadingProbeFile struct {
 	probe *supportReadingProbe
 }
 
-// Runs the armed ownership change after the staged file is complete and synced.
+// Runs the armed ownership change after the staged state is complete and synced. The network's other stores write files of
+// their own meanwhile, which name no path yet, so the writer decides.
 func (self *supportReadingProbeFile) Sync() error {
 	if err := self.SidecarStoreBackendFile.Sync(); err != nil {
 		return err
+	}
+	if self.probe.afterFileSync.Load() == nil || !supportStateWriting() {
+		return nil
 	}
 	if call := self.probe.afterFileSync.Swap(nil); call != nil {
 		(*call)()
 	}
 	return nil
+}
+
+// Whether the caller runs inside a change of the support state, or inside a read mark, which writes the state by itself.
+func supportStateWriting() bool {
+	callers := make([]uintptr, 64)
+	frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers)])
+	for {
+		frame, more := frames.Next()
+		if strings.HasSuffix(frame.Function, ".(*SupportClient).changeStateFor") || strings.HasSuffix(frame.Function, ".(*SupportClient).markReadIn") {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
 }
 
 // A clock that stays at one time and fires only the scope's retry waits, at once, each after the armed call.
