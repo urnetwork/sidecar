@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -414,6 +415,37 @@ func TestBuildNamesEveryModuleItCannotDownload(t *testing.T) {
 }
 
 // A replacement in the app's own folder needs no download and no checksum.
+// The core taints an agent's run before a build that can bring somebody else's text, and tells one by a require in
+// go.mod: without one, and with AddModules off, nothing is fetched, whatever else the source says.
+func TestBuildWithoutARequireFetchesNothing(t *testing.T) {
+	for name, source := range map[string]fstest.MapFS{
+		"no go.mod":              {"main.go": {Data: []byte("package main\n\nimport (\n\t_ \"fmt\"\n\t_ \"bridge.example/ur\"\n)\n\nfunc main() {}\n")}},
+		"an import of no module": {"go.mod": {Data: []byte("module app\n\ngo 1.27\n")}, "main.go": {Data: []byte("package main\n\nimport _ \"text.example/fold\"\n\nfunc main() {}\n")}},
+		"replace, exclude, tool and go.sum alone": {
+			"go.mod":       {Data: []byte("module app\n\ngo 1.27\n\ntoolchain go1.27.9\n\nreplace text.example/fold => text.example/other v1.0.0\n\nreplace local.example => ./local\n\nexclude text.example/fold v1.1.0\n\ntool text.example/fold/cmd\n")},
+			"go.sum":       {Data: []byte("text.example/fold v1.0.0 h1:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n")},
+			"local/go.mod": {Data: []byte("module local.example\n\ngo 1.27\n\nrequire text.example/fold v1.0.0\n")},
+			"main.go":      {Data: []byte("package main\n\nimport _ \"text.example/fold\"\nimport _ \"local.example\"\n\nfunc main() {}\n")},
+		},
+	} {
+		fetcher := &countingFetcher{}
+		_, err := Build(t.Context(), &BuildArgs{Toolchain: testToolchain(t), Runner: &testRunner{}, Source: source, Fetcher: fetcher, Store: NewMemoryModuleStore()})
+		if fetchErr := (*ModuleFetchError)(nil); errors.As(err, &fetchErr) || fetcher.count.Load() != 0 {
+			t.Errorf("%s: %d downloads, %v", name, fetcher.count.Load(), err)
+		}
+	}
+}
+
+// Has nothing, and counts who asks.
+type countingFetcher struct {
+	count atomic.Int32
+}
+
+func (self *countingFetcher) FetchModuleUrl(ctx context.Context, url string, maxByteCount int64) ([]byte, error) {
+	self.count.Add(1)
+	return nil, ErrModuleNotFound
+}
+
 func TestBuildReadsAReplacementInTheFolder(t *testing.T) {
 	runner := &testRunner{}
 	result, err := Build(t.Context(), &BuildArgs{Toolchain: testToolchain(t), Runner: runner, Source: sourceOf(map[string]string{
