@@ -245,6 +245,8 @@ type urCli struct {
 	beforeDaemonUnlock func(stateDirectory string)
 	// Called once a daemon that this command had to start answers; nil calls nothing.
 	daemonStarted func()
+	// This command works on the network's mail, so callDaemon waits for a daemon that just started to have it.
+	waitsForMail bool
 	// Starts the daemon command of a copy of this ur, detached (app_daemon_copy.go).
 	spawnCopy func(command *exec.Cmd) error
 	// TEAM-M1-08's ur-cli login, nil until it lands
@@ -671,7 +673,20 @@ func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, 
 		return err
 	}
 	defer client.Close()
-	return client.Call(callCtx, method, params, confirmed, result)
+	for waited := false; ; waited = true {
+		err := client.Call(callCtx, method, params, confirmed, result)
+		if unready := isUrMailUnready(err); !self.waitsForMail || !unready && !(waited && callCtx.Err() != nil) {
+			return err
+		}
+		select {
+		case <-callCtx.Done():
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errUrMailUnready
+		case <-time.After(self.settings.SpawnRetryInterval):
+		}
+	}
 }
 
 // callDaemon for a confirmed method that asks the person at this computer to unlock: it waits as long as the prompt may

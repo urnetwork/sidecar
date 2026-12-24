@@ -176,6 +176,9 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 		preview += fmt.Sprintf("%d open runs. ", activity.Open)
 	}
 	preview += fmt.Sprintf("Restart the %s daemon. Open runs may be interrupted (%d sockets, %d live shares).", cli.instance, status.Sockets, status.LiveShares)
+	if status.EndingLosesEnclave {
+		preview += " An enclave that waits for your yes in your own cloud would be lost."
+	}
 	return []urDoctorFinding{{message: strings.TrimSpace(reason) + " Restart the unit.", failure: true, preview: preview, apply: func(ctx context.Context) error {
 		if err := self.unchanged(files); err != nil {
 			return err

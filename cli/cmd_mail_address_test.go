@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -63,6 +64,42 @@ func TestUrMailAddressAddTurnsMailOnFirst(t *testing.T) {
 	if !slices.Equal(client.created, []string{"bo", "cy", "di", "ed"}) {
 		t.Errorf("made %v", client.created)
 	}
+}
+
+// A daemon that just started has no mail to work on for a moment. A mail command waits for that, a computer that isn't
+// signed in is told at once, and one that waited in vain says that nothing was done.
+func TestUrMailWaitsForADaemonThatJustStarted(t *testing.T) {
+	calls, unready := 0, 2
+	refusal := sidecar.ErrMailUnbound
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: urMethodMailList, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			if calls += 1; calls <= unready {
+				return nil, refusal
+			}
+			return &sidecar.MailInboxPage{}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.SpawnRetryInterval = time.Millisecond
+	list := func(wants int, code int, says string) {
+		t.Helper()
+		calls = 0
+		stderr.Reset()
+		if got := cli.main(t.Context(), []string{"ur", "mail", "ls"}); got != code || !strings.Contains(stderr.String(), says) || 0 < wants && calls != wants {
+			t.Errorf("exit %d after %d calls: %q", got, calls, stderr)
+		}
+		if cli.waitsForMail {
+			t.Error("a later command would wait too")
+		}
+	}
+	list(3, urExitOk, "")
+	refusal = fmt.Errorf("%w: %w", sidecar.ErrMailUnbound, sidecar.ErrSidecarNoIdentity)
+	list(1, urExitFailed, sidecar.ErrSidecarNoIdentity.Error())
+	refusal, unready = sidecar.ErrMailUnbound, 1<<30
+	cli.settings.CallTimeout = 2 * time.Second
+	list(0, urExitFailed, errUrMailUnready.Error())
 }
 
 // Where another device began to turn mail on and never finished, and this one may not start again, the person reads what

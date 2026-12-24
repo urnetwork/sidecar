@@ -262,6 +262,8 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	cli.waitsForMail = true
+	defer func() { cli.waitsForMail = false }()
 	if options["password"] == true {
 		return runUrBurnerPassword(ctx, cli, options)
 	}

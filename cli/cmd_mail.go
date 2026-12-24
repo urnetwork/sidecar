@@ -407,12 +407,23 @@ func turnOnUrMail(ctx context.Context, cli *urCli, network string, ask bool) err
 	}
 }
 
+// What a mail command says once it waited in vain.
+var errUrMailUnready = errors.New("mail isn't ready on this computer yet, and nothing was done. ur status says what it waits for")
+
+// Whether err is the daemon's answer while a network's mail has nothing to work on, as in the first seconds after a
+// start: it did nothing, so the same call can go again. A computer that isn't signed in answers with its reason beside it.
+func isUrMailUnready(err error) bool {
+	rpcErr := (*sidecar.DaemonRpcError)(nil)
+	return errors.As(err, &rpcErr) && rpcErr.Message == sidecar.ErrMailUnbound.Error()
+}
+
 // Runs a mail command and says what it means for mail that no ur was running to take it, or that none could be started.
 func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	cli.daemonStarted = func() {
 		fmt.Fprintf(cli.stderr, "ur wasn't running on this computer, so it was started. Mail sent meanwhile arrives when its senders try again.\n")
 	}
-	defer func() { cli.daemonStarted = nil }()
+	cli.waitsForMail = true
+	defer func() { cli.daemonStarted, cli.waitsForMail = nil, false }()
 	err := runUrMailCommand(ctx, cli, options)
 	var noDaemon *urNoDaemonError
 	if errors.As(err, &noDaemon) {

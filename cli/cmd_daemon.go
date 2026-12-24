@@ -118,6 +118,9 @@ type urStatusReply struct {
 	// The sockets and live shares the daemon holds, each keeping it up (§5.8, §9.9).
 	Sockets    int `json:"sockets,omitempty"`
 	LiveShares int `json:"live_shares,omitempty"`
+	// Ending this daemon now loses an enclave that was made in the person's own cloud and waits for their yes
+	// (sidecar's Daemon.EndingLosesEnclave).
+	EndingLosesEnclave bool `json:"ending_loses_enclave,omitempty"`
 }
 
 // The networks that wait for the pass set before their keys were lost.
@@ -773,6 +776,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				}
 				if sockets, ok := target.(urSocketsTarget); ok {
 					reply.Sockets, reply.LiveShares = sockets.socketCounts()
+				}
+				if host, ok := target.(urEnclaveTarget); ok {
+					reply.EndingLosesEnclave = host.endingLosesEnclave()
 				}
 				if params.Stats {
 					stats := target.stats()
