@@ -217,11 +217,12 @@ ur approve device <sidecar_id>      lets in a phone or a computer of the same me
 
 - A device that was set up and that no device let in yet is listed as `waits to be let in, set up <time>`, under the
   name it says it has. The server lists these for the member's own devices alone. Without the server the rest is listed
-  still, and a line on stderr says that these can't be.
+  still, and a line on stderr says that these can't be. `ur approve` lists them too, below what already asks here.
 - `ur approve device` asks on /dev/tty, never through MCP. It prints the safety number, to be compared with the one the
   waiting device shows, the name it says it has, and what a yes gives: a device of the person's own like this one.
 - The computer that waits shows its own number: `ur login` prints it once the daemon has read the network's log, and `ur
   status` under the network until a device lets it in, each with who can do that. `ur login` waits at most 15 s for it.
+  `ur connect --token` prints it on a terminal; with its output elsewhere it goes on at once.
 - Nothing tells a browser's page from a computer here, so it also names `ur approve browser <sidecar_id>`, which asks
   with the page's own access.
 
@@ -246,6 +247,37 @@ ur login --invite='<link>'          joins that team, and asks for this device to
 - The device then asks to be let in, and `ur login` prints its safety number. `ur approve` on the inviting device reads
   who asked, lists them by the address that was invited, and asks for the number to be compared, as for every device.
 - A link of another network than the one the person got into asks for nothing and says so.
+
+## ur login and the 12 words (§5.6, §10.8; D-CORE-25)
+
+```text
+ur login                        on an account's first device: sets up its storage, then offers the 12 words
+ur keychain recovery-rotate     makes them later, or replaces them
+```
+
+- On an account's first device `ur login` waits, at most 15 s, until its storage is set up, and asks on /dev/tty "get your
+  12 words now?". Where the network's storage is this computer's own, it first offers to bind words the person already
+  has, and says that the words bring nothing back without an export (`ur storage export <dir>`).
+- The words are bound after the person's unlock and shown once, on /dev/tty alone. A no, a refused unlock or no terminal
+  leaves the login standing, and the command that makes them is named.
+- While no code of the person's counts, `ur status` says so under the network, with the command. `ur connect --token` says
+  the same on a terminal and asks nothing.
+
+## ur storage restore (§11.13; owner decision 1271)
+
+```text
+ur storage restore <dir>          brings an export into this account's empty storage, by the 12 words
+ur storage restore                says how far it is, and goes on with it by the words, entered again
+ur storage restore --cancel       stops it; the same export goes on with it later
+ur storage restore --give-up      removes what a stopped restore wrote, and nothing else
+ur storage restore --start-new    starts new storage instead
+```
+
+- On a computer that isn't signed in it signs in first, and holds back the new storage that a sign-in starts.
+- It checks the export whole and shows what is in it and the room it takes, before the words are typed on /dev/tty.
+- The daemon does the work. It goes on when the command ends, and the next command shows it again.
+- Only empty storage takes an export. This computer may read and write 72 hours after the restore. Once it is let in, the
+  words, entered again, end every other device's access.
 
 ## ur keychain recover and start-over (§5.9)
 
@@ -356,6 +388,7 @@ ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]
                                     recent mail, or all of it
 ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
              [--file=<path>] [--network=<net>]
+                                    says before it reads the text when mail can't go to the internet yet, and from when
 ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]
 ur mail delete <message>... [--undo] [--network=<net>]
                                     into Trash, or out of it
@@ -366,6 +399,8 @@ ur mail unblock <sender> [--network=<net>]
 ```
 
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
+- `ur mail address add` says on stderr that mail arrives only while `ur` runs here, and names `ur install-daemon` where
+  nothing starts `ur` with the computer. In a network older than mail's rules it says who turns them on, before it asks.
 - Until a mail indexer stands, both print §15.6's prompt: a phone alone cannot reliably receive mail, and a desktop
   `ur daemon`, a NAS or a VPS is needed.
 - A receiver whose listen waits on a person shows `ur approve <id>`, on this computer where its own unlock may approve

@@ -3,7 +3,9 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -21,6 +23,16 @@ import (
 func newTestUrPosterDevice(t *testing.T) (device *testUrGitDevice, world *testUrFollowWorld, confirm func(method string, params any, reply any)) {
 	t.Helper()
 	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, false)
+	// an address is spelled under the network's label, which mail reads from the dns block's GET /dns/zone
+	zone := &sidecar.DnsZone{NetworkId: world.networks[0].NetworkId(), Root: testUrLabelRoot, Label: "a7q2m9x4k1", Version: 1}
+	engines.Api().ServeService("dns", http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.Path != sidecar.DnsZonePath {
+			http.Error(w, "refused", http.StatusForbidden)
+			return
+		}
+		json.NewEncoder(w).Encode(zone)
+	}))
+	t.Cleanup(func() { engines.Api().ServeService("dns", nil) })
 	device = newTestUrGitDevice(t, world, pairs[0].writer, urEvsRepoMethods, urMailMethods, urIdMethods, urBurnerMethods)
 	device.awaitVault()
 	// right after a start ur says that mail has nothing to work on yet, and refuses to turn it on whoever asks

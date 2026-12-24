@@ -34,6 +34,8 @@ type testUrMailClient struct {
 	overErrs []error
 	// an approval every create and remove waits on, while set
 	pending *sidecar.Id
+	// that approval is given, and this many calls more don't see it yet
+	unseen int
 	// what Status answers once Enable ran, one after another and then the last; none leaves it empty
 	enabledStatuses []*sidecar.MailClientStatus
 	nextStatuses    []*sidecar.MailClientStatus
@@ -90,8 +92,12 @@ func (self *testUrMailClient) Aliases(ctx context.Context) ([]*sidecar.MailAddre
 func (self *testUrMailClient) CreateAlias(ctx context.Context, args *sidecar.MailAliasCreateArgs) (*sidecar.MailAddressLookup, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.pending != nil {
-		return nil, &sidecar.ApprovalPendingError{ApprovalId: *self.pending}
+	if approvalId := self.pending; approvalId != nil {
+		if self.unseen == 1 {
+			self.pending = nil
+		}
+		self.unseen = max(0, self.unseen-1)
+		return nil, &sidecar.ApprovalPendingError{ApprovalId: *approvalId}
 	}
 	self.created = append(self.created, args.LocalPart)
 	lookup := &sidecar.MailAddressLookup{Known: true, Kind: protocol.MailAddressKind_MAIL_ADDRESS_ID, Address: args.LocalPart + "@acme.root.example"}
