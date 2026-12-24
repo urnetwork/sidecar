@@ -345,8 +345,9 @@ type testUrDaemonTarget struct {
 	// a key store holds the key, so no pass is needed
 	keyStoreOpens bool
 	keyStoreWait  osKeyStoreWait
-	passSet       bool
-	retryAfter    time.Duration
+	// the store waits, and the keychain has a pass meanwhile
+	passKept   bool
+	retryAfter time.Duration
 	// The key store's dialog: a call is told on shown, and waits for the answer. Nil shows none.
 	shown      chan struct{}
 	answers    chan bool
@@ -379,7 +380,7 @@ func (self *testUrDaemonTarget) unlock(pass []byte) error {
 func (self *testUrDaemonTarget) lock() {}
 
 func (self *testUrDaemonTarget) keyStoreStanding() (osKeyStoreKind, osKeyStoreWait, bool) {
-	return "", self.keyStoreWait, self.passSet && !self.keyStoreOpens
+	return "", self.keyStoreWait, self.passKept && !self.keyStoreOpens
 }
 
 func (self *testUrDaemonTarget) passRetryAfter() time.Duration {
@@ -447,7 +448,7 @@ func startTestControlDaemon(t *testing.T, target urDaemonTarget, hostStores func
 // ur unlock reads the pass from the terminal alone: what stdin holds never reaches the daemon, and with no terminal
 // it refuses rather than read stdin.
 func TestPassNeverFromStdin(t *testing.T) {
-	target := &testUrDaemonTarget{passSet: true, keyStoreWait: osKeyStoreWaitFailed}
+	target := &testUrDaemonTarget{passKept: true, keyStoreWait: osKeyStoreWaitFailed}
 	daemon := startTestUnlockDaemon(t, target, "bash")
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	cli.stdin = strings.NewReader("stdin-pass\n")
@@ -509,7 +510,7 @@ func TestUnlockByTheKeyStoreAsksNoPass(t *testing.T) {
 // or a store that failed otherwise. Status answers while it asks, and a caller who leaves takes the dialog away.
 func TestUnlockShowsTheKeyStoresDialogForAPressAlone(t *testing.T) {
 	newTarget := func(wait osKeyStoreWait) *testUrDaemonTarget {
-		return &testUrDaemonTarget{keyStoreWait: wait, passSet: true, retryAfter: 90 * time.Second, shown: make(chan struct{}, 2), answers: make(chan bool)}
+		return &testUrDaemonTarget{keyStoreWait: wait, passKept: true, retryAfter: 90 * time.Second, shown: make(chan struct{}, 2), answers: make(chan bool)}
 	}
 	for _, row := range []struct {
 		name, parent string
