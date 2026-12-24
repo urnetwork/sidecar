@@ -29,6 +29,19 @@ func runUrStorageLeft(ctx context.Context, cli *urCli, network string, dir strin
 	for _, item := range reply.Items {
 		cli.printf("%s\n", urStorageLeftLine(item))
 	}
+	imported := 0
+	for _, item := range reply.Items {
+		if item.Imported {
+			imported += 1
+		}
+	}
+	if 0 < imported {
+		cli.printf("%s set aside: the storage in use came back from an export taken before them, and nothing merges them into it. ur storage left <folder> writes them out.\n",
+			urStorageChangesText(imported))
+	}
+	if dir == "" && imported == len(reply.Items) {
+		return nil
+	}
 	if dir == "" {
 		cli.printf("this device made these for the storage that left it, and its own cannot take them. They go there should this device use that storage again; ur storage left <folder> writes them out.\n")
 		return nil

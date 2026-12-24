@@ -62,6 +62,20 @@ func TestStorageReadLedgerQueued(t *testing.T) {
 	}
 }
 
+// The store these tests' transports are of. Its link counts what the holder answers, and dials nothing here; its holder
+// answered before, so an answer changes nothing that it would announce or ask a status for.
+func newTestStorageReadStore(t *testing.T) *storageRemoteStore {
+	t.Helper()
+	link, err := NewStorageHolderLink(&StorageHolderLinkArgs{Dial: func(context.Context, protocol.StoreOpenKind) (net.Conn, error) {
+		return nil, errors.New("a read's store dialed its holder")
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(link.Close)
+	return &storageRemoteStore{link: link, answered: true}
+}
+
 // A stand-in for the first lookup during ref resolution. It only sends an
 // ordinary GET over the shared store transport, then returns a sentinel.
 type testStorageReadLookup struct {
@@ -94,7 +108,7 @@ func (self *testStorageReadLookup) CurrentRepoKey(ctx context.Context, repoId Id
 // POST, so an owner attached only to the POST would miss the entire call.
 func TestStorageReadLedgerLookup(t *testing.T) {
 	wire := testStorageAttemptTransport(t, []string{testStorageFixed, testStorageChunked})
-	lookup := &testStorageReadLookup{transport: &storageRemoteTransport{store: testStorageReadStore(t), transport: wire}, err: errors.New("lookup stopped")}
+	lookup := &testStorageReadLookup{transport: &storageRemoteTransport{store: newTestStorageReadStore(t), transport: wire}, err: errors.New("lookup stopped")}
 	repo := newEvsTestWriter(t).repo
 	repo.client.args.Gkm = lookup
 	args := &EvsReadArgs{Version: 1, Path: "p", NoWait: true}
@@ -111,19 +125,6 @@ func TestStorageReadLedgerLookup(t *testing.T) {
 	}
 }
 
-// The store of a read test's transport, with the link the product's constructor always gives it, whose holder nobody dials.
-func testStorageReadStore(t *testing.T) *storageRemoteStore {
-	t.Helper()
-	link, err := NewStorageHolderLink(&StorageHolderLinkArgs{Dial: func(context.Context, protocol.StoreOpenKind) (net.Conn, error) {
-		return nil, errors.New("a read test dials no holder")
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(link.Close)
-	return &storageRemoteStore{link: link}
-}
-
 func testStorageReadRequest(t *testing.T, owner *storageReadLedger) *http.Request {
 	t.Helper()
 	ctx := context.WithValue(t.Context(), storageReadOwnerKey{}, owner)
@@ -138,7 +139,7 @@ func testStorageReadRequest(t *testing.T, owner *storageReadLedger) *http.Reques
 // The cache supplies no evidence about any of the three HTTP assignments.
 func TestStorageReadLedgerRetry(t *testing.T) {
 	wire := testStorageAttemptTransport(t, []string{testStorageFixed, ""}, []string{testStorageFixed})
-	remote := &storageRemoteTransport{store: testStorageReadStore(t), transport: wire}
+	remote := &storageRemoteTransport{store: newTestStorageReadStore(t), transport: wire}
 	owner := new(storageReadLedger)
 	for range 2 {
 		response, err := remote.RoundTrip(testStorageReadRequest(t, owner))
@@ -168,7 +169,7 @@ func TestStorageReadLedgerTerminal(t *testing.T) {
 			if name == "failed" {
 				reply = ""
 			}
-			remote := &storageRemoteTransport{store: testStorageReadStore(t), transport: testStorageAttemptTransport(t, []string{reply})}
+			remote := &storageRemoteTransport{store: newTestStorageReadStore(t), transport: testStorageAttemptTransport(t, []string{reply})}
 			owner := new(storageReadLedger)
 			response, err := remote.RoundTrip(testStorageReadRequest(t, owner))
 			if name == "failed" {
@@ -293,7 +294,7 @@ func TestStorageReadLedgerQueueSource(t *testing.T) {
 	if repo.storageReadQueueSource() != nil {
 		t.Fatal("local transport gave a remote queue proof")
 	}
-	remote := &storageRemoteTransport{store: testStorageReadStore(t), transport: &storageTransport{}}
+	remote := &storageRemoteTransport{store: newTestStorageReadStore(t), transport: &storageTransport{}}
 	set(remote)
 	if repo.storageReadQueueSource() != nil {
 		t.Fatal("unbound handle")

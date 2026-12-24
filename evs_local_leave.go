@@ -231,6 +231,10 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 	args := []string{"bundle", "create", "--progress", path}
 	for _, record := range records {
 		name := EvsGitRefOfName(record.RefName)
+		if record.Kept != nil && record.Git != nil {
+			// what an import took, at the ref that keeps it (evs_local_imported.go)
+			name = evsLocalKeptRef(record.Kept.MigrationId, record.Git.RefId)
+		}
 		tip, err := mount.localRef(ctx, name)
 		if err != nil {
 			return false, err

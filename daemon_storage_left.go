@@ -33,6 +33,8 @@ type DaemonStorageLeftItem struct {
 	Count     int      `json:"count"`
 	MadeMs    int64    `json:"made_ms"`
 	ByteCount int64    `json:"byte_count,omitempty"`
+	// an import of an older export took it from the storage in use
+	Imported bool `json:"imported,omitempty"`
 }
 
 // Both methods' reply. Dir is the folder an export made, "" with nothing to write; Unwritten counts what is not in it, a
@@ -49,7 +51,7 @@ func newDaemonStorageLeftReply(items []*StorageLeftItem, dir string) *DaemonStor
 	reply := &DaemonStorageLeftReply{Items: []*DaemonStorageLeftItem{}, Dir: dir}
 	for _, item := range items {
 		reply.Items = append(reply.Items, &DaemonStorageLeftItem{
-			Kind: string(item.Kind), RepoId: item.RepoId, Repo: item.Repo, Names: item.Names, Count: item.Count, MadeMs: item.MadeMs, ByteCount: item.ByteCount,
+			Kind: string(item.Kind), RepoId: item.RepoId, Repo: item.Repo, Names: item.Names, Count: item.Count, MadeMs: item.MadeMs, ByteCount: item.ByteCount, Imported: item.Imported,
 		})
 	}
 	return reply

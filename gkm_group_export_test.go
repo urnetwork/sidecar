@@ -33,6 +33,16 @@ func (self *GkmGroupClient) TestHoldEpoch(repoId Id, group MlsGroup, header []by
 	})
 }
 
+// Marks the held generation of a repo as poisoned, as a ladder that does not chain on it does.
+func (self *GkmGroupClient) TestPoisonGeneration(repoId Id, generation uint64) error {
+	held, err := self.heldGeneration(repoId, generation)
+	if err != nil {
+		return err
+	}
+	held.poisoned = true
+	return self.putHeldGeneration(repoId, held)
+}
+
 // What this client holds of generation g: its key, nil for one it never opened, and whether it holds it as poisoned;
 // found false for none.
 func (self *GkmGroupClient) TestHeldGeneration(repoId Id, generation uint64) (key *EvsRepoKey, poisoned bool, found bool, err error) {
