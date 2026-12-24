@@ -8250,3 +8250,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - The files stand in config as a dated version, `all/models/<version>/`, with `manifest.json` and `LICENSE` beside them, and the api serves them from there. That form is the lead’s reading of the owner’s words.
     - It changes D-INFER-12 and QD-1409 of DESIGN-COMPUTE.md, and where 1249’s files are held.
     - The code still has the earlier way (2026-12-24).
+
+1279. **What happens when storage moves back to our servers while a legal hold keeps its old copy there?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
+    - Answer: The way back waits, with the ordinary answer that the store is busy. It never says why, as 184 asks.
+    - Minutes of the write batches that wait only for a hold don’t count toward the 1,440 waiting minutes that a run of the hourly evacuation passes over, so a hold on one network holds up no other’s.
+    - Moving storage home is switched off today, so nobody meets this yet. Not joined yet (2026-12-24).
