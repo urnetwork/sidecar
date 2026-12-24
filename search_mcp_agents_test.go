@@ -169,7 +169,7 @@ func TestSearchMcpAgentsRefusesAHitWithoutProof(t *testing.T) {
 	}
 	world := newTestMcpSearchWorld(t, testMcpAgentsDocuments(t, 3)...)
 	world.fold = func(hits []SearchHit) {
-		hits[0].Signer, hits[1].Signer, hits[2].Signer = hits[0].Signer, hits[0].Signer, evsTestId("dana laptop")
+		hits[1].Signer, hits[2].Signer = hits[0].Signer, evsTestId("dana laptop")
 	}
 	if result, data := world.agents(t, "limiter"); len(result.Groups) != 2 || !world.answered(result, data) {
 		t.Fatalf("two agents' proven hits were refused: %d groups", len(result.Groups))
