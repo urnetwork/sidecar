@@ -156,9 +156,6 @@ func (self *SidecarRecord) SessionReader() *SessionReader {
 func (self *SessionReader) VaultId() (Id, error) {
 	auth := self.record.writer.auth()
 	route, err := recordVaultRoute(auth, self.record.writer.sidecarId)
-	if errors.Is(err, ErrRecordLogUnread) {
-		return Id{}, ErrRecordLogUnread
-	}
 	if err != nil {
 		return Id{}, err
 	}
