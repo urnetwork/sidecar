@@ -104,7 +104,7 @@ func testPlanRelay(t *testing.T, window *testPlanRelayWindow) (*enclaveModelRela
 	if err != nil {
 		t.Fatal(err)
 	}
-	relay := &enclaveModelRelay{ctx: t.Context(), authorize: func(id Id) bool { return id == device }, listed: func(host string) bool { return host == "api.example" }, open: func(ctx context.Context) (FetchSession, error) {
+	relay := &enclaveModelRelay{ctx: t.Context(), authorize: func(ctx context.Context, id Id) bool { return ctx.Err() == nil && id == device }, listed: func(host string) bool { return host == "api.example" }, open: func(ctx context.Context) (FetchSession, error) {
 		if window == nil {
 			t.Fatal("rejected open reached the socket")
 		}
@@ -145,7 +145,7 @@ func TestEnclaveRelaySeesNoContent(t *testing.T) {
 	window := &testPlanRelayWindow{t: t, target: edge}
 	relay, incoming := testPlanRelay(t, window)
 	done := make(chan struct{})
-	device := &modelEnclaveSession{choice: "enclave:lab", current: relay.listed, open: func(ctx context.Context, metadata []byte) (net.Conn, error) {
+	device := &modelEnclaveSession{choice: "enclave:lab", current: func(ctx context.Context, host string) bool { return relay.listed(host) }, open: func(ctx context.Context, metadata []byte) (net.Conn, error) {
 		if !bytes.Equal(metadata, incoming.Metadata) {
 			t.Fatal("metadata beyond the company name")
 		}
@@ -202,7 +202,7 @@ func TestEnclaveRelaySeesNoContent(t *testing.T) {
 // A stale incarnation between resolution and dial names the route, with no fallback.
 func TestEnclaveRelayStoppedFailsNamingIt(t *testing.T) {
 	up := true
-	session := &modelEnclaveSession{choice: "enclave:lab", current: func(host string) bool { return up }, open: func(ctx context.Context, metadata []byte) (net.Conn, error) {
+	session := &modelEnclaveSession{choice: "enclave:lab", current: func(ctx context.Context, host string) bool { return up }, open: func(ctx context.Context, metadata []byte) (net.Conn, error) {
 		t.Fatal("opened a stopped route")
 		return nil, nil
 	}}

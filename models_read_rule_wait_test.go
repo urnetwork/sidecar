@@ -8,6 +8,10 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Time that stands still until it is waited on: each wait calls waited, then has passed.
@@ -118,6 +122,51 @@ func TestModelCallWaitsForTheHeadsPolicy(t *testing.T) {
 	fixture.replica.follower.aclEngine = nil
 	if models, err := source.ComputeNetworkModels(t.Context()); models != nil || !errors.Is(err, ErrComputePolicyUnread) {
 		t.Fatalf("a device without a policy: %v, %v", models, err)
+	}
+}
+
+// A model call by way of an enclave is judged at both its ends, each of which installs a statement's policy at a moment of
+// its own. An end asked in the moment before waits for that policy, and refuses where the policy never comes (MODEL-9).
+func TestEnclaveModelRouteWaitsForTheHeadsPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorldOf(t, AuthFeatureComputePolicy|AuthFeatureEnclaves)
+	clock := &testReadRuleClock{}
+	fixture.core.clock = clock
+	device, incarnation := fixture.device.sidecarId, fixture.net.incarnation("relay agents")
+	statement := func(signedType bridge.SignedType, body proto.Message) {
+		fixture.net.mustPost(fixture.consented, signedType, body)
+		entry := fixture.net.entries[len(fixture.net.entries)-1]
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+		clock.now = time.UnixMilli(fixture.member.State().TimeMs())
+	}
+	statement(bridge.SignedType_SIGNED_SIDECAR_ADMIT, fixture.net.enclaveAdmission(incarnation, fixture.consented.memberId, testConfigId("relay")))
+	waits := 0
+	clock.waited = func() {
+		waits += 1
+		if waits == 2 {
+			fixture.compileACL()
+		}
+	}
+	if !fixture.core.settledModelEnclavePair(t.Context(), device, incarnation.sidecarId) || waits != 2 {
+		t.Fatalf("the enclave's admission was judged after %d waits, before its policy was installed", waits)
+	}
+	if fixture.core.settledModelEnclavePair(t.Context(), device, NewId()) ||
+		fixture.core.settledModelEnclavePair(t.Context(), fixture.consented.sidecarId, incarnation.sidecarId) || waits != 2 {
+		t.Fatal("a pair that does not stand, or that this device is no part of, was let through or waited for")
+	}
+
+	// opening the window of another device's exit waits as the call's route does, and this device is no exit of its own
+	statement(bridge.SignedType_SIGNED_SIDECAR_ADMIT, fixture.net.enclaveAdmission(fixture.net.incarnation("more agents"), fixture.consented.memberId, testConfigId("more")))
+	waits = 0
+	if window, err := fixture.core.OpenModelExit(t.Context(), "sidecar:"+device.String()); window != nil || !errors.Is(err, ErrServiceEgressUnavailable) || waits != 2 {
+		t.Fatalf("an exit's window was refused after %d waits, before the policy was installed: %v", waits, err)
+	}
+
+	statement(bridge.SignedType_SIGNED_SIDECAR_ADMIT, fixture.net.enclaveAdmission(fixture.net.incarnation("other agents"), fixture.consented.memberId, testConfigId("other")))
+	clock.waited = nil
+	began := clock.now
+	if fixture.core.settledModelEnclavePair(t.Context(), device, incarnation.sidecarId) || clock.now.Sub(began) != DefaultModelsKeySettings().ReadRuleMovedTimeout {
+		t.Fatalf("a policy that never came let a call through, or was waited for %s", clock.now.Sub(began))
 	}
 }
 

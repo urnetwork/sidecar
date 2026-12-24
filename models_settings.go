@@ -40,9 +40,9 @@ type ModelsKeySettings struct {
 	// How long a run's read of the file waits for the store before the file as last read answers in its place
 	// (MemberHarnessConfig.ReadKept; D-PAR-10): 2 s. Must be positive.
 	ConfigReadWaitTimeout time.Duration
-	// How long a read of the current model rule waits for the policy of a head this device has applied and is still
-	// installing (Sidecar.McpModelFloor), and how often it looks: 5 s, far past one install, and 50 ms. Past it the rule
-	// is refused as unread. Must be positive.
+	// How long a read of the current model rule, a model call and its way out wait for the policy of a head this device has
+	// applied and is still installing (Sidecar.settledPolicy), and how often they look: 5 s, far past one install, and
+	// 50 ms. Past it the read or the call is refused, the policy unread. Must be positive.
 	ReadRuleMovedTimeout  time.Duration
 	ReadRuleMovedInterval time.Duration
 	// How a person's first change waits for the vault this device files for it (RecordVault.Ensure): one second at a
