@@ -60,6 +60,8 @@ type PrivacyCaptureSettings struct {
 	// How much of a stream of unknown length is read before it counts as the most a scan keeps of one for its views: 1
 	// MiB, which it counts as until then. Most objects and keys end within it.
 	ScanProbeByteCount int64
+	// How often one scan lists a tree whose files go as it reads them, before it refuses those: 16.
+	ScanTreeListingCount int
 }
 
 // A new instance on every call.
@@ -73,6 +75,7 @@ func DefaultPrivacyCaptureSettings() *PrivacyCaptureSettings {
 		ScanItemConcurrency:  min(runtime.GOMAXPROCS(0), 8),
 		ScanItemsByteCount:   128 * 1024 * 1024,
 		ScanProbeByteCount:   1024 * 1024,
+		ScanTreeListingCount: 16,
 	}
 }
 
@@ -154,6 +157,9 @@ type PrivacyItem struct {
 	Open func() (io.ReadCloser, error)
 	// About how long that stream is, for a scan's budget alone. 0 where nobody knows.
 	openByteCount int64
+	// The tree in use that listed the item, and what tells it that the item's file is gone (privacy_store.go).
+	tree *privacyTree
+	gone func()
 	// When set, the body in place of Body (HoldChunks).
 	chunked *privacyChunkedBody
 }
@@ -587,9 +593,53 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 				(rule.says == nil || rule.says.Match(item.heldBody()))
 		})
 	}
-	givenItems := items
-	items, itemAts := privacyDistinctItems(givenItems)
 	// the matcher is only read from here on; the findings keep the items' order
+	for listingCount := 1; 0 < len(items); listingCount++ {
+		for i, itemFindings := range self.scanWith(matcher, items) {
+			item := items[i]
+			classItemCounts[item.Class] += 1
+			for _, bodyFinding := range itemFindings {
+				// under this item's own name, where the body was read for another
+				itemFinding := *bodyFinding
+				itemFinding.Class, itemFinding.Source = item.Class, item.Name
+				finding := &itemFinding
+				if !declared(item, finding) {
+					findings = append(findings, finding)
+				}
+			}
+		}
+		var goneFindings []*PrivacyFinding
+		items, goneFindings = privacyRelistedItems(items, listingCount < self.settings.ScanTreeListingCount)
+		findings = append(findings, goneFindings...)
+	}
+	return findings, refusals, classItemCounts
+}
+
+// What a scan of items has yet to read since files of their trees went as it came to them: those trees as they stand
+// now. Where relist is false, the scan has listed them often enough, and each file that went is refused.
+func privacyRelistedItems(items []*PrivacyItem, relist bool) (relistedItems []*PrivacyItem, findings []*PrivacyFinding) {
+	trees := map[*privacyTree]bool{}
+	for _, item := range items {
+		if item.tree == nil || trees[item.tree] {
+			continue
+		}
+		trees[item.tree] = true
+		goneSources := item.tree.takeGone()
+		if relist && 0 < len(goneSources) {
+			relistedItems = append(relistedItems, item.tree.items()...)
+			continue
+		}
+		for _, source := range goneSources {
+			findings = append(findings, &PrivacyFinding{Needle: source, NeedleKind: privacyNeedleRefused, Class: item.Class, Source: source,
+				Form: "the tree's files went faster than the scan could list them, so nothing in this one was read"})
+		}
+	}
+	return relistedItems, findings
+}
+
+// What the matcher finds in each of givenItems, several read at once. A body that several hold alike is read once.
+func (self *PrivacyCapture) scanWith(matcher *privacyMatcher, givenItems []*PrivacyItem) [][]*PrivacyFinding {
+	items, itemAts := privacyDistinctItems(givenItems)
 	itemFindings := make([][]*PrivacyFinding, len(items))
 	var taken atomic.Int64
 	var scans sync.WaitGroup
@@ -612,19 +662,11 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 		})
 	}
 	scans.Wait()
-	for i, item := range givenItems {
-		classItemCounts[item.Class] += 1
-		for _, bodyFinding := range itemFindings[itemAts[i]] {
-			// under this item's own name, where the body was read for another
-			itemFinding := *bodyFinding
-			itemFinding.Class, itemFinding.Source = item.Class, item.Name
-			finding := &itemFinding
-			if !declared(item, finding) {
-				findings = append(findings, finding)
-			}
-		}
+	givenFindings := make([][]*PrivacyFinding, len(givenItems))
+	for i := range givenItems {
+		givenFindings[i] = itemFindings[itemAts[i]]
 	}
-	return findings, refusals, classItemCounts
+	return givenFindings
 }
 
 // How many keys the test hook and the case gave the scan to look for (AddSecret).

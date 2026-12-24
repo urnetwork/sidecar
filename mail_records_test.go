@@ -454,7 +454,7 @@ func TestMailRecordsDeviceApproval(t *testing.T) {
 
 // Api tells a device of the repair it approved, which wakes a pass that binds the client again: the approved repair still
 // posts the device's lost key. A pass that binds other routes, or an admin who is one no more, ends it, and a key that
-// replaces another ends with any new binding.
+// replaces another ends with any new binding before its post, however often it is taken up.
 func TestMailRecordsApprovedRepairSurvivesItsWake(t *testing.T) {
 	world := newMailClientTestWorld(t)
 	client := world.client

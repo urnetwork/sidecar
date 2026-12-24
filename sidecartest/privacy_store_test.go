@@ -9,10 +9,13 @@ import (
 	"compress/gzip"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -247,6 +250,98 @@ func TestPrivacyStoreScanReadsTheTreeAtEachScan(t *testing.T) {
 	findings = capture.Scan()
 	if direct, allInSource := testPrivacyDirectFindings(findings, store+" head/aa/_"); len(direct) != 1 || !allInSource {
 		t.Errorf("a canary written since:\n%s", testPrivacyFindingsText(findings))
+	}
+}
+
+// A tree in use: opening is called with each path as the scan comes to it, before it opens.
+type testPrivacyLiveFs struct {
+	fs.FS
+	opening func(path string)
+}
+
+func (self *testPrivacyLiveFs) Open(path string) (fs.File, error) {
+	self.opening(path)
+	return self.FS.Open(path)
+}
+
+// A file gone between the listing and its opening is read where it went, under a name of its own or over a file the scan
+// had read by then, and one that is there no more is no finding. A tree whose files go at every listing is refused.
+func TestPrivacyStoreScanListsATreeInUseAgain(t *testing.T) {
+	cases := []struct {
+		name string
+		// what the device does to its store as the scan comes to spill/b
+		change func(store string) error
+		// where the canary that spill/b held is found, empty where it is nowhere
+		wantSource string
+	}{
+		{name: "renamed", wantSource: "spill/c", change: func(store string) error {
+			return os.Rename(filepath.Join(store, "spill", "b"), filepath.Join(store, "spill", "c"))
+		}},
+		{name: "renamed over a file the scan had read", wantSource: "spill/a", change: func(store string) error {
+			return os.Rename(filepath.Join(store, "spill", "b"), filepath.Join(store, "spill", "a"))
+		}},
+		{name: "removed", change: func(store string) error {
+			return os.Remove(filepath.Join(store, "spill", "b"))
+		}},
+		{name: "removed with its directory", change: func(store string) error {
+			return os.RemoveAll(filepath.Join(store, "spill"))
+		}},
+	}
+	for _, c := range cases {
+		settings := DefaultPrivacyCaptureSettings()
+		// one after another, in the listing's order
+		settings.ScanItemConcurrency = 1
+		capture := NewPrivacyCaptureWithSettings(settings)
+		canary := capture.Canary("file contents")
+		store, _ := newTestPrivacyStore(t)
+		writeTestPrivacyFile(t, store, "spill/a", []byte("the first spill"))
+		writeTestPrivacyFile(t, store, "spill/b", canary)
+		openCount := 0
+		capture.AddFs(PrivacyClassStore, store, &testPrivacyLiveFs{FS: os.DirFS(store), opening: func(path string) {
+			if path != "spill/b" {
+				return
+			}
+			openCount += 1
+			if openCount == 1 {
+				if err := c.change(store); err != nil {
+					t.Error(err)
+				}
+			}
+		}})
+		findings := capture.Scan()
+		if openCount != 1 {
+			t.Errorf("%s: the file that went was opened %d times", c.name, openCount)
+		}
+		if c.wantSource == "" {
+			if len(findings) != 0 {
+				t.Errorf("%s:\n%s", c.name, testPrivacyFindingsText(findings))
+			}
+			continue
+		}
+		if direct, allInSource := testPrivacyDirectFindings(findings, store+" "+c.wantSource); len(direct) != 1 || !allInSource {
+			t.Errorf("%s: want the canary in %s:\n%s", c.name, c.wantSource, testPrivacyFindingsText(findings))
+		}
+	}
+
+	settings := DefaultPrivacyCaptureSettings()
+	settings.ScanItemConcurrency, settings.ScanTreeListingCount = 1, 3
+	capture := NewPrivacyCaptureWithSettings(settings)
+	canary := capture.Canary("file contents")
+	store, _ := newTestPrivacyStore(t)
+	writeTestPrivacyFile(t, store, "spill/0", canary)
+	moveCount := 0
+	capture.AddFs(PrivacyClassStore, store, &testPrivacyLiveFs{FS: os.DirFS(store), opening: func(path string) {
+		if path != fmt.Sprintf("spill/%d", moveCount) {
+			return
+		}
+		moveCount += 1
+		if err := os.Rename(filepath.Join(store, filepath.FromSlash(path)), filepath.Join(store, "spill", strconv.Itoa(moveCount))); err != nil {
+			t.Error(err)
+		}
+	}})
+	findings := capture.Scan()
+	if len(findings) != 1 || findings[0].NeedleKind != privacyNeedleRefused || findings[0].Source != store+" spill/2" || moveCount != settings.ScanTreeListingCount {
+		t.Errorf("a file that moved %d times:\n%s", moveCount, testPrivacyFindingsText(findings))
 	}
 }
 
