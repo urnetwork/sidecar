@@ -58,6 +58,8 @@ type evsExportFormat2 struct {
 	elided []*evsExportElided
 	// the stubs written as a regular file's because the version's mode went with its entry
 	unknownModeCount uint64
+	// by each top-level name's token, the version that first wrote at or under it
+	firstWritten map[EvsToken]uint64
 }
 
 // One change whose entry version evs withheld, of the statement it committed in.
@@ -92,7 +94,7 @@ func EvsExportDroppedStub(dropId Id, entrySha256 []byte) []byte {
 
 // The scan of a file-mode ref's statements: every path's last change, and its drops, executed ones kept.
 func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHead) (*evsExportFormat2, error) {
-	scan := &evsExportFormat2{lastChanged: map[string]uint64{}}
+	scan := &evsExportFormat2{lastChanged: map[string]uint64{}, firstWritten: map[EvsToken]uint64{}}
 	found := []*evsExportDrop{}
 	cancelled := map[string]bool{}
 	for _, statement := range head.Statements {
@@ -112,6 +114,9 @@ func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHea
 		}
 		for _, change := range payload.Changes {
 			scan.lastChanged[string(change.TokenPath.Bytes())] = statement.Version
+			if change.WritesEntry() && 0 < len(change.TokenPath) && scan.firstWritten[change.TokenPath[0]] == 0 {
+				scan.firstWritten[change.TokenPath[0]] = statement.Version
+			}
 			if change.Elided() {
 				scan.elided = append(scan.elided, &evsExportElided{statement: statement, change: change})
 			}
@@ -154,6 +159,9 @@ func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHea
 		if scan.dropOfElided(elided.statement, elided.change) == nil {
 			return nil, fmt.Errorf("%w: version %d holds an entry version evs withheld and no executed drop lists", ErrEvsEntryRefused, elided.statement.Version)
 		}
+	}
+	if err := self.checkExportLogins(ctx, scan); err != nil {
+		return nil, err
 	}
 	return scan, nil
 }
