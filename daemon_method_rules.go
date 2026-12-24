@@ -239,7 +239,7 @@ func (self *DaemonCall) UnderHarness(ctx context.Context) bool {
 // (daemonAgentConfirms) that comes from under a harness.
 func (self *DaemonCall) statementOrigin(ctx context.Context, name string) SidecarActOrigin {
 	origin := daemonConnectionOrigin(self)
-	if origin == SidecarActConfirmed && daemonAgentConfirms[name] != "" && self.underHarness(ctx) {
+	if origin == SidecarActConfirmed && daemonAgentConfirms[name] != "" && self.UnderHarness(ctx) {
 		return SidecarActUnconfirmed
 	}
 	return origin
