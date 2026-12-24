@@ -141,16 +141,17 @@ func TestHarnessSaveTakesPresenceOnceWhereAgentsGetMore(t *testing.T) {
 
 // What a save is confirmed for is itself: its vault, its name and its content.
 func TestHarnessSavePresenceNamesItsContent(t *testing.T) {
-	networkId, memberId, vaultId := NewId(), NewId(), NewId()
+	nonce, networkId, memberId, vaultId := harnessSaveNonce{1}, NewId(), NewId(), NewId()
 	saving := &harnessSaving{save: HarnessSaveInstructions, content: []byte("text")}
-	body := string(harnessSaveBody(networkId, memberId, vaultId, saving))
+	body := string(harnessSaveBody(nonce, networkId, memberId, vaultId, saving))
 	for name, other := range map[string][]byte{
-		"network": harnessSaveBody(NewId(), memberId, vaultId, saving),
-		"member":  harnessSaveBody(networkId, NewId(), vaultId, saving),
-		"vault":   harnessSaveBody(networkId, memberId, NewId(), saving),
-		"save":    harnessSaveBody(networkId, memberId, vaultId, &harnessSaving{save: HarnessSaveMemoryText, content: saving.content}),
-		"content": harnessSaveBody(networkId, memberId, vaultId, &harnessSaving{save: saving.save, content: []byte("texT")}),
-		"split":   harnessSaveBody(networkId, memberId, vaultId, &harnessSaving{save: saving.save + "t", content: []byte("ext")}),
+		"question": harnessSaveBody(harnessSaveNonce{2}, networkId, memberId, vaultId, saving),
+		"network":  harnessSaveBody(nonce, NewId(), memberId, vaultId, saving),
+		"member":   harnessSaveBody(nonce, networkId, NewId(), vaultId, saving),
+		"vault":    harnessSaveBody(nonce, networkId, memberId, NewId(), saving),
+		"save":     harnessSaveBody(nonce, networkId, memberId, vaultId, &harnessSaving{save: HarnessSaveMemoryText, content: saving.content}),
+		"content":  harnessSaveBody(nonce, networkId, memberId, vaultId, &harnessSaving{save: saving.save, content: []byte("texT")}),
+		"split":    harnessSaveBody(nonce, networkId, memberId, vaultId, &harnessSaving{save: saving.save + "t", content: []byte("ext")}),
 	} {
 		if string(other) == body {
 			t.Errorf("another %s has the same bytes", name)
@@ -169,6 +170,95 @@ func TestHarnessSavePresenceNamesItsContent(t *testing.T) {
 	}
 	if reflect.DeepEqual(saver.seen[0], saver.seen[1]) {
 		t.Fatal("two texts were confirmed by the same bytes")
+	}
+}
+
+// Whoever runs the page can keep an answer, and give it again. It confirms nothing the second time, though the save is the
+// same to its last byte.
+func TestHarnessSaveTakesAnAnswerOnce(t *testing.T) {
+	answers := []*bridge.WebAuthnEvidence{}
+	keep := func(saver *testHarnessSaver) SidecarPresenceCheck {
+		return func(message []byte) (*bridge.WebAuthnEvidence, error) {
+			digest := sha256.Sum256(message)
+			answers = append(answers, &bridge.WebAuthnEvidence{KeyId: saver.key.keyId, Signature: saver.key.signDigest(t, digest[:])})
+			return answers[len(answers)-1], nil
+		}
+	}
+	again := func([]byte) (*bridge.WebAuthnEvidence, error) { return answers[0], nil }
+
+	world, server, saver := newTestHarnessSaver(t, `{"version":1}`)
+	instructions := func(before, text string) error {
+		return world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, before, text)
+	}
+	saver.answer = keep(saver)
+	if err := errors.Join(instructions("", "older"), instructions("older", "newer")); err != nil {
+		t.Fatal(err)
+	}
+	saver.answer = again
+	if err := instructions("newer", "older"); !errors.Is(err, ErrSidecarActPresence) || len(server.postedStatements) != 2 || world.harnessPreferences(t).Text != "newer" {
+		t.Fatalf("an answer brought the older instructions back: %v, %d pushes", err, len(server.postedStatements))
+	}
+
+	// a provider that was accepted once, and isn't any more
+	answers = nil
+	world, server, saver = newTestHarnessSaver(t, `{"version":1}`)
+	acks := &ComputeDisclosureAcks{store: world.core.MemberHarnessConfig, changed: make(chan struct{})}
+	accept := func() error {
+		return acks.record(t.Context(), &ComputeDisclosureAckArgs{Id: "inference:example", Version: 1, Origin: SidecarActConfirmed}, computeDisclosureAckChange("inference:example", 1))
+	}
+	saver.answer = keep(saver)
+	if err := accept(); err != nil {
+		t.Fatal(err)
+	}
+	world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1}`)})
+	saver.answer = again
+	if err := accept(); !errors.Is(err, ErrSidecarActPresence) || len(server.postedStatements) != 1 {
+		t.Fatalf("an answer accepted the provider again: %v, %d pushes", err, len(server.postedStatements))
+	}
+	saver.answer = keep(saver)
+	if err := accept(); err != nil || len(saver.asked) != 3 || len(server.postedStatements) != 2 {
+		t.Fatalf("the provider accepted again: %v, asked %v, %d pushes", err, saver.asked, len(server.postedStatements))
+	}
+}
+
+// Two questions that are open at once are over other bytes, also for one and the same save, so neither takes the
+// other's answer.
+func TestHarnessSaveQuestionsOpenAtOnceAreApart(t *testing.T) {
+	world, server, saver := newTestHarnessSaver(t, `{"version":1}`)
+	saving := &harnessSaving{save: HarnessSaveInstructions, content: []byte("text")}
+	other := make(chan *bridge.WebAuthnEvidence, 1)
+	first := true
+	saver.answer = func(message []byte) (*bridge.WebAuthnEvidence, error) {
+		digest := sha256.Sum256(message)
+		answer := &bridge.WebAuthnEvidence{KeyId: saver.key.keyId, Signature: saver.key.signDigest(t, digest[:])}
+		if !first {
+			// this one's answer goes to the first question, and is refused there
+			other <- answer
+			return answer, nil
+		}
+		first = false
+		if err := world.core.checkHarnessSavePresence(t.Context(), world.vault.repoId, saving); err != nil {
+			t.Errorf("the second question's own answer: %v", err)
+		}
+		return <-other, nil
+	}
+	if err := world.core.checkHarnessSavePresence(t.Context(), world.vault.repoId, saving); !errors.Is(err, ErrSidecarActPresence) || len(saver.asked) != 2 || len(server.postedStatements) != 0 {
+		t.Fatalf("the first question took the second's answer: %v, asked %v", err, saver.asked)
+	}
+}
+
+// A question is over two minutes after it was asked, whatever its answer.
+func TestHarnessSaveAnsweredTooLateIsRefused(t *testing.T) {
+	world, server, saver := newTestHarnessSaver(t, `{"version":1}`)
+	clock := &presenceActTestClock{now: world.core.clock.Now()}
+	world.core.clock = clock
+	saver.open = func(ctx context.Context) {
+		clock.advance(harnessSaveWait)
+		<-ctx.Done()
+	}
+	err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "", "text")
+	if !errors.Is(err, ErrSidecarActPresence) || len(saver.asked) != 1 || len(server.postedStatements) != 0 {
+		t.Fatalf("a late answer: %v, asked %v, %d pushes", err, saver.asked, len(server.postedStatements))
 	}
 }
 
