@@ -993,7 +993,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}()
 	// each network's key and evs clients (daemon_clients.go), and, on a daemon whose state is on disk, its local git tier
 	// under <state>, run by the system git, each mount's hooks exec'ing this daemon's own ur git-hook
-	urDaemonClients = &urDaemonClientsArgs{Log: log}
+	urDaemonClients = &urDaemonClientsArgs{Presence: daemon.PresencePrompt, Log: log}
 	if !ephemeral {
 		gitPath, err := exec.LookPath("git")
 		if err == nil {
