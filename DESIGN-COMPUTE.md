@@ -14874,7 +14874,8 @@ removed   only then the branch, the worktree or the stash the thread names, and 
 who       the removal is the person's act: on the device that holds the folder, the daemon carries it out with
           the bundled git (§13.4), which runs nothing a repository names; for the Harness's own work in EVS,
           the Harness; never an agent; dropped from a phone for a laptop's folder, it is carried out when the
-          laptop is next online, the row saying so
+          laptop is next online, the row saying so; where the work has changed by then, or its folder isn't
+          there, as on a disk that isn't plugged in, the laptop removes and closes nothing and asks again (QD-2064)
 restore   Restore, under the review's Dropped or `ur threads restore <id>`, puts the branch, worktree, changes
           or stash back from the bundle and opens the thread again; after 30 days the bundle is deleted, and
           the thread's record keeps what it held by commit ids and paths
