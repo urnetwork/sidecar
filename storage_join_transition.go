@@ -16,13 +16,16 @@ type storageJoinTransition struct {
 	follower  *SidecarConfigFollower
 	start     func() error
 	source    StorageStoreRef
-	selected  bool
-	started   bool
-	resuming  *StorageStoreRef
+	// The island's merge, whose repos are named once its clients are retired; nil where none is due or it is recorded.
+	merge    *StorageMigrationProposal
+	selected bool
+	started  bool
+	resuming *StorageStoreRef
 }
 
 // Keeps the verified anchor and pauses sealing before replacing the current store clients.
-func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *StorageJoinCandidate, follower *SidecarConfigFollower) bool {
+// merge is the island's own that waits for that (proposeIslandMerge), nil for none.
+func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *StorageJoinCandidate, follower *SidecarConfigFollower, merge *StorageMigrationProposal) bool {
 	replica := self.registeredMemberReplica()
 	if (replica == nil || replica.follower != follower) && (follower.args == nil || follower.args.PrepareStoreJoin == nil) {
 		self.log.Warningf("[storage]the host cannot rebuild its clients for the joined store")
@@ -52,7 +55,7 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 	// if preparing or starting its follower stalls before the next pass.
 	join.listIdentities.close()
 	self.pauseStoreJoinSealing()
-	join.transition = &storageJoinTransition{candidate: candidate.clone(), follower: follower, source: source}
+	join.transition = &storageJoinTransition{candidate: candidate.clone(), follower: follower, source: source, merge: merge}
 	return self.advanceStorageJoin(ctx)
 }
 
@@ -74,6 +77,14 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	}
 	candidate := transition.candidate
 	if !transition.selected {
+		if transition.merge != nil {
+			// the retired clients' writes are over and none can follow, so what the island holds now is all it will
+			if err := self.proposeClosedIslandMerge(ctx, transition.merge); err != nil {
+				self.log.Warningf("[storage]the island's move into the joined store was not recorded: %s", err)
+				return false
+			}
+			transition.merge = nil
+		}
 		if !self.moveToVerifiedStorageJoin(candidate) {
 			// A competing migration keeps control of its source. Rebuild on the selection it kept.
 			if ref, err := self.refreshCurrentStore(); err == nil {
@@ -308,11 +319,13 @@ func (retiredStorageEndpoint) RoundTrip(request *http.Request) (*http.Response, 
 	return nil, ErrStorageStoreUnreachable
 }
 
-// Prevents retained clients from contacting the store after the host retires it.
+// Prevents retained clients from contacting the store after the host retires it. What evs was sent before is answered
+// or given up when it returns, which each request's own timeout bounds.
 func RetireStorageClientEndpoints(evs *EvsClient, gkm *GkmApi) {
 	endpoint := StorageEndpoint{Url: StorageServiceUrl, Transport: retiredStorageEndpoint{}, PeerAuthenticated: true}
 	if evs != nil {
 		_ = evs.SetStoreEndpoint(endpoint)
+		_ = evs.http.awaitWrites(context.Background())
 	}
 	if gkm != nil {
 		_ = gkm.SetStoreEndpoint(endpoint)

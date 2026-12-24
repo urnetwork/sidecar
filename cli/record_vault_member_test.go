@@ -178,6 +178,24 @@ func (self *testMemberVaultWorld) awaitVault(devices ...*sidecar.Sidecar) sideca
 	return vaultId
 }
 
+// How many refs the vault has, through clients of the store opened for this alone.
+func (self *testMemberVaultWorld) vaultRefCount(running *sidecar.Sidecar, vaultId sidecar.Id) int {
+	self.t.Helper()
+	store, err := running.OpenStorageMigrationStore(self.ctx, sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: self.anchor.GenesisSha256})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer store.Close()
+	if state, err := store.Refresh(self.ctx); err != nil || state.Repo(vaultId) == nil {
+		self.t.Fatalf("the store's own state doesn't hold the vault: %v", err)
+	}
+	listing, err := store.Evs.Repo(vaultId).ListRefs(self.ctx, nil)
+	if err != nil || !listing.All {
+		self.t.Fatalf("the vault's refs: %+v %v", listing, err)
+	}
+	return len(listing.Refs)
+}
+
 // Writes text into running's session journal, a chat's message.
 func (self *testMemberVaultWorld) say(running *sidecar.Sidecar, run *sidecar.SessionRun, key string, parentKey string, text string) {
 	self.t.Helper()
@@ -236,8 +254,13 @@ func TestMemberChatArrivesOnTheOtherDevice(t *testing.T) {
 	if listing, err := first.MemberReplica().Evs().Repo(vaultId).ListRefs(world.ctx, nil); err != nil || !listing.All || len(listing.Refs) != 0 {
 		t.Fatalf("the new vault's refs: %+v %v", listing, err)
 	}
+	// as a join's own clients of the store it leaves see it (storage_migrate_designate.go)
+	if world.vaultRefCount(first, vaultId) != 0 {
+		t.Fatal("the new vault holds something")
+	}
 	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	world.await("the chat in the vault", func() (bool, string) { return 0 < world.vaultRefCount(first, vaultId), "no ref" })
 
 	second := world.join("second", first, 0)
 	if again := world.awaitVault(first, second); again != vaultId {

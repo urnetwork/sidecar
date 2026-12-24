@@ -241,7 +241,9 @@ type storageJoin struct {
 	networkListener     *StorageListener
 	stopNetworkListener func() bool
 	transition          *storageJoinTransition
-	rebinding           atomic.Bool
+	// a test's answer in place of closedIslandRepos, nil for it
+	islandRepos func(ctx context.Context, source StorageStoreRef, sidecarId Id) (repos []*SidecarMigrationRepo, empty bool, err error)
+	rebinding   atomic.Bool
 
 	stateLock sync.Mutex
 	started   bool
@@ -1135,12 +1137,13 @@ func (self *Sidecar) storageJoinComplete(ctx context.Context, candidate *Storage
 	}
 	// the island this device leaves keeps its content outside the store it joins: its merge is recorded while the
 	// island's verified log still lists its repos, and a record that fails holds the join (storage_migrate_designate.go)
-	if err := self.proposeIslandMerge(ctx, candidate.HolderId, candidate.GenesisSha256); err != nil {
+	merge, err := self.proposeIslandMerge(ctx, candidate.HolderId, candidate.GenesisSha256)
+	if err != nil {
 		self.log.Warningf("[storage]the island's move into the joined store was not recorded: %s", err)
 		return false
 	}
 	follower := self.ConfigFollower()
-	return follower != nil && self.startStorageJoinTransition(ctx, candidate, follower)
+	return follower != nil && self.startStorageJoinTransition(ctx, candidate, follower, merge)
 }
 
 // Saves the joined holder and Genesis for restart and notifies storage observers.
