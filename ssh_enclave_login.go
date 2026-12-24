@@ -7,20 +7,6 @@ import (
 	"time"
 )
 
-// A command on a link that holds the management class, whose client named
-// no other user: the same caller as agent, under the rule that user has
-// now, held from here on. What let the link in gives a command nothing.
-func (self *sshDeviceGrant) command() (*sshDeviceGrant, error) {
-	login := *self
-	if login.login == "" {
-		login.login, login.identity = "agent", nil
-		if err := login.verify(); err != nil || !bytes.Equal(login.identity, self.identity) {
-			return nil, ErrSshCommandRefused
-		}
-	}
-	return &login, nil
-}
-
 // Neither the client nor the recipient may switch policy classes or use
 // a different rule after authentication. Root confirmation, purpose and
 // actual command authority are checked separately before execution.
