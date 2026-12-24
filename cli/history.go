@@ -80,7 +80,9 @@ type urHistoryPreviewReply struct {
 	InlineBytes  uint64   `json:"inline_bytes"`
 	PackedBytes  uint64   `json:"packed_bytes"`
 	YoungBytes   uint64   `json:"young_bytes"`
-	Lines        []string `json:"lines"`
+	// what the drop leaves, a sentence each
+	Stays []string `json:"stays"`
+	Lines []string `json:"lines"`
 }
 
 // What history.drop asks: the dry run by its first id, the typed path, and now with its word.
@@ -127,16 +129,16 @@ func urHistoryPreviewLines(preview *sidecar.EvsDropPreview) []string {
 		lines = append(lines, fmt.Sprintf("%s: %d older version(s) dropped, %s", lineage.Path, lineage.DropPath.GetCount(), boundary))
 	}
 	lines = append(lines,
-		fmt.Sprintf("frees %d bytes; %d bytes stay shared with versions that are kept, %d bytes inline until a compaction",
+		fmt.Sprintf("frees %d bytes; %d bytes stay shared with versions that are kept, %d bytes stay in small files",
 			preview.FreedBytes, preview.SharedBytes, preview.InlineBytes),
-		fmt.Sprintf("%d bytes packed and %d bytes too young to delete yet; every statement and hash stays", preview.PackedBytes, preview.YoungBytes))
+		fmt.Sprintf("%d bytes stay in packs, %d bytes are too young to delete yet; each version's signer, time and hash stay", preview.PackedBytes, preview.YoungBytes))
 	if 1 < len(preview.Batches) {
 		lines = append(lines, fmt.Sprintf("in %d DROP pushes, one command", len(preview.Batches)))
 	}
-	return lines
+	return append(lines, preview.Stays()...)
 }
 
-// The lines of a committed drop: each DROP push's id, ref version and window's end.
+// The lines of a committed drop: each DROP push's id, ref version and window's end, and that its small files stay.
 func urHistoryDropLines(result *sidecar.EvsDropHistoryResult) []string {
 	lines := []string{}
 	for _, pushed := range result.Pushes {
@@ -145,6 +147,9 @@ func urHistoryDropLines(result *sidecar.EvsDropHistoryResult) []string {
 		if !pushed.IndexRewritten {
 			lines = append(lines, "  the search index's rewrite of its versions is left to the backfill")
 		}
+	}
+	if 0 < result.InlineBytes {
+		lines = append(lines, sidecar.EvsDropSmallFilesStay)
 	}
 	return lines
 }
@@ -218,7 +223,7 @@ func urHistoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				reply := &urHistoryPreviewReply{
 					ConfirmText: sidecar.EvsDropConfirmText(preview), VersionCount: preview.VersionCount, FreedBytes: preview.FreedBytes,
 					SharedBytes: preview.SharedBytes, InlineBytes: preview.InlineBytes, PackedBytes: preview.PackedBytes,
-					YoungBytes: preview.YoungBytes, Lines: urHistoryPreviewLines(preview),
+					YoungBytes: preview.YoungBytes, Stays: preview.Stays(), Lines: urHistoryPreviewLines(preview),
 				}
 				for _, batch := range preview.Batches {
 					reply.PreviewIds = append(reply.PreviewIds, hex.EncodeToString(batch.PreviewId))

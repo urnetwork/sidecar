@@ -18,6 +18,12 @@
 //	           ErrEvsDropListMismatch and the resolved count; one whose linked is false with ErrEvsDropUnlinked. Its
 //	           map_parts are copied into the lineage, the one field taken from evs, on which only the job's own read
 //	           cost rests. It reports versions, freed, shared, inline, packed and young bytes
+//	stays      what the drop does not take, said before the person agrees (Stays): content held inline lies in its
+//	           push's record, which a drop leaves in the store, sealed and unserved, no clean-up being scheduled (owner
+//	           decision 247); a full mirror keeps dropped content until a re-seed can carry the drop
+//	           (evs_mirror_cache_drop.go), said where a designation this device reads names one for the repo, and in
+//	           general words where it cannot read them (FullCopies); and a device away from the store has not met the
+//	           drop, so it opens what its cache holds
 //	quota      a preview is an admin's act but no drop, so MCP may call it (D-MCP-32), within the network's
 //	           evs_drop_previews_per_day, which evs counts
 //	Drops      GET .../drops: each drop's status, with the names of the paths this device knows that its lineages
@@ -101,7 +107,94 @@ type EvsDropPreview struct {
 	InlineBytes  uint64
 	PackedBytes  uint64
 	YoungBytes   uint64
-	repoId       Id
+	// What a device that keeps full copies of the network's repos does with the content, for a person before they agree:
+	// one of EvsDropFullCopies and EvsDropFullCopiesUnread, or "" where no designation names such a device for the repo.
+	FullCopies string
+	repoId     Id
+}
+
+// What a dry run says that a drop leaves.
+const (
+	// Listed content held inline, a checkpoint whose key block and record pad to at most EvsInlineMaxByteCount: a file
+	// of up to 16,136 bytes. The drop's own answer says this much again.
+	EvsDropSmallFilesStay = "Small files (up to about 16 KB) aren't deleted. They stay encrypted in storage, but can't be opened from there."
+	// The same before the person agrees, with what to do for a secret, the reason most drops are made.
+	EvsDropSmallFiles = EvsDropSmallFilesStay + " If one held a password or a key, change it."
+	// Every drop's: a device that has not met it serves its cache.
+	EvsDropOfflineDevices = "A device that is offline can still open old versions it opened before."
+	// a designation names a device for the repo
+	EvsDropFullCopies = "A device set to keep full copies keeps this content for now."
+	// this device cannot read which devices are set to
+	EvsDropFullCopiesUnread = "If one of your devices keeps full copies, it keeps this content for now."
+)
+
+// What the drop leaves, a sentence each, for a person before they agree.
+func (self *EvsDropPreview) Stays() []string {
+	sentences := []string{}
+	if 0 < self.InlineBytes {
+		sentences = append(sentences, EvsDropSmallFiles)
+	}
+	if self.FullCopies != "" {
+		sentences = append(sentences, self.FullCopies)
+	}
+	return append(sentences, EvsDropOfflineDevices)
+}
+
+// Which of the two holds for repoId at view, services opening the designations.
+func evsDropFullCopiesOf(view GkmAuthView, repoId Id, services EvsMirrorServicesFunction) string {
+	state, ok := view.(*ConfigState)
+	if !ok || state == nil {
+		return EvsDropFullCopiesUnread
+	}
+	if _, err := state.Acl(); err != nil {
+		// Indexers answers none for such a state
+		return EvsDropFullCopiesUnread
+	}
+	unread := false
+	for _, indexer := range state.Indexers() {
+		if !slices.Contains(evsMirrorIndexerRepos(state, indexer), repoId) {
+			continue
+		}
+		if evsMirrorDesignated(indexer, services) {
+			return EvsDropFullCopies
+		}
+		if services == nil {
+			unread = true
+		} else if _, opened := services(indexer); !opened {
+			unread = true
+		}
+	}
+	if unread {
+		return EvsDropFullCopiesUnread
+	}
+	return ""
+}
+
+// evsDropFullCopiesOf at the client's newest verified state, the designations opened with the config repo's keys, each
+// ask bounded by RequestTimeout.
+func (self *EvsRepo) dropFullCopies(ctx context.Context) string {
+	args := self.client.args
+	if args.Config == nil {
+		return EvsDropFullCopiesUnread
+	}
+	view := args.Config()
+	state, ok := view.(*ConfigState)
+	if !ok || state == nil || args.Gkm == nil {
+		return evsDropFullCopiesOf(view, self.repoId, nil)
+	}
+	configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+	if err != nil {
+		return evsDropFullCopiesOf(view, self.repoId, nil)
+	}
+	return evsDropFullCopiesOf(view, self.repoId, ConfigIndexerServicesOpener(func(generation uint64) *EvsRepoKey {
+		keyCtx, cancel := context.WithTimeout(ctx, self.client.settings.RequestTimeout)
+		defer cancel()
+		key, err := args.Gkm.RepoKey(keyCtx, configRepoId, generation)
+		if err != nil {
+			return nil
+		}
+		return key
+	}))
 }
 
 // lineages, in body order, cut into DROP pushes at lineage boundaries, each within one DROP's bounds: at most
@@ -199,6 +292,7 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 		preview.YoungBytes += batch.YoungBytes
 	}
 	preview.PreviewId = preview.Batches[0].PreviewId
+	preview.FullCopies = self.dropFullCopies(ctx)
 	if !args.Detach {
 		self.client.keepDropPreview(preview)
 		kept = true

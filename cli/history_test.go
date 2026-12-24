@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,12 +79,28 @@ func TestHistoryLines(t *testing.T) {
 			t.Errorf("the dry run does not show %q:\n%s", want, lines)
 		}
 	}
+	if strings.Contains(lines, "compaction") || !strings.Contains(lines, "100 bytes stay in small files") {
+		t.Errorf("the dry run of content held inline:\n%s", lines)
+	}
+	preview.FullCopies = sidecar.EvsDropFullCopies
+	shown := urHistoryPreviewLines(preview)
+	stays := []string{sidecar.EvsDropSmallFiles, sidecar.EvsDropFullCopies, sidecar.EvsDropOfflineDevices}
+	if len(shown) < len(stays) || !slices.Equal(shown[len(shown)-len(stays):], stays) {
+		t.Errorf("the dry run ends with %q, want %q", shown, stays)
+	}
 	dropId := sidecar.NewId()
 	notBefore := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	result := &sidecar.EvsDropHistoryResult{Pushes: []*sidecar.EvsDropPushResult{{DropId: dropId, Version: 9, NotBefore: notBefore}}}
 	dropped := strings.Join(urHistoryDropLines(result), "\n")
 	if !strings.Contains(dropped, "at ref version 9, pending until 2026-11-25 12:00:00Z") || !strings.Contains(dropped, "left to the backfill") {
 		t.Errorf("the drop shows:\n%s", dropped)
+	}
+	if strings.Contains(dropped, "Small files") {
+		t.Errorf("a drop of no content held inline says that some stays:\n%s", dropped)
+	}
+	result.InlineBytes = 100
+	if shown := urHistoryDropLines(result); shown[len(shown)-1] != sidecar.EvsDropSmallFilesStay {
+		t.Errorf("the drop ends with %q, want %q", shown[len(shown)-1], sidecar.EvsDropSmallFilesStay)
 	}
 	drops := []*sidecar.EvsDrop{
 		{Status: &protocol.EvsDropStatus{DropId: dropId.Bytes(), Version: 9, State: protocol.EvsDropState_EVS_DROP_PENDING, NotBeforeMs: notBefore.UnixMilli()}, Paths: []string{"notes/plan.md"}},
