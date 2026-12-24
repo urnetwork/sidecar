@@ -12,6 +12,7 @@ func testMailDraft(subject string) *MailDraft {
 	return &MailDraft{
 		Id: NewId(), Kind: "reply", From: "bo@acme.root.example", To: []string{"lee@post.example", "not one yet"}, Bcc: []string{"c@x.example"},
 		Subject: subject, Text: "Hi Lee,\n<b> & \u00e9", InReplyTo: "b@x.example", References: []string{"a@x.example"}, LeavesFiles: true, MaybeSent: true,
+		MissingFiles: []string{"Lease.pdf"},
 	}
 }
 
@@ -63,7 +64,8 @@ func TestMailDraftIsKept(t *testing.T) {
 	if subjects := testMailDraftSubjects(t, client); subjects != "first" {
 		t.Errorf("the drafts are %s", subjects)
 	}
-	for _, draft := range []*MailDraft{nil, {}, {Id: NewId(), About: "somewhere"}} {
+	many := make([]string, DefaultMailDraftSettings().FileMaxCount+1)
+	for _, draft := range []*MailDraft{nil, {}, {Id: NewId(), About: "somewhere"}, {Id: NewId(), MissingFiles: many}} {
 		if err := client.KeepDraft(ctx, draft); !errors.Is(err, ErrMailClientInvalid) {
 			t.Errorf("%+v is kept: %v", draft, err)
 		}
@@ -83,7 +85,7 @@ func testMailDraftText(t *testing.T, draft *MailDraft) string {
 func TestMailDraftBounds(t *testing.T) {
 	world := newMailReadTestWorldOf(t, testMailFileMessage())
 	client, ctx := world.client, t.Context()
-	client.settings.Draft = &MailDraftSettings{MaxCount: 2, MaxByteCount: 2048, ErasedTimeout: DefaultMailDraftSettings().ErasedTimeout}
+	client.settings.Draft = &MailDraftSettings{MaxCount: 2, MaxByteCount: 2048, ErasedTimeout: DefaultMailDraftSettings().ErasedTimeout, FileMaxCount: 1}
 	first := testMailDraft("first")
 	for _, draft := range []*MailDraft{first, testMailDraft("second")} {
 		if err := client.KeepDraft(ctx, draft); err != nil {

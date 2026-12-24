@@ -88,6 +88,9 @@ type MailDraft struct {
 	References []string `json:"references,omitempty"`
 	// The files it goes out with, each attached on this device (AttachDraftFile).
 	Files []*MailDraftFile `json:"files,omitempty"`
+	// The names of the files that were chosen for it and were not attached yet as it was last kept. None of them goes out,
+	// and the app says so before it sends the draft.
+	MissingFiles []string `json:"missing_files,omitempty"`
 }
 
 // A draft's file: the draft, and who writes it.
@@ -207,7 +210,7 @@ func (self *MailClient) KeepDraft(ctx context.Context, draft *MailDraft) error {
 	if err != nil {
 		return err
 	}
-	if !self.draftSettings().filesValid(draft.Id, draft.Files) {
+	if settings := self.draftSettings(); !settings.filesValid(draft.Id, draft.Files) || settings.FileMaxCount < len(draft.MissingFiles) {
 		return fmt.Errorf("%w: a draft's files out of shape", ErrMailClientInvalid)
 	}
 	kept := *draft
