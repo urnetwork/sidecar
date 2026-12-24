@@ -343,9 +343,17 @@ func TestUrGoBuildSaysWhatIsMissing(t *testing.T) {
 // An app's own toolchain comes before one beside its program, and is told by its manifest and its compiler's file.
 func TestUrGoDaemonOpensTheAppsToolchain(t *testing.T) {
 	setTestUrGoToolchain(t, &testUrGoRunner{})
-	folder, named := t.TempDir(), urGoAppsFolder
-	t.Cleanup(func() { urGoAppsFolder = named })
-	urGoAppsFolder = func() string { return folder }
+	t.Cleanup(func() { urInAppArgs.Store(nil) })
+	urInAppArgs.Store(&sidecar.InAppDaemonArgs{})
+	if folder, err := urInAppGoAppsFolder(); err != nil || !filepath.IsAbs(folder) || filepath.Base(folder) != "go-apps" {
+		t.Errorf("beside the app's program: %q, %v", folder, err)
+	}
+	helperDirectory := t.TempDir()
+	folder := filepath.Join(helperDirectory, "go-apps")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	urInAppArgs.Store(&sidecar.InAppDaemonArgs{HelperDirectory: helperDirectory})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	if builder, err := newUrGoAppBuilder(ctx, &sidecar.Sidecar{}, t.TempDir()); builder != nil || err != nil {

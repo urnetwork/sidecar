@@ -148,7 +148,7 @@ var errUrGoFaults = errors.New("the Go app wasn't built")
 
 // The toolchain beside ur. A test names its own.
 var openUrGoToolchain = func() (*goappbuilder.DesktopToolchain, error) {
-	executable, err := os.Executable()
+	executable, err := urRunningExecutable()
 	if err != nil {
 		return nil, err
 	}

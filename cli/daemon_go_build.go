@@ -7,28 +7,22 @@ package cli
 import (
 	"context"
 	"errors"
-	"path/filepath"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/goappbuilder"
 )
 
-// The folder of the toolchain that an app ships for its daemon, "" in ur and where the app names no folder: it lies beside
-// the running program then. A test names its own.
-var urGoAppsFolder = func() string {
-	directory := urHelperDirectory()
-	if directory == "" {
-		return ""
-	}
-	return filepath.Join(directory, "go-apps")
-}
-
 // The builder for host's Go apps until ctx ends, nil where this ur or app came without the compiler. It reads the
 // library's manifest and nothing else before the first build.
 func newUrGoAppBuilder(ctx context.Context, host *sidecar.Sidecar, stateDirectory string) (sidecar.GoAppBuilder, error) {
 	open := openUrGoToolchain
-	if folder := urGoAppsFolder(); folder != "" {
+	if urInAppArgs.Load() != nil {
+		// an app starts no program, so never the compiler beside an installed ur
 		open = func() (*goappbuilder.DesktopToolchain, error) {
+			folder, err := urInAppGoAppsFolder()
+			if err != nil {
+				return nil, err
+			}
 			return goappbuilder.OpenDesktopToolchainFolder(folder, stateDirectory)
 		}
 	}
