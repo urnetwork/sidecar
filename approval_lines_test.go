@@ -15,6 +15,7 @@ import (
 	"go/token"
 	"maps"
 	"math"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -55,6 +56,44 @@ func testApprovalConstants(t *testing.T, fileName string, prefix string) map[str
 	return values
 }
 
+// The constants of approval lines and words that the package's approval files use beside where they stand declared and
+// beside the lists of what is worded.
+func testApprovalConstantsUsed(t *testing.T) map[string]bool {
+	t.Helper()
+	names, err := filepath.Glob("approval_*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := map[string]bool{}
+	for _, name := range names {
+		if strings.HasSuffix(name, "_test.go") || name == "approval_worded.go" {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch node := node.(type) {
+			case *ast.ValueSpec:
+				for _, value := range node.Values {
+					ast.Inspect(value, func(inner ast.Node) bool {
+						if ident, ok := inner.(*ast.Ident); ok {
+							used[ident.Name] = true
+						}
+						return true
+					})
+				}
+				return false
+			case *ast.Ident:
+				used[node.Name] = true
+			}
+			return true
+		})
+	}
+	return used
+}
+
 // The fields a request of kind may show, its nested messages' with them: what its row lets an action and its request
 // set, past what every action carries.
 func testApprovalLineFields(row *CanonicalActionKindFields) []protoreflect.FieldDescriptor {
@@ -80,6 +119,10 @@ func testApprovalLineFields(row *CanonicalActionKindFields) []protoreflect.Field
 		default:
 			add(action.ByNumber(number))
 		}
+	}
+	if row.Kind == SidecarActionTaintedSend {
+		// its other shape, a task for a harness's session (approvalComputeSendShape)
+		add(action.ByNumber(canonicalActionFieldDeviceAction))
 	}
 	// what the kind's sealed detail may hold
 	detail := (&protocol.CanonicalActionDetail5{}).ProtoReflect().Descriptor().Fields()
@@ -108,10 +151,16 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 		ids = append(ids, id)
 	}
 	words := []string{}
-	for _, id := range testApprovalConstants(t, "approval_lines.go", "ApprovalWord") {
+	// the sdk alone says these two, on a calendar write's cards
+	used, usedWords, declared := map[string]bool{}, map[string]bool{ApprovalWordNobody: true, ApprovalWordNotRead: true}, map[string]bool{}
+	named := testApprovalConstantsUsed(t)
+	for name, id := range testApprovalConstants(t, "approval_lines.go", "ApprovalWord") {
 		words = append(words, id)
+		usedWords[id] = usedWords[id] || named["ApprovalWord"+name]
 	}
-	used, usedWords, declared := map[string]bool{}, map[string]bool{ApprovalWordYes: true, ApprovalWordNo: true, ApprovalWordNoEnd: true}, map[string]bool{}
+	for name, id := range lineIds {
+		used[id] = named["ApprovalLine"+name]
+	}
 	for _, row := range canonicalActionKindRows {
 		for _, field := range testApprovalLineFields(row) {
 			key := string(field.ContainingMessage().Name()) + "." + string(field.Name())
@@ -445,7 +494,7 @@ func TestApprovalLinesOutward(t *testing.T) {
 		"v5_23_fetch_unlisted_url": {"host | content xn--bcher-kva.example", "url | content https://xn--bcher-kva.example/a?b=1", "why | content web_fetch",
 			"(auto.basis) support | code 1 (taint)"},
 		"two files": {hash("two files"), "device | device " + Id(testComputeId(0x56)).String(), "tool | content agent_send", "to | content planner",
-			"(send.target_agent_id) support | code " + id(0x61), "member | member " + id(0x62),
+			"(send.target_agent_id) support | code " + id(0x61), "member | member " + Id(testComputeId(0x62)).String(),
 			"content outside | content Subject: the build\nIt passed; see the plan.", "repository_id 1 support | code " + id(0x53),
 			"file 1 | content notes/plan.md", "version 1 support | count 7", "repository_id 2 support | code " + id(0x54), "file 2 | content notes/next.md",
 			"version 2 support | count 1", "why | content mail", "(auto.basis) support | code 1 (taint)", "(auto.rules) support | code 1 | code 9"},
