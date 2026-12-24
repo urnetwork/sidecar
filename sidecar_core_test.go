@@ -202,10 +202,15 @@ func newTestEnrolledInstance(t *testing.T) (*SidecarInstance, *testEnrollment) {
 // Opens instance, which has a key store holding W from then on, and gives it an enrollment of generation 1.
 func enrollTestInstance(t *testing.T, instance *SidecarInstance) *testEnrollment {
 	t.Helper()
+	return enrollTestInstanceIn(t, instance, NewId())
+}
+
+func enrollTestInstanceIn(t *testing.T, instance *SidecarInstance, networkId Id) *testEnrollment {
+	t.Helper()
 	if err := instance.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}
-	enrollment := &testEnrollment{networkId: NewId(), sidecarId: NewId()}
+	enrollment := &testEnrollment{networkId: networkId, sidecarId: NewId()}
 	if _, err := instance.createKeychain(enrollment.networkId); err != nil {
 		t.Fatal(err)
 	}

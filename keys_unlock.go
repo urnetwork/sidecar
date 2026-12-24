@@ -709,7 +709,7 @@ func (self *SidecarInstance) openWithLock(wrap *unlockWrap, unlockKey []byte) er
 		self.generationUnlockKeys = generationUnlockKeys
 		self.unlockGeneration = wrap.generation
 	}()
-	self.touch()
+	self.touchAsked()
 	self.personLocked.Store(false)
 	self.state.Set(SidecarInstanceOpen)
 	return nil
