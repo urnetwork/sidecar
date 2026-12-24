@@ -197,7 +197,7 @@ func gitHostOpen(ctx context.Context, args *gitHostOpenArgs) (*gitHostSession, e
 		return nil, gitHostDialError(ctx, err)
 	}
 	session := &gitHostSession{
-		repository: name, program: args.Program, push: args.Push, conn: &gitHostConn{Conn: conn, idleTimeout: args.Settings.IdleTimeout},
+		repository: name, program: args.Program, push: args.Push, conn: newGitHostConn(conn, args.Settings),
 		messages: &gitHostMessages{byteCount: args.Settings.MessageByteCount}, ended: make(chan struct{}),
 	}
 	started := false
@@ -419,21 +419,36 @@ func (self *gitHostSession) Close() {
 }
 
 // A host's connection: one on which nothing moves for idleTimeout ends. A read that waits while a slow push goes out is
-// no idle host, so either way's progress counts for both.
+// no idle host, so either way's progress counts for both. It ends at last whatever moves, so a host that sends a few
+// bytes now and then holds no call, and no store's lock, for longer.
 type gitHostConn struct {
 	net.Conn
 	idleTimeout time.Duration
+	last        time.Time
+}
+
+func newGitHostConn(conn net.Conn, settings *GitHostSettings) *gitHostConn {
+	return &gitHostConn{Conn: conn, idleTimeout: settings.IdleTimeout, last: (RealClock{}).Now().Add(settings.SessionTimeout)}
+}
+
+// Sets when what is read or written now has to be done.
+func (self *gitHostConn) extend() error {
+	deadline := (RealClock{}).Now().Add(self.idleTimeout)
+	if self.last.Before(deadline) {
+		deadline = self.last
+	}
+	return self.Conn.SetDeadline(deadline)
 }
 
 func (self *gitHostConn) Read(p []byte) (int, error) {
-	if err := self.Conn.SetDeadline((RealClock{}).Now().Add(self.idleTimeout)); err != nil {
+	if err := self.extend(); err != nil {
 		return 0, err
 	}
 	return self.Conn.Read(p)
 }
 
 func (self *gitHostConn) Write(p []byte) (int, error) {
-	if err := self.Conn.SetDeadline((RealClock{}).Now().Add(self.idleTimeout)); err != nil {
+	if err := self.extend(); err != nil {
 		return 0, err
 	}
 	return self.Conn.Write(p)
