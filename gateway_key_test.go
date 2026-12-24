@@ -131,7 +131,8 @@ func TestProviderKeyGatewayAct(t *testing.T) {
 	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
 	grants, caller := gateway.caller.Store, gateway.caller
 	warning, err := ProviderKeyGatewayWarning("your Anthropic key", HarnessModelsCodex)
-	if err != nil || !strings.Contains(warning, "Codex on this computer can then spend from your Anthropic key, up to its limit.") {
+	if err != nil || !strings.Contains(warning, "Codex on this computer can then spend from your Anthropic key, up to its limit.") ||
+		!strings.Contains(warning, "Turning this off here stops it at once, but not a call that is already under way.") {
 		t.Fatalf("the text: %q, %v", warning, err)
 	}
 	on := DaemonProviderKeyGatewayParams{Slug: "anthropickey", Harness: HarnessModelsCodex, On: true, Warning: warning}

@@ -42,7 +42,8 @@ func ProviderKeyGatewayWarning(keyName string, harness string) (string, error) {
 	if app == "" || keyName == "" {
 		return "", fmt.Errorf("%w: no such program or key", ErrProviderKeyInvalid)
 	}
-	return fmt.Sprintf("%s on this computer can then spend from %s, up to its limit. URnetwork keeps a full, encrypted copy of these calls in your own vault.", app, keyName), nil
+	return fmt.Sprintf("%s on this computer can then spend from %s, up to its limit. URnetwork keeps a full, encrypted copy of these calls in your own vault. "+
+		"Turning this off here stops it at once, but not a call that is already under way.", app, keyName), nil
 }
 
 // The programs on this device with a grant of its gateway, each with whether it may spend from entry's key; nil where the
