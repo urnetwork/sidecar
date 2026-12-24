@@ -77,12 +77,12 @@ func (self *StorageMigrationEngine) readRecord(name string) (*SidecarMigration, 
 		return nil, err
 	}
 	defer reader.Close()
-	// a record is small: its repos' ids and steps
-	data, err := io.ReadAll(io.LimitReader(reader, storageMigrateRecordMaxByteCount+1))
+	maxByteCount := storageMigrateRecordMaxByteCount(self.settings)
+	data, err := io.ReadAll(io.LimitReader(reader, maxByteCount+1))
 	if err != nil {
 		return nil, err
 	}
-	if storageMigrateRecordMaxByteCount < len(data) {
+	if maxByteCount < int64(len(data)) {
 		return nil, fmt.Errorf("%w: %s is too large", ErrSidecarStoreFailed, name)
 	}
 	migration := &SidecarMigration{}
@@ -92,8 +92,13 @@ func (self *StorageMigrationEngine) readRecord(name string) (*SidecarMigration, 
 	return migration, nil
 }
 
-// A record's bound: far above any network's repos' steps, far below the working set.
-const storageMigrateRecordMaxByteCount = 1024 * 1024
+// A record's bound, a migration's or one repo's keys': settings', the defaults' where it leaves it unset.
+func storageMigrateRecordMaxByteCount(settings *SidecarStorageMigrateSettings) int64 {
+	if settings != nil && 0 < settings.RecordMaxByteCount {
+		return settings.RecordMaxByteCount
+	}
+	return DefaultSidecarStorageSettings().Migrate.RecordMaxByteCount
+}
 
 // Writes migration's record, then keeps it as the engine's and tells Changed.
 func (self *StorageMigrationEngine) save(migration *SidecarMigration) error {
@@ -101,7 +106,7 @@ func (self *StorageMigrationEngine) save(migration *SidecarMigration) error {
 	if err != nil {
 		return err
 	}
-	if storageMigrateRecordMaxByteCount < len(data) {
+	if storageMigrateRecordMaxByteCount(self.settings) < int64(len(data)) {
 		return fmt.Errorf("%w: a migration record past its bound", errInvalidSettings)
 	}
 	writer, err := self.args.Store.Create(storageMigrateRecordName(migration.MigrationId))

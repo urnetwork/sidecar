@@ -165,8 +165,9 @@ func (self *Sidecar) logoutVaultEmpty(vaultId Id) bool {
 }
 
 // The repos whose only copy sidecarId holds: with the current store here, every repo of the network but a vault that
-// holds nothing by vaultEmpty, and whatever the current store is, each repo a store here has not moved out. migrations
-// are oldest first, so a later move decides.
+// holds nothing by vaultEmpty, and whatever the current store is, each repo a store here has not moved out, and each a
+// move under way has brought here. migrations are oldest first, so a later move decides: a repo that moved away and came
+// back is only here again.
 func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]protocol.RepoKind, migrations []*SidecarMigration, vaultEmpty func(vaultId Id) bool) []SidecarLogoutRepo {
 	only := map[Id]protocol.RepoKind{}
 	if status.HolderThis {
@@ -178,12 +179,22 @@ func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]pr
 		}
 	}
 	for _, migration := range migrations {
-		if migration == nil || !logoutHeldSource(sidecarId, migration.Source) {
+		if migration == nil {
 			continue
 		}
+		leaves := logoutHeldStore(sidecarId, migration.Source)
+		arrives := migration.Destination != nil && logoutHeldStore(sidecarId, *migration.Destination)
 		for _, repo := range migration.Repos {
 			switch {
 			case repo == nil:
+			case arrives && logoutRepoMoved(repo.Step):
+				// a move that ended brought it into the current store, which another device may hold by now
+				kind, known := kinds[repo.RepoId]
+				if known && (status.HolderThis || migration.State != SidecarMigrationDone) &&
+					(kind != protocol.RepoKind_REPO_KIND_VAULT || !vaultEmpty(repo.RepoId)) {
+					only[repo.RepoId] = kind
+				}
+			case !leaves:
 			case logoutRepoMoved(repo.Step):
 				delete(only, repo.RepoId)
 			default:
@@ -203,11 +214,11 @@ func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]pr
 	return repos
 }
 
-// Whether a migration's source is a store on this device.
-func logoutHeldSource(sidecarId Id, source StorageStoreRef) bool {
-	switch source.Mode {
+// Whether store, a migration's source or destination, is on this device.
+func logoutHeldStore(sidecarId Id, store StorageStoreRef) bool {
+	switch store.Mode {
 	case StorageModeIsland, StorageModeNetwork:
-		return source.HolderId != nil && *source.HolderId == sidecarId
+		return store.HolderId != nil && *store.HolderId == sidecarId
 	}
 	return false
 }

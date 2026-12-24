@@ -251,6 +251,9 @@ type SidecarMigrationClash struct {
 	// Keep both gives that name to the destination's repo and leaves the source's its own, where the destination is a
 	// store an export brought back: its copy is the one named for the export's date.
 	KeepBothHeld bool `json:"keep_both_held,omitempty"`
+	// A raised clash of a repo the move leaves nowhere: a whole move's settings, without which the store that goes on
+	// cannot be read. It offers no skip.
+	Required bool `json:"required,omitempty"`
 	// "" until answered, recorded before its effect.
 	Choice SidecarMigrationResolution `json:"choice,omitempty"`
 	// Its place in D-UI-5's order, from 1: what the wizard's "2 of 5" counts.
@@ -264,13 +267,17 @@ type SidecarMigrationClash struct {
 	Error string `json:"error,omitempty"`
 }
 
-// The answers the clash takes: a detected one's own choices, and a raised one's retry and skip, then what the run that
-// raised it offers beside them.
+// The answers the clash takes: a detected one's own choices, and a raised one's retry and skip, a required repo's retry
+// alone, then what the run that raised it offers beside them.
 func (self *SidecarMigrationClash) Answers() []SidecarMigrationResolution {
 	if self.ClashId != nil {
 		return slices.Clone(self.Choices)
 	}
-	return append([]SidecarMigrationResolution{SidecarMigrationRetry, SidecarMigrationSkip}, self.Choices...)
+	answers := []SidecarMigrationResolution{SidecarMigrationRetry}
+	if !self.Required {
+		answers = append(answers, SidecarMigrationSkip)
+	}
+	return append(answers, self.Choices...)
 }
 
 // Whether the clash waits for an answer: a raised one until Resolve takes it away, a detected one until answered, and
@@ -921,13 +928,18 @@ func (self *StorageMigrationEngine) recountRoom(migration *SidecarMigration) {
 	}
 }
 
+// Whether the move leaves repo nowhere: a whole move takes the log away, and no store reads it without its settings.
+func (self *SidecarMigration) requires(repo *SidecarMigrationRepo) bool {
+	return self.Whole && repo.Kind == protocol.RepoKind_REPO_KIND_CONFIG
+}
+
 // Leaves a repo out of a move whose review waits (skip), or takes it in again (retry), and counts what moves.
 func (self *SidecarMigration) pickRepo(repoId Id, resolution SidecarMigrationResolution) error {
 	repo := self.repo(repoId)
 	if repo == nil {
 		return ErrStorageMigrationUnknown
 	}
-	if self.Whole && repo.Kind == protocol.RepoKind_REPO_KIND_CONFIG {
+	if self.requires(repo) {
 		return fmt.Errorf("%w: a whole move takes the network's settings", ErrStorageClashChoice)
 	}
 	switch {
@@ -1162,6 +1174,13 @@ func (self *StorageMigrationEngine) Resolve(ctx context.Context, migrationId Id,
 	if repo == nil {
 		return nil, ErrStorageMigrationUnknown
 	}
+	if raised < 0 {
+		// a repo no question stands on: an answer would undo what its move did
+		return nil, fmt.Errorf("%w: no clash of the repo waits", ErrStorageClashChoice)
+	}
+	if !slices.Contains(migration.Clashes[raised].Answers(), resolution) || resolution == SidecarMigrationSkip && migration.requires(repo) {
+		return nil, fmt.Errorf("%w: %q is not offered", ErrStorageClashChoice, resolution)
+	}
 	switch resolution {
 	case SidecarMigrationRetry:
 		repo.Step = SidecarMigrationStepNone
@@ -1171,9 +1190,6 @@ func (self *StorageMigrationEngine) Resolve(ctx context.Context, migrationId Id,
 	case SidecarMigrationSkip:
 		repo.Step = SidecarMigrationStepSkipped
 	case SidecarMigrationTake:
-		if raised < 0 || !slices.Contains(migration.Clashes[raised].Choices, SidecarMigrationTake) {
-			return nil, fmt.Errorf("%w: %q is not offered", ErrStorageClashChoice, resolution)
-		}
 		repo.Step, repo.Take = SidecarMigrationStepNone, true
 	default:
 		return nil, fmt.Errorf("%w: resolution %q", errInvalidSettings, resolution)
@@ -1302,7 +1318,8 @@ func (self *StorageMigrationEngine) Pause(migrationId Id, origin SidecarActOrigi
 	return migration, self.save(migration)
 }
 
-// Runs a paused migration again, or one a kill left running, from its record.
+// Runs a paused migration again, one a kill left running, or one that failed, from its record: a step is recorded only
+// once it is done, so what failed is tried again and nothing before it is.
 func (self *StorageMigrationEngine) Resume(ctx context.Context, migrationId Id, origin SidecarActOrigin) (*SidecarMigration, error) {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
@@ -1321,6 +1338,11 @@ func (self *StorageMigrationEngine) Resume(ctx context.Context, migrationId Id, 
 		// every answer recorded and a kill before the run took them (FS-133)
 	case migration.State == SidecarMigrationClashed:
 		return migration, ErrStorageClashOpen
+	case migration.State == SidecarMigrationFailed && migration.openClash():
+		// another repo of the run that failed waits for an answer, whose run goes on from here
+		migration.State = SidecarMigrationClashed
+		return migration, errors.Join(ErrStorageClashOpen, self.save(migration))
+	case migration.State == SidecarMigrationFailed:
 	case migration.State != SidecarMigrationPaused && migration.State != SidecarMigrationRunning:
 		return nil, fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)
 	}
@@ -1527,6 +1549,7 @@ func (self *StorageMigrationEngine) newMergeRun(ctx context.Context, migration *
 		}
 		return nil, err
 	}
+	run.keys.recordMaxByteCount = storageMigrateRecordMaxByteCount(self.settings)
 	return run, nil
 }
 
@@ -1655,7 +1678,9 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 				return err
 			}
 			repo.Error = clash.Error()
-			migration.Clashes = append(migration.Clashes, &SidecarMigrationClash{RepoId: repo.RepoId, Reason: clash.reason})
+			migration.Clashes = append(migration.Clashes, &SidecarMigrationClash{
+				RepoId: repo.RepoId, Reason: clash.reason, Required: migration.requires(repo),
+			})
 		}
 		return nil
 	}

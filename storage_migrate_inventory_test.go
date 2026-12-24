@@ -9,8 +9,10 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -157,6 +159,90 @@ func TestStorageMigrateLeavesOutWhatDoesNotFit(t *testing.T) {
 	}
 	if calls := test.destination.callsOf(films.RepoId); len(calls) == 0 {
 		t.Error("the repo that goes along was not placed")
+	}
+}
+
+// A move an error ended waits for the person, whose next Move or Resume runs it from its record; where another repo of
+// that run asks a question, the answer comes first and runs it.
+func TestStorageMigrateGoesOnAfterAnError(t *testing.T) {
+	test := newStorageClashTest(t)
+	photos := test.sourceRepo("photos", protocol.RepoKind_REPO_KIND_GENERAL, "photos", 10)
+	films := test.sourceRepo("films", protocol.RepoKind_REPO_KIND_GENERAL, "films", 100)
+	broken := errors.New("the disk takes no more")
+	groups := map[Id]error{photos.RepoId: broken}
+	reached := map[Id]int{}
+	test.groups = func(repoId Id) error {
+		reached[repoId] += 1
+		return groups[repoId]
+	}
+	engine := test.engine()
+	test.propose(engine)
+	migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if !errors.Is(err, broken) || migration.State != SidecarMigrationFailed || !strings.Contains(migration.Error, broken.Error()) {
+		t.Fatalf("an error left the move as %+v, %v", migration, err)
+	}
+	groups[photos.RepoId] = &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT}
+	groups[films.RepoId] = broken
+	if _, err = engine.Resume(t.Context(), test.migrationId, SidecarActMcp); !errors.Is(err, ErrStorageRefused) || reached[photos.RepoId] != 1 {
+		t.Fatalf("a tool's resume: %v after %v tries", err, reached)
+	}
+	migration, err = engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if !errors.Is(err, broken) || migration.State != SidecarMigrationFailed || len(migration.Clashes) != 1 || reached[photos.RepoId] != 2 || reached[films.RepoId] != 1 {
+		t.Fatalf("the resumed move is %+v after %v tries: %v", migration, reached, err)
+	}
+	migration, err = engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if !errors.Is(err, ErrStorageClashOpen) || migration.State != SidecarMigrationClashed || reached[photos.RepoId] != 2 || reached[films.RepoId] != 1 {
+		t.Fatalf("a failed move with a question open is %+v after %v tries: %v", migration, reached, err)
+	}
+}
+
+// Nothing takes an answer for a repo no question stands on, one already moved among them.
+func TestStorageMigrateTakesNoAnswerWithoutAQuestion(t *testing.T) {
+	test := newStorageClashTest(t)
+	photos := test.sourceRepo("photos", protocol.RepoKind_REPO_KIND_GENERAL, "photos", 10)
+	films := test.sourceRepo("films", protocol.RepoKind_REPO_KIND_GENERAL, "films", 100)
+	engine := test.engine()
+	test.propose(engine)
+	migration, err := engine.Get(test.migrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migration.State, migration.Repos[0].Step = SidecarMigrationClashed, SidecarMigrationStepFreed
+	migration.Clashes = []*SidecarMigrationClash{{RepoId: films.RepoId, Reason: SidecarMigrationClashNoRoom}}
+	if err := engine.save(migration); err != nil {
+		t.Fatal(err)
+	}
+	for _, resolution := range []SidecarMigrationResolution{SidecarMigrationRetry, SidecarMigrationSkip, SidecarMigrationTake} {
+		if _, err := engine.Resolve(t.Context(), test.migrationId, photos.RepoId, resolution, SidecarActConfirmed); !errors.Is(err, ErrStorageClashChoice) {
+			t.Errorf("%s of a repo that moved: %v", resolution, err)
+		}
+	}
+	if held, err := engine.Get(test.migrationId); err != nil || held.Repos[0].Step != SidecarMigrationStepFreed {
+		t.Fatalf("the moved repo is %+v, %v", held, err)
+	}
+}
+
+// A network of thousands of repos has its move recorded and read again; a record past the setting's bound is refused as
+// it is proposed.
+func TestStorageMigrateRecordsAMoveOfManyRepos(t *testing.T) {
+	test := newStorageClashTest(t)
+	for i := range 6000 {
+		test.sourceRepo(fmt.Sprintf("repo %d", i), protocol.RepoKind_REPO_KIND_GENERAL, fmt.Sprintf("a repo of the network's with a long name %d", i), 1)
+	}
+	engine := test.engine()
+	test.propose(engine)
+	if held, err := test.engine().Get(test.migrationId); err != nil || len(held.Repos) != 6000 {
+		t.Fatalf("the record of 6,000 repos: %v", err)
+	}
+	small := *engine.settings
+	small.RecordMaxByteCount = 1024
+	engine.settings = &small
+	migration, err := engine.Get(test.migrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.save(migration); !errors.Is(err, errInvalidSettings) {
+		t.Fatalf("a record past its bound: %v", err)
 	}
 }
 

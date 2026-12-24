@@ -31,6 +31,16 @@ func TestLogoutReviewNamesTheOnlyCopies(t *testing.T) {
 		}
 		return migration
 	}
+	// the same into a store on holderId
+	arrival := func(holderId *Id, state SidecarMigrationState, source *Id, steps map[Id]SidecarMigrationStep) *SidecarMigration {
+		migration := move(StorageModeHosted, nil, steps)
+		if source != nil {
+			migration.Source = StorageStoreRef{Mode: StorageModeIsland, HolderId: source}
+		}
+		migration.State, migration.Destination = state, &StorageStoreRef{Mode: StorageModeIsland, HolderId: holderId}
+		return migration
+	}
+	gone, freed := testConfigId("logout review deleted repo"), SidecarMigrationStepFreed
 	for _, c := range []struct {
 		name       string
 		held       bool
@@ -52,6 +62,20 @@ func TestLogoutReviewNamesTheOnlyCopies(t *testing.T) {
 			move(StorageModeIsland, &otherId, map[Id]SidecarMigrationStep{notes: SidecarMigrationStepNone})}},
 		{name: "a hosted store moving down", migrations: []*SidecarMigration{
 			move(StorageModeHosted, nil, map[Id]SidecarMigrationStep{notes: SidecarMigrationStepNone})}},
+		{name: "a store that moved away and came back", held: true, want: []Id{notes, photos, bot, passwords}, migrations: []*SidecarMigration{
+			move(StorageModeIsland, &thisId, map[Id]SidecarMigrationStep{notes: freed, photos: freed, unused: freed, gone: freed}),
+			arrival(&thisId, SidecarMigrationDone, nil, map[Id]SidecarMigrationStep{notes: freed, photos: freed, unused: freed, gone: freed})}},
+		{name: "a store that came and moved away", migrations: []*SidecarMigration{
+			arrival(&thisId, SidecarMigrationDone, nil, map[Id]SidecarMigrationStep{notes: freed}),
+			move(StorageModeIsland, &thisId, map[Id]SidecarMigrationStep{notes: freed})}},
+		{name: "a hosted store half here", want: []Id{notes}, migrations: []*SidecarMigration{
+			arrival(&thisId, SidecarMigrationRunning, nil, map[Id]SidecarMigrationStep{notes: SidecarMigrationStepFreeing, photos: SidecarMigrationStepCopied})}},
+		{name: "a store that came and that another device holds now", migrations: []*SidecarMigration{
+			arrival(&thisId, SidecarMigrationDone, nil, map[Id]SidecarMigrationStep{notes: freed})}},
+		{name: "an export read into the store here", held: true, want: []Id{notes, photos, bot, passwords}, migrations: []*SidecarMigration{
+			arrival(&thisId, SidecarMigrationDone, &thisId, map[Id]SidecarMigrationStep{notes: freed})}},
+		{name: "a store that moved to another device", migrations: []*SidecarMigration{
+			arrival(&otherId, SidecarMigrationDone, &thisId, map[Id]SidecarMigrationStep{notes: freed})}},
 	} {
 		got := logoutOnlyCopies(thisId, &SidecarStorageState{HolderThis: c.held}, kinds, c.migrations, func(vaultId Id) bool { return vaultId == unused })
 		slices.SortFunc(c.want, Id.Cmp)

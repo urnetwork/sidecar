@@ -7,7 +7,7 @@
 //	List     every migration this device's records hold, and, where another device holds the store it uses, that
 //	         holder's, each naming it; HolderError says why the holder's are missing
 //	Migrate  {MigrationId, Destination} starts a pending migration into Destination, "" where it offers one store; a
-//	         repeat call resumes one a pause or a kill stopped, and approves a review the inventory asked for.
+//	         repeat call resumes one a pause, a kill or an error stopped, and approves a review the inventory asked for.
 //	         {ClashId, Choice} answers one clash: a detected one by its id, one a repo's run raised by its repo's id
 //	         with the migration named. An act that runs the migration starts it as a job and answers at once
 //	Pause    the run stops at its next barrier, or at once where none runs
@@ -279,7 +279,7 @@ func storageHeldMigrate(ctx context.Context, driver *StorageMigrateDriver, holde
 			migration, err := driver.ApproveReview(ctx, migrationId, origin)
 			return storageHeldAnswer(holderId, migration, err)
 		}
-	case SidecarMigrationRunning:
+	case SidecarMigrationRunning, SidecarMigrationFailed:
 	default:
 		return nil, storageJobRefused(StorageRefusalRefused, storageJobRefusedDone)
 	}
@@ -454,8 +454,8 @@ func (self *StorageMigrationJobs) Migrate(ctx context.Context, running *Sidecar,
 			})
 		}
 		return self.resumeJob(running, engine, migration, origin)
-	case SidecarMigrationRunning:
-		// a kill left it running with no act here: the repeat call resumes it
+	case SidecarMigrationRunning, SidecarMigrationFailed:
+		// a kill left it running with no act here, or an error ended its run: the repeat call resumes it
 		return self.resumeJob(running, engine, migration, origin)
 	}
 	return nil, storageJobRefused(StorageRefusalRefused, storageJobRefusedDone)
@@ -681,7 +681,8 @@ func (self *StorageMigrationJobs) Resume(ctx context.Context, running *Sidecar, 
 		return nil, storageJobRefused(StorageRefusalRefused, storageJobRefusedReview)
 	case migration.State == SidecarMigrationClashed && (migration.Destination == nil || migration.openClash()):
 		return nil, ErrStorageClashOpen
-	case migration.State == SidecarMigrationPaused, migration.State == SidecarMigrationRunning, migration.State == SidecarMigrationClashed:
+	case migration.State == SidecarMigrationPaused, migration.State == SidecarMigrationRunning, migration.State == SidecarMigrationClashed,
+		migration.State == SidecarMigrationFailed:
 		return self.resumeJob(running, engine, migration, origin)
 	}
 	return nil, fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)

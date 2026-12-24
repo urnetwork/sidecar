@@ -218,7 +218,10 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 		}
 		clash := &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
 		repo.Error = clash.Error()
-		raised := &SidecarMigrationClash{RepoId: repo.RepoId, Reason: clash.reason, Name: repo.Name, Kind: repo.Kind, Error: listedErrors[repo.RepoId]}
+		raised := &SidecarMigrationClash{
+			RepoId: repo.RepoId, Reason: clash.reason, Name: repo.Name, Kind: repo.Kind, Error: listedErrors[repo.RepoId],
+			Required: migration.requires(repo),
+		}
 		if self.whole.Administer != nil && repo.Joins {
 			raised.Choices = []SidecarMigrationResolution{SidecarMigrationTake}
 		}
