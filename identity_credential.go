@@ -63,6 +63,10 @@ type SidecarEnrollCredential struct {
 	MintChild func(ctx context.Context, clientPublicKey []byte) (*SidecarAuthClientResult, error)
 	// The client the device's mint names as its parent, for the local enrollment record. Zero if unknown.
 	ParentClientId Id
+	// The member the host's own sign-in names (SidecarTokenMemberId), which must be the enrolled identity's before
+	// anything is resumed or minted (ErrSidecarOtherMember). Zero if the host does not know it: then the minted child
+	// alone is held to it, and removed.
+	MemberId Id
 	// The keychain stays in memory and is never written: the instance must be on a memory backend (§5.6). Reaping
 	// the client revokes it (§7.10).
 	Ephemeral bool

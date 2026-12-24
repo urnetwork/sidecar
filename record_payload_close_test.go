@@ -229,7 +229,14 @@ func TestRecordAttemptCloseParent(t *testing.T) {
 		host.cancel()
 		go host.run()
 		leg.held(t, a.done)
-		if host.isClosed() || !pin.stopped || host.records.pinSession != pin {
+		// Under its lock: the closer parks in a WaitGroup, and of that synctest.Wait does not tell the race detector. A
+		// small program that only does this is reported in 100 of 100 processes, parked in a channel in 0 (Go 1.27.5).
+		isPinStopped := func() bool {
+			pin.stateLock.Lock()
+			defer pin.stateLock.Unlock()
+			return pin.stopped
+		}()
+		if host.isClosed() || !isPinStopped || host.records.pinSession != pin {
 			t.Fatal("parent cancellation did not reach the exact pin")
 		}
 		leavePin()

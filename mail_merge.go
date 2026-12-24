@@ -503,8 +503,10 @@ func storageMergeMail(ctx context.Context, args *StorageMergeArgs) (*StorageMerg
 		settings = args.Settings.Mail
 	}
 	storeSettings := DefaultMailStoreSettings()
+	source := newMailEvsStore(args.Source, nil, storeSettings)
+	source.vaultReader = mailVaultReaderMerge
 	return MailMerge(ctx, &MailMergeArgs{
-		Source: newMailEvsStore(args.Source, nil, storeSettings),
+		Source: source,
 		Destination: &mailMergeEvsDestination{
 			repo: args.Destination, store: newMailEvsStore(args.Destination, nil, storeSettings), settings: storeSettings,
 		},

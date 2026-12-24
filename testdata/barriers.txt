@@ -288,6 +288,7 @@ barrier daemon.presence.hold.after daemon_approvals.go
 barrier daemon.presence.hold.before daemon_approvals.go
 barrier daemon.presence.prompt.after daemon_approvals.go
 barrier daemon.presence.prompt.before daemon_approvals.go
+barrier daemon.team.read.wait daemon_team_read.go
 barrier directory.announce.after directory_repo.go
 barrier directory.announce.before directory_repo.go
 barrier directory.cancel.entry.after directory_decide.go

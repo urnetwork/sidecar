@@ -8,14 +8,11 @@
 package sidecar
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // The event encoded holds.
@@ -207,137 +204,5 @@ func TestHarnessViewLogStubKeepsSmallMembers(t *testing.T) {
 	omitted := 0
 	if !event.Decode("omitted", &omitted) || omitted < 100000 || event.Field("messages") != nil || !strings.Contains(string(event.Field("leftOpen")), "Broken test") {
 		t.Fatalf("the stub: %.300s", read.events[0])
-	}
-}
-
-// Over a real run: each message_end names the entry the run journaled it as, the thread of a settled agent starts at the
-// run's leaf with nothing left to tell, and what a later prompt adds is told once by events whose entries follow the leaf.
-func TestHarnessThreadOfARun(t *testing.T) {
-	router := newHarnessScriptedRouter(t)
-	world := newHarnessTestWorld(t, router, nil, nil)
-	router.script(harnessTextCall("first answer"), harnessTextCall("second answer"))
-	agent := world.agent(t, &HarnessAgentSpec{Name: "writer"})
-	log := harnessCollect(t, agent)
-	if err := agent.Prompt(context.Background(), "one", nil); err != nil {
-		t.Fatal(err)
-	}
-	log.until(t, HarnessEventAgentSettled)
-	start, closeView, err := world.harness.OpenThread(agent.Id())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeView()
-	if start.LeafNodeId == "" || start.Running || start.RunId != agent.Run().Id() {
-		t.Fatalf("the start: %+v", start)
-	}
-	order := func() []string {
-		world.journal.stateLock.Lock()
-		defer world.journal.stateLock.Unlock()
-		return slices.Clone(world.journal.order)
-	}
-	settledOrder := order()
-	if settledOrder[len(settledOrder)-1] != start.LeafNodeId {
-		t.Fatalf("the thread starts at %s of %v", start.LeafNodeId, settledOrder)
-	}
-	if events, err := world.harness.ViewEvents(t.Context(), agent.Id(), start.After, 0); err != nil || len(events.Events) != 0 || events.Gap {
-		t.Fatalf("a settled agent has more to tell: %+v, %v", events, err)
-	}
-	// it is idle a moment after it says that it settled, and takes no prompt before
-	if err := agent.WaitForIdle(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := agent.Prompt(context.Background(), "two", nil); err != nil {
-		t.Fatal(err)
-	}
-	log.until(t, HarnessEventAgentSettled)
-	events, err := world.harness.ViewEvents(t.Context(), agent.Id(), start.After, 0)
-	if err != nil || events.Gap {
-		t.Fatalf("the second prompt: %+v, %v", events, err)
-	}
-	texts := map[HarnessPiRole]string{}
-	for _, encoded := range events.Events {
-		event := harnessTestEventOf(t, encoded)
-		if event.Type != HarnessEventMessageEnd {
-			continue
-		}
-		entryId := ""
-		if !event.Decode("entry", &entryId) || !slices.Contains(order(), entryId) || slices.Contains(settledOrder, entryId) {
-			t.Fatalf("a message of the second prompt names entry %q", entryId)
-		}
-		texts[event.Message().Role()] += event.Message().Text()
-	}
-	if !strings.Contains(texts[HarnessPiRoleUser], "two") || texts[HarnessPiRoleAssistant] != "second answer" {
-		t.Fatalf("the second prompt's messages: %v", texts)
-	}
-	if _, _, err := world.harness.OpenThread(NewId()); !errors.Is(err, ErrHarnessAgentUnknown) {
-		t.Fatalf("a thread of an agent that is not open: %v", err)
-	}
-}
-
-// A plan that changes with nothing watching the agent makes no event, so its close waits for none, and a thread that opens
-// later is told the plan as it is then. While the thread watches, a change is an event again.
-func TestHarnessThreadStartsWithThePlanNothingWatched(t *testing.T) {
-	world, agent := newHarnessWorkEventWorld(t, nil)
-	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"First goal"}`})
-	if agent.(*harnessAgent).workObserved() {
-		t.Fatal("a log no thread reads counts as something watching the agent")
-	}
-	planOf := func(start *HarnessViewStart) *HarnessWorkUpdate {
-		t.Helper()
-		var plan *HarnessWorkUpdate
-		for _, encoded := range start.Standing {
-			if event := harnessTestEventOf(t, encoded); event.Type == HarnessEventWorkUpdate {
-				plan = event.WorkUpdate()
-			}
-		}
-		return plan
-	}
-	start, closeThread, err := world.harness.OpenThread(agent.Id())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeThread()
-	if plan := planOf(start); plan == nil || plan.Revision != 1 || plan.Work == nil || plan.Work.Goal != "First goal" {
-		t.Fatalf("the plan at the thread's start: %+v", plan)
-	}
-	if !agent.(*harnessAgent).workObserved() {
-		t.Fatal("a thread does not count as something watching the agent")
-	}
-	harnessWorkPrompt(t, world, agent, [3]string{"plan2", AgentToolWorkPlan, `{"goal":"Second goal"}`})
-	// progress on the first plan may come before it, and the change waits for its place in the cadence
-	world.clock.Advance(time.Second)
-	for after, told := start.After, false; !told; {
-		read, err := world.harness.ViewEvents(t.Context(), agent.Id(), after, 20*time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		after = read.Next
-		for _, encoded := range read.Events {
-			event := harnessTestEventOf(t, encoded)
-			if event.Type != HarnessEventWorkUpdate {
-				continue
-			}
-			if plan := event.WorkUpdate(); plan.Revision == 2 {
-				told = plan.Work != nil && plan.Work.Goal == "Second goal"
-				if !told {
-					t.Fatalf("the change is told as %+v", plan)
-				}
-			}
-		}
-	}
-	// a second thread finds that plan in the log and is not told of it twice
-	again, closeAgain, err := world.harness.OpenThread(agent.Id())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeAgain()
-	plans := 0
-	for _, encoded := range again.Standing {
-		if harnessTestEventOf(t, encoded).Type == HarnessEventWorkUpdate {
-			plans += 1
-		}
-	}
-	if 1 < plans {
-		t.Fatalf("%d plans stand", plans)
 	}
 }

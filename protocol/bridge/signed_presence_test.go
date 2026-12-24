@@ -891,6 +891,90 @@ func TestVerifyPresenceCountersignWebAuthnProfile(t *testing.T) {
 	}
 }
 
+// The certificates that sign the app's published builds (QD-073), written here a second time, so an edit of the release
+// table alone fails.
+var testReleaseCertificates = []string{
+	"4B:B1:1E:A6:5A:B6:A6:84:D4:F0:F7:6B:A2:85:26:69:65:D6:36:2B:62:33:F8:58:A4:63:F9:03:EB:4E:B1:7C",
+	"14:40:32:06:53:BE:D2:EE:65:A4:8D:84:A5:58:FA:78:DE:65:C1:12:DA:F0:BC:E8:4D:3D:75:00:1A:32:27:F9",
+	"12:8F:C9:CF:48:CF:C3:38:25:5D:B7:0A:5F:8E:0D:75:99:44:DC:14:F1:77:51:24:8E:86:94:28:4A:5E:56:8B",
+	"77:78:38:77:01:94:47:C1:F1:6C:EA:6F:AF:D8:27:46:DF:57:F4:F4:82:30:4E:08:0F:9C:C6:08:CF:B2:E0:97",
+	"BD:F9:03:A2:71:80:2A:E8:50:14:03:C5:AA:E2:0E:D4:A9:77:39:F7:AF:B9:A4:AD:76:56:53:25:DC:A5:14:2A",
+}
+
+// Certificates near the release that no published build is signed with: three that assetlinks.json lists and count as
+// debug keys, and Ethos's, which ships no build now.
+var testUnreleasedCertificates = []string{
+	"9D:A6:E7:F8:F4:40:7C:79:3E:01:20:4C:1F:5A:EF:47:F9:8B:FD:10:CC:E1:99:2E:F0:42:E3:A2:BF:5B:25:CC",
+	"73:05:27:8D:84:FC:D7:A9:2D:F3:4A:A1:84:FB:4F:6C:81:58:33:6F:91:7D:D5:37:C7:57:E1:27:06:C4:0C:A2",
+	"79:3A:02:98:19:EC:AB:94:E6:40:59:86:D2:A8:BC:0D:D2:E5:D0:38:AD:59:6A:C4:1F:8D:AC:C8:20:9B:32:98",
+	"2F:D8:AF:11:AA:B1:A9:78:D6:5A:1F:3E:6F:9A:A0:2C:DA:68:77:B1:74:6A:73:3C:95:2C:E9:9C:59:09:33:D4",
+}
+
+// The first bytes of the certificate Play takes uploads with, which Google replaces before a phone sees a build.
+const testPlayUploadCertificatePrefix = "11B9537D"
+
+func testCertificateOrigin(t testing.TB, fingerprint string) string {
+	hash := testFromHex(t, strings.ReplaceAll(fingerprint, ":", ""))
+	if len(hash) != sha256.Size {
+		t.Fatalf("a fingerprint of %d bytes", len(hash))
+	}
+	return "android:apk-key-hash:" + base64.RawURLEncoding.EncodeToString(hash)
+}
+
+// The release table is https://ur.io and the five certificates' origins, and nothing else: no debug certificate's, no
+// upload key's and no spelling near a listed one.
+func TestReleaseOriginsAreTheReleaseCertificates(t *testing.T) {
+	want := []string{}
+	for _, fingerprint := range testReleaseCertificates {
+		want = append(want, testCertificateOrigin(t, fingerprint))
+	}
+	if !slices.Equal(WebAuthnAndroidOrigins(), want) {
+		t.Errorf("Android origins: %q, want %q", WebAuthnAndroidOrigins(), want)
+	}
+	if !slices.Equal(webAuthnOrigins, append([]string{"https://ur.io"}, want...)) {
+		t.Errorf("the release table: %q", webAuthnOrigins)
+	}
+	for i, origin := range webAuthnOrigins {
+		if !WebAuthnOriginAllowed(origin) || slices.Contains(webAuthnOrigins[:i], origin) {
+			t.Errorf("listed origin %d is refused or listed twice", i)
+		}
+		for _, near := range []string{origin + "/", origin + "=", " " + origin, strings.ToUpper(origin), origin[:len(origin)-1]} {
+			if WebAuthnOriginAllowed(near) {
+				t.Errorf("%q is taken for a listed origin", near)
+			}
+		}
+	}
+	for _, fingerprint := range testUnreleasedCertificates {
+		if WebAuthnOriginAllowed(testCertificateOrigin(t, fingerprint)) {
+			t.Errorf("the certificate %s is allowed", fingerprint[:11])
+		}
+	}
+	for _, certificate := range androidReleaseCertificates {
+		if strings.HasPrefix(strings.ReplaceAll(certificate.sha256, ":", ""), testPlayUploadCertificatePrefix) {
+			t.Error("Play's upload certificate is listed")
+		}
+	}
+	for _, origin := range append(testFixtureOrigins(t), testDebugBuildOrigin(), "", "android:apk-key-hash:", "http://ur.io") {
+		if WebAuthnOriginAllowed(origin) {
+			t.Errorf("%q is allowed", origin)
+		}
+	}
+}
+
+// A fingerprint typed wrong adds no origin, and an empty list leaves the web's alone.
+func TestReleaseOriginsRefuseAMistypedCertificate(t *testing.T) {
+	whole := testReleaseCertificates[0]
+	for _, fingerprint := range []string{"", whole[:len(whole)-3], whole + ":00", "ZZ" + whole[2:], strings.ReplaceAll(whole, ":", " ")} {
+		origins := webAuthnOriginsOf([]androidReleaseCertificate{{sha256: fingerprint}})
+		if !slices.Equal(origins, []string{"https://ur.io"}) {
+			t.Errorf("%q gives %q", fingerprint, origins)
+		}
+	}
+	if origins := webAuthnOriginsOf(nil); !slices.Equal(origins, []string{"https://ur.io"}) {
+		t.Errorf("no certificate gives %q", origins)
+	}
+}
+
 // The exported checks read webAuthnOrigins and refuse every other origin alike (QD-073), the fixture origins included,
 // so no test passes against the release by way of a fixture. The one test that reads the table: each of its entries
 // verifies as a KeyRegister's own proof, the one statement a presence key signs alone (D-MCP-43), and as a
@@ -1497,7 +1581,7 @@ func TestRegistrationClientDataNeedsCreateAndAListedOrigin(t *testing.T) {
 		}
 	}
 	for _, origin := range append(origins, "https://phish.example", "") {
-		if slices.Contains(webAuthnOrigins[:], origin) {
+		if slices.Contains(webAuthnOrigins, origin) {
 			continue
 		}
 		err := CheckWebAuthnRegistrationClientData(clientData(webAuthnClientDataTypeCreate, origin))

@@ -180,14 +180,27 @@ func TestDaemonMailStoreRefusesWhatChanged(t *testing.T) {
 	}
 	world.setup.owner = true
 	begun := world.begin(t)
+	act := world.heldAct(*begun.ActId)
 	world.setup.owner = false
+	// another app's call, which the role stops too, does not end this app's act
+	if rpcErr := world.callOn(t, make(chan struct{}), DaemonMethodMailStoreDesignateFinish, &DaemonPresenceFinishParams{ActId: *begun.ActId}, nil); rpcErr == nil ||
+		world.heldCount() != 1 {
+		t.Errorf("another app's call: %v, %d acts wait", rpcErr, world.heldCount())
+	}
 	if reply, rpcErr := world.finish(t, begun, world.appSign(t, begun.Countersigned)); rpcErr != nil || reply.Refusal == nil || reply.Refusal.Code != StorageRefusalRefused {
 		t.Errorf("a role lost while the person was asked: %+v, %v", reply, rpcErr)
 	}
+	<-act.done
 	world.nothingSigned(t, "what changed")
 	if world.heldCount() != 0 {
 		t.Errorf("%d acts wait", world.heldCount())
 	}
+	// the act is spent, whatever comes after
+	world.setup.owner = true
+	if _, rpcErr := world.finish(t, begun, world.appSign(t, begun.Countersigned)); rpcErr == nil {
+		t.Error("an act that ended was finished")
+	}
+	world.nothingSigned(t, "after the act ended")
 }
 
 // Without the person's evidence over these bytes nothing is signed, and an act ends with the session that began it.

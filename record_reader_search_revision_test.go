@@ -615,3 +615,57 @@ func TestRecordReaderSearchViewWaitsOutABodyFetch(t *testing.T) {
 		t.Fatalf("the fetched entry: %+v", entry)
 	}
 }
+
+// A log read whole stays so while another sync of it runs, with all that was read. That sync's end decides next: a
+// failed one leaves the log not whole, and one that reads on makes it whole again.
+func TestRecordReaderStreamsStayWholeWhileASyncRuns(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	second := newTestRecordHeldStreams(world.streams.For(world.readerId))
+	first := newTestRecordHeldStreams(second)
+	reader := world.newReader(nil, first)
+	push := func(text string) {
+		t.Helper()
+		testRecordAppend(t, record, testRecordNote(nil, text))
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(when string, pushCount int, whole bool) {
+		t.Helper()
+		streams, complete := reader.reader.Streams(world.vaultId)
+		if len(streams) != 1 || len(streams[0].Pushes) != pushCount || complete != whole {
+			t.Fatalf("%s: %d streams, whole %t: %+v", when, len(streams), complete, streams)
+		}
+	}
+	syncHeld := func(streams *testRecordHeldStreams) (end context.CancelFunc, synced chan error) {
+		ctx, cancel := context.WithCancel(t.Context())
+		synced = make(chan error, 1)
+		streams.hold(testRecordHoldStream)
+		go func() { synced <- reader.reader.Sync(ctx, world.vaultId) }()
+		<-streams.entered
+		return cancel, synced
+	}
+	push("one")
+	reader.sync(t, world)
+	expect("read once", 1, true)
+	push("two")
+
+	end, synced := syncHeld(first)
+	expect("while a sync runs", 1, true)
+	end()
+	if err := <-synced; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the ended sync answered %v", err)
+	}
+	expect("after a failed sync", 1, false)
+
+	end, synced = syncHeld(second)
+	defer end()
+	expect("while the next sync runs", 1, false)
+	second.releaseHeld()
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+	expect("read again", 2, true)
+}

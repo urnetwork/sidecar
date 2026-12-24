@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -25,6 +26,26 @@ type HarnessRemoteParams struct {
 	Harness   string          `json:"harness,omitempty"`
 	View      string          `json:"view,omitempty"`
 	Body      json.RawMessage `json:"body,omitempty"`
+	// The member the app is signed in as, where it opens a link: any other than this device's is refused.
+	ExpectedMemberId *Id `json:"expected_member_id,omitempty"`
+}
+
+// The operation that asks for the person's permission to open links to one device, and opens none: a person may take
+// minutes, and an app holds nothing else up for them. An open after it asks no more while the permission stands.
+const HarnessRemotePermit = "permit"
+
+// Whether the params name this device's own member, or none.
+func (self *HarnessRemoteParams) forMemberOf(core *Sidecar) bool {
+	if self.ExpectedMemberId == nil {
+		return true
+	}
+	identity := core.currentIdentity()
+	state, err := core.verifiedConfigState()
+	if identity == nil || err != nil || state.NetworkId() != identity.NetworkId {
+		return false
+	}
+	member, ok := configRowMember(state.SidecarRow(identity.SidecarId))
+	return ok && member != (Id{}) && member == *self.ExpectedMemberId
 }
 
 // Remote output contains a view reference, registered agents, their
@@ -74,9 +95,28 @@ type HarnessRemoteControl struct {
 	owner         context.Context
 	end           context.CancelFunc
 	core          *Sidecar
-	lock          sync.Mutex
-	closed        bool
-	views         map[Id]*harnessRemoteControlView
+	// The member scope a listing is read over: an app's own replica, or ur daemon's follower for a person's control
+	// session, which harness_remote_daemon.go alone sets. An opened view never takes it.
+	listScope memberTeamScopeCapture
+	// Asks for the person's permission to open links to one device, before the first and at every later one. Nil is an
+	// app's own control, whose person's tap is enough; ur daemon's is harness_device_link.go's. A nil permission is a
+	// target that needs none and opens over the member replica.
+	permitLink func(ctx context.Context, name string) (*harnessLinkPermit, error)
+	lock       sync.Mutex
+	closed     bool
+	views      map[Id]*harnessRemoteControlView
+}
+
+// A person's permission for one control connection to open links to one other device.
+type harnessLinkPermit struct {
+	// ends with the permission, and every link opened by it with it
+	life context.Context
+	// the member scope its links are opened over
+	capture memberTeamScopeCapture
+	// whether it stands, by the clock too
+	current func() bool
+	// writes a link that was opened into this device's record, or refuses it
+	opened func(session *HarnessRemoteSession) error
 }
 
 // A view's requested session is independent of its shared management
@@ -90,6 +130,7 @@ type harnessRemoteControlView struct {
 	attached  Id
 	joined    bool
 	pack      *programImportAttachment
+	permit    *harnessLinkPermit
 	stop      context.CancelFunc
 	lock      sync.Mutex
 	closed    bool
@@ -115,7 +156,7 @@ func (self *Sidecar) NewHarnessRemoteControl(ctx context.Context) *HarnessRemote
 		settings = self.settings.Harness
 	}
 	life, end := context.WithCancel(ctx)
-	result := &HarnessRemoteControl{settings: settings, core: self, owner: life, end: end, views: map[Id]*harnessRemoteControlView{}}
+	result := &HarnessRemoteControl{settings: settings, core: self, listScope: self.CaptureMemberTeamScope, owner: life, end: end, views: map[Id]*harnessRemoteControlView{}}
 	context.AfterFunc(ctx, result.Close)
 	return result
 }
@@ -304,7 +345,18 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 	} else if p.Operation != "manage" || !harnessRemoteBody(p.Body, &struct{}{}) {
 		return nil, ErrHarnessRpcRefused
 	}
-	life, cancel := context.WithCancel(self.owner)
+	owner := self.owner
+	var permit *harnessLinkPermit
+	if self.permitLink != nil && pack == nil {
+		var err error
+		if permit, err = self.permitLink(ctx, p.Harness); err != nil {
+			return nil, err
+		}
+		if permit != nil {
+			owner = permit.life
+		}
+	}
+	life, cancel := context.WithCancel(owner)
 	interrupted := context.AfterFunc(ctx, cancel)
 	name := p.Harness
 	var link *HarnessManagement
@@ -316,7 +368,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			name = pack.target.Name
 			link, err = pack.acquire(life)
 		} else {
-			link, err = self.core.OpenHarnessManagement(life, p.Harness)
+			link, err = self.core.openHarnessManagementAs(life, permit, p.Harness)
 		}
 		if err != nil {
 			interrupted()
@@ -324,7 +376,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			return nil, err
 		}
 	}
-	view := &harnessRemoteControlView{control: self, id: NewId(), name: name, pack: pack, link: link, joined: joining, stop: cancel, dialogs: map[string]*harnessRemoteDialog{}}
+	view := &harnessRemoteControlView{control: self, id: NewId(), name: name, pack: pack, permit: permit, link: link, joined: joining, stop: cancel, dialogs: map[string]*harnessRemoteDialog{}}
 	keep := false
 	defer func() {
 		if !keep {
@@ -341,7 +393,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			result.PackTarget = name
 			view.session, err = self.core.openRemoteHarnessChecked(life, pack.source, pack.target, session, pack.current)
 		} else {
-			view.session, err = self.core.AttachRemoteHarness(life, p.Harness, session)
+			view.session, err = self.core.openRemoteHarnessAs(life, permit, p.Harness, session)
 		}
 		if err != nil {
 			return nil, err
@@ -384,11 +436,24 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 	if closed {
 		return nil, ErrHarnessRpcClosed
 	}
+	if !p.forMemberOf(self.core) {
+		return nil, ErrMemberTeamScopeRefused
+	}
 	switch p.Operation {
 	case "ssh_preview", "ssh_open", "ssh_read", "ssh_write", "ssh_resize", "ssh_close":
 		return self.terminalCall(ctx, p)
 	case "register_key_preview", "register_key":
 		return self.deviceKey(ctx, p)
+	case HarnessRemotePermit:
+		if p.View != "" || !harnessRemoteBody(p.Body, &struct{}{}) {
+			return nil, ErrHarnessRpcRefused
+		}
+		if self.permitLink != nil {
+			if _, err := self.permitLink(ctx, p.Harness); err != nil {
+				return nil, err
+			}
+		}
+		return &HarnessRemoteReply{}, nil
 	case "list":
 		var fields map[string]json.RawMessage
 		if harnessRemoteBody(p.Body, &fields) && fields["expected_member_id"] != nil {
@@ -405,7 +470,10 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 			if !ok || member.String() != text {
 				return nil, ErrHarnessRpcRefused
 			}
-			list, err := self.core.RemoteHarnessListForMember(ctx, member)
+			list, _, _, err := self.core.remoteHarnessListFor(ctx, self.listScope, "", member)
+			if errors.Is(err, ErrMemberTeamScopeRefused) {
+				return nil, err
+			}
 			if err != nil || self.owner.Err() != nil || ctx.Err() != nil {
 				return nil, ErrHarnessRpcRefused
 			}
@@ -419,7 +487,15 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		if p.View != "" || p.Harness != "" || !harnessRemoteBody(p.Body, &filter) {
 			return nil, ErrHarnessRpcRefused
 		}
-		list, err := self.core.RemoteHarnessSnapshot(ctx, filter.Enclave, filter.Live)
+		selected, scope := "", self.listScope
+		if filter.Enclave != "" {
+			selected = "enclave:" + filter.Enclave
+		}
+		if filter.Live {
+			// it opens a link to each device, which is no listing
+			scope = self.core.CaptureMemberTeamScope
+		}
+		list, err := self.core.remoteHarnessSnapshot(ctx, scope, selected, filter.Live)
 		if err != nil {
 			return nil, err
 		}
@@ -437,6 +513,12 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 	view := self.views[id]
 	if view == nil || view.name != p.Harness {
 		self.lock.Unlock()
+		return nil, ErrHarnessRpcRefused
+	}
+	if view.permit != nil && !view.permit.current() {
+		delete(self.views, id)
+		self.lock.Unlock()
+		view.close()
 		return nil, ErrHarnessRpcRefused
 	}
 	if p.Operation == "unmanage" {

@@ -4,7 +4,7 @@
 
 This section owns verification: tiers, harness, hot-path gates, fuzzing, scenarios, privacy, admission and revocation suites, load, soak, the fault-schedule program, storage benchmarks, conformance, platform budgets and internal review gates. Sections keep their targets and mechanisms; this one names each target's test, invariant and gate. §19 owns environments, §23 milestones and the gate map.
 
-Compute's verification, its tiers, gates, fuzz targets, scenarios and conformance, is DESIGN-COMPUTE.md §18, which adds to this section's suites and is built with the compute tracks (owner decisions 733, 746, 771), the support skill's among them: a canary corpus driven through every component's inputs that leaves no byte in any support log's ring or bundle, the secret scan refusing an agent's message, and a message posted only to the policy's support host, filed in its member's thread (owner decision 783).
+Compute's verification, its tiers, gates, fuzz targets, scenarios and conformance, is DESIGN-COMPUTE.md §18, which adds to this section's suites and is built with the compute tracks (owner decisions 733, 746, 771), the support skill's among them: a canary corpus driven through every component's inputs that leaves no byte in any support log's ring or bundle, the secret scan refusing an agent's message, and a message posted only to the policy's support host, filed in its member's thread (owner decision 783). The tasks that measure a model, a setting or a skill live in this repository under `bench/`, in the open, with their fixtures, keys and checkers (owner decision 1137; DESIGN-COMPUTE.md §18.1).
 
 ### 22.2 Requirements
 
@@ -398,7 +398,7 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       adapter, and the migration bar, sync status and wizard: FS-141; the ios_extension leg links no storage_ file
       (owner decision 816); CloudSetup() through each adapter: FS-143 (owner decision 817); a phone's island in its OS
       backup, and the switch: FS-147 (owner decision 816's answer 16); Storage().Pairings()' candidates, the pairing
-      number shown and confirmed, the paired list and unpairing, STORAGE_REFUSED on Pro, Team or a network store and
+      number shown and confirmed, the paired list and unpairing, STORAGE_REFUSED on a hosted or a network store and
       on a browser island, and GetMailPlace with a paired device's remote mail and MAIL_ON_RECEIVER, through each
       adapter: FS-148 (answers 19 and 25)
 §20   (Spend atomic, no I/O) all-or-none debits per debit_id; 402 and 429; §20.6's payers; relayed contracts reserve at
@@ -632,7 +632,7 @@ a recovery-admitted device self-joins the config group and M's written groups by
   devices; ranked past the config group's first 1,000, it reads the config by its
   RecoveryWrap instead; after recovery-rotate the old code admits nothing
   (owner decisions 128, 144; §10.8)
-on Pro and Team two first devices racing proj/<network_id>/1/_ leave one genesis, the loser
+on a hosted store two first devices racing proj/<network_id>/1/_ leave one genesis, the loser
   admitted like any device, and a tagged or ephemeral enrollment before it gets no_genesis
   (§7.9); on Community each device's first use makes its island's own genesis, writing no
   proj/ object (FS-128)
@@ -1271,7 +1271,7 @@ cadence     each FS runs on the tiers its row names: T2 rows on each merge, T3 r
             catalog flagging each; a +T4 row's T4 part is T4's once the SDK cell exists, its T2 and T3 parts gating
             until M8 while the gate report shows T4 open; model and history checks run at each Gn-out of a milestone
             that changes a modelled object
-tier        a row's network is a Pro personal network on the hosted store, or a Team where the row says so; a
+tier        a row's network is a personal network on the hosted store, or a Team where the row says so; a
             Community network, which keeps every EVS object in its holders' local stores outside a downgrade's or
             a lapse's grace (owner decision 816), is
             named where a row means one; from M2 the clauses of FS-14, FS-16 to FS-19, FS-98, FS-102 and FS-124
@@ -1501,7 +1501,7 @@ FI-33  store migration: a source object is freed only after the destination has 
        moved repo keeps its id and keys and opens at the destination for exactly the sidecars the destination's config
        grants it, by deliveries each judged at its own state (FI-28); each clash ends as the choice made for it;
        content changes stores only through a migration (§11.12, §10.5)
-FI-34  log custody: each authorization log has one sequencer at a time, api for a Pro or Team network and a holder's
+FI-34  log custody: each authorization log has one sequencer at a time, api for a hosted network and a holder's
        service for a Community store, each island its own; a handoff, an upgrade's adoption, a downgrade's
        continuation or a renewal's return to api inside a grace (owner decision 816's answer 20), takes the chain on
        from the previous sequencer's tip, the adopter verifying it from its Genesis, so no entry is sequenced twice,
@@ -1790,7 +1790,7 @@ FS-19  §8     an untagged ephemeral admitted with no policy under a personal ne
               api and every reader refuse its config head or base though its member is in the                     and M8-out
               AdminSet, and the exchange issues it no evs rw on the config;
               Delegation-admitted, after a DelegationRevoke it reads the config's next
-              generation by its own ReaderWrap; again in a Pro network and tagged, only its
+              generation by its own ReaderWrap; again in a personal one and tagged, only its
               tags' grants adding, a read grant naming it or a vault EvsShare to it opening
               exactly that repo at once, and the grant's removal or the share's revocation a
               shrink (M4); under a Member and an Admin in a Team network, reading the team
@@ -1976,7 +1976,7 @@ FS-41  §19    drives lost past parity first (readers alarm on heads naming miss
               the stated residual; a shredded repo is not resurrected; a vault is re-formed by
               its owner's devices, its group's owner marker written again by the re-seed's
               form and a form for another repo naming that group refused at it (D-KEYS-27); a
-              recovery-code-only member keeps access; a Pro network fallen to Community, once
+              recovery-code-only member keeps access; a hosted network fallen to Community, once
               in a lapse's grace and once in a chosen downgrade's, keeps its grace, its kind
               and its end through the loss: its hosted copies and its log through api's tip
               are re-seeded from its devices' mirrors, caches and retained runs as any
@@ -2478,7 +2478,7 @@ FS-77  §11,18 an ios32 and an Android surrogate cell and a page Worker, each ho
               an ERASE: the deleted message is in no search until all is fetched again
               (DESIGN-DETAILS.md section 7); the search stays within §18.4's budgets, all
               encrypted on disk and one 64 KiB frame decrypted at a time; the page Worker
-              keeps all within 128 MiB a network, two ur.io tabs relaying to the Web Lock's
+              keeps all within 128 MiB a person, their two ur.io tabs relaying to the Web Lock's
               holder, and the quick burner keeps its buckets in memory only; an erasure hint
               drops the erased document from every cached block before the next search; the
               page Worker's conditions come from the key-origin frame, so a
@@ -3371,7 +3371,7 @@ FS-128 §7,11  islands (owner decision 816): a Community network with no store i
               23; QD-1565), and no quota counts its
               stored bytes; ur storage status and Status report mode island with this device
               as holder on each; a device enrolled later starts an island of its own; twin:
-              the same devices on Pro share one hosted store and one log
+              the same devices on a hosted plan share one hosted store and one log
 FS-129 §9,11  the network store (owner decision 816): Owner device D designates indexer I with FI-1,2,3,   T2+T3  M5-out;
               store (§7.9's IndexerSet{store: true}): D's island seeds the network store, its  31                 search at
               config gaining the designation and the island moving to I as the store's first                      M10-out
@@ -3609,7 +3609,7 @@ FS-139 §8     gates on Community (owner decision 816): a network whose signed p
               any non-client, connect closing its clients within 90 s, and the holder and
               every member sidecar refuse it at their next config apply; a non-client is
               refused at the gate as before; 22.7's revocation suite passes with every server
-              gate so; twins: the same policy on Pro refuses X's flow at the gates too, and at
+              gate so; twins: the same policy on a hosted plan refuses X's flow at the gates too, and at
               an upgrade's adoption the gates start refusing it (FS-135)
 FS-140 §6,7   HeadCheck with a holder that lies (owner decision 816; a modified storage        FI-10,34    T2     M5-out
               service, T2 alone): holder H sequences statement S to desktop D and S' to phone
@@ -3638,11 +3638,12 @@ FS-141 §18    the migration bar, the sync status and the wizard (owner decision
               holder reachability and pending migration bytes equal the oracle's, and ur
               storage status prints the same; the storage screen names the holder, says "Your
               data lives on your devices, and in your phone's encrypted backup with Apple or
-              Google if backup is on." (owner decision 816's answer 16), its second half only on a
-              phone whose backup holds the island (owner decision 1122), offers the export and
-              says what Pro keeps, in DESIGN-UI.md's words; the CLI at M2, its network-store
-              cases and the sync status at M5, desktop, iOS, Android and the extension's
-              native companion at M8, and ur.io's page Worker from M13a, when it holds a store
+              Google if backup is on." (owner decision 816's answer 16), its second half only
+              on a phone whose backup holds the island (owner decision 1122), offers the
+              export and says what Pro keeps, in DESIGN-UI.md's words; the CLI at M2, its
+              network-store cases and the sync status at M5, desktop, iOS, Android and the
+              extension's native companion at M8, and ur.io's page Worker from M13a, when it
+              holds a store
 FS-142 §7,11  an indexer enclave as the store indexer (owner decision 816's answers 11 and 12; FI-10,31,   T2+T3  M8-out;
               DESIGN-COMPUTE.md's D-ENC-19 and EPC-10), against a fake provider adapter whose  32,33              others at
               volume outlives incarnations, from M8 on the customer's cloud, whose persistent                     their gates
@@ -3748,7 +3749,7 @@ FS-146 §17,8  a phone's forwarding on Community (owner decision 816's answer 15
               next run, whose compile applies it, as the trust page says; a revocation of the
               peer's device, or of the phone, removes the revoked client at api at once, so
               connect closes its clients within 90 s and the flow is cut off with no app run;
-              twin: on Pro and Team the same narrowing is refused at the gates within §8.9's
+              twin: on a hosted plan the same narrowing is refused at the gates within §8.9's
               targets with the app stopped, as owner decision 197 has it
 FS-147 §11,18 a phone's island in its OS backup (owner decision 816's answer 16), on T2's fake FI-31       T2     M8-out
               backup service and T4's surrogates: with the switch on, its default, and on                  +T4
@@ -3780,7 +3781,7 @@ FS-148 §7,8   pairing of islands (owner decision 816's answer 19; D-TEAM-41, D-
               mismatch refused on either device cancels the pairing on both, nothing admitted
               (T2); a confirmation killed before its admission files leaves none, and the
               pairing runs again; a client api lists as tagged is refused, a browser island
-              pairs with none, and on Pro, Team or a network store pairing answers
+              pairs with none, and on a hosted or a network store pairing answers
               STORAGE_REFUSED; paired, each device answers the other's reach form with its
               derived address and i, the subnet routes it serves the other and the token paths
               of the blinded names its policy lets the other dial, and nothing else; D reaches
@@ -3825,7 +3826,7 @@ FS-148 §7,8   pairing of islands (owner decision 816's answer 19; D-TEAM-41, D-
               app, making a burner through D, written into D's island's mailcfg, every act's
               approval decided on the device it starts on; U answers MAIL_ON_RECEIVER naming D
               and offering pairing or a store indexer (D-MAIL-19); an unpairing ends remote
-              mail at once; twin: on Pro the same devices share one hosted store and reach
+              mail at once; twin: on a hosted plan the same devices share one hosted store and reach
               each other under its policy with no pairing
 FS-149 §9     sockets' listeners list (owner decision 816's answer 23; D-SOCK-21, D-SOCK-22),  I-4,13      T2+T3  M5-out
               POST /socket/listeners {name or name_token, cursor}, through ListSocketListeners

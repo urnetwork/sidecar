@@ -140,7 +140,7 @@ func TestHarnessRemoteCloseWaitsForNobody(t *testing.T) {
 	})
 	t.Run("the person signs out", func(t *testing.T) {
 		self, _, _, last := open(t)
-		self.host.table = &harnessManagementTable{hosts: map[string]*harnessManagementHost{self.host.name: self.host}}
+		self.host.table = &harnessManagementTable{hosts: map[harnessManagementKey]*harnessManagementHost{{name: self.host.name}: self.host}}
 		self.drop(func() {
 			within(t, "signing out", self.host.table.close)
 			wantGone(self)

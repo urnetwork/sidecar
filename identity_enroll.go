@@ -19,7 +19,8 @@
 // the existing keychain journals the immutable candidate before the bind, and the old client is removed, best effort,
 // with its own token after the new generation commits (§5.5). A refused, expired or ended generation is the
 // one case: a lost keychain (keystore_lost) enrolls only after the person confirms a new device (D-CORE-15), and a
-// revoked sidecar never again. Enrollment belongs to the app or daemon. The forwarding role uses its own Delegation.
+// revoked sidecar never again. The key must be the same member's as the identity, or the next admin's for a tagged
+// one (identity_member.go): another person logs this one out first. Enrollment belongs to the app or daemon. The forwarding role uses its own Delegation.
 
 package sidecar
 
@@ -76,8 +77,9 @@ func (self *SidecarApi) withByJwt(byJwt string) *SidecarApi {
 // run loop then starts the generation, which Status shows Offline and then Online. Refusals: a urn_ key
 // (ErrAuthKeyIsApiKey), a bundle (ErrSidecarEnrollBundle), a child token (ErrSidecarEnrollChild), a readable
 // network credential on this host (ErrSidecarHostCredentialStore), a working enrollment (ErrSidecarEnrolled), api's
-// refusal (*SidecarEnrollError, preview and no_genesis among them), and a reply without admin_refused
-// (ErrSidecarEnrollNotAdminRefused). Every refusal leaves nothing on disk.
+// refusal (*SidecarEnrollError, preview and no_genesis among them), a reply without admin_refused
+// (ErrSidecarEnrollNotAdminRefused), and a key of another member than the enrolled identity's or than the one who
+// started over (ErrSidecarOtherMember). Every refusal leaves nothing on disk.
 func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCredential) error {
 	if credential == nil {
 		return fmt.Errorf("%w: no credential", ErrSidecarApiArgs)
@@ -243,6 +245,13 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	}
 	if self.instance.startOverPending(networkId) && !allowStartOver {
 		return abandon(ErrSidecarStartOverPending)
+	}
+
+	if previous != nil || startingOver {
+		// whose key it is, only api says, in the client it enrolled
+		if err := self.checkSameMember(networkId, result.ByClientJwt, source.operation); err != nil {
+			return abandon(err)
+		}
 	}
 
 	signedBinding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{

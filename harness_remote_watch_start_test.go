@@ -141,7 +141,7 @@ func TestHarnessWatchBacklogInPieces(t *testing.T) {
 	if !ok || len(start.backlog) != 10 {
 		t.Fatalf("began at %+v", start)
 	}
-	for _, limit := range []struct{ events, bytes, pieces int }{{3, 1 << 20, 4}, {512, 1, 10}, {512, 1 << 20, 1}} {
+	for _, limit := range []struct{ events, bytes, pieces int }{{events: 3, bytes: 1 << 20, pieces: 4}, {events: 512, bytes: 1, pieces: 10}, {events: 512, bytes: 1 << 20, pieces: 1}} {
 		seqs, pieceCount := []uint64{}, 0
 		for rest := slices.Clone(start.backlog); 0 < len(rest); pieceCount += 1 {
 			var taken []harnessEventJournalRead

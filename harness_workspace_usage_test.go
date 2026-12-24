@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -324,6 +325,24 @@ func TestWorkspaceTotalWithManyWriters(t *testing.T) {
 	}
 }
 
+// A clock a read of the names asks as it begins, which notes each time it was asked with no read's gate held.
+type testNamesGateClock struct {
+	Clock
+	workspace *harnessWorkspace
+	asked     atomic.Int64
+	ungated   atomic.Int64
+}
+
+// See Clock.
+func (self *testNamesGateClock) Now() time.Time {
+	self.asked.Add(1)
+	if self.workspace.namesGate.TryLock() {
+		self.workspace.namesGate.Unlock()
+		self.ungated.Add(1)
+	}
+	return self.Clock.Now()
+}
+
 // A read of the disk for the names that began before a git command changed a file publishes before the command's own
 // read begins, so the older one never stands over the newer.
 func TestNamesReadOneAtATime(t *testing.T) {
@@ -345,13 +364,10 @@ func TestNamesReadOneAtATime(t *testing.T) {
 	if err := gitWriteFile(fileSystem, "a.txt", []byte("the newer content"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	clock := &testNamesGateClock{Clock: clockOrReal(world.workspace.clock), workspace: world.workspace}
+	world.workspace.clock = clock
 	closed := make(chan error, 1)
 	go func() { closed <- closeFileSystem() }()
-	select {
-	case <-closed:
-		t.Error("a command read its names while another's read was under way")
-	case <-time.After(50 * time.Millisecond):
-	}
 	scan.publish(old, func(string) bool { return true })
 	world.workspace.namesGate.Unlock()
 	if err := <-closed; err != nil {
@@ -359,6 +375,13 @@ func TestNamesReadOneAtATime(t *testing.T) {
 	}
 	if row := names.snapshot().paths["repo/a.txt"]; row == nil || row.file.Size != uint64(len("the newer content")) {
 		t.Errorf("the names hold %+v", row)
+	}
+	// alone, each kind of read holds the gate itself
+	if err := errors.Join(world.workspace.refreshNames(map[string]bool{"repo/a.txt": false}), world.workspace.rescanNames(".")); err != nil {
+		t.Fatal(err)
+	}
+	if clock.asked.Load() != 3 || clock.ungated.Load() != 0 {
+		t.Errorf("%d reads of the names, %d of them with no gate held", clock.asked.Load(), clock.ungated.Load())
 	}
 }
 

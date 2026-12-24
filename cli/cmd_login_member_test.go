@@ -1,0 +1,135 @@
+// ur login and ur connect on a computer set up for another person of the same network (sidecar's identity_member.go):
+// refused with the command that signs that one out, and the enrolled sidecar goes on.
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+func TestLoginOfAnotherMemberNamesLogout(t *testing.T) {
+	world := newTestCloudBootWorld(t, sidecartest.FakeCloudVmGcp)
+	networkId := world.net.DefaultNetworkId()
+	first := sidecar.NewId()
+	world.api.SetTeamOwner(networkId, sidecar.NewId(), first)
+	network := world.start()
+	further, err := network.furtherSidecar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := awaitCloudBootUnenrolled(world.ctx, further, urTestTimeout); err != nil {
+		t.Fatal(err)
+	}
+	enroll := func() (int64, error) {
+		t.Helper()
+		key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: networkId})
+		return network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, "")
+	}
+	if generation, err := enroll(); err != nil || generation != 1 {
+		t.Fatalf("the first person: generation %d, %v", generation, err)
+	}
+	enrolled, ok := network.daemon.SidecarForNetwork(networkId)
+	if !ok {
+		t.Fatal("the daemon hosts nothing")
+	}
+	before := enrolled.Enrollment()
+	if before.MemberId != first.String() {
+		t.Fatal("the enrollment names another member")
+	}
+	awaitTestLoginOnline(t, world, enrolled)
+	endTestLoginClient(t, world, enrolled)
+
+	world.api.SetTeamOwner(networkId, sidecar.NewId(), sidecar.NewId())
+	_, err = enroll()
+	if !errors.Is(err, errUrOtherMember) || !strings.Contains(err.Error(), "ur logout") {
+		t.Fatalf("another person's key: %v", err)
+	}
+	if enrolled.Enrollment() != before {
+		t.Fatal("the refused key changed the enrollment")
+	}
+
+	// the same person again
+	world.api.SetTeamOwner(networkId, sidecar.NewId(), first)
+	if generation, err := enroll(); err != nil || generation != 2 {
+		t.Fatalf("the same person: generation %d, %v", generation, err)
+	}
+}
+
+// Refuses every key as another person's.
+type testUrOtherMemberTarget struct {
+	testUrDaemonTarget
+}
+
+func (self *testUrOtherMemberTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error) {
+	credential.Erase()
+	return 0, errUrOtherMember
+}
+
+// Both commands name ur logout. ur connect says what became of the key it was given, and only of one for a single use;
+// ur login made its key itself, so it says nothing of one.
+func TestLoginAndConnectSayWhoseComputerThisIs(t *testing.T) {
+	daemon := startTestControlDaemon(t, &testUrOtherMemberTarget{}, nil)
+	for command, saysKey := range map[string]bool{"login": false, "connect --token=ur-authkey-synthetic": true} {
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+			return "ur-authkey-synthetic", func() {}, nil
+		}
+		if code := cli.main(t.Context(), append([]string{"ur"}, strings.Fields(command)...)); code != urExitFailed {
+			t.Fatalf("ur %s: exit %d", command, code)
+		}
+		said := stderr.String()
+		if !strings.Contains(said, "set up for another person") || !strings.Contains(said, "ur logout") ||
+			strings.Contains(said, "a key for one use is used up now") != saysKey || strings.Contains(said, "ur-authkey-") {
+			t.Errorf("ur %s said %q", command, said)
+		}
+	}
+}
+
+func awaitTestLoginOnline(t *testing.T, world *testCloudBootWorld, enrolled *sidecar.Sidecar) {
+	t.Helper()
+	if err := sidecartest.AwaitSidecarState(world.ctx, enrolled, sidecar.SidecarStateOnline); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Ends the enrolled client by a refused refresh, after which ur login enrolls the next one.
+func endTestLoginClient(t *testing.T, world *testCloudBootWorld, enrolled *sidecar.Sidecar) {
+	t.Helper()
+	clientId := enrolled.Identity().ClientId
+	world.api.RefuseRefresh(clientId)
+	issuedAt, expireTime, ok := world.api.NewestClientToken(clientId)
+	if !ok {
+		t.Fatal("the client has no token")
+	}
+	// the refresh is the one timer in the settings' window of the token's lifetime
+	settings, lifetime := sidecar.DefaultSidecarSettings().TokenRefreshSettings, float64(expireTime.Sub(issuedAt))
+	windowStart := issuedAt.Add(time.Duration(settings.RefreshWindowStart*lifetime) - time.Second)
+	windowEnd := issuedAt.Add(time.Duration(settings.RefreshWindowEnd*lifetime) + time.Second)
+	for refreshed := false; !refreshed; {
+		pending, added := world.net.Clock().WatchTimers()
+		for _, at := range pending {
+			if !at.Before(windowStart) && !at.After(windowEnd) {
+				world.net.Clock().AdvanceTo(at)
+				refreshed = true
+				break
+			}
+		}
+		if refreshed {
+			break
+		}
+		select {
+		case <-added:
+		case <-world.ctx.Done():
+			t.Fatalf("no refresh between %s and %s: %v", windowStart, windowEnd, pending)
+		}
+	}
+	if err := sidecartest.AwaitSidecarState(world.ctx, enrolled, sidecar.SidecarStateUnenrolled); err != nil {
+		t.Fatal(err)
+	}
+}
