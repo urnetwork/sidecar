@@ -7,7 +7,9 @@
 //	         is an authority statement (an AdminSet member: k of n, the member never counting), and the repos whose
 //	         key holders it shrinks, where a write needs a generation covering n' (§7.10's gate). A plan is derived,
 //	         never stored: the act re-reads it at the newest state before it signs
-//	sign     SignMemberRevoke, on a person's confirmation only (D-CORE-13): the MemberRevoke, or where k > 1 its
+//	sign     SignMemberRevoke, on a person's confirmation only (D-CORE-13) and only of the plan they were shown, by its
+//	         PlanId: another device admitted or another role since then is another plan, refused with
+//	         ErrMemberPlanChanged and nothing signed. It signs the MemberRevoke, or where k > 1 its
 //	         AuthorityProposal, through CORE's sidecarAct, so each statement is kept before it is posted and a kill
 //	         or a lost answer retries the same bytes; with the presence countersignature where §7.9's presence row
 //	         asks (D-TEAM-32), the act's own reading deciding; on Community the act also keeps the MemberRevoke, or its
@@ -32,6 +34,9 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"sync"
@@ -48,6 +53,8 @@ var (
 	ErrMemberPlanNoMember = errors.New("no such member")
 	// No verified log is installed to plan from.
 	ErrMemberPlanNoState = errors.New("no verified log to plan from")
+	// The removal does something else now than the plan that was confirmed says. Nothing was signed.
+	ErrMemberPlanChanged = errors.New("what the removal does has changed since it was shown")
 )
 
 // What a MemberRevoke does, at one state.
@@ -70,6 +77,26 @@ type MemberRevokePlan struct {
 	// The repos whose key holders the removal shrinks, the config among them: from its position a push or deposit
 	// there needs a generation covering it, and receivers answer 451 until one is claimed (§7.10's gate). In id order.
 	ReposRotating []Id
+}
+
+// Names all that the plan says the removal does, for the person's confirmation of it: the same at every state where the
+// removal does the same, so an entry that doesn't touch it changes nothing, and Pin is no part of it. 64 hex digits.
+func (self *MemberRevokePlan) PlanId() string {
+	planHash := sha256.New()
+	number := func(value int) {
+		planHash.Write(binary.BigEndian.AppendUint64(nil, uint64(value)))
+	}
+	planHash.Write([]byte("ur member revoke plan 1"))
+	planHash.Write(self.MemberId.Bytes())
+	number(int(self.Role))
+	number(self.Signatures)
+	for _, ids := range [][]Id{self.DeviceIds, self.AgentIds, self.ReposRotating} {
+		number(len(ids))
+		for _, id := range ids {
+			planHash.Write(id.Bytes())
+		}
+	}
+	return hex.EncodeToString(planHash.Sum(nil))
 }
 
 // The plan of a MemberRevoke of memberId at this state.
@@ -186,24 +213,28 @@ func (self *Sidecar) memberRevokeState() (*ConfigState, error) {
 }
 
 // Signs and posts a MemberRevoke of memberId as the person confirmed it (origin), re-planned at the newest verified
-// state; at k > 1 its AuthorityProposal, whose cosigns other admin devices give. Refused through MCP, a hook or an
+// state, where it must still be the plan of planId (MemberRevokePlan.PlanId), which they were shown; at k > 1 its AuthorityProposal, whose cosigns other admin devices give. Refused through MCP, a hook or an
 // unconfirmed call (D-CORE-13), and with the presence check the log asks run by check, nil for none: a covered act with
 // none is ErrSidecarActPresence, nothing signed. ErrSidecarActPending means the statements are signed and their post
 // goes again; ErrSidecarActRefused that api or a verifier refused them at the tip.
-func (self *Sidecar) SignMemberRevoke(ctx context.Context, memberId Id, origin SidecarActOrigin, check SidecarPresenceCheck) (*MemberRevocation, error) {
+func (self *Sidecar) SignMemberRevoke(ctx context.Context, memberId Id, planId string, origin SidecarActOrigin, check SidecarPresenceCheck) (*MemberRevocation, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	return self.signMemberRevoke(ctx, memberId, check)
-}
-
-// The MemberRevoke's act at the newest state, on a confirmation the caller has established: a person's, or for the
-// indexer ServiceSettings.scim_signer names, that designation (config_scim_signer.go).
-func (self *Sidecar) signMemberRevoke(ctx context.Context, memberId Id, check SidecarPresenceCheck) (*MemberRevocation, error) {
 	plan, err := self.PlanMemberRevoke(memberId)
 	if err != nil {
 		return nil, err
 	}
+	if planId != plan.PlanId() {
+		return nil, ErrMemberPlanChanged
+	}
+	return self.signMemberRevoke(ctx, plan, check)
+}
+
+// The act of plan, just read at the newest state, on a confirmation the caller has established: a person's, or for the
+// indexer ServiceSettings.scim_signer names, that designation (config_scim_signer.go).
+func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePlan, check SidecarPresenceCheck) (*MemberRevocation, error) {
+	memberId := plan.MemberId
 	authority := self.authority()
 	if authority == nil {
 		return nil, ErrSidecarActNoAuthority
