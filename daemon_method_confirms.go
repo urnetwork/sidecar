@@ -69,7 +69,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"harness.events", "harness.instructions.show", "harness.list", "harness.runs", "harness.show",
 		"harness.work.earlier", "harness.work.items", "harness.work.state", "history.drops", "history.preview",
 		"id.groups", "id.ls", "import.changes", "import.control", "import.detect", "import.featured", "import.get",
-		"import.list", "import.warning", "indexer.designations", "indexer.list", "keychain.recovery_anchor",
+		"import.list", "import.warning", "indexer.designations", "indexer.list", "keychain.recovery_anchor", "keychain.start_over.admission",
 		"keys.list", "listeners.list", "listeners.plan_rule", "listeners.status", "listeners.view",
 		"listeners.watch", "logout.storage", "mail.check_send", "mail.coverage", "mail.indexer_plan",
 		"mail.on_approval.wait", "mail.other_receivers", "mail.outside_sender", "mail.people", "mail.place",

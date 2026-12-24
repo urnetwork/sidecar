@@ -10,6 +10,8 @@ const (
 	// Opens the network's keys again with its member's recovery code. Every other network of this computer that lost its
 	// keys with it waits for its own code or start over.
 	DaemonMethodKeychainRecover = "keychain.recover"
+	// Says what is lost and who lets the new device in after a start over, for the page a person reads before they do it.
+	DaemonMethodKeychainStartOverAdmission = "keychain.start_over.admission"
 	// Retires this computer's lost device in the network, so that its member can enroll the computer as a new one.
 	DaemonMethodKeychainStartOver = "keychain.start_over"
 	// Takes a start over back while nobody else counts on the device in place: a kept one returns with its keys and files.
@@ -33,6 +35,39 @@ type DaemonKeychainRecoverParams struct {
 type DaemonKeychainRecoverReply struct {
 	// The network's state after it, as status names it.
 	State string `json:"state"`
+}
+
+// keychain.start_over.admission's params. ErrSidecarStartOverNothingLost where the network's keys aren't lost, and
+// ErrSidecarOtherMember for a member the lost device isn't, or a token of another network.
+type DaemonKeychainStartOverAdmissionParams struct {
+	// ExpectedMemberId is required here: only the person whose device it was is told.
+	DaemonRecoveryScope
+	// The token of the app's own device client in the same network, by which api answers the network's log: a lost device
+	// has none. In clear on the owner-only socket as a pass is, never kept or said again. None asks api nothing.
+	ByJwt []byte `json:"by_jwt,omitempty"`
+}
+
+// keychain.start_over.admission's reply.
+type DaemonKeychainStartOverAdmissionReply struct {
+	Lost DaemonLostKeys `json:"lost"`
+	// Absent where api wasn't asked, wasn't reached or couldn't answer: nothing is known then, not even that a new device
+	// could be set up. An answer that can't be judged whole is by unknown.
+	Admission *DaemonDeviceAdmission `json:"admission,omitempty"`
+}
+
+// SidecarLostKeys: what is lost, and what still opens it.
+type DaemonLostKeys struct {
+	// The device a start over leaves to be revoked.
+	SidecarId Id `json:"sidecar_id"`
+	// A recovery code opens this device's own copy.
+	RecoveryCopy bool `json:"recovery_copy,omitempty"`
+	// The pass set before opens them.
+	PassOpens bool `json:"pass_opens,omitempty"`
+	// Other networks of this computer that wait for their own act, and whether a pass kept from before the loss is there.
+	OtherNetworkCount int  `json:"other_network_count,omitempty"`
+	OtherPass         bool `json:"other_pass,omitempty"`
+	// How long until a code or a pass may be tried again, 0 for now.
+	NextTryInMillis int64 `json:"next_try_in_ms,omitempty"`
 }
 
 // keychain.start_over's params.

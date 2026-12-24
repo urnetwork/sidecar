@@ -589,6 +589,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"keychain.recovery_bind.finish":           methodConfirm,
 	"keychain.rotate":                         methodConfirm,
 	"keychain.start_over":                     methodConfirm,
+	"keychain.start_over.admission":           methodPlain,
 	"keychain.start_over.take_back":           methodConfirm,
 	"keys.add_presence":                       methodConfirm,
 	"keys.add_ssh":                            methodConfirm,

@@ -148,8 +148,7 @@ type urNetworkStatus struct {
 	Generation int64 `json:"generation,omitempty"`
 	// Its keys are lost here, and the pass set before that opens it (SidecarInstance.PassOpensLostNetworks): unlock takes it.
 	LostPassOpens bool `json:"lost_pass_opens,omitempty"`
-	// Its old devices that a start over kept here and that can still come back, the newest first
-	// (keychain.start_over.take_back).
+	// The devices kept here beside the one in place that can come back, the newest first (keychain.start_over.take_back).
 	KeptDevices []sidecar.DaemonKeptDevice `json:"kept_devices,omitempty"`
 	// Why none of them can come back now: take_back_shared, take_back_machines, take_back_admitted or take_back_unchecked
 	// (Sidecar.DaemonTakeBackState).
