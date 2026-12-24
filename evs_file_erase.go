@@ -258,6 +258,12 @@ func (self *evsFileEraseTarget) removed() bool {
 	return self.versions[0].Removed
 }
 
+// Whether evs still serves the version's content: a drop's versions are served to nobody, and a replaced versionless
+// one's content is gone.
+func evsFileEraseStands(version *EvsHistoryVersion) bool {
+	return version.State != EvsVersionStateDropped && version.State != EvsVersionStateDropPending && version.State != "collected"
+}
+
 // The greatest padded size of the versions with content.
 func (self *evsFileEraseTarget) paddedSize() uint64 {
 	size := uint64(0)
@@ -346,8 +352,7 @@ func (self *EvsRepo) fileEraseTarget(ctx context.Context, refName []byte, path s
 		if target.version == nil {
 			target.version = version
 		}
-		// a drop's versions are served to nobody, and a replaced versionless one's content is gone
-		standing := version.State != EvsVersionStateDropped && version.State != EvsVersionStateDropPending && version.State != "collected"
+		standing := evsFileEraseStands(version)
 		if standing {
 			target.count += 1
 		}

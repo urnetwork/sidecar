@@ -22,6 +22,7 @@ package sidecartest
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -674,6 +675,36 @@ func (self *epochDevice) requireErased(when string, count int) {
 	}
 }
 
+// Changes the one record of an erasure that device keeps, as another build or another clock left it.
+func (self *epochDevice) changeFileEraseRecord(change func(record map[string]any)) {
+	self.world.t.Helper()
+	entries, err := self.store.List("file-erases/")
+	if err != nil || len(entries) != 1 {
+		self.world.t.Fatalf("%d records: %v", len(entries), err)
+	}
+	reader, err := self.store.Open(entries[0].Name)
+	if err != nil {
+		self.world.t.Fatal(err)
+	}
+	defer reader.Close()
+	record := map[string]any{}
+	if err := json.NewDecoder(reader).Decode(&record); err != nil {
+		self.world.t.Fatal(err)
+	}
+	change(record)
+	writer, err := self.store.Create(entries[0].Name)
+	if err != nil {
+		self.world.t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := json.NewEncoder(writer).Encode(record); err != nil {
+		self.world.t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		self.world.t.Fatal(err)
+	}
+}
+
 // A completion names a key that its erasure's ERASE named first and no other ERASE since. Another ERASE may have named
 // every one: an older build's, which erased the file made at the path since with every key of the path's history, or this
 // erasure's own from a second device, sent while evs had yet to rewrite the slot. The erasure ends all the same.
@@ -741,6 +772,142 @@ func TestEvsFileEraseEndsThoughItsKeysWereNamedAgainEndToEnd(t *testing.T) {
 		}
 	}
 	v.requireErased("after two devices at once", 1)
+}
+
+// An erasure this device holds has destroyed nothing yet, or an older build held it though its ERASE had committed: the
+// one ends once another device's erasure of the path took its versions, the other as any that is cut off.
+func TestEvsFileEraseHeldEndsOnceItsContentIsGoneEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	wait := sidecar.DefaultEvsSettings().FileEraseRetryInterval
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	w.eraseFileCutOff(path)
+	if _, err := v.write(path, []byte("newer")); err != nil {
+		t.Fatal(err)
+	}
+	w.changeFileEraseRecord(func(record map[string]any) {
+		record["held"] = true
+		delete(record, "padded_size")
+	})
+	world.clock.Advance(wait)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Errorf("held by an older build: due %s, %v", next, err)
+	}
+	w.requireErased("held by an older build", 1)
+	world.requireReads("held by an older build", path, []byte("newer"))
+
+	world = newFileEraseWorld(t)
+	w, v = world.format2Device("w"), world.format2Device("v")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device == w && fileEraseIsErase(request) {
+			return errors.New("the ERASE was not sent")
+		}
+		return nil
+	})
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure whose ERASE fails: %v", err)
+	}
+	world.setIntercept(nil)
+	if _, err := v.write(path, []byte("newer")); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(wait)
+	if _, err := w.client.ResumeFileErasures(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if held := w.onlyErasure(); held.State != sidecar.SidecarErasureStalled {
+		t.Fatalf("a file written since is listed %+v", held)
+	}
+	if erased, err := world.format2Device("w").eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
+		t.Fatalf("another device's erasure: %+v, %v", erased, err)
+	}
+	if _, err := v.write(path, []byte("newest")); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Errorf("after another device's erasure: due %s, %v", next, err)
+	}
+	w.requireErased("after another device's erasure", 1)
+	world.requireReads("after another device's erasure", path, []byte("newest"))
+}
+
+// An erasure whose ERASE has committed is not given up where its device may not erase for a while: it goes on once the
+// device may again.
+func TestEvsFileEraseGoesOnAfterALostRightEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	wait := sidecar.DefaultEvsSettings().FileEraseRetryInterval
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	w.eraseFileCutOff(path)
+	if _, err := v.write(path, []byte("newer")); err != nil {
+		t.Fatal(err)
+	}
+	// m administers the repo in w's place, and w after it again
+	swap := func() {
+		world.signers["w"], world.signers["m"] = world.signers["m"], world.signers["w"]
+		world.advance([]string{"w", "v", "m"}, 0, nil)
+	}
+	swap()
+	world.clock.Advance(wait)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || next.IsZero() {
+		t.Errorf("with no rights: due %s, %v", next, err)
+	}
+	swap()
+	world.clock.Advance(4 * wait)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Errorf("with its rights back: due %s, %v", next, err)
+	}
+	v.requireErased("with its rights back", 1)
+}
+
+// A try that meets the store away at one of its first requests is made again by itself.
+func TestEvsFileEraseTriesAgainOnceTheStoreAnswersEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	wait := sidecar.DefaultEvsSettings().FileEraseRetryInterval
+	for failed := 1; failed <= 4; failed += 1 {
+		world := newFileEraseWorld(t)
+		w, v := world.format2Device("w"), world.format2Device("v")
+		if _, err := w.write(path, []byte("secret")); err != nil {
+			t.Fatal(err)
+		}
+		w.eraseFileCutOff(path)
+		if _, err := v.write(path, []byte("newer")); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(wait)
+		sent := 0
+		world.setIntercept(func(device *epochDevice, _ *http.Request) error {
+			if device != w {
+				return nil
+			}
+			if sent += 1; sent == failed {
+				return errors.New("the store is away")
+			}
+			return nil
+		})
+		next, err := w.client.ResumeFileErasures(world.ctx)
+		if err != nil || sent < failed {
+			t.Fatalf("request %d of %d failed: %v", failed, sent, err)
+		}
+		world.setIntercept(nil)
+		if !next.IsZero() {
+			world.clock.Advance(next.Sub(world.clock.Now()))
+			if next, err = w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+				t.Errorf("request %d failed: due %s, %v", failed, next, err)
+				continue
+			}
+		}
+		v.requireErased(fmt.Sprintf("request %d failed", failed), 1)
+	}
 }
 
 // A format-1 network's one ERASE says the erasure complete as it commits. Where evs could not rewrite the slot after it,
