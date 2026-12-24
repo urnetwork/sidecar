@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "programs-3",
+      "skill": "sidecar-programs",
+      "kind": "near_miss",
+      "request": "Give me the crontab line that runs backup.sh at half past two every night."
+    },
+    {
+      "id": "programs-4",
+      "skill": "sidecar-programs",
+      "kind": "need",
+      "request": "What did my agents get done overnight? Anything stuck?"
+    },
+    {
+      "id": "programs-6",
+      "skill": "sidecar-programs",
+      "kind": "need",
+      "request": "Every weekday at 7, before I'm up, have an agent read the new files in reports/ and leave me a five-line summary.",
+      "files": {
+        "reports/monday.txt": "Footer link goes nowhere on phones.\nPrices show without a currency sign.\n"
+      }
+    }
+  ]
+}

@@ -142,7 +142,7 @@ This answer stays here as the record of what stood before.
 | QD-1302 | Q-FETCH-5 | confirmed where §22.11 asks it, and in Appendix B |
 | QD-1303 | Q-FETCH-7 | confirmed where §22.11 asks it, and in Appendix B |
 | QD-1304 | Q-GIT-1 | confirmed where §13.11 asks it, and in Appendix B |
-| QD-1305 | Q-GIT-2 | confirmed where §13.11 asks it, and in Appendix B |
+| QD-1305 | Q-GIT-2 | confirmed where §13.11 asks it, and in Appendix B; amended there by owner decision 1146 (2026-12-23) |
 | QD-1306 | Q-GW-1 | confirmed where §8.12 asks it, and in Appendix B |
 | QD-1307 | Q-GW-2 | confirmed where §8.12 asks it, and in Appendix B |
 | QD-1308 | Q-GW-3 | confirmed where §8.12 asks it, and in Appendix B |

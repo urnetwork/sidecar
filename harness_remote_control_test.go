@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -15,6 +16,13 @@ import (
 // A real pair of native SSH endpoints backed by the same synthetic
 // signed roster. No operating system socket or external provider.
 func testHarnessRemoteControl(t *testing.T) (*Sidecar, *testSshDevices, string, *atomic.Int32, func()) {
+	t.Helper()
+	core, devices, name, count, detach, _ := testHarnessRemoteControlNet(t)
+	return core, devices, name, count, detach
+}
+
+// testHarnessRemoteControl with the network that the calling device reads its own config of.
+func testHarnessRemoteControlNet(t *testing.T) (*Sidecar, *testSshDevices, string, *atomic.Int32, func(), *testEnclaveNet) {
 	t.Helper()
 	core, network := testRemoteHarnessController(t)
 	devices := newTestSshDevices(t)
@@ -51,7 +59,7 @@ func testHarnessRemoteControl(t *testing.T) (*Sidecar, *testSshDevices, string, 
 		t.Fatal(err)
 	}
 	t.Cleanup(detach)
-	return core, devices, "device:" + desktop.sidecarId.String(), count, detach
+	return core, devices, "device:" + desktop.sidecarId.String(), count, detach, network
 }
 
 // Two verified callers each get an independent lease. Closing one
@@ -161,6 +169,20 @@ func TestHarnessRemoteRootCommand(t *testing.T) {
 	}
 	if spec, err := harnessPersonLaunch(cmd); err != nil || spec.Name != "editor" {
 		t.Fatal(err)
+	}
+	// the person's git repositories come with it, each in its one form
+	for _, repositories := range [][]string{{"code.example/acme/app"}, {}, {"git@code.example:acme/app.git"}} {
+		chosen := NewHarnessRpcCommand(cmd.Id, HarnessRpcLaunchAgent)
+		chosen.Origin = HarnessPersonOrigin()
+		for name, value := range map[string]any{"name": "editor", "model": "local-gemma", "instructions": "review notes", "git_repositories": repositories} {
+			if err := chosen.SetField(name, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		spec, err := harnessPersonLaunch(chosen)
+		if held := len(repositories) == 1 && repositories[0] == "code.example/acme/app"; held != (err == nil) || held && !slices.Equal(spec.GitHostRepositories, repositories) {
+			t.Errorf("%q: %+v, %v", repositories, spec, err)
+		}
 	}
 	cmd.Origin = HarnessRunOrigin(NewId(), NewId(), false)
 	if _, err := harnessPersonLaunch(cmd); err == nil {
