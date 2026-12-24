@@ -70,3 +70,76 @@ func TestComputeTierAttemptIsTheSameChangeUntilItEnds(t *testing.T) {
 		t.Fatal("a change with no id, subscription or time began")
 	}
 }
+
+// A network's changes of tier are made one after the other: a second waits until the first is done, or until its own
+// request ends, and another network's is not held up. What the last one named is there to be read by its subscription.
+func TestComputeTierLockMakesOneChangeAtATime(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	redis := sidecartest.NewFakeRedis(ctx, nil, nil, nil, nil)
+	defer redis.Close()
+	networkId, otherId := operator.Id(sidecar.NewId()), operator.Id(sidecar.NewId())
+	settings := DefaultComputeLedgerSettings()
+	clock := sidecartest.NewFakeClock(time.Date(2027, time.March, 1, 12, 0, 0, 0, time.UTC))
+	lock := func(ctx context.Context, networkId operator.Id) (func(), error) {
+		return ComputeTierLock(ctx, clock, redis, networkId, settings.TierChangeLockTime, settings.TierChangeLockPollTime)
+	}
+	unlock, err := lock(ctx, networkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := lock(ctx, otherId)
+	if err != nil {
+		t.Fatalf("another network waits: %v", err)
+	}
+	other()
+	taken := make(chan error, 1)
+	go func() {
+		second, err := lock(ctx, networkId)
+		if err == nil {
+			second()
+		}
+		taken <- err
+	}()
+	if err := clock.AwaitTimers(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	hungUp, hangUp := context.WithCancel(ctx)
+	hangUp()
+	if _, err := lock(hungUp, networkId); err == nil {
+		t.Fatal("two changes of one network are under way")
+	}
+	select {
+	case err := <-taken:
+		t.Fatalf("the second change began before the first was done: %v", err)
+	default:
+	}
+	if standing, err := ComputeTierAttemptStanding(ctx, redis, networkId); err != nil || standing != nil {
+		t.Fatalf("a change stands before any: %+v %v", standing, err)
+	}
+	attempt := &ComputeTierAttempt{AttemptId: operator.Id(sidecar.NewId()), SubscriptionId: "sub_synthetic", From: "urnetwork_pro", To: "mini", TimeMs: 1}
+	if _, err := ComputeTierAttemptBegin(ctx, redis, networkId, attempt, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	clock.Advance(settings.TierChangeLockPollTime)
+	if err := <-taken; err != nil {
+		t.Fatalf("the second change: %v", err)
+	}
+	if standing, err := ComputeTierAttemptStanding(ctx, redis, networkId); err != nil || standing == nil || *standing != *attempt {
+		t.Fatalf("the change that stands is %+v, %v", standing, err)
+	}
+	session := &ComputeTierSession{SessionId: "cs_synthetic", MemberId: operator.Id(sidecar.NewId()), Tier: "mini", PriceNanoUsd: 1}
+	if err := ComputeTierSessionPut(ctx, redis, networkId, session, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if last, err := ComputeTierSessionGet(ctx, redis, networkId); err != nil || last == nil || *last != *session {
+		t.Fatalf("the last Checkout is %+v, %v", last, err)
+	}
+	if last, err := ComputeTierSessionGet(ctx, redis, otherId); err != nil || last != nil {
+		t.Fatalf("another network's last Checkout is %+v, %v", last, err)
+	}
+	if err := ComputeTierSessionPut(ctx, redis, networkId, &ComputeTierSession{SessionId: "cs_synthetic"}, time.Minute); err == nil {
+		t.Fatal("a Checkout of nobody was recorded")
+	}
+}
