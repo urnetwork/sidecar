@@ -80,7 +80,7 @@ type ComputeNetworkModels struct {
 	Egress AclComputeModelEgress
 	// none, AP, A1 or A2.
 	Floor ComputeLabel
-	// Provider slugs, `*` for every one; empty names none.
+	// Provider slugs, `*` for every one, and AclComputeNoProviderKeys beside them; empty names none.
 	Providers     []string
 	DirectStopped []string
 	DirectPaused  []string
@@ -164,8 +164,8 @@ func (self *ComputeModelGate) Allows(name string, label ComputeLabel) error {
 			return refuse(ComputeModelRuleFloor, "residency requires a verified holder")
 		case !label.Meets(self.floor):
 			return refuse(ComputeModelRuleFloor, fmt.Sprintf("below the network's assurance floor %s", self.floor))
-		case !slices.Contains(self.providers, computeEveryProvider) && !slices.Contains(self.providers, computeRuleProvider(parsed.Provider)):
-			return refuse(ComputeModelRuleProvider, "its provider is not among the network's allowed providers")
+		case computeProvidersRefusal(self.providers, parsed.Provider) != "":
+			return refuse(ComputeModelRuleProvider, computeProvidersRefusal(self.providers, parsed.Provider))
 		case label == ComputeLabelNone && slices.Contains(self.directStopped, parsed.Provider):
 			return refuse(ComputeModelRuleProviderStopped, "your network stopped using "+parsed.Provider)
 		case label == ComputeLabelNone && slices.Contains(self.directPaused, parsed.Provider):

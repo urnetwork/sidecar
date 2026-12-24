@@ -708,6 +708,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"provider_key.gateway":                    methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"provider_key.keep":                       methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"provider_key.list":                       methodPersonOnly | methodAsksAncestry,
+	"provider_key.members":                    methodPersonOnly | methodAsksAncestry,
+	"provider_key.members.set":                methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"provider_key.recheck":                    methodPersonOnly | methodAsksAncestry,
 	"provider_key.remove":                     methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"provider_key.text":                       methodPersonOnly | methodAsksAncestry,
