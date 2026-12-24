@@ -78,6 +78,25 @@ func storageSwitchAllowed(inUse StorageStoreRef, current StorageStoreRef, reason
 	}
 }
 
+// Tells the revocation check where the network's log is: with the store this device's clients use, as the tracker holds it
+// or the record kept it from before a restart. Nothing is refreshed, since the check runs while the generation ends.
+func init() {
+	sidecarLogHeldLocally = func(sidecar *Sidecar) bool {
+		tracker := sidecar.storeTracker()
+		tracker.stateLock.Lock()
+		inUse, known := tracker.inUse, tracker.initialized && !tracker.provisional
+		tracker.stateLock.Unlock()
+		if !known {
+			record, err := sidecar.storageStateRecord()
+			if err != nil || record.StoreInUse == nil {
+				return false
+			}
+			inUse = StorageStoreRef{Mode: record.StoreInUse.Mode}
+		}
+		return !storageRefHosted(inUse)
+	}
+}
+
 // Whether ref is the hosted store, which a mode not read yet reads as too.
 func storageRefHosted(ref StorageStoreRef) bool {
 	return ref.Mode == StorageModeHosted || ref.Mode == ""
