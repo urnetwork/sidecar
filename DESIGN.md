@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1276 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1279 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -1305,6 +1305,9 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1274"></a>1274 | 2026-12-24 | Do the forms of Git and sign-ins and of Unsaved work stand as built? | Yes, accepted as built. Nobody has shown them to the owner one by one. Taken by the lead. | §23 |
 | <a id="od-1275"></a>1275 | 2026-12-24 | Does an app that was killed get its own session back in the first release? | Yes, when it is opened again. Taken by the lead; written, not joined yet. | §23 |
 | <a id="od-1276"></a>1276 | 2026-12-24 | What does signing out on a computer do to it? | Where the app runs the services itself, the computer leaves the network, after the same question as on a phone. Where the person’s own `ur` runs them, it stays, and the question says so. Taken by the lead; not joined yet. | §5, §23 |
+| <a id="od-1277"></a>1277 | 2026-12-24 | Where does a person see and take back what they allowed for good? | In one list under Settings, Approvals, in every app, and in `ur`, with Take back on each line. A condition of the first release. Taken by the lead; not built yet. | §16, §23 |
+| <a id="od-1278"></a>1278 | 2026-12-24 | Where do the models that run on a device come from? | “the models will be served from our api, and will be versioned in config/all”: from our api alone, never from Hugging Face. The code still has the earlier way. | §2, §23 |
+| <a id="od-1279"></a>1279 | 2026-12-24 | What happens when storage moves back to our servers while a legal hold keeps its old copy there? | The way back waits with the ordinary answer that the store is busy, and never says why. Minutes that wait only for a hold don’t count toward the hourly evacuation’s limit. Taken by the lead; not joined yet. | §11, §20 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -1784,7 +1787,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v97; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v98; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2215,6 +2218,9 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v97, updated 2026-12-24 for a Team's invites. api-3 names who made an invitation and, once it is accepted, the person,
 # the membership and the number of keys it gave, so the same person can ask again after a lost answer. In the server, not
 # joined yet.
+# v98, updated 2026-12-24 for the files of the models that run on a device (owner decision 1278). compute-12: they stand
+# in config as a dated version, and the api serves them from there. The object family in the blob store and the taskworker's
+# job go. The code still has both.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -3063,12 +3069,12 @@ compute-11:
   ttl: the hourly counts 400 days; no report kept
   owner: DESIGN-COMPUTE §14.6 (§21.8)
 compute-12:
-  service: api (the model routes, GET api/compute/models/{sha256}/index and GET api/compute/models/{sha256}/chunks/{n}) and taskworker (compute_model_mirror)
-  store: server's blob store, the object family compute-models/<sha256>/, its index at index, each chunk at chunks/<n> and the file's state (copied, indexed, served) at state, written last; the routes' per-address limit on api-3's {address_<hash>} histories, under the routes' own key prefix
+  service: api (the model routes, GET api/compute/models/{sha256}/index and GET api/compute/models/{sha256}/chunks/{n})
+  store: config, which every api host carries, as a dated version all/models/<version>/, each file whole, with manifest.json, which gives each file's size, its SHA-256 and its index's SHA-256, and LICENSE; the routes' per-address limit on api-3's {address_<hash>} histories, under the routes' own key prefix
   sees: "public model files and their chunk indexes, by SHA-256: no member, network, token or download history"
-  why: CO-49's downloads, each local model file from the api in chunks a device checks one by one against the index the signed manifest pins (DESIGN-COMPUTE §6.5, §14.3, §14.5; owner decision 795)
+  why: CO-49's downloads, each local model file from the api in chunks a device checks one by one against the index the signed manifest pins (DESIGN-COMPUTE §6.5, §14.3; owner decisions 795 and 1278)
   ttl: while a supported release's manifest names the file
-  owner: DESIGN-COMPUTE §14.6 (§6.5, §14.5)
+  owner: DESIGN-COMPUTE §14.6 (§6.5)
 support-1:
   service: the feedback service, its own process in the server repo deployed by warp (QD-1690), its triage routes and sidecarctl support over them (QD-1691), FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1), under FB's G4, which may narrow this row
   store: FB's entries, their events and attachments (FB section 10.4) in server's Postgres under a migration group of its own, MG-F1, as feedback_entry, feedback_event, feedback_thread, feedback_attachment, feedback_coalesced_ref, feedback_blob_cleanup and feedback_pause, the attachments' bytes in the minio bucket ops names; Redis {fbread_<client_id>}, a token's reads in a minute, and {fbstream_<sidecar_id>}, the one event stream a sidecar holds
@@ -14793,7 +14799,8 @@ when      hourly (so each day everything older than 24 h leaves the batches; own
           batches leave NVMe within 26 h, and a small repo's history leaves its parcels within 7 d (move, below),
           except while P0 holds the write budget's bucket empty, when evacuation waits with every class but P0 and
           batches pass 26 h within the hour; it restarts as the P0 storm ends, oldest minute first, while the bucket
-          refills (owner decisions 186, 190; 11.21)
+          refills (owner decisions 186, 190; 11.21); a run passes over at most 1,440 minutes that wait, and a minute
+          that waits only for a preservation hold isn't one of them (owner decision 1279; not joined yet)
 resolve   per batch, GET it whole; per record, Resolve its push id on its ref (11.8): committed at this place ->
           keep; committed at another place -> drop; dead -> drop, deleting of the slots its record lists only
           those whose origin, read by a HEAD after the repo recheck, is that record's statement and whose
@@ -20447,6 +20454,9 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 - *On Linux without our helper* only Deny, another device and the install wizard are offered.
 - *Kinds of key.* Approval keys of the kind RS256 are accepted from the first release on, since many Windows computers can make no other.
 - *What remains:* a person who confirms both without reading.
+- *Only what can be taken back ([owner decision 1277](#od-1277)).* Until the list below is there, such a key approves only what already has a place to take it back: shared links, schedules and repositories.
+
+**What a person allowed for good ([owner decision 1277](#od-1277); a condition of the first release, not built yet, 2026-12-24).** One list, under Settings, Approvals, in every app and in `ur`, shows each lasting approval: templates, access to a device or a socket, shares with another network, and “Always finish work in this repository”. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. “Always finish work in this repository” ends by itself, as its text promises, and the core has to hold it to that.
 
 **The person's language ([owner decision 1161](#od-1161); not built, 2026-12-24).** The core writes an approval page's text in English today: its reasons, its warnings and what approving means. It is to give each such sentence an id with the values in it, and the apps show the sentence in the person's language. What the request itself holds, such as a command or an address, is shown as it is. The core's English text stays on the page, closed at first, behind “Full text”. A sentence whose id an app doesn't know shows in English rather than not at all. Nothing is released before every kind of request has this.
 
@@ -27824,6 +27834,7 @@ cost     one Redis script per relayed contract (one per 1-256 MiB moved); no Pos
 - **Devices are told.** `QuotaLimits` carries `storage_rule`: `stays` for a log the server still holds, `local_store` for a network that keeps its own, and nothing where the plan itself hosts the storage.
 - **No grace before the move.** The server notes when the person's own app finished bringing a network's log home. Neither the plan nor the server's clock ever sets that. The plan-change grace in the transition row below, which ends in deletion, starts, stands and comes due only for a network that was moved so. Its 90 days, or 30 after a chosen downgrade, count from the later of the fall and that moment. Until then no warning goes out and the fall doesn't make the hosted store read-only. A grace written earlier is cleared.
 - **If the person pays again** and the log is handed back to URnetwork's server, the move is forgotten. After a later fall the log stays there until it is moved again.
+- **A way back that has to wait ([owner decision 1279](#od-1279); not joined yet, 2026-12-24).** While the removal of a repo's old copy on the server is stopped halfway, as under a preservation hold (§21.9), the repo can't come back to its place there. The return waits with the ordinary answer that the store is busy, and nothing says why ([owner decision 184](#od-184)).
 - **Turning it on** is sidecar.yml's `own_storage` (§19.11), and it goes one way. The first process that reads it on writes the time down, every process follows what is written, and turning the key off again changes nothing.
 - **Not built:** nothing reports a finished move, and the move itself doesn't exist. The key is off. So the 90 or 30 days of this grace start for nobody once this has joined.
 - **A network that had a Team or a compute plan ([owner decision 1203](#od-1203); built, not joined yet, 2026-12-24)** doesn't lose its hosted storage 30 days after its credits ran out (DESIGN-COMPUTE.md §48.11) while it can't move its log home. The storage turns read-only, with no deletion and no warning, and URnetwork carries it until the move exists. Only the reserve's 30 days are ever charged, also while the storage waits for its deletion, so no debt builds up that the next top-up would pay first ([owner decision 1261](#od-1261); written, not joined yet). Once the move exists, each network has 30 days from that day, or from its suspension if that is later, warned at 14, 7 and 1 days.
@@ -33138,18 +33149,19 @@ Go apps (DESIGN-COMPUTE.md §58) is part of this release ([owner decision 1192](
 
 This release also waits for the new proof of outgoing mail (§14.5; [owner decision 1214](#od-1214)) and for the sidecar inside every desktop app (§18.4; owner decisions [1218](#od-1218), [1226](#od-1226), [1227](#od-1227)). Its server build has Cathedral switched on, which serves nothing until its key is in the vault and the signed compute policy names it ([owner decision 1211](#od-1211); DESIGN-COMPUTE.md §4.7). The web search's provider may be named in that policy without a written agreement ([owner decision 1235](#od-1235)). The page Git and sign-ins stands as DESIGN-UI.md draws it ([owner decision 1221](#od-1221)). ur.io's page on `ur` says “36×”, marked as projected ([owner decision 1222](#od-1222); DESIGN-COMPUTE.md §40.16). Four finished changes to the Android app are on its main branch and in no released app yet ([owner decision 1234](#od-1234)).
 
-**Models and programs in this release, as the lead took it on 2026-12-24.** Phones and desktops get models that run on the device, Gemma 4 first, and the browser gets them later ([owner decision 1249](#od-1249)). On Windows x64 and Linux a small confined program, `ur-engine`, runs them beside the app, and both Mac apps run them inside themselves ([owner decision 1251](#od-1251)). The server's part for selling Chutes' models gets built, and its gate stays closed until one real call by the owner ([owner decision 1243](#od-1243)). A model call that may already have been paid is never repeated by itself ([owner decision 1246](#od-1246)). Scheduled programs start in both Mac apps too ([owner decision 1238](#od-1238)), and one failed run doesn't end a schedule ([owner decision 1256](#od-1256)). The Windows and Linux apps carry the Go compiler and library and run them inside themselves (owner decisions [1253](#od-1253), [1258](#od-1258)), and the installed `ur` on a Mac interprets Go apps ([owner decision 1252](#od-1252)). DESIGN-COMPUTE.md §4.7, §6.5, §7.4, §29.10 and §58 have the details and what is built.
+**Models and programs in this release, as the lead took it on 2026-12-24.** Phones and desktops get models that run on the device, Gemma 4 first, and the browser gets them later ([owner decision 1249](#od-1249)). Every device takes their files from our api, never from Hugging Face ([owner decision 1278](#od-1278)). On Windows x64 and Linux a small confined program, `ur-engine`, runs them beside the app, and both Mac apps run them inside themselves ([owner decision 1251](#od-1251)). The server's part for selling Chutes' models gets built, and its gate stays closed until one real call by the owner ([owner decision 1243](#od-1243)). A model call that may already have been paid is never repeated by itself ([owner decision 1246](#od-1246)). Scheduled programs start in both Mac apps too ([owner decision 1238](#od-1238)), and one failed run doesn't end a schedule ([owner decision 1256](#od-1256)). The Windows and Linux apps carry the Go compiler and library and run them inside themselves (owner decisions [1253](#od-1253), [1258](#od-1258)), and the installed `ur` on a Mac interprets Go apps ([owner decision 1252](#od-1252)). DESIGN-COMPUTE.md §4.7, §6.5, §7.4, §29.10 and §58 have the details and what is built.
 
 No released version contains the sidecar core, so repairs to it come with this release and need no push of their own (owner decisions [1244](#od-1244), [1248](#od-1248)). A change to the raw log export is on the sdk's main branch and in no released app yet ([owner decision 1237](#od-1237)).
 
 **What the first release waits for, as the lead took it on 2026-12-24.** Beside what stands above:
-- models on the device ([owner decision 1249](#od-1249)), and the question before Quit while a cloud enclave is being made ([owner decision 1260](#od-1260));
+- models on the device ([owner decision 1249](#od-1249)) with their files on our api ([owner decision 1278](#od-1278)), and the question before Quit while a cloud enclave is being made ([owner decision 1260](#od-1260));
 - the same question at every way of signing out ([owner decision 1250](#od-1250)), on a computer too ([owner decision 1276](#od-1276)), and another person's storage kept from whoever is signed in ([owner decision 1255](#od-1255));
 - a failed scheduled run ([owner decision 1256](#od-1256)), and mail turned on again only by an Owner or an Admin ([owner decision 1257](#od-1257));
 - keys from another log refused until the merge is built (owner decisions [1259](#od-1259), [1263](#od-1263)), and storage charged for the reserve's 30 days alone ([owner decision 1261](#od-1261));
 - the line that asks for an update ([owner decision 1264](#od-1264)), and a private vault whose making was cut off ([owner decision 1267](#od-1267));
 - the computer's own unlock asked for by each desktop app ([owner decision 1269](#od-1269)), an export brought back in every app and with `ur` ([owner decision 1271](#od-1271)), and "Unsaved work" on the Bot's indicator ([owner decision 1273](#od-1273));
-- a session that an app gets back after it was killed ([owner decision 1275](#od-1275)).
+- a session that an app gets back after it was killed ([owner decision 1275](#od-1275));
+- the list of what a person allowed for good, with Take back ([owner decision 1277](#od-1277)).
 
 The other decisions of that day belong to the thing that they change: the Android build without the Go compiler ([owner decision 1265](#od-1265)), and the calls to private models, their limit and their form (owner decisions [1266](#od-1266), [1268](#od-1268); DESIGN-COMPUTE.md §4.7, §58.3). The forms of Git and sign-ins and of Unsaved work are accepted as built ([owner decision 1274](#od-1274)).
 
@@ -34771,10 +34783,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v97, updated 2026-12-24 for a Team's invites. api-3 names who made an invitation and, once it is accepted, the person,
-# the membership and the number of keys it gave, so the same person can ask again after a lost answer. In the server, not
-# joined yet.
-# The preamble's Community paragraph now covers Pro without a compute plan too), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v98, updated 2026-12-24 for the files of the models that run on a device), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 
