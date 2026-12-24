@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -999,6 +1000,66 @@ func TestEvsHourlyResyncReCreatesLostLeases(t *testing.T) {
 	}
 	if leases.lists == 0 || world.readCount() == readsBefore {
 		t.Errorf("the resync listed %d times and read %d times", leases.lists, world.readCount()-readsBefore)
+	}
+}
+
+// A store's endpoint whose calls handler answers.
+func evsTestStoreEndpoint(test *evsTestClient, handler http.Handler, held bool) StorageEndpoint {
+	endpoint := StorageEndpoint{
+		Url: "https://evs.example", PeerAuthenticated: held,
+		Transport: evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			recorder, served := httptest.NewRecorder(), request.Clone(request.Context())
+			if served.Body == nil {
+				served.Body = http.NoBody
+			}
+			handler.ServeHTTP(recorder, served)
+			return recorder.Result(), nil
+		}),
+	}
+	if held {
+		endpoint.Url = StorageServiceUrl
+	} else {
+		endpoint.Token = test.client.http.serviceToken
+	}
+	return endpoint
+}
+
+// A network's store moves up: the hosted store has none of the leases its holder gave, so a device that goes over asks for
+// each at once, and hears what the others write there without waiting for its hourly resync.
+func TestEvsSubscriberLeasesAgainWhereItsStoreMovedUp(t *testing.T) {
+	world := newEvsTestWorld(t)
+	held, hosted := newEvsTestLeases(world), newEvsTestLeases(world)
+	test := newEvsSubscribeTest(t, world, hosted, newEvsTestStore(t))
+	if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, held, true)); err != nil {
+		t.Fatal(err)
+	}
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	ctx := context.Background()
+	if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+		t.Fatal(err)
+	}
+	subscriber := test.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	subscriber.runDue(ctx)
+	leased := held.fields()
+	if len(leased) == 0 || len(hosted.fields()) != 0 {
+		t.Fatalf("before the move: leases %q at the holder and %q at the hosted store", leased, hosted.fields())
+	}
+	if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, hosted, false)); err != nil {
+		t.Fatal(err)
+	}
+	subscriber.runDue(ctx)
+	if got := hosted.fields(); !slices.Equal(got, leased) {
+		t.Fatalf("after the move: leases %q at the hosted store, want %q", got, leased)
+	}
+	// the same store named anew costs nothing
+	posts := hosted.postCount()
+	if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, hosted, false)); err != nil {
+		t.Fatal(err)
+	}
+	subscriber.runDue(ctx)
+	if got := hosted.postCount(); got != posts {
+		t.Errorf("the hosted store named again was asked for %d leases", got-posts)
 	}
 }
 

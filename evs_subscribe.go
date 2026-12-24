@@ -998,6 +998,21 @@ func evsSameRef(a *Id, b *Id) bool {
 	return *a == *b
 }
 
+// The client went over from a store a device holds to the hosted one, which has none of its leases: each is asked for at once,
+// and its reread shows what came meanwhile. A held store's hints stream has that done as it opens (holderHintsOpened), and
+// the hosted store opens none. It never blocks.
+func (self *evsSubscriber) leaseAgain() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, state := range self.subscriptions {
+			state.leasedAt, state.renewAt, state.leaseDueAt = time.Time{}, time.Time{}, time.Time{}
+			state.leaseFailureCount = 0
+		}
+	}()
+	self.wakeRounds()
+}
+
 // One POST /evs/v1/subscriptions of a subscription's lease. On 200 the lease's time is kept, its reread queued for
 // SubscribeRereadDelay on, and an older epoch's leases deleted. On any other answer the next try waits, doubling from
 // SubscribeRetryMinWait to SubscribeRetryMaxWait, or, after a final refusal (evsLeaseRefusalOf), the hourly resync's
@@ -1018,6 +1033,7 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 	if attempted == nil {
 		return false, nil
 	}
+	endpoint := self.client.http.currentEndpoint()
 	err := self.client.http.callMessage(ctx, &evsCall{
 		route:  "POST /evs/v1/subscriptions",
 		method: http.MethodPost,
@@ -1079,6 +1095,11 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 				state.scopeRefusedAt = time.Time{}
 			}
 			state.leaseDueAt = now.Add(wait)
+			return
+		}
+		if self.client.http.currentEndpoint().baseUrl != endpoint.baseUrl {
+			// the store left gave it: the one in use now is asked for its own in the next round
+			obsolete = true
 			return
 		}
 		state.leasedAt = now
