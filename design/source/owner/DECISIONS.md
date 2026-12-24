@@ -7391,7 +7391,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It carries out R-HARN-13 and amends QD-2094. DESIGN-COMPUTE.md §7.10 holds the rules.
     - Reason: today a session ends 30 to 90 seconds after the network goes, and none starts without it. One left open on a laptop can't be continued on the phone.
     - Cost: a network that lets nothing through looks the same as no network. So a revoked device whose connection is blocked can go on with a model on the device, with nothing going outward by itself.
-    - Not built (2026-12-23).
+    - Built in the core in part (2026-12-24). An act approved without a network still waits, a new agent still needs the network to start, and an idle session isn't given up yet.
     - Raised by the build (the tp-session track), 2026-12-23.
 
 1143. **What does ur.io's privacy page say about the Services form?**
