@@ -52,6 +52,18 @@ type cloudSignInScope struct {
 	region    string
 	kind      string
 	account   string
+	// Only a device that counts no longer named the stack (CloudStackClaim), at this account. The person says where to
+	// look, and the sign-in adds nothing to the stack.
+	claimed        bool
+	claimedAccount string
+}
+
+// Whether an open sign-in for self is still one for what current reads now.
+func (self *cloudSignInScope) stands(current *cloudSignInScope) bool {
+	if !self.claimed || !current.claimed {
+		return *self == *current
+	}
+	return self.sidecarId == current.sidecarId && self.vaultId == current.vaultId && self.memberId == current.memberId
 }
 
 // A setup sign-in begun: the url the person opens (GCP's sign-in, AWS's quick-create link), and when it lapses. The

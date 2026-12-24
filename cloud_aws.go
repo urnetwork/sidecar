@@ -36,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -536,6 +537,67 @@ func (self *cloudAwsAdapter) FindStack(ctx context.Context, stackId Id) (*CloudS
 		names[role] = value
 	}
 	return &CloudStackResources{StackId: stackId, Cloud: CloudAws, Account: credential.Account, Region: credential.Region, Names: names}, nil
+}
+
+// What AWS says of the stack's instance under this device's session, which only the device that made the stack has: the
+// one tagged with the stack, else the one claimed names, whose missing tag the facts then show.
+func (self *cloudAwsAdapter) StackFacts(ctx context.Context, stackId Id, claimed *CloudStackResources) (*CloudStackFacts, error) {
+	session, credential, err := self.session(ctx, stackId)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	now := self.now()
+	stackName := cloudAwsStackName(stackId)
+	stack, err := cloudAwsDescribeStack(ctx, self.client, self.config, session, credential.Region, stackName, now)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	instances, err := cloudAwsDescribeInstances(ctx, self.client, self.config, session, credential.Region, stackId, "", now)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	if len(instances) == 0 && claimed != nil && cloudAwsInstanceIdPattern.MatchString(claimed.Names[cloudAwsNameInstance]) {
+		instanceId := claimed.Names[cloudAwsNameInstance]
+		instances, err = cloudAwsListInstances(ctx, self.client, self.config, session, credential.Region, stackId, instanceId,
+			url.Values{"InstanceId.1": {instanceId}}, now)
+		if err != nil && !cloudAwsIsNotFound(err) {
+			return nil, cloudAwsRefusal(err)
+		}
+	}
+	if len(instances) == 0 {
+		return nil, nil
+	}
+	if 1 < len(instances) {
+		return nil, cloudRefusal(CloudCodeInvalid, "more than one instance carries the stack's tag: look at them in the AWS console")
+	}
+	instance := instances[0]
+	facts := &CloudStackFacts{Account: credential.Account, Region: credential.Region, Zone: instance.zone, Name: instance.instanceId,
+		State: cloudAwsVmState(instance.state), MachineType: instance.instanceType}
+	if stack != nil && !stack.created.IsZero() {
+		facts.CreatedMillis = stack.created.UnixMilli()
+	}
+	if !instance.isTagged {
+		return facts, nil
+	}
+	volumes, err := cloudAwsDescribeVolumes(ctx, self.client, self.config, session, credential.Region, stackId, "", now)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	names := map[string]string{cloudAwsNameStack: stackName, cloudAwsNameInstance: instance.instanceId}
+	if len(volumes) == 1 {
+		names[cloudAwsNameVolume], facts.DataDiskGiB = volumes[0].volumeId, volumes[0].sizeGiB
+	}
+	for role, value := range credential.Identifiers {
+		names[role] = value
+	}
+	facts.Label = cloudAwsStackTag + "=" + stackId.String()
+	facts.resources = &CloudStackResources{StackId: stackId, Cloud: CloudAws, Account: credential.Account, Region: credential.Region, Names: names}
+	return facts, nil
+}
+
+// The stack's page in the AWS console, where the person deletes it.
+func (self *cloudAwsAdapter) stackPage(stackId Id, region string) (string, error) {
+	return cloudAwsOutputsLink(self.config, cloudAwsStackName(stackId), region)
 }
 
 // The session for stack's resources, and the instance or volume name role names, refused where the resources are not

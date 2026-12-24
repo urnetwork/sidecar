@@ -96,6 +96,9 @@ const (
 	RecordEntryExpired RecordEntryState = "expired"
 	// Past keep_days with archive set (section 8).
 	RecordEntryArchived RecordEntryState = "archived"
+	// An ERASE names it that nobody here can vouch for: its key and its files stand, and its body is held back
+	// (record_hidden.go).
+	RecordEntryHidden RecordEntryState = "hidden"
 	// A later branch of a writer's fork.
 	RecordEntryForked RecordEntryState = "forked"
 	// A checkpoint leaf with no entry, after a site loss.
@@ -191,6 +194,11 @@ type RecordReadEntry struct {
 	PushTimeMillis int64
 	// time_millis more than TimeSkewTimeout past the push time.
 	Skewed bool
+	// What this reader knows of its writer's right at its own pin (record_unchecked.go). Entries and every other reader
+	// answer judged ones alone, and EntriesApart the rest.
+	Right RecordEntryRight
+	// The eraser whose ERASE hides it, zero for any other entry (record_hidden.go).
+	HiddenBy Id
 	// Every copy, first read first.
 	Copies []*RecordEntryCopy
 }
@@ -488,12 +496,26 @@ type recordReadLog struct {
 	streamVersions map[Id]uint64
 	leafEntries    map[[sha256.Size]byte]*RecordReadEntry
 	ordered        []*RecordReadEntry
+	// the entries read whose writer's right was not judged at their own pin, in read order, what each stream held that
+	// failed a check, and what this device keeps of the chains with such entries, nil until read (record_unchecked.go)
+	apart []*RecordReadEntry
+	// ordered with those among it, nil while none was read
+	withApart     []*RecordReadEntry
+	refusedCounts map[Id]int
+	judgedChains  map[Id]*recordJudgedChain
+	// what other devices' entries among ordered say they judged, by writer, how far ordered was read for them, and what
+	// was raised of them (record_judged_word.go)
+	writerWords    map[Id][]recordJudgedWord
+	wordCursor     int
+	wordFindings   map[recordWordFinding]bool
 	writerChains   map[Id]*recordReadChain
 	erasureVersion uint64
 	erasedKeys     map[RecordSlotKey]bool
 	erasedEntryIds map[Id]bool
 	// the erased entries an erasure of reason 2 named: they read expired (record_retention.go)
 	expiredEntryIds map[Id]bool
+	// what the ERASEs that nobody here can vouch for name, nil for none (record_hidden.go)
+	hidden *recordHidden
 	// each stream's ref id and verified pushes, in version order
 	streamRefIds map[Id]Id
 	streamPushes map[Id][]*RecordReadPush
@@ -617,6 +639,7 @@ func (self *RecordReader) readLog(logId Id) *recordReadLog {
 			logId:           logId,
 			streamVersions:  map[Id]uint64{},
 			leafEntries:     map[[sha256.Size]byte]*RecordReadEntry{},
+			refusedCounts:   map[Id]int{},
 			writerChains:    map[Id]*recordReadChain{},
 			erasedKeys:      map[RecordSlotKey]bool{},
 			erasedEntryIds:  map[Id]bool{},
@@ -814,6 +837,9 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 		complete = complete && mergedComplete
 	}
 	if err := self.readErasures(ctx, streams, log); err != nil {
+		return err
+	}
+	if err := self.settleApart(ctx, auth, log, complete); err != nil {
 		return err
 	}
 	self.checkChains(auth, log)
@@ -1065,7 +1091,7 @@ func (self *RecordReader) EntryOfLeaf(logId Id, leaf [sha256.Size]byte) (*Record
 		return nil, false
 	}
 	entry, held := log.leafWithLock(leaf)
-	if !held {
+	if !held || entry.Right != RecordEntryRightJudged {
 		return nil, false
 	}
 	return entry.clone(), true
@@ -1154,6 +1180,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		chainId Id
 	}
 	arrivals := []*arrived{}
+	refusedCount := 0
 	// The native local vault and a private native projection may borrow the body.
 	// Other public readers and closed merge streams keep their read boundary.
 	local := !merged && (log.pinIndex != nil || log.payloads != nil)
@@ -1188,6 +1215,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			}
 		}
 		if err != nil {
+			refusedCount += 1
 			self.raise(SidecarRecordAlarmBadEntry, log.logId, &streamId)
 			continue
 		}
@@ -1196,7 +1224,11 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		if merged {
 			verified, chainId, err = self.verifyMerged(auth, log, streamId, fields, version)
 		} else {
-			arrival := &RecordEntryArrival{StreamSidecarId: streamId, PushPin: version.AuthPin, UnretainedAtHead: self.unretainedAtHead}
+			arrival := &RecordEntryArrival{
+				StreamSidecarId: streamId, PushPin: version.AuthPin, UnretainedAtHead: self.unretainedAtHead,
+				// a private payload generation has no place apart for an entry not judged
+				RowsPastRetention: !log.payloadReserved,
+			}
 			verified, err = verifyRecordEntry(auth, log.logId, fields.signed, arrival, log.signatures.of(streamEntry))
 			if errors.Is(err, ErrRecordAuthAhead) {
 				return true, nil
@@ -1213,6 +1245,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[record]an entry in log %s refused: %s", log.logId, err)
 			}
+			refusedCount += 1
 			self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
 			continue
 		}
@@ -1254,7 +1287,8 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		header := arrival.verified.Header
 		writerId := recordIdOf(header.Header.GetWriterSidecarId())
 		// a merged entry's narrowing was judged in its source's log, at positions of that log (the file header)
-		if !merged && !self.kindAdmitted(auth, log.logId, writerId, header) {
+		if !merged && !self.kindAdmitted(auth, log.logId, writerId, arrival.verified) {
+			refusedCount += 1
 			self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
 			continue
 		}
@@ -1301,6 +1335,9 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 				return nil
 			}
 			held = true
+			if !arrival.verified.RightUnchecked {
+				log.judgeEntryWithLock(arrival.chainId, entry)
+			}
 			repeated := false
 			// A retry still contributes every leaf to the push, but its verified prefix
 			// already recorded those locations. Distinct paths and slots are new copies.
@@ -1323,6 +1360,8 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			var discard *Blob
 			if gone {
 				discard = recordEraseArrivalWithLock(entry)
+			} else {
+				log.hideWithLock(entry)
 			}
 			log.searchChangedWithLock()
 			if arrival.fields.bodyApart && !repeated {
@@ -1346,6 +1385,9 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			Flagged:        header.Header.GetTainted(),
 			PushTimeMillis: version.TimeMillis,
 			Copies:         []*RecordEntryCopy{entryCopy},
+		}
+		if arrival.verified.RightUnchecked {
+			entry.Right = RecordEntryRightUnchecked
 		}
 		skew := self.settings.TimeSkewTimeout
 		entry.Skewed = time.Duration(header.Header.GetTimeMillis()-version.TimeMillis)*time.Millisecond > skew
@@ -1417,6 +1459,9 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		// A normal or closed merge push and its watermark commit together.
 		log.streamPushes[streamId] = append(log.streamPushes[streamId], push)
 		log.streamVersions[streamId] = version.Version
+		if 0 < refusedCount {
+			log.refusedCounts[streamId] += refusedCount
+		}
 		log.searchChangedWithLock()
 		return nil
 	})
@@ -1512,10 +1557,11 @@ func (self *RecordReader) publishArrival(ctx context.Context, log *recordReadLog
 		if entry.State == RecordEntryErased && expired {
 			entry.State = RecordEntryExpired
 		}
+		log.hideWithLock(entry)
 		if log.notes == nil {
 			log.leafEntries[entry.Leaf] = entry
 		}
-		log.ordered = append(log.ordered, entry)
+		log.addWithLock(entry)
 		if entry.BodyApart {
 			log.noteBodyApartWithLock(streamId, location, entry)
 		}
@@ -1541,7 +1587,7 @@ func (self *RecordReader) publishArrival(ctx context.Context, log *recordReadLog
 // coverage and body files still use the ids, sequence, state, leaf and locations. Keep a spilled blob until
 // the usual erasure or end-of-sync cleanup so its removal and error handling stay in the same order.
 func (self *RecordReader) applyReadEntry(log *recordReadLog, writerId Id, entry *RecordReadEntry) {
-	if entry.Kind() == RecordKindErasure && entry.Body != nil {
+	if entry.Kind() == RecordKindErasure && entry.Body != nil && entry.Right == RecordEntryRightJudged {
 		self.applyErasureEntry(log, entry)
 	}
 	if entry.Kind() == RecordKindCoverage && entry.Body != nil {
@@ -1776,18 +1822,25 @@ func recordMergedChainId(logId Id, entryLogId Id, writerId Id) Id {
 
 // Section 6.3's writer column where it narrows what step 3 admits: a receipt-only depositor files read entries of
 // source observed alone, and a vault's membership and key entries come only from its own member's devices.
-func (self *RecordReader) kindAdmitted(auth RecordAuthView, logId Id, writerId Id, header *StoredRecordHeader) bool {
+func (self *RecordReader) kindAdmitted(auth RecordAuthView, logId Id, writerId Id, verified *RecordVerifiedHeader) bool {
+	header := verified.Header
 	kind := header.Kind()
 	if recordProgramKind(kind) {
 		// VerifyRecordEntry already checked the member and vault at this direct push's authenticated pin.
 		return true
+	}
+	observedRead := kind == RecordKindRead && RecordSource(header.Header.GetSource()) == RecordSourceObserved
+	if past := verified.past; past != nil {
+		// where the rows do not say, the entry is not judged, and nothing takes it for one of that kind
+		return (past.right.receipts != recordPastYes || observedRead) &&
+			(kind != RecordKindMembership && kind != RecordKindKey || past.ownVault != recordPastNo)
 	}
 	judged, err := auth.AtPosition(max(header.Header.GetPolicyVersion(), 1))
 	if err != nil {
 		judged = auth
 	}
 	if judged.ReceiptOnly(logId, writerId) {
-		return kind == RecordKindRead && RecordSource(header.Header.GetSource()) == RecordSourceObserved
+		return observedRead
 	}
 	if kind == RecordKindMembership || kind == RecordKindKey {
 		memberId, ok := judged.Member(writerId)
@@ -1991,7 +2044,15 @@ func (self *recordReadLog) chainEntryWithLock(chainId, writerId Id, entry *Recor
 			self.chainWriterIds[chainId] = writerId
 		}
 	}
-	return chain.add(entry.Header.Header.GetSeq(), [sha256.Size]byte(entry.Header.Header.GetPrevSha256()), entry.Leaf)
+	seq := entry.Header.Header.GetSeq()
+	verdict := chain.add(seq, [sha256.Size]byte(entry.Header.Header.GetPrevSha256()), entry.Leaf)
+	if entry.Right != RecordEntryRightJudged && !verdict.forked {
+		if chain.unjudged == nil {
+			chain.unjudged = map[uint64]*RecordReadEntry{}
+		}
+		chain.unjudged[seq] = entry
+	}
+	return verdict
 }
 
 // Only body-apart availability can change a previously published
@@ -2072,7 +2133,7 @@ func (self *RecordReader) applyCoverageEntry(log *recordReadLog, writerId Id, co
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	log.writerDroppedRanges[writerId] = append(log.writerDroppedRanges[writerId], body.GetBodiesDropped()...)
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if entry.State == RecordEntryWithheld && recordIdOf(entry.Header.Header.GetWriterSidecarId()) == writerId &&
 			recordSeqInRanges(body.GetBodiesDropped(), entry.Header.Header.GetSeq()) {
 			log.setBodyStateWithLock(entry, RecordEntryDropped)
@@ -2086,7 +2147,7 @@ func (self *RecordReader) checkBodies(auth RecordAuthView, log *recordReadLog) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	gone := map[Id]bool{}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if entry.State != RecordEntryWithheld {
 			continue
 		}
@@ -2212,7 +2273,7 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		pendings := []*pending{}
-		for _, entry := range log.ordered {
+		for _, entry := range log.shownWithLock() {
 			if entry.State != RecordEntryDeferred {
 				continue
 			}
@@ -2428,8 +2489,8 @@ func (self *RecordReader) pin(log *recordReadLog) error {
 			if _, retained := pins.writerHeads[writerId]; retained {
 				continue
 			}
-			if 0 < chain.head {
-				pins.writerHeads[writerId] = RecordChainHead{Seq: chain.head, Leaf: chain.seqLeafs[chain.head]}
+			if head := chain.judgedHead(); 0 < head.Seq {
+				pins.writerHeads[writerId] = head
 			}
 		}
 		return pins
@@ -2499,12 +2560,18 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 		log.searchChangedWithLock()
 	}
 	for _, erasure := range erasures {
+		log.erasureVersion = max(log.erasureVersion, erasure.Version)
+		// an erasure's note names its entries (record_erase.go), so the ERASE alone is its record until the erasure
+		// entry lands; a note of another kind's names none
+		body, ok := recordErasureNoteBody(erasure)
+		if erasure.Unchecked {
+			log.hideNamedWithLock(erasure.EraserSidecarId, erasure.destroyedKeys(), body.GetEntryIds())
+			continue
+		}
 		for _, key := range erasure.destroyedKeys() {
 			log.erasedKeys[*key] = true
 		}
-		// an erasure's note names its entries (record_erase.go), so the ERASE alone is its record until the erasure
-		// entry lands; a note of another kind's names none
-		if body, ok := recordErasureNoteBody(erasure); ok {
+		if ok {
 			for _, entryId := range body.GetEntryIds() {
 				if len(entryId) == len(Id{}) {
 					log.erasedEntryIds[Id(entryId)] = true
@@ -2514,9 +2581,8 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 				}
 			}
 		}
-		log.erasureVersion = max(log.erasureVersion, erasure.Version)
 	}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if log.erasedEntryIds[entry.EntryId] {
 			recordEraseEntryWithLock(entry)
 			continue
@@ -2526,6 +2592,7 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 				recordEraseEntryWithLock(entry)
 			}
 		}
+		log.hideWithLock(entry)
 	}
 	log.markExpiredWithLock()
 	return nil
@@ -2543,7 +2610,7 @@ func (self *recordReadLog) erasedCopyWithLock(entry *RecordReadEntry) bool {
 
 // Shows as expired each erased entry an erasure of reason 2 named (RECORD.md section 5.5's states row).
 func (self *recordReadLog) markExpiredWithLock() {
-	for _, entry := range self.ordered {
+	for _, entry := range self.shownWithLock() {
 		if _, expired := self.erasedEntryWithLock(entry); entry.State == RecordEntryErased && expired {
 			entry.State = RecordEntryExpired
 		}
@@ -2560,7 +2627,7 @@ func (self *RecordReader) setArchived(logId Id, entryIds []Id) {
 	log := self.readLog(logId)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		switch {
 		case entry.State == RecordEntryLive && archived[entry.EntryId]:
 			entry.State = RecordEntryArchived
@@ -2625,7 +2692,7 @@ func (self *RecordReader) noteErased(logId Id, entryIds []Id, keys []*RecordSlot
 		}
 		return
 	}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if log.erasedEntryIds[entry.EntryId] {
 			recordEraseEntryWithLock(entry)
 		}
@@ -2635,16 +2702,29 @@ func (self *RecordReader) noteErased(logId Id, entryIds []Id, keys []*RecordSlot
 
 // An erasure entry's named entries: erased here, and refused by an ingester (section 5.4's erased step). A merged
 // erasure entry, whose right its source's log judged (the file header's merge row), erases only the entries merged
-// from that log, an expiry among them reading expired, so no writer of the source erases an entry of this log.
+// from that log, an expiry among them reading expired, so no writer of the source erases an entry of this log. One of a
+// writer removed as compromised hides them alone (record_hidden.go).
 func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordReadEntry) {
 	body := &protocol.ErasureBody{}
 	if err := proto.Unmarshal(erasure.Body, body); err != nil {
 		return
 	}
 	sourceLogId, merged := erasure.SourceLogId()
+	eraserId := recordIdOf(erasure.Header.Header.GetWriterSidecarId())
+	compromised := false
+	if auth := self.auth(); auth != nil {
+		_, compromised = auth.CompromisedSince(eraserId)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	log.searchChangedWithLock()
+	if compromised && !merged {
+		log.hideNamedWithLock(eraserId, nil, body.GetEntryIds())
+		for _, entry := range log.shownWithLock() {
+			log.hideWithLock(entry)
+		}
+		return
+	}
 	for _, entryId := range body.GetEntryIds() {
 		if len(entryId) != len(Id{}) {
 			continue
@@ -2658,7 +2738,7 @@ func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordR
 			log.expiredEntryIds[Id(entryId)] = true
 		}
 	}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if erased, _ := log.erasedEntryWithLock(entry); erased {
 			recordEraseEntryWithLock(entry)
 		}
@@ -2693,6 +2773,7 @@ func recordEraseEntryWithLock(entry *RecordReadEntry) {
 	entry.BodyGeneric = false
 	entry.BodyInvalid = false
 	entry.State = RecordEntryErased
+	entry.HiddenBy = Id{}
 }
 
 // The log's entries as read, in read order, each a copy.
@@ -2717,14 +2798,15 @@ func (self *RecordReader) Entries(logId Id) []*RecordReadEntry {
 // limit gives an empty page. An error returns no entries and no count.
 func (self *RecordReader) EntriesPage(ctx context.Context, logId Id, from int, limit int) ([]*RecordReadEntry, int, error) {
 	// A private generation cannot lend a body handle beyond its lease.
-	return recordReaderPage(ctx, self, logId, from, limit, (*RecordReadEntry).clone, nil)
+	return recordReaderPage(ctx, self, logId, from, limit, func(log *recordReadLog) []*RecordReadEntry { return log.ordered }, (*RecordReadEntry).clone, nil)
 }
 
 // Use one lock for the resident rows and count. Projectors only copy
 // fields under that lock. A reserved reader takes its own snapshot after
 // unlock so no storage, decoding or caller callback holds the reader.
+// entriesOf picks the log's judged entries or all it shows.
 func recordReaderPage[T any](ctx context.Context, reader *RecordReader, logId Id, from int, limit int,
-	project func(*RecordReadEntry) *T, reserved func(*recordReadLog) ([]*T, int, error)) ([]*T, int, error) {
+	entriesOf func(log *recordReadLog) []*RecordReadEntry, project func(*RecordReadEntry) *T, reserved func(*recordReadLog) ([]*T, int, error)) ([]*T, int, error) {
 	if from < 0 || limit < 0 {
 		return nil, 0, errors.New("record: negative page index or limit")
 	}
@@ -2744,11 +2826,12 @@ func recordReaderPage[T any](ctx context.Context, reader *RecordReader, logId Id
 			ownerLog = log
 			return nil, 0
 		}
-		total := len(log.ordered)
+		entries := entriesOf(log)
+		total := len(entries)
 		start := min(from, total)
 		count := min(limit, total-start)
 		page := make([]*T, 0, count)
-		for _, entry := range log.ordered[start : start+count] {
+		for _, entry := range entries[start : start+count] {
 			select {
 			case <-done:
 				return nil, 0
@@ -2778,7 +2861,11 @@ func (self *RecordReader) Entry(logId Id, entryId Id) (*RecordReadEntry, bool) {
 	if !ok {
 		return nil, false
 	}
-	for _, entry := range log.ordered {
+	return recordEntryAmong(log.ordered, entryId)
+}
+
+func recordEntryAmong(entries []*RecordReadEntry, entryId Id) (*RecordReadEntry, bool) {
+	for _, entry := range entries {
 		if entry.EntryId == entryId {
 			return entry.clone(), true
 		}
@@ -2797,7 +2884,7 @@ func (self *RecordReader) Erased(logId Id, entryId Id) bool {
 	if log.erasedEntryIds[entryId] {
 		return true
 	}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if entry.EntryId != entryId {
 			continue
 		}

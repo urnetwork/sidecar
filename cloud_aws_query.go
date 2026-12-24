@@ -191,6 +191,7 @@ type cloudAwsStack struct {
 	name    string
 	stackId string
 	status  string
+	created time.Time
 }
 
 // Whether the stack stands complete, so its resources and outputs are there: CREATE_COMPLETE, or an update's
@@ -221,13 +222,16 @@ func cloudAwsDescribeStack(ctx context.Context, client *http.Client, settings *c
 			StackName   string `xml:"StackName"`
 			StackId     string `xml:"StackId"`
 			StackStatus string `xml:"StackStatus"`
+			Created     string `xml:"CreationTime"`
 		} `xml:"DescribeStacksResult>Stacks>member"`
 	}{}
 	if err := xml.Unmarshal(answer, &stacks); err != nil || len(stacks.Members) != 1 || stacks.Members[0].StackName != stackName {
 		return nil, fmt.Errorf("%w: not the stack's description", errCloudAwsResponse)
 	}
 	member := stacks.Members[0]
-	return &cloudAwsStack{name: member.StackName, stackId: member.StackId, status: member.StackStatus}, nil
+	// one that doesn't read is left out
+	created, _ := time.Parse(time.RFC3339, member.Created)
+	return &cloudAwsStack{name: member.StackName, stackId: member.StackId, status: member.StackStatus, created: created}, nil
 }
 
 // An EC2 instance as DescribeInstances names it.
@@ -235,6 +239,8 @@ type cloudAwsInstance struct {
 	instanceId   string
 	state        string
 	instanceType string
+	zone         string
+	isTagged     bool
 }
 
 // The EC2 Query parameters of a filter on the stack's tag, and on instanceId or a volume's id where one is given.
@@ -253,11 +259,25 @@ func cloudAwsStackFilter(stackId Id, idParameter string, id string) url.Values {
 // answer with a next page, an instance without the stack's tag, or one id twice is refused.
 func cloudAwsDescribeInstances(ctx context.Context, client *http.Client, settings *cloudAwsConfig,
 	credentials *cloudAwsCredentials, region string, stackId Id, instanceId string, now time.Time) ([]*cloudAwsInstance, error) {
+	instances, err := cloudAwsListInstances(ctx, client, settings, credentials, region, stackId, instanceId,
+		cloudAwsStackFilter(stackId, "InstanceId.1", instanceId), now)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(instances, func(instance *cloudAwsInstance) bool { return !instance.isTagged }) {
+		return nil, fmt.Errorf("%w: an instance that is not the stack's", errCloudAwsResponse)
+	}
+	return instances, nil
+}
+
+// The instances parameters list, each with whether it carries the stack's tag. One that instanceId doesn't name, where
+// it names one, or an id twice, is refused.
+func cloudAwsListInstances(ctx context.Context, client *http.Client, settings *cloudAwsConfig, credentials *cloudAwsCredentials,
+	region string, stackId Id, instanceId string, parameters url.Values, now time.Time) ([]*cloudAwsInstance, error) {
 	if instanceId != "" && !cloudAwsInstanceIdPattern.MatchString(instanceId) {
 		return nil, errCloudAwsSettings
 	}
-	answer, err := cloudAwsQuery(ctx, client, settings, credentials, cloudAwsServiceEc2, region, "DescribeInstances",
-		cloudAwsStackFilter(stackId, "InstanceId.1", instanceId), now)
+	answer, err := cloudAwsQuery(ctx, client, settings, credentials, cloudAwsServiceEc2, region, "DescribeInstances", parameters, now)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +288,7 @@ func cloudAwsDescribeInstances(ctx context.Context, client *http.Client, setting
 			InstanceId   string        `xml:"instanceId"`
 			State        string        `xml:"instanceState>name"`
 			InstanceType string        `xml:"instanceType"`
+			Zone         string        `xml:"placement>availabilityZone"`
 			Tags         []cloudAwsTag `xml:"tagSet>item"`
 		} `xml:"reservationSet>item>instancesSet>item"`
 	}{}
@@ -276,7 +297,7 @@ func cloudAwsDescribeInstances(ctx context.Context, client *http.Client, setting
 	}
 	instances := []*cloudAwsInstance{}
 	for _, instance := range described.Instances {
-		if !cloudAwsInstanceIdPattern.MatchString(instance.InstanceId) || !cloudAwsTagged(instance.Tags, stackId) ||
+		if !cloudAwsInstanceIdPattern.MatchString(instance.InstanceId) ||
 			(instanceId != "" && instance.InstanceId != instanceId) ||
 			slices.ContainsFunc(instances, func(seen *cloudAwsInstance) bool { return seen.instanceId == instance.InstanceId }) {
 			return nil, fmt.Errorf("%w: an instance that is not the stack's", errCloudAwsResponse)
@@ -284,7 +305,8 @@ func cloudAwsDescribeInstances(ctx context.Context, client *http.Client, setting
 		if instance.State == "terminated" {
 			continue
 		}
-		instances = append(instances, &cloudAwsInstance{instanceId: instance.InstanceId, state: instance.State, instanceType: instance.InstanceType})
+		instances = append(instances, &cloudAwsInstance{instanceId: instance.InstanceId, state: instance.State, instanceType: instance.InstanceType,
+			zone: instance.Zone, isTagged: cloudAwsTagged(instance.Tags, stackId)})
 	}
 	return instances, nil
 }

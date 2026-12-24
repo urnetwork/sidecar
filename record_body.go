@@ -1087,6 +1087,11 @@ func recordMembershipValidate(body *protocol.MembershipBody) error {
 		recordBodyRule(recordBodyLength(body.GetStatementSha256(), recordHashByteCount, true), "statement_sha256 of %d bytes", len(body.GetStatementSha256())),
 		recordBodyRule(body.GetEvidence() <= 2, "evidence %d", body.GetEvidence()),
 		recordBodyRule((body.GetEvidence() == 1) == (len(body.GetAssertion()) != 0), "an assertion with evidence %d", body.GetEvidence()),
+		recordBodyRule(len(body.GetJudgedHeads()) == 0 || body.GetEvent() == 2, "judged_heads at event %d", body.GetEvent()),
+		recordBodyRule(len(body.GetJudgedHeads()) <= recordJudgedHeadCount, "%d judged_heads", len(body.GetJudgedHeads())),
+		recordBodyRule(!slices.ContainsFunc(body.GetJudgedHeads(), func(head *protocol.RecordJudgedHead) bool {
+			return len(head.GetWriterSidecarId()) != recordIdByteCount || head.GetSeq() == 0 || len(head.GetLeaf()) != recordHashByteCount
+		}), "a judged head without its writer, seq and leaf"),
 	)
 }
 

@@ -1388,6 +1388,8 @@ type AgentPersonInbox struct {
 	Threads []*AgentPersonThread `json:"threads"`
 	// Messages past the answer's bounds, counted and not listed.
 	More int `json:"more,omitempty"`
+	// Messages not shown yet, each written over more often than one read walks: the next read goes on with them.
+	NotRead int `json:"not_read,omitempty"`
 	// Messages whose text was withheld from a caller that may feed a model.
 	Withheld int `json:"withheld,omitempty"`
 	// The answer holds a message that taints: the caller's runs were tainted first.
@@ -1412,6 +1414,7 @@ func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInbo
 	}
 	person := agentsPersonName(ctx, self)
 	threads := []*AgentThreadRead{}
+	notRead := 0
 	if args.Thread != "" {
 		thread, err := ParseAgentThreadId(args.Thread)
 		if err != nil {
@@ -1422,6 +1425,7 @@ func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInbo
 			return nil, err
 		}
 		threads = append(threads, read)
+		notRead = read.NotRead
 	} else {
 		repoIds, err := agentsMemberRepos(ctx, self, place)
 		if err != nil {
@@ -1441,6 +1445,7 @@ func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInbo
 				if err != nil {
 					return nil, err
 				}
+				notRead += read.NotRead
 				if slices.ContainsFunc(read.Messages, func(message *AgentMessageRead) bool {
 					to := message.Message.To
 					return message.isOwnPerson() || (to == nil && (repoId == place.agentsRepoId || repoId == place.teamInboxId)) ||
@@ -1451,7 +1456,7 @@ func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInbo
 			}
 		}
 	}
-	inbox := &AgentPersonInbox{Threads: []*AgentPersonThread{}}
+	inbox := &AgentPersonInbox{Threads: []*AgentPersonThread{}, NotRead: notRead}
 	type pair struct {
 		thread *AgentPersonThread
 		read   *AgentThreadRead

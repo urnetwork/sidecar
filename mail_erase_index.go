@@ -144,7 +144,7 @@ func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs,
 				return nil, err
 			}
 			complete := map[Id]bool{}
-			for _, erasure := range erasures {
+			for _, erasure := range evsErasuresJudged(erasures) {
 				if id, ended, applies := erasure.completionState(); applies {
 					complete[id] = ended
 				}

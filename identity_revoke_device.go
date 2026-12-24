@@ -1,6 +1,8 @@
 // RevokeDevice (CORE-M3-03, D-CORE-20, I-4, I-15, FI-2, FS-98, FS-124; DESIGN-DETAILS 5.7): §5.6's sign and effects
 // rows for a member's revocation of another of its own devices.
 //
+//	read      the member's vault to its end, for at most 5 s, so that this device judges what the target wrote while
+//	          the target stands (identity_revoke_read.go); the removal then goes on whether it was read or not
 //	derive    the plan again at the tip it signs at: REVOKE_STALE only if its PlanId changed or it was never previewed
 //	          here, REVOKE_PARKS_SELF if P now holds this sidecar; park and void items that entered after the preview,
 //	          each resting on a signature in P, join unasked and are listed in the result
@@ -87,6 +89,11 @@ type DeviceRevocation struct {
 	RevokedKeyIds [][]byte
 	// The statements are signed and kept, and a post's answer was lost: they go again with the same bytes.
 	Pending bool
+	// This device read the member's vault to its end first, so it judged what the target wrote there. False where the
+	// removal did not wait for it.
+	VaultRead bool
+	// What was kept of the target's notes and settings, nil where nobody asked for it.
+	Kept *DeviceRevokeKept
 }
 
 // A revocation this device signed whose entry it has not seen yet, watched until it applies: a k > 1 proposal until
@@ -169,6 +176,7 @@ func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *
 		effects.TrackRevocation(entry.GetVersion())
 	}
 	self.saveBridgeBlockAfter(ctx, entry)
+	self.signalRevokeWord()
 	testHookBarrier("identity.revoke.effects.after", sidecarId.String())
 }
 
@@ -463,6 +471,11 @@ func (self *Sidecar) RevokeDevice(ctx context.Context, planId Id, revokeKeyIds [
 // control call's, is ErrSidecarActMode with nothing signed (D-CORE-13). check is the presence check as an act takes
 // it. On REVOKE_REFUSED and ErrSidecarActPending the result says what landed before.
 func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyIds [][]byte, origin SidecarActOrigin, check SidecarPresenceCheck) (*DeviceRevocation, error) {
+	return self.revokeDevicePlan(ctx, planId, revokeKeyIds, origin, check, false)
+}
+
+// RevokeDevicePlan, and isKept where the person keeps the device's notes and settings as they were shown.
+func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, revokeKeyIds [][]byte, origin SidecarActOrigin, check SidecarPresenceCheck, isKept bool) (*DeviceRevocation, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
@@ -474,6 +487,7 @@ func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 	if preview == nil {
 		return nil, &DeviceRevokeError{Code: DeviceRevokeCodeStale}
 	}
+	vaultRead := self.readVaultBeforeRevoke(ctx)
 	derivation, err := self.deriveDeviceRevoke(authority, identity, preview.plan.SidecarId, preview.plan.Reason, time.Time{}, preview.plan.SinceN, true)
 	if err != nil {
 		return nil, err
@@ -482,7 +496,7 @@ func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 	if plan.PlanId != planId {
 		return nil, &DeviceRevokeError{Code: DeviceRevokeCodeStale}
 	}
-	revocation := &DeviceRevocation{PlanId: planId, SidecarId: plan.SidecarId}
+	revocation := &DeviceRevocation{PlanId: planId, SidecarId: plan.SidecarId, VaultRead: vaultRead}
 	// park and void items that entered after the preview join unasked
 	for _, item := range plan.Items {
 		if item.Effect != DeviceRevokeEffectPark && item.Effect != DeviceRevokeEffectVoid {
@@ -588,9 +602,17 @@ func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 		}()
 	}
 
+	if derivation.signsRevoke {
+		self.keepRevokeAnswer(preview, isKept, &deviceRevokeAnswer{
+			After: derivation.at.GetVersion(), UntilMillis: act.statements[0].notAfterMs, StatementId: act.statementId(0), Word: vaultRead,
+		})
+	}
 	testHookBarrier("identity.revoke.sign.before", plan.SidecarId.String())
 	pins, runErr := act.Run(ctx, check)
 	testHookBarrier("identity.revoke.sign.after", plan.SidecarId.String())
+	if derivation.signsRevoke && runErr != nil && !errors.Is(runErr, ErrSidecarActPending) && (len(pins) == 0 || pins[0] == nil) {
+		self.dropRevokeAnswer(plan.SidecarId)
+	}
 	switch {
 	case errors.Is(runErr, ErrSidecarActPresence):
 		// nothing was signed

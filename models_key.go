@@ -29,7 +29,6 @@ package sidecar
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -176,6 +175,11 @@ type HarnessModelsKeyRead struct {
 	Key *HarnessModelsKey
 	// The key does not read: the gate refuses every model, the closed reading, and Gap is config_unreadable.
 	Unreadable bool
+	// The key is Unreadable only until the person confirms it: Key holds the strictest of what was read, for them to
+	// change or keep, and an older version nobody read may allow less.
+	ToConfirm bool
+	// Only how calls leave this device waits for the answer, so a model on it runs.
+	LocalRuns bool
 	// config_unreadable where the file or the key does not read.
 	Gap string
 	// Why it does not read, naming no value of it.
@@ -721,11 +725,19 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 // unreadable where the file or the key does not read.
 func readHarnessModelsKey(config *MemberHarnessConfigRead, settings *ModelsKeySettings, infer *InferSettings) *HarnessModelsKeyRead {
 	read := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}, Config: config, Warnings: []string{}}
-	if config.isUnanswered(harnessModelsKeyName) {
-		// a key nobody read may allow less than the defaults
-		read.Unreadable, read.Gap = true, cmp.Or(config.Gap, MemberHarnessConfigGapUnreadable)
-		read.Reason = cmp.Or(config.Reason, "the file was started over older versions nobody read, and holds no models key since")
+	if config.Source == MemberHarnessConfigSourceUnreadable {
+		read.Unreadable, read.Gap, read.Reason = true, config.Gap, config.Reason
 		return read
+	}
+	if config.isAsked(harnessModelsKeyName) {
+		read.Unreadable, read.ToConfirm, read.Gap = true, true, MemberHarnessConfigGapUnreadable
+		read.Reason = "your model settings were last changed on a device you removed, and older changes weren't all read: check them and confirm them"
+		if read.LocalRuns = !slices.ContainsFunc(config.Unconfirmed, func(entry *MemberHarnessConfigUnconfirmed) bool {
+			path := strings.Split(entry.Name, ".")
+			return entry.Ask && isPathWithin(path, []string{harnessModelsKeyName}) && !isPathWithin(path, []string{harnessModelsKeyName, harnessModelsFieldEgress})
+		}); read.LocalRuns {
+			read.Reason = "a device you removed had set another way for model calls to leave your devices: say which one you want"
+		}
 	}
 	raw, held := config.Key(harnessModelsKeyName)
 	if !held {
@@ -945,7 +957,7 @@ func harnessModelsKeyChange(config *MemberHarnessConfigRead, settings *ModelsKey
 		return nil, err
 	}
 	*written = now.Clone()
-	if !held || read.Unreadable {
+	if !held && len(config.Unconfirmed) == 0 || read.Unreadable && !read.ToConfirm {
 		return []*MemberHarnessConfigEdit{{Path: []string{harnessModelsKeyName}, Value: harnessModelsKeyJson(now)}}, nil
 	}
 	return harnessModelsKeyEdits(was, now), nil
