@@ -259,7 +259,6 @@ func TestGitRepositoryMadeOnceOverACut(t *testing.T) {
 	}
 }
 
-// A name one device began is that device's for a while, and then anybody's: its repository is another one, and the first
 // The key service refuses this device its right to the end. The person reads that this device can't make a repository, not that the same name
 // would finish it here.
 func TestGitRepositoryRefusedToThisDevice(t *testing.T) {
@@ -274,6 +273,7 @@ func TestGitRepositoryRefusedToThisDevice(t *testing.T) {
 	}
 }
 
+// A name one device began is that device's for a while, and then anybody's: its repository is another one, and the first
 // device hears that the name is taken.
 func TestGitRepositoryNameLeftUnfinished(t *testing.T) {
 	world, member, network, phone, laptop := newTestGitRepositories(t)
