@@ -8782,13 +8782,15 @@ A drop refused after resolve keeps its rows; a void record outranks them. The fi
 
 ```text
 DropOf(V):
-  0  drops/<repo>/_ absent (a GET cached 5 s, as repo/ is): none. A repo that never had a drop pays this alone
+  0  drops/<repo>/_ absent (a GET cached 5 s, as repo/ is) and no bit-5 entry in the ref's window: none. A repo
+     that never had a drop pays this alone. With such an entry, 1 with an empty table: the repo's first append was
+     lost, or waits for a sure clock
   1  live drops, newest first: each table entry on V's ref in state pending, executing, held, done or observed
      with version > u(V), and each bit-5 entry of the ref's window the table lacks (its DropSink append is
      made again): Covers(body, e(V), t(V), k(V))  ->  that drop
   2  each list file of the repo: bloom, then index, then one range read of 128 rows (4,480 B): a row with h(V)
      whose drop has no void record  ->  that drop
-  3  none
+  3  none; for a V that came to this store as zeros (11.13's re-seed row), 503, the DROP being in no table yet
 state(V, d):  d pending and evs's clock before d.not_before_ms: drop_pending; else dropped
 ```
 
@@ -8813,6 +8815,12 @@ records    in any range of a push's or part's record that evs serves, by path, b
            holding zeros no longer hashes to parts_sha256, which alone is then not checked: the change list, every
            other entry version and every section still hash to the statement's own fields. An export writes the
            drop's stub, 100644 where the replay holds no mode for the path. Zeros no DROP covers refuse the record
+           A re-seed and a store's move send the zeros on with the DROPs that prove them (EvsReseedRequest.drops,
+           11.13's re-seed row). A re-seed from a mirror that still holds a dropped version whole zeroes its inline
+           entry itself and withholds each segment and slot no kept version of a ref names, once the mirror holds
+           every ref to its head. evs stores such a change as its entry's hash alone, folds it as an elided version,
+           and answers a read of it with the DROP's state. A record evs serves for a push so stored is the same
+           bytes, so a second move, a mirror and a check read it as the first store's
 ```
 
 evs applies `records` to each entry version of the record it serves that holds a kind-2 locator, by `DropOf`; a record with no inline record costs nothing. evs's `refused` report stays unsigned and only lets a reader show content still stored.

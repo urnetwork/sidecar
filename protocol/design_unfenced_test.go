@@ -479,14 +479,17 @@ message EvsReseedRequest {
   // QD-836 (question evs-reseed-parts-request-bound): a push in parts goes one part a call, then a seal naming the
   // parts' places.
   uint32 part_number = 6; repeated EvsPlace part_places = 7;
+  // EVS2-M10-22: what a DROP took of an earlier push is proven by the DROP itself.
+  repeated EvsReseedDrop drops = 8;
 }
+message EvsReseedDrop { bytes statement = 1; bytes body = 2; }
 // 11.12's Migration's take, list, cut and store rows (owner decision 816), the storage plan's bodies
 // (storage-plan-wire-numbers, QD-1580): take is the re-seed body with the merge's Signed EvsMoved after it, the list
 // pages logical keys hashed as served (QD-1558), and the cut is the row's {migration_id, to} with the destination's mode
 // a move to moved names (storage-wire-readings, QD-1714).
 message EvsMigrateRequest {
   bytes statement = 1; bytes payload = 2; repeated bytes parts = 3; bytes slot_id = 4; bytes slot = 5;
-  uint32 part_number = 6; repeated EvsPlace part_places = 7; bytes moved = 8;
+  uint32 part_number = 6; repeated EvsPlace part_places = 7; bytes moved = 8; repeated EvsReseedDrop drops = 9;
 }
 message EvsObjectsReply { repeated EvsListedObject objects = 1; string after = 2; }
 message EvsListedObject { string key = 1; uint64 byte_count = 2; bytes sha256 = 3; string entry_state = 4; }

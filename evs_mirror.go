@@ -409,6 +409,8 @@ type evsMirrorRun struct {
 	missing *evsMirrorMissingSet
 	// the DROPs of the head walked last, for the versions evs sends as zeros
 	heldDrops *evsRefDrops
+	// a move's copy: the DROPs of the log it copies (evs_reseed_dropped.go)
+	replayDrops *evsReplayDrops
 	// slot ids, hex, an applied ERASE emptied, and those whose copy it removed to be read again
 	erasedSlotIds  map[string]bool
 	staleSlotIds   map[string]bool
@@ -766,13 +768,17 @@ func (self *evsMirrorRun) noteGeneration(ctx context.Context, generation uint64)
 // whole, so no more than a round's reply and one record is held (owner decision 815). A record evs serves that holds
 // another statement fails the sync; one it does not serve is named missing, and its push checked no further.
 func (self *evsMirrorRun) mirrorRecords(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*EvsCheckedPayload, bool, error) {
-	return self.mirrorRecordsWithin(ctx, head, statement, nil, self.mirror.client.newBlobBudget(), true)
+	return self.mirrorRecordsWithin(ctx, head, statement, nil, self.mirror.client.newBlobBudget(), func(walk evsChangeWalk) (bool, error) {
+		drops := self.refDrops(head)
+		err := drops.hold(ctx, statement, walk)
+		return !drops.past, err
+	})
 }
 
-// Checks one version's records with the caller's shared budget and optional multipart spool. With elided, an entry
-// version evs sent as zeros is held to a DROP (evs_push_dropped.go), one the ref's head does not reach yet leaving the
-// version missing until the next sync walks to it; without, zeros refuse the record.
-func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, budget *BlobBudget, elided bool) (*EvsCheckedPayload, bool, error) {
+// Checks one version's records with the caller's shared budget and optional multipart spool. hold holds each entry
+// version evs sent as zeros to a DROP before anything is kept: false leaves the version missing, as where the ref's head
+// does not reach the DROP yet, until the next sync walks to it.
+func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, budget *BlobBudget, hold func(walk evsChangeWalk) (bool, error)) (*EvsCheckedPayload, bool, error) {
 	mirror := self.mirror
 	push := statement.Statement.Push
 	pushId, err := IdFromBytes(push.GetPushId())
@@ -781,7 +787,7 @@ func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVeri
 	}
 	partCount := push.GetPartCount()
 	check := newEvsMirrorRecordCheck(statement.Statement, int(partCount)+1, mirror.client.format2Reader() != nil)
-	check.spool, check.elided = spool, elided
+	check.spool, check.elided = spool, true
 	check.scanPathTail = mirror.store.migrationReplay
 	// The replies, staged records and spooled changes share the budget.
 	staging := NewBlobWriter(mirror.client.args.Store, budget)
@@ -857,16 +863,14 @@ func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVeri
 	if err != nil {
 		return nil, false, err
 	}
-	if elided {
-		drops := self.refDrops(head)
-		if err := drops.hold(ctx, statement, evsChangesWalk(checked.Changes)); err != nil {
-			return nil, false, err
-		}
-		if drops.past {
-			name, _ := EvsMirrorRecordKey(pushId, 0).Name()
-			self.missing.add(&EvsMirrorMissing{Family: EvsMirrorRecords, Name: name, RefId: head.RefId, Version: statement.Version})
-			return nil, false, nil
-		}
+	proven, err := hold((&evsPushContent{Payload: checked, spool: spool}).EachChange)
+	if err != nil {
+		return nil, false, err
+	}
+	if !proven {
+		name, _ := EvsMirrorRecordKey(pushId, 0).Name()
+		self.missing.add(&EvsMirrorMissing{Family: EvsMirrorRecords, Name: name, RefId: head.RefId, Version: statement.Version})
+		return nil, false, nil
 	}
 	staged, err := staging.Blob()
 	if err != nil {

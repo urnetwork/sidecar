@@ -53,6 +53,9 @@ type dropIndexClientWorld struct {
 	repoId    sidecar.Id
 	client    *sidecar.EvsClient
 	repo      *sidecar.EvsRepo
+	// the repo's admin, its one reader and writer, and the authorization state every party reads
+	signer *sidecartest.FakeGkmSigner
+	view   sidecar.GkmAuthView
 	// the dry run's answer for each path
 	resolver *fakeDropResolver
 
@@ -63,6 +66,8 @@ type dropIndexClientWorld struct {
 	dropStatuses []int
 	// parts of pushes posted, guarded by stateLock
 	partPostCount int
+	// the payload of each one-part push posted that evs took, in order, guarded by stateLock
+	posted [][]byte
 }
 
 // evs's gate view of the world's network.
@@ -79,9 +84,23 @@ func (self *dropIndexClientGateViews) View(networkId sidecar.Id) (sidecar.GkmAut
 }
 
 func newDropIndexClientWorld(t *testing.T) *dropIndexClientWorld {
+	return dropIndexClientWorldOf(t, nil)
+}
+
+// The site that takes the repo's history once lost's is gone: an empty store in a recovery, under the same clock, state
+// and devices, holding of the repo its place and its groups' objects alone.
+func (self *dropIndexClientWorld) nextSite(t *testing.T) *dropIndexClientWorld {
+	return dropIndexClientWorldOf(t, self)
+}
+
+// A site of the world, the first where lost is nil.
+func dropIndexClientWorldOf(t *testing.T, lost *dropIndexClientWorld) *dropIndexClientWorld {
 	t.Helper()
 	ctx := t.Context()
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	if lost != nil {
+		clock = lost.clock
+	}
 	hostSettings := sidecartest.DefaultFakeHostSettings()
 	hostSettings.Blobs.MetadataClusterIds = []string{"meta-1"}
 	hostSettings.Blobs.Report = func(violation string) { t.Errorf("blobs: %s", violation) }
@@ -94,33 +113,27 @@ func newDropIndexClientWorld(t *testing.T) *dropIndexClientWorld {
 	}
 	network := connect.Id(world.networkId).String()
 	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q]}\n", network, network)
+	if lost != nil {
+		gates += "  reseed: true\n"
+	}
 	if err := host.Gates.Set(gates); err != nil {
 		t.Fatal(err)
 	}
 	host.Quota.SetBalance(connect.Id(world.networkId), 1<<40)
 	host.Quota.SetLimits(connect.Id(world.networkId), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{"evs_drops_per_day": 10, "evs_drop_previews_per_day": 10}})
 
-	// the admin, the repo's one reader and writer, and the authorization state every party reads
-	signer := sidecartest.NewFakeGkmSigner()
-	rows := sidecartest.FakeGkmAuthRows(&protocol.AclRepo{
-		RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
-		Admins: []*protocol.AclRepoAdminRow{{SidecarId: signer.SidecarId.Bytes()}},
-	})
-	sidecarRows, memberRow := sidecartest.FakeGkmAuthMemberDevices(testId("index member"), signer.SidecarId)
-	rows.Sidecars = sidecarRows
-	rows.Members = []*bridge.MemberRow{memberRow}
-	view := sidecartest.NewFakeGkmAuthLog().Append(&sidecartest.FakeGkmAuthFixture{
-		Rows:               rows,
-		IdentityKeys:       map[sidecar.Id][]byte{signer.SidecarId: signer.PublicKey()},
-		RepoReaders:        map[sidecar.Id][]sidecar.Id{world.repoId: {signer.SidecarId}},
-		RepoWriters:        map[sidecar.Id][]sidecar.Id{world.repoId: {signer.SidecarId}},
-		RepoReaderExpiries: map[sidecar.Id]map[sidecar.Id]time.Time{},
-	})
-	gkm := sidecartest.NewFakeGkm(clock, host.Blobs, nil).Client(signer.SidecarId, signer.Sign)
-	gkm.AuthAdvanced(view)
-	if _, err := gkm.CreateGroup(ctx, &sidecar.GkmCreateGroupArgs{RepoId: world.repoId, Kind: protocol.RepoKind_REPO_KIND_GENERAL}); err != nil {
+	cluster, err := host.Blobs.Cluster("meta-1")
+	if err != nil {
 		t.Fatal(err)
 	}
+	var gkm sidecar.GkmClient
+	if lost == nil {
+		gkm = world.openGroup()
+	} else {
+		world.signer, world.view, gkm = lost.signer, lost.view, lost.clientArgs.Gkm
+		lost.copyGroup(cluster)
+	}
+	signer, view := world.signer, world.view
 
 	auth := newFakeAuthState()
 	auth.grant(signer.SidecarId, world.repoId, sidecar.AclEvsAdmin)
@@ -162,10 +175,6 @@ func newDropIndexClientWorld(t *testing.T) *dropIndexClientWorld {
 		t.Fatal(err)
 	}
 
-	cluster, err := host.Blobs.Cluster("meta-1")
-	if err != nil {
-		t.Fatal(err)
-	}
 	placeBytes, err := (&sidecar.EvsRepoPlace{ClusterId: "meta-1", CreatorSidecarId: signer.SidecarId}).Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -211,6 +220,60 @@ func newDropIndexClientWorld(t *testing.T) *dropIndexClientWorld {
 	return world
 }
 
+// Makes the repo's admin, its one reader and writer, the authorization state every party reads, and the repo's group.
+func (self *dropIndexClientWorld) openGroup() sidecar.GkmClient {
+	signer := sidecartest.NewFakeGkmSigner()
+	rows := sidecartest.FakeGkmAuthRows(&protocol.AclRepo{
+		RepoId: self.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+		Admins: []*protocol.AclRepoAdminRow{{SidecarId: signer.SidecarId.Bytes()}},
+	})
+	sidecarRows, memberRow := sidecartest.FakeGkmAuthMemberDevices(testId("index member"), signer.SidecarId)
+	rows.Sidecars = sidecarRows
+	rows.Members = []*bridge.MemberRow{memberRow}
+	self.signer = signer
+	view := sidecartest.NewFakeGkmAuthLog().Append(&sidecartest.FakeGkmAuthFixture{
+		Rows:               rows,
+		IdentityKeys:       map[sidecar.Id][]byte{signer.SidecarId: signer.PublicKey()},
+		RepoReaders:        map[sidecar.Id][]sidecar.Id{self.repoId: {signer.SidecarId}},
+		RepoWriters:        map[sidecar.Id][]sidecar.Id{self.repoId: {signer.SidecarId}},
+		RepoReaderExpiries: map[sidecar.Id]map[sidecar.Id]time.Time{},
+	})
+	self.view = view
+	gkm := sidecartest.NewFakeGkm(self.clock, self.host.Blobs, nil).Client(signer.SidecarId, signer.Sign)
+	gkm.AuthAdvanced(view)
+	if _, err := gkm.CreateGroup(self.ctx, &sidecar.GkmCreateGroupArgs{RepoId: self.repoId, Kind: protocol.RepoKind_REPO_KIND_GENERAL}); err != nil {
+		self.t.Fatal(err)
+	}
+	return gkm
+}
+
+// Copies the objects of the repo's groups to the next site's cluster, as a group re-formed there would file them.
+func (self *dropIndexClientWorld) copyGroup(to sidecar.BlobCluster) {
+	self.t.Helper()
+	from, err := self.host.Blobs.Cluster("meta-1")
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	infos, following, err := from.List(self.ctx, "gkm/", "", 100)
+	if err != nil || following || len(infos) == 0 {
+		self.t.Fatalf("%d objects of the repo's groups, and more %t: %v", len(infos), following, err)
+	}
+	for _, info := range infos {
+		object, err := from.Get(self.ctx, info.Key)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		content, err := io.ReadAll(object.Body)
+		object.Body.Close()
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		if _, err := to.PutIfNoneMatch(self.ctx, info.Key, content, nil); err != nil {
+			self.t.Fatal(err)
+		}
+	}
+}
+
 // The device's client on what world.clientArgs holds.
 func (self *dropIndexClientWorld) newClient(t *testing.T) *sidecar.EvsClient {
 	t.Helper()
@@ -247,6 +310,7 @@ func (self *dropIndexClientWorld) RoundTrip(request *http.Request) (*http.Respon
 		self.stateLock.Unlock()
 	}
 	drop := false
+	var payload []byte
 	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") {
 		body, err := io.ReadAll(request.Body)
 		if err != nil {
@@ -256,6 +320,7 @@ func (self *dropIndexClientWorld) RoundTrip(request *http.Request) (*http.Respon
 		request.Body = io.NopCloser(bytes.NewReader(body))
 		pushRequest := &protocol.EvsPushRequest{}
 		if proto.Unmarshal(body, pushRequest) == nil {
+			payload = pushRequest.GetPayload()
 			if statement, err := sidecar.ParseEvsStatementFormat2(pushRequest.GetStatement()); err == nil {
 				drop = statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0
 			}
@@ -263,7 +328,7 @@ func (self *dropIndexClientWorld) RoundTrip(request *http.Request) (*http.Respon
 	}
 	recorder := httptest.NewRecorder()
 	self.engine.Handler().ServeHTTP(recorder, request)
-	if strings.HasSuffix(request.URL.Path, "/push") {
+	if strings.HasSuffix(request.URL.Path, "/push") || strings.HasSuffix(request.URL.Path, "/reseed") {
 		for {
 			started, finished, changed := self.engine.StepEights()
 			if started == finished {
@@ -271,6 +336,11 @@ func (self *dropIndexClientWorld) RoundTrip(request *http.Request) (*http.Respon
 			}
 			<-changed
 		}
+	}
+	if payload != nil && recorder.Code == http.StatusOK {
+		self.stateLock.Lock()
+		self.posted = append(self.posted, payload)
+		self.stateLock.Unlock()
 	}
 	if drop {
 		self.stateLock.Lock()

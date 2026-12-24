@@ -28,6 +28,9 @@
 //	fence     5h's DROPPED fence is not run: a re-seed replays, ref after ref, a history the fence already held, so a
 //	          version of one ref citing what another ref's DROP lists is kept by the re-run job's mark, never refused
 //
+//	dropped   what a DROP took of a push, which a mirror of a store that ran its job no longer holds, is proven by the
+//	          DROP the call carries with the push (reseed_dropped.go)
+//
 // DROP pushes replay with the rest of history: step 8 appends each to the drop table as a commit does, and the job
 // runs again from its signed state (EVSB-M10-03).
 //
@@ -43,6 +46,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -343,5 +347,12 @@ func evsCitationsWith(view *PushView, staged map[[sha256.Size]byte]bool, uploads
 	}
 	sources.Staged = staged
 	sources.VersionlessUploads = uploads
+	// a version a DROP took names nothing evs can read, nor does the base of one written on it (reseed_dropped.go)
+	citations = slices.DeleteFunc(citations, func(citation *sidecar.EvsCitation) bool {
+		if _, elided := sidecar.EvsElidedEntrySha256(citation.Version); elided {
+			return true
+		}
+		return evsCitesElided(view, citation.TokenPath)
+	})
 	return citations, sources, nil
 }

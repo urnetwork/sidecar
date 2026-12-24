@@ -5,6 +5,9 @@
 // from the padded sizes its verified pushes' entry versions state: a versionless or index file's newest version's, a
 // versioned file's every version's summed, so nothing is read but statements and records.
 //
+// A version a drop took counts for nothing once the drop's window passed, whether evs serves its entry as zeros, as it
+// does one whose content rode inline, or whole, as one whose segments are gone or go within a day.
+//
 // The ref's whole history is walked from version 1 and verified as export walks it; the paths named are the ones this
 // device can name on the head (KnownPaths), and any other is counted under an unnamed line (I-13). On every leg but
 // ios_extension; only a desktop host runs it.
@@ -67,6 +70,16 @@ func (self *EvsRepo) StorageStatus(ctx context.Context, refName []byte) (*EvsSto
 	}
 	paths := map[string]*pathBytes{}
 	drops := newEvsRefDrops(self, head)
+	replay := self.replayDrops(head, func(version uint64) (*EvsStatement, error) {
+		statement, ok := head.StatementAt(version)
+		if !ok {
+			return nil, fmt.Errorf("%w: version %d of a verified history", ErrEvsReplyInvalid, version)
+		}
+		return statement.Statement, nil
+	})
+	if err := replay.read(ctx); err != nil {
+		return nil, err
+	}
 	for _, statement := range head.Statements {
 		push := statement.Statement.Push
 		if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DELETE) != 0 {
@@ -89,6 +102,9 @@ func (self *EvsRepo) StorageStatus(ctx context.Context, refName []byte) (*EvsSto
 			}
 			entry := &protocol.EvsEntryVersion{}
 			if err := proto.Unmarshal(change.EntryVersion, entry); err != nil || entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
+				continue
+			}
+			if replay.executed(statement.Version, max(1, push.GetPathEpoch()), change.TokenPath, entry.GetVersion()) != nil {
 				continue
 			}
 			held := paths[key]

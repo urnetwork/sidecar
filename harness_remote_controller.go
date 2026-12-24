@@ -26,7 +26,9 @@ type RemoteHarnessHost struct {
 	scheduler   func(context.Context, RemoteHarnessTarget) (*HarnessHostSample, error)
 	enclaveDial SshDeviceDial
 	shared      bool // native SSH management has a single transport per target
-	launch      func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
+	// hears of each link to a target that opened, whatever a probe met before
+	opened func(RemoteHarnessTarget)
+	launch func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
 	// An agent can request current identifiers through this read-only source. It never opens a person's session.
 	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
 	Manage     func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)
@@ -159,6 +161,9 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 	}
 	if args == nil || args.Link == nil {
 		return nil, ErrRemoteHarnessUnavailable
+	}
+	if host.opened != nil {
+		host.opened(target)
 	}
 	options := *args
 	options.target = target.writer

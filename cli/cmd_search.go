@@ -21,6 +21,9 @@
 //	          the cache first, keeping §5.9's search state; --policy sets this device's all policy (§18.4's modes), or
 //	          "default"
 //
+// A subcommand's name with a flag the subcommand does not take is refused: it would read as a query for that word, and
+// the search would answer instead of the status asked for. The word itself is searched for in quotes: '"status"'.
+//
 // Not built yet, each refused rather than narrowed in silence: --include spam,trash, which the daemon's search does not
 // take yet; --verify fetch, which opens candidates as reads through a control method that is not built; --scope all and
 // --ref, which the daemon refuses as not built; and a --cursor from another ur process, whose search session ended with
@@ -83,6 +86,9 @@ func runUrSearch(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return urSearchError(runUrSearchStatus(ctx, cli, options))
 	case urOptionBool(options, "sync"):
 		return urSearchError(runUrSearchSync(ctx, cli, options))
+	}
+	if query := urOptionString(options, "<query>"); query == "status" || query == "sync" {
+		return urSearchError(fmt.Errorf("ur search %s does not take one of these flags; to search for the word %s, quote it: ur search '\"%s\"'", query, query, query))
 	}
 	return runUrSearchQuery(ctx, cli, options)
 }

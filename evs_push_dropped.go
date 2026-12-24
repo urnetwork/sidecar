@@ -38,14 +38,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The version an elided change wrote, as its statement alone tells it: see the file header.
-func evsElidedVersion(statement *EvsStatement, change *EvsCheckedChange) uint64 {
-	if base := change.Change.GetBaseEntryVersion(); base != 0 {
-		return base + 1
-	}
-	return statement.Push.GetBaseVersion() + 1
-}
-
 // One DROP of a ref, as a reader of whole records holds zeros to it.
 type evsHeldDrop struct {
 	version uint64
@@ -74,18 +66,22 @@ func (self *evsHeldDrops) add(verifier *EvsVerifier, repoId Id, statement *EvsVe
 	if drop == nil || drop.History == nil {
 		return fmt.Errorf("%w: a drop's push with no body", ErrEvsReplyInvalid)
 	}
-	cancel := drop.Cancel()
-	if err := evsDropSignedBy(verifier, statement.Statement, repoId, cancel); err != nil {
+	if err := evsDropSignedBy(verifier, statement.Statement, repoId, drop.Cancel()); err != nil {
 		if errors.Is(err, ErrEvsStatementRefused) {
 			return nil
 		}
 		return err
 	}
-	if cancel {
+	return self.addSigned(statement.Version, statement.Statement, drop)
+}
+
+// add for a DROP or a cancel whose signer is judged.
+func (self *evsHeldDrops) addSigned(version uint64, statement *EvsStatement, drop *EvsCheckedDrop) error {
+	if drop.Cancel() {
 		self.cancelled[evsDropNamed(drop.History.GetCancelsDropId(), drop.History.GetCancelsVersion())] = true
 		return nil
 	}
-	lists, err := NewEvsDropLists(statement.Statement.Push, drop.Body)
+	lists, err := NewEvsDropLists(statement.Push, drop.Body)
 	if err != nil {
 		return err
 	}
@@ -93,19 +89,23 @@ func (self *evsHeldDrops) add(verifier *EvsVerifier, repoId Id, statement *EvsVe
 	if err != nil {
 		return fmt.Errorf("%w: a drop id", ErrEvsDropInvalid)
 	}
-	self.drops = append(self.drops, &evsHeldDrop{version: statement.Version, dropId: dropId, lists: lists})
+	self.drops = append(self.drops, &evsHeldDrop{version: version, dropId: dropId, lists: lists})
 	return nil
 }
 
 // The DROP listing the elided change statement made, nil for none.
 func (self *evsHeldDrops) dropOf(statement *EvsVerifiedStatement, change *EvsCheckedChange) *evsHeldDrop {
 	epoch := max(1, statement.Statement.Push.GetPathEpoch())
-	version := evsElidedVersion(statement.Statement, change)
+	return self.listing(statement.Version, epoch, change.TokenPath, evsElidedVersion(statement.Statement, change))
+}
+
+// The DROP past commitVersion listing a path's version, with no cancel naming it, nil for none.
+func (self *evsHeldDrops) listing(commitVersion uint64, epoch uint64, tokenPath EvsTokenPath, version uint64) *evsHeldDrop {
 	for _, drop := range self.drops {
-		if drop.version <= statement.Version || self.cancelled[evsDropNamed(drop.dropId.Bytes(), drop.version)] {
+		if drop.version <= commitVersion || self.cancelled[evsDropNamed(drop.dropId.Bytes(), drop.version)] {
 			continue
 		}
-		if _, listed := drop.lists.Lists(epoch, change.TokenPath, version, false); listed {
+		if _, listed := drop.lists.Lists(epoch, tokenPath, version, false); listed {
 			return drop
 		}
 	}
