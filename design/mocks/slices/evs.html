@@ -1,0 +1,25 @@
+<style>
+/* Bot > "Which file?" (T46) after a search for one word: the cards BotFiles.kt draws (T43), every device reached
+   and nothing unsaved. Left out: why each file matched, which a word search adds after the path.
+   Where each file lives is the message, so it is lit: the app's line is one grey. */
+.ui-evs .ui-evs-find { display: flex; align-items: center; gap: 10px; height: 36px; margin: 2px 0 14px; padding: 0 12px; border-radius: 18px; background: #1c1c1c; color: #989898; }
+.ui-evs .ui-evs-find span { flex: 1; color: #d3d3d3; font-size: 15px; }
+.ui-evs .row { padding: 10px 0 11px; }
+.ui-evs .row .s { margin-top: 2px; }
+.ui-evs .row .s b { font-weight: 400; color: #f8f8f8; }
+.ui-evs .row .s span { white-space: nowrap; }
+.ui-evs .row code { display: block; margin-top: 4px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+<div class="ui ui-evs">
+  <div class="bar"><svg class="i"><use href="#i-back"/></svg><b>Which file?</b><span></span></div>
+  <div class="ui-evs-find"><svg class="i"><use href="#i-search"/></svg><span>trip</span><svg class="i"><use href="#i-x"/></svg></div>
+  <div class="card">
+    <div class="row"><div class="m"><div class="t">trip-plan.md</div><div class="s">docs/trip-plan.md</div><div class="s"><b>desktop</b> · 4.1 kB · Changed 2 days ago by you</div><code># Lisbon, 12 to 19 March…</code></div></div>
+  </div>
+  <div class="card">
+    <div class="row"><div class="m"><div class="t">trip-notes.md</div><div class="s">notes/trip-notes.md</div><div class="s"><b>This device</b> · 640 B · Changed 1 hr. ago by you</div><code>Ask Dana about the car…</code></div></div>
+  </div>
+  <div class="card">
+    <div class="row"><div class="m"><div class="t">trip-costs.py</div><div class="s">ur://bitprecipice/scripts/trip-costs.py</div><div class="s"><b>bitprecipice/scripts</b> · 1.2 kB · Changed 3 hr. ago <span>by Codex on laptop</span></div><code>import csv…</code></div></div>
+  </div>
+</div>

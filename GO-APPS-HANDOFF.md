@@ -1,6 +1,6 @@
 # Handoff to the implementation developer: Go apps
 
-*2026-12-24. For the developer who builds the Go toolchain, the wasm runner and the `ur` bridge. The design is entry 4 of [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#4-go-apps-built-and-run-on-every-app-co-187), to become DESIGN-COMPUTE.md §55. No product code has changed. Line numbers are at 7309d250c, on the `sidecar` branch.*
+*2026-12-24. For the developer who builds the Go toolchain, the wasm runner and the `ur` bridge. The design is entry 4 of [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#4-go-apps-built-and-run-on-every-app-co-187), to become DESIGN-COMPUTE.md §55. No product code has changed. Line numbers are at 8441617e6, on the `sidecar` branch.*
 
 ## In short
 
@@ -9,13 +9,13 @@ A person writes Go in any app, builds it there to one `.wasm` file, and runs tha
 | Step | What | Design | Waits for |
 |---|---|---|---|
 | 1 | Prove the toolchain and one bridge call in a web view inside our iOS and Android apps, on real phones | §55.4, §55.14 | the third pass |
-| 2 | The bridge on a desktop, against a real sidecar: `ListenTls`, EVS, permissions, the record | §55.5, §55.6 | step 1's numbers |
+| 2 | The bridge on a desktop, against a real sidecar: `ListenTls`, EVS with `Watch`, permissions, the record | §55.5, §55.6 | step 1's numbers |
 | 3 | `ur go build` and `ur go run`: the driver, modules, the toolchain in every app | §55.3 | step 2 |
 | 4 | Phones and ur.io | §55.4 | step 3 |
 | 5 | "Keep running on", and the acceptance test | §55.7 | step 4 |
 | 6 | The remaining areas, then Go's own `net` | §55.5 | step 5 |
 
-**Decided by the owner (CO-188, CO-190 to CO-192):**
+**Decided by the owner (CO-188, CO-190 to CO-193):**
 
 - Every app builds and runs, phones included. Don't plan a version that builds only on desktops.
 - The Go app sets itself up. Nothing outside it publishes on its behalf.
@@ -24,8 +24,9 @@ A person writes Go in any app, builds it there to one `.wasm` file, and runs tha
 - Agents may build and run them on a person's device, in the sandbox.
 - The first version has "Keep running on". It has no sharing and no screens of a Go app's own.
 - None of it goes in the network extension or Android's VPN service.
+- A Go app can follow an EVS folder and is told which files changed (`ur.Watch`, §55.5.1). It is in the first version.
 
-**Open, and yours to settle on the recommended answer:** Q-WASM-7 (modules from Go's proxy), Q-WASM-8 (a prebuilt library) and Q-WASM-9 (the desktop compiler is a file beside `ur`). Bring a different answer back as a question.
+**Open, and yours to settle on the recommended answer:** Q-WASM-7 (modules from Go's proxy), Q-WASM-8 (a prebuilt library), Q-WASM-9 (the desktop compiler is a file beside `ur`), Q-WASM-10 (an app isn't told of its own writes) and Q-WASM-11 (the app remembers where it left off). Bring a different answer back as a question.
 
 **Not proven:** a real phone, a web view inside our apps, a real sidecar behind the bridge, and Apple's view of it. Apple has to be asked before step 4's iOS work starts (§55.9); settle with the owner who asks.
 
@@ -64,6 +65,7 @@ A person writes Go in any app, builds it there to one `.wasm` file, and runs tha
 | `ur.ListenTls`, a `net.Listener` | `Sidecar.ListenTls`, `tls_component.go:856`; its settings, line 688 |
 | `ur.Listen`, `ur.Dial` | `socket_listen.go:1459`, `socket_dial.go:861` |
 | Calls: files, mail, calendars, search, web, agents, enclaves | the root's `HarnessTool` handlers, `harness_tool.go:32`, with their tiers and checks |
+| `ur.Watch` | `EvsRepo.Subscribe`, `evs_subscribe.go:329`; for names and kinds, the statement's changes, `EvsCheckedChange`, `evs_payload.go:352`, and `EvsRepo.List` |
 | `http.Get` and public addresses, in step 6 | §22's fetch, `fetch_client_sidecar.go:133` |
 | A caller kind for Go apps, and permissions held by the file's hash | `SidecarActOrigin`, `identity_act.go:52`; permissions in the person's vault |
 
@@ -112,6 +114,9 @@ Go's linker drops what isn't called, so an app that never sends mail has no `ur.
 - **A publish is each device's own grant.** "Keep running on" needs one for the second device, asked on the same card.
 - **A public Go app is a tainted run.** Outward acts and spending wait for the person while strangers can reach it.
 - **An app an agent runs gets no more than the agent's run has,** taint included, until the person approves the file.
+- **`Subscribe` names the followed folder, not the file.** `EvsRepoChange.Paths` holds the subscription's own paths. Match the statement's path tokens to the names this device can read, and tell a write from a removal with `WritesEntry()`. A statement whose list isn't inline gives only covering folders: send `Rescan`.
+- **`Subscribe` starts from now after a restart.** Its marks are in memory. `ur.Since` has to read the log from the app's version itself.
+- **`Watch` is one call that the host answers when something has changed.** The prototype did it this way, with no new callback. Merge by path at the host while the app is busy.
 - **EVS writes can be refused.** Each is made on the version it read. Pass the conflict to the Go app as its own error; never merge or retry silently.
 - **On Community, "Keep running on" may need the data moved.** A store that lives on the phone alone stops with the app.
 - **The native compiler's output differed from the wasm compiler's** for the same program, first at byte 13,688. The cause is unknown, and may be only the source path each was given. WASM-3 needs them equal.
@@ -120,5 +125,5 @@ Go's linker drops what isn't called, so an app that never sends mail has no `ur.
 ## Done when
 
 - **WASM-1 passes, the acceptance test:** an API built on a phone publishes itself, stores a note in EVS and reads it back through the TLS edge. The same file then runs on a second device, the phone's app closes, and the note is still served at the same address.
-- WASM-2 to WASM-14 pass. By step: WASM-4 to WASM-7, WASM-9 and WASM-10 with step 2; WASM-3, WASM-13 and WASM-14 with step 3; WASM-2, WASM-8, WASM-11 and WASM-12 with step 4; WASM-1 with step 5.
+- WASM-2 to WASM-15 pass. By step: WASM-4 to WASM-7, WASM-9, WASM-10 and WASM-15 with step 2; WASM-3, WASM-13 and WASM-14 with step 3; WASM-2, WASM-8, WASM-11 and WASM-12 with step 4; WASM-1 with step 5.
 - Step 1's report gives, for an older iPhone and a mid-range Android: time to load the compiler, to build the test program and one that uses `net/http`, to run them, and the peak memory. On the test Mac the builds took 0.6 to 0.8 s and 1.7 s, with 114 to 257 MB of wasm memory.

@@ -1,0 +1,26 @@
+<style>
+/* Account > Bridge, by device (BR1), as BridgeScreen.kt draws a network of a few devices: the Endpoints row with the
+   network and its block, then each device with whose it is and its address, this device first.
+   Open, the slice above covers this plate's first 138px from x 128 rightwards (the .ui's own px), so the screen starts
+   121px down and all of it shows; if the stack is changed to clear the plate, this padding goes.
+   This plate is the widest, so the kit is drawn 15% larger on it. The addresses are the message: they are lit, where
+   the app's supporting line is one grey. */
+.ui-route.ui { padding-top: 121px; }
+.ui-route .ui-route-z { zoom: 1.15; }
+.ui-route .row .s b { font-weight: 400; color: #f8f8f8; }
+</style>
+<div class="ui ui-route">
+  <div class="ui-route-z">
+    <div class="bar"><svg class="i"><use href="#i-back"/></svg><b>Bridge</b><span></span></div>
+    <div class="card">
+      <div class="row"><div class="m"><div class="t">Endpoints</div><div class="s">bitprecipice · <b>100.72.0.0/16</b></div></div><div class="e">6<svg class="i"><use href="#i-chev"/></svg></div></div>
+    </div>
+    <div class="card">
+      <div class="row"><div class="m"><div class="t">This device</div><div class="s"><b>100.72.0.2</b></div></div><div class="e">0<svg class="i"><use href="#i-chev"/></svg></div></div>
+      <div class="row"><div class="m"><div class="t">desktop</div><div class="s">Your other device · <b>100.72.0.4</b></div></div><div class="e">1<svg class="i"><use href="#i-chev"/></svg></div></div>
+      <div class="row"><div class="m"><div class="t">home-server</div><div class="s">Your other device · <b>100.72.0.5</b></div></div><div class="e">3<svg class="i"><use href="#i-chev"/></svg></div></div>
+      <div class="row"><div class="m"><div class="t">laptop</div><div class="s">Your other device · <b>100.72.0.3</b></div></div><div class="e">1<svg class="i"><use href="#i-chev"/></svg></div></div>
+      <div class="row"><div class="m"><div class="t">build-box</div><div class="s">Tagged device · <b>100.72.0.6</b></div></div><div class="e">1<svg class="i"><use href="#i-chev"/></svg></div></div>
+    </div>
+  </div>
+</div>
