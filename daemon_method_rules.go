@@ -580,6 +580,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"indexer.retire":                          methodConfirm,
 	"indexer.retire_scope":                    methodConfirm,
 	"infer.run":                               methodContent | methodAsksAncestry,
+	"kept.count":                              methodPersonOnly | methodAsksAncestry,
 	"kept.delete":                             methodAsksAncestry | methodConfirm,
 	"kept.list":                               methodContent | methodPersonOnly | methodAsksAncestry,
 	"kept.push":                               methodContent | methodPersonOnly | methodAsksAncestry,

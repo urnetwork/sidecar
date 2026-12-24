@@ -28,6 +28,9 @@ type harnessKeptAct struct {
 
 // The Harness's own part: which folders it is at now, and what its saves came to.
 type harnessKept struct {
+	// Read-held by the sweeps, which must find no lock taken by a mere look, and which don't wait for each other.
+	sweepLock sync.RWMutex
+
 	stateLock sync.Mutex
 	acts      map[string]*harnessKeptAct
 	// The folders whose save was refused for good, by name: another try would end the same.
@@ -211,7 +214,9 @@ func (self *Harness) saveKeptOnce(ctx context.Context) bool {
 		return false
 	}
 	waits, removed := false, false
-	for _, name := range sweep.names(ctx) {
+	// what can't be listed now is saved after the next start
+	names, _ := sweep.names(ctx)
+	for _, name := range names {
 		mark, err := sweep.mark(name)
 		if err != nil || !sweep.keeps(name, mark) || sweep.fate(mark) != harnessFolderMayBeOpen {
 			continue
@@ -341,20 +346,23 @@ func (self *Harness) openKept(ctx context.Context, sweep *harnessFolderSweep, na
 	}, nil
 }
 
-// The names of the folders that have a lock file, none where they can't be listed.
-func (self *harnessFolderSweep) names(ctx context.Context) []string {
+// The names of the folders that have a lock file.
+func (self *harnessFolderSweep) names(ctx context.Context) ([]string, error) {
 	entries, err := os.ReadDir(self.parent)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	names := []string{}
 	for _, entry := range entries {
 		name, isLock := strings.CutSuffix(entry.Name(), harnessWorkspaceLockSuffix)
-		if isLock && harnessWorkspaceFolderName(name) && ctx.Err() == nil {
+		if isLock && harnessWorkspaceFolderName(name) {
 			names = append(names, name)
 		}
 	}
-	return names
+	return names, ctx.Err()
 }
 
 // What a folder's lock file says, read without the lock, which whoever works in the folder has.
@@ -386,22 +394,108 @@ func (self *harnessFolderSweep) mark(name string) (*harnessFolderMark, error) {
 	return &lock.mark, nil
 }
 
-// The kept folders of this device, each with what in it isn't saved, and has the device save what it can. One that can't
-// be read in time says so.
-func (self *Harness) KeptFolders(ctx context.Context) (*HarnessKept, error) {
-	kept := &HarnessKept{Folders: []*HarnessKeptFolder{}}
+// Whether nobody works in the folder of that name: its lock is to be had. Never asked of one an open run names, which
+// takes the lock itself, nor beside a sweep.
+func (self *harnessFolderSweep) idle(name string) bool {
+	parent, err := os.OpenRoot(self.parent)
+	if err != nil {
+		return true
+	}
+	defer parent.Close()
+	lock, err := lockHarnessFolder(parent, name)
+	if err != nil {
+		return !errors.Is(err, errHarnessFolderHeld) && !errors.Is(err, fs.ErrNotExist)
+	}
+	lock.release()
+	return true
+}
+
+// One kept folder by its lock file.
+type harnessKeptFolderMark struct {
+	name string
+	mark *harnessFolderMark
+}
+
+// The kept folders by their lock files alone, nil and no sweep where this Harness keeps none. ErrHarnessKeptUnread where
+// none was found and one may be there: the installation, the place, the open runs or a lock file doesn't read, or an
+// earlier process left a folder that no sweep has looked into yet.
+func (self *Harness) keptMarks(ctx context.Context) (*harnessFolderSweep, []harnessKeptFolderMark, error) {
 	sweep := self.folderSweep(false)
 	if sweep == nil {
-		return kept, nil
-	}
-	for _, name := range sweep.names(ctx) {
-		mark, err := self.kept.mark(name), error(nil)
-		if mark == nil {
-			mark, err = sweep.mark(name)
+		if self.owners != nil && self.profile() == HarnessProfileLocal {
+			return nil, nil, ErrHarnessKeptUnread
 		}
-		if err != nil || !sweep.keeps(name, mark) {
+		return nil, nil, nil
+	}
+	names, err := sweep.names(ctx)
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	unread := err != nil
+	open, openErr := map[string]bool{}, error(nil)
+	if !sweep.left {
+		open, openErr = sweep.named()
+	}
+	atWork := self.heldFolders()
+	alone := self.kept.sweepLock.TryLock()
+	if alone {
+		defer self.kept.sweepLock.Unlock()
+	}
+	// whether nobody has said yet what is in a folder that no session works in
+	untold := func(name string) bool { return atWork[name] == nil && (!alone || sweep.idle(name)) }
+	marks := []harnessKeptFolderMark{}
+	for _, name := range names {
+		if open[name] {
 			continue
 		}
+		mark := self.kept.mark(name)
+		if mark == nil {
+			mark, err = sweep.mark(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				unread = unread || untold(name)
+				continue
+			}
+		}
+		fate := sweep.fate(mark)
+		switch {
+		case fate != harnessFolderOver && fate != harnessFolderMayBeOpen:
+		case fate == harnessFolderMayBeOpen && openErr != nil:
+			unread = true
+		case mark.Kept:
+			marks = append(marks, harnessKeptFolderMark{name: name, mark: mark})
+		default:
+			unread = unread || untold(name)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if unread && len(marks) == 0 {
+		return nil, nil, ErrHarnessKeptUnread
+	}
+	return sweep, marks, nil
+}
+
+// How many folders KeptFolders has, without a look into them. ErrHarnessKeptUnread where that would be none and can't be
+// told.
+func (self *Harness) KeptFolderCount(ctx context.Context) (int, error) {
+	_, marks, err := self.keptMarks(ctx)
+	return len(marks), err
+}
+
+// The kept folders of this device, each with what in it isn't saved, and has the device save what it can. One that can't
+// be read in time says so. ErrHarnessKeptUnread as KeptFolderCount has it.
+func (self *Harness) KeptFolders(ctx context.Context) (*HarnessKept, error) {
+	kept := &HarnessKept{Folders: []*HarnessKeptFolder{}}
+	sweep, marks, err := self.keptMarks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, held := range marks {
+		name, mark := held.name, held.mark
 		folder := &HarnessKeptFolder{Id: name, Path: filepath.Join(sweep.parent, name), KeptMs: mark.KeptMs, Former: sweep.fate(mark) == harnessFolderOver}
 		if mark.Session != nil {
 			folder.RunId, folder.AgentId, folder.Name = mark.Session.RunId, mark.Session.AgentId, mark.Session.Name
