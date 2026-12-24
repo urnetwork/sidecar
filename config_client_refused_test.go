@@ -197,12 +197,15 @@ func TestNoStartBeginsPastARefusedBase(t *testing.T) {
 	if refused := testConfigRefusedStart(err); refused == nil || refused.BaseSignerId == nil || *refused.BaseSignerId != world.itAdmin.sidecarId || stranger.State() != nil {
 		t.Fatalf("a new device at the later base: %v", err)
 	}
+	if named := world.namedByAlarms(); len(named) != 2 || named[1] == nil || *named[1] != world.itAdmin.sidecarId {
+		t.Errorf("after the new device the alarms name %v", named)
+	}
 	stranger.Close()
 	world.store = fresh
 
 	for i, label := range []string{"the first restart", "the second restart"} {
 		client = world.client(nil)
-		world.expectStopped(label, client, held, i+1)
+		world.expectStopped(label, client, held, i+2)
 		client.Close()
 	}
 }
