@@ -24,7 +24,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -138,26 +137,34 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 	return reply
 }
 
-// Starts each hosted network's mail component, so a network with mail on keeps the daemon up from its start (§5.8).
-func (self *urDaemonNetwork) startMail() {
-	for _, hosted := range self.hosted() {
-		startUrHostedMail(hosted.Sidecar)
+// Attaches a hosted network's mail (attachUrHostedMail) beside the rest of its start, logging why where it cannot.
+func startUrHostedMail(ctx context.Context, running *sidecar.Sidecar, log sidecar.Logger) {
+	go func() {
+		if err := attachUrHostedMail(ctx, running); err != nil && ctx.Err() == nil && !errors.Is(err, sidecar.ErrSidecarClosed) {
+			log.Warningf("[ur]a network's mail did not start: %s", err)
+		}
+	}()
+}
+
+// Attaches a hosted network's mail as soon as its Sidecar holds an identity, so a network with mail on receives, and
+// keeps the daemon up, from then on (§5.8), and not only from the first command or page that asks for mail: at the
+// daemon's start, at the unlock where the keychain was locked then, and as an enrollment or an app's pairing lands. The
+// wait ends with ctx or the Sidecar.
+func attachUrHostedMail(ctx context.Context, running *sidecar.Sidecar) error {
+	for {
+		if _, err := running.AwaitIdentity(ctx); err != nil {
+			return err
+		}
+		_, err := running.StartMail()
+		if err == nil || running.Identity() != nil {
+			return err
+		}
+		// the keychain was locked in between
 	}
 }
 
-// Attaches mail to the existing network at startup or to a newly enrolled or paired network.
-func startUrHostedMail(running *sidecar.Sidecar) {
-	if _, err := running.StartMail(); err != nil {
-		fmt.Fprintf(os.Stderr, "ur: a network's mail did not start: %v\n", err)
-	}
-}
-
-// The mail methods over target, when it hosts Sidecars: registered once the daemon hosts its networks, which is when
-// their mail components start.
+// The mail methods over target, when it hosts Sidecars.
 func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
-	if network, ok := target.(*urDaemonNetwork); ok {
-		network.startMail()
-	}
 	mail, ok := target.(urMailTarget)
 	if !ok {
 		return nil
