@@ -11,7 +11,7 @@
 // (urDaemonEvsClient). A failure comes back as a code and a message, so git-lfs prints the object and, for one a prune
 // took, when its prune committed.
 
-package main
+package cli
 
 import (
 	"context"

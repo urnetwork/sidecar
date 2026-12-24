@@ -2,7 +2,7 @@
 // counts, over a fake of the system's calls, and what LocalAuthentication's errors come to. The dialogs themselves
 // need their system and a person.
 
-package main
+package cli
 
 import (
 	"context"

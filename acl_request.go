@@ -351,6 +351,7 @@ func MatchAclRequest(state *AclState, ask *AclGrantAsk, now time.Time) (*AclRequ
 			return nil, fmt.Errorf("%w: a share with the network itself", ErrAclRequestNoMatch)
 		}
 	}
+	var tooLong error
 	for _, rule := range state.rows.GetRequests() {
 		if 0 < len(ask.RuleId) && !bytes.Equal(rule.GetRuleId(), ask.RuleId) {
 			continue
@@ -366,9 +367,15 @@ func MatchAclRequest(state *AclState, ask *AclGrantAsk, now time.Time) (*AclRequ
 		case expiresMs <= nowMs:
 			return nil, fmt.Errorf("%w: a grant already expired", ErrAclRequestNoMatch)
 		case nowMs+maxMs < expiresMs:
-			return nil, fmt.Errorf("%w: a grant past the rule's maxExpiry", ErrAclRequestNoMatch)
+			// another rule may give the longer grant, as mail_rules' gives a receiver what the implicit document's first
+			// request gives for a week alone
+			tooLong = fmt.Errorf("%w: a grant past the rule's maxExpiry", ErrAclRequestNoMatch)
+			continue
 		}
 		return &AclRequestMatch{Rule: rule, ExpiresMs: expiresMs}, nil
+	}
+	if tooLong != nil {
+		return nil, tooLong
 	}
 	return nil, ErrAclRequestNoMatch
 }

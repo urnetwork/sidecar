@@ -97,6 +97,9 @@ type SidecarEnrollCredential struct {
 	// memory, and keeps nothing where the server's answer doesn't make the device an ephemeral one, whatever Ephemeral
 	// says (ErrSidecarEnrollFirstEphemeral).
 	FirstEphemeral bool
+	// The person has an export to restore here (`ur storage restore`): a device that starts its network by itself where
+	// none stands then starts none, until the export is in or ReleaseNetworkStart. A first enrollment's alone.
+	HoldsStart bool
 }
 
 // The keys an enclave's measured init made and its evidence bound, each a seed, with the sidecar id its admission names

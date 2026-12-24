@@ -1,7 +1,7 @@
 // The daemon resolves a name in the chosen network's member settings. Its caller receives only the
 // enclave id. Starting an enclave or changing its reservation still needs the person's approval.
 
-package main
+package cli
 
 import (
 	"context"

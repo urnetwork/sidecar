@@ -1,4 +1,4 @@
-package main
+package cli
 
 // The daemon's refresh of the skills ur install wrote (cmd_install_refresh.go): its place on the gateway's refresher,
 // before the gateway's step and under the order lock each config check holds; its interval on a fake clock; its

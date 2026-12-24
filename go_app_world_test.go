@@ -93,6 +93,10 @@ type goAppTestVersion struct {
 type goAppTestStorage struct {
 	stateLock    sync.Mutex
 	pathVersions map[string][]*goAppTestVersion
+	// a git repository, which takes commits and no file by itself
+	git bool
+	// the commits' messages, with who made each
+	commits []string
 }
 
 func (self *goAppTestStorage) put(path string, content string, signerId Id, provenance *EvsPushProvenance) {
@@ -125,6 +129,10 @@ type goAppTestRepo struct {
 }
 
 var _ goAppEvsRepo = (*goAppTestRepo)(nil)
+
+func newGoAppTestRepo(storage *goAppTestStorage, deviceId Id) *goAppTestRepo {
+	return &goAppTestRepo{storage: storage, deviceId: deviceId, pathKept: map[string]*EvsFileInfo{}, keptBytes: map[string]string{}, pathQueued: map[string]Id{}}
+}
 
 func (self *goAppTestRepo) setAway(away bool) {
 	self.stateLock.Lock()
@@ -214,6 +222,9 @@ func (self *goAppTestRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsW
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.writes = append(self.writes, args)
+	if self.storage.git && !self.away {
+		return nil, ErrEvsGitRef
+	}
 	if self.away {
 		if queued, ok := self.pathQueued[args.Path]; ok && (args.IfQueued == nil || *args.IfQueued != queued) {
 			return nil, ErrEvsPathMoved
@@ -241,7 +252,30 @@ func (self *goAppTestRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsW
 }
 
 func (self *goAppTestRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error) {
-	return nil, errors.New("no folder of the test's is a git repository")
+	if !self.storage.git {
+		return nil, errors.New("a commit on what is no git repository")
+	}
+	content := []byte{}
+	if !args.Remove {
+		var err error
+		if content, err = io.ReadAll(io.NewSectionReader(args.Content, 0, args.Content.Size())); err != nil {
+			return nil, err
+		}
+	}
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	versions := self.storage.pathVersions[args.Path]
+	held := uint64(len(versions))
+	if held != 0 && versions[held-1].removed {
+		held = 0
+	}
+	if args.BaseVersion != held {
+		return nil, ErrEvsPathMoved
+	}
+	self.storage.pathVersions[args.Path] = append(versions, &goAppTestVersion{content: string(content), removed: args.Remove, signerId: self.deviceId,
+		provenance: &EvsPushProvenance{AgentId: args.AgentId, Tainted: args.Tainted}})
+	self.storage.commits = append(self.storage.commits, args.AgentLabel+": "+args.Message)
+	return &EvsWriteAtTipResult{PathVersion: uint64(len(versions)) + 1}, nil
 }
 
 // A published name of the test's, whose visitors are pipes.
@@ -283,6 +317,8 @@ type goAppTestNetwork struct {
 	records []*RecordDraft
 	// what a send that was let go comes to
 	sendErr error
+	// what each presentation of a send said may already have been done, nil for nothing
+	earliers []*ApprovalEarlierAct
 	// the approval that stands for each act, by what it is about
 	thingApprovals map[string]Id
 	revoked        [][]byte
@@ -406,6 +442,10 @@ func (self *goAppTestNetwork) evsRepo(repoId Id) goAppEvsRepo {
 	return nil
 }
 
+func (self *goAppTestNetwork) vaultRepo() (goAppEvsRepo, error) {
+	return self.device.vault, nil
+}
+
 func (self *goAppTestNetwork) mailAsks(ctx context.Context, args *MailSendArgs) (bool, error) {
 	if self.device.runs.Tainted(*args.Action.RunId) {
 		return true, nil
@@ -414,6 +454,9 @@ func (self *goAppTestNetwork) mailAsks(ctx context.Context, args *MailSendArgs) 
 }
 
 func (self *goAppTestNetwork) sendMail(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
+	self.stateLock.Lock()
+	self.earliers = append(self.earliers, args.Action.earlier)
+	self.stateLock.Unlock()
 	if asks, _ := self.mailAsks(ctx, args); asks {
 		if err := self.gate("mail to " + strings.Join(args.To, ",") + ": " + args.Text); err != nil {
 			return nil, err
@@ -430,6 +473,19 @@ func (self *goAppTestNetwork) sendMail(ctx context.Context, args *MailSendArgs) 
 		result.Recipients = append(result.Recipients, &MailSendRecipient{Address: address, Outcome: MailSendQueued})
 	}
 	return result, nil
+}
+
+// What the presentations from the from'th on were told of.
+func (self *goAppTestNetwork) toldFrom(from int) []*ApprovalEarlierAct {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.earliers[from:])
+}
+
+func (self *goAppTestNetwork) setSendErr(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sendErr = err
 }
 
 func (self *goAppTestNetwork) sentCount() int {
@@ -512,9 +568,16 @@ func (self *goAppTestEngine) RunGoApp(ctx context.Context, run *GoAppEngineRun) 
 }
 
 // Makes a file of main.go's text, whose first line names the areas it imports.
-type goAppTestBuilder struct{}
+type goAppTestBuilder struct {
+	cannotBuild    string
+	toolsByteCount int64
+}
 
-func (self *goAppTestBuilder) GoAppToolchain() (string, int64) { return "go1.27.1", 0 }
+func (self *goAppTestBuilder) GoAppToolchain() (string, int64) {
+	return "go1.27.1", self.toolsByteCount
+}
+
+func (self *goAppTestBuilder) GoAppCannotBuild() string { return self.cannotBuild }
 
 func (self *goAppTestBuilder) BuildGoApp(ctx context.Context, run *GoAppBuildRun) (*GoAppBuilt, error) {
 	source, err := run.Source.(goAppFiles).ReadFile("main.go")
@@ -540,9 +603,11 @@ type goAppTestDevice struct {
 	approvals *harnessTestApprovals
 	network   *goAppTestNetwork
 	repo      *goAppTestRepo
-	local     SidecarStore
-	settings  *GoAppSettings
-	close     func()
+	// the person's vault as a repo, with the files built from git repositories
+	vault    *goAppTestRepo
+	local    SidecarStore
+	settings *GoAppSettings
+	close    func()
 }
 
 // The person's devices, their vault and one repo of theirs with a Go app's source in notes-api.
@@ -551,6 +616,7 @@ type goAppTestWorld struct {
 	clock   *tokenTestClock
 	store   *goAppTestStore
 	storage *goAppTestStorage
+	vault   *goAppTestStorage
 	repoId  Id
 	key     string
 	changes *MonitorValue[int]
@@ -567,6 +633,7 @@ func newGoAppTestWorld(t *testing.T) *goAppTestWorld {
 	world := &goAppTestWorld{t: t, clock: newTokenTestClock(), changes: changes, repoId: NewId(),
 		store:        &goAppTestStore{changes: changes, pathFiles: map[string]string{}, pathVersions: map[string]int{}},
 		storage:      &goAppTestStorage{pathVersions: map[string][]*goAppTestVersion{}},
+		vault:        &goAppTestStorage{pathVersions: map[string][]*goAppTestVersion{}},
 		filePrograms: map[string]func(program *goAppTestProgram) int{},
 	}
 	world.key = GoAppKey(world.repoId, "notes-api")
@@ -587,7 +654,7 @@ func (self *goAppTestWorld) addDeviceOn(name string, id Id, local SidecarStore, 
 	parts := newHarnessTestNetwork()
 	parts.identity = &SidecarIdentity{NetworkId: testNetworkId, SidecarId: device.id}
 	parts.repoKinds[self.repoId] = protocol.RepoKind_REPO_KIND_GENERAL
-	device.repo = &goAppTestRepo{storage: self.storage, deviceId: device.id, pathKept: map[string]*EvsFileInfo{}, keptBytes: map[string]string{}, pathQueued: map[string]Id{}}
+	device.repo, device.vault = newGoAppTestRepo(self.storage, device.id), newGoAppTestRepo(self.vault, device.id)
 	device.network = &goAppTestNetwork{world: self, device: device, host: host, parts: parts, repos: map[Id]*goAppTestRepo{self.repoId: device.repo},
 		nameServed: map[string]*goAppTestListener{}, thingApprovals: map[string]Id{}}
 	self.devices = append(self.devices, device)

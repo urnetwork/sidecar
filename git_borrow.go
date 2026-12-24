@@ -735,12 +735,9 @@ func (self *GitRepository) settle(ctx context.Context) error {
 	// the worktree's own objects a walk from the tips meets, each after the one that led to it
 	own := []EvsGitOid{}
 	seen := map[EvsGitOid]bool{}
-	queue := slices.Clone(pushed)
-	for at := 0; at < len(queue); at += 1 {
-		oid := queue[at]
-		if seen[oid] {
-			continue
-		}
+	queue := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return seen[oid] }, pushed...)
+	for 0 < queue.count() {
+		oid := queue.takeFirst()
 		seen[oid] = true
 		if !self.objects.Local(oid) {
 			continue
@@ -757,7 +754,7 @@ func (self *GitRepository) settle(ctx context.Context) error {
 			return err
 		}
 		own = append(own, oid)
-		queue = append(queue, names...)
+		queue.push(names...)
 	}
 	// what an object names goes before it, so whatever stands in the store has all it names, even where this stops
 	copied := own[:0:0]

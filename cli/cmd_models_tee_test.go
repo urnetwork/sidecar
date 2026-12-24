@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur models' TEE rows (cmd_models.go; TEE-LAUNCH-M12B's catalog track): an AP model shows its serving-code limit beside
 // its label, an A1 model does not, and the daemon's listing is printed as it came.

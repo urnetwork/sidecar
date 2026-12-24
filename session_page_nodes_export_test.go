@@ -11,6 +11,13 @@ type SessionWholeNodeForTest struct {
 	Whole  []byte
 }
 
+// The nodes of a run after a writer's seq, and the seq of the last (harness_session_old_run.go).
+func SessionReadAfterForTest(ctx context.Context, reader *SessionReader, runId Id, after uint64) ([]*HarnessPiEntry, uint64, error) {
+	entries := []*HarnessPiEntry{}
+	after, err := reader.readAfter(ctx, runId, after, func(node *HarnessJournalNode) { entries = append(entries, node.Entry) })
+	return entries, after, err
+}
+
 // The nodes of the run at seqs (session_page_nodes.go).
 func SessionNodesAtForTest(ctx context.Context, reader *SessionReader, runId Id, seqs []uint64, localOnly bool) ([]*SessionWholeNodeForTest, error) {
 	nodes, err := reader.nodesAt(ctx, runId, seqs, localOnly)

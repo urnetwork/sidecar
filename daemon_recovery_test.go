@@ -75,9 +75,15 @@ func startTestRecoveryDaemon(t *testing.T, core *Sidecar, edit func(settings *Da
 			t.Fatal(err)
 		}
 	}
-	// as every device a daemon hosts: without its network it keeps no runs, and the guard takes each caller for an agent's
 	networkId := core.currentIdentity().NetworkId
-	core.networkId = &networkId
+	func() {
+		core.stateLock.Lock()
+		defer core.stateLock.Unlock()
+		if core.networkId == nil {
+			// the daemon reads the callers of a network it hosts from that network's runs, which a Sidecar in no network has none of
+			core.networkId = &networkId
+		}
+	}()
 	if err := started.daemon.AddSidecar(networkId, core); err != nil {
 		t.Fatal(err)
 	}

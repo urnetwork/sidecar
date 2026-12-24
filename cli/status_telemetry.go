@@ -4,7 +4,7 @@
 // it at once. Neither carries the token: a reply names the port, the address, why it serves nothing and the receiver's
 // counts. Reload only reads the instance's own pair again, so it asks no confirmation.
 
-package main
+package cli
 
 import (
 	"context"

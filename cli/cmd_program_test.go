@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -130,6 +130,12 @@ func TestUrProgramListsSavedFavorites(t *testing.T) {
 		!strings.HasPrefix(stdout.String(), "Stopped 0 agents on this device.\n") {
 		t.Fatalf("stop exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
+	for _, args := range [][]string{{first.Id.String(), "synthetic"}, {first.Id.String(), sidecar.NewId().String()}} {
+		stderr.Reset()
+		if code := cli.main(world.ctx, append([]string{"ur", "program", "keep"}, args...)); code == urExitOk || stderr.Len() == 0 {
+			t.Fatalf("keep %v exit %d, stderr %q", args, code, stderr.String())
+		}
+	}
 	if removed := started.daemon.RemoveSidecar(networkId); removed != running {
 		t.Fatal("the daemon lost the hosted Sidecar")
 	}
@@ -223,6 +229,39 @@ func TestUrProgramLsJson(t *testing.T) {
 	}
 }
 
+// A program or a schedule that a removed device's entry stops says so, and by which device; any state this ur does not
+// know reads as off, and neither prints a next run.
+func TestUrProgramSaysWhyItIsOff(t *testing.T) {
+	device, next := sidecar.NewId().String(), time.UnixMilli(1_800_000_000_000)
+	row := func(state string, schedule *sidecar.ProgramListSchedule) *sidecar.ProgramListRow {
+		row := &sidecar.ProgramListRow{Id: sidecar.NewId(), Name: "Digest", Trusted: true, State: state, Schedule: schedule}
+		if state != "" {
+			row.UncheckedDevice = device
+		}
+		return row
+	}
+	schedule := func(state string) *sidecar.ProgramListSchedule {
+		return &sidecar.ProgramListSchedule{State: state, UncheckedDevice: device, NextRun: next}
+	}
+	off := "Off. Set up on " + device + ", which was removed. Turn it on again to use it."
+	for _, c := range []struct {
+		row  *sidecar.ProgramListRow
+		want string
+		next bool
+	}{
+		{row: row("", schedule(sidecar.ProgramStateActive)), next: true},
+		{row: row("", schedule(sidecar.ProgramStateOffUnchecked)), want: off},
+		{row: row("", schedule(sidecar.ProgramStateOff)), want: "schedule: Off."},
+		{row: row("", schedule("a state of a later version")), want: "schedule: Off."},
+		{row: row(sidecar.ProgramStateOffUnchecked, schedule(sidecar.ProgramStateOffUnchecked)), want: "Its newest text is from " + device + ", which was removed."},
+	} {
+		text := urProgramRowText(c.row)
+		if !strings.Contains(text, c.want) || strings.Contains(text, "next ") != c.next {
+			t.Errorf("a row of state %q with a schedule of state %q: %q", c.row.State, c.row.Schedule.State, text)
+		}
+	}
+}
+
 // Every program command, including templates and schedules, has a unique entry in the subcommand table.
 // The CLI refuses unknown commands, relays nothing through the native host, and asks on /dev/tty for a person's act only
 // where the daemon refuses it unconfirmed.
@@ -235,7 +274,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	slices.Sort(words)
-	if !slices.Equal(words, []string{"export", "favorite", "import", "ls", "narrow", "new", "notify", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
+	if !slices.Equal(words, []string{"export", "favorite", "import", "keep", "ls", "narrow", "new", "notify", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
 		t.Fatalf("ur program subcommands = %v", words)
 	}
 	func() {
@@ -247,7 +286,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		registerUrProgramSubcommand(&urProgramSubcommand{words: []string{"ls"}, usage: "  ur program ls", run: runUrProgramLs})
 	}()
 	for _, method := range []string{sidecar.DaemonMethodProgramList, sidecar.DaemonMethodProgramShow,
-		sidecar.DaemonMethodProgramFavorite, sidecar.DaemonMethodProgramStop, sidecar.DaemonMethodProgramRun,
+		sidecar.DaemonMethodProgramFavorite, sidecar.DaemonMethodProgramStop, sidecar.DaemonMethodProgramKeep, sidecar.DaemonMethodProgramRun,
 		sidecar.DaemonMethodProgramNotify, sidecar.DaemonMethodProgramFinishes,
 		sidecar.DaemonMethodProgramTemplatePreview, sidecar.DaemonMethodProgramTemplateInstall,
 		sidecar.DaemonMethodProgramScheduleReview, sidecar.DaemonMethodProgramSchedule, sidecar.DaemonMethodProgramUnschedule} {

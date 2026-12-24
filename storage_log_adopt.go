@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
@@ -33,11 +34,15 @@ type ConfigSequencerControl interface {
 
 // A holder's durable recovery record for one network's log (D-TEAM-39): the
 // tip the last adoption committed, the floor a restored log must hold on its
-// chain, and the tip of an adoption whose objects are being written.
+// chain, and the tip of an adoption whose objects are being written. And a
+// handover's two ends (storage_log_handoff.go): the tip of a log written here
+// whose former holder has not stopped, and where this holder's log went.
 type ConfigSequencerCheckpoint struct {
-	Committed *bridge.AuthPin `json:"committed,omitempty"`
-	Floor     *bridge.AuthPin `json:"floor,omitempty"`
-	Writing   *bridge.AuthPin `json:"writing,omitempty"`
+	Committed *bridge.AuthPin         `json:"committed,omitempty"`
+	Floor     *bridge.AuthPin         `json:"floor,omitempty"`
+	Writing   *bridge.AuthPin         `json:"writing,omitempty"`
+	Arriving  *bridge.AuthPin         `json:"arriving,omitempty"`
+	Moved     *ConfigSequencerHandoff `json:"moved,omitempty"`
 }
 
 // Whether a restore is due or an adoption is half written. Appends answer
@@ -77,7 +82,9 @@ func (self *ConfigSequencer) checkpointRead(ctx context.Context, network *config
 	}
 	if (checkpoint.Committed != nil && !validConfigAdoptionPin(checkpoint.Committed)) ||
 		(checkpoint.Floor != nil && !validConfigAdoptionPin(checkpoint.Floor)) ||
-		(checkpoint.Writing != nil && !validConfigAdoptionPin(checkpoint.Writing)) {
+		(checkpoint.Writing != nil && !validConfigAdoptionPin(checkpoint.Writing)) ||
+		(checkpoint.Arriving != nil && !validConfigAdoptionPin(checkpoint.Arriving)) ||
+		(checkpoint.Moved != nil && !validConfigAdoptionPin(checkpoint.Moved.Tip)) {
 		return errors.New("malformed config recovery checkpoint")
 	}
 	network.checkpoint = checkpoint
@@ -90,7 +97,7 @@ func (self *ConfigSequencer) checkpointRead(ctx context.Context, network *config
 func (self *ConfigSequencer) checkpointWrite(ctx context.Context, network *configSequencerNetwork, checkpoint ConfigSequencerCheckpoint) error {
 	if control := self.settings.Control; control != nil {
 		name := configSequencerControlName(network.id)
-		if checkpoint.restoring() || checkpoint.Committed != nil {
+		if checkpoint != (ConfigSequencerCheckpoint{}) {
 			body, err := json.Marshal(checkpoint)
 			if err != nil {
 				return err
@@ -242,14 +249,32 @@ type ConfigAdoptedRun struct {
 	policy     configAdoptPolicy
 }
 
-// The rules that can change a verdict. A spend check is an opaque callback,
-// so its evidence belongs to the verifier that ran it.
+// The rules that can change a verdict. The verifier that judged a run holds a
+// copy of the settings of the one that writes it (ConfigSequencer's
+// verifierSettings), so the rules compare by value and never by where they are.
 type configAdoptPolicy struct {
 	pinRetentionMs int64
 	recovery       ConfigRecoverySettings
 	prefix         AclPrefixSettings
-	spend          *ConfigLogSettings
+	spend          any
 	keyed          bool
+}
+
+// A spend check as its rules compare: ours by its settings, nil for none, and
+// any other by itself. One that does not compare is the same only within the
+// settings that hold it.
+func configAdoptSpendRules(settings *ConfigLogSettings) any {
+	switch check := settings.AclSpendCheck.(type) {
+	case nil:
+		return nil
+	case *SpendCheck:
+		return *check.settings
+	default:
+		if reflect.ValueOf(check).Comparable() {
+			return check
+		}
+		return settings
+	}
 }
 
 // The policy a verifier's settings give, by which WriteRun refuses a run
@@ -259,16 +284,13 @@ func configAdoptPolicyOf(settings *ConfigLogSettings) configAdoptPolicy {
 	if prefix == nil {
 		prefix = DefaultAclPrefixSettings()
 	}
-	policy := configAdoptPolicy{
+	return configAdoptPolicy{
 		pinRetentionMs: settings.BasePinRetention.Milliseconds(),
 		recovery:       *settings.recovery(),
 		prefix:         *prefix,
+		spend:          configAdoptSpendRules(settings),
 		keyed:          settings.BridgeBodyJudge != nil,
 	}
-	if settings.AclSpendCheck != nil {
-		policy.spend = settings
-	}
-	return policy
 }
 
 // The run's newest verified pin, nil for no run.
@@ -818,15 +840,25 @@ func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin,
 // counting as done, so a retry after a lost answer is safe. Refused while a
 // restore is due.
 func (self *ConfigSequencer) WriteRun(ctx context.Context, id Id, run *ConfigAdoptedRun) error {
-	return self.writeRun(ctx, id, run, false)
+	return self.writeRun(ctx, id, run, configAdoptWrite)
 }
 
 // Writes a witnessed run to end a restore (D-TEAM-39). A holder's alone,
 // since it needs the control files, and the run must hold the checkpoint's
 // floor.
 func (self *ConfigSequencer) Restore(ctx context.Context, id Id, run *ConfigAdoptedRun) error {
-	return self.writeRun(ctx, id, run, true)
+	return self.writeRun(ctx, id, run, configAdoptRestore)
 }
+
+// What writeRun writes: a log delivered whole or a continuation, a restore's
+// witnessed run, or a log whose former holder has not stopped yet.
+type configAdoptMode int
+
+const (
+	configAdoptWrite configAdoptMode = iota + 1
+	configAdoptRestore
+	configAdoptArriving
+)
 
 // The adoption write. It refuses a run of another network, of other rules or
 // of changed bytes, and one that the store's own entries, floor or
@@ -835,8 +867,11 @@ func (self *ConfigSequencer) Restore(ctx context.Context, id Id, run *ConfigAdop
 // rows, the entries and last the Genesis, reloads the verifier, which must
 // reach the run's tip, and commits the checkpoint. A restore with no descent
 // proof must keep the store's config head. A retry of the same run after a
-// kill at any step finishes it.
-func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, restore bool) error {
+// kill at any step finishes it. An arriving log goes into a store with no log
+// or the same one arriving, whose tip may have moved on since a kill, and
+// leaves the arriving mark standing, as any write to an arriving log does.
+func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, mode configAdoptMode) error {
+	restore := mode == configAdoptRestore
 	if run == nil || run.state == nil || run.state.NetworkId() != id || sha256.Sum256(run.genesis) != run.genesisSum {
 		return ErrConfigAdoptNoRun
 	}
@@ -861,11 +896,15 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 		return err
 	}
 	checkpoint := network.checkpoint
+	if checkpoint.Moved != nil {
+		return checkpoint.refusal()
+	}
 	if checkpoint.Floor != nil && !restore {
 		return configSequencerRestoreRequired()
 	}
 	tip := run.Tip()
-	if checkpoint.Writing != nil && !equalConfigAdoptionPin(checkpoint.Writing, tip) {
+	if checkpoint.Writing != nil && !equalConfigAdoptionPin(checkpoint.Writing, tip) &&
+		(mode != configAdoptArriving || checkpoint.Arriving == nil || !run.onChain(checkpoint.Writing)) {
 		return ErrConfigAdoptDisagrees
 	}
 	if !run.onChain(checkpoint.Floor) {
@@ -880,7 +919,7 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 	if !fresh && err != nil {
 		return err
 	}
-	if fresh && run.from != nil {
+	if (fresh && run.from != nil) || (!fresh && mode == configAdoptArriving && checkpoint.Arriving == nil) {
 		return ErrConfigAdoptDisagrees
 	}
 	var have *bridge.AuthPin
@@ -961,6 +1000,9 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 		return err
 	}
 	checkpoint.Writing = tip
+	if mode == configAdoptArriving || checkpoint.Arriving != nil {
+		checkpoint.Arriving = tip
+	}
 	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
 		return err
 	}
@@ -989,7 +1031,7 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 			return err
 		}
 	}
-	return self.checkpointWrite(ctx, network, ConfigSequencerCheckpoint{Committed: tip})
+	return self.checkpointWrite(ctx, network, ConfigSequencerCheckpoint{Committed: tip, Arriving: checkpoint.Arriving})
 }
 
 // Creates the run's objects past what the store holds: each base's rows

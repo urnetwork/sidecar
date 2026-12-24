@@ -115,6 +115,8 @@ type ApproverLog interface {
 	FileDecision(ctx context.Context, logId Id, storedSigned []byte, runId *Id) (*RecordEntryRef, error)
 	// Files a cancel, its Signed as stored, beside its request in logId.
 	FileCancel(ctx context.Context, logId Id, storedSigned []byte) (*RecordEntryRef, error)
+	// The request of approvalId in this member's own vault, answered or not, and that log.
+	VaultRequest(ctx context.Context, approvalId Id) (Id, *StoredApprovalRequest, error)
 	// The logs this device reads approvals in.
 	approvalLogs() ([]Id, error)
 }

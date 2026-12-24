@@ -14,6 +14,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +59,8 @@ type devicesTestWorld struct {
 
 func newDevicesTestWorld(t *testing.T) *devicesTestWorld {
 	t.Helper()
+	// the calls are a person's, whoever runs this test: a shell below an agent's program counts as that agent's
+	withoutTestDaemonRules(t)
 	world := newRevokeTestWorld(t)
 	proposals := &devicesTestAuthority{revokeTestAuthority: world.authority, proposals: map[[sha256.Size]byte]*bridge.ProposalRow{}}
 	t.Cleanup(world.sidecar.InstallAuthority(proposals))
@@ -142,6 +146,39 @@ func (self *devicesTestWorld) propose(targetId Id, proposerId Id, reason bridge.
 		}
 	})
 	return proposalId[:]
+}
+
+// devices.waiting answers what api lists, less this device and each the log names by now, and asks api nothing on a
+// device that is not in itself.
+func TestDevicesWaitingThroughTheDaemon(t *testing.T) {
+	world := newDevicesTestWorld(t)
+	phoneId := NewId()
+	revokedId := NewId()
+	world.admit(revokedId, world.memberId, 9)
+	world.editRow(revokedId, func(row *bridge.SidecarRow) { row.RevokedAt = 31 })
+	listed := []string{}
+	for _, sidecarId := range []Id{phoneId, world.selfId, world.otherId, revokedId} {
+		listed = append(listed, `{"sidecar_id":"`+sidecarId.String()+`","device_name":"Pocket phone","create_time":"2026-03-04T05:06:07Z"}`)
+	}
+	transport := answerWith(http.StatusOK, `{"devices":[`+strings.Join(listed, ",")+`]}`)
+	world.sidecar.sidecarApi = newTestSidecarApi(t, transport)
+	waiting := &DaemonDevicesWaitingReply{}
+	if rpcErr := world.call(t, DaemonModeControl, DaemonMethodDevicesWaiting, &DaemonDevicesListParams{}, false, waiting); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	if len(waiting.Devices) != 1 || waiting.Devices[0].SidecarId != phoneId || waiting.Devices[0].DeviceName != "Pocket phone" ||
+		!waiting.Devices[0].CreateTime.Equal(time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)) {
+		t.Errorf("the devices that wait: %+v", waiting.Devices)
+	}
+	transport.onlyRequest(t)
+
+	// a device that waits itself lets nobody in
+	world.authority.edit(func() { delete(world.authority.sidecars, world.selfId) })
+	waiting = &DaemonDevicesWaitingReply{}
+	if rpcErr := world.call(t, DaemonModeControl, DaemonMethodDevicesWaiting, &DaemonDevicesListParams{}, false, waiting); rpcErr != nil || len(waiting.Devices) != 0 {
+		t.Errorf("a device that waits itself: %+v %v", waiting.Devices, rpcErr)
+	}
+	transport.onlyRequest(t)
 }
 
 // ur devices and ur devices revoke through the daemon: the list, this device first; the plan of a device named by its

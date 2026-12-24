@@ -30,7 +30,6 @@ package sidecar
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -123,6 +122,8 @@ type AgentsGraph struct {
 	// Edges past the cap, and messages whose sender did not hold, counted and not drawn.
 	MoreEdges  int `json:"more_edges,omitempty"`
 	Unverified int `json:"unverified,omitempty"`
+	// Agents not drawn yet, as AgentList.NotRead.
+	NotRead int `json:"not_read,omitempty"`
 	// The member's enclaves whose agents the graph holds, by key.
 	Enclaves []*AgentsGraphEnclave `json:"enclaves,omitempty"`
 	// The chosen agent's view, nil where none was asked.
@@ -152,7 +153,7 @@ func (self *AgentsClient) Graph(ctx context.Context, args *AgentsGraphArgs) (*Ag
 	if err != nil {
 		return nil, err
 	}
-	graph := &AgentsGraph{Nodes: []*AgentsGraphNode{}, Edges: []*AgentsGraphEdge{}, Untrusted: list.Untrusted}
+	graph := &AgentsGraph{Nodes: []*AgentsGraphNode{}, Edges: []*AgentsGraphEdge{}, NotRead: list.NotRead, Untrusted: list.Untrusted}
 	drawn := map[string]bool{}
 	person := AgentName("")
 	for _, entry := range list.Agents {
@@ -374,43 +375,14 @@ func (self *AgentsClient) Summaries(ctx context.Context, name AgentName) ([]*Age
 	if card.Card == nil || card.Card.Person() {
 		return summaries, nil
 	}
-	path := AgentSummaryPath(name)
-	history, err := place.agentsRepo.History(ctx, &EvsReadArgs{Path: path})
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return summaries, nil
-	}
+	_, _, err = self.walks.eachSummary(ctx, place.agentsRepo, place.agentsRepoId, self.cardJudge(place), card.Card, func(read *AgentSummaryRead) bool {
+		summaries = append(summaries, &AgentsGraphSummary{
+			Version: read.Version, Time: agentCardTimeText(read.Time), Source: string(read.Summary.Source), Text: read.Summary.Text, Trusted: read.Trusted,
+		})
+		return len(summaries) < self.settings.SummaryVersionListCount
+	})
 	if err != nil {
 		return nil, err
-	}
-	for i, version := range history.Versions {
-		if self.settings.SummaryHistoryMaxCount <= i || self.settings.SummaryVersionListCount <= len(summaries) {
-			break
-		}
-		if version.Removed || version.Ignored || !agentCardWriter(place.authority, place.memberId, card.Card, version.SignerSidecarId) {
-			self.alarm(place.agentsRepoId, version)
-			continue
-		}
-		buffer := &agentCardBuffer{maxByteCount: self.settings.SummaryByteCount}
-		info, err := place.agentsRepo.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version, Provenance: true}, buffer)
-		if errors.Is(err, errAgentCardOversize) || errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsCollected) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		summary, err := ParseAgentSummary(buffer.data, self.settings)
-		if err != nil {
-			self.alarm(place.agentsRepoId, version)
-			continue
-		}
-		var provenance *EvsPushProvenance
-		if info != nil {
-			provenance = info.Provenance
-		}
-		summaries = append(summaries, &AgentsGraphSummary{
-			Version: version.Version, Time: agentCardTimeText(version.Time), Source: string(summary.Source), Text: summary.Text,
-			Trusted: agentsTextTrusted(place.authority, place.memberId, version.SignerSidecarId, provenance),
-		})
 	}
 	return summaries, nil
 }

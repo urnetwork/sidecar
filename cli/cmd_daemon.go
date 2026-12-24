@@ -27,12 +27,13 @@
 // console before it serves, and once enrolled never reads the metadata again (cloud_boot.go). It needs --listen naming
 // loopback alone, state on disk and an unprivileged user, and refuses a host with no serial console.
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,6 +119,9 @@ type urStatusReply struct {
 	// The sockets and live shares the daemon holds, each keeping it up (§5.8, §9.9).
 	Sockets    int `json:"sockets,omitempty"`
 	LiveShares int `json:"live_shares,omitempty"`
+	// Ending this daemon now loses an enclave that was made in the person's own cloud and waits for their yes
+	// (sidecar's Daemon.EndingLosesEnclave).
+	EndingLosesEnclave bool `json:"ending_loses_enclave,omitempty"`
 }
 
 // The networks that wait for the pass set before their keys were lost.
@@ -158,6 +162,10 @@ type urNetworkStatus struct {
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
 	// How far a new device's check of the network's log is, nil outside one.
 	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
+	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
+	Standing *urNetworkStanding `json:"standing,omitempty"`
+	// The folders of sessions kept here, which ur status asks for itself (kept.count). Nil where it didn't.
+	kept *urKeptCount
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -191,6 +199,17 @@ type urEnrollParams struct {
 	Replace        bool   `json:"replace,omitempty"`
 	DeclaresEgress bool   `json:"declares_egress,omitempty"`
 	Network        string `json:"network,omitempty"`
+	// What an invite's link vouches for, which the network's log has to chain to.
+	Anchor *urEnrollAnchor `json:"anchor,omitempty"`
+	// The person has an export to restore here, so nothing starts new storage (SidecarEnrollCredential.HoldsStart).
+	HoldsStart bool `json:"holds_start,omitempty"`
+}
+
+// sidecar.SidecarEnrollAnchor over the control socket.
+type urEnrollAnchor struct {
+	GenesisSha256 []byte `json:"genesis_sha256"`
+	HeadVersion   uint64 `json:"head_version"`
+	HeadChain     []byte `json:"head_chain"`
 }
 
 // A network-scoped call's params: the network argument, empty for .ur's or the only one (§5.8).
@@ -394,6 +413,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 				networkStatus.ConfigChecking = &urConfigChecking{Done: checking.Done, Total: checking.Total}
 			}
 		}
+		networkStatus.Standing = newUrNetworkStanding(network.Sidecar)
 		if policies, err := network.Sidecar.ComputePolicyStore(); err == nil {
 			networkStatus.PolicyIgnored = policies.IgnoredOptionalLines()
 		}
@@ -760,6 +780,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				if sockets, ok := target.(urSocketsTarget); ok {
 					reply.Sockets, reply.LiveShares = sockets.socketCounts()
 				}
+				if host, ok := target.(urEnclaveTarget); ok {
+					reply.EndingLosesEnclave = host.endingLosesEnclave()
+				}
 				if params.Stats {
 					stats := target.stats()
 					reply.Stats = &stats
@@ -829,6 +852,10 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					Replace:        params.Replace,
 					DeclaresEgress: params.DeclaresEgress,
 					FirstEphemeral: call.UnderHarness(ctx),
+					HoldsStart:     params.HoldsStart,
+				}
+				if anchor := params.Anchor; anchor != nil {
+					credential.Anchor = &sidecar.SidecarEnrollAnchor{GenesisSha256: anchor.GenesisSha256, HeadVersion: anchor.HeadVersion, HeadChain: anchor.HeadChain}
 				}
 				params.AuthKey = ""
 				reply, err := target.enroll(ctx, credential, params.Network)
@@ -949,18 +976,27 @@ func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.Mc
 
 // Takes the instance's lock and its socket. One that a daemon still has is waited for where that daemon ends; where it
 // answers, it stays and this one ends.
-func newUrDaemon(ctx context.Context, cli *urCli, settings *sidecar.DaemonSettings) (*sidecar.Daemon, error) {
+//
+// One that its unit runs waits for whichever daemon answers now, the URnetwork app's among them, and serves once that has
+// ended: at an error its service manager would try again at once, a few times, and then never.
+func newUrDaemon(ctx context.Context, cli *urCli, unit bool, settings *sidecar.DaemonSettings) (*sidecar.Daemon, error) {
 	for {
 		daemon, err := sidecar.NewDaemon(ctx, settings)
-		if !errors.Is(err, sidecar.ErrDaemonRunning) {
+		// an app attaches to the one that runs, and looks again by itself
+		if !errors.Is(err, sidecar.ErrDaemonRunning) || cli.inApp != nil {
 			return daemon, err
 		}
 		answers, err := cli.awaitDaemonLock(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if answers {
+		if answers && !unit {
 			return nil, fmt.Errorf("a daemon already runs for instance %s", cli.instance)
+		}
+		if answers {
+			if err := cli.awaitOtherDaemon(ctx, settings.StateDirectory, settings.Log); err != nil {
+				return nil, err
+			}
 		}
 	}
 }
@@ -988,6 +1024,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		if daemon == nil {
 			return
 		}
+		cli.inApp.waitForLate()
 		if cli.beforeDaemonUnlock != nil {
 			cli.beforeDaemonUnlock(stateDirectory)
 		}
@@ -1004,6 +1041,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	ephemeral, _ := options.Bool("--ephemeral")
 	log := newUrStderrLogger(cli.stderr)
+	if cli.inApp != nil {
+		log = cli.inApp.args.Log
+	}
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
 	cloudBoot, err := urCloudBootProvider(options, os.Geteuid(), cloudBootSerialWrite)
 	if err != nil {
@@ -1034,7 +1074,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// daemon holds the instance's lock (cmd_gateway_daemon.go). An ephemeral daemon runs none.
 	var gateway *sidecar.GatewayServer
 	if !ephemeral {
-		gateway = newUrDaemonGateway(stateDirectory, settings, log)
+		var inherited []net.Listener
+		if cli.inApp == nil {
+			inherited = urGatewayInheritedListeners(log)
+		}
+		gateway = newUrDaemonGateway(stateDirectory, settings, inherited, log)
 		defer gateway.Close()
 	}
 
@@ -1077,7 +1121,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	tunes := newUrTuning(stateDirectory)
 	// the networks' cores end with ctx too, and a tuning that stops first can say that ur ended it
 	defer context.AfterFunc(ctx, tunes.Cancel)()
-	daemon, err = newUrDaemon(ctx, cli, &sidecar.DaemonSettings{
+	daemon, err = newUrDaemon(ctx, cli, unit, &sidecar.DaemonSettings{
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
 		Local:          settings.LocalSettings,
@@ -1093,15 +1137,20 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		},
 		BeforeUnlock: func() { localInference.closePulls() },
 		HoldLock:     true,
+		InApp:        cli.inApp != nil,
 		Log:          log,
 	})
+	if err != nil && unit && ctx.Err() != nil {
+		// ended while it waited, as its service manager asked
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	if !ephemeral {
 		// under the instance's lock, and before its networks are opened (daemon_release.go)
 		allowOlder, _ := options.Bool("--allow-older")
-		if err := takeUrDaemonRelease(stateDirectory, cli.instance, sidecar.Version, unit, autoSpawned, allowOlder); err != nil {
+		if err := takeUrDaemonRelease(stateDirectory, cli.instance, sidecar.Version, cli.inApp != nil, unit, autoSpawned, allowOlder); err != nil {
 			daemon.Close()
 			return err
 		}
@@ -1144,9 +1193,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		delete(runningSidecars, running)
 		runningLock.Unlock()
 		tunes.Release(running)
-		closeCtx, cancel := context.WithTimeout(context.Background(), cli.settings.CloseTimeout)
+		closeCtx, cancel := cli.closeContext()
 		defer cancel()
-		running.CloseAndWait(closeCtx)
+		if err := running.CloseAndWait(closeCtx); err != nil {
+			cli.inApp.closedLate(running.CloseAndWait)
+		}
 	}
 	defer func() {
 		runningLock.Lock()
@@ -1237,6 +1288,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		log.Warningf("[ur]%s", urlsErr)
 	} else {
 		network.start = func(networkId *sidecar.Id) (*sidecar.Sidecar, error) {
+			if cli.inApp.refusesSidecars() {
+				return nil, errUrInAppEnding
+			}
 			running, err := sidecar.NewSidecar(ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
 			if err != nil {
 				return nil, err
@@ -1266,6 +1320,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// its label from api's GET /sidecar/label into the same table at each generation, under the user root, so
 			// `.ur` and git remotes name it from M2 (daemon_labels.go)
 			startUrNetworkLabels(running, nil, log)
+			// the person's Go apps, which run here from now on (daemon_go_apps.go)
+			startUrGoApps(running, stateDirectory, log)
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {
@@ -1366,7 +1422,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		}),
 	})
 	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), cli.settings.CloseTimeout)
+		closeCtx, cancel := cli.closeContext()
 		defer cancel()
 		ingest.Close(closeCtx)
 	}()
@@ -1428,8 +1484,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		daemon.Close()
 		return err
 	}
-	// the app's "Keep running in the background" (app_daemon_sign_in.go)
-	if !ephemeral {
+	// the app's "Keep running in the background" (app_daemon_sign_in.go), which is the app's own where it runs this daemon
+	if !ephemeral && cli.inApp == nil {
 		signIn = newUrDaemonSignIn(cli, daemon.SetIdleExit, network, unit, autoSpawned, log)
 		for _, method := range signIn.methods() {
 			if err := daemon.RegisterMethod(method); err != nil {
@@ -1458,12 +1514,18 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// DESIGN-COMPUTE §45.10's daily check, and §45.8's restart at the idle minute once ur update put another release at
 	// ur's stable path, which ends the daemon for its unit or the next ur to start again (daemon_update.go)
-	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, tunes, signIn, unit, autoSpawned, ephemeral, appUr, log)
+	update := &urDaemonUpdateRun{}
+	if cli.inApp == nil {
+		update = startUrDaemonUpdate(ctx, cli, daemon, localInference, tunes, signIn, unit, autoSpawned, ephemeral, appUr, log)
+	}
 	defer update.stop()
 	// an interrupt or a terminate ends the run, which Accept alone would not see
 	stopOnSignal := context.AfterFunc(ctx, daemon.Close)
 	defer stopOnSignal()
 	log.Infof("[ur]daemon of instance %s serving", cli.instance)
+	if cli.inApp != nil {
+		cli.inApp.started(&urInAppParts{daemon: daemon, localInference: localInference, tunes: tunes})
+	}
 	err = daemon.Run()
 	if err != nil && !errors.Is(err, os.ErrClosed) {
 		return err
