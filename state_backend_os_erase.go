@@ -10,8 +10,9 @@ import "strings"
 // <state>/store/ holds the store this device keeps, at <network_id>/, and a second one while a migration runs, at
 // <network_id>-<g8>/ (StorageStoreDirectoryName). ur daemon keeps a network's client certificates at
 // <state>/tls/<network_id>/ and its bridge's posture at <state>/bridge/<network_id>/ (cli's daemon_desktop_tls.go and
-// bridge_wire.go).
-var networkEraseTreeNames = []string{storeTreeName, "tls", "bridge"}
+// bridge_wire.go), and what its Go apps' builds keep, their compiled packages, at <state>/goapps/<network_id>/ (cli's
+// daemon_go_build.go).
+var networkEraseTreeNames = []string{storeTreeName, "tls", "bridge", "goapps"}
 
 // Removes every directory of networkId under those trees, and nothing of another network's. A tree that is not there
 // holds nothing.
