@@ -622,6 +622,7 @@ func TestDevicesSigningMethodsAreConfirmOnly(t *testing.T) {
 	}
 	readers := []string{
 		sidecar.DaemonMethodDevicesList, sidecar.DaemonMethodDevicesPreview, sidecar.DaemonMethodDevicesKeep, sidecar.DaemonMethodDevicesProposal,
+		sidecar.DaemonMethodDevicesWaiting,
 	}
 	signers := []string{
 		sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign,

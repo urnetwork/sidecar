@@ -55,6 +55,9 @@ type InAppDaemonArgs struct {
 type InAppDaemon interface {
 	// Whether it has work that ending it would cut: an agent's turn, a model's download, a storage move or export.
 	Busy() bool
+	// Whether ending it now loses an enclave that is being made in the person's own cloud (Daemon.EndingLosesEnclave):
+	// the one thing an app asks about before it quits (owner decision 1260).
+	LosesEnclave() bool
 	// Takes on no new work from now on and brings what runs to a point it can go on from, within the bound that ctx
 	// has. Close is still to come.
 	Drain(ctx context.Context)

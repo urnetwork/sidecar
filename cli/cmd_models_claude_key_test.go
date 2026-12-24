@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
@@ -26,17 +25,7 @@ func TestUrModelsSettingsReadsClaudeKeyThroughDaemon(t *testing.T) {
 	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := urDaemonGkmClient(running)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member := network.Owner().MemberId
-	vault, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-		Sidecar: running, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	vault := world.awaitVault(engines, running)
 	evs, err := urDaemonEvsClient(running)
 	if err != nil {
 		t.Fatal(err)

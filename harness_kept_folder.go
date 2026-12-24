@@ -28,10 +28,14 @@ type harnessKeptAct struct {
 
 // The Harness's own part: which folders it is at now, and what its saves came to.
 type harnessKept struct {
+	// Read-held by the sweeps, which must find no lock taken by a mere look, and which don't wait for each other.
+	sweepLock sync.RWMutex
+
 	stateLock sync.Mutex
 	acts      map[string]*harnessKeptAct
-	// The folders whose save was refused for good, by name: another try would end the same.
-	stuck map[string]bool
+	// The folders whose last save was refused, by name: whether for good, so that another try would end the same. One that
+	// the network's rules refused is tried again, since rights come back.
+	refused map[string]bool
 	// Ends the saves with the Harness; nil while none waits, and closed once they ended.
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -94,24 +98,36 @@ func (self *harnessKept) marks() map[string]*harnessFolderMark {
 	return marks
 }
 
-// Whether a folder is in an act now, and whether its save was refused for good.
+// Whether a folder is in an act now, and whether its last save was refused.
 func (self *harnessKept) state(name string) (bool, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.acts[name] != nil, self.stuck[name]
+	_, refused := self.refused[name]
+	return self.acts[name] != nil, refused
 }
 
-func (self *harnessKept) setStuck(name string, stuck bool) {
+// Whether no other try is made for a folder.
+func (self *harnessKept) stuck(name string) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if !stuck {
-		delete(self.stuck, name)
-		return
+	return self.refused[name]
+}
+
+// Says what a save came to that ended with left: whether a later one may do better.
+func (self *harnessKept) ended(name string, left []error) bool {
+	again := slices.ContainsFunc(left, func(err error) bool { return !harnessKeptStuck(err) })
+	saves := slices.ContainsFunc(left, func(err error) bool { return !harnessKeptStuck(err) && !harnessKeptUnallowed(err) })
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if saves {
+		delete(self.refused, name)
+		return true
 	}
-	if self.stuck == nil {
-		self.stuck = map[string]bool{}
+	if self.refused == nil {
+		self.refused = map[string]bool{}
 	}
-	self.stuck[name] = true
+	self.refused[name] = !again
+	return again
 }
 
 // Has the device save what it can, now and until nothing waits for it. A save that waits for its next try begins it.
@@ -204,19 +220,23 @@ func (self *Harness) saveKeptFolders(ctx context.Context, done chan struct{}, ag
 	}
 }
 
-// Tries each kept folder of this network once: whether one is left that a later try may save.
+// Tries each kept folder of this network once: whether one is left that a later try may save. First it marks what a
+// session left whose mark couldn't be written, as on a full disk, or that nobody looked after.
 func (self *Harness) saveKeptOnce(ctx context.Context) bool {
 	sweep := self.folderSweep(false)
 	if sweep == nil || self.threads == nil {
 		return false
 	}
-	waits, removed := false, false
-	for _, name := range sweep.names(ctx) {
+	count, err := self.kept.sweep(ctx, sweep)
+	waits, removed := err != nil, 0 < count
+	names, err := sweep.names(ctx)
+	waits = waits || err != nil
+	for _, name := range names {
 		mark, err := sweep.mark(name)
 		if err != nil || !sweep.keeps(name, mark) || sweep.fate(mark) != harnessFolderMayBeOpen {
 			continue
 		}
-		if _, stuck := self.kept.state(name); stuck {
+		if self.kept.stuck(name) {
 			continue
 		}
 		gone, left := self.saveKept(ctx, sweep, name)
@@ -224,9 +244,7 @@ func (self *Harness) saveKeptOnce(ctx context.Context) bool {
 		if gone || ctx.Err() != nil {
 			continue
 		}
-		again := slices.ContainsFunc(left, func(err error) bool { return !harnessKeptStuck(err) })
-		self.kept.setStuck(name, !again)
-		waits = waits || again
+		waits = self.kept.ended(name, left) || waits
 	}
 	if removed {
 		self.foldersRemoved(ctx)
@@ -234,11 +252,24 @@ func (self *Harness) saveKeptOnce(ctx context.Context) bool {
 	return waits && ctx.Err() == nil
 }
 
-// Whether no later try would save what this error kept: the work itself, or the network's own rules, are in the way.
+// One round of sweep. No count tries a folder's lock meanwhile.
+func (self *harnessKept) sweep(ctx context.Context, sweep *harnessFolderSweep) (int, error) {
+	self.sweepLock.RLock()
+	defer self.sweepLock.RUnlock()
+	return sweep.run(ctx)
+}
+
+// Whether the network's own rules kept it, which can change.
+func harnessKeptUnallowed(err error) bool {
+	return errors.Is(err, errHarnessDesignNotAllowed) || errors.Is(err, errGitToolRepoUnlisted)
+}
+
+// Whether no later try would save what this error kept: the work itself is in the way, or its branch on the server, which
+// another clone of the session has filled or nobody can write any more.
 func harnessKeptStuck(err error) bool {
 	for _, stuck := range []error{
 		errThreadWorkAlone, ErrThreadInvalid, ErrGitHostUnpushed, ErrGitBranchExists, ErrGitSwitchMerging, ErrGitNoRepository,
-		ErrGitRemoteInvalid, errHarnessDesignNotAllowed, errGitToolRepoUnlisted, fs.ErrNotExist,
+		ErrGitRemoteInvalid, ErrGitPushRejected, ErrGitPushRefStopped, fs.ErrNotExist,
 	} {
 		if errors.Is(err, stuck) {
 			return true
@@ -279,7 +310,8 @@ func (self *Harness) saveKept(ctx context.Context, sweep *harnessFolderSweep, na
 	}
 	for _, directory := range found.gitDirectories {
 		if count, err := threadGitDirectoryAlone(ctx, directory, workspace.lock.madeSeconds(), settings); err != nil || 0 < count {
-			errs = append(errs, errThreadWorkAlone)
+			// a look that ran out of time says nothing of the work
+			errs = append(errs, cmp.Or(ctx.Err(), errThreadWorkAlone))
 		}
 	}
 	if slices.ContainsFunc(errs, func(err error) bool { return !harnessKeptStuck(err) }) {
@@ -287,6 +319,9 @@ func (self *Harness) saveKept(ctx context.Context, sweep *harnessFolderSweep, na
 		return false, errs
 	}
 	removed, err := self.removeSaved(ctx, workspace)
+	if err == nil && !removed {
+		err = ctx.Err()
+	}
 	if err != nil {
 		errs = append(errs, err)
 	}
@@ -317,7 +352,7 @@ func (self *Harness) openKept(ctx context.Context, sweep *harnessFolderSweep, na
 		if err := lock.read(); err != nil {
 			return err
 		}
-		if !sweep.keeps(name, &lock.mark) {
+		if !sweep.shows(name, &lock.mark) {
 			return ErrHarnessKeptNotFound
 		}
 		return nil
@@ -341,20 +376,23 @@ func (self *Harness) openKept(ctx context.Context, sweep *harnessFolderSweep, na
 	}, nil
 }
 
-// The names of the folders that have a lock file, none where they can't be listed.
-func (self *harnessFolderSweep) names(ctx context.Context) []string {
+// The names of the folders that have a lock file.
+func (self *harnessFolderSweep) names(ctx context.Context) ([]string, error) {
 	entries, err := os.ReadDir(self.parent)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	names := []string{}
 	for _, entry := range entries {
 		name, isLock := strings.CutSuffix(entry.Name(), harnessWorkspaceLockSuffix)
-		if isLock && harnessWorkspaceFolderName(name) && ctx.Err() == nil {
+		if isLock && harnessWorkspaceFolderName(name) {
 			names = append(names, name)
 		}
 	}
-	return names
+	return names, ctx.Err()
 }
 
 // What a folder's lock file says, read without the lock, which whoever works in the folder has.
@@ -364,55 +402,129 @@ func (self *harnessFolderSweep) mark(name string) (*harnessFolderMark, error) {
 		return nil, err
 	}
 	defer parent.Close()
-	info, err := parent.Lstat(name + harnessWorkspaceLockSuffix)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || !harnessFolderOurs(info) {
-		return nil, fs.ErrNotExist
-	}
 	if _, err := statHarnessFolder(parent, name); err != nil {
 		return nil, err
 	}
-	file, err := parent.Open(name + harnessWorkspaceLockSuffix)
+	return readHarnessFolderMark(parent, name)
+}
+
+// Whether nobody works in the folder of that name: its lock is to be had. Never asked of one an open run names, which
+// takes the lock itself, nor beside a sweep.
+func (self *harnessFolderSweep) idle(name string) bool {
+	parent, err := os.OpenRoot(self.parent)
 	if err != nil {
-		return nil, err
+		return true
 	}
-	defer file.Close()
-	lock := &harnessFolderLock{file: file}
-	if err := lock.read(); err != nil {
-		return nil, err
+	defer parent.Close()
+	lock, err := lockHarnessFolder(parent, name)
+	if err != nil {
+		return !errors.Is(err, errHarnessFolderHeld) && !errors.Is(err, fs.ErrNotExist)
 	}
-	return &lock.mark, nil
+	lock.release()
+	return true
+}
+
+// One kept folder by its lock file.
+type harnessKeptFolderMark struct {
+	name string
+	mark *harnessFolderMark
+}
+
+// The kept folders by their lock files alone, nil and no sweep where this Harness keeps none. ErrHarnessKeptUnread where
+// none was found and one may be there: the installation, the place or a lock file doesn't read, or a session left a folder
+// that no sweep has looked into yet, or an open run may work in it while the registry doesn't read.
+func (self *Harness) keptMarks(ctx context.Context) (*harnessFolderSweep, []harnessKeptFolderMark, error) {
+	sweep := self.folderSweep(false)
+	if sweep == nil {
+		if self.owners != nil && self.profile() == HarnessProfileLocal {
+			return nil, nil, ErrHarnessKeptUnread
+		}
+		return nil, nil, nil
+	}
+	names, err := sweep.names(ctx)
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	unread := err != nil
+	open, openErr := map[string]bool{}, error(nil)
+	if !sweep.left {
+		open, openErr = sweep.named()
+	}
+	atWork := self.heldFolders()
+	alone := self.kept.sweepLock.TryLock()
+	if alone {
+		defer self.kept.sweepLock.Unlock()
+	}
+	// whether nobody has said yet what is in a folder that no session works in. Where the runs don't read, its lock is
+	// left alone too: a run that takes its folder back tries it once
+	untold := func(name string) bool {
+		return atWork[name] == nil && (openErr != nil || !alone || sweep.idle(name))
+	}
+	marks := []harnessKeptFolderMark{}
+	for _, name := range names {
+		if open[name] {
+			continue
+		}
+		mark := self.kept.mark(name)
+		if mark == nil {
+			mark, err = sweep.mark(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				unread = unread || untold(name)
+				continue
+			}
+		}
+		switch fate := sweep.fate(mark); {
+		case fate != harnessFolderOver && fate != harnessFolderMayBeOpen:
+			// somebody else's to look after, or on its way out with nothing in it to lose
+		case mark.Kept:
+			// its session is over, also where the runs don't read
+			marks = append(marks, harnessKeptFolderMark{name: name, mark: mark})
+		default:
+			unread = unread || untold(name)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if unread && len(marks) == 0 {
+		return nil, nil, ErrHarnessKeptUnread
+	}
+	return sweep, marks, nil
+}
+
+// How many folders KeptFolders has, without a look into them. ErrHarnessKeptUnread where that would be none and can't be
+// told.
+func (self *Harness) KeptFolderCount(ctx context.Context) (int, error) {
+	_, marks, err := self.keptMarks(ctx)
+	return len(marks), err
 }
 
 // The kept folders of this device, each with what in it isn't saved, and has the device save what it can. One that can't
-// be read in time says so.
+// be read in time says so. ErrHarnessKeptUnread as KeptFolderCount has it.
 func (self *Harness) KeptFolders(ctx context.Context) (*HarnessKept, error) {
 	kept := &HarnessKept{Folders: []*HarnessKeptFolder{}}
-	sweep := self.folderSweep(false)
-	if sweep == nil {
-		return kept, nil
+	// also where none is listed: one whose mark couldn't be written isn't, until the device marks it
+	defer self.kept.wake(self)
+	sweep, marks, err := self.keptMarks(ctx)
+	if err != nil {
+		return nil, err
 	}
-	for _, name := range sweep.names(ctx) {
-		mark, err := self.kept.mark(name), error(nil)
-		if mark == nil {
-			mark, err = sweep.mark(name)
-		}
-		if err != nil || !sweep.keeps(name, mark) {
-			continue
-		}
+	for _, held := range marks {
+		name, mark := held.name, held.mark
 		folder := &HarnessKeptFolder{Id: name, Path: filepath.Join(sweep.parent, name), KeptMs: mark.KeptMs, Former: sweep.fate(mark) == harnessFolderOver}
 		if mark.Session != nil {
 			folder.RunId, folder.AgentId, folder.Name = mark.Session.RunId, mark.Session.AgentId, mark.Session.Name
 		}
-		stuck := false
-		folder.Busy, stuck = self.kept.state(name)
+		refused := false
+		folder.Busy, refused = self.kept.state(name)
 		folder.Repositories, folder.Unread = self.keptRepositories(ctx, folder.Path, mark.MadeMs/1000)
 		for _, repository := range folder.Repositories {
 			switch {
 			case folder.Former || repository.Remote == "" || mark.Session == nil:
-			case repository.Host == "" && !stuck:
+			case repository.Host == "" && !refused:
 				repository.Way = HarnessKeptSaves
 			case repository.Host != "" && 0 < repository.CommitCount:
 				repository.Way = HarnessKeptPushes
@@ -429,7 +541,6 @@ func (self *Harness) KeptFolders(ctx context.Context) (*HarnessKept, error) {
 	if len(kept.Folders) != 0 {
 		free, known := harnessKeptFreeByteCount(sweep.parent)
 		kept.DiskLow = known && free < harnessKeptSettingsOr(self.settings.Kept).DiskLowByteCount
-		self.kept.wake(self)
 	}
 	return kept, nil
 }

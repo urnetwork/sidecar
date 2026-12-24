@@ -49,6 +49,13 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if reply.Version != "" && reply.Version != sidecar.Version {
 			cli.statusNeedsDoctor = true
 		}
+		networks := []string{}
+		for _, network := range reply.Networks {
+			networks = append(networks, network.NetworkId.String())
+		}
+		for i, kept := range urKeptCounts(ctx, cli, networks) {
+			reply.Networks[i].kept = &kept
+		}
 		printUrStatus(cli, reply)
 		for _, section := range urStatusSections {
 			section(ctx, cli)
@@ -104,6 +111,11 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		}
 		printUrNetworkConfig(cli, &network)
 		printUrNetworkStanding(out, &network)
+		if network.kept != nil {
+			if line := network.kept.line(); line != "" {
+				fmt.Fprintf(out, "  unsaved:  %s\n", line)
+			}
+		}
 		printUrNetworkIndexShare(cli, &network)
 	}
 	for _, listener := range reply.LocalListeners {

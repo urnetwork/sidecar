@@ -366,7 +366,8 @@ func (self *KeySet) verifyingKeys() (map[partShape]*shapeKeys, error) {
 // verifying key and proving key's hash, as VerifySetupTranscript derives them. It writes no proving
 // key, since each prover host derives its own. It returns keyset.json's SHA-256, which a release pins.
 // A shape whose circuit is not the one smtpShapeDigests names is refused: setup -digests writes the
-// table first. A production run takes hours and gigabytes, and belongs on the controlled host.
+// table first. A production run takes hours and gigabytes, and belongs on the controlled host. It writes
+// keyset.json after each shape, so ExtendSetup finishes a run that was ended early.
 func RunSetup(ctx context.Context, directory string, beacon []byte) ([]byte, error) {
 	proof := DefaultProofSettings()
 	return runKeySetSetup(ctx, directory, beacon, uint64(proof.DomainSize), productionKeySetCircuits(proof))
@@ -395,6 +396,7 @@ func runKeySetSetup(ctx context.Context, directory string, beacon []byte, domain
 	if err != nil {
 		return nil, err
 	}
+	var id []byte
 	for _, circuit := range circuits {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -404,8 +406,11 @@ func runKeySetSetup(ctx context.Context, directory string, beacon []byte, domain
 			return nil, err
 		}
 		manifest.Shapes = append(manifest.Shapes, entry)
+		if id, err = writeKeySetManifest(directory, manifest); err != nil {
+			return nil, err
+		}
 	}
-	return writeKeySetManifest(directory, manifest)
+	return id, nil
 }
 
 // Adds to the key set in directory an entry for each catalog shape it lacks, on its phase 1 and beacon

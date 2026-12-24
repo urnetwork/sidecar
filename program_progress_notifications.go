@@ -515,9 +515,9 @@ func (self *ProgramFinishNotice) local() (programFinishNotice, bool) {
 // end), for the two that notify; "" for any other, a run whose work simply ended among them.
 func programFinishOutcome(stopReason string) AgentWorkOutcome {
 	switch stopReason {
-	case HarnessStopAborted:
+	case HarnessStopAborted, HarnessStopLostCall:
 		return AgentWorkOutcomeStopped
-	case HarnessStopError, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed:
+	case HarnessStopError, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed, HarnessStopSessionNotAsked:
 		return AgentWorkOutcomeFailed
 	}
 	return ""
