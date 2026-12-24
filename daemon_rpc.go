@@ -46,7 +46,7 @@ type DaemonCall struct {
 	daemon *Daemon
 	// The session's hello.
 	Hello *DaemonHello
-	// The request's params, as sent.
+	// The request's params, as sent. They are cleared as the handler ends, so what keeps them takes a copy.
 	Params json.RawMessage
 	// The network argument as sent, for a Network method.
 	Network string
@@ -227,6 +227,13 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if err := json.Unmarshal(line, request); err != nil {
 		return &daemonRpcResponse{JsonRpc: "2.0", Id: json.RawMessage("null"), Error: &DaemonRpcError{Code: daemonRpcParseError, Message: "parse error"}}
 	}
+	// the params are a copy of the line's, and go as the line does: with the handler's end, or here where none ran
+	handled := false
+	defer func() {
+		if !handled {
+			clear(request.Params)
+		}
+	}()
 	id := request.Id
 	answer := func(code int, message string) *daemonRpcResponse {
 		if id == nil {
@@ -272,7 +279,9 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return answer(daemonRpcInvalidParams, err.Error())
 	}
 	call.Agent = agent
+	handled = true
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
+		defer clear(call.Params)
 		return method.Handler(withDaemonPeer(ctx, hello), call)
 	})
 	if timedOut {
