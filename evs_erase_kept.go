@@ -174,7 +174,7 @@ func dueEvsErasures(client *EvsClient, repoId Id, version uint64) error {
 	}
 	// the store in use takes the same versions anew
 	delete(pins.repoIdHeldErasures, repoId)
-	delete(pins.repoIdDueErasures, repoId)
+	pins.dueErasuresAnew(repoId)
 	return nil
 }
 

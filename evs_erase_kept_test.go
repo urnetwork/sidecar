@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"crypto/sha256"
+	"sync"
 	"testing"
 )
 
@@ -97,4 +98,34 @@ func TestEvsErasuresKeptGoWithTheRepo(t *testing.T) {
 			t.Errorf("%s holds %d erasures of a repo that is gone: %v", directory, len(held), err)
 		}
 	}
+}
+
+// A store's import is settled repo by repo while reads of its other repos send theirs again.
+func TestEvsErasuresComeDueWhileAnotherReposAreSent(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	client := check.device(t, newEvsTestStore(t)).client
+	settled, sent := evsTestId("a repo being settled"), evsTestId("a repo being read")
+	if err := client.pins.keepImport(sent, &EvsImportTaken{MigrationId: evsTestId("migration"), At: check.at, Settled: true, Losses: []*EvsImportLoss{{RefId: evsTestId("ref")}}}); err != nil {
+		t.Fatal(err)
+	}
+	const roundCount = 2000
+	work := sync.WaitGroup{}
+	work.Go(func() {
+		for range roundCount {
+			if err := dueEvsErasures(client, settled, 0); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	work.Go(func() {
+		for range roundCount {
+			reapplyEvsErasures(t.Context(), client, sent)
+			if err := client.pins.forgetErasures(sent); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	work.Wait()
 }

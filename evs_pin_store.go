@@ -1047,8 +1047,15 @@ func (self *EvsPinStore) forgetErasures(repoId Id) error {
 		}
 	}
 	delete(self.repoIdHeldErasures, repoId)
-	delete(self.repoIdDueErasures, repoId)
+	self.dueErasuresAnew(repoId)
 	return nil
+}
+
+// Has the repo's due ERASEs looked for again at its next read: more came due, or all went with the repo.
+func (self *EvsPinStore) dueErasuresAnew(repoId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.repoIdDueErasures, repoId)
 }
 
 // Runs change on a copy of one repo's pins and writes them, swapping the copy in only once the file is durable.
