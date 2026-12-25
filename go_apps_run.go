@@ -47,6 +47,7 @@ type goAppLive struct {
 	orderedAt map[string]bool
 }
 
+// The runs here that go on.
 func (self *GoApps) lives() []*goAppLive {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -123,6 +124,7 @@ func (self *GoApps) keepFile(sha256 string, content []byte) {
 	}
 }
 
+// A file's hash as every place here names it.
 func goAppSha256(content []byte) string {
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
@@ -345,6 +347,7 @@ func (self *goAppRun) waits() bool {
 	return 0 < len(self.keyQuestions)+len(self.keyApprovals)
 }
 
+// Notes that the engine interprets the file and that this took long.
 func (self *goAppRun) setSlow() {
 	self.stateLock.Lock()
 	self.slow = true
@@ -353,12 +356,14 @@ func (self *goAppRun) setSlow() {
 	self.changed()
 }
 
+// Whether setSlow was called.
 func (self *goAppRun) isSlow() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.slow
 }
 
+// Whether the person refused a name in this run.
 func (self *goAppRun) wasPublishDenied() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -68,6 +68,7 @@ type GoAppPipe interface {
 	Write(frames []byte)
 }
 
+// How a run ended.
 type GoAppEnd struct {
 	Reason   string
 	ExitCode int
@@ -96,12 +97,14 @@ const (
 	GoAppPhaseCompile = "compile"
 )
 
+// How far a build is within its phase.
 type GoAppBuildProgress struct {
 	Phase      string
 	DoneCount  int64
 	TotalCount int64
 }
 
+// One build that a builder is asked for.
 type GoAppBuildRun struct {
 	// the Go app's folder, go.mod at its top. The builder only reads it
 	Source fs.FS
@@ -111,6 +114,7 @@ type GoAppBuildRun struct {
 	Progress func(progress *GoAppBuildProgress)
 }
 
+// What a build made.
 type GoAppBuilt struct {
 	File []byte
 	// as "go1.27.1"
@@ -126,6 +130,7 @@ type GoAppSourceError struct {
 	Faults []*GoAppFault
 }
 
+// The first fault's words.
 func (self *GoAppSourceError) Error() string {
 	if len(self.Faults) == 0 {
 		return "the source has faults"
@@ -139,10 +144,12 @@ type GoAppModulesError struct {
 	Cause   error
 }
 
+// The modules' names.
 func (self *GoAppModulesError) Error() string {
 	return "these modules couldn't be fetched: " + strings.Join(self.Modules, ", ")
 }
 
+// Why the first of them couldn't be fetched.
 func (self *GoAppModulesError) Unwrap() error {
 	return self.Cause
 }
@@ -177,19 +184,35 @@ type goAppFiles map[string][]byte
 var _ fs.ReadFileFS = goAppFiles{}
 var _ fs.ReadDirFS = goAppFiles{}
 
+// A file or folder of a goAppFiles, as fs shows one.
 type goAppFileInfo struct {
 	name      string
 	byteCount int64
 	folder    bool
 }
 
-func (self *goAppFileInfo) Name() string               { return self.name }
-func (self *goAppFileInfo) Size() int64                { return self.byteCount }
-func (self *goAppFileInfo) ModTime() time.Time         { return time.Time{} }
-func (self *goAppFileInfo) IsDir() bool                { return self.folder }
-func (self *goAppFileInfo) Sys() any                   { return nil }
-func (self *goAppFileInfo) Type() fs.FileMode          { return self.Mode().Type() }
+// See fs.FileInfo.
+func (self *goAppFileInfo) Name() string { return self.name }
+
+// See fs.FileInfo.
+func (self *goAppFileInfo) Size() int64 { return self.byteCount }
+
+// None: a source in memory has no times.
+func (self *goAppFileInfo) ModTime() time.Time { return time.Time{} }
+
+// See fs.FileInfo.
+func (self *goAppFileInfo) IsDir() bool { return self.folder }
+
+// See fs.FileInfo.
+func (self *goAppFileInfo) Sys() any { return nil }
+
+// See fs.DirEntry.
+func (self *goAppFileInfo) Type() fs.FileMode { return self.Mode().Type() }
+
+// See fs.DirEntry.
 func (self *goAppFileInfo) Info() (fs.FileInfo, error) { return self, nil }
+
+// See fs.FileInfo: readable, and nothing more.
 func (self *goAppFileInfo) Mode() fs.FileMode {
 	if self.folder {
 		return fs.ModeDir | 0o555
@@ -197,6 +220,7 @@ func (self *goAppFileInfo) Mode() fs.FileMode {
 	return 0o444
 }
 
+// The file, or the folder that some file is in, at name.
 func (self goAppFiles) stat(name string) (*goAppFileInfo, error) {
 	if content, ok := self[name]; ok {
 		return &goAppFileInfo{name: path.Base(name), byteCount: int64(len(content))}, nil
@@ -212,6 +236,7 @@ func (self goAppFiles) stat(name string) (*goAppFileInfo, error) {
 	return nil, fs.ErrNotExist
 }
 
+// See fs.ReadFileFS.
 func (self goAppFiles) ReadFile(name string) ([]byte, error) {
 	if content, ok := self[name]; ok && fs.ValidPath(name) {
 		return slices.Clone(content), nil
@@ -219,6 +244,7 @@ func (self goAppFiles) ReadFile(name string) ([]byte, error) {
 	return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
 }
 
+// See fs.ReadDirFS.
 func (self goAppFiles) ReadDir(name string) ([]fs.DirEntry, error) {
 	info, err := self.stat(name)
 	if !fs.ValidPath(name) || err != nil || !info.folder {
@@ -246,6 +272,7 @@ func (self goAppFiles) ReadDir(name string) ([]fs.DirEntry, error) {
 	return entries, nil
 }
 
+// See fs.FS.
 func (self goAppFiles) Open(name string) (fs.File, error) {
 	info, err := self.stat(name)
 	if !fs.ValidPath(name) || err != nil {
@@ -260,15 +287,20 @@ func (self goAppFiles) Open(name string) (fs.File, error) {
 	return opened, err
 }
 
+// An open file or folder of a goAppFiles.
 type goAppOpenFile struct {
 	info    *goAppFileInfo
 	content *strings.Reader
 	entries []fs.DirEntry
 }
 
+// See fs.File.
 func (self *goAppOpenFile) Stat() (fs.FileInfo, error) { return self.info, nil }
-func (self *goAppOpenFile) Close() error               { return nil }
 
+// See fs.File.
+func (self *goAppOpenFile) Close() error { return nil }
+
+// See fs.File.
 func (self *goAppOpenFile) Read(into []byte) (int, error) {
 	if self.info.folder {
 		return 0, &fs.PathError{Op: "read", Path: self.info.name, Err: fs.ErrInvalid}
@@ -276,6 +308,7 @@ func (self *goAppOpenFile) Read(into []byte) (int, error) {
 	return self.content.Read(into)
 }
 
+// See fs.ReadDirFile.
 func (self *goAppOpenFile) ReadDir(count int) ([]fs.DirEntry, error) {
 	if !self.info.folder {
 		return nil, &fs.PathError{Op: "readdir", Path: self.info.name, Err: fs.ErrInvalid}

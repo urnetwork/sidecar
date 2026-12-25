@@ -59,18 +59,22 @@ type goAppSidecarNetwork struct {
 
 var _ goAppNetwork = (*goAppSidecarNetwork)(nil)
 
+// See goAppNetwork.
 func (self *goAppSidecarNetwork) design() harnessDesignNetwork {
 	return &harnessSidecarNetwork{sidecar: self.sidecar}
 }
 
+// See goAppNetwork: a page has nothing that a name could lead to.
 func (self *goAppSidecarNetwork) canListen() bool {
 	return !self.inPage
 }
 
+// See goAppNetwork.
 func (self *goAppSidecarNetwork) endsWithApp() bool {
 	return self.withApp
 }
 
+// See goAppNetwork.
 func (self *goAppSidecarNetwork) listenDevices() []string {
 	devices, err := self.sidecar.Devices()
 	if err != nil {
@@ -89,6 +93,7 @@ func (self *goAppSidecarNetwork) listenDevices() []string {
 var goAppAudiences = []string{TlsPublishAudienceMembers, TlsPublishAudienceMembersDevice, TlsPublishAudienceAccounts,
 	TlsPublishAudienceInvited, TlsPublishAudienceLink, TlsPublishAudiencePublic}
 
+// See goAppNetwork. Each audience is held to the rules as the approval itself will be.
 func (self *goAppSidecarNetwork) publishChoices(ctx context.Context, name string) (string, []string, time.Duration, error) {
 	publisher, err := self.sidecar.tlsPublisher()
 	if err != nil {
@@ -137,6 +142,7 @@ func (self *goAppSidecarNetwork) publishChoices(ctx context.Context, name string
 	return serverNames[0], audiences, longest, nil
 }
 
+// See goAppNetwork.
 func (self *goAppSidecarNetwork) publish(ctx context.Context, settings *TlsPublishSettings, granted func() error) (goAppListener, *TlsPublishResult, error) {
 	listener, result, err := self.sidecar.PublishTlsListen(ctx, settings, granted)
 	if err != nil {
@@ -145,10 +151,12 @@ func (self *goAppSidecarNetwork) publish(ctx context.Context, settings *TlsPubli
 	return listener, result, nil
 }
 
+// See goAppNetwork.
 func (self *goAppSidecarNetwork) approvals() (HarnessApprovals, error) {
 	return newHarnessGateApprovals(self.sidecar)
 }
 
+// See goAppNetwork. A secret in a call's input is taken out first.
 func (self *goAppSidecarNetwork) record(draft *RecordDraft) error {
 	record, redactor, _, err := self.sidecar.fileRecorder()
 	if err != nil {
@@ -161,6 +169,7 @@ func (self *goAppSidecarNetwork) record(draft *RecordDraft) error {
 	return err
 }
 
+// See goAppNetwork.
 func (self *goAppSidecarNetwork) noteGrant(sha256 string, permission *GoAppPermission, grantId []byte) (bool, error) {
 	stands := false
 	_, err := changeGoAppFile(self.sidecar.ctx, self.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
@@ -173,10 +182,12 @@ func (self *goAppSidecarNetwork) noteGrant(sha256 string, permission *GoAppPermi
 	return stands, err
 }
 
+// See goAppNetwork.
 func (self *goAppSidecarNetwork) endGrant(ctx context.Context, grantId []byte) error {
 	return self.sidecar.EndTlsPublishGrant(ctx, grantId)
 }
 
+// See goAppNetwork.
 func (self *goAppSidecarNetwork) evsRepo(repoId Id) goAppEvsRepo {
 	client := self.sidecar.EvsClient()
 	if client == nil {
@@ -185,6 +196,7 @@ func (self *goAppSidecarNetwork) evsRepo(repoId Id) goAppEvsRepo {
 	return client.Repo(repoId)
 }
 
+// See goAppNetwork.
 func (self *goAppSidecarNetwork) vaultRepo() (goAppEvsRepo, error) {
 	repo, err := (&goAppVault{sidecar: self.sidecar}).repo()
 	if err != nil {
@@ -193,6 +205,7 @@ func (self *goAppSidecarNetwork) vaultRepo() (goAppEvsRepo, error) {
 	return repo, nil
 }
 
+// See goAppNetwork.
 func (self *goAppSidecarNetwork) mailAsks(ctx context.Context, args *MailSendArgs) (bool, error) {
 	client, err := self.sidecar.Mail()
 	if err != nil {
@@ -216,6 +229,7 @@ func (self *goAppSidecarNetwork) mailAsks(ctx context.Context, args *MailSendArg
 	return 0 < len(outside) && !client.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside), nil
 }
 
+// See goAppNetwork.
 func (self *goAppSidecarNetwork) sendMail(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
 	client, err := self.sidecar.Mail()
 	if err != nil {
@@ -235,6 +249,7 @@ func goAppHostOf(address string) (string, error) {
 	return parsed.Host, nil
 }
 
+// The vault's file of what one exact file may do.
 func goAppGrantsPath(sha256 string) string {
 	return goAppVaultFileDirectory + "/" + sha256
 }
