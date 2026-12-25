@@ -316,6 +316,11 @@ func (self *urHarnessAttach) show(ctx context.Context, reply *sidecar.HarnessRem
 			}
 		}
 	}
+	if reply.Gap {
+		self.view.notice(urHarnessGapNotice)
+		// the host may number the agent's events anew
+		self.last = 0
+	}
 	for _, raw := range reply.Events {
 		var event sidecar.HarnessEvent
 		if reply.Reconnecting || json.Unmarshal(raw, &event) != nil || event.Enclave != self.name || event.Agent != self.view.agent.Agent || event.Seq == 0 ||

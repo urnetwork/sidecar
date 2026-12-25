@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -394,6 +395,7 @@ func TestHarnessWatchStart(t *testing.T) {
 	agent, other := NewId().String(), NewId().String()
 	for _, c := range []struct {
 		from    map[string]uint64
+		lost    []string
 		options HarnessWatchOptions
 		valid   bool
 	}{
@@ -403,9 +405,14 @@ func TestHarnessWatchStart(t *testing.T) {
 		{from: map[string]uint64{other: 3}, options: HarnessWatchOptions{Agents: []string{agent}}, valid: false},
 		{from: map[string]uint64{agent: 4}, options: HarnessWatchOptions{From: map[string]uint64{agent: 3}}, valid: false},
 		{from: map[string]uint64{"agent": 1}, options: HarnessWatchOptions{}, valid: false},
+		{from: map[string]uint64{agent: 4}, lost: []string{agent}, options: HarnessWatchOptions{From: map[string]uint64{agent: 3}, resume: harnessWatchResumeNamed}, valid: true},
+		{from: map[string]uint64{agent: 4}, options: HarnessWatchOptions{From: map[string]uint64{agent: 3}, resume: harnessWatchResumeNamed}, valid: false},
+		{from: map[string]uint64{agent: 4}, lost: []string{agent}, options: HarnessWatchOptions{From: map[string]uint64{agent: 3}}, valid: false},
+		{lost: []string{other}, options: HarnessWatchOptions{From: map[string]uint64{agent: 3}, resume: harnessWatchResumeNamed}, valid: false},
+		{lost: []string{other}, options: HarnessWatchOptions{From: map[string]uint64{agent: 3}, resume: harnessWatchResumeAll}, valid: true},
 	} {
-		if got := (&harnessWatchStart{From: c.from}).valid(&c.options); got != c.valid {
-			t.Errorf("a start at %v for %+v is valid: %t", c.from, c.options, got)
+		if got := (&harnessWatchStart{From: c.from, Lost: c.lost}).valid(&c.options); got != c.valid {
+			t.Errorf("a start at %v without all of %v for %+v is valid: %t", c.from, c.lost, c.options, got)
 		}
 	}
 }
@@ -450,6 +457,161 @@ func TestHarnessRemoteDialogAnswer(t *testing.T) {
 			harnessRemoteAnswer(request, &HarnessUiResponse{Id: request.Id, Acknowledged: true}) ||
 			harnessRemoteAnswer(request, &HarnessUiResponse{Id: request.Id, Value: &selected}) {
 			t.Fatalf("answered %s", method)
+		}
+	}
+}
+
+// A watch of a whole Harness that is taken up on a new link shows what its agents did while the link was down: the rest
+// of one it knew, all of one launched since, and the end of one that ended. Where the host no longer keeps all of it,
+// the view is told so and goes on, since a refusal would be met again at every dial.
+func TestHarnessRemoteWatchTakenUpAgain(t *testing.T) {
+	world := newTestSshDevices(t)
+	testHarnessManagementHost(t, world, false)
+	h, first := world.server.target, world.agent.id
+	h.settings.DaemonViewEventCount = 4
+	h.viewLog()
+	launch := func(name string) Id {
+		t.Helper()
+		id := NewId()
+		_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+		run := newHarnessTestRun(t, runs, &HarnessRunArgs{AgentId: id})
+		agent := testHarnessManageAgent(h, id, run.Id(), name, "local-gemma")
+		agent.run, agent.subscribers = run, newHarnessSubscribers(h.settings, h.log)
+		h.stateLock.Lock()
+		defer h.stateLock.Unlock()
+		h.agents[id] = agent
+		return id
+	}
+	end := func(id Id) {
+		h.stateLock.Lock()
+		delete(h.agents, id)
+		h.stateLock.Unlock()
+		h.viewClosed(id)
+	}
+	emit := func(id Id, count int) {
+		t.Helper()
+		for range count {
+			if err := h.Emit(id, NewHarnessAgentStartEvent()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	host := &harnessManagementHost{
+		name: "device:" + world.desktop.sidecarId.String(), core: &Sidecar{settings: &SidecarSettings{Ssh: world.local.settings}},
+		owners: map[*HarnessManagement]bool{},
+	}
+	host.open = func(ctx context.Context, target string) (*HarnessRemoteSession, error) {
+		_, conn, _ := world.connect(t)
+		args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, Id{}, world.sign)
+		if err != nil {
+			return nil, err
+		}
+		args.targetName = target
+		return newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+	}
+	view, err := host.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	missed := make(chan struct{}, 8)
+	view.missed = func() { missed <- struct{}{} }
+	events := make(chan *HarnessEvent, 32)
+	if err := view.Watch(t.Context(), &HarnessWatchOptions{}, func(event *HarnessEvent) { events <- event }); err != nil {
+		t.Fatal(err)
+	}
+	// the seqs the view is shown next, by agent, in the order they come
+	expect := func(when string, want map[Id][]uint64) {
+		t.Helper()
+		got, count := map[Id][]uint64{}, 0
+		for _, seqs := range want {
+			count += len(seqs)
+		}
+		for range count {
+			select {
+			case event := <-events:
+				id, _ := harnessWatchId(event.Agent)
+				got[id] = append(got[id], event.Seq)
+			case <-time.After(world.local.settings.ExecTimeout):
+				t.Fatalf("%s, the view was shown %v, want %v", when, got, want)
+			}
+		}
+		if !maps.EqualFunc(got, want, slices.Equal[[]uint64]) {
+			t.Fatalf("%s, the view was shown %v, want %v", when, got, want)
+		}
+	}
+	// ends the link, has the host's agents do away, and dials again as an act of the person's does
+	redial := func(when string, away func(), lost int) {
+		t.Helper()
+		host.lock.Lock()
+		host.link.Close()
+		host.lock.Unlock()
+		away()
+		if _, err := view.Agents(t.Context()); err != nil {
+			t.Fatalf("%s, an act that dials the host again: %v", when, err)
+		}
+		if len(missed) != lost {
+			t.Fatalf("%s, the view was told %d times that events are gone, want %d", when, len(missed), lost)
+		}
+		for range lost {
+			<-missed
+		}
+	}
+	emit(first, 1)
+	expect("at first", map[Id][]uint64{first: {1}})
+
+	second := Id{}
+	redial("with one agent ended and one launched", func() {
+		emit(first, 2)
+		end(first)
+		second = launch("again")
+		emit(second, 2)
+	}, 0)
+	expect("with one agent ended and one launched", map[Id][]uint64{first: {2, 3}, second: {1, 2}})
+
+	redial("with the ended agent's end shown", func() { emit(second, 1) }, 0)
+	expect("with the ended agent's end shown", map[Id][]uint64{second: {3}})
+
+	redial("with more done than the host keeps", func() { emit(second, 6) }, 1)
+	emit(second, 1)
+	expect("with more done than the host keeps", map[Id][]uint64{second: {10}})
+
+	// a new view of an agent the host has not is refused, and takes nothing from the one that goes on
+	other, err := host.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	unknown := &HarnessWatchOptions{Agents: []string{NewId().String()}}
+	if err := other.Watch(t.Context(), unknown, func(*HarnessEvent) {}); !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Fatalf("a watch of an agent the host has not: %v", err)
+	}
+	if _, err := view.Agents(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	emit(second, 1)
+	expect("beside a refused view", map[Id][]uint64{second: {11}})
+}
+
+// The surface reads what was kept for it before it is told that the host dropped what came next.
+func TestHarnessRemoteViewTellsOfAGap(t *testing.T) {
+	agent := NewId()
+	view := &harnessRemoteControlView{control: &HarnessRemoteControl{settings: DefaultHarnessSettings()}, name: "enclave:studio", attached: agent}
+	deliver := func(seq uint64) {
+		event := NewHarnessAgentStartEvent()
+		event.Agent, event.Seq, event.Enclave = agent.String(), seq, view.name
+		view.deliver(nil, event)
+	}
+	deliver(1)
+	deliver(2)
+	view.missed()
+	deliver(9)
+	for i, want := range []struct {
+		count int
+		gap   bool
+	}{{count: 2}, {count: 1, gap: true}, {}} {
+		if raw, gap, err := view.read(); err != nil || len(raw) != want.count || gap != want.gap {
+			t.Fatalf("read %d gave %d events, gap %t, %v; want %+v", i, len(raw), gap, err, want)
 		}
 	}
 }
