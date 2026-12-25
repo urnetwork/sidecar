@@ -382,6 +382,68 @@ func TestStorageMigrateKeysCarryASourceGroupFormedBeforeTheRetainedLog(t *testin
 	}
 }
 
+// The device that merged the repo into this store is gone, and a base has passed the form it signed. The device that moves
+// the repo on took that form while its signer might sign one, and holds the group it names: the keys go over as before,
+// at the first round and at the cut-over. A form of another group that such a device left is no word for the one held.
+func TestStorageMigrateKeysCarryARepoWhoseEarlierMoverIsGone(t *testing.T) {
+	for _, otherGroup := range []bool{false, true} {
+		func(t *testing.T) {
+			carry := newStorageMigrateKeysCarry(t)
+			source, repoId := carry.source, carry.source.repoId
+			generation, err := proto.MarshalOptions{Deterministic: true}.Marshal(source.store.groupGenerations[source.groupId][0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			ladder := sidecar.NewGkmMovedLadderFold(repoId)
+			if err := ladder.Add(generation); err != nil {
+				t.Fatal(err)
+			}
+			move := &sidecar.GkmMovedLadder{
+				MigrationId: sidecar.NewId(), SourceGenesis: sha256.Sum256([]byte("the store it once came from")),
+				Digest: ladder.Digest(), Cause: sidecar.GkmCauseRequest,
+			}
+			groupId := source.groupId
+			if otherGroup {
+				groupId = sidecar.NewId()
+			}
+			formedAt := source.log.Tip().Pin()
+			body, err := proto.Marshal(&protocol.GroupForm{
+				RepoId: repoId.Bytes(), GroupId: groupId.Bytes(), PreviousGroupId: sidecar.NewId().Bytes(),
+				Generation: 1, Auth: formedAt, Moved: move.Bytes(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			form, err := carry.reformer.signer.Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, body, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source.store.repoForms[repoId] = []*bridge.Signed{form}
+
+			source.revoke(source.a)
+			view := source.state()
+			carry.mover.client.AuthAdvanced(&migrateKeysAuthView{GkmAuthView: view, genesis: carry.genesis})
+			source.log.Retain(view.Pin().GetVersion())
+			if _, err := view.At(formedAt); !errors.Is(err, sidecar.ErrGkmAuthNotRetained) {
+				t.Fatalf("the form's pin: %v", err)
+			}
+			err = carry.keys.Form(source.ctx, carry.migrationId, repoId)
+			if otherGroup {
+				if !errors.Is(err, sidecar.ErrGkmReformRefused) || carry.frozen || len(carry.destStore.repoForms[repoId]) != 0 {
+					t.Fatalf("a form of a group the mover does not hold: %v, fence still held: %t", err, carry.frozen)
+				}
+				return
+			}
+			if err != nil || carry.frozen || len(carry.destStore.repoForms[repoId]) != 1 {
+				t.Fatalf("a repo whose earlier mover is gone: %v, fence still held: %t", err, carry.frozen)
+			}
+			if err := carry.keys.PrepareDeliveries(source.ctx, carry.migrationId, repoId); err != nil {
+				t.Fatalf("the cut-over's check: %v", err)
+			}
+		}(t)
+	}
+}
+
 // The cause of generation at gkm's group.
 func storageMigrateKeysCause(t *testing.T, world *gkmReformWorld, groupId sidecar.Id, generation int) sidecar.GkmCause {
 	t.Helper()
