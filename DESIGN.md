@@ -14021,7 +14021,8 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             helper inside its helper, to 8 levels and 64 helpers an import; when the import ends it deletes
             its helpers, whose history evs keeps, so the pushes that name them stay replayable; one commit that
             changes more than 1,048,576 entries and a step that needs more than 16 sources are refused, naming
-            the commit; a rerun resumes from each ref's tip and the import's record of its helpers, and forces no
+            the commit; a rerun, by the ref it began with or another name of the same commit, resumes from each
+            ref's tip and the import's record of its helpers, and forces no
             push made since off its target, shared or owned: past the source's tip it is done, short of it refused,
             and --force is for the tip the target had as the import began; ur evs
             import --abandon deletes the helpers of an import that will not be finished; a large merge into a
