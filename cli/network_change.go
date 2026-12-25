@@ -15,6 +15,9 @@
 //	         network, so the temporary ones that take turns in it are no change. Each word to connect ends live lines, so
 //	         a notice that leaves the path as it was gives none, nor does a path that went: there is nothing to dial by
 //	         until one is back, which is then a change, the same as before or not
+//	failed   a reading that failed, of the routes or of an interface one names, is made again after QuietMaxTime, notice or
+//	         none: the notice that asked for it may have been the last of its change, and the lines would stay on a path
+//	         that is gone
 //
 // Where the system gives no notices, as a container may refuse them, the log says so once and connect's own retries stand
 // as they did.
@@ -24,6 +27,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
@@ -39,7 +43,7 @@ import (
 type urNetworkWatchSettings struct {
 	// 1 s: the path is read once the system gave no notice for this long.
 	QuietTime time.Duration
-	// 5 s: how long notices that go on may put a reading off.
+	// 5 s: how long notices that go on may put a reading off, and how long after one that failed the next is made.
 	QuietMaxTime time.Duration
 }
 
@@ -75,12 +79,17 @@ type urNetworkLink struct {
 	addresses []netip.Prefix
 }
 
-// The interface at index.
+// The interface at index, the zero value for one that is gone: only a list that read, and holds none there, says so.
 func urReadNetworkLink(index int) (urNetworkLink, error) {
-	link, err := net.InterfaceByIndex(index)
+	links, err := net.Interfaces()
 	if err != nil {
 		return urNetworkLink{}, err
 	}
+	at := slices.IndexFunc(links, func(link net.Interface) bool { return link.Index == index })
+	if at < 0 {
+		return urNetworkLink{}, nil
+	}
+	link := &links[at]
 	read := urNetworkLink{carries: urNetworkLinkCarries(link.Name, link.Flags)}
 	addresses, err := link.Addrs()
 	if err != nil {
@@ -142,7 +151,7 @@ func (self urNetworkPath) changedFrom(prior urNetworkPath) bool {
 type urNetworkWatchArgs struct {
 	// nil where the platform has none
 	System urNetworkSystem
-	// nil reads the host's interfaces
+	// nil reads the host's interfaces; the zero value, with no error, is one that is gone
 	Link func(index int) (urNetworkLink, error)
 	// nil for the defaults
 	Settings *urNetworkWatchSettings
@@ -199,9 +208,16 @@ func urNetworkPlatform(log sidecar.Logger) urNetworkSystem {
 	return system
 }
 
-// Watches until ctx ends or the system gives no more notices.
+// Watches until ctx ends or the system gives no more notices. A reader that panics over what the system wrote is a system
+// that gives no more: the daemon goes on.
 func (self *urNetworkWatch) run(ctx context.Context) {
-	if err := self.watch(ctx); err != nil && ctx.Err() == nil {
+	var err error
+	connect.HandleError(func() {
+		err = self.watch(ctx)
+	}, func(panicked error) {
+		err = fmt.Errorf("the watch panicked: %w", panicked)
+	})
+	if err != nil && ctx.Err() == nil {
 		self.log.Warningf("[network]no notice of a changed network from this system (%v): after an outage the daemon "+
 			"dials again as its own retries come", err)
 	}
@@ -217,11 +233,15 @@ func (self *urNetworkWatch) watch(ctx context.Context) error {
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
-		ended <- self.system.WatchLocal(watchCtx, func() {
-			select {
-			case noticed <- struct{}{}:
-			default:
-			}
+		connect.HandleError(func() {
+			ended <- self.system.WatchLocal(watchCtx, func() {
+				select {
+				case noticed <- struct{}{}:
+				default:
+				}
+			})
+		}, func(panicked error) {
+			ended <- fmt.Errorf("the watch panicked: %w", panicked)
 		})
 	}()
 	defer func() {
@@ -229,6 +249,8 @@ func (self *urNetworkWatch) watch(ctx context.Context) error {
 		<-watchDone
 	}()
 	path := urNetworkPath{}
+	// due while the last reading failed, nil else
+	var again <-chan time.Time
 	for known := false; ; {
 		select {
 		case <-ctx.Done():
@@ -239,7 +261,9 @@ func (self *urNetworkWatch) watch(ctx context.Context) error {
 			}
 			return err
 		case <-noticed:
+		case <-again:
 		}
+		again = nil
 		// the watch's first notice is its start, whose path is what the later ones are held against
 		if known && !self.awaitQuiet(ctx, noticed) {
 			return nil
@@ -249,6 +273,7 @@ func (self *urNetworkWatch) watch(ctx context.Context) error {
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[network]this host's path did not read: %v", err)
 			}
+			again = self.clock.After(self.settings.QuietMaxTime)
 			continue
 		}
 		changed := known && read.changedFrom(path)
@@ -292,7 +317,7 @@ func (self *urNetworkWatch) read(prior urNetworkPath) (urNetworkPath, error) {
 		return urNetworkPath{}, err
 	}
 	links := map[int]urNetworkLink{}
-	family := func(ipv4 bool, prior urNetworkFamily) urNetworkFamily {
+	family := func(ipv4 bool, prior urNetworkFamily) (urNetworkFamily, error) {
 		best := urNetworkFamily{}
 		bestRank := uint64(0)
 		for _, route := range routes {
@@ -301,8 +326,10 @@ func (self *urNetworkWatch) read(prior urNetworkPath) (urNetworkPath, error) {
 			}
 			link, ok := links[route.index]
 			if !ok {
-				// one that went since the routes were read carries nothing
-				link, _ = self.link(route.index)
+				// one that went since the routes were read carries nothing, but of one that did not read nothing is known
+				if link, err = self.link(route.index); err != nil {
+					return urNetworkFamily{}, err
+				}
 				links[route.index] = link
 			}
 			addresses := urNetworkAddresses(link.addresses, ipv4)
@@ -315,9 +342,16 @@ func (self *urNetworkWatch) read(prior urNetworkPath) (urNetworkPath, error) {
 				bestRank = route.rank
 			}
 		}
-		return best
+		return best, nil
 	}
-	return urNetworkPath{ipv4: family(true, prior.ipv4), ipv6: family(false, prior.ipv6)}, nil
+	path := urNetworkPath{}
+	if path.ipv4, err = family(true, prior.ipv4); err != nil {
+		return urNetworkPath{}, err
+	}
+	if path.ipv6, err = family(false, prior.ipv6); err != nil {
+		return urNetworkPath{}, err
+	}
+	return path, nil
 }
 
 // The addresses of one family that lines to other networks come from, IPv6's as their networks, sorted with no repeats.

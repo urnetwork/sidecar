@@ -140,10 +140,12 @@ func (self *harnessTestEvsRepo) WritePaths(ctx context.Context, args *EvsWritePa
 	return result, nil
 }
 
+// The same as a read of the head: nothing waits in a queue here.
 func (self *harnessTestEvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	return self.ReadHead(ctx, args, out)
 }
 
+// The write as one path's.
 func (self *harnessTestEvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error) {
 	write := &EvsPathWrite{Path: args.Path, Remove: args.Remove, IfBaseVersion: args.IfBaseVersion}
 	if content, ok := args.Content.(BlobSource); ok {
@@ -329,6 +331,18 @@ func (self *harnessTestNetwork) SecretMatcher() (func(text []byte) bool, error) 
 	}, nil
 }
 
+// Whether a result, or what it was encoded from, holds the secret.
+func (self *harnessTestNetwork) ResultMatcher() (func(data []byte, encoded ...[]byte) bool, error) {
+	matches, err := self.SecretMatcher()
+	if err != nil {
+		return nil, err
+	}
+	return func(data []byte, encoded ...[]byte) bool {
+		return matches(data) || slices.ContainsFunc(encoded, matches)
+	}, nil
+}
+
+// Finds the test's one credential in a text.
 func (self *harnessTestNetwork) CredentialMatcher() (func(text []byte) bool, error) {
 	credential := self.credential
 	return func(text []byte) bool {
@@ -336,6 +350,7 @@ func (self *harnessTestNetwork) CredentialMatcher() (func(text []byte) bool, err
 	}, nil
 }
 
+// Scans as the product does, with a redactor made for the call.
 func (self *harnessTestNetwork) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
 	redactor, err := NewRedactor(rand.Reader)
 	if err != nil {
@@ -538,6 +553,30 @@ func TestHarnessEvsReadMailboxVaultRefused(t *testing.T) {
 	harnessDesignTestEnvelope(t, result, out)
 	if len(out.Entries) != 1 || out.Entries[0].Name != "msg" {
 		t.Fatalf("the mailbox's root names %+v", out.Entries)
+	}
+}
+
+// A file that is not text answers in base64, so the check for a secret reads the file's own bytes: one that holds a
+// credential is withheld, and any other reads whole.
+func TestHarnessEvsReadRefusesACredentialInABinaryFile(t *testing.T) {
+	network := newHarnessTestNetwork()
+	network.credential = "a synthetic credential of the daemon"
+	world := newHarnessDesignTestWorld(t, network, nil, nil)
+	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	clean := &EvsPushProvenance{State: EvsProvenanceUnattributed}
+	repo.put("held.bin", "\xff\xfe\x00"+network.credential, network.identity.SidecarId, clean)
+	repo.put("fine.bin", "\xff\xfe\x00 an image of nothing", network.identity.SidecarId, clean)
+	if result, err := world.call(t, HarnessToolEvsRead, `{"repo":"`+repoId.String()+`","path":"held.bin"}`); result != nil || !errors.Is(err, errHarnessDesignSecret) {
+		t.Errorf("a file that holds a credential answered %+v, %v", result, err)
+	}
+	result, err := world.call(t, HarnessToolEvsRead, `{"repo":"`+repoId.String()+`","path":"fine.bin"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &harnessEvsReadOut{}
+	harnessDesignTestEnvelope(t, result, out)
+	if out.Encoding != "base64" {
+		t.Errorf("a file with no secret read as %s %q", out.Encoding, out.Content)
 	}
 }
 

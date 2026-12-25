@@ -420,7 +420,7 @@ func (self *harnessIdleHelp) compete(ctx context.Context, step AgentWorkStep, co
 	for range count {
 		id := NewId()
 		suffix := hex.EncodeToString(id.Bytes())
-		item := &harnessAttempt{dir: "/tmp/ur-attempt-" + suffix, receipt: HarnessAttempt{Status: "unavailable"}}
+		item := &harnessAttempt{dir: agent.harness.copies.add(harnessCopyAttempt, id), receipt: HarnessAttempt{Status: "unavailable"}}
 		if _, err := agent.idleCommand(ctx, harnessAttemptSource, fmt.Sprintf(harnessIdleAttemptCommand, item.dir, copied.directory, copied.commit)); err != nil {
 			agent.removeIdle(ctx, item.dir)
 			return
@@ -615,8 +615,7 @@ func (self *harnessAgent) closeIdleAttempts(ctx context.Context, attempts *harne
 
 // Copies the run's files as they stand, on top of the commit the prompt started with.
 func (self *harnessAgent) copyIdle(ctx context.Context, base string) (*harnessIdleCopy, error) {
-	id := NewId()
-	copied := &harnessIdleCopy{directory: "/tmp/ur-idle-" + hex.EncodeToString(id.Bytes()), base: base}
+	copied := &harnessIdleCopy{directory: self.harness.copies.add(harnessCopyIdle, NewId()), base: base}
 	output, err := self.idleCommand(ctx, harnessAttemptSource, fmt.Sprintf(harnessIdleCopyCommand, copied.directory, base))
 	if err == nil {
 		tree, commit, _ := strings.Cut(output, "\n")

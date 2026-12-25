@@ -16,8 +16,9 @@
 //	          marked outside (EvsPathWrite.Outside), so no reader ever takes it as the member's person or an untainted
 //	          run of theirs; then one CONSUME a depositor of what settled. A message already at its path with its bytes
 //	          settles as landed; another's there gives the id up, alarmed id_reuse
-//	judge     a deposit is ingested only where (i) its depositor may deposit there at this device's state
-//	          (AgentsAuthority.DepositAllowed: the implicit document's rule in a personal network, a Team's rules, a tagged
+//	judge     a deposit is ingested only where (i) its depositor may deposit there at this device's state, the one that
+//	          reading the deposit reached and never an older one that the pass began at (followState;
+//	          AgentsAuthority.DepositAllowed: the implicit document's rule in a personal network, a Team's rules, a tagged
 //	          subject only where a rule names it, Q-HARN-9), else alarmed depositor_kind; (ii) it is one message whose
 //	          bytes read, never a support notice, so its path is inbox/<thread>/<id>.json, else alarmed path_rule: a
 //	          deposit is a message of a thread or nothing; (iii) its from is its depositor, an agent's sidecar_id the
@@ -25,7 +26,8 @@
 //	          labeled with its name, a person's member one the config consents the signer, an untagged device, for, else
 //	          alarmed bad_entry; (iv) its to names this repo's agent, its member, its name by the repo's label and this
 //	          repo, else alarmed path_rule. A refused deposit is consumed unrecorded, never written. One the pass could
-//	          not judge, since the label key was not read, stands for the next
+//	          not judge, since the label key was not read, stands for the next, as does one whose write evs refused over a
+//	          directory beside its path alone
 //	read      a message version an ingest wrote (its push tainted and bound to no agent, signed by a sidecar of the
 //	          repo's member that is not from's sidecar, in an agent repo of the member) is judged by its ingester's word
 //	          for its depositor (AgentMessageTrust.Deposited): untrusted, always, since every message across members
@@ -229,7 +231,7 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 		add(read.Card)
 	}
 	if args.Me && untagged {
-		views, left, err := self.cardsRead(ctx, place, false, readCard)
+		views, left, err := self.everyCardRead(ctx, place, false, readCard)
 		found := false
 		for _, view := range views {
 			if view.Card.Person() {
@@ -377,6 +379,10 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 		// a deposit ref takes only its depositor's own deposits
 		return refuse(SidecarRecordAlarmBadEntry)
 	}
+	// a refusal consumes the message for good, and what was read may be newer than the pass
+	if _, err := self.followState(place); err != nil {
+		return false, err
+	}
 	if !place.authority.DepositAllowed(repoId, depositorId, self.clock.Now()) {
 		return refuse(SidecarRecordAlarmDepositorKind)
 	}
@@ -432,6 +438,9 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 			return true, nil
 		case readErr != nil && !errors.Is(readErr, errAgentMessageWithheld) && !errors.Is(readErr, ErrEvsPathAbsent):
 			return false, readErr
+		case errors.Is(readErr, ErrEvsPathAbsent) && agentsWriteConflictBeside(err, path):
+			// no message holds the id: this one stands for the next pass
+			return false, err
 		}
 		// another message holds its id: given up, nothing written over it
 		return refuse(SidecarRecordAlarmIdReuse)

@@ -1,7 +1,8 @@
 // computetest.FakeStripe (CTEST-M12-02; DESIGN-COMPUTE §9.5, §9.8, §9.11, §9.12): Stripe's API as BAL's server code
 // calls it through stripe-go, on a loopback server at Url, its form-encoded requests answered in Stripe's JSON:
 //
-//	customers         POST /v1/customers, GET /v1/customers/{id}, GET /v1/customers/search on metadata clauses
+//	customers         POST /v1/customers, GET /v1/customers/{id}, GET /v1/customers/search on metadata clauses;
+//	                  their balance's own transactions (stores_stripe_balance.go)
 //	checkout          POST /v1/checkout/sessions (payment mode: one line's price_data, capture_method,
 //	                  setup_future_usage, 3-D Secure, metadata, expires_at), GET by id, GET listed by payment_intent,
 //	                  GET its line_items, POST its expire, which closes one still open; CompleteCheckout is the person paying on the hosted page with a test card
@@ -105,6 +106,8 @@ type fakeStripeCustomer struct {
 	deleted  bool
 	// in cents, below nothing for what Stripe owes the customer (stores_stripe_yearly.go)
 	balance int64
+	// what the product wrote to that balance itself, oldest first (stores_stripe_balance.go)
+	credits []*fakeStripeBalanceCredit
 }
 
 // One line of a session.
@@ -279,32 +282,34 @@ func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Cloc
 	}
 	mux := http.NewServeMux()
 	routes := map[string]func(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any){
-		"POST /v1/subscriptions":                    self.servePaygoOnly,
-		"POST /v1/billing/meter_events":             self.servePaygoOnly,
-		"GET /v1/setup_intents/{id}":                self.servePaygoOnly,
-		"GET /v1/prices/{id}":                       self.servePaygoOnly,
-		"POST /v1/customers":                        self.serveCustomerCreate,
-		"GET /v1/customers/search":                  self.serveCustomerSearch,
-		"GET /v1/customers/{id}":                    self.serveCustomerGet,
-		"POST /v1/checkout/sessions":                self.serveSessionCreate,
-		"GET /v1/checkout/sessions":                 self.serveSessionList,
-		"GET /v1/checkout/sessions/{id}":            self.serveSessionGet,
-		"POST /v1/checkout/sessions/{id}/expire":    self.serveSessionExpire,
-		"GET /v1/checkout/sessions/{id}/line_items": self.serveSessionLineItems,
-		"POST /v1/payment_intents":                  self.servePaymentIntentCreate,
-		"GET /v1/payment_intents/{id}":              self.servePaymentIntentGet,
-		"POST /v1/payment_intents/{id}/capture":     self.servePaymentIntentCapture,
-		"POST /v1/payment_intents/{id}/cancel":      self.servePaymentIntentCancel,
-		"GET /v1/payment_methods/{id}":              self.servePaymentMethodGet,
-		"POST /v1/payment_methods/{id}/detach":      self.servePaymentMethodDetach,
-		"POST /v1/refunds":                          self.serveRefundCreate,
-		"GET /v1/refunds":                           self.serveRefundList,
-		"GET /v1/subscriptions/search":              self.serveSubscriptionSearch,
-		"GET /v1/subscriptions/{id}":                self.serveSubscriptionGet,
-		"POST /v1/subscriptions/{id}":               self.serveSubscriptionUpdate,
-		"DELETE /v1/subscriptions/{id}":             self.serveSubscriptionCancel,
-		"GET /v1/invoices/{id}":                     self.serveInvoiceGet,
-		"GET /v1/invoice_payments":                  self.serveInvoicePayments,
+		"POST /v1/subscriptions":                       self.servePaygoOnly,
+		"POST /v1/billing/meter_events":                self.servePaygoOnly,
+		"GET /v1/setup_intents/{id}":                   self.servePaygoOnly,
+		"GET /v1/prices/{id}":                          self.servePaygoOnly,
+		"POST /v1/customers":                           self.serveCustomerCreate,
+		"GET /v1/customers/search":                     self.serveCustomerSearch,
+		"GET /v1/customers/{id}":                       self.serveCustomerGet,
+		"POST /v1/customers/{id}/balance_transactions": self.serveBalanceCreditCreate,
+		"GET /v1/customers/{id}/balance_transactions":  self.serveBalanceCreditList,
+		"POST /v1/checkout/sessions":                   self.serveSessionCreate,
+		"GET /v1/checkout/sessions":                    self.serveSessionList,
+		"GET /v1/checkout/sessions/{id}":               self.serveSessionGet,
+		"POST /v1/checkout/sessions/{id}/expire":       self.serveSessionExpire,
+		"GET /v1/checkout/sessions/{id}/line_items":    self.serveSessionLineItems,
+		"POST /v1/payment_intents":                     self.servePaymentIntentCreate,
+		"GET /v1/payment_intents/{id}":                 self.servePaymentIntentGet,
+		"POST /v1/payment_intents/{id}/capture":        self.servePaymentIntentCapture,
+		"POST /v1/payment_intents/{id}/cancel":         self.servePaymentIntentCancel,
+		"GET /v1/payment_methods/{id}":                 self.servePaymentMethodGet,
+		"POST /v1/payment_methods/{id}/detach":         self.servePaymentMethodDetach,
+		"POST /v1/refunds":                             self.serveRefundCreate,
+		"GET /v1/refunds":                              self.serveRefundList,
+		"GET /v1/subscriptions/search":                 self.serveSubscriptionSearch,
+		"GET /v1/subscriptions/{id}":                   self.serveSubscriptionGet,
+		"POST /v1/subscriptions/{id}":                  self.serveSubscriptionUpdate,
+		"DELETE /v1/subscriptions/{id}":                self.serveSubscriptionCancel,
+		"GET /v1/invoices/{id}":                        self.serveInvoiceGet,
+		"GET /v1/invoice_payments":                     self.serveInvoicePayments,
 	}
 	for pattern, serve := range routes {
 		mux.HandleFunc(pattern, self.wrap(pattern, serve))
@@ -551,6 +556,11 @@ func (self *FakeStripe) limit(form url.Values) int {
 
 // Queues the event of type over object. Called with the lock.
 func (self *FakeStripe) emitWithLock(eventType string, object map[string]any) {
+	self.emitDataWithLock(eventType, map[string]any{"object": object})
+}
+
+// Queues an event whose data is data: its object, and an update's previous_attributes. Called with the lock.
+func (self *FakeStripe) emitDataWithLock(eventType string, data map[string]any) {
 	now := self.clock.Now()
 	id := self.newIdWithLock("evt")
 	body, _ := json.Marshal(map[string]any{
@@ -558,7 +568,7 @@ func (self *FakeStripe) emitWithLock(eventType string, object map[string]any) {
 		"object":           "event",
 		"api_version":      self.stripe.ApiVersion,
 		"created":          now.Unix(),
-		"data":             map[string]any{"object": object},
+		"data":             data,
 		"livemode":         false,
 		"pending_webhooks": 1,
 		"request":          map[string]any{"id": nil, "idempotency_key": nil},

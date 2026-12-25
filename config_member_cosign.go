@@ -6,8 +6,9 @@
 //	read    MemberProposals lists the open ones at the newest verified state, each with whose roles it changes there and
 //	        to what, who signed, how many it still needs, when it expires, and whether this device may sign it. An
 //	        AdminSet names all four of its lists, so what it does depends on the state it lands on: the moves are read
-//	        at this one, and Effect digests them. ReadMemberProposals adds the shared inboxes whose keys the removal
-//	        or role change may take along, as the cosigner's own device finds them (config_inbox_keys.go)
+//	        at this one, and Effect digests them. ReadMemberProposals adds the shared inboxes and the Team's record,
+//	        whose keys the removal or role change may take along, as the cosigner's own device finds them
+//	        (config_inbox_keys.go)
 //	cosign  CosignMemberProposal reads the proposal again and signs only while its Effect is the one the person was
 //	        shown; one that closed, expired or came to do something else signs nothing, be it while the person took the
 //	        presence check. Under one such check where the log covers it
@@ -61,8 +62,9 @@ type MemberProposal struct {
 	// This device may sign it, and does so under its presence check.
 	MaySign  bool
 	Presence bool
-	// The shared inboxes that may lose their keys once it lands, as this device sees them; ReadMemberProposals' alone.
-	// Shown and never held: whoever proposed it was, and went on all the same.
+	// The shared inboxes, and the Team's record, that may lose their keys once it lands, and the repos that may lose what
+	// was moved into them, as this device sees them; ReadMemberProposals' alone. Shown and never held: whoever proposed it
+	// was, and went on all the same.
 	Inboxes []*InboxKeys
 	// Lowercase hex of what it does at this state, which CosignMemberProposal takes back.
 	Effect string
@@ -181,7 +183,8 @@ func (self *Sidecar) MemberProposals() ([]*MemberProposal, error) {
 
 // MemberProposals with each one's Inboxes, for the person who decides whether to sign it: this device looks once for
 // the key of each inbox it goes on reading, for inboxKeyLook in all. One whose key it could not find by then reads as
-// waiting, so that a key server out of reach never keeps a change from the admin who is asked to sign it.
+// waiting, so that a key server out of reach never keeps a change from the admin who is asked to sign it. The merged repos
+// are looked at within the same time.
 func (self *Sidecar) ReadMemberProposals(ctx context.Context) ([]*MemberProposal, error) {
 	proposals, err := self.MemberProposals()
 	if err != nil {
@@ -203,7 +206,12 @@ func (self *Sidecar) ReadMemberProposals(ctx context.Context) ([]*MemberProposal
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		proposal.Inboxes = inboxesNotHere(inboxes)
+		// those not looked at within the time are among them, as the log alone tells them
+		moved, _ := self.movedReposAfter(lookCtx, state, state.movedEndOf(proposal))
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		proposal.Inboxes = append(inboxesNotHere(inboxes), moved...)
 	}
 	return proposals, nil
 }
@@ -242,7 +250,8 @@ type MemberCosign struct {
 }
 
 // Signs this device's AuthorityCosign of an open change to the Team's people. Refused through MCP, a hook or an
-// unconfirmed call (D-CORE-13); a covered cosign with no presence check is ErrSidecarActPresence, nothing signed.
+// unconfirmed call (D-CORE-13); a covered cosign with no presence check is ErrSidecarActPresence, and one on a device
+// that can't read the log to its end ErrMemberRoleBehind, nothing signed.
 func (self *Sidecar) CosignMemberProposal(ctx context.Context, args *MemberCosignArgs) (*MemberCosign, error) {
 	if args == nil || args.Origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
@@ -273,6 +282,10 @@ func (self *Sidecar) CosignMemberProposal(ctx context.Context, args *MemberCosig
 	}
 	cosign := &MemberCosign{Proposal: proposal}
 	act.recheck = func() error {
+		// what it does now is told by the log's end, which this device may not have read yet
+		if _, err := self.newestMemberState(ctx); err != nil {
+			return err
+		}
 		newest, err := self.MemberProposal(args.ProposalId)
 		if err != nil {
 			return err

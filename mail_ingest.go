@@ -22,7 +22,8 @@
 //	          refs table), so one another sidecar signed is consumed unrecorded
 //	erased    a signed ERASE consumes its deposit without a message. If a deposit-only ERASE races the mailbox push,
 //	          the post-commit check withholds callbacks. Readers mask the signed message id and a repo admin's next
-//	          pass destroys any new body and index slots under the original erasure id (mail_erase_late.go)
+//	          pass destroys any new body and index slots under the original erasure id (mail_erase_late.go). An
+//	          erasure that fails there holds back no mail: the pass goes on, and answers its error at its end
 //	trailer   the plaintext splits into the message and its MailDeposit (mail_ingest_reader.go); one that does not
 //	          split, or names no recipient, is consumed unrecorded, and one of an unknown version or past this
 //	          reader's bound stands for a reader that knows it
@@ -465,6 +466,10 @@ type MailIngestArgs struct {
 	UsedAt func(ctx context.Context, address string, domain string, at time.Time) error
 	// Called with each message this device's push wrote, on the pass's goroutine.
 	Message func(message *MailMessage)
+	// Called with each new message before the push that writes it, on the pass's goroutine: what must be known of it even
+	// where the push's answer is lost, or the process ends right after it, and Message is never called. A merged message
+	// and a blocked one never reach it.
+	filing func(message *MailMessage)
 	// Called with each alarm, on the pass's goroutine. MAIL-M7-25 raises them as mail_receiver_alarm events.
 	Alarm func(alarm *MailIngestAlarm)
 	// Whether the repo is read-only for now, as the hosted mail repos are in a downgrade's grace until the wizard
@@ -708,29 +713,38 @@ func (self *MailIngestor) Ingest(ctx context.Context) (*MailIngestPass, error) {
 	if _, err := self.erased.refresh(ctx, self.repo.Erasures); err != nil {
 		return pass, err
 	}
-	if err := self.reconcileErased(ctx); err != nil {
-		return pass, err
+	// An erasure that cannot be finished, as one in a month with an i/ segment that does not parse, holds back no mail:
+	// the read above names what it erased, so none of that is written again. Its error is answered once the mail is in,
+	// and the next pass takes it up again after RetryInterval.
+	erasedErr := self.reconcileErased(ctx)
+	if err := self.ingestRefs(ctx, pass); err != nil {
+		return pass, errors.Join(err, erasedErr)
 	}
+	self.eraseTrash(ctx)
+	return pass, erasedErr
+}
+
+// Every depositor's ref, in id order. The first failure stops the walk.
+func (self *MailIngestor) ingestRefs(ctx context.Context, pass *MailIngestPass) error {
 	// a person's verdict since the last pass, on this device or another, is taught by a scorer of its own
 	self.scorer.Refresh()
 	depositorIds, err := self.repo.Depositors(ctx)
 	if err != nil {
-		return pass, err
+		return err
 	}
 	for _, depositorId := range depositorIds {
 		if err := ctx.Err(); err != nil {
-			return pass, err
+			return err
 		}
 		if self.authority.DepositorClass(self.repoId, depositorId, nil) == MailDepositorReceipts {
 			// an owner-bound repo's reader's receipt ref, which the record ingests: never opened here
 			continue
 		}
 		if err := self.ingestRef(ctx, depositorId, pass); err != nil {
-			return pass, err
+			return err
 		}
 	}
-	self.eraseTrash(ctx)
-	return pass, nil
+	return nil
 }
 
 // Erases what has stood in trash for its retention, at most once a TrashInterval: see the file header's trash row. An
@@ -1145,6 +1159,13 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 			return false, err
 		}
 	}
+	ingested := &MailMessage{
+		RepoId: self.repoId, Id: messageId, Month: prepared.month, Entry: entry, Label: prepared.label, DepositorId: depositorId,
+		Untrusted: MailEntryUntrusted(entry), ByteCount: uint64(max(prepared.messageByteCount, 0)), Merged: prepared.merged,
+	}
+	if self.args.filing != nil && !prepared.blocked && !prepared.merged {
+		self.args.filing(ingested)
+	}
 	testHookBarrier("mail.ingest.push.before", "")
 	// the m/ write's mark: where the search index is on, its rows of the message carry the outside bit (search's)
 	_, err = self.index.Append(ctx, entry, &mailStoreWrite{Path: prepared.path, Source: prepared.content, Outside: MailEntryUntrusted(entry)})
@@ -1174,10 +1195,6 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 		return true, nil
 	}
 
-	ingested := &MailMessage{
-		RepoId: self.repoId, Id: messageId, Month: prepared.month, Entry: entry, Label: prepared.label, DepositorId: depositorId,
-		Untrusted: MailEntryUntrusted(entry), ByteCount: uint64(max(prepared.messageByteCount, 0)), Merged: prepared.merged,
-	}
 	if !prepared.merged {
 		ingested.ReceiverDeposit = mailReceiverDeposit(prepared.effective)
 		ingested.Sni = dnsAsciiLower(prepared.effective.GetIngress().GetSni())

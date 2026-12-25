@@ -333,6 +333,12 @@ func (self *pageWitnessSources) Fork() *ConfigForkError {
 	return nil
 }
 
+// See headCheckReadPastSource.
+func (self *pageWitnessSources) ReadPast(pin *bridge.AuthPin) bool {
+	auth := self.auth()
+	return auth != nil && headCheckReadPast(auth, pin)
+}
+
 // See HeadCheckAuthSource.
 func (self *pageWitnessSources) ChainAt(version uint64) ([]byte, bool) {
 	if auth := self.auth(); auth != nil {
@@ -1007,6 +1013,36 @@ func (self *pageWitness) SealAllowed(groupId Id) error {
 		return stop.SealAllowed(groupId)
 	}
 	return nil
+}
+
+// Why content this device had to seal waits, judged as a seal is, so offline too.
+func (self *pageWitness) SealStops() []*HeadStopError {
+	if stop, err := self.sealStop(); err == nil && stop != nil {
+		return stop.SealStops()
+	}
+	return nil
+}
+
+// Tracks a revocation this device signed in the live store's stop state, which keeps it over a restart.
+func (self *pageWitness) TrackRevocation(position uint64) {
+	if stop, _ := self.sealStop(); stop != nil {
+		stop.TrackRevocation(position)
+	}
+}
+
+// The revocations this device signed that no other device has been seen to hold.
+func (self *pageWitness) UnwitnessedRevocations() []uint64 {
+	if stop, _ := self.currentStop(); stop != nil {
+		return stop.UnwitnessedRevocations()
+	}
+	return nil
+}
+
+// Asks for the round the device slept past (HeadStopState.CheckClock), as Sidecar.CheckClock has it do.
+func (self *pageWitness) CheckClock() {
+	if stop, _ := self.currentStop(); stop != nil {
+		stop.CheckClock()
+	}
 }
 
 // Routes an externally observed fork to the live store's stop state.

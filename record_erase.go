@@ -14,11 +14,21 @@
 //	          shell reaches it; a class 7 entry, which lasts as long as the log, is refused
 //	journal   one file a erasure, written before the first push and after each step, so a restart goes on from evs's
 //	          state: Resume sends a journaled ERASE again under its push id, which evs answers as it answered it, and
-//	          takes up the step the journal names. An erasure that waits, or that a failure stopped after its first
-//	          ERASE, is tried again by the record's loop from its journal's next try (hookErasures), and one that a kill cut
-//	          off after it drew its ERASEs at the loop's next pass
+//	          takes up the step the journal names. An erasure that waits, or that a failure stopped, is tried again by
+//	          the record's loop from its journal's next try (hookErasures), and one that a kill cut off at the loop's
+//	          next pass. One that is asked for again before anything of it has gone, as while the log's index side is
+//	          away, is the new one's to make: its own journal goes. An expiry of which nothing has gone is left
+//	          to its next pass, not taken up from its journal, since what is kept, and for how long, may have changed;
+//	          only one whose entries this process shows as expired already goes on, as no pass of it would name them
+//	refused   what refuses an erasure, a CUT of too many documents or a journaled one in a log whose index takes part,
+//	          is asked before anything else, while its entries still read live, and is not asked again once it passed.
+//	          So a refused erasure leaves nothing behind: its journal goes, and this device's reader shows the entries
+//	          as before. Were they marked first, each of them would read as erased with its keys standing, which holds
+//	          every redaction of the log open (record_redacted.go's erasedStanding). A redaction's erasure alone marks
+//	          its entries first, since their replacements stand for them already, and scrub_rewrite.go says which of
+//	          them have no room
 //	copies    step 1: the log is read to its head, every stream and deposit ref (RECORD.md section 8's every copy): the
-//	          named entries are marked erased in this device's reader before anything else, so an ingest pass refuses
+//	          named entries are marked erased in this device's reader before anything goes, so an ingest pass refuses
 //	          them (section 5.4's erased step); a log this device ingests is ingested first, so a deposit holding a named
 //	          entry is consumed and its slot deleted with no other entry lost; a deposit still standing after that, as
 //	          at the storage limit, has its slot named in the ERASE and is consumed, its batch's other entries then a gap
@@ -35,8 +45,9 @@
 //	          on the log's ur/index lists each copy RECORD.md 7.1 makes a document, at its path's entry version, and
 //	          the card of each stream holding a copy of a run card's source entry, through the epoch the CUT names
 //	          (QD-779, QD-781). No ERASE of steps 2 and 3 then says complete: an erasure is complete only after its
-//	          CUT. A full erasure set makes the erasure wait RetryInterval, its bodies gone already, and one whose CUT
-//	          would list more than CutDocumentCount documents is refused before anything is erased. An erasure none of
+//	          CUT. A full erasure set makes the erasure wait RetryInterval, its bodies gone already. One of more than
+//	          CutDocumentCount documents takes a CUT for each so many, one ended before the next (evs_index_parts.go),
+//	          and one of more than CutPartCount such CUTs is refused before anything is erased. An erasure none of
 //	          whose entries is a document or a card's source lists nothing, takes none of steps 4 to 6, and its last
 //	          ERASE says complete, as in format 1
 //	journaled an erasure whose caller journals steps of its own that follow under the same erasure id and end it
@@ -149,8 +160,6 @@ var (
 	// A format-2 log's erasure whose index side did not open, or a copy whose stream states no ref: the erasure
 	// stays journaled and its CUT, re-entry and rewrite wait for it.
 	ErrRecordEraseIndexUnavailable = errors.New("record erase: the log's search index is unavailable")
-	// A journaled erasure another device would take up and end as its own (ResumeOthers).
-	errRecordEraseJournaledIndex = fmt.Errorf("%w: a journaled erasure in a log whose index takes part", ErrRecordEraseInvalid)
 )
 
 // What the eraser runs by.
@@ -168,8 +177,8 @@ type RecordEraserSettings struct {
 	// The most CUTs one erasure takes: 64, a reading, so 16,384 documents, one a turn of its runs. An erasure of more is
 	// refused before anything is erased (ErrRecordEraseTooLarge). Positive.
 	CutPartCount int
-	// Between tries of an erasure that waits on a full erasure set, or that a failure stopped after its first ERASE:
-	// 10 min, a reading, as the index's re-entry retry (IndexEraseSettings.ReentryRetryInterval). Positive.
+	// Between tries of an erasure that waits on a full erasure set, or that a failure stopped: 10 min, a reading, as the
+	// index's re-entry retry (IndexEraseSettings.ReentryRetryInterval). Positive.
 	RetryInterval time.Duration
 }
 
@@ -291,6 +300,10 @@ type recordEraseJournal struct {
 	// a redaction's erasure entry's source, 0 for another reason
 	Source uint32 `json:"source,omitempty"`
 	Step   string `json:"step"`
+	// Nothing refuses it any more (the file header's refused row): its entries may be marked erased.
+	Judged bool `json:"judged,omitempty"`
+	// This device's reader read the log for it just now; a journal that is taken up again reads it first.
+	read bool
 	// the ERASEs, each drawn and journaled before it first goes
 	Erases []*recordEraseJournalPush `json:"erases,omitempty"`
 	// the deposits consumed after their slots were named
@@ -304,10 +317,11 @@ type recordEraseJournal struct {
 	Listing   bool                          `json:"listing,omitempty"`
 	Documents []*recordEraseJournalDocument `json:"documents,omitempty"`
 	Cards     []*recordEraseJournalCard     `json:"cards,omitempty"`
-	// The turns of the entries' runs in a vault as the entries' bodies told them before they went, and whether they did:
-	// where not, the index's rows are read for them (findTurns).
-	Turns      []*recordEraseJournalCard `json:"turns,omitempty"`
-	TurnsNamed bool                      `json:"turns_named,omitempty"`
+	// The turns of the entries' runs in a vault as the entries' bodies told them before they went. Where they did not, the
+	// index's rows are read for them (findTurns).
+	Turns []*recordEraseJournalCard `json:"turns,omitempty"`
+	// Every turn is among the documents: the bodies told them, or every file of the index read after the CUT.
+	TurnsNamed bool `json:"turns_named,omitempty"`
 	// Step 3's read was taken and its ERASEs drawn, from Erases[RereadFrom:].
 	Reread     bool `json:"reread,omitempty"`
 	RereadFrom int  `json:"reread_from,omitempty"`
@@ -338,6 +352,11 @@ func (self *recordEraseJournal) listed() map[string]bool {
 	return keys
 }
 
+// Whether a turn found after the erasure's CUT is still to go through its own.
+func (self *recordEraseJournal) owes() bool {
+	return slices.ContainsFunc(self.Documents, func(document *recordEraseJournalDocument) bool { return document.Owed })
+}
+
 // Adds turns, every version of each, to the documents and cards that do not name them.
 func (self *recordEraseJournal) list(turns []*recordEraseJournalCard) {
 	listed := self.listed()
@@ -350,14 +369,22 @@ func (self *recordEraseJournal) list(turns []*recordEraseJournalCard) {
 	}
 }
 
-// Whether the record's loop goes on with the erasure at nowMillis. One whose ERASEs are drawn and that names no next try
-// was cut off by a kill, and Resume did not come to it where an earlier one failed. A wait that a clock ahead of this one
-// set is over: it would last as long as that clock was ahead.
+// Whether the record's loop goes on with the erasure at nowMillis. One that names no next try was cut off by a kill, and
+// Resume did not come to it where an earlier one failed. A wait that a clock ahead of this one set is over: it would last
+// as long as that clock was ahead.
 func (self *recordEraseJournal) due(nowMillis int64) bool {
-	if self.NextTryMillis == 0 {
-		return self.Step != recordEraseStepPlanned || 0 < len(self.Erases)
-	}
-	return self.NextTryMillis <= nowMillis || nowMillis < self.DeferredMillis
+	return self.NextTryMillis == 0 || self.NextTryMillis <= nowMillis || nowMillis < self.DeferredMillis
+}
+
+// Whether nothing of the erasure has gone and nothing of it is drawn yet.
+func (self *recordEraseJournal) undrawn() bool {
+	return self.Step == recordEraseStepPlanned && len(self.Erases) == 0
+}
+
+// Whether the erasure asks what may refuse it before its entries are marked erased: every one but a redaction's (the file
+// header's refused row).
+func (self *recordEraseJournal) judges() bool {
+	return RecordErasureReason(self.Reason) != RecordErasureReasonRedaction
 }
 
 // One ERASE of an erasure.
@@ -383,6 +410,8 @@ type recordEraseJournalDocument struct {
 	Version uint64 `json:"version,omitempty"`
 	// A run card, listed through the epoch the CUT names.
 	ThroughEpoch bool `json:"through_epoch,omitempty"`
+	// A turn the index held after the erasure's CUT, whose own CUT is still to go through (cutFound).
+	Owed bool `json:"owed,omitempty"`
 }
 
 // One run card the re-entry folds again: its stream and run.
@@ -652,12 +681,11 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 		return nil, err
 	}
 	entryIds := slices.Clone(args.EntryIds)
-	if args.Reason != RecordErasureReasonRedaction {
-		// an entry a redaction rewrote goes with every replacement of it
-		entryIds = append(entryIds, reader.replacementsOf(args.LogId, entryIds)...)
-	}
 	slices.SortFunc(entryIds, Id.Cmp)
 	entryIds = slices.Compact(entryIds)
+	if args.Reason != RecordErasureReasonRedaction {
+		entryIds = reader.withReplacements(args.LogId, entryIds)
+	}
 	for _, entryId := range entryIds {
 		if entry, ok := reader.Entry(args.LogId, entryId); ok && entry.Header.Kind().Class() == RecordClassLog {
 			return nil, fmt.Errorf("%w: entry %s", ErrRecordEraseLogClass, entryId)
@@ -685,21 +713,46 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 	}
 	journal := &recordEraseJournal{
 		ErasureId: erasureId, LogId: args.LogId, EntryIds: entryIds, Reason: uint32(args.Reason), RequestId: args.RequestId,
-		Journaled: args.Journaled, Step: recordEraseStepPlanned, Source: uint32(args.Source),
+		Journaled: args.Journaled, Step: recordEraseStepPlanned, Source: uint32(args.Source), read: true,
 	}
-	// a side that does not answer names nothing and refuses nothing here: the run waits for it
-	if index, err := self.indexOf(ctx, args.LogId); err == nil && index != nil {
-		self.nameTurns(ctx, journal, index)
-		if args.Reason != RecordErasureReasonRedaction {
-			if err := self.refusal(ctx, journal, index); err != nil {
-				return nil, err
-			}
-		}
+	if !journal.judges() {
+		// run marks its entries before anything reads their bodies
+		self.nameTurns(ctx, journal)
 	}
 	if err := self.writeJournal(journal); err != nil {
 		return nil, err
 	}
+	if err := self.replaceUnbegun(journal); err != nil {
+		return nil, err
+	}
 	return self.run(ctx, journal)
+}
+
+// Drops the journals of erasures that journal's makes now: those of the same reason that name no other entry, and that
+// stopped before they were judged, as where the log's index side was away, so that nothing of them shows anywhere. A person
+// who asks again, and each pass of expiry, would else leave one more for the record's loop to make. One that a request of its
+// own names is that request's, and stays.
+func (self *RecordEraser) replaceUnbegun(journal *recordEraseJournal) error {
+	if !journal.judges() || journal.Journaled || len(journal.RequestId) != 0 {
+		return nil
+	}
+	journals, err := self.readJournals()
+	if err != nil {
+		return err
+	}
+	for _, held := range journals {
+		if held.ErasureId == journal.ErasureId || held.LogId != journal.LogId || held.Reason != journal.Reason || held.Journaled ||
+			!held.undrawn() || held.Judged || slices.ContainsFunc(held.EntryIds, func(entryId Id) bool {
+			_, named := slices.BinarySearchFunc(journal.EntryIds, entryId, Id.Cmp)
+			return !named
+		}) {
+			continue
+		}
+		if err := self.store.Remove(recordEraseJournalName(held.ErasureId)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Whether sidecarId erases in logId: an admin of the log that keeps a stream there, so a deposit holding an entry it
@@ -1052,56 +1105,75 @@ func (self *RecordEraser) documentsOf(ctx context.Context, index RecordEraseInde
 // Keeps in journal the turns of its entries' runs as their bodies tell them, before this device's reader drops the
 // bodies: once an entry is erased nothing here names the turns that began in it. Where a body does not read, or the
 // index's side does not answer, the index's own rows tell them later (findTurns).
-func (self *RecordEraser) nameTurns(ctx context.Context, journal *recordEraseJournal, index RecordEraseIndex) {
-	if !self.namesTurns(index, journal.LogId) {
+func (self *RecordEraser) nameTurns(ctx context.Context, journal *recordEraseJournal) {
+	index, err := self.indexOf(ctx, journal.LogId)
+	if err != nil || index == nil || !self.tellsTurns(index, journal) {
 		return
-	}
-	for _, entryId := range journal.EntryIds {
-		if entry, ok := self.record.reader.Entry(journal.LogId, entryId); !ok || !entry.State.worded() {
-			return
-		}
 	}
 	_, cards, err := self.documentsOf(ctx, index, journal.LogId, journal.EntryIds, nil)
 	if err != nil {
 		return
 	}
-	for _, card := range cards {
-		if card.Turn {
-			journal.Turns = append(journal.Turns, card)
-		}
-	}
-	journal.TurnsNamed = true
+	journal.nameTurns(cards)
 }
 
-// What plan refuses journal's erasure for, nil for nothing, asked before the erasure begins: from its first step this
-// device's reader counts the entries erased, and nothing takes that back (RecordReader.noteErased). One refused later would
-// read erased here until the device starts again, over keys that stand. A redaction's is refused by its plan alone: it is
-// tried again under its own id, and the person reads what is left (scrubRewrite.erase).
-func (self *RecordEraser) refusal(ctx context.Context, journal *recordEraseJournal, index RecordEraseIndex) error {
-	if journal.Journaled {
-		return errRecordEraseJournaledIndex
+// Whether the bodies of journal's entries, all of them here, tell this device the turns of their runs.
+func (self *RecordEraser) tellsTurns(index RecordEraseIndex, journal *recordEraseJournal) bool {
+	if !self.namesTurns(index, journal.LogId) {
+		return false
 	}
-	if _, err := self.listing(ctx, journal, index); errors.Is(err, ErrRecordEraseTooLarge) {
-		return err
+	return !slices.ContainsFunc(journal.EntryIds, func(entryId Id) bool {
+		entry, ok := self.record.reader.Entry(journal.LogId, entryId)
+		return !ok || !entry.State.worded()
+	})
+}
+
+// Takes the turns among cards as those of the journal's entries.
+func (self *recordEraseJournal) nameTurns(cards []*recordEraseJournalCard) {
+	self.Turns = nil
+	for _, card := range cards {
+		if card.Turn {
+			self.Turns = append(self.Turns, card)
+		}
 	}
+	self.TurnsNamed = true
+}
+
+// Asks what may refuse journal's erasure while its entries still read live (the file header's refused row), and keeps the
+// turns their bodies tell: ErrRecordEraseTooLarge or ErrRecordEraseInvalid for one that is refused, any other error for one
+// that cannot be judged yet.
+func (self *RecordEraser) judge(ctx context.Context, journal *recordEraseJournal, index RecordEraseIndex) error {
+	if index != nil && journal.Journaled {
+		return fmt.Errorf("%w: a journaled erasure in a log whose index takes part", ErrRecordEraseInvalid)
+	}
+	if index != nil {
+		tells := !journal.TurnsNamed && self.tellsTurns(index, journal)
+		documents, cards, err := self.documentsOf(ctx, index, journal.LogId, journal.EntryIds, nil)
+		if err != nil {
+			return err
+		}
+		if tells {
+			journal.nameTurns(cards)
+		}
+		if _, err := self.listing(journal, documents, cards); err != nil {
+			return err
+		}
+	}
+	journal.Judged = true
 	return nil
 }
 
-// Whether the CUT of journal's erasure would list a document of index now, a late read adding at most a few.
-// ErrRecordEraseTooLarge where it would list more than one erasure takes.
-func (self *RecordEraser) listing(ctx context.Context, journal *recordEraseJournal, index RecordEraseIndex) (bool, error) {
-	documents, cards, err := self.documentsOf(ctx, index, journal.LogId, journal.EntryIds, nil)
-	if err != nil {
-		return false, err
-	}
+// What journal's CUT would list of documents and cards, its entries' own as the log stands: those and its turns.
+// ErrRecordEraseTooLarge beside it for more than one erasure takes of the index.
+func (self *RecordEraser) listing(journal *recordEraseJournal, documents []*recordEraseJournalDocument, cards []*recordEraseJournalCard) (*recordEraseJournal, error) {
 	listing := &recordEraseJournal{Documents: documents, Cards: cards}
 	if 0 < len(documents) {
 		listing.list(journal.Turns)
 	}
 	if most := self.settings.CutDocumentCount * max(self.settings.CutPartCount, 1); most < len(listing.Documents) {
-		return false, fmt.Errorf("%w: %d documents, at most %d", ErrRecordEraseTooLarge, len(listing.Documents), most)
+		return listing, fmt.Errorf("%w: %d documents, at most %d", ErrRecordEraseTooLarge, len(listing.Documents), most)
 	}
-	return 0 < len(documents), nil
+	return listing, nil
 }
 
 // Whether the documents of index's log tell turns this device can name: a vault's, but not where it reads one page of
@@ -1110,25 +1182,30 @@ func (self *RecordEraser) namesTurns(index RecordEraseIndex, logId Id) bool {
 	return index.LogKind() == protocol.RepoKind_REPO_KIND_VAULT && self.privateReads(logId) == nil
 }
 
-// The turns the index holds of the listed cards' runs that journal's documents do not name: those of erased entries
-// whose bodies told nobody here. fenced looks only for what was written before the newest CUT. A file that does not read
-// tells none: the rewrite finds it too, and leaves the erasure unproven until it reads.
-func (self *RecordEraser) findTurns(ctx context.Context, index RecordEraseIndex, journal *recordEraseJournal, fenced bool) ([]*recordEraseJournalCard, error) {
+// The turns the index holds of the listed cards' runs that journal's documents do not name, or name as owed a CUT: those
+// of erased entries whose bodies told nobody here. fenced looks only for what was written before the newest CUT. False
+// where a file did not read, or is in a newer build's format: it may hold more of them, and only a later look tells.
+func (self *RecordEraser) findTurns(ctx context.Context, index RecordEraseIndex, journal *recordEraseJournal, fenced bool) ([]*recordEraseJournalCard, bool, error) {
 	if journal.TurnsNamed || !self.namesTurns(index, journal.LogId) {
-		return nil, nil
+		return nil, true, nil
 	}
 	listed := journal.listed()
-	found := []*recordEraseJournalCard{}
+	for _, document := range journal.Documents {
+		if document.Owed {
+			delete(listed, string(document.Key))
+		}
+	}
+	found, whole := []*recordEraseJournalCard{}, true
 	for _, card := range journal.Cards {
 		if card.Turn {
 			continue
 		}
 		keys, err := index.DocumentsNamed(ctx, card.RefId, indexTurnPrefix(card.RunId), fenced)
 		if errors.Is(err, errIndexDocumentsUnread) || errors.Is(err, errIndexMergeNewerFormat) {
-			return nil, nil
+			whole, err = false, nil
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for _, key := range keys {
 			if !listed[string(key[:])] {
@@ -1136,7 +1213,45 @@ func (self *RecordEraser) findTurns(ctx context.Context, index RecordEraseIndex,
 			}
 		}
 	}
-	return found, nil
+	return found, whole, nil
+}
+
+// Lists turns the index held after the erasure's own CUT, as where a file did not read when that was built, with those an
+// earlier try still owes: in parts where they are more than the set holds of an erasure at once. Journaled before they go,
+// owed until they went through. An owed one that found lacks goes too: its part took it, or its stream's writer folded it
+// again while a part waited, for an entry that stands, and versions of its file from before still hold it.
+func (self *RecordEraser) cutFound(ctx context.Context, index RecordEraseIndex, journal *recordEraseJournal, found []*recordEraseJournalCard) (*IndexCutPartsResult, error) {
+	held := map[string]bool{}
+	for _, turn := range found {
+		held[string(turn.Key)] = true
+	}
+	journal.list(found)
+	late := &recordEraseJournal{ErasureId: journal.ErasureId}
+	for _, document := range journal.Documents {
+		if document.Owed = document.Owed || held[string(document.Key)]; document.Owed {
+			late.Documents = append(late.Documents, document)
+		}
+	}
+	documents, err := late.cutDocuments()
+	if err != nil {
+		return nil, err
+	}
+	for _, document := range documents {
+		document.Held = held[string(document.Key[:])]
+	}
+	if err := self.writeJournal(journal); err != nil {
+		return nil, err
+	}
+	parts, err := index.CutParts(ctx, &IndexCutPartsArgs{
+		ErasureId: journal.ErasureId, Documents: documents, DocumentCount: self.settings.CutDocumentCount, Relisted: true,
+	})
+	if err != nil || !parts.Through {
+		return parts, err
+	}
+	for _, document := range journal.Documents {
+		document.Owed = false
+	}
+	return parts, self.writeJournal(journal)
 }
 
 // Draws ERASE pushes for keys, at most EraseKeyCount keys a push, the last saying complete where complete.
@@ -1155,11 +1270,12 @@ func (self *RecordEraser) drawErases(keys []*RecordSlotKey, complete bool) ([]*r
 
 // Step 1: what the erasure takes, journaled before anything goes: the copies' keys and the deposits standing, the
 // ERASEs and CONSUMEs drawn, and in a format-2 log whether its index takes part. ErrRecordEraseTooLarge before
-// anything is drawn where its CUT would list too many documents, and ErrRecordEraseInvalid for a journaled erasure in
-// a log whose index takes part, which another device taking it up (ResumeOthers) would end as its own.
+// anything is drawn where its CUT would list too many documents, unless the erasure was judged before: what came since then
+// goes with the rest, a few documents more, as what comes before the CUT does. ErrRecordEraseInvalid for a journaled erasure
+// in a log whose index takes part, which another device taking it up (ResumeOthers) would end as its own.
 func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal, index RecordEraseIndex) error {
 	if journal.Journaled && index != nil {
-		return errRecordEraseJournaledIndex
+		return fmt.Errorf("%w: a journaled erasure in a log whose index takes part", ErrRecordEraseInvalid)
 	}
 	writer := self.record.writer
 	reader := self.record.reader
@@ -1252,10 +1368,15 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 	}
 	keys = reader.keysStanding(logId, keys)
 	if index != nil {
-		// format 2
-		if journal.Listing, err = self.listing(ctx, journal, index); err != nil {
+		// format 2: the documents its CUT would list now, a late read adding at most a few
+		documents, cards, err := self.documentsOf(ctx, index, logId, journal.EntryIds, nil)
+		if err != nil {
 			return err
 		}
+		if _, err := self.listing(journal, documents, cards); err != nil && !journal.Judged {
+			return err
+		}
+		journal.Listing = 0 < len(documents)
 	}
 	// a deposit the ingest could not take: its slot goes, then the deposit, its other entries a gap
 	depositorIds := []Id{}
@@ -1419,7 +1540,8 @@ func (self *RecordEraser) rereadMetadata(ctx context.Context, reader *RecordRead
 		if journal.Listing {
 			journal.Documents, journal.Cards = documents, cards
 			journal.list(journal.Turns)
-			found, err := self.findTurns(ctx, index, journal, false)
+			// what a file that does not read holds of them is looked for again after the CUT (indexParts)
+			found, _, err := self.findTurns(ctx, index, journal, false)
 			if err != nil {
 				return nil, err
 			}
@@ -1454,8 +1576,8 @@ func (self *RecordEraser) reread(ctx context.Context, journal *recordEraseJourna
 	return self.writeJournal(journal)
 }
 
-// A wait or a failure after the erasure's first ERASE: the record's loop goes on with it from RetryInterval, or from
-// nextTry where that is later.
+// A wait or a failure of an erasure: the record's loop goes on with it from RetryInterval, or from nextTry where that is
+// later.
 func (self *RecordEraser) deferJournal(journal *recordEraseJournal, nextTry time.Time) {
 	now := self.record.writer.clock.Now()
 	if nextTry.Before(now.Add(self.settings.RetryInterval)) {
@@ -1470,11 +1592,27 @@ func (self *RecordEraser) deferJournal(journal *recordEraseJournal, nextTry time
 // One erasure from its journal's step to its end: see the file header's rows.
 func (self *RecordEraser) run(ctx context.Context, journal *recordEraseJournal) (*RecordEraseResult, error) {
 	result, err := self.runSteps(ctx, journal)
-	if err != nil && (journal.Step != recordEraseStepPlanned || 0 < len(journal.Erases)) {
-		// once its ERASEs are drawn an erasure is never left for a restart alone
+	if err != nil && !(journal.undrawn() && recordEraseRefuses(err)) {
+		// an erasure that was not refused is never left for a restart alone
 		self.deferJournal(journal, time.Time{})
 	}
 	return result, err
+}
+
+// Whether err says that an erasure of which nothing has gone may not run at all.
+func recordEraseRefuses(err error) bool {
+	return errors.Is(err, ErrRecordEraseTooLarge) || errors.Is(err, ErrRecordEraseInvalid)
+}
+
+// err, which stopped journal's erasure before anything of it was drawn: one that refuses it takes its journal along, so that
+// nothing takes it up again.
+func (self *RecordEraser) stopped(journal *recordEraseJournal, err error) error {
+	if recordEraseRefuses(err) {
+		if removeErr := self.store.Remove(recordEraseJournalName(journal.ErasureId)); removeErr != nil {
+			return removeErr
+		}
+	}
+	return err
 }
 
 // run's steps.
@@ -1483,25 +1621,51 @@ func (self *RecordEraser) runSteps(ctx context.Context, journal *recordEraseJour
 	reader := self.record.reader
 	logId := journal.LogId
 	// from here no ingest of this device takes a named entry
-	reader.noteErased(logId, journal.EntryIds, nil)
-	if RecordErasureReason(journal.Reason) == RecordErasureReasonRetention {
-		// expiry's erasure: its entries read expired (record_retention.go)
-		reader.noteExpired(logId, journal.EntryIds)
+	mark := func() {
+		reader.noteErased(logId, journal.EntryIds, nil)
+		if RecordErasureReason(journal.Reason) == RecordErasureReasonRetention {
+			// expiry's erasure: its entries read expired (record_retention.go)
+			reader.noteExpired(logId, journal.EntryIds)
+		}
+	}
+	unjudged := journal.undrawn() && journal.judges() && !journal.Judged
+	if journal.undrawn() && !journal.read && RecordErasureReason(journal.Reason) == RecordErasureReasonRetention {
+		if unjudged || slices.ContainsFunc(journal.EntryIds, func(entryId Id) bool { return !reader.Erased(logId, entryId) }) {
+			// a pass that failed runs again (record_retention.go), by the policies and the holds of then
+			return nil, self.store.Remove(recordEraseJournalName(journal.ErasureId))
+		}
+		// this process shows its entries expired already, and no later pass would name them: it goes on
+	}
+	if !unjudged {
+		mark()
 	}
 	index, indexErr := self.indexOf(ctx, logId)
-	if journal.Step == recordEraseStepPlanned && len(journal.Erases) == 0 {
-		if indexErr != nil {
-			// nothing has gone: the erasure waits for its index side as it would for evs
-			return nil, indexErr
-		}
-		if err := self.plan(ctx, journal, index); err != nil {
-			if errors.Is(err, ErrRecordEraseTooLarge) || errors.Is(err, ErrRecordEraseInvalid) {
-				// refused, nothing erased: no restart takes it up
-				if removeErr := self.store.Remove(recordEraseJournalName(journal.ErasureId)); removeErr != nil {
-					return nil, removeErr
-				}
-			}
+	if journal.undrawn() && indexErr != nil {
+		// nothing has gone: the erasure waits for its index side as it would for evs
+		return nil, indexErr
+	}
+	if journal.undrawn() && journal.judges() && !journal.read {
+		if err := reader.Sync(ctx, logId); err != nil {
 			return nil, err
+		}
+		journal.read = true
+		// a redaction may have rewritten an entry of it while it waited, as no erasure had taken the entry
+		if entryIds := reader.withReplacements(logId, journal.EntryIds); len(entryIds) != len(journal.EntryIds) {
+			journal.EntryIds, journal.TurnsNamed = entryIds, false
+			if !unjudged {
+				mark()
+			}
+		}
+	}
+	if unjudged {
+		if err := self.judge(ctx, journal, index); err != nil {
+			return nil, self.stopped(journal, err)
+		}
+		mark()
+	}
+	if journal.undrawn() {
+		if err := self.plan(ctx, journal, index); err != nil {
+			return nil, self.stopped(journal, err)
 		}
 	}
 	result := &RecordEraseResult{ErasureId: journal.ErasureId, LogId: logId, Erased: journal.Erased, Missing: journal.Missing}
@@ -1759,27 +1923,36 @@ func (self *RecordEraser) indexParts(ctx context.Context, journal *recordEraseJo
 			owed = at
 		}
 	}
-	found, err := self.findTurns(ctx, index, journal, true)
+	found, whole, err := self.findTurns(ctx, index, journal, true)
 	if err != nil {
 		return owed, err
 	}
-	if 0 < len(found) {
-		// a push built before the ERASE landed between the read of the index and the CUT
-		late := &recordEraseJournal{}
-		late.list(found)
-		documents, err := late.cutDocuments()
+	if 0 < len(found) || journal.owes() {
+		// a push built before the ERASE landed between the read of the index and the CUT, a file reads only now, or a part
+		// waited at an earlier try
+		parts, err := self.cutFound(ctx, index, journal, found)
+		if errors.Is(err, ErrIndexErasureSetFull) {
+			indexResult.Waiting = true
+			return writer.clock.Now().Add(self.settings.RetryInterval), nil
+		}
 		if err != nil {
 			return owed, err
 		}
-		if _, err := index.Cut(ctx, &IndexCutArgs{ErasureId: journal.ErasureId, Documents: documents}); errors.Is(err, ErrIndexErasureSetFull) {
-			indexResult.Waiting = true
-			return writer.clock.Now().Add(self.settings.RetryInterval), nil
-		} else if err != nil {
-			return owed, err
+		if !parts.Through {
+			// a part's files wait for an allowance, or did not read: the rest of them, and steps 5 and 6, follow it
+			nextTry := time.Time{}
+			if rewritten := parts.Rewrite; rewritten != nil {
+				indexResult.Erasure, indexResult.Unproven = rewritten.Erasure, rewritten.Unproven
+				if rewritten.Erasure != nil {
+					nextTry = rewritten.Erasure.NextTry
+				}
+			}
+			owe(nextTry)
+			indexResult.Waiting = !indexResult.Unproven
+			return owed, nil
 		}
-		journal.list(found)
 	}
-	if !journal.TurnsNamed {
+	if whole && !journal.TurnsNamed {
 		// no push built before the CUT lands after it
 		journal.TurnsNamed = true
 		if err := self.writeJournal(journal); err != nil {
@@ -1806,11 +1979,15 @@ func (self *RecordEraser) indexParts(ctx context.Context, journal *recordEraseJo
 	// journaled erasure's caller ends it, so nothing here says complete
 	testHookBarrier("record.erase.rewrite.before", recordChainIdText(logId))
 	rewritten, err := index.Rewrite(ctx, &IndexRewriteArgs{
-		ErasureId: journal.ErasureId, Complete: !journal.Journaled, Note: note, Relisted: journal.Late,
+		ErasureId: journal.ErasureId, Complete: !journal.Journaled && whole, Note: note, Relisted: journal.Late,
 	})
 	testHookBarrier("record.erase.rewrite.after", recordChainIdText(logId))
 	if err != nil {
 		return owed, err
+	}
+	if !whole {
+		// a file that may hold more of its turns did not read: the next try looks again before anything says complete
+		rewritten.leaveUnproven()
 	}
 	indexResult.Erasure, indexResult.Completed, indexResult.Unproven = rewritten.Erasure, rewritten.Completed, rewritten.Unproven
 	if rewritten.Erasure != nil && rewritten.Erasure.State == SidecarErasureWaiting {
@@ -2037,7 +2214,7 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 			}
 			journal.Listing = 0 < len(documents)
 			journal.Documents, journal.Cards = documents, cards
-			found, err := self.findTurns(ctx, index, journal, false)
+			found, _, err := self.findTurns(ctx, index, journal, false)
 			if err != nil {
 				return results, err
 			}
@@ -2059,17 +2236,6 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 		}
 	}
 	return results, nil
-}
-
-// The entries an erasure's body names.
-func recordErasureEntryIds(body *protocol.ErasureBody) []Id {
-	entryIds := []Id{}
-	for _, entryId := range body.GetEntryIds() {
-		if len(entryId) == len(Id{}) {
-			entryIds = append(entryIds, Id(entryId))
-		}
-	}
-	return entryIds
 }
 
 // Takes up, in a format-2 log, each erasure another device began and did not end (§11.12's reconcile row; §16.8's
@@ -2163,8 +2329,8 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 			ErasureId: erasureId, LogId: logId, Erased: entryIds,
 			Index: &RecordEraseIndexResult{},
 		}
-		index := &recordEraseTakenIndex{RecordEraseIndex: index, documentCount: self.settings.CutDocumentCount, find: func(ctx context.Context) ([]*IndexCutDocument, error) {
-			found, err := self.findTurns(ctx, index, journal, false)
+		index := &recordEraseTakenIndex{RecordEraseIndex: index, documentCount: self.settings.CutDocumentCount, find: func(ctx context.Context, fenced bool) ([]*IndexCutDocument, error) {
+			found, whole, err := self.findTurns(ctx, index, journal, fenced)
 			if err != nil {
 				return nil, err
 			}
@@ -2173,6 +2339,9 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 			documents, err := journal.cutDocuments()
 			for _, document := range documents {
 				document.Held = !listed[string(document.Key[:])]
+			}
+			if err == nil && !whole {
+				err = errIndexDocumentsUnread
 			}
 			return documents, err
 		}}
@@ -2641,11 +2810,11 @@ func (self *recordEraseNewestStore) Progress(ctx context.Context, erasureId Id) 
 }
 
 // An index an erasure another device began is taken up on (ResumeOthers): in parts, and asking find for the erasure's
-// documents only where a CUT is this device's to make, since what tells them reads the whole index.
+// documents only once the erasure is this device's to go on with, since what tells them reads the whole index.
 type recordEraseTakenIndex struct {
 	RecordEraseIndex
 	documentCount int
-	find          func(ctx context.Context) ([]*IndexCutDocument, error)
+	find          func(ctx context.Context, fenced bool) ([]*IndexCutDocument, error)
 }
 
 // See RecordEraseIndex.

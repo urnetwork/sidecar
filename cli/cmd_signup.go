@@ -56,7 +56,7 @@ func init() {
 }
 
 // The api's bounds on an agent key (server model/agent_key_model.go), which ur checks first: the api reads them at the
-// key's mint, when the network is made and paid for.
+// key's mint, when the network is made and paid for. Then ur's own bounds on what it takes of the api's answers.
 type urSignupSettings struct {
 	// 128 characters.
 	KeyNameMaxLength int
@@ -68,16 +68,22 @@ type urSignupSettings struct {
 	LocationMaxCount int
 	// ur's own bound, a hundred years, so the expiry stays a date the api reads.
 	ExpireMaxDays int
+	// The longest answer read from the api: 1 MiB. What is past it is not read.
+	AnswerMaxByteCount int64
+	// The most bytes of the api's own words in an error: 512.
+	RefusalMaxByteCount int
 }
 
 // The defaults, a fresh value each call.
 func defaultUrSignupSettings() *urSignupSettings {
 	return &urSignupSettings{
-		KeyNameMaxLength:  128,
-		SpendCapDayMaxUsd: 1_000_000,
-		PaymentCapMaxUsd:  100,
-		LocationMaxCount:  64,
-		ExpireMaxDays:     36500,
+		KeyNameMaxLength:    128,
+		SpendCapDayMaxUsd:   1_000_000,
+		PaymentCapMaxUsd:    100,
+		LocationMaxCount:    64,
+		ExpireMaxDays:       36500,
+		AnswerMaxByteCount:  1024 * 1024,
+		RefusalMaxByteCount: 512,
 	}
 }
 
@@ -186,7 +192,7 @@ func urAgentNetworkName() (string, error) {
 
 // Posts body as JSON to the api's path, with bearer when set, and decodes the answer into out. A non-2xx answer is
 // returned as its status and body, for the caller to read.
-func urApiPost(ctx context.Context, client *http.Client, apiUrl string, path string, bearer string, body any, out any) (int, []byte, error) {
+func urApiPost(ctx context.Context, client *http.Client, settings *urSignupSettings, apiUrl string, path string, bearer string, body any, out any) (int, []byte, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return 0, nil, err
@@ -204,7 +210,7 @@ func urApiPost(ctx context.Context, client *http.Client, apiUrl string, path str
 		return 0, nil, err
 	}
 	defer response.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	answer, err := io.ReadAll(io.LimitReader(response.Body, settings.AnswerMaxByteCount))
 	if err != nil {
 		return response.StatusCode, nil, err
 	}
@@ -217,7 +223,7 @@ func urApiPost(ctx context.Context, client *http.Client, apiUrl string, path str
 }
 
 // The message of an api refusal, for an error.
-func urApiRefusal(step string, status int, body []byte) error {
+func urApiRefusal(settings *urSignupSettings, step string, status int, body []byte) error {
 	message := strings.TrimSpace(string(body))
 	var decoded struct {
 		Error   any    `json:"error"`
@@ -236,15 +242,15 @@ func urApiRefusal(step string, status int, body []byte) error {
 			message = decoded.Message
 		}
 	}
-	if 512 < len(message) {
-		message = message[:512]
+	if settings.RefusalMaxByteCount < len(message) {
+		message = message[:settings.RefusalMaxByteCount]
 	}
 	return fmt.Errorf("%s refused (%d): %s", step, status, message)
 }
 
 // A wallet_auth over a fresh challenge, signed with wallet and with the double key its seed gives. The api takes each
 // challenge once.
-func urAgentWalletAuth(ctx context.Context, client *http.Client, apiUrl string, wallet ed25519.PrivateKey) (map[string]any, error) {
+func urAgentWalletAuth(ctx context.Context, client *http.Client, settings *urSignupSettings, apiUrl string, wallet ed25519.PrivateKey) (map[string]any, error) {
 	walletAddress := urAgentAddress(wallet)
 	operator := ""
 	if parsed, err := url.Parse(apiUrl); err == nil {
@@ -262,7 +268,7 @@ func urAgentWalletAuth(ctx context.Context, client *http.Client, apiUrl string, 
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	status, body, err := urApiPost(ctx, client, apiUrl, "/auth/wallet-challenge", "", map[string]any{
+	status, body, err := urApiPost(ctx, client, settings, apiUrl, "/auth/wallet-challenge", "", map[string]any{
 		"wallet_address": walletAddress,
 		"blockchain":     urAgentBlockchain,
 		"operator":       operator,
@@ -274,7 +280,7 @@ func urAgentWalletAuth(ctx context.Context, client *http.Client, apiUrl string, 
 		if challenge.Error != nil {
 			return nil, fmt.Errorf("the wallet challenge refused: %s", challenge.Error.Message)
 		}
-		return nil, urApiRefusal("the wallet challenge", status, body)
+		return nil, urApiRefusal(settings, "the wallet challenge", status, body)
 	}
 	if !challenge.DoubleKey {
 		return nil, errors.New("the api takes no double key beside a wallet, and ur signs no agent in by its wallet's signature alone")
@@ -294,8 +300,8 @@ func urAgentWalletAuth(ctx context.Context, client *http.Client, apiUrl string, 
 }
 
 // Signs in with the wallet: its network's token, empty where the wallet has no network.
-func urAgentLogin(ctx context.Context, client *http.Client, apiUrl string, wallet ed25519.PrivateKey) (string, error) {
-	walletAuth, err := urAgentWalletAuth(ctx, client, apiUrl, wallet)
+func urAgentLogin(ctx context.Context, client *http.Client, settings *urSignupSettings, apiUrl string, wallet ed25519.PrivateKey) (string, error) {
+	walletAuth, err := urAgentWalletAuth(ctx, client, settings, apiUrl, wallet)
 	if err != nil {
 		return "", err
 	}
@@ -305,7 +311,7 @@ func urAgentLogin(ctx context.Context, client *http.Client, apiUrl string, walle
 		} `json:"network"`
 		WalletAuth *struct{} `json:"wallet_auth"`
 	}
-	status, body, err := urApiPost(ctx, client, apiUrl, "/auth/login", "", map[string]any{"wallet_auth": walletAuth}, &login)
+	status, body, err := urApiPost(ctx, client, settings, apiUrl, "/auth/login", "", map[string]any{"wallet_auth": walletAuth}, &login)
 	if err != nil {
 		return "", fmt.Errorf("the wallet's sign-in: %w", err)
 	}
@@ -316,7 +322,7 @@ func urAgentLogin(ctx context.Context, client *http.Client, apiUrl string, walle
 	if status/100 == 2 && login.Network == nil && login.WalletAuth != nil {
 		return "", nil
 	}
-	return "", urApiRefusal("the wallet's sign-in", status, body)
+	return "", urApiRefusal(settings, "the wallet's sign-in", status, body)
 }
 
 // The network a token names, to print. The api checks the token, not ur; one that does not read names nothing.
@@ -341,34 +347,34 @@ func urAgentTokenNetwork(byJwt string) (networkId string, networkName string) {
 
 // Signs an agent up: its network, then its key. With a wallet an earlier run stored, it signs in first, and where the
 // wallet has a network it goes on at the key.
-func urAgentSignup(ctx context.Context, client *http.Client, args *urAgentSignupArgs) (*urAgentSignupResult, error) {
+func urAgentSignup(ctx context.Context, client *http.Client, settings *urSignupSettings, args *urAgentSignupArgs) (*urAgentSignupResult, error) {
 	result := &urAgentSignupResult{WalletAddress: urAgentAddress(args.WalletSecret)}
 	byJwt := ""
 	if args.WalletStored {
 		var err error
-		if byJwt, err = urAgentLogin(ctx, client, args.ApiUrl, args.WalletSecret); err != nil {
+		if byJwt, err = urAgentLogin(ctx, client, settings, args.ApiUrl, args.WalletSecret); err != nil {
 			return nil, err
 		}
 		result.Resumed = byJwt != ""
 	}
 	if byJwt == "" {
 		var err error
-		if byJwt, err = urAgentCreateNetwork(ctx, client, args, result); err != nil {
+		if byJwt, err = urAgentCreateNetwork(ctx, client, settings, args, result); err != nil {
 			return result, err
 		}
 	}
 	if result.NetworkId == "" {
 		result.NetworkId, result.NetworkName = urAgentTokenNetwork(byJwt)
 	}
-	if err := urAgentMintKey(ctx, client, args, byJwt, result); err != nil {
+	if err := urAgentMintKey(ctx, client, settings, args, byJwt, result); err != nil {
 		return nil, err
 	}
 	return result, nil
 }
 
 // Creates the agent's network, with its purchase, into result, and answers its token.
-func urAgentCreateNetwork(ctx context.Context, client *http.Client, args *urAgentSignupArgs, result *urAgentSignupResult) (string, error) {
-	walletAuth, err := urAgentWalletAuth(ctx, client, args.ApiUrl, args.WalletSecret)
+func urAgentCreateNetwork(ctx context.Context, client *http.Client, settings *urSignupSettings, args *urAgentSignupArgs, result *urAgentSignupResult) (string, error) {
+	walletAuth, err := urAgentWalletAuth(ctx, client, settings, args.ApiUrl, args.WalletSecret)
 	if err != nil {
 		return "", err
 	}
@@ -401,7 +407,7 @@ func urAgentCreateNetwork(ctx context.Context, client *http.Client, args *urAgen
 			Transaction string `json:"transaction"`
 		} `json:"agent_purchase"`
 	}
-	status, body, err := urApiPost(ctx, client, args.ApiUrl, "/auth/network-create", "", create, &created)
+	status, body, err := urApiPost(ctx, client, settings, args.ApiUrl, "/auth/network-create", "", create, &created)
 	if err != nil {
 		return "", fmt.Errorf("the sign-up: %w", err)
 	}
@@ -410,7 +416,7 @@ func urAgentCreateNetwork(ctx context.Context, client *http.Client, args *urAgen
 		return "", errUrAgentSignupNeedsPayment
 	}
 	if status/100 != 2 || created.Network == nil {
-		return "", urApiRefusal("the sign-up", status, body)
+		return "", urApiRefusal(settings, "the sign-up", status, body)
 	}
 	result.NetworkId = created.Network.NetworkId
 	result.NetworkName = created.Network.NetworkName
@@ -421,7 +427,7 @@ func urAgentCreateNetwork(ctx context.Context, client *http.Client, args *urAgen
 		return created.Network.ByJwt, nil
 	}
 	// the network was made and its token was not: the wallet signs in for one
-	byJwt, err := urAgentLogin(ctx, client, args.ApiUrl, args.WalletSecret)
+	byJwt, err := urAgentLogin(ctx, client, settings, args.ApiUrl, args.WalletSecret)
 	if err == nil && byJwt == "" {
 		err = errors.New("the network was made, and its wallet does not sign in yet")
 	}
@@ -429,7 +435,7 @@ func urAgentCreateNetwork(ctx context.Context, client *http.Client, args *urAgen
 }
 
 // Mints the agent's own key with the caps given, into result.
-func urAgentMintKey(ctx context.Context, client *http.Client, args *urAgentSignupArgs, byJwt string, result *urAgentSignupResult) error {
+func urAgentMintKey(ctx context.Context, client *http.Client, settings *urSignupSettings, args *urAgentSignupArgs, byJwt string, result *urAgentSignupResult) error {
 	policy := map[string]any{}
 	if args.PaymentCapUsd != nil {
 		policy["payment_cap_usd"] = *args.PaymentCapUsd
@@ -454,7 +460,7 @@ func urAgentMintKey(ctx context.Context, client *http.Client, args *urAgentSignu
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	status, body, err := urApiPost(ctx, client, args.ApiUrl, "/account/api-key", byJwt, map[string]any{
+	status, body, err := urApiPost(ctx, client, settings, args.ApiUrl, "/account/api-key", byJwt, map[string]any{
 		"name":  keyName,
 		"agent": policy,
 	}, &key)
@@ -465,7 +471,7 @@ func urAgentMintKey(ctx context.Context, client *http.Client, args *urAgentSignu
 		return fmt.Errorf("the agent key refused: %s", key.Error.Message)
 	}
 	if status/100 != 2 || key.ApiKey == "" {
-		return urApiRefusal("the agent key", status, body)
+		return urApiRefusal(settings, "the agent key", status, body)
 	}
 	result.ApiKeyId = key.Id
 	result.ApiKey = key.ApiKey
@@ -562,11 +568,11 @@ func runUrSignup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 
-	result, err := urAgentSignup(ctx, &http.Client{Timeout: cli.settings.CallTimeout}, args)
+	result, err := urAgentSignup(ctx, urServiceHttpClient(cli.settings.CallTimeout), cli.settings.Signup, args)
 	if errors.Is(err, errUrAgentSignupNeedsPayment) {
 		// the terms are what an x402 client reads; they hold no secret
-		cli.stdout.Write(result.Terms)
-		fmt.Fprintln(cli.stdout)
+		cli.printf("%s", result.Terms)
+		cli.printf("\n")
 		return err
 	}
 	if err == nil {
@@ -578,14 +584,14 @@ func runUrSignup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return fmt.Errorf("%w\nThe key of the agent's wallet %s is kept in %s: run ur signup --agent again to go on with it",
 			err, wallet.WalletAddress, walletPlace)
 	}
-	fmt.Fprintf(cli.stdout, "network: %s (%s), agent only: no person needed\n", result.NetworkName, result.NetworkId)
-	fmt.Fprintf(cli.stdout, "wallet: %s, its key in %s\n", result.WalletAddress, walletPlace)
-	fmt.Fprintf(cli.stdout, "agent key: %s, in %s\n", result.ApiKeyId, keyPath)
+	cli.printf("network: %s (%s), agent only: no person needed\n", result.NetworkName, result.NetworkId)
+	cli.printf("wallet: %s, its key in %s\n", result.WalletAddress, walletPlace)
+	cli.printf("agent key: %s, in %s\n", result.ApiKeyId, keyPath)
 	if result.Transaction != "" {
-		fmt.Fprintf(cli.stdout, "bought %s, settlement %s\n", args.BuySkuId, result.Transaction)
+		cli.printf("bought %s, settlement %s\n", args.BuySkuId, result.Transaction)
 	}
 	if result.Resumed && args.BuySkuId != "" {
-		fmt.Fprintf(cli.stdout, "%s: an earlier run had made the network, so this run sent no payment; if that run's payment settled, its purchase is on the network, and if not, the agent key buys it at %s/x402/agent/%s\n",
+		cli.printf("%s: an earlier run had made the network, so this run sent no payment; if that run's payment settled, its purchase is on the network, and if not, the agent key buys it at %s/x402/agent/%s\n",
 			args.BuySkuId, strings.TrimRight(args.ApiUrl, "/"), args.BuySkuId)
 	}
 	return nil

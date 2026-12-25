@@ -2,8 +2,12 @@
 
 package sidecar
 
+// The yes a person gives before a private run's call crosses into its container (ENC-3): what it counts for, what it
+// holds for, and that no job or early read waits for one that cannot come.
+
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -109,6 +113,41 @@ func TestHarnessCrossingAheadHoldsForEachAttempt(t *testing.T) {
 	}
 }
 
+// A run that turns private, or an enclave that changes, once a call has started is asked about by its tool. That yes too
+// holds for the attempt after a memory kill, which may be a job's by then and could ask nobody. One to private data into
+// the run says nothing of the container.
+func TestHarnessCrossingAskedByTheToolHoldsForEachAttempt(t *testing.T) {
+	const gib = int64(1) << 30
+	for _, private := range []bool{false, true} {
+		world, value := newHarnessWorkEventWorld(t, nil)
+		agent := value.(*harnessAgent)
+		sample := testHarnessHostSample(world.clock, Id{1})
+		sample.Available = sample.Total
+		world.harness.hosts = testHarnessHostPool(t, world.clock, &sample).hosts
+		world.harness.container, agent.profile = newTestHarnessBashContainer(), HarnessProfileEnclave
+		call := NewHarnessCall(&HarnessCallArgs{Run: agent.run, Profile: HarnessProfileEnclave, ToolCallId: "build", ToolName: harnessToolBash})
+		call.agent, call.tier = agent, HarnessToolTierWrite
+		yes := &harnessCrossingView{}
+		held := []*harnessCrossingView{}
+		tool := &harnessTestTool{name: harnessToolBash, tier: HarnessToolTierWrite, execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			held = append(held, call.crossed)
+			call.crossed = nil
+			if len(held) == 1 {
+				// its person says yes while the command waits
+				call.agreedTo(yes, private)
+				call.memoryKill.set(10 * gib)
+			}
+			return &HarnessToolResult{Text: "{}", Trust: HarnessToolUntrusted}, nil
+		}}
+		if _, err := call.executeOnHost(t.Context(), tool, []byte(`{"command":"make"}`), nil); err != nil || len(held) != 2 {
+			t.Fatalf("a command killed once ran %d times: %v", len(held), err)
+		}
+		if held[0] != nil || (held[1] == yes) == private {
+			t.Errorf("a yes to a crossing, private %t, given in the first attempt: the attempts hold %v", private, held)
+		}
+	}
+}
+
 // Only a private run's call that gets as far as the container is asked about before it starts.
 func TestHarnessCrossingAheadAsksForWhatRuns(t *testing.T) {
 	run, role, call := newTestHarnessCrossing(t)
@@ -134,6 +173,109 @@ func TestHarnessCrossingAheadAsksForWhatRuns(t *testing.T) {
 	}
 }
 
+// An opening's container that tells the test of each look a call takes at what its enclave reaches. A crossing looks
+// before it asks its person anything.
+type testHarnessWatchedContainer struct {
+	*testHarnessOpeningContainer
+	looked func(ctx context.Context)
+}
+
+// Tells of the look, then answers as the role does.
+func (self *testHarnessWatchedContainer) crossingView(ctx context.Context) (*harnessCrossingView, error) {
+	self.looked(ctx)
+	return self.testHarnessOpeningContainer.crossingView(ctx)
+}
+
+// ENC-3, sections 34.6 and 35.15. A person takes their time over a crossing, so a private run's command comes to it before
+// it takes room on a host, which other runs' commands wait for, and before a call with background: true is a job, which
+// could ask nobody. Where the enclave reaches nothing the command goes on from there, as the job its call asked for.
+func TestHarnessCrossingAheadOfRoomAndJob(t *testing.T) {
+	// what the command held when it looked
+	type standing struct {
+		leaseCount int
+		jobCount   int
+	}
+	const commandId = "command"
+	for _, background := range []bool{false, true} {
+		for _, reaches := range []bool{false, true} {
+			ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(15*time.Second))
+			defer cancel()
+			_, role, _ := newTestHarnessCrossing(t)
+			if reaches {
+				role.view.mode = EnclaveEgressAuto
+			}
+			container := &testHarnessWatchedContainer{looked: func(context.Context) {},
+				testHarnessOpeningContainer: &testHarnessOpeningContainer{view: role.view, before: func(string) {}}}
+			world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash]},
+				&HarnessArgs{Container: container})
+			// a job's end wakes its agent
+			world.router.script(harnessTextCall("Got the job."))
+			sample := testHarnessHostSample(world.clock, Id{1})
+			pool := testHarnessHostPool(t, world.clock, &sample).hosts
+			world.harness.hosts = pool
+			agent := world.agent(t, nil).(*harnessAgent)
+			if err := agent.run.Mark(ctx, HarnessMarkPrivate); err != nil {
+				t.Fatal(err)
+			}
+			jobCount := func() int {
+				agent.jobs.stateLock.Lock()
+				defer agent.jobs.stateLock.Unlock()
+				return len(agent.jobs.idJobs)
+			}
+			leaseCount := func() int {
+				pool.stateLock.Lock()
+				defer pool.stateLock.Unlock()
+				return len(pool.hosts[sample.SidecarId].active)
+			}
+			looks := make(chan standing, 8)
+			container.looked = func(ctx context.Context) {
+				if call, ok := HarnessCallFromContext(ctx); ok && call.ToolCallId() == commandId {
+					looks <- standing{leaseCount: leaseCount(), jobCount: jobCount()}
+				}
+			}
+
+			args, err := json.Marshal(map[string]any{"command": "true", "background": background})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := agent.runCall(ctx, agent.run, &HarnessPiToolCall{Id: commandId, Name: harnessToolBash, Arguments: args})
+			agent.jobs.workers.Wait()
+			if err := agent.WaitForIdle(ctx); err != nil {
+				t.Fatal(err)
+			}
+			close(looks)
+			got := []standing{}
+			for look := range looks {
+				got = append(got, look)
+			}
+
+			want := []standing{{}}
+			if !reaches {
+				// the tool crosses too, as it starts
+				started := standing{leaseCount: 1}
+				if background {
+					started.jobCount = 1
+				}
+				want = append(want, started)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("a command, background %t, reaching out %t, came to its crossing holding %+v, want %+v", background, reaches, got, want)
+			}
+			// nobody can be asked here, so a crossing that must ask is refused, and not as a job's
+			refused := result.isError && strings.Contains(result.text, "private_container") && !strings.Contains(result.text, "again without background")
+			if refused != reaches || (len(container.ran(false)) != 0) == reaches {
+				t.Errorf("a command, background %t, reaching out %t, ran %q and answered %s", background, reaches, container.ran(false), result.text)
+			}
+			if job := jobCount() != 0; job != (background && !reaches) {
+				t.Errorf("a command, background %t, reaching out %t, was a job: %t", background, reaches, job)
+			}
+			if held := leaseCount(); held != 0 {
+				t.Errorf("a command, background %t, reaching out %t, left %d holds on its host", background, reaches, held)
+			}
+		}
+	}
+}
+
 // A read that starts while its response still comes asks its person once the response stands, for the entry the run then
 // stands at. Where the response is cut, nobody is asked for a read nobody uses, and the agent does not wait for them.
 func TestHarnessCrossingOfAnEarlyReadWaitsForItsResponse(t *testing.T) {
@@ -143,7 +285,7 @@ func TestHarnessCrossingOfAnEarlyReadWaitsForItsResponse(t *testing.T) {
 			read := &harnessEarlyRead{}
 			ctx := harnessCallContext(context.WithValue(t.Context(), harnessEarlyJobKey{}, read), call)
 			ends := make(chan error, 1)
-			go func() { ends <- run.cross(ctx, role, true) }()
+			go func() { ends <- run.cross(ctx, role, true, nil) }()
 			synctest.Wait()
 			if len(ends) != 0 {
 				t.Fatalf("an early read crossed before its response stood: %v", <-ends)
@@ -159,6 +301,41 @@ func TestHarnessCrossingOfAnEarlyReadWaitsForItsResponse(t *testing.T) {
 	}
 }
 
+// A read that waits for its response has no turn at the crossing, since what decides whether the response stands may
+// cross too, as the test a review runs in the container does. It takes the turn again to ask its person, and one whose
+// response was cut ends without it.
+func TestHarnessCrossingOfAnEarlyReadGivesItsTurnUp(t *testing.T) {
+	for _, cut := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			run, _, call := newTestHarnessBothMarks(t)
+			read := &harnessEarlyRead{}
+			ctx := harnessCallContext(context.WithValue(t.Context(), harnessEarlyJobKey{}, read), call)
+			ends := make(chan error, 1)
+			go func() { ends <- run.Mark(ctx, HarnessMarkPrivate) }()
+			synctest.Wait()
+			if len(ends) != 0 {
+				t.Fatalf("an early read crossed before its response stood: %v", <-ends)
+			}
+			if run.crossingLock.take() != nil {
+				t.Fatal("an early read kept its turn while it waited for its response")
+			}
+			read.settle(cut)
+			synctest.Wait()
+			if ended := len(ends) == 1; ended != cut {
+				t.Fatalf("a read whose response was cut %t ended behind another's turn: %t", cut, ended)
+			}
+			run.crossingLock.release()
+			if err := <-ends; !errors.Is(err, ErrConnectionPrivateContainer) {
+				t.Fatalf("a read whose response was cut %t: %v", cut, err)
+			}
+			if run.crossingLock.take() != nil {
+				t.Fatalf("a read whose response was cut %t left with the turn", cut)
+			}
+			run.crossingLock.release()
+		})
+	}
+}
+
 // An opening's container whose role says when it was first asked what its enclave reaches.
 type testHarnessReachingContainer struct {
 	*testHarnessOpeningContainer
@@ -166,6 +343,7 @@ type testHarnessReachingContainer struct {
 	once   sync.Once
 }
 
+// Tells the first look, then answers as the role does.
 func (self *testHarnessReachingContainer) crossingView(ctx context.Context) (*harnessCrossingView, error) {
 	self.once.Do(func() { close(self.viewed) })
 	return self.testHarnessOpeningContainer.crossingView(ctx)
@@ -231,6 +409,7 @@ func TestHarnessCrossingOfEarlyReadsEndsWithTheirResponse(t *testing.T) {
 // A gate whose person never answers.
 type harnessSilentGate struct{ asked chan struct{} }
 
+// Tells that the person was asked, and waits for ctx.
 func (self *harnessSilentGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	close(self.asked)
 	<-ctx.Done()

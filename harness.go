@@ -493,6 +493,8 @@ type Harness struct {
 	// Writers' copies on their way out (freeCopy), joined at Close.
 	copyCloses    sync.WaitGroup
 	workspaceRate harnessVolumeRate
+	// The clones it made in the agents' container (harness_container_copies.go).
+	copies        harnessContainerCopies
 	firstPassWake func()
 	deadlineZone  *time.Location
 	durations     harnessDurationHistory

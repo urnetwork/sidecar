@@ -64,6 +64,10 @@ type SidecarMcpSettings struct {
 	ApprovalActivateRetryWait time.Duration
 	// The longest it waits between two of them: 1 h, a reading, so a request open for a day asks some 30 times at most.
 	ApprovalActivateRetryLimit time.Duration
+	// How long a person's answer, once it is in the log, waits for its delivery to a requester that reads no log it is in
+	// (record_approval_deliver.go): 10 s, a reading, within CallTimeout. The device's later rounds file what gkm or api
+	// did not take by then.
+	ApprovalDeliverTimeout time.Duration
 	// How long a presence key ur keys add-presence or ur login registers lasts, its KeyRegister's not_after from now:
 	// 365 days, a reading, since §7.9 requires a not_after and states no value. A key past it countersigns nothing and
 	// is registered again.
@@ -272,8 +276,8 @@ type SidecarIngestSettings struct {
 	// The agent-config files of a shared repo, which evs_write and evs_delete reach only as an outward action
 	// (§16.5's row; sidecar/design/pitch5.html:737): instruction files, .mcp.json and each harness's hook and
 	// settings files. An entry with no / matches a path's last name, at any depth, as harnesses load nested
-	// CLAUDE.md and AGENTS.md files; one with a / matches the path itself or its tail after a /. Matched exactly, case
-	// and all.
+	// CLAUDE.md and AGENTS.md files; one with a / matches the path itself or its tail after a /. Whole names
+	// match, in any case and as any member's disk opens them, since one may open claude.md or "CLAUDE.md." as CLAUDE.md.
 	AgentConfigPaths []string
 	// The harness directory names that can contain agent instructions in a project (§16.5).
 	AgentConfigDirectories []string
@@ -448,6 +452,7 @@ func defaultSidecarMcpSettings() *SidecarMcpSettings {
 		ApprovalPhoneRetryWait:      5 * time.Second,
 		ApprovalActivateRetryWait:   time.Minute,
 		ApprovalActivateRetryLimit:  time.Hour,
+		ApprovalDeliverTimeout:      10 * time.Second,
 		PresenceKeyLifetime:         365 * 24 * time.Hour,
 		SshSigningKeyLifetime:       365 * 24 * time.Hour,
 		RunFileRetention:            30 * 24 * time.Hour,

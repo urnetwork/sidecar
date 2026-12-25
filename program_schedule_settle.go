@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"slices"
 	"sync"
 	"time"
 )
@@ -196,7 +195,12 @@ func (self *ProgramScheduler) keepEnd(schedule, run Id, outcome string, result *
 	if err != nil || store == nil {
 		return err
 	}
-	return programKeepEnd(store, schedule, run, outcome, result, &self.Standing.program)
+	record, err := self.Standing.record()
+	if err != nil {
+		return err
+	}
+	// cut as it is kept, so redacted before: the record's own look at a kept end is too late for a value across the cut
+	return programKeepEnd(store, schedule, run, outcome, result.redactedFor(record), &self.Standing.program)
 }
 
 // keepEnd in store.
@@ -237,7 +241,7 @@ func programReadEnd(store SidecarStore, schedule, run Id, settings *ProgramSetti
 	}
 	end := &programKeptEnd{}
 	if err != nil || json.Unmarshal(data, end) != nil || end.Run != run ||
-		!slices.Contains([]string{ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout}, end.Outcome) {
+		end.Outcome != ProgramScheduleCompleted && !programScheduleCutShort(end.Outcome) {
 		return nil, nil
 	}
 	result := programTemplateRunResult(end.Result, settings)

@@ -33,6 +33,7 @@ type testSupportAuto struct {
 	revoked []Id
 }
 
+// The grants as the config holds them, or the error, each read counted.
 func (self *testSupportAuto) SupportAutoGrants(ctx context.Context) ([]*SupportAutoGrant, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -47,14 +48,17 @@ func (self *testSupportAuto) SupportAutoGrants(ctx context.Context) ([]*SupportA
 	return supportAutoGrantsOf(read)
 }
 
+// Changes the grants in the config.
 func (self *testSupportAuto) ChangeSupportAutoGrants(ctx context.Context, change func(grants []*SupportAutoGrant) []*SupportAutoGrant) error {
 	return changeSupportAutoGrants(ctx, self.config, change)
 }
 
+// The key the test set.
 func (self *testSupportAuto) SupportAgentRefKey(ctx context.Context) (*SupportAgentRefKey, error) {
 	return self.key, nil
 }
 
+// The agent by its name.
 func (self *testSupportAuto) SupportAutoAgent(name string) (Id, error) {
 	agentId, ok := self.agents[name]
 	if !ok {
@@ -63,28 +67,33 @@ func (self *testSupportAuto) SupportAutoAgent(name string) (Id, error) {
 	return agentId, nil
 }
 
+// Whether the test revoked the agent.
 func (self *testSupportAuto) SupportAutoAgentRevoked(agentId Id) (bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Contains(self.revoked, agentId), nil
 }
 
+// The one agent the enclave runs.
 func (self *testSupportAuto) SupportAutoSelf() (Id, error) {
 	return self.self, nil
 }
 
+// Revokes the agent.
 func (self *testSupportAuto) revoke(agentId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.revoked = append(self.revoked, agentId)
 }
 
+// The reads so far.
 func (self *testSupportAuto) readCount() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.reads
 }
 
+// Has reads fail with err, nil for none.
 func (self *testSupportAuto) setErr(err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -116,6 +125,7 @@ func newTestSupportAutoWorld(t *testing.T, configWorld *testMemberConfigWorld) (
 	return world, auto, configWorld
 }
 
+// Sets automatic reports, which must succeed.
 func (self *testSupportWorld) setAuto(args *SupportAutoSetArgs) *SupportAutoView {
 	self.t.Helper()
 	view, err := self.client.SetAutomaticReports(self.t.Context(), args)
@@ -137,6 +147,7 @@ func (self *testSupportWorld) postedCodes() []string {
 	return codes
 }
 
+// A report by the agent name, as its harness sends one.
 func (self *testSupportWorld) agentReport(name string, code string) (*SupportSendResult, error) {
 	agentId, _ := self.client.currentSources().Auto.SupportAutoAgent(name)
 	return self.client.Report(self.t.Context(), &SupportReportArgs{
@@ -331,6 +342,59 @@ func TestSupportAutomaticReportsNeedTheGrantAsTheyLeave(t *testing.T) {
 	}
 	if view, err := laptop.client.AutomaticReports(t.Context()); err != nil || view.On {
 		t.Fatalf("a grant with no end: %+v, %v", view, err)
+	}
+}
+
+// An agent's report names the harness that ran it and its version, in the schema's own form and nothing else of its run:
+// a name or a version of another form is left out, and the report still goes.
+func TestSupportAgentReportNamesItsHarness(t *testing.T) {
+	world, auto, _ := newTestSupportAutoWorld(t, nil)
+	world.setAuto(&SupportAutoSetArgs{On: true})
+	world.log.Event(SupportLogCodeStorageOpenFailed)
+	agentId, err := auto.SupportAutoAgent("release-bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &RunFile{RunId: NewId(), Harness: "claude", HarnessVersion: "2.1.334", Worktree: "/work/private", SessionIds: []string{"private session"}}
+	if _, err := world.client.Report(t.Context(), &SupportReportArgs{
+		Surface: SupportSurfaceCliHarness, Sender: &SupportSender{AgentName: "release-bot", AgentId: &agentId, Where: "ur support report"},
+		Code: "storage.open_failed", Run: run,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	named := 0
+	for _, post := range world.service.snapshot() {
+		body := &SupportReportBody{}
+		if err := json.Unmarshal(post.raw, body); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(post.raw, []byte("private")) || bytes.Contains(post.raw, []byte(run.RunId.String())) {
+			t.Fatalf("a report says more of the run: %s", post.raw)
+		}
+		if body.Client.Harness == "claude" && body.Client.HarnessVersion == "2.1.334" {
+			named += 1
+		} else if body.Client.Harness != "" || body.Client.HarnessVersion != "" {
+			t.Fatalf("a report names the harness as %+v", body.Client)
+		}
+	}
+	if named != 1 {
+		t.Fatalf("%d reports name the harness, want the agent's alone", named)
+	}
+
+	for _, other := range []struct {
+		run              *RunFile
+		harness, version string
+	}{
+		{},
+		{run: &RunFile{Harness: "codex"}, harness: "codex"},
+		{run: &RunFile{Harness: "codex", HarnessVersion: "0.80.0 (dana's build)"}, harness: "codex"},
+		{run: &RunFile{Harness: "Dana's harness", HarnessVersion: "1.2.3"}},
+	} {
+		client := world.client.reportClient("2026.11.24-1abc", other.run)
+		if client.Harness != other.harness || client.HarnessVersion != other.version || client.Version != "2026.11.24-1abc" {
+			t.Errorf("the run %+v is named as %+v", other.run, client)
+		}
 	}
 }
 
@@ -812,6 +876,7 @@ type testSupportEnclaveContainer struct {
 	config *MemberHarnessConfig
 }
 
+// The person's config as it is now.
 func (self *testSupportEnclaveContainer) sponsorConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
 	return self.config.Read(ctx)
 }

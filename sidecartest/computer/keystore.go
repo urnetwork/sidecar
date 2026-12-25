@@ -1,6 +1,6 @@
 // The key store of a desktop's session: the Secret Service (freedesktop.org's API 0.2) as a program meets it on the
-// session bus, with one unlocked collection and no prompt. It speaks what a client of it needs of D-Bus and nothing
-// else: a call it does not know is refused, and kept as a problem for the test to read.
+// session bus, with one collection, open until SetCollection says otherwise, and no prompt. It speaks what a client of
+// it needs of D-Bus and nothing else: a call it does not know is refused, and kept as a problem for the test to read.
 
 package computer
 
@@ -23,29 +23,42 @@ const (
 	keyStoreSession    = keyStorePath + "/session/1"
 	keyStoreNoObject   = "/"
 	// The longest message it reads, far past any secret's.
-	keyStoreMessageMaxByteCount = 1 << 20
+	keyStoreMessageMaxByteCount = 1024 * 1024
 )
 
-// KeyStoreItem is one secret a program keeps in the store.
+// One secret a program keeps in the store.
 type KeyStoreItem struct {
 	Label      string
 	Attributes map[string]string
 	Secret     []byte
 }
 
-// KeyStore answers every connection of its listener until Close.
+// How the store's one collection stands.
+type KeyStoreCollection int
+
+const (
+	KeyStoreOpen KeyStoreCollection = iota
+	// Locked, its items in no search, as KeePassXC keeps them; other services list them as locked.
+	KeyStoreLocked
+	// None, as before anyone made one, or in a session that nobody signed in to.
+	KeyStoreNone
+)
+
+// Answers every connection of its listener until Close.
 type KeyStore struct {
 	listener net.Listener
 
 	stateLock sync.Mutex
-	pathItems map[string]*KeyStoreItem
-	made      int
-	conns     map[net.Conn]bool
-	closed    bool
-	problems  []error
+	// how the one collection stands
+	collection KeyStoreCollection
+	pathItems  map[string]*KeyStoreItem
+	made       int
+	conns      map[net.Conn]bool
+	closed     bool
+	problems   []error
 }
 
-// ServeKeyStore answers the programs that open listener's socket as their session bus.
+// Answers the programs that open listener's socket as their session bus.
 func ServeKeyStore(listener net.Listener) *KeyStore {
 	store := &KeyStore{listener: listener, pathItems: map[string]*KeyStoreItem{}, conns: map[net.Conn]bool{}}
 	go func() {
@@ -60,7 +73,7 @@ func ServeKeyStore(listener net.Listener) *KeyStore {
 	return store
 }
 
-// Put keeps an item, as a program does, in place of one with the same attributes.
+// Keeps an item, as a program does, in place of one with the same attributes.
 func (self *KeyStore) Put(item *KeyStoreItem) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -80,7 +93,14 @@ func (self *KeyStore) putWithLock(item *KeyStoreItem) string {
 	return path
 }
 
-// Items is what the store holds of the programs whose attributes have these pairs.
+// Changes how the store's collection stands. What it keeps stays.
+func (self *KeyStore) SetCollection(collection KeyStoreCollection) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.collection = collection
+}
+
+// What the store holds of the programs whose attributes have these pairs.
 func (self *KeyStore) Items(attributes map[string]string) []*KeyStoreItem {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -102,14 +122,14 @@ func (self *KeyStoreItem) has(attributes map[string]string) bool {
 	return true
 }
 
-// Err is what a program asked that this store does not answer; nil when nothing did.
+// What a program asked that this store does not answer; nil when nothing did.
 func (self *KeyStore) Err() error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return errors.Join(self.problems...)
 }
 
-// Close ends every connection.
+// Ends every connection.
 func (self *KeyStore) Close() error {
 	err := self.listener.Close()
 	self.stateLock.Lock()
@@ -188,21 +208,25 @@ func (self *KeyStore) answer(call *busMessage) *busMessage {
 	case name == "NameHasOwner(s)":
 		reply.signature, reply.body = "b", []any{call.body[0] == keyStoreService}
 	case name == "OpenSession(sv)" && call.body[0] == "plain":
-		reply.signature, reply.body = "vo", []any{busVariant{"s", ""}, keyStoreSession}
+		reply.signature, reply.body = "vo", []any{busVariant{signature: "s", value: ""}, keyStoreSession}
 	case name == "Close()" && call.path == keyStoreSession:
 	case name == "ReadAlias(s)" && call.body[0] == "default":
-		reply.signature, reply.body = "o", []any{keyStoreCollection}
+		alias := keyStoreCollection
+		if self.collection == KeyStoreNone {
+			alias = keyStoreNoObject
+		}
+		reply.signature, reply.body = "o", []any{alias}
 	case name == "Get(ss)" && call.path == keyStoreCollection && call.body[1] == "Locked":
-		reply.signature, reply.body = "v", []any{busVariant{"b", false}}
+		reply.signature, reply.body = "v", []any{busVariant{signature: "b", value: self.collection == KeyStoreLocked}}
 	case name == "SearchItems(a{ss})":
 		found := []any{}
 		for path, item := range self.pathItems {
-			if item.has(busStrings(call.body[0])) {
+			if self.collection == KeyStoreOpen && item.has(busStrings(call.body[0])) {
 				found = append(found, path)
 			}
 		}
 		reply.signature, reply.body = "aoao", []any{found, []any{}}
-	case name == "CreateItem(a{sv}(oayays)b)" && call.path == keyStoreCollection:
+	case name == "CreateItem(a{sv}(oayays)b)" && call.path == keyStoreCollection && self.collection == KeyStoreOpen:
 		item := &KeyStoreItem{Attributes: map[string]string{}, Secret: busBytes(call.body[1].([]any)[2])}
 		for _, entry := range call.body[0].([]any) {
 			value := entry.([]any)[1].(busVariant)
@@ -433,7 +457,7 @@ func (self *busReader) value(one string) any {
 	case 'v':
 		signature := self.value("g").(string)
 		if value := self.values(signature); len(value) == 1 {
-			return busVariant{signature, value[0]}
+			return busVariant{signature: signature, value: value[0]}
 		}
 		if self.err == nil {
 			self.err = fmt.Errorf("a variant of %q", signature)
@@ -456,12 +480,12 @@ func (self *busReader) value(one string) any {
 func (self *busMessage) encode(serial uint32) []byte {
 	body := &busWriter{}
 	body.values(self.signature, self.body)
-	fields := []any{[]any{byte(busFieldReplySerial), busVariant{"u", self.replySerial}}}
+	fields := []any{[]any{byte(busFieldReplySerial), busVariant{signature: "u", value: self.replySerial}}}
 	if self.errorName != "" {
-		fields = append(fields, []any{byte(busFieldErrorName), busVariant{"s", self.errorName}})
+		fields = append(fields, []any{byte(busFieldErrorName), busVariant{signature: "s", value: self.errorName}})
 	}
 	if self.signature != "" {
-		fields = append(fields, []any{byte(busFieldSignature), busVariant{"g", self.signature}})
+		fields = append(fields, []any{byte(busFieldSignature), busVariant{signature: "g", value: self.signature}})
 	}
 	message := &busWriter{data: []byte{'l', self.kind, 0, 1}}
 	message.values("uua(yv)", []any{uint32(len(body.data)), serial, fields})

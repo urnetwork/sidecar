@@ -5,6 +5,8 @@
 package sidecar
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -199,6 +201,85 @@ func TestMailBlockBounceMarksTheReplyFailed(t *testing.T) {
 		entry := testMailBlockHistoryEntry(t, world.client)
 		if entry.State != test.state || (entry.Failure == "bounce") != (test.state == "unsubscribe_failed") {
 			t.Fatalf("after %s notice the history holds %+v", test.name, entry)
+		}
+	}
+}
+
+// A decision or an outcomes record that does not decode holds back no mail. Ingest would end at the message that asks
+// for it, and at the same one in every pass after, with all the mail behind it unlisted. It decides nothing, and a
+// decision that does read still counts.
+func TestMailBlockRecordThatDoesNotDecodeHoldsNoMail(t *testing.T) {
+	anothers, err := json.Marshal(&mailBlockDecision{Sender: mailBlockSender{Kind: "address", Value: "bea@sender.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		// The file of the sender's decision, nil for none.
+		decision []byte
+		// The file of the returned reply's outcomes, nil for the one that was written.
+		outcomes []byte
+		// Whether the decision's file has no key to open it by.
+		unopened bool
+	}{
+		{name: "a decision cut short", decision: []byte(`{"sender":`)},
+		{name: "another sender's decision", decision: anothers},
+		{name: "a decision past its bound", decision: bytes.Repeat([]byte(" "), DefaultMailBlockSettings().DecisionMaxByteCount+1)},
+		{name: "a decision that does not open", decision: anothers, unopened: true},
+		{name: "outcomes cut short", outcomes: []byte{0xff}},
+	} {
+		world, sendId, records := newTestMailBlockSentReply(t)
+		client := world.client
+		now := client.clock.Now()
+		path := mailBlockSender{Kind: "address", Value: "ada@sender.example"}.path()
+		switch {
+		case test.unopened:
+			if _, err := records.Write(t.Context(), []*mailStoreWrite{{Path: path, Content: test.decision}}); err != nil {
+				t.Fatal(err)
+			}
+			for _, slotId := range records.slotIdsOf(path) {
+				delete(records.heldSlotIds, slotId)
+			}
+			if _, _, err := records.Read(t.Context(), path, len(test.decision)); !errors.Is(err, ErrEvsEntryRefused) {
+				t.Fatalf("the decision opens: %v", err)
+			}
+		case test.decision != nil:
+			records.put(path, test.decision)
+		}
+		if test.outcomes != nil {
+			book, err := client.blockBook(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply := book.decisions[mailBlockSender{Kind: "list", Value: "news.example.net"}.key()]
+			path, err := MailOutcomePath(reply.effectKey())
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.ingest.store.put(path, test.outcomes)
+		}
+		announced := len(world.ingest.messages)
+		world.ingest.depositMessage(testMailIngestMessage("Rehearsal", "at seven, bring the score"))
+		testMailBlockDepositNotice(t, world, "failed", sendId, now)
+		world.ingest.depositMessage(testMailIngestMessage("Tickets", "two are left"))
+		ingestor := testMailBlockIngestor(t, world)
+		pass, err := ingestor.Ingest(t.Context())
+		if err != nil || pass.Ingested != 3 || pass.Consumed != 3 || len(world.ingest.messages) != announced+3 {
+			t.Fatalf("%s: the pass %+v announced %d: %v", test.name, pass, len(world.ingest.messages)-announced, err)
+		}
+
+		domain := mailBlockSender{Kind: "domain", Value: "sender.example"}
+		blocked, err := json.Marshal(&mailBlockDecision{
+			Card: MailBlockCard{Key: domain.key(), Name: domain.Value, Kind: "other", Decision: "block"}, Sender: domain,
+			Batch: NewId(), Device: world.device, Created: now.UnixMilli(), Finished: now.UnixMilli(), State: "blocked",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		records.put(domain.path(), blocked)
+		world.ingest.depositMessage(testMailIngestMessage("Late", "one is left"))
+		if pass, err = ingestor.Ingest(t.Context()); err != nil || pass.Ingested != 1 || len(world.ingest.messages) != announced+3 {
+			t.Fatalf("%s: a blocked domain's pass %+v announced %d: %v", test.name, pass, len(world.ingest.messages)-announced, err)
 		}
 	}
 }

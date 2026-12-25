@@ -86,11 +86,15 @@ type SidecarStorageState struct {
 	// Pushes in the write queue, not yet delivered to the holder (§11.11): the quiet sync status, never the migration
 	// bar.
 	Queued int
-	// Changes this device made for a store that left it and its own island could not take in: they stay on it, to read
-	// and to export (storage_left.go).
+	// Changes this device made for a store that left it, which the store in use, an island or the network's, does not
+	// hold, and those an import set aside: they stay on it, to read and to export (storage_left.go).
 	Left int
+	// The network's store is the island this device began once a store left it, named the network's in place, so what
+	// waited for that store is on its way here as on the island (storage_leave.go).
+	takesLeft bool
 	// Files and deposits this device queued that the holder refused for good, or that never got an answer, in the last
-	// QueueOutcomeKeep: nobody waited for them any more, and this device sends none of them again. Then the newest's repo by
+	// QueueOutcomeKeep: nobody waited for them any more, and this device sends none of them again. A file that a later
+	// change on this device saved is none of them any more. Then the newest's repo by
 	// the name it has here, "" for none known, its path, "" for a deposit, and its code, an evs refusal's or EVS_QUEUE_*.
 	Refused     int
 	RefusedRepo string
@@ -100,8 +104,14 @@ type SidecarStorageState struct {
 	// it has here, and how that goes: one of the StorageMoving values below; "" for none.
 	MovingRepo string
 	MovingWait string
+	// Why the store this device holds did not open, one of the StorageNotOpen values below; "" while it is open and for a
+	// store another device holds.
+	NotOpen string
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
+	// The holder neither answered nor failed a dial since this device started, so that it does not read reachable says
+	// nothing of it yet.
+	HolderUnasked bool
 	// Local content outside the current store, which the migration bar shows; 0: no bar.
 	MigrationBytes int64
 	// Migrations listed (5.8's storage.migrations), the bar's count.
@@ -146,6 +156,14 @@ const (
 	StorageMovingDiskFull = "disk_full"
 	// Another failure.
 	StorageMovingAgain = "again"
+)
+
+// Why a held store did not open, on every leg. It is tried again each Storage.Device.OpenRetryInterval.
+const (
+	// This device's disk is full.
+	StorageNotOpenDiskFull = "disk_full"
+	// Another failure.
+	StorageNotOpenAgain = "again"
 )
 
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
@@ -277,12 +295,20 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	for _, entry := range sources {
 		entry.source(state)
 	}
+	if state.HolderId != nil && !state.HolderThis && !state.HolderReachable && storageStatusHolderAsked != nil {
+		state.HolderUnasked = !storageStatusHolderAsked(self, *state.HolderId)
+	}
 	return state
 }
 
 // The other device whose network store this device's clients use, nil where they use none or this device's own, whose
 // holding storageJoinHolder judges (storage_join.go). Nil in a build that joins no store.
 var storageStatusHolderInUse func(sidecar *Sidecar) *Id
+
+// Whether this device knows how holderId, which holds its network's store, stands: false from a start until the holder
+// answered, or a first dial of it failed, for which HolderReachable alone reads as a holder that is away
+// (storage_holder_asked.go). Nil in a build that dials no store.
+var storageStatusHolderAsked func(sidecar *Sidecar, holderId Id) bool
 
 // The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps. A device the store's
 // log names next holds the store once a person moved it there: until then the holder told is the one in use.
@@ -313,6 +339,8 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	if record, err := self.storageStateRecord(); err == nil {
 		state.CacheCapBytes = record.cacheByteCount(self.storageSettings())
 		state.Restored, state.RestoredExport = record.restoredStatus()
+		kept := record.StoreInUse
+		state.takesLeft = state.HolderThis && mode == StorageModeNetwork && kept != nil && kept.Mode == mode && record.beganOwnStore(kept.GenesisSha256)
 	}
 	if mode == StorageModeIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()

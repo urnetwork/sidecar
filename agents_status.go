@@ -14,7 +14,8 @@
 //
 //	write     AgentsClient.WriteStatus, by the card's own sidecar alone (agentsReaderCheck's writer), its push sealing
 //	          the agent's id and the run's tainted bit; EvsWriteOptions{Versioning: off}, which format 2's gate makes
-//	          versionless and which outside the gate keeps every version. A write that loses a versionless race
+//	          versionless and which outside the gate keeps every version. The card is kept from one write to the next and
+//	          read again once it moved (agents_cards_kept.go). A write that loses a versionless race
 //	          (ErrEvsVersionlessConflict) is never written again over the winner: the next note writes anew
 //	when      AgentStatusWriter, one a network, whose goroutine writes a noted status at most once a
 //	          SkillSettings.StatusMinInterval, the newest note winning, and while a run stays open writes its last
@@ -489,7 +490,25 @@ type AgentStatusWrite struct {
 // The card a status or summary write is made for: standing, unretired and this sidecar's own agent's, never the
 // person's me.
 func (self *AgentsClient) ownCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	read, err := self.readCard(ctx, place, name)
+	return self.ownCardRead(place, name, func(name AgentName) (*AgentCardRead, error) { return self.readCard(ctx, place, name) })
+}
+
+// ownCard for a status write, whose card is kept from one write to the next: this device writes the statuses of all its
+// agents to the one repo, hundreds for a run with hundreds of helpers. A write beside another reads the card for itself.
+func (self *AgentsClient) statusCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
+	readCard := self.cardReader(ctx, place)
+	select {
+	case self.statusCardsToken <- struct{}{}:
+		defer func() { <-self.statusCardsToken }()
+		readCard = self.statusCards.cardReader(ctx, place)
+	default:
+	}
+	return self.ownCardRead(place, name, readCard)
+}
+
+// ownCard as readCard reads it.
+func (self *AgentsClient) ownCardRead(place *agentsPlace, name AgentName, readCard func(name AgentName) (*AgentCardRead, error)) (*AgentCardRead, error) {
+	read, err := readCard(name)
 	if err != nil {
 		return nil, err
 	}
@@ -520,7 +539,7 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 	if err != nil {
 		return false, err
 	}
-	read, err := self.ownCard(ctx, place, write.Name)
+	read, err := self.statusCard(ctx, place, write.Name)
 	if err != nil {
 		return false, err
 	}

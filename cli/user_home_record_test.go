@@ -50,7 +50,9 @@ func TestE2eUserHome1LocalHarnessSpool(t *testing.T) {
 		t.Fatal("the new device already has spooled records")
 	}
 
-	disconnectHome1Services(t, ctx, engines.Api())
+	if err := engines.DisconnectStorageServices(ctx); err != nil {
+		t.Fatal(err)
+	}
 	const session = "offline-field-notes"
 	const prompt = "Summarize my field notes"
 	send := func(event string, fields map[string]any) {

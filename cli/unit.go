@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -67,6 +68,33 @@ type unitEnv struct {
 	uid int
 	// a Linux host with no graphical session, which needs linger to start the unit at boot
 	headless bool
+}
+
+// Every place the instance's unit may stand in, this environment's first. Some programs move XDG_CONFIG_HOME for what they
+// run, as a snap's terminal does. The person's own, where the unit was installed, is then most likely the default.
+func (self *unitEnv) places() []*unitEnv {
+	places := []*unitEnv{self}
+	if self.goos == "linux" && self.xdgConfigHome != "" && self.home != "" {
+		home := *self
+		home.xdgConfigHome = ""
+		places = append(places, &home)
+	}
+	return places
+}
+
+// The place instance's unit stands in, this environment's where none holds one. What writes the unit writes it there: a
+// second one, in the folder a program moved for itself, systemd would never read.
+func (self *unitEnv) standing(instance string, executable string) *unitEnv {
+	for _, place := range self.places() {
+		plan, err := unitPlanFor(place, instance, executable, 0)
+		if err != nil || plan.path == "" {
+			return self
+		}
+		if _, err := os.Stat(plan.path); !errors.Is(err, fs.ErrNotExist) {
+			return place
+		}
+	}
+	return self
 }
 
 // Runs one command of a unit's install or removal, its output to the person's stderr.
@@ -299,11 +327,11 @@ func unitDaemonArguments(executable string, instance string) []string {
 	return []string{executable, "daemon", "--instance", instance, "--unit"}
 }
 
-// Installs the unit, holding the gateway's port where gatewayPort is one: writes its files when their content
-// differs, takes away a socket unit an earlier install wrote when none is held now, then runs its reset and install,
-// so a second install changes nothing.
+// Installs the unit where it stands, else in env's place, holding the gateway's port where gatewayPort is one: writes its
+// files when their content differs, takes away a socket unit an earlier install wrote when none is held now, then runs
+// its reset and install, so a second install changes nothing.
 func installDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, instance string, executable string, gatewayPort int) error {
-	plan, err := unitPlanFor(env, instance, executable, gatewayPort)
+	plan, err := unitPlanFor(env.standing(instance, executable), instance, executable, gatewayPort)
 	if err != nil {
 		return err
 	}
@@ -348,7 +376,8 @@ func installDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, ins
 }
 
 // Stops and removes the unit, and succeeds when there is none. A command's failure is ignored, since the unit may
-// already be stopped or gone; the file's removal is not.
+// already be stopped or gone; the file's removal is not, in every place that daemonUnitInstalled looks in: a file left in
+// one of them would read as a unit that still holds this device up.
 func uninstallDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, instance string, executable string) error {
 	plan, err := unitPlanFor(env, instance, executable, 0)
 	if err != nil {
@@ -357,12 +386,18 @@ func uninstallDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, i
 	for _, command := range plan.uninstall {
 		runner(ctx, command[0], command[1:]...)
 	}
-	for _, path := range append([]string{plan.path}, plan.removePaths...) {
-		if path == "" {
-			continue
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, place := range env.places() {
+		placed, err := unitPlanFor(place, instance, executable, 0)
+		if err != nil {
 			return err
+		}
+		for _, path := range append([]string{placed.path}, placed.removePaths...) {
+			if path == "" {
+				continue
+			}
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	for _, command := range plan.afterUninstall {

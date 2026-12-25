@@ -51,6 +51,37 @@ func newTestHarnessCrossing(t *testing.T) (*HarnessRun, *testHarnessCrossingRole
 	return run, role, call
 }
 
+// The role of an enclave whose view is asked for as the call is stopped.
+type testHarnessStoppedRole struct {
+	*testHarnessCrossingRole
+	stop func()
+}
+
+// Stops the role before it is shown.
+func (self *testHarnessStoppedRole) crossingView(ctx context.Context) (*harnessCrossingView, error) {
+	self.stop()
+	return self.testHarnessCrossingRole.crossingView(ctx)
+}
+
+// DUE-21. A private run's command that is stopped while the enclave's view is read was refused by nobody. It still does not
+// cross, and its error says that it was stopped, by which one that gave its room to the first pass is queued again.
+func TestHarnessPrivateCrossingSaysItWasStopped(t *testing.T) {
+	run, role, call := newTestHarnessCrossing(t)
+	if err := run.Mark(t.Context(), HarnessMarkPrivate); err != nil {
+		t.Fatal(err)
+	}
+	role.view.mode = EnclaveEgressAuto
+	if err := run.Taint(harnessCallContext(t.Context(), call), harnessContainerTaint); !errors.Is(err, ErrConnectionPrivateContainer) || errors.Is(err, context.Canceled) {
+		t.Fatalf("a crossing nobody agreed to: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	run.harness.container = &testHarnessStoppedRole{testHarnessCrossingRole: role, stop: cancel}
+	if err := run.Taint(harnessCallContext(ctx, call), harnessContainerTaint); !errors.Is(err, ErrConnectionPrivateContainer) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a crossing that was stopped: %v", err)
+	}
+}
+
 // A refused call cannot lose either mark, issue a command or establish
 // a standing permission. The next call rechecks the current reach.
 func TestHarnessPrivateCrossingReachAndMarks(t *testing.T) {
@@ -99,6 +130,7 @@ type testHarnessHeldCrossingRole struct {
 	open chan struct{}
 }
 
+// Waits until the crossings are let go.
 func (self *testHarnessHeldCrossingRole) crossingView(ctx context.Context) (*harnessCrossingView, error) {
 	<-self.open
 	return self.testHarnessCrossingRole.crossingView(ctx)

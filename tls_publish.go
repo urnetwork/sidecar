@@ -14,7 +14,9 @@
 //     action whose decision's grant has since ended is asked afresh. A publish no requests rule takes names no rule and
 //     no expiry: a standing grant that gives its audience, app mode and pin passes it, a standing name of §8.5's, and
 //     with none it is refused, filing nothing. A use that came to not_done refuses the publish, and an uncertain one
-//     answers unavailable, which the same publish asked again completes under its key (AU4).
+//     answers unavailable, which the same publish asked again completes under its key (AU4). Once the publish's grant
+//     stands, this device's own earlier grants for the name with other fields are revoked: a daemon that stopped with
+//     its publish leaves one, and the front takes a name's grant only where every rule for it agrees.
 //  3. The device's certificate is got if missing, the target is probed (tls_probe.go), and the listener and its front
 //     start: Listen("tls/<port>/<host>") with the ALPN ids and the app mode, then §13.7's front on it. The listen asks
 //     its own grant at the gate, which the publish's grant covers, so it carries no decision of the publish's; and the
@@ -40,7 +42,9 @@
 // A raw link writes the one secret a publish makes: a client key and its certificate, in one file of mode 0600, whose
 // SPKI pin the request carries. The file's path goes to the caller, its bytes to nobody (I-7). The file is written
 // before the request is filed, so the call made again after the approval pins the same key, and it is removed when
-// the publish ends.
+// the publish ends. One a stopped daemon left is used again while its certificate runs, and past that while a grant
+// pinned to its key still covers the publish, since the front asks a guest for the key and never for the certificate's
+// dates.
 //
 // A scoped host uses its verified owner's certificate set. Safe for concurrent use.
 
@@ -180,6 +184,9 @@ type TlsPublishResult struct {
 	GuestLink string
 	// The target took the probe's connection.
 	Serving bool
+	// How many visitors' sessions its front served without the post-quantum key exchange, their software lacking it,
+	// since it began to serve (§13.7): only a list fills it in.
+	OlderTlsSessionCount uint64
 }
 
 // What a publish runs on: the Sidecar's parts, or a test's. Safe for concurrent use.
@@ -209,6 +216,9 @@ type tlsPublishBackend interface {
 	serve(ctx context.Context, target *TlsFrontTarget, settings *SocketListenSettings) (tlsPublishEndpoint, error)
 	// AclGrantFiler.Revoke as the grant's subject, an own-resource filing from any origin (§8.8).
 	revokeGrant(ctx context.Context, grantId []byte, origin SidecarActOrigin) error
+	// This sidecar's own requested grants for the name a publish action asks that give its front other fields, at the
+	// newest state this device's engine holds (AclState.tlsPublishSupersededGrants).
+	supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte
 	// A re-file's precondition at the newest state this device's engine holds (AclState.tlsPublishRefilePredecessor):
 	// the expiry and the visitors-pay mode of grantId, this sidecar's exact live grant for name, or why it is none
 	// (tls_publish_refile.go).
@@ -519,23 +529,24 @@ func tlsPublishClientCertificateFile(directory string, plan *tlsPublishPlan) str
 	return filepath.Join(directory, "link-"+strconv.Itoa(plan.port)+"-"+host+".pem")
 }
 
-// A raw link's client key and certificate at path: read back when the file is there, so the call made again after an
-// approval pins the same key, else made and written, mode 0600, never replacing a file. Answers the key's SPKI pin.
-func tlsPublishClientCertificate(path string, serverName string, now time.Time, lifetime time.Duration) ([]byte, error) {
-	if encoded, err := os.ReadFile(path); err == nil {
-		for block, rest := pem.Decode(encoded); block != nil; block, rest = pem.Decode(rest) {
-			if block.Type != "CERTIFICATE" {
-				continue
-			}
-			certificate, err := x509.ParseCertificate(block.Bytes)
-			if err != nil {
-				break
-			}
-			spkiSha256 := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
-			return spkiSha256[:], nil
+// A raw link's client key and certificate at path: read back while the file holds a whole pair whose certificate has not
+// ended, so the call made again after an approval pins the same key; else made and written, mode 0600. A file a crash
+// cut short holds no key a guest could use, and one past its certificate's end, left by a daemon that stopped with its
+// publish, holds a key an earlier publish's guests were given: each gives way to a new key, and an endpoint whose file
+// is damaged is never refused for good. A whole pair stays past its certificate's end while pinStands says a grant
+// pinned to it covers the publish: a standing rule that names the pin takes no other key, and a second grant under a
+// new one would close the name to everyone beside the first. Answers the key's SPKI pin.
+func tlsPublishClientCertificate(path string, serverName string, now time.Time, lifetime time.Duration, pinStands func(spkiSha256 []byte) bool) ([]byte, error) {
+	encoded, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if spkiSha256, end := tlsPublishClientCertificatePin(encoded); spkiSha256 != nil && (now.Before(end) || pinStands(spkiSha256)) {
+			return spkiSha256, nil
 		}
-		return nil, fmt.Errorf("%w: the client-certificate file does not read back", ErrTlsPublishUnavailable)
-	} else if !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(path); err != nil {
+			return nil, fmt.Errorf("%w: the ended client-certificate file cannot be replaced", ErrTlsPublishUnavailable)
+		}
+	case !errors.Is(err, os.ErrNotExist):
 		return nil, fmt.Errorf("%w: the client-certificate file does not read back", ErrTlsPublishUnavailable)
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
@@ -567,7 +578,7 @@ func tlsPublishClientCertificate(path string, serverName string, now time.Time, 
 	if err != nil {
 		return nil, err
 	}
-	encoded := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificateDer})
+	encoded = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificateDer})
 	encoded = append(encoded, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDer})...)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("%w: the client-certificate file cannot be written", ErrTlsPublishUnavailable)
@@ -583,6 +594,21 @@ func tlsPublishClientCertificate(path string, serverName string, now time.Time, 
 	}
 	spkiSha256 := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
 	return spkiSha256[:], nil
+}
+
+// The SPKI pin of the client certificate encoded holds with its key, and the certificate's end, or nil when it holds no
+// whole pair.
+func tlsPublishClientCertificatePin(encoded []byte) (spkiSha256 []byte, end time.Time) {
+	pair, err := tls.X509KeyPair(encoded, encoded)
+	if err != nil {
+		return nil, time.Time{}
+	}
+	certificate, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return nil, time.Time{}
+	}
+	pin := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
+	return pin[:], certificate.NotAfter
 }
 
 // Holds name for a publish on its way; false when the name is published or another publish of it is running. One that
@@ -674,6 +700,17 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 		// a publish setting a sign-in field is version 6, which an approver built before it refuses whole (QD-1510)
 		base.Version = canonicalActionVersionTlsSignIn
 	}
+	request := &AclGrantRequest{
+		Subject:    sidecarId,
+		GrantDst:   []string{"dns:" + plan.host, "sock:" + plan.name},
+		GrantAllow: []string{"publish", "listen"},
+	}
+	switch {
+	case !settings.ExpiresAt.IsZero():
+		request.ExpiresMs = settings.ExpiresAt.UnixMilli()
+	case 0 < settings.Expires:
+		request.ExpiresMs = now.Add(settings.Expires).UnixMilli()
+	}
 	clientCertificateFile := ""
 	if plan.appMode == protocol.AclAppMode_ACL_APP_MODE_RAW && plan.audience == protocol.AclAudience_ACL_AUDIENCE_LINK {
 		directory, err := self.backend.clientCertificateDirectory()
@@ -688,21 +725,15 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 		if lifetime <= 0 {
 			lifetime = self.settings.PublishLinkCertificateLifetime
 		}
-		base.LinkSpkiSha256, err = tlsPublishClientCertificate(clientCertificateFile, serverNames[0], now, lifetime)
+		base.LinkSpkiSha256, err = tlsPublishClientCertificate(clientCertificateFile, serverNames[0], now, lifetime, func(spkiSha256 []byte) bool {
+			// as the gate asks it, which passes a publish that a grant in force covers with no new approval
+			base.LinkSpkiSha256 = spkiSha256
+			pinned, err := aclStandingGrantAction(base, request)
+			return err == nil && self.backend.standingGrant(pinned, now)
+		})
 		if err != nil {
 			return nil, err
 		}
-	}
-	request := &AclGrantRequest{
-		Subject:    sidecarId,
-		GrantDst:   []string{"dns:" + plan.host, "sock:" + plan.name},
-		GrantAllow: []string{"publish", "listen"},
-	}
-	switch {
-	case !settings.ExpiresAt.IsZero():
-		request.ExpiresMs = settings.ExpiresAt.UnixMilli()
-	case 0 < settings.Expires:
-		request.ExpiresMs = now.Add(settings.Expires).UnixMilli()
 	}
 	// the port and the ALPN ids ride the request, so the approval is of this target and these protocols
 	detail := &SidecarActionDetail{LocalPort: uint32(plan.localAddress.Port()), Alpn: slices.Clone(plan.alpn)}
@@ -725,6 +756,13 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 	// the gate ran the publish's effect: its grant stands where its listen reads it, or the use says why not
 	if err := tlsPublishOutcomeError(action.Outcome); err != nil {
 		return nil, err
+	}
+	// an earlier publish's grant with other fields would close the name to everyone while it runs, and only its subject,
+	// an approver or an admin can end it; no person confirmed ending it, and a subject's own needs none (§8.8)
+	for _, grantId := range self.backend.supersededGrants(stored.Action, now) {
+		if err := self.backend.revokeGrant(ctx, grantId, SidecarActUnconfirmed); err != nil {
+			return nil, fmt.Errorf("%w: an earlier publish's grant for the name has not ended yet: ask again: %w", ErrTlsPublishUnavailable, err)
+		}
 	}
 	result := &TlsPublishResult{
 		Name:                  plan.name,
@@ -910,6 +948,9 @@ func (self *tlsPublisher) list() []*TlsPublishResult {
 	for _, publish := range self.publishes {
 		if publish != nil && !publish.isOver() {
 			copied := *publish.result
+			if front, ok := publish.endpoint.(interface{ OlderTlsSessionCount() uint64 }); ok {
+				copied.OlderTlsSessionCount = front.OlderTlsSessionCount()
+			}
 			results = append(results, &copied)
 		}
 	}
@@ -983,6 +1024,11 @@ func (self *sidecarTlsPublishEndpoint) isClosed() bool {
 	return self.front.isClosed()
 }
 
+// See TlsPublishResult.OlderTlsSessionCount.
+func (self *sidecarTlsPublishEndpoint) OlderTlsSessionCount() uint64 {
+	return self.front.OlderTlsSessionCount()
+}
+
 // See tlsPublishBackend. ErrSidecarNoIdentity before enrollment.
 func (self *sidecarTlsPublishBackend) identity() (Id, Id, error) {
 	networkId := self.sidecar.enrolledNetworkId()
@@ -1043,6 +1089,22 @@ func (self *sidecarTlsPublishBackend) standingGrant(action *StoredCanonicalActio
 		return false
 	}
 	return self.args.Grants.engine.ActiveGrant(action, sidecarId, now)
+}
+
+// See tlsPublishBackend, on the grant filer's engine. None with no filer, no state or before enrollment.
+func (self *sidecarTlsPublishBackend) supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+		return nil
+	}
+	_, sidecarId, err := self.identity()
+	if err != nil {
+		return nil
+	}
+	state := self.args.Grants.engine.State()
+	if state == nil {
+		return nil
+	}
+	return state.tlsPublishSupersededGrants(sidecarId, action, now.UnixMilli())
 }
 
 // See tlsPublishBackend, on the grant filer's engine. Refused with no filer, no state or before enrollment.

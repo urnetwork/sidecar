@@ -16,7 +16,8 @@
 //	confirm   ConfirmIslandPairing, the person's confirmed act with presence where a key is live: on a match this
 //	          island's SidecarAdmit{bit 5} of the peer is signed and held in memory alone (sidecarHeldAct), and the
 //	          peer is told; it is filed only once the peer's request or answer says it confirmed too. A mismatch on
-//	          either side cancels both and drops what each holds. A kill before filing leaves nothing
+//	          either side cancels both and drops what each holds. A kill before filing leaves nothing here, and what the
+//	          peer recorded by this device's word, whose answer never came, is taken back there (storage_pair_unfiled.go)
 //	ssh key   the confirm and reach forms and their answers also carry each device's Signed SSH key for the other,
 //	          which a Harness attach between the two is held to (storage_pair_ssh.go)
 //	unpair    UnpairIsland keeps the Signed SidecarRevoke{unpaired} as pending-unpair/<peer> before it files the
@@ -32,8 +33,8 @@
 //
 // The engine keeps no pairing on disk: its pairings in flight live in memory, and the paired peers it lists beyond
 // them are the bit-5 admissions standing in this island's config. Only an unpairing is kept, the one handed and the
-// one taken, since the first's revocation is already filed and the second's refusal must outlive a restart. Safe for
-// concurrent use.
+// one taken, since the first's revocation is already filed and the second's refusal must outlive a restart, and a
+// pairing that one side never recorded (storage_pair_unfiled.go). Safe for concurrent use.
 
 package sidecar
 
@@ -301,6 +302,8 @@ type islandPairingDeps struct {
 	retired func() bool
 	// what this island's config holds of peerId
 	admission func(peerId Id) islandPairingAdmission
+	// whether this island's config has been read, before which admission names nobody; nil says that it has
+	configRead func() bool
 	// the standing bit-5 admissions of this island
 	admitted func() []PairedPeer
 	// the peers whose admission by this island is signed and waits to land, each with its identity key; nil for none
@@ -417,6 +420,8 @@ type islandPairingEngine struct {
 	// the pairings one side never recorded, and the peers a worker tells of it (storage_pair_unfiled.go)
 	unfiled map[Id]islandPairingUnfiled
 	telling map[Id]bool
+	// the post of such a word that is under way, which this device's confirm of a new run ends
+	unfiledPosts map[Id]*islandUnfiledPost
 	// each paired peer's SSH key statement, nil for one read and absent
 	sshKeys map[Id]*pairedSshRecord
 	// the last reach answer each paired peer gave this device, in memory alone
@@ -435,15 +440,16 @@ func newIslandPairingEngine(deps islandPairingDeps) *islandPairingEngine {
 		deps.journalLock = &sync.Mutex{}
 	}
 	return &islandPairingEngine{
-		deps:       deps,
-		entries:    map[Id]*islandPairingEntry{},
-		refused:    map[Id]bool{},
-		handingOff: map[Id]bool{},
-		unpairing:  map[Id]bool{},
-		unfiled:    map[Id]islandPairingUnfiled{},
-		telling:    map[Id]bool{},
-		ctx:        ctx,
-		cancel:     cancel,
+		deps:         deps,
+		entries:      map[Id]*islandPairingEntry{},
+		refused:      map[Id]bool{},
+		handingOff:   map[Id]bool{},
+		unpairing:    map[Id]bool{},
+		unfiled:      map[Id]islandPairingUnfiled{},
+		telling:      map[Id]bool{},
+		unfiledPosts: map[Id]*islandUnfiledPost{},
+		ctx:          ctx,
+		cancel:       cancel,
 	}
 }
 
@@ -502,7 +508,7 @@ func (self *islandPairingEngine) openWithLock(now time.Time) bool {
 	if self.openUntil.IsZero() {
 		return false
 	}
-	if now.Before(self.openUntil) {
+	if clockBeforeEnd(now, self.openUntil) {
 		return true
 	}
 	self.openUntil = time.Time{}
@@ -524,6 +530,8 @@ func (self *islandPairingEngine) endWithLock(entry *islandPairingEntry, now time
 	entry.peerConfirmed = false
 	entry.endedAt = now
 	entry.since = now
+	// the peer may have recorded its side by this device's word, whose answer never came
+	self.startTellingWithLock(entry.peerId)
 }
 
 // The person's refusal of an act that is not theirs (D-CORE-27): never MCP, a hook or an unconfirmed call.
@@ -558,7 +566,8 @@ func (self *islandPairingEngine) admission(peerId Id) islandPairingAdmission {
 	return self.deps.admission(peerId)
 }
 
-// Whether the island should be listed on evs/store now: while pairing is open, a peer is paired, or a hand-off waits.
+// Whether the island should be listed on evs/store now: while pairing is open, a peer is paired, a hand-off waits, or a
+// peer is to hear that this island never recorded their pairing.
 func (self *islandPairingEngine) listenWanted() bool {
 	self.stateLock.Lock()
 	wanted := self.openWithLock(self.deps.clock.Now()) || 0 < len(self.handingOff)
@@ -567,6 +576,10 @@ func (self *islandPairingEngine) listenWanted() bool {
 			if entry.filed() {
 				wanted = true
 			}
+		}
+		for _, unfiled := range self.unfiled {
+			// a peer that unpaired this device before it could hear hands that over here
+			wanted = wanted || unfiled.untold()
 		}
 	}
 	self.stateLock.Unlock()
@@ -619,8 +632,7 @@ func (self *islandPairingEngine) open(origin SidecarActOrigin) (time.Time, error
 		self.stateLock.Lock()
 		self.openWithLock(self.deps.clock.Now())
 		self.stateLock.Unlock()
-		self.syncListen()
-		self.changed()
+		self.windowEnded()
 	})
 	self.stateLock.Unlock()
 	if stop != nil {
@@ -634,6 +646,32 @@ func (self *islandPairingEngine) open(origin SidecarActOrigin) (time.Time, error
 	}
 	self.changed()
 	return until, nil
+}
+
+// Has the island's listing and the storage status follow a window that ended.
+func (self *islandPairingEngine) windowEnded() {
+	self.syncListen()
+	self.changed()
+}
+
+// Reads the clock again after a sleep or a clock step: a window that ended while its timer stood still is followed now,
+// once, rather than when the timer runs out, which is later by what the device had slept. The listing asks the platform,
+// so it is made on a goroutine of its own and the check never blocks.
+func (self *islandPairingEngine) checkClock() {
+	self.stateLock.Lock()
+	stop := self.stopClose
+	if stop != nil {
+		if self.openWithLock(self.deps.clock.Now()) {
+			stop = nil
+		} else {
+			self.stopClose = nil
+		}
+	}
+	self.stateLock.Unlock()
+	// a timer that ran, or runs now, follows the end itself
+	if stop != nil && stop() {
+		go self.windowEnded()
+	}
 }
 
 // Whether pairing is open now.
@@ -981,6 +1019,10 @@ func (self *islandPairingEngine) confirm(ctx context.Context, peerId Id, match b
 		self.cancelEntry(entry)
 		return nil, err
 	}
+	if err := self.keepConfirming(ctx, peerId, bridge.SigningKeyHash(peerKey)); err != nil {
+		// the peer is told nothing that could not be taken back there: a second confirm goes on
+		return self.listed(ctx, peerId), err
+	}
 	// nothing is filed here before the peer's answer says it confirmed: a second confirm posts again
 	posted, err := self.post(ctx, candidate, &IslandPairingRequest{
 		Form: IslandPairingFormConfirm, Match: true, SshKey: self.ownSshKey(peerId, bridge.SigningKeyHash(peerKey)),
@@ -1009,6 +1051,8 @@ func (self *islandPairingEngine) confirm(ctx context.Context, peerId Id, match b
 		if err := self.fileEntry(ctx, entry); err != nil {
 			return nil, err
 		}
+	case IslandPairingAnswerConfirming:
+		self.dropConfirming(peerId)
 	case IslandPairingAnswerCancelled:
 		self.cancelEntry(entry)
 		return nil, ErrIslandPairingMismatch
@@ -1043,7 +1087,7 @@ func (self *islandPairingEngine) fileEntry(ctx context.Context, entry *islandPai
 		self.stateLock.Unlock()
 		return ErrIslandPairingUnknown
 	}
-	held := entry.held
+	held, peerKeySha256 := entry.held, bridge.SigningKeyHash(entry.peerKey)
 	entry.held = nil
 	if held != nil {
 		entry.state = IslandPairingConfirming
@@ -1071,6 +1115,7 @@ func (self *islandPairingEngine) fileEntry(ctx context.Context, entry *islandPai
 				return nil
 			}
 			if !landed {
+				self.noteUnfiled(entry.peerId, peerKeySha256)
 				self.cancelEntry(entry)
 				return err
 			}
@@ -1547,7 +1592,7 @@ func (self *islandPairingEngine) serve(ctx context.Context, peer *islandPairingP
 		return self.serveUnpair(peer, request)
 	}
 	if request.Form == IslandPairingFormUnfiled {
-		return self.serveUnfiled(peer)
+		return self.serveUnfiled(ctx, peer)
 	}
 	admission := self.admission(peer.sidecarId)
 	switch request.Form {
@@ -1721,6 +1766,13 @@ func (self *islandPairingEngine) serveUnpair(peer *islandPairingPeer, request *I
 		return refused
 	}
 	admission := self.admission(peer.sidecarId)
+	if self.unpairsUnfiledWithJournal(peer, admission) {
+		if self.markUnfiledWithJournal(peer.sidecarId, islandUnfiledTold) != nil {
+			return &IslandPairingAnswer{Refusal: IslandPairingRefusalFailed}
+		}
+		changed = true
+		return &IslandPairingAnswer{State: IslandPairingAnswerUnpaired}
+	}
 	if !admission.matchesKey(peer.identityPublicKey) || (!admission.standing && !admission.revoked) {
 		// only a device this island paired with hands an unpairing
 		return refused
@@ -1969,6 +2021,7 @@ func (self *Sidecar) islandPairings() *islandPairingEngine {
 		},
 		retired:      func() bool { return self.StorageMode() == StorageModeNetwork },
 		admission:    self.islandPairingAdmission,
+		configRead:   func() bool { return self.authority() != nil },
 		admitted:     self.islandPairingAdmitted,
 		left:         self.islandPairingLeft,
 		hold:         self.holdIslandPairingAdmit,
@@ -1996,6 +2049,18 @@ func (self *Sidecar) islandPairings() *islandPairingEngine {
 	engine := newIslandPairingEngine(deps)
 	device.pairing = engine
 	return engine
+}
+
+// Reads the clock again for the pairing window (islandPairingEngine.checkClock), making no engine where nothing was
+// paired yet.
+func (self *Sidecar) checkIslandPairingClock() {
+	device := &self.storage
+	device.pairingLock.Lock()
+	pairing, _ := device.pairing.(*islandPairingEngine)
+	device.pairingLock.Unlock()
+	if pairing != nil {
+		pairing.checkClock()
+	}
 }
 
 // Whether peerId receives the network's mail, as this device's own mail reads its place: the receiver it lists, or the

@@ -1312,6 +1312,10 @@ func newSidecarConnect(sidecar *Sidecar) (*connectComponent, error) {
 	if err != nil {
 		return nil, err
 	}
+	// for the connector's lifetime, the Sidecar's
+	connector.AddConnectionListener(func(event *ConnectionEvent) {
+		sidecar.emitEvent(SidecarEvent{Kind: SidecarEventConnection})
+	})
 	client, err := newConnectionClient(&connectionClientArgs{
 		Connector: connector,
 		Notes: func() (SidecarStore, error) {

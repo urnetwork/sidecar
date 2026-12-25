@@ -30,7 +30,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"sync"
 	"time"
 )
@@ -254,9 +253,15 @@ func (self *sidecarTokenManager) run() {
 		}
 		self.handledRequests = requestCount
 
+		restored := false
 		for {
 			self.lastRefreshAttemptTime = self.args.Clock.Now()
 			outcome := self.refresh(byJwt)
+			if outcome == sidecarRefreshRestored && restored {
+				// api asks again for what the restore just posted: at once would ask it without end, so it waits as a failure
+				self.args.Log.Infof("[token]restore_required again after a restore, retrying later")
+				outcome = sidecarRefreshFailed
+			}
 			switch outcome {
 			case sidecarRefreshInstalled:
 			case sidecarRefreshEnded:
@@ -265,6 +270,7 @@ func (self *sidecarTokenManager) run() {
 				if self.ctx.Err() != nil {
 					return
 				}
+				restored = true
 				continue
 			case sidecarRefreshFailed:
 				if self.ctx.Err() != nil {
@@ -315,7 +321,7 @@ func (self *sidecarTokenManager) refresh(byJwt string) sidecarRefreshOutcome {
 			switch {
 			case apiErr.Code == SidecarApiCodeRestoreRequired:
 				return self.restore()
-			case apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusOK:
+			case sidecarRefreshEndsClient(apiErr):
 				self.end(self.refusedReason(apiErr))
 				return sidecarRefreshEnded
 			}
@@ -465,19 +471,20 @@ func (self *Sidecar) restoreRegistrations(ctx context.Context, restorers []Sidec
 }
 
 // A refused generation's move: Online drops to Offline as its connection does, then Unenrolled with the reason, each
-// naming the generation, so an older generation's refusal is dropped (D-SDK-14). The client is still up, so one that
-// connects between the two moves drops to Offline again.
-func (self *Sidecar) tokenRefused(generation int64, reason SidecarStateReason) {
+// naming the generation and its sidecar, so an older generation's refusal is dropped (D-SDK-14), and one that comes after
+// a logout. The client is still up, so one that connects between the two moves drops to Offline again.
+func (self *Sidecar) tokenRefusedOf(sidecarId *Id, generation int64, reason SidecarStateReason) {
 	online := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.lifecycle.state == SidecarStateOnline && self.lifecycle.generation == generation
+		return self.lifecycle.state == SidecarStateOnline && self.lifecycle.generation == generation &&
+			(sidecarId == nil || self.identity != nil && self.identity.SidecarId == *sidecarId)
 	}
 	for {
 		if online() {
-			self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generation})
+			self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generation, sidecarId: sidecarId})
 		}
-		moved := self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled, reason: reason, generation: generation})
+		moved := self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled, reason: reason, generation: generation, sidecarId: sidecarId})
 		if moved || !online() {
 			return
 		}

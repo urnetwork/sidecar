@@ -9,15 +9,15 @@
 //	branch   main first, then each other branch with a push waiting, at the tip its mount has: one import a branch,
 //	         which a stop resumes. A branch the island's repo has at that tip, or that went on from there while another
 //	         branch waited, is done, one the last push deleted has nothing to bring. An older git or build synced no ref,
-//	         so after a power failure the branch may be gone or stand before its last push: that push's own commit goes
-//	         then
+//	         so after a power failure the branch may be gone or stand before its last push, which may have amended or
+//	         deleted it: that push's own commit goes then, or nothing
 //	stays    a branch the import refuses for good (ErrEvsImportRefused, as where the island's branch went another way or
 //	         keeps files, a step past a push's bounds, git-lfs objects past the store's bound or that neither this device,
 //	         the checkout its mount names included, nor the island holds) and one whose history this mount no longer holds
 //	         whole: the pushes of its repo wait on, and are written out for the person (storage_left.go)
-//	later    a full disk, a git command its time bound or the system ended, and any other failure of git while the
-//	         branch's history is whole here, say nothing of the branch, nor does a mount its record names that this
-//	         start has not opened: the next pass goes on from there
+//	later    a full disk, a system short of memory or open files, a git command its time bound or the system ended, and
+//	         any other failure of git while the branch's history is whole here, say nothing of the branch, nor does a
+//	         mount its record names that this start has not opened: the next pass goes on from there
 //	end      once every branch is there, each push ends committed, its journal entry and its pin gone first, so no
 //	         later start sends it anywhere. One that a stop cut off before it was accepted changed nothing, and goes
 
@@ -64,8 +64,8 @@ func (self *EvsMounts) carryGit(ctx context.Context, islandRepoId Id, records []
 // EvsMounts.carryGit from this mount.
 func (self *EvsLocalRepo) carryGit(ctx context.Context, to *EvsRepo, records []*evsQueueRecord) error {
 	branches := [][]byte{}
-	// each branch's last push that was accepted
-	last := map[string]*evsQueueRecord{}
+	// each branch's pushes that were accepted, in their order
+	accepted := map[string][]*evsQueueGit{}
 	for _, record := range records {
 		if err := self.receiver.settleReserved(ctx, record); err != nil {
 			return err
@@ -74,7 +74,7 @@ func (self *EvsLocalRepo) carryGit(ctx context.Context, to *EvsRepo, records []*
 			branches = append(branches, record.RefName)
 		}
 		if record.Git.Accepted {
-			last[string(record.RefName)] = record
+			accepted[string(record.RefName)] = append(accepted[string(record.RefName)], record.Git)
 		}
 	}
 	// main first: what the others share with it is then there
@@ -83,7 +83,7 @@ func (self *EvsLocalRepo) carryGit(ctx context.Context, to *EvsRepo, records []*
 	}
 	comes := []*evsLeftBranch{}
 	for _, branch := range branches {
-		left, err := self.leftBranch(ctx, branch, last[string(branch)])
+		left, err := self.leftBranch(ctx, branch, accepted[string(branch)])
 		if errors.Is(err, errEvsQueueGitStays) {
 			if abandonErr := self.abandonImport(ctx, to, left); abandonErr != nil {
 				return errors.Join(err, abandonErr)
@@ -243,27 +243,35 @@ type evsLeftBranch struct {
 	tip    *EvsGitOid
 }
 
-// The branch refName as last, its last push that was accepted, left it, nil for none. The queue's record of a push is
+// The branch refName as pushes, those of it that were accepted in their order, left it. The queue's record of a push is
 // durable and git's ref may not be (hardenGit), so a power failure can leave the branch gone, or where it stood before.
 // The branch is answered beside errEvsQueueGitStays too.
-func (self *EvsLocalRepo) leftBranch(ctx context.Context, refName []byte, last *evsQueueRecord) (*evsLeftBranch, error) {
+func (self *EvsLocalRepo) leftBranch(ctx context.Context, refName []byte, pushes []*evsQueueGit) (*evsLeftBranch, error) {
 	name := EvsGitRefOfName(refName)
 	branch := &evsLeftBranch{refName: refName, source: name}
 	tip, err := self.localRef(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if branch.tip = tip; last == nil {
+	if branch.tip = tip; len(pushes) == 0 {
 		return branch, nil
 	}
-	pushed, err := evsOidOfText(last.Git.New)
+	pushed, err := evsOidOfText(pushes[len(pushes)-1].New)
 	if err != nil {
 		return nil, err
 	}
-	if pushed == nil || evsOidEqual(tip, pushed) {
+	if evsOidEqual(tip, pushed) {
 		return branch, nil
 	}
-	if tip != nil {
+	// one of them took the branch on from here, to a commit that need not descend from this one, or deleted it
+	before := slices.ContainsFunc(pushes, func(push *evsQueueGit) bool { return push.Old == evsOidText(tip) })
+	if pushed == nil {
+		if before {
+			branch.tip = nil
+		}
+		return branch, nil
+	}
+	if tip != nil && !before {
 		// a history that does not read is judged once its fetch failed
 		on, err := self.wentOnFrom(ctx, *pushed, *tip)
 		if err != nil && !evsGitRefused(err) {
@@ -332,8 +340,7 @@ func (self *EvsLocalRepo) damagedWithLock(ctx context.Context, name string, tip 
 	}
 	unreadable := func() bool { return found < evsGitFsckEnd && found&evsGitFsckUnreadable != 0 }
 	if whole && unreadable() {
-		// a disk that failed a read for a moment, or a loose object that is another than its name says, which fsck alone
-		// compares and finds again
+		// a disk that failed a read for a moment, or what fsck alone finds, and finds again
 		if found, err = self.fsck(ctx, tip); err != nil {
 			return false, err
 		}
@@ -353,6 +360,8 @@ func (self *EvsLocalRepo) fsck(ctx context.Context, tips ...EvsGitOid) (int, err
 		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
 		Args: append([]string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "fsck", "--no-dangling", "--progress"},
 			evsGitOidHexes(tips)...),
+		// git 2.54 crashes past a broken file of a pack that it streams for its size
+		FailsOn: []string{"error: "},
 	})
 	if !evsGitRefused(err) {
 		return 0, err
@@ -366,6 +375,9 @@ func (self *EvsLocalRepo) readsWhole(ctx context.Context, tip EvsGitOid) (bool, 
 	_, err := self.git.RunWith(ctx, &EvsGitRunArgs{
 		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
 		Args: []string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "rev-list", "--quiet", "--verify-objects", "--progress=Reading", tip.String()},
+		// of a file so large that git streams it (core.bigFileThreshold) git says no more, and goes on as if it read, or
+		// crashes, as 2.54 does
+		FailsOn: []string{"hash mismatch"},
 	})
 	if evsGitRefused(err) {
 		return false, nil
@@ -423,7 +435,7 @@ func (self *EvsRepo) gitTipStands(ctx context.Context, branch []byte, tip EvsGit
 	if err != nil {
 		return false, err
 	}
-	state, err := sync.Ref(ctx, refId)
+	state, err := evsGitRefNow(ctx, sync, refId)
 	if err != nil || state.Tip == nil {
 		return false, err
 	}
@@ -511,12 +523,17 @@ func (self *EvsJournalRef) linked(record *evsQueueRecord) *EvsJournalUpdate {
 	return update
 }
 
+// Beside a push's pin, the ref that a bundle is made by where its own are gone.
+const evsLocalBundledRefSuffix = "-bundled"
+
 // One branch's or kept push's place in a bundle.
 type evsBundledRef struct {
 	refName []byte
 	// the ref git bundles it by, and its tip
 	name string
 	tip  EvsGitOid
+	// it was made for the bundle, and goes with it
+	made bool
 	// why it is not in the bundle, nil where it is
 	unread error
 }
@@ -535,6 +552,19 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 		return nil, err
 	}
 	defer release()
+	made := []string{}
+	defer func() {
+		if 0 < len(made) {
+			_ = mount.updateRefs(context.WithoutCancel(ctx), made)
+		}
+	}()
+	find := func(record *evsQueueRecord, names ...string) (*evsBundledRef, error) {
+		ref, err := mount.bundledRef(ctx, record, names)
+		if ref != nil && ref.made && !slices.Contains(made, "delete "+ref.name) {
+			made = append(made, "delete "+ref.name)
+		}
+		return ref, err
+	}
 	judge := func(ref *evsBundledRef) error {
 		damaged, err := mount.damagedWithLock(ctx, ref.name, ref.tip)
 		if ctx.Err() != nil {
@@ -556,7 +586,7 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 			// what an import took, at the ref that keeps it (evs_local_imported.go)
 			names = []string{evsLocalKeptRef(record.Kept.MigrationId, record.Git.RefId)}
 		}
-		ref, err := mount.bundledRef(ctx, record, names)
+		ref, err := find(record, names...)
 		if err != nil {
 			return nil, err
 		}
@@ -580,23 +610,54 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 			}
 		}
 	}
-	for i, ref := range ofRecord {
-		if ref == nil || ref.unread == nil || ref.name == "" || records[i].Kept != nil {
+	for _, ref := range slices.Clone(refs) {
+		if ref.unread == nil {
 			continue
 		}
 		// what broke may have come with a later push
-		own, err := mount.bundledRef(ctx, records[i], []string{evsGitQueuePin(records[i].QueueId)})
-		if err != nil {
-			return nil, err
+		open, own := []int{}, map[int]*evsBundledRef{}
+		for i, record := range records {
+			if ofRecord[i] != ref || record.Kept != nil {
+				continue
+			}
+			pin, err := find(record, evsGitQueuePin(record.QueueId))
+			if err != nil {
+				return nil, err
+			}
+			if pin.unread == nil && pin.tip != ref.tip {
+				open, own[i] = append(open, i), pin
+			}
 		}
-		if own.unread != nil || own.tip == ref.tip {
-			continue
-		}
-		if err := judge(own); err != nil {
-			return nil, err
-		}
-		if own.unread == nil {
-			refs, ofRecord[i] = append(refs, own), own
+		for 0 < len(open) {
+			// each judgment reads a whole history, so the middle push is asked for: one that reads whole answers for all it
+			// went on from, and one that does not for all that went on from it
+			judged := own[open[len(open)/2]]
+			if err := judge(judged); err != nil {
+				return nil, err
+			}
+			if judged.unread == nil {
+				refs = append(refs, judged)
+			}
+			rest := []int{}
+			for _, i := range open {
+				from, to := own[i].tip, judged.tip
+				if judged.unread != nil {
+					from, to = to, from
+				}
+				answered := own[i] == judged
+				if !answered {
+					// a history that git cannot walk is judged by itself
+					if answered, err = mount.wentOnFrom(ctx, from, to); err != nil && !evsGitRefused(err) {
+						return nil, err
+					}
+				}
+				if !answered {
+					rest = append(rest, i)
+				} else if judged.unread == nil {
+					ofRecord[i] = judged
+				}
+			}
+			open = rest
 		}
 	}
 	args := []string{"bundle", "create", "--progress", path}
@@ -605,10 +666,13 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 			args = append(args, ref.name)
 		}
 	}
-	bundle := &storageLeftBundle{Unread: make([]error, len(records))}
+	bundle := &storageLeftBundle{Unread: make([]error, len(records)), Refs: make([]string, len(records))}
 	for i, ref := range ofRecord {
-		if ref != nil {
-			bundle.Unread[i] = ref.unread
+		if ref == nil {
+			continue
+		}
+		if bundle.Unread[i] = ref.unread; ref.unread == nil {
+			bundle.Refs[i] = ref.name
 		}
 	}
 	if len(args) == 4 {
@@ -635,7 +699,8 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 }
 
 // What git bundles the push of record by: the first of the refs names that stands at the push or past it. The branch does
-// mostly, and the push's pin where a later push took it off the branch.
+// mostly, and the push's pin where a later push took it off the branch. A power failure can have taken both back and left
+// the commit, which a ref made for the bundle holds then: git writes over no ref that it finds emptied.
 func (self *EvsLocalRepo) bundledRef(ctx context.Context, record *evsQueueRecord, names []string) (*evsBundledRef, error) {
 	pushed, err := evsOidOfText(record.Git.New)
 	if err != nil {
@@ -660,7 +725,19 @@ func (self *EvsLocalRepo) bundledRef(ctx context.Context, record *evsQueueRecord
 			return &evsBundledRef{refName: record.RefName, name: name, tip: *tip}, nil
 		}
 	}
-	return &evsBundledRef{refName: record.RefName, unread: errors.New("no branch of this device's mount holds its commits")}, nil
+	out, err := self.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.BareDir, Args: []string{"cat-file", "--batch-check"}, Input: strings.NewReader(pushed.String() + "\n")})
+	if err != nil && !evsGitRefused(err) {
+		return nil, err
+	}
+	// a commit, or the object of a tag that has words of its own
+	if !bytes.HasPrefix(out, []byte(pushed.String()+" "+evsGitCommitKind+" ")) && !bytes.HasPrefix(out, []byte(pushed.String()+" "+evsGitTagKind+" ")) {
+		return &evsBundledRef{refName: record.RefName, unread: errors.New("no branch of this device's mount holds its commits")}, nil
+	}
+	name := evsGitQueuePin(record.QueueId) + evsLocalBundledRefSuffix
+	if err := self.updateRefs(ctx, []string{"update " + name + " " + pushed.String()}); err != nil {
+		return &evsBundledRef{refName: record.RefName, unread: err}, nil
+	}
+	return &evsBundledRef{refName: record.RefName, name: name, tip: *pushed, made: true}, nil
 }
 
 // The files of ref's tip that a bundle has the pointers of alone, each with where its content is.
@@ -669,14 +746,16 @@ func (self *EvsLocalRepo) bundledLfs(ctx context.Context, settings *EvsSettings,
 	if err != nil {
 		return []*storageLeftBundleLfs{{RefName: ref.refName, Err: fmt.Errorf("which of its files are git-lfs objects, of which the bundle has the pointers alone, is not known: %w", err)}}
 	}
-	objectsDirs := []string{}
+	objectsDirs, elsewhere := []string{}, "this device does not hold its content"
 	if 0 < len(required) && self.Dir != "" {
-		objectsDirs = evsLfsObjectsDirs(ctx, self.git, self.Dir)
+		if objectsDirs, err = evsLfsObjectsDirs(ctx, self.git, self.Dir); err != nil {
+			elsewhere = "whether this device holds its content is not known"
+		}
 	}
 	files := []*storageLeftBundleLfs{}
 	for _, requirement := range required {
 		text := requirement.Oid.String()
-		where := "this device does not hold its content"
+		where := elsewhere
 		if slices.ContainsFunc(objectsDirs, func(objectsDir string) bool {
 			stat, err := os.Stat(filepath.Join(objectsDir, text[0:2], text[2:4], text))
 			return err == nil && stat.Size() == requirement.Size

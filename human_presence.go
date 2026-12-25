@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -45,12 +46,38 @@ type humanInputDevice struct {
 	issued    map[[sha256.Size]byte]*humanInputIssued
 }
 
-// Bind the device's secure UI to the same owner as its vault.
+// The person answered and their presence did not verify: nothing was sent, and they declined nothing (§37.15). The
+// device's own host asks again. A caller that doesn't know the difference reads that nothing was given.
+var errHumanInputUnverified = fmt.Errorf("%w: presence did not verify", ErrHumanInputDeclined)
+
+// An app's host: the device's checks around its dialog, for as many tries as the person needs. Only their Cancel, the
+// request's end or a verified answer returns.
+type humanInputAppDevice struct {
+	*humanInputDevice
+}
+
+// See HumanInputHost.
+func (self *humanInputAppDevice) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
+	if request == nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	asked := *request
+	for {
+		answer, err := self.humanInputDevice.Prompt(ctx, &asked)
+		if !errors.Is(err, errHumanInputUnverified) {
+			return answer, err
+		}
+		asked.Unverified = true
+	}
+}
+
+// Bind the device's secure UI to the same owner as its vault. dialog is shown again, its request's Unverified set, each
+// time check fails.
 func (self *Sidecar) NewHumanInputDevice(dialog HumanInputDialog, check SidecarPresenceCheck) (*HumanInput, error) {
 	if self == nil || dialog == nil || check == nil {
 		return nil, ErrHumanInputUnavailable
 	}
-	return self.NewHumanInput(&humanInputDevice{owner: self, dialog: dialog, check: check})
+	return self.NewHumanInput(&humanInputAppDevice{humanInputDevice: &humanInputDevice{owner: self, dialog: dialog, check: check}})
 }
 
 // One version byte, two raw ids, and the digest of the exact ordered
@@ -225,8 +252,11 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 	}
 	signed, err := self.owner.signPresenceCountersigned(humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT, body,
 		self.check, approverPresenceKey(authority, now, member))
-	if err != nil || ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
+	if ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
 		return nil, ErrHumanInputDeclined
+	}
+	if err != nil {
+		return nil, errHumanInputUnverified
 	}
 	answer.DeviceId = request.DeviceId
 	answer.Proof, err = proto.MarshalOptions{Deterministic: true}.Marshal(signed)

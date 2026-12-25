@@ -5,6 +5,8 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -142,8 +144,9 @@ func TestFileSaveJournaledInItsSession(t *testing.T) {
 	}
 }
 
-// An agent whose own edit waited for the person's editor is still told of the save it then wrote over, once.
-func TestFileSaveToldAfterTheAgentsOwnWrite(t *testing.T) {
+// A running agent of the device's workspace with one save of notes.md to be told of, and how often its context says so.
+func testFileNoticedAgent(t *testing.T) (*harnessAgent, *harnessWorkspace, func() int) {
+	t.Helper()
 	core, workspace, agentId := testFileEditorHost(t)
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	world.router.script(harnessTextCall("Ready."))
@@ -175,10 +178,7 @@ func TestFileSaveToldAfterTheAgentsOwnWrite(t *testing.T) {
 	agent.stateLock.Lock()
 	agent.fileNotices = map[fileIdentity]*fileAgentNotice{key: notice}
 	agent.stateLock.Unlock()
-	if _, err := workspace.WriteFile("notes.md", []byte("before, and the agent's own")); err != nil {
-		t.Fatal(err)
-	}
-	told := func() int {
+	return agent, workspace, func() int {
 		agent.stateLock.Lock()
 		defer agent.stateLock.Unlock()
 		count := 0
@@ -189,6 +189,59 @@ func TestFileSaveToldAfterTheAgentsOwnWrite(t *testing.T) {
 		}
 		return count
 	}
+}
+
+// An agent whose own edit waited for the person's editor is still told of the save it then wrote over, once.
+func TestFileSaveToldAfterTheAgentsOwnWrite(t *testing.T) {
+	agent, workspace, told := testFileNoticedAgent(t)
+	if _, err := workspace.WriteFile("notes.md", []byte("before, and the agent's own")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := agent.deliverFileNotices(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if count := told(); count != 1 {
+			t.Fatalf("the agent was told of the save %d times", count)
+		}
+	}
+}
+
+// A context that is stopped after it was asked count times.
+type testFileStoppedContext struct {
+	context.Context
+	count int
+}
+
+// Stopped once it was asked count times.
+func (self *testFileStoppedContext) Err() error {
+	if self.count == 0 {
+		return context.Canceled
+	}
+	self.count -= 1
+	return nil
+}
+
+// A turn the person stops while the save's file is read, and a store that is away then, leave the save to the next
+// request. The agent is told of it there, once.
+func TestFileSaveToldAfterAStoppedTurnAndAStoreAway(t *testing.T) {
+	agent, workspace, told := testFileNoticedAgent(t)
+	if err := agent.deliverFileNotices(&testFileStoppedContext{Context: t.Context(), count: 1}); !errors.Is(err, context.Canceled) {
+		t.Errorf("the stopped turn answered %v", err)
+	}
+	away := func(away bool) {
+		workspace.names.stateLock.Lock()
+		defer workspace.names.stateLock.Unlock()
+		workspace.names.enclave = away
+	}
+	away(true)
+	if err := agent.deliverFileNotices(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count := told(); count != 0 {
+		t.Fatalf("the agent was told %d times of a file nobody could read", count)
+	}
+	away(false)
 	for range 2 {
 		if err := agent.deliverFileNotices(t.Context()); err != nil {
 			t.Fatal(err)

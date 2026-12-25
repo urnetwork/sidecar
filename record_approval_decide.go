@@ -768,7 +768,8 @@ func approverPresenceKey(authority SidecarAuthority, identity *SidecarIdentity, 
 
 // Signs ApprovalCancel{approvalId} by the identity key and files it beside its request, in whichever of this device's
 // approval logs holds it, after the person's confirmation alone. A use reserved before it still completes (§16.6's
-// cancel row).
+// cancel row). ErrSidecarApprovalNotEligible for a request that neither asks this device's member nor was asked by a
+// sidecar of theirs, whose cancel would close nothing.
 func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin SidecarActOrigin) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
@@ -793,6 +794,8 @@ func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin 
 	if err != nil {
 		return err
 	}
+	// refused by a log whose request of that id isn't this member's to cancel, while another log may hold theirs
+	var notAsked error
 	for _, logId := range logIds {
 		ref, err := self.log.FileCancel(ctx, logId, storedSigned)
 		switch {
@@ -801,8 +804,14 @@ func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin 
 			return nil
 		case errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
 			continue
+		case errors.Is(err, ErrRecordApprovalNotAsked):
+			notAsked = fmt.Errorf("%w: %w", ErrSidecarApprovalNotEligible, err)
+			continue
 		}
 		return err
+	}
+	if notAsked != nil {
+		return notAsked
 	}
 	return fmt.Errorf("%w: %s", ErrSidecarApprovalUnknown, approvalId)
 }

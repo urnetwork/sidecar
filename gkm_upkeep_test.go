@@ -349,6 +349,232 @@ func TestGkmUpkeepSendsTheSameReaderKeyAfterAFailedUpload(t *testing.T) {
 	}
 }
 
+// A device whose clock ran ahead as it signed: gkm refuses a key valid that far off, and once api's first answer has set
+// the clock right the next try signs a fresh pair, valid at once, instead of sending the refused key until its date
+// comes. The same where the clock ran ahead over a key gkm serves, which stays the current one.
+func TestGkmUpkeepSignsAFreshReaderKeyOnceAClockThatRanAheadIsRight(t *testing.T) {
+	for _, ahead := range []time.Duration{3 * time.Hour, 20 * 24 * time.Hour, 400 * 24 * time.Hour} {
+		fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+		right := fixture.clock.Now()
+		fixture.clock.Advance(ahead)
+		fixture.api.readerKeyErr = &GkmError{Status: http.StatusForbidden}
+		fixture.pass()
+		if digests := fixture.heldDigests(); len(digests) != 1 || len(fixture.api.readerKeys) != 0 {
+			t.Fatalf("%s ahead: %d keys held, %d uploaded", ahead, len(digests), len(fixture.api.readerKeys))
+		}
+		fixture.clock.Advance(-ahead)
+		fixture.api.readerKeyErr = nil
+		fixture.upkeep.retryReaderKey(context.Background())
+		if len(fixture.api.readerKeys) != 1 {
+			t.Fatalf("%s ahead: no ReaderKey went up once the clock was right", ahead)
+		}
+		digest, notAfter := gkmTestReaderKeyOf(t, fixture.api.readerKeys[0])
+		if want := right.Add(GkmReaderKeyLifetime); !notAfter.Equal(want) {
+			t.Errorf("%s ahead: the key that went up lasts until %s, want %s", ahead, notAfter, want)
+		}
+		if current := fixture.upkeep.CurrentReaderKeySha256(); !bytes.Equal(current, digest) {
+			t.Errorf("%s ahead: the current key is %x, want %x", ahead, current, digest)
+		}
+		fixture.pass()
+		if len(fixture.api.readerKeys) != 1 || len(fixture.events) != 0 {
+			t.Errorf("%s ahead: %d uploads and events %+v after another pass", ahead, len(fixture.api.readerKeys), fixture.events)
+		}
+	}
+
+	// the key that stood goes on standing, and is sent again where gkm lost it
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	fixture.pass()
+	stood, _ := gkmTestReaderKeyOf(t, fixture.api.readerKeys[0])
+	fixture.api.readerKeyErr = &GkmError{Status: http.StatusForbidden}
+	fixture.clock.Advance(10 * 24 * time.Hour)
+	fixture.pass()
+	fixture.clock.Advance(-10 * 24 * time.Hour)
+	fixture.api.readerKeyErr = nil
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 1 || !bytes.Equal(fixture.upkeep.CurrentReaderKeySha256(), stood) {
+		t.Errorf("a key gkm serves was replaced for a clock that ran ahead: %d uploads", len(fixture.api.readerKeys))
+	}
+	fixture.api.servedSet = true
+	fixture.upkeep.CheckReaderKey()
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 2 {
+		t.Fatalf("%d uploads after gkm lost the key", len(fixture.api.readerKeys))
+	}
+	if again, _ := gkmTestReaderKeyOf(t, fixture.api.readerKeys[1]); !bytes.Equal(again, stood) {
+		t.Error("another key than the current one went up again")
+	}
+}
+
+// What was last done while the clock ran ahead is done again once it is right: the daily check of gkm's copy, the acks
+// that retention reads and the KeyPackages, none of which waits for the date the clock showed.
+func TestGkmUpkeepWaitsForNoTimeAClockThatRanAheadKept(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	fixture.ackGroups = []*GkmAckGroup{{RepoId: NewId(), GroupId: NewId(), Epoch: 3}}
+	const ahead = 400 * 24 * time.Hour
+	fixture.clock.Advance(ahead)
+	fixture.pass()
+	checks, uploads, acks := fixture.api.selfCheckReadCount, len(fixture.api.keyPackageUploads), len(fixture.api.acks)
+	if checks != 1 || uploads != 1 || acks != 1 {
+		t.Fatalf("a first pass: %d checks, %d KeyPackage uploads, %d acks", checks, uploads, acks)
+	}
+	fixture.clock.Advance(-ahead)
+	for passCount := 0; passCount < 2; passCount += 1 {
+		fixture.pass()
+		if fixture.api.selfCheckReadCount != 2 || len(fixture.api.keyPackageUploads) != 2 || len(fixture.api.acks) != 2 {
+			t.Errorf("pass %d at the right time: %d checks, %d KeyPackage uploads, %d acks; want 2 of each", passCount, fixture.api.selfCheckReadCount, len(fixture.api.keyPackageUploads), len(fixture.api.acks))
+		}
+	}
+	if last := fixture.api.keyPackageUploads[1]; len(last) != DefaultGkmSettings().KeyPackageCount+1 {
+		t.Errorf("%d KeyPackages went up again, want a full set and a last-resort one", len(last))
+	}
+}
+
+// A leaf's last path is the later of what its credential and this device's record show, and neither where a clock that
+// ran ahead dated it, so the next path never waits for that date; a time within gkm's skew of now still counts, and
+// before anything has set the clock a time ahead of it counts too, since the clock may run behind.
+func TestGkmLastPathLeavesOutAClockThatRanAhead(t *testing.T) {
+	now := time.Date(2026, time.November, 8, 9, 10, 11, 0, time.UTC)
+	const day = 24 * time.Hour
+	at := func(offset time.Duration) time.Time { return now.Add(offset) }
+	for _, c := range []struct {
+		leafChange, committedAt, want time.Time
+	}{
+		{leafChange: at(-3 * day), committedAt: at(-2 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), committedAt: at(-3 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), want: at(-2 * day)},
+		{committedAt: at(400 * day)},
+		{leafChange: at(400 * day), committedAt: at(400 * day)},
+		{leafChange: at(400 * day), committedAt: at(-2 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), committedAt: at(400 * day), want: at(-2 * day)},
+		{leafChange: at(GkmClockSkew), committedAt: at(-2 * day), want: at(GkmClockSkew)},
+		{leafChange: at(GkmClockSkew + time.Millisecond), committedAt: at(-2 * day), want: at(-2 * day)},
+	} {
+		if got := gkmLastPath(c.leafChange, c.committedAt, now, true); !got.Equal(c.want) {
+			t.Errorf("a leaf of %s with a path recorded at %s: last path %s, want %s", c.leafChange, c.committedAt, got, c.want)
+		}
+		later := c.leafChange
+		if later.Before(c.committedAt) {
+			later = c.committedAt
+		}
+		if got := gkmLastPath(c.leafChange, c.committedAt, now, false); !got.Equal(later) {
+			t.Errorf("by a clock nothing has set, a leaf of %s with a path recorded at %s: last path %s, want %s", c.leafChange, c.committedAt, got, later)
+		}
+	}
+}
+
+// The upkeep built again over the same keychain, as at a restart, its clock's reading of api as read says.
+func (self *gkmUpkeepFixture) restart(read *bool) {
+	self.t.Helper()
+	args := *self.upkeep.args
+	args.clockRead = func() bool { return *read }
+	upkeep, err := newGkmUpkeep(context.Background(), &args)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.upkeep = upkeep
+}
+
+// A device that lost its time starts with its clock behind, until api's first answer sets it. The ReaderKey and the
+// KeyPackages gkm took read as dated ahead then, and they stand: no other pair goes up over the one that holders seal to,
+// and no set of KeyPackages is made that gkm has no room for.
+func TestGkmUpkeepKeepsWhatWentUpWhileItsClockRunsBehind(t *testing.T) {
+	for _, behind := range []time.Duration{time.Hour, 3 * 24 * time.Hour, 400 * 24 * time.Hour} {
+		fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+		fixture.pass()
+		digest, _ := gkmTestReaderKeyOf(t, fixture.api.readerKeys[0])
+		created := fixture.created
+		read := false
+		fixture.restart(&read)
+		fixture.clock.Advance(-behind)
+		fixture.pass()
+		// what the pass asked set the clock right
+		read = true
+		fixture.clock.Advance(behind)
+		fixture.pass()
+		if len(fixture.api.readerKeys) != 1 || len(fixture.api.keyPackageUploads) != 1 || fixture.created != created {
+			t.Errorf("%s behind: %d ReaderKeys and %d sets of KeyPackages went up, %d KeyPackages made; want one, one and %d",
+				behind, len(fixture.api.readerKeys), len(fixture.api.keyPackageUploads), fixture.created, created)
+		}
+		if current := fixture.upkeep.CurrentReaderKeySha256(); !bytes.Equal(current, digest) {
+			t.Errorf("%s behind: the current key is %x, want %x", behind, current, digest)
+		}
+	}
+}
+
+// A clock a year ahead reads every private key as long past its time. Until api's answer has set the clock, or gkm took a
+// key signed near what it shows, none is erased: deliveries are still sealed to the one gkm serves.
+func TestGkmUpkeepErasesNoKeyByAClockNothingHasSet(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	fixture.pass()
+	digest, _ := gkmTestReaderKeyOf(t, fixture.api.readerKeys[0])
+	read := false
+	fixture.restart(&read)
+	const ahead = 400 * 24 * time.Hour
+	fixture.clock.Advance(ahead)
+	fixture.api.readerKeyErr = &GkmError{Status: http.StatusForbidden}
+	fixture.pass()
+	if _, err := fixture.upkeep.ReaderPrivateKey(digest); err != nil {
+		t.Fatalf("the key gkm serves, by a clock a year ahead: %v", err)
+	}
+	read = true
+	fixture.clock.Advance(-ahead)
+	fixture.api.readerKeyErr = nil
+	fixture.upkeep.retryReaderKey(context.Background())
+	if current := fixture.upkeep.CurrentReaderKeySha256(); len(fixture.api.readerKeys) != 1 || !bytes.Equal(current, digest) {
+		t.Errorf("%d uploads once the clock is right, and the current key is %x, want the first, %x", len(fixture.api.readerKeys), current, digest)
+	}
+
+	// a device that never reads api's clock erases by the keys that gkm goes on taking
+	fixture = newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	read = false
+	fixture.restart(&read)
+	fixture.pass()
+	digest, notAfter := gkmTestReaderKeyOf(t, fixture.api.readerKeys[0])
+	keptUntil := notAfter.Add(DefaultGkmSettings().ReaderKeyKeepAfterNotAfter)
+	for fixture.clock.Now().Before(keptUntil) {
+		if _, err := fixture.upkeep.ReaderPrivateKey(digest); err != nil {
+			t.Fatalf("%s before its time is over: %v", keptUntil.Sub(fixture.clock.Now()), err)
+		}
+		fixture.clock.Advance(24 * time.Hour)
+		fixture.pass()
+	}
+	if _, err := fixture.upkeep.ReaderPrivateKey(digest); !errors.Is(err, ErrGkmKeyMissing) {
+		t.Errorf("30 days past its not_after: %v", err)
+	}
+}
+
+// The pair signed while the clock ran ahead is no current one again once the date it carries has come: gkm refused it, and
+// the fresh pair that went up in its place is replaced at its own 6 days. Where gkm's clock ran ahead too and took it, the
+// key a late ask names is the fresh one that gkm serves since.
+func TestGkmUpkeepLeavesAPairSignedAheadBehind(t *testing.T) {
+	const ahead = 3 * 24 * time.Hour
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	fixture.clock.Advance(ahead)
+	fixture.api.readerKeyErr = &GkmError{Status: http.StatusForbidden}
+	fixture.pass()
+	fixture.clock.Advance(-ahead)
+	fixture.api.readerKeyErr = nil
+	fixture.pass()
+	fixture.clock.Advance(ahead + time.Hour)
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 1 {
+		t.Errorf("%d ReaderKeys went up by the date the clock had shown, want the fresh one alone", len(fixture.api.readerKeys))
+	}
+
+	fixture = newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	fixture.clock.Advance(ahead)
+	fixture.pass()
+	fixture.clock.Advance(-ahead)
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 2 {
+		t.Fatalf("%d uploads, want the one signed ahead and a fresh one", len(fixture.api.readerKeys))
+	}
+	fresh, _ := gkmTestReaderKeyOf(t, fixture.api.readerKeys[1])
+	if current := fixture.upkeep.CurrentReaderKeySha256(); !bytes.Equal(current, fresh) {
+		t.Errorf("the current key is %x, want the one gkm serves, %x", current, fresh)
+	}
+}
+
 // The daily self-check (g0-recheck-0-readerkey-forgery #2): a valid key gkm serves that this keychain never signed
 // raises key_changed naming its digest; gkm serving none, or an older key of its own, sends the current one again.
 func TestGkmUpkeepSelfCheckRaisesKeyChangedForAForeignKey(t *testing.T) {
@@ -420,10 +646,12 @@ type gkmTestMovingApi struct {
 	readRefusals chan error
 }
 
+// How often the store changed, and its next change.
 func (self *gkmTestMovingApi) storeMoves() (int, <-chan struct{}) {
 	return self.moves.Get()
 }
 
+// The next refusal told, or the key.
 func (self *gkmTestMovingApi) ReaderKey(ctx context.Context, sidecarId Id) (*bridge.Signed, error) {
 	select {
 	case err := <-self.readRefusals:
@@ -531,6 +759,7 @@ type gkmTestFailingSecrets struct {
 	deleteFailures chan error
 }
 
+// The next failure told, or the delete.
 func (self *gkmTestFailingSecrets) Delete(name string) error {
 	select {
 	case err := <-self.deleteFailures:

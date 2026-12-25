@@ -4,12 +4,14 @@
 // §11.12's cut row; DESIGN-DETAILS 15.2.13), on the record erase tests' streams and index: an entry of a long run a
 // person erases leaves the index with every turn that began in it, though the erased body no longer tells their names;
 // the erasure reads done only after its last CUT; one that stops at a part goes on at the same device's next try, and
-// where that device went away another ends it with no turn left; and one past the bound of the whole is refused with
-// nothing erased.
+// where that device went away another ends it with no turn left; an index file that does not read as the erasure goes
+// keeps it from done until it does, for the device that began it and for one that takes it up; and one past the bound of
+// the whole is refused with nothing erased.
 
 package sidecar_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -38,17 +40,30 @@ type testEraseTurnsWorld struct {
 	*testRecordWorld
 	index           *sidecar.RecordEraseTestIndex
 	laptop, desktop *sidecar.SidecarRecord
+	laptopId        sidecar.Id
 	tap             *testEraseIndexTap
+	runId           sidecar.Id
 	entry, note     *sidecar.RecordEntryRef
 	turns           [][16]byte
 }
 
+// That vault, its entry of turnCount turns indexed, parts holding documentCount documents.
 func newTestEraseTurnsWorld(t *testing.T, turnCount int, documentCount int) *testEraseTurnsWorld {
+	t.Helper()
+	return newTestEraseTurnsWorldIndexedBy(t, turnCount, documentCount, nil)
+}
+
+// The same, the run indexed by indexerId in files of its own, nil for the laptop.
+func newTestEraseTurnsWorldIndexedBy(t *testing.T, turnCount int, documentCount int, indexerId *sidecar.Id) *testEraseTurnsWorld {
 	t.Helper()
 	ctx := t.Context()
 	world := &testEraseTurnsWorld{testRecordWorld: newTestRecordWorld(t)}
 	laptop, _ := world.eraserDevice()
 	desktop, _ := world.eraserDevice()
+	world.laptopId = laptop.sidecarId
+	if indexerId == nil {
+		indexerId = &world.laptopId
+	}
 	world.index = sidecar.NewRecordEraseTestIndex(t, protocol.RepoKind_REPO_KIND_VAULT, laptop.sidecarId, desktop.sidecarId)
 	world.tap = testEraseIndexTapOn(laptop, world.index)
 	testEraseIndexTapOn(desktop, world.index)
@@ -62,6 +77,7 @@ func newTestEraseTurnsWorld(t *testing.T, turnCount int, documentCount int) *tes
 		record.SetEraserSettingsForTest(settings)
 	}
 	world.entry = testRecordAppend(t, world.laptop, testEraseTurnsDraft(&runId, turnCount))
+	world.runId = runId
 	world.note = testRecordAppend(t, world.laptop, testRecordNote(&runId, "kept beside it"))
 	if err := world.laptop.Flush(ctx); err != nil {
 		t.Fatal(err)
@@ -70,15 +86,32 @@ func newTestEraseTurnsWorld(t *testing.T, turnCount int, documentCount int) *tes
 		t.Fatal(err)
 	}
 	refId := sidecartest.FakeRecordStreamRefId(world.vaultId, laptop.sidecarId)
-	world.turns = world.index.PushRun(world.laptop.Reader(), world.vaultId, laptop.sidecarId, refId, runId, laptop.sidecarId)
+	world.turns = world.index.PushRun(world.laptop.Reader(), world.vaultId, laptop.sidecarId, refId, runId, *indexerId)
 	if len(world.turns) != turnCount {
 		t.Fatalf("%d turns indexed", len(world.turns))
 	}
 	return world
 }
 
+// An erasure of the run's entry, which its person confirmed.
 func (self *testEraseTurnsWorld) args() *sidecar.RecordEraseArgs {
 	return &sidecar.RecordEraseArgs{LogId: self.vaultId, EntryIds: []sidecar.Id{self.entry.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true}
+}
+
+// Lands one more entry of the run, a handoff, which its card folds beside the turns' entry, as it does no note.
+func (self *testEraseTurnsWorld) handoff() *sidecar.RecordEntryRef {
+	self.t.Helper()
+	ctx := self.t.Context()
+	draft := testRecordNote(&self.runId, "handed on")
+	draft.Kind = sidecar.RecordKindHandoff
+	handoff := testRecordAppend(self.t, self.laptop, draft)
+	if err := self.laptop.Flush(ctx); err != nil {
+		self.t.Fatal(err)
+	}
+	if err := self.laptop.Reader().Sync(ctx, self.vaultId); err != nil {
+		self.t.Fatal(err)
+	}
+	return handoff
 }
 
 // How many of the entry's turns the index still holds.
@@ -109,6 +142,8 @@ func TestRecordEraseTakesTheErasedEntrysTurns(t *testing.T) {
 	world.index.Sweep()
 }
 
+// An entry of more turns than one part's set may list is erased whole: the index holds none of it afterwards, and its
+// set still names no more than a part's worth.
 func TestRecordEraseOfMoreTurnsThanTheSetHolds(t *testing.T) {
 	ctx := t.Context()
 	world := newTestEraseTurnsWorld(t, 11, 3)
@@ -185,26 +220,139 @@ func TestRecordEraseInPartsTakenUpByAnotherDevice(t *testing.T) {
 	}
 }
 
-// A run erased whole, an erasure an entry here: the first one's re-entry gives the index each turn back, for the entry
-// that still holds them, and the last one takes them all.
+// The device that erases never named the turns, its index out of reach as it began, and the file that holds them does not
+// read until after its CUT. The erasure is not done before it looked again, and then no turn is left, though they are more
+// than the set holds of one erasure at once.
+func TestRecordEraseTakesTheTurnsOfAFileThatReadsLate(t *testing.T) {
+	ctx := t.Context()
+	indexerId := sidecar.NewId()
+	world := newTestEraseTurnsWorldIndexedBy(t, 11, 3, &indexerId)
+	world.laptop.SetEraseIndex(func(context.Context, sidecar.Id) (sidecar.RecordEraseIndex, error) {
+		return nil, errTestEraseIndexKilled
+	})
+	if _, err := world.laptop.Eraser().Erase(ctx, world.args()); !errors.Is(err, sidecar.ErrRecordEraseIndexUnavailable) {
+		t.Fatalf("an erasure whose index is out of reach: %v", err)
+	}
+	world.laptop.SetEraseIndex(world.index.Open(world.laptopId))
+	read := world.index.Unread(world.turns)
+	if err := world.laptop.Eraser().Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	erasureId := world.tap.committed()[0].ErasureId
+	if _, complete := world.index.Erases(erasureId); complete || world.index.ErasureDocs(erasureId) == nil {
+		t.Fatalf("while a file did not read: complete %t, listed %v", complete, world.index.ErasureDocs(erasureId))
+	}
+	read()
+	if held := world.held(); held != 11 {
+		t.Fatalf("the file that reads again holds %d turns", held)
+	}
+	if err := world.laptop.Eraser().Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, complete := world.index.Erases(erasureId); !complete || world.held() != 0 {
+		t.Fatalf("once it reads: complete %t, %d turns held", complete, world.held())
+	}
+	// the run's card and the last turns, where one CUT of all of them would list 12
+	if documentCount, idCount := world.index.ErasureParts(erasureId); 4 < documentCount || idCount != 1 {
+		t.Fatalf("the set lists %d documents under %d ids", documentCount, idCount)
+	}
+	world.index.Sweep()
+}
+
+// The device that began the erasure goes away before its CUT. The one that takes it up CUTs while the file that holds the
+// turns does not read. It looks again when it comes back to the erasure, and only then ends it.
+func TestRecordEraseTakenUpLooksAgainForAFileThatReadsLate(t *testing.T) {
+	ctx := t.Context()
+	indexerId := sidecar.NewId()
+	world := newTestEraseTurnsWorldIndexedBy(t, 11, 3, &indexerId)
+	world.index.FailNext("cut", errTestEraseIndexKilled)
+	if _, err := world.laptop.Eraser().Erase(ctx, world.args()); !errors.Is(err, errTestEraseIndexKilled) {
+		t.Fatalf("an erasure stopped before its CUT: %v", err)
+	}
+	erasureId := world.tap.committed()[0].ErasureId
+	read := world.index.Unread(world.turns)
+	world.index.Advance(25*time.Hour + time.Minute)
+	results, err := world.desktop.Eraser().ResumeOthers(ctx, world.vaultId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Index == nil || !results[0].Index.Unproven || results[0].Index.Completed || world.index.ErasureDocs(erasureId) == nil {
+		t.Fatalf("taken up while a file did not read: %+v", results)
+	}
+	read()
+	world.index.Advance(25*time.Hour + time.Minute)
+	if results, err = world.desktop.Eraser().ResumeOthers(ctx, world.vaultId); err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Index == nil || !results[0].Index.Completed {
+		t.Fatalf("taken up once it reads: %+v", results)
+	}
+	if held := world.held(); held != 0 {
+		t.Fatalf("the index still holds %d turns of the erased entry", held)
+	}
+	world.index.Sweep()
+}
+
+// A run erased whole, an erasure an entry here. The note's lists the note alone, since no card folds a note (RECORD.md
+// 7.4's sources). The context's lists the card and each turn, and the handoff's itself too: the re-entry of each gives the
+// index the card and the turns back, for the transcript that still holds them. The transcript's takes them all.
 func TestRecordEraseOfARunOfMoreTurnsThanTheSetHolds(t *testing.T) {
+	ctx := t.Context()
 	world := newTestEraseTurnsWorld(t, 11, 3)
+	opening := testRecordAppend(t, world.laptop, testEraseVaultRunDrafts(&world.runId, "src/keys.go")[0])
 	settings := sidecar.DefaultRecordEraserSettings()
 	settings.CutDocumentCount, settings.CutPartCount, settings.EntryCount = 3, 6, 1
 	world.laptop.SetEraserSettingsForTest(settings)
+	handoff := world.handoff()
 	args := world.args()
-	args.EntryIds = []sidecar.Id{world.note.EntryId, world.entry.EntryId}
-	results, err := world.laptop.Eraser().EraseAll(t.Context(), args)
-	if err != nil || len(results) != 2 {
+	args.EntryIds = []sidecar.Id{world.note.EntryId, opening.EntryId, handoff.EntryId, world.entry.EntryId}
+	results, err := world.laptop.Eraser().EraseAll(ctx, args)
+	if err != nil || len(results) != 4 {
 		t.Fatalf("%d erasures: %v", len(results), err)
 	}
-	for _, result := range results {
-		if result.Index == nil || !result.Index.Completed || result.Index.DocumentCount < 12 {
-			t.Fatalf("an erasure of the run: %+v", result.Index)
+	for i, want := range []struct {
+		documentCount, enteredCount int
+	}{{documentCount: 1}, {documentCount: 12, enteredCount: 12}, {documentCount: 13, enteredCount: 12}, {documentCount: 12}} {
+		index := results[i].Index
+		if index == nil || !index.Completed || index.DocumentCount != want.documentCount || index.EnteredCount != want.enteredCount {
+			t.Fatalf("erasure %d of the run, want %+v: %+v", i, want, index)
 		}
 	}
 	if held := world.held(); held != 0 {
 		t.Fatalf("the index still holds %d turns of the erased run", held)
+	}
+	world.index.Sweep()
+}
+
+// A handoff of the run is erased while the file that holds the run's turns does not read. The erasure is not done before the
+// file reads, and then every turn stands in the index again, since the transcript holds them all. Its own erasure takes them.
+func TestRecordEraseOfAHandoffKeepsTheTurnsOfAFileThatReadsLate(t *testing.T) {
+	ctx := t.Context()
+	indexerId := sidecar.NewId()
+	world := newTestEraseTurnsWorldIndexedBy(t, 11, 3, &indexerId)
+	args := world.args()
+	args.EntryIds = []sidecar.Id{world.handoff().EntryId}
+	read := world.index.Unread(world.turns)
+	result, err := world.laptop.Eraser().Erase(ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, complete := world.index.Erases(result.ErasureId); complete || result.Index == nil || !result.Index.Unproven || result.Index.DocumentCount != 13 {
+		t.Fatalf("while a file did not read: complete %t, %+v", complete, result.Index)
+	}
+	read()
+	if err := world.laptop.Eraser().Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, complete := world.index.Erases(result.ErasureId); !complete || world.held() != 11 {
+		t.Fatalf("once it reads: complete %t, %d turns held of the 11 that stand", complete, world.held())
+	}
+	world.index.Sweep()
+	if result, err = world.laptop.Eraser().Erase(ctx, world.args()); err != nil {
+		t.Fatal(err)
+	}
+	if held := world.held(); held != 0 || result.Index == nil || !result.Index.Completed {
+		t.Fatalf("the transcript's erasure left %d turns: %+v", held, result.Index)
 	}
 	world.index.Sweep()
 }

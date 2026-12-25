@@ -258,6 +258,7 @@ type testThrottledBasePublisher struct {
 	tries    int
 }
 
+// Refuses as many tries as there are refusals, in order.
 func (self *testThrottledBasePublisher) PublishConfigBase(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
 	self.tries += 1
 	if self.tries <= len(self.refusals) {
@@ -290,7 +291,7 @@ func TestComputeOverrunStopLandsAThrottledBase(t *testing.T) {
 		publisher := &testThrottledBasePublisher{ConfigBasePublisher: writer.args.Publisher, refusals: given.refusals}
 		writer.args.Publisher = publisher
 		actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: core.clock.Now(), repoKeyAt: core.aclRepoKeyAt()}
-		err = core.finishDirectStopped(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", true))
+		err = core.finishPolicySave(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", true))
 		if world.ref.prepared != 1 {
 			t.Fatalf("%s: the stop pushed %d heads", given.name, world.ref.prepared)
 		}
@@ -321,7 +322,7 @@ func TestComputeOverrunStopMadeAgainStands(t *testing.T) {
 				t.Fatalf("document %t, edit %d: %v", document, index, err)
 			}
 			actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: core.clock.Now(), repoKeyAt: core.aclRepoKeyAt()}
-			if err := core.finishDirectStopped(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", stopped)); err != nil {
+			if err := core.finishPolicySave(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", stopped)); err != nil {
 				t.Fatalf("document %t, edit %d, stopped %t: %v", document, index, stopped, err)
 			}
 			if core.directStopped("engy") != stopped || core.directStopped("saygm") || world.ref.prepared != index/2+1 {
@@ -368,5 +369,71 @@ func TestComputeOverrunKeepLiftsAStopTheBrokerNeverTook(t *testing.T) {
 	}
 	if core.directStopped("engy") || len(answers) != 1 || !strings.Contains(answers[0], `"keep"`) {
 		t.Fatalf("the kept provider is stopped %t after the answers %v", core.directStopped("engy"), answers)
+	}
+}
+
+// A person's stop is in the network's newest settings and in no policy yet, since the service would take no base that
+// day, and its question stands open. Their Keep using takes it out of those settings too, though the base of that edit
+// does not land either: the next base of anyone would put the stop in force with the provider kept.
+func TestComputeOverrunKeepLiftsAStopNoBaseCarriedYet(t *testing.T) {
+	for _, document := range []bool{false, true} {
+		world := newTestNetworkDisclosureReview(t, document)
+		core := world.core
+		core.sidecarApi = world.api
+		writer, state, tip, err := core.aclSaveContext(t.Context(), false)
+		if err != nil {
+			t.Fatalf("document %t: %v", document, err)
+		}
+		limited := &SidecarApiError{Route: sidecarApiConfigBaseRoute, Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfterMs: uint32(time.Hour / time.Millisecond)}
+		publisher := &testThrottledBasePublisher{ConfigBasePublisher: writer.args.Publisher, refusals: []*SidecarApiError{limited, limited}}
+		writer.args.Publisher = publisher
+		saved := func() []string {
+			t.Helper()
+			path := ConfigHeadComputePath
+			if document {
+				path = ConfigHeadPolicyPath
+			}
+			source, err := world.ref.tip.Head.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy, err := ParseAclPolicy(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if policy.Compute == nil {
+				return nil
+			}
+			return policy.Compute.DirectStopped
+		}
+		actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: core.clock.Now(), repoKeyAt: core.aclRepoKeyAt()}
+		if err := core.finishPolicySave(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", true)); !errors.Is(err, limited) ||
+			!slices.Equal(saved(), []string{"engy"}) || core.directStopped("engy") {
+			t.Fatalf("document %t: the stop answered %v, the settings stop %v", document, err, saved())
+		}
+		publish := world.transport.answer
+		answers := []string{}
+		world.transport.answer = func(request *http.Request, body []byte) (*http.Response, error) {
+			if !strings.HasSuffix(request.URL.Path, "/compute/overruns") {
+				return publish(request, body)
+			}
+			if request.Method == http.MethodGet {
+				return syntheticResponse(request, http.StatusOK, `{"can_answer":true,"providers":[{"provider":"engy","state":"in_use","open":true,"revision":1,"count":1,"overrun_nano_usd":1}],"overruns":[]}`, nil), nil
+			}
+			answers = append(answers, string(body))
+			return syntheticResponse(request, http.StatusOK, `{"revision":2}`, nil), nil
+		}
+		client, err := NewComputeClient(&ComputeClientArgs{Host: core, Clock: core.clock, manual: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(client.Close)
+		decision := ComputeProviderDecision{Provider: "engy", Answer: "keep", Revision: 1}
+		if err := client.AnswerOverrun(t.Context(), decision, SidecarActConfirmed); err != nil {
+			t.Fatalf("document %t: Keep using: %v", document, err)
+		}
+		if stopped := saved(); len(stopped) != 0 || len(answers) != 1 || !strings.Contains(answers[0], `"keep"`) || publisher.tries != 2 {
+			t.Fatalf("document %t: the kept provider is stopped by %v after the answers %v and %d bases", document, stopped, answers, publisher.tries)
+		}
 	}
 }

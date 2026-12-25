@@ -488,13 +488,18 @@ func (self *daemonBridgeForward) untrack(conn net.Conn) {
 	delete(self.conns, conn)
 }
 
-// Dials the target over the userspace stack, within ForwardDialTimeout on the forward's clock.
+// Dials the target where the forward holds it now.
 func (self *daemonBridgeForward) dial() (net.Conn, error) {
+	return self.dialAt(self.target())
+}
+
+// Dials target over the userspace stack, within ForwardDialTimeout on the forward's clock.
+func (self *daemonBridgeForward) dialAt(target netip.AddrPort) (net.Conn, error) {
 	dialCtx, cancel := context.WithCancel(self.ctx)
 	defer cancel()
 	stop := self.bridges.clock.AfterFunc(self.bridges.settings.ForwardDialTimeout, cancel)
 	defer stop()
-	return self.backend.DialForward(dialCtx, self.protocol, self.target())
+	return self.backend.DialForward(dialCtx, self.protocol, target)
 }
 
 // dial, again while the target may not hold the grant yet (the file's comment).
@@ -587,8 +592,8 @@ func (self *daemonBridgeForward) runUdp(local net.PacketConn) {
 	}
 }
 
-// The source's flow, dialed when it is new; nil when the forward has closed, is at its limit of sources, or the dial
-// failed, and the datagram is dropped.
+// The source's flow, dialed when it is new; nil when the forward has closed, is at its limit of sources, the dial
+// failed, or the target moved while it was dialed (follow), and the datagram is dropped.
 func (self *daemonBridgeForward) udpFlow(local net.PacketConn, sourceAddress net.Addr, source netip.AddrPort) *daemonBridgeUdpFlow {
 	flow, full := func() (*daemonBridgeUdpFlow, bool) {
 		self.stateLock.Lock()
@@ -601,7 +606,8 @@ func (self *daemonBridgeForward) udpFlow(local net.PacketConn, sourceAddress net
 	if full || self.expired() {
 		return nil
 	}
-	remote, err := self.dial()
+	target := self.target()
+	remote, err := self.dialAt(target)
 	if err != nil {
 		return nil
 	}
@@ -609,7 +615,8 @@ func (self *daemonBridgeForward) udpFlow(local net.PacketConn, sourceAddress net
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed {
+		if self.closed || self.address != target {
+			// a flow to where the target no longer stands would last for as long as its source sends
 			return false
 		}
 		self.udpFlows[source] = flow

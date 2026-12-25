@@ -97,6 +97,9 @@ type Sidecar struct {
 	// What keeps the open record's entries back, as its writer notes it (record_hold.go), so nothing a record of an
 	// earlier enrollment met is shown; nil before the first.
 	recordHolds atomic.Pointer[recordHolds]
+	// Applies a taint this device's spool took while Locked, for the drain of each record this Sidecar opens
+	// (SetSpoolTaintHandler in record_writer_start.go); nil where no hook's host installed one.
+	spoolTaintHandler atomic.Pointer[func(id SpoolRecordId, record *SpoolRecord) error]
 	// The storage component's device half: its status sources, coalesced events, cached limits and storage.state
 	// (storage_status.go, storage_limits.go, storage_state.go).
 	storage sidecarStorageDevice
@@ -117,6 +120,8 @@ type Sidecar struct {
 	apiRemovalRetry sidecarRetryLoop
 	// The statements a post left pending, retried one loop at a time (identity_pending.go).
 	pendingStatementRetry sidecarRetryLoop
+	// The binding that a start did not finish, tried again by one loop at a time (identity_binding_retry.go).
+	pendingBindingRetry sidecarRetryLoop
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
@@ -137,6 +142,8 @@ type Sidecar struct {
 	forwardingSetup atomic.Value
 	// Told when a VPN component may lack something of this role's (AddForwardingCallback).
 	forwardingCallbacks CallbackList[func()]
+	// How often they were told, which a paired app that missed one compares (daemon_bridge_community.go).
+	forwardingChangeCount atomic.Uint64
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
@@ -180,6 +187,9 @@ type Sidecar struct {
 	ephemeralClose string
 	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
 	removedClientId *Id
+	// A logout installed the client's token itself, no client running, and the run loop starts none until it ended: one
+	// that fails to start takes the token away again (identity_logout.go).
+	signingOut bool
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.
 	networkId *Id
 	// The client generation running, which only the run loop starts and ends. Nil when none runs.
@@ -854,8 +864,8 @@ type SidecarEvent struct {
 	HeadAlarm SidecarHeadAlarm
 	// head_alarm: this device's pin and the peer's or api's, as §6.5 encodes them (AuthPin, GroupHead,
 	// GenHead or RefHead), or for a push topic's rollback the TopicVersion held and the one offered, as protobuf bytes;
-	// recovery_rebind at a void: the AuthPins at which keychain.wrap was sealed to the voided binding and
-	// re-sealed (§5.9); ct_alarm: [0], the leaf's SHA-256.
+	// recovery_rebind at a void and at a compromise rebind: the AuthPins at which keychain.wrap was sealed to the binding
+	// that went and re-sealed (§5.9), none where it never was; ct_alarm: [0], the leaf's SHA-256.
 	Evidence [2][]byte
 	// erasure: its id, state and what is left (§11.12, §11.13's wait).
 	Erasure *SidecarErasure
@@ -955,7 +965,11 @@ type SidecarStatus struct {
 	WitnessedAt time.Time
 	// The open UNVERIFIED auth pins (§6.4), as AuthPin bytes. Empty: none.
 	Unverified [][]byte
-	// "zone watch degraded": a resolver of D-TRUST-9's zone watch failed at its last pass (DnsWatch).
+	// core asserts a secure floor past this release's own secure_version (§6.4): api's unsigned word, which refuses no
+	// peer at this release or newer and asks the person to update.
+	SecureUpdateDue bool
+	// "zone watch degraded": a resolver of D-TRUST-9's zone watch failed at its last pass, or the zone did not read
+	// (DnsWatch).
 	ZoneWatchDegraded bool
 	// "CT watch degraded": D-TLS-8's CT watch could not read a source, the rows or verified config at its last pass.
 	CtWatchDegraded bool
@@ -1047,13 +1061,16 @@ type MemberDevice struct {
 
 // One row of a DeviceRevokePlan.
 type DeviceRevokeItem struct {
-	// park, void, stands, reseal (§5.9's backup rule) or key (offered for KeyRevoke).
+	// park, void, stands, reseal (§5.9's backup rule), key (offered for KeyRevoke) or lose: what goes with the device for
+	// good, which holds no revocation.
 	Effect string
-	// What the row names: device, delegation, recovery_binding, key, evs_share, grant, and so on.
+	// What the row names: device, delegation, recovery_binding, key, evs_share, grant, and so on; of a lose row inbox or
+	// moved (DeviceRevokeKindInbox, DeviceRevokeKindMoved).
 	Kind string
 	// An Id's 16 bytes, a recovery_binding's 32-byte key hash or a key's key_id (§6.9).
 	Id []byte
-	// A device's or key's name, or an EvsShare's repo.
+	// A device's or key's name, or an EvsShare's repo; of a lose row where the keys or the history stand
+	// (config_inbox_keys.go).
 	Name string
 	// The entry that carries it.
 	Position uint64

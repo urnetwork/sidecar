@@ -193,6 +193,13 @@ type ConfigWriterSettings struct {
 	// evs) or gkm's wait: 2 s, the time a gate takes to load the revocation its hint names. Non-positive tries again at
 	// once.
 	BridgeBlockRetryWait time.Duration
+	// How long a save or a base that somebody waits for asks again while BeforeBase holds it (ErrConfigBaseMovedOwed), and
+	// how long it waits between: 90 s, past MovedAgainSaveHold and the looks at the store about it, and 5 s. A head it
+	// pushed before the hold keeps its place, and the writer is free for other saves between the tries. None of it counts
+	// against the bound of a request that asks, the daemon's 30 s (pauseRequest). Non-positive HeldBaseWait answers the
+	// hold at once.
+	HeldBaseWait      time.Duration
+	HeldBaseRetryWait time.Duration
 	// The fold delay's randomness, a fraction in [0, 1). Nil is crypto/rand.
 	Random func() float64
 	// The first bridge block's draw (ConfigWriterArgs.BridgeBlock). Nil is crypto/rand's reader.
@@ -217,6 +224,8 @@ func DefaultConfigWriterSettings() *ConfigWriterSettings {
 		PublishTimeout:          60 * time.Second,
 		BridgeBlockAttemptCount: 4,
 		BridgeBlockRetryWait:    2 * time.Second,
+		HeldBaseWait:            90 * time.Second,
+		HeldBaseRetryWait:       5 * time.Second,
 		SocketKeyRing:           DefaultSocketKeyRingSettings(),
 	}
 }
@@ -246,6 +255,10 @@ type ConfigWriterArgs struct {
 	// The bridge ledger's fold. Nil folds no bridge statement: a fold stops below the first one, or keeps the previous
 	// fold where §7.9's fold rule does not allow that, so no head this writer saves misses its ledger.
 	BridgeFold ConfigBridgeFold
+	// The bridge ledger's fold for one plan, asked at the state the plan stands on, in BridgeFold's place: a writer's
+	// read of gkm, which that fold freezes an unformed body by (BridgeBodyJudge.FormedThrough), syncs a group, which can
+	// wait on the config log, so it is made here, before the plan holds the log. Nil takes BridgeFold.
+	BridgeFoldFor func(ctx context.Context, state *ConfigState) ConfigBridgeFold
 	// The bridge block this writer's next head draws where a head holds none, or signs again where its signer no longer
 	// stands, which the follower's writers take (WithBridgeBlock). Nil does neither: no writer runs on the ios_extension
 	// legs, which link no block draw, and a network's block then waits for a writer that has one.
@@ -384,7 +397,9 @@ func (self *ConfigWriter) PublishBase(ctx context.Context, fold bool) (*bridge.A
 // head holds none, or the block every reader holds signed again where its signer no longer stands
 // (ConfigWriterArgs.BridgeBlock; QD-1205), and K_sock rotated where that is due (§9.4), as a revocation this device made
 // needs at once (Sidecar.saveBridgeBlockAfter). Nil, with nothing saved, where neither needs a head, so it publishes no
-// fold of its own; where no BridgeBlock is installed the block never does. Up to
+// fold of its own; where no BridgeBlock is installed the block never does. A head that waits for its base gets it all the
+// same: a try that was held, refused or cut off after its push leaves the block in one, which no reader takes before a
+// base names it, and ur daemon's writer runs no loop that would publish it. Up to
 // BridgeBlockAttemptCount tries, each bounded by PublishTimeout: another writer's head landing at the ref first is read
 // and planned on again at once, and an answer that refuses nothing, gkm's or evs's 429 or 503, or gkm's wait for a
 // covering generation or for the log, is tried again after BridgeBlockRetryWait, since right after a revocation their
@@ -472,7 +487,7 @@ type configWriterRequest struct {
 	// the head a confirmed save previewed, which the plan must stand on; nil for whichever is current
 	expected *ConfigHeadTip
 	// the first plan saves a head only where the bridge block step or K_sock's changes it (SaveBridgeBlock), answering
-	// ErrConfigWriterNothing otherwise, whatever the fold would do
+	// ErrConfigWriterNothing otherwise, whatever the fold would do, unless the head that stands still waits for its base
 	blockOnly bool
 	// the first plan folds only where the network's mail waits for its indexers' rules (FoldForMailIndexers), answering
 	// ErrConfigWriterNothing otherwise
@@ -481,10 +496,40 @@ type configWriterRequest struct {
 	own bool
 }
 
+// One publish as it goes on, from tip to tip and past a hold (publishOn).
+type configWriterPublish struct {
+	// what is asked still, less what a head that stands already holds
+	request *configWriterRequest
+	// the newest plan made in full, nil before the first
+	plan *configWriterPlan
+}
+
 // One publish (DESIGN-DETAILS 5.2.4's WriterPublishBase), planned and signed at each new tip up to PublishAttemptCount
-// times (publishRequest).
+// times (publishRequest). Held by BeforeBase, it asks again each HeldBaseRetryWait for up to HeldBaseWait, with the head
+// it pushed already kept as its own, and answers the hold where that is over, or ctx or the writer ends first.
 func (self *ConfigWriter) publish(ctx context.Context, fold bool, edit func(head *ConfigHead) (*ConfigHead, error), expected *ConfigHeadTip) (*bridge.AuthPin, error) {
-	return self.publishRequest(ctx, &configWriterRequest{fold: fold, edit: edit, expected: expected})
+	publishing := &configWriterPublish{request: &configWriterRequest{fold: fold, edit: edit, expected: expected}}
+	waitEnd := self.clock.Now().Add(self.settings.HeldBaseWait)
+	for {
+		pin, err := self.publishOn(ctx, publishing)
+		if !errors.Is(err, ErrConfigBaseMovedOwed) || !self.clock.Now().Before(waitEnd) {
+			return pin, err
+		}
+		func() {
+			defer pauseRequest(ctx)()
+			select {
+			case <-ctx.Done():
+			case <-self.ctx.Done():
+			case <-self.clock.After(self.settings.HeldBaseRetryWait):
+			}
+		}()
+		if self.ctx.Err() != nil {
+			return nil, err
+		}
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("%w: %w", err, ctx.Err())
+		}
+	}
 }
 
 // The publish request asks for, planned and signed at each new tip up to PublishAttemptCount times. The tip moves under
@@ -499,14 +544,22 @@ func (self *ConfigWriter) publish(ctx context.Context, fold bool, edit func(head
 // plan of this publish saved or stood on, or one pushed past it, folded as far as the next plan would, nothing is left
 // to publish, and the publish answers that base.
 func (self *ConfigWriter) publishRequest(ctx context.Context, request *configWriterRequest) (*bridge.AuthPin, error) {
+	return self.publishOn(ctx, &configWriterPublish{request: request})
+}
+
+// publishRequest from where publishing stands, which it leaves for a later call to go on from.
+func (self *ConfigWriter) publishOn(ctx context.Context, publishing *configWriterPublish) (*bridge.AuthPin, error) {
 	self.publishLock.Lock()
 	defer self.publishLock.Unlock()
-	var plan *configWriterPlan
 	// one attempt, which leaves plan and request as they were where its plan fails: a confirmed save whose push landed
 	// keeps requiring that push's head when it plans again (plan's expected rule), and an edit or a block is made once
 	attempt := func() (*bridge.AuthPin, error) {
+		plan, request := publishing.plan, publishing.request
 		if state := self.args.Client.State(); state != nil && self.args.BeforeBase != nil {
-			if err := self.args.BeforeBase(ctx, state, request.own); err != nil {
+			if err := func() error {
+				defer pauseRequest(ctx)()
+				return self.args.BeforeBase(ctx, state, request.own)
+			}(); err != nil {
 				return nil, err
 			}
 		}
@@ -521,7 +574,8 @@ func (self *ConfigWriter) publishRequest(ctx context.Context, request *configWri
 			return next.landed, nil
 		}
 		// the head the first plan saved holds its edit and its block, pushed or found there, never made again
-		plan, request = next, &configWriterRequest{fold: request.fold, expected: request.expected, own: request.own}
+		plan = next
+		publishing.plan, publishing.request = next, &configWriterRequest{fold: request.fold, expected: request.expected, own: request.own}
 		signedHeader, err := self.signBase(plan)
 		if err != nil {
 			return nil, err
@@ -623,6 +677,10 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	var compileRows *ConfigCompileRows
 	var ledgerFold *BridgeLedgerFold
 	var socketKey *socketKeyRotation
+	foldBridge := self.args.BridgeFold
+	if self.args.BridgeFoldFor != nil {
+		foldBridge = self.args.BridgeFoldFor(ctx, state)
+	}
 	testHookBarrier(configWriterBarrierPlanTip, state.NetworkId().String())
 	err = func() error {
 		self.args.Client.followLock.Lock()
@@ -643,7 +701,7 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		// the ledger at the fold, which can stop it below a body this writer could not open
 		if head.FoldedThrough() < foldedThrough {
 			var err error
-			if ledgerFold, err = self.bridgeFold(head, state, foldedThrough, log.EntryTimeMs); err != nil {
+			if ledgerFold, err = self.bridgeFold(foldBridge, head, state, foldedThrough, log.EntryTimeMs); err != nil {
 				return err
 			}
 			foldedThrough = ledgerFold.FoldedThrough
@@ -690,8 +748,9 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		}
 		keepsSocketKey = true
 	}
-	if request.blockOnly && configHeadsEqual(next, edited) {
-		// neither needs a head: the save asked for one only for them
+	if request.blockOnly && configHeadsEqual(next, edited) && version == base.GetConfigVersion() {
+		// neither needs a head, and the newest base names the one that stands: the save asked for one only for them. A
+		// head past it may hold the block or the key of a try that was held, refused or cut off before its base
 		return nil, ErrConfigWriterNothing
 	}
 	if ledgerFold != nil {
@@ -820,15 +879,16 @@ func configAuditOptInUnfolded(log *ConfigLog, state *ConfigState, foldedThrough 
 	return !bytes.Equal(rows.AclStatements.GetAudit().GetAuditOptIn(), standing), nil
 }
 
-// The bridge ledger's fold through foldedThrough over the head being extended, by args.BridgeFold. With none, the fold
+// The bridge ledger's fold through foldedThrough over the head being extended, by foldBridge. With none, the fold
 // stops below the first bridge statement it would take, or stays at the head's where §7.9's fold rule does not allow
-// that, and the head's ledger stands: a writer that cannot write the ledger never folds a statement into a head
-// without it. A fold stopped below a body still waiting alarms config_key_waiting, and each body it froze void as
+// that: a writer that cannot judge a statement never folds one into a head. The ledger the head holds is still written
+// at the fold it reaches, as every reader computes it there: its manifest names that fold, and a row whose time ran out
+// leaves. A fold stopped below a body still waiting alarms config_key_waiting, and each body it froze void as
 // unformed is logged config_key_void (DESIGN-DETAILS 12.2.3); both lines name the body's generation and its filer, on
 // every plan, so an admin can revoke a filer that keeps the fold held (QD-774).
-func (self *ConfigWriter) bridgeFold(head *ConfigHead, state *ConfigState, foldedThrough uint64, entryTimeMs func(n uint64) (int64, bool)) (*BridgeLedgerFold, error) {
-	if self.args.BridgeFold != nil {
-		fold, err := self.args.BridgeFold(head, state, foldedThrough, entryTimeMs)
+func (self *ConfigWriter) bridgeFold(foldBridge ConfigBridgeFold, head *ConfigHead, state *ConfigState, foldedThrough uint64, entryTimeMs func(n uint64) (int64, bool)) (*BridgeLedgerFold, error) {
+	if foldBridge != nil {
+		fold, err := foldBridge(head, state, foldedThrough, entryTimeMs)
 		if err != nil {
 			return nil, err
 		}
@@ -853,11 +913,11 @@ func (self *ConfigWriter) bridgeFold(head *ConfigHead, state *ConfigState, folde
 	if reached < foldedThrough {
 		self.log.Warningf("[config]%s no bridge fold is installed: the fold stops at %d", state.NetworkId(), reached)
 	}
-	files, err := bridgeLedgerRowsFiles(&bridgeLedgerHeadRows{head: head})
+	rows, err := NewBridgeLedgerHeadRows(head, nil)
 	if err != nil {
 		return nil, err
 	}
-	return &BridgeLedgerFold{FoldedThrough: reached, Files: files}, nil
+	return FoldBridgeLedger(rows, &BridgeLedgerReader{State: state, EntryTimeMs: entryTimeMs}, reached)
 }
 
 // Whether two heads hold the same files, by size and SHA-256, reading none.
@@ -973,8 +1033,9 @@ func (self *ConfigWriter) run() {
 		} else {
 			foldAt = dueAt
 		}
-		if self.pendingDue() {
-			self.publishWithTimeout(false)
+		// a base that did not land is tried again as after any other look, never at once: one that is held stays so for
+		// up to MovedAgainHold
+		if self.pendingDue() && self.publishWithTimeout(false) {
 			continue
 		}
 		waitAt := self.clock.Now().Add(self.settings.CheckInterval)
@@ -989,13 +1050,15 @@ func (self *ConfigWriter) run() {
 	}
 }
 
-// One publish bounded by PublishTimeout, its failure logged for the next pass.
-func (self *ConfigWriter) publishWithTimeout(fold bool) {
+// One publish bounded by PublishTimeout, and whether it landed; its failure is logged for the next pass.
+func (self *ConfigWriter) publishWithTimeout(fold bool) bool {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.PublishTimeout)
 	defer cancel()
-	if _, err := self.publishRequest(ctx, &configWriterRequest{fold: fold, own: true}); err != nil && self.ctx.Err() == nil {
+	_, err := self.publishRequest(ctx, &configWriterRequest{fold: fold, own: true})
+	if err != nil && self.ctx.Err() == nil {
 		self.log.Warningf("[config]%s a base did not land: %v", self.args.Client.NetworkId(), err)
 	}
+	return err == nil
 }
 
 // Whether a fold is due at the client's state (§7.9's fold row): the oldest statement or tick past the newest base's

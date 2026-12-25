@@ -17,6 +17,9 @@
 //     value and the project key alone, so DirectoryRuns can refuse a claim naming the setting. A start with no hello
 //     or no directory hands on nothing at all.
 //
+// A session in a clone of an evs repo hands on the repo's id, so DirectoryRuns names the project and the branch only
+// while the repo is announced; one whose repo this device cannot tell hands on neither.
+//
 // The title is the ingest's, already redacted: its first line, cut again here to DirectoryRunTitleByteCount at a
 // rune's edge, since this file is what stands between a session and the directory.
 //
@@ -86,6 +89,10 @@ type directoryLifecycleRun struct {
 	claims       sidecar.SidecarClaims
 	projectKey   string
 	projectLabel string
+	// the evs repo the session's work tree is a clone of, and whether it is one this device cannot tell, whose run
+	// names no project or branch
+	repoId  *sidecar.Id
+	unnamed bool
 	// nil where the start handed on nothing
 	sent *sidecar.DirectoryRunStart
 }
@@ -178,7 +185,13 @@ func (self *DirectoryLifecycle) RunStarted(ctx context.Context, networkId sideca
 		if resolution == nil {
 			return
 		}
-		read := &directoryLifecycleRun{claims: resolution.Claims, projectKey: resolution.ProjectKey, projectLabel: resolution.ProjectLabel}
+		read := &directoryLifecycleRun{
+			claims:       resolution.Claims,
+			projectKey:   resolution.ProjectKey,
+			projectLabel: resolution.ProjectLabel,
+			repoId:       resolution.RepoId,
+			unnamed:      resolution.EvsRepo && resolution.RepoId == nil,
+		}
 		open = func() *directoryLifecycleRun {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -200,11 +213,16 @@ func (self *DirectoryLifecycle) RunStarted(ctx context.Context, networkId sideca
 		next.AgentLabel = start.AgentLabel
 		next.Model = start.Model
 		next.Title = directoryLifecycleTitle(start.Title)
-		next.Project = open.projectLabel
-		if next.Project == "" {
-			next.Project = start.Project
+		// DirectoryRuns names a clone's project and branch only while its repo is announced
+		next.RepoId = open.repoId
+		if !open.unnamed {
+			next.Project = open.projectLabel
+			if next.Project == "" && open.repoId == nil {
+				// a clone's own label is its folder's or its remote's, which an announced repo's run does not take for its name
+				next.Project = start.Project
+			}
+			next.Branch = start.Branch
 		}
-		next.Branch = start.Branch
 	} else {
 		// off, and any value this build does not name: the setting alone
 		next.Claims = sidecar.DirectoryRunClaimsOff

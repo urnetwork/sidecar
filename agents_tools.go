@@ -769,9 +769,9 @@ func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentNam
 	return Id{}, nil, fmt.Errorf("%w: %s", ErrAgentThreadAbsent, thread)
 }
 
-// The person's me card's name in the member, "me" where none stands.
+// The person's me card's name in the member, however many cards it has, "me" where none stands.
 func agentsPersonName(ctx context.Context, client *AgentsClient) AgentName {
-	views, err := client.Cards(ctx, false)
+	views, _, err := client.cardsLeaving(ctx, false)
 	if err == nil {
 		for _, view := range views {
 			if view.Card.Person() {
@@ -1137,7 +1137,11 @@ func (self *AgentsTools) checkShared(send *AgentSendArgs) error {
 	if self.args.ScanSharedWrite == nil {
 		return nil
 	}
-	for _, text := range []string{send.Subject, send.Body} {
+	texts := []string{send.Subject, send.Body}
+	for _, ref := range send.Refs {
+		texts = append(texts, ref.Path)
+	}
+	for _, text := range texts {
 		if matches, err := self.args.ScanSharedWrite([]byte(text)); err != nil || len(matches) != 0 {
 			return ErrAgentMessageSecret
 		}
@@ -1423,7 +1427,7 @@ func agentsAddressedTo(place *agentsPlace, card *AgentCard, repoId Id, message *
 }
 
 // The repos a member's threads live in: the agents repo, the network's Team inbox, then each card's agent repo, me's
-// among them, at most ThreadRepoSearchCount.
+// among them, however many cards a list shows, at most ThreadRepoSearchCount.
 func agentsMemberRepos(ctx context.Context, client *AgentsClient, place *agentsPlace) ([]Id, error) {
 	return agentsMemberReposRead(ctx, client, place, client.cardReader(ctx, place))
 }
@@ -1434,7 +1438,7 @@ func agentsMemberReposRead(ctx context.Context, client *AgentsClient, place *age
 	if place.teamInboxId != (Id{}) {
 		repoIds = append(repoIds, place.teamInboxId)
 	}
-	views, _, err := client.cardsRead(ctx, place, true, readCard)
+	views, _, err := client.everyCardRead(ctx, place, true, readCard)
 	if err != nil {
 		return nil, err
 	}

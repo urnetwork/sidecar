@@ -137,6 +137,8 @@ type testMemberConfigAuthority struct {
 	vaults          map[Id]Id
 	// the log position each device since removed was revoked at
 	removedAt map[Id]uint64
+	// the devices their member has yet to consent to
+	unconsented map[Id]bool
 }
 
 func (self *testMemberConfigAuthority) Member(sidecarId Id) (Id, bool) {
@@ -154,17 +156,24 @@ func (self *testMemberConfigAuthority) ConfigWriter(sidecarId Id, memberId Id) b
 	return found && owner == memberId && self.consented[sidecarId] && !self.enclaves[sidecarId]
 }
 
+// Whether the device wrote the member's config until after authPosition.
 func (self *testMemberConfigAuthority) FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool {
 	owner, found := self.members[sidecarId]
 	return found && owner == memberId && !self.consented[sidecarId] && !self.enclaves[sidecarId] && authPosition < self.removedAt[sidecarId]
 }
 
+// Whether the device was removed.
 func (self *testMemberConfigAuthority) Removed(sidecarId Id) bool {
 	return self.removedAt[sidecarId] != 0
 }
 
 func (self *testMemberConfigAuthority) ApprovalCapable(sidecarId Id) bool {
 	return self.approvalCapable[sidecarId] && !self.enclaves[sidecarId]
+}
+
+// Whether the device is this member's and has not consented yet.
+func (self *testMemberConfigAuthority) Unconsented(sidecarId Id, memberId Id) bool {
+	return self.unconsented[sidecarId] && self.members[sidecarId] == memberId
 }
 
 // A member with a vault, its phone (this device), its laptop, a read-only device of it, a tagged sidecar it sponsors
@@ -697,8 +706,9 @@ func TestMemberHarnessConfigAuthorityFormerWriter(t *testing.T) {
 	}
 }
 
-// The log alone says that a device is out of the network for good: not that it is suspended, nor that this copy of the
-// log doesn't know it.
+// The log alone says that a device is out of it: not that it is suspended, nor that this copy of the log doesn't know it.
+// One that the store indexer left on an island of its own reads as removed (DESIGN §7.9, SidecarRevokeReason) until the
+// store admits it again, and a member's removal takes each of their devices along.
 func TestMemberHarnessConfigAuthorityRemoved(t *testing.T) {
 	net := newTestConfigNet(t)
 	member, first := net.consentedMember("m")
@@ -723,8 +733,18 @@ func TestMemberHarnessConfigAuthorityRemoved(t *testing.T) {
 	net.mustPost(first, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(desktop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 	check("removed", desktop, true)
 	check("the member's other device", first, false)
+
+	laptop := net.device("laptop", net.ownerMemberId)
+	net.admitDevice(net.owner, laptop, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(laptop))
+	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(first, testReasonUnpaired))
+	check("left by the store", first, true)
+	net.admitDevice(laptop, first, 0)
+	check("admitted again", first, false)
+
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: member.Bytes()})
 	check("with its member removed", first, true)
+	check("removed before its member", desktop, true)
 }
 
 // A vault whose histories each wait for an answer, or for their caller to end.
@@ -736,6 +756,7 @@ type testMemberConfigSlowVault struct {
 	askCount atomic.Int32
 }
 
+// Counts the history, and waits for its answer where the test gives them.
 func (self *testMemberConfigSlowVault) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	self.askCount.Add(1)
 	if self.answers == nil {

@@ -10,10 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -56,8 +53,14 @@ type HarnessDeadlineSettings struct {
 	PinnedTestByteCount int
 	// The most checked files one journal entry names each with its bytes: 32. An entry past the session record's item
 	// (RecordBodySettings.SessionItemByteCount) sets its largest strings apart, SessionPartCount of them at most, so it
-	// holds more files than this as two texts.
+	// holds more files than this as texts of all of them.
 	CheckedFileCount int
+	// The most bytes of file names, or of step titles, that one journal entry holds each on its own: 2 KiB. Names are
+	// never set apart from their entry, and a set apart file's place repeats its name, so longer ones are one text.
+	JournalNameByteCount int
+	// The most bytes of checked files in one text of a journal entry: 32 MiB. The record keeps a text past
+	// RecordBodySettings.SessionPartWholeByteCount by its hash alone, and this is a third more there, as base64.
+	CheckedPartByteCount int
 }
 
 // Only these sources appear in a recorded change. A parent's bound always applies.
@@ -163,6 +166,9 @@ type harnessDeadlineState struct {
 	driftWarned bool
 	// The check commands that passed since the last change to a file.
 	checksPassed map[string]bool
+	// The first pass's steps that the agent called done while one of their own files doesn't parse. The map is replaced
+	// whole at each check, never changed.
+	failed       map[string]bool
 	started      map[string]harnessDurationSample
 	cuts         []HarnessPlanCut
 	restored     []string
@@ -193,58 +199,6 @@ type harnessDeadlineState struct {
 	// The tools of the parked calls this prompt's deadline withdrew, in order.
 	withdrawn []string
 	limit     time.Time
-}
-
-// A relative interval or a clock time in the person's zone. The model's
-// account of the same words has no authority over the bound.
-var harnessRelativeTime = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?i)\b(?:in|within)\s+([1-9][0-9]{0,5}|an?|one)\s*(minutes?|mins?|hours?|hrs?|days?)\b`)
-})
-var harnessWallTime = regexp.MustCompile(`(?i)\bby\s+([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)?\b`)
-
-// Resolve a concrete time from the admitted person's request only.
-func harnessRequestDeadline(text string, now time.Time, zone *time.Location) time.Time {
-	if zone != nil {
-		now = now.In(zone)
-	}
-	if parts := harnessRelativeTime().FindStringSubmatch(text); parts != nil {
-		count, err := strconv.Atoi(parts[1])
-		if err != nil {
-			count = 1
-		}
-		unit := time.Minute
-		switch strings.ToLower(parts[2])[0] {
-		case 'h':
-			unit = time.Hour
-		case 'd':
-			unit = 24 * time.Hour
-		}
-		if int64(count) <= (1<<63-1)/int64(unit) {
-			return now.Add(time.Duration(count) * unit)
-		}
-	}
-	if parts := harnessWallTime.FindStringSubmatch(text); parts != nil {
-		hour, _ := strconv.Atoi(parts[1])
-		minute, _ := strconv.Atoi(parts[2])
-		if hour > 23 || minute > 59 || parts[3] == "" && parts[2] == "" {
-			return time.Time{}
-		}
-		if parts[3] != "" {
-			if hour == 0 || hour > 12 {
-				return time.Time{}
-			}
-			hour %= 12
-			if strings.EqualFold(parts[3], "pm") {
-				hour += 12
-			}
-		}
-		due := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
-		if !due.After(now) {
-			due = due.AddDate(0, 0, 1)
-		}
-		return due
-	}
-	return time.Time{}
 }
 
 // Use the person's signed proposal policy only when the accepted estimate is known.
@@ -301,7 +255,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	}
 	// Older actions keep their timers when a new prompt starts.
 	state.actions = nil
-	state.driftWarned, state.checksPassed, state.withdrawn = false, nil, nil
+	state.driftWarned, state.checksPassed, state.failed, state.withdrawn = false, nil, nil, nil
 	state.started, state.overruns, state.cuts, state.restored = nil, nil, nil, nil
 	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
 	pinned := self.delivery.pinned()

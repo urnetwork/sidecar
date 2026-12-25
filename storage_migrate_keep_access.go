@@ -37,12 +37,12 @@ func storageMigrationRemovalOf(held func() (*Sidecar, error)) *StorageMigrationR
 			}
 			return sidecar.nameStoreRemoval(ctx, destination, naming, signs)
 		},
-		Keep: func(ctx context.Context, destination StorageStoreRef, namedAt uint64) error {
+		Keep: func(ctx context.Context, destination StorageStoreRef, naming StorageRemovalNaming) error {
 			sidecar, err := held()
 			if err != nil {
 				return err
 			}
-			return sidecar.keepStoreRemoval(ctx, destination, namedAt)
+			return sidecar.keepStoreRemoval(ctx, destination, naming)
 		},
 	}
 }
@@ -183,7 +183,7 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 		Destinations: []StorageStoreRef{{
 			Mode: StorageModeIsland, HolderId: &keeperId, Name: self.storageHolderConfigName(keeperId), GenesisSha256: bytes.Clone(state.genesisChain[:]),
 		}},
-		Repos: []*SidecarMigrationRepo{}, StoreProposedAt: indexer.At, Leaves: self.storageRemovalLeaves(state, keeperId),
+		Repos: []*SidecarMigrationRepo{}, StoreProposedAt: indexer.At, StoreProposedThrough: state.n, Leaves: self.storageRemovalLeaves(state, keeperId),
 	}
 	if *inUse.HolderId != keeperId {
 		if proposal.Repos, err = self.storageWholeReposOf(state, keeperId); err != nil {
@@ -191,7 +191,7 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 		}
 		proposal.Count = self.EvsClient() != nil
 	}
-	migration, err := storageMoveProposeOnce(ctx, engine, proposal, true)
+	migration, err := self.recordStoreRemoval(ctx, engine, identity, inUse, state, proposal)
 	if _, away := EvsHolderOfflineOf(err); away {
 		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRemovalRefusedAway}
 	}
@@ -202,6 +202,16 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 	self.offerStoreTake(ctx)
 	self.StorageChanged()
 	return migration, nil
+}
+
+// Records proposal, a removal under state, or answers the one recorded that stands under it. One that a naming since took
+// back goes first: this device may read that naming only now, and asking for the removal again would answer the old record,
+// which the next look takes away, so that the person had asked and nothing stood.
+func (self *Sidecar) recordStoreRemoval(ctx context.Context, engine *StorageMigrationEngine, identity *SidecarIdentity, inUse StorageStoreRef, state *ConfigState, proposal *StorageMigrationProposal) (*SidecarMigration, error) {
+	if _, err := self.standingStoreRemoval(engine, identity, inUse, state); err != nil {
+		return nil, err
+	}
+	return storageMoveProposeOnce(ctx, engine, proposal, true)
 }
 
 // The removal recorded here that still stands, nil for none (the file header's give up row): one no one started goes
@@ -238,8 +248,10 @@ func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identi
 			standing = migration
 			continue
 		}
+		// a naming counts from its first half on, while the one before it still is the store indexer: the start would be
+		// refused for as long as that half stands, and asking for the removal again answers this same record
 		naming := migration.storeNaming()
-		designated := migration.StoreProposedAt < indexer.At && !(here && naming.stands(indexer))
+		designated := migration.StoreProposedAt < indexer.At && !(here && naming.stands(indexer)) || naming.namedSince(state)
 		if !named || designated || inUse.Mode != StorageModeNetwork || storageMigrateHolder(inUse) != storageMigrateHolder(migration.Source) {
 			if err := engine.withdrawMigration(migration); err != nil {
 				return nil, err
@@ -351,7 +363,7 @@ func (self *Sidecar) nameStoreRemoval(ctx context.Context, destination StorageSt
 
 // StorageMigrationRemoval's Keep (the file header's keep row). Each round reads the log and signs what it still lacks,
 // so a run that a kill or a lost answer cut off goes on from there.
-func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageStoreRef, namedAt uint64) error {
+func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageStoreRef, naming StorageRemovalNaming) error {
 	if err := self.settleStoreNaming(ctx); err != nil {
 		return err
 	}
@@ -374,7 +386,7 @@ func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageSt
 		if !named {
 			return errStorageWholeNotNamed
 		}
-		if indexer.SidecarId != identity.SidecarId || indexer.At != namedAt || storeNamedSince(state, namedAt) {
+		if indexer.SidecarId != identity.SidecarId || indexer.At != naming.NamedAt || naming.namedSince(state) {
 			return errStorageRemovalGivenUp
 		}
 		if err := self.storageRemovalRefusal(state, identity); err != nil {
@@ -436,7 +448,8 @@ func (self *Sidecar) leaveStoreDevices(ctx context.Context, devices []Id, epheme
 	return err
 }
 
-// Retires this device's designation as the store indexer, keeping the services it runs for the network.
+// Retires this device's designation as the store indexer, keeping the services it runs for the network, after every other
+// store designation that still stands behind it, an older word, which would hold the store from then on.
 func (self *Sidecar) retireStoreIndexer(ctx context.Context, state *ConfigState, identity *SidecarIdentity) error {
 	services, err := self.indexerStandingServices(state, identity.SidecarId, protocol.IndexerScope_INDEXER_SCOPE_NETWORK)
 	if err != nil {
@@ -446,22 +459,28 @@ func (self *Sidecar) retireStoreIndexer(ctx context.Context, state *ConfigState,
 	if err != nil {
 		return err
 	}
-	designation := &protocol.IndexerSet{SidecarId: identity.SidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: len(services) == 0}
-	if len(services) == 0 {
-		err = act.Add(bridge.SignedType_SIGNED_INDEXER_SET, designation)
-	} else {
-		follower := self.ConfigFollower()
-		if follower == nil {
-			return errConfigIndexerNoKey
-		}
-		repoKey, keyErr := follower.CurrentConfigKey(ctx)
-		if keyErr != nil {
-			return fmt.Errorf("%w: %w", errConfigIndexerNoKey, keyErr)
-		}
-		err = act.addIndexerDesignation(designation, services, repoKey)
-	}
+	ends, err := self.indexerStoreEnds(state, identity.SidecarId)
 	if err != nil {
 		return err
+	}
+	designation := &protocol.IndexerSet{SidecarId: identity.SidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: len(services) == 0}
+	for _, end := range append(ends, &indexerStoreEnd{statement: designation, services: services}) {
+		if len(end.services) == 0 {
+			err = act.Add(bridge.SignedType_SIGNED_INDEXER_SET, end.statement)
+		} else {
+			follower := self.ConfigFollower()
+			if follower == nil {
+				return errConfigIndexerNoKey
+			}
+			repoKey, keyErr := follower.CurrentConfigKey(ctx)
+			if keyErr != nil {
+				return fmt.Errorf("%w: %w", errConfigIndexerNoKey, keyErr)
+			}
+			err = act.addIndexerDesignation(end.statement, end.services, repoKey)
+		}
+		if err != nil {
+			return err
+		}
 	}
 	pins, err := act.Run(ctx, nil)
 	if err != nil {

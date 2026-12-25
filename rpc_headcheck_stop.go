@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -130,7 +131,8 @@ type HeadStopStateEnv struct {
 	// Takes each head_alarm, on whatever goroutine raised it. It must not block, as
 	// SidecarEventFunction's rule says.
 	Alarm func(event SidecarEvent)
-	// Asks the transport for a HeadCheck round now: the revoker's retries. It must not block.
+	// Asks the transport for a HeadCheck round now: the revoker's retries, and where the rounds fell behind (SealAllowed,
+	// CheckClock). It must not block.
 	RequestRound func()
 }
 
@@ -187,6 +189,8 @@ type HeadStopState struct {
 	witnessPin  *bridge.AuthPin
 	// when each peer last answered an exchange, since this process started
 	peerIdSeenAt map[Id]time.Time
+	// when the last round began, zero for none since this process started, whose transport owes one at its start
+	roundAt time.Time
 	// when the unwitnessed clock started on a device never witnessed: this state's first start
 	unwitnessedSince   time.Time
 	unwitnessedAlarmed bool
@@ -194,6 +198,8 @@ type HeadStopState struct {
 	unwitnessedWake time.Time
 	forks           []*headStopFork
 	revocations     []*headStopRevocation
+	// the group whose content each cause last refused since this process started, which SealStops names while it stands
+	refused map[HeadStopCause]Id
 	// bumped at each change, so a slower write of an older one never lands over a newer
 	version uint64
 
@@ -218,6 +224,7 @@ func NewHeadStopState(ctx context.Context, env *HeadStopStateEnv) (*HeadStopStat
 		loopMark: NewMonitorValue(headStopLoopMark{}),
 
 		peerIdSeenAt: map[Id]time.Time{},
+		refused:      map[HeadStopCause]Id{},
 	}
 	fresh, err := self.load()
 	if err != nil {
@@ -256,14 +263,90 @@ func (self *HeadStopState) mine() *headCheckMine {
 // where new content is sealed, after GkmClient.EnsureWritable's commits and rotations, so one check
 // covers evs_ and record_ (KEYS-M2-22 and EVS1's push path add the call). Rotations, Removes and
 // revocations never call it: they only shrink exposure, and owner decision 129 has them never stop.
+//
+// The bound counts the time a device slept, and the rounds that find a witness run on a timer that does not. So a seal
+// asks for a round where the last one began a HeadCheckInterval ago by the wall clock, and where it is refused for want of
+// a witness: a laptop opened after days asleep seals again once a peer answers, not once it was awake for an hour. The
+// transport keeps such rounds HeadCheckTimeout apart.
 func (self *HeadStopState) SealAllowed(groupId Id) error {
 	testHookBarrier("rpc.seal_stop", groupId.String())
 	shared := self.env.SharedGroup(groupId)
 	bound := self.witnessBound()
 	now := self.env.Clock.Now()
 
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
+	stopErr, roundDue := func() (*HeadStopError, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		stopErr := self.sealStopWithLock(groupId, shared, bound, now)
+		if stopErr != nil {
+			self.refused[stopErr.Cause] = groupId
+		}
+		return stopErr, self.roundsBehindWithLock(now) || (stopErr != nil && stopErr.Cause == HeadStopUnwitnessed)
+	}()
+	if roundDue {
+		self.env.RequestRound()
+	}
+	if stopErr != nil {
+		return stopErr
+	}
+	return nil
+}
+
+// Why content this device had to seal waits, one stop for each cause, in the causes' order: each cause's last refused
+// group, while its stop stands. Content that nothing refused is no stop to show: a person alone on a network is
+// witnessed by no one and shares nothing.
+func (self *HeadStopState) SealStops() []*HeadStopError {
+	groupIds := func() []Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Collect(maps.Values(self.refused))
+	}()
+	bound := self.witnessBound()
+	now := self.env.Clock.Now()
+	causeStops := map[HeadStopCause]*HeadStopError{}
+	for _, groupId := range groupIds {
+		shared := self.env.SharedGroup(groupId)
+		stopErr := func() *HeadStopError {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.sealStopWithLock(groupId, shared, bound, now)
+		}()
+		if stopErr != nil {
+			causeStops[stopErr.Cause] = stopErr
+		}
+	}
+	stops := []*HeadStopError{}
+	for _, cause := range []HeadStopCause{HeadStopFork, HeadStopWithheld, HeadStopUnwitnessed} {
+		if stopErr := causeStops[cause]; stopErr != nil {
+			stops = append(stops, stopErr)
+		}
+	}
+	return stops
+}
+
+// Asks for the round the device slept past, as a host's check of the clock after a sleep does (core_clock_check.go), so it
+// runs before a seal is refused. Nothing where the last round began within the interval. Never blocks.
+func (self *HeadStopState) CheckClock() {
+	now := self.env.Clock.Now()
+	behind := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.roundsBehindWithLock(now)
+	}()
+	if behind {
+		self.env.RequestRound()
+	}
+}
+
+// Whether the last round began a HeadCheckInterval ago or more, the time the device slept counted. False before the first,
+// which the transport runs as it starts.
+func (self *HeadStopState) roundsBehindWithLock(now time.Time) bool {
+	interval := self.env.Settings.HeadCheckInterval
+	return 0 < interval && !self.roundAt.IsZero() && interval <= headStopElapsed(self.roundAt, now)
+}
+
+// What stops new content in the group at now, nil for nothing (SealAllowed).
+func (self *HeadStopState) sealStopWithLock(groupId Id, shared bool, bound time.Duration, now time.Time) *HeadStopError {
 	for _, fork := range self.forks {
 		if (fork.fork.Kind == HeadForkAuth && shared) || (fork.fork.Kind != HeadForkAuth && fork.fork.GroupId == groupId) {
 			return &HeadStopError{Cause: HeadStopFork, GroupId: groupId, Since: fork.at}
@@ -275,8 +358,16 @@ func (self *HeadStopState) SealAllowed(groupId Id) error {
 	if self.state.withheld != nil {
 		return &HeadStopError{Cause: HeadStopWithheld, GroupId: groupId, Since: self.state.withheld.since}
 	}
-	if since := self.lastWitnessWithLock(); !now.Before(since.Add(bound)) {
+	since := self.lastWitnessWithLock()
+	elapsed := headStopElapsed(since, now)
+	if bound <= elapsed {
 		return &HeadStopError{Cause: HeadStopUnwitnessed, GroupId: groupId, Since: since}
+	}
+	if elapsed < 0 {
+		// the clock was set back past it: the run loop's next pass counts from now, and keeps that over a restart
+		self.changed.Update(func(count uint64) uint64 {
+			return count + 1
+		})
 	}
 	return nil
 }
@@ -427,6 +518,12 @@ func (self *HeadStopState) caughtUp(act headCheckAct, outcome HeadCheckCatchUp) 
 // Each HeadCheckInterval and at each start (headCheckRound), and drops the forks whose peer is now
 // revoked or parked.
 func (self *HeadStopState) round() headCheckStep {
+	now := self.env.Clock.Now()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.roundAt = now
+	}()
 	step, _ := self.step(func(state headCheckState, mine *headCheckMine) (headCheckState, headCheckStep, error) {
 		next, step := headCheckRound(state, mine)
 		return next, step, nil
@@ -551,12 +648,13 @@ func (self *HeadStopState) tick() time.Time {
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		settled := self.settleTimesWithLock(now)
 		witnessAlarms, witnessNext, witnessWaits := self.witnessTickWithLock(now, myPinBytes)
 		revokerAlarms, revokerNext, revokerRound := self.revokerTickWithLock(now, myPinBytes)
 		alarms = append(witnessAlarms, revokerAlarms...)
 		requestRound = revokerRound
 		next = headStopEarliest(witnessNext, revokerNext)
-		if len(alarms) == 0 && !revokerRound && !witnessWaits {
+		if len(alarms) == 0 && !revokerRound && !witnessWaits && !settled {
 			return false
 		}
 		self.version += 1

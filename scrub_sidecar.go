@@ -197,7 +197,7 @@ func (self *Sidecar) activeRedactions() *RedactionList {
 
 // The secrets a write to a repo other people read is refused for (DESIGN §16.7, DESIGN-COMPUTE §37.21's shared row):
 // every match the person has not kept, and each value of their list no rule would find. It fails closed: a list that is
-// not there to ask is an error, and one that does not read answers a match for any text, so the write is refused.
+// not there to ask, or that does not read, is an error, never a match, for a match is what a person may send anyway.
 func (self *Sidecar) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
 	redactor, err := NewRedactor(rand.Reader)
 	if err != nil {
@@ -210,7 +210,31 @@ func (self *Sidecar) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
 	if list != nil {
 		redactor.SetList(list, func() bool { return self.redactionsApply(list) })
 	}
-	return redactor.Scan(text), nil
+	matches := redactor.Scan(text)
+	if slices.ContainsFunc(matches, func(match RedactMatch) bool { return match.Rule == scrubListUnavailableRule }) {
+		return nil, ErrRedactionListUnavailable
+	}
+	return matches, nil
+}
+
+// Has this device's list take what the person decided on their other devices, for what waited here while this one may have
+// been offline: their vault is read again where that was not done a moment ago. It waits HistorySyncTimeout at most and
+// answers whether it did: a vault that cannot be read now leaves the list as this device has it, and so does one with a
+// decision under a key that this device has yet to get.
+func (self *Sidecar) supportTakeDecisions(ctx context.Context) bool {
+	record, err := self.Record()
+	if err != nil {
+		return false
+	}
+	share, ok := record.sharing.(*scrubShare)
+	list := self.activeRedactions()
+	if !ok || list == nil {
+		return false
+	}
+	settings := list.Settings()
+	waitCtx, cancel := context.WithTimeout(ctx, settings.HistorySyncTimeout)
+	defer cancel()
+	return share.awaitTaken(waitCtx, list, settings.ShareRetryTimeout)
 }
 
 // Counts the bodies this device may read: what the vault took since its last

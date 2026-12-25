@@ -214,7 +214,7 @@ func TestHarnessAgentConfigPathMatchesMcp(t *testing.T) {
 	}
 }
 
-// Both tools honor the settings' raw names, including a custom entry in a nested project.
+// Both tools honor the settings' names in any case, including a custom entry in a nested project.
 func TestAgentConfigDirectorySettingsMatchOnBothSurfaces(t *testing.T) {
 	ingest := &sidecar.SidecarIngestSettings{
 		AgentConfigPaths:              []string{"NOTES.md", ".project/instructions.json", "r\u00e9sum\u00e9.md"},
@@ -224,14 +224,14 @@ func TestAgentConfigDirectorySettingsMatchOnBothSurfaces(t *testing.T) {
 	}
 	for _, path := range []string{
 		"x/NOTES.md", "x/.project/instructions.json", "x/r\u00e9sum\u00e9.md", ".project/a/guides/x/note",
-		"p/.project/events/x/start",
+		"p/.project/events/x/start", "x/notes.md", ".Project/a/Guides/x/note", "p/.project/EVENTS/x/start",
 	} {
 		if !sidecar.HarnessAgentConfigPathForTest(ingest, path) || !mcp.McpAgentConfigPath(ingest, path) {
 			t.Errorf("%q did not match the configured names on both surfaces", path)
 		}
 	}
 	for _, path := range []string{
-		"x/notes.md", "x/re\u0301sume\u0301.md", ".project/skills/note", ".agents/guides/note", ".github/hooks/start",
+		"x/note.md", "x/re\u0301sume\u0301.md", ".project/skills/note", ".agents/guides/note", ".github/hooks/start",
 		".project/./events/start",
 	} {
 		if sidecar.HarnessAgentConfigPathForTest(ingest, path) || mcp.McpAgentConfigPath(ingest, path) {
@@ -246,6 +246,34 @@ func TestAgentConfigDirectorySettingsMatchOnBothSurfaces(t *testing.T) {
 	}
 }
 
+// A name that some member's disk opens as an agent-config file is one: Windows drops periods and spaces at a name's end and
+// takes what follows a colon for a stream, and HFS+ ignores some code points. A name that only looks like one is not.
+func TestAgentConfigNamesThatADiskOpensAsOneMatchOnBothSurfaces(t *testing.T) {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	for path, want := range map[string]bool{
+		"CLAUDE.md.":                     true,
+		"docs/claude.md ":                true,
+		"AGENTS.md . .":                  true,
+		"CLAUDE.md::$DATA":               true,
+		"CLAU\u200cDE.md":                true,
+		".claude./settings.json":         true,
+		".claude /skills./x/note":        true,
+		".github/hooks./start":           true,
+		"docs/.agents/s\ufeffkills/note": true,
+		"CLAUDE.md.bak":                  false,
+		"CLAUDE .md":                     false,
+		"CLAUDE":                         false,
+		" CLAUDE.md":                     false,
+		"notes:CLAUDE.md":                false,
+		".claude/skills.old/note":        false,
+		"...":                            false,
+	} {
+		if got := sidecar.HarnessAgentConfigPathForTest(ingest, path); got != want || mcp.McpAgentConfigPath(ingest, path) != want {
+			t.Errorf("%q is an agent-config file: %t, want %t on both surfaces", path, got, want)
+		}
+	}
+}
+
 func TestExactAgentConfigDefaultsMatchOnBothSurfaces(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
 	protected := []string{
@@ -255,6 +283,8 @@ func TestExactAgentConfigDefaultsMatchOnBothSurfaces(t *testing.T) {
 		".gemini/settings.json",
 		".gemini/config/mcp_config.json",
 		".gemini/config/hooks.json",
+		"gemini.md",
+		".gemini/SETTINGS.json",
 	}
 	for _, path := range protected {
 		for _, candidate := range []string{path, "apps/example/" + path} {
@@ -264,11 +294,9 @@ func TestExactAgentConfigDefaultsMatchOnBothSurfaces(t *testing.T) {
 		}
 	}
 	ordinary := []string{
-		"gemini.md",
 		"GEMINI.md/README.md",
 		"apps/example/github/copilot-instructions.md",
 		".copilot/mcp-config.json.backup",
-		".gemini/SETTINGS.json",
 		"apps/example/custom.gemini/config/hooks.json",
 	}
 	for _, path := range ordinary {

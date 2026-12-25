@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -34,6 +35,7 @@ func testTeamRole(name string, hostBits uint32, length uint32) *TeamRole {
 func TestTeamRoleRangesAreDisjointAndLeaveTheServicesAlone(t *testing.T) {
 	settings := DefaultTeamRoleSettings()
 	for seed := range uint64(40) {
+		// seeded, so that a run of roles that fails comes again
 		random := rand.New(rand.NewPCG(seed, 911))
 		stands := map[uint32]bool{}
 		for range random.IntN(4000) {
@@ -81,6 +83,75 @@ func TestTeamRoleRangesAreDisjointAndLeaveTheServicesAlone(t *testing.T) {
 				t.Fatalf("seed %d: %s: %v", seed, name, err)
 			}
 		}
+	}
+}
+
+// A new role's range has room around it, since a full one only grows around the devices that stand in it: every role of
+// a team grows to the largest a role may hold with all the others standing, until the lower /17 has no such room left,
+// and the next takes the largest that is.
+func TestANewRolesRangeHasRoomToGrow(t *testing.T) {
+	settings := DefaultTeamRoleSettings()
+	nobody := func(TeamRoleRange) int { return 0 }
+	roles := []*TeamRole{}
+	for i, want := range []TeamRoleRange{
+		{HostBits: 0x1000, Length: 24}, {HostBits: 0x2000, Length: 24}, {HostBits: 0x3000, Length: 24}, {HostBits: 0x4000, Length: 24},
+		{HostBits: 0x5000, Length: 24}, {HostBits: 0x6000, Length: 24}, {HostBits: 0x7000, Length: 24},
+		// past the services' /24, where no /20 fits, and then beside a role that may grow no more to a /20
+		{HostBits: 0x0800, Length: 24}, {HostBits: 0x1800, Length: 24},
+	} {
+		if i == 7 {
+			for _, role := range roles {
+				if at := role.Range.growsTo(slices.DeleteFunc(slices.Clone(roles), func(other *TeamRole) bool { return other == role }), settings); at != settings.RangeMinLength {
+					t.Errorf("%s grows to a /%d, not a /%d", role.Name, at, settings.RangeMinLength)
+				}
+			}
+		}
+		ranged, err := chooseTeamRoleRange(settings.RangeDefaultLength, roles, nobody)
+		if err != nil || ranged != want {
+			t.Fatalf("role %d takes %+v, not %+v: %v", i, ranged, want, err)
+		}
+		roles = append(roles, testTeamRole("role-"+string(rune('a'+i)), ranged.HostBits, ranged.Length))
+	}
+	// where devices stand counts before the room: they would stand in a range that is not their role's
+	stands := func(ranged TeamRoleRange) int {
+		if ranged.HostBits < 0x7300 {
+			return 1
+		}
+		return 0
+	}
+	if ranged, err := chooseTeamRoleRange(settings.RangeDefaultLength, nil, stands); err != nil || ranged != (TeamRoleRange{HostBits: 0x7300, Length: 24}) {
+		t.Errorf("beside devices a role takes %+v: %v", ranged, err)
+	}
+}
+
+// A role whose range its admin never named can grow to a /20 around its devices, as long as the block has room for that: the
+// services' /24 stands in the way of the range next to it, and roles side by side in each other's.
+func TestADefaultRoleRangeHasRoomToGrow(t *testing.T) {
+	settings := DefaultTeamRoleSettings()
+	nobody := func(TeamRoleRange) int { return 0 }
+	// the /20s of the lower /17 beside the one that holds the services' /24
+	roomy := int(bridgeUpperHostBits>>(32-settings.RangeMinLength)) - 1
+	roles := []*TeamRole{}
+	for i := range roomy + 1 {
+		ranged, err := chooseTeamRoleRange(settings.RangeDefaultLength, roles, nobody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grown := TeamRoleRange{HostBits: ranged.HostBits & bridgePrefixMask(settings.RangeMinLength), Length: settings.RangeMinLength}
+		if err := grown.checkBeside(roles, settings); (err == nil) != (i < roomy) {
+			t.Errorf("role %d at %+v grown to a /%d: %v", i, ranged, settings.RangeMinLength, err)
+		}
+		roles = append(roles, testTeamRole(fmt.Sprintf("role-%d", i), ranged.HostBits, ranged.Length))
+	}
+	// a range where fewer stand comes before one with more room
+	stands := func(ranged TeamRoleRange) int {
+		if ranged.HostBits == 0x100 {
+			return 0
+		}
+		return 1
+	}
+	if ranged, err := chooseTeamRoleRange(settings.RangeDefaultLength, nil, stands); err != nil || ranged.HostBits != 0x100 {
+		t.Errorf("the one range where nobody stands is passed over for %+v, %v", ranged, err)
 	}
 }
 

@@ -212,3 +212,115 @@ func TestHeadStopTracksARevocationOnce(t *testing.T) {
 		t.Fatalf("positions %v", positions)
 	}
 }
+
+// The bound counts the time a device slept: a laptop open for an hour in three days stops sealing in shared groups at
+// the bound, as one that never slept does, and a witness ends the stop.
+func TestHeadStopBoundCountsTheTimeADeviceSlept(t *testing.T) {
+	fixture := newTestHeadStop(t)
+	set := func(now time.Time) {
+		fixture.quiesce()
+		fixture.clock.stateLock.Lock()
+		defer fixture.clock.stateLock.Unlock()
+		fixture.clock.now = now
+	}
+	// from here on the clock reads as a process's does, with its own clock's reading beside the wall's
+	witnessed := time.Now()
+	set(witnessed)
+	if fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(10))) == nil {
+		t.Fatal("no witness")
+	}
+	set(testClockSlept(t, witnessed, time.Hour, WitnessBoundDefaultHours*time.Hour-2*time.Hour))
+	if cause := fixture.cause(testHeadSharedGroup); cause != "" {
+		t.Fatalf("stopped for %s an hour before the bound", cause)
+	}
+	set(testClockSlept(t, witnessed, time.Hour, WitnessBoundDefaultHours*time.Hour-time.Hour))
+	if cause := fixture.cause(testHeadSharedGroup); cause != HeadStopUnwitnessed {
+		t.Fatalf("cause %q at the bound, with most of it slept", cause)
+	}
+	if cause := fixture.cause(testHeadOwnGroup); cause != "" {
+		t.Fatalf("an own group stopped for %s", cause)
+	}
+	// the wall clock set back while the process runs takes nothing off what it has counted
+	set(testClockSlept(t, witnessed, WitnessBoundDefaultHours*time.Hour, -48*time.Hour))
+	if cause := fixture.cause(testHeadSharedGroup); cause != HeadStopUnwitnessed {
+		t.Fatalf("cause %q at the bound, the wall clock set back since", cause)
+	}
+	if fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(10))) == nil {
+		t.Fatal("no witness")
+	}
+	if cause := fixture.cause(testHeadSharedGroup); cause != "" {
+		t.Fatalf("stopped for %s after a witness", cause)
+	}
+}
+
+// A witness stamped by a clock a year ahead, set right since, holds neither the stop nor an alarm back for that year:
+// each counts from when the state first ran on the right clock, and a restart begins none of them again.
+func TestHeadStopCountsFromNowOnceTheClockIsSetBack(t *testing.T) {
+	ahead := 365 * 24 * time.Hour
+	fixture := newTestHeadStop(t)
+	restart := func(after time.Duration) {
+		t.Helper()
+		fixture.stop.Close()
+		fixture.clock.Advance(after)
+		fixture.open()
+	}
+	restart(ahead)
+	fixture.noAlarm()
+	if fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(10))) == nil {
+		t.Fatal("no witness")
+	}
+	fixture.stop.TrackRevocation(12)
+	<-fixture.rounds
+
+	restart(-ahead)
+	fixture.noAlarm()
+	if cause := fixture.cause(testHeadSharedGroup); cause != "" {
+		t.Fatalf("stopped for %s as the clock was set back", cause)
+	}
+	if at := fixture.stop.WitnessedAt(); fixture.clock.Now().Before(at) {
+		t.Fatalf("witnessed at %v, a time to come", at)
+	}
+	// the revocation this device signed alarms at its hour
+	restart(time.Hour)
+	if alarm := fixture.alarm(); alarm.HeadAlarm != SidecarHeadAlarmUnwitnessed ||
+		!bytes.Equal(alarm.Evidence[0], headCheckEvidence(&bridge.AuthPin{Version: 12})) {
+		t.Fatalf("alarm %+v", alarm)
+	}
+	// the witness's alarm at 24 h, and the stop at the bound, both counted across the restart before
+	restart(23 * time.Hour)
+	if alarm := fixture.alarm(); alarm.HeadAlarm != SidecarHeadAlarmUnwitnessed || !bytes.Equal(alarm.Evidence[1], headCheckEvidence(testMainChain.pin(10))) {
+		t.Fatalf("alarm %+v", alarm)
+	}
+	restart((WitnessBoundDefaultHours-24)*time.Hour - time.Minute)
+	if cause := fixture.cause(testHeadSharedGroup); cause != "" {
+		t.Fatalf("stopped for %s before the bound", cause)
+	}
+	restart(time.Minute)
+	if cause := fixture.cause(testHeadSharedGroup); cause != HeadStopUnwitnessed {
+		t.Fatalf("cause %q at the bound", cause)
+	}
+}
+
+// The same on a device never witnessed, whose clock went back while its state ran: SealAllowed alone finds it, and the
+// bound runs from then.
+func TestHeadStopNeverWitnessedCountsFromNowOnceTheClockIsSetBack(t *testing.T) {
+	ahead := 365 * 24 * time.Hour
+	fixture := newTestHeadStop(t)
+	fixture.stop.Close()
+	fixture.store = newTestHeadStopStore()
+	fixture.clock.Advance(ahead)
+	fixture.open()
+	fixture.advance(-ahead, false)
+	if cause := fixture.cause(testHeadSharedGroup); cause != "" {
+		t.Fatalf("stopped for %s as the clock was set back", cause)
+	}
+	fixture.quiesce()
+	fixture.advance(WitnessBoundDefaultHours*time.Hour-time.Minute, true)
+	if cause := fixture.cause(testHeadSharedGroup); cause != "" {
+		t.Fatalf("stopped for %s before the bound", cause)
+	}
+	fixture.advance(time.Minute, false)
+	if cause := fixture.cause(testHeadSharedGroup); cause != HeadStopUnwitnessed {
+		t.Fatalf("cause %q at the bound", cause)
+	}
+}

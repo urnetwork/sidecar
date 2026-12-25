@@ -249,27 +249,31 @@ func (self *ConfigState) Indexers() []ConfigIndexer {
 		return indexers
 	}
 	for _, key := range self.indexerKeys() {
-		row := self.indexers[key]
 		subject := self.sidecars[key.sidecarId]
 		if subject == nil || subject.GetRevokedAt() != 0 || subject.GetParkedAt() != 0 || acl.Suspended(key.sidecarId) {
 			continue
 		}
-		// copies, so no caller writes through to this immutable state's rows
-		indexer := ConfigIndexer{
-			SidecarId:      key.sidecarId,
-			Scope:          key.scope,
-			Store:          row.GetStore(),
-			At:             row.GetAt(),
-			SealedServices: bytes.Clone(row.GetSealedServices()),
-			NetworkId:      self.networkId,
-			Nonce:          bytes.Clone(row.GetNonce()),
-		}
-		if signerId, err := IdFromBytes(row.GetSigner()); err == nil {
-			indexer.Signer = signerId
-		}
-		indexers = append(indexers, indexer)
+		indexers = append(indexers, self.indexerOf(key))
 	}
 	return indexers
+}
+
+// The designation the state holds for key, as copies, so no caller writes through to this immutable state's rows.
+func (self *ConfigState) indexerOf(key configIndexerKey) ConfigIndexer {
+	row := self.indexers[key]
+	indexer := ConfigIndexer{
+		SidecarId:      key.sidecarId,
+		Scope:          key.scope,
+		Store:          row.GetStore(),
+		At:             row.GetAt(),
+		SealedServices: bytes.Clone(row.GetSealedServices()),
+		NetworkId:      self.networkId,
+		Nonce:          bytes.Clone(row.GetNonce()),
+	}
+	if signerId, err := IdFromBytes(row.GetSigner()); err == nil {
+		indexer.Signer = signerId
+	}
+	return indexer
 }
 
 // The first standing Store row in this state, not proof of its authority. Only CommunityEvsStoreTarget exposes
@@ -328,6 +332,38 @@ func (self *ConfigState) StoreIndexer() (ConfigIndexer, bool) {
 		}
 	}
 	return earliest, found
+}
+
+// Whether a store designation of the device stands behind the store indexer's, the earliest: the end of that one, which a
+// naming signs beside it, never landed.
+func (self *ConfigState) namedBehindStore(sidecarId Id) bool {
+	holder, named := self.StoreIndexer()
+	return named && holder.SidecarId != sidecarId && slices.ContainsFunc(self.Indexers(), func(indexer ConfigIndexer) bool {
+		return indexer.Store && indexer.SidecarId == sidecarId
+	})
+}
+
+// Every store designation the state holds beside subjectId's whose end the log takes, newest first: that of a suspended or
+// parked device too, which serves again once that ends. Two of the person's devices that each name a holder at once leave
+// two, of which the earliest holds; whoever names a holder next ends them all, or an older word would hold the store
+// again as soon as those before it end.
+func (self *ConfigState) otherStoreDesignations(subjectId Id) []ConfigIndexer {
+	others := []ConfigIndexer{}
+	for _, key := range self.indexerKeys() {
+		subject := self.sidecars[key.sidecarId]
+		if !self.indexers[key].GetStore() || key.sidecarId == subjectId || subject == nil || subject.GetRevokedAt() != 0 ||
+			subject.GetEphemeral() || configRowReadOnly(subject) {
+			continue
+		}
+		others = append(others, self.indexerOf(key))
+	}
+	slices.SortFunc(others, func(a ConfigIndexer, b ConfigIndexer) int {
+		if c := cmp.Compare(b.At, a.At); c != 0 {
+			return c
+		}
+		return b.SidecarId.Cmp(a.SidecarId)
+	})
+	return others
 }
 
 // Whether the network's store is on the device's disk: it is the store indexer, or its store designation was never
@@ -563,7 +599,8 @@ func (self *ConfigState) searchIndexersAt(searcherId Id, repoId Id, services fun
 
 // Whether the sidecar is the subject of a live EvsShare of the repo at this state's time, as §8.5 gives its read: a
 // share whose signer counts (a consented device of the repo's owner, outside every cascade), unexpired, whose subject
-// names the sidecar as §8.6 reads a share's subject.
+// names the sidecar as §8.6 reads a share's subject, and which no config writer's RepoRevoke voids
+// (AclState.shareReaches): a sidecar that still reads the repo by another right is no share's subject by one that ended.
 func (self *ConfigState) evsShareSubject(acl *AclState, sidecarId Id, repoId Id) bool {
 	return self.evsShareSubjectAt(acl, sidecarId, repoId, self.timeMs)
 }
@@ -576,11 +613,7 @@ func (self *ConfigState) evsShareSubjectAt(acl *AclState, sidecarId, repoId Id, 
 		return false
 	}
 	for i := range repo.shares {
-		share := &repo.shares[i]
-		if !share.valid || (share.expiresMs != 0 && share.expiresMs <= atMs) {
-			continue
-		}
-		if acl.namesSidecar(sidecar, share.subject, sidecar.ephemeral) {
+		if acl.shareReaches(sidecar, repo, &repo.shares[i], atMs) {
 			return true
 		}
 	}
@@ -667,6 +700,7 @@ const (
 	indexerStoreRefusedMover    = "another device is the store indexer: the store moves only to an Owner's own device, which takes it over itself"
 	indexerStoreRefusedRetire   = "this device is the store indexer: its designation goes only with the store's move (ur indexer rm --store, then ur storage migrate)"
 	indexerStoreRefusedServices = "the standing designation's services do not open here, so they cannot be kept"
+	indexerStoreRefusedSeveral  = "the network names another device to hold its storage beside this one: name the one that is to hold it once more, then change what this one does"
 	indexerStoreRefusedState    = "no verified config state"
 )
 
@@ -686,6 +720,14 @@ func (self *ConfigAuthority) configVerifiedState() *ConfigState {
 		return nil
 	}
 	return self.client.State()
+}
+
+// The verified state of authority, nil before it stands and for an authority that is no config follower's.
+func configStateOf(authority SidecarAuthority) *ConfigState {
+	if states, ok := authority.(configStateAuthority); ok {
+		return states.configVerifiedState()
+	}
+	return nil
 }
 
 // The installed authority's newest verified state: ErrSidecarActNoAuthority with none, or with an authority that is no
@@ -801,22 +843,59 @@ func (self *ConfigState) standingEnclaveIncarnation(enclaveId Id, nowMs int64) (
 // its seal names, from the installed config keys or this device's held generations; none where none stands. A
 // designation whose services do not open answers its error.
 func (self *Sidecar) indexerStandingServices(state *ConfigState, sidecarId Id, scope protocol.IndexerScope) ([]protocol.IndexerService, error) {
+	for _, indexer := range state.Indexers() {
+		if indexer.SidecarId != sidecarId || indexer.Scope != scope {
+			continue
+		}
+		return self.indexerServices(state, indexer)
+	}
+	return nil, nil
+}
+
+// The services of one designation of state, opened as indexerStandingServices opens them; none for one that names none.
+func (self *Sidecar) indexerServices(state *ConfigState, indexer ConfigIndexer) ([]protocol.IndexerService, error) {
+	if len(indexer.SealedServices) == 0 {
+		return nil, nil
+	}
 	configRepoId, _ := IdFromBytes(state.Genesis().GetConfigRepoId())
-	repoKeyAt := func(generation uint64) *EvsRepoKey {
+	return indexer.OpenServices(func(generation uint64) *EvsRepoKey {
 		if keys := self.configKeys(); keys != nil {
 			if key := keys.ConfigKeyAt(generation); key != nil {
 				return key
 			}
 		}
 		return self.indexerHeldConfigKey(configRepoId, generation)
-	}
-	for _, indexer := range state.Indexers() {
-		if indexer.SidecarId != sidecarId || indexer.Scope != scope || len(indexer.SealedServices) == 0 {
-			continue
+	})
+}
+
+// The end of a device's store designation, which leaves it the services it runs for the network.
+type indexerStoreEnd struct {
+	statement *protocol.IndexerSet
+	services  []protocol.IndexerService
+}
+
+// The ends of every store designation state holds beside subjectId's, in the order that never has an older word hold the
+// store between two of them: the newest first, the store indexer's after each that stands. A paired device's keeps no
+// service, since the log takes a designation of one for the store alone. Nor does a suspended or parked device's whose
+// services do not open here: it runs none now, and a device the person may have lost keeps the store from no other.
+func (self *Sidecar) indexerStoreEnds(state *ConfigState, subjectId Id) ([]*indexerStoreEnd, error) {
+	ends := []*indexerStoreEnd{}
+	for _, indexer := range state.otherStoreDesignations(subjectId) {
+		subject := state.SidecarRow(indexer.SidecarId)
+		services := []protocol.IndexerService{}
+		if !configRowPaired(subject) {
+			opened, err := self.indexerServices(state, indexer)
+			if err != nil && subject.GetParkedAt() == 0 && !state.Suspended(indexer.SidecarId) {
+				return nil, err
+			}
+			services = opened
 		}
-		return indexer.OpenServices(repoKeyAt)
+		ends = append(ends, &indexerStoreEnd{
+			statement: &protocol.IndexerSet{SidecarId: indexer.SidecarId.Bytes(), Scope: indexer.Scope, Retire: len(services) == 0},
+			services:  services,
+		})
 	}
-	return nil, nil
+	return ends, nil
 }
 
 // Designates an indexer (§7.9's IndexerSet; TEAM-M2-18; D-TEAM-27, D-TEAM-35) as the person confirmed it (origin,
@@ -829,9 +908,11 @@ func (self *Sidecar) indexerStandingServices(state *ConfigState, sidecarId Id, s
 // A store designation is Community's (owner decision 816) and an Owner's act: on Pro and Team, with the tier not known
 // yet, on an app's or a browser's role naming itself, and wherever CheckStoreDesignation refuses, nothing is signed
 // and the answer wraps ErrIndexerStoreRefused. A re-designation of the store indexer at network scope that drops
-// store keeps it. Where another device is the store indexer the act ends that one's store after naming the new one:
-// its designation goes on for its services, or is retired where it runs none. The store itself then moves by the new
-// one's own migration (storage_migrate_whole_across.go), its old holder serving until then.
+// store keeps it, and is refused while another store designation stands, which would then be the earlier one. Where
+// another device is the store indexer the act ends that one's store after naming the new one, and every other store
+// designation left standing before it, so none of them holds the store later: each goes on for its services, or is
+// retired where it runs none. The store itself then moves by the new one's own migration
+// (storage_migrate_whole_across.go), its old holder serving until then.
 func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *IndexerDesignation, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if designation == nil {
 		return errors.New("no designation")
@@ -849,8 +930,8 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		return ErrSidecarNoIdentity
 	}
 	statement := &protocol.IndexerSet{Scope: designation.Scope}
-	var left *protocol.IndexerSet
-	var leftServices []protocol.IndexerService
+	// the store designations this one ends, and whether they end before it lands
+	ends, endsFirst := []*indexerStoreEnd{}, false
 	switch {
 	case designation.Store:
 		if appHost && designation.EnclaveId == nil && (designation.SidecarId == (Id{}) || designation.SidecarId == identity.SidecarId) {
@@ -874,12 +955,12 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 				return indexerStoreRefused(indexerStoreRefusedServices)
 			}
 		}
-		if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId != subjectId {
-			if leftServices, err = self.indexerStandingServices(state, indexer.SidecarId, designation.Scope); err != nil {
-				return indexerStoreRefused(indexerStoreRefusedServices)
-			}
-			left = &protocol.IndexerSet{SidecarId: indexer.SidecarId.Bytes(), Scope: designation.Scope, Retire: len(leftServices) == 0}
+		if ends, err = self.indexerStoreEnds(state, subjectId); err != nil {
+			return indexerStoreRefused(indexerStoreRefusedServices)
 		}
+		// named once more, the holder's designation is the newest, and another that still stood would hold the store
+		indexer, stands := state.StoreIndexer()
+		endsFirst = stands && indexer.SidecarId == subjectId
 	case len(services) == 0:
 		return errors.New("a designation names at least one service")
 	case designation.EnclaveId != nil:
@@ -896,12 +977,17 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		// the store indexer's re-designation keeps store: dropping it is a migration's act (storage-moves)
 		if state, err := self.verifiedConfigState(); err == nil && designation.Scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
 			if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId == subjectId {
+				if 0 < len(state.otherStoreDesignations(subjectId)) {
+					// signed again, this one is the newest and the store the other's, a suspended or parked device's once that
+					// ends, which is no word of the person's here
+					return indexerStoreRefused(indexerStoreRefusedSeveral)
+				}
 				statement.Store = true
 			}
 		}
 	}
 	var repoKey *EvsRepoKey
-	if 0 < len(services)+len(leftServices) {
+	if 0 < len(services) || slices.ContainsFunc(ends, func(end *indexerStoreEnd) bool { return 0 < len(end.services) }) {
 		configKey := designation.ConfigKey
 		if configKey == nil {
 			if keys := self.configKeys(); keys != nil {
@@ -933,11 +1019,13 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 	if err != nil {
 		return err
 	}
-	if err := act.AddSealed(bridge.SignedType_SIGNED_INDEXER_SET, statement, seal(services)); err != nil {
-		return err
+	named := &indexerStoreEnd{statement: statement, services: services}
+	statements, namedIndex := append([]*indexerStoreEnd{named}, ends...), 0
+	if endsFirst {
+		statements, namedIndex = append(ends, named), len(ends)
 	}
-	if left != nil {
-		if err := act.AddSealed(bridge.SignedType_SIGNED_INDEXER_SET, left, seal(leftServices)); err != nil {
+	for _, each := range statements {
+		if err := act.AddSealed(bridge.SignedType_SIGNED_INDEXER_SET, each.statement, seal(each.services)); err != nil {
 			return err
 		}
 	}
@@ -947,7 +1035,7 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 	}
 	if designation.signs != nil {
 		signed := &protocol.IndexerSet{}
-		if err := proto.Unmarshal(act.statements[0].body, signed); err != nil {
+		if err := proto.Unmarshal(act.statements[namedIndex].body, signed); err != nil {
 			return err
 		}
 		if err := designation.signs(signed.GetHeader().GetNonce()); err != nil {

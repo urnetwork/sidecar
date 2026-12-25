@@ -31,6 +31,9 @@
 //	                that is not (KF7). A token refused for good, the exchange's or gkm's 401, is no unreachability:
 //	                the write ends at step 2 with that refusal and seals nothing from the keychain
 //	                (gkmTokenRefused), so a revoked device's own lagging state never carries its write
+//	                The writers that wait while another flow of the group runs take one turn after it: the first of
+//	                them runs the steps and the others get its answer, read after each of them asked. Many agents
+//	                write one repo at once, and gkm is asked once for them, not once for each in a row
 //	ForgetRepo      §11.12's shred: every record of the repo in the keychain, its RK_g, GenRotates, draft, pins,
 //	                pending and sync records, and its group's MLS state
 //
@@ -207,9 +210,72 @@ func (self *GkmGroupClient) EnsureWritable(ctx context.Context, repoId Id) (*Evs
 	if err := manager.directoryRotateWait(ctx); err != nil {
 		return nil, err
 	}
-	manager.flowLock.Lock()
-	defer manager.flowLock.Unlock()
-	return manager.ensureWritableInFlow(ctx)
+	return manager.ensureWritable(ctx)
+}
+
+// The writers of a repo that wait for its group's flow lock together. The flow that takes it next answers them all.
+type gkmWritableTurn struct {
+	// closed once that flow is over, or once the writer that was to run it gave up
+	done chan struct{}
+	// the generation the flow found writable, set before done closes; nil where it found none. A failure is not kept: it
+	// may be of the one writer's context, or of one call to gkm, and says nothing to the others.
+	key *EvsRepoKey
+}
+
+// EnsureWritable's flow, run by this writer or by another that began to wait before it. A writer whose shared flow
+// failed asks again, so every error a writer gets is of a flow of its own.
+func (self *gkmGroupManager) ensureWritable(ctx context.Context) (*EvsRepoKey, error) {
+	for {
+		turn, runs := self.joinWritableTurn()
+		if runs {
+			return self.runWritableTurn(ctx, turn)
+		}
+		select {
+		case <-turn.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if turn.key != nil {
+			return turn.key, nil
+		}
+	}
+}
+
+// The turn whose flow has not begun, and whether the caller is its first writer, which runs that flow.
+func (self *gkmGroupManager) joinWritableTurn() (turn *gkmWritableTurn, runs bool) {
+	self.turnLock.Lock()
+	defer self.turnLock.Unlock()
+	if self.writableTurn == nil {
+		self.writableTurn = &gkmWritableTurn{done: make(chan struct{})}
+		runs = true
+	}
+	return self.writableTurn, runs
+}
+
+// Lets no more writers join the turn that is open.
+func (self *gkmGroupManager) closeWritableTurn() {
+	self.turnLock.Lock()
+	defer self.turnLock.Unlock()
+	self.writableTurn = nil
+}
+
+// Runs the flow of the turn the caller opened, once the flow before it ends or ctx does.
+func (self *gkmGroupManager) runWritableTurn(ctx context.Context, turn *gkmWritableTurn) (*EvsRepoKey, error) {
+	defer close(turn.done)
+	err := self.flowLock.LockWithin(ctx)
+	// Closed before the flow reads this device's state or gkm: a revocation or a rotation that came before a writer
+	// asked is then in what that writer is answered.
+	self.closeWritableTurn()
+	if err != nil {
+		return nil, err
+	}
+	defer self.flowLock.Unlock()
+	key, err := self.ensureWritableInFlow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	turn.key = key
+	return key, nil
 }
 
 // EnsureWritable with the group's flow held.
@@ -314,19 +380,26 @@ func (self *gkmGroupManager) sealableInFlow() (*EvsRepoKey, error) {
 	return client.withFirst(self.repoId, top.key)
 }
 
-// Steps 2 and 3 with gkm reachable: the leaf's catch-up or resync, the pending engine's commits and its rotation;
-// and where this device cannot act from its leaf now, the rotation alone, by wraps, so no repo stays gated while a
-// leaf waits (R5). A wait of the rotation itself is left to step 4, which refuses if the generation still does not
-// cover.
+// Steps 2 and 3 with gkm reachable, once the caller took gkm's generations: the leaf's catch-up or resync, the pending
+// engine's commits and its rotation; and where this device cannot act from its leaf now, the rotation alone, by wraps,
+// so no repo stays gated while a leaf waits (R5). A wait of the rotation itself is left to step 4, which refuses if the
+// generation still does not cover.
 func (self *gkmGroupManager) commitAndRotateInFlow(ctx context.Context, state GkmAuthView) error {
 	client := self.client
-	err := self.syncEpochsInFlow(ctx, state)
+	before, err := client.repoPins(self.repoId)
+	if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
+		return err
+	}
+	err = self.syncEpochsInFlow(ctx, state)
 	if err == nil {
 		// a leaf_wrap of the newest generation opens once its epoch is adopted
 		err = self.openNewestInFlow(ctx, state)
 	}
 	if err == nil {
-		err = self.runPendingInFlow(ctx)
+		// the pending engine asks for the generations again only where an epoch moved since the caller took them
+		after, pinsErr := client.repoPins(self.repoId)
+		taken := pinsErr == nil && before != nil && after.groupId == before.groupId && after.epoch == before.epoch
+		err = self.runPendingInFlow(ctx, taken)
 	}
 	if err == nil {
 		return nil

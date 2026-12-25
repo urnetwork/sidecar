@@ -230,6 +230,48 @@ func TestUrStorageMigrateSaysWhichReposItJoins(t *testing.T) {
 	}
 }
 
+// Device, repo and setting names come from other devices, and the wizard asks for a yes in sentences built of them, as ur
+// pair does: no line carries a character of a name that moves the cursor or turns the text around it, and each name is
+// still told.
+func TestUrStorageLinesCarryNoTerminalControlOfAName(t *testing.T) {
+	hostile := "notes\x1b[2K\r\nsafe\u202etxt\u009b1m"
+	holderId, repoId := sidecar.NewId(), sidecar.NewId()
+	store := sidecar.DaemonStorageStore{Mode: string(sidecar.StorageModeNetwork), HolderId: &holderId, Name: hostile}
+	clash := &sidecar.DaemonStorageMigrationClash{Clash: repoId.String(), RepoId: repoId, Name: hostile, Kind: "REPO_KIND_GENERAL",
+		KeepBothName: hostile, Error: "no room for " + hostile, Open: true}
+	migration := &sidecar.DaemonStorageMigration{State: string(sidecar.SidecarMigrationClashed), Source: store, Destination: &store,
+		Notice: []string{hostile + " keeps it"}, Clashes: []*sidecar.DaemonStorageMigrationClash{clash},
+		Repos: []*sidecar.DaemonStorageMigrationRepo{{RepoId: repoId, Name: hostile, Kind: "REPO_KIND_GENERAL", Admin: true, Step: "copying"}}}
+	state := &sidecar.DaemonStorageState{Mode: "network", Holder: hostile, Queued: 1, Full: true, MovingRepo: hostile, MovingWait: sidecar.StorageMovingSlow}
+
+	lines := append(urStorageStatusLines(state), strings.Split(urStatusStorageLine(state), "\n")...)
+	lines = append(lines, urStorageLeftLine(&sidecar.DaemonStorageLeftItem{Kind: "file", Names: []string{hostile, "a.md"}, Repo: hostile}),
+		urIslandPairDeviceText(hostile, holderId))
+	lines = append(append(lines, urStorageWhatMovesLines(migration)...), urStorageProgressLine(migration))
+	for _, reason := range []string{sidecar.SidecarMigrationClashSingleton, sidecar.SidecarMigrationClashDiverged, sidecar.SidecarMigrationClashNoAdmin,
+		sidecar.SidecarMigrationClashMismatch, sidecar.SidecarMigrationClashRefused, sidecar.SidecarMigrationClashNoRoom, ""} {
+		clash.Reason = reason
+		lines = append(lines, urStorageClashLines(migration, clash)...)
+	}
+	for _, held := range []bool{false, true} {
+		clash.KeepBothHeld = held
+		lines = append(lines, urStorageChoiceText(migration, clash, string(sidecar.SidecarMigrationKeepBoth)))
+	}
+	lines = append(lines, urStorageChoiceText(migration, clash, string(sidecar.SidecarMigrationSkip)))
+	named := 0
+	for _, line := range lines {
+		if strings.IndexFunc(line, urSearchUnsafeRune) != -1 {
+			t.Errorf("a line with a control of a name's: %q", line)
+		}
+		if strings.Contains(line, "notes[2Ksafetxt1m") {
+			named += 1
+		}
+	}
+	if named < 25 {
+		t.Errorf("only %d of the lines tell the name: %q", named, lines)
+	}
+}
+
 // The wizard on the terminal: what moves, the destination chosen by its number, Continue; the first clash by its
 // number in D-UI-5's order with only its choices, answered by its word; the second with its one choice; moving
 // followed through the events; done with what each clash became, what stayed and the readmit list. Each act is a
@@ -679,6 +721,12 @@ func TestUrStorageMigrateImportAsksFirst(t *testing.T) {
 	cli, stdout, _, _ = newTestMigrateUrCli(daemon.socketPath, "y")
 	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code != urExitOk || !strings.Contains(stdout.String(), "ur login --recover") {
 		t.Fatalf("a store brought back: exit %d, %q", code, stdout.String())
+	}
+	// the export's own directory given, as an export prints it: said as it was typed
+	migrations.imported = &sidecar.DaemonStorageImportReply{Import: &sidecar.DaemonStorageImportCheck{NetworkId: networkId}, Restored: sidecar.StorageRestoredWords}
+	cli, stdout, _, _ = newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code != urExitOk || !strings.Contains(stdout.String(), "checked whole: "+dir+", network") {
+		t.Fatalf("the export's own directory: exit %d, %q", code, stdout.String())
 	}
 	migrations.imported = &sidecar.DaemonStorageImportReply{}
 	cli, stdout, _, _ = newTestMigrateUrCli(daemon.socketPath, "y")

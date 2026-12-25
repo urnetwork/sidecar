@@ -211,20 +211,6 @@ func enclaveMemberHasOne(device *Sidecar) bool {
 	})
 }
 
-// The admission of sidecarId where it is an incarnation the member of identity's device manages: their own agents'
-// enclave's or the network's indexer's, revoked or not. Nil for any other sidecar.
-func enclaveManagedAdmission(state *ConfigState, identity *SidecarIdentity, sidecarId Id) *ConfigEnclaveAdmission {
-	if identity == nil || state == nil || state.NetworkId() != identity.NetworkId {
-		return nil
-	}
-	memberId, member := configRowMember(state.SidecarRow(identity.SidecarId))
-	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(sidecarId))
-	if !member || !ok || admission.Agents && admission.MemberId != memberId {
-		return nil
-	}
-	return admission
-}
-
 // The row of target's incarnation, whose admission must name target's enclave and be one this member manages.
 func (self *enclaveBrokerSource) targetRow(target EnclaveLifecycleTarget) (*ConfigState, *bridge.SidecarRow, *ConfigEnclaveAdmission, error) {
 	state, err := self.state()
@@ -698,7 +684,9 @@ func (self *enclaveBrokerSource) status(ctx context.Context, target EnclaveLifec
 		case protocol.EnclaveState_ENCLAVE_STATE_DELETED:
 			status.VmGone = true
 		case protocol.EnclaveState_ENCLAVE_STATE_RUNNING, protocol.EnclaveState_ENCLAVE_STATE_STOPPING,
-			protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED:
+			protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED,
+			protocol.EnclaveState_ENCLAVE_STATE_DELETING:
+			// one whose delete the seller has not confirmed is asked for again
 		default:
 			status.Starting = true
 		}

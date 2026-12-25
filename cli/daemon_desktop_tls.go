@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 )
 
@@ -85,7 +87,9 @@ func (self *urDesktopTls) run(ctx context.Context, log sidecar.Logger) {
 		served := make(chan struct{})
 		go func() {
 			defer close(served)
-			self.serve(serveCtx, follower, log)
+			self.throughPanics(serveCtx, log, "TLS is", func() {
+				self.serve(serveCtx, follower, log)
+			})
 		}()
 		select {
 		case <-replaced:
@@ -96,7 +100,35 @@ func (self *urDesktopTls) run(ctx context.Context, log sidecar.Logger) {
 	}
 }
 
-// Publishes and orders over follower until ctx ends, and takes down what it put up.
+// Runs serve until it returns, and again IdlePollInterval after each time it panicked, until ctx ends: it takes in what a
+// certificate authority and DNS answer, and the daemon serves more than TLS. A follower is replaced once in most daemons'
+// lives or never, so waiting for the next would leave this network's certificates to run out. what is what the log says is
+// not served meanwhile.
+func (self *urDesktopTls) throughPanics(ctx context.Context, log sidecar.Logger, what string, serve func()) {
+	settings := self.network.tlsSettings
+	if settings == nil {
+		settings = sidecar.DefaultTlsCustomSettings()
+	}
+	for ctx.Err() == nil {
+		panicked := false
+		connect.HandleError(serve, func(err error) {
+			panicked = true
+			if ctx.Err() == nil {
+				log.Warningf("[ur]%s not served for %s, then ur tries again: %v", what, settings.IdlePollInterval, err)
+			}
+		})
+		if !panicked {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(settings.IdlePollInterval):
+		}
+	}
+}
+
+// Publishes and orders over follower until ctx ends, and takes down what it put up. A panic over a customer's domain
+// leaves what is published standing.
 func (self *urDesktopTls) serve(ctx context.Context, follower *sidecar.SidecarConfigFollower, log sidecar.Logger) {
 	if _, err := follower.WaitStanding(ctx); err != nil {
 		return
@@ -127,7 +159,9 @@ func (self *urDesktopTls) serve(ctx context.Context, follower *sidecar.SidecarCo
 	for ctx.Err() == nil {
 		host, err := newUrTlsCustomHost(ctx, self.running, settings)
 		if err == nil {
-			host.orderer.Run(ctx, nil)
+			self.throughPanics(ctx, log, "custom domains are", func() {
+				host.orderer.Run(ctx, nil)
+			})
 			return
 		}
 		// DNS and the secret repo may become available after publication starts.

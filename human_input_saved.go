@@ -177,9 +177,24 @@ func humanSecretNamed(entries []*humanSecretEntry, name string) (entry *humanSec
 }
 
 // Every saved value of member. An incomplete scan cannot establish that a
-// name is unique, so it is refused. A repo that can hold none yet, or no
-// longer, is passed over: another device may be making any secret repo.
+// name is unique, so it is refused. A repo that another of the member's
+// devices is still making is read again for a time first (listSettledRepos):
+// a refusal drops all that the person typed for the call.
 func (self *humanSecretStore) entries(ctx context.Context, member Id) ([]*humanSecretEntry, error) {
+	store := self.store
+	found, err := listSettledRepos(ctx, store.clock, store.settings.ListRepoWait, store.settings.ListRepoWaitCount, func() ([]*humanSecretEntry, error) {
+		return self.entriesNow(ctx, member)
+	})
+	if err != nil {
+		return nil, errHumanInputUnread
+	}
+	return found, nil
+}
+
+// One reading of entries'. A repo that can hold no value yet, or no longer,
+// is passed over: another device may be making any secret repo. An unread
+// one answers its own error, which says whether it is still settling.
+func (self *humanSecretStore) entriesNow(ctx context.Context, member Id) ([]*humanSecretEntry, error) {
 	store := self.store
 	ids, err := store.repos.secretRepos(member)
 	if err != nil || len(ids) > store.settings.Seal.RepoScanMaxCount {
@@ -195,7 +210,7 @@ func (self *humanSecretStore) entries(ctx context.Context, member Id) ([]*humanS
 			continue
 		}
 		if err != nil {
-			return nil, ErrHumanInputUnavailable
+			return nil, err
 		}
 		if file == nil {
 			continue
@@ -235,14 +250,18 @@ func (self *humanSecretStore) write(ctx context.Context, entry *humanSecretEntry
 // save may leave a protective redaction but never an unmasked saved value.
 func (self *humanSecretStore) Save(ctx context.Context, destination HumanDestination, field HumanInputField, value []byte) error {
 	store := self.store
-	store.saveLock.Lock()
-	defer store.saveLock.Unlock()
 	_, member, err := store.member(true)
 	info := HumanSecret{Name: field.Label, Kind: field.Kind, Destination: destination, SavedAtMs: store.clock.Now().UnixMilli()}
-	if err != nil || !store.repos.versionlessAdmitted() || field.Saved || !info.valid() ||
+	if err != nil || field.Saved || !info.valid() ||
 		len(value) == 0 || len(value) > store.settings.Seal.ValueMaxByteCount || !utf8.Valid(value) {
 		return ErrHumanInputUnavailable
 	}
+	// an answer still on its way is waited for: a refusal here drops all that the person typed for the call
+	if store.awaitKept(ctx) != nil {
+		return ErrHumanInputUnavailable
+	}
+	store.saveLock.Lock()
+	defer store.saveLock.Unlock()
 	entries, err := self.entries(ctx, member)
 	if err != nil {
 		return ErrHumanInputUnavailable
@@ -271,18 +290,22 @@ func (self *humanSecretStore) Save(ctx context.Context, destination HumanDestina
 
 // See HumanInputBinding. Reads the public metadata alone, and moves no
 // value and no last use. Unavailable for a name this member has not saved,
-// and ErrHumanInputSavedTwice for one that two of their devices saved.
+// errHumanInputUnread where the saved values do not read, and
+// ErrHumanInputSavedTwice for a name that two of their devices saved.
 func (self *humanSecretStore) Binding(ctx context.Context, name string) (*HumanSecret, error) {
 	_, member, err := self.store.member(true)
 	if err != nil {
 		return nil, ErrHumanInputUnavailable
 	}
 	entries, err := self.entries(ctx, member)
+	if err != nil {
+		return nil, err
+	}
 	entry, count := humanSecretNamed(entries, name)
 	if 1 < count {
 		return nil, ErrHumanInputSavedTwice
 	}
-	if err != nil || entry == nil {
+	if entry == nil {
 		return nil, ErrHumanInputUnavailable
 	}
 	info := entry.record.Info
@@ -295,7 +318,8 @@ func (self *humanSecretStore) Binding(ctx context.Context, name string) (*HumanS
 func (self *humanSecretStore) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, error) {
 	store := self.store
 	_, member, err := store.member(true)
-	if err != nil || !store.repos.versionlessAdmitted() {
+	// its last use is written back versionless, and an answer still on its way is waited for, as in Save
+	if err != nil || store.awaitKept(ctx) != nil {
 		return nil, ErrHumanInputUnavailable
 	}
 	entries, err := self.entries(ctx, member)
@@ -326,7 +350,7 @@ func (self *humanSecretStore) listSaved(ctx context.Context) ([]HumanSecret, err
 	}
 	entries, err := self.entries(ctx, member)
 	if err != nil {
-		return nil, err
+		return nil, ErrHumanInputUnavailable
 	}
 	result := []HumanSecret{}
 	for _, entry := range entries {

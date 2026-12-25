@@ -139,12 +139,25 @@ type EvsGitRunArgs struct {
 	// Bounds what the command goes without writing to its error output instead of the whole of it, for one told to show its
 	// progress whose work has no size of ours; 0 bounds the whole by GitCommandTimeout.
 	SilentTimeout time.Duration
+	// What git says of a failure that it exits 0 with, or that crashes it, each in its words under LC_ALL=C: a command that
+	// says one refused, however it ends of itself.
+	FailsOn []string
+}
+
+// git's words for a full disk under LC_ALL=C, a quota's among them, which macOS spells its own way.
+var evsGitDiskFullWords = []string{"No space left on device", "Disk quota exceeded", "Disc quota exceeded"}
+
+// git's words for memory, a process or an open file that the system would not give it just then.
+var evsGitStarvedWords = []string{
+	"Out of memory", "out of memory", "Cannot allocate memory", "Too many open files", "Resource temporarily unavailable",
 }
 
 // The time bound of one git command and its error output, whose every write is a sign that the command moves.
 type evsGitBound struct {
 	clock     Clock
 	byteCount int
+	// what to listen for in the whole error output, of which only the end is kept
+	words []string
 	// the command's whole time, or with moves the longest it may write nothing
 	timeout time.Duration
 	moves   bool
@@ -155,18 +168,29 @@ type evsGitBound struct {
 	stateLock sync.Mutex
 	movedAt   time.Time
 	output    []byte
+	heard     map[string]bool
 	stop      func() bool
 	ended     bool
 	// the bound ended the command
 	passed bool
 }
 
-// Keeps the end of the error output and notes that the command moved.
+// Keeps the end of the error output, notes the words it says and that the command moved.
 func (self *evsGitBound) Write(data []byte) (int, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.movedAt = self.clock.Now()
+	before := len(self.output)
 	self.output = append(self.output, data...)
+	for _, words := range self.words {
+		// a write may end within them
+		if bytes.Contains(self.output[max(0, before-len(words)+1):], []byte(words)) {
+			if self.heard == nil {
+				self.heard = map[string]bool{}
+			}
+			self.heard[words] = true
+		}
+	}
 	if over := len(self.output) - self.byteCount; 0 < over {
 		self.output = append(self.output[:0], self.output[over:]...)
 	}
@@ -223,9 +247,19 @@ func (self *evsGitBound) close() (bool, []byte) {
 	return self.passed, self.output
 }
 
+// Whether the error output said one of words, each of which it was to listen for.
+func (self *evsGitBound) said(words []string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(words, func(each string) bool { return self.heard[each] })
+}
+
 // The time bound of one command that starts now.
 func (self *EvsGitRunner) bound(args *EvsGitRunArgs, cancel context.CancelFunc) *evsGitBound {
-	bound := &evsGitBound{clock: self.clock, byteCount: self.settings.GitErrorByteCount, timeout: self.settings.GitCommandTimeout, cancel: cancel, movedAt: self.clock.Now()}
+	bound := &evsGitBound{
+		clock: self.clock, byteCount: self.settings.GitErrorByteCount, words: slices.Concat(evsGitDiskFullWords, evsGitStarvedWords, args.FailsOn),
+		timeout: self.settings.GitCommandTimeout, cancel: cancel, movedAt: self.clock.Now(),
+	}
 	if 0 < args.SilentTimeout {
 		bound.timeout, bound.moves, bound.endsAt = args.SilentTimeout, true, bound.movedAt.Add(self.settings.GitMovingMaxTimeout)
 	}
@@ -254,8 +288,9 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 	command.Stderr = bound
 	bound.after(bound.timeout)
 	err := command.Run()
-	passed, stderr := bound.close()
-	if err != nil {
+	passed, _ := bound.close()
+	failed := bound.said(args.FailsOn)
+	if err != nil || failed {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -265,22 +300,26 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 		if errors.As(err, &exitError) && runCtx.Err() == nil {
 			exitCode = exitError.ExitCode()
 		}
-		// git's words for it under LC_ALL=C, a quota's among them, which macOS spells its own way
-		diskFull := slices.ContainsFunc([]string{"No space left on device", "Disk quota exceeded", "Disc quota exceeded"}, func(words string) bool {
-			return bytes.Contains(stderr, []byte(words))
-		})
-		return nil, &EvsGitExitError{Command: firstWordOf(args.Args), Code: exitCode, DiskFull: diskFull, TimedOut: passed}
+		if failed && exitCode < 0 && runCtx.Err() == nil {
+			exitCode = 1
+		}
+		return nil, &EvsGitExitError{
+			Command: firstWordOf(args.Args), Code: exitCode, DiskFull: bound.said(evsGitDiskFullWords), Starved: bound.said(evsGitStarvedWords), TimedOut: passed,
+		}
 	}
 	return stdout.Bytes(), nil
 }
 
-// A git command that exited other than 0: its subcommand and exit code, never git's own text, which may name paths.
+// A git command that failed: its subcommand and exit code, never git's own text, which may name paths.
 type EvsGitExitError struct {
 	Command string
-	// -1 for a command that did not start, or that its time bound or a signal ended.
+	// -1 for a command that did not start, or that its time bound or a signal ended; 1 for one that said what it fails on
+	// (EvsGitRunArgs.FailsOn) and chose no code for it.
 	Code int
 	// Git said that this device's disk has no room.
 	DiskFull bool
+	// Git said that the system gave it no memory, process or open file.
+	Starved bool
 	// Its time bound ended it.
 	TimedOut bool
 }
@@ -313,10 +352,11 @@ func EvsGitExitCode(err error) (int, bool) {
 }
 
 // Whether git itself refused, which it does again for the same input: an exit it chose for another reason than a full
-// disk. A command that did not start, or that its time bound or the system ended, says nothing of its input.
+// disk or what the system would not give it just then. A command that did not start, or that its time bound or the system
+// ended, says nothing of its input.
 func evsGitRefused(err error) bool {
-	code, ok := EvsGitExitCode(err)
-	return ok && 0 < code && !storeDiskFull(err)
+	var exitError *EvsGitExitError
+	return errors.As(err, &exitError) && 0 < exitError.Code && !exitError.Starved && !storeDiskFull(err)
 }
 
 // The absolute path of the git it runs.
@@ -381,6 +421,18 @@ func (self *EvsGitRunner) StartWith(ctx context.Context, dir string, env []strin
 		return nil, fmt.Errorf("%w: %s did not start", ErrEvsGitFailed, firstWordOf(args))
 	}
 	return &EvsGitProcess{command: command, cancel: cancel, Stdin: stdin, Stdout: stdout}, nil
+}
+
+// Waits for the end of a process whose output was read to its end, nil where git ended well: the output of one that gave up
+// or was killed ends as any other does. Close may still follow.
+func (self *EvsGitProcess) Ended() error {
+	self.Stdin.Close()
+	err := self.command.Wait()
+	self.cancel()
+	if err != nil {
+		return fmt.Errorf("%w: a listing cut short", ErrEvsGitFailed)
+	}
+	return nil
 }
 
 // Ends it: its input closed and the process stopped, so a reader that left output unread never blocks it, then

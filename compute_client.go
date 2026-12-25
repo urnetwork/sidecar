@@ -944,7 +944,8 @@ var computeBudgetPeriods = map[string]uint32{
 type ComputeBudgetRaiseArgs struct {
 	// The agent whose budget passes; nil where GrantId names a gateway grant's instead.
 	AgentId *Id `json:"agent_id,omitempty"`
-	// A gateway grant the raise passes (§8.6), sealed in the action's detail.
+	// A gateway grant the raise passes (§8.6), sealed in the action's detail. The action names the grant's agent beside
+	// it, whose budgets the broker lifts, so one approval raises both (QD-1436).
 	GrantId *Id `json:"grant_id,omitempty"`
 	// day, month or run.
 	Period string `json:"period"`
@@ -961,12 +962,19 @@ type ComputeBudgetRaiseArgs struct {
 	ApprovalId *Id `json:"approval_id,omitempty"`
 }
 
+// Names the agent a standing gateway grant's calls are charged to. A Sidecar that serves a gateway is one.
+type computeGrantAgents interface {
+	gatewayGrantAgentId(grantId Id) (Id, error)
+}
+
 // What a filed raise came to: done once the approved raise reached the broker, or pending on the approval a person
 // decides.
 type ComputeBudgetRaiseResult struct {
 	// done or approval_pending.
 	Outcome    string `json:"outcome"`
 	ApprovalId *Id    `json:"approval_id,omitempty"`
+	// done's: the approval the broker took the raise by, nil where its answer names none
+	spentApprovalId *Id
 }
 
 // A filed raise's outcomes.
@@ -1040,6 +1048,7 @@ func (self *ComputeClient) authorizeBudgetRaise(ctx context.Context, args *Compu
 	if err != nil {
 		return nil, err
 	}
+	result := &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}
 	// the gate's nil says the approval was spent; what the raise came to is its outcome
 	if outcome := action.Outcome; outcome != nil {
 		now := self.clock.Now()
@@ -1052,8 +1061,13 @@ func (self *ComputeClient) authorizeBudgetRaise(ctx context.Context, args *Compu
 			// the broker had taken it, and its answer came after the day or month it raised
 			return nil, fmt.Errorf("%w: the %s it raised has ended; ask again to raise this one", ErrComputeBudgetRaiseNotDone, args.Period)
 		}
+		if answer, err := ParseComputeBudgetRaiseReference(outcome.EffectRef); err == nil {
+			if approvalId, err := IdFromBytes(answer.GetApprovalId()); err == nil {
+				result.spentApprovalId = &approvalId
+			}
+		}
 	}
-	return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}, nil
+	return result, nil
 }
 
 // Kind 21's action for args, built and sealed as RaiseBudget files it, and its effect, which a caller hands its own
@@ -1090,6 +1104,13 @@ func (self *ComputeClient) BudgetRaiseAction(ctx context.Context, args *ComputeB
 		budget.AgentId = args.AgentId.Bytes()
 	} else {
 		detail.GrantId = args.GrantId.Bytes()
+		if grants, ok := self.host.(computeGrantAgents); ok {
+			agentId, err := grants.gatewayGrantAgentId(*args.GrantId)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%w: %w", ErrComputeBudgetRaiseInvalid, err)
+			}
+			budget.AgentId = agentId.Bytes()
+		}
 	}
 	clear := &protocol.CanonicalAction{
 		Kind:    uint32(SidecarActionComputeBudgetRaise),
@@ -1319,7 +1340,7 @@ func (self *computeHintComponent) Attach(env *SidecarEnv) error {
 	if env.Subprotocol == nil {
 		return nil
 	}
-	remove, err := env.Subprotocol.Subscribe(PushTopicCompute, func(notice PushNotice) {
+	remove, err := env.Subprotocol.subscribeCaughtUp(PushTopicCompute, func(notice PushNotice) {
 		self.client.Refresh()
 	})
 	if err != nil {

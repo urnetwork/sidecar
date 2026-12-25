@@ -35,6 +35,7 @@ type mailSessionUnknownTestStore struct {
 	syncs     int
 }
 
+// Counts the sync.
 func (self *mailSessionUnknownTestStore) Refresh(ctx context.Context) error {
 	func() {
 		self.stateLock.Lock()
@@ -44,12 +45,14 @@ func (self *mailSessionUnknownTestStore) Refresh(ctx context.Context) error {
 	return self.mailConfigStore.Refresh(ctx)
 }
 
+// The syncs so far.
 func (self *mailSessionUnknownTestStore) syncCount() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.syncs
 }
 
+// That server, the phone's settings and a status that reads.
 func newMailSessionUnknownTestWorld(t *testing.T) *mailSessionUnknownTestWorld {
 	t.Helper()
 	repo, authority := newMailConfigTestWorld(t)
@@ -81,12 +84,14 @@ func newMailSessionUnknownTestWorld(t *testing.T) *mailSessionUnknownTestWorld {
 	return world
 }
 
+// Has the status answer the verified domains, or fail.
 func (self *mailSessionUnknownTestWorld) setStatus(statusErr error, verified ...string) {
 	self.unknownLock.Lock()
 	defer self.unknownLock.Unlock()
 	self.statusErr, self.verified = statusErr, verified
 }
 
+// How often the status was read.
 func (self *mailSessionUnknownTestWorld) statusReadCount() int {
 	self.unknownLock.Lock()
 	defer self.unknownLock.Unlock()
@@ -126,6 +131,7 @@ func (self *mailSessionUnknownTestWorld) requireHeld(armed int, codes chan int) 
 	}
 }
 
+// Requires the next answer to be code want.
 func (self *mailSessionUnknownTestWorld) requireCode(codes chan int, want int) {
 	self.t.Helper()
 	select {

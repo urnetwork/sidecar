@@ -60,7 +60,10 @@ type MailSettings struct {
 	ReadMaxByteCount int
 	// The header fields Read returns of a message, the most of each field's bytes, and the most fields.
 	ReadHeaderValueMaxByteCount int
-	ReadHeaderMaxCount          int
+	// The names SaveAttachment tries in a folder that holds the attachment's own, "report (2).pdf" after "report.pdf",
+	// before it refuses.
+	AttachmentNameTryMaxCount int
+	ReadHeaderMaxCount        int
 	// The most entries a list for one address reads through to fill a page (ur://mail/{alias}), so a mailbox of
 	// other mail costs a bounded read.
 	AddressScanMaxCount int
@@ -124,6 +127,7 @@ func DefaultMailSettings() *MailSettings {
 		Profile:                     MailHostProfileDaemon,
 		ReadMaxByteCount:            int(ingest.DepositMaxByteCount),
 		ReadHeaderValueMaxByteCount: 4 * 1024,
+		AttachmentNameTryMaxCount:   1000,
 		ReadHeaderMaxCount:          32,
 		AddressScanMaxCount:         4096,
 		ApprovalPendingMaxCount:     8,
@@ -152,7 +156,7 @@ func (self *MailSettings) valid() bool {
 		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Vault.blockSettings().valid() && self.Codes.valid() && self.Burner.valid() &&
 		(self.Inbox == nil || self.Inbox.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
 		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
-		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
+		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount && 0 < self.AttachmentNameTryMaxCount &&
 		0 < self.ApprovalPendingMaxCount && 0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
 		0 < self.IndexerKeyTimeout
 }
@@ -268,6 +272,18 @@ type MailForwardSettings struct {
 	// How many wrong codes a pending address takes before its code is spent and another must be sent: 5, so a guesser
 	// reaches at most 5 of the 10^6 codes a code sent.
 	CodeAttemptMaxCount int
+	// How long after a forward or a relay that could not be decided it is tried again (mail_forward_due.go): 1 minute, a
+	// failed read's usual end, doubling up to DueRetryMaxInterval.
+	DueRetryInterval time.Duration
+	// The longest wait between two tries: 4 h, as §14.4's sending waits.
+	DueRetryMaxInterval time.Duration
+	// How long a message stays due: §14.4's 5 days, past which its forward would be news to nobody.
+	DueLifetime time.Duration
+	// How long a message due that the mailbox does not hold stays so: 1 h, longer than a push takes. Its deposit stands
+	// if the push never committed, and is noted again with it.
+	DueAbsentTimeout time.Duration
+	// The most failed tries of one component pass: 16, so an outage that fails them all costs a pass 16 reads.
+	DueFailureMaxCount int
 }
 
 // The one default.
@@ -276,12 +292,19 @@ func DefaultMailForwardSettings() *MailForwardSettings {
 		CodeDigitCount:      6,
 		CodeLifetime:        time.Hour,
 		CodeAttemptMaxCount: 5,
+		DueRetryInterval:    time.Minute,
+		DueRetryMaxInterval: 4 * time.Hour,
+		DueLifetime:         5 * 24 * time.Hour,
+		DueAbsentTimeout:    time.Hour,
+		DueFailureMaxCount:  16,
 	}
 }
 
-// Whether every value is in range: a code of 4 to 9 digits, which a uint32 holds.
+// Whether every value is in range: a code of 4 to 9 digits, which a uint32 holds, and a retry within its bounds.
 func (self *MailForwardSettings) valid() bool {
-	return self != nil && 4 <= self.CodeDigitCount && self.CodeDigitCount <= 9 && 0 < self.CodeLifetime && 0 < self.CodeAttemptMaxCount
+	return self != nil && 4 <= self.CodeDigitCount && self.CodeDigitCount <= 9 && 0 < self.CodeLifetime && 0 < self.CodeAttemptMaxCount &&
+		0 < self.DueRetryInterval && self.DueRetryInterval <= self.DueRetryMaxInterval && self.DueRetryMaxInterval < self.DueLifetime &&
+		0 < self.DueAbsentTimeout && 0 < self.DueFailureMaxCount
 }
 
 // The receiver's wakes for the closed apps of the devices paired with it (mail_remote_wake.go; QD-1684). Every value

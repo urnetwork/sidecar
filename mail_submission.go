@@ -25,7 +25,10 @@
 //	          that waits on a person's approval answers 451 4.7.1 naming the approval, nothing kept, deposited or
 //	          queued, so the client sends the same bytes again after `ur approve <id>` and the gate finds its decision;
 //	          the gate's refusal 554 5.7.1; a From this device may not send as 553 5.7.1; a deposit or queue that did
-//	          not commit 451 4.3.0, so the client retries and the repos that took it may get it twice, as §22.7 allows
+//	          not commit, or a send that failed with no refusal, 451 4.3.0, so the client retries and the repos that
+//	          took it may get it twice, as §22.7 allows. An approval is spent once, so the bytes of an approved message
+//	          that went to some recipients alone are answered 554 5.7.1 when they come again, never 250; one that went
+//	          to nobody, nothing tried, waits on a new approval
 //	same uid  a process of the daemon's own OS user may submit as ur does (owner decision 47), and the gate still holds
 //	          what is outward: the credential grants only what the daemon grants its OS user
 //	bounds    at most ConnectionMaxCount sessions at once, a further one answered 421 and closed; each command line

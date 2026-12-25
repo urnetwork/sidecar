@@ -22,6 +22,7 @@ func TestOauthSettingsDefaults(t *testing.T) {
 		{name: "an ID token's iat", got: settings.IdTokenIssuedSkew, want: 10 * time.Minute},
 		{name: "a refresh before expiry", got: settings.RefreshBeforeExpiry, want: 2 * time.Minute},
 		{name: "a strict attempt's wait", got: settings.StrictAttemptWait, want: 30 * time.Second},
+		{name: "a strict token's presentation", got: settings.StrictPresentTimeout, want: 2 * time.Minute},
 		{name: "a rotating token's write-back", got: settings.RotatingWriteBackAge, want: 7 * 24 * time.Hour},
 		{name: "a call", got: settings.CallTimeout, want: 20 * time.Second},
 		{name: "a request to a git host", got: settings.GitTimeout, want: 5 * time.Minute},
@@ -33,6 +34,8 @@ func TestOauthSettingsDefaults(t *testing.T) {
 		{name: "a connection standing at a revocation", got: settings.ReplaceClockMargin, want: 24 * time.Hour},
 		{name: "an offer to replace kept", got: settings.ReplaceOfferKeepTimeout, want: 90 * 24 * time.Hour},
 		{name: "an exit's answer", got: settings.Egress.ExitAnswerTimeout, want: 20 * time.Second},
+		{name: "a silent exit's next call", got: settings.Egress.ExitAnswerAgainTimeout, want: 10 * time.Second},
+		{name: "a silent lookup asked again", got: settings.Egress.ExitAskAgainInterval, want: time.Second},
 		{name: "the changes counted", got: settings.Egress.ExitChangeWindow, want: 30 * 24 * time.Hour},
 		{name: "a private name's key read at save", got: settings.Egress.PrivateKeyPinTimeout, want: 20 * time.Second},
 	}

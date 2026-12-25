@@ -187,6 +187,50 @@ func (self *Sidecar) directStopped(provider string) bool {
 	return err == nil && acl != nil && slices.Contains(acl.Rows().GetComputeRows().GetDirectStopped(), provider)
 }
 
+// Whether the network's settings stop the provider's direct calls: the policy this device stands on, or the newest
+// config head, which holds a stop whose base never landed and puts it in force with whichever base comes next. An error
+// where the policy holds none and this device can't read the head.
+func (self *Sidecar) directStopSaved(ctx context.Context, provider string) (bool, error) {
+	if self.directStopped(provider) {
+		return true, nil
+	}
+	_, _, tip, err := self.aclSaveContext(ctx, true)
+	if err != nil {
+		return false, err
+	}
+	source, err := tip.Head.ReadFile(ConfigHeadPolicyPath)
+	if err == nil && source == nil {
+		source, err = tip.Head.ReadFile(ConfigHeadComputePath)
+	}
+	if err != nil || source == nil {
+		return false, err
+	}
+	policy, err := ParseAclPolicy(source)
+	if err != nil {
+		return false, err
+	}
+	return policy.Compute != nil && slices.Contains(policy.Compute.DirectStopped, provider), nil
+}
+
+// Takes a stop the broker has no answer of back out of the network's settings, for a person who keeps the provider: out
+// of the policy in force, or out of the head alone where its base never landed. Done once neither holds it, though the
+// base of this edit is still to land. A device that can't read the head goes by the policy it stands on.
+func (self *Sidecar) liftDirectStop(ctx context.Context, decision ComputeProviderDecision) error {
+	stopped, err := self.directStopSaved(ctx, decision.Provider)
+	if err != nil {
+		self.log.Warningf("[compute]whether the newest settings stop %s is not known: %s", decision.Provider, err)
+	}
+	if !stopped {
+		return nil
+	}
+	if err := self.setDirectStopped(ctx, decision); err != nil {
+		if stopped, readErr := self.directStopSaved(ctx, decision.Provider); readErr != nil || stopped {
+			return err
+		}
+	}
+	return nil
+}
+
 // The signed edit can only change one provider on the direct path. Compare
 // the compiled rows after removing just that field to protect all other rules.
 func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProviderDecision) error {
@@ -212,33 +256,7 @@ func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProvi
 		return err
 	}
 	actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}
-	return self.finishDirectStopped(ctx, writer, actor.setDirectStopped(ctx, decision.Provider, stopped))
-}
-
-// Publishes the base the API refused for now, one a minute being a network's allowance (§7.9). The config head holds
-// the person's change by then, and a stop is confirmed only against settings whose base has landed, so on a phone
-// that is a person's one device no second try could finish it. A refusal of any other request, or a wait longer than
-// one publish may take, is the answer.
-func (self *Sidecar) finishDirectStopped(ctx context.Context, writer *ConfigWriter, err error) error {
-	for {
-		var limited *SidecarApiError
-		if !errors.As(err, &limited) || limited.Route != sidecarApiConfigBaseRoute || limited.Status != http.StatusTooManyRequests {
-			return err
-		}
-		wait := time.Duration(limited.RetryAfterMs) * time.Millisecond
-		if wait <= 0 || writer.settings.PublishTimeout < wait {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-self.clock.After(wait):
-		}
-		if _, err = writer.PublishBase(ctx, false); errors.Is(err, ErrConfigWriterNothing) {
-			// another device's base names the head already
-			return nil
-		}
-	}
+	return self.finishPolicySave(ctx, writer, actor.setDirectStopped(ctx, decision.Provider, stopped))
 }
 
 // A stop must describe exactly the routes shown at confirmation.
@@ -387,10 +405,8 @@ func (self *ComputeClient) AnswerOverrun(ctx context.Context, decision ComputePr
 			}
 			// A stop whose answer the broker never took leaves its question open and its edit in the policy, which
 			// would go on refusing the provider the person now keeps, with no stop on record for a resume to lift.
-			if device.directStopped(decision.Provider) {
-				if err := device.setDirectStopped(ctx, decision); err != nil {
-					return err
-				}
+			if err := device.liftDirectStop(ctx, decision); err != nil {
+				return err
 			}
 		case "stop", "resume":
 			if (decision.Answer == "resume") != (p.State == "stopped") {

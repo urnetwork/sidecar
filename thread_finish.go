@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -112,6 +113,47 @@ func threadFinishable(t *Thread) bool {
 	}
 }
 
+// The order a batch merges in: oldest first, but for two kinds of work that depend on other work of the batch. What a run
+// saved goes before what an enclave holds, whose merge marks the repository's default branch untrusted, and a saved
+// branch is merged only into one no reader mistrusts. A branch's uncommitted files go after its commits, which they were
+// made on.
+func threadFinishOrder(versions []*ThreadVersion) {
+	type threadFinishBranch struct {
+		holder     Id
+		repository string
+		name       string
+	}
+	branchOf := func(v *ThreadVersion) threadFinishBranch {
+		return threadFinishBranch{holder: threadHolder(v), repository: threadRepositoryKey(v.Thread.Where.Repository), name: v.Thread.Where.Branch}
+	}
+	commits := map[threadFinishBranch]int64{}
+	for _, v := range versions {
+		switch v.Thread.What {
+		case ThreadWhatUnmerged, ThreadWhatUnpushed, ThreadWhatChildBranch:
+			if threadFinishable(v.Thread) {
+				commits[branchOf(v)] = max(commits[branchOf(v)], v.Thread.OpenedMillis)
+			}
+		}
+	}
+	saved := func(v *ThreadVersion) int {
+		if v.Thread.What == ThreadWhatWorkspace {
+			return 0
+		}
+		return 1
+	}
+	opened := func(v *ThreadVersion) (millis int64, files int) {
+		if v.Thread.What != ThreadWhatUncommitted {
+			return v.Thread.OpenedMillis, 0
+		}
+		return max(v.Thread.OpenedMillis, commits[branchOf(v)]), 1
+	}
+	slices.SortStableFunc(versions, func(a *ThreadVersion, b *ThreadVersion) int {
+		aMillis, aFiles := opened(a)
+		bMillis, bFiles := opened(b)
+		return cmp.Or(cmp.Compare(saved(a), saved(b)), cmp.Compare(aMillis, bMillis), cmp.Compare(aFiles, bFiles), a.Thread.Id.Cmp(b.Thread.Id))
+	})
+}
+
 // Only a vault thread can name the repository. The trusted runner verifies registration and source device.
 func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice, d *threadDecision, versions []*ThreadVersion) error {
 	host := &self.threads.work
@@ -134,15 +176,18 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 	}
 	plan := &ThreadFinishPlan{Always: choice.Always}
 	previous := map[string]ThreadFinishStep{}
-	slices.SortStableFunc(versions, func(a, b *ThreadVersion) int {
-		if a.Thread.OpenedMillis < b.Thread.OpenedMillis {
-			return -1
+	// Why an item can't be finished now. Alone, it is what the sheet says. Among others it is left out with a line of
+	// its own and stays open, and nothing waits on it.
+	blocked := func(v *ThreadVersion, need string, why string) bool {
+		if d.preview.Blocked == "" {
+			d.preview.Blocked, d.preview.Need = why, need
 		}
-		if a.Thread.OpenedMillis > b.Thread.OpenedMillis {
-			return 1
+		if choice.All {
+			d.preview.Lines = append(d.preview.Lines, threadLeftOutLine(v.Thread, why))
 		}
-		return a.Thread.Id.Cmp(b.Thread.Id)
-	})
+		return choice.All
+	}
+	threadFinishOrder(versions)
 	for _, v := range versions {
 		t := v.Thread
 		if !threadFinishable(t) || choice.Repository != "" && threadRepositoryKey(choice.Repository) != threadRepositoryKey(t.Where.Repository) {
@@ -196,7 +241,9 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			runner = host.branch(held)
 		}
 		if runner == nil {
-			d.preview.Blocked = host.noSession(v)
+			if blocked(v, "", host.noSession(v)) {
+				continue
+			}
 			return nil
 		}
 		step, err := runner.Inspect(ctx, v.clone(), practice)
@@ -211,21 +258,33 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			}
 		}
 		if held != nil {
-			if blocked := held.finishBlocked(err); blocked != "" {
-				d.preview.Blocked = blocked
+			if why := held.finishBlocked(err); why != "" {
+				need := ""
 				if errors.Is(err, errThreadContainerPull) {
-					d.preview.Need = "practice"
+					need = "practice"
+				}
+				if blocked(v, need, why) {
+					continue
 				}
 				return nil
 			}
 		}
 		if errors.Is(err, ErrThreadNoSession) {
-			d.preview.Blocked = host.noSession(v)
+			if blocked(v, "", host.noSession(v)) {
+				continue
+			}
 			return nil
 		}
 		if errors.Is(err, ErrThreadSessionBusy) {
-			d.preview.Blocked = host.sessionBusy(v)
+			if blocked(v, "", host.sessionBusy(v)) {
+				continue
+			}
 			return nil
+		}
+		if choice.All && errors.Is(err, ErrThreadReviewChanged) {
+			// its branch moved, or is merged already: its own sheet, or the next scan, says which
+			blocked(v, "", "This work changed since it was found. Review it by itself")
+			continue
 		}
 		if err != nil {
 			return err
@@ -237,8 +296,13 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			return ErrThreadReviewChanged
 		}
 		if step.Practice == "" {
-			d.preview.Need = "practice"
-			d.preview.Blocked = fmt.Sprintf("Merge into %s and push, or open a pull request?", step.Target)
+			ask := fmt.Sprintf("Merge into %s and push, or open a pull request?", step.Target)
+			if choice.All && choice.Repository == "" {
+				// a practice is chosen for one repository, and the whole list has many
+				blocked(v, "", ask)
+				continue
+			}
+			d.preview.Need, d.preview.Blocked = "practice", ask
 			return nil
 		}
 		if err := GitCheckRefName(GitBranchPrefix + step.Target); err != nil {
@@ -257,8 +321,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			d.work.standing[step.Thread] = true
 			d.preview.Lines = append(d.preview.Lines, step.Repository+" — Finish without asking")
 		}
-		key := threadRepositoryKey(step.Repository)
-		prior, found := previous[key]
+		prior, found := previous[step.lane()]
 		if session, ok := runner.(threadSessionExecution); found && ok && choice.All && step.Practice == ThreadFinishMerge {
 			if choice.Always || covered || d.work.standing[prior.Thread] || v.Flagged || d.work.versions[prior.Thread].Flagged {
 				return ErrThreadNeedsOwner
@@ -268,16 +331,31 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			if !step.follows(prior) || !session.linkableThreadFinish(prior, *step) {
 				return ErrThreadReviewChanged
 			}
+		} else if merger, ok := runner.(threadFinishMerger); found && ok && choice.All && !choice.Always && !covered && !d.work.standing[prior.Thread] {
+			linked := *step
+			linked.After, linked.Update = prior.Thread, true
+			if !linked.repeats(plan.Items) && linked.follows(prior) && merger.linkableThreadFinish(prior, linked) {
+				*step = linked
+			}
 		}
-		previous[key] = *step
+		previous[step.lane()] = *step
 		d.work.versions[step.Thread] = v
 		d.work.runners[step.Thread] = runner
 		d.work.held[step.Thread] = held != nil
 		plan.Items = append(plan.Items, *step)
 	}
 	if len(plan.Items) == 0 {
+		if d.preview.Blocked != "" {
+			// nothing is left to finish, so the sheet says what stands in the way, and which practice to choose where
+			// the choice is one repository's
+			if choice.Repository == "" {
+				d.preview.Need = ""
+			}
+			return nil
+		}
 		return ErrThreadNeedsOwner
 	}
+	d.preview.Blocked, d.preview.Need = "", ""
 	if !plan.valid() {
 		return ErrThreadInvalid
 	}
@@ -285,6 +363,15 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 	d.preview.Plan = plan
 	d.preview.Lines = append(d.preview.Lines, plan.Lines()...)
 	return nil
+}
+
+// The line of a batch's sheet for work that stays open.
+func threadLeftOutLine(t *Thread, why string) string {
+	what := t.Where.Repository
+	if t.Where.Branch != "" {
+		what += "  " + t.Where.Branch
+	}
+	return fmt.Sprintf("Stays open: %s. %s", HarnessSanitizeLine(what), why)
 }
 
 // Rebuild the exact ordered personal scope before any effect. A standing
@@ -437,13 +524,12 @@ func threadFinishEnded(t *Thread) bool {
 		(t.Close.Evidence == ThreadEvidenceReachable || t.Close.Evidence == ThreadEvidenceMergedPullRequest)
 }
 
-// A bounded worker group. An unsuccessful check stops only that repository.
+// A bounded worker group. An unsuccessful check stops only that repository's sequence (ThreadFinishStep.lane).
 func (self *threadDecision) finishRepositories(ctx context.Context, host *threadWorkHost) error {
 	plan := self.preview.Plan
 	groups := map[string][]ThreadFinishStep{}
 	for _, step := range plan.Items {
-		key := threadRepositoryKey(step.Repository)
-		groups[key] = append(groups[key], step)
+		groups[step.lane()] = append(groups[step.lane()], step)
 		if self.work.standing[step.Thread] {
 			if covered, err := host.policy.standing(step); err != nil || !covered {
 				return ErrThreadReviewChanged
@@ -468,9 +554,11 @@ func (self *threadDecision) finishRepositories(ctx context.Context, host *thread
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			var tail *threadFinishPredecessor
+			lane := &threadFinishLane{}
+			// a look at the repository files its other work anew, so it waits until this repository's steps have run
+			defer lane.settle(ctx)
 			for _, step := range steps {
-				if err := self.finishOne(ctx, host, step, &tail); err != nil {
+				if err := self.finishOne(ctx, host, step, lane); err != nil {
 					if !errors.Is(err, errThreadWaitingReview) {
 						failures <- err
 					}
@@ -533,12 +621,54 @@ func threadFinishChecks(ctx context.Context, runner ThreadFinishRunner, step Thr
 	return nil
 }
 
+// A runner whose merge the next step of the same repository can build on (QD-2162).
+type threadFinishFollower interface {
+	linkableThreadFinish(ThreadFinishStep, ThreadFinishStep) bool
+	checkedThreadFinish(context.Context, ThreadFinishStep, EvsGitOid) (Id, error)
+}
+
 // An authenticated session consumes the exact reviewed run only inside the
 // claimed local worker. Release it on cancellation, refusal or completion.
 type threadSessionExecution interface {
+	threadFinishFollower
 	claimThreadFinish(context.Context, ThreadFinishStep, bool, func(context.Context) error, *threadFinishPredecessor) (context.Context, func(), error)
-	linkableThreadFinish(ThreadFinishStep, ThreadFinishStep) bool
-	checkedThreadFinish(context.Context, ThreadFinishStep, EvsGitOid) (Id, error)
+}
+
+// A runner that merges in this device's own memory, whichever enclave holds the work. follow makes the merge before it the
+// base of its next Prepare.
+type threadFinishMerger interface {
+	threadFinishFollower
+	follow(prior *threadFinishPredecessor)
+}
+
+// The branch is reachable from target already, the default branch's commit, so there is nothing left of it to merge.
+type threadFinishHeldError struct {
+	target EvsGitOid
+}
+
+// The refusal alone; target is for the caller, who holds it against the merge before.
+// See the type.
+func (self *threadFinishHeldError) Error() string {
+	return "branch already reachable"
+}
+
+// ErrThreadReviewChanged.
+func (self *threadFinishHeldError) Unwrap() error {
+	return ErrThreadReviewChanged
+}
+
+// One repository's steps, in order: the verified merge the next one may build on, and what is told of each merge after
+// the last step.
+type threadFinishLane struct {
+	prior   *threadFinishPredecessor
+	settles []func(context.Context)
+}
+
+// Tells of each merge, in the order they were made. The lane's steps have run, to the last or to the one that failed.
+func (self *threadFinishLane) settle(ctx context.Context) {
+	for _, settle := range self.settles {
+		settle(ctx)
+	}
 }
 
 // Local to this exact approved worker. A receipt is produced only after the
@@ -548,6 +678,8 @@ type threadFinishPredecessor struct {
 	version     *ThreadVersion
 	commit      EvsGitOid
 	publication Id
+	// what an enclave holds is untrusted before and after its merge; a session's work never is
+	flagged bool
 }
 
 // Accept the exact signed closure, never a reconstructed summary or a later
@@ -555,7 +687,7 @@ type threadFinishPredecessor struct {
 func (self *threadFinishPredecessor) current(versions map[Id]*ThreadVersion) bool {
 	previous := self.version
 	actual := versions[previous.Thread.Id]
-	return actual != nil && !actual.Forked && !actual.Pending && !actual.Flagged &&
+	return actual != nil && !actual.Forked && !actual.Pending && actual.Flagged == previous.Flagged && (!actual.Flagged || self.flagged) &&
 		actual.EntryId == previous.EntryId && actual.WriterSidecarId == previous.WriterSidecarId &&
 		actual.Thread != nil && actual.Thread.State == ThreadStateFinished && actual.Thread.Close != nil &&
 		actual.Thread.Close.Evidence == ThreadEvidenceReachable && actual.Thread.Close.By == ThreadCloserPerson &&
@@ -563,24 +695,25 @@ func (self *threadFinishPredecessor) current(versions map[Id]*ThreadVersion) boo
 }
 
 // Claim the reviewed revision before starting. Failures leave it visible. A pending pull waits without aging.
-func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost, step ThreadFinishStep, last **threadFinishPredecessor) error {
+func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost, step ThreadFinishStep, lane *threadFinishLane) error {
 	var prior *threadFinishPredecessor
 	if step.After != "" {
-		prior = *last
+		prior = lane.prior
 		if prior == nil || !self.work.batch || !step.follows(prior.step) || prior.publication == (Id{}) ||
 			self.work.standing[step.Thread] || self.work.standing[prior.step.Thread] {
 			return ErrThreadReviewChanged
 		}
-		if _, ok := self.work.runners[step.Thread].(threadSessionExecution); !ok {
+		if _, ok := self.work.runners[step.Thread].(threadFinishFollower); !ok {
 			return ErrThreadReviewChanged
 		}
 	}
-	*last = nil
+	lane.prior = nil
 	v := self.work.versions[step.Thread]
 	runner := self.work.runners[step.Thread]
 	if v == nil || runner == nil {
 		return ErrThreadInvalid
 	}
+	_, attached := runner.(threadSessionExecution)
 	if self.work.standing[step.Thread] {
 		if covered, err := host.policy.standing(step); err != nil || !covered {
 			return ErrThreadReviewChanged
@@ -618,8 +751,10 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 		if err != nil || syncErr != nil {
 			return errors.Join(err, syncErr)
 		}
-		if prior != nil && (!prior.current(versions) || prior.version.WriterSidecarId != v.WriterSidecarId ||
-			v.WriterSidecarId != claimed.WriterSidecarId || v.Flagged) {
+		if prior != nil && !prior.current(versions) {
+			return ErrThreadReviewChanged
+		}
+		if prior != nil && attached && (threadHolder(prior.version) != threadHolder(v) || prior.version.WriterSidecarId != v.WriterSidecarId || v.WriterSidecarId != claimed.WriterSidecarId || v.Flagged) {
 			return ErrThreadReviewChanged
 		}
 		current := versions[v.Thread.Id]
@@ -642,8 +777,24 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 		defer release()
 		ctx = active
 	}
+	if merger, ok := runner.(threadFinishMerger); ok && prior != nil {
+		merger.follow(prior)
+	}
 	if err := threadFinishPrepare(ctx, runner, step); err != nil {
-		return fail(err)
+		var held *threadFinishHeldError
+		if prior == nil || !errors.As(err, &held) || held.target != prior.commit {
+			return fail(err)
+		}
+		// the approved merge before it took this branch along
+		if err := currentClaim(ctx); err != nil {
+			return fail(err)
+		}
+		finished, err := local.mark(ctx, ThreadStateFinished, ThreadEvidenceReachable, "Merged "+prior.commit.String())
+		if err != nil {
+			return err
+		}
+		lane.prior, err = self.finishedBy(ctx, step, finished, prior.commit, prior.publication)
+		return err
 	}
 	if err := threadFinishChecks(ctx, runner, step); err != nil {
 		return fail(err)
@@ -684,35 +835,45 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 		return err
 	}
 	if settler, ok := runner.(threadFinishSettler); ok {
-		if landed, err := self.store.land(ctx, finished.Thread.Id, finished.EntryId); err == nil {
-			settler.settle(ctx, landed)
-		}
+		lane.settles = append(lane.settles, func(ctx context.Context) {
+			if landed, err := self.store.land(ctx, finished.Thread.Id, finished.EntryId); err == nil {
+				settler.settle(ctx, landed)
+			}
+		})
 	}
 	if err := threadFinishChecks(ctx, runner, step); err != nil {
 		return err
 	}
-	if session, ok := runner.(threadSessionExecution); ok && self.work.batch && !self.work.standing[step.Thread] && step.Practice == ThreadFinishMerge {
-		publication, err := session.checkedThreadFinish(ctx, step, commit)
+	followed := attached || slices.ContainsFunc(self.preview.Plan.Items, func(next ThreadFinishStep) bool { return next.After == step.Thread })
+	if follower, ok := runner.(threadFinishFollower); ok && followed && self.work.batch && !self.work.standing[step.Thread] && step.Practice == ThreadFinishMerge {
+		publication, err := follower.checkedThreadFinish(ctx, step, commit)
 		if err != nil {
 			return err
 		}
 		if publication == (Id{}) || finished == nil || finished.Thread == nil {
 			return ErrThreadReviewChanged
 		}
-		// The local append is always pending. Trust only the exact signed
-		// revision read back from the vault after the successful recheck.
-		verified := &threadFinishPredecessor{step: step, version: finished, commit: commit, publication: publication}
-		landed, err := self.store.land(ctx, finished.Thread.Id, finished.EntryId)
+		lane.prior, err = self.finishedBy(ctx, step, finished, commit, publication)
 		if err != nil {
 			return err
 		}
-		if !verified.current(map[Id]*ThreadVersion{landed.Thread.Id: landed}) {
-			return ErrThreadReviewChanged
-		}
-		verified.version = landed
-		*last = verified
 	}
 	return nil
+}
+
+// The local append is always pending. Trust only the exact signed
+// revision read back from the vault after the successful recheck.
+func (self *threadDecision) finishedBy(ctx context.Context, step ThreadFinishStep, finished *ThreadVersion, commit EvsGitOid, publication Id) (*threadFinishPredecessor, error) {
+	verified := &threadFinishPredecessor{step: step, version: finished, commit: commit, publication: publication, flagged: self.work.held[step.Thread]}
+	landed, err := self.store.land(ctx, finished.Thread.Id, finished.EntryId)
+	if err != nil {
+		return nil, err
+	}
+	if !verified.current(map[Id]*ThreadVersion{landed.Thread.Id: landed}) {
+		return nil, ErrThreadReviewChanged
+	}
+	verified.version = landed
+	return verified, nil
 }
 
 var errThreadWaitingReview = errors.New("waiting for pull request review")

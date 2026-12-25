@@ -700,6 +700,7 @@ func newAclDeletedRepoWorld() *aclDeletedRepoWorld {
 
 	directoryOwner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
 	world.directoryCreator = fixture.invitedDevice(directoryOwner)
+	fixture.view.configWriters[world.directoryCreator] = true
 	world.directoryWriter = fixture.device(directoryOwner, world.directoryCreator.Bytes())
 	fixture.view.configWriters[world.directoryWriter] = true
 	world.directoryUnconsentedWriter = fixture.device(member, NewId().Bytes())
@@ -910,9 +911,16 @@ func TestAclReposGrantedToAtoms(t *testing.T) {
 	record, _ := wildcard.repo(protocol.RepoKind_REPO_KIND_RECORD, Id{})
 	wildcard.configRepo(Id{}, Id{})
 	wildcard.repo(protocol.RepoKind_REPO_KIND_TEAM_RECORD, Id{})
+	// the admin inbox, which its Owners and Admins read alone, is reached only by a rule that names it
+	adminInbox, adminInboxRow := wildcard.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
+	adminInboxRow.Inbox = protocol.RepoInbox_REPO_INBOX_ADMIN
 	wildcard.rule([]Id{ciTag}, []*protocol.AclTarget{aclWildcardRepoTarget()}, protocol.AclAction_ACL_ACTION_READ)
 	if repos := wildcard.state(t).ReposGrantedToAtoms([]Id{ciTag, NewId()}, aclTestNow); !slices.Equal(repos, aclSortedIds(general, record)) {
 		t.Errorf("wildcard repos %v", repos)
+	}
+	wildcard.rule([]Id{ciTag}, []*protocol.AclTarget{aclRepoTarget(adminInbox)}, protocol.AclAction_ACL_ACTION_READ)
+	if repos := wildcard.state(t).ReposGrantedToAtoms([]Id{ciTag}, aclTestNow); !slices.Equal(repos, aclSortedIds(general, record, adminInbox)) {
+		t.Errorf("the repos with the admin inbox named %v", repos)
 	}
 }
 

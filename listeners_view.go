@@ -564,7 +564,13 @@ func (self *ListenersViewer) readAnswer(target *listenersAskTarget, result *prot
 			continue
 		}
 		cleaned := proto.Clone(entry).(*protocol.ListenersEntry)
-		cleaned.Desc = ListenersCleanDescription(cleaned.GetDesc(), self.settings.DescriptionMaxCharCount)
+		if cleaned.Desc = ListenersCleanDescription(cleaned.GetDesc(), self.settings.DescriptionMaxCharCount); cleaned.Desc == "" {
+			cleaned.DescBy = protocol.ListenersDescriptionSource_LISTENERS_DESCRIPTION_SOURCE_UNSPECIFIED
+		}
+		if !listenersOwnEntryValid(cleaned, self.settings) {
+			// nothing but a file's checks reads an entry, and an own view is in none
+			continue
+		}
 		own = append(own, cleaned)
 	}
 	var askerView *protocol.ListenersAskerView
@@ -758,7 +764,12 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 	if !ok {
 		return nil, ErrSidecarNoIdentity
 	}
-	self.listing <- struct{}{}
+	// behind the listings before it, no longer than the caller waits
+	select {
+	case self.listing <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	defer func() { <-self.listing }()
 	if err := self.lease(); err != nil && !errors.Is(err, ErrListenersRepoNoState) {
 		self.log.Warningf("[listeners] the view's lease was not taken; it is tried again at the next list")

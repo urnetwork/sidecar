@@ -47,8 +47,9 @@
 // ReaderKeys its entries stand sealed to, and gkm's upkeep keeps each of those keys past ReaderKeyKeepAfterNotAfter
 // (GkmUpkeepArgs.Held, through registerGkmReaderKeyHold), so an entry not yet re-sealed, as on a device back after
 // weeks away whose upkeep runs before its first sync, still opens. A full sync that read every repo replaces the
-// record; any other sync only adds to it, so a repo it could not read keeps the keys it held. The record names only
-// keys this device still keeps.
+// record; any other sync only adds to it, so a repo it could not read keeps the keys it held. A repo that can hold no
+// record (connectionRepoHoldsNone) counts as read, or one that nobody makes any more would keep every old key for good.
+// The record names only keys this device still keeps.
 //
 // The value is opened only where the sync has work for it, and held for that repo's step alone. Barriers:
 // oauth_seal.write.before and .after around each conditional write, keyed by the repo's id. Safe for concurrent use:
@@ -557,11 +558,12 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		return result, err
 	}
 	kind, file, err := self.readRecord(ctx, repoId)
-	if err != nil {
+	if err != nil && !connectionRepoHoldsNone(err) {
 		return result, err
 	}
 	if kind == nil {
-		// no record this keeper keeps: no entry of this device's stands here
+		// no record this keeper keeps, or a repo that can hold none, as one that nobody makes any more: no entry of this
+		// device's stands here
 		result.Held = [][]byte{}
 		result.heldKnown = true
 		return result, nil
@@ -1092,13 +1094,17 @@ func (self *deviceSealSidecarStore) write(ctx context.Context, repoId Id, writes
 // Sends the keeper's exact-head update or the calendar store's path-version update. An ask is versionless where
 // admitted, and a keeper rewrite keeps the standing record's versioning setting.
 func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
+	admitted, err := deviceSealVersionlessAdmitted(ctx, client, writes)
+	if err != nil {
+		return err
+	}
 	pathWrites := []*EvsPathWrite{}
 	for _, write := range writes {
 		version := write.IfVersion
 		pathWrite := &EvsPathWrite{Path: write.Path, Remove: write.Remove, IfVersion: &version}
 		if !write.Remove {
 			versioning := EvsVersioningKeepSetting
-			if write.Versionless && client.Format2Admitted() {
+			if write.Versionless && admitted {
 				versioning = EvsVersioningOff
 			}
 			pathWrite.Content = bytes.NewReader(write.Content)
@@ -1107,7 +1113,6 @@ func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, wri
 		pathWrites = append(pathWrites, pathWrite)
 	}
 	repo := client.Repo(repoId)
-	var err error
 	if head == nil {
 		_, err = repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: pathWrites})
 	} else {
@@ -1118,6 +1123,20 @@ func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, wri
 		return fmt.Errorf("%w: %w", errDeviceSealConflict, err)
 	}
 	return err
+}
+
+// Whether writes' versionless files go versionless. An answer still on its way is waited for: a new secret's repo is a
+// change to the network, after which the device asks core for the gate again, and a file written versioned at that moment
+// keeps each later version of the secret for good. False where no write asks for it.
+func deviceSealVersionlessAdmitted(ctx context.Context, client *EvsClient, writes []*deviceSealWrite) (bool, error) {
+	if !slices.ContainsFunc(writes, func(write *deviceSealWrite) bool { return write.Versionless && !write.Remove }) {
+		return false, nil
+	}
+	admitted, err := client.awaitFormat2Admitted(ctx, client.settings.SealGateWaitTimeout)
+	if errors.Is(err, ErrEvsFormat2GateUnknown) {
+		return false, nil
+	}
+	return admitted, err
 }
 
 // A writer that keeps at most maxByteCount bytes and notes a longer stream.

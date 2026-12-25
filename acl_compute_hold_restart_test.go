@@ -20,6 +20,7 @@ type testClosedProjection struct {
 	opened chan struct{}
 }
 
+// Answers once opened, or ends with ctx.
 func (self *testClosedProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	select {
 	case <-self.opened:
@@ -29,6 +30,8 @@ func (self *testClosedProjection) ReadConfigProjection(ctx context.Context, afte
 	}
 }
 
+// A device held at a base it cannot read is held again right after a restart, before anything read the log, also where
+// the base is the first entry api still serves. The release that reads the base goes on.
 func TestAuthFeatureHoldOutlivesARestart(t *testing.T) {
 	WithAuthFeaturesImplementedForTest(t, 0, nil)
 	for _, start := range []bool{false, true} {

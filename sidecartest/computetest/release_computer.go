@@ -208,7 +208,9 @@ func (self *FakeReleaseComputer) put(release *FakeRelease) error {
 			return err
 		}
 	}
-	links[path.Join(path.Dir(self.form.ur), "git-remote-ur")] = "ur"
+	for _, helper := range []string{"git-remote-ur", "git-credential-ur"} {
+		links[path.Join(path.Dir(self.form.ur), helper)] = "ur"
+	}
 	for _, link := range slices.Sorted(maps.Keys(links)) {
 		// a later release's takes its place
 		if err := os.Remove(self.Host(link)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -221,7 +223,7 @@ func (self *FakeReleaseComputer) put(release *FakeRelease) error {
 	return nil
 }
 
-// The files of a release's archive; its one link, git-remote-ur, is left to the caller.
+// The files of a release's archive; its links, git-remote-ur and git-credential-ur, are left to the caller.
 func fakeReadTarGz(archive []byte) (FakePackFiles, error) {
 	unpacked, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {

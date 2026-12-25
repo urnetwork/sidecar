@@ -12,7 +12,8 @@
 //
 // A Sidecar has one hand at a time: another beginning ends the one before, as an app that started again does, and waits
 // until it has ended, since both would read into one scratch directory. A hand ends with the session that began it, at
-// its own ForwardingCommunityHandSettings.RunTimeout, and with the Sidecar's store. The caller's rule is the setup's: a
+// its own ForwardingCommunityHandSettings.RunTimeout, and with the Sidecar's store. One that ends while the component has
+// a page answers the app's next step with its end, as every hand does. The caller's rule is the setup's: a
 // paired app's control session alone. What crosses is what crosses the device channel on a phone, sealed or signed
 // bytes that the component verifies as it verifies api's; no key and no token is among them (I-7).
 
@@ -131,9 +132,22 @@ type daemonForwardingCommunityRun struct {
 	ended  chan struct{}
 	result *ForwardingCommunityHandResult
 	err    error
+	// closed once no step may name the hand any more
+	gone chan struct{}
 }
 
-// The hands of one daemon, at most one for a Sidecar. Safe for concurrent use.
+// Whether the hand has ended.
+func (self *daemonForwardingCommunityRun) over() bool {
+	select {
+	case <-self.ended:
+		return true
+	default:
+		return false
+	}
+}
+
+// The hands of one daemon, at most one for a Sidecar: the one that runs, or the last until the app heard its end, another
+// began or its session ended. Safe for concurrent use.
 type daemonForwardingCommunityRuns struct {
 	hand daemonForwardingCommunityHand
 
@@ -141,6 +155,8 @@ type daemonForwardingCommunityRuns struct {
 	runs      map[*Sidecar]*daemonForwardingCommunityRun
 }
 
+// No hand is under way yet. A nil hand is the Sidecar's own, HandForwardingCommunity, for the networkId of the call.
+// A daemon's hands, none begun. A nil hand is the Sidecar's own.
 func newDaemonForwardingCommunityRuns(hand daemonForwardingCommunityHand) *daemonForwardingCommunityRuns {
 	if hand == nil {
 		hand = func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
@@ -155,17 +171,21 @@ func (self *daemonForwardingCommunityRuns) begin(ctx context.Context, call *Daem
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	run := &daemonForwardingCommunityRun{
 		id: NewId().String(), networkId: call.NetworkId, cancel: cancel,
-		pages: make(chan *ForwarderCommunityPage), takes: make(chan daemonForwardingCommunityTake), ended: make(chan struct{}),
+		pages: make(chan *ForwarderCommunityPage), takes: make(chan daemonForwardingCommunityTake), ended: make(chan struct{}), gone: make(chan struct{}),
 	}
 	for {
 		previous := func() *daemonForwardingCommunityRun {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			previous := self.runs[call.Sidecar]
-			if previous == nil {
-				self.runs[call.Sidecar] = run
+			if previous != nil && !previous.over() {
+				return previous
 			}
-			return previous
+			if previous != nil {
+				close(previous.gone)
+			}
+			self.runs[call.Sidecar] = run
+			return nil
 		}()
 		if previous == nil {
 			break
@@ -181,21 +201,28 @@ func (self *daemonForwardingCommunityRuns) begin(ctx context.Context, call *Daem
 	go func() {
 		defer cancel()
 		run.result, run.err = self.hand(runCtx, call.Sidecar, call.NetworkId, run.send)
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			delete(self.runs, call.Sidecar)
-		}()
 		close(run.ended)
 	}()
 	go func() {
 		select {
 		case <-call.SessionDone:
 			cancel()
-		case <-run.ended:
+			<-run.ended
+			self.forget(call.Sidecar, run)
+		case <-run.gone:
 		}
 	}()
 	return run, nil
+}
+
+// Takes away a hand that ended, unless another took its place.
+func (self *daemonForwardingCommunityRuns) forget(sidecar *Sidecar, run *daemonForwardingCommunityRun) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.runs[sidecar] == run {
+		delete(self.runs, sidecar)
+		close(run.gone)
+	}
 }
 
 // The hand of call's Sidecar and network that id names.
@@ -223,7 +250,7 @@ func (self *daemonForwardingCommunityRuns) step(ctx context.Context, call *Daemo
 		if err != nil {
 			return nil, err
 		}
-		return run.next(ctx)
+		return self.next(ctx, call.Sidecar, run)
 	}
 	run, err := self.named(call, params.Run)
 	if err != nil {
@@ -245,7 +272,7 @@ func (self *daemonForwardingCommunityRuns) step(ctx context.Context, call *Daemo
 		run.cancel()
 		return nil, ctx.Err()
 	}
-	return run.next(ctx)
+	return self.next(ctx, call.Sidecar, run)
 }
 
 // The hand's ForwardingCommunityHand: page to the app's call, and what its next call carries back.
@@ -263,11 +290,12 @@ func (self *daemonForwardingCommunityRun) send(ctx context.Context, page *Forwar
 	}
 }
 
-// The hand's next page, or its end. A call that ends first ends the hand, whose page nobody would take.
-func (self *daemonForwardingCommunityRun) next(ctx context.Context) (*DaemonForwardingCommunityReply, error) {
+// The hand's next page, or its end, which is told once. A call that ends first ends the hand, whose page nobody would
+// take.
+func (self *daemonForwardingCommunityRuns) next(ctx context.Context, sidecar *Sidecar, run *daemonForwardingCommunityRun) (*DaemonForwardingCommunityReply, error) {
 	select {
-	case page := <-self.pages:
-		return &DaemonForwardingCommunityReply{Run: self.id, Page: &DaemonForwardingCommunityPage{
+	case page := <-run.pages:
+		return &DaemonForwardingCommunityReply{Run: run.id, Page: &DaemonForwardingCommunityPage{
 			SignedGenesis: page.SignedGenesis,
 			Entries:       page.Entries,
 			Rows:          page.Rows,
@@ -276,20 +304,21 @@ func (self *daemonForwardingCommunityRun) next(ctx context.Context) (*DaemonForw
 			GkmGroup:      page.GkmGroup,
 			Paired:        page.Paired,
 		}}, nil
-	case <-self.ended:
+	case <-run.ended:
 	case <-ctx.Done():
-		self.cancel()
+		run.cancel()
 		return nil, ctx.Err()
 	}
-	reply := &DaemonForwardingCommunityReply{Run: self.id}
-	if self.err != nil {
-		if !errors.Is(self.err, ErrForwardingCommunityIncomplete) {
-			return nil, self.err
+	self.forget(sidecar, run)
+	reply := &DaemonForwardingCommunityReply{Run: run.id}
+	if run.err != nil {
+		if !errors.Is(run.err, ErrForwardingCommunityIncomplete) {
+			return nil, run.err
 		}
-		reply.Cause = self.err.Error()
+		reply.Cause = run.err.Error()
 	}
-	if self.result != nil {
-		reply.Incomplete = self.result.Incomplete
+	if run.result != nil {
+		reply.Incomplete = run.result.Incomplete
 	}
 	return reply, nil
 }

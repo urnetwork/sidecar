@@ -31,23 +31,35 @@ var (
 type aclContractTestStates struct {
 	stateLock sync.Mutex
 	snapshots map[Id]*AclGateSnapshot
-	reads     int
-	changed   []Id
+	// the networks the source has answered a local store for
+	local   map[Id]bool
+	reads   int
+	changed []Id
 }
 
 func newAclContractTestStates() *aclContractTestStates {
-	return &aclContractTestStates{snapshots: map[Id]*AclGateSnapshot{}}
+	return &aclContractTestStates{snapshots: map[Id]*AclGateSnapshot{}, local: map[Id]bool{}}
 }
 
 func (self *aclContractTestStates) State(networkId Id) (*AclGateSnapshot, AclGateStatus) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.reads += 1
+	if self.local[networkId] {
+		return nil, AclGateLocalStore
+	}
 	snapshot := self.snapshots[networkId]
 	if snapshot == nil {
 		return nil, AclGateUnknown
 	}
 	return snapshot, AclGateLoaded
+}
+
+// Holds the network's log in a local store, or at api again.
+func (self *aclContractTestStates) setLocal(networkId Id, local bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.local[networkId] = local
 }
 
 func (self *aclContractTestStates) Changed(networkId Id) {
@@ -485,6 +497,45 @@ func TestAclContractGateSkipsANetworkWithNoHead(t *testing.T) {
 	}
 }
 
+// Where a network's policy is its own devices', with no head row or with one that still stands, a hosted device gets no
+// Network contract to a sidecar all the same (I-10), a companion included, and keeps today's path to a client no
+// sidecar acts through and to another network.
+func TestAclContractGateRefusesAHostedDeviceWhereItsNetworksDevicesHoldThePolicy(t *testing.T) {
+	net := newAclContractTestNet()
+	b := net.fixture.device(net.owner)
+	gate := net.gate(t)
+	for _, networkId := range []Id{NewId(), net.networkId} {
+		net.states.setLocal(net.networkId, true)
+		hosted := AclContractEnd{Known: true, NetworkId: networkId, SubjectClientId: NewId(), Hosted: true}
+		bound := net.sidecarEnd(b)
+		bound.NetworkId = networkId
+		unbound := AclContractEnd{Known: true, NetworkId: networkId, SubjectClientId: NewId(), SidecarHeld: true}
+		app := AclContractEnd{Known: true, NetworkId: networkId, SubjectClientId: NewId()}
+		provider := AclContractEnd{Known: true, NetworkId: NewId(), SubjectClientId: NewId()}
+		for _, c := range []struct {
+			name        string
+			destination AclContractEnd
+			outcome     AclContractOutcome
+			reason      AclContractReason
+		}{
+			{name: "a sidecar", destination: bound, outcome: AclContractRefuse, reason: AclContractReasonHosted},
+			{name: "a sidecar's client with no binding", destination: unbound, outcome: AclContractRefuse, reason: AclContractReasonHosted},
+			{name: "an app device", destination: app, outcome: AclContractSkip, reason: AclContractReasonNoHead},
+			{name: "a provider of another network", destination: provider, outcome: AclContractSkip, reason: AclContractReasonNoHead},
+		} {
+			for _, companion := range []bool{false, true} {
+				if verdict := aclContractDecide(gate, hosted, c.destination, companion); verdict.Outcome != c.outcome || verdict.Reason != c.reason {
+					t.Errorf("a hosted device to %s, companion %t: %+v", c.name, companion, verdict)
+				}
+			}
+		}
+		app.SubjectClientId = NewId()
+		if verdict := aclContractDecide(gate, app, bound, false); verdict.Outcome != AclContractSkip {
+			t.Errorf("an app device to a sidecar: %+v", verdict)
+		}
+	}
+}
+
 // A network with a head row and no verified state refuses and asks for a load; before any heads snapshot, the gate
 // refuses everything it does not skip.
 func TestAclContractGateRefusesWithNoLoadedState(t *testing.T) {
@@ -517,6 +568,40 @@ func TestAclContractGateRefusesWithNoLoadedState(t *testing.T) {
 	if verdict := aclContractDecide(gate, net.sidecarEnd(a), net.sidecarEnd(b), false); verdict.Outcome != AclContractAllow {
 		t.Errorf("once loaded: %+v", verdict)
 	}
+}
+
+// A network that fell to Community, whose log its own devices hold, keeps its head row until the grace pass takes it. Its
+// contracts and peer lists go on by membership alone meanwhile (D-ACL-26), each asking whether the log has come back,
+// and the policy api holds is enforced again as soon as it has.
+func TestAclContractGateJudgesALocalStoreByMembershipWhileItsHeadStands(t *testing.T) {
+	net := newAclContractTestNet()
+	a, b := net.fixture.device(net.owner), net.fixture.agent(net.owner, net.fixture.tag(net.owner))
+	gate := net.gate(t)
+	refused := func() {
+		t.Helper()
+		if verdict := aclContractDecide(gate, net.sidecarEnd(a), AclContractEnd{Known: true, NetworkId: net.networkId, SubjectClientId: NewId()}, false); verdict.Outcome != AclContractRefuse {
+			t.Fatalf("a client no rule reaches: %+v", verdict)
+		}
+	}
+	refused()
+	net.states.setLocal(net.networkId, true)
+	_, before := net.states.asked()
+	for _, companion := range []bool{false, true} {
+		if verdict := aclContractDecide(gate, net.sidecarEnd(a), net.sidecarEnd(b), companion); verdict.Outcome != AclContractSkip || verdict.Class != AclContractClassData {
+			t.Errorf("a local store, companion %t: %+v", companion, verdict)
+		}
+	}
+	if verdict := aclContractDecide(gate, net.sidecarEnd(a), AclContractEnd{Known: true, NetworkId: NewId(), SubjectClientId: NewId()}, false); verdict.Outcome != AclContractSkip {
+		t.Errorf("a local store's public contract: %+v", verdict)
+	}
+	if view := gate.PeerView(net.networkId); view.Listing != AclPeerListingUnfiltered {
+		t.Errorf("a local store's peers: %+v", view)
+	}
+	if _, asked := net.states.asked(); len(asked) != len(before)+4 {
+		t.Errorf("four checks asked for %d loads", len(asked)-len(before))
+	}
+	net.states.setLocal(net.networkId, false)
+	refused()
 }
 
 // The heads reload every HeadsInterval: a new or moved head asks the cache for a load, an unchanged one asks nothing,

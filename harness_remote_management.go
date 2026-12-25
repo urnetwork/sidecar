@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -22,6 +23,10 @@ type HarnessManagement struct {
 	stop     func() bool
 	watch    *HarnessWatchOptions
 	listener func(*HarnessRemoteSession, *HarnessEvent)
+	// The host took watch once, so its cursors are what the view was shown, and the next link takes them up.
+	began bool
+	// Told that the host no longer has all of what the view's agents did while the link was down, or nil. Never blocks.
+	missed func()
 }
 
 // One target on the signed roster. Only read-only subscription state is
@@ -335,7 +340,12 @@ func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRem
 			return nil, &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
 		}
 		if ctx.Err() == nil && host.core != nil && host.core.log != nil {
-			host.core.log.Infof("[harness]the link to %s may not be used: %v", host.name, err)
+			// by its id: an enclave's name is what its person calls it (I-13)
+			target := Id{}
+			if host.grant != nil {
+				target = host.grant.target
+			}
+			host.core.log.Infof("[harness]the link to %s may not be used: %v", target, err)
 		}
 		return nil, ErrHarnessRpcRefused
 	}
@@ -459,7 +469,7 @@ func (self *HarnessManagement) watchLink(ctx context.Context, options *HarnessWa
 	if err != nil || !harnessSponsorPerson(link.codec.link) {
 		return ErrHarnessRpcRefused
 	}
-	old, prior := self.watch, self.listener
+	old, prior, begun := self.watch, self.listener, self.began
 	replacement := false
 	for owner := range host.owners {
 		if owner.watch != nil {
@@ -471,7 +481,7 @@ func (self *HarnessManagement) watchLink(ctx context.Context, options *HarnessWa
 	if self.watch.From == nil {
 		self.watch.From = map[string]uint64{}
 	}
-	self.listener = listener
+	self.listener, self.began = listener, false
 	if replacement {
 		host.disconnectWithLock()
 		err = host.connectWithLock()
@@ -479,7 +489,7 @@ func (self *HarnessManagement) watchLink(ctx context.Context, options *HarnessWa
 		err = host.subscribeWithLock()
 	}
 	if err != nil {
-		self.watch, self.listener = old, prior
+		self.watch, self.listener, self.began = old, prior, begun
 		if host.link == nil {
 			host.retryWithLock()
 		}
@@ -504,6 +514,11 @@ func (self *harnessManagementHost) subscribeWithLock() error {
 		if len(watch.Agents) == 0 {
 			all = true
 		}
+		if owner.began && len(watch.Agents) == 0 {
+			options.resume = harnessWatchResumeAll
+		} else if owner.began && options.resume == "" {
+			options.resume = harnessWatchResumeNamed
+		}
 		for _, id := range watch.Agents {
 			if !slices.Contains(options.Agents, id) {
 				options.Agents = append(options.Agents, id)
@@ -522,23 +537,63 @@ func (self *harnessManagementHost) subscribeWithLock() error {
 		options.Agents = nil
 	}
 	link := self.link
-	start, err := link.watchFrom(self.life, options, func(event *HarnessEvent) { self.relay(link, event) })
+	relay := func(event *HarnessEvent) { self.relay(link, event) }
+	start, err := link.watchFrom(self.life, options, relay)
+	if options.resume != "" && errors.Is(err, ErrHarnessRpcRefused) && !link.down() {
+		// a host of an earlier build refuses the whole command for a field it does not know, at every dial, and with it
+		// each act of the person's that dials. It reads on from every cursor it can
+		options.resume = ""
+		start, err = link.watchFrom(self.life, options, relay)
+	}
 	if err != nil {
 		return err
 	}
-	// a view the link leaves before its first event resumes where it began, and not at whatever is newest by then
+	if start == nil {
+		return nil
+	}
 	for owner := range self.owners {
-		watch := owner.watch
-		if watch == nil {
-			continue
+		if watch := owner.watch; watch != nil && !owner.began && options.resume != "" && slices.ContainsFunc(watch.Agents, func(id string) bool {
+			_, open := start.From[id]
+			return !open
+		}) {
+			// a view's first watch is of agents that stand, also where it joins one that is taken up again
+			return ErrHarnessRpcRefused
 		}
-		for id, seq := range start {
-			if _, held := watch.From[id]; !held && (len(watch.Agents) == 0 || slices.Contains(watch.Agents, id)) {
-				watch.From[id] = seq
-			}
+	}
+	for owner := range self.owners {
+		if owner.watch != nil {
+			owner.beginWithLock(start, options.resume)
 		}
 	}
 	return nil
+}
+
+// Moves the view's cursors to where the host says the events begin. A view the link leaves before its first event
+// resumes there, and not at whatever is newest by then. With the host's lock held.
+func (self *HarnessManagement) beginWithLock(start *harnessWatchStart, resume string) {
+	watch, missed := self.watch, false
+	for _, id := range start.Lost {
+		if _, held := watch.From[id]; held || self.began && len(watch.Agents) == 0 {
+			missed = true
+			delete(watch.From, id)
+		}
+	}
+	if resume != "" {
+		// an agent that ended, and whose end was shown
+		maps.DeleteFunc(watch.From, func(id string, _ uint64) bool {
+			_, follows := start.From[id]
+			return !follows
+		})
+	}
+	for id, seq := range start.From {
+		if _, held := watch.From[id]; !held && (len(watch.Agents) == 0 || slices.Contains(watch.Agents, id)) {
+			watch.From[id] = seq
+		}
+	}
+	self.began = true
+	if missed && self.missed != nil {
+		self.missed()
+	}
 }
 
 // A late event from a closed connection cannot reach a new owner.

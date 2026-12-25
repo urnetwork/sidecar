@@ -36,10 +36,14 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
 
@@ -54,10 +58,16 @@ type EvsComponent struct {
 	removeStatus func()
 
 	stateLock sync.Mutex
-	// the running generation's env, nil between generations
-	env                 *SidecarEnv
+	// the running generation, nil between generations
+	attachment          *evsComponentAttachment
 	removeEffectLookups func()
 	closed              bool
+}
+
+// One generation the component follows, and how many of its notices stand in its queue, taken and not yet run.
+type evsComponentAttachment struct {
+	env         *SidecarEnv
+	queuedCount atomic.Int64
 }
 
 // The component of client, which AddComponent or NewSidecar attaches. A client the composition did not enable the
@@ -146,16 +156,18 @@ func (self *Sidecar) EvsClient() *EvsClient {
 }
 
 // Follows one generation: subscribes to its push feed's evs: family, whose hints its queue carries until env.Ctx
-// ends. A generation whose dispatcher has no push client yet attaches without hints.
+// ends, and which first tells of each repo it saw move before this ran. A generation whose dispatcher has no push
+// client yet attaches without hints.
 func (self *EvsComponent) Attach(env *SidecarEnv) error {
+	attachment := &evsComponentAttachment{env: env}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.env = env
+		self.attachment = attachment
 	}()
 	remove := func() {}
 	if env.Subprotocol != nil {
-		if unsubscribe, err := env.Subprotocol.Subscribe(PushTopicEvsPrefix, func(notice PushNotice) {
+		if unsubscribe, err := env.Subprotocol.subscribeCaughtUp(PushTopicEvsPrefix, func(notice PushNotice) {
 			switch {
 			case notice.Kind == uint32(protocol.MessageType_EVS_HEAD_CHANGED) && 0 < len(notice.Hint):
 				self.ReceiveHint(notice.Topic, notice.Version, notice.Hint)
@@ -201,10 +213,14 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	go func() {
 		<-env.Ctx.Done()
 		remove()
+		if 0 < attachment.queuedCount.Load() {
+			// a queue drops what still stands in it as its generation ends
+			self.client.NoteIncompleteReset()
+		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.env == env {
-			self.env = nil
+		if self.attachment == attachment {
+			self.attachment = nil
 		}
 	}()
 	return nil
@@ -216,7 +232,7 @@ func (self *EvsComponent) Close() {
 	removeEffectLookups := func() func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.env = nil
+		self.attachment = nil
 		self.closed = true
 		remove := self.removeEffectLookups
 		self.removeEffectLookups = nil
@@ -232,8 +248,13 @@ func (self *EvsComponent) Close() {
 }
 
 // A reset's notice on evs:<repo_id>: handed to the running generation's queue without waiting, as a hint is, false
-// when there is none or the topic is not an evs repo's.
+// when there is none or the topic is not an evs repo's. One on evs: alone says that any repo may have moved, and every
+// subscribed one is read.
 func (self *EvsComponent) receiveResync(topic string, version uint64) bool {
+	if topic == PushTopicEvsPrefix {
+		self.client.NoteIncompleteReset()
+		return true
+	}
 	idText, found := strings.CutPrefix(topic, PushTopicEvsPrefix)
 	if !found {
 		return false
@@ -242,22 +263,41 @@ func (self *EvsComponent) receiveResync(topic string, version uint64) bool {
 	if err != nil || repoId.String() != idText {
 		return false
 	}
-	env := func() *SidecarEnv {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.env
-	}()
-	if env == nil {
-		return false
-	}
-	return env.Enqueue(0, func(ctx context.Context) {
+	return self.enqueueNotice(0, func() {
 		self.client.ReceiveResync(repoId, version)
 	})
 }
 
+// Hands run, one notice's work, to the running generation's queue without waiting, false when there is none or the
+// queue refuses it. The push client keeps a version as applied once it gave the notice, so no later page names what a
+// queue dropped: the subscriptions then read every repo, as after a reset that did not complete.
+func (self *EvsComponent) enqueueNotice(byteCount int, run func()) bool {
+	attachment := func() *evsComponentAttachment {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.attachment
+	}()
+	if attachment == nil {
+		self.client.NoteIncompleteReset()
+		return false
+	}
+	attachment.queuedCount.Add(1)
+	taken := attachment.env.Enqueue(byteCount, func(ctx context.Context) {
+		run()
+		attachment.queuedCount.Add(-1)
+	})
+	if !taken {
+		attachment.queuedCount.Add(-1)
+	}
+	if !taken || attachment.env.Ctx.Err() != nil {
+		self.client.NoteIncompleteReset()
+	}
+	return taken
+}
+
 // A hint on evs:<repo_id>: topic, PushHint.version and its delta. Hands it to the running generation's queue without
 // waiting, false when there is none, the topic is not an evs repo's, or the queue is full, in which case it is dropped
-// and counted there: a hint is a prompt, and the hourly resync covers a lost one (§11.10's gap row).
+// and counted there, and every subscribed repo is read (enqueueNotice; §11.10's gap row).
 func (self *EvsComponent) ReceiveHint(topic string, version uint64, delta []byte) bool {
 	idText, found := strings.CutPrefix(topic, PushTopicEvsPrefix)
 	if !found {
@@ -267,16 +307,8 @@ func (self *EvsComponent) ReceiveHint(topic string, version uint64, delta []byte
 	if err != nil || repoId.String() != idText {
 		return false
 	}
-	env := func() *SidecarEnv {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.env
-	}()
-	if env == nil {
-		return false
-	}
 	deltaCopy := append([]byte{}, delta...)
-	return env.Enqueue(len(deltaCopy), func(ctx context.Context) {
+	return self.enqueueNotice(len(deltaCopy), func() {
 		self.client.ReceiveHint(repoId, version, deltaCopy)
 		self.askMapper(repoId, deltaCopy)
 	})
@@ -387,38 +419,98 @@ func (self *Sidecar) fileTeamRepoCreate(ctx context.Context, kind bridge.SignedT
 // Files this device as an admin of its member's mailbox, as §15.7 has each consented device do once it is seated, with
 // nobody asked: an act that takes no other statement and answers no presence check.
 func (self *Sidecar) fileMailboxAdmin(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
-	client := self.followedConfigClient()
-	if client == nil {
-		return ErrEvsNoConfig
-	}
-	act, err := self.newAct(SidecarActUnconfirmed)
-	if err != nil {
-		return err
-	}
-	act.mailboxAdmin = true
-	return runStatementAct(ctx, client, act, nil, kind, body)
+	return self.fileOwnAdmin(ctx, func(act *sidecarAct) { act.mailboxAdmin = true }, kind, body)
 }
 
 // Files this device as an admin of a merged repo that lost its last one, to sign for what was moved in there: §11.13.1's
 // vouch row has it do so with nobody asked, the removal's review having said so to whoever confirmed that.
 func (self *Sidecar) fileMovedAdmin(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
-	client := self.followedConfigClient()
-	if client == nil {
+	return self.fileOwnAdmin(ctx, func(act *sidecarAct) { act.movedAdmin = true }, kind, body)
+}
+
+// Files this device's own RepoAdmin{add} of a repo, in the act that mark marks as such a filing, and files it once. Who
+// asks judged by a state that may lag the log, and a generation may have ended while the post of one was on its way. So
+// one this device signed that has not landed yet is posted again first, the same bytes, since one that met the store's
+// holder away is posted by nothing else before the next start (sidecarPostGoesAgain): ErrSidecarActPending while it
+// still waits, and one past its not_after is over. Nothing is filed where the log's newest state holds this device's
+// row already, nor in a mailbox whose member took the row away since, which only an act of theirs puts back.
+func (self *Sidecar) fileOwnAdmin(ctx context.Context, mark func(act *sidecarAct), kind bridge.SignedType, body proto.Message) error {
+	client, identity := self.followedConfigClient(), self.currentIdentity()
+	switch {
+	case client == nil:
 		return ErrEvsNoConfig
+	case identity == nil:
+		return ErrSidecarNoIdentity
+	case !sidecarMailboxAdminAdd(kind, body, identity.SidecarId):
+		return ErrSidecarActMode
+	}
+	repoId, err := IdFromBytes(body.(*protocol.RepoAdmin).GetRepoId())
+	if err != nil {
+		return err
+	}
+	// before the state: one that lands in between has left the pending records, and the state read after them holds it
+	pending, err := self.ownAdminPending(repoId, identity.SidecarId)
+	if err != nil {
+		return err
+	}
+	if pending {
+		postErr := self.PostPendingStatements(ctx)
+		if pending, err = self.ownAdminPending(repoId, identity.SidecarId); err != nil {
+			return err
+		}
+		if pending {
+			return errors.Join(fmt.Errorf("%w: this device's RepoAdmin of the repo", ErrSidecarActPending), postErr)
+		}
+	}
+	state, err := client.newestState(ctx)
+	if err != nil {
+		return err
+	}
+	if evsRepoAdminRowStands(state.Repo(repoId), identity.SidecarId) {
+		return nil
 	}
 	act, err := self.newAct(SidecarActUnconfirmed)
 	if err != nil {
 		return err
 	}
-	act.movedAdmin = true
+	mark(act)
+	if act.mailboxAdmin && evsRepoAdminRowRemoved(state.Repo(repoId), identity.SidecarId) {
+		return fmt.Errorf("%w: this device's row in the mailbox was taken away", ErrSidecarActMode)
+	}
 	return runStatementAct(ctx, client, act, nil, kind, body)
+}
+
+// Whether repo keeps a RepoAdmin row of sidecarId that a RepoAdmin{remove} ended, and none that stands.
+func evsRepoAdminRowRemoved(repo *protocol.AclRepo, sidecarId Id) bool {
+	return !evsRepoAdminRowStands(repo, sidecarId) && slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+		return bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
+	})
+}
+
+// Whether a RepoAdmin{add} of this device in the repo is signed here and has not landed yet.
+func (self *Sidecar) ownAdminPending(repoId Id, sidecarId Id) (bool, error) {
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return false, err
+	}
+	for _, pending := range pendings {
+		signed, admin := &bridge.Signed{}, &protocol.RepoAdmin{}
+		if proto.Unmarshal(pending.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_REPO_ADMIN ||
+			proto.Unmarshal(signed.GetBody(), admin) != nil {
+			continue
+		}
+		if sidecarMailboxAdminAdd(bridge.SignedType_SIGNED_REPO_ADMIN, admin, sidecarId) && bytes.Equal(admin.GetRepoId(), repoId.Bytes()) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Files the RepoCreate of a repo the island of a device that a store left starts with (DESIGN 11.13.1's move row): the
 // review of the removal said so to the person who confirmed it, and the log is this device's own. It takes no other
 // statement, and none on a store another device holds.
 func (self *Sidecar) fileLeftRepo(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
-	if !self.storageJoinHoldsIsland() {
+	if !self.storageTakesLeft() {
 		return fmt.Errorf("%w: only a device's own island starts with what it held waiting", ErrSidecarActMode)
 	}
 	client := self.followedConfigClient()

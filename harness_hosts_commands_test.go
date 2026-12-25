@@ -51,7 +51,7 @@ func TestHarnessHostsCommandKinds(t *testing.T) {
 // starts with the largest command's peak on any host, and where that is more
 // than this host could ever hold it is a reason to wait, not to refuse.
 func TestHarnessHostsLikeWork(t *testing.T) {
-	const gib = int64(1) << 30
+	const gib = int64(1024 * 1024 * 1024)
 	clock := newHarnessTestClock()
 	small, large := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2})
 	small.Available = 14 * gib
@@ -99,7 +99,7 @@ func TestHarnessHostsLikeWork(t *testing.T) {
 // Two 20 GB copies fit in the 40 GB over a 100 GB volume's reserve. Once a
 // sample shows a finished copy as used space, it is not taken off again.
 func TestHarnessHostsCopyCountedOnce(t *testing.T) {
-	const gib = int64(1) << 30
+	const gib = int64(1024 * 1024 * 1024)
 	clock := newHarnessTestClock()
 	sample := testHarnessHostSample(clock, Id{1})
 	h := testHarnessHostPool(t, clock, &sample)
@@ -148,7 +148,7 @@ func TestHarnessHostsCopyCountedOnce(t *testing.T) {
 // A copy that outgrew its measure is counted at what it holds, and refused
 // only where it breaks the volume's reserve: 40 GB are free above it here.
 func TestHarnessHostsCopyOutgrowsMeasure(t *testing.T) {
-	const gib = int64(1) << 30
+	const gib = int64(1024 * 1024 * 1024)
 	clock := newHarnessTestClock()
 	sample := testHarnessHostSample(clock, Id{1})
 	h := testHarnessHostPool(t, clock, &sample)
@@ -180,7 +180,7 @@ func TestHarnessHostsLaterShardYields(t *testing.T) {
 	sample := testHarnessHostSample(clock, Id{1})
 	sample.Physical, sample.Logical = 3, 3
 	h := testHarnessHostPool(t, clock, &sample)
-	if err := h.hosts.measure(sample.SidecarId, "bash make", 1<<20, .1, false); err != nil {
+	if err := h.hosts.measure(sample.SidecarId, "bash make", 1024*1024, .1, false); err != nil {
 		t.Fatal(err)
 	}
 	reserve := func(rank harnessHostRank, restartable bool) *harnessHostLease {
@@ -315,6 +315,7 @@ func TestHarnessHostsWriterCap(t *testing.T) {
 // An enclave whose commands share the tokens of its root.
 type testHarnessHostRootContainer struct{ *testHarnessBashContainer }
 
+// Refused: nothing here opens a real root.
 func (self *testHarnessHostRootContainer) RootHandle() (*os.File, error) {
 	return nil, errors.New("the test opens no root")
 }
@@ -366,10 +367,44 @@ func TestHarnessHostsStoppedBeforeItsProcess(t *testing.T) {
 	}
 }
 
+// DUE-21. The harness of an agents' enclave asks its sponsor's settings again before each command. A test run stopped to
+// give its room back while it asks is queued again too, and isn't taken for one whose container is gone.
+func TestHarnessHostsStoppedAsItsContainerIsAsked(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	sample := testHarnessHostSample(world.clock, Id{1})
+	pool := testHarnessHostPool(t, world.clock, &sample).hosts
+	container := newTestHarnessBashContainer()
+	container.onExec = func(*EnclaveContainerExec) error { return errors.New("the test starts no process") }
+	world.harness.hosts, world.harness.container, agent.profile = pool, container, HarnessProfileEnclave
+	asked := 0
+	role := &enclaveHarnessRole{active: &enclaveHarnessService{ctx: t.Context(), container: container, mark: func() {}, check: func(context.Context) error {
+		asked++
+		if asked == 1 {
+			pool.pressure(sample.SidecarId, true)
+			pool.pressure(sample.SidecarId, false)
+		}
+		return nil
+	}}}
+	bash := &harnessBashTool{settings: DefaultHarnessSettings(), clock: world.clock, container: role}
+	call := NewHarnessCall(&HarnessCallArgs{Run: agent.run, Profile: HarnessProfileEnclave, ToolCallId: "check", ToolName: harnessToolBash})
+	call.agent, call.tier = agent, HarnessToolTierWrite
+	runs := 0
+	tool := &harnessTestTool{name: harnessToolBash, tier: HarnessToolTierWrite, execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		runs++
+		_, err := bash.executeCommand(ctx, []string{"make", "test"}, time.Minute)
+		return nil, err
+	}}
+	_, err := call.executeOnHost(t.Context(), tool, []byte(`{"command":"make test"}`), nil)
+	if runs != 2 || asked != 2 || err == nil || err.Error() != "the test starts no process" {
+		t.Fatalf("after it was stopped, %d runs, %d of them asked, %v", runs, asked, err)
+	}
+}
+
 // A command killed for memory runs again with its figure raised, and stops
 // where the figure is more than any host has.
 func TestHarnessHostsMemoryKillQueuesAgain(t *testing.T) {
-	const gib = int64(1) << 30
+	const gib = int64(1024 * 1024 * 1024)
 	world, value := newHarnessWorkEventWorld(t, nil)
 	agent := value.(*harnessAgent)
 	sample := testHarnessHostSample(world.clock, Id{1})
@@ -420,8 +455,8 @@ func TestHarnessHostsMemoryKillQueuesAgain(t *testing.T) {
 	}
 	// a small figure grows by at least 100 MiB
 	history := &harnessHostHistory{}
-	history.raise(50<<20, world.clock.Now(), pool.settings)
-	if history.raised != 150<<20 {
+	history.raise(50*1024*1024, world.clock.Now(), pool.settings)
+	if history.raised != 150*1024*1024 {
 		t.Fatalf("a small figure rose to %d", history.raised)
 	}
 }
@@ -570,13 +605,17 @@ func TestHarnessWriterCopyRunEnd(t *testing.T) {
 // Stands in for EVS, which takes every branch as a writer's turn ends.
 type testHarnessPushedWriters struct{}
 
+// Nothing happens as a turn starts.
 func (self testHarnessPushedWriters) TurnStart(agent HarnessAgent) {}
 
+// Nothing happens as a turn ends.
 func (self testHarnessPushedWriters) TurnEnd(agent HarnessAgent) {}
 
+// Nothing is told of a slow call.
 func (self testHarnessPushedWriters) ToolCallSlow(agent HarnessAgent, toolCallId string, toolName string) {
 }
 
+// Takes every branch the turn left, as EVS does.
 func (self testHarnessPushedWriters) runSettled(agent HarnessAgent) {
 	writer := agent.(*harnessAgent)
 	writer.stateLock.Lock()

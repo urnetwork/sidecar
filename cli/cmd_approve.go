@@ -324,10 +324,10 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("%s  the team's people: %s  approve\n", proposal.ProposalId, urMemberMovesText(proposal))
 		}
 		if requestsErr != nil {
-			fmt.Fprintf(cli.stderr, "ur approve: the requests did not list: %s\n", requestsErr)
+			fmt.Fprintf(cli.stderr, "ur approve: the requests did not list: %s\n", urTerminalText(requestsErr.Error()))
 		}
 		if proposalsErr != nil {
-			fmt.Fprintf(cli.stderr, "ur approve: the changes to the team's people did not list: %s\n", proposalsErr)
+			fmt.Fprintf(cli.stderr, "ur approve: the changes to the team's people did not list: %s\n", urTerminalText(proposalsErr.Error()))
 		}
 		return nil
 	}
@@ -390,6 +390,7 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			fmt.Fprintln(tty, urDeviceRevokeItemLine(planItem))
 		}
 		urPrintVoidedBindingNote(tty, revokePlan.Items)
+		urPrintInboxNote(tty, revokePlan.Items)
 		urPrintMovedRepoNote(tty, revokePlan.Items)
 		if 1 < revokePlan.Signatures {
 			fmt.Fprintf(tty, "  it takes %d admins: this signs the proposal and suspends the device at once\n", revokePlan.Signatures)
@@ -523,6 +524,8 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		fmt.Fprintf(tty, ", from entry %d", proposal.SinceN)
 		if proposal.SinceTimeMs != 0 {
 			fmt.Fprintf(tty, " (%s)", time.UnixMilli(proposal.SinceTimeMs).UTC().Format(time.RFC3339))
+		} else {
+			fmt.Fprint(tty, " (older than the entries this device keeps, so its time is not known)")
 		}
 	}
 	fmt.Fprintln(tty)
@@ -530,6 +533,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		fmt.Fprintln(tty, urDeviceRevokeItemLine(item))
 	}
 	urPrintVoidedBindingNote(tty, proposal.Items)
+	urPrintInboxNote(tty, proposal.Items)
 	urPrintMovedRepoNote(tty, proposal.Items)
 	fmt.Fprintf(tty, "  proposed at entry %d, signed so far by %s\n", proposal.ProposedAt, strings.Join(proposal.Signers, ", "))
 	if proposal.Suspended {

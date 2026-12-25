@@ -229,6 +229,7 @@ type testRaiseWorld struct {
 	broker *testRaiseBroker
 }
 
+// A broker behind the approval world, asked for a raise of the budget.
 func newTestRaiseWorld(t *testing.T) *testRaiseWorld {
 	t.Helper()
 	approvals := newTestApprovalWorld(t)
@@ -444,7 +445,8 @@ func TestBudgetRaiseAskedAfterItsApprovalRanOut(t *testing.T) {
 	}
 }
 
-// A gateway grant keeps the amount it was raised to, so making it again months later asks nobody.
+// A grant's raise that names no agent, as each did before QD-1436, keeps its amount, so asking again months later asks
+// nobody.
 func TestBudgetRaiseOfAGrantStands(t *testing.T) {
 	world := newTestRaiseWorld(t)
 	grantId := NewId()

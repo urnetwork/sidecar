@@ -7,6 +7,10 @@
 //	           life, since every path and external join signs it afresh, and the time this device recorded at its
 //	           last adopted path commit or external join (the sync record), which also covers an engine that keeps a
 //	           credential across paths
+//	set back   a last path either source dates after now was written while the clock ran ahead, and counts for
+//	           nothing: it would hold the next one back until that date came. Until an answer of api's has set the
+//	           clock it counts, since a clock that lost its time runs behind, and a path dated by it would show
+//	           every other device a stale leaf
 //	at once    a join through the last-resort KeyPackage owes a path at its first opportunity, whatever the
 //	           interval: until then its leaf's HPKE key is every other Welcome's that package serves (RFC 9420
 //	           §16.8; 6.2.2)
@@ -44,6 +48,20 @@ func gkmLeafLastChange(member MlsMember) time.Time {
 	return time.UnixMilli(credential.GetNotAfter()).Add(-gkmCredentialLifetime)
 }
 
+// When a leaf last committed a path as its own credential and this device's record show it, the later of the two that
+// did not run ahead of now, zero where neither stands. A path dated by a clock that ran ahead would hold the next one
+// back until that date came, and a key somebody learned meanwhile would go on opening the repo. clockRead is whether
+// anything has set the clock now is read from: until then a later time may be the right one, and both count.
+func gkmLastPath(leafChange time.Time, committedAt time.Time, now time.Time, clockRead bool) time.Time {
+	lastPath := time.Time{}
+	for _, at := range []time.Time{leafChange, committedAt} {
+		if lastPath.Before(at) && (!clockRead || !gkmKeptAhead(at, now)) {
+			lastPath = at
+		}
+	}
+	return lastPath
+}
+
 // Whether this leaf's self-update is due at now, and when its last path was. A leaf with no last path either source
 // shows is due.
 func (self *gkmGroupManager) selfUpdateDueInFlow(group MlsGroup, now time.Time) (bool, time.Time, error) {
@@ -52,10 +70,8 @@ func (self *gkmGroupManager) selfUpdateDueInFlow(group MlsGroup, now time.Time) 
 	if err != nil {
 		return false, time.Time{}, err
 	}
-	lastPath := gkmLeafLastChange(group.Self())
-	if lastPath.Before(record.pathCommittedAt) {
-		lastPath = record.pathCommittedAt
-	}
+	clockRead := client.args.clockRead == nil || client.args.clockRead()
+	lastPath := gkmLastPath(gkmLeafLastChange(group.Self()), record.pathCommittedAt, now, clockRead)
 	if record.selfUpdateOwed {
 		return true, lastPath, nil
 	}
@@ -123,7 +139,7 @@ func (self *GkmGroupClient) RunSelfUpdate(ctx context.Context, repoId Id) error 
 	if err != nil || !due {
 		return err
 	}
-	if err := manager.runPendingInFlow(ctx); err != nil {
+	if err := manager.runPendingInFlow(ctx, false); err != nil {
 		return err
 	}
 	pins, group, due, err := leaf()

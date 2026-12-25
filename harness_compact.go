@@ -491,6 +491,10 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			failure = event.Error
 		}
 	}), observed)
+	if failure == nil && usage != nil && usage.outputCut {
+		// half a summary would stand for the work it replaces, and half a review for a whole one
+		failure = newInferError(InferErrorEngineFailed, "the answer reached its output limit")
+	}
 	if err != nil {
 		hold.release()
 	} else {

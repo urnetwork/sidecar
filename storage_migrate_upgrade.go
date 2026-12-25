@@ -13,11 +13,13 @@
 //	repos     every repo the store's verified config names, the config repo first, listed again at the start and once
 //	          the log stopped, so none made meanwhile is left behind. One this device does not administer stops the
 //	          move before its log leaves, as a clash naming a device that does
-//	follow    another device of a store that moved up takes the hosted store once the holder it used no longer answers
-//	          and the hosted store has the network's log: api serves the one of the same Genesis as far as this device
-//	          verified it, and evs its config repo. After a renewal both still have the start of a log a device's store
-//	          keeps, api's ending there and evs's config repo a tombstone. It looks when the holder falls silent, then
-//	          at the wait a redial takes; the holder's own moved answer switches it sooner
+//	follow    another device of a store that moved up takes the hosted store once that has the network's log: api serves
+//	          the one of the same Genesis as far as this device verified it, and evs its config repo. After a renewal
+//	          both still have the start of a log a device's store keeps, api's ending there and evs's config repo a
+//	          tombstone. The holder's own moved answer switches it soonest. It looks itself as well: at a start and a
+//	          foreground, when the holder falls silent, then at the wait a redial takes, when the holder is back, and
+//	          every Storage.Device.ListenersListInterval while it answers. A holder that came back from a copy of its
+//	          store older than the move knows of none, and takes writes that never reach the hosted store
 //	withdraw  a tier that falls again before the log was handed over takes the pending proposal back: the store is
 //	          where the network's content belongs
 //
@@ -29,6 +31,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -218,9 +221,9 @@ func (self *AclState) takesRepoAdmin(sidecarId Id, repoId Id, n uint64, now time
 	return err == nil
 }
 
-// The store of another device's this device still uses though the tier names the hosted one, and how long its holder
-// has not answered: it may have moved up. Nil for any other, or one whose holder answers.
-func (self *Sidecar) silentStoreBeforeUpgrade() (StorageStoreRef, *time.Duration) {
+// The store of another device's this device still uses though the tier names the hosted one: it may have moved up. Nil
+// for any other.
+func (self *Sidecar) remoteStoreBeforeUpgrade() (StorageStoreRef, *storageRemoteStore) {
 	if !self.storageModeKnown() || !storageRefHosted(self.currentStoreRef()) || self.sidecarApi == nil {
 		return StorageStoreRef{}, nil
 	}
@@ -234,13 +237,56 @@ func (self *Sidecar) silentStoreBeforeUpgrade() (StorageStoreRef, *time.Duration
 	if remote == nil {
 		return StorageStoreRef{}, nil
 	}
-	return inUse, remote.silentFor()
+	return inUse, remote
+}
+
+// Looks whether the store of another device's that this device still uses moved up (the file header's follow row), and
+// answers the wait before the next look; false where this device uses none, or took the hosted store now. Each pass looks
+// while the holder is silent. While it answers a pass looks once its time came, or at once where now, a person having
+// opened the app. Under the join's passLock.
+func (self *Sidecar) lookForStoreUpgrade(ctx context.Context, settings *SidecarStorageSettings, interval time.Duration, now bool) (time.Duration, bool) {
+	join := self.storageJoin()
+	_, remote := self.remoteStoreBeforeUpgrade()
+	if remote == nil {
+		join.upgradeLookAt = time.Time{}
+		return 0, false
+	}
+	if wait := join.upgradeLookAt.Sub(self.clock.Now()); remote.silentFor() == nil && !now && 0 < wait {
+		return wait, true
+	}
+	defaults := DefaultSidecarStorageSettings()
+	least := cmp.Or(max(settings.HolderRetryInterval, 0), defaults.HolderRetryInterval)
+	most := max(least, cmp.Or(max(settings.HolderRetryMaxInterval, 0), defaults.HolderRetryMaxInterval))
+	readCtx, cancel := context.WithTimeout(ctx, least)
+	err := self.followStoreUpgrade(readCtx)
+	cancel()
+	if err != nil && ctx.Err() == nil {
+		self.log.Infof("[storage]whether the store another device holds moved up is not known yet: %s", err)
+	}
+	if _, remote = self.remoteStoreBeforeUpgrade(); remote == nil {
+		join.upgradeLookAt = time.Time{}
+		return 0, false
+	}
+	if silentFor := remote.silentFor(); silentFor != nil {
+		// by how long it has been away, so no other wake puts the next look off; once it is back this look counts for the
+		// shortest wait alone, since what comes back may be an older copy
+		join.upgradeLookAt = self.clock.Now().Add(min(least, interval))
+		return min(max(least, *silentFor), most, interval), true
+	}
+	wait := interval
+	if err != nil {
+		wait = join.nextRetry(settings, interval)
+	} else {
+		join.resetRetry()
+	}
+	join.upgradeLookAt = self.clock.Now().Add(wait)
+	return wait, true
 }
 
 // Has this device follow a store another device held up to the hosted store (the file header's follow row).
 func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
-	inUse, silentFor := self.silentStoreBeforeUpgrade()
-	if silentFor == nil {
+	inUse, remote := self.remoteStoreBeforeUpgrade()
+	if remote == nil {
 		return nil
 	}
 	held, err := self.sidecarApi.ReadConfigProjection(ctx, 0)
@@ -292,22 +338,48 @@ func (self *Sidecar) hostedRepoServed(ctx context.Context, repoId Id) (bool, err
 
 // hostedRepoServed, whose read goes again after a refusal that refuses nothing only where again.
 func (self *Sidecar) askHostedRepoServed(ctx context.Context, repoId Id, again bool) (bool, error) {
+	served, _, err := self.askHostedRepo(ctx, repoId, again)
+	return served, err
+}
+
+// askHostedRepoServed, and of a repo that is not served whether the move of its whole store is bringing it there.
+func (self *Sidecar) askHostedRepo(ctx context.Context, repoId Id, again bool) (served bool, arriving bool, err error) {
+	err = self.readHostedRepo(ctx, repoId, again)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
+		refusal, _ := EvsErrorOf(err)
+		return false, refusal.Arriving, nil
+	}
+	return err == nil, false, err
+}
+
+// Whether the hosted store says that the repo moved away from it, as the network's store takes each along as it moves down,
+// or that the move of a whole store brings it back. Of a repo it never had, or one still in the making, it says something
+// else. Asked once.
+func (self *Sidecar) hostedRepoMoved(ctx context.Context, repoId Id) (bool, error) {
+	err := self.readHostedRepo(ctx, repoId, false)
+	if refusal, ok := EvsErrorOf(err); ok && (refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED || refusal.Arriving) {
+		return true, nil
+	}
+	if storageFollowedAnswered(err) {
+		return false, nil
+	}
+	return false, err
+}
+
+// One read of the repo's refs at the hosted store, for what it says of the repo.
+func (self *Sidecar) readHostedRepo(ctx context.Context, repoId Id, again bool) error {
 	handle := self.StoreHandle(StorageStoreRef{Mode: StorageModeHosted})
 	if err := handle.Err(); err != nil {
-		return false, err
+		return err
 	}
 	// calls of its own: an app that starts with no log kept has no evs client before a store that answers gives it one
 	calls := &evsHttp{settings: self.settings.Evs, clock: self.clock}
 	calls.setEndpoint(handle.Evs())
-	err := calls.callMessage(ctx, &evsCall{
+	return calls.callMessage(ctx, &evsCall{
 		route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId) + "/refs",
 		repoId: repoId, role: evsScopeRead, retry: again,
 	}, &protocol.EvsRefsReply{})
-	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
-		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 // Takes back each upgrade no one started, its tier having fallen again: the whole move up, and an island's merge into

@@ -12,6 +12,11 @@
 //	ends      at its end; as the person turns it off; an agent's as AgentRevoke ends its registration, and as the person
 //	          turns their agents' support off. What waits then is dropped, and so is what was queued before the grant that
 //	          stands now began or waited past RetryWindow
+//	indexer   the network's indexer enclave is no one member's and reads no vault, so its own failures go under a grant
+//	          of the network's instead, support.indexer in the signed compute block, which an Owner's or Admin's
+//	          confirmed act gives and ends on their own device (support_sources_indexer.go). It covers that enclave
+//	          alone, and no person's grant covers it. The enclave names itself by the one fixed sender the service
+//	          takes of it, reads no conversation, and records nothing, holding no vault to record in
 //	failures  the support log's codes of severity failed since the grant began, never support's or the log's own, so a
 //	          report that fails causes none. A code goes at most once each AutoRepeatInterval, what came meanwhile in its
 //	          count, and no more once support closed its item or the person removed it, until ur's version changes
@@ -109,6 +114,34 @@ func supportAutoGrantOf(grants []*SupportAutoGrant, agentId *Id, now time.Time, 
 		}
 	}
 	return found
+}
+
+// The sender of the network's indexer enclave's reports: the one name with a place that the service takes from a token
+// with no member (FEEDBACK-SYSTEM.md section 10.3).
+const (
+	supportIndexerSenderAgent = "indexer"
+	supportIndexerSenderWhere = "enclave"
+)
+
+// Whether this sidecar is the network's indexer enclave, whose failures go under the network's grant alone.
+func (self *SupportSources) isIndexer() bool {
+	return self.Indexer != nil && self.Indexer.SupportIndexerSelf()
+}
+
+// Every grant a report may leave this sidecar under, read now: on the network's indexer enclave the network's own, and
+// anywhere else those in the person's vault.
+func (self *SupportSources) automaticGrants(ctx context.Context) ([]*SupportAutoGrant, error) {
+	if self.isIndexer() {
+		grant, err := self.Indexer.SupportIndexerGrant()
+		if err != nil || grant == nil {
+			return nil, err
+		}
+		return []*SupportAutoGrant{grant}, nil
+	}
+	if self.Auto == nil {
+		return nil, nil
+	}
+	return self.Auto.SupportAutoGrants(ctx)
 }
 
 // What an outbox message holds beside its body where a grant lets it go.
@@ -343,12 +376,15 @@ func (self *SupportClient) automaticLimit(state *supportState, sender string, co
 
 // One automatic report to queue.
 type supportAutoArgs struct {
-	// the sender's reference, and the agent it stands for, "" for sidecar itself
-	sender    string
-	agent     string
-	agentId   *Id
-	failure   *supportLogFailure
-	host      *SupportLogBundleHost
+	// the sender as the body names it, an opaque reference or the indexer enclave's fixed name, and the agent it stands
+	// for, "" for sidecar itself
+	sender  *SupportBodySender
+	agent   string
+	agentId *Id
+	failure *supportLogFailure
+	host    *SupportLogBundleHost
+	// the run the agent's process belongs to, nil for none and for sidecar itself
+	run       *RunFile
 	disclosed uint32
 	scope     string
 }
@@ -389,11 +425,11 @@ func (self *SupportClient) queueAutomatic(ctx context.Context, owner supportWrit
 		return nil, err
 	}
 	now := self.clock.Now()
-	body, err := self.reportBody(args.failure, args.host, &SupportBodySender{Agent: args.sender}, args.disclosed)
+	body, err := self.reportBody(args.failure, args.host, args.run, args.sender, args.disclosed)
 	if err != nil {
 		return nil, err
 	}
-	if refusal := self.automaticLimit(state, args.sender, args.failure.code.String(), body.Client.Version, now); refusal != nil {
+	if refusal := self.automaticLimit(state, args.sender.Agent, args.failure.code.String(), body.Client.Version, now); refusal != nil {
 		return nil, refusal
 	}
 	encoded, err := json.Marshal(body)
@@ -415,7 +451,7 @@ func (self *SupportClient) queueAutomatic(ctx context.Context, owner supportWrit
 		Disclosure:    args.disclosed,
 		Scope:         args.scope,
 		Auto: &supportOutboxAuto{
-			Sender: args.sender, Code: args.failure.code.String(), Version: body.Client.Version, ThroughSeconds: args.failure.last,
+			Sender: args.sender.Agent, Code: args.failure.code.String(), Version: body.Client.Version, ThroughSeconds: args.failure.last,
 		},
 	}
 	if err := self.enqueue(ctx, owner, item, [][]byte{nil}, nil); err != nil {
@@ -504,8 +540,8 @@ func (self *SupportClient) reportAsAgent(ctx context.Context, owner supportWrite
 		return nil, err
 	}
 	result, err := self.queueAutomatic(ctx, owner, &supportAutoArgs{
-		sender: key.Agent(args.Sender.AgentId, args.Sender.AgentName), agent: args.Sender.AgentName, agentId: args.Sender.AgentId,
-		failure: failure, host: args.Host, disclosed: disclosureVersion, scope: scope,
+		sender: &SupportBodySender{Agent: key.Agent(args.Sender.AgentId, args.Sender.AgentName)}, agent: args.Sender.AgentName, agentId: args.Sender.AgentId,
+		failure: failure, host: args.Host, run: args.Run, disclosed: disclosureVersion, scope: scope,
 	})
 	if err != nil {
 		return nil, self.refusedOr(sendArgs, err)
@@ -513,12 +549,12 @@ func (self *SupportClient) reportAsAgent(ctx context.Context, owner supportWrite
 	return result, nil
 }
 
-// Queues a report of each failure of sidecar's own that the network's grant covers and the limits let go: the ring is
-// read where it took a failure since the last read or one it held is due again, and the grant only where there is one
-// to report, so an idle device asks its vault for nothing.
+// Queues a report of each failure of sidecar's own that the person's grant for their network covers, or on the indexer
+// enclave the network's, and the limits let go: the ring is read where it took a failure since the last read or one it
+// held is due again, and the grant only where there is one to report, so an idle device asks its vault for nothing.
 func (self *SupportClient) reportFailures(owner supportWriteOwner) {
 	sources := self.currentSources()
-	if sources.Auto == nil || self.log == nil {
+	if sources.Auto == nil && !sources.isIndexer() || self.log == nil {
 		return
 	}
 	failureCount, now := self.log.automaticFailureCount(), self.clock.Now()
@@ -537,7 +573,7 @@ func (self *SupportClient) reportFailures(owner supportWriteOwner) {
 	}
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.PersonKeyTimeout)
 	defer cancel()
-	grants, err := sources.Auto.SupportAutoGrants(ctx)
+	grants, err := sources.automaticGrants(ctx)
 	if err != nil {
 		self.autoRun.wait(now.Add(self.settings.RetryFirstInterval))
 		return
@@ -547,7 +583,7 @@ func (self *SupportClient) reportFailures(owner supportWriteOwner) {
 		self.autoRun.read(failureCount, time.Time{})
 		return
 	}
-	sender, err := self.ownAutomaticSender(ctx, sources.Auto)
+	sender, err := self.ownAutomaticSender(ctx, sources)
 	if err != nil {
 		self.autoRun.wait(now.Add(self.settings.RetryFirstInterval))
 		return
@@ -562,7 +598,7 @@ func (self *SupportClient) reportFailures(owner supportWriteOwner) {
 	}
 	next := time.Time{}
 	for _, failure := range self.log.automaticFailures(grant.GrantedSeconds) {
-		if state.automaticThrough(sender, failure) {
+		if state.automaticThrough(sender.Agent, failure) {
 			continue
 		}
 		_, err := self.queueAutomatic(self.ctx, owner, &supportAutoArgs{
@@ -588,17 +624,23 @@ func (self *supportState) automaticThrough(sender string, failure *supportLogFai
 	return report != nil && failure.last <= report.ThroughSeconds
 }
 
-// This sidecar's own opaque reference.
-func (self *SupportClient) ownAutomaticSender(ctx context.Context, source SupportAutoSource) (string, error) {
-	sidecarId, err := source.SupportAutoSelf()
-	if err != nil {
-		return "", err
+// This sidecar as the sender of its own failures: its opaque reference, or the indexer enclave's fixed name.
+func (self *SupportClient) ownAutomaticSender(ctx context.Context, sources supportClientSources) (*SupportBodySender, error) {
+	if sources.isIndexer() {
+		return &SupportBodySender{Agent: supportIndexerSenderAgent, Where: supportIndexerSenderWhere}, nil
 	}
-	key, err := source.SupportAgentRefKey(ctx)
-	if err != nil {
-		return "", err
+	if sources.Auto == nil {
+		return nil, ErrSupportAutoUnavailable
 	}
-	return key.Sidecar(sidecarId), nil
+	sidecarId, err := sources.Auto.SupportAutoSelf()
+	if err != nil {
+		return nil, err
+	}
+	key, err := sources.Auto.SupportAgentRefKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &SupportBodySender{Agent: key.Sidecar(sidecarId)}, nil
 }
 
 // What a pass does with a waiting automatic report.
@@ -651,7 +693,9 @@ func (self *supportAutoGate) verdict(item *supportOutboxItem) supportAutoVerdict
 			return supportAutoEnded
 		}
 	}
-	if self.sources.Auto == nil {
+	isIndexer := self.sources.isIndexer()
+	if self.sources.Auto == nil && !isIndexer || agent && isIndexer {
+		// no grant can stand here, or the network's, which covers the enclave alone, never an agent
 		return supportAutoEnded
 	}
 	if self.err != nil {
@@ -669,7 +713,7 @@ func (self *supportAutoGate) verdict(item *supportOutboxItem) supportAutoVerdict
 	ctx, cancel := context.WithTimeout(self.client.ctx, self.client.settings.PersonKeyTimeout)
 	defer cancel()
 	var grants []*SupportAutoGrant
-	if grants, self.err = self.sources.Auto.SupportAutoGrants(ctx); self.err != nil {
+	if grants, self.err = self.sources.automaticGrants(ctx); self.err != nil {
 		return supportAutoWaits
 	}
 	// a grant given since the report was queued covers what comes after it began, not what waited from before
@@ -695,6 +739,8 @@ type SupportAutoView struct {
 	// Whether the network lets sidecar's own reports go, and the agents'.
 	Network       bool `json:"network"`
 	NetworkAgents bool `json:"network_agents"`
+	// The network's own grant for its indexer enclave; nil where this device cannot read the network's settings.
+	Indexer *SupportAutoIndexerView `json:"indexer,omitempty"`
 	// The days a grant takes where the person names none, and the most it takes.
 	DefaultDays int `json:"default_days"`
 	MaxDays     int `json:"max_days"`
@@ -708,11 +754,24 @@ type SupportAutoAgentView struct {
 	ExpiresMillis int64  `json:"expires_ms"`
 }
 
+// The network's grant for its indexer enclave.
+type SupportAutoIndexerView struct {
+	On            bool  `json:"on"`
+	GrantedMillis int64 `json:"granted_ms,omitempty"`
+	ExpiresMillis int64 `json:"expires_ms,omitempty"`
+	// Whether the person may turn it on and off here: an Owner or Admin, on their own approval-capable device.
+	CanSet bool `json:"can_set"`
+}
+
 // What the person turns on or off.
 type SupportAutoSetArgs struct {
 	On bool `json:"on"`
-	// One agent, by its name on this device; empty for the network, whose off ends every grant, the agents' too.
+	// One agent, by its name on this device; empty for the network, whose off ends every grant of the person's, the
+	// agents' too.
 	Agent string `json:"agent,omitempty"`
+	// The network's indexer enclave instead, an Owner's or Admin's act for the network. The person's own grants stay as
+	// they are, and none of their acts ends this one.
+	Indexer bool `json:"indexer,omitempty"`
 	// How long, turning on: 1 day at least; 0 takes the default.
 	Days int `json:"days,omitempty"`
 }
@@ -762,6 +821,11 @@ func (self *SupportClient) automaticViewOf(sources supportClientSources, grants 
 		view.On = true
 		view.GrantedMillis, view.ExpiresMillis = grant.GrantedSeconds*1000, grant.end(self.settings.AutoGrantMaxPeriod)*1000
 	}
+	if sources.Indexer != nil {
+		if grant, err := sources.Indexer.SupportIndexerGrant(); err == nil {
+			view.Indexer = self.indexerViewOf(grant, sources.Indexer.SupportIndexerSettable())
+		}
+	}
 	for _, grant := range grants {
 		if grant != nil && grant.AgentId != nil && grant.stands(now.Unix(), self.settings.AutoGrantMaxPeriod) && !supportAutoGrantRevoked(sources.Auto, grant) {
 			view.Agents = append(view.Agents, &SupportAutoAgentView{
@@ -773,10 +837,52 @@ func (self *SupportClient) automaticViewOf(sources supportClientSources, grants 
 	return view
 }
 
+// The view of the network's grant for its indexer enclave, off for none and for one past its end.
+func (self *SupportClient) indexerViewOf(grant *SupportAutoGrant, canSet bool) *SupportAutoIndexerView {
+	view := &SupportAutoIndexerView{CanSet: canSet}
+	if grant != nil && grant.stands(self.clock.Now().Unix(), self.settings.AutoGrantMaxPeriod) {
+		view.On = true
+		view.GrantedMillis, view.ExpiresMillis = grant.GrantedSeconds*1000, grant.end(self.settings.AutoGrantMaxPeriod)*1000
+	}
+	return view
+}
+
+// Turns the network's grant for its indexer enclave on for period, or off: an Owner's or Admin's act for the network,
+// saved in its signed policy. On waits for the network's own acknowledgment of support:urnetwork, which is the one that
+// covers the enclave, so a grant never stands while nothing could go under it. The answer is the grants as they now
+// stand.
+func (self *SupportClient) setIndexerReports(ctx context.Context, sources supportClientSources, args *SupportAutoSetArgs, period time.Duration) (*SupportAutoView, error) {
+	if args.Agent != "" {
+		return nil, errors.New("support: the network's indexer enclave runs no agents, so its reports are turned on without one")
+	}
+	if sources.Indexer == nil || !sources.Indexer.SupportIndexerSettable() {
+		return nil, ErrSupportIndexerAdmin
+	}
+	// read first, so a vault that does not answer refuses before the network's policy changes
+	view, err := self.AutomaticReports(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var grant *SupportAutoGrant
+	if args.On {
+		if err := sources.Indexer.SupportIndexerDisclosure(ctx); err != nil {
+			return nil, err
+		}
+		now := self.clock.Now()
+		grant = &SupportAutoGrant{GrantedSeconds: now.Unix(), ExpiresSeconds: now.Add(period).Unix()}
+	}
+	if err := sources.Indexer.SetSupportIndexerGrant(ctx, grant); err != nil {
+		return nil, err
+	}
+	view.Indexer = self.indexerViewOf(grant, true)
+	return view, nil
+}
+
 // Turns automatic reports on or off for all of the person's devices, on their own act alone, which the surface checks
 // before it calls: an app's settings, or a yes on /dev/tty with no harness process among the caller's ancestors.
 // Turning them on waits for support:urnetwork acknowledged at its current version, so the person has read who reads
-// them, and an agent's for the person's agents allowed to write to support. The answer is the grants as they now stand.
+// them, and an agent's for the person's agents allowed to write to support. With args.Indexer it is the network's grant
+// for its indexer enclave alone (setIndexerReports). The answer is the grants as they now stand.
 func (self *SupportClient) SetAutomaticReports(ctx context.Context, args *SupportAutoSetArgs) (*SupportAutoView, error) {
 	if args == nil {
 		return nil, errors.New("support: no change of automatic reports")
@@ -796,6 +902,11 @@ func (self *SupportClient) SetAutomaticReports(ctx context.Context, args *Suppor
 				return nil, fmt.Errorf("%w, from 1 to %d", ErrSupportAutoDays, supportAutoDays(self.settings.AutoGrantMaxPeriod))
 			}
 		}
+	}
+	if args.Indexer {
+		return self.setIndexerReports(ctx, sources, args, period)
+	}
+	if args.On {
 		if supportDisclosure(sources.Disclosures).approvedVersion() == 0 {
 			refusal := supportRefused(SupportRefusalDisclosureRequired)
 			refusal.DisclosureId = SupportDisclosureId
@@ -864,7 +975,7 @@ type SupportAutoPreview struct {
 // the log does not hold. Nothing is written or sent.
 func (self *SupportClient) PreviewAutomaticReports(ctx context.Context, code string) (*SupportAutoPreview, error) {
 	sources := self.currentSources()
-	if sources.Auto == nil {
+	if sources.Auto == nil && !sources.isIndexer() {
 		return nil, ErrSupportAutoUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, self.settings.PersonKeyTimeout)
@@ -877,7 +988,7 @@ func (self *SupportClient) PreviewAutomaticReports(ctx context.Context, code str
 		}
 		failures = []*supportLogFailure{failure}
 	} else {
-		grants, err := sources.Auto.SupportAutoGrants(ctx)
+		grants, err := sources.automaticGrants(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -887,13 +998,13 @@ func (self *SupportClient) PreviewAutomaticReports(ctx context.Context, code str
 		}
 		failures = self.log.automaticFailures(from)
 	}
-	sender, err := self.ownAutomaticSender(ctx, sources.Auto)
+	sender, err := self.ownAutomaticSender(ctx, sources)
 	if err != nil {
 		return nil, err
 	}
 	preview := &SupportAutoPreview{V: supportAutoVersion, Reports: []*SupportReportBody{}}
 	for _, failure := range failures {
-		body, err := self.reportBody(failure, self.bundleHost, &SupportBodySender{Agent: sender}, supportDisclosure(sources.Disclosures).Current)
+		body, err := self.reportBody(failure, self.bundleHost, nil, sender, supportDisclosure(sources.Disclosures).Current)
 		if err != nil {
 			return nil, err
 		}

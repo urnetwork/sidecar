@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -160,9 +161,11 @@ func harnessToolsCall(calls ...[3]string) *harnessScriptedCall {
 }
 
 // The context journal and renderer HARN-M11-04's tests write through, standing in for CTXH's SessionJournal and harness-1
-// renderer: each node fsynced to a file in the test's temp directory before Journal returns, and each request rendered
+// renderer: each node written to a file in the test's temp directory before Journal returns, and each request rendered
 // from the run's nodes, the path from the input node to its root, its newest compaction honored, untrusted nodes between
-// the markers.
+// the markers. It never syncs the file. No test here reads what a power cut leaves, which TestAppendDurableBeforeReturn
+// and TestPageJournalDurableBeforeCall hold the journal itself to, and on darwin a Sync flushes the whole drive
+// (F_FULLFSYNC): beside other work on it that takes up to a second a node, and a first pass then journals for minutes.
 type harnessTestJournal struct {
 	file *os.File
 
@@ -187,7 +190,7 @@ func newHarnessTestJournal(t *testing.T) *harnessTestJournal {
 	return &harnessTestJournal{file: file, runNodes: map[Id]map[string]*HarnessJournalNode{}}
 }
 
-// Journals node, fsynced.
+// Journals node.
 func (self *harnessTestJournal) Journal(ctx context.Context, node *HarnessJournalNode) error {
 	gate := func() func(node *HarnessJournalNode) error {
 		self.stateLock.Lock()
@@ -206,9 +209,6 @@ func (self *harnessTestJournal) Journal(ctx context.Context, node *HarnessJourna
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if _, err := self.file.Write(append(line, '\n')); err != nil {
-		return err
-	}
-	if err := self.file.Sync(); err != nil {
 		return err
 	}
 	nodes, ok := self.runNodes[node.RunId]
@@ -502,23 +502,47 @@ func harnessPromptIdle(t *testing.T, agent HarnessAgent, text string) {
 	}
 }
 
-// The events up to and with the first of eventType, failing past a guard.
+// The most events until reads for one it waits for: a run that emits more goes round without end.
+const harnessEventLogMaxCount = 1 << 16
+
+// The events up to and with the first of eventType. Fails where the run falls silent before it, or goes round without
+// end. A run that still emits is slow and not stuck, so the guard starts again with each event: a first pass and its
+// later steps run hundreds of commands, which take minutes on a busy machine.
 func (self *harnessEventLog) until(t *testing.T, eventType HarnessEventType) []*HarnessEvent {
 	t.Helper()
 	events := []*HarnessEvent{}
-	guard := time.After(60 * time.Second)
-	for {
+	for len(events) < harnessEventLogMaxCount {
 		select {
 		case event := <-self.events:
 			events = append(events, event)
 			if event.Type == eventType {
 				return events
 			}
-		case <-guard:
-			t.Fatalf("no %s after %d events: %v", eventType, len(events), harnessEventTypesOf(events))
+		case <-time.After(testScaled(60 * time.Second)):
+			t.Fatalf("no %s, and nothing else any more, after %d events: %v", eventType, len(events), harnessEventTypesOf(events))
 			return nil
 		}
 	}
+	t.Fatalf("no %s among %d events, the last %v", eventType, len(events), harnessEventTypesOf(events[len(events)-64:]))
+	return nil
+}
+
+// A run whose steps come slowly is waited for as long as they come.
+func TestHarnessEventLogWaitsForASlowRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := &harnessEventLog{events: make(chan *HarnessEvent)}
+		const stepCount = 10
+		go func() {
+			for range stepCount {
+				<-RealClock{}.After(59 * time.Second)
+				log.events <- NewHarnessEvent(HarnessEventWait)
+			}
+			log.events <- NewHarnessEvent(HarnessEventAgentSettled)
+		}()
+		if events := log.until(t, HarnessEventAgentSettled); len(events) != stepCount+1 {
+			t.Fatalf("read %v", harnessEventTypesOf(events))
+		}
+	})
 }
 
 // The events' types, a message_update as its nested type.

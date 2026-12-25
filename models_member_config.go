@@ -80,6 +80,9 @@ var (
 	ErrHarnessConfigRefused = errors.New("the harness config is written only by the person's own act on an approval-capable device, never through MCP, a hook or a harness")
 	// No verified config state, or no evs client: nothing was read or written.
 	ErrHarnessConfigUnavailable = errors.New("the harness config cannot be read now")
+	// An Admin admitted this device in the member's name and the member has yet to confirm it, so their vault is shut to
+	// it (DESIGN §8.5). Nothing was asked of the store, nothing read or written.
+	errHarnessConfigUnconsented = fmt.Errorf("%w: %w", ErrHarnessConfigUnavailable, ErrDeviceUnconsented)
 	// The store has not answered a read a run goes on without. Nothing was read yet.
 	errHarnessConfigLate = fmt.Errorf("%w: the store has not answered yet", ErrHarnessConfigUnavailable)
 	// The follower or the instance a read began under ended before it did.
@@ -120,11 +123,15 @@ type MemberHarnessConfigAuthority interface {
 	// removed or lost since, never compromised. For a record of what exists (cloud/<stack id>.json); the member's
 	// settings end with their writer (QD-1392).
 	FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool
-	// Whether the authorization log shows the sidecar out of the network for good. False for one that is only away,
-	// suspended or parked, and for one the log doesn't name, which this copy of it may have yet to.
+	// Whether the authorization log shows the sidecar out of it: removed, or left on an island of its own by the store
+	// indexer, until the store admits it again. ConfigClient.Removed answers no for one so left, which keeps its place
+	// in the network. False for one that is only away, suspended or parked, and for one the log doesn't name, which this
+	// copy of it may have yet to.
 	Removed(sidecarId Id) bool
 	// Whether the sidecar may write the member's config on the person's act: approval-capable (DESIGN §16.6).
 	ApprovalCapable(sidecarId Id) bool
+	// Whether nothing but the member's consent to the sidecar keeps their vault shut to it.
+	Unconsented(sidecarId Id, memberId Id) bool
 }
 
 // The store's judgments at one verified state: its rows, its acl and its record logs.
@@ -179,20 +186,24 @@ func (self *memberHarnessConfigStateAuthority) FormerConfigWriter(sidecarId Id, 
 	return self.acl.ConsentedForBeforeRemoval(sidecarId, memberId, authPosition)
 }
 
-// Its row revoked, or its member gone.
+// Its row revoked, as a member's own removal leaves each device of theirs.
 func (self *memberHarnessConfigStateAuthority) Removed(sidecarId Id) bool {
-	row := self.state.SidecarRow(sidecarId)
-	if row == nil {
-		return false
-	}
-	memberId, untagged := configRowMember(row)
-	return row.GetRevokedAt() != 0 || untagged && self.state.Member(memberId) == nil
+	return self.state.SidecarRow(sidecarId).GetRevokedAt() != 0
 }
 
 // AclState.ApprovalCapable, refusing an enclave's row as well.
 func (self *memberHarnessConfigStateAuthority) ApprovalCapable(sidecarId Id) bool {
 	row := self.state.SidecarRow(sidecarId)
 	return row != nil && !configRowEnclave(row) && self.acl.ApprovalCapable(sidecarId)
+}
+
+// AclState.harnessUnconsented, of a vault that opens to the sidecar by nothing else either.
+func (self *memberHarnessConfigStateAuthority) Unconsented(sidecarId Id, memberId Id) bool {
+	if !self.acl.harnessUnconsented(AclSidecarSubject(sidecarId), self.state.TimeMs()) {
+		return false
+	}
+	vaultId, held := self.auth.Vault(memberId)
+	return !held || !self.auth.Reads(vaultId, sidecarId)
 }
 
 // What a store runs on.
@@ -387,6 +398,10 @@ func (self *MemberHarnessConfig) place() (*memberHarnessConfigPlace, *MemberHarn
 	vaultId, held := authority.Vault(memberId)
 	if !held {
 		return nil, &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing}, nil
+	}
+	if authority.Unconsented(sidecarId, memberId) {
+		// the store would refuse each read after half a minute of tries, and name no cause
+		return nil, nil, errHarnessConfigUnconsented
 	}
 	var vault MemberHarnessConfigVault
 	if self.args.Vault != nil {
@@ -765,6 +780,10 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 	authority, err := self.args.Authority()
 	if err != nil {
 		return nil, err
+	}
+	if memberId, held := authority.Member(sidecarId); held && authority.Unconsented(sidecarId, memberId) {
+		// such a device is not approval-capable either, and hears what it waits for as a read of it does
+		return nil, errHarnessConfigUnconsented
 	}
 	if !authority.ApprovalCapable(sidecarId) {
 		return nil, fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -266,6 +267,22 @@ func TestStoreDesignationMovesToAnOwnersOwnDeviceAlone(t *testing.T) {
 // An Owner's device of a network whose store holder holds, and what hears its statements.
 func newStoreDesignationTest(t *testing.T) (*Sidecar, *testDeltaApi, testConfigDevice, testConfigDevice) {
 	t.Helper()
+	log := newStoreDesignationLogTest(t)
+	return log.sidecar, log.deltaApi, log.holder, log.next
+}
+
+// A network's log, which each test moves on by hand, and the device under test that names holders in it.
+type storeDesignationLogTest struct {
+	net                  *testConfigNet
+	sidecar              *Sidecar
+	deltaApi             *testDeltaApi
+	authority            *storageJoinTestAuthority
+	signer, holder, next testConfigDevice
+}
+
+// newStoreDesignationTest with the network's log.
+func newStoreDesignationLogTest(t *testing.T) *storeDesignationLogTest {
+	t.Helper()
 	sidecar, actAuthority, deltaApi := newActTestSidecar(t)
 	t.Cleanup(sidecar.InstallConfigKeys(&testConfigKeys{key: testConfigSealKey(1)}))
 	// the store in use stays api's, which hears the statements here
@@ -280,8 +297,245 @@ func newStoreDesignationTest(t *testing.T) (*Sidecar, *testDeltaApi, testConfigD
 		net.admitDevice(net.owner, device, 0)
 	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
-	t.Cleanup(sidecar.InstallAuthority(&storageJoinTestAuthority{testActAuthority: actAuthority, state: net.log.State()}))
-	return sidecar, deltaApi, holder, next
+	authority := &storageJoinTestAuthority{testActAuthority: actAuthority, state: net.log.State()}
+	t.Cleanup(sidecar.InstallAuthority(authority))
+	return &storeDesignationLogTest{
+		net: net, sidecar: sidecar, deltaApi: deltaApi, authority: authority, signer: signer, holder: holder, next: next,
+	}
+}
+
+// Has the device under test see the log as it stands now, and sign at that position.
+func (self *storeDesignationLogTest) follow() {
+	state := self.net.log.State()
+	self.authority.setState(state)
+	signs := self.authority.testActAuthority
+	signs.stateLock.Lock()
+	defer signs.stateLock.Unlock()
+	signs.pin = state.Pin()
+}
+
+// The store indexer the log names now, after the designation the device under test filed as its post at index lands.
+func (self *storeDesignationLogTest) land(t *testing.T, index int) (*protocol.IndexerSet, Id) {
+	t.Helper()
+	signed, set := &bridge.Signed{}, &protocol.IndexerSet{}
+	if err := errors.Join(proto.Unmarshal(self.deltaApi.postsSoFar()[index], signed), proto.Unmarshal(signed.GetBody(), set)); err != nil {
+		t.Fatal(err)
+	}
+	set.Header = self.net.header()
+	self.net.mustPost(self.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, set)
+	indexer, _ := self.net.log.State().StoreIndexer()
+	return set, indexer.SidecarId
+}
+
+// Two of the person's devices that each named a holder at once leave two store designations, of which the earliest holds,
+// and a holder that was suspended as another was named leaves its own. The next naming ends every one of them, in an order
+// that has none of them hold the store on the way: left standing, an older word would hold the store once those before it
+// end, at a device that never had it.
+func TestStoreDesignationEndsEveryOtherOne(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		log := newStoreDesignationLogTest(t)
+		net := log.net
+		last := net.device("last holder", net.ownerMemberId)
+		net.admitDevice(net.owner, last, 0)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(log.next))
+		log.follow()
+		subject := last
+		if again {
+			subject = log.holder
+		}
+		if err := log.sidecar.DesignateStoreHolder(t.Context(), &subject.sidecarId, nil, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		posts := len(log.deltaApi.postsSoFar())
+		for index := range posts {
+			set, holds := log.land(t, index)
+			if holds == log.next.sidecarId || index+1 < posts && holds != log.holder.sidecarId || index+1 == posts && holds != subject.sidecarId {
+				t.Errorf("the holder again %t: after %+v the store is %s's", again, set, holds)
+			}
+		}
+		if others := net.log.State().otherStoreDesignations(subject.sidecarId); len(others) != 0 {
+			t.Errorf("the holder again %t: %d other store designations stand", again, len(others))
+		}
+	}
+
+	// the holder suspended as another is named does not hold the store again once the suspension ends
+	log := newStoreDesignationLogTest(t)
+	net := log.net
+	suspendId := aclTestSuspendId("the holder")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: log.holder.sidecarId.Bytes(), SuspendId: suspendId})
+	log.follow()
+	if err := log.sidecar.DesignateStoreHolder(t.Context(), &log.next.sidecarId, nil, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	for index := range log.deltaApi.postsSoFar() {
+		log.land(t, index)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{Header: net.header(), Subject: log.holder.sidecarId.Bytes(), SuspendId: suspendId})
+	if indexer, _ := net.log.State().StoreIndexer(); indexer.SidecarId != log.next.sidecarId {
+		t.Errorf("once the suspension ended the store is %s's", indexer.SidecarId)
+	}
+}
+
+// The holder's designation for its services is refused while another store designation stands: signed again it would be
+// the newer of the two, and the store the other's.
+func TestStoreHoldersServicesWaitForOneHolder(t *testing.T) {
+	log := newStoreDesignationLogTest(t)
+	net := log.net
+	network, mail := protocol.IndexerScope_INDEXER_SCOPE_NETWORK, protocol.IndexerService_INDEXER_SERVICE_MAIL
+	add := func() error {
+		return log.sidecar.DesignateIndexerSidecar(t.Context(), &IndexerDesignation{
+			SidecarId: log.holder.sidecarId, Scope: network, Services: []protocol.IndexerService{mail},
+		}, SidecarActConfirmed, nil)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(log.next))
+	log.follow()
+	if err := add(); !errors.Is(err, ErrIndexerStoreRefused) || !strings.HasSuffix(err.Error(), indexerStoreRefusedSeveral) || len(log.deltaApi.postsSoFar()) != 0 {
+		t.Fatalf("beside another store designation: %v after %d posts", err, len(log.deltaApi.postsSoFar()))
+	}
+	retire := net.storeIndexerSet(log.next)
+	retire.Store, retire.Retire = false, true
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, retire)
+	log.follow()
+	if err := add(); err != nil || len(log.deltaApi.postsSoFar()) != 1 {
+		t.Errorf("alone: %v after %d posts", err, len(log.deltaApi.postsSoFar()))
+	}
+}
+
+// The end of the older holder's designation, left over by a stop or a lost answer, ends no newer naming of that device: it
+// would leave the network no store. With no newer naming it goes to the log as signed.
+func TestStoreDesignationsLateEndEndsNoNewerNaming(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		log := newStoreDesignationLogTest(t)
+		log.follow()
+		log.deltaApi.answersNext("ok", "lost")
+		if err := log.sidecar.DesignateStoreHolder(t.Context(), &log.next.sidecarId, nil, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, holds := log.land(t, 0); holds != log.holder.sidecarId {
+			t.Fatalf("between the two the store is %s's", holds)
+		}
+		if newer {
+			// from another device of the person's, which ends the naming it saw
+			retire := log.net.storeIndexerSet(log.next)
+			retire.Store, retire.Retire = false, true
+			log.net.mustPost(log.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, retire)
+			log.net.mustPost(log.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.net.storeIndexerSet(log.holder))
+		}
+		log.follow()
+		if err := log.sidecar.PostPendingStatements(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		posts, want := len(log.deltaApi.postsSoFar()), 3
+		if newer {
+			want = 2
+		}
+		if pendings, err := log.sidecar.pendingStatements(); err != nil || len(pendings) != 0 || posts != want {
+			t.Errorf("a newer naming %t: %d posts, not %d, and %d wait, %v", newer, posts, want, len(pendings), err)
+		}
+	}
+}
+
+// Has the network take set, signed by the Owner's first device, and the device under test follow it.
+func (self *storeDesignationLogTest) take(set *protocol.IndexerSet) {
+	self.net.mustPost(self.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, set)
+	self.follow()
+}
+
+// The end of device's store designation.
+func (self *storeDesignationLogTest) endOf(device testConfigDevice) *protocol.IndexerSet {
+	set := self.net.storeIndexerSet(device)
+	set.Store, set.Retire = false, true
+	return set
+}
+
+// storageJoinTestAuthority whose log took this device's own statement at an entry.
+type storeNamingLandedAuthority struct {
+	*storageJoinTestAuthority
+	landedAt uint64
+}
+
+// Where the statement landed, false for one that did not.
+func (self *storeNamingLandedAuthority) StatementPosition([]byte) (uint64, bool) {
+	return self.landedAt, self.landedAt != 0
+}
+
+// Remembers every statement.
+func (self *storeNamingLandedAuthority) RemembersStatementsSince(time.Time) bool {
+	return true
+}
+
+// A naming whose answer was lost landed all the same, and its time ended with the end of the holder's own designation
+// unsent: the storage stays with the holder, which the person reads. Where that end landed too, the naming took effect.
+func TestStoreDesignationThatLandedAloneIsToldToHaveMovedNothing(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		log := newStoreDesignationLogTest(t)
+		log.follow()
+		log.deltaApi.answersNext("lost")
+		if err := log.sidecar.DesignateStoreHolder(t.Context(), &log.next.sidecarId, nil, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		log.sidecar.clock.(*identityTestClock).advance(log.sidecar.settings.StatementTimeout + time.Hour)
+		if err := log.sidecar.PostPendingStatements(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if pendings, err := log.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
+			t.Fatalf("%d statements wait past their time: %v", len(pendings), err)
+		}
+		log.take(log.net.storeIndexerSet(log.next))
+		landedAt := log.net.n
+		if ended {
+			log.take(log.endOf(log.holder))
+		}
+		log.sidecar.settleOwnProposals(&storeNamingLandedAuthority{storageJoinTestAuthority: log.authority, landedAt: landedAt}, nil, true)
+		item, standing := ownProposalStanding(t, log.sidecar)
+		outcome, text := SidecarProposalLapsed, "before the network took all of it. The storage stays where the network has it."
+		if ended {
+			outcome, text = SidecarProposalEffective, "took effect"
+		}
+		if standing.Outcome != outcome || !strings.Contains(standing.Text, text) || item.SidecarId == nil || *item.SidecarId != log.next.sidecarId {
+			t.Errorf("the holder's end landed %t: %+v %+v", ended, item, standing)
+		}
+	}
+}
+
+// The naming landed, and the end of the holder's designation, which its act signed after it, was refused at a later post:
+// the storage stays with the holder, and the person who was told of no error is told. Not where the holder's designation
+// ended by another signature.
+func TestStoreDesignationWhoseSecondHalfIsRefusedIsTold(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		log := newStoreDesignationLogTest(t)
+		log.follow()
+		log.deltaApi.answersNext("ok", "lost", "refused")
+		if err := log.sidecar.DesignateStoreHolder(t.Context(), &log.next.sidecarId, nil, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		log.take(log.net.storeIndexerSet(log.next))
+		if ended {
+			log.take(log.endOf(log.holder))
+		}
+		if err := log.sidecar.PostPendingStatements(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if posts := log.deltaApi.postsSoFar(); len(posts) != 3 {
+			t.Fatalf("%d posts", len(posts))
+		}
+		if ended {
+			if items := testPendingOfKind(t, log.sidecar, SidecarApprovalProposal); len(items) != 0 {
+				t.Errorf("told of a storage that moved: %+v", items[0].Proposal)
+			}
+			continue
+		}
+		item, standing := ownProposalStanding(t, log.sidecar)
+		if standing.Outcome != SidecarProposalRefused || item.SidecarId == nil || *item.SidecarId != log.holder.sidecarId ||
+			!strings.Contains(standing.Text, "The move of the network's storage away from") || !strings.Contains(standing.Text, "The storage stays there.") {
+			t.Errorf("the second half refused is told as %+v %+v", item, standing)
+		}
+		// another device ends the holder's designation after all
+		log.take(log.endOf(log.holder))
+		if _, standing := ownProposalStanding(t, log.sidecar); !strings.Contains(standing.Text, "It was done all the same") {
+			t.Errorf("once the storage moved: %q", standing.Text)
+		}
+	}
 }
 
 // A naming of the store that waits for the log goes there before a removal names this device: while it cannot, the
@@ -314,8 +568,16 @@ func TestStoreDesignationThatIsRefusedLeavesTheStoreWhereItIs(t *testing.T) {
 			answers = []string{"lost", "refused"}
 		}
 		deltaApi.answersNext(answers...)
-		if err := sidecar.DesignateStoreHolder(t.Context(), &next.sidecarId, nil, SidecarActConfirmed, nil); (err == nil) != later {
-			t.Fatalf("a naming, its refusal later %t: %v", later, err)
+		refused := sidecar.DesignateStoreHolder(t.Context(), &next.sidecarId, nil, SidecarActConfirmed, nil)
+		if (refused == nil) != later {
+			t.Fatalf("a naming, its refusal later %t: %v", later, refused)
+		}
+		if !later {
+			// in words of the person's own, on every surface: not as a fault, nor in the log's
+			reply := daemonStorageRefusal(refused)
+			if !errors.Is(refused, ErrSidecarActRefused) || reply == nil || reply.Refusal.Code != StorageRefusalRefused || reply.Refusal.Message != storageRefusedNaming {
+				t.Errorf("a naming the log refuses is answered as %v", refused)
+			}
 		}
 		for range 2 {
 			if err := sidecar.PostPendingStatements(t.Context()); err != nil {
@@ -337,6 +599,22 @@ func TestStoreDesignationThatIsRefusedLeavesTheStoreWhereItIs(t *testing.T) {
 			!strings.Contains(standing.Text, "as the holder of the network's storage") || !strings.Contains(standing.Text, "stays where") {
 			t.Errorf("a naming refused later is told as %+v %+v", item, standing)
 		}
+	}
+}
+
+// A naming that finds the store's holder off is not kept waiting for it. The person is told that the device does not answer,
+// and not that it took no change.
+func TestStoreDesignationWithTheHolderOffSaysSo(t *testing.T) {
+	sidecar, deltaApi, _, next := newStoreDesignationTest(t)
+	deltaApi.answersNext("away")
+	refused := sidecar.DesignateStoreHolder(t.Context(), &next.sidecarId, nil, SidecarActConfirmed, nil)
+	reply := daemonStorageRefusal(refused)
+	if _, away := EvsHolderOfflineOf(refused); !away || !errors.Is(refused, ErrSidecarActRefused) || reply == nil ||
+		reply.Refusal.Code != StorageRefusalRefused || reply.Refusal.Message != storageRemovalRefusedAway {
+		t.Errorf("a naming that finds the holder off is answered as %v", refused)
+	}
+	if pendings, err := sidecar.pendingStatements(); err != nil || len(pendings) != 0 || len(deltaApi.postsSoFar()) != 1 {
+		t.Errorf("%d statements posted, not 1, and %d wait, %v", len(deltaApi.postsSoFar()), len(pendings), err)
 	}
 }
 

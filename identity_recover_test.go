@@ -122,6 +122,8 @@ var (
 	_ SidecarStatementJudge     = (*recoverTestAuthority)(nil)
 	_ SidecarRecoveryLogView    = (*recoverTestAuthority)(nil)
 	_ SidecarAuthorityProposals = (*recoverTestAuthority)(nil)
+
+	_ sidecarRecoveryStandingAuthority = (*recoverTestAuthority)(nil)
 )
 
 func (self *recoverTestAuthority) state() *ConfigState {
@@ -192,6 +194,11 @@ func (self *recoverTestAuthority) PendingProposal(proposalId []byte) *bridge.Pro
 	return proto.Clone(proposal.row).(*bridge.ProposalRow)
 }
 
+// What the authority's state says of the statement, always known.
+func (self *recoverTestAuthority) recoveryStanding(statementId []byte) (sidecarRecoveryStanding, bool) {
+	return self.state().recoveryStanding(statementId), true
+}
+
 func (self *recoverTestAuthority) Settings() *bridge.ProjectionSettings {
 	return self.state().Settings()
 }
@@ -245,6 +252,9 @@ func (self *recoverTestApi) RoundTrip(request *http.Request) (*http.Response, er
 	if answer == "down" {
 		return respond(http.StatusServiceUnavailable, map[string]any{"error": "The log is unavailable.", "code": "unavailable"}), nil
 	}
+	if answer == "refused" {
+		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
+	}
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(wire.Signed, signed); err != nil {
 		return nil, err
@@ -290,9 +300,9 @@ func (self *recoverTestApi) postsSoFar(t *testing.T) []*bridge.Signed {
 }
 
 // KEYS-M2-24's recovery client as its contract reads (gkm_recovery.go): the fetch keeps nothing of note; the anchor
-// waits while this device is not admitted by its member's recovery key, or no wrap has given it the config group's
-// key, runs the check once on that key, stops for good on a check that failed and changes nothing on one that could
-// not run; the pass runs only once anchored. Every call is kept, in order.
+// waits while this device is not admitted as its member's, or no wrap has given it the config group's key, runs the
+// check once on that key, stops for good on a check that failed and changes nothing on one that could not run; the pass
+// runs only once anchored, and has nothing to do for a device no recovery key admitted. Every call is kept, in order.
 type recoverTestGroups struct {
 	world *recoverTestWorld
 	calls []string
@@ -331,8 +341,8 @@ func (self *recoverTestGroups) AnchorRecovery(ctx context.Context, args *GkmReco
 	}
 	state := self.world.net.log.State()
 	row := state.SidecarRow(self.world.selfId)
-	if row == nil || row.GetRevokedAt() != 0 || !gkmRecoveryAdmitted(state, row) {
-		return fmt.Errorf("%w: not admitted by a recovery key", ErrGkmWait)
+	if !gkmRowStanding(row) || !gkmRowDeviceOf(row, args.Binding.MemberId) {
+		return fmt.Errorf("%w: not admitted as the member's", ErrGkmWait)
 	}
 	if self.key == nil {
 		return fmt.Errorf("%w: no wrap of the config group yet", ErrGkmWait)
@@ -354,6 +364,9 @@ func (self *recoverTestGroups) RunRecovery(ctx context.Context, args *GkmRecover
 	self.calls = append(self.calls, "run")
 	switch self.phase {
 	case SidecarRecoveryAnchored:
+		if state := self.world.net.log.State(); !gkmRecoveryAdmitted(state, state.SidecarRow(self.world.selfId)) {
+			return []*GkmRecoveryRepo{}, nil
+		}
 		return self.repos, nil
 	case SidecarRecoveryStopped:
 		return nil, ErrGkmRecoveryStopped

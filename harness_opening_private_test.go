@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What the Harness's own look around a container leaves of a run's private reads.
+
 import (
 	"context"
 	"encoding/json"
@@ -134,6 +136,15 @@ func TestHarnessOpeningKeepsPrivateReads(t *testing.T) {
 			}
 			if read := testHarnessOpeningRead(t, router, 2); !strings.Contains(read, refused) {
 				t.Errorf("the second call was not refused in %s", read)
+			}
+			jobCount := func() int {
+				jobs := &agent.(*harnessAgent).jobs
+				jobs.stateLock.Lock()
+				defer jobs.stateLock.Unlock()
+				return len(jobs.idJobs)
+			}()
+			if jobCount != 0 {
+				t.Errorf("%d of the calls became jobs", jobCount)
 			}
 			commanded := len(container.ran(false)) != 0
 			marks, err := run.Marks()

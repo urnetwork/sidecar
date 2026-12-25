@@ -8,6 +8,7 @@
 package evsservice
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -341,16 +343,20 @@ func (self *parkedStoreReads) requireWithin(bound int, parkedCount int) {
 }
 
 // Lets the parked reads on in turns until total have gone on, each turn once as many are parked as bound lets in
-// flight or as remain. More than bound parked at any park fails the test, as does done closing first.
+// flight or as remain. More than bound parked at any park fails the test, as does done closing first, and so do reads
+// that come one after another, which never fill a turn.
 func (self *parkedStoreReads) deliverInTurns(bound int, total int, done <-chan struct{}) {
 	self.t.Helper()
 	delivered := 0
+	deadline := time.After(sidecartest.Scaled(time.Minute))
 	for delivered < total {
 		select {
 		case parkedCount := <-self.parks:
 			self.requireWithin(bound, parkedCount)
 		case <-done:
 			self.t.Fatalf("done with %d of %d reads let on", delivered, total)
+		case <-deadline:
+			self.t.Fatalf("no full turn of %d reads parked with %d of %d let on", bound, delivered, total)
 		}
 		parkedCount := self.blobs.DelayedCount()
 		self.requireWithin(bound, parkedCount)
@@ -423,6 +429,53 @@ func TestReadRoundOneBeyondTheBoundAnswersEveryPath(t *testing.T) {
 	for i, pathReply := range reply.paths {
 		if pathReply.GetVersion().GetCommitVersion() != 1 {
 			t.Fatalf("path %d answered %v", i, pathReply.GetVersion())
+		}
+	}
+}
+
+// DUE-18. A read that names the slots of a push's entries: they are read together, no more than the bound at the store at
+// once, and sent in the order the request names them, one the store does not hold as missing.
+func TestReadTakesTheSlotsItNamesTogether(t *testing.T) {
+	const bound = 4
+	const slotCount = 12
+	fixture := newPushFixture(t, func(settings *EvsSettings) { settings.EntryReadConcurrency = bound })
+	plan := fixture.plan()
+	slotIds, slotBodies := [][]byte{}, [][]byte{}
+	for i := range slotCount {
+		label := fmt.Sprintf("slot %d", i)
+		slotId, slotObject, slotBody := checkTestSlot(t, label)
+		plan.Changes = append(plan.Changes, &sidecar.EvsPlannedChange{
+			TokenPath: checkTestPath(label), EntryVersion: fixture.check.fileEntry(plan, 1, nil, slotId),
+		})
+		plan.NewObjects = append(plan.NewObjects, slotObject)
+		plan.SlotBodies = append(plan.SlotBodies, slotBody)
+		slotIds, slotBodies = append(slotIds, slotId.Bytes()), append(slotBodies, slotBody)
+	}
+	fixture.requireCommitted(fixture.push(plan), 1)
+	fixture.awaitStepEights()
+	const absent = 5
+	slotIds[absent], slotBodies[absent] = testId("no slot").Bytes(), nil
+	token := fixture.token(fixture.check.signerId, "r")
+	parked := parkStoreReads(t, fixture, "slot/")
+	done := make(chan struct{})
+	var recorder *httptest.ResponseRecorder
+	go func() {
+		defer close(done)
+		recorder = fixture.call(token, http.MethodPost, "/read", &protocol.EvsReadRequest{RefId: fixture.check.refId.Bytes(), SlotIds: slotIds})
+	}()
+	parked.deliverInTurns(bound, slotCount, done)
+	parked.stop()
+	<-done
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("read: status %d (%s)", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+	reply := decodeReadFrames(t, recorder.Body.Bytes())
+	if !reply.ended || len(reply.objects) != slotCount {
+		t.Fatalf("%d slots answered, ended %t", len(reply.objects), reply.ended)
+	}
+	for i, slot := range reply.objects {
+		if !bytes.Equal(slot.GetId(), slotIds[i]) || !bytes.Equal(slot.GetBody(), slotBodies[i]) || slot.GetMissing() != (i == absent) {
+			t.Errorf("slot %d answered %v", i, slot)
 		}
 	}
 }

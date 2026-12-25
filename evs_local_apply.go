@@ -6,7 +6,8 @@
 //
 //	ref/<ref_id>          EvsGitRef: name; version and chain; tip; applied_tip; deleted and the last tip; base; stuck_at
 //	                      with its signer and reason, and the spans a refusal stopped; tainted token paths; the source
-//	                      a version waits on, or the prefix rule set (held or update)
+//	                      a version waits on, or the prefix rule set (held or update); the import and the site loss it
+//	                      goes on past
 //	tips/<ref_id>/<page>  the version-tip log, 4,096 versions a page, each {version, tip, flags}, appended as versions
 //	                      apply; commitless versions are left out (the tip before stands); a DELETE's tip is none
 //	tipindex/<oid byte>   commit oid -> (ref_id, version) for every tip a ref version had, 256 files by the first byte
@@ -53,6 +54,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -199,6 +201,10 @@ type EvsGitRef struct {
 	SettleStopped bool
 	// The import whose older history the record stands on or started after, nil for none (evs_local_imported.go).
 	ImportId *Id
+	// When the device took the newest site loss of the ref the record goes on past, 0 for none, and the head a record
+	// started again after one is replayed to before settle judges the local ref (evs_local_reseeded.go).
+	PastLossMs int64
+	SettleFrom uint64
 }
 
 // Why a ref's replay waits on its repo's prefix rules (DESIGN-DETAILS 8.2.7's waiting u): a closed set.
@@ -240,6 +246,8 @@ type evsGitRefRecord struct {
 	PathEpoch      []byte           `json:"path_epoch,omitempty"`
 	SettleStopped  bool             `json:"settle_stopped,omitempty"`
 	ImportId       string           `json:"import_id,omitempty"`
+	PastLossMs     int64            `json:"past_loss_ms,omitempty"`
+	SettleFrom     uint64           `json:"settle_from,omitempty"`
 }
 
 // A new ref, never applied: version 0 at C_0.
@@ -276,6 +284,7 @@ func (self *EvsGitRef) record() *evsGitRefRecord {
 		Deleted: self.Deleted, LastTip: evsOidText(self.LastTip), StuckAt: self.StuckAt, Stopped: self.Stopped,
 		Tainted: self.Tainted, WaitingVersion: self.WaitingVersion, AppliedOrder: self.AppliedOrder,
 		SettleStopped: self.SettleStopped, StuckReason: string(self.StuckReason), WaitingRules: string(self.WaitingRules),
+		PastLossMs: self.PastLossMs, SettleFrom: self.SettleFrom,
 	}
 	if self.OwnerSidecarId != nil {
 		record.OwnerSidecarId = hex.EncodeToString(self.OwnerSidecarId[:])
@@ -326,7 +335,7 @@ func (self *evsGitRefRecord) ref() (*EvsGitRef, error) {
 		Version: self.Version, Chain: [32]byte(chain), TipVersion: self.TipVersion, Deleted: self.Deleted,
 		StuckAt: self.StuckAt, Stopped: self.Stopped, Tainted: self.Tainted, WaitingVersion: self.WaitingVersion,
 		AppliedOrder: self.AppliedOrder, SettleStopped: self.SettleStopped, StuckReason: SidecarEvsAlarm(self.StuckReason),
-		WaitingRules: EvsGitRuleWait(self.WaitingRules),
+		WaitingRules: EvsGitRuleWait(self.WaitingRules), PastLossMs: self.PastLossMs, SettleFrom: self.SettleFrom,
 	}
 	for _, field := range []struct {
 		text string
@@ -803,11 +812,59 @@ func (self *EvsLocalRepo) ancestorOf(ctx context.Context, a *EvsGitOid, b *EvsGi
 	return self.reachedBy(ctx, peeledA, []EvsGitOid{peeledB})
 }
 
-// One `git update-ref --stdin` transaction of lines, every one or none applied.
+// One `git update-ref --stdin` transaction of lines, every one or none applied. A git killed with its caller or at its
+// bound leaves its lock of a ref behind, for which git refuses every later update of it: where git refuses, the locks
+// that no command still running can hold are removed, and the transaction runs once more.
 func (self *EvsLocalRepo) updateRefs(ctx context.Context, lines []string) error {
-	input := strings.Join(lines, "\n") + "\n"
-	_, err := self.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.BareDir, Input: strings.NewReader(input), Args: []string{"update-ref", "--stdin"}})
-	return err
+	update := func() error {
+		input := strings.Join(lines, "\n") + "\n"
+		_, err := self.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.BareDir, Input: strings.NewReader(input), Args: []string{"update-ref", "--stdin"}})
+		return err
+	}
+	err := update()
+	if !evsGitRefused(err) {
+		return err
+	}
+	if removed, removeErr := self.removeOldRefLocks(); removeErr != nil || !removed {
+		return err
+	}
+	return update()
+}
+
+// Removes each lock of the mount's refs older than GitCommandTimeout and GitLockMargin, longer than an update of a ref
+// runs (DESIGN-DETAILS 8.5's stuck lock row), and answers whether there was one. A start removes the younger ones too
+// (removeStaleLocks).
+func (self *EvsLocalRepo) removeOldRefLocks() (bool, error) {
+	settings := self.git.settings
+	before := self.git.clock.Now().Add(-settings.GitCommandTimeout - settings.GitLockMargin)
+	removed := false
+	remove := func(path string, entry os.DirEntry, err error) error {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".lock") {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || !info.ModTime().Before(before) {
+			// one that went meanwhile holds nothing back
+			return nil
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		removed = true
+		return nil
+	}
+	for _, name := range []string{"refs", "packed-refs.lock"} {
+		if err := filepath.WalkDir(filepath.Join(self.BareDir, name), remove); err != nil {
+			return removed, err
+		}
+	}
+	return removed, nil
 }
 
 // The update-ref line moving gitRef from old to new: a create, an update or a delete, the old value checked, the
@@ -853,6 +910,10 @@ func evsLocalKilled(hook func(point string) error, point string) error {
 // Settle (see the file header), under L_r, on ref as just written. It answers a conflict branch it made.
 func (self *EvsGitSyncEngine) settleWithLock(ctx context.Context, ref *EvsGitRef) (*evsGitSettled, error) {
 	if ref.Mode != protocol.EvsRefMode_EVS_REF_GIT || len(ref.Name) == 0 {
+		return nil, nil
+	}
+	if ref.Version < ref.SettleFrom {
+		// started again after a site loss, and not at evs's head yet
 		return nil, nil
 	}
 	mount := self.mount

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -11,7 +13,7 @@ import (
 )
 
 // A device that joins its network's own store publishes on over the follower that stands then (REC-2 on a NAS's store).
-// The one it had is closed, and a service that kept it refused every publish until the daemon was started again.
+// The one it had is closed, and a service that keeps it refuses every publish until the daemon is started again.
 func TestDesktopTlsPublishesOverTheFollowerThatReplacedItsOwn(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
 	network := world.networks[0]
@@ -54,4 +56,76 @@ func TestDesktopTlsPublishesOverTheFollowerThatReplacedItsOwn(t *testing.T) {
 		t.Fatal("the TLS service still follows the closed follower")
 	}
 	awaitChecked("over the follower that replaced the first")
+}
+
+// Hands the warnings over as they come, those past what warned holds dropped.
+type testDesktopTlsLog struct {
+	sidecar.Logger
+	warned chan string
+}
+
+func (self *testDesktopTlsLog) Warningf(format string, args ...any) {
+	select {
+	case self.warned <- fmt.Sprintf(format, args...):
+	default:
+	}
+}
+
+// A serve that panics is said and leaves the daemon: the service serves again after IdlePollInterval with no other
+// follower, goes on to the follower that comes next, and ends as it is closed.
+func TestDesktopTlsServeThatPanicsLeavesTheDaemon(t *testing.T) {
+	for _, interval := range []time.Duration{time.Millisecond, time.Hour} {
+		ctx, cancel := context.WithCancel(t.Context())
+		log := &testDesktopTlsLog{Logger: sidecar.NewNoopLogger(), warned: make(chan string, 1024)}
+		settings := sidecar.DefaultTlsCustomSettings()
+		settings.IdlePollInterval = interval
+		// no follower stands, which a serve does not expect
+		service := &urDesktopTls{network: &urDaemonNetwork{tlsSettings: settings}, cancel: cancel, done: make(chan struct{}), replaced: make(chan struct{})}
+		go service.run(ctx, log)
+		awaitWarning := func(when string) {
+			t.Helper()
+			select {
+			case warning := <-log.warned:
+				if !strings.Contains(warning, "TLS is not served") {
+					t.Fatalf("%s: %q", when, warning)
+				}
+			case <-time.After(urTestTimeout):
+				t.Fatalf("%s: nothing was said", when)
+			}
+		}
+		awaitWarning("a serve that panicked")
+		if interval < time.Hour {
+			awaitWarning("the serve after it, over the same follower")
+		}
+		service.follow(&sidecar.SidecarConfigFollower{})
+		awaitWarning("the serve over the follower after it")
+		service.Close()
+	}
+}
+
+// What serve did stands until it panics again: one that returns is run no more, and one whose context ended says nothing.
+func TestDesktopTlsRunsAgainOnlyWhatPanicked(t *testing.T) {
+	settings := sidecar.DefaultTlsCustomSettings()
+	settings.IdlePollInterval = time.Millisecond
+	service := &urDesktopTls{network: &urDaemonNetwork{tlsSettings: settings}}
+	log := &testDesktopTlsLog{Logger: sidecar.NewNoopLogger(), warned: make(chan string, 8)}
+	runCount := 0
+	service.throughPanics(t.Context(), log, "custom domains are", func() {
+		runCount += 1
+		if runCount < 3 {
+			panic("an answer nobody expects")
+		}
+	})
+	if runCount != 3 || len(log.warned) != 2 || !strings.Contains(<-log.warned, "custom domains are not served for 1ms") {
+		t.Fatalf("ran %d times, said %d", runCount, len(log.warned))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	<-log.warned
+	service.throughPanics(ctx, log, "custom domains are", func() {
+		cancel()
+		panic("cut off")
+	})
+	if len(log.warned) != 0 {
+		t.Fatalf("a serve that was ended says %q", <-log.warned)
+	}
 }

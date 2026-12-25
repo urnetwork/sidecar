@@ -899,9 +899,10 @@ func (self *socketRegistrarState) sendRows(nowMs int64) []*socketRegistrarSendRo
 }
 
 // Whether a round is due: asked for, a heartbeat, or an entry whose rows to send changed since the newest round, as
-// when a rotation's overlap ends.
+// when a rotation's overlap ends. A heartbeat is due once either of the device's clocks says so: the one that stands
+// still while it sleeps would keep a set whose leases lapsed meanwhile waiting for the rest of the interval.
 func (self *socketRegistrarState) roundDue(now time.Time, nowMs int64) bool {
-	if self.roundPending || !self.heartbeatAt.IsZero() && !now.Before(self.heartbeatAt) {
+	if self.roundPending || !self.heartbeatAt.IsZero() && !clockBeforeEnd(now, self.heartbeatAt) {
 		return true
 	}
 	for _, entry := range self.entries {
@@ -918,7 +919,7 @@ func (self *socketRegistrarState) next(now time.Time) (*socketRegistrarCall, tim
 	if !self.attached {
 		return nil, time.Time{}
 	}
-	if now.Before(self.retryAt) {
+	if clockBeforeEnd(now, self.retryAt) {
 		return nil, self.retryAt
 	}
 	nowMs := now.UnixMilli()
@@ -989,6 +990,9 @@ func (self *socketRegistrarState) roundCall(nowMs int64) *socketRegistrarCall {
 	}
 	if start < end {
 		self.round.sentAny = true
+		// from here on, since a page whose answer is lost may have been taken: an unlisten that comes before the round
+		// ends still tells the service, which would hold the name for a whole lease otherwise
+		self.serverMayHold = true
 	}
 	return self.pageCall(rows[start:end], self.round.keyStart, keyEnd, self.round.setVersion, self.round)
 }

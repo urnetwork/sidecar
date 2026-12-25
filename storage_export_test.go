@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -322,6 +323,8 @@ type storageExportTestStore struct {
 	tip       *bridge.AuthPin
 	repoId    sidecar.Id
 	refId     sidecar.Id
+	// the device its next export is made on, none for the zero id
+	exporterId sidecar.Id
 }
 
 func newStorageExportTestStore(t *testing.T) *storageExportTestStore {
@@ -419,7 +422,7 @@ func (self *storageExportTestStore) export(t *testing.T, root string, stopAfter 
 		t.Fatal(err)
 	}
 	return sidecar.ExportStorage(ctx, &sidecar.StorageExportArgs{
-		Source: snapshot, Folder: folder, Sign: self.sign,
+		Source: snapshot, Folder: folder, Sign: self.sign, ExporterId: self.exporterId,
 		Progress: func(progress sidecar.StorageExportProgress) {
 			if 0 < stopAfter && stopAfter <= progress.ObjectCount {
 				cancel()
@@ -553,6 +556,50 @@ func storageExportTestLive(t *testing.T, backend *sidecar.StorageBackend) map[st
 	return storageExportTestObjects(t, hold)
 }
 
+// Two of a person's devices may export to one disk, at the same time too, and neither can tell whether the other's is
+// running still: each goes on with its own unfinished export alone, and changes nothing of the other's.
+func TestStorageExportLeavesAnotherDevicesUnfinishedOneAlone(t *testing.T) {
+	store := newStorageExportTestStore(t)
+	root := t.TempDir()
+	laptopId, phoneId := sidecar.NewId(), sidecar.NewId()
+	stopAfter := int64(len(storageExportTestLive(t, store.backend)) - 2)
+	store.exporterId = laptopId
+	if _, err := store.export(t, root, stopAfter); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the laptop's export: %v", err)
+	}
+	begun := storageExportTestTree(t, root)
+	// what the laptop wrote has gone from the store the phone exports
+	storageExportTestDelete(t, store.backend, store.objectKey(0))
+	want := storageExportTestLive(t, store.backend)
+	store.exporterId = phoneId
+	phone, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageExportTestWhole(t, root, phone.Directory, want)
+	after := storageExportTestTree(t, root)
+	for name, content := range begun {
+		if after[name] != content {
+			t.Fatalf("the phone's export changed or removed %s of the laptop's", name)
+		}
+	}
+	store.exporterId = laptopId
+	laptop, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if laptop.Directory == phone.Directory || laptop.KeptByteCount == 0 {
+		t.Fatalf("the laptop went on in %s, keeping %d bytes, beside the phone's %s", laptop.Directory, laptop.KeptByteCount, phone.Directory)
+	}
+	storageExportTestWhole(t, root, laptop.Directory, want)
+	storageExportTestWhole(t, root, phone.Directory, want)
+	for name := range storageExportTestTree(t, root) {
+		if strings.HasSuffix(name, ".resume") {
+			t.Fatalf("%s is left after both exports", name)
+		}
+	}
+}
+
 func TestStorageExportResumesWithNoStaleObject(t *testing.T) {
 	store := newStorageExportTestStore(t)
 	root := t.TempDir()
@@ -635,6 +682,35 @@ func TestStorageExportResumesWithNoStaleObject(t *testing.T) {
 		if _, err := cluster.Head(t.Context(), key); !errors.Is(err, sidecar.ErrBlobNotFound) {
 			t.Fatalf("the portable restore contains %s: %v", key, err)
 		}
+	}
+}
+
+// A person takes the directory a killed export left for a folder to export into. The next export of the folder would go on
+// in that directory and remove all that its store does not hold: it begins anew beside it, and the one inside stays whole.
+func TestStorageExportRemovesNoExportInsideItsUnfinishedOne(t *testing.T) {
+	store := newStorageExportTestStore(t)
+	root := t.TempDir()
+	want := storageExportTestLive(t, store.backend)
+	if _, err := store.export(t, root, int64(len(want)-2)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the killed export: %v", err)
+	}
+	resume := "ur-store-" + store.networkId.String() + ".resume"
+	unfinished := "ur-store-" + store.networkId.String() + "-" + strings.TrimSuffix(storageExportTestTree(t, root)[resume], "\n")
+	inside, err := store.export(t, filepath.Join(root, unfinished), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beside, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if beside.Directory == unfinished {
+		t.Fatalf("the next export went on in %s, where another stands", unfinished)
+	}
+	storageExportTestWhole(t, filepath.Join(root, unfinished), inside.Directory, want)
+	storageExportTestWhole(t, root, beside.Directory, want)
+	if _, err := os.Stat(filepath.Join(root, resume)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the resume file after the export: %v", err)
 	}
 }
 
@@ -806,4 +882,27 @@ func TestStorageExportFolder(t *testing.T) {
 	if files := listed(); len(files) != 1 || files["a/d"] != 4 {
 		t.Fatalf("after the removals the folder lists %v", files)
 	}
+}
+
+// An export's own directory takes no other export: an import of it reads the one its manifest signs, whose list names none
+// of the other's files, and would refuse it for them. The folder that holds the directory takes the next one.
+func TestStorageExportIntoAnExportIsRefused(t *testing.T) {
+	store := newStorageExportTestStore(t)
+	root := t.TempDir()
+	first, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := storageExportTestTree(t, root)
+	refusal := (*sidecar.StorageRefusalError)(nil)
+	if _, err := store.export(t, filepath.Join(root, first.Directory), 0); !errors.As(err, &refusal) || refusal.Code != sidecar.StorageRefusalFolder {
+		t.Fatalf("an export into %s: %v", first.Directory, err)
+	}
+	if after := storageExportTestTree(t, root); !maps.Equal(after, before) {
+		t.Fatalf("a refused export left %d files where %d were", len(after), len(before))
+	}
+	if second, err := store.export(t, root, 0); err != nil || second.Directory == first.Directory {
+		t.Fatalf("an export beside it: %v", err)
+	}
+	storageExportTestWhole(t, root, first.Directory, storageExportTestLive(t, store.backend))
 }

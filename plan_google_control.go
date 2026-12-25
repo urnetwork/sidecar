@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 )
 
 // The sign-in relay accepts only this exact accounts host, without port or suffix.
@@ -136,7 +135,7 @@ func (self *Sidecar) RunGooglePlanTask(ctx context.Context, task *GooglePlanTask
 	if err != nil {
 		return nil, err
 	}
-	if err := offer.eligible(self.clock.Now(), definition.LeastVersion, DefaultGooglePlanSettings()); err != nil {
+	if err := offer.eligible(self.statementTime(), definition.LeastVersion, DefaultGooglePlanSettings()); err != nil {
 		return nil, err
 	}
 	name, err := googlePlanSelection(offer, task)
@@ -176,14 +175,14 @@ func (self *Sidecar) googlePlanViews(ctx context.Context) []*PlanView {
 	if err != nil {
 		return nil
 	}
-	now, settings := self.clock.Now(), DefaultGooglePlanSettings()
+	now, settings := self.statementTime(), DefaultGooglePlanSettings()
 	views := []*PlanView{}
 	for _, offer := range offers {
-		if offer == nil || offer.Session != GooglePlanSession || now.Sub(time.UnixMilli(offer.UpdatedAtMs)) >= settings.DropAfter {
+		if offer == nil || offer.Session != GooglePlanSession || offer.age(now) >= settings.DropAfter {
 			continue
 		}
 		view := &PlanView{Id: PlanIdGoogle, Managed: offer, Account: offer.Account, Exit: offer.exit(), State: ConnectionStateActive}
-		if offer.Unavailable != "" || now.Sub(time.UnixMilli(offer.UpdatedAtMs)) >= settings.GreyAfter {
+		if offer.Unavailable != "" || offer.age(now) >= settings.GreyAfter {
 			view.State = ConnectionStateOff
 			view.Waiting = offer.Unavailable
 			if view.Waiting == "" {

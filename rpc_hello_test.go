@@ -1371,10 +1371,12 @@ type testWaitedContext struct {
 	waitedOnce sync.Once
 }
 
+// That ctx over the background.
 func newTestWaitedContext() *testWaitedContext {
 	return &testWaitedContext{Context: context.Background(), waited: make(chan struct{})}
 }
 
+// Tells the first wait.
 func (self *testWaitedContext) Done() <-chan struct{} {
 	self.waitedOnce.Do(func() {
 		close(self.waited)

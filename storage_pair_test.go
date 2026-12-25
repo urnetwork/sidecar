@@ -81,6 +81,13 @@ func (self *islandPairTestClock) AfterFunc(timeout time.Duration, function func(
 	}
 }
 
+// Sets the time read, firing no timer, as a device that wakes: its timers slept too.
+func (self *islandPairTestClock) set(at time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.current = at
+}
+
 // Moves the clock, firing every timer it passes, outside its lock.
 func (self *islandPairTestClock) advance(timeout time.Duration) {
 	self.stateLock.Lock()
@@ -2333,4 +2340,64 @@ func TestStoragePairAfterExplicitUnpair(t *testing.T) {
 	if !a.admission(b).standing || !b.admission(a).standing || a.engine.peerRefused(b.sidecarId) || b.engine.peerRefused(a.sidecarId) {
 		t.Fatal("a fresh pairing did not restore reach")
 	}
+}
+
+// The window a person opened closes at the time they were shown, also on a device that slept through it: its timers
+// and its own clock stand still while it sleeps, so the island went on taking a pairing for as long as it had slept.
+func TestStoragePairWindowClosesOverADevicesSleep(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a := world.island("a")
+	at := time.Now()
+	world.clock.set(at)
+	until, err := a.engine.open(SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout := until.Sub(at)
+
+	world.clock.set(testClockSlept(t, at, time.Second, timeout-2*time.Second))
+	if !a.engine.isOpen() {
+		t.Fatal("the window closed a second before its end")
+	}
+	world.clock.set(testClockSlept(t, at, time.Second, timeout))
+	if a.engine.isOpen() {
+		t.Fatal("the window stood past the end shown to the person, by the time the device had slept")
+	}
+}
+
+// The check a device makes as it wakes follows the end of a window it slept past, once: the island is listed no longer
+// and the storage status hears of it, though the timer that would have said so slept too, and also where somebody asked
+// for the window first. A check inside the window ends nothing.
+func TestStoragePairWindowEndsAtTheCheckAfterASleep(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a := world.island("a")
+	at := time.Now()
+	world.clock.set(at)
+	until, err := a.engine.open(SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout := until.Sub(at)
+	timers := world.clock.timersWithin(timeout)
+	listed := func() bool {
+		a.stateLock.Lock()
+		defer a.stateLock.Unlock()
+		return a.listening
+	}
+
+	world.clock.set(testClockSlept(t, at, time.Second, timeout-2*time.Second))
+	a.engine.checkClock()
+	if !a.engine.isOpen() || !listed() || world.clock.timersWithin(timeout) != timers {
+		t.Fatal("a check inside the window ended it")
+	}
+	world.clock.set(testClockSlept(t, at, time.Second, timeout))
+	if a.engine.isOpen() || !listed() {
+		t.Fatal("a question for the window is not what ends its listing")
+	}
+	a.engine.checkClock()
+	a.await("the end of the island's listing", func() bool { return !listed() })
+	if left := world.clock.timersWithin(timeout); left != timers-1 {
+		t.Errorf("%d of %d timers left: the end would be followed twice", left, timers)
+	}
+	a.engine.checkClock()
 }

@@ -24,6 +24,7 @@ type testVetoApi struct {
 	withheld bool
 }
 
+// Sequences the statement posted, refuses it as the log does, or loses it while withheld.
 func (self *testVetoApi) RoundTrip(request *http.Request) (*http.Response, error) {
 	respond := func(status int, value any) *http.Response {
 		encoded, _ := json.Marshal(value)
@@ -57,13 +58,30 @@ func (self *testVetoApi) RoundTrip(request *http.Request) (*http.Response, error
 type testVetoDevice struct {
 	*testConfigVetoWorld
 	sidecar *Sidecar
-	client  *ConfigClient
-	clock   *identityTestClock
-	api     *testVetoApi
-	events  *alarmTestEvents
+	// what holds the sidecar's secrets
+	instance *SidecarInstance
+	client   *ConfigClient
+	clock    *identityTestClock
+	api      *testVetoApi
+	events   *alarmTestEvents
 }
 
+// The phone of the world's owner, caught up with the log, its clock applied past the log's time and skew ahead of
+// that.
 func newTestVetoDevice(t *testing.T, world *testConfigVetoWorld, applied time.Duration, skew time.Duration) *testVetoDevice {
+	t.Helper()
+	// it stands before the proposal, and hears of it as an entry
+	world.projection.endBefore(world.net.n)
+	device := newTestVetoPhone(t, world, applied, skew)
+	testConfigRollbackFollow(t, device.client, nil)
+	t.Cleanup(device.sidecar.InstallAuthority(&ConfigAuthority{client: device.client}))
+	world.projection.endBefore(0)
+	testConfigRollbackFollow(t, device.client, nil)
+	return device
+}
+
+// The phone with its client, whose authority nobody has installed yet.
+func newTestVetoPhone(t *testing.T, world *testConfigVetoWorld, applied time.Duration, skew time.Duration) *testVetoDevice {
 	t.Helper()
 	keys, err := newSidecarIdentityKeys(rand.Reader)
 	if err != nil {
@@ -76,11 +94,11 @@ func newTestVetoDevice(t *testing.T, world *testConfigVetoWorld, applied time.Du
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, secrets := newIdentityTestSecrets(t, fields.NetworkId)
+	instance, secrets := newIdentityTestSecrets(t, fields.NetworkId)
 	if _, err := persistSidecarIdentity(secrets, keys, binding); err != nil {
 		t.Fatal(err)
 	}
-	device := &testVetoDevice{testConfigVetoWorld: world, sidecar: newSidecarBase(nil, cheapKeychainSettings()), events: &alarmTestEvents{}}
+	device := &testVetoDevice{testConfigVetoWorld: world, sidecar: newSidecarBase(nil, cheapKeychainSettings()), instance: instance, events: &alarmTestEvents{}}
 	if !device.sidecar.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) {
 		t.Fatal("no move to unenrolled")
 	}
@@ -100,19 +118,11 @@ func newTestVetoDevice(t *testing.T, world *testConfigVetoWorld, applied time.Du
 	api.SetByJwt("a-synthetic-client-token-for-the-veto-tests")
 	device.sidecar.sidecarApi = api
 	t.Cleanup(device.sidecar.AddEventCallback(device.events.add))
-
-	// it stands before the proposal, and hears of it as an entry
-	o := world.net.n
-	world.projection.endBefore(o)
 	device.client = world.clientWith(nil, func(args *ConfigClientArgs) {
 		args.RecoveryAlarm = device.sidecar.raiseRecoveryAlarm
 		args.RefusalEnded = device.sidecar.closeRecoveryAlarms
 		args.OwnVetoes = &sidecarVetoRecord{sidecar: device.sidecar, genesisChain: args.GenesisChain}
 	})
-	testConfigRollbackFollow(t, device.client, nil)
-	t.Cleanup(device.sidecar.InstallAuthority(&ConfigAuthority{client: device.client}))
-	world.projection.endBefore(0)
-	testConfigRollbackFollow(t, device.client, nil)
 	return device
 }
 

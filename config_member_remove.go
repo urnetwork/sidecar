@@ -78,8 +78,8 @@ type MemberRevokePlan struct {
 	// The repos whose key holders the removal shrinks, the config among them: from its position a push or deposit
 	// there needs a generation covering it, and receivers answer 451 until one is claimed (§7.10's gate). In id order.
 	ReposRotating []Id
-	// The shared inboxes whose keys may go with the devices, as PlanMemberRemoval finds them; nil in a plan read from
-	// the log alone, which can't tell. In id order.
+	// The shared inboxes whose keys may go with the devices, then the repos that may lose what those moved into them, as
+	// PlanMemberRemoval finds them; nil in a plan read from the log alone, which can't tell. Each in id order.
 	Inboxes []*InboxKeys
 }
 
@@ -276,7 +276,7 @@ func (self *Sidecar) RemoveMember(ctx context.Context, args *MemberRemoveArgs) (
 	// what the member's devices moved in is signed for while they still stand (sidecar_moved_again.go)
 	if state, plan, err := self.newestMemberRevokePlan(ctx, args.MemberId); err != nil {
 		return nil, err
-	} else if err := self.signMovedAgainBefore(ctx, state, plan.DeviceIds); err != nil && !args.LoseInboxes {
+	} else if err := self.signMovedAgainBefore(ctx, state, state.movedRemoval(plan.DeviceIds, &args.MemberId)); err != nil && !args.LoseInboxes {
 		return nil, err
 	}
 	return self.signMemberRevoke(ctx, args.MemberId, args.Check)
@@ -361,6 +361,8 @@ func (self *Sidecar) runMemberRevokeEffects(ctx context.Context, memberId Id, en
 	defer testHookBarrier("config.member_remove.effects.after", memberId.String())
 	// last, whatever returns first
 	defer self.saveBridgeBlockAfter(ctx, entry)
+	// before that save, whether or not this device's Removes could be tried
+	defer self.trackRevocation(entry.GetVersion())
 	if effects == nil {
 		self.log.Infof("[config]the MemberRevoke at %d landed with no committer installed: a writer leaf commits its Removes", entry.GetVersion())
 		return

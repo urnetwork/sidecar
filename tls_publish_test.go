@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +34,8 @@ type tlsPublishTestEndpoint struct {
 	target   *TlsFrontTarget
 	settings *SocketListenSettings
 	closed   bool
+	// the visitors' sessions served with an older group
+	olderCount uint64
 }
 
 func (self *tlsPublishTestEndpoint) Close() error {
@@ -39,8 +43,14 @@ func (self *tlsPublishTestEndpoint) Close() error {
 	return nil
 }
 
+// Whether it was closed.
 func (self *tlsPublishTestEndpoint) isClosed() bool {
 	return self.closed
+}
+
+// As many sessions of older protocols as the test says.
+func (self *tlsPublishTestEndpoint) OlderTlsSessionCount() uint64 {
+	return self.olderCount
 }
 
 // What a publish runs on, scripted: a gate that waits for the test's approval, and records of each call.
@@ -212,6 +222,11 @@ func (self *tlsPublishTestBackend) revokeGrant(ctx context.Context, grantId []by
 	defer self.stateLock.Unlock()
 	self.revoked = append(self.revoked, grantId)
 	self.revokeOrigins = append(self.revokeOrigins, origin)
+	return nil
+}
+
+// No engine here holds an earlier publish's grant.
+func (self *tlsPublishTestBackend) supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte {
 	return nil
 }
 
@@ -570,6 +585,32 @@ func TestTlsPublishTcpShapes(t *testing.T) {
 	}
 }
 
+// The list says how many visitors a publish served without the post-quantum key exchange, for the person who published,
+// and tls.status passes it on: a count, left out while there is none (§13.7).
+func TestTlsPublishListCountsOlderTlsSessions(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	settings := &TlsPublishSettings{Host: "db", Port: 5671, Target: target, Tcp: true, Audience: TlsPublishAudienceLink}
+	if _, err := publisher.publish(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range []uint64{0, 3} {
+		backend.endpoints[0].olderCount = count
+		listed := publisher.list()
+		if len(listed) != 1 || listed[0].OlderTlsSessionCount != count {
+			t.Fatalf("the list after %d older sessions: %+v", count, listed)
+		}
+		encoded, err := json.Marshal(newDaemonTlsPublishStatus(listed[0]))
+		if err != nil || strings.Contains(string(encoded), "older_tls_session_count") != (count != 0) {
+			t.Fatalf("the status after %d older sessions: %s, %v", count, encoded, err)
+		}
+	}
+	// the publisher's own row never holds a count that a later list would show as current
+	if row := publisher.publishes["tls/5671/db"]; row == nil || row.result.OlderTlsSessionCount != 0 {
+		t.Fatalf("the kept row: %+v", row)
+	}
+}
+
 // A publish whose listener ended with its grant is no live one: it is listed no more, has nothing to change, and gives
 // its name to the next publish, whose guests get a client certificate of their own.
 func TestTlsPublishAgainOnceItsListenerEnded(t *testing.T) {
@@ -600,6 +641,92 @@ func TestTlsPublishAgainOnceItsListenerEnded(t *testing.T) {
 	}
 	if certificate, err := os.ReadFile(second.ClientCertificateFile); err != nil || bytes.Equal(certificate, firstCertificate) {
 		t.Errorf("the new publish's guests hold the ended one's client certificate: %v", err)
+	}
+}
+
+// A daemon that stops with a raw link published leaves its client-certificate file. The publish made after it pins the
+// same key while that certificate runs, so the guests keep the file they were given, and a new key once it has ended.
+func TestTlsPublishRawLinkFileLastsAsLongAsItsCertificate(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	settings := &TlsPublishSettings{Host: "db", Port: 5671, Target: target, Tcp: true, Audience: TlsPublishAudienceLink}
+	first, err := publisher.publish(t.Context(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := slices.Clone(backend.lastStoredAction.Action.GetLinkSpkiSha256())
+	firstFile, err := os.ReadFile(first.ClientCertificateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := backend.current
+	lifetime := DefaultSidecarTlsSettings().PublishLinkCertificateLifetime
+
+	// a second before its end the restarted daemon pins the same key
+	backend.current = start.Add(lifetime - time.Second)
+	if _, err := newTlsPublisher(backend, nil).publish(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(backend.lastStoredAction.Action.GetLinkSpkiSha256(), pin) {
+		t.Errorf("a restarted daemon changed the key of a certificate that still runs")
+	}
+
+	// at its end the next publish has a key and a file of its own
+	backend.current = start.Add(lifetime)
+	last, err := newTlsPublisher(backend, nil).publish(t.Context(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastPin := backend.lastStoredAction.Action.GetLinkSpkiSha256()
+	if len(lastPin) != sha256.Size || bytes.Equal(lastPin, pin) {
+		t.Errorf("a publish pins the key whose certificate has ended")
+	}
+	lastFile, err := os.ReadFile(last.ClientCertificateFile)
+	if err != nil || bytes.Equal(lastFile, firstFile) {
+		t.Fatalf("the ended certificate's file was kept: %v", err)
+	}
+	if got, end := tlsPublishClientCertificatePin(lastFile); !bytes.Equal(got, lastPin) || !backend.current.Before(end) {
+		t.Errorf("the file does not hold the pinned key under a certificate that runs to %s", end)
+	}
+	if info, err := os.Stat(last.ClientCertificateFile); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the new client-certificate file: %v, %v", info, err)
+	}
+}
+
+// A client-certificate file that a crash cut short never refuses its endpoint's next publish: it holds no key a guest
+// could use, so a new pair takes its place.
+func TestTlsPublishRawLinkReplacesADamagedFile(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	settings := &TlsPublishSettings{Host: "db", Port: 5671, Target: target, Tcp: true, Audience: TlsPublishAudienceLink}
+	first, err := publisher.publish(t.Context(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole, err := os.ReadFile(first.ClientCertificateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := slices.Clone(backend.lastStoredAction.Action.GetLinkSpkiSha256())
+	certificateBlock, _ := pem.Decode(whole)
+	// nothing written, the certificate cut, its key missing, and its key cut
+	certificateByteCount := len(pem.EncodeToMemory(certificateBlock))
+	for _, byteCount := range []int{0, certificateByteCount / 2, certificateByteCount, len(whole) - 40} {
+		if err := os.WriteFile(first.ClientCertificateFile, whole[:byteCount], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		result, err := newTlsPublisher(backend, nil).publish(t.Context(), settings)
+		if err != nil {
+			t.Fatalf("a publish beside a file cut at %d bytes: %v", byteCount, err)
+		}
+		encoded, err := os.ReadFile(result.ClientCertificateFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := tlsPublishClientCertificatePin(encoded)
+		if got == nil || bytes.Equal(got, pin) || !bytes.Equal(got, backend.lastStoredAction.Action.GetLinkSpkiSha256()) {
+			t.Errorf("after a file cut at %d bytes the file's key is not the pinned new one", byteCount)
+		}
 	}
 }
 

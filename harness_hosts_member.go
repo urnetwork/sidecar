@@ -65,7 +65,8 @@ func (self *Sidecar) HarnessHostStatus(ctx context.Context, id Id) (*HarnessHost
 }
 
 // Never accept a caller-selected destination, vault or writer. A racing
-// older write must not erase a newer observation from the same daemon.
+// older write must not erase a newer observation from the same daemon. One dated ahead of now was made while the clock ran
+// ahead and is no newer: it would stand until the date that the clock showed.
 func (self *Sidecar) saveHarnessHost(ctx context.Context, sample HarnessHostSample) error {
 	if !sample.valid() {
 		return errors.New("invalid host report")
@@ -95,7 +96,7 @@ func (self *Sidecar) saveHarnessHost(ctx context.Context, sample HarnessHostSamp
 			if err != nil {
 				return nil, err
 			}
-			if previous.At.After(sample.At) {
+			if previous.At.After(sample.At) && !previous.At.After(self.clock.Now()) {
 				return nil, nil
 			}
 		}
@@ -113,8 +114,8 @@ type harnessCalmMeter struct{}
 // Eight cores keep the fixed counts of jobs and agents as they are.
 func (self harnessCalmMeter) Measure(ctx context.Context, sample *HarnessHostSample) error {
 	sample.Model, sample.Physical, sample.Logical = "test", 8, 8
-	sample.Total, sample.Available = 64<<30, 48<<30
-	sample.Volumes = []HarnessHostVolume{{Name: "workspace", Total: 1 << 40, Free: 900 << 30, BytesPerSecond: 1 << 30}}
+	sample.Total, sample.Available = 64*1024*1024*1024, 48*1024*1024*1024
+	sample.Volumes = []HarnessHostVolume{{Name: "workspace", Total: 1024 * 1024 * 1024 * 1024, Free: 900 * 1024 * 1024 * 1024, BytesPerSecond: 1024 * 1024 * 1024}}
 	sample.Battery, sample.Thermal = 1, "nominal"
 	return nil
 }

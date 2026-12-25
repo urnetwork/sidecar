@@ -13,6 +13,7 @@ import (
 	"crypto/hpke"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ type testDeliveryKeys struct {
 	err        error
 }
 
+// A key for one requester, its private half kept to open what it is sent.
 func newTestDeliveryKeys(t *testing.T) *testDeliveryKeys {
 	t.Helper()
 	privateKey, err := hpke.MLKEM768X25519().GenerateKey()
@@ -39,6 +41,7 @@ func newTestDeliveryKeys(t *testing.T) *testDeliveryKeys {
 	return &testDeliveryKeys{key: &GkmReaderKey{PublicKey: privateKey.PublicKey(), KeySha256: slices.Concat(digest.Bytes(), digest.Bytes())}, privateKey: privateKey}
 }
 
+// The key or the error, whoever is asked for.
 func (self *testDeliveryKeys) requesterKey(ctx context.Context, logId Id, requesterId Id) (*GkmReaderKey, error) {
 	return self.key, self.err
 }
@@ -156,15 +159,19 @@ type testDeliverLog struct {
 	readers []Id
 }
 
+// None is approved here.
 func (self *testDeliverLog) approved() ([]*RecordPendingApproval, error) { return nil, nil }
 
+// None is held here.
 func (self *testDeliverLog) approvals(logId Id, approvalId Id) [][]byte { return nil }
 
+// Whether the test lets sidecarId read.
 func (self *testDeliverLog) reads(logId Id, sidecarId Id) bool {
 	return slices.Contains(self.readers, sidecarId)
 }
 
-func (self *testDeliverLog) storedRequest(logId Id, approvalId Id) *StoredApprovalRequest {
+// The pending request by its log and its id.
+func (self *testDeliverLog) storedRequest(logId Id, approvalId Id, storedSigned []byte) *StoredApprovalRequest {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, waiting := range self.pending {
@@ -175,6 +182,7 @@ func (self *testDeliverLog) storedRequest(logId Id, approvalId Id) *StoredApprov
 	return nil
 }
 
+// This device's decisions and cancels, as the record would list them.
 func (self *testDeliverLog) answersOf(signerId Id) ([]*approvalOwnAnswer, error) {
 	answers := []*approvalOwnAnswer{}
 	self.stateLock.Lock()
@@ -187,7 +195,7 @@ func (self *testDeliverLog) answersOf(signerId Id) ([]*approvalOwnAnswer, error)
 			kind = RecordKindApprovalCancel
 		}
 		if approvalId, ok := recordAnswerApprovalIdOf(kind, storedSigned); ok && approvalSignedBy(storedSigned, signerId) {
-			answers = append(answers, &approvalOwnAnswer{request: self.storedRequest(logId, approvalId), storedSigned: storedSigned, logIds: []Id{logId}})
+			answers = append(answers, &approvalOwnAnswer{request: self.storedRequest(logId, approvalId, storedSigned), storedSigned: storedSigned, logIds: []Id{logId}})
 		}
 	}
 	return answers, nil
@@ -201,6 +209,7 @@ type testDeliverWorld struct {
 	keys *testDeliveryKeys
 }
 
+// That device, over a fake api, with the requester's key.
 func newTestDeliverWorld(t *testing.T) *testDeliverWorld {
 	t.Helper()
 	world := &testDeliverWorld{testApproverWorld: newTestApproverWorld(t), api: &testDeltaApi{}, keys: newTestDeliveryKeys(t)}
@@ -217,6 +226,7 @@ func newTestDeliverWorld(t *testing.T) *testDeliverWorld {
 	return world
 }
 
+// Has the network admit sidecarId as admission from now on.
 func (self *testDeliverWorld) admit(sidecarId Id, admission *AclSidecar) {
 	self.authority.stateLock.Lock()
 	defer self.authority.stateLock.Unlock()
@@ -364,6 +374,80 @@ func TestApproverDeliversItsCancel(t *testing.T) {
 	}
 }
 
+// A clock whose wait of timeout ends when the test closes over, and no other.
+type testDeliverClock struct {
+	*identityTestClock
+	timeout time.Duration
+	over    chan time.Time
+	armed   atomic.Bool
+}
+
+func (self *testDeliverClock) After(timeout time.Duration) <-chan time.Time {
+	if timeout != self.timeout {
+		return self.identityTestClock.After(timeout)
+	}
+	self.armed.Store(true)
+	return self.over
+}
+
+// gkm that does not answer: a read ends with its caller's context alone.
+type testSilentDeliveryKeys struct {
+	asked chan struct{}
+}
+
+func (self *testSilentDeliveryKeys) requesterKey(ctx context.Context, logId Id, requesterId Id) (*GkmReaderKey, error) {
+	self.asked <- struct{}{}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A person's denial or cancel that is in the log waits for a gkm that does not answer until ApprovalDeliverTimeout and
+// no longer, and is theirs all the same; a later round delivers it.
+func TestAnswerWaitsForItsDeliveryUpToATimeout(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		world := newTestDeliverWorld(t)
+		clock := &testDeliverClock{
+			identityTestClock: world.sidecar.clock.(*identityTestClock),
+			timeout:           world.sidecar.settings.Mcp.ApprovalDeliverTimeout,
+			over:              make(chan time.Time),
+		}
+		world.sidecar.clock = clock
+		silent := &testSilentDeliveryKeys{asked: make(chan struct{}, 1)}
+		world.approver.deliveryKeys = silent
+		request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+		ctx, stop := context.WithCancel(t.Context())
+		answered := make(chan error, 1)
+		go func() {
+			if cancel {
+				answered <- world.approver.Cancel(ctx, request.ApprovalId(), SidecarActConfirmed)
+			} else {
+				answered <- world.approver.Decide(ctx, request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil)
+			}
+		}()
+		<-silent.asked
+		bounded := clock.armed.Load()
+		if bounded {
+			close(clock.over)
+		} else {
+			t.Errorf("cancel %t: nothing but its caller ends the wait for gkm", cancel)
+			stop()
+		}
+		err := <-answered
+		stop()
+		if err != nil {
+			t.Errorf("cancel %t: %v", cancel, err)
+		}
+		if filed := len(world.log.decisions) + len(world.log.cancels); filed != 1 || len(world.delivered()) != 0 {
+			t.Errorf("cancel %t: %d answers in the log, %d deliveries", cancel, filed, len(world.delivered()))
+		}
+		world.approver.deliveryKeys = world.keys
+		watch := newApprovalDeliveryWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, nil })
+		if left, err := watch.round(t.Context()); left || err != nil || watch.wait != 0 || len(world.delivered()) != 1 {
+			t.Errorf("cancel %t: a later round: %t, %v, the next after %s, %d deliveries", cancel, left, err, watch.wait, len(world.delivered()))
+		}
+	}
+}
+
 // What is owed is filed at a later round: once the requester has a ReaderKey, and again after the network refused one. A
 // post whose answer was lost is the kept statement's to repeat, never a second one, and nothing is filed twice or for a
 // request that expired. The rounds wait twice as long each time and stop once nothing is owed.
@@ -429,6 +513,88 @@ func TestOwedApprovalDeliveryIsFiledAgain(t *testing.T) {
 	}
 }
 
+// A device that may answer nothing for a while, as a suspended one, goes on looking after what it owes and delivers it
+// once it may again. One that owes nothing, its request expired, looks no more.
+func TestOwedApprovalDeliveryOutlastsItsDevicesSuspension(t *testing.T) {
+	for _, expires := range []bool{false, true} {
+		world := newTestDeliverWorld(t)
+		watch := newApprovalDeliveryWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, nil })
+		consent := func(stands bool) {
+			world.authority.stateLock.Lock()
+			defer world.authority.stateLock.Unlock()
+			world.authority.consents[[2]Id{world.sidecar.currentIdentity().SidecarId, world.memberId}] = stands
+		}
+		round := func(name string, owed bool, deliveries int) {
+			t.Helper()
+			if left, err := watch.round(t.Context()); left || err != nil || (watch.wait != 0) != owed || len(world.delivered()) != deliveries {
+				t.Errorf("expires %t, %s: %t, %v, the next round after %s, %d deliveries", expires, name, left, err, watch.wait, len(world.delivered()))
+			}
+		}
+		request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+		world.keys.err = errApprovalDeliveryKey
+		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		world.keys.err = nil
+		consent(false)
+		round("while it may not", true, 0)
+		if expires {
+			world.sidecar.clock.(*identityTestClock).advance(time.UnixMilli(request.Request.GetNotAfterMillis()).Sub(world.sidecar.clock.Now()))
+			round("past the request's end", false, 0)
+			continue
+		}
+		consent(true)
+		round("once it may again", false, 1)
+	}
+}
+
+// A log that is held and a store that is locked say nothing of what a device owes: it looks again, and delivers its
+// answer once they end, though nothing else happens then. A device that answered nothing looks no more.
+func TestOwedApprovalDeliveryOutlastsAHeldLogAndALockedStore(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		world := newTestDeliverWorld(t)
+		var approverErr error
+		watch := newApprovalDeliveryWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, approverErr })
+		keeps := func(kept bool) {
+			switch {
+			case locked && kept:
+				approverErr = ErrSidecarStoreLocked
+			case locked:
+				approverErr = nil
+			case kept:
+				world.sidecar.setAuthority(testHeldAuthority())
+			default:
+				world.sidecar.setAuthority(world.authority)
+			}
+		}
+		round := func(name string, owed bool, deliveries int) {
+			t.Helper()
+			if left, err := watch.round(t.Context()); left || err != nil || (watch.wait != 0) != owed || len(world.delivered()) != deliveries {
+				t.Errorf("locked %t, %s: %t, %v, the next round after %s, %d deliveries", locked, name, left, err, watch.wait, len(world.delivered()))
+			}
+		}
+		request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+		world.keys.err = errApprovalDeliveryKey
+		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		world.keys.err = nil
+		keeps(true)
+		round("while it is kept from it", true, 0)
+		round("while it still is", true, 0)
+		keeps(false)
+		round("once it is not", false, 1)
+	}
+
+	world := newTestDeliverWorld(t)
+	watch := newApprovalDeliveryWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, nil })
+	world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+	world.sidecar.setAuthority(testHeldAuthority())
+	if left, err := watch.round(t.Context()); left || err != nil || watch.wait != 0 {
+		t.Errorf("a held log with no answer of this device's: %t, %v, the next round after %s", left, err, watch.wait)
+	}
+}
+
 // The answers a requester was delivered, as the log's reader answers them, and the copies it filed in the vault.
 type testDeliveredAnswers struct {
 	approvalIdAnswers map[Id][]*ApprovalDeliveredAnswer
@@ -436,14 +602,17 @@ type testDeliveredAnswers struct {
 	copied            [][]byte
 }
 
+// The answers delivered for approvalId, or the error.
 func (self *testDeliveredAnswers) DeliveredAnswers(ctx context.Context, approvalId Id) ([]*ApprovalDeliveredAnswer, error) {
 	return self.approvalIdAnswers[approvalId], self.err
 }
 
+// Whether the answer was filed in the vault.
 func (self *testDeliveredAnswers) Copied(approvalId Id, answer *ApprovalDeliveredAnswer) bool {
 	return slices.ContainsFunc(self.copied, func(copied []byte) bool { return bytes.Equal(copied, answer.StoredSigned) })
 }
 
+// Notes that the answer was filed.
 func (self *testDeliveredAnswers) NoteCopied(approvalId Id, answer *ApprovalDeliveredAnswer, notAfterMs int64) error {
 	self.copied = append(self.copied, answer.StoredSigned)
 	return nil
@@ -455,6 +624,7 @@ type testDeliveredLog struct {
 	copies [][]byte
 }
 
+// Files the copy, as an entry of its own.
 func (self *testDeliveredLog) FileDelivered(request *StoredApprovalRequest, storedSigned []byte) (*RecordEntryRef, error) {
 	self.copies = append(self.copies, storedSigned)
 	return &RecordEntryRef{LogId: testApprovalLogId, EntryId: NewId()}, nil
@@ -469,6 +639,7 @@ type testDeliveredWorld struct {
 	request    *StoredApprovalRequest
 }
 
+// That request, nothing delivered yet.
 func newTestDeliveredWorld(t *testing.T) *testDeliveredWorld {
 	t.Helper()
 	world := &testDeliveredWorld{testApprovalWorld: newTestApprovalWorld(t), deliveries: &testDeliveredAnswers{approvalIdAnswers: map[Id][]*ApprovalDeliveredAnswer{}}}
@@ -481,20 +652,24 @@ func newTestDeliveredWorld(t *testing.T) *testDeliveredWorld {
 	return world
 }
 
+// Has the inbox read the deliveries and file its copies.
 func (self *testDeliveredWorld) wire() {
 	self.args.Deliveries, self.args.Approvals = self.deliveries, self.copies
 }
 
+// Opens the inbox again over what was stored.
 func (self *testDeliveredWorld) restart() {
 	self.open()
 	self.wire()
 }
 
+// Delivers an answer, or a cancel.
 func (self *testDeliveredWorld) deliver(storedSigned []byte, cancel bool) {
 	approvalId := self.request.ApprovalId()
 	self.deliveries.approvalIdAnswers[approvalId] = append(self.deliveries.approvalIdAnswers[approvalId], &ApprovalDeliveredAnswer{StoredSigned: storedSigned, Cancel: cancel})
 }
 
+// Has the inbox read its answers once.
 func (self *testDeliveredWorld) poll() {
 	self.t.Helper()
 	if err := self.inbox.Poll(self.t.Context()); err != nil {
@@ -557,6 +732,85 @@ func TestDeliveredRefusalStandsBeforeALaterApproval(t *testing.T) {
 		}
 		if len(world.state(approvalId).Reserves) != 0 {
 			t.Errorf("%+v: a use was reserved", c)
+		}
+	}
+}
+
+// An admin's delivered denial, or cancel, stands though the admin's device was revoked before the requester read it: the
+// member's later approval opens nothing, and the vault gets the copy once. The same device's cancel of another request
+// closes neither.
+func TestDeliveredRefusalOfADeviceRevokedSinceStands(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		cancel  bool
+		another bool
+		want    ApprovalStatusState
+		copies  int
+	}{
+		{name: "a denial", want: ApprovalStatusDenied, copies: 1},
+		{name: "a cancel", cancel: true, want: ApprovalStatusCancelled, copies: 1},
+		{name: "a cancel of another request", cancel: true, another: true, want: ApprovalStatusApproved},
+	} {
+		world := newTestDeliveredWorld(t)
+		approvalId := world.request.ApprovalId()
+		answer := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+		if test.cancel {
+			cancelledId := approvalId
+			if test.another {
+				cancelledId = NewId()
+			}
+			answer = testDeliveryCancel(t, world.spend, cancelledId, world.spend.otherDevice)
+		}
+		world.deliver(answer, test.cancel)
+		device := [2]Id{world.spend.otherDevice, world.spend.other}
+		delete(world.states.approvalCapable, device)
+		world.states.formerlyCapable = map[[2]Id]bool{device: true}
+		world.log.putDecision(approvalId, world.approve(world.request))
+		for range 2 {
+			world.poll()
+		}
+		if got := world.status(approvalId); got != test.want || len(world.copies.copies) != test.copies {
+			t.Errorf("%s: status %s, want %s, %d copies in the vault, want %d", test.name, got, test.want, len(world.copies.copies), test.copies)
+		}
+		if err := world.gate.Authorize(t.Context(), world.action(world.stored), nil); (err == nil) != test.another {
+			t.Errorf("%s: the action: %v", test.name, err)
+		}
+	}
+}
+
+// An answer that was delivered while the rest of the log does not read closes the request, a denial or a cancel, though
+// its device was revoked since, and its copy goes to the vault at the same poll, once: the member's other devices do not
+// show a card nobody can answer until the rest reads.
+func TestDeliveredAnswerIsCopiedThoughTheRestDoesNotRead(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		cancel  bool
+		revoked bool
+		want    ApprovalStatusState
+	}{
+		{name: "a denial", want: ApprovalStatusDenied},
+		{name: "a denial of a device revoked since", revoked: true, want: ApprovalStatusDenied},
+		{name: "a cancel", cancel: true, want: ApprovalStatusCancelled},
+		{name: "a cancel of a device revoked since", cancel: true, revoked: true, want: ApprovalStatusCancelled},
+	} {
+		world := newTestDeliveredWorld(t)
+		approvalId := world.request.ApprovalId()
+		answer := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+		if test.cancel {
+			answer = testDeliveryCancel(t, world.spend, approvalId, world.spend.otherDevice)
+		}
+		if test.revoked {
+			device := [2]Id{world.spend.otherDevice, world.spend.other}
+			delete(world.states.approvalCapable, device)
+			world.states.formerlyCapable = map[[2]Id]bool{device: true}
+		}
+		world.deliver(answer, test.cancel)
+		world.deliveries.err = errors.New("the base's head does not read")
+		for poll := range 2 {
+			world.poll()
+			if status := world.status(approvalId); status != test.want || len(world.copies.copies) != 1 || !bytes.Equal(world.copies.copies[0], answer) {
+				t.Errorf("%s, poll %d: status %s, want %s, %d copies in the vault", test.name, poll, status, test.want, len(world.copies.copies))
+			}
 		}
 	}
 }
@@ -692,6 +946,7 @@ type testDeliverySource struct {
 	err        error
 }
 
+// The requester's deliveries past after, and how far the log was read.
 func (self *testDeliverySource) approvalDeliveries(ctx context.Context, requesterId Id, after uint64) ([]*configApprovalDelivery, uint64, error) {
 	past := []*configApprovalDelivery{}
 	for _, delivery := range self.deliveries {
@@ -841,4 +1096,94 @@ func TestConfigClientAnswersTheDeliveriesToASidecar(t *testing.T) {
 	client = folded
 	check("folded", 0, first, second)
 	check("past the folded one", first, second)
+}
+
+// A device that starts at a base, after a restart too, reads what the base did not fold from the entries it took with the
+// base's verdicts, as one that judged them does: an answer delivered to it, which its run waits for, and a denial, which
+// its bridges hold.
+func TestADeviceThatStartsAtABaseReadsWhatTheBaseDidNotFold(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	requester, lost := net.admitMemberDevice("requester"), net.admitMemberDevice("lost")
+	foldedThrough := net.n
+	fold := func(version uint64) {
+		t.Helper()
+		if verdict := net.fold(net.owner, foldedThrough, version); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+	}
+	fold(2)
+	delivery := aclTestDelivery(requester.sidecarId, 4)
+	delivery.Header = net.header()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, delivery)
+	delivered := net.n
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(lost, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	revoked := net.n
+	fold(3)
+	world.publish()
+	world.projection.stateLock.Lock()
+	world.projection.retainedFrom = net.log.State().RetentionPoint()
+	world.projection.stateLock.Unlock()
+
+	for _, start := range []string{"the first start", "a restart"} {
+		client := world.client(nil)
+		world.caughtUp(client)
+		deliveries, through, err := client.approvalDeliveries(t.Context(), requester.sidecarId, 0)
+		if err != nil || len(deliveries) != 1 || deliveries[0].n != delivered || through != net.n {
+			t.Errorf("%s: %d deliveries through %d, want the one at %d through %d: %v", start, len(deliveries), through, delivered, net.n, err)
+		}
+		reads := client.BridgeEntries(revoked, revoked)
+		if len(reads) != 1 || len(reads[0].Denials) != 1 || !bytes.Equal(reads[0].Denials[0].Id, lost.sidecarId.Bytes()) {
+			t.Errorf("%s: the revocation at %d reads as %v", start, revoked, reads)
+		}
+		client.Close()
+	}
+}
+
+// A folded delivery is held to where its signer stood when it was filed: one of a device that was suspended, or parked
+// since another device let it in and was stolen, is answered from no head, as the log refused it, and what the same
+// device filed before stays.
+func TestAFoldedDeliveryOfADeviceHeldBackIsNotAnswered(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	requester := net.admitMemberDevice("requester")
+	suspended, phone, tablet := net.device("owner desktop", net.ownerMemberId), net.device("owner phone", net.ownerMemberId), net.device("owner tablet", net.ownerMemberId)
+	net.admitDevice(net.owner, suspended, 0)
+	net.admitDevice(net.owner, phone, 0)
+	since := net.n
+	net.admitDevice(phone, tablet, 0)
+	file := func(signer testConfigDevice) uint64 {
+		t.Helper()
+		delivery := aclTestDelivery(requester.sidecarId, 4)
+		delivery.Header = net.header()
+		net.post(signer, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, delivery)
+		return net.n
+	}
+	took := func(n uint64) bool { return net.verdicts[n].Accepted() }
+	stood := []uint64{file(suspended), file(tablet)}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: suspended.sidecarId.Bytes(), SuspendId: aclTestSuspendId("delivery")})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+		Header: net.header(), SidecarId: phone.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE, SinceN: since,
+	})
+	if !net.log.State().Parked(tablet.sidecarId) {
+		t.Fatal("the tablet a stolen phone let in is not parked")
+	}
+	held := []uint64{file(suspended), file(tablet)}
+	if !took(stood[0]) || !took(stood[1]) || took(held[0]) || took(held[1]) {
+		t.Fatalf("the log took %t, %t, %t and %t", took(stood[0]), took(stood[1]), took(held[0]), took(held[1]))
+	}
+	if verdict := net.fold(net.owner, net.n, 2); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	world.publish()
+	client := world.client(nil)
+	world.caughtUp(client)
+	deliveries, through, err := client.approvalDeliveries(t.Context(), requester.sidecarId, 0)
+	positions := []uint64{}
+	for _, delivery := range deliveries {
+		positions = append(positions, delivery.n)
+	}
+	if err != nil || !slices.Equal(positions, stood) || through != net.n {
+		t.Errorf("%v through %d, want %v through %d: %v", positions, through, stood, net.n, err)
+	}
 }

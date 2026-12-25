@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -32,6 +34,7 @@ type testTeamRoleNet struct {
 	claims  []*BridgeLogStatement
 }
 
+// That Team, its settings and first policy saved.
 func newTestTeamRoleNet(t *testing.T) *testTeamRoleNet {
 	t.Helper()
 	net := newTestConfigNet(t)
@@ -56,6 +59,7 @@ func (self *testTeamRoleNet) planSave(head *ConfigHead) func(source []byte) (*Ac
 	}
 }
 
+// The plan of a policy's save, which must succeed.
 func (self *testTeamRoleNet) saved(source []byte) *AclSavePlan {
 	self.t.Helper()
 	plan, err := self.planSave(self.head)(source)
@@ -82,6 +86,7 @@ func (self *testTeamRoleNet) view() *bridgeFileView {
 	return &bridgeFileView{state: state, head: self.head, ledger: ledger, block: testBridgeBlock(), self: self.net.owner.sidecarId, policy: policy}
 }
 
+// The plan of a change of role at the log's tip.
 func (self *testTeamRoleNet) plan(change *TeamRoleChange) (*TeamRolePlan, error) {
 	self.t.Helper()
 	return planTeamRole(change, self.net.log.State(), self.tip(), self.view(), &TeamAddressMoves{}, self.planSave(self.head))
@@ -89,6 +94,12 @@ func (self *testTeamRoleNet) plan(change *TeamRoleChange) (*TeamRolePlan, error)
 
 // Puts a plan made over base in force: its head, the settings signed as AclSave signs them, and a base with its rows.
 func (self *testTeamRoleNet) land(base *ConfigHead, plan *AclSavePlan) {
+	self.t.Helper()
+	self.landFolding(base, plan, self.net.n)
+}
+
+// land with a base that folds the log through foldedThrough.
+func (self *testTeamRoleNet) landFolding(base *ConfigHead, plan *AclSavePlan, foldedThrough uint64) {
 	self.t.Helper()
 	if base != self.head {
 		self.t.Fatal("a plan over another head lands")
@@ -101,14 +112,24 @@ func (self *testTeamRoleNet) land(base *ConfigHead, plan *AclSavePlan) {
 		}
 	}
 	self.head = head
-	self.publish()
+	self.publishFolding(foldedThrough)
 }
 
-// A base of the head's rows.
+// A base of the head's rows, folded through the log's tip.
 func (self *testTeamRoleNet) publish() {
 	self.t.Helper()
+	self.publishFolding(self.net.n)
+}
+
+// A base of the head's rows over the log's at foldedThrough, the tip or the newest base's own fold.
+func (self *testTeamRoleNet) publishFolding(foldedThrough uint64) {
+	self.t.Helper()
 	state := self.net.log.State()
-	compiled, err := CompileProjectionRows(self.head, ConfigCompileRowsOf(state))
+	fold, err := self.net.log.foldRows(state, &bridge.ProjectionHeader{FoldedThrough: foldedThrough})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	compiled, err := CompileProjectionRows(self.head, fold)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -117,11 +138,12 @@ func (self *testTeamRoleNet) publish() {
 		self.t.Fatal(err)
 	}
 	self.version = state.Base().GetConfigVersion() + 1
-	if verdict := self.net.pushBase(self.net.owner, rows, self.net.n, self.version, 0); !verdict.Accepted() {
+	if verdict := self.net.pushBase(self.net.owner, rows, foldedThrough, self.version, 0); !verdict.Accepted() {
 		self.t.Fatal(verdict.Refusal)
 	}
 }
 
+// Plans the change and lands it as a base.
 func (self *testTeamRoleNet) change(change *TeamRoleChange) *TeamRolePlan {
 	self.t.Helper()
 	plan, err := self.plan(change)
@@ -282,6 +304,52 @@ func TestADeviceClaimsItsAddressInItsFirstRolesRange(t *testing.T) {
 	if err != nil || settings.GetWitnessBoundHours() != 48 || len(settings.GetTeamRoles()) != 0 {
 		t.Fatalf("the settings end as %v, %v", settings, err)
 	}
+}
+
+// A role holds a person who joined past the fold its base keeps, as a save keeps it, and one that stays below a bridge
+// statement no writer folds: the person's device is one of the role's, claims its address in the range and has the
+// role's access from that base on, as it does from a later one that folds the log through the tip. Who is in no role
+// stands outside the range all the while.
+func TestARoleHoldsWhoJoinedPastItsBasesFold(t *testing.T) {
+	team := newTestTeamRoleNet(t)
+	folded := team.net.log.State().Base().GetFoldedThrough()
+	cleo, eli := team.person("cleo"), team.person("eli")
+	plan, err := team.plan(&TeamRoleChange{Name: "contractors", New: true, AddPeople: []string{"cleo@acme.example"},
+		AddReach: []*AclTeamRoleReach{{To: []string{"user:eli@acme.example"}, Ports: []string{"tcp:22"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	team.landFolding(plan.Save.BaseHead, plan.Save, folded)
+	holds := func(when string) *TeamRoleView {
+		t.Helper()
+		role := team.role("contractors")
+		if role == nil || len(role.Devices) != 1 || role.Devices[0].SidecarId != cleo.sidecarId {
+			t.Fatalf("%s the role holds %+v", when, role)
+		}
+		acl, err := team.net.log.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decision := acl.Reach(AclSidecarSubject(cleo.sidecarId), AclSidecarSubject(eli.sidecarId), aclTestNow); !decision.Allowed {
+			t.Fatalf("%s Cleo's device has the role and not its access: %+v", when, decision)
+		}
+		if decision := acl.Reach(AclSidecarSubject(eli.sidecarId), AclSidecarSubject(cleo.sidecarId), aclTestNow); decision.Allowed {
+			t.Fatalf("%s Eli's device, in no role, has its access", when)
+		}
+		return role
+	}
+	if at := team.net.log.State().Base().GetFoldedThrough(); at != folded {
+		t.Fatalf("the base folds through %d, not %d as the one before it", at, folded)
+	}
+	role := holds("from its own base on")
+	if hostBits, err := team.claim(cleo.sidecarId, &testBridgeRandom{seed: "cleo"}); err != nil || !role.Role.Range.Contains(hostBits) {
+		t.Fatalf("Cleo's device claims %d outside %s: %v", hostBits, role.Prefix, err)
+	}
+	if hostBits, err := team.claim(eli.sidecarId, &testBridgeRandom{seed: "eli"}); err != nil || role.Role.Range.Contains(hostBits) {
+		t.Fatalf("Eli's device claims %d in %s: %v", hostBits, role.Prefix, err)
+	}
+	team.publish()
+	holds("once a base folds the log")
 }
 
 // A full range leaves a new device with no address, in words that name the role, until an admin grows the range, which
@@ -479,6 +547,39 @@ func TestARoleChangeBringsNoLeftOutRowToLife(t *testing.T) {
 		}
 		if !proto.Equal(saved.GetTeamRoles()[0], unread.wire()) || saved.GetWitnessBoundHours() != 48 {
 			t.Errorf("%+v drops a row it cannot read: %v", test.change, saved)
+		}
+	}
+}
+
+// What a later build says of a role in its row outlives a change this build makes to it, and is no change of its own where
+// only the role's people change, whom the policy names.
+func TestARoleChangeKeepsWhatALaterBuildSaysOfTheRole(t *testing.T) {
+	team := newTestTeamRoleNet(t)
+	contractors := testTeamRole("contractors", 0x2000, 24)
+	later := protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 7)
+	row := contractors.wire()
+	row.ProtoReflect().SetUnknown(later)
+	settings := &protocol.ServiceSettings{WitnessBoundHours: 48, TeamRoles: []*protocol.TeamRole{row}}
+	head, err := team.head.WithFile(ConfigHeadServiceSettingsPath, team.net.sign(team.net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, settings))
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := *contractors
+	moved.Range.HostBits = 0x4000
+	for _, test := range []struct {
+		change  *TeamRoleChange
+		role    *TeamRole
+		changed bool
+	}{
+		{change: &TeamRoleChange{Name: "contractors", AddPeople: []string{"cleo@team.example"}}, role: contractors},
+		{change: &TeamRoleChange{Name: "contractors", Range: "100.80.64.0/24"}, role: &moved, changed: true},
+	} {
+		saved, changed, err := teamRoleSettings(head, test.change, test.role)
+		if err != nil || changed != test.changed || len(saved.GetTeamRoles()) != 1 {
+			t.Fatalf("%+v: changed %t, %d roles, %v", test.change, changed, len(saved.GetTeamRoles()), err)
+		}
+		if role := saved.GetTeamRoles()[0]; !bytes.Equal(role.ProtoReflect().GetUnknown(), later) || role.GetRangeHostBits() != test.role.Range.HostBits {
+			t.Errorf("%+v leaves %v", test.change, role)
 		}
 	}
 }

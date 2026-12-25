@@ -311,8 +311,13 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
 	}
-	if end.stopReason == HarnessStopEnded || end.stopReason == HarnessStopAborted {
-		if err := self.deliverPartial(context.WithoutCancel(ctx)); err != nil {
+	if end.stopReason != HarnessStopBackgrounded && end.stopReason != HarnessStopPlanPending {
+		// whatever ended it, a run past its deadline lists what is left (§35.9)
+		self.stopAtDeadline(self.harness.clock.Now(), false)
+	}
+	if end.deliversPartial() {
+		if err := self.deliverPartial(context.WithoutCancel(ctx)); err != nil && end.errorMessage == "" {
+			// what ended the run already says more than its delivery's failure
 			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
 	}
@@ -466,7 +471,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 // run was tainted when it was queued).
 func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
 	for i, item := range queued {
-		message := NewHarnessPiUserMessage(item.text, nil, self.harness.clock.Now().UnixMilli())
+		text := item.text
+		if given := self.jobs.givenNotice(item.job, *newMessages); given != "" {
+			text = given
+		}
+		message := NewHarnessPiUserMessage(text, nil, self.harness.clock.Now().UnixMilli())
 		message.decisions = item.decisions
 		harnessStampPerson(message, item.origin)
 		startsPrompt := followUp && i == 0
@@ -646,6 +655,11 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 
 			if end := self.deadlineBoundary(ctx); end != nil {
+				// none of the response's calls runs, and the run's end waits for none that started ahead of it
+				for _, read := range message.earlyReads {
+					read.cancel()
+				}
+				self.dropEarlyReads(ctx, message.earlyReads)
 				return end
 			}
 			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), self.controls.QuestionCap, turnCount, recoveredQuestion, self.programQuestionTimeout)
@@ -1042,8 +1056,11 @@ func (self *harnessStream) take(event *InferEvent) {
 }
 
 // Whether the response was cut by its output limit: its output tokens reached the request's maximum or, with none
-// asked, the model's. The router's end names no stop reason, so the usage tells it.
+// asked, the model's, or the provider said so. The router's end names no stop reason, so the usage tells it.
 func (self *harnessStream) cutByLength() bool {
+	if self.actualUsage != nil && self.actualUsage.outputCut {
+		return true
+	}
 	return self.usage != nil && 0 < self.maxOutput && self.maxOutput <= self.usage.Output
 }
 
@@ -1221,14 +1238,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	// Until ownership passes to runTools, failed calls must join and record reads they started.
-	defer func() {
-		settleEarlyReads(stream.earlyReads, true)
-		for _, read := range stream.earlyReads {
-			if err := read.keepAside(context.WithoutCancel(ctx), self); err != nil {
-				self.harness.log.Warningf("[harness]a discarded read could not be recorded: %v", err)
-			}
-		}
-	}()
+	defer func() { self.dropEarlyReads(ctx, stream.earlyReads) }()
 	var failure *InferError
 	// the bytes the call sends, which its cache miss label compares with the last call's (harness_cache_miss.go)
 	watchedCtx, cacheBody := harnessWatchCacheBody(ctx)

@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -458,6 +459,114 @@ func TestHarnessModelChangeWritesStageTwoWithPrompts(t *testing.T) {
 	stage2 := harnessRecordBody(t, contexts[1], &protocol.ContextBody{})
 	if stage2.GetStage() != 2 || stage2.GetModel() != "chutes-kimi-3-high" || !slices.Equal(stage2.GetPrompts(), []string{"one", "two"}) {
 		t.Fatalf("the stage-2 context: %v", stage2)
+	}
+}
+
+// The context entry of a model change holds the run's first 2 KiB of prompts, all the record's format takes, so a run of
+// long prompts records its change of model as any does.
+func TestHarnessModelChangeCutsLongPrompts(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	world.router.script(harnessTextCall("first"), harnessTextCall("second"), harnessTextCall("third"))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "switcher"})
+	long := strings.Repeat("Count the blue boxes, größte first. ", 100)
+	harnessPromptIdle(t, agent, "one")
+	harnessPromptIdle(t, agent, long)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.SetModel("chutes-kimi-3-high"); err != nil {
+		t.Fatal(err)
+	}
+	harnessPromptIdle(t, agent, "three")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	contexts, _ := world.record.ofKind(RecordKindContext)
+	if len(contexts) != 2 {
+		t.Fatalf("%d contexts", len(contexts))
+	}
+	changed := harnessRecordBody(t, contexts[1], &protocol.ContextBody{})
+	if err := RecordBodyValidate(RecordKindContext, changed); err != nil {
+		t.Fatalf("the record refuses the change of model: %v", err)
+	}
+	room := DefaultRecordBodySettings().ContextPromptByteCount - len("one")
+	prompts := changed.GetPrompts()
+	if changed.GetModel() != "chutes-kimi-3-high" || len(prompts) != 2 || prompts[0] != "one" || !strings.HasPrefix(long, prompts[1]) ||
+		!utf8.ValidString(prompts[1]) || len(prompts[1]) < room-1 {
+		t.Fatalf("the change of model holds %q", prompts)
+	}
+}
+
+// A record that refuses the context entries while it is told to.
+type harnessTestRefusingRecord struct {
+	RecordWriter
+	refuses atomic.Bool
+}
+
+// Refuses a context entry while the test says so.
+func (self *harnessTestRefusingRecord) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
+	if draft.Kind == RecordKindContext && self.refuses.Load() {
+		return nil, ErrRecordDraftInvalid
+	}
+	return self.RecordWriter.Append(draft)
+}
+
+// A run's context entries hold each of its prompts once, however often its model changes, since its card joins what they
+// hold. The prompts of an entry that the record refuses stand in the next one.
+func TestHarnessModelChangesWriteEachPromptOnce(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	record := &harnessTestRefusingRecord{RecordWriter: world.record}
+	world.recorder.args.Writer = func() (RecordWriter, error) { return record, nil }
+	prompts := []string{"one", "two", "three", "four", "five"}
+	for _, prompt := range prompts {
+		world.router.script(harnessTextCall("answer " + prompt))
+	}
+	agent := world.agent(t, &HarnessAgentSpec{Name: "switcher"})
+	models := []string{HarnessAgentModel(agent), "chutes-kimi-3-high"}
+	for i, prompt := range prompts {
+		// the change before the third prompt does not record
+		record.refuses.Store(i == 2)
+		if 0 < i {
+			if err := agent.SetModel(models[i%2]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		harnessPromptIdle(t, agent, prompt)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	contexts, _ := world.record.ofKind(RecordKindContext)
+	held := [][]string{}
+	for _, draft := range contexts {
+		held = append(held, harnessRecordBody(t, draft, &protocol.ContextBody{}).GetPrompts())
+	}
+	if len(held) != 4 || len(held[0]) != 0 || !slices.Equal(slices.Concat(held...), prompts) || len(held[2]) != 2 {
+		t.Fatalf("the context entries hold %q", held)
+	}
+}
+
+// A context entry names a model whose name is longer than the format's 64 bytes by its start.
+func TestHarnessContextCutsALongModelName(t *testing.T) {
+	entry := testInferRemoteEntry("chutes", "dolphin-mistral-24b-venice-edition-with-a-longer-context-window", ComputeLabelNone, InferEffortHigh)
+	world := newHarnessRecordTestWorld(t, newHarnessScriptedRouter(t, entry), nil)
+	world.router.script(harnessTextCall("first"))
+	model := entry.Name(InferEffortHigh)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "namer", Model: model})
+	harnessPromptIdle(t, agent, "one")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	contexts, _ := world.record.ofKind(RecordKindContext)
+	if len(contexts) != 1 {
+		t.Fatalf("%d contexts", len(contexts))
+	}
+	body := harnessRecordBody(t, contexts[0], &protocol.ContextBody{})
+	if err := RecordBodyValidate(RecordKindContext, body); err != nil {
+		t.Fatalf("the record refuses the run's context: %v", err)
+	}
+	if held := body.GetModel(); held != model[:DefaultRecordBodySettings().ModelByteCount] {
+		t.Fatalf("the run's context names %q", held)
 	}
 }
 

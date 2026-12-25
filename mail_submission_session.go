@@ -145,6 +145,10 @@ func (self *mailSubmissionSession) Rcpt(to string, opts *smtp.RcptOptions) error
 	if err != nil || parsed.Address != address || parsed.Name != "" || strings.ContainsAny(address, "\r\n<>,") {
 		return mailSubmitReplyBadAddress
 	}
+	if _, _, ok := SplitSmtpEnvelopeAddress(address); !ok {
+		// refused for its own recipient, so a mail client's others still go (mailSendAddressCarried)
+		return mailSubmitReplyBadAddress
+	}
 	ctx, done := self.server.submitContext()
 	defer done()
 	if err := account.Submitter.CheckSubmitRecipient(ctx, address); err != nil {
@@ -201,26 +205,39 @@ func (self *mailSubmissionSession) Data(reader io.Reader) error {
 		return mailSubmitReplyFromRefused
 	case errors.Is(err, ErrMailSendInvalid):
 		return mailSubmitReplyInvalid
-	case errors.Is(err, ErrMailSendUncertain), errors.Is(err, ErrMailSendCopyFailed):
+	case errors.Is(err, ErrMailSendUncertain), errors.Is(err, ErrMailSendCopyFailed), errors.Is(err, ErrSidecarEffectNotDone):
 		return mailSubmitReplyTryLater
 	case err != nil:
-		// the gate's refusal, or the effect's at the spend
-		if errors.Is(err, ErrSidecarEffectNotDone) && !errors.Is(err, ErrMailSendFromRefused) && !errors.Is(err, ErrMailSendInvalid) {
-			return mailSubmitReplyTryLater
+		if mailSendGateRefused(err) {
+			return mailSubmitReplyRefused
 		}
-		return mailSubmitReplyRefused
+		// a read that failed, a time that ran out, a device not bound yet: nothing went, and nothing says it never may. A
+		// 5yz would have the client drop the message for good
+		return mailSubmitReplyTryLater
 	}
-	refused := false
+	if result.missed {
+		// the same bytes sent before, and not to everyone: nothing goes now either, and 250 would say that it had
+		return mailSubmitReplySomeRefused
+	}
+	sent, waits, refused := false, false, false
 	for _, recipient := range result.Recipients {
 		switch recipient.Outcome {
 		case MailSendDelivered, MailSendQueued:
+			sent = true
 		case MailSendFailed:
 			return mailSubmitReplyTryLater
+		case MailSendInternetWaits:
+			waits = true
 		default:
 			refused = true
 		}
 	}
-	if refused {
+	switch {
+	case waits && !sent && !refused:
+		// nothing has gone and the wait ends, as a grace's does once the mail repos move. Beside a recipient the message
+		// did reach it is refused instead: each try would bring that one another copy
+		return mailSubmitReplyTryLater
+	case waits, refused:
 		return mailSubmitReplySomeRefused
 	}
 	return nil

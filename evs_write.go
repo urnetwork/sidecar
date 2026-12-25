@@ -77,6 +77,24 @@ import (
 type evsFileWriteGuard struct {
 	sign       func(plan *EvsPushPlan, sign func() (*bridge.Signed, error)) (*bridge.Signed, error)
 	beforeSend func(statement *EvsStatement) error
+	// Hears that evs refused every push sent so far, so that none of them landed or will, nil where nobody asks. The next
+	// push goes through beforeSend again.
+	refused func()
+	// a push was sent that landed, or of which nothing is known
+	open bool
+}
+
+// Notes how an attempt built under the guard ended.
+func (self *evsFileWriteGuard) ended(attempt *evsPushAttempt, err error) {
+	if self == nil || attempt.sends.Load() == 0 {
+		return
+	}
+	if !attempt.refusedWhole(err) {
+		self.open = true
+	}
+	if !self.open && self.refused != nil {
+		self.refused()
+	}
 }
 
 // What WritePaths writes.
@@ -108,6 +126,9 @@ type EvsWritePathsArgs struct {
 	singlePush bool
 	// The guard of an explicitly scoped single file write. Ordinary writes leave it unset.
 	guard *evsFileWriteGuard
+	// a person's or an agent's own change of the paths, which no change in the write queue tells of: the storage status
+	// says of them no more that they were not saved (evs_queue.go's noteSaved). Unset for what copies or re-keys content
+	saves bool
 }
 
 // What a committed WritePaths did.
@@ -202,7 +223,7 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	}
 	writePathsArgs := &EvsWritePathsArgs{
 		RefName: args.RefName, Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted,
-		LimitedUse: args.LimitedUse, budget: budget,
+		LimitedUse: args.LimitedUse, budget: budget, saves: queue == nil,
 	}
 	var online evsQueueOnline
 	var joined *EvsWriteResult
@@ -275,7 +296,16 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 // Writes and removes paths on a file-mode ref in one push: see the file header. What KEYS-M2-26's ur evs rekey
 // writes through, each path's ForceCheckpoint set.
 func (self *EvsRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
-	return self.writePaths(ctx, args, nil)
+	if !args.saves {
+		return self.writePaths(ctx, args, nil)
+	}
+	queue := self.client.writeQueue()
+	from := queue.savedFrom()
+	result, err := self.writePaths(ctx, args, nil)
+	if err == nil {
+		queue.noteSaved(from, self.repoId, args.RefName, args.Writes, result.PushId)
+	}
+	return result, err
 }
 
 var errEvsExactHeadMoved = errors.New("evs: the head an index push must follow moved")

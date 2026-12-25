@@ -572,7 +572,7 @@ func (self *searchOpenedRef) matchLanded(query *SearchQuery, source *searchParti
 	if err != nil {
 		return nil, err
 	}
-	rankSource := &searchRankSource{repoId: self.repoId, refId: self.refId, companion: self.source.companion, mask: mask, confirmer: self.source.confirmer}
+	rankSource := &searchRankSource{repoId: self.repoId, refId: self.refId, companion: self.source.companion, mask: mask, confirmer: self.source.confirmer, admission: self.source.admission}
 	result, err := searchMatch(&searchMatchArgs{
 		query:             query,
 		source:            source,

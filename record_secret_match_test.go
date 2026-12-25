@@ -311,6 +311,81 @@ func TestSecretMatcherFindsTokenForms(t *testing.T) {
 	}
 }
 
+// A result is checked as its reader decodes it: a token that begins a line, which JSON writes after \n, a credential JSON
+// escapes, and either among the bytes a value encodes are each found, by no matcher's credentials too; a quoted name
+// that only a generic rule takes for a value, plain text and a harmless file are not, and JSON that does not decode is
+// refused.
+func TestSecretMatcherReadsAResultDecoded(t *testing.T) {
+	credential := []byte("a \"synthetic\" credential <of the daemon>")
+	matcher := NewSecretMatcher([][]byte{credential}, nil)
+	token := "ur_sk_" + "synthetic0value"
+	result := func(text string) []byte {
+		data, err := json.Marshal(map[string]any{"content": text, "size": 7})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	for _, c := range []struct {
+		name    string
+		data    []byte
+		encoded []byte
+		holds   bool
+	}{
+		{name: "a token that begins a line", data: result("the first line\n" + token + "\n"), holds: true},
+		{name: "a token after a tab", data: result("name\t" + token), holds: true},
+		{name: "a token between angle brackets", data: result("<" + token + ">"), holds: true},
+		{name: "a credential with quotes", data: result("it is\n" + string(credential)), holds: true},
+		{name: "a credential in a file's bytes", data: result("//4="), encoded: append([]byte{0xff, 0xfe}, credential...), holds: true},
+		{name: "a token in a file's bytes", data: result("//4="), encoded: append([]byte{0xff, 0xfe, '\n'}, token...), holds: true},
+		{name: "a quoted name", data: result("line\ncache_key = \"a1b2c3d4e5f6-east\"\n")},
+		{name: "plain text", data: result("the first line\nand \"the second\"")},
+		{name: "a harmless file", data: result("//4="), encoded: []byte{0xff, 0xfe, 0, 1, 2}},
+		{name: "no JSON", data: []byte(`{"content": "\n`), holds: true},
+	} {
+		if held := matcher.MatchesDecoded(c.data, c.encoded); held != c.holds {
+			t.Errorf("%s holds a secret: %t", c.name, held)
+		}
+	}
+	var none *SecretMatcher
+	if !none.MatchesDecoded(result("line\n"+token)) || !none.MatchesDecoded(result("x"), []byte(token)) || none.MatchesDecoded(result("line\nline")) {
+		t.Error("with no credentials the token forms are not what is found")
+	}
+}
+
+// A file that is no UTF-8 is answered in base64, and refused for what it would be refused for as text: a quoted name in a
+// Latin-1 source file is no secret, and the bare value of one named so is.
+func TestSecretMatcherReadsAFilesBytesAsItsText(t *testing.T) {
+	matcher := NewSecretMatcher(nil, nil)
+	for _, c := range []struct {
+		name  string
+		text  string
+		holds bool
+	}{
+		{name: "a quoted name", text: "# cl\xe9\ncache_key = \"a1b2c3d4e5f6-east\"\n"},
+		{name: "a name in single quotes, which JSON writes as they are", text: "auth_key: 'q7w8e9r0t1y2-west' # d\xe9j\xe0", holds: true},
+		{name: "a bare value", text: "# cl\xe9\nservice_token = 9f4kQ2x7Lm1Zp8Rt5Vw3\n", holds: true},
+		{name: "a token of a known format", text: "cl\xe9\nur_sk_" + "synthetic0value\n", holds: true},
+		{name: "nothing", text: "cl\xe9\n"},
+	} {
+		// the same file saved in UTF-8, and as its bytes are
+		written, err := json.Marshal(map[string]any{"content": strings.NewReplacer("\xe9", "\u00e9", "\xe0", "\u00e0").Replace(c.text)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held := matcher.Matches(written) || matcher.MatchesDecoded(written); held != c.holds {
+			t.Errorf("%s, as text: refused %t", c.name, held)
+		}
+		encoded, err := json.Marshal(map[string]any{"content": base64.StdEncoding.EncodeToString([]byte(c.text))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held := matcher.Matches(encoded) || matcher.MatchesDecoded(encoded, []byte(c.text)); held != c.holds {
+			t.Errorf("%s, in base64: refused %t", c.name, held)
+		}
+	}
+}
+
 // The connect identity seed a keychain keeps is a credential on every leg, matched in each encoding once kept; a
 // keychain keeping none lists nothing.
 func TestConnectIdentityCredentialsHoldTheKeptSeed(t *testing.T) {

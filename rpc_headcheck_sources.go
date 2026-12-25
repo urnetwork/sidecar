@@ -100,6 +100,18 @@ type HeadCheckAuthSource interface {
 	HoldVeto(ctx context.Context, signedVeto []byte) error
 }
 
+// Whether api served this device the log through pin, though its log refuses an activation before it and applies none of
+// what follows (§7.9's precedence row): such a tip is served, not withheld. Optional beside HeadCheckAuthSource.
+type headCheckReadPastSource interface {
+	ReadPast(pin *bridge.AuthPin) bool
+}
+
+// headCheckReadPastSource's answer, false of a source without it.
+func headCheckReadPast(auth HeadCheckAuthSource, pin *bridge.AuthPin) bool {
+	past, ok := auth.(headCheckReadPastSource)
+	return ok && past.ReadPast(pin)
+}
+
 // An auth source that tells the vetoes this device signed itself from those its peers sent it. Of a source that does not,
 // every veto is taken for a peer's.
 type HeadCheckVetoOrigins interface {

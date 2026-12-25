@@ -8,7 +8,8 @@
 //
 //   - List: the member's consented devices find their connections by reading connection.json in each of the member's
 //     own secret repos in the verified state, where one stands (the same kind holds calendar links and the ACME key), at
-//     most the seal's RepoScanMaxCount repos in id order, as its keeper scans them. Read reads one repo's record for any
+//     most the seal's RepoScanMaxCount repos in id order, as its keeper scans them, and again while another of their
+//     devices is making or deleting one, ListRepoWaitCount times. Read reads one repo's record for any
 //     sidecar that reads the repo, a Team's audit reader among them, which opens no token.
 //   - Save: a person, on their own device that is not read_only, after a sign-in (CONN-M13-05; Confirmed): a new repo,
 //     the record and its credentials written in it create-only before any token is used, at most ConnectionMaxCount a
@@ -246,7 +247,17 @@ func (self *ConnectionStore) List(ctx context.Context) ([]*ConnectionEntry, erro
 	if err != nil {
 		return nil, err
 	}
-	return self.listKind(ctx, memberId, ConnectionKindService)
+	return self.listServices(ctx, memberId)
+}
+
+// The member's connections of services in list's order, read again while one of the repos is still settling
+// (connectionRepoUnsettled), ListRepoWaitCount times: another of the person's devices makes or deletes a secret repo of
+// any kind at that moment, and it must cost neither a sign-in, whose token is lost when its save fails, nor the call of
+// a tool that looks for its connection.
+func (self *ConnectionStore) listServices(ctx context.Context, memberId Id) ([]*ConnectionEntry, error) {
+	return listSettledRepos(ctx, self.clock, self.settings.ListRepoWait, self.settings.ListRepoWaitCount, func() ([]*ConnectionEntry, error) {
+		return self.listKind(ctx, memberId, ConnectionKindService)
+	})
 }
 
 // The connections of kind among memberId's secret repos, in list's order.
@@ -302,10 +313,12 @@ func (self *ConnectionStore) list(ctx context.Context, memberId Id) ([]*Connecti
 }
 
 // Whether a read's error says that its repo can hold no connection: gkm holds no group for it, so nothing was ever sealed
-// to it, or evs answers that it is deleted. A repo of either kind stands in the state from its RepoCreate until its
-// group forms, and from its deletion until this device reads the RepoDelete.
+// to it, evs answers that it is deleted, the device that filed it was removed before it was placed, or evs refused its id
+// as another creator's, whose placement never changes hands. A repo of the first two kinds stands in the state from its
+// RepoCreate until its group forms, and from its deletion until this device reads the RepoDelete; one of the others
+// stands there until somebody deletes it.
 func connectionRepoHoldsNone(err error) bool {
-	return errors.Is(err, errGkmGroupUnformed) ||
+	return errors.Is(err, errGkmGroupUnformed) || errors.Is(err, errDeviceSealRepoAbandoned) || IsEvsRepoPlaced(err) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING)
 }
@@ -319,6 +332,23 @@ func connectionRepoUnsettled(err error) bool {
 	return errors.Is(err, ErrGkmNoRepo) || errors.Is(err, ErrGkmKeyMissing) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
 		(errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused)
+}
+
+// What list reads of a person's secret repos, listed again while its error says that one of them is still settling
+// (connectionRepoUnsettled): waitCount times at most, wait apart. A repo that stays so may hold what the caller looks
+// for, so its error is then the caller's.
+func listSettledRepos[T any](ctx context.Context, clock Clock, wait time.Duration, waitCount int, list func() ([]T, error)) ([]T, error) {
+	for waited := 0; ; waited += 1 {
+		entries, err := list()
+		if err == nil || !connectionRepoUnsettled(err) || waitCount <= waited {
+			return entries, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-clock.After(wait):
+		}
+	}
 }
 
 // The connection repoId holds, read and checked; nil where no connection.json stands.
@@ -585,7 +615,7 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 	self.saveLock.Lock()
 	defer self.saveLock.Unlock()
 	// a plan's login counts toward no member's connections, and its label is the plan's (§30.6)
-	entries, err := self.listKind(ctx, memberId, ConnectionKindService)
+	entries, err := self.listServices(ctx, memberId)
 	if err != nil {
 		return nil, err
 	}
@@ -829,6 +859,8 @@ const (
 type ConnectionWriteTokenResult struct {
 	Outcome ConnectionWriteTokenOutcome
 	Entry   *ConnectionEntry
+	// The write made a rejected connection serve again.
+	Restored bool
 }
 
 // Writes a new refresh token as its entry's next generation, or decides not to: see the file header's WriteToken row.
@@ -848,9 +880,12 @@ func (self *ConnectionStore) WriteToken(ctx context.Context, args *ConnectionWri
 	}
 	testHookSecret(connectionCredentialSecretKind, args.RefreshToken)
 	outcome := ConnectionTokenWritten
+	restored := false
 	entry, written, err := self.change(ctx, args.RepoId, me, func(entry *ConnectionEntry, connection *Connection) (*Connection, error) {
+		rejected := connection.State == ConnectionStateRejected
 		next, decided, err := self.nextToken(ctx, args, me, entry, connection)
 		outcome = decided
+		restored = rejected && next != nil && next.State == ConnectionStateActive
 		return next, err
 	})
 	if err != nil {
@@ -859,7 +894,7 @@ func (self *ConnectionStore) WriteToken(ctx context.Context, args *ConnectionWri
 	if written {
 		self.poke()
 	}
-	return &ConnectionWriteTokenResult{Outcome: outcome, Entry: entry}, nil
+	return &ConnectionWriteTokenResult{Outcome: outcome, Entry: entry, Restored: written && restored}, nil
 }
 
 // connection with args' token as its entry's next generation, or nil and why not (WriteToken).
@@ -908,7 +943,9 @@ func (self *ConnectionStore) nextToken(ctx context.Context, args *ConnectionWrit
 				connection.State, connection.Reason = ConnectionStateActive, ""
 			}
 		case ServiceRotationRotating:
-			if now.Before(time.UnixMilli(standing.IssuedMs).Add(self.settings.RotatingWriteBackAge)) {
+			// a token issued later than now was written by a clock that ran ahead: kept until that date, it could end
+			// at its service first, and with it the connection of every device that reads it
+			if issued := time.UnixMilli(standing.IssuedMs); !now.Before(issued) && now.Before(issued.Add(self.settings.RotatingWriteBackAge)) {
 				return nil, ConnectionTokenKept, nil
 			}
 		}

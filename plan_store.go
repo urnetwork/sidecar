@@ -161,17 +161,9 @@ func (self *PlanStore) list(ctx context.Context, memberId Id) ([]*ConnectionEntr
 // list for a sign-in, which must not end because another of the person's devices signs in at the same moment: listed
 // again while a repo is still settling (connectionRepoUnsettled), SignInRepoWaitCount times.
 func (self *PlanStore) listSettled(ctx context.Context, memberId Id) ([]*ConnectionEntry, error) {
-	for waitCount := 0; ; waitCount += 1 {
-		entries, err := self.list(ctx, memberId)
-		if err == nil || !connectionRepoUnsettled(err) || self.settings.SignInRepoWaitCount <= waitCount {
-			return entries, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-self.connections.clock.After(self.settings.SignInRepoWait):
-		}
-	}
+	return listSettledRepos(ctx, self.connections.clock, self.settings.SignInRepoWait, self.settings.SignInRepoWaitCount, func() ([]*ConnectionEntry, error) {
+		return self.list(ctx, memberId)
+	})
 }
 
 // The first of entries that is a standing login of planId, in List's order; nil for none.
@@ -313,8 +305,13 @@ func (self *PlanStore) draft(args *PlanSaveArgs, definition *PlanDefinition, pol
 func (self *PlanStore) awaitKept(ctx context.Context) error {
 	admitted, err := self.connections.repos.awaitVersionlessAdmitted(ctx, self.settings.SignInGateWaitMax)
 	switch {
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		// the sign-in itself ended
+		return err
 	case err != nil:
-		return fmt.Errorf("%w: %w", ErrPlanSigninUnkept, err)
+		// no answer came, as also while no client of the network's store runs: a device that just started, or whose store
+		// changes
+		return fmt.Errorf("%w: %w", ErrPlanSigninUnheard, err)
 	case !admitted:
 		return fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless)
 	}

@@ -43,6 +43,8 @@ type harnessCallResult struct {
 	writtenPath string
 	// Typed invocation that produced the completed result, absent on a job receipt.
 	executed *HarnessPiToolCall
+	// A command of the bash tool's started, though the call failed or was stopped after that.
+	commandStarted bool
 	// A command's actual built-in for retention, redaction and billing.
 	commandTool string
 	toolCall    *HarnessPiToolCall
@@ -221,6 +223,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		result.details = answer.details
 		return result
 	}
+	result.commandStarted = call.commandStarted.Load()
 	if err != nil {
 		result.text = err.Error()
 		result.isError = true
@@ -693,6 +696,12 @@ func (self *harnessAgent) emitToolResult(shown *HarnessPiMessage) uint64 {
 // Fails every tool call of a response cut by length, as Pi does: none runs.
 func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*HarnessPiToolCall, early []*harnessEarlyRead, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
 	settleEarlyReads(early, true)
+	defer func() {
+		// where the journal fails, the reads after the one it failed at are let go all the same
+		for _, read := range early {
+			read.routeJob(nil, harnessEarlyCut)
+		}
+	}()
 	messages := []*HarnessPiMessage{}
 	for i, toolCall := range toolCalls {
 		if i < len(early) {

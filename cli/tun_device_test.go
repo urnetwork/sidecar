@@ -207,12 +207,19 @@ func newTestTunSystem() *testTunSystem {
 
 func (self *testTunSystem) Open(name string, mtu int) (urTunInterface, error) {
 	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	self.opened = append(self.opened, name)
-	self.stateLock.Unlock()
 	if self.openErr != nil {
 		return nil, self.openErr
 	}
 	return self.iface, nil
+}
+
+// What the platform answers the opens from now on: iface, or err for a device it refuses.
+func (self *testTunSystem) answer(iface *testTunInterface, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.iface, self.openErr = iface, err
 }
 
 func (self *testTunSystem) RoutedElsewhere(name string, prefix netip.Prefix) (string, error) {
@@ -1249,6 +1256,196 @@ func TestTunIpClaimRefusesHarness(t *testing.T) {
 	urTunUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) bool { return false }
 	if claimed, err := call(sidecar.DaemonModeControl, "100.70.1.9"); err != nil || claimed.(*urTunIpReply).Claimed != "100.70.1.9" {
 		t.Fatalf("a person's claim: %+v %v", claimed, err)
+	}
+}
+
+// A network's filer that keeps each assignment it was asked for and answers drawn for one that names no address.
+type testUrTunAssigner struct {
+	urBridgeFiler
+	drawn       netip.Addr
+	origins     []sidecar.SidecarActOrigin
+	sidecarIds  []sidecar.Id
+	assignments []netip.Addr
+	err         error
+}
+
+func (self *testUrTunAssigner) AssignAddress(ctx context.Context, origin *sidecar.BridgeFileOrigin, sidecarId sidecar.Id, address netip.Addr) (*sidecar.BridgeFiling, error) {
+	self.origins, self.sidecarIds, self.assignments = append(self.origins, origin.Act), append(self.sidecarIds, sidecarId), append(self.assignments, address)
+	if self.err != nil {
+		return nil, self.err
+	}
+	if !address.IsValid() {
+		address = self.drawn
+	}
+	return &sidecar.BridgeFiling{Address: address, AddressFiled: true}, nil
+}
+
+// ur tun ip --device's method files an admin's assignment, confirmed, for the device a person names by its name or its
+// id, at the address named or, for auto, at the filer's draw, with no wait for the check an own auto waits for. It
+// refuses an address §17.4 does not allow, a device nobody has, a call with no device or no address, and any call from
+// under a harness, and files none of them; the filer's own refusal reaches the caller.
+func TestTunIpAssignsAnotherDevicesAddress(t *testing.T) {
+	networkId, laptop := sidecar.NewId(), sidecar.NewId()
+	bridges, _ := newTestUrBridgeDaemon(t, newTestTunSystem(), networkId, false)
+	assigner := &testUrTunAssigner{drawn: netip.MustParseAddr("100.70.32.7")}
+	previousConfigOf, previousUnder := urBridgeConfigOf, urTunUnderHarness
+	t.Cleanup(func() { urBridgeConfigOf, urTunUnderHarness = previousConfigOf, previousUnder })
+	errNoDevice := errors.New("no such device")
+	urBridgeConfigOf = func(ctx context.Context, network *urBridgeNetwork, running *sidecar.Sidecar) (*urBridgeConfig, error) {
+		return &urBridgeConfig{Filer: assigner, Resolve: func(ctx context.Context, name string) (sidecar.Id, error) {
+			if name != "laptop" {
+				return sidecar.Id{}, errNoDevice
+			}
+			return laptop, nil
+		}}, nil
+	}
+	call := func(params *urTunIpAssignParams) (any, error) {
+		t.Helper()
+		encoded, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range urTunDaemonMethods(bridges) {
+			if method.Name != urMethodTunIpAssign {
+				continue
+			}
+			if !method.Confirm || !method.Network {
+				t.Fatal("an assignment runs without a person's confirmation or a network")
+			}
+			return method.Handler(context.Background(), &sidecar.DaemonCall{
+				Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, NetworkId: networkId, Params: encoded, Confirmed: true,
+			})
+		}
+		t.Fatal("the daemon has no " + urMethodTunIpAssign)
+		return nil, nil
+	}
+	// a call here has no process whose ancestors say otherwise
+	if _, err := call(&urTunIpAssignParams{Device: "laptop", Address: urTunIpAuto}); !errors.Is(err, sidecar.ErrSidecarActMode) {
+		t.Errorf("under a harness: %v", err)
+	}
+	urTunUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) bool { return false }
+	for _, refused := range []*urTunIpAssignParams{
+		{Device: "laptop"}, {Address: urTunIpAuto}, {Device: "stranger", Address: urTunIpAuto},
+		{Device: "laptop", Address: "100.71.1.9"}, {Device: "laptop", Address: "100.70.200.9"}, {Device: "laptop", Address: "100.70.0.9"},
+		{Device: "laptop", Address: "100.70.1.255"}, {Device: "laptop", Address: "fd00::1"}, {Device: "laptop", Address: "nonsense"},
+	} {
+		if reply, err := call(refused); err == nil || reply != nil {
+			t.Errorf("%+v was taken: %+v", refused, reply)
+		}
+	}
+	if len(assigner.assignments) != 0 {
+		t.Fatalf("%d refused assignments reached the filer", len(assigner.assignments))
+	}
+	chosen := netip.MustParseAddr("100.70.32.9")
+	for _, assigned := range []struct {
+		params *urTunIpAssignParams
+		want   string
+	}{
+		{params: &urTunIpAssignParams{Device: "laptop", Address: urTunIpAuto}, want: "100.70.32.7"},
+		{params: &urTunIpAssignParams{Device: laptop.String(), Address: chosen.String()}, want: chosen.String()},
+	} {
+		reply, err := call(assigned.params)
+		if err != nil {
+			t.Fatalf("%+v: %v", assigned.params, err)
+		}
+		if answer := reply.(*urTunIpAssignReply); answer.Address != assigned.want || answer.SidecarId != laptop {
+			t.Errorf("%+v answered %+v", assigned.params, answer)
+		}
+	}
+	if !slices.Equal(assigner.assignments, []netip.Addr{{}, chosen}) || !slices.Equal(assigner.sidecarIds, []sidecar.Id{laptop, laptop}) ||
+		!slices.Equal(assigner.origins, []sidecar.SidecarActOrigin{sidecar.SidecarActConfirmed, sidecar.SidecarActConfirmed}) {
+		t.Fatalf("filed %v for %v as %v", assigner.assignments, assigner.sidecarIds, assigner.origins)
+	}
+	// a device that holds an address where it belongs keeps it, and the person hears so
+	assigner.err = sidecar.ErrBridgeFileRefused
+	if reply, err := call(&urTunIpAssignParams{Device: "laptop", Address: urTunIpAuto}); !errors.Is(err, sidecar.ErrBridgeFileRefused) || reply != nil {
+		t.Fatalf("the filer's refusal: %+v %v", reply, err)
+	}
+	// a network whose filer assigns none, which the daemon follows no config for, says so
+	urBridgeConfigOf = func(ctx context.Context, network *urBridgeNetwork, running *sidecar.Sidecar) (*urBridgeConfig, error) {
+		return &urBridgeConfig{Filer: &testUrTunClaimer{}}, nil
+	}
+	if _, err := call(&urTunIpAssignParams{Device: laptop.String(), Address: urTunIpAuto}); !errors.Is(err, errUrBridgeUnwired) {
+		t.Fatalf("no filer: %v", err)
+	}
+}
+
+// ur tun ip --device asks at the terminal before the daemon hears anything: a no and a command with no address, or none
+// that is one, send nothing, and a yes sends the device, the address and the network confirmed and prints the address.
+func TestTunIpDeviceAsksBeforeItAssigns(t *testing.T) {
+	daemon := &testUrBridgeDaemon{}
+	cli, stdout, _ := startTestUrSocketCli(t, daemon.method(urMethodTunIpAssign, true, func(callCount int) (any, error) {
+		return &urTunIpAssignReply{SidecarId: sidecar.NewId(), Address: "100.70.32.7"}, nil
+	}))
+	cli.openTty = func() (urTty, error) { t.Fatal("asked"); return nil, nil }
+	for _, arguments := range [][]string{{"ur", "tun", "ip", "--device=laptop"}, {"ur", "tun", "ip", "nonsense", "--device=laptop"}, {"ur", "tun", "ip", "fd00::1", "--device=laptop"}} {
+		if code := cli.main(context.Background(), arguments); code == urExitOk {
+			t.Errorf("%v was taken", arguments)
+		}
+	}
+	tty := &testTty{lines: []string{"n"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), []string{"ur", "tun", "ip", "auto", "--device=laptop"}); code != urExitFailed {
+		t.Fatalf("unconfirmed: exit %d", code)
+	}
+	if calls, _ := daemon.calls(); len(calls) != 0 {
+		t.Fatalf("an unconfirmed command called the daemon %d times", len(calls))
+	}
+	if asked := tty.written.String(); !strings.Contains(asked, "Give laptop an address, in the range of its first role") || !strings.Contains(asked, "connections open to that one end") {
+		t.Fatalf("it asked %q", asked)
+	}
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(context.Background(), []string{"ur", "tun", "ip", "100.70.32.7", "--device=laptop", "--network=work"}); code != urExitOk {
+		t.Fatalf("confirmed: exit %d", code)
+	}
+	if asked := tty.written.String(); !strings.Contains(asked, "Give laptop the address 100.70.32.7?") {
+		t.Fatalf("it asked %q", asked)
+	}
+	calls, confirmed := daemon.calls()
+	sent := &urTunIpAssignParams{}
+	if len(calls) != 1 || !confirmed[0] {
+		t.Fatalf("%d calls, confirmed %v", len(calls), confirmed)
+	}
+	if err := json.Unmarshal(calls[0], sent); err != nil || *sent != (urTunIpAssignParams{Network: "work", Device: "laptop", Address: "100.70.32.7"}) {
+		t.Fatalf("sent %+v, %v", sent, err)
+	}
+	if printed := stdout.String(); !strings.Contains(printed, "device     laptop") || !strings.Contains(printed, "assigned   100.70.32.7") {
+		t.Fatalf("it printed:\n%s", printed)
+	}
+}
+
+// ur tun ip with a --device that names none, as an unset shell variable leaves it, is refused and asks the daemon for
+// nothing: it claimed the address for this host.
+func TestTunIpDeviceThatNamesNoneClaimsNothing(t *testing.T) {
+	claims := &testUrSocketDaemon{}
+	assigns := &testUrBridgeDaemon{}
+	cli, _, stderr := startTestUrSocketCli(t,
+		claims.method(urMethodTunIp, func(params json.RawMessage) (any, error) {
+			return &urTunIpReply{Block: "100.70.0.0/16", Claimed: "100.70.32.7"}, nil
+		}),
+		assigns.method(urMethodTunIpAssign, true, func(callCount int) (any, error) {
+			return &urTunIpAssignReply{SidecarId: sidecar.NewId(), Address: "100.70.32.7"}, nil
+		}))
+	cli.openTty = func() (urTty, error) { t.Fatal("asked"); return nil, nil }
+	for _, arguments := range [][]string{
+		{"ur", "tun", "ip", "100.70.32.7", "--device="},
+		{"ur", "tun", "ip", "auto", "--device= "},
+		{"ur", "tun", "ip", "--device="},
+	} {
+		if code := cli.main(context.Background(), arguments); code == urExitOk {
+			t.Errorf("%v was taken", arguments)
+		}
+	}
+	claimed := func() int {
+		claims.stateLock.Lock()
+		defer claims.stateLock.Unlock()
+		return len(claims.params)
+	}()
+	if calls, _ := assigns.calls(); claimed != 0 || len(calls) != 0 {
+		t.Fatalf("%d claims and %d assignments for a device with no name", claimed, len(calls))
+	}
+	if said := stderr.String(); strings.Count(said, "names no device") != 3 {
+		t.Fatalf("it said:\n%s", said)
 	}
 }
 

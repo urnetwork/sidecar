@@ -29,19 +29,23 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 	line := "storage:    " + state.Mode
 	if state.Mode != "hosted" {
 		line += " on " + urStorageHolderText(state)
-		if !state.HolderThis && !state.HolderReachable {
+		if urStorageHolderAway(state) {
 			// so git and the tools answer from what this device holds, which may be old (§11.11's offline row)
 			line += ", offline"
+		}
+		if text := urStorageNotOpenText(state); text != "" {
+			line += ", not open: " + text
 		}
 		if state.Full {
 			line += ", full"
 		}
-		if 0 < state.Queued {
-			line += ", " + urStorageWaitingText(state.Queued)
-		}
-		if text := urStorageMovingText(state); text != "" {
-			line += "\n            " + text
-		}
+	}
+	if 0 < state.Queued {
+		// on hosted storage too: what this device still has to send is on it alone
+		line += ", " + urStorageWaitingText(state.Queued)
+	}
+	if text := urStorageMovingText(state); state.Mode != "hosted" && text != "" {
+		line += "\n            " + text
 	}
 	if text := urStorageRefusedText(state); text != "" {
 		line += "\n            " + text
@@ -49,19 +53,32 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 	return line
 }
 
+// Why the storage this device holds is not open, and what ends that; "" while it is open.
+func urStorageNotOpenText(state *sidecar.DaemonStorageState) string {
+	switch state.NotOpen {
+	case "":
+		return ""
+	case sidecar.StorageNotOpenDiskFull:
+		return "this device's disk is full. Make room, and it opens by itself"
+	default:
+		return "opening it failed, which is tried again (ur support logs says why)"
+	}
+}
+
 // The repo whose branches come over from the storage that left this device, and why it still waits; "" for none.
 func urStorageMovingText(state *sidecar.DaemonStorageState) string {
 	if state.MovingRepo == "" {
 		return ""
 	}
+	repo := urSearchSafe(state.MovingRepo)
 	why := "its branches did not come over from the storage that left this device. That is tried again"
 	switch state.MovingWait {
 	case sidecar.StorageMovingNow:
-		return state.MovingRepo + ": its branches are coming over from the storage that left this device, and its other changes wait for them"
+		return repo + ": its branches are coming over from the storage that left this device, and its other changes wait for them"
 	case sidecar.StorageMovingSlow:
 		why = "git fetched its branches for a long time and then said nothing new. That is tried again, with more time"
 	case sidecar.StorageMovingDiskFull:
 		why = "this device's disk is full. Make room, and its branches come over by themselves"
 	}
-	return state.MovingRepo + " waits, with all its changes: " + why
+	return repo + " waits, with all its changes: " + why
 }

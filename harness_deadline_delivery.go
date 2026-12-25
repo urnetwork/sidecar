@@ -93,20 +93,30 @@ type harnessCheckedFiles struct {
 	Commit string            `json:"commit,omitempty"`
 	Branch string            `json:"branch"`
 	Files  map[string][]byte `json:"files,omitempty"`
-	// Where there are more than CheckedFileCount files: a line for each with its size and its quoted name, and in the same
-	// order their bytes, one file after the other.
-	Names string `json:"names,omitempty"`
-	Bytes []byte `json:"bytes,omitempty"`
+	// Where there are more than CheckedFileCount files, or their names or bytes are past what an entry holds of each on its
+	// own: a line for each with its size and its quoted name, and in the same order their bytes, one file after the other,
+	// in parts of CheckedPartByteCount.
+	Names string   `json:"names,omitempty"`
+	Bytes [][]byte `json:"bytes,omitempty"`
 }
 
-// Holds the files as two texts, however many they are.
-func (self *harnessCheckedFiles) pack() {
-	names := &strings.Builder{}
+// Holds the files as texts of all of them where the journal could not hold each on its own.
+func (self *harnessCheckedFiles) pack(settings *HarnessDeadlineSettings) {
+	names, nameByteCount, largest := &strings.Builder{}, 0, 0
 	for _, name := range slices.Sorted(maps.Keys(self.Files)) {
-		fmt.Fprintf(names, "%d %s\n", len(self.Files[name]), strconv.Quote(name))
-		self.Bytes = append(self.Bytes, self.Files[name]...)
+		quoted := strconv.Quote(name)
+		fmt.Fprintf(names, "%d %s\n", len(self.Files[name]), quoted)
+		nameByteCount += len(quoted)
+		largest = max(largest, len(self.Files[name]))
 	}
-	self.Files, self.Names = nil, names.String()
+	if len(self.Files) <= settings.CheckedFileCount && nameByteCount <= settings.JournalNameByteCount && largest <= settings.CheckedPartByteCount {
+		return
+	}
+	var joined []byte
+	for _, name := range slices.Sorted(maps.Keys(self.Files)) {
+		joined = append(joined, self.Files[name]...)
+	}
+	self.Files, self.Names, self.Bytes = nil, names.String(), slices.Collect(slices.Chunk(joined, max(1, settings.CheckedPartByteCount)))
 }
 
 // Only the Harness can emit evidence of a checkpoint or change its deadline.
@@ -180,9 +190,11 @@ func (self *harnessDelivery) pinned() harnessDelivery {
 
 // Keep step counts separate from the final merged gate. A step without its own
 // independent check remains open here until the run's checks pass together.
+// One whose check fails is counted again in the time that is left.
 func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 	d := &self.delivery
 	all, changed := true, false
+	failed := map[string]bool{}
 	for _, step := range steps {
 		if step.Pass == AgentWorkLater {
 			continue
@@ -199,12 +211,14 @@ func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 			data, _, err := self.workspace.ReadFile(name, self.workspace.CapByteCount())
 			if err != nil || !self.amplifier.files[name] {
 				ok = false
-				break
+				continue
 			}
 			known, err := harnessParseFile(name, data)
 			if !known || err != nil {
 				ok = false
-				break
+			}
+			if known && err != nil {
+				failed[step.Id] = true
 			}
 		}
 		if ok {
@@ -219,7 +233,25 @@ func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 		state.current.FirstChecked = min(state.current.FirstCount, len(d.passed))
 		state.lock.Unlock()
 	}
+	self.setFailedSteps(failed)
 	return all
+}
+
+// Holds the steps whose check failed, and measures again what is left of the first pass where they changed. The clock's
+// revision stays, as it does for the count: no bound moves.
+func (self *harnessAgent) setFailedSteps(failed map[string]bool) {
+	state := &self.deadline
+	state.lock.Lock()
+	same := maps.Equal(state.failed, failed)
+	state.failed = failed
+	state.lock.Unlock()
+	if same {
+		return
+	}
+	minutes := harnessDueMinutes(self.correctedPath(self.remainingPass()))
+	state.lock.Lock()
+	state.current.RemainingMinutes = minutes
+	state.lock.Unlock()
 }
 
 // Confirm that prior outputs and the original tests still stand. The
@@ -306,9 +338,7 @@ func (self *harnessAgent) checkpointOutputs(ctx context.Context, branch string, 
 
 // Keep one set of checked outputs, and return its entry's id.
 func (self *harnessAgent) journalOutputs(ctx context.Context, outputs harnessCheckedFiles) (string, error) {
-	if self.harness.settings.Deadline.CheckedFileCount < len(outputs.Files) {
-		outputs.pack()
-	}
+	outputs.pack(&self.harness.settings.Deadline)
 	data, err := json.Marshal(outputs)
 	if err != nil {
 		return "", err
@@ -378,6 +408,7 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 		return nil
 	}
 	reading.FirstReady, reading.FirstChecked, reading.RemainingMinutes = at, reading.FirstCount, 0
+	state.failed = nil
 	self.setDeadlineWithLock(reading, at)
 	state.lock.Unlock()
 	self.recordDeliveryTime(reading)
@@ -924,6 +955,14 @@ func (self *harnessAgent) settleLater(ctx context.Context, checks harnessOutcome
 		}
 	}
 	if replaces {
+		putBack := self.reviewer.standing()
+		defer func() {
+			// An item that isn't kept leaves the delivery as the verdict before its own judged it. So does one an enclave
+			// keeps, which is on its branch and never in the checkout the run delivers.
+			if d.checkout != nil || result.Stage != "kept" {
+				putBack()
+			}
+		}()
 		if refusal := self.reviewLater(ctx, checks); ctx.Err() != nil {
 			return ctx.Err()
 		} else if refusal != "" {
