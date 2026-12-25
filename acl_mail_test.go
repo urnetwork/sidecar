@@ -548,17 +548,18 @@ func TestAclMailBurnGate(t *testing.T) {
 	world := newAclMailWorld(t)
 	fixture := world.fixture
 	owner := fixture.admission(world.receiver).MemberId
-	tagged, page, readOnly := fixture.invitedDevice(owner), fixture.invitedDevice(owner), fixture.invitedDevice(owner)
+	tagged, page, readOnly, enclave := fixture.invitedDevice(owner), fixture.invitedDevice(owner), fixture.invitedDevice(owner), fixture.invitedDevice(owner)
 	fixture.admission(tagged).MemberId, fixture.admission(tagged).TagIds = Id{}, []Id{NewId()}
 	fixture.admission(page).Ephemeral = true
 	fixture.admission(readOnly).Row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+	fixture.admission(enclave).Row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
 	world.view.states.(*aclContractTestStates).install(world.networkId, fixture.state(t))
 	for name, sidecarId := range map[string]Id{"the owner's receiver": world.receiver, "a member's device": world.scopeReceiver, "a device with no mail grant": world.other} {
 		if decision := world.view.MayBurnMailAddress(world.networkId, sidecarId, aclTestNow); !decision.Allowed {
 			t.Errorf("%s: %+v", name, decision)
 		}
 	}
-	for name, sidecarId := range map[string]Id{"a tagged device": tagged, "a page": page, "a read_only device": readOnly, "no device": NewId()} {
+	for name, sidecarId := range map[string]Id{"a tagged device": tagged, "a page": page, "a read_only device": readOnly, "an agents' enclave": enclave, "no device": NewId()} {
 		if decision := world.view.MayBurnMailAddress(world.networkId, sidecarId, aclTestNow); decision.Allowed {
 			t.Errorf("%s burned: %+v", name, decision)
 		}
