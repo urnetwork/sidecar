@@ -18,6 +18,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -126,6 +127,16 @@ func (self *urDaemonLogFile) end(err error, reason sidecar.SupportLogStopReason)
 		self.appendWithLock(self.lineOf(line))
 	}
 	self.closeWithLock()
+}
+
+// The daemon's end as runUrDaemon returns, deferred there: as ended says, or as a crash where a panic ends it, which goes
+// on to stderr with its stack as if nothing had met it. A panic elsewhere in the process ends it with no word here.
+func (self *urDaemonLogFile) endDeferred(ended func() (error, sidecar.SupportLogStopReason)) {
+	if panicked := recover(); panicked != nil {
+		self.end(fmt.Errorf("it crashed: %v", panicked), sidecar.SupportLogStopReasonFailed)
+		panic(panicked)
+	}
+	self.end(ended())
 }
 
 // Why a daemon that did not fail ended.

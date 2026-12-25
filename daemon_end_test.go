@@ -121,6 +121,9 @@ func TestDaemonHandsOverOnceQuiet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if daemon.IdledOut() {
+		t.Error("a daemon that its unit's took over from says that nothing used it")
+	}
 	requireDaemonLockFree(t, started.stateDir)
 }
 

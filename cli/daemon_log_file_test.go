@@ -173,6 +173,36 @@ func TestUrDaemonLogSaysWhyTheDaemonEnded(t *testing.T) {
 	}
 }
 
+// A daemon that panics as it runs leaves no word of an end that it did not have, and crashes all the same.
+func TestUrDaemonLogTellsACrashFromAnEnd(t *testing.T) {
+	for _, crashes := range []bool{true, false} {
+		state := t.TempDir()
+		file := newUrDaemonLogFile(defaultUrDaemonLogSettings(), testUrDaemonLogNow)
+		file.at(state)
+		file.start()
+		panicked := func() (panicked any) {
+			defer func() { panicked = recover() }()
+			defer file.endDeferred(func() (error, sidecar.SupportLogStopReason) {
+				return nil, sidecar.SupportLogStopReasonIdle
+			})
+			if crashes {
+				panic("synthetic")
+			}
+			return nil
+		}()
+		want := "I [ur]the daemon ended: nothing used it, and the next ur starts it again"
+		if crashes {
+			want = "E [ur]the daemon ended: it crashed: synthetic"
+		}
+		if contents := testUrDaemonLogs(t, state)[urDaemonLogFileName]; contents != "2026-12-24T21:30:00.000Z "+want+"\n" {
+			t.Errorf("crashes %t: the log %q", crashes, contents)
+		}
+		if (panicked != nil) != crashes {
+			t.Errorf("crashes %t: the panic went on as %v", crashes, panicked)
+		}
+	}
+}
+
 // A folder that cannot be made loses lines and nothing else, and the log goes on once it can be.
 func TestUrDaemonLogGoesOnWhenItsFolderIsBack(t *testing.T) {
 	state := t.TempDir()
