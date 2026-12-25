@@ -62,7 +62,7 @@ func TestAgentMessagesToOthersAreScanned(t *testing.T) {
 		"a Team broadcast's subject":      broadcast(clean, AgentFindScopeTeam, hidden, "it stops"),
 		"a tainted run's Team broadcast":  broadcast(tainted, AgentFindScopeTeam, "", "it stops at "+hidden),
 		"a reply to another member's one": reply("it stops at " + hidden),
-		"a reply's path":                  reply("read this", &AgentToolRef{Repo: opened.RepoId.String(), Path: "notes/" + hidden + ".md"}),
+		"a reply's path":                  reply("read this", &AgentToolRef{Repo: agentCardIdText(opened.RepoId), Path: "notes/" + hidden + ".md"}),
 	} {
 		if !errors.Is(err, ErrAgentMessageSecret) {
 			t.Errorf("%s: %v", name, err)
