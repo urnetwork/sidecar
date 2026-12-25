@@ -8,9 +8,9 @@
 // and each one an earlier store of this device still waits to move out of. The config repo, the directory and the
 // listeners are the network's own bookkeeping, which a new store writes again, so the review leaves them out, and so it
 // does a vault this device's store holds nothing of: an app makes its member's vault by itself. It also counts the
-// changes this device has not sent yet, and names each shared inbox whose keys nobody else is known to hold, having
-// handed them on to whoever still lacks them (config_inbox_keys.go). The act names the review it confirms and is refused where the
-// device would lose something else by then, so nobody confirms a loss they were not shown.
+// changes this device has not sent yet, and names each shared inbox, and the Team's record, whose keys nobody else is known
+// to hold, having handed them on to whoever still lacks them (config_inbox_keys.go). The act names the review it confirms
+// and is refused where the device would lose something else by then, so nobody confirms a loss they were not shown.
 
 package sidecar
 
@@ -113,7 +113,8 @@ func (self *Sidecar) LogoutReviewed(ctx context.Context, args *SidecarLogoutArgs
 	return self.Logout(ctx)
 }
 
-// The shared inboxes sidecarId, this device, reads whose keys may go with it, once it handed them on.
+// The shared inboxes, and the Team's record, that sidecarId, this device, reads and whose keys may go with it, once it
+// handed them on.
 func (self *Sidecar) logoutInboxes(state *ConfigState, sidecarId Id) []*InboxKeys {
 	handOn := func() func(ctx context.Context, repoId Id) (bool, error) {
 		self.revokePlans.stateLock.Lock()
@@ -134,7 +135,7 @@ func (self *Sidecar) logoutInboxes(state *ConfigState, sidecarId Id) []*InboxKey
 				continue
 			}
 			if err != nil {
-				self.log.Infof("[identity]the keys of the shared inbox %s were not handed on: %s", inbox.RepoId, err)
+				self.log.Infof("[identity]the keys of repo %s (%s) were not handed on: %s", inbox.RepoId, inbox.Kind(), err)
 			}
 			inbox.Keys = InboxKeysUnhanded
 		}
