@@ -171,7 +171,7 @@ func (self *AgentsClient) takeOverEnclaveCards(ctx context.Context, transfers ma
 		// earlier incarnation left a card
 		return nil, nil
 	}
-	views, err := self.Cards(ctx, false)
+	views, left, err := self.cardsLeaving(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +206,8 @@ func (self *AgentsClient) takeOverEnclaveCards(ctx context.Context, transfers ma
 			transfers[card.Name] = enclaveCardTransfer{previous: *card, current: next, version: version}
 		}
 	}
-	return taken, nil
+	// a card its store did not give may be one of this enclave's: the caller asks again
+	return taken, left.unread()
 }
 
 // The standing cards of the enclave sidecarId is an incarnation of, each naming one of its incarnations, the person's

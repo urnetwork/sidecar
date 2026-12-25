@@ -238,11 +238,11 @@ func TestTeamMessageWaitsForAnUnreadLabelKey(t *testing.T) {
 		}
 		world.clock.Set(world.now().Add(world.settings.CardUnreadTimeout / 2))
 	}
-	if read := env.only(t, env.b, world.teamInbox, thread, 1); read.Trust.FromVerified || !read.Trust.Taints() || world.alarmCount() != 1 {
+	if read := env.only(t, env.b, world.teamInbox, thread, 1); read.Trust.FromVerified || !read.Trust.SenderUnread || !read.Trust.Taints() || world.alarmCount() != 1 {
 		t.Fatalf("the message whose label nothing confirms: %+v, %+v", read.Trust, world.alarms)
 	}
 	env.b.args.LabelKey = labelKey
-	if read := env.only(t, env.b, world.teamInbox, thread, 1); !read.Trust.FromVerified || world.alarmCount() != 1 {
+	if read := env.only(t, env.b, world.teamInbox, thread, 1); !read.Trust.FromVerified || read.Trust.SenderUnread || world.alarmCount() != 1 {
 		t.Fatalf("the message once the key is read: %+v, %+v", read.Trust, world.alarms)
 	}
 }

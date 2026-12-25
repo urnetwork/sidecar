@@ -1,0 +1,138 @@
+//go:build !ios_extension && !sidecar_http
+
+// What no caller takes from a list that went on without a card its store will not give (SkillSettings.CardUnreadTimeout):
+// that there is no such agent.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// A repo that serves a path's history short of its first version, as an evs that withholds some does.
+type testAgentsCutRepo struct {
+	AgentsRepoAccess
+	path string
+}
+
+func (self *testAgentsCutRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	history, err := self.AgentsRepoAccess.History(ctx, args)
+	if err == nil && args.Path == self.path {
+		cut := *history
+		cut.Whole = false
+		history = &cut
+	}
+	return history, err
+}
+
+// refuseTestAgentCard, once client's lists wait for name's card no more.
+func loseTestAgentCard(t *testing.T, world *testAgentCardsWorld, client *AgentsClient, name AgentName) *atomic.Bool {
+	t.Helper()
+	away := refuseTestAgentCard(client, name)
+	start := world.now()
+	for elapsed := time.Duration(0); elapsed <= world.settings.CardUnreadTimeout; elapsed += world.settings.WatchRetryWait {
+		world.clock.Set(start.Add(elapsed))
+		cards, err := client.Cards(world.ctx, true)
+		if given := elapsed == world.settings.CardUnreadTimeout; (err == nil) != given ||
+			slices.ContainsFunc(cards, func(card *AgentCardView) bool { return card.Card.Name == name }) {
+			t.Fatalf("the cards after %s: %d, %v", elapsed, len(cards), err)
+		}
+	}
+	return away
+}
+
+// The one agent that reaches out is on the member's enclave. Where its card is not given, or withheld, nothing says so,
+// and a tainted run's message to every agent, which that one reads too, waits for its person as it does beside the card.
+func TestTaintedBroadcastWaitsBesideACardNotRead(t *testing.T) {
+	for _, lost := range []string{"", "unread", "withheld"} {
+		env := newTestAgentsEnclaveEnv(t)
+		world := env.world
+		switch lost {
+		case "unread":
+			loseTestAgentCard(t, world, env.laptop, "builder")
+		case "withheld":
+			access := env.laptop.args.Repo
+			env.laptop.args.Repo = func(repoId Id) AgentsRepoAccess {
+				return &testAgentsCutRepo{AgentsRepoAccess: access(repoId), path: AgentCardPath("builder")}
+			}
+		}
+		gate := &testAgentsGate{}
+		tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		caller := &AgentsToolCaller{Agent: "orchestrator", NameFixed: true, Tainted: func() bool { return true }, Authorize: gate.authorize,
+			TaintReasons: func() []RunTaintReason { return []RunTaintReason{"web_fetch"} }}
+		writes := world.writeCount
+		pending := &ApprovalPendingError{}
+		if _, err := tools.Broadcast(world.ctx, caller, &AgentBroadcastToolArgs{Body: "what the page said"}); !errors.As(err, &pending) ||
+			world.writeCount != writes || len(gate.presented) != 1 {
+			t.Errorf("the card %q: %v, %d writes, %d requests", lost, err, world.writeCount-writes, len(gate.presented))
+		}
+	}
+}
+
+// Whether an agent's run still goes on is not known while its card is not given: an error, which refuses to continue the
+// run elsewhere and keeps its session, and never the "" of an agent with no card.
+func TestRunStateBesideACardNotRead(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	runId := testConfigId("the run")
+	status := &AgentStatus{State: AgentStateWorking, RunId: runId, Updated: world.now()}
+	if err := env.laptop.WriteStatus(world.ctx, &AgentStatusWrite{Name: "orchestrator", Status: status}); err != nil {
+		t.Fatal(err)
+	}
+	away := loseTestAgentCard(t, world, env.phone, "orchestrator")
+	if state, err := env.phone.runState(world.ctx, env.boss.AgentId, runId); err == nil {
+		t.Errorf("the run of an agent whose card is not given is %q", state)
+	}
+	if state, err := env.phone.runState(world.ctx, env.fix.AgentId, runId); err != nil || state != "" {
+		t.Errorf("another agent's run beside it: %q, %v", state, err)
+	}
+	away.Store(false)
+	if state, err := env.phone.runState(world.ctx, env.boss.AgentId, runId); err != nil || state != AgentStateWorking {
+		t.Errorf("the run once the card is given: %q, %v", state, err)
+	}
+}
+
+// A new incarnation takes its enclave's cards over as it starts. One its store does not give then may be among them, so
+// the takeover ends in an error, which has its caller ask again.
+func TestEnclaveTakeoverWaitsForACardNotRead(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	second := testConfigId("agents build1 incarnation 2")
+	world.addIncarnation(second, env.enclave)
+	world.revoke(env.first)
+	incarnation := world.client(second)
+	away := loseTestAgentCard(t, world, incarnation, "builder")
+	if taken, err := incarnation.TakeOverEnclaveCards(world.ctx); err == nil || len(taken) != 0 {
+		t.Errorf("a takeover beside a card not given: %v, %v", taken, err)
+	}
+	away.Store(false)
+	if taken, err := incarnation.TakeOverEnclaveCards(world.ctx); err != nil || !slices.Equal(taken, []AgentName{"builder"}) {
+		t.Errorf("the takeover once it is given: %v, %v", taken, err)
+	}
+}
+
+// A thread in the repo that a card names is not absent where that card is not given.
+func TestThreadRepoBesideACardNotRead(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "fix", To: "orchestrator", Body: "all pass"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	away := loseTestAgentCard(t, world, env.phone, "orchestrator")
+	if _, _, err := agentsThreadRepo(world.ctx, env.phone, "", sent.Message.Thread); err == nil || errors.Is(err, ErrAgentThreadAbsent) {
+		t.Errorf("a thread that may stand in the repo of a card not given: %v", err)
+	}
+	away.Store(false)
+	if repoId, _, err := agentsThreadRepo(world.ctx, env.phone, "", sent.Message.Thread); err != nil || repoId != sent.RepoId {
+		t.Errorf("the thread once the card is given: %s, %v", repoId, err)
+	}
+}
