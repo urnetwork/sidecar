@@ -407,6 +407,55 @@ func TestDirectoryAuthEligibleApprovers(t *testing.T) {
 	}
 }
 
+// A reach request names as its approvers those of its rule's group who are members still, and once the last of them left
+// it is refused, since nobody could decide it.
+func TestDirectoryAuthReachApproversAreMembersStill(t *testing.T) {
+	network := NewDirectoryAuthTestNetwork(t)
+	net := network.net
+	first, _ := net.consentedMember("directory first approver")
+	last, lastDevice := net.consentedMember("directory last approver")
+	groupId, ruleId := testConfigId("directory approvers"), testConfigId("directory reach rule")
+	net.withAclRows(func(rows *protocol.AclRows) {
+		rows.Atoms = append(rows.Atoms, &protocol.AclAtom{Atom: groupId.Bytes(), MemberIds: [][]byte{first.Bytes(), last.Bytes()}})
+		rows.Requests = append(rows.Requests, &protocol.AclRequestRule{
+			RuleId:        ruleId.Bytes(),
+			SrcAtoms:      [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()},
+			Targets:       []*protocol.AclTarget{aclAutogroupTarget(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)},
+			Actions:       []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
+			ApproverAtoms: [][]byte{groupId.Bytes()},
+		})
+	})
+	requester, worker := network.MemberDevice, network.Confirmed
+	request := &protocol.DirectoryRequest{
+		Target: &protocol.RequestTarget{SidecarId: worker.Bytes()},
+		Approval: &protocol.ApprovalRequest{
+			CanonicalAction: testConfigMarshal(t, aclTestGrantAction(ruleId.Bytes(), requester, []string{aclTestDst(worker)}, []string{"dial"}, 0)),
+		},
+	}
+	leaves := func(memberId Id) {
+		t.Helper()
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: memberId.Bytes()})
+	}
+	approversAre := func(step string, want ...Id) {
+		t.Helper()
+		slices.SortFunc(want, Id.Cmp)
+		approvers, err := network.View().EligibleApprovers(request, requester, network.Pin())
+		if err != nil || !slices.Equal(approvers.MemberIds, want) || approvers.Autogroups != 0 {
+			t.Fatalf("%s: %+v, %v", step, approvers, err)
+		}
+		if decides, err := network.View().Decides(request, requester, lastDevice.sidecarId, network.Pin()); err != nil || !decides {
+			t.Fatalf("%s, the last approver's device decides: %t, %v", step, decides, err)
+		}
+	}
+	approversAre("both are members", first, last)
+	leaves(first)
+	approversAre("one has left", last)
+	leaves(last)
+	if approvers, err := network.View().EligibleApprovers(request, requester, network.Pin()); !errors.Is(err, ErrDirectoryAuthNoApprovers) {
+		t.Fatalf("both have left: %+v, %v", approvers, err)
+	}
+}
+
 // Whom a sidecar speaks for, and whom a removal masks: a member device's member, a tagged sidecar's sponsor until it
 // leaves, and every device a revocation or its member's removal revoked, at the position it came in.
 func TestDirectoryAuthMembersSponsorsAndMasks(t *testing.T) {
