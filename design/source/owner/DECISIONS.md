@@ -7504,7 +7504,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Until mail is turned off, the device is removed or an admin takes it back.
     - It amends owner decision 687, by which the receiver asked for 7 days and a person had to approve it again each week.
-    - Not built (2026-12-23).
+    - In the core (2026-12-25), and in no release.
 
 1153. **How does somebody with only a phone or a browser send mail to other people's addresses?**
     - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7582,7 +7582,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1166. **Can mail be turned off for a whole network, and not only on one device?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes, in this release. An admin does it, in one step, and proves it is them. An agent never can. Mail to the network's addresses is refused at once. The addresses, the saved logins and the mail already received stay, and all of it works again when mail is turned on.
-    - Not built (2026-12-24).
+    - In the core, the server and `ur` (2026-12-25), and in no release.
 
 1167. **What does somebody hear before they delete their account, and when is their hosted storage gone?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7933,12 +7933,12 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1223. **Which mail names can only an Owner or an Admin make?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: `administrator@`, `webmaster@` and `hostmaster@` join the reserved names. Certificate authorities send the approval of a domain to these three, to `admin@` and to `postmaster@`, so whoever reads one could get a certificate for the domain. Only an Owner or an Admin may make them.
-    - Being built (2026-12-24).
+    - In the core (2026-12-25), and in no release. That an Owner may take `admin@` over is written, not joined yet, its tests not run.
 
 1224. **Who may make group addresses and `admin@` under the default policies?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: With the default policies an Owner or an Admin may make them, and a Member may not. Until now nobody could, though §15.8 offers groups.
-    - Being built (2026-12-24).
+    - In the core (2026-12-25), and in no release.
 
 1225. **May the build Mac write to the storage behind apt.ur.io?**
     - Statement: asked whether the build Mac may have access to that storage, to publish the nightly note on the provider list, the owner chose “Yes, that one storage (Recommended)” (2026-12-24).
@@ -8040,7 +8040,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Reason: every device compiles each base again and stops at one that it compiles otherwise.
     - Refused: a changed implicit document, with the networks of earlier builds made anew.
     - Price: one more bit in the format. Every server runs this release before an app that makes networks goes out.
-    - It settles how 1223’s and 1224’s rules reach a network. Written, not joined yet (2026-12-24).
+    - It settles how 1223’s and 1224’s rules reach a network. In the core (2026-12-25), and in no release.
 
 1242. **Does our checkout add tax to a Team’s price?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
@@ -8131,7 +8131,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1257. **Who turns mail on again after it was turned off for the whole network?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: Only an Owner or an Admin, by the same act that turned it off (1166). The first time stays as it is.
-    - Not joined yet (2026-12-24).
+    - Written, not joined yet, its tests not run (2026-12-25).
 
 1258. **How do the Windows and Linux apps run the Go compiler?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
