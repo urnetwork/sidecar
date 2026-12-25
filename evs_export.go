@@ -72,8 +72,20 @@ var evsExportSkippedRefNames = [][]byte{[]byte("ur/index"), []byte("ur/lfs")}
 // The top-level directory of the search index's files, which export leaves out of every tree.
 const evsExportSkippedDirectory = ".ur-index"
 
-// Rebuilds plain git from the repo's refs into args.Dir.
+// Rebuilds plain git from the repo's refs into args.Dir. Where an import or a site loss took history from a ref the
+// export had read, what it wrote may be of two histories: it begins again in a folder made anew, at most
+// EvsSettings.ReadStaleRetryCount times, and git takes the folder for a repository only once a whole export stood.
 func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExportResult, error) {
+	for staleCount := 0; ; staleCount += 1 {
+		result, err := self.exportOnce(ctx, args)
+		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			return result, err
+		}
+	}
+}
+
+// Export's one export.
+func (self *EvsRepo) exportOnce(ctx context.Context, args *EvsExportArgs) (*EvsExportResult, error) {
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
 	}
@@ -98,6 +110,26 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 	// the originals a rewrite over an erased blob kept beside the repository's objects go with the export, whatever its end
 	defer export.store.close()
 	defer export.release()
+	result, err := self.exportInto(ctx, export, refNames, leftOut)
+	if export.fell() {
+		if err == nil {
+			err = errEvsRoundStale
+		} else {
+			err = fmt.Errorf("%w: %w", errEvsRoundStale, err)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	// git reads the folder as a repository from here on, and never before
+	if err := writer.finish(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// Writes the refs, their sources and notes into the export's repository, which is no repository to git yet.
+func (self *EvsRepo) exportInto(ctx context.Context, export *evsGitExport, refNames [][]byte, leftOut []*EvsExportLeftOut) (*EvsExportResult, error) {
 	result := &EvsExportResult{LeftOut: leftOut}
 	notes := []*evsExportNote{}
 	for _, refName := range refNames {
@@ -124,14 +156,10 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 	if err := export.finishSources(ctx); err != nil {
 		return nil, err
 	}
-	if err := writer.writeNotes(notes); err != nil {
+	if err := export.writer.writeNotes(notes); err != nil {
 		return nil, err
 	}
 	if err := export.store.close(); err != nil {
-		return nil, err
-	}
-	// git reads the folder as a repository from here on, and never before
-	if err := writer.finish(); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -162,6 +190,7 @@ func (self *EvsRepo) exportRef(ctx context.Context, export *evsGitExport, refId 
 			if err != nil || verified == nil {
 				return nil, nil, err
 			}
+			export.fileHeads = append(export.fileHeads, verified)
 			return self.exportFileRef(ctx, export.writer, verified, gitRef)
 		default:
 			done()
@@ -279,6 +308,8 @@ type evsGitExport struct {
 	// a committer check for when the client gives none: the push's own client, with no lookup
 	ownClient *SidecarCommitter
 	refs      map[Id]*evsGitExportRef
+	// the head of each file-mode ref the export rebuilds
+	fileHeads []*EvsVerifiedHead
 	// the refs mid-replay, so a source that names one back is a cycle
 	replaying map[Id]bool
 	// each ref's read in flight from its head's ask to its pin, ended with the export (EvsPinStore.beginRead)
@@ -484,6 +515,22 @@ func (self *evsGitExport) release() {
 		done()
 	}
 	self.dones = nil
+}
+
+// Whether the pin of a ref the export read fell since its head was read.
+func (self *evsGitExport) fell() bool {
+	pins := self.repo.client.pins
+	for _, head := range self.fileHeads {
+		if pins.fellSince(self.repo.repoId, head.RefId, head.ask) {
+			return true
+		}
+	}
+	for _, ref := range self.refs {
+		if pins.fellSince(self.repo.repoId, ref.refId, ref.head.ask) {
+			return true
+		}
+	}
+	return false
 }
 
 // An export's replays into writer's repository through its store (evs_export_erased.go), its tree cache bounded by

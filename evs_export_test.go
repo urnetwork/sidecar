@@ -15,10 +15,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -1032,5 +1035,86 @@ func TestExportUnchangedByReplayerOptions(t *testing.T) {
 	againDir, againOids := exportOnce()
 	if len(againOids) != len(allExportOids) || evsTestGit(t, againDir, "show-ref") != evsTestGit(t, exportDir, "show-ref") {
 		t.Fatal("a second export differs from the first")
+	}
+}
+
+// An export while an import takes the ref back, after the export read the ref's history and before it has every push: it
+// begins again, and the folder holds the history of the store in use alone, byte for byte as an export that met no
+// import writes it. Where the lost push no longer came, the export failed; where the last one still did, the folder was
+// a finished repository of the history lost.
+func TestEvsExportBeginsAgainAfterAnImport(t *testing.T) {
+	files := func(dir string) map[string]string {
+		pathContents := map[string]string{}
+		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			content, err := os.ReadFile(path)
+			pathContents[strings.TrimPrefix(path, dir)] = string(content)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pathContents
+	}
+	for _, late := range []bool{false, true} {
+		writer := newEvsTestWriter(t)
+		world := writer.world
+		if _, err := writer.write(t, "a.txt", []byte("in the export")); err != nil {
+			t.Fatal(err)
+		}
+		export := world.snapshot()
+		version, chain := world.head()
+		for _, content := range []string{"after the export", "after it again"} {
+			if _, err := writer.write(t, "a.txt", []byte(content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		exporter := writer.otherDevice(t, "exporter")
+		client := exporter.test.client
+		// the pushes asked for, and where the pin fell, and the store came back, once it is not zero
+		pushCount, fellAt, restoredAt := 0, 0, 0
+		var stateLock sync.Mutex
+		world.beforeRead = func(read *protocol.EvsReadRequest) {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			if 0 < len(read.GetPushes()) {
+				pushCount += 1
+			}
+			falls := fellAt == 0 && (late && pushCount == 3 || !late && pushCount == 2)
+			if falls {
+				fellAt = pushCount
+				// as another call of the client settles the import (settleImport)
+				pin := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}
+				if err := client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), exporter.test.clock.Now(), 1); err != nil {
+					t.Error(err)
+				}
+			}
+			// a late one still has the last push from the old store, and the next read is the first of the store in use
+			if restoredAt == 0 && fellAt != 0 && !(late && falls) {
+				restoredAt = pushCount
+				world.restore(export)
+				client.forgetRefHead(world.repoId, world.refId, version)
+			}
+		}
+		args := &EvsExportArgs{Dir: filepath.Join(t.TempDir(), "export.git"), RefNames: [][]byte{EvsMainRefName}}
+		result, err := exporter.repo.Export(t.Context(), args)
+		if err != nil || len(result.Refs) != 1 || result.Refs[0].Versions != version {
+			t.Fatalf("late %t: exported %+v %v", late, result, err)
+		}
+		if fellAt == 0 || restoredAt == 0 {
+			t.Errorf("late %t: the pin fell at push %d, the store came back at %d", late, fellAt, restoredAt)
+		}
+		if alarms := exporter.test.alarms(); len(alarms) != 0 {
+			t.Errorf("late %t: alarms %v", late, alarms)
+		}
+		alone := &EvsExportArgs{Dir: filepath.Join(t.TempDir(), "alone.git"), RefNames: args.RefNames}
+		if _, err := writer.otherDevice(t, "exporter alone").repo.Export(t.Context(), alone); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := files(args.Dir), files(alone.Dir); !maps.Equal(got, want) {
+			t.Errorf("late %t: %d files, not the %d an export alone writes", late, len(got), len(want))
+		}
 	}
 }
