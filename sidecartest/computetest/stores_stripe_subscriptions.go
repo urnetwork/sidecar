@@ -8,7 +8,9 @@
 //	subscriptions   GET by id; GET /v1/subscriptions/search on metadata clauses; POST an update of its one item's price
 //	                and metadata, proration_behavior always_invoice invoicing an upgrade's prorated difference at once
 //	                (error_if_incomplete refusing the change where the card fails) and none changing the price from the
-//	                next renewal (D-BAL-8); DELETE a cancel, with prorate and invoice_now recorded and the unused part
+//	                next renewal (D-BAL-8); cancel_at_period_end, alone or with either, which the customer sets on
+//	                Stripe's page (EndSubscriptionAtPeriodEnd): no month follows, and the event's previous_attributes
+//	                say what it was; DELETE a cancel, with prorate and invoice_now recorded and the unused part
 //	                credited to the customer's balance (SubscriptionCancelCredit), customer.subscription.deleted queued
 //	invoices        GET by id; GET /v1/invoice_payments?invoice= naming the PaymentIntent that paid it
 //	renewals        RenewSubscription bills the next month on the default card: invoice.paid, or invoice.payment_failed
@@ -64,7 +66,9 @@ type fakeStripeSubscription struct {
 	periodEnd     time.Time
 	metadata      map[string]string
 	paymentMethod string
-	canceledAt    time.Time
+	// set to end with its period, so no month follows it
+	endsAtPeriodEnd bool
+	canceledAt      time.Time
 	// a cancel's prorate and invoice_now, and the unused part credited to the customer's balance, in cents
 	cancelProrate    bool
 	cancelInvoiceNow bool
@@ -150,7 +154,8 @@ func (self *FakeStripe) renderSubscriptionWithLock(subscription *fakeStripeSubsc
 		"metadata":               subscription.metadata,
 		"currency":               subscription.currency,
 		"default_payment_method": subscription.paymentMethod,
-		"cancel_at_period_end":   false,
+		"cancel_at_period_end":   subscription.endsAtPeriodEnd,
+		"cancel_at":              nil,
 		"canceled_at":            nil,
 		"livemode":               false,
 		"items": map[string]any{
@@ -172,6 +177,9 @@ func (self *FakeStripe) renderSubscriptionWithLock(subscription *fakeStripeSubsc
 			}},
 			"has_more": false,
 		},
+	}
+	if subscription.endsAtPeriodEnd {
+		rendered["cancel_at"] = subscription.periodEnd.Unix()
 	}
 	if !subscription.canceledAt.IsZero() {
 		rendered["canceled_at"] = subscription.canceledAt.Unix()
@@ -371,11 +379,15 @@ func fakeStripeProration(oldUnitAmount int64, newUnitAmount int64, start time.Ti
 	return numerator.Quo(numerator, big.NewInt(int64(period))).Int64()
 }
 
-// Apply a price change and invoice any amount due immediately.
+// Apply a price change and invoice any amount due immediately; set or clear the end with the period.
 func (self *FakeStripe) serveSubscriptionUpdate(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	unitAmount, ok := fakeStripeInt(form, "items[0][price_data][unit_amount]")
 	if !ok || form.Get("items[1][id]") != "" || form.Get("items[0][price]") != "" {
 		return fakeStripeInvalid("The fake changes its one item's price_data alone.")
+	}
+	ends := form.Get("cancel_at_period_end")
+	if !slices.Contains([]string{"", "true", "false"}, ends) || form.Has("cancel_at") {
+		return fakeStripeInvalid("The fake ends a subscription with its period alone: cancel_at_period_end is true or false.")
 	}
 	interval := form.Get("items[0][price_data][recurring][interval]")
 	if unitAmount != 0 && interval != fakeStripeIntervalMonth {
@@ -415,6 +427,9 @@ func (self *FakeStripe) serveSubscriptionUpdate(writer http.ResponseWriter, requ
 		}
 		subscription.unitAmount = unitAmount
 	}
+	if ends != "" {
+		subscription.endsAtPeriodEnd = ends == "true"
+	}
 	if proration == fakeStripeProrationAlwaysInvoice {
 		now := self.clock.Now()
 		amount := fakeStripeProration(previous.unitAmount, subscription.unitAmount, subscription.periodStart, subscription.periodEnd, now)
@@ -443,9 +458,40 @@ func (self *FakeStripe) serveSubscriptionUpdate(writer http.ResponseWriter, requ
 			}
 		}
 	}
-	rendered := self.renderSubscriptionWithLock(subscription)
-	self.emitWithLock("customer.subscription.updated", rendered)
-	return http.StatusOK, rendered
+	return http.StatusOK, self.emitSubscriptionUpdatedWithLock(&previous, subscription)
+}
+
+// Queues customer.subscription.updated of subscription, which was previous, and answers it rendered. Its
+// previous_attributes name the end with the period where that changed, and nothing else of what did. Called with the
+// lock.
+func (self *FakeStripe) emitSubscriptionUpdatedWithLock(previous *fakeStripeSubscription, subscription *fakeStripeSubscription) map[string]any {
+	rendered, before := self.renderSubscriptionWithLock(subscription), self.renderSubscriptionWithLock(previous)
+	attributes := map[string]any{}
+	if previous.endsAtPeriodEnd != subscription.endsAtPeriodEnd {
+		for _, name := range []string{"cancel_at_period_end", "cancel_at"} {
+			attributes[name] = before[name]
+		}
+	}
+	self.emitDataWithLock("customer.subscription.updated", map[string]any{"object": rendered, "previous_attributes": attributes})
+	return rendered
+}
+
+// Sets subscriptionId to end with its period, or to renew again, as its customer does on Stripe's own page:
+// customer.subscription.updated queued. A subscription that is over is ErrFakeStoreState.
+func (self *FakeStripe) EndSubscriptionAtPeriodEnd(subscriptionId string, ends bool) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	subscription := self.subscriptionWithLock(subscriptionId)
+	if subscription == nil {
+		return ErrFakeStoreUnknown
+	}
+	if subscription.status == "canceled" {
+		return fmt.Errorf("%w: the subscription is canceled", ErrFakeStoreState)
+	}
+	previous := *subscription
+	subscription.endsAtPeriodEnd = ends
+	self.emitSubscriptionUpdatedWithLock(&previous, subscription)
+	return nil
 }
 
 // Cancel a subscription and record how the caller handled proration.
@@ -539,6 +585,9 @@ func (self *FakeStripe) BeginRenewal(subscriptionId string) (string, error) {
 	}
 	if subscription.status == "canceled" {
 		return "", fmt.Errorf("%w: the subscription is canceled", ErrFakeStoreState)
+	}
+	if subscription.endsAtPeriodEnd {
+		return "", fmt.Errorf("%w: the subscription ends with its period", ErrFakeStoreState)
 	}
 	if self.paymentMethodWithLock(subscription.paymentMethod) == nil {
 		return "", fmt.Errorf("%w: the subscription has no default payment method", ErrFakeStoreState)

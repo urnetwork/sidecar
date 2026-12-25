@@ -551,6 +551,11 @@ func (self *FakeStripe) limit(form url.Values) int {
 
 // Queues the event of type over object. Called with the lock.
 func (self *FakeStripe) emitWithLock(eventType string, object map[string]any) {
+	self.emitDataWithLock(eventType, map[string]any{"object": object})
+}
+
+// Queues an event whose data is data: its object, and an update's previous_attributes. Called with the lock.
+func (self *FakeStripe) emitDataWithLock(eventType string, data map[string]any) {
 	now := self.clock.Now()
 	id := self.newIdWithLock("evt")
 	body, _ := json.Marshal(map[string]any{
@@ -558,7 +563,7 @@ func (self *FakeStripe) emitWithLock(eventType string, object map[string]any) {
 		"object":           "event",
 		"api_version":      self.stripe.ApiVersion,
 		"created":          now.Unix(),
-		"data":             map[string]any{"object": object},
+		"data":             data,
 		"livemode":         false,
 		"pending_webhooks": 1,
 		"request":          map[string]any{"id": nil, "idempotency_key": nil},
