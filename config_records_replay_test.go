@@ -142,24 +142,24 @@ func TestANewDeviceBelievesNoRowsTheLogDoesNotGive(t *testing.T) {
 		threshold uint32
 		change    func(rows *bridge.ProjectionRows)
 	}{
-		{"an admin made the owner", threshold, func(rows *bridge.ProjectionRows) {
+		{name: "an admin made the owner", threshold: threshold, change: func(rows *bridge.ProjectionRows) {
 			role(rows, admin.memberId, bridge.MemberRole_MEMBER_ROLE_OWNER)
 			role(rows, net.ownerMemberId, bridge.MemberRole_MEMBER_ROLE_MEMBER)
 		}},
-		{"a person nobody admitted", threshold, func(rows *bridge.ProjectionRows) {
+		{name: "a person nobody admitted", threshold: threshold, change: func(rows *bridge.ProjectionRows) {
 			rows.Members = append(rows.Members, &bridge.MemberRow{MemberId: testConfigId("nobody").Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER})
 		}},
-		{"a removed device that stands", threshold, func(rows *bridge.ProjectionRows) {
+		{name: "a removed device that stands", threshold: threshold, change: func(rows *bridge.ProjectionRows) {
 			row := sidecarRow(rows, lost.sidecarId)
 			row.RevokedAt, row.RevokeReason = 0, 0
 		}},
-		{"another key for a person's device", threshold, func(rows *bridge.ProjectionRows) {
+		{name: "another key for a person's device", threshold: threshold, change: func(rows *bridge.ProjectionRows) {
 			sidecarRow(rows, device.sidecarId).IdentityKeySha256 = testSigningKeyHash(admin.publicKey())
 		}},
-		{"a device of another person", threshold, func(rows *bridge.ProjectionRows) {
+		{name: "a device of another person", threshold: threshold, change: func(rows *bridge.ProjectionRows) {
 			sidecarRow(rows, device.sidecarId).MemberId = net.ownerMemberId.Bytes()
 		}},
-		{"a device left out", threshold, func(rows *bridge.ProjectionRows) {
+		{name: "a device left out", threshold: threshold, change: func(rows *bridge.ProjectionRows) {
 			rows.Sidecars = append([]*bridge.SidecarRow(nil), rows.GetSidecars()...)
 			for i, row := range rows.Sidecars {
 				if bytes.Equal(row.GetSidecarId(), device.sidecarId.Bytes()) {

@@ -435,10 +435,10 @@ func TestMailTakeBackIsTheMembersOrAnOwners(t *testing.T) {
 		sidecarId Id
 		owners    bool
 	}{
-		"the Owner's device":    {world.receiver, true},
-		"another member's":      {world.scopeReceiver, false},
-		"a tagged device":       {tagged, false},
-		"a device never let in": {NewId(), false},
+		"the Owner's device":    {sidecarId: world.receiver, owners: true},
+		"another member's":      {sidecarId: world.scopeReceiver, owners: false},
+		"a tagged device":       {sidecarId: tagged, owners: false},
+		"a device never let in": {sidecarId: NewId(), owners: false},
 	} {
 		if owners := mailOwnersDevice(state, c.sidecarId); owners != c.owners {
 			t.Errorf("%s: %t", name, owners)

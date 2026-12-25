@@ -447,11 +447,11 @@ func TestStorageMergeNeverTwoPlacesThatTakeWrites(t *testing.T) {
 		land  func(world *storageMergeHomeWorld) func([]byte) error
 		after storageMergeHome
 	}{
-		{"it lands", func(world *storageMergeHomeWorld) func([]byte) error { return world.append }, storageMergeHomeGiven},
-		{"it lands and the answer is lost", func(world *storageMergeHomeWorld) func([]byte) error {
+		{name: "it lands", land: func(world *storageMergeHomeWorld) func([]byte) error { return world.append }, after: storageMergeHomeGiven},
+		{name: "it lands and the answer is lost", land: func(world *storageMergeHomeWorld) func([]byte) error {
 			return func(signed []byte) error { return errors.Join(world.append(signed), lost) }
-		}, storageMergeHomeGiven},
-		{"it is held up", func(*storageMergeHomeWorld) func([]byte) error { return func([]byte) error { return lost } }, storageMergeHomeWaits},
+		}, after: storageMergeHomeGiven},
+		{name: "it is held up", land: func(*storageMergeHomeWorld) func([]byte) error { return func([]byte) error { return lost } }, after: storageMergeHomeWaits},
 	} {
 		t.Log(cut.name)
 		func() {

@@ -170,7 +170,7 @@ func TestUnknownPolicyWordHoldsAndRemovalsGoOn(t *testing.T) {
 	for _, want := range []struct {
 		n          uint64
 		signedType bridge.SignedType
-	}{{revokedAt, bridge.SignedType_SIGNED_SIDECAR_REVOKE}, {leftAt, bridge.SignedType_SIGNED_MEMBER_REVOKE}} {
+	}{{n: revokedAt, signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE}, {n: leftAt, signedType: bridge.SignedType_SIGNED_MEMBER_REVOKE}} {
 		entry := <-entries
 		if !entry.PastHold || !entry.Applied || entry.Pin.GetVersion() != want.n || len(entry.Effects) != 1 || entry.Effects[0].Type != want.signedType {
 			t.Fatalf("the entry at %d was told as %+v", want.n, entry)

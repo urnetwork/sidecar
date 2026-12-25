@@ -264,8 +264,8 @@ func TestDaemonSaysWhoLetsANewDeviceIn(t *testing.T) {
 		memberId Id
 		token    string
 	}{
-		"another member": {NewId(), token}, "nobody": {Id{}, token},
-		"another network's token": {memberId, testClientTokenOf(otherTestNetworkId, NewId())}, "no token at all": {memberId, "synthetic, not a token"},
+		"another member": {memberId: NewId(), token: token}, "nobody": {memberId: Id{}, token: token},
+		"another network's token": {memberId: memberId, token: testClientTokenOf(otherTestNetworkId, NewId())}, "no token at all": {memberId: memberId, token: "synthetic, not a token"},
 	} {
 		_, err := ask(c.memberId, c.token)
 		if err == nil {

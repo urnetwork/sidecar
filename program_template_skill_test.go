@@ -92,17 +92,17 @@ func TestSko2RarelyOpened(t *testing.T) {
 		verdict string
 		rare    bool
 	}{
-		{"neutral", 1, 0, templateVerdictRare, true},
-		{"cost", 1, 0, templateVerdictRare, true},
-		{"cost", 3, 0, templateVerdictCosts, false},
-		{"neutral", 2, 0, templateVerdictNone, false},
-		{"gain", 3, 0, templateVerdictHelps, false},
-		{"gain", 1, 0, templateVerdictHelps, true},
-		{"harm", 1, 0, templateVerdictHurts, true},
+		{mode: "neutral", opens: 1, silent: 0, verdict: templateVerdictRare, rare: true},
+		{mode: "cost", opens: 1, silent: 0, verdict: templateVerdictRare, rare: true},
+		{mode: "cost", opens: 3, silent: 0, verdict: templateVerdictCosts, rare: false},
+		{mode: "neutral", opens: 2, silent: 0, verdict: templateVerdictNone, rare: false},
+		{mode: "gain", opens: 3, silent: 0, verdict: templateVerdictHelps, rare: false},
+		{mode: "gain", opens: 1, silent: 0, verdict: templateVerdictHelps, rare: true},
+		{mode: "harm", opens: 1, silent: 0, verdict: templateVerdictHurts, rare: true},
 		// one known run of two opened it, which is half
-		{"neutral", 1, 1, templateVerdictNone, false},
+		{mode: "neutral", opens: 1, silent: 1, verdict: templateVerdictNone, rare: false},
 		// nothing known says nothing of openings
-		{"neutral", 0, 3, templateVerdictNone, false},
+		{mode: "neutral", opens: 0, silent: 3, verdict: templateVerdictNone, rare: false},
 	} {
 		name := fmt.Sprintf("%s, %d opened, %d without a record", c.mode, c.opens, c.silent)
 		report, err := plan.evaluate(t.Context(), &testTemplateEvalWorker{mode: c.mode, opens: c.opens, silent: c.silent}, 1<<40, nil)
@@ -385,17 +385,17 @@ func TestSko6DraftsSeeWhatFailed(t *testing.T) {
 		opened func(run int) SkillOpening
 		scopes []string
 	}{
-		"opened and failed": {func(int) SkillOpening { return SkillOpened }, []string{programEvalScopeAgents, programEvalScopeRepository}},
-		"never opened":      {func(int) SkillOpening { return SkillNotOpened }, []string{programEvalScopeDescription}},
+		"opened and failed": {opened: func(int) SkillOpening { return SkillOpened }, scopes: []string{programEvalScopeAgents, programEvalScopeRepository}},
+		"never opened":      {opened: func(int) SkillOpening { return SkillNotOpened }, scopes: []string{programEvalScopeDescription}},
 		// 9 of 27 opened it, and five of these failed
-		"rarely opened": {func(run int) SkillOpening {
+		"rarely opened": {opened: func(run int) SkillOpening {
 			if run%3 == 0 {
 				return SkillOpened
 			}
 			return SkillNotOpened
-		}, []string{programEvalScopeDescription, programEvalScopeRepository}},
+		}, scopes: []string{programEvalScopeDescription, programEvalScopeRepository}},
 		// no failure in a run that opened it, which 13 of the 26 known ones did
-		"opened and passed": {func(run int) SkillOpening {
+		"opened and passed": {opened: func(run int) SkillOpening {
 			switch {
 			case run == 0:
 				return SkillOpeningNotKnown
@@ -403,8 +403,8 @@ func TestSko6DraftsSeeWhatFailed(t *testing.T) {
 				return SkillNotOpened
 			}
 			return SkillOpened
-		}, nil},
-		"nothing known": {func(int) SkillOpening { return SkillOpeningNotKnown }, nil},
+		}, scopes: nil},
+		"nothing known": {opened: func(int) SkillOpening { return SkillOpeningNotKnown }, scopes: nil},
 	} {
 		plan, err := NewProgramEvalDraftPlan(tasks, testEvalSkillRule(), "scripted", nil)
 		if err != nil {
@@ -469,12 +469,12 @@ func TestSko7CommandsRunFirst(t *testing.T) {
 		commands int
 		fault    string
 	}{
-		"works":            {[]ProgramEvalDraftAnswer{{Text: described, Commands: []string{"make widgets", "make check"}}}, 1, 0, 1, 2, ""},
-		"works the second": {[]ProgramEvalDraftAnswer{{Text: described, Commands: []string{"make broken", "make check"}}, {Text: described, Commands: []string{"make check"}}}, 1, 0, 2, 2, "ended with code 2"},
-		"fails twice":      {[]ProgramEvalDraftAnswer{{Text: described, Commands: []string{"make broken"}}}, 0, 1, 2, 2, "ended with code 2"},
-		"too long":         {[]ProgramEvalDraftAnswer{{Text: long}}, 0, 1, 2, 0, "Its description has 480 characters. The most is 300."},
-		"changes the text": {[]ProgramEvalDraftAnswer{{Text: testEvalSkillReworded}}, 0, 1, 2, 0, "It changes more than the description."},
-		"no command":       {[]ProgramEvalDraftAnswer{{Text: described}}, 1, 0, 1, 0, ""},
+		"works":            {answers: []ProgramEvalDraftAnswer{{Text: described, Commands: []string{"make widgets", "make check"}}}, drafts: 1, dropped: 0, asks: 1, commands: 2, fault: ""},
+		"works the second": {answers: []ProgramEvalDraftAnswer{{Text: described, Commands: []string{"make broken", "make check"}}, {Text: described, Commands: []string{"make check"}}}, drafts: 1, dropped: 0, asks: 2, commands: 2, fault: "ended with code 2"},
+		"fails twice":      {answers: []ProgramEvalDraftAnswer{{Text: described, Commands: []string{"make broken"}}}, drafts: 0, dropped: 1, asks: 2, commands: 2, fault: "ended with code 2"},
+		"too long":         {answers: []ProgramEvalDraftAnswer{{Text: long}}, drafts: 0, dropped: 1, asks: 2, commands: 0, fault: "Its description has 480 characters. The most is 300."},
+		"changes the text": {answers: []ProgramEvalDraftAnswer{{Text: testEvalSkillReworded}}, drafts: 0, dropped: 1, asks: 2, commands: 0, fault: "It changes more than the description."},
+		"no command":       {answers: []ProgramEvalDraftAnswer{{Text: described}}, drafts: 1, dropped: 0, asks: 1, commands: 0, fault: ""},
 	} {
 		plan, err := NewProgramEvalDraftPlan(tasks, testEvalSkillRule(), "scripted", nil)
 		if err != nil {
@@ -710,7 +710,7 @@ func TestSko8TeachPreview(t *testing.T) {
 	for _, c := range []struct {
 		template, library, model string
 		want                     bool
-	}{{"evals", "", "", true}, {"evals", "widgetkit", "scripted", true}, {"evals", "widgetkit", "", false}, {"guardrails", "widgetkit", "scripted", false}, {"evals", " widgetkit", "scripted", false}} {
+	}{{template: "evals", library: "", model: "", want: true}, {template: "evals", library: "widgetkit", model: "scripted", want: true}, {template: "evals", library: "widgetkit", model: "", want: false}, {template: "guardrails", library: "widgetkit", model: "scripted", want: false}, {template: "evals", library: " widgetkit", model: "scripted", want: false}} {
 		if got := templateLibraryChoiceFits(c.template, c.library, c.model); got != c.want {
 			t.Errorf("%+v: %v", c, got)
 		}

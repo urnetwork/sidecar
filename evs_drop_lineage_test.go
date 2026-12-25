@@ -199,8 +199,8 @@ func TestEvsDropPreviewSaysThatSmallFilesStay(t *testing.T) {
 		byteCount int
 		kind      protocol.EvsLocatorKind
 	}{
-		{"notes/small.md", limit, protocol.EvsLocatorKind_EVS_LOCATOR_INLINE},
-		{"notes/larger.md", limit + 1, protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT},
+		{path: "notes/small.md", byteCount: limit, kind: protocol.EvsLocatorKind_EVS_LOCATOR_INLINE},
+		{path: "notes/larger.md", byteCount: limit + 1, kind: protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT},
 	} {
 		if _, err := writer.write(t, c.path, evsTestContent(c.path, c.byteCount)); err != nil {
 			t.Fatal(err)
@@ -225,8 +225,8 @@ func TestEvsDropPreviewSaysThatSmallFilesStay(t *testing.T) {
 		inlineByteCount uint64
 		want            []string
 	}{
-		{0, []string{EvsDropFullCopiesUnread, EvsDropOfflineDevices, EvsDropRestorePoints}},
-		{64, []string{EvsDropSmallFiles, EvsDropFullCopiesUnread, EvsDropOfflineDevices, EvsDropRestorePoints}},
+		{inlineByteCount: 0, want: []string{EvsDropFullCopiesUnread, EvsDropOfflineDevices, EvsDropRestorePoints}},
+		{inlineByteCount: 64, want: []string{EvsDropSmallFiles, EvsDropFullCopiesUnread, EvsDropOfflineDevices, EvsDropRestorePoints}},
 	} {
 		server.stateLock.Lock()
 		server.inlineByteCount = c.inlineByteCount
@@ -254,14 +254,14 @@ func TestEvsDropPreviewSaysWhatFullCopiesKeep(t *testing.T) {
 		services EvsMirrorServicesFunction
 		want     string
 	}{
-		{"a team record the owner's device mirrors", state, test.teamRecord, test.services, EvsDropFullCopies},
-		{"a vault its member's device mirrors", state, test.vault, test.services, EvsDropFullCopies},
-		{"a general repo, which no mirror keeps", state, test.general, test.services, ""},
-		{"a ledger no indexer keeps", state, test.unwatched, test.services, ""},
-		{"designations that do not open", state, test.teamRecord, unopened, EvsDropFullCopiesUnread},
-		{"no key to open them with", state, test.teamRecord, nil, EvsDropFullCopiesUnread},
-		{"designations that do not open, for a repo no mirror keeps", state, test.general, unopened, ""},
-		{"no verified state", nil, test.teamRecord, test.services, EvsDropFullCopiesUnread},
+		{what: "a team record the owner's device mirrors", view: state, repoId: test.teamRecord, services: test.services, want: EvsDropFullCopies},
+		{what: "a vault its member's device mirrors", view: state, repoId: test.vault, services: test.services, want: EvsDropFullCopies},
+		{what: "a general repo, which no mirror keeps", view: state, repoId: test.general, services: test.services, want: ""},
+		{what: "a ledger no indexer keeps", view: state, repoId: test.unwatched, services: test.services, want: ""},
+		{what: "designations that do not open", view: state, repoId: test.teamRecord, services: unopened, want: EvsDropFullCopiesUnread},
+		{what: "no key to open them with", view: state, repoId: test.teamRecord, services: nil, want: EvsDropFullCopiesUnread},
+		{what: "designations that do not open, for a repo no mirror keeps", view: state, repoId: test.general, services: unopened, want: ""},
+		{what: "no verified state", view: nil, repoId: test.teamRecord, services: test.services, want: EvsDropFullCopiesUnread},
 	} {
 		if got := evsDropFullCopiesOf(c.view, c.repoId, c.services); got != c.want {
 			t.Errorf("%s: %q, want %q", c.what, got, c.want)

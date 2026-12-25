@@ -487,7 +487,7 @@ func (self *GitHostSetup) List(ctx context.Context) (*GitHostSetupList, error) {
 		maxCount  int
 		take      func(content []byte) (string, error)
 	}{
-		{gitHostRepositoryDirectory, self.settings.RepositoryCount, func(content []byte) (string, error) {
+		{directory: gitHostRepositoryDirectory, maxCount: self.settings.RepositoryCount, take: func(content []byte) (string, error) {
 			repository, err := ParseGitHostRepository(content, self.settings)
 			if err != nil {
 				return "", err
@@ -497,7 +497,7 @@ func (self *GitHostSetup) List(ctx context.Context) (*GitHostSetupList, error) {
 			}
 			return repository.Address.Name(), nil
 		}},
-		{gitHostConfirmedDirectory, self.settings.HostCount, func(content []byte) (string, error) {
+		{directory: gitHostConfirmedDirectory, maxCount: self.settings.HostCount, take: func(content []byte) (string, error) {
 			host, err := ParseGitHostConfirmed(content, self.settings)
 			if err != nil {
 				return "", err

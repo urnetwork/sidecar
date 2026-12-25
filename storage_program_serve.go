@@ -532,7 +532,7 @@ func (self *storageProgramMounted) ServeHTTP(w http.ResponseWriter, request *htt
 	}
 	w.WriteHeader(response.StatusCode)
 	// an answer may tell how far it is, so each piece goes on at once
-	if _, err := io.Copy(storageProgramFlusher{w}, response.Body); err != nil {
+	if _, err := io.Copy(storageProgramFlusher{w: w}, response.Body); err != nil {
 		// a short answer must not look whole
 		panic(http.ErrAbortHandler)
 	}

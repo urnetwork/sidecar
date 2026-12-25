@@ -549,13 +549,13 @@ func TestSessionTurnsWithoutTheStore(t *testing.T) {
 		fault func(request *http.Request) (*http.Response, error)
 		want  string
 	}{
-		{"online", nil, HarnessStopEnded},
-		{"offline", testLinkFails(errTestNoRoute), HarnessStopEnded},
-		{"offline still", testLinkFails(errTestNoRoute), HarnessStopEnded},
-		{"online again", nil, HarnessStopEnded},
-		{"revoked", testLinkRefuses(t, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE), HarnessStopSessionUnconfirmed},
-		{"a sign-in page", testLinkFails(&tls.CertificateVerificationError{Err: x509.HostnameError{Host: "evs.example", Certificate: &x509.Certificate{}}}), HarnessStopConnectionUnsafe},
-		{"at home", nil, HarnessStopEnded},
+		{name: "online", fault: nil, want: HarnessStopEnded},
+		{name: "offline", fault: testLinkFails(errTestNoRoute), want: HarnessStopEnded},
+		{name: "offline still", fault: testLinkFails(errTestNoRoute), want: HarnessStopEnded},
+		{name: "online again", fault: nil, want: HarnessStopEnded},
+		{name: "revoked", fault: testLinkRefuses(t, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE), want: HarnessStopSessionUnconfirmed},
+		{name: "a sign-in page", fault: testLinkFails(&tls.CertificateVerificationError{Err: x509.HostnameError{Host: "evs.example", Certificate: &x509.Certificate{}}}), want: HarnessStopConnectionUnsafe},
+		{name: "at home", fault: nil, want: HarnessStopEnded},
 	} {
 		session.link.set(step.fault)
 		if step.fault == nil {

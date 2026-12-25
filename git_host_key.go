@@ -48,11 +48,11 @@ var gitHostKeyTypes = []struct {
 	keyType    string
 	algorithms []string
 }{
-	{ssh.KeyAlgoED25519, []string{ssh.KeyAlgoED25519}},
-	{ssh.KeyAlgoECDSA256, []string{ssh.KeyAlgoECDSA256}},
-	{ssh.KeyAlgoECDSA384, []string{ssh.KeyAlgoECDSA384}},
-	{ssh.KeyAlgoECDSA521, []string{ssh.KeyAlgoECDSA521}},
-	{ssh.KeyAlgoRSA, []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}},
+	{keyType: ssh.KeyAlgoED25519, algorithms: []string{ssh.KeyAlgoED25519}},
+	{keyType: ssh.KeyAlgoECDSA256, algorithms: []string{ssh.KeyAlgoECDSA256}},
+	{keyType: ssh.KeyAlgoECDSA384, algorithms: []string{ssh.KeyAlgoECDSA384}},
+	{keyType: ssh.KeyAlgoECDSA521, algorithms: []string{ssh.KeyAlgoECDSA521}},
+	{keyType: ssh.KeyAlgoRSA, algorithms: []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}},
 }
 
 // Whether a pin is one this build can hold a host to.

@@ -263,14 +263,14 @@ func TestProviderKeyFormRefuses(t *testing.T) {
 		provider string
 		change   func(call *providerKeyCall)
 	}{
-		"an image where the model takes none": {ProviderKeyOpenRouter, func(call *providerKeyCall) { call.model.Images = false }},
-		"stop sequences at Responses":         {ProviderKeyOpenAi, func(call *providerKeyCall) { call.request.Sampling.Stops = []string{"END"} }},
-		"words put in Anthropic's mouth": {ProviderKeyAnthropic, func(call *providerKeyCall) {
+		"an image where the model takes none": {provider: ProviderKeyOpenRouter, change: func(call *providerKeyCall) { call.model.Images = false }},
+		"stop sequences at Responses":         {provider: ProviderKeyOpenAi, change: func(call *providerKeyCall) { call.request.Sampling.Stops = []string{"END"} }},
+		"words put in Anthropic's mouth": {provider: ProviderKeyAnthropic, change: func(call *providerKeyCall) {
 			call.request.Messages = append(call.request.Messages, testProviderKeyText(InferRoleAssistant, "It is"))
 		}},
-		"a tool call without whole arguments": {ProviderKeyAnthropic, func(call *providerKeyCall) { call.request.Messages[2].ToolCalls[0].Arguments = `{"at":` }},
-		"a schema that is no JSON":            {ProviderKeyGemini, func(call *providerKeyCall) { call.request.Schema = json.RawMessage(`{`) }},
-		"no message":                          {ProviderKeyXai, func(call *providerKeyCall) { call.request.Messages = nil }},
+		"a tool call without whole arguments": {provider: ProviderKeyAnthropic, change: func(call *providerKeyCall) { call.request.Messages[2].ToolCalls[0].Arguments = `{"at":` }},
+		"a schema that is no JSON":            {provider: ProviderKeyGemini, change: func(call *providerKeyCall) { call.request.Schema = json.RawMessage(`{`) }},
+		"no message":                          {provider: ProviderKeyXai, change: func(call *providerKeyCall) { call.request.Messages = nil }},
 	} {
 		call := testProviderKeyCall(test.provider, InferEffortHigh, testProviderKeyConversation(nil))
 		if _, err := call.body(DefaultProviderKeySettings()); err != nil {
@@ -292,7 +292,7 @@ func TestProviderKeyFormMaxOutput(t *testing.T) {
 		model   int64
 		request int
 		want    int64
-	}{{64_000, 0, 64_000}, {64_000, 1_000, 1_000}, {64_000, 90_000, 64_000}, {0, 0, int64(settings.MaxOutputAssumed)}, {0, 100, 100}} {
+	}{{model: 64_000, request: 0, want: 64_000}, {model: 64_000, request: 1_000, want: 1_000}, {model: 64_000, request: 90_000, want: 64_000}, {model: 0, request: 0, want: int64(settings.MaxOutputAssumed)}, {model: 0, request: 100, want: 100}} {
 		call := testProviderKeyCall(ProviderKeyCustom, "", &InferRequest{MaxOutput: test.request})
 		call.model.MaxOutput = test.model
 		if got := call.maxOutput(settings); got != test.want {

@@ -474,8 +474,8 @@ func approvalUnlockPush(push *GitHostPush) string {
 	var worst *GitHostRefUpdate
 	act := ""
 	for _, does := range []struct{ change, act string }{
-		{ApprovalWordRefDeletes, "delete"}, {ApprovalWordRefReplaces, "replace commits on"}, {ApprovalWordRefMoves, "move"},
-		{ApprovalWordRefAdds, "push to"}, {ApprovalWordRefNew, "push"},
+		{change: ApprovalWordRefDeletes, act: "delete"}, {change: ApprovalWordRefReplaces, act: "replace commits on"}, {change: ApprovalWordRefMoves, act: "move"},
+		{change: ApprovalWordRefAdds, act: "push to"}, {change: ApprovalWordRefNew, act: "push"},
 	} {
 		if i := slices.IndexFunc(push.Updates, func(update GitHostRefUpdate) bool { return update.change() == does.change }); worst == nil && 0 <= i {
 			worst, act = &push.Updates[i], does.act

@@ -153,7 +153,7 @@ func TestRecordReaderAlarmsAChainThatIsNotTheOneKept(t *testing.T) {
 		count  uint64
 		name   string
 		reason SidecarRecordAlarm
-	}{{3, "b", SidecarRecordAlarmChainFork}, {2, "a", SidecarRecordAlarmChainGap}} {
+	}{{count: 3, name: "b", reason: SidecarRecordAlarmChainFork}, {count: 2, name: "a", reason: SidecarRecordAlarmChainGap}} {
 		alarms = nil
 		chain, entries := testRecordUncheckedChain(writerId, other.count, other.name)
 		log.writerChains[writerId], log.ordered, log.apart, log.judgedChains = chain, nil, slices.Clone(entries), nil

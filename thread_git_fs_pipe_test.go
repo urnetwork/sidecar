@@ -28,11 +28,11 @@ func TestThreadRepositoryWaitsForNoPipe(t *testing.T) {
 		name string
 		call func() error
 	}{
-		{".git/worktrees", func() error {
+		{name: ".git/worktrees", call: func() error {
 			_, err := fileSystem.ReadDir(".git/worktrees")
 			return err
 		}},
-		{".git/objects/pack", func() error {
+		{name: ".git/objects/pack", call: func() error {
 			_, err := fileSystem.openPacks(fileSystem.common, "objects/pack", nil)
 			return err
 		}},

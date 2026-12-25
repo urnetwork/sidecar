@@ -59,9 +59,9 @@ func TestHarnessAncestorKnowsTheHarnessesPrograms(t *testing.T) {
 		name    string
 		program string
 	}{
-		{"claude", "claude"}, {"Claude.exe", "claude"}, {"codex-x86_64-un", "codex"}, {"gemini", "gemini"}, {"copilot", "copilot"},
-		{"opencode", "opencode"}, {"qwen", "qwen"}, {"cursor-agent", "cursor-agent"}, {"grok", "grok"}, {"agy", "agy"},
-		{"node", ""}, {"MainThread", ""}, {"ur", ""}, {"code", ""}, {"cursor", ""}, {"claudette", ""}, {"tmux: server", ""},
+		{name: "claude", program: "claude"}, {name: "Claude.exe", program: "claude"}, {name: "codex-x86_64-un", program: "codex"}, {name: "gemini", program: "gemini"}, {name: "copilot", program: "copilot"},
+		{name: "opencode", program: "opencode"}, {name: "qwen", program: "qwen"}, {name: "cursor-agent", program: "cursor-agent"}, {name: "grok", program: "grok"}, {name: "agy", program: "agy"},
+		{name: "node", program: ""}, {name: "MainThread", program: ""}, {name: "ur", program: ""}, {name: "code", program: ""}, {name: "cursor", program: ""}, {name: "claudette", program: ""}, {name: "tmux: server", program: ""},
 	} {
 		table := testProcessTable{}
 		table.add(10, 1, 100, "zsh")

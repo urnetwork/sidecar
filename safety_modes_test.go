@@ -272,13 +272,13 @@ func TestSafetyApprovalModeChangeInABrowserOnlyAsks(t *testing.T) {
 		edits   int
 		refused bool
 	}{
-		{ask, safetyApprovalModeAuto, false, 0, true},
-		{ask, safetyApprovalModeAuto, true, 1, false},
-		{ask, safetyApprovalModeAsk, false, 0, false},
-		{auto, safetyApprovalModeAsk, false, 1, false},
+		{stored: ask, mode: safetyApprovalModeAuto, autoOn: false, edits: 0, refused: true},
+		{stored: ask, mode: safetyApprovalModeAuto, autoOn: true, edits: 1, refused: false},
+		{stored: ask, mode: safetyApprovalModeAsk, autoOn: false, edits: 0, refused: false},
+		{stored: auto, mode: safetyApprovalModeAsk, autoOn: false, edits: 1, refused: false},
 		// a config without the key has the default, auto
-		{"", safetyApprovalModeAsk, false, 1, false},
-		{"", safetyApprovalModeAuto, false, 0, false},
+		{stored: "", mode: safetyApprovalModeAsk, autoOn: false, edits: 1, refused: false},
+		{stored: "", mode: safetyApprovalModeAuto, autoOn: false, edits: 0, refused: false},
 	} {
 		edits, err := safetyApprovalModeChange(test.mode, test.autoOn)(stored(test.stored))
 		if len(edits) != test.edits || errors.Is(err, ErrHarnessConfigRefused) != test.refused || (err != nil) != test.refused {

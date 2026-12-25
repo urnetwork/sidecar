@@ -27,20 +27,20 @@ func TestMemberConfigWriteInABrowserTurnsNoApprovalsOn(t *testing.T) {
 		edits   []*MemberHarnessConfigEdit
 		refused bool
 	}{
-		{"the key", asks, []*MemberHarnessConfigEdit{edit(`{"mode":"auto"}`, "approvals")}, true},
-		{"the mode in the key", asks, []*MemberHarnessConfigEdit{edit(`"auto"`, "approvals", "mode")}, true},
-		{"the key removed", asks, []*MemberHarnessConfigEdit{edit("", "approvals")}, true},
-		{"beside another key", asks, []*MemberHarnessConfigEdit{edit("false", "models", "tee_only"), edit("", "approvals")}, true},
-		{"the disclosure", asks, []*MemberHarnessConfigEdit{edit("2", "compute", "disclosures", "approvals:auto")}, true},
-		{"the disclosure under the default", decides, []*MemberHarnessConfigEdit{edit("2", "compute", "disclosures", "approvals:auto")}, true},
-		{"every disclosure at once", decides, []*MemberHarnessConfigEdit{edit(`{"approvals:auto":2}`, "compute", "disclosures")}, true},
-		{"what kept an acknowledgment from reading", unread, []*MemberHarnessConfigEdit{edit("1", "compute", "disclosures", "search:web")}, true},
-		{"a file of its own", "", []*MemberHarnessConfigEdit{edit("2", "compute", "disclosures", "approvals:auto")}, true},
-		{"asking", decides, []*MemberHarnessConfigEdit{edit(`{"mode":"ask"}`, "approvals")}, false},
-		{"another key", asks, []*MemberHarnessConfigEdit{edit("false", "models", "tee_only")}, false},
-		{"another key under the default", decides, []*MemberHarnessConfigEdit{edit("true", "models", "tee_only")}, false},
-		{"another disclosure", decides, []*MemberHarnessConfigEdit{edit("2", "compute", "disclosures", "search:web")}, false},
-		{"an acknowledgment taken back", unread, []*MemberHarnessConfigEdit{edit("", "compute", "disclosures")}, false},
+		{name: "the key", stored: asks, edits: []*MemberHarnessConfigEdit{edit(`{"mode":"auto"}`, "approvals")}, refused: true},
+		{name: "the mode in the key", stored: asks, edits: []*MemberHarnessConfigEdit{edit(`"auto"`, "approvals", "mode")}, refused: true},
+		{name: "the key removed", stored: asks, edits: []*MemberHarnessConfigEdit{edit("", "approvals")}, refused: true},
+		{name: "beside another key", stored: asks, edits: []*MemberHarnessConfigEdit{edit("false", "models", "tee_only"), edit("", "approvals")}, refused: true},
+		{name: "the disclosure", stored: asks, edits: []*MemberHarnessConfigEdit{edit("2", "compute", "disclosures", "approvals:auto")}, refused: true},
+		{name: "the disclosure under the default", stored: decides, edits: []*MemberHarnessConfigEdit{edit("2", "compute", "disclosures", "approvals:auto")}, refused: true},
+		{name: "every disclosure at once", stored: decides, edits: []*MemberHarnessConfigEdit{edit(`{"approvals:auto":2}`, "compute", "disclosures")}, refused: true},
+		{name: "what kept an acknowledgment from reading", stored: unread, edits: []*MemberHarnessConfigEdit{edit("1", "compute", "disclosures", "search:web")}, refused: true},
+		{name: "a file of its own", stored: "", edits: []*MemberHarnessConfigEdit{edit("2", "compute", "disclosures", "approvals:auto")}, refused: true},
+		{name: "asking", stored: decides, edits: []*MemberHarnessConfigEdit{edit(`{"mode":"ask"}`, "approvals")}, refused: false},
+		{name: "another key", stored: asks, edits: []*MemberHarnessConfigEdit{edit("false", "models", "tee_only")}, refused: false},
+		{name: "another key under the default", stored: decides, edits: []*MemberHarnessConfigEdit{edit("true", "models", "tee_only")}, refused: false},
+		{name: "another disclosure", stored: decides, edits: []*MemberHarnessConfigEdit{edit("2", "compute", "disclosures", "search:web")}, refused: false},
+		{name: "an acknowledgment taken back", stored: unread, edits: []*MemberHarnessConfigEdit{edit("", "compute", "disclosures")}, refused: false},
 	} {
 		for _, browser := range []bool{true, false} {
 			world := newTestMemberConfigWorld(t)

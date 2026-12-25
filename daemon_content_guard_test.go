@@ -288,19 +288,19 @@ func TestContentGuardKeepsTheTable(t *testing.T) {
 		run  func(ctx context.Context, path string) error
 	}
 	ways := []way{
-		{"read", func(ctx context.Context, path string) error {
+		{name: "read", run: func(ctx context.Context, path string) error {
 			_, err := repo.ReadHead(ctx, &EvsReadArgs{Path: path}, &bytes.Buffer{})
 			return err
 		}},
-		{"read of an older version", func(ctx context.Context, path string) error {
+		{name: "read of an older version", run: func(ctx context.Context, path string) error {
 			_, err := repo.ReadHead(ctx, &EvsReadArgs{Path: path, Version: 1}, &bytes.Buffer{})
 			return err
 		}},
-		{"history", func(ctx context.Context, path string) error {
+		{name: "history", run: func(ctx context.Context, path string) error {
 			_, err := repo.History(ctx, &EvsReadArgs{Path: path})
 			return err
 		}},
-		{"export", func(ctx context.Context, path string) error {
+		{name: "export", run: func(ctx context.Context, path string) error {
 			_, err := repo.Export(ctx, &EvsExportArgs{Dir: filepath.Join(t.TempDir(), "export.git")})
 			return err
 		}},

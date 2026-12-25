@@ -50,11 +50,11 @@ func TestInferModelShownNames(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ provider, name, shown string }{
-		{"saygm", "saygm-house-7b-tee-high", "house-7b-tee-high"},
-		{"chutes", "chutes-qwen4-35b-a3b-tee", "Qwen4 35B A3B"},
+		{provider: "saygm", name: "saygm-house-7b-tee-high", shown: "house-7b-tee-high"},
+		{provider: "chutes", name: "chutes-qwen4-35b-a3b-tee", shown: "Qwen4 35B A3B"},
 		// the price list's rows name the model without its provider
-		{"chutes", "gemma-4-31b-turbo-tee", "Gemma 4 31B Turbo"},
-		{"engy", "engy-qwen4-max", "Qwen4 Max"},
+		{provider: "chutes", name: "gemma-4-31b-turbo-tee", shown: "Gemma 4 31B Turbo"},
+		{provider: "engy", name: "engy-qwen4-max", shown: "Qwen4 Max"},
 	} {
 		if actual := InferModelShownName(c.provider, c.name); actual != c.shown {
 			t.Errorf("%q of %q is shown as %q, not %q", c.name, c.provider, actual, c.shown)

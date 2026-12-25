@@ -222,11 +222,11 @@ func TestGitHostSendPushCut(t *testing.T) {
 		want  error
 		state GitHostPushState
 	}{
-		{"before the list", ErrGitHostUnreachable, GitHostPushWaiting},
-		{"in the pack", ErrGitHostPushUncertain, GitHostPushWaiting},
-		{"before the answer", ErrGitHostPushUncertain, GitHostPushDone},
-		{"by an object of ours", broken, GitHostPushWaiting},
-		{"before the first byte", ErrGitHostSourceMoved, GitHostPushWaiting},
+		{name: "before the list", want: ErrGitHostUnreachable, state: GitHostPushWaiting},
+		{name: "in the pack", want: ErrGitHostPushUncertain, state: GitHostPushWaiting},
+		{name: "before the answer", want: ErrGitHostPushUncertain, state: GitHostPushDone},
+		{name: "by an object of ours", want: broken, state: GitHostPushWaiting},
+		{name: "before the first byte", want: ErrGitHostSourceMoved, state: GitHostPushWaiting},
 	} {
 		world := newTestGitHostWorld(t, "acme/app.git")
 		world.args.Address = "git@code.example:acme/app.git"
@@ -375,14 +375,14 @@ func TestGitHostPushLines(t *testing.T) {
 		update GitHostRefUpdate
 		want   []string
 	}{
-		{GitHostRefUpdate{Ref: "refs/heads/main", Old: one, New: two, Commits: []GitHostCommit{commit}, CommitCount: 1}, []string{"Branch main", "From 111111111111 to 222222222222", "1 new commit", "222222222222 Change it"}},
-		{GitHostRefUpdate{Ref: "refs/heads/main", Old: one, New: two, ReplacedCount: 3}, []string{"Replaces 3 commits on main", "From 111111111111 to 222222222222"}},
-		{GitHostRefUpdate{Ref: "refs/heads/main", Old: one, New: two, ReplacedCount: 50, ReplacedMore: true}, []string{"Replaces at least 50 commits on main", "From 111111111111 to 222222222222"}},
-		{GitHostRefUpdate{Ref: "refs/heads/main", Old: one}, []string{"Deletes the branch main", "It is at 111111111111 now"}},
-		{GitHostRefUpdate{Ref: "refs/heads/m\u0430in", New: two, CommitCount: 21, Commits: []GitHostCommit{commit}}, []string{"New branch m\u0430in at 222222222222", `The name in plain letters: "m\u0430in"`, "21 new commits", "222222222222 Change it", "and 20 older commits"}},
-		{GitHostRefUpdate{Ref: "refs/tags/v1", New: two}, []string{"New tag v1 at 222222222222"}},
-		{GitHostRefUpdate{Ref: "refs/tags/v1", Old: one, New: two}, []string{"Moves the tag v1 from 111111111111 to 222222222222"}},
-		{GitHostRefUpdate{Ref: "refs/tags/v1", Old: one}, []string{"Deletes the tag v1", "It is at 111111111111 now"}},
+		{update: GitHostRefUpdate{Ref: "refs/heads/main", Old: one, New: two, Commits: []GitHostCommit{commit}, CommitCount: 1}, want: []string{"Branch main", "From 111111111111 to 222222222222", "1 new commit", "222222222222 Change it"}},
+		{update: GitHostRefUpdate{Ref: "refs/heads/main", Old: one, New: two, ReplacedCount: 3}, want: []string{"Replaces 3 commits on main", "From 111111111111 to 222222222222"}},
+		{update: GitHostRefUpdate{Ref: "refs/heads/main", Old: one, New: two, ReplacedCount: 50, ReplacedMore: true}, want: []string{"Replaces at least 50 commits on main", "From 111111111111 to 222222222222"}},
+		{update: GitHostRefUpdate{Ref: "refs/heads/main", Old: one}, want: []string{"Deletes the branch main", "It is at 111111111111 now"}},
+		{update: GitHostRefUpdate{Ref: "refs/heads/m\u0430in", New: two, CommitCount: 21, Commits: []GitHostCommit{commit}}, want: []string{"New branch m\u0430in at 222222222222", `The name in plain letters: "m\u0430in"`, "21 new commits", "222222222222 Change it", "and 20 older commits"}},
+		{update: GitHostRefUpdate{Ref: "refs/tags/v1", New: two}, want: []string{"New tag v1 at 222222222222"}},
+		{update: GitHostRefUpdate{Ref: "refs/tags/v1", Old: one, New: two}, want: []string{"Moves the tag v1 from 111111111111 to 222222222222"}},
+		{update: GitHostRefUpdate{Ref: "refs/tags/v1", Old: one}, want: []string{"Deletes the tag v1", "It is at 111111111111 now"}},
 	} {
 		push := &GitHostPush{Repository: "git.own.example:2222/srv/team/app", Updates: []GitHostRefUpdate{vector.update},
 			Runs: []string{".github/workflows/ci.yml"}, AlsoRead: []string{"code.example/acme/private"}}

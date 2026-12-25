@@ -27,24 +27,24 @@ func TestGitHostAddressForms(t *testing.T) {
 		name string
 		path string
 	}{
-		{"git@code.example:acme/app.git", "code.example/acme/app", "acme/app.git"},
-		{"git@code.example:acme/app", "code.example/acme/app", "acme/app"},
-		{"code.example:acme/app", "code.example/acme/app", "acme/app"},
-		{"git@CODE.example:acme/app", "code.example/acme/app", "acme/app"},
-		{"git@ssh.code.example:acme/app", "code.example/acme/app", "acme/app"},
-		{"ssh://git@code.example/acme/app.git", "code.example/acme/app", "/acme/app.git"},
-		{"ssh://git@ssh.code.example:443/acme/app.git", "code.example/acme/app", "/acme/app.git"},
-		{"ssh://git@code.example:22/acme/app.git", "code.example/acme/app", "/acme/app.git"},
-		{"https://code.example/acme/app", "code.example/acme/app", "acme/app"},
-		{"https://code.example/acme/app/", "code.example/acme/app", "acme/app"},
-		{"git@git.own.example:a/b/c/d.git", "git.own.example/a/b/c/d", "a/b/c/d.git"},
-		{"ssh://git@git.own.example:2222/srv/git/app.git", "git.own.example:2222/srv/git/app", "/srv/git/app.git"},
-		{"ssh://git.own.example:22/app", "git.own.example/app", "/app"},
-		{"deploy@git.own.example:app.git", "deploy@git.own.example/app", "app.git"},
-		{"git@code.example:4711/app", "code.example/4711/app", "4711/app"},
-		{"git@code.example:acme/.github", "code.example/acme/.github", "acme/.github"},
+		{text: "git@code.example:acme/app.git", name: "code.example/acme/app", path: "acme/app.git"},
+		{text: "git@code.example:acme/app", name: "code.example/acme/app", path: "acme/app"},
+		{text: "code.example:acme/app", name: "code.example/acme/app", path: "acme/app"},
+		{text: "git@CODE.example:acme/app", name: "code.example/acme/app", path: "acme/app"},
+		{text: "git@ssh.code.example:acme/app", name: "code.example/acme/app", path: "acme/app"},
+		{text: "ssh://git@code.example/acme/app.git", name: "code.example/acme/app", path: "/acme/app.git"},
+		{text: "ssh://git@ssh.code.example:443/acme/app.git", name: "code.example/acme/app", path: "/acme/app.git"},
+		{text: "ssh://git@code.example:22/acme/app.git", name: "code.example/acme/app", path: "/acme/app.git"},
+		{text: "https://code.example/acme/app", name: "code.example/acme/app", path: "acme/app"},
+		{text: "https://code.example/acme/app/", name: "code.example/acme/app", path: "acme/app"},
+		{text: "git@git.own.example:a/b/c/d.git", name: "git.own.example/a/b/c/d", path: "a/b/c/d.git"},
+		{text: "ssh://git@git.own.example:2222/srv/git/app.git", name: "git.own.example:2222/srv/git/app", path: "/srv/git/app.git"},
+		{text: "ssh://git.own.example:22/app", name: "git.own.example/app", path: "/app"},
+		{text: "deploy@git.own.example:app.git", name: "deploy@git.own.example/app", path: "app.git"},
+		{text: "git@code.example:4711/app", name: "code.example/4711/app", path: "4711/app"},
+		{text: "git@code.example:acme/.github", name: "code.example/acme/.github", path: "acme/.github"},
 		// the case of a path is the host's to judge, so it is part of the name
-		{"git@code.example:Acme/App", "code.example/Acme/App", "Acme/App"},
+		{text: "git@code.example:Acme/App", name: "code.example/Acme/App", path: "Acme/App"},
 	} {
 		address, err := ParseGitHostAddress(vector.text, testGitHosts(), DefaultGitHostSettings())
 		if err != nil {

@@ -97,20 +97,20 @@ func TestDaemonMailSendTakesAThreadAndFilesFromThePerson(t *testing.T) {
 		harness func(ctx context.Context, call *DaemonCall) bool
 		refused bool
 	}{
-		"a harness's own words":    {func(params *DaemonMailDraftParams) {}, func(ctx context.Context, call *DaemonCall) bool { return true }, false},
-		"a harness's answer":       {func(params *DaemonMailDraftParams) { params.InReplyTo = "a@x.example" }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
-		"a harness's references":   {func(params *DaemonMailDraftParams) { params.References = []string{"a@x.example"} }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
-		"a harness's thread":       {func(params *DaemonMailDraftParams) { params.ReplySubject = "Lease" }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
-		"a harness's draft":        {func(params *DaemonMailDraftParams) { params.DraftId = &draftId }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
-		"a harness's file":         {func(params *DaemonMailDraftParams) { params.Files = []*MailDraftFile{{Id: NewId()}} }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
-		"a file of no draft":       {func(params *DaemonMailDraftParams) { params.Files = []*MailDraftFile{nil} }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
-		"a caller nobody can name": {func(params *DaemonMailDraftParams) { params.InReplyTo = "a@x.example" }, nil, true},
-		"the person's thread": {func(params *DaemonMailDraftParams) {
+		"a harness's own words":    {change: func(params *DaemonMailDraftParams) {}, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: false},
+		"a harness's answer":       {change: func(params *DaemonMailDraftParams) { params.InReplyTo = "a@x.example" }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a harness's references":   {change: func(params *DaemonMailDraftParams) { params.References = []string{"a@x.example"} }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a harness's thread":       {change: func(params *DaemonMailDraftParams) { params.ReplySubject = "Lease" }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a harness's draft":        {change: func(params *DaemonMailDraftParams) { params.DraftId = &draftId }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a harness's file":         {change: func(params *DaemonMailDraftParams) { params.Files = []*MailDraftFile{{Id: NewId()}} }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a file of no draft":       {change: func(params *DaemonMailDraftParams) { params.Files = []*MailDraftFile{nil} }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a caller nobody can name": {change: func(params *DaemonMailDraftParams) { params.InReplyTo = "a@x.example" }, harness: nil, refused: true},
+		"the person's thread": {change: func(params *DaemonMailDraftParams) {
 			params.InReplyTo, params.References, params.ReplySubject = "b@x.example", []string{"a@x.example"}, "Lease"
-		}, func(ctx context.Context, call *DaemonCall) bool { return false }, false},
-		"the person's draft's file": {func(params *DaemonMailDraftParams) {
+		}, harness: func(ctx context.Context, call *DaemonCall) bool { return false }, refused: false},
+		"the person's draft's file": {change: func(params *DaemonMailDraftParams) {
 			params.DraftId, params.Files = &draftId, []*MailDraftFile{{Id: NewId()}}
-		}, func(ctx context.Context, call *DaemonCall) bool { return false }, false},
+		}, harness: func(ctx context.Context, call *DaemonCall) bool { return false }, refused: false},
 	} {
 		checked, sent := []*MailSendArgs{}, []*MailSendArgs{}
 		world := newMailSendDaemonTestWorld(t, &DaemonMailSendBackends{

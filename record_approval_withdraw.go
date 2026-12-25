@@ -188,7 +188,7 @@ func (self *ApprovalInbox) tellWithdrawn(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		row := &approvalWithdrawalFiledRow{ApprovalFiledRow{Spooled: ref.Spooled, Millis: nowMillis}}
+		row := &approvalWithdrawalFiledRow{ApprovalFiledRow: ApprovalFiledRow{Spooled: ref.Spooled, Millis: nowMillis}}
 		if !ref.Spooled {
 			row.LogId, row.EntryId = ref.LogId, ref.EntryId
 		}

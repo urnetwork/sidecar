@@ -69,90 +69,90 @@ func TestProgramShareLineGivesTheNarrowestAudience(t *testing.T) {
 		// 0 for a share served to no one
 		want uint32
 	}{
-		{"approved for any account", func() *testProgramShareLine { return newTestProgramShareLine(accounts) }, accounts},
-		{"approved for the members", func() *testProgramShareLine { return newTestProgramShareLine(members) }, members},
-		{"written before the field", func() *testProgramShareLine { return newTestProgramShareLine(0) }, members},
-		{"a value no version of this names", func() *testProgramShareLine { return newTestProgramShareLine(3) }, members},
-		{"any account with no approval behind it", func() *testProgramShareLine {
+		{label: "approved for any account", write: func() *testProgramShareLine { return newTestProgramShareLine(accounts) }, want: accounts},
+		{label: "approved for the members", write: func() *testProgramShareLine { return newTestProgramShareLine(members) }, want: members},
+		{label: "written before the field", write: func() *testProgramShareLine { return newTestProgramShareLine(0) }, want: members},
+		{label: "a value no version of this names", write: func() *testProgramShareLine { return newTestProgramShareLine(3) }, want: members},
+		{label: "any account with no approval behind it", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.versions[0].actionId = nil
 			return line
-		}, members},
-		{"rewritten as it was", func() *testProgramShareLine {
+		}, want: members},
+		{label: "rewritten as it was", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(line.versions[0], accounts, same)
 			return line
-		}, accounts},
-		{"narrowed", func() *testProgramShareLine {
+		}, want: accounts},
+		{label: "narrowed", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(line.versions[0], members, same)
 			return line
-		}, members},
-		{"rewritten by a device that drops the field", func() *testProgramShareLine {
+		}, want: members},
+		{label: "rewritten by a device that drops the field", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(line.versions[0], 0, same)
 			return line
-		}, members},
-		{"narrowed, then written wide again", func() *testProgramShareLine {
+		}, want: members},
+		{label: "narrowed, then written wide again", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(line.write(line.versions[0], members, same), accounts, same)
 			return line
-		}, members},
-		{"the members' share written wide, with no approval", func() *testProgramShareLine {
+		}, want: members},
+		{label: "the members' share written wide, with no approval", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(members)
 			line.write(line.versions[0], accounts, same)
 			return line
-		}, members},
-		{"the members' share written wide under another approval", func() *testProgramShareLine {
+		}, want: members},
+		{label: "the members' share written wide under another approval", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(members)
 			line.write(line.versions[0], accounts, same).actionId = bytes.Repeat([]byte{4}, 32)
 			return line
-		}, members},
-		{"narrowed by two devices apart", func() *testProgramShareLine {
+		}, want: members},
+		{label: "narrowed by two devices apart", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(line.versions[0], members, same)
 			line.write(line.versions[0], members, same)
 			return line
-		}, members},
-		{"narrowed by one device and rewritten wide by another", func() *testProgramShareLine {
+		}, want: members},
+		{label: "narrowed by one device and rewritten wide by another", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(line.versions[0], members, same)
 			line.write(line.versions[0], accounts, same)
 			return line
-		}, members},
-		{"rewritten wide by two devices apart", func() *testProgramShareLine {
+		}, want: members},
+		{label: "rewritten wide by two devices apart", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(line.versions[0], accounts, same)
 			line.write(line.versions[0], accounts, same)
 			return line
-		}, members},
-		{"narrowed by one device and revoked by another", func() *testProgramShareLine {
+		}, want: members},
+		{label: "narrowed by one device and revoked by another", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(line.versions[0], members, same)
 			line.write(line.versions[0], accounts, revoked)
 			return line
-		}, 0},
-		{"narrowed, then revoked", func() *testProgramShareLine {
+		}, want: 0},
+		{label: "narrowed, then revoked", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(line.write(line.versions[0], members, same), members, revoked)
 			return line
-		}, 0},
-		{"two devices apart, one with another file", func() *testProgramShareLine {
+		}, want: 0},
+		{label: "two devices apart, one with another file", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(line.versions[0], members, same)
 			line.write(line.versions[0], members, func(body *protocol.ProgramShareBody) { body.AgentxSha256 = bytes.Repeat([]byte{8}, 32) })
 			return line
-		}, 0},
-		{"two first versions", func() *testProgramShareLine {
+		}, want: 0},
+		{label: "two first versions", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(nil, members, same)
 			return line
-		}, 0},
-		{"a version over one that did not come", func() *testProgramShareLine {
+		}, want: 0},
+		{label: "a version over one that did not come", write: func() *testProgramShareLine {
 			line := newTestProgramShareLine(accounts)
 			line.write(&programShareVersion{entryId: NewId()}, accounts, same)
 			return line
-		}, 0},
+		}, want: 0},
 	} {
 		line := test.write()
 		other := newTestProgramShareLine(accounts)

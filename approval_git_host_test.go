@@ -349,12 +349,12 @@ func TestGitHostPushEffect(t *testing.T) {
 		// how often the pack was made
 		packs int
 	}{
-		{"it arrives", "", false, false, ApprovalOutcomeDone, 1},
-		{"the answer is lost, and the same call comes again", "answer", false, false, ApprovalOutcomeDone, 1},
-		{"the answer is lost, and the app starts again", "answer", true, false, ApprovalOutcomeDone, 1},
-		{"it is cut, and the same call comes again", "pack", false, false, ApprovalOutcomeUncertain, 1},
-		{"it is cut, and the app starts again", "pack", true, false, ApprovalOutcomeUncertain, 1},
-		{"it is cut, and the same call comes again too late", "pack", false, true, ApprovalOutcomeNotDone, 1},
+		{name: "it arrives", cut: "", restart: false, late: false, want: ApprovalOutcomeDone, packs: 1},
+		{name: "the answer is lost, and the same call comes again", cut: "answer", restart: false, late: false, want: ApprovalOutcomeDone, packs: 1},
+		{name: "the answer is lost, and the app starts again", cut: "answer", restart: true, late: false, want: ApprovalOutcomeDone, packs: 1},
+		{name: "it is cut, and the same call comes again", cut: "pack", restart: false, late: false, want: ApprovalOutcomeUncertain, packs: 1},
+		{name: "it is cut, and the app starts again", cut: "pack", restart: true, late: false, want: ApprovalOutcomeUncertain, packs: 1},
+		{name: "it is cut, and the same call comes again too late", cut: "pack", restart: false, late: true, want: ApprovalOutcomeNotDone, packs: 1},
 	} {
 		world := newTestApprovalWorld(t)
 		host := newTestGitHostWorld(t, "acme/app.git")
@@ -445,11 +445,11 @@ func TestGitHostPushEffectFailures(t *testing.T) {
 		set  func(host *testGitHostWorld, push *GitHostPush)
 		want ApprovalOutcomeState
 	}{
-		{"a moved branch", func(host *testGitHostWorld, push *GitHostPush) { push.Updates[0].Old = strings.Repeat("3", 40) }, ApprovalOutcomeNotDone},
-		{"a host that refuses", func(host *testGitHostWorld, push *GitHostPush) {
+		{name: "a moved branch", set: func(host *testGitHostWorld, push *GitHostPush) { push.Updates[0].Old = strings.Repeat("3", 40) }, want: ApprovalOutcomeNotDone},
+		{name: "a host that refuses", set: func(host *testGitHostWorld, push *GitHostPush) {
 			gitStock(t, host.server.root+"/acme/app.git", "config", "receive.maxInputSize", "10")
-		}, ApprovalOutcomeNotDone},
-		{"a host out of reach", func(host *testGitHostWorld, push *GitHostPush) { host.server.listener.Close() }, ApprovalOutcomeNotDone},
+		}, want: ApprovalOutcomeNotDone},
+		{name: "a host out of reach", set: func(host *testGitHostWorld, push *GitHostPush) { host.server.listener.Close() }, want: ApprovalOutcomeNotDone},
 	} {
 		host := newTestGitHostWorld(t, "acme/app.git")
 		host.args.Address = "git@code.example:acme/app.git"
@@ -484,12 +484,12 @@ func TestGitRepositoryUseLookup(t *testing.T) {
 		cloud  bool
 		want   ApprovalOutcomeState
 	}{
-		{GitHostAskFirst, false, false, ApprovalOutcomeNotDone},
-		{GitHostAskFirst, true, false, ApprovalOutcomeDone},
-		{GitHostAskCloud, true, false, ApprovalOutcomeNotDone},
-		{GitHostAskCloud, true, true, ApprovalOutcomeDone},
-		{GitHostAskAgain, true, true, ApprovalOutcomeNotDone},
-		{GitHostAskScheduled, true, true, ApprovalOutcomeNotDone},
+		{reason: GitHostAskFirst, listed: false, cloud: false, want: ApprovalOutcomeNotDone},
+		{reason: GitHostAskFirst, listed: true, cloud: false, want: ApprovalOutcomeDone},
+		{reason: GitHostAskCloud, listed: true, cloud: false, want: ApprovalOutcomeNotDone},
+		{reason: GitHostAskCloud, listed: true, cloud: true, want: ApprovalOutcomeDone},
+		{reason: GitHostAskAgain, listed: true, cloud: true, want: ApprovalOutcomeNotDone},
+		{reason: GitHostAskScheduled, listed: true, cloud: true, want: ApprovalOutcomeNotDone},
 	} {
 		access := &GitHostAccess{}
 		if vector.listed {

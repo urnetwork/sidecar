@@ -66,7 +66,7 @@ func newTestConfigLongLog(t testing.TB, count int, standing int) *testConfigNet 
 // The replay's time, the most heap it had beside what a start at the newest base holds anyway, and the most of it that
 // stayed after a collection. The start takes the log as api cuts it, and the head's records alone reach to the Genesis.
 func BenchmarkConfigRecordsReplay(b *testing.B) {
-	for _, size := range []struct{ records, standing int }{{1_000, 200}, {10_000, 200}, {10_000, 2_000}, {100_000, 200}} {
+	for _, size := range []struct{ records, standing int }{{records: 1_000, standing: 200}, {records: 10_000, standing: 200}, {records: 10_000, standing: 2_000}, {records: 100_000, standing: 200}} {
 		var net *testConfigNet
 		for _, small := range []bool{false, true} {
 			b.Run(fmt.Sprintf("%d records, %d devices, small %t", size.records, size.standing, small), func(b *testing.B) {

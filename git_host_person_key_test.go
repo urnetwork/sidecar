@@ -57,10 +57,10 @@ func TestGitHostPersonKeyForms(t *testing.T) {
 			content    []byte
 			passphrase []byte
 		}{
-			"openssh":           {pem.EncodeToMemory(plain), nil},
-			"with a passphrase": {pem.EncodeToMemory(locked), []byte("open")},
-			"pkcs 8":            {pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}), nil},
-			"pasted":            {append([]byte("\n"), pem.EncodeToMemory(plain)...), nil},
+			"openssh":           {content: pem.EncodeToMemory(plain), passphrase: nil},
+			"with a passphrase": {content: pem.EncodeToMemory(locked), passphrase: []byte("open")},
+			"pkcs 8":            {content: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}), passphrase: nil},
+			"pasted":            {content: append([]byte("\n"), pem.EncodeToMemory(plain)...), passphrase: nil},
 		} {
 			key, err := readGitHostPersonKey(given.content, given.passphrase, settings)
 			if err != nil {
@@ -113,12 +113,12 @@ func TestGitHostPersonKeyRefusals(t *testing.T) {
 		content []byte
 		want    error
 	}{
-		{"nothing", nil, ErrGitHostKeyNotPrivate},
-		{"other text", []byte("a letter to a friend"), ErrGitHostKeyNotPrivate},
-		{"a cut key", weak[:len(weak)/2], ErrGitHostKeyNotPrivate},
-		{"the public half", []byte(gitHostPublicLine(made.public, "phone")), ErrGitHostKeyPublic},
-		{"a short RSA key", weak, ErrGitHostKeyWeak},
-		{"a file too long", append(bytes.Repeat([]byte("\n"), settings.KeyByteCount), weak...), ErrGitHostKeyNotPrivate},
+		{name: "nothing", content: nil, want: ErrGitHostKeyNotPrivate},
+		{name: "other text", content: []byte("a letter to a friend"), want: ErrGitHostKeyNotPrivate},
+		{name: "a cut key", content: weak[:len(weak)/2], want: ErrGitHostKeyNotPrivate},
+		{name: "the public half", content: []byte(gitHostPublicLine(made.public, "phone")), want: ErrGitHostKeyPublic},
+		{name: "a short RSA key", content: weak, want: ErrGitHostKeyWeak},
+		{name: "a file too long", content: append(bytes.Repeat([]byte("\n"), settings.KeyByteCount), weak...), want: ErrGitHostKeyNotPrivate},
 	} {
 		if _, err := readGitHostPersonKey(vector.content, nil, settings); !errors.Is(err, vector.want) || err.Error() != vector.want.Error() {
 			t.Errorf("%s: %v", vector.name, err)

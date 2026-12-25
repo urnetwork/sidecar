@@ -120,9 +120,9 @@ func TestStandingApprovalsTemplateKeepsTheYesOfWhoWasAsked(t *testing.T) {
 		memberId Id
 		uses     uint32
 	}{
-		{"the other's first", []*RecordReadEntry{other, asked}, askedId, 2},
-		{"the asked person's first", []*RecordReadEntry{asked, other}, askedId, 2},
-		{"the other's alone", []*RecordReadEntry{other}, otherId, 1},
+		{name: "the other's first", entries: []*RecordReadEntry{other, asked}, memberId: askedId, uses: 2},
+		{name: "the asked person's first", entries: []*RecordReadEntry{asked, other}, memberId: askedId, uses: 2},
+		{name: "the other's alone", entries: []*RecordReadEntry{other}, memberId: otherId, uses: 1},
 	} {
 		t.Log(read.name)
 		fact := &standingApprovalFact{kind: StandingApprovalTemplate, request: request, usedIndexes: map[uint32]bool{}}

@@ -74,7 +74,7 @@ func runTestTrial(t *testing.T, models *testTrialModels, admits *testTrialAdmits
 // TUNE-4. A trial has six tools and one folder. A path out of it, an absolute path and every other tool of the product
 // fail inside the loop, and the run ends with the folder's files.
 func TestHarnessTrialIsAlone(t *testing.T) {
-	models := &testTrialModels{newHarnessScriptedRouter(t)}
+	models := &testTrialModels{harnessScriptedRouter: newHarnessScriptedRouter(t)}
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	calls := [][3]string{
 		{"1", "write", `{"path":"conf/a.txt","content":"listen 1\n"}`},
@@ -117,7 +117,7 @@ func TestHarnessTrialIsAlone(t *testing.T) {
 // TUNE-5. Only the model on trial can be named, and a plan's limit ends the trial at once with its time, without a retry
 // and without another model.
 func TestHarnessTrialAsksNoOtherModel(t *testing.T) {
-	models := &testTrialModels{newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh),
+	models := &testTrialModels{harnessScriptedRouter: newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh),
 		testInferRemoteEntry("chutes", "kimi-3", ComputeLabelA1, InferEffortHigh))}
 	models.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorPlanLimit, Message: "limit", RetryAtMs: 1234}}, harnessTextCall("Never."))
 	result := runTestTrial(t, models, &testTrialAdmits{limit: -1}, nil)
@@ -151,7 +151,7 @@ func TestHarnessTrialAsksNoOtherModel(t *testing.T) {
 // TUNE-6. The gate is asked before each call with a cost no call can pass, and a refusal sends nothing more.
 func TestHarnessTrialStopsAtTheLimit(t *testing.T) {
 	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
-	models := &testTrialModels{newHarnessScriptedRouter(t, entry)}
+	models := &testTrialModels{harnessScriptedRouter: newHarnessScriptedRouter(t, entry)}
 	models.script(harnessToolsCall([3]string{"1", "ls", `{}`}), harnessTextCall("Never."))
 	admits := &testTrialAdmits{limit: 1}
 	result := runTestTrial(t, models, admits, nil)
@@ -175,7 +175,7 @@ func TestHarnessTrialStopsAtTheLimit(t *testing.T) {
 // without its tokens can't be compared. Without a price nothing is called.
 func TestHarnessTrialOfAnOwnKey(t *testing.T) {
 	try := func(model string, calls ...*harnessScriptedCall) (*HarnessTrialResult, *testTrialAdmits, int) {
-		models, admits := &testTrialModels{newHarnessScriptedRouter(t, testProviderKeyHarnessEntries()...)}, &testTrialAdmits{limit: -1}
+		models, admits := &testTrialModels{harnessScriptedRouter: newHarnessScriptedRouter(t, testProviderKeyHarnessEntries()...)}, &testTrialAdmits{limit: -1}
 		models.script(calls...)
 		result := runTestTrial(t, models, admits, func(args *HarnessTrialArgs) { args.Model = model })
 		return result, admits, len(models.made())
@@ -219,7 +219,7 @@ func TestHarnessTrialOfAnOwnKey(t *testing.T) {
 // cost. One that broke off in its answer may have.
 func TestHarnessTrialAsksABusyModelAgain(t *testing.T) {
 	try := func(calls ...*harnessScriptedCall) (*HarnessTrialResult, *testTrialAdmits) {
-		models, admits := &testTrialModels{newHarnessScriptedRouter(t)}, &testTrialAdmits{limit: -1}
+		models, admits := &testTrialModels{harnessScriptedRouter: newHarnessScriptedRouter(t)}, &testTrialAdmits{limit: -1}
 		models.script(calls...)
 		return runTestTrial(t, models, admits, nil), admits
 	}
@@ -237,13 +237,13 @@ func TestHarnessTrialAsksABusyModelAgain(t *testing.T) {
 
 // The turns and the time end a trial as a failed task, with what it used.
 func TestHarnessTrialEnds(t *testing.T) {
-	models := &testTrialModels{newHarnessScriptedRouter(t)}
+	models := &testTrialModels{harnessScriptedRouter: newHarnessScriptedRouter(t)}
 	models.script(harnessToolsCall([3]string{"1", "ls", `{}`}), harnessToolsCall([3]string{"2", "read", `{"path":"note.md"}`}), harnessTextCall("Never."))
 	result := runTestTrial(t, models, &testTrialAdmits{limit: -1}, func(args *HarnessTrialArgs) { args.MaxTurnCount = 2 })
 	if result.End != HarnessTrialTurns || result.Turns != 2 {
 		t.Fatalf("%+v", result)
 	}
-	held := &testTrialModels{newHarnessScriptedRouter(t)}
+	held := &testTrialModels{harnessScriptedRouter: newHarnessScriptedRouter(t)}
 	release := make(chan struct{})
 	defer close(release)
 	held.script(&harnessScriptedCall{events: harnessTextCall("Late.").events, release: release})
@@ -266,7 +266,7 @@ func TestHarnessTrialSettings(t *testing.T) {
 // A person who leaves a phone's app ends the trial's call on the device's own model. The trial is stopped, which its
 // tuning makes again, and isn't the model's failure.
 func TestHarnessTrialStopsWhereTheAppIsLeft(t *testing.T) {
-	models := &testTrialModels{newHarnessScriptedRouter(t)}
+	models := &testTrialModels{harnessScriptedRouter: newHarnessScriptedRouter(t)}
 	left := &InferError{Code: InferErrorCanceled, Reason: InferCanceledReasonBackgrounded, Message: "the app left the foreground"}
 	models.script(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventError, Error: left}}})
 	result := runTestTrial(t, models, &testTrialAdmits{limit: -1}, nil)

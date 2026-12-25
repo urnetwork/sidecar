@@ -207,21 +207,21 @@ func TestSko1Traps(t *testing.T) {
 		output string
 		want   SkillOpening
 	}{
-		"whole":                {text, SkillOpened},
-		"numbered":             {numbered, SkillOpened},
-		"in JSON":              {string(inJson), SkillOpened},
-		"in cut JSON":          {string(inJson[:len(inJson)-8]), SkillOpened},
-		"in JSON in JSON":      {string(deeper), SkillOpened},
-		"in JSON after words":  {"The notes: " + string(inJson), SkillOpened},
-		"with Windows endings": {strings.ReplaceAll(text, "\n", "\r\n"), SkillOpened},
-		"its path":             {"/home/sam/.agents/skills/sidecar-git/SKILL.md", SkillNotOpened},
-		"a search's lines":     {"sidecar-git/SKILL.md:2:name: sidecar-git\nsidecar-git/SKILL.md:9:One.", SkillNotOpened},
-		"its front matter":     {text[:strings.Index(text, "# Git")], SkillNotOpened},
-		"cut before the text":  {"---\nname: sidecar-git\n[5 lines were left out]", SkillNotOpened},
-		"no such file":         {"cat: sidecar-git/SKILL.md: No such file or directory", SkillNotOpened},
-		"nothing":              {"", SkillNotOpened},
-		"a longer name":        {texts["sidecar-git-more"], SkillNotOpened},
-		"the core skill":       {texts[SkillName], SkillNotOpened},
+		"whole":                {output: text, want: SkillOpened},
+		"numbered":             {output: numbered, want: SkillOpened},
+		"in JSON":              {output: string(inJson), want: SkillOpened},
+		"in cut JSON":          {output: string(inJson[:len(inJson)-8]), want: SkillOpened},
+		"in JSON in JSON":      {output: string(deeper), want: SkillOpened},
+		"in JSON after words":  {output: "The notes: " + string(inJson), want: SkillOpened},
+		"with Windows endings": {output: strings.ReplaceAll(text, "\n", "\r\n"), want: SkillOpened},
+		"its path":             {output: "/home/sam/.agents/skills/sidecar-git/SKILL.md", want: SkillNotOpened},
+		"a search's lines":     {output: "sidecar-git/SKILL.md:2:name: sidecar-git\nsidecar-git/SKILL.md:9:One.", want: SkillNotOpened},
+		"its front matter":     {output: text[:strings.Index(text, "# Git")], want: SkillNotOpened},
+		"cut before the text":  {output: "---\nname: sidecar-git\n[5 lines were left out]", want: SkillNotOpened},
+		"no such file":         {output: "cat: sidecar-git/SKILL.md: No such file or directory", want: SkillNotOpened},
+		"nothing":              {output: "", want: SkillNotOpened},
+		"a longer name":        {output: texts["sidecar-git-more"], want: SkillNotOpened},
+		"the core skill":       {output: texts[SkillName], want: SkillNotOpened},
 	} {
 		transcript := &SkillTranscript{Form: SkillTranscriptCodex, Files: [][]byte{skillOpeningCodexRun(t, "cat ~/.agents/skills/sidecar-git/SKILL.md", c.output)}, SkillTexts: texts}
 		if got := transcript.Opening("sidecar-git"); got != c.want {

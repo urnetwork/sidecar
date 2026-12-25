@@ -932,7 +932,7 @@ func (self *ApprovalRender) pageLines() []*ApprovalLine {
 		preview = ""
 	}
 	for _, said := range []struct{ id, name, text string }{
-		{ApprovalLineAgentReason, "summary", self.Summary}, {ApprovalLinePreview, "preview", preview},
+		{id: ApprovalLineAgentReason, name: "summary", text: self.Summary}, {id: ApprovalLinePreview, name: "preview", text: preview},
 	} {
 		if said.text != "" {
 			line := approvalLineSaying(said.id, said.name, approvalContent(said.id, said.text))
@@ -953,7 +953,7 @@ func (self *ApprovalRender) pageLines() []*ApprovalLine {
 	for _, asked := range []struct {
 		id, name string
 		value    Id
-	}{{ApprovalLineRunId, "run", self.RunId}, {ApprovalLineAgentId, "agent", self.AgentId}} {
+	}{{id: ApprovalLineRunId, name: "run", value: self.RunId}, {id: ApprovalLineAgentId, name: "agent", value: self.AgentId}} {
 		if asked.value != (Id{}) {
 			line := approvalLineSaying(asked.id, asked.name, &ApprovalNoteValue{Id: asked.id, Kind: ApprovalValueCode, Text: asked.value.String()})
 			line.Support = true

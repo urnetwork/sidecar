@@ -253,13 +253,13 @@ func TestSessionWriterAway(t *testing.T) {
 		deviceId Id
 		want     bool
 	}{
-		{"never claimed", nil, deviceId, false},
-		{"given up by its writer", &sessionClaim{Holder: writerId, Released: true}, deviceId, false},
-		{"lapsed in its writer's name", &sessionClaim{Holder: writerId}, deviceId, true},
-		{"went on with elsewhere", &sessionClaim{Holder: otherId, Released: true}, deviceId, true},
-		{"taken elsewhere, and lapsed there", &sessionClaim{Holder: otherId}, deviceId, true},
-		{"taken here before, and lapsed", &sessionClaim{Holder: deviceId}, deviceId, true},
-		{"this device wrote it", &sessionClaim{Holder: writerId}, writerId, false},
+		{name: "never claimed", claim: nil, deviceId: deviceId, want: false},
+		{name: "given up by its writer", claim: &sessionClaim{Holder: writerId, Released: true}, deviceId: deviceId, want: false},
+		{name: "lapsed in its writer's name", claim: &sessionClaim{Holder: writerId}, deviceId: deviceId, want: true},
+		{name: "went on with elsewhere", claim: &sessionClaim{Holder: otherId, Released: true}, deviceId: deviceId, want: true},
+		{name: "taken elsewhere, and lapsed there", claim: &sessionClaim{Holder: otherId}, deviceId: deviceId, want: true},
+		{name: "taken here before, and lapsed", claim: &sessionClaim{Holder: deviceId}, deviceId: deviceId, want: true},
+		{name: "this device wrote it", claim: &sessionClaim{Holder: writerId}, deviceId: writerId, want: false},
 	} {
 		if got := sessionWriterAway(c.claim, writerId, c.deviceId); got != c.want {
 			t.Errorf("%s: %t", c.name, got)

@@ -248,12 +248,12 @@ func approvalKeyReach(standing *ProgramStandingApproval) []string {
 		count int
 		words string
 	}{
-		{len(scope.MailRecipients) + len(scope.MailDomains), "send mail"},
-		{len(scope.Calendars), "write to calendars"},
-		{len(scope.Connections), "use connected services"},
-		{len(scope.FetchHosts), "send requests to websites"},
-		{len(scope.GitRepositories), "read outside git repositories"},
-		{len(scope.FinishThreads), "finish work in repositories"},
+		{count: len(scope.MailRecipients) + len(scope.MailDomains), words: "send mail"},
+		{count: len(scope.Calendars), words: "write to calendars"},
+		{count: len(scope.Connections), words: "use connected services"},
+		{count: len(scope.FetchHosts), words: "send requests to websites"},
+		{count: len(scope.GitRepositories), words: "read outside git repositories"},
+		{count: len(scope.FinishThreads), words: "finish work in repositories"},
 	} {
 		if 0 < reach.count {
 			may = append(may, reach.words)

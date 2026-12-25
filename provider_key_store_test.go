@@ -607,23 +607,23 @@ func TestProviderKeyFilesRefused(t *testing.T) {
 		file   string
 		change func(value map[string]any)
 	}{
-		{providerKeyFileName, func(value map[string]any) { value["format"] = 2 }},
-		{providerKeyFileName, func(value map[string]any) { value["provider"] = ProviderKeyOpenAi }},
-		{providerKeyFileName, func(value map[string]any) { value["state"] = "paused" }},
-		{providerKeyFileName, func(value map[string]any) { value["state"] = "removed" }},
-		{providerKeyFileName, func(value map[string]any) { value["generation"] = 0 }},
-		{providerKeyFileName, func(value map[string]any) { delete(value, "key") }},
-		{providerKeyFileName, func(value map[string]any) { value["note"] = "x" }},
-		{providerKeySourceFileName, func(value map[string]any) { value["address"] = "http://models.acme-hosting.example.com/v1" }},
-		{providerKeySourceFileName, func(value map[string]any) { value["address"] = "https://Models.acme-hosting.example.com/v1" }},
-		{providerKeySourceFileName, func(value map[string]any) { value["address"] = "https://192.168.1.1/v1" }},
-		{providerKeySourceFileName, func(value map[string]any) { value["provider"] = ProviderKeyAnthropic }},
-		{providerKeySourceFileName, func(value map[string]any) { value["key_sha256"] = "00" }},
-		{providerKeySourceFileName, func(value map[string]any) { value["workspace"] = "wrkspc_1" }},
-		{providerKeyChoicesFileName, func(value map[string]any) { value["limit_nano_usd"] = 0 }},
-		{providerKeyChoicesFileName, func(value map[string]any) { value["models"].([]any)[0].(map[string]any)["window"] = 0 }},
-		{providerKeyChoicesFileName, func(value map[string]any) { value["models"].([]any)[0].(map[string]any)["id"] = "two words" }},
-		{providerKeyChoicesFileName, func(value map[string]any) {
+		{file: providerKeyFileName, change: func(value map[string]any) { value["format"] = 2 }},
+		{file: providerKeyFileName, change: func(value map[string]any) { value["provider"] = ProviderKeyOpenAi }},
+		{file: providerKeyFileName, change: func(value map[string]any) { value["state"] = "paused" }},
+		{file: providerKeyFileName, change: func(value map[string]any) { value["state"] = "removed" }},
+		{file: providerKeyFileName, change: func(value map[string]any) { value["generation"] = 0 }},
+		{file: providerKeyFileName, change: func(value map[string]any) { delete(value, "key") }},
+		{file: providerKeyFileName, change: func(value map[string]any) { value["note"] = "x" }},
+		{file: providerKeySourceFileName, change: func(value map[string]any) { value["address"] = "http://models.acme-hosting.example.com/v1" }},
+		{file: providerKeySourceFileName, change: func(value map[string]any) { value["address"] = "https://Models.acme-hosting.example.com/v1" }},
+		{file: providerKeySourceFileName, change: func(value map[string]any) { value["address"] = "https://192.168.1.1/v1" }},
+		{file: providerKeySourceFileName, change: func(value map[string]any) { value["provider"] = ProviderKeyAnthropic }},
+		{file: providerKeySourceFileName, change: func(value map[string]any) { value["key_sha256"] = "00" }},
+		{file: providerKeySourceFileName, change: func(value map[string]any) { value["workspace"] = "wrkspc_1" }},
+		{file: providerKeyChoicesFileName, change: func(value map[string]any) { value["limit_nano_usd"] = 0 }},
+		{file: providerKeyChoicesFileName, change: func(value map[string]any) { value["models"].([]any)[0].(map[string]any)["window"] = 0 }},
+		{file: providerKeyChoicesFileName, change: func(value map[string]any) { value["models"].([]any)[0].(map[string]any)["id"] = "two words" }},
+		{file: providerKeyChoicesFileName, change: func(value map[string]any) {
 			value["models"].([]any)[0].(map[string]any)["price"].(map[string]any)["output_nano_usd_per_million"] = -1
 		}},
 	} {

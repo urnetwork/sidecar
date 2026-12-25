@@ -243,7 +243,7 @@ func (self *testGitHostServer) serveSession(channel ssh.Channel, requests <-chan
 		if !slices.Contains(paths, path) {
 			request.Reply(true, nil)
 			io.WriteString(channel.Stderr(), "no such repository")
-			channel.SendRequest("exit-status", false, ssh.Marshal(&struct{ Status uint32 }{1}))
+			channel.SendRequest("exit-status", false, ssh.Marshal(&struct{ Status uint32 }{Status: 1}))
 			return
 		}
 		request.Reply(true, nil)
@@ -274,7 +274,7 @@ func (self *testGitHostServer) serveSession(channel ssh.Channel, requests <-chan
 			status = 1
 		}
 		channel.CloseWrite()
-		channel.SendRequest("exit-status", false, ssh.Marshal(&struct{ Status uint32 }{status}))
+		channel.SendRequest("exit-status", false, ssh.Marshal(&struct{ Status uint32 }{Status: status}))
 		return
 	}
 }

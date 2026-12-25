@@ -389,7 +389,7 @@ func TestALostKeyIsNotGivenUpForARefusedAct(t *testing.T) {
 		{name: "a network that is not here", networkId: NewId(), want: errNothingLost},
 		{name: "called off", check: context.Canceled, want: context.Canceled},
 		{name: "a store that keeps no lost network", on: func(backend SidecarStoreBackend) SidecarStoreBackend {
-			return struct{ SidecarStoreBackend }{backend}
+			return struct{ SidecarStoreBackend }{SidecarStoreBackend: backend}
 		}, want: ErrSidecarStartOverStore},
 		{name: "a damaged keychain.wrap", prepare: func(t *testing.T, world *lostKeyTestWorld, backend SidecarStoreBackend, keyStore *fakeKeyStore) {
 			if err := writeBackendFile(backend, keychainWrapPath(world.records[0].NetworkId), []byte("damaged")); err != nil {

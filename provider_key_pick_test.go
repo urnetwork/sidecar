@@ -14,16 +14,16 @@ func TestProviderKeyPickNames(t *testing.T) {
 	settings, now := DefaultProviderKeySettings(), time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC)
 	picked := []*ProviderKeyModel{}
 	for _, test := range []struct{ id, name string }{
-		{"qwen/qwen3.8-27b", "qwen3-8-27b"},
+		{id: "qwen/qwen3.8-27b", name: "qwen3-8-27b"},
 		// the same model of another maker, and one that differs only by a sign
-		{"other/Qwen3.8-27b", "other-qwen3-8-27b"},
-		{"other-qwen3.8:27b", "other-qwen3-8-27b-2"},
+		{id: "other/Qwen3.8-27b", name: "other-qwen3-8-27b"},
+		{id: "other-qwen3.8:27b", name: "other-qwen3-8-27b-2"},
 		// no key's model is in a TEE
-		{"lab/secure-tee", "secure"},
+		{id: "lab/secure-tee", name: "secure"},
 		// glm at effort high would be a second reading of glm-high
-		{"glm", "glm"},
-		{"lab/glm-high", "lab-glm-high"},
-		{"@cf/lab/model_v2", "lab-model-v2"},
+		{id: "glm", name: "glm"},
+		{id: "lab/glm-high", name: "lab-glm-high"},
+		{id: "@cf/lab/model_v2", name: "lab-model-v2"},
 	} {
 		model, err := PickProviderKeyModel(ProviderKeyCustom, &ProviderKeyListed{Id: test.id, Fit: ProviderKeyFitUnknown}, picked, now, settings)
 		if err != nil {

@@ -375,7 +375,7 @@ func TestSessionSwitchedTwiceAtOnce(t *testing.T) {
 	for _, claims := range []*harnessSessionClaims{first, second} {
 		go func() {
 			lease, err := claims.acquire(context.Background(), runId)
-			answers <- answer{lease, err}
+			answers <- answer{lease: lease, err: err}
 		}()
 	}
 	one, other := <-answers, <-answers

@@ -125,20 +125,20 @@ func TestEvsCachedVersionMatchesTheErasurePin(t *testing.T) {
 		pin     *EvsPin
 		want    bool
 	}{
-		{"no pin then or now", 0, nil, nil, nil, true},
-		{"a pin then and none now", 1, &one, throughTwo, nil, false},
-		{"the ref found empty since", 0, nil, nil, at(0, start), true},
-		{"the ref lowered to empty", 0, nil, nil, loweredToNone, false},
-		{"the same pin", 2, &two, nil, at(2, two), true},
-		{"the same version of another history", 2, &other, throughTwo, at(2, two), false},
-		{"an ERASE since, not applied", 1, &one, nil, at(2, two), false},
-		{"an ERASE since, one before it applied", 1, &one, &evsCacheErased{Version: 1, Chain: one}, at(2, two), false},
-		{"an ERASE since, applied", 1, &one, throughTwo, at(2, two), true},
-		{"the first ERASE since, applied", 0, nil, throughTwo, at(2, two), true},
-		{"another history applied", 1, &one, &evsCacheErased{Version: 2, Chain: other}, at(2, two), false},
-		{"read past the pin", 3, &other, throughTwo, at(2, two), false},
-		{"a pin a reseed lowered", 1, &one, throughTwo, lowered, false},
-		{"read at a pin a reseed lowered", 2, &two, throughTwo, lowered, true},
+		{name: "no pin then or now", version: 0, chain: nil, erased: nil, pin: nil, want: true},
+		{name: "a pin then and none now", version: 1, chain: &one, erased: throughTwo, pin: nil, want: false},
+		{name: "the ref found empty since", version: 0, chain: nil, erased: nil, pin: at(0, start), want: true},
+		{name: "the ref lowered to empty", version: 0, chain: nil, erased: nil, pin: loweredToNone, want: false},
+		{name: "the same pin", version: 2, chain: &two, erased: nil, pin: at(2, two), want: true},
+		{name: "the same version of another history", version: 2, chain: &other, erased: throughTwo, pin: at(2, two), want: false},
+		{name: "an ERASE since, not applied", version: 1, chain: &one, erased: nil, pin: at(2, two), want: false},
+		{name: "an ERASE since, one before it applied", version: 1, chain: &one, erased: &evsCacheErased{Version: 1, Chain: one}, pin: at(2, two), want: false},
+		{name: "an ERASE since, applied", version: 1, chain: &one, erased: throughTwo, pin: at(2, two), want: true},
+		{name: "the first ERASE since, applied", version: 0, chain: nil, erased: throughTwo, pin: at(2, two), want: true},
+		{name: "another history applied", version: 1, chain: &one, erased: &evsCacheErased{Version: 2, Chain: other}, pin: at(2, two), want: false},
+		{name: "read past the pin", version: 3, chain: &other, erased: throughTwo, pin: at(2, two), want: false},
+		{name: "a pin a reseed lowered", version: 1, chain: &one, erased: throughTwo, pin: lowered, want: false},
+		{name: "read at a pin a reseed lowered", version: 2, chain: &two, erased: throughTwo, pin: lowered, want: true},
 	} {
 		cached := &evsCachedVersion{erasureVersion: row.version, erasureChain: row.chain, erased: row.erased}
 		if match := cached.matchesErasurePin(row.pin); match != row.want {

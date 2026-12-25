@@ -370,28 +370,28 @@ func TestProviderKeyCallCheckedAgain(t *testing.T) {
 		change func(t *testing.T, world *testProviderKeyCallWorld)
 		code   InferErrorCode
 	}{
-		"allow": {func(t *testing.T, world *testProviderKeyCallWorld) {
+		"allow": {change: func(t *testing.T, world *testProviderKeyCallWorld) {
 			world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Allow: []string{}}}
-		}, InferErrorModelRefused},
-		"the limit": {func(t *testing.T, world *testProviderKeyCallWorld) {
+		}, code: InferErrorModelRefused},
+		"the limit": {change: func(t *testing.T, world *testProviderKeyCallWorld) {
 			world.choose(t, func(choices *ProviderKeyChoices) { choices.LimitNanoUsd = 1 })
-		}, InferErrorKeyLimit},
-		"the model": {func(t *testing.T, world *testProviderKeyCallWorld) {
+		}, code: InferErrorKeyLimit},
+		"the model": {change: func(t *testing.T, world *testProviderKeyCallWorld) {
 			world.choose(t, func(choices *ProviderKeyChoices) { choices.Models = choices.Models[1:] })
-		}, InferErrorModelRefused},
-		"the key": {func(t *testing.T, world *testProviderKeyCallWorld) {
+		}, code: InferErrorModelRefused},
+		"the key": {change: func(t *testing.T, world *testProviderKeyCallWorld) {
 			world.desktop.save(t, testProviderKeySave(testProviderKeyCanaryNext))
-		}, InferErrorModelRefused},
-		"removed": {func(t *testing.T, world *testProviderKeyCallWorld) {
+		}, code: InferErrorModelRefused},
+		"removed": {change: func(t *testing.T, world *testProviderKeyCallWorld) {
 			if err := world.desktop.keys.Remove(t.Context(), "anthropickey", true); err != nil {
 				t.Error(err)
 			}
-		}, InferErrorKeyRefused},
-		"turned off": {func(t *testing.T, world *testProviderKeyCallWorld) {
+		}, code: InferErrorKeyRefused},
+		"turned off": {change: func(t *testing.T, world *testProviderKeyCallWorld) {
 			world.stateLock.Lock()
 			defer world.stateLock.Unlock()
 			world.allowErr = ErrProviderKeyOff
-		}, InferErrorModelRefused},
+		}, code: InferErrorModelRefused},
 	} {
 		t.Log(name)
 		world := newTestProviderKeyCallWorld(t, testProviderKeyStreams(testProviderKeyMessagesStream))
@@ -647,7 +647,7 @@ func TestProviderKeyCallUnattended(t *testing.T) {
 		model int
 		want  error
 	}{
-		{world.work, 0, ErrProviderKeyNoLimit}, {world.entry, 1, ErrProviderKeyPriceUnknown}, {world.entry, 0, nil},
+		{entry: world.work, model: 0, want: ErrProviderKeyNoLimit}, {entry: world.entry, model: 1, want: ErrProviderKeyPriceUnknown}, {entry: world.entry, model: 0, want: nil},
 	} {
 		if _, err := checker.admitKeyMoney(ctx, &InferCall{}, world.path, test.entry, test.entry.Choices.Models[test.model], false); !errors.Is(err, test.want) || (err == nil) != (test.want == nil) {
 			t.Errorf("%s: %v, want %v", test.entry.Choices.Models[test.model].Id, err, test.want)

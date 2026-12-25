@@ -43,7 +43,7 @@ func (self *ProviderKeyPrice) worst(inputTokens int64, outputTokens int64) int64
 		input = max(input, above.InputNanoUsdPerMillion, above.CacheReadNanoUsdPerMillion, above.CacheWriteNanoUsdPerMillion)
 		output = max(output, above.OutputNanoUsdPerMillion)
 	}
-	return providerKeyCostSum(providerKeyCostLine{inputTokens, input}, providerKeyCostLine{outputTokens, output})
+	return providerKeyCostSum(providerKeyCostLine{tokens: inputTokens, nanoUsds: input}, providerKeyCostLine{tokens: outputTokens, nanoUsds: output})
 }
 
 // What usage costs. The second set of prices is for the whole call, once its input passes the set's length.
@@ -56,10 +56,10 @@ func (self *ProviderKeyPrice) cost(usage *InferUsage) int64 {
 	readTokens := min(usage.CachedTokens, usage.InputTokens)
 	freshTokens := usage.FreshInputTokens()
 	return providerKeyCostSum(
-		providerKeyCostLine{amount(freshTokens), fresh},
-		providerKeyCostLine{amount(readTokens), read},
-		providerKeyCostLine{amount(usage.InputTokens - readTokens - freshTokens), write},
-		providerKeyCostLine{amount(usage.OutputTokens), output},
+		providerKeyCostLine{tokens: amount(freshTokens), nanoUsds: fresh},
+		providerKeyCostLine{tokens: amount(readTokens), nanoUsds: read},
+		providerKeyCostLine{tokens: amount(usage.InputTokens - readTokens - freshTokens), nanoUsds: write},
+		providerKeyCostLine{tokens: amount(usage.OutputTokens), nanoUsds: output},
 	)
 }
 

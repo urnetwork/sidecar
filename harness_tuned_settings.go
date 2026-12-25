@@ -257,7 +257,7 @@ func HarnessTunedBase(entry *InferCatalogEntry) string {
 		Effort     InferEffort
 		Strength   HarnessStrength
 		Amplifiers InferAmplifiers
-	}{settings, entry.DefaultEffort, entry.HarnessStrength.effective(), entry.Amplifiers})
+	}{Settings: settings, Effort: entry.DefaultEffort, Strength: entry.HarnessStrength.effective(), Amplifiers: entry.Amplifiers})
 }
 
 // The SHA-256 of a value's JSON, in hex.

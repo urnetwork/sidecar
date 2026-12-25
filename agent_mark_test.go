@@ -58,20 +58,20 @@ func TestAgentProgramNamed(t *testing.T) {
 		marked bool
 		named  bool
 	}{
-		{"claude", false, true},
-		{"claude", true, true},
-		{"codex-x86_64-un", false, true},
-		{"cursor-agent", false, true},
-		{"node", false, true},
-		{"node", true, false},
-		{agentNodeMainThread, false, true},
-		{agentNodeMainThread, true, false},
-		{"ur", false, true},
-		{"ur", true, false},
-		{"claudette", false, false},
-		{"urd", false, false},
-		{"bash", false, false},
-		{"", false, false},
+		{name: "claude", marked: false, named: true},
+		{name: "claude", marked: true, named: true},
+		{name: "codex-x86_64-un", marked: false, named: true},
+		{name: "cursor-agent", marked: false, named: true},
+		{name: "node", marked: false, named: true},
+		{name: "node", marked: true, named: false},
+		{name: agentNodeMainThread, marked: false, named: true},
+		{name: agentNodeMainThread, marked: true, named: false},
+		{name: "ur", marked: false, named: true},
+		{name: "ur", marked: true, named: false},
+		{name: "claudette", marked: false, named: false},
+		{name: "urd", marked: false, named: false},
+		{name: "bash", marked: false, named: false},
+		{name: "", marked: false, named: false},
 	} {
 		if named := agentProgramNamed(each.name, each.marked); named != each.named {
 			t.Errorf("%q, marked %t, is a harness's program: %t", each.name, each.marked, named)

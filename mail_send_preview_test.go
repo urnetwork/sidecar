@@ -25,16 +25,16 @@ func TestMailSendPreviewParts(t *testing.T) {
 		args *MailSendArgs
 		want string
 	}{
-		"words alone":        {&MailSendArgs{Subject: "s", Text: "t"}, "Subject: s\n\nt"},
-		"nothing":            {&MailSendArgs{}, "Subject: \n\n"},
-		"an answer":          {&MailSendArgs{Subject: "Re: s", InReplyTo: "2@x.example", ReplySubject: "s", Text: "t"}, "Subject: Re: s\nReply in the conversation: s\n\nt"},
-		"an answer to an id": {&MailSendArgs{Subject: "s", InReplyTo: "2@x.example", Text: "t"}, "Subject: s\nReply in the conversation: <2@x.example>\n\nt"},
-		"files": {&MailSendArgs{Subject: "s", Text: "\nt", Files: []*MailDraftFile{{Name: "a.pdf", ByteCount: 1}, {Name: "b, 3 bytes: c.pdf", ByteCount: 2}}},
-			"Subject: s\nFiles: 2, 3 bytes: a.pdf, b, 3 bytes: c.pdf\n\n\nt"},
+		"words alone":        {args: &MailSendArgs{Subject: "s", Text: "t"}, want: "Subject: s\n\nt"},
+		"nothing":            {args: &MailSendArgs{}, want: "Subject: \n\n"},
+		"an answer":          {args: &MailSendArgs{Subject: "Re: s", InReplyTo: "2@x.example", ReplySubject: "s", Text: "t"}, want: "Subject: Re: s\nReply in the conversation: s\n\nt"},
+		"an answer to an id": {args: &MailSendArgs{Subject: "s", InReplyTo: "2@x.example", Text: "t"}, want: "Subject: s\nReply in the conversation: <2@x.example>\n\nt"},
+		"files": {args: &MailSendArgs{Subject: "s", Text: "\nt", Files: []*MailDraftFile{{Name: "a.pdf", ByteCount: 1}, {Name: "b, 3 bytes: c.pdf", ByteCount: 2}}},
+			want: "Subject: s\nFiles: 2, 3 bytes: a.pdf, b, 3 bytes: c.pdf\n\n\nt"},
 		// words that look like the preview's own lines
-		"a claim": {&MailSendArgs{Subject: "Files: 1, 1 bytes: a.pdf", Text: "Subject: x\nReply in the conversation: y\n\nz"},
-			"Subject: Files: 1, 1 bytes: a.pdf\n\nSubject: x\nReply in the conversation: y\n\nz"},
-		"the longest": {&MailSendArgs{Subject: long, InReplyTo: "2@x.example", ReplySubject: long, Files: many, Text: strings.Repeat("t", 4096)}, ""},
+		"a claim": {args: &MailSendArgs{Subject: "Files: 1, 1 bytes: a.pdf", Text: "Subject: x\nReply in the conversation: y\n\nz"},
+			want: "Subject: Files: 1, 1 bytes: a.pdf\n\nSubject: x\nReply in the conversation: y\n\nz"},
+		"the longest": {args: &MailSendArgs{Subject: long, InReplyTo: "2@x.example", ReplySubject: long, Files: many, Text: strings.Repeat("t", 4096)}, want: ""},
 	} {
 		built := mailSendPreviewOf(c.args)
 		preview := built.preview(maxByteCount)
@@ -100,21 +100,21 @@ func TestMailSendPreviewOfSubmitted(t *testing.T) {
 		settings *MailParseSettings
 		want     string
 	}{
-		"words alone": {message(""), DefaultMailParseSettings(), "Subject: s\n\nt"},
-		"an answer":   {message("In-Reply-To: <2@x.example>\r\n"), DefaultMailParseSettings(), "Subject: s\nReply in the conversation: <2@x.example>\n\nt"},
-		"files":       {message("", "\r\nt", file("a.pdf"), file("b.pdf")), DefaultMailParseSettings(), "Subject: s\nFiles: 2, 10 bytes: a.pdf, b.pdf\n\nt"},
-		"a second version of the text": {message("", "Content-Type: text/plain\r\n\r\nt", "Content-Type: text/html\r\n\r\n<p>pay here</p>"), DefaultMailParseSettings(),
-			"Subject: s\nNot shown here: another version of the text, which can say something else\n\nt"},
-		"a second text": {message("", "\r\nt", "\r\nand more"), DefaultMailParseSettings(),
-			"Subject: s\nNot shown here: another version of the text, which can say something else\n\nt"},
-		"HTML alone": {message("", "Content-Type: text/html\r\n\r\n<a href=https://y.example>x.example</a>"), DefaultMailParseSettings(),
-			"Subject: s\nNot shown here: another version of the text, which can say something else\n\nx.example"},
-		"answers to its own address": {message("Reply-To: Ann <ANN@acme.root.example>\r\n"), DefaultMailParseSettings(), "Subject: s\n\nt"},
-		"answers to another address": {message("Reply-To: \"ann@acme.root.example\" <bo@y.example>\r\n"), DefaultMailParseSettings(), "Subject: s\nAnswers go to: bo@y.example\n\nt"},
-		"answers to more than one":   {message("Reply-To: ann@acme.root.example\r\nReply-To: bo@y.example\r\n"), DefaultMailParseSettings(), "Subject: s\nAnswers go to: ann@acme.root.example, bo@y.example\n\nt"},
-		"answers to nobody can tell": {message("Reply-To: <bo@\r\n"), DefaultMailParseSettings(), "Subject: s\nAnswers go to: <bo@\n\nt"},
-		"a file without a name":      {message("", "\r\nt", "Content-Type: text/calendar\r\n\r\nx"), DefaultMailParseSettings(), "Subject: s\nFiles: 1, 1 bytes: text/calendar\n\nt"},
-		"past a bound":               {message("", "\r\nt", file("a.pdf"), file("b.pdf")), &short, "Subject: s\nFiles: at least 1, 5 bytes: a.pdf\n\nt"},
+		"words alone": {message: message(""), settings: DefaultMailParseSettings(), want: "Subject: s\n\nt"},
+		"an answer":   {message: message("In-Reply-To: <2@x.example>\r\n"), settings: DefaultMailParseSettings(), want: "Subject: s\nReply in the conversation: <2@x.example>\n\nt"},
+		"files":       {message: message("", "\r\nt", file("a.pdf"), file("b.pdf")), settings: DefaultMailParseSettings(), want: "Subject: s\nFiles: 2, 10 bytes: a.pdf, b.pdf\n\nt"},
+		"a second version of the text": {message: message("", "Content-Type: text/plain\r\n\r\nt", "Content-Type: text/html\r\n\r\n<p>pay here</p>"), settings: DefaultMailParseSettings(),
+			want: "Subject: s\nNot shown here: another version of the text, which can say something else\n\nt"},
+		"a second text": {message: message("", "\r\nt", "\r\nand more"), settings: DefaultMailParseSettings(),
+			want: "Subject: s\nNot shown here: another version of the text, which can say something else\n\nt"},
+		"HTML alone": {message: message("", "Content-Type: text/html\r\n\r\n<a href=https://y.example>x.example</a>"), settings: DefaultMailParseSettings(),
+			want: "Subject: s\nNot shown here: another version of the text, which can say something else\n\nx.example"},
+		"answers to its own address": {message: message("Reply-To: Ann <ANN@acme.root.example>\r\n"), settings: DefaultMailParseSettings(), want: "Subject: s\n\nt"},
+		"answers to another address": {message: message("Reply-To: \"ann@acme.root.example\" <bo@y.example>\r\n"), settings: DefaultMailParseSettings(), want: "Subject: s\nAnswers go to: bo@y.example\n\nt"},
+		"answers to more than one":   {message: message("Reply-To: ann@acme.root.example\r\nReply-To: bo@y.example\r\n"), settings: DefaultMailParseSettings(), want: "Subject: s\nAnswers go to: ann@acme.root.example, bo@y.example\n\nt"},
+		"answers to nobody can tell": {message: message("Reply-To: <bo@\r\n"), settings: DefaultMailParseSettings(), want: "Subject: s\nAnswers go to: <bo@\n\nt"},
+		"a file without a name":      {message: message("", "\r\nt", "Content-Type: text/calendar\r\n\r\nx"), settings: DefaultMailParseSettings(), want: "Subject: s\nFiles: 1, 1 bytes: text/calendar\n\nt"},
+		"past a bound":               {message: message("", "\r\nt", file("a.pdf"), file("b.pdf")), settings: &short, want: "Subject: s\nFiles: at least 1, 5 bytes: a.pdf\n\nt"},
 	} {
 		parsed, err := MailParseMessage(strings.NewReader(c.message), c.settings)
 		if err != nil {

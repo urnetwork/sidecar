@@ -761,12 +761,12 @@ var templateRoomErrors = []struct {
 	word string
 	err  error
 }{
-	{"not_covered", ErrProgramStandingNotCovered},
-	{"unproved", ErrProgramStandingHistoryUnproved},
-	{"report", errTemplateReport},
-	{"invalid", ErrProgramInvalid},
-	{"conflict", ErrProgramVersionConflict},
-	{"unavailable", ErrProgramTemplateUnavailable},
+	{word: "not_covered", err: ErrProgramStandingNotCovered},
+	{word: "unproved", err: ErrProgramStandingHistoryUnproved},
+	{word: "report", err: errTemplateReport},
+	{word: "invalid", err: ErrProgramInvalid},
+	{word: "conflict", err: ErrProgramVersionConflict},
+	{word: "unavailable", err: ErrProgramTemplateUnavailable},
 }
 
 // The word by which the error crosses between the room and the device.

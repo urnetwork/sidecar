@@ -27,7 +27,7 @@ func TestProbeGitHostKey(t *testing.T) {
 		t.Errorf("%q", notes)
 	}
 	for name, vector := range map[string]struct{ dialErr, want error }{
-		"a port nothing carries": {ErrGitHostPort, ErrGitHostPort}, "no way out": {errors.New("window closed"), ErrGitHostUnreachable},
+		"a port nothing carries": {dialErr: ErrGitHostPort, want: ErrGitHostPort}, "no way out": {dialErr: errors.New("window closed"), want: ErrGitHostUnreachable},
 	} {
 		dial := func(ctx context.Context, host string, port int) (net.Conn, error) { return nil, vector.dialErr }
 		if _, err := probeGitHostKey(t.Context(), dial, address, settings); !errors.Is(err, vector.want) {

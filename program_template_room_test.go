@@ -119,7 +119,7 @@ func (self *templateTestInstall) Tool(ctx context.Context, tool string, version 
 	if tool != "lint" {
 		return nil, ProgramSha256{}, ErrProgramTemplateUnavailable
 	}
-	return templateTestToolFile{bytes.NewReader([]byte("tool bytes"))}, sha256.Sum256([]byte("tool bytes")), nil
+	return templateTestToolFile{Reader: bytes.NewReader([]byte("tool bytes"))}, sha256.Sum256([]byte("tool bytes")), nil
 }
 
 func (self *templateTestInstall) Receipt(ctx context.Context) (*ProgramTemplateResult, error) {
@@ -235,7 +235,7 @@ func (self templateTestCheckOnly) Fixes() bool { return false }
 // A checker that proposes nothing needs no suite, records what it found and never asks a model.
 func TestProgramTemplateRunOnlyChecks(t *testing.T) {
 	run, work := testTemplateRepair("clean")
-	run.work = templateTestCheckOnly{work}
+	run.work = templateTestCheckOnly{templateTestRunWork: work}
 	run.checks = slices.Clone(run.checks[:1])
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()

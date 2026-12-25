@@ -103,13 +103,13 @@ func TestGitWorktreeTreeLimits(t *testing.T) {
 		// The files the tree holds, negative for a tree that is refused.
 		want int
 	}{
-		{"64 files", gitTestNestedTree(t, objects.WriteGitObject, 6, leaf, "a", "b"), 64, 127, 64},
-		{"128 files of 64 allowed", gitTestNestedTree(t, objects.WriteGitObject, 7, leaf, "a", "b"), 64, 0, -1},
-		{"64 files in one folder more than allowed", gitTestNestedTree(t, objects.WriteGitObject, 6, leaf, "a", "b"), 64, 126, -1},
-		{"folders with no file", gitTestNestedTree(t, objects.WriteGitObject, 14, EvsGitEmptyTreeOid, "a", "b"), 0, 1000, -1},
-		{"2,048 folders inside one another", gitTestNestedTree(t, objects.WriteGitObject, 2048, leaf, "d"), 0, 0, 1},
-		{"2,049 folders inside one another", gitTestNestedTree(t, objects.WriteGitObject, 2049, leaf, "d"), 0, 0, -1},
-		{"long names inside one another", gitTestNestedTree(t, objects.WriteGitObject, 16, leaf, strings.Repeat("n", 1<<20)), 0, 0, -1},
+		{name: "64 files", tree: gitTestNestedTree(t, objects.WriteGitObject, 6, leaf, "a", "b"), fileCount: 64, folderCount: 127, want: 64},
+		{name: "128 files of 64 allowed", tree: gitTestNestedTree(t, objects.WriteGitObject, 7, leaf, "a", "b"), fileCount: 64, folderCount: 0, want: -1},
+		{name: "64 files in one folder more than allowed", tree: gitTestNestedTree(t, objects.WriteGitObject, 6, leaf, "a", "b"), fileCount: 64, folderCount: 126, want: -1},
+		{name: "folders with no file", tree: gitTestNestedTree(t, objects.WriteGitObject, 14, EvsGitEmptyTreeOid, "a", "b"), fileCount: 0, folderCount: 1000, want: -1},
+		{name: "2,048 folders inside one another", tree: gitTestNestedTree(t, objects.WriteGitObject, 2048, leaf, "d"), fileCount: 0, folderCount: 0, want: 1},
+		{name: "2,049 folders inside one another", tree: gitTestNestedTree(t, objects.WriteGitObject, 2049, leaf, "d"), fileCount: 0, folderCount: 0, want: -1},
+		{name: "long names inside one another", tree: gitTestNestedTree(t, objects.WriteGitObject, 16, leaf, strings.Repeat("n", 1<<20)), fileCount: 0, folderCount: 0, want: -1},
 	} {
 		repository := open(test.fileCount, test.folderCount)
 		judge := func(walk string, count int, err error) {
@@ -162,9 +162,9 @@ func TestGitHostPackTreeLimits(t *testing.T) {
 		tree  EvsGitOid
 		count int
 	}{
-		{"many paths to one file", gitTestNestedTree(t, objects.WriteGitObject, 40, leaf, "a", "b"), 43},
-		{"2,048 folders inside one another", gitTestNestedTree(t, objects.WriteGitObject, 2048, leaf, "d"), 2051},
-		{"2,049 folders inside one another", gitTestNestedTree(t, objects.WriteGitObject, 2049, leaf, "d"), -1},
+		{name: "many paths to one file", tree: gitTestNestedTree(t, objects.WriteGitObject, 40, leaf, "a", "b"), count: 43},
+		{name: "2,048 folders inside one another", tree: gitTestNestedTree(t, objects.WriteGitObject, 2048, leaf, "d"), count: 2051},
+		{name: "2,049 folders inside one another", tree: gitTestNestedTree(t, objects.WriteGitObject, 2049, leaf, "d"), count: -1},
 	} {
 		commit, err := objects.WriteGitObject(evsGitCommitKind, fmt.Appendf(nil, "tree %s\nauthor a <a@people.example> 1 +0000\ncommitter a <a@people.example> 1 +0000\n\none\n", test.tree))
 		if err != nil {
@@ -195,10 +195,10 @@ func TestEvsGitPublishTreeLimits(t *testing.T) {
 		// The files the tree holds, negative for a tree that is refused.
 		want int
 	}{
-		{"64 files", gitTestNestedTree(t, source.WriteGitObject, 6, leaf, "a", "b"), 64},
-		{"more folders than a push takes", gitTestNestedTree(t, source.WriteGitObject, 20, EvsGitEmptyTreeOid, "a", "b"), -1},
-		{"2,048 folders inside one another", gitTestNestedTree(t, source.WriteGitObject, 2048, leaf, "d"), 1},
-		{"2,049 folders inside one another", gitTestNestedTree(t, source.WriteGitObject, 2049, leaf, "d"), -1},
+		{name: "64 files", tree: gitTestNestedTree(t, source.WriteGitObject, 6, leaf, "a", "b"), want: 64},
+		{name: "more folders than a push takes", tree: gitTestNestedTree(t, source.WriteGitObject, 20, EvsGitEmptyTreeOid, "a", "b"), want: -1},
+		{name: "2,048 folders inside one another", tree: gitTestNestedTree(t, source.WriteGitObject, 2048, leaf, "d"), want: 1},
+		{name: "2,049 folders inside one another", tree: gitTestNestedTree(t, source.WriteGitObject, 2049, leaf, "d"), want: -1},
 	} {
 		judge := func(walk string, count int, err error) {
 			t.Helper()
@@ -426,7 +426,7 @@ func TestGitObjectWalksTakeEachObjectOnce(t *testing.T) {
 		name string
 		walk func(ctx context.Context) error
 	}{
-		{"what a store's roots reach", func(ctx context.Context) error {
+		{name: "what a store's roots reach", walk: func(ctx context.Context) error {
 			reached := map[EvsGitOid]bool{}
 			err := gitWalkReached(ctx, open, []EvsGitOid{commit, commit}, reached)
 			if err == nil && len(reached) != 2*levelCount+3 {
@@ -434,14 +434,14 @@ func TestGitObjectWalksTakeEachObjectOnce(t *testing.T) {
 			}
 			return err
 		}},
-		{"the blobs a push carries", func(ctx context.Context) error {
+		{name: "the blobs a push carries", walk: func(ctx context.Context) error {
 			blobs, err := (&gitPushSource{store: objects}).carriedBlobs(ctx, []EvsGitOid{commit}, nil)
 			if err == nil && (len(blobs) != 1 || !blobs[blob]) {
 				err = fmt.Errorf("%d blobs", len(blobs))
 			}
 			return err
 		}},
-		{"a commit graph's commits", func(ctx context.Context) error {
+		{name: "a commit graph's commits", walk: func(ctx context.Context) error {
 			nodes, err := gitGraphNodes(ctx, open, []EvsGitOid{commit})
 			if err == nil && len(nodes) != levelCount+1 {
 				err = fmt.Errorf("%d commits", len(nodes))

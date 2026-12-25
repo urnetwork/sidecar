@@ -59,14 +59,14 @@ var testDeletionRefusals = []struct {
 	code   string
 	want   error
 }{
-	{http.StatusOK, "", ErrSidecarAccountStands},
-	{http.StatusUnauthorized, "", ErrSidecarAccountStands},
-	{http.StatusUnauthorized, "session_revoked", ErrSidecarAccountStands},
-	{http.StatusForbidden, SidecarApiCodeNetworkDeleted, ErrSidecarAccountStands},
-	{http.StatusNotFound, "", ErrSidecarAccountStands},
-	{http.StatusTooManyRequests, "", ErrSidecarDeletionUnheard},
-	{http.StatusServiceUnavailable, "", ErrSidecarDeletionUnheard},
-	{0, "", ErrSidecarDeletionUnheard},
+	{status: http.StatusOK, code: "", want: ErrSidecarAccountStands},
+	{status: http.StatusUnauthorized, code: "", want: ErrSidecarAccountStands},
+	{status: http.StatusUnauthorized, code: "session_revoked", want: ErrSidecarAccountStands},
+	{status: http.StatusForbidden, code: SidecarApiCodeNetworkDeleted, want: ErrSidecarAccountStands},
+	{status: http.StatusNotFound, code: "", want: ErrSidecarAccountStands},
+	{status: http.StatusTooManyRequests, code: "", want: ErrSidecarDeletionUnheard},
+	{status: http.StatusServiceUnavailable, code: "", want: ErrSidecarDeletionUnheard},
+	{status: 0, code: "", want: ErrSidecarDeletionUnheard},
 }
 
 // The network this computer is in counts as deleted only by the server's answer to this computer's own token or to the

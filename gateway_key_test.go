@@ -141,11 +141,11 @@ func TestProviderKeyGatewayAct(t *testing.T) {
 		change func(args *DaemonProviderKeyGatewayParams)
 		want   error
 	}{
-		"without the text":       {func(args *DaemonProviderKeyGatewayParams) { args.Warning = "" }, ErrProviderKeyGatewayWarning},
-		"with another's text":    {func(args *DaemonProviderKeyGatewayParams) { args.Warning += " " }, ErrProviderKeyGatewayWarning},
-		"for an unknown program": {func(args *DaemonProviderKeyGatewayParams) { args.Harness = "opencode" }, ErrProviderKeyInvalid},
-		"for a plan":             {func(args *DaemonProviderKeyGatewayParams) { args.Slug = PlanIdGrok }, ErrProviderKeyInvalid},
-		"for a key that isn't":   {func(args *DaemonProviderKeyGatewayParams) { args.Slug = "openaikey" }, ErrProviderKeyNotFound},
+		"without the text":       {change: func(args *DaemonProviderKeyGatewayParams) { args.Warning = "" }, want: ErrProviderKeyGatewayWarning},
+		"with another's text":    {change: func(args *DaemonProviderKeyGatewayParams) { args.Warning += " " }, want: ErrProviderKeyGatewayWarning},
+		"for an unknown program": {change: func(args *DaemonProviderKeyGatewayParams) { args.Harness = "opencode" }, want: ErrProviderKeyInvalid},
+		"for a plan":             {change: func(args *DaemonProviderKeyGatewayParams) { args.Slug = PlanIdGrok }, want: ErrProviderKeyInvalid},
+		"for a key that isn't":   {change: func(args *DaemonProviderKeyGatewayParams) { args.Slug = "openaikey" }, want: ErrProviderKeyNotFound},
 	} {
 		args := on
 		test.change(&args)
@@ -319,11 +319,11 @@ func TestProviderKeyGatewayErrors(t *testing.T) {
 		status, messagesStatus int
 		answer                 string
 	}{
-		InferErrorKeyLimit:         {http.StatusTooManyRequests, http.StatusPaymentRequired, GatewayErrorCodeInsufficientQuota},
-		InferErrorKeyRefused:       {http.StatusForbidden, http.StatusForbidden, "key_refused"},
-		InferErrorKeyRegion:        {http.StatusForbidden, http.StatusForbidden, "key_region"},
-		InferErrorModelUnavailable: {http.StatusForbidden, http.StatusForbidden, "model_unavailable"},
-		InferErrorRequestRefused:   {http.StatusBadRequest, http.StatusBadRequest, "request_refused"},
+		InferErrorKeyLimit:         {status: http.StatusTooManyRequests, messagesStatus: http.StatusPaymentRequired, answer: GatewayErrorCodeInsufficientQuota},
+		InferErrorKeyRefused:       {status: http.StatusForbidden, messagesStatus: http.StatusForbidden, answer: "key_refused"},
+		InferErrorKeyRegion:        {status: http.StatusForbidden, messagesStatus: http.StatusForbidden, answer: "key_region"},
+		InferErrorModelUnavailable: {status: http.StatusForbidden, messagesStatus: http.StatusForbidden, answer: "model_unavailable"},
+		InferErrorRequestRefused:   {status: http.StatusBadRequest, messagesStatus: http.StatusBadRequest, answer: "request_refused"},
 	} {
 		failure := &InferError{Code: code, Model: testProviderKeyOpus, Message: "it stopped", ProviderText: "top up at once", RetryAtMs: now.Add(time.Hour).UnixMilli()}
 		for api, status := range map[SessionGatewayApi]int{SessionGatewayApiResponses: test.status, SessionGatewayApiMessages: test.messagesStatus} {

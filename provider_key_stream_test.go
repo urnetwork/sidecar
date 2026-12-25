@@ -358,11 +358,11 @@ func TestProviderKeyStreamBounds(t *testing.T) {
 		stream string
 		change func(settings *ProviderKeySettings)
 	}{
-		"the stream":      {testProviderKeyEvents(piece, piece, piece, end), func(settings *ProviderKeySettings) { settings.AnswerMaxByteCount = 200 }},
-		"an event":        {testProviderKeyEvents(piece, end), func(settings *ProviderKeySettings) { settings.AnswerEventMaxByteCount = 70 }},
-		"an event's data": {"data: {\"choices\":\ndata: [{\"index\":0,\"delta\":{},\ndata: \"finish_reason\":\"stop\"}]}\n\n", func(settings *ProviderKeySettings) { settings.AnswerEventMaxByteCount = 40 }},
-		"the calls":       {testProviderKeyEvents(tool("a"), tool("b"), end), func(settings *ProviderKeySettings) { settings.AnswerToolCallMaxCount = 1 }},
-		"the arguments":   {testProviderKeyEvents(tool("a"), end), func(settings *ProviderKeySettings) { settings.AnswerToolArgumentsMaxByteCount = 10 }},
+		"the stream":      {stream: testProviderKeyEvents(piece, piece, piece, end), change: func(settings *ProviderKeySettings) { settings.AnswerMaxByteCount = 200 }},
+		"an event":        {stream: testProviderKeyEvents(piece, end), change: func(settings *ProviderKeySettings) { settings.AnswerEventMaxByteCount = 70 }},
+		"an event's data": {stream: "data: {\"choices\":\ndata: [{\"index\":0,\"delta\":{},\ndata: \"finish_reason\":\"stop\"}]}\n\n", change: func(settings *ProviderKeySettings) { settings.AnswerEventMaxByteCount = 40 }},
+		"the calls":       {stream: testProviderKeyEvents(tool("a"), tool("b"), end), change: func(settings *ProviderKeySettings) { settings.AnswerToolCallMaxCount = 1 }},
+		"the arguments":   {stream: testProviderKeyEvents(tool("a"), end), change: func(settings *ProviderKeySettings) { settings.AnswerToolArgumentsMaxByteCount = 10 }},
 	} {
 		if _, _, err := testProviderKeyRead(t, call(), test.stream, nil); err != nil {
 			t.Errorf("%s: refused within the bounds: %v", name, err)

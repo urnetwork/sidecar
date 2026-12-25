@@ -39,7 +39,7 @@ func testProviderKeyQuoting(t testing.TB, quoted string) string {
 // it holds without asking the value how, and go vet refuses such a call.
 func testProviderKeyWritten(value any) string {
 	written := strings.Builder{}
-	holders := []any{value, []any{value}, map[string]any{"value": value}, struct{ Value any }{value}}
+	holders := []any{value, []any{value}, map[string]any{"value": value}, struct{ Value any }{Value: value}}
 	if err, ok := value.(error); ok {
 		holders = append(holders, err.Error(), fmt.Errorf("a call: %w", err), errors.Join(err, err))
 	}

@@ -134,7 +134,7 @@ func (self *gitHostPushMaker) update(ctx context.Context, ref gitHostPushRef, ol
 	for _, side := range []struct {
 		tip    *EvsGitOid
 		commit **EvsGitOid
-	}{{old, &oldCommit}, {ref.Source, &newCommit}} {
+	}{{tip: old, commit: &oldCommit}, {tip: ref.Source, commit: &newCommit}} {
 		if side.tip == nil {
 			continue
 		}

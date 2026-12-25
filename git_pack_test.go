@@ -513,7 +513,7 @@ func TestPackIndexOfAnotherLengthIsRefused(t *testing.T) {
 	for _, test := range []struct {
 		more  int64
 		reads bool
-	}{{0, true}, {8, true}, {16, true}, {1, false}, {12, false}, {24, false}, {1 << 30, false}} {
+	}{{more: 0, reads: true}, {more: 8, reads: true}, {more: 16, reads: true}, {more: 1, reads: false}, {more: 12, reads: false}, {more: 24, reads: false}, {more: 1 << 30, reads: false}} {
 		_, err := newGitPack("pack-long", &gitPackTestFile{Reader: bytes.NewReader(index.Bytes()), size: int64(index.Len()) + test.more},
 			&gitPackTestFile{Reader: bytes.NewReader(header), size: 1 << 20})
 		if test.reads && err != nil || !test.reads && !errors.Is(err, ErrGitPackCorrupt) {

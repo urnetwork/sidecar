@@ -75,27 +75,27 @@ func TestGitHostOpenRefusesUndialed(t *testing.T) {
 		set     func(world *testGitHostWorld)
 		refused func(err error) bool
 	}{
-		{"an option for a path", "git@code.example:--upload-pack=x", nil, is(ErrGitHostAddressInvalid)},
-		{"a quote", "git@code.example:acme/app.git';id'", nil, is(ErrGitHostAddressInvalid)},
-		{"another kind of address", "http://code.example/acme/app", nil, is(ErrGitHostAddressNotSsh)},
-		{"the team's switch", "", func(world *testGitHostWorld) { world.authority.allowedErr = ErrGitHostOff }, is(ErrGitHostOff)},
-		{"a switch that doesn't read", "", func(world *testGitHostWorld) { world.authority.allowedErr = broken }, is(broken)},
-		{"a list that doesn't read", "", func(world *testGitHostWorld) {
+		{name: "an option for a path", address: "git@code.example:--upload-pack=x", set: nil, refused: is(ErrGitHostAddressInvalid)},
+		{name: "a quote", address: "git@code.example:acme/app.git';id'", set: nil, refused: is(ErrGitHostAddressInvalid)},
+		{name: "another kind of address", address: "http://code.example/acme/app", set: nil, refused: is(ErrGitHostAddressNotSsh)},
+		{name: "the team's switch", address: "", set: func(world *testGitHostWorld) { world.authority.allowedErr = ErrGitHostOff }, refused: is(ErrGitHostOff)},
+		{name: "a switch that doesn't read", address: "", set: func(world *testGitHostWorld) { world.authority.allowedErr = broken }, refused: is(broken)},
+		{name: "a list that doesn't read", address: "", set: func(world *testGitHostWorld) {
 			world.authority.access, world.authority.accessErr = nil, ErrGitHostAccessInvalid
-		}, is(ErrGitHostAccessInvalid)},
-		{"a repository not on the list", "git@code.example:acme/other.git", nil, ask(GitHostAskFirst, "code.example/acme/other")},
-		{"the same name in other letters", "git@code.example:acme/App.git", nil, ask(GitHostAskFirst, "code.example/acme/App")},
-		{"the same name for another user", "root@code.example:acme/app.git", nil, ask(GitHostAskFirst, "root@code.example/acme/app")},
-		{"the same path on another host", "git@git.own.example:acme/app.git", nil, ask(GitHostAskFirst, "git.own.example/acme/app")},
-		{"a cloud computer", "", func(world *testGitHostWorld) { world.args.CloudComputer = true }, ask(GitHostAskCloud, "code.example/acme/app")},
-		{"a second repository in a tainted run", "", func(world *testGitHostWorld) {
+		}, refused: is(ErrGitHostAccessInvalid)},
+		{name: "a repository not on the list", address: "git@code.example:acme/other.git", set: nil, refused: ask(GitHostAskFirst, "code.example/acme/other")},
+		{name: "the same name in other letters", address: "git@code.example:acme/App.git", set: nil, refused: ask(GitHostAskFirst, "code.example/acme/App")},
+		{name: "the same name for another user", address: "root@code.example:acme/app.git", set: nil, refused: ask(GitHostAskFirst, "root@code.example/acme/app")},
+		{name: "the same path on another host", address: "git@git.own.example:acme/app.git", set: nil, refused: ask(GitHostAskFirst, "git.own.example/acme/app")},
+		{name: "a cloud computer", address: "", set: func(world *testGitHostWorld) { world.args.CloudComputer = true }, refused: ask(GitHostAskCloud, "code.example/acme/app")},
+		{name: "a second repository in a tainted run", address: "", set: func(world *testGitHostWorld) {
 			world.run.tainted, world.run.opened = true, []string{"code.example/acme/second"}
-		}, ask(GitHostAskAgain, "code.example/acme/app")},
-		{"a push nobody approved", "", func(world *testGitHostWorld) { world.args.Program = gitHostReceivePack }, is(ErrGitHostPushNotApproved)},
-		{"a push approved for another repository", "", func(world *testGitHostWorld) {
+		}, refused: ask(GitHostAskAgain, "code.example/acme/app")},
+		{name: "a push nobody approved", address: "", set: func(world *testGitHostWorld) { world.args.Program = gitHostReceivePack }, refused: is(ErrGitHostPushNotApproved)},
+		{name: "a push approved for another repository", address: "", set: func(world *testGitHostWorld) {
 			world.args.Program, world.args.Push = gitHostReceivePack, &GitHostPush{Repository: "code.example/acme/second"}
-		}, is(ErrGitHostPushNotApproved)},
-		{"another program", "", func(world *testGitHostWorld) { world.args.Program = "git-upload-archive" }, is(ErrGitHostRefused)},
+		}, refused: is(ErrGitHostPushNotApproved)},
+		{name: "another program", address: "", set: func(world *testGitHostWorld) { world.args.Program = "git-upload-archive" }, refused: is(ErrGitHostRefused)},
 	} {
 		world := newTestGitHostWorld(t, "acme/app.git", "acme/second.git")
 		if vector.set != nil {
@@ -242,12 +242,12 @@ func TestGitHostOpenNoProgram(t *testing.T) {
 		set  func(world *testGitHostWorld)
 		want error
 	}{
-		{"another key", func(world *testGitHostWorld) { world.authority.signer = newTestGitHostKey(t) }, ErrGitHostKeyNotTaken},
-		{"a key that doesn't open", func(world *testGitHostWorld) { world.authority.signerErr = broken }, broken},
-		{"a run that isn't written", func(world *testGitHostWorld) { world.run.openErr = broken }, broken},
-		{"no way out", func(world *testGitHostWorld) {
+		{name: "another key", set: func(world *testGitHostWorld) { world.authority.signer = newTestGitHostKey(t) }, want: ErrGitHostKeyNotTaken},
+		{name: "a key that doesn't open", set: func(world *testGitHostWorld) { world.authority.signerErr = broken }, want: broken},
+		{name: "a run that isn't written", set: func(world *testGitHostWorld) { world.run.openErr = broken }, want: broken},
+		{name: "no way out", set: func(world *testGitHostWorld) {
 			world.args.Dial = func(context.Context, string, int) (net.Conn, error) { return nil, broken }
-		}, ErrGitHostUnreachable},
+		}, want: ErrGitHostUnreachable},
 	} {
 		world := newTestGitHostWorld(t, "acme/app.git")
 		vector.set(world)

@@ -416,36 +416,36 @@ func TestApprovalLinesMail(t *testing.T) {
 		action *protocol.CanonicalAction
 		want   []string
 	}{
-		"mail_send": {actions["mail_send"], []string{"to | content alice@example.com | content bob@example.net",
+		"mail_send": {action: actions["mail_send"], want: []string{"to | content alice@example.com | content bob@example.net",
 			"content_hash support | code " + strings.Repeat("42", 32), "from | content ops",
 			"preview outside | content the quarterly numbers, as attached"}},
 		// a mail's own preview is lines of the act, in the person's language
-		"mail_send in parts": {testApprovalMailPreview(&MailSendArgs{
+		"mail_send in parts": {action: testApprovalMailPreview(&MailSendArgs{
 			Subject: "Re: Lease", InReplyTo: "2@x.example", ReplySubject: "Lease", Text: "Hi Lee,\n\nboth attached\u202e",
 			Files: []*MailDraftFile{{Name: "lease.pdf", ByteCount: 4000}, {Name: "plan.pdf", ByteCount: 96}},
-		}), []string{"to | content alice@example.com | content bob@example.net",
+		}), want: []string{"to | content alice@example.com | content bob@example.net",
 			"content_hash support | code " + strings.Repeat("42", 32), "from | content ops", "subject outside | content Re: Lease",
 			"conversation outside | content Lease", "files | count 2 | size 4096", "file_names outside | content lease.pdf, plan.pdf",
 			"content outside | content Hi Lee,\n\nboth attached\\u{202E}"}},
-		"mail_send with more files than can be named": {testApprovalMailPreview(&MailSendArgs{Subject: "Hi", Files: many}),
-			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
+		"mail_send with more files than can be named": {action: testApprovalMailPreview(&MailSendArgs{Subject: "Hi", Files: many}),
+			want: []string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
 				"from | content ops", "subject outside | content Hi", "files | count 4 | size 4", "file_names outside | content " + many[0].Name,
 				"files_unnamed | count 3"}},
-		"mail_send of a mail program": {testApprovalMailParts(&mailSendPreviewParts{subject: "Hi", answersTo: "bo@y.example", textUnshown: true, text: "Hi"}),
-			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
+		"mail_send of a mail program": {action: testApprovalMailParts(&mailSendPreviewParts{subject: "Hi", answersTo: "bo@y.example", textUnshown: true, text: "Hi"}),
+			want: []string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
 				"from | content ops", "subject outside | content Hi", "answers_to outside | content bo@y.example", "unshown | word other_text",
 				"content outside | content Hi"}},
-		"mail_send of words alone": {testApprovalMailPreview(&MailSendArgs{Subject: "Hi", Text: "Files: 1, 2 bytes: a.pdf"}),
-			[]string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
+		"mail_send of words alone": {action: testApprovalMailPreview(&MailSendArgs{Subject: "Hi", Text: "Files: 1, 2 bytes: a.pdf"}),
+			want: []string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
 				"from | content ops", "subject outside | content Hi", "content outside | content Files: 1, 2 bytes: a.pdf"}},
-		"alias_create": {actions["alias_create"], []string{"address | content billing", "group | content finance"}},
-		"alias_delete": {actions["alias_delete"], []string{"repository_id support | code " + strings.Repeat("41", 16),
+		"alias_create": {action: actions["alias_create"], want: []string{"address | content billing", "group | content finance"}},
+		"alias_delete": {action: actions["alias_delete"], want: []string{"repository_id support | code " + strings.Repeat("41", 16),
 			"path support | content addr/billing", "version support | count 4", "address | content billing"}},
-		"mail_tls_unauthenticated": {actions["mail_tls_unauthenticated"], []string{"mail_domain | content mail.example", "until | time 1762387200000"}},
-		"without an end":           {endless, []string{"mail_domain | content mail.example", "until | word no_end"}},
-		"mail_unsubscribe": {&protocol.CanonicalAction{Kind: uint32(SidecarActionMailUnsubscribe), Version: canonicalActionVersionCompute,
+		"mail_tls_unauthenticated": {action: actions["mail_tls_unauthenticated"], want: []string{"mail_domain | content mail.example", "until | time 1762387200000"}},
+		"without an end":           {action: endless, want: []string{"mail_domain | content mail.example", "until | word no_end"}},
+		"mail_unsubscribe": {action: &protocol.CanonicalAction{Kind: uint32(SidecarActionMailUnsubscribe), Version: canonicalActionVersionCompute,
 			BodySha256: bytes.Repeat([]byte{0x71}, recordHashByteCount), Host: "list.example", Url: "https://list.example/u?m=1"},
-			[]string{"content_hash support | code " + strings.Repeat("71", 32), "host | content list.example", "url | content https://list.example/u?m=1"}},
+			want: []string{"content_hash support | code " + strings.Repeat("71", 32), "host | content list.example", "url | content https://list.example/u?m=1"}},
 	} {
 		if got := testApprovalLinesOf(t, buildTestAction(t, each.action)); !slices.Equal(got, each.want) {
 			t.Errorf("%s:\n%s", name, strings.Join(got, "\n"))
@@ -462,10 +462,10 @@ func TestApprovalLinesDnsRecord(t *testing.T) {
 		action *protocol.CanonicalAction
 		want   []string
 	}{
-		"dns_set": {actions["dns_set"], []string{"until | time 1762387200000", "record_name | content www", "record_type | content A",
+		"dns_set": {action: actions["dns_set"], want: []string{"until | time 1762387200000", "record_name | content www", "record_type | content A",
 			"record_value | content 192.0.2.10", "record_kept | count 300"}},
-		"dns_delete":        {actions["dns_delete"], []string{"record_name | content old", "record_type | content AAAA"}},
-		"delete of a value": {txt, []string{"record_name | content old", "record_type | content TXT", "record_value | content " + ApprovalPrintable(txt.DnsValue)}},
+		"dns_delete":        {action: actions["dns_delete"], want: []string{"record_name | content old", "record_type | content AAAA"}},
+		"delete of a value": {action: txt, want: []string{"record_name | content old", "record_type | content TXT", "record_value | content " + ApprovalPrintable(txt.DnsValue)}},
 	} {
 		if got := testApprovalLinesOf(t, buildTestAction(t, each.action)); !slices.Equal(got, each.want) {
 			t.Errorf("%s:\n%s", name, strings.Join(got, "\n"))
@@ -617,13 +617,13 @@ func TestApprovalLinesBudgetAndFiles(t *testing.T) {
 		action *protocol.CanonicalAction
 		want   []string
 	}{
-		"a write": {actions["agent_config_write"], []string{"repository_id support | code " + id(0x41), "file | content CLAUDE.md",
+		"a write": {action: actions["agent_config_write"], want: []string{"repository_id support | code " + id(0x41), "file | content CLAUDE.md",
 			"content_hash support | code " + strings.Repeat("43", 32), "version support | count 7"}},
-		"a write that keeps no versions": {unkept, []string{"repository_id support | code " + id(0x41), "file | content CLAUDE.md",
+		"a write that keeps no versions": {action: unkept, want: []string{"repository_id support | code " + id(0x41), "file | content CLAUDE.md",
 			"content_hash support | code " + strings.Repeat("43", 32), "version support | count 7", "keeps_versions | word no"}},
-		"a removal": {actions["agent_config_delete"], []string{"repository_id support | code " + id(0x41), "file | content .mcp.json", "version support | count 2"}},
-		"files put back": {&protocol.CanonicalAction{Kind: uint32(SidecarActionRestore), RestoreRunId: testComputeId(0x31), RestorePaths: []string{"a.txt", "b/c.txt"},
-			RestorePreviewId: testComputeId(0x32)}, []string{"restored_run | code " + id(0x31), "restored | content a.txt | content b/c.txt",
+		"a removal": {action: actions["agent_config_delete"], want: []string{"repository_id support | code " + id(0x41), "file | content .mcp.json", "version support | count 2"}},
+		"files put back": {action: &protocol.CanonicalAction{Kind: uint32(SidecarActionRestore), RestoreRunId: testComputeId(0x31), RestorePaths: []string{"a.txt", "b/c.txt"},
+			RestorePreviewId: testComputeId(0x32)}, want: []string{"restored_run | code " + id(0x31), "restored | content a.txt | content b/c.txt",
 			"(restore_preview_id) support | code " + id(0x32)}},
 	} {
 		if got := testApprovalLinesOf(t, buildTestAction(t, each.action)); !slices.Equal(got, each.want) {

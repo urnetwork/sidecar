@@ -455,42 +455,42 @@ func TestHarnessWorkspaceUnsaved(t *testing.T) {
 		unsaved bool
 		make    func(root string)
 	}{
-		{"an empty folder", false, func(root string) {}},
-		{"a repository without a commit", false, func(root string) { testGitShell(t, "", root, "init", "-q", "app") }},
-		{"a clone", false, func(root string) { clone(root, "app") }},
-		{"a branch of its own history that is pushed", false, func(root string) {
+		{name: "an empty folder", unsaved: false, make: func(root string) {}},
+		{name: "a repository without a commit", unsaved: false, make: func(root string) { testGitShell(t, "", root, "init", "-q", "app") }},
+		{name: "a clone", unsaved: false, make: func(root string) { clone(root, "app") }},
+		{name: "a branch of its own history that is pushed", unsaved: false, make: func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--orphan", "pages")
 			commit(dir, "Pages")
 			testGitShell(t, "", dir, "push", "-q", "origin", "pages")
 		}},
-		{"one that isn't", true, func(root string) {
+		{name: "one that isn't", unsaved: true, make: func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--orphan", "pages")
 			commit(dir, "Pages")
 			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
-		{"a clone's commit that a tag alone names", true, func(root string) {
+		{name: "a clone's commit that a tag alone names", unsaved: true, make: func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
 			commit(dir, "Tagged")
 			testGitShell(t, "", dir, "tag", "mine")
 		}},
-		{"the same with an older date on it", true, func(root string) {
+		{name: "the same with an older date on it", unsaved: true, make: func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
 			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Tagged")
 			testGitShell(t, "", dir, "tag", "mine")
 			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
-		{"the same in a worktree of the clone", true, func(root string) {
+		{name: "the same in a worktree of the clone", unsaved: true, make: func(root string) {
 			dir, linked := clone(root, "app"), filepath.Join(root, "linked")
 			testGitShell(t, "", dir, "worktree", "add", "-q", "--detach", linked)
 			testGitShell(t, before, linked, "commit", "-q", "--allow-empty", "-m", "Tagged")
 			testGitShell(t, "", linked, "tag", "mine")
 			testGitShell(t, "", dir, "worktree", "remove", "--force", linked)
 		}},
-		{"the same once stock git packed the clone's refs", true, func(root string) {
+		{name: "the same once stock git packed the clone's refs", unsaved: true, make: func(root string) {
 			dir, linked := clone(root, "app"), filepath.Join(root, "linked")
 			testGitShell(t, "", dir, "worktree", "add", "-q", "--detach", linked)
 			testGitShell(t, before, linked, "commit", "-q", "--allow-empty", "-m", "Tagged")
@@ -498,82 +498,82 @@ func TestHarnessWorkspaceUnsaved(t *testing.T) {
 			testGitShell(t, "", dir, "worktree", "remove", "--force", linked)
 			testGitShell(t, "", dir, "pack-refs", "--all")
 		}},
-		{"what the remote has that only a prefetch brought", false, func(root string) {
+		{name: "what the remote has that only a prefetch brought", unsaved: false, make: func(root string) {
 			from, dir := remote(), filepath.Join(root, "app")
 			testGitShell(t, "", root, "clone", "-q", from, dir)
 			commit(from, "Newer")
 			testGitShell(t, "", dir, "fetch", "-q", "--refmap=", "origin", "+refs/heads/*:refs/prefetch/remotes/origin/*")
 		}},
-		{"a note", true, func(root string) { testGitShell(t, "", clone(root, "app"), "notes", "add", "-m", "Only here") }},
-		{"a commit that a ref of another name holds", true, func(root string) {
+		{name: "a note", unsaved: true, make: func(root string) { testGitShell(t, "", clone(root, "app"), "notes", "add", "-m", "Only here") }},
+		{name: "a commit that a ref of another name holds", unsaved: true, make: func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
 			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Set aside")
 			testGitShell(t, "", dir, "update-ref", "refs/aside/one", "HEAD")
 			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
-		{"one whose ref only begins like the stash", true, func(root string) {
+		{name: "one whose ref only begins like the stash", unsaved: true, make: func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
 			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Set aside")
 			testGitShell(t, "", dir, "update-ref", "refs/stash-old", "HEAD")
 			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
-		{"one whose ref only begins like those of a store", true, func(root string) {
+		{name: "one whose ref only begins like those of a store", unsaved: true, make: func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
 			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Set aside")
 			testGitShell(t, "", dir, "update-ref", "refs/ur/aside", "HEAD")
 			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
-		{"one that jj keeps of a change it dropped", false, func(root string) {
+		{name: "one that jj keeps of a change it dropped", unsaved: false, make: func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
 			commit(dir, "Dropped")
 			testGitShell(t, "", dir, "update-ref", "refs/jj/keep/one", "HEAD")
 			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
-		{"one that a store keeps for another worktree", false, func(root string) {
+		{name: "one that a store keeps for another worktree", unsaved: false, make: func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
 			commit(dir, "Another's")
 			testGitShell(t, "", dir, "update-ref", "refs/ur/worktrees/other/one", "HEAD")
 			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
-		{"the same after the clone stands on a branch again", true, func(root string) {
+		{name: "the same after the clone stands on a branch again", unsaved: true, make: func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
 			commit(dir, "Tagged")
 			testGitShell(t, "", dir, "tag", "-a", "-m", "Mine", "mine")
 			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
-		{"a repository without a remote", true, func(root string) { alone(root, "app") }},
-		{"its tag alone", true, func(root string) {
+		{name: "a repository without a remote", unsaved: true, make: func(root string) { alone(root, "app") }},
+		{name: "its tag alone", unsaved: true, make: func(root string) {
 			dir := alone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
 			testGitShell(t, "", dir, "tag", "v1")
 			testGitShell(t, "", dir, "branch", "-q", "-D", "main")
 		}},
-		{"one in a hidden folder", true, func(root string) { alone(root, ".cache/app") }},
-		{"one in a build folder", true, func(root string) { alone(root, "build/app") }},
-		{"one deep down", true, func(root string) { alone(root, "a/b/c/d/e/f/app") }},
-		{"one inside a clone", true, func(root string) { alone(clone(root, "app"), "deps/lib") }},
-		{"a bare repository", true, func(root string) {
+		{name: "one in a hidden folder", unsaved: true, make: func(root string) { alone(root, ".cache/app") }},
+		{name: "one in a build folder", unsaved: true, make: func(root string) { alone(root, "build/app") }},
+		{name: "one deep down", unsaved: true, make: func(root string) { alone(root, "a/b/c/d/e/f/app") }},
+		{name: "one inside a clone", unsaved: true, make: func(root string) { alone(clone(root, "app"), "deps/lib") }},
+		{name: "a bare repository", unsaved: true, make: func(root string) {
 			testGitShell(t, "", root, "clone", "-q", "--bare", alone(t.TempDir(), "app"), "app.git")
 		}},
-		{"a bare repository without a commit", false, func(root string) { testGitShell(t, "", root, "init", "-q", "--bare", "app.git") }},
-		{"a clone with a submodule", false, func(root string) { submodule(root) }},
-		{"a submodule with a commit of its own", true, func(root string) {
+		{name: "a bare repository without a commit", unsaved: false, make: func(root string) { testGitShell(t, "", root, "init", "-q", "--bare", "app.git") }},
+		{name: "a clone with a submodule", unsaved: false, make: func(root string) { submodule(root) }},
+		{name: "a submodule with a commit of its own", unsaved: true, make: func(root string) {
 			_, lib := submodule(root)
 			commit(lib, "In lib")
 		}},
-		{"a submodule with one on another branch", true, func(root string) {
+		{name: "a submodule with one on another branch", unsaved: true, make: func(root string) {
 			_, lib := submodule(root)
 			testGitShell(t, "", lib, "checkout", "-q", "-b", "mine")
 			commit(lib, "In lib")
 			testGitShell(t, "", lib, "checkout", "-q", "--detach", "origin/main")
 		}},
-		{"the same once the submodule's folder went", true, func(root string) {
+		{name: "the same once the submodule's folder went", unsaved: true, make: func(root string) {
 			dir, lib := submodule(root)
 			testGitShell(t, "", lib, "checkout", "-q", "-b", "mine")
 			commit(lib, "In lib")

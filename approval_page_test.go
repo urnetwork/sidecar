@@ -235,14 +235,14 @@ func TestApprovalPageExposures(t *testing.T) {
 		stored *StoredCanonicalAction
 		want   []string
 	}{
-		"an enclave":           {forms["v5_19_enclave_create"], []string{ApprovalNoteHolderReads}},
-		"an indexer":           {forms["v5_19_enclave_create_indexer"], []string{ApprovalNoteHolderReads, ApprovalNoteHolderReadsMail, ApprovalNoteIndexerReadsMail}},
-		"a Cathedral enclave":  {change("v5_19_enclave_create", cathedral), []string{ApprovalNoteCathedralCommands}},
-		"a Cathedral indexer":  {change("v5_19_enclave_create_indexer", cathedral), []string{ApprovalNoteCathedralCommands, ApprovalNoteIndexerReadsMail, ApprovalNoteCathedralReadsMail}},
-		"a program on a plan":  {watched, []string{ApprovalNoteRunsUnwatched}},
-		"a program on another": {forms["program_schedule"], []string{}},
-		"a support message":    {forms["v5_27_support_send"], []string{ApprovalNoteSupportReaders}},
-		"a budget":             {forms["compute_budget_raise"], []string{}},
+		"an enclave":           {stored: forms["v5_19_enclave_create"], want: []string{ApprovalNoteHolderReads}},
+		"an indexer":           {stored: forms["v5_19_enclave_create_indexer"], want: []string{ApprovalNoteHolderReads, ApprovalNoteHolderReadsMail, ApprovalNoteIndexerReadsMail}},
+		"a Cathedral enclave":  {stored: change("v5_19_enclave_create", cathedral), want: []string{ApprovalNoteCathedralCommands}},
+		"a Cathedral indexer":  {stored: change("v5_19_enclave_create_indexer", cathedral), want: []string{ApprovalNoteCathedralCommands, ApprovalNoteIndexerReadsMail, ApprovalNoteCathedralReadsMail}},
+		"a program on a plan":  {stored: watched, want: []string{ApprovalNoteRunsUnwatched}},
+		"a program on another": {stored: forms["program_schedule"], want: []string{}},
+		"a support message":    {stored: forms["v5_27_support_send"], want: []string{ApprovalNoteSupportReaders}},
+		"a budget":             {stored: forms["compute_budget_raise"], want: []string{}},
 	} {
 		request := testDeviceActionRequest(t, each.stored)
 		detail, err := testComputeDetailOpener{}.OpenActionDetail5(request.Action)

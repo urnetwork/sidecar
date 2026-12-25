@@ -769,12 +769,12 @@ func TestProgramShareServeStopsADownloadAtTheNextPiece(t *testing.T) {
 		change func(source *testProgramShareSource, id string)
 		whole  bool
 	}{
-		{"an account, narrowed", false, func(source *testProgramShareSource, id string) { source.setAudience(id, ProgramShareAudienceTeam) }, false},
-		{"a member, narrowed", true, func(source *testProgramShareSource, id string) { source.setAudience(id, ProgramShareAudienceTeam) }, true},
-		{"a member, revoked", true, func(source *testProgramShareSource, id string) { source.revoke(id) }, false},
-		{"an account, turned to team", false, func(source *testProgramShareSource, id string) {
+		{label: "an account, narrowed", member: false, change: func(source *testProgramShareSource, id string) { source.setAudience(id, ProgramShareAudienceTeam) }, whole: false},
+		{label: "a member, narrowed", member: true, change: func(source *testProgramShareSource, id string) { source.setAudience(id, ProgramShareAudienceTeam) }, whole: true},
+		{label: "a member, revoked", member: true, change: func(source *testProgramShareSource, id string) { source.revoke(id) }, whole: false},
+		{label: "an account, turned to team", member: false, change: func(source *testProgramShareSource, id string) {
 			source.setMode(protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM)
-		}, false},
+		}, whole: false},
 	} {
 		world := newTestProgramShareWorld(t)
 		id := world.source.add(world.host, archive, "", false, 1)
