@@ -521,6 +521,9 @@ type EvsSettings struct {
 	FileEraseTextGrowthFactor int
 	FileEraseDocumentMaxCount int
 	FileErasePartMaxCount     int
+	// The most keys one ERASE names where a file erasure has evs finish the slots of its committed ERASEs, 512, as a
+	// record's erasure names at most (RecordEraserSettings.EraseKeyCount). 0 or less names all at once.
+	FileEraseKeyCount int
 	// How long a file erasure waits to know which storage format its network admits, which a device just back online does
 	// not yet: 30 s.
 	FileEraseGateWaitTimeout time.Duration
@@ -776,6 +779,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FileEraseTextGrowthFactor:      4,
 		FileEraseDocumentMaxCount:      256,
 		FileErasePartMaxCount:          64,
+		FileEraseKeyCount:              512,
 		FileEraseGateWaitTimeout:       30 * time.Second,
 		FileEraseRetryInterval:         10 * time.Minute,
 		FileEraseRetryMaxWait:          6 * time.Hour,

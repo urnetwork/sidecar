@@ -200,7 +200,8 @@ func runUrShareAdd(ctx context.Context, cli *urCli, path string, countText strin
 	}
 	reply := &sidecar.DaemonShareAddReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodShareAdd, params, false, reply); err != nil {
-		return err
+		// its link is not printed, so a share that stands all the same is one nobody can get
+		return cli.unansweredError(ctx, err, fmt.Sprintf("ur share ls shows whether it is served, and ur share rm %s takes it away, since its link was not printed", token))
 	}
 	cli.printf("%s\n", sidecar.FormatShareLink(reply.NetworkLabel, reply.Token, reply.SidecarId, secret))
 	usesText := strconv.FormatUint(uint64(reply.Uses), 10)
@@ -313,7 +314,7 @@ func runUrShareRemove(ctx context.Context, cli *urCli, token string, network str
 	reply := &sidecar.DaemonShareRemoveReply{}
 	params := &sidecar.DaemonShareRemoveParams{Network: network, Token: token}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodShareRemove, params, false, reply); err != nil {
-		return err
+		return cli.unansweredError(ctx, err, "ur share ls shows whether its link still redeems")
 	}
 	cli.printf("removed: its streams reset and its link redeems nothing\n")
 	return nil

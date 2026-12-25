@@ -184,6 +184,20 @@ func (self *mailEraseIndexTestEraser) CutParts(ctx context.Context, args *IndexC
 	return &IndexCutPartsResult{Cut: cut, Through: err == nil}, err
 }
 
+func (self *mailEraseIndexTestEraser) Unlist(ctx context.Context, erasureId Id, note []byte) (bool, error) {
+	if self.world.cutErr != nil {
+		return false, self.world.cutErr
+	}
+	if slotId := self.world.indexSlotId; slotId != (Id{}) && self.store.slotHeld(slotId) {
+		// an index file still holds the documents: its pair's ERASE goes under the erasure's id with no note, and the
+		// allowance holds back the pair after it
+		return false, self.store.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: []*EvsErasedKey{{SlotId: slotId}}})
+	}
+	delete(self.world.listed, erasureId)
+	self.world.note("unlist")
+	return true, nil
+}
+
 func (self *mailEraseIndexTestEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*IndexResumeResult, error) {
 	world := self.world
 	self.resumes = append(self.resumes, args)
@@ -816,6 +830,88 @@ func TestMailEraseFormat2JournalRetriesAnErasureKilledAfterItsCut(t *testing.T) 
 	// a second erase of the same message finds it erased
 	if again, err := restarted.Erase(ctx, world.month, ids[:1]); err != nil || len(again.MessageIds) != 0 {
 		t.Errorf("a second erase: %+v, %v", again, err)
+	}
+}
+
+// A device killed between its CUT and its first ERASE, whose message another device erased meanwhile: no ERASE of its own
+// will end its erasure, so its next step takes the CUT's entry off the erasure set, where it would otherwise stay for good
+// and leave less room for each later erasure. While that fails the entry stays journaled and holds back nothing else.
+func TestMailEraseFormat2LeavesTheSetWhereAnotherErasureTookItsMessages(t *testing.T) {
+	world := newMailEraseIndexTestWorld(t)
+	ctx := context.Background()
+	ids := world.ingestMessages("One", "Two")
+	eraserId := NewId()
+	eraser, _ := world.format2Eraser(eraserId, world.journal, nil)
+	killed := errors.New("killed after the CUT")
+	world.eraseFailure = killed
+	if erasure, err := eraser.Erase(ctx, world.month, ids[:1]); !errors.Is(err, killed) || erasure != nil {
+		t.Fatalf("the kill: %+v, %v", erasure, err)
+	}
+	var cutId Id
+	for erasureId := range world.listed {
+		cutId = erasureId
+	}
+	other, _ := world.format2Eraser(NewId(), newMailEraseTestJournalStore(), nil)
+	if erased, err := other.Erase(ctx, world.month, ids[:1]); err != nil || erased.State != MailErasureDone || len(world.listed) != 2 {
+		t.Fatalf("the other device: %+v, %v, %d listed", erased, err, len(world.listed))
+	}
+
+	restarted, _ := world.format2Eraser(eraserId, world.journal, nil)
+	world.cutErr = errors.New("evs is away")
+	if resumed, err := restarted.Resume(ctx); err != nil || len(resumed) != 0 || world.journal.count() != 1 {
+		t.Fatalf("with evs away: %+v, %v, %d journaled", resumed, err, world.journal.count())
+	}
+	world.cutErr = nil
+	if resumed, err := restarted.Resume(ctx); err != nil || len(resumed) != 0 || world.journal.count() != 0 {
+		t.Fatalf("the restart: %+v, %v, %d journaled", resumed, err, world.journal.count())
+	}
+	if _, listed := world.listed[cutId]; listed || len(world.listed) != 1 {
+		t.Fatalf("the set still lists the erasure: %t, %d listed", listed, len(world.listed))
+	}
+	if erased, err := restarted.Erase(ctx, world.month, ids[1:]); err != nil || erased.State != MailErasureDone {
+		t.Fatalf("the next erasure: %+v, %v", erased, err)
+	}
+}
+
+// The same erasure where taking it off the set needs more than one step, since index files still hold its documents: the
+// ERASEs of the first step carry its id, and are not taken for its first ERASE, so the entry stays journaled until the set
+// lists nothing of it.
+func TestMailEraseFormat2UnlistingInStepsStaysJournaled(t *testing.T) {
+	world := newMailEraseIndexTestWorld(t)
+	ctx := context.Background()
+	ids := world.ingestMessages("One", "Two")
+	eraserId := NewId()
+	eraser, _ := world.format2Eraser(eraserId, world.journal, nil)
+	killed := errors.New("killed after the CUT")
+	world.eraseFailure = killed
+	if erasure, err := eraser.Erase(ctx, world.month, ids[:1]); !errors.Is(err, killed) || erasure != nil {
+		t.Fatalf("the kill: %+v, %v", erasure, err)
+	}
+	var cutId Id
+	for erasureId := range world.listed {
+		cutId = erasureId
+	}
+	other, _ := world.format2Eraser(NewId(), newMailEraseTestJournalStore(), nil)
+	if erased, err := other.Erase(ctx, world.month, ids[:1]); err != nil || erased.State != MailErasureDone {
+		t.Fatalf("the other device: %+v, %v", erased, err)
+	}
+
+	world.holdIndexFile()
+	restarted, _ := world.format2Eraser(eraserId, world.journal, nil)
+	if resumed, err := restarted.Resume(ctx); err != nil || len(resumed) != 0 {
+		t.Fatalf("the first step: %+v, %v", resumed, err)
+	}
+	if !slices.ContainsFunc(world.eraseStore.committedErasures(), func(erasure *EvsErasure) bool { return erasure.ErasureId == cutId }) {
+		t.Fatal("the first step destroyed no index file's key")
+	}
+	if _, listed := world.listed[cutId]; !listed || world.journal.count() != 1 {
+		t.Fatalf("after the first step: listed %t, %d journaled", listed, world.journal.count())
+	}
+	if resumed, err := restarted.Resume(ctx); err != nil || len(resumed) != 0 {
+		t.Fatalf("the last step: %+v, %v", resumed, err)
+	}
+	if _, listed := world.listed[cutId]; listed || world.journal.count() != 0 {
+		t.Fatalf("after the last step: listed %t, %d journaled", listed, world.journal.count())
 	}
 }
 

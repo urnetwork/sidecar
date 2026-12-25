@@ -427,6 +427,9 @@ func AgentMessageEffectLookup(client func() (*AgentsClient, error)) SidecarEffec
 		if err != nil {
 			return uncertain(err)
 		}
+		// the outbox before the path: its flush writes the path before it drops the message, so one that is in neither
+		// never landed, however the flush runs beside this
+		holds, holdsErr := agents.outboxHolds(id)
 		path := AgentMessagePath(thread, id)
 		first, err := agents.readMessageFirst(ctx, repo, path)
 		switch {
@@ -438,9 +441,8 @@ func AgentMessageEffectLookup(client func() (*AgentsClient, error)) SidecarEffec
 			// another message holds the id: this one never landed there
 			return &SidecarOutcome{State: ApprovalOutcomeNotDone}, nil
 		case errors.Is(err, ErrEvsPathAbsent):
-			holds, err := agents.outboxHolds(id)
-			if err != nil {
-				return uncertain(err)
+			if holdsErr != nil {
+				return uncertain(holdsErr)
 			}
 			if holds {
 				// composed and kept: its flush lands it

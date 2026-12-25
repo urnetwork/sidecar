@@ -34,6 +34,7 @@ func agentFirstPassCount(text string) (checked int, count int, ok bool) {
 	return checked, count, checkedErr == nil && countErr == nil && text == agentFirstPassCountText(checked, count) && 0 <= checked
 }
 
+// The one way a status writes the counts: the checked items, then the run's items.
 func agentFirstPassCountText(checked int, count int) string {
 	return fmt.Sprintf("%d/%d", checked, count)
 }

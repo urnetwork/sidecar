@@ -487,3 +487,22 @@ func TestTemplateThreadsSayWhatBecameOfAKeptBranch(t *testing.T) {
 		}
 	}
 }
+
+// A thread whose file's name holds a value the person hides isn't filed, and the ones after it are.
+func TestTemplateThreadsGoOnPastOneThatIsHidden(t *testing.T) {
+	list := newTestRedactionList(t, nil, 65)
+	if _, err := list.Redact([]byte("orchard")); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := newThreadTestStore(newTemplateTestDelivery(t).clock)
+	store.history = func() (*RedactionList, error) { return list, nil }
+	world := newTemplateTestHistory()
+	hidden := templateTestQuestion("\tvalue := parse()")
+	hidden.Place, hidden.Text = "orchard/user.go:7", "Suppress SA4006 at orchard/user.go:7?"
+	world.run(t, &ProgramTemplateRunResult{State: ProgramTemplateRunQuiet, Words: "w", Left: 2,
+		Notes: []ProgramTemplateRunNote{hidden, templateTestQuestion("\tother := parse()")}})
+	threads := world.threads(t, store)
+	if len(threads) != 1 || threads["Suppress SA4006 at api/user.go:42?"] == nil {
+		t.Fatalf("beside a hidden one stand %+v", threads)
+	}
+}

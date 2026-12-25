@@ -598,17 +598,14 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		RunTainted: command.runTainted, AgentId: command.agentId,
 		OnAttempt: func(attempt *EvsGitPublishAttempt) error {
 			// a check over LfsCheckMaxAge old runs again before a push id's first POST
-			if checked != nil && self.settings.LfsCheckMaxAge < self.clock.Now().Sub(checked.CheckedAt) {
-				again, err := self.lfsTipCheck(ctx, checkOld, command.new)
-				if err != nil {
-					return err
-				}
-				if again != nil && 0 < len(again.Missing) {
-					missingAgain = again.Missing
-					return ErrEvsLfsObjectsMissing
-				}
-				checked = again
+			again, err := self.lfsTipCheckAgain(ctx, checked, checkOld, command.new)
+			if again != nil {
+				missingAgain = again.Missing
 			}
+			if err != nil {
+				return err
+			}
+			checked = again
 			sent = true
 			if err := self.journalAttempt(ctx, refId, attempt); err != nil {
 				return err
@@ -1420,7 +1417,8 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 		return err
 	}
 	// the git-lfs tip check before the first POST: a missing object holds the entry, ur status naming it
-	if checked, err := self.lfsTipCheck(ctx, record.Tip, local); err != nil {
+	checked, err := self.lfsTipCheck(ctx, record.Tip, local)
+	if err != nil {
 		if errors.Is(err, ErrSidecarServiceTokenNoClient) {
 			return self.hold(ctx, refId, evsLocalOfflineHoldCode, heldTip)
 		}
@@ -1429,7 +1427,8 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 			return nil
 		}
 		return err
-	} else if checked != nil && 0 < len(checked.Missing) {
+	}
+	if checked != nil && 0 < len(checked.Missing) {
 		return self.holdLfs(ctx, refId, heldTip, checked.Missing)
 	}
 	testHookBarrier(evsLocalBarrierQueueSend, self.engine.barrierKey(refId))
@@ -1439,11 +1438,21 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 	if err := self.client.checkQueuedSend(ctx); err != nil {
 		return err
 	}
+	var missingAgain []*EvsLfsMissingObject
 	result, err := EvsLocalPublish(ctx, &EvsLocalPublishArgs{
 		Mount: self.mount, Repo: self.repo, RefName: refName, Old: record.Tip, New: local, BaseVersion: record.Version,
 		BaseChain: record.Chain, Deleted: record.Deleted, LastTip: record.LastTip, Tainted: record.Tainted, Base: record.Base,
 		State: self.engine, OwnClient: self.ownClient(), RunTainted: tainted, AgentId: agentId,
 		OnAttempt: func(attempt *EvsGitPublishAttempt) error {
+			// as a shared ref's push does
+			again, err := self.lfsTipCheckAgain(ctx, checked, record.Tip, local)
+			if again != nil {
+				missingAgain = again.Missing
+			}
+			if err != nil {
+				return err
+			}
+			checked = again
 			if err := self.journalPrefix(ctx, refId, attempt, last); err != nil {
 				return err
 			}
@@ -1459,6 +1468,9 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 			return self.resolve(ctx, refId)
 		}
 		return self.engine.Replay(ctx, refId)
+	}
+	if errors.Is(err, ErrEvsLfsObjectsMissing) && 0 < len(missingAgain) {
+		return self.holdLfs(ctx, refId, heldTip, missingAgain)
 	}
 	if errors.Is(err, ErrEvsGitTipMoved) {
 		// replay and settle: the rule keeps, follows or conflicts; then again

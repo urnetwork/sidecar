@@ -228,14 +228,19 @@ type tlsCustomTestKeys struct {
 	stateLock sync.Mutex
 	files     map[Id][]byte
 	locals    map[string][]byte
+	// what each read of a repo answers instead, nil for its file
+	unread error
 }
 
 func (self *tlsCustomTestKeys) ReadKeyFile(ctx context.Context, repoId Id, domain string) ([]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.unread != nil {
+		return nil, self.unread
+	}
 	data, ok := self.files[repoId]
 	if !ok {
-		return nil, ErrTlsCustomKeyUnavailable
+		return nil, ErrTlsCustomKeyFileAbsent
 	}
 	return data, nil
 }
