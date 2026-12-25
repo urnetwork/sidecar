@@ -89,6 +89,7 @@ func DaemonRecoveryMethods(args *DaemonRecoveryArgs) []*DaemonMethod {
 	return methods
 }
 
+// What the recovery methods are served from.
 type recoveryDaemon struct {
 	args DaemonRecoveryArgs
 }

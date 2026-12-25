@@ -82,6 +82,7 @@ func (self *SessionContinue) nodeCount(ctx context.Context, runId Id) (int, erro
 	return reader.sessionNodeCount(vaultId, runId), nil
 }
 
+// How many session entries of a run the reader holds in one log.
 func (self *RecordReader) sessionNodeCount(logId Id, runId Id) int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

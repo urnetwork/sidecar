@@ -46,6 +46,7 @@ type configUnrecorded struct {
 	indexed configUnrecordedAcl
 }
 
+// What was read of the access document for one state and its signers.
 type configUnrecordedAcl struct {
 	state   *ConfigState
 	signers []ConfigSigner

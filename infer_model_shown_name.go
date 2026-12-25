@@ -112,6 +112,7 @@ func inferModelBase(model string) (string, string) {
 	return strings.TrimSuffix(model, "-tee"), ""
 }
 
+// How one word of a model's name is shown: a known spelling, a size in capitals, else capitalized.
 func inferModelWord(word string) string {
 	if shown, found := inferModelWords[word]; found {
 		return shown

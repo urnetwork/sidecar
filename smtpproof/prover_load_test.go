@@ -415,7 +415,7 @@ func TestPreparePartMemory(t *testing.T) {
 		t.Fatalf("no body shape of family %q", os.Getenv("SMTPPROOF_BENCH_MEMORY"))
 	}
 	shape := newPartShape(proof, entry)
-	statement, witness, err := newMeasurePart(proof, shape)
+	statement, witness, err := newMeasurePart(proof, shape, false)
 	if err != nil {
 		t.Fatal(err)
 	}

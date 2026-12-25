@@ -20,7 +20,7 @@
 // The canonicalization here is written from RFC 6376 §3.4 alone, apart from smtpedgeservice's
 // verifier, so a slip in either fails the other's tests rather than cancelling out.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

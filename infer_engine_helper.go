@@ -38,6 +38,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // An extension method of the helper: runs on its own goroutine, its result the method's answer. params is the
@@ -114,6 +115,33 @@ func (self *inferEngineRunning) sending(conversation inferEngineConversation) bo
 	defer self.stateLock.Unlock()
 	self.conversation = conversation
 	return !self.canceled
+}
+
+// The helper's input, which ends the process where the loop does not. The daemon holds the other end, so the input's end is
+// the daemon's too, closed or killed, on every OS. The loop then ends every call and frees every engine, but a native call
+// that nothing stops, such as a model's load, can hold it for minutes with gigabytes of memory: exit is called once
+// timeout has passed since the input's end, whatever runs.
+type inferEngineInput struct {
+	in      io.Reader
+	timeout time.Duration
+	exit    func(code int)
+	once    sync.Once
+}
+
+// The input in, which calls exit once timeout after its end.
+func newInferEngineInput(in io.Reader, timeout time.Duration, exit func(code int)) *inferEngineInput {
+	return &inferEngineInput{in: in, timeout: timeout, exit: exit}
+}
+
+// See io.Reader.
+func (self *inferEngineInput) Read(buffer []byte) (int, error) {
+	n, err := self.in.Read(buffer)
+	if err != nil {
+		self.once.Do(func() {
+			time.AfterFunc(self.timeout, func() { self.exit(1) })
+		})
+	}
+	return n, err
 }
 
 // The helper over its backend.
@@ -302,6 +330,11 @@ func (self *inferEngineHelper) load(rawParams json.RawMessage) (uint64, error) {
 			return 0, newInferError(InferErrorEngineFailed, "%s", err)
 		}
 	}
+	return self.open(params)
+}
+
+// Loads params' model, whose files its caller vouches for, into its engines, answering its handle.
+func (self *inferEngineHelper) open(params *inferEngineLoadParams) (uint64, error) {
 	if params.Settings.InstanceCount < 1 {
 		return 0, newInferError(InferErrorEngineFailed, "a load of no engine")
 	}
@@ -322,22 +355,27 @@ func (self *inferEngineHelper) unload(rawParams json.RawMessage) error {
 	if err := json.Unmarshal(rawParams, params); err != nil {
 		return newInferError(InferErrorEngineFailed, "unload's params do not read")
 	}
+	return self.free(params.Handle)
+}
+
+// Frees handle's engines, refusing while a call holds one.
+func (self *inferEngineHelper) free(handle uint64) error {
 	pool := func() *inferEnginePool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.pools[params.Handle]
+		return self.pools[handle]
 	}()
 	if pool == nil {
-		return newInferError(InferErrorEngineFailed, "no engine of handle %d", params.Handle)
+		return newInferError(InferErrorEngineFailed, "no engine of handle %d", handle)
 	}
 	instances, ok := pool.takeAll()
 	if !ok {
-		return newInferError(InferErrorCapacity, "a call holds an engine of handle %d", params.Handle)
+		return newInferError(InferErrorCapacity, "a call holds an engine of handle %d", handle)
 	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		delete(self.pools, params.Handle)
+		delete(self.pools, handle)
 	}()
 	for _, instance := range instances {
 		instance.closeConversation()
@@ -384,40 +422,41 @@ func inferEngineToolCallId() string {
 // turn that fails or is stopped closes its conversation, never to be reused (#2807).
 func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *inferEngineInstance, params *inferEngineGenerateParams,
 	system string, history []*inferEngineMessage, last *inferEngineMessage, mode inferEngineMode, emit func(event *InferEvent)) (*inferEngineTurn, error) {
-	historyHash, err := inferEngineHistoryHash(system, history)
+	config := &inferEngineConversationConfig{System: system, Mode: mode, Thinking: params.Effort != InferEffortOff, Sampling: params.Sampling}
+	switch mode {
+	case inferEngineModeTools:
+		tools, err := inferEngineToolsJson(params.Tools)
+		if err != nil {
+			return nil, err
+		}
+		config.Tools = tools
+	case inferEngineModeSchema:
+		config.Schema = params.Schema
+	}
+	historyHash, err := inferEngineHistoryHash(config, history)
 	if err != nil {
 		return nil, err
 	}
-	if instance.conversation == nil || instance.key != params.Conversation || instance.mode != mode || instance.history != historyHash {
+	if instance.conversation == nil || instance.key != params.Conversation || instance.history != historyHash {
 		instance.closeConversation()
-		config := &inferEngineConversationConfig{System: system, Mode: mode, Thinking: params.Effort != InferEffortOff}
 		if 0 < len(history) {
 			config.History, err = json.Marshal(history)
 			if err != nil {
 				return nil, err
 			}
 		}
-		switch mode {
-		case inferEngineModeTools:
-			config.Tools, err = inferEngineToolsJson(params.Tools)
-			if err != nil {
-				return nil, err
-			}
-		case inferEngineModeSchema:
-			config.Schema = params.Schema
-		}
 		testHookBarrier("infer_engine.conversation.open.before", string(mode))
 		conversation, err := instance.model.open(config)
 		if err != nil {
 			return nil, err
 		}
-		instance.conversation, instance.key, instance.mode = conversation, params.Conversation, mode
+		instance.conversation, instance.key = conversation, params.Conversation
 	}
 	message, err := json.Marshal(last)
 	if err != nil {
 		return nil, err
 	}
-	args := &inferEngineSendArgs{MaxOutput: params.MaxOutput, Sampling: params.Sampling}
+	args := &inferEngineSendArgs{MaxOutput: params.MaxOutput}
 	if mode == inferEngineModeTools {
 		args.ToolChoice = params.ToolChoice
 	}
@@ -458,7 +497,7 @@ func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *infer
 		turn.message.Content = []*inferEngineContentPart{{Type: "text", Text: text.String()}}
 	}
 	// the conversation now holds the earlier turns, the message sent and the answer
-	instance.history, err = inferEngineHistoryHash(system, slices.Concat(history, []*inferEngineMessage{last, turn.message}))
+	instance.history, err = inferEngineHistoryHash(config, slices.Concat(history, []*inferEngineMessage{last, turn.message}))
 	if err != nil {
 		instance.closeConversation()
 		return nil, err
@@ -475,7 +514,17 @@ func (self *inferEngineHelper) generate(ctx context.Context, id uint64, rawParam
 		self.answer(&inferEngineAnswer{Id: id, Event: event})
 	}
 	defer testHookBarrier("infer_engine.generate.answered", "")
-	usage, err := self.run(ctx, rawParams, running, emit)
+	params := &inferEngineGenerateParams{}
+	if err := json.Unmarshal(rawParams, params); err != nil {
+		emit(&InferEvent{Kind: InferEventError, Error: newInferError(InferErrorEngineFailed, "generate's params do not read")})
+		return
+	}
+	self.stream(ctx, params, running, emit)
+}
+
+// Runs params' call, its events given to emit, ending in exactly one end or error.
+func (self *inferEngineHelper) stream(ctx context.Context, params *inferEngineGenerateParams, running *inferEngineRunning, emit func(event *InferEvent)) {
+	usage, err := self.run(ctx, params, running, emit)
 	if err != nil {
 		emit(&InferEvent{Kind: InferEventError, Error: inferEngineError(err)})
 		return
@@ -488,11 +537,7 @@ func (self *inferEngineHelper) generate(ctx context.Context, id uint64, rawParam
 
 // The body of a generate: its turns on an engine it holds until it returns, their events given to emit as they come,
 // and their usage, or why it failed.
-func (self *inferEngineHelper) run(ctx context.Context, rawParams json.RawMessage, running *inferEngineRunning, emit func(event *InferEvent)) (*InferUsage, error) {
-	params := &inferEngineGenerateParams{}
-	if err := json.Unmarshal(rawParams, params); err != nil {
-		return nil, newInferError(InferErrorEngineFailed, "generate's params do not read")
-	}
+func (self *inferEngineHelper) run(ctx context.Context, params *inferEngineGenerateParams, running *inferEngineRunning, emit func(event *InferEvent)) (*InferUsage, error) {
 	system, history, last, err := inferEngineConversationOf(params.Messages)
 	if err != nil {
 		return nil, newInferError(InferErrorEngineFailed, "the conversation does not convert: %s", err)
