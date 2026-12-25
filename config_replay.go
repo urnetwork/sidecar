@@ -454,6 +454,9 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 		rowsBytes = indexed.logRows
 	}
 	self.retainBase(result, rowsSha256, rowsBytes, self.rowsOnly || rowsSource.privateRestart || privatePage)
+	if indexed != nil {
+		self.indexedAcl = indexed.acl
+	}
 	testHookBarrier("config.restore", self.networkId.String())
 	// StateAt's window starts here: no state before b was built
 	self.history.reset(result, start)

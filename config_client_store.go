@@ -95,6 +95,10 @@ type configClientHeadRecord struct {
 	// SHA-256 of the BridgeBlock record this device held from that base on, empty for none (QD-1205): a record without
 	// it anchors a state holding no block record, as a reader starting there holds where it refuses the head's
 	BridgeBlockRecordSha256 []byte `json:"bridge_block_record_sha256,omitempty"`
+	// SHA-256 over the head's policy files (ConfigHead.policySha256) and of its bridge/block, empty for none, which the
+	// next base's head is compared with: a record without the first stands for no anchor, whose head is read again
+	PolicySha256      []byte `json:"policy_sha256,omitempty"`
+	BridgeBlockSha256 []byte `json:"bridge_block_sha256,omitempty"`
 
 	// The borrowed immutable bindings of a verified head on save.
 	recoveryBodies map[Id]*configRecoveryBody
@@ -182,6 +186,7 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			record.SettingsRecordSha256 = bytes.Clone(verified.settingsRecordSha256)
 			record.VersioningRulesRecordSha256 = bytes.Clone(verified.versioningRulesRecordSha256)
 			record.BridgeBlockRecordSha256 = bytes.Clone(verified.bridgeBlockRecordSha256)
+			record.PolicySha256, record.BridgeBlockSha256 = bytes.Clone(verified.policySha256), bytes.Clone(verified.bridgeBlockSha256)
 			record.RecordsKnown = true
 			record.BaseChain = bytes.Clone(verified.baseChain[:])
 			record.RecoveryKnown = verified.recoveryKnown
@@ -261,11 +266,13 @@ func (self *ConfigClient) restoreFromStore() error {
 			continue
 		}
 		// a head verified before its records' hashes were kept, or whose hashes are not SHA-256s, is read again
-		// rather than anchoring a state that would judge again a record its next base carries (QD-1207)
+		// rather than anchoring a state that would judge again a record its next base carries (QD-1207), or could not
+		// tell what that base changes (config_base_changes.go)
 		recordSha256Known := func(recordSha256 []byte) bool {
 			return len(recordSha256) == 0 || len(recordSha256) == sha256.Size
 		}
-		if !record.RecordsKnown || len(record.BaseChain) != sha256.Size || !recordSha256Known(record.SettingsRecordSha256) || !recordSha256Known(record.VersioningRulesRecordSha256) {
+		if !record.RecordsKnown || len(record.BaseChain) != sha256.Size || !recordSha256Known(record.SettingsRecordSha256) || !recordSha256Known(record.VersioningRulesRecordSha256) ||
+			len(record.PolicySha256) != sha256.Size || !recordSha256Known(record.BridgeBlockSha256) {
 			continue
 		}
 		// a record of no field set encodes as no bytes, which the document omits: its hash says the head held it
@@ -292,6 +299,10 @@ func (self *ConfigClient) restoreFromStore() error {
 		// a hash that is not a SHA-256 holds no block record (QD-1205)
 		if len(record.BridgeBlockRecordSha256) == sha256.Size {
 			facts.bridgeBlockRecordSha256 = bytes.Clone(record.BridgeBlockRecordSha256)
+		}
+		facts.policySha256 = bytes.Clone(record.PolicySha256)
+		if len(record.BridgeBlockSha256) != 0 {
+			facts.bridgeBlockSha256 = bytes.Clone(record.BridgeBlockSha256)
 		}
 		for _, binding := range record.Recovery {
 			if binding != nil {

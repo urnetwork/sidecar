@@ -865,15 +865,10 @@ func (self *aclCompiler) compile() error {
 			// a previous base's own compile, which this one replaces
 			continue
 		}
-		sourceRuleId, err := IdFromBytes(rule.GetSourceRuleId())
-		if err != nil || !requestIds[sourceRuleId] {
+		kept := aclGrantKeptAt(rule, requestIds, self.input.HeadTimeMs)
+		if kept == nil {
 			continue
 		}
-		if rule.GetExpires() != 0 && rule.GetExpires() <= self.input.HeadTimeMs {
-			continue
-		}
-		kept := proto.Clone(rule).(*protocol.AclRule)
-		aclSortRule(kept)
 		rows.Rules = append(rows.Rules, kept)
 		for _, atomBytes := range kept.GetSrcAtoms() {
 			for _, atom := range statements.GetAtoms() {
@@ -884,18 +879,8 @@ func (self *aclCompiler) compile() error {
 		}
 	}
 
-	for _, repo := range statements.GetRepos() {
-		rows.Repos = append(rows.Repos, proto.Clone(repo).(*protocol.AclRepo))
-	}
-	for _, suspension := range statements.GetSuspensions() {
-		rows.Suspensions = append(rows.Suspensions, proto.Clone(suspension).(*protocol.AclSuspension))
-	}
-	for _, spent := range statements.GetSpentGrants() {
-		if spent.GetRetainUntilMs() != 0 && spent.GetRetainUntilMs() < self.input.HeadTimeMs {
-			continue
-		}
-		rows.SpentGrants = append(rows.SpentGrants, proto.Clone(spent).(*protocol.AclSpentGrant))
-	}
+	carried := proto.Clone(aclCarriedRows(statements, self.input.HeadTimeMs)).(*protocol.AclRows)
+	rows.Repos, rows.Suspensions, rows.SpentGrants = carried.Repos, carried.Suspensions, carried.SpentGrants
 	rows.Bridge = bytes.Clone(self.input.Bridge)
 	// owner decision 63's reader, under the opt-in record the log's rows hold (acl_audit.go)
 	projection := self.tagProjection
@@ -1049,18 +1034,23 @@ func (self *aclCompiler) compileKindRules() ([]*protocol.AclRule, error) {
 	if err != nil {
 		return nil, err
 	}
+	return aclKindRules(mailAtom.Bytes(), self.input.Statements.GetRepos()), nil
+}
+
+// The kind defaults of tag:mail's atom over repos, the log's (compileKindRules).
+func aclKindRules(mailAtom []byte, repos []*protocol.AclRepo) []*protocol.AclRule {
 	rules := []*protocol.AclRule{}
 	for index, action := range []protocol.AclAction{protocol.AclAction_ACL_ACTION_READ, protocol.AclAction_ACL_ACTION_DEPOSIT} {
 		rule := &protocol.AclRule{
 			RuleId:   aclKindRuleId(uint32(index)).Bytes(),
-			SrcAtoms: [][]byte{mailAtom.Bytes()},
+			SrcAtoms: [][]byte{bytes.Clone(mailAtom)},
 			Actions:  []uint32{uint32(action)},
 		}
 		want := AclEvsRead
 		if action == protocol.AclAction_ACL_ACTION_DEPOSIT {
 			want = AclEvsDeposit
 		}
-		for _, repo := range self.input.Statements.GetRepos() {
+		for _, repo := range repos {
 			kindDefault, known := aclKindDefault(repo.GetKind())
 			if !known || kindDefault.MailIndexers != want {
 				continue
@@ -1076,7 +1066,35 @@ func (self *aclCompiler) compileKindRules() ([]*protocol.AclRule, error) {
 		aclSortRule(rule)
 		rules = append(rules, rule)
 	}
-	return rules, nil
+	return rules
+}
+
+// An activated grant's rule as a compile at headTimeMs carries it, its lists sorted: nil for one that has expired, or
+// whose requests rule is not among requestIds, the head's.
+func aclGrantKeptAt(rule *protocol.AclRule, requestIds map[Id]bool, headTimeMs int64) *protocol.AclRule {
+	sourceRuleId, err := IdFromBytes(rule.GetSourceRuleId())
+	if err != nil || !requestIds[sourceRuleId] {
+		return nil
+	}
+	if rule.GetExpires() != 0 && rule.GetExpires() <= headTimeMs {
+		return nil
+	}
+	kept := proto.Clone(rule).(*protocol.AclRule)
+	aclSortRule(kept)
+	return kept
+}
+
+// What a compile at headTimeMs takes over from the log's acl statements unchanged, whatever the policy says: the repos,
+// the suspensions and the spent grant ids, less those kept long enough. It shares the statements' rows.
+func aclCarriedRows(statements *protocol.AclRows, headTimeMs int64) *protocol.AclRows {
+	carried := &protocol.AclRows{Repos: statements.GetRepos(), Suspensions: statements.GetSuspensions()}
+	for _, spent := range statements.GetSpentGrants() {
+		if spent.GetRetainUntilMs() != 0 && spent.GetRetainUntilMs() < headTimeMs {
+			continue
+		}
+		carried.SpentGrants = append(carried.SpentGrants, spent)
+	}
+	return carried
 }
 
 // The names a preview shows: every atom a table names and every label, by id.

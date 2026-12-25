@@ -311,6 +311,8 @@ type ConfigLog struct {
 	// an indexed replay's newest base's rows without their acl, which the next base's log part is compared with
 	// (checkBaseLogPart). They don't hash to that base's rows_sha256, so they are never kept in baseRows.
 	indexedLogRows []byte
+	// and that base's acl, which the next base's is compared with
+	indexedAcl *protocol.AclRows
 	// guards fork, which the follower records while other goroutines read it through Fork
 	stateLock sync.Mutex
 	// once set, every Apply returns it. The follower alone writes it, under stateLock, so its own reads may skip the

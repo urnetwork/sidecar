@@ -959,8 +959,8 @@ func (self configHeadVerification) record(i int) ConfigFoldRecord {
 // the log's; it holds as records exactly check.Folded, each by id with its carrying position, and none past the base's
 // folded_through; its ServiceSettings, if any, was signed by an Owner's or Admin's standing device, and its
 // VersioningRules by an Owner's, Admin's or Network admin's, each judged at check.Previous unless it is the record
-// check.Previous's own base's head held, byte for byte, which stands as readers took it there (QD-1207); and its
-// compile (CompileProjectionRows over rows, L(folded_through), with this head) is check.Rows, byte for byte. rows is
+// check.Previous's own base's head held, byte for byte, which stands as readers took it there (QD-1207); nothing in it
+// differs from that head that check.SignerId's member may not change (config_base_changes.go); and its compile (CompileProjectionRows over rows, L(folded_through), with this head) is check.Rows, byte for byte. rows is
 // the reader's, check.CompileRows: nil refuses, since no base compiles from nothing. Without check.Previous, a reader
 // starting at the base, it checks the anchor instead (checkConfigAnchor). Any error makes the base a fork.
 func CheckConfigBase(head *ConfigHead, check *ConfigHeadCheck, rows *ConfigCompileRows) (*ConfigHeadFacts, error) {
@@ -1069,6 +1069,15 @@ func checkConfigBase(head *ConfigHead, check configHeadVerification, rows *Confi
 		return nil, err
 	}
 	facts.bridgeBlockRecordSha256 = blockRecordSha256
+	facts.policySha256, facts.bridgeBlockSha256 = head.policySha256(), head.recordSha256(ConfigHeadBridgeBlockPath)
+
+	// and nothing differs from the head before that the base's signer may not change (config_base_changes.go)
+	if err := configCheckHeadChanges(check.Previous, check.SignerId, head); err != nil {
+		if errors.Is(err, ErrConfigHeadUnavailable) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %w", ErrConfigHeadMismatch, err)
+	}
 
 	if rows == nil {
 		return nil, fmt.Errorf("%w: no rows to compile the head with", ErrConfigHeadMismatch)
@@ -1219,6 +1228,7 @@ func checkConfigAnchorRecords(head *ConfigHead, check configHeadVerification) (*
 	}
 	facts.Settings = settings
 	facts.settingsRecordSha256 = head.recordSha256(ConfigHeadServiceSettingsPath)
+	facts.policySha256, facts.bridgeBlockSha256 = head.policySha256(), head.recordSha256(ConfigHeadBridgeBlockPath)
 	versioningRules, _, err := head.VersioningRules()
 	if err != nil {
 		return nil, err

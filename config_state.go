@@ -234,7 +234,12 @@ type ConfigState struct {
 	// writer's next head signs again once its signer no longer stands, whichever base carried it (WithBridgeBlock;
 	// QD-1205).
 	bridgeBlockRecordSha256 []byte
-	proposals               map[[sha256.Size]byte]*configProposal
+	// SHA-256 over the policy files of the base's config head (ConfigHead.policySha256), and of its bridge/block, whether
+	// readers hold that one or not, nil for none; both nil where no head was opened. What the next base's head is
+	// compared with where its signer may change neither (config_base_changes.go).
+	headPolicySha256      []byte
+	headBridgeBlockSha256 []byte
+	proposals             map[[sha256.Size]byte]*configProposal
 	// the IndexerSet designations that hold, by subject and scope
 	indexers map[configIndexerKey]*bridge.IndexerRow
 	// each enclave tag's claim by its first admission, by tag id (DESIGN-COMPUTE §11.4; config_enclave.go)
@@ -983,6 +988,8 @@ func configCopyState(state *ConfigState) *ConfigState {
 		headSettingsRecordSha256:        state.headSettingsRecordSha256,
 		headVersioningRulesRecordSha256: state.headVersioningRulesRecordSha256,
 		bridgeBlockRecordSha256:         state.bridgeBlockRecordSha256,
+		headPolicySha256:                state.headPolicySha256,
+		headBridgeBlockSha256:           state.headBridgeBlockSha256,
 	}
 }
 
