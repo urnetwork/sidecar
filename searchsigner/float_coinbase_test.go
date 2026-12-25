@@ -16,9 +16,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -206,6 +208,36 @@ func TestSearchFloatCoinbaseLostAnswer(t *testing.T) {
 	}
 	if len(prime.transactions) != 1 || prime.lists != 2 {
 		t.Fatalf("Prime holds %d withdrawals after %d listings, want 1 and 2", len(prime.transactions), prime.lists)
+	}
+}
+
+// A redirect is Prime's answer and followed nowhere: net/http hands a redirect's target every header but Authorization
+// and the cookies, on any host, so the funder's key and passphrase would go with it.
+func TestSearchFloatCoinbaseFollowsNoRedirect(t *testing.T) {
+	funder, _ := newTestPrimeFunder(t)
+	var followed atomic.Int64
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		followed.Add(1)
+	}))
+	defer target.Close()
+	var status atomic.Int64
+	prime := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, int(status.Load()))
+	}))
+	defer prime.Close()
+	base, err := url.Parse(prime.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	funder.base = base
+	for _, code := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		status.Store(int64(code))
+		if state, err := funder.Withdraw(t.Context(), testPrimeWithdrawal("key-moved", 10_000)); err == nil {
+			t.Errorf("a withdrawal redirected with %d came to %+v", code, state)
+		}
+	}
+	if count := followed.Load(); count != 0 {
+		t.Errorf("the redirect's target got %d requests with the funder's credentials", count)
 	}
 }
 

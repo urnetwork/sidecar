@@ -81,6 +81,13 @@ func (self *ConfigState) movedAdminLeaves(repoId Id, leavingIds []Id) bool {
 	return slices.ContainsFunc(leavingIds, func(leavingId Id) bool { return EvsRepoAdminStands(self, repoId, leavingId) })
 }
 
+// Whether one of leavingIds is an admin the repo's rows name, as whoever moved it in is: where the store can't be asked,
+// only such a repo is said to lose something, since the default policy makes a member an admin of every repo they reach.
+func (self *ConfigState) movedRowAdminLeaves(repoId Id, leavingIds []Id) bool {
+	goneIds, _ := self.movedRowAdminsGone(repoId, leavingIds)
+	return slices.ContainsFunc(goneIds, func(goneId Id) bool { return slices.Contains(leavingIds, goneId) })
+}
+
 // Whether sidecarId may sign what was moved into the repo again, once it made itself an admin where it is none.
 func (self *ConfigState) movedMaySign(repoId Id, sidecarId Id) bool {
 	return EvsRepoAdminStands(self, repoId, sidecarId) || self.movedAdminMayAdd(repoId, sidecarId)

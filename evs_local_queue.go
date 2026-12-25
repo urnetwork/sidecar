@@ -470,6 +470,7 @@ func (self *EvsGitReceiver) releaseGit(ctx context.Context, online *evsQueueOnli
 		}
 		delete(queue.foreground, record.QueueId)
 		queue.pendingBySource[record.Source.GenesisSha256]--
+		queue.countSourceWithLock(record, -1)
 		follow = !current.Git.retired()
 		return nil
 	})

@@ -6,6 +6,8 @@
 //	what     a change of a mailbox or another repo the network makes one of, a deposit, such as a message on its way to
 //	         a colleague, a git push that evs_local_leave.go could not bring over, and the record entries sealed for a
 //	         log of the store left, each of which its log orders and its reader checks, so no other log can take one
+//	joined   a device that came to another network's store since holds it all the same, and what was on its way onto its
+//	         island and had not come stays with it: that store takes none of it
 //	import   what an import of an older export took from the store in use and this device still held: the versions past
 //	         the export, and the changes that waited for the store it was taken from (evs_imported_aside.go), listed on
 //	         an island and on the network's store alike
@@ -15,7 +17,8 @@
 //	         (SidecarStorageState.Left), and StorageLeft, item by item
 //	export   ExportStorageLeft writes it into a new folder that any program reads: a file change's files, a deposit's
 //	         bytes, a git bundle a repo, the record's canonical lines with their bodies (RECORD.md section 9), and
-//	         index.jsonl, a line an item. It is the person's own act, since text leaves the sealed store, and it
+//	         index.jsonl, a line an item. A bundle holds of a git-lfs file its pointer alone, so the index names each such
+//	         file with where its content is. It is the person's own act, since text leaves the sealed store, and it
 //	         changes nothing here. What is kept here exists nowhere else, so one item that does not read, or that the
 //	         folder does not take, stops no other: the index names it with why
 //
@@ -159,24 +162,25 @@ func (self *Sidecar) storageLeftLogs(state *ConfigState, names map[string]string
 	return slices.DeleteFunc(logs, func(log *storageLeftLog) bool { return log.item == nil }), nil
 }
 
-// The queue's changes and the record's logs that stay with a store that left this device. Where the store in use is the
-// network's, what an import set aside alone (evs_imported_aside.go).
+// The queue's changes and the record's logs that stay with a store that left this device, on the network's store it came
+// to since too, and what an import set aside (evs_imported_aside.go).
 func (self *Sidecar) storageLeft() ([]*evsQueueRecord, map[string]string, []*storageLeftLog, error) {
 	client := self.EvsClient()
 	inUse, initialized := self.storageJoinInUse()
 	if !initialized || client == nil || self.StorageJoinRebinding() {
 		return nil, nil, nil, nil
 	}
-	if inUse.Mode != StorageModeIsland {
-		// the network's store took back an older history: what an import set aside
+	island := inUse.Mode == StorageModeIsland
+	state, err := self.verifiedConfigState()
+	if err != nil && !island {
+		// no state of the network's log yet, as while its holder is away: which store a change is for is not judged
 		records, names, err := client.writeQueue().aside()
 		return records, names, nil, err
 	}
-	state, err := self.verifiedConfigState()
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	records, names, err := client.writeQueue().leftBehind(state.genesisChain)
+	records, names, err := client.writeQueue().leftBehind(state.genesisChain, island)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -207,12 +211,30 @@ type storageLeftIndexLine struct {
 	RepoId Id              `json:"repo_id"`
 	Repo   string          `json:"repo,omitempty"`
 	Name   string          `json:"name,omitempty"`
-	MadeMs int64           `json:"made_ms"`
+	// the file of the branch Name that the line is of, "" for the branch itself
+	Path   string `json:"path,omitempty"`
+	MadeMs int64  `json:"made_ms"`
 	// the file under the export's folder, "" for a removal and for what could not be read
 	File    string `json:"file,omitempty"`
 	Removed bool   `json:"removed,omitempty"`
 	Count   int    `json:"count,omitempty"`
 	Error   string `json:"error,omitempty"`
+}
+
+// What a git bundle took of the pushes it was asked for (EvsMounts.bundleGit).
+type storageLeftBundle struct {
+	// for each push why its commits are not in the bundle, nil where they are
+	Unread []error
+	// the files whose content git-lfs keeps beside git
+	Lfs []*storageLeftBundleLfs
+}
+
+// A file of a bundled branch that is there as a git-lfs pointer.
+type storageLeftBundleLfs struct {
+	RefName []byte
+	Path    string
+	// where its content is
+	Err error
 }
 
 // Writes what StorageLeft lists into a new folder under dir, an absolute one that exists. Only from the person's own
@@ -427,26 +449,26 @@ func (self storageLeftReader) Read(p []byte) (int, error) {
 func (self *storageLeftExporter) git(ctx context.Context, repoId Id, records []*evsQueueRecord) {
 	file := "git/" + repoId.String() + ".bundle"
 	bundler := func() interface {
-		bundleGit(ctx context.Context, path string, records []*evsQueueRecord) (bool, error)
+		bundleGit(ctx context.Context, path string, records []*evsQueueRecord) (*storageLeftBundle, error)
 	} {
 		self.queue.client.stateLock.Lock()
 		defer self.queue.client.stateLock.Unlock()
 		bundler, _ := self.queue.client.localTier.(interface {
-			bundleGit(ctx context.Context, path string, records []*evsQueueRecord) (bool, error)
+			bundleGit(ctx context.Context, path string, records []*evsQueueRecord) (*storageLeftBundle, error)
 		})
 		return bundler
 	}()
-	written := false
+	bundle := (*storageLeftBundle)(nil)
 	var reason error = &storageLeftUnread{err: errors.New("no mount of this device holds its commits")}
 	if bundler != nil {
 		if err := self.root.MkdirAll("git", 0o700); err != nil {
 			reason = err
-		} else if written, err = bundler.bundleGit(ctx, filepath.Join(self.export.Dir, filepath.FromSlash(file)), records); err != nil {
+		} else if bundle, err = bundler.bundleGit(ctx, filepath.Join(self.export.Dir, filepath.FromSlash(file)), records); err != nil {
 			// git says why, and not whether the folder or the mount failed it
-			reason = &storageLeftUnread{err: err}
+			bundle, reason = nil, &storageLeftUnread{err: err}
 		}
 	}
-	for _, record := range records {
+	for i, record := range records {
 		line := &storageLeftIndexLine{
 			Kind: StorageLeftKindGit, RepoId: repoId, Repo: self.names[repoId.String()], Name: string(evsQueueRefName(record.RefName)), MadeMs: record.MadeMs,
 		}
@@ -454,11 +476,24 @@ func (self *storageLeftExporter) git(ctx context.Context, repoId Id, records []*
 		switch {
 		case record.Git.New == "":
 			line.Removed = true
-		case written:
-			line.File = file
-		default:
+		case bundle == nil:
 			self.leftOut(line, reason)
+		case bundle.Unread[i] != nil:
+			self.leftOut(line, &storageLeftUnread{err: bundle.Unread[i]})
+		default:
+			line.File = file
 		}
+	}
+	if bundle == nil {
+		return
+	}
+	for _, lfs := range bundle.Lfs {
+		line := &storageLeftIndexLine{
+			Kind: StorageLeftKindGit, RepoId: repoId, Repo: self.names[repoId.String()], Name: string(evsQueueRefName(lfs.RefName)), Path: lfs.Path,
+			MadeMs: records[len(records)-1].MadeMs,
+		}
+		self.index = append(self.index, line)
+		self.leftOut(line, &storageLeftUnread{err: lfs.Err})
 	}
 }
 

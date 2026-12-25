@@ -13,7 +13,8 @@ type LocalGkmDeps struct {
 	Gate        *sidecar.AclGateCache
 	Revocations GkmRevocationReader
 	Reconciler  *GkmReconcilerSettings
-	Log         sidecar.Logger
+	// nil is the host's
+	Log sidecar.Logger
 }
 
 // Gkm and its maintenance reconciler on a holder.
@@ -28,6 +29,9 @@ var _ sidecar.HttpEngine = (*LocalGkm)(nil)
 func NewLocalGkm(ctx context.Context, host *sidecar.ServiceHost, settings *GkmServiceSettings, deps LocalGkmDeps) (*LocalGkm, error) {
 	if host == nil || host.Tasks == nil || host.Redis == nil || deps.Gate == nil || deps.Revocations == nil || deps.NetworkId == (sidecar.Id{}) {
 		return nil, errors.New("local gkm needs tasks, soft state, a verified gate cache, state revocations, and one network")
+	}
+	if deps.Log == nil {
+		deps.Log = host.Log
 	}
 	engine, err := NewGkmEngine(ctx, host, settings, &GkmEngineDeps{
 		AuthState:       NewAclGkmAuthState(deps.Gate, deps.Revocations, host.ClockOrReal()),

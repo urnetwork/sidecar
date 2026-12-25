@@ -487,7 +487,7 @@ func TestListenersReadSaysWhetherAnyKeyOfTheRepoIsHeld(t *testing.T) {
 		held  Id
 		err   error
 		noKey bool
-	}{{otherRepoId, lacking, true}, {repoId, lacking, false}, {otherRepoId, gone, false}} {
+	}{{held: otherRepoId, err: lacking, noKey: true}, {held: repoId, err: lacking}, {held: otherRepoId, err: gone}} {
 		err := listenersRepoKeyError(&listenersHeldKeyTestGkm{heldRepoId: test.held}, repoId, test.err)
 		if !errors.Is(err, test.err) || errors.Is(err, ErrListenersRepoNoKey) != test.noKey {
 			t.Errorf("the repo's key held %t, %v: %v", test.held == repoId, test.err, err)

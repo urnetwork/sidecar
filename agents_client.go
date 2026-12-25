@@ -402,6 +402,7 @@ const (
 	agentsUnreadLabelKey
 )
 
+// One thing of the agents repo that this device failed to read: name's, or the repo's own where name is empty.
 type agentsUnreadKey struct {
 	repoId Id
 	name   AgentName

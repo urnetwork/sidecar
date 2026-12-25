@@ -263,8 +263,8 @@ type ConfigClientSettings struct {
 	// and its pin, with the newest bases' rows that fit in as many bytes, and a restart reads the rest from api, held to
 	// that pin, or stands on what it kept while its store is away.
 	RetainFullTail bool
-	// The most vetoes a device holds that peers' HeadChecks brought (§7.9's precedence row), one for each open recovery
-	// proposal, its own never refused: 64.
+	// The most vetoes of one signer a device holds that peers' HeadChecks brought (§7.9's precedence row), one for each
+	// open recovery proposal, its own never refused: 64.
 	MaxHeldVetoCount int
 	// The log's own tunables; nil for DefaultConfigLogSettings.
 	LogSettings *ConfigLogSettings
@@ -319,9 +319,11 @@ type ConfigClientArgs struct {
 	// it applied before a peer brought a valid veto (§7.9's precedence row). On the follower's goroutine or a
 	// HeadCheck's, under the client's lock, so it must not follow or hold anything through the client. Nil drops it.
 	RecoveryAlarm func(alarm *ConfigRecoveryAlarm)
-	// Called once this device's log stands past the reversal of an activation it refused: its fork there is over. Under
-	// the client's lock, as RecoveryAlarm. Nil for none.
-	RefusalEnded func(proposalId []byte)
+	// Called once this device's log stands past the reversal of an activation it refused, with every proposal reversed by
+	// then: its fork there is over. Under the client's lock, as RecoveryAlarm. Nil for none.
+	RefusalEnded func(proposalIds [][]byte)
+	// Where this device's own vetoes are kept beside Store's. Nil for nowhere else.
+	OwnVetoes ConfigVetoRecord
 	// Whether a team hint can reach this device now. While it says no the client follows every UnhintedFollowInterval.
 	// Nil for a device that only its hints and FollowInterval call.
 	Hinted   func() bool
@@ -756,12 +758,20 @@ func (self *ConfigClient) waitApplied(ctx context.Context, n uint64) (*ConfigSta
 	}
 }
 
-// SidecarAuthorityCatchUp: one follow now, answering once it ran, and as ctx ends where another follow has the log.
+// SidecarAuthorityCatchUp: one follow now, answering once it ran, and as ctx ends where another follow has the log. One
+// that ended because its call did says nothing of the log. One that failed after a follow that ended well has the
+// follower follow again: it ended the coverage, and the follower would wait out its hour before the next.
 func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	followCtx, cancel := context.WithTimeout(ctx, self.settings.FollowTimeout)
 	defer cancel()
 	err := self.follow(followCtx)
-	self.noteFollowed(err)
+	stood := self.FollowError() == nil
+	if err == nil || ctx.Err() == nil {
+		self.noteFollowed(err)
+	}
+	if err != nil && stood && !errors.Is(err, errConfigFollowBusy) {
+		self.requestFollow()
+	}
 	return err
 }
 
@@ -2001,7 +2011,7 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	if passed := self.passed; passed != nil && passed.through.GetVersion() <= state.n {
 		self.passed = nil
 		if self.args.RefusalEnded != nil {
-			self.args.RefusalEnded(bytes.Clone(passed.fork.Refused))
+			self.args.RefusalEnded(passed.proposalIds)
 		}
 	}
 	self.settleVetoes(state)
@@ -2121,7 +2131,7 @@ func (self *ConfigClient) authorityEntry(log *ConfigLog, before *ConfigState, af
 	entry.Windows = configMovedWindows(before, after)
 	if passing := log.passingRefused(); passing != nil && after.n < passing.through.GetVersion() {
 		for i, window := range entry.Windows {
-			entry.Windows[i].Reversed = window.State == SidecarRecoveryWindowActivated && bytes.Equal(window.ProposalId, passing.fork.Refused)
+			entry.Windows[i].Reversed = window.State == SidecarRecoveryWindowActivated && self.vetoes.held.reversed(window.ProposalId, after.n)
 		}
 	}
 	entry.VoidedBindings = configVoidedBindings(before, after)
@@ -2350,10 +2360,9 @@ func (self *ConfigClient) AuthProof(after uint64) ([][]byte, error) {
 	return self.authProofAt(after, nil)
 }
 
-// Copies the retained proof after a position, checking the expected snapshot when supplied.
+// Copies the retained proof after a position, checking the expected snapshot when supplied. It waits for no follow: the
+// devices of a team prove the log to each other while its holder answers nothing.
 func (self *ConfigClient) authProofAt(after uint64, expected *ConfigState) ([][]byte, error) {
-	self.followLock.Lock()
-	defer self.followLock.Unlock()
 	log := self.configLog.Load()
 	if log == nil {
 		return nil, ErrHeadCheckProofNotFound
@@ -2364,16 +2373,20 @@ func (self *ConfigClient) authProofAt(after uint64, expected *ConfigState) ([][]
 	}
 	entries := [][]byte{}
 	byteCount := 0
-	for n := after + 1; n <= state.n; n += 1 {
-		kept := log.keptEntry(n)
-		if kept == nil {
-			return nil, ErrHeadCheckProofNotFound
+	next := after + 1
+	for _, kept := range log.keptEntries() {
+		if kept.n < next || state.n < kept.n {
+			continue
 		}
 		byteCount += len(kept.entryBytes)
-		if self.settings.RetainedEntryByteCount < byteCount {
+		if kept.n != next || self.settings.RetainedEntryByteCount < byteCount {
 			return nil, ErrHeadCheckProofNotFound
 		}
 		entries = append(entries, bytes.Clone(kept.entryBytes))
+		next += 1
+	}
+	if next <= state.n {
+		return nil, ErrHeadCheckProofNotFound
 	}
 	return entries, nil
 }

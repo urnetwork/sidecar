@@ -91,6 +91,18 @@ func TestFakeStripeSellsATierAsASubscription(t *testing.T) {
 	if status != http.StatusOK || session["mode"] != "subscription" || session["status"] != "open" {
 		t.Fatalf("the tier's session: %d %v", status, session)
 	}
+	// the sessions listed: a customer's own, and since a time
+	for _, listing := range []struct {
+		customer string
+		since    int64
+		want     int
+	}{{customerId, 0, 1}, {"cus_another", 0, 0}, {customerId, clock.Now().Unix(), 1}, {customerId, clock.Now().Unix() + 1, 0}} {
+		query := url.Values{"customer": {listing.customer}, "created[gte]": {strconv.FormatInt(listing.since, 10)}}
+		_, list := testStripeCall(t, stripe, http.MethodGet, "/v1/checkout/sessions", query, "")
+		if data, _ := list["data"].([]any); len(data) != listing.want {
+			t.Fatalf("the sessions of %v: %v", listing, list)
+		}
+	}
 	weekly := url.Values{}
 	for key, values := range form {
 		weekly[key] = values
@@ -173,6 +185,29 @@ func TestFakeStripeSellsATierAsASubscription(t *testing.T) {
 	subtotal, reason, metadata, _ = testStripeInvoiceOf(t, testStripeEventObject(t, stripe, "invoice.paid"))
 	if subtotal != cents(mini) || reason != "subscription_cycle" || metadata["compute_tier"] != "mini" {
 		t.Fatalf("the renewal after the downgrade: %d %s %v", subtotal, reason, metadata)
+	}
+
+	// a month begun is a draft for about an hour, at the price the subscription had: a change within it leaves the amount
+	// as it is, and the invoice carries the metadata its subscription has when it is finalized
+	clock.Advance(31 * 24 * time.Hour)
+	queued := len(stripe.Events().All())
+	draft, err := stripe.BeginRenewal(subscriptionId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if invoice := stripe.Invoice(draft); invoice["status"] != "draft" || len(stripe.Events().All()) != queued {
+		t.Fatalf("a month begun: %v", invoice)
+	}
+	change(pro, "none", "pro")
+	if err := stripe.FinalizeInvoice(draft); err != nil {
+		t.Fatal(err)
+	}
+	subtotal, reason, metadata, _ = testStripeInvoiceOf(t, testStripeEventObject(t, stripe, "invoice.paid"))
+	if subtotal != cents(mini) || reason != "subscription_cycle" || metadata["compute_tier"] != "pro" {
+		t.Fatalf("the month changed before it was charged: %d %s %v", subtotal, reason, metadata)
+	}
+	if err := stripe.FinalizeInvoice(draft); err == nil {
+		t.Fatal("an invoice was finalized twice")
 	}
 
 	// a renewal on a failing card: Stripe's billing retry, then a new card pays it

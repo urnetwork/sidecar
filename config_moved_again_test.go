@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -277,6 +278,50 @@ func TestMovedAgainIsSignedInTurn(t *testing.T) {
 	}
 }
 
+// The keys a merge carried in, which wait for one of the admins to vouch for them.
+type testMovedKeys struct {
+	GkmClient
+	owed       bool
+	vouchErr   error
+	vouchCount int
+}
+
+func (self *testMovedKeys) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (bool, error) {
+	return self.owed, nil
+}
+
+func (self *testMovedKeys) VouchMovedForm(ctx context.Context, repoId Id) error {
+	self.vouchCount += 1
+	self.owed = self.owed && self.vouchErr != nil
+	return self.vouchErr
+}
+
+// The keys a merge carried in are vouched for in the same turns, again after a failure, also where another admin signed
+// every EvsMoved already.
+func TestMovedKeysAreVouchedForInTurn(t *testing.T) {
+	net := newTestConfigNet(t)
+	second := net.admitAdmin("second admin")
+	repoId := net.movedRepo(net.owner, "a repo moved in")
+	net.repoAdmin(net.owner, repoId, second.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+	state := net.log.State()
+	start := time.UnixMilli(state.TimeMs())
+	for turn, ownId := range state.movedSigners(repoId, nil) {
+		keys := &testMovedKeys{owed: true, vouchErr: errTestMovedAgainAway}
+		client := (&testMovedAgainStore{repoId: repoId, signerId: second.sidecarId, state: net.log.State}).client(ownId)
+		client.args = &EvsClientArgs{Gkm: keys}
+		due := time.Duration(turn) * client.settings.MovedAgainTurnWait
+		if wait, err := client.signMovedAgainPass(t.Context(), state, ownId, start, false); keys.vouchCount != 1-turn || wait != due || (err == nil) != (turn == 1) {
+			t.Errorf("turn %d: vouched %d times, waits %s: %v", turn, keys.vouchCount, wait, err)
+		}
+		keys.vouchErr, keys.vouchCount = nil, 0
+		for range 2 {
+			if wait, err := client.signMovedAgainPass(t.Context(), state, ownId, start.Add(due), false); keys.vouchCount != 1 || wait != 0 || err != nil {
+				t.Errorf("turn %d when due: vouched %d times, waits %s: %v", turn, keys.vouchCount, wait, err)
+			}
+		}
+	}
+}
+
 // What a removal's review says of a repo the leaving phone moved in, as the device that asks sees it, and that the
 // removal of a member is held for it: nothing where this device signs for it, and otherwise who could.
 func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
@@ -320,7 +365,9 @@ func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
 	requireRow("the one device that may sign", net.owner.sidecarId, &member, "", false)
 	store.proofErr = ErrEvsMovedUnproven
 	requireRow("the one device that may sign, which never read it", net.owner.sidecarId, &member, InboxKeysWaiting, true)
-	store.proofErr = nil
+	store.proofErr, store.lookErr = nil, errTestMovedAgainAway
+	requireRow("a store that is away", net.owner.sidecarId, &member, InboxKeysWaiting, true)
+	store.lookErr = nil
 
 	// the removal's own signing, before it: the member's plan is held where the store takes none
 	store.signErr = errTestMovedAgainAway
@@ -336,6 +383,32 @@ func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
 	// which its own RepoAdmin{add} went ahead of
 	net.repoAdmin(net.owner, repoId, net.owner.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
 	requireRow("once signed for", reader.sidecarId, &member, "", false)
+}
+
+// The two plans a person reads before a removal, a member's and a device's, name the repo the leaving phone moved in, as
+// a device that does not read it sees it.
+func TestARemovalsPlansNameWhatWasMovedIn(t *testing.T) {
+	ctx := t.Context()
+	world := newTestConfigClientWorld(t)
+	member, phone := world.net.consentedMember("leaving member")
+	staying, _ := world.net.consentedMember("staying member")
+	repoId := world.net.movedRepo(phone, "a repo moved in")
+	world.net.mustPost(phone, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+		Header: world.net.header(), RepoId: repoId.Bytes(), Subject: staying.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+	})
+	admin, _ := testServiceSettingsSidecar(t, world, "owner laptop", world.net.ownerMemberId)
+
+	plan, err := admin.PlanMemberRemoval(ctx, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Inboxes) != 1 || !plan.Inboxes[0].Moved || plan.Inboxes[0].RepoId != repoId || plan.Inboxes[0].Keys != InboxKeysUnread {
+		t.Errorf("the member's plan names %d repos", len(plan.Inboxes))
+	}
+	items := admin.previewInboxKeys(ctx, &DeviceRevokePlan{SidecarId: phone.sidecarId})
+	if len(items) != 1 || items[0].Effect != DeviceRevokeEffectLose || items[0].Kind != DeviceRevokeKindMoved || !bytes.Equal(items[0].Id, repoId.Bytes()) {
+		t.Errorf("the device's plan: %+v", items)
+	}
 }
 
 // Every notice says what is lost, and a name reaches the person alone, never an error.

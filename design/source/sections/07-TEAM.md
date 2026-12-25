@@ -127,7 +127,7 @@ auth code  auth_code gains api_key_id; /auth/code-login refuses a code whose key
 
 **Account authority (QD-1716).** Each person, including the first Owner, controls their own account. `RolePermissionAccount` applies only to the calling user. The synthetic owner of record has no sign-in.
 
-**Roles** (owner decisions 909, 911). The seven built-in roles below, and a team's own roles beside them (RBAC): a person or device may hold several. A built-in role's management rights are signed in the config repo (`AdminSet`, under k of n, for the table's first four, which sign config records; else `MemberAdmit`) and mirrored by the server. A team's own role carries network access, which the apps and `ur admin` compile into the signed policy as a `group:` for its people, a `tag:` for its devices and rules between them, so enforcement stays §8's (§8.5's roles), and any of the built-in roles' management rights an admin gives it, signed as that built-in role's are; a person's roles reach their untagged devices, and a tagged device's roles are its tags'. An identity provider's group maps to a team's own role through SCIM's group changes (7.6), never to a management right. Each role, built in or a team's own, holds one IPv4 range of the bridge's block, from which a device whose first role it is takes its address (§17.4), and a device may reach the union of its roles' rules. In a personal network there are no roles. A team's own role is a row of `ServiceSettings.team_roles` (7.9), its name, group, tag, range and management role, saved by an Owner's or Admin's device with the document's change in one config head: `ur admin roles` and the apps list the roles and add, change or take one away, each change shown and confirmed first. A role is first by its place in the rows, new roles last; an untagged device's roles are those whose group holds its person, a tagged one's those of its tags. Recording a management role grants nothing: each of the role's people gets it by its own signed change (Changing a role, below), which the list names as still due. Decided ahead of its code: ranges for the built-in roles, and the move of an address already held (§17.4). `routePermissionByRoute` maps the 75 Network and AppAdmin routes to permissions, unmapped ones owner-only; API keys and OAuth tokens get scopes ∩ their creator's. `MemberRole` numbers the table's rows from 1 in the order written, 0 being unspecified (7.9's record bytes).
+**Roles** (owner decisions 909, 911). The seven built-in roles below, and a team's own roles beside them (RBAC): a person or device may hold several. A built-in role's management rights are signed in the config repo (`AdminSet`, under k of n, for the table's first four, which sign config records; else `MemberAdmit`) and mirrored by the server. A team's own role carries network access, which the apps and `ur admin` compile into the signed policy as a `group:` for its people, a `tag:` for its devices and rules between them, so enforcement stays §8's (§8.5's roles), and any of the built-in roles' management rights an admin gives it, signed as that built-in role's are; a person's roles reach their untagged devices, and a tagged device's roles are its tags'. An identity provider's group maps to a team's own role through SCIM's group changes (7.6), never to a management right. Each role, built in or a team's own, holds one IPv4 range of the bridge's block, from which a device whose first role it is takes its address (§17.4), and a device may reach the union of its roles' rules. In a personal network there are no roles. A team's own role is a row of `ServiceSettings.team_roles` (7.9), its name, group, tag, range and management role, saved by an Owner's or Admin's device with the document's change in one config head: `ur admin roles` and the apps list the roles and add, change or take one away, each change shown and confirmed first. A role is first by its place in the rows, new roles last; an untagged device's roles are those whose group holds its person, a tagged one's those of its tags. Recording a management role grants nothing: each of the role's people gets it by its own signed change (Changing a role, below), which the list names as still due for one whose built-in role has not those rights, and taking a person out of the role or the role away takes back no built-in role, which `ur admin roles` says. Decided ahead of its code: ranges for the built-in roles, and the move of an address already held (§17.4). `routePermissionByRoute` maps the 75 Network and AppAdmin routes to permissions, unmapped ones owner-only; API keys and OAuth tokens get scopes ∩ their creator's. `MemberRole` numbers the table's rows from 1 in the order written, 0 being unspecified (7.9's record bytes).
 
 | Role | May |
 |---|---|
@@ -1897,19 +1897,30 @@ precedence  a device that held a valid veto before it applied a refuses the acti
             by authority with no recovery-key signature; until then it stalls its shared-group sealing
 own veto    a device holds a veto it signs before it posts it, so one api keeps to itself counts all the same,
             and keeps each veto it holds in its sealed authlog/ until its log closes the proposal, whichever
-            way, or a base drops it: a restart changes nothing, a peer's vetoes are bounded at 64, and nobody
-            else can make it let go. A device whose log starts at a base that folded a, a's effect standing in
-            its rows, refuses that base
+            way, or a base drops it: a restart changes nothing, and nobody else can make it let go. Its own it
+            keeps in its keychain too, so a file lost, unread or put back from an older disk loses none, and a
+            store that comes back is read before it is written; with file and keychain both put back, a peer's
+            HeadCheck brings the veto again. Peers' vetoes are bounded at 64 for each signer, so one stolen
+            device's crowd out nobody's. A device whose log starts at a base that folded a, a's effect
+            standing in its rows, refuses that base
 too late    a veto a device signs 72 h - 10 min or more both after it applied p and after T_p, by its own
             clock, came too late: it is posted, and closes the window where it lands before a, but refuses
             nothing at its signer, which applies a, raises recovery_unseen and offers the revocation. The
             device had the whole window, so an honest recovery nobody vetoed in time stops no one. A veto
-            signed earlier, or by a device that applied p late, refuses a however late its post lands
+            signed earlier, or by a device that applied p late, refuses a however late its post lands. Both
+            ends of the first span are the device's own clock: one put forward by most of the window between
+            them, under a server that also dates p that far back, takes a veto in time for late, and is left
+            with the alarm and the revocation
+nothing to  an activation that changes nothing a later statement could put back (an AdminSet as it stands, a
+reverse     device, member or key only ended) is applied with recovery_unseen though a veto was held, since
+            refusing it would stop the device for good; a tick the log's readers refuse activates nothing and
+            is no fork. The end of the veto's own signer is refused all the same
 going on    a device that refuses a stands before it and reads the log past it rows-only, for three things: its
             person's recovery_unseen, which says that the device refuses the recovery and offers to revoke the
             recovered device from a, signed at the position it stands at; ur status's line; and the reversal.
             At the reversal's entry r it applies a through r, held to the A_r it saw, and nothing (no commit,
-            wrap, sealed write or push) acts on a state between; its FORK toward itself ends there (§6.4)
+            wrap, sealed write or push) acts on a state between; its FORK toward itself ends there (§6.4).
+            Of several refused recoveries each is told, and it stands until every one is reversed
 time        entry times are the sequencer's, api's or on Community the store's holder's: a device applying
             the activation under 72 h - 10 min after it applied p
             raises recovery_unseen, and every admin device offers to revoke the recovered device; a server
