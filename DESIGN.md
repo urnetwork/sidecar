@@ -14063,7 +14063,9 @@ wire      ML-KEM-768 with X25519 alone (OpenSSH 9.9 and later); a handshake ends
 ```text
 receive   the daemon sets receive.procReceiveRefs to refs/heads and refs/tags and receive.advertiseAtomic to false
           (git >= 2.29; §22.9's matrix starts at 2.34), so `git push --atomic` fails before any write and each ref
-          update reports its own status; the pre-receive hook keeps owner decision 81's committer check for all;
+          update reports its own status; it sets core.fsync, so that git syncs a push's objects and refs before it
+          answers, as the journal and the queue sync what they say of the push (git >= 2.36; an older one leaves both to
+          the system); the pre-receive hook keeps owner decision 81's committer check for all;
           before any evs write the local tier refuses a branch named erasure, ur/index or ur/lfs, one under ur/
           whose second component is not this sidecar's id, and one whose short name starts with refs/ (11.6)
 journal   per ref update, before any evs write, the daemon records {old, new} in a sealed journal, and before each

@@ -8,8 +8,9 @@
 //	         goes on with what other repos wait for: the pass that finds them there imports the branches
 //	branch   main first, then each other branch with a push waiting, at the tip its mount has: one import a branch,
 //	         which a stop resumes. A branch the island's repo has at that tip, or that went on from there while another
-//	         branch waited, is done, one the last push deleted has nothing to bring. git makes no ref durable, so after a
-//	         power failure the branch may be gone or stand before its last push: that push's own commit goes then
+//	         branch waited, is done, one the last push deleted has nothing to bring. An older git or build synced no ref,
+//	         so after a power failure the branch may be gone or stand before its last push: that push's own commit goes
+//	         then
 //	stays    a branch the import refuses for good (ErrEvsImportRefused, as where the island's branch went another way or
 //	         keeps files, a step past a push's bounds, git-lfs objects past the store's bound or that neither this device,
 //	         the checkout its mount names included, nor the island holds) and one whose history this mount no longer holds
@@ -243,8 +244,8 @@ type evsLeftBranch struct {
 }
 
 // The branch refName as last, its last push that was accepted, left it, nil for none. The queue's record of a push is
-// durable and git's ref is not, so a power failure can leave the branch gone, or where it stood before. The branch is
-// answered beside errEvsQueueGitStays too.
+// durable and git's ref may not be (hardenGit), so a power failure can leave the branch gone, or where it stood before.
+// The branch is answered beside errEvsQueueGitStays too.
 func (self *EvsLocalRepo) leftBranch(ctx context.Context, refName []byte, last *evsQueueRecord) (*evsLeftBranch, error) {
 	name := EvsGitRefOfName(refName)
 	branch := &evsLeftBranch{refName: refName, source: name}

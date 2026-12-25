@@ -591,6 +591,39 @@ func TestEvsMountStartRemovesHalfWrittenPacks(t *testing.T) {
 	}
 }
 
+// What git writes into a mount is on the disk once it answers, its objects and its refs, in a mount that an older build made
+// too: what the queue says of a push waiting for the holder holds after a power failure.
+func TestEvsMountHasGitSyncWhatItWrites(t *testing.T) {
+	mount := newEvsTestReceiver(t, newEvsTestPublisher(t)).mount
+	flushes := func(input string, args ...string) (string, int) {
+		trace := filepath.Join(t.TempDir(), "trace.json")
+		out, err := mount.git.RunWith(t.Context(), &EvsGitRunArgs{Dir: mount.BareDir, Input: strings.NewReader(input), Env: []string{"GIT_TRACE2_EVENT=" + trace}, Args: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := os.ReadFile(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out)), strings.Count(string(lines), `"category":"fsync","name":"hardware-flush"`)
+	}
+	for _, build := range []string{"this", "an older"} {
+		if build == "an older" {
+			for _, key := range []string{"core.fsync", "core.fsyncMethod"} {
+				evsTestGit(t, mount.BareDir, "config", "--unset", key)
+			}
+			if err := mount.sync.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		oid, objects := flushes("written by a mount of "+build+" build", "hash-object", "-w", "--stdin")
+		_, refs := flushes("", "update-ref", evsLocalDaemonRefPrefix+"/synced", oid)
+		if objects == 0 || refs == 0 {
+			t.Errorf("in a mount of %s build git synced %d objects and %d refs", build, objects, refs)
+		}
+	}
+}
+
 // The system git, whose first command subcommand runs script in its place.
 func evsTestGitFailingOnce(t *testing.T, subcommand string, script string) *EvsGitRunner {
 	t.Helper()
