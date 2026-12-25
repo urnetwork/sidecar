@@ -9,8 +9,10 @@
 //	- a base inside the records shows its signer, its signature, its fold and its tail verdicts, but not its rows;
 //	- a statement whose rule reads one of the two is judged by the base being checked where it matters
 //	  (config_unrecorded.go, config_records_evidence.go), and noted where that decided against it (ConfigBaseDecided);
-//	- the access statements and bridge statements of configRecordsJudge's others aren't judged. Their rows need the
-//	  policy, and the head's own compile gives them where it is run, at the reader's next base.
+//	- the statements of a grant and of a bridge aren't judged (configRecordsJudge). Their rows need the policy, and the
+//	  head's own compile gives them where it is run, at the reader's next base;
+//	- nor is when a repo last lost a holder, which the policy has a part in;
+//	- who signed the head's own settings is asked at every base, until one finds it well signed (judgeHeadRecords).
 //
 // It keeps what one position needs: the state, the chain since the retention point, the states since the last base, and
 // the signing keys of the devices that stand. One that is stopped goes on at the next start (config_records_saved.go).
@@ -84,6 +86,8 @@ type configRecordsReplay struct {
 	// proposals taken as open without the base's word for it
 	doubtedProposals map[[sha256.Size]byte]bool
 	decided          []*ConfigBaseDecided
+	// what the head holds under a signature of its own, nil before holdHead
+	headRecords []*configReplayHeadRecord
 
 	ctx      context.Context
 	progress func(done uint64, total uint64)
@@ -100,7 +104,7 @@ func newConfigRecordsReplay(log *ConfigLog, args *configRecordsReplayArgs) *conf
 	settings := *log.settings
 	keys := newConfigSigningKeyStore(nil)
 	settings.SigningKeys = keys
-	// the prefix rules and the bodies of bridge statements belong to types it doesn't judge
+	// the bodies of bridge statements belong to types it doesn't judge
 	settings.BridgeBodyJudge = nil
 	// few statements ask for the state at a pin, and each kept one holds maps of its own
 	settings.StateAtCheckpointInterval = configRecordsCheckpointInterval
@@ -134,6 +138,51 @@ func (self *configRecordsReplay) refuse(n uint64, signerId *Id, format string, a
 		Reason: "base: the head's records: " + reason, RefusedBase: true, BaseSignerId: signerId}
 }
 
+// A record that the head holds beside the log's, the network's settings or its rules for old versions, under a signature
+// of its own. A reader that follows the log asks who signed it at the base whose head first holds it, and never again
+// (CheckConfigBase). The log doesn't say which base that is, so a replay asks at each until one takes it.
+type configReplayHeadRecord struct {
+	path       string
+	signedType bridge.SignedType
+	signed     *bridge.Signed
+	sha256     []byte
+	// the roles that sign it
+	allow func(role bridge.MemberRole) bool
+	taken bool
+}
+
+// Takes up the records whose signers the replay is to judge, once and before its first entry.
+func (self *configRecordsReplay) holdHead(head *ConfigHead) error {
+	if self.headRecords != nil {
+		return nil
+	}
+	held := []*configReplayHeadRecord{}
+	for _, record := range []*configReplayHeadRecord{
+		{path: ConfigHeadServiceSettingsPath, signedType: bridge.SignedType_SIGNED_SERVICE_SETTINGS, allow: configAdminSignerRole},
+		{path: ConfigHeadVersioningRulesPath, signedType: bridge.SignedType_SIGNED_VERSIONING_RULES, allow: configVersioningRulesSignerRole},
+	} {
+		signed, _, err := head.signedRecord(record.path, record.signedType)
+		if err != nil {
+			return err
+		}
+		if signed != nil {
+			record.signed, record.sha256 = signed, head.recordSha256(record.path)
+			held = append(held, record)
+		}
+	}
+	self.headRecords = held
+	return nil
+}
+
+// Asks at the base after the state here whether each record not taken yet is signed by a device that may sign it there.
+func (self *configRecordsReplay) judgeHeadRecords() {
+	for _, record := range self.headRecords {
+		if !record.taken {
+			record.taken = configHeadRecordSignedByRole(self.state, record.signed, record.signedType, record.allow) == nil
+		}
+	}
+}
+
 // Applies one record of the head, each in its turn. The walk has checked its position.
 func (self *configRecordsReplay) apply(record *protocol.ConfigRecord) error {
 	if self.passed != nil {
@@ -161,7 +210,15 @@ func (self *configRecordsReplay) finish() error {
 			return err
 		}
 	}
-	return self.checkBase(self.Base.n, self.Header, self.SignerId, nil)
+	if err := self.checkBase(self.Base.n, self.Header, self.SignerId, nil); err != nil {
+		return err
+	}
+	for _, record := range self.headRecords {
+		if !record.taken {
+			return self.refuse(self.Base.n, self.knownSigner(), "%s: at no base could its signer sign it", record.path)
+		}
+	}
+	return nil
 }
 
 // The device that signed the base, where the key its own rows give for that device is the log's; nil otherwise, since
@@ -487,6 +544,7 @@ func (self *configRecordsReplay) checkBase(n uint64, header *bridge.ProjectionHe
 			return self.refuse(n, &signerId, "%v", err)
 		}
 	}
+	self.judgeHeadRecords()
 	return nil
 }
 
@@ -518,8 +576,8 @@ func (self *configRecordsReplay) checkTail(n uint64, header *bridge.ProjectionHe
 }
 
 // What leaves at a base that folds through foldedThrough: proposals that closed or ran out by its fold, forwarding
-// Delegations its retention point passes (foldRows), what no later base's tail can reach, and the keys of devices and
-// Delegations that sign nothing more.
+// Delegations its retention point passes (foldRows), access rows no base keeps (configFoldedAclRows), what no later
+// base's tail can reach, and the keys of devices and Delegations that sign nothing more.
 func (self *configRecordsReplay) dropAtBase(next *configStateBuilder, previous *configBase, foldedThrough uint64) {
 	timeMs := int64(0)
 	if i := len(self.entries) - int(self.state.n-foldedThrough) - 1; 0 <= i && i < len(self.entries) {
@@ -530,6 +588,9 @@ func (self *configRecordsReplay) dropAtBase(next *configStateBuilder, previous *
 	})
 	point := configRetentionPointAt(previous, foldedThrough)
 	next.dropDelegations(func(row *bridge.DelegationRow) bool { return configForwardingRowLeaves(row, point) })
+	if next.state.aclRows != nil {
+		next.setAclRows(configFoldedAclRows(next.state.aclRows, point, timeMs))
+	}
 
 	keep := map[[bridge.SigningKeyHashSize]byte]bool{}
 	for _, row := range next.state.sidecars {

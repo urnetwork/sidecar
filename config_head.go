@@ -44,8 +44,9 @@
 // previous base's head held, byte for byte, its signer not judged again: §7.9's Writes judges a record at its parent
 // head, and D-TEAM-26 has what a since-revoked device signed stand until an Owner or Admin files another (QD-1207). A
 // record a head removes and a later head puts back is new again and judged again, so none returns under a signer who
-// no longer stands. A reader that starts at a base cannot tell a carried record from a new one and judges no record's
-// signer there, so warm, new and cold readers hold the same records at every base. The state keeps each record's
+// no longer stands. A reader that starts at a base cannot tell a carried record from a new one, so it asks whether the
+// signer could sign the record at any base so far (config_records_replay.go). Warm, new and cold readers hold the same
+// records at every base of an honest log. The state keeps each record's
 // Signed bytes' hash beside it (ConfigState), as ConfigClient's verified heads do.
 //
 // A head knows every path it may hold, and refuses one it does not, so a writer and a reader of one version agree on
@@ -1081,11 +1082,11 @@ func checkConfigBase(head *ConfigHead, check configHeadVerification, rows *Confi
 // check.Folded; the chain recomputed from the genesis through the records before check.FoldedFrom reaches the first
 // held entry's prev_chain, and passes through check.Floor when the reader held a pin there (DESIGN-DETAILS 5.5); its
 // ServiceSettings keeps its bounds; and the base's rows hold its ServiceSettings' Team scopes exactly (QD-1163). No
-// compile is checked: the reader holds no rows at folded_through but the base's. Nor is a record's signer: this reader
-// cannot tell a record the head carries from one it first holds, so it takes both records as every reader before it
-// took them, each beside its Signed bytes' hash, and the next base keeps whichever its head carries (QD-1207). A
-// refused BridgeBlock forks no reader, so its readers may hold another, and this one holds the head's only as one a
-// head first holds, judged at check.AnchorState, none without (QD-1205).
+// compile is checked: the reader holds no rows at folded_through but the base's. Which base's head first held a record
+// this reader cannot tell, so check.records asks for its signer at each and refuses one that none takes, and a check
+// without them takes it as given. Either way its Signed bytes' hash stays beside it, and the next base keeps whichever
+// its head carries (QD-1207). A refused BridgeBlock forks no reader, so its readers may hold another, and this one holds
+// the head's only as one a head first holds, judged at check.AnchorState, none without (QD-1205).
 func checkConfigAnchor(head *ConfigHead, check *ConfigHeadCheck) (*ConfigHeadFacts, error) {
 	return checkConfigAnchorRecords(head, configHeadVerification{ConfigHeadCheck: check})
 }
@@ -1117,6 +1118,11 @@ func checkConfigAnchorRecords(head *ConfigHead, check configHeadVerification) (*
 		}
 		if rowsErr == nil {
 			recovery = newConfigRecoveryWalk(rows.GetMembers())
+		}
+	}
+	if check.records != nil {
+		if err := check.records.holdHead(head); err != nil {
+			return nil, err
 		}
 	}
 	// the head's records walked a fold at a time, each fold let go before the next (owner decision 815)

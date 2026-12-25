@@ -13,7 +13,10 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -217,6 +220,8 @@ func (self *configRecordsReplay) rowEvidence(statement *configStatement, n uint6
 		return configEvidenceOf(base.keys[string(body.GetKeyId())].GetAt() == n)
 	case *protocol.KeyRevoke:
 		return configEvidenceOf(base.keys[string(body.GetKeyId())].GetRevokedAt() == n)
+	case *protocol.RepoCreate:
+		return repoEvidence(base.aclRows.GetRepos(), body.GetRepoId(), n, statement.timeMs)
 	case *protocol.IndexerSet:
 		key := configIndexerKey{sidecarId: configIdOrZero(body.GetSidecarId()), scope: body.GetScope(), enclaveId: configIdOrZero(body.GetEnclaveId())}
 		row, held := base.indexers[key], self.state.indexers[key]
@@ -236,6 +241,21 @@ func (self *configRecordsReplay) rowEvidence(statement *configStatement, n uint6
 		if proposal := base.proposals[[sha256.Size]byte(body.GetProposalId())]; proposal != nil {
 			return configEvidenceOf(slices.ContainsFunc(proposal.row.GetSigners(), func(signer *bridge.ProposalSigner) bool { return signer.GetAt() == n }))
 		}
+	}
+	return configEvidenceNone
+}
+
+// The same for a repo's creation at n and timeMs: its row never leaves. It keeps the time of the creation until the repo
+// first loses a holder, and the creator among its admins until that one is removed or added again.
+func repoEvidence(repos []*protocol.AclRepo, repoId []byte, n uint64, timeMs int64) configEvidence {
+	i := slices.IndexFunc(repos, func(repo *protocol.AclRepo) bool { return bytes.Equal(repo.GetRepoId(), repoId) })
+	switch {
+	case i < 0:
+		return configEvidenceRefused
+	case repos[i].GetHoldersShrunkAt() == 0:
+		return configEvidenceOf(repos[i].GetHoldersShrunkTimeMs() == timeMs)
+	case slices.ContainsFunc(repos[i].GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool { return admin.GetAt() == n }):
+		return configEvidenceTook
 	}
 	return configEvidenceNone
 }
@@ -284,8 +304,8 @@ func (self *configRecordsReplay) memberRevokedAt(memberIdBytes []byte, n uint64)
 	return true
 }
 
-// Holds the base's rows, at its fold, to the state here: all that the log alone gives (configLogPart), and the
-// suspensions beside it.
+// Holds the base's rows, at its fold, to the state here: all that the log alone gives (configLogPart), and of the access
+// rows the repos, the suspensions and the audit's opt-in.
 func (self *configRecordsReplay) checkRows() error {
 	held := configGenesisCompileRows(self.state.genesis, self.state.genesisChain)
 	if self.state.base != nil {
@@ -317,15 +337,89 @@ func (self *configRecordsReplay) checkRows() error {
 	if err := configCompareLogPart(self.Rows, part); err != nil {
 		return err
 	}
+	aclRows, err := self.keptAclRows()
+	if err != nil {
+		return err
+	}
+	return configCompareAclPart(self.Folded.aclRows, aclRows, self.state.genesis)
+}
+
+// The access rows that the log gives a base which folds through the state here, each person's own repos with the devices
+// consented for that person now.
+func (self *configRecordsReplay) keptAclRows() (*protocol.AclRows, error) {
+	if self.state.base == nil {
+		return &protocol.AclRows{}, nil
+	}
+	acl, err := self.state.Acl()
+	if err != nil {
+		return nil, err
+	}
+	kept := aclRowsCopy(configFoldedAclRows(self.state.aclRows, configRetentionPointAt(self.state.base, self.Header.GetFoldedThrough()), self.state.timeMs))
+	// the entries list them as they come (configAdvanceConsents), and a replay once, here
+	kept.Repos, _ = acl.listConsentedOwnerDevices(kept.GetRepos())
+	return kept, nil
+}
+
+// What a base keeps of the log's access rows, retentionPoint being its own and timeMs the time of the newest entry it
+// folds: an admin removed before that point leaves (aclRowsKeptAt), and so does an audit that ended (compileAudit).
+func configFoldedAclRows(rows *protocol.AclRows, retentionPoint uint64, timeMs int64) *protocol.AclRows {
+	kept := aclRowsKeptAt(rows, retentionPoint)
+	if notAfter, ok := aclAuditNotAfter(kept.GetAudit().GetAuditOptIn()); kept.GetAudit() != nil && ok && notAfter <= timeMs {
+		kept = aclFoldAuditOptOut(kept)
+	}
+	return kept
+}
+
+// Holds a base's access rows to held, the log's: the repos, the suspensions, and an audit no wider than its opt-in. The
+// rest is the policy's, and so is when a repo last lost a holder.
+func configCompareAclPart(given *protocol.AclRows, held *protocol.AclRows, genesis *bridge.Genesis) error {
+	givenRepos, heldRepos := configLogRepos(given, genesis), configLogRepos(held, genesis)
+	for i := range max(len(givenRepos), len(heldRepos)) {
+		if i < len(givenRepos) && i < len(heldRepos) && proto.Equal(givenRepos[i], heldRepos[i]) {
+			continue
+		}
+		named := heldRepos
+		if i < len(givenRepos) {
+			named = givenRepos
+		}
+		return fmt.Errorf("rows: repo %s is not the log's at the fold", configIdOrZero(named[i].GetRepoId()))
+	}
 	suspensions := func(rows *protocol.AclRows) []*protocol.AclSuspension {
 		sorted := &protocol.AclRows{Suspensions: slices.Clone(rows.GetSuspensions())}
 		aclSortRows(sorted)
 		return sorted.Suspensions
 	}
-	if !configRowsEqual(suspensions(self.Folded.aclRows), suspensions(self.state.aclRows)) {
+	if !configRowsEqual(suspensions(given), suspensions(held)) {
 		return errors.New("rows: suspensions are not the log's at the fold")
 	}
+	optIn := &protocol.AuditOptIn{}
+	if err := proto.Unmarshal(held.GetAudit().GetAuditOptIn(), optIn); err != nil {
+		return fmt.Errorf("rows: the audit's opt-in: %w", err)
+	}
+	if !bytes.Equal(given.GetAudit().GetAuditOptIn(), held.GetAudit().GetAuditOptIn()) ||
+		slices.ContainsFunc(given.GetAudit().GetReaderAtoms(), func(reader []byte) bool {
+			return !slices.ContainsFunc(optIn.GetReaderAtoms(), func(named []byte) bool { return bytes.Equal(named, reader) })
+		}) {
+		return errors.New("rows: the audit is not the log's at the fold")
+	}
 	return nil
+}
+
+// The repos of rows as the log alone gives them, by id: with the consented devices in order, without when each last lost
+// a holder, and without the row that such a loss makes for the config repo (configSetShrunkAt).
+func configLogRepos(rows *protocol.AclRows, genesis *bridge.Genesis) []*protocol.AclRepo {
+	configRepo := &protocol.AclRepo{RepoId: genesis.GetConfigRepoId(), Kind: protocol.RepoKind_REPO_KIND_CONFIG}
+	sorted := &protocol.AclRows{}
+	for _, repo := range rows.GetRepos() {
+		repo = proto.CloneOf(repo)
+		repo.HoldersShrunkAt, repo.HoldersShrunkTimeMs = 0, 0
+		repo.ConsentedSidecarIds = aclSortBytesList(repo.ConsentedSidecarIds)
+		if !proto.Equal(repo, configRepo) {
+			sorted.Repos = append(sorted.Repos, repo)
+		}
+	}
+	aclSortRows(sorted)
+	return sorted.Repos
 }
 
 // The state a base's rows give at its fold, before next applies its tail: what a replay asks.

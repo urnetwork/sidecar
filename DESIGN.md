@@ -8518,9 +8518,10 @@ tokens    evs and gkm honor a capability for R only while its subject holds that
 
 The records hold every entry whole, from entry 1 on. So a full reader that starts at a base b which it hasn't checked before will replay the records of b's config head from the genesis, and after them the entries it holds up to b-1, by the statement rows' own rules above. It refuses b, as a fork that names b's signer, unless:
 1. the signer of every base on the way, and b's own, was a config writer at the position before that base;
-2. b's rows hold what the replay gives at b's fold: members and roles, devices, delegations, registered keys, proposals, designations, the ring, tag claims and suspensions;
-3. the number of signatures that counts after b is the replay's; and
-4. b's `tail_verdicts` are the replay's verdicts.
+2. b's rows hold what the replay gives at b's fold: members and roles, devices, delegations, registered keys, proposals, designations, the ring, tag claims, suspensions, repos with their access logs and an audit's opt-in;
+3. the number of signatures that counts after b is the replay's;
+4. b's `tail_verdicts` are the replay's verdicts; and
+5. the ServiceSettings and VersioningRules in b's config head are signed by a device that could sign them at some base up to b, as a device that follows the log asks at the base whose head first holds them.
 
 *Checked before* goes by the base, never by the config head it names: b lies at or before the newest pin of a log that this device published as a full reader. A rows-only pass checks nothing in this sense. So a phone that starts again at a base it has checked replays nothing.
 
@@ -8528,16 +8529,18 @@ The records leave one thing out: each earlier base's settings and policy. Some v
 
 | The log alone gives it, so it is checked exactly | A setting or the policy of that time decided too |
 |---|---|
-| Members and roles, given or changed; suspensions and an owner's confirmations | A person outside the AdminSet admitting their own next device, also with their recovery key (`self_admit`) |
+| Members and roles, given or changed; suspensions and an owner's confirmations; an audit's opt-in and its end | A person outside the AdminSet admitting their own next device, also with their recovery key (`self_admit`) |
 | The AdminSet, k of n, proposals and cosigns | A removal by the directory's device (`scim_signer`) |
 | The devices of Owners and Admins, and any device that an Owner's, Admin's or IT admin's device admits | Admissions, revocations and Delegations by a tag's owner, and the direct-admission list |
 | Every revocation by one of them, by the device's own member or for a compromise | Enclaves, their keys and their egress (the feature bits) |
-| Recovery bindings, their windows and vetoes | Grants, shares and access logs of repos, and the bridge ledger, which the replay doesn't judge |
+| Recovery bindings, their windows and vetoes | A repo that an agent creates, which needs a rule of the policy |
+| Shares and access logs of repos | When a repo last lost a holder (`holders_shrunk_at`), a grant's activation and the bridge ledger, which the replay doesn't judge |
 
 For the right column b's rows decide whether the statement took effect, and for b's tail its `tail_verdicts` do. Every other part of the statement's rule must hold.
 - **The limit, accepted.** A false base can make such a statement count or not count. It can't make a member, a role, an Owner's or Admin's device or a config writer that the log didn't give.
 - **Who sees it.** The device that found such statements lists them in `ur doctor`, and in the Team's audit list for whoever may open that list: which statement, which base, and who signed the base. It lists those that b says did not take effect, and those that did although b's own settings and policy would refuse them. No alarm is raised and no start is refused for them.
 - **When it refuses**, the device doesn't start there and keeps no state from the base. It says that this network's log doesn't hold what its first base claims, and names the device that signed it.
+- **An older signed record** can come back: the log doesn't say which settings a head held, so a false base can carry a ServiceSettings that an admin signed once and another replaced since. It can't carry one that no admin signed.
 - **Who pushed is another question.** The rule judges who signed the bases, not who pushed to the config repo. What the `anchor` row accepts stays accepted.
 - **Where it can't run.** The iOS VPN extension's own forwarder reads the head, but its memory doesn't allow a second state. Alone, with the app closed for longer than entries are kept, it takes the base as it finds it. The app checks the base at its next start; when it refuses it, the extension drops its state and its stored log.
 - **After a site loss** api adopts what devices still hold, so its log can start at a base too. The same check covers that.
