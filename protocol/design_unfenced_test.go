@@ -352,6 +352,8 @@ enum EvsRepoState {
 enum EvsStoreMode {
   EVS_STORE_MODE_UNSPECIFIED = 0; EVS_STORE_HOSTED = 1; EVS_STORE_NETWORK = 2; EVS_STORE_ISLAND = 3;
 }
+// 11.12's Migration: how far a moved repo's frees have come.
+enum EvsMovedFrees { EVS_MOVED_FREES_UNSPECIFIED = 0; EVS_MOVED_FREES_BEGUN = 1; EVS_MOVED_FREES_DONE = 2; }
 enum EvsRefusalCode {
   EVS_REFUSAL_CODE_UNSPECIFIED = 0; EVS_REFUSAL_SCOPE = 1; EVS_REFUSAL_TIME_STALE = 2; EVS_REFUSAL_REPO_KEYING = 3;
   EVS_REFUSAL_REPO_DELETED = 4; EVS_REFUSAL_QUOTA_PAYMENT = 5; EVS_REFUSAL_QUOTA_LIMIT = 6;
@@ -396,7 +398,7 @@ message EvsRepoObject {
   bytes migration_id = 11; EvsStoreMode moved_to = 12;
   bytes migration_source_genesis = 13; bytes migration_witness_update = 14; uint64 moved_gkm_floor = 15;
   uint64 migration_witness_revision = 16; bytes migration_group_forms = 17; bytes migration_activation_receipt = 18;
-  bytes migration_source_cut = 19;
+  bytes migration_source_cut = 19; EvsMovedFrees moved_frees = 20;
 }
 message EvsRepoPlacement { string cluster_id = 1; bytes creator_sidecar_id = 2; }
 // 11.13's index row, by EVSB-M2-10's plan line: pidx/ entries and the containers they name.
@@ -1031,6 +1033,7 @@ enum MailSendMode { MAIL_SEND_MODE_UNSPECIFIED = 0; MAIL_SEND_BDAT = 1; MAIL_SEN
 enum MailOutcomeKind {
   MAIL_OUTCOME_KIND_UNSPECIFIED = 0; MAIL_OUTCOME_SENT = 1; MAIL_OUTCOME_QUEUED = 2; MAIL_OUTCOME_DEFERRED = 3;
   MAIL_OUTCOME_TOO_LARGE = 4; MAIL_OUTCOME_REFUSED = 5; MAIL_OUTCOME_TLS_REFUSED = 6; MAIL_OUTCOME_FAILED = 7;
+  MAIL_OUTCOME_CANCELLED = 8; MAIL_OUTCOME_UNCONFIRMED = 9;
 }
 message MailOutcome {
   string domain = 1; MailSendMode mode = 2; uint64 byte_count = 3; uint64 cap_byte_count = 4;
@@ -1040,7 +1043,10 @@ message MailOutcome {
 // The record's send_id is QD-1122's (question mail-m9-06-send-result-owner): the send its o/ entry's Message-ID names.
 message MailOutcomeRecord { repeated MailOutcome outcomes = 1; bytes send_id = 2; repeated MailRecipientProgress recipient_progress = 3; }
 // Optional private progress for partially answered recipient domains, bound to the signed outbox envelope.
-message MailRecipientProgress { string domain = 1; bytes envelope_sha256 = 2; repeated uint32 delivered = 3; repeated uint32 refused = 4; }
+message MailRecipientProgress {
+  string domain = 1; bytes envelope_sha256 = 2; repeated uint32 delivered = 3; repeated uint32 refused = 4;
+  bytes offer_send_id = 5; bool offer_answered = 6; bytes sidecar_id = 7;
+}
 // §15.7's p/ row, with DESIGN-DETAILS 3.7's fields for SMTP-M9-09 in the order it writes them.
 message MailProverRecord {
   uint64 smtp_data_proof_bytes = 1; uint64 data_bytes_per_s = 2; uint64 measure_time_ms = 3;

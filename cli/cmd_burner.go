@@ -3,7 +3,7 @@
 //	ur burner create <site> [--network=<net>]    a burner for site, <name>@<blabel>.<net>.<root>, with a vault entry
 //	ur burner ls [--network=<net>]               this member's burners, burned and paused ones included
 //	ur burner burn <burner> [--network=<net>]    burns a burner, by its address or label, confirmed on the terminal:
-//	                                             receivers refuse its mail from then on and the label is never reused
+//	                                             its mail bounces from then on and the label is never reused
 //	ur burner pause <burner> [--network=<net>]   receivers refuse its mail until resume
 //	ur burner resume <burner> [--network=<net>]
 //	ur burner password <login> [--code | --notes] [--network=<net>]   one login's password, code or notes on the
@@ -303,7 +303,7 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	case options["burn"] == true:
 		params.Burner = urOptionString(options, "<burner>")
-		confirmed, err := confirmOnTty(cli, fmt.Sprintf("burn %s for good? its mail is refused from now on and its label is never reused", params.Burner))
+		confirmed, err := confirmOnTty(cli, fmt.Sprintf("burn %s? mail to this address will bounce from now on, and you can't undo this", params.Burner))
 		if err != nil {
 			return err
 		}

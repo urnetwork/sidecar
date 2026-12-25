@@ -922,15 +922,21 @@ func (self *Sidecar) aclPlanAtRef(ctx context.Context, source []byte, subjects *
 	if err != nil {
 		return nil, nil, err
 	}
+	plan.standsAt(writer, tip)
+	return writer, plan, nil
+}
+
+// Holds the plan, its digest with it, to the exact main-ref position tip and the records a save there leaves out, saved by
+// writer, nil for a preview alone.
+func (self *AclSavePlan) standsAt(writer *ConfigWriter, tip *ConfigHeadTip) {
 	encoded := binary.BigEndian.AppendUint64([]byte("urnetwork-sidecar-v1/acl-save-exact-head\x00"), tip.Version)
 	encoded = append(encoded, tip.Chain[:]...)
-	encoded = append(encoded, plan.Digest[:]...)
+	encoded = append(encoded, self.Digest[:]...)
 	for _, record := range tip.leftOut {
 		encoded = append(append(encoded, record.Record...), record.SignerId.Bytes()...)
 	}
-	plan.Digest = sha256.Sum256(encoded)
-	plan.PreviewOnly, plan.ref, plan.LeftOut = writer == nil, tip, tip.leftOut
-	return writer, plan, nil
+	self.Digest = sha256.Sum256(encoded)
+	self.PreviewOnly, self.ref, self.LeftOut = writer == nil, tip, tip.leftOut
 }
 
 // Saves a policy as the person confirmed its preview (D-CORE-13): never from MCP, a hook or an unconfirmed call, and
@@ -944,14 +950,66 @@ func (self *Sidecar) SaveAclPolicyWithSubjects(ctx context.Context, source []byt
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	writer, plan, err := self.aclPlanAtRef(ctx, source, subjects, false)
+	return self.aclSaveAsked(ctx, func() (*ConfigWriter, *AclSavePlan, error) {
+		writer, plan, err := self.aclPlanAtRef(ctx, source, subjects, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		if plan.Digest != digest {
+			return nil, nil, fmt.Errorf("%w: the config ref or its policy changed. Run the ACL preview again", ErrAclSaveUnconfirmed)
+		}
+		return writer, plan, nil
+	})
+}
+
+// Saves what plan answers, which refuses one that isn't what the person confirmed. In a browser the person's presence
+// key confirms the plan and its document over the exact head it takes the place of, right before the save (owner decision 1165),
+// since whoever runs the page could change the rules otherwise. An app's own confirmation stands before the save.
+func (self *Sidecar) aclSaveAsked(ctx context.Context, plan func() (*ConfigWriter, *AclSavePlan, error)) (*bridge.AuthPin, error) {
+	writer, planned, err := plan()
 	if err != nil {
 		return nil, err
 	}
-	if plan.Digest != digest {
-		return nil, fmt.Errorf("%w: the config ref or its policy changed. Run the ACL preview again", ErrAclSaveUnconfirmed)
+	asked, err := self.confirmAclSave(ctx, planned)
+	if err != nil {
+		return nil, err
 	}
-	return AclSave(ctx, writer, plan)
+	if asked {
+		// the network can have gone on while the person was asked, and a new name can mean somebody else by now
+		confirmed := planned.Digest
+		if writer, planned, err = plan(); err != nil {
+			return nil, err
+		}
+		if planned.Digest != confirmed {
+			return nil, ErrAclSaveUnconfirmed
+		}
+	}
+	return AclSave(ctx, writer, planned)
+}
+
+// Asks for the person's presence key where a browser runs this, and answers whether it was asked.
+func (self *Sidecar) confirmAclSave(ctx context.Context, plan *AclSavePlan) (asked bool, err error) {
+	if plan == nil || plan.ref == nil {
+		return false, ErrAclSaveUnconfirmed
+	}
+	document, err := plan.Head.ReadFile(ConfigHeadPolicyPath)
+	if err != nil {
+		return false, err
+	}
+	return self.confirmAclDocument(ctx, document, plan.ref, plan.Digest)
+}
+
+// Asks whether document takes its place at tip, by the presence key: ErrSidecarActPresence for every answer but the
+// person's yes. digest is the plan's, which says whom each name of the document stands for.
+func (self *Sidecar) confirmAclDocument(ctx context.Context, document []byte, tip *ConfigHeadTip, digest [sha256.Size]byte) (asked bool, err error) {
+	content := binary.BigEndian.AppendUint64(nil, tip.Version)
+	content = append(append(content, tip.Chain[:]...), digest[:]...)
+	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveAccessRule, content: append(content, document...)})
+	if err != nil || !gate.waits(nil) {
+		return false, err
+	}
+	// the policy is the network's, which every question names, and in no vault
+	return true, gate.confirm(ctx, Id{})
 }
 
 // The document's tests over this device's last verified state, as `ur acl test` runs them with no network: a config

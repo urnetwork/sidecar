@@ -1359,6 +1359,7 @@ func (self *programShareCatalog) tips() map[string][]*programShareVersion {
 	return tips
 }
 
+// The versions that no other version replaces, by share.
 func programShareTips(versions []*programShareVersion) map[string][]*programShareVersion {
 	replaced := map[Id]bool{}
 	seen := map[Id]bool{}

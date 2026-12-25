@@ -93,6 +93,13 @@ type InferSettings struct {
 	// How long a helper asked to exit, its input closed, may take before it is killed: 5 seconds. Non-positive kills it
 	// at once.
 	EngineStopTimeout time.Duration
+	// How long a helper may take to start, confine itself and answer when the daemon looks whether one runs here, with
+	// no model: 20 seconds, a slow disk's read of its program. Past it nothing is known yet. Non-positive ends every such
+	// look at once.
+	EngineCheckTimeout time.Duration
+	// How long a read of what this device can run waits for that look: 2 seconds. Past it the read says that nothing is
+	// known yet, and the next one asks again. Non-positive waits for none.
+	EngineCheckWaitTimeout time.Duration
 	// How long a loaded model stays with no call on it: 5 minutes. It holds gigabytes, and the next call loads it again
 	// in under a minute. Non-positive keeps it loaded.
 	EngineIdleTimeout time.Duration
@@ -366,6 +373,8 @@ func DefaultInferSettings() *InferSettings {
 		EngineLoadTimeout:           5 * time.Minute,
 		EngineCancelTimeout:         10 * time.Second,
 		EngineStopTimeout:           5 * time.Second,
+		EngineCheckTimeout:          20 * time.Second,
+		EngineCheckWaitTimeout:      2 * time.Second,
 		EngineIdleTimeout:           5 * time.Minute,
 		EngineConfineSystemReadPaths: []string{
 			"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/usr/local/lib",

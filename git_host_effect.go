@@ -41,6 +41,7 @@ type gitHostPushEffect struct {
 	cut bool
 }
 
+// Sends the approved push once; asked again, it only reports how the earlier send stands.
 func (self *gitHostPushEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	self.ran = true
 	if spend, ok := ApprovalSpendFromContext(ctx); ok && spend.Retry {
@@ -132,18 +133,22 @@ type gitHostApprovedRun struct {
 	repository string
 }
 
+// The repository is opened as for a tainted run.
 func (self *gitHostApprovedRun) Tainted() bool {
 	return true
 }
 
+// A lookup is no scheduled run.
 func (self *gitHostApprovedRun) Scheduled() bool {
 	return false
 }
 
+// Only the approved repository counts as opened.
 func (self *gitHostApprovedRun) GitHostOpened(name string) (bool, error) {
 	return name == self.repository, nil
 }
 
+// Refuses to open any repository but the approved one.
 func (self *gitHostApprovedRun) OpenGitHost(ctx context.Context, name string) error {
 	if name != self.repository {
 		return ErrGitHostAsk

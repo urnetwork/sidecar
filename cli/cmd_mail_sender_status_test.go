@@ -67,8 +67,8 @@ func TestUrMailStatusSaysThatThisUrSendsNothingOutside(t *testing.T) {
 	if sender < 0 || internet < sender || strings.Contains(strings.Join(lines, "\n"), "synthetic reason") {
 		t.Errorf("the lines %q", lines)
 	}
-	if !strings.Contains(urMailExamplesText(false), urMailNoProver) || strings.Contains(urMailExamplesText(true), urMailNoProver) {
-		t.Error("the help doesn't follow the prover")
+	if strings.Contains(urMailExamples, urMailNoProver) {
+		t.Error("the help says that ur sends no mail outside the network")
 	}
 }
 

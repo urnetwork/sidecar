@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -23,48 +24,46 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
-// The ur package that a Go app imports has one import for each call of the table and no other, and both hold the same
-// numbers for the errors.
+// The ur package that a Go app imports has one import for each area of the table and no other, and the messages that both
+// ends share name each call of the table and no other.
 func TestGoAppCallsAreWhatTheUrPackageImports(t *testing.T) {
 	source, err := os.ReadFile("ur/bridge_wasip1.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	imported := []string{}
-	for _, match := range regexp.MustCompile(`(?m)^//go:wasmimport ur\.(\S+) (\S+)$`).FindAllStringSubmatch(string(source), -1) {
-		if match[1] != "rt" {
-			imported = append(imported, match[1]+"."+match[2])
+	for _, match := range regexp.MustCompile(`(?m)^//go:wasmimport (ur\.\S+) (\S+)$`).FindAllStringSubmatch(string(source), -1) {
+		if match[1] == "ur.rt" || match[1] == "ur.pipe" {
+			continue
 		}
-	}
-	rows := []string{}
-	for _, row := range goAppCallRows {
-		rows = append(rows, row.area+"."+row.name)
+		if match[2] != "open" {
+			t.Errorf("%s has %s", match[1], match[2])
+		}
+		imported = append(imported, match[1])
 	}
 	slices.Sort(imported)
-	slices.Sort(rows)
-	if !slices.Equal(imported, rows) {
-		t.Fatalf("the ur package imports %v, the table has %v", imported, rows)
+	if areas := slices.Sorted(slices.Values(GoAppAreas())); !slices.Equal(imported, areas) {
+		t.Errorf("the ur package imports %v, the table has %v", imported, areas)
 	}
-	codes, err := os.ReadFile("ur/ur.go")
+	messages, err := os.ReadFile("ur/wire/messages.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	named := map[string]GoAppCode{"Refused": GoAppCodeRefused, "NotFound": GoAppCodeNotFound, "Conflict": GoAppCodeConflict, "TooMuch": GoAppCodeOverLimit,
-		"Offline": GoAppCodeOffline, "CannotListen": GoAppCodeCannotListen, "Invalid": GoAppCodeInvalid, "Closed": GoAppCodeClosed, "Failed": GoAppCodeFailed,
-		"Uncertain": GoAppCodeUncertain, "NewerApp": GoAppCodeNewerApp}
-	found := regexp.MustCompile(`(?m)^\tcode(\w+) += (\d+)$`).FindAllStringSubmatch(string(codes), -1)
-	if len(found) != len(named) || len(named) != len(goAppCodeNames) {
-		t.Fatalf("%d codes in ur, %d in the core, want %d", len(found), len(goAppCodeNames), len(named))
+	named, rows := map[string]bool{}, map[string]bool{}
+	for _, match := range regexp.MustCompile(`(?m)^\tCall\w+ += "(\w+)"$`).FindAllStringSubmatch(string(messages), -1) {
+		named[match[1]] = true
 	}
-	for _, match := range found {
-		if fmt.Sprint(int(named[match[1]])) != match[2] {
-			t.Errorf("code %s is %s in ur and %d in the core", match[1], match[2], named[match[1]])
+	for _, row := range goAppCallRows {
+		rows[row.name] = true
+		if (row.handle == nil) == (row.serve == nil) {
+			t.Errorf("%s.%s doesn't have one way to be answered", row.area, row.name)
 		}
 	}
-	if !strings.Contains(string(codes), fmt.Sprintf("BridgeVersion = %d\n", GoAppBridgeVersion)) {
-		t.Error("ur and the core speak other versions of the bridge")
+	if !maps.Equal(named, rows) {
+		t.Errorf("the messages name %v, the table has %v", slices.Sorted(maps.Keys(named)), slices.Sorted(maps.Keys(rows)))
 	}
 }
 
@@ -75,14 +74,14 @@ func TestGoAppTableGivesNothingOfThePersons(t *testing.T) {
 	for _, row := range goAppCallRows {
 		areas[row.area] = true
 		needed := row.need != goAppNeedNothing
-		if (row.tier == goAppTierWrite || row.tier == goAppTierOutward || row.area != goAppAreaApp) && !needed {
+		if (row.tier == goAppTierWrite || row.tier == goAppTierOutward || row.area != goAppAreaDevice) && !needed {
 			t.Errorf("%s.%s needs nothing", row.area, row.name)
 		}
-		if tool, ok := goAppAgentTools[row.area+"."+row.name]; row.need != goAppNeedNothing && row.need != goAppNeedStream && (!ok || tool == "") {
+		if tool, ok := goAppAgentTools[row.area+"."+row.name]; row.need != goAppNeedNothing && (!ok || tool == "") {
 			t.Errorf("%s.%s has no tool of the agents' that stands for it", row.area, row.name)
 		}
 	}
-	if got := slices.Sorted(maps.Keys(areas)); !slices.Equal(got, []string{"app", "evs", "mail", "tls"}) {
+	if got := slices.Sorted(maps.Keys(areas)); !slices.Equal(got, []string{"device", "evs", "mail", "tls"}) {
 		t.Errorf("the areas are %v", got)
 	}
 }
@@ -92,16 +91,16 @@ func TestGoAppPathsStayInTheirFolder(t *testing.T) {
 	run := &goAppRun{repoId: NewId(), folder: "apps/notes-api"}
 	elsewhere := NewId()
 	for _, test := range []struct {
-		args  goAppEvsArgs
+		args  wire.EvsRequest
 		path  string
 		thing string
 		name  string
 	}{
-		{goAppEvsArgs{Path: "notes/a.txt"}, "apps/notes-api/notes/a.txt", run.repoId.String() + ":apps/notes-api/notes", "notes"},
-		{goAppEvsArgs{Path: "a.txt"}, "apps/notes-api/a.txt", run.repoId.String() + ":apps/notes-api/a.txt", "a.txt"},
-		{goAppEvsArgs{Path: "/shared/b/c.txt"}, "shared/b/c.txt", run.repoId.String() + ":shared", "/shared"},
-		{goAppEvsArgs{Folder: "notes/2026", Path: "a.txt"}, "apps/notes-api/notes/2026/a.txt", run.repoId.String() + ":apps/notes-api/notes/2026", "notes/2026"},
-		{goAppEvsArgs{Repo: elsewhere.String(), Path: "team/x.txt"}, "team/x.txt", elsewhere.String() + ":team", elsewhere.String() + ":/team"},
+		{wire.EvsRequest{Path: "notes/a.txt"}, "apps/notes-api/notes/a.txt", run.repoId.String() + ":apps/notes-api/notes", "notes"},
+		{wire.EvsRequest{Path: "a.txt"}, "apps/notes-api/a.txt", run.repoId.String() + ":apps/notes-api/a.txt", "a.txt"},
+		{wire.EvsRequest{Path: "/shared/b/c.txt"}, "shared/b/c.txt", run.repoId.String() + ":shared", "/shared"},
+		{wire.EvsRequest{Folder: "notes/2026", Path: "a.txt"}, "apps/notes-api/notes/2026/a.txt", run.repoId.String() + ":apps/notes-api/notes/2026", "notes/2026"},
+		{wire.EvsRequest{Repo: elsewhere.String(), Path: "team/x.txt"}, "team/x.txt", elsewhere.String() + ":team", elsewhere.String() + ":/team"},
 	} {
 		place, err := run.evsPlace(&test.args, false, false)
 		if err != nil {
@@ -112,7 +111,7 @@ func TestGoAppPathsStayInTheirFolder(t *testing.T) {
 			t.Errorf("%+v goes to %s for %s, shown as %s", test.args, place.path, place.need.thing, place.need.name)
 		}
 	}
-	for _, args := range []goAppEvsArgs{{Path: "../other/a.txt"}, {Path: "notes/../../x"}, {Path: "/../x"}, {Folder: "..", Path: "x"}, {Folder: "notes", Path: "../x"},
+	for _, args := range []wire.EvsRequest{{Path: "../other/a.txt"}, {Path: "notes/../../x"}, {Path: "/../x"}, {Folder: "..", Path: "x"}, {Folder: "notes", Path: "../x"},
 		{Folder: "notes", Path: "/x"}, {Path: "a//b"}, {Path: ""}, {Path: "./a"}, {Repo: "not an id", Path: "a"}} {
 		if place, err := run.evsPlace(&args, false, false); err == nil {
 			t.Errorf("%+v goes to %s", args, place.path)
@@ -427,12 +426,13 @@ func TestGoAppThatServesStrangersWaitsForThePerson(t *testing.T) {
 		program.call("mail.send", mail, "").want(t, "mail to a recipient that was allowed", 0)
 		listened := program.call("tls.listen", map[string]any{"address": "tls/443/api", "audience": "public"}, "")
 		listened.want(t, "publishing", 0)
-		id, answered := program.begin("mail.send", mail, "")
+		begun := program.begin("mail.send", mail, "")
 		world.await("the mail's approval", func() bool { return device.network.approvalOf("mail to ada@example.com: one") != nil })
 		// the handler's own deadline is up
-		program.call("app.cancel", map[string]any{"canceled": id}, "").want(t, "giving it up", 0)
-		gaveUp <- <-answered
-		program.call("app.info", nil, "").want(t, "going on", 0)
+		begun.stream.Close()
+		gaveUp <- <-begun.answered
+		world.await("the call to be over", func() bool { return slices.Contains(device.network.recorded(t), "mail.send "+GoAppActFailed) })
+		program.call("device.info", nil, "").want(t, "going on", 0)
 		return 0
 	})
 	device.run()
@@ -525,7 +525,7 @@ func TestGoAppRefusalsAreErrors(t *testing.T) {
 		}
 		program.call("evs.read", map[string]any{"path": "notes/a", "colour": "red"}, "").want(t, "an argument of a newer app", GoAppCodeNewerApp)
 		program.call("mail.recall", nil, "").want(t, "a call of a newer app", GoAppCodeNewerApp)
-		program.call("app.info", nil, "").want(t, "going on", 0)
+		program.call("device.info", nil, "").want(t, "going on", 0)
 		return 0
 	})
 	device.run()
@@ -711,7 +711,7 @@ func TestGoAppGoesOnWhereThePersonKeepsIt(t *testing.T) {
 	phoneHost.EndsWithApp = true
 	phone, nas := world.addDevice("phone", phoneHost), world.addDevice("nas", world.host())
 	device := func(program *goAppTestProgram) *goAppTestDevice {
-		if program.call("app.info", nil, "").head["device"] == "nas" {
+		if program.call("device.info", nil, "").head["device"] == "nas" {
 			return nas
 		}
 		return phone
@@ -729,23 +729,28 @@ func TestGoAppGoesOnWhereThePersonKeepsIt(t *testing.T) {
 			version, _ = read.head["version"].(string)
 		}
 		for {
-			accepted := program.call("tls.accept", map[string]any{"id": listened.head["listener"]}, "")
-			if accepted.code != 0 {
+			visitor := listened.accept(t)
+			if visitor == nil {
 				return 0
 			}
-			visitor := map[string]any{"id": accepted.head["id"], "maxByteCount": 100}
-			asked := program.call("tls.read", visitor, "").content
-			answer := "wrote"
-			if asked == "read" {
+			asked := make([]byte, 100)
+			askedCount, err := visitor.Read(asked)
+			if err != nil {
+				t.Errorf("a visitor's words: %v", err)
+			}
+			answer := ""
+			if string(asked[:askedCount]) == "read" {
 				answer = program.call("evs.read", map[string]any{"path": "notes/a"}, "").content
 			} else {
-				written := program.call("evs.write", map[string]any{"path": "notes/a", "version": version}, asked)
+				written := program.call("evs.write", map[string]any{"path": "notes/a", "version": version}, string(asked[:askedCount]))
 				written.want(t, "saving on "+on.name, 0)
 				version, _ = written.head["version"].(string)
 				answer = version
 			}
-			program.call("tls.write", map[string]any{"id": accepted.head["id"]}, answer).want(t, "answering", 0)
-			program.call("tls.close", map[string]any{"id": accepted.head["id"]}, "").want(t, "ending", 0)
+			if _, err := io.WriteString(visitor, answer); err != nil {
+				t.Errorf("answering: %v", err)
+			}
+			visitor.Close()
 		}
 	})
 	visit := func(device *goAppTestDevice, asks string) string {
@@ -904,11 +909,19 @@ func TestGoAppWithdrawnPermissionEndsIt(t *testing.T) {
 	device.question("tls/443/api")
 }
 
-// A permission that is withdrawn just as its name gets the grant: the name closes, and the grant ends with it.
+// A permission that is withdrawn just as its name gets the grant: the name closes, and the grant ends with it, also where
+// the person gave the same name again meanwhile.
 func TestGoAppWithdrawnWhileItPublishesEndsTheGrant(t *testing.T) {
+	for _, isGivenAgain := range []bool{false, true} {
+		t.Logf("given again: %v", isGivenAgain)
+		testGoAppWithdrawnWhileItPublishes(t, isGivenAgain)
+	}
+}
+
+func testGoAppWithdrawnWhileItPublishes(t *testing.T, isGivenAgain bool) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
-	device.build(goAppTestSource, func(program *goAppTestProgram) int {
+	sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
 		program.call("tls.listen", map[string]any{"address": "tls/443/api"}, "").want(t, "publishing", GoAppCodeClosed)
 		return 0
 	})
@@ -917,6 +930,14 @@ func TestGoAppWithdrawnWhileItPublishesEndsTheGrant(t *testing.T) {
 		page, err := device.apps.Page(t.Context(), world.key)
 		if err == nil {
 			err = device.apps.Withdraw(t.Context(), world.key, page.Permissions[0].Key)
+		}
+		if err == nil && isGivenAgain {
+			_, err = device.apps.changeGrants(t.Context(), world.key, sha256, func(grants *GoAppGrants) error {
+				again := *page.Permissions[0]
+				again.Audience, again.GrantId, again.AtMillis = TlsPublishAudienceInvited, nil, again.AtMillis+1
+				grants.put(&again)
+				return nil
+			})
 		}
 		withdrawn <- err
 	})
@@ -928,6 +949,9 @@ func TestGoAppWithdrawnWhileItPublishesEndsTheGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.await("the grant's end", func() bool { return device.network.revokedCount() == 1 })
+	if page, err := device.apps.Page(t.Context(), world.key); err != nil || len(page.Permissions) != 0 && len(page.Permissions[0].GrantId) != 0 {
+		t.Errorf("the new permission has the grant of the old one: %v", err)
+	}
 	world.await("the name's end", func() bool {
 		select {
 		case <-device.network.served("tls/443/api").closed:
@@ -1229,7 +1253,7 @@ func TestGoAppBuildWithFaultsKeepsTheLastFile(t *testing.T) {
 	if err != nil || page.Build.SourceMoved || len(page.Source) != 3 {
 		t.Fatalf("the page after the build: %+v, %v", page, err)
 	}
-	if !slices.Equal(page.App.File.Areas, []string{"app", "evs", "tls", "mail"}) {
+	if !slices.Equal(page.App.File.Areas, []string{"device", "evs", "tls", "mail"}) {
 		t.Errorf("the file can use %v", page.App.File.Areas)
 	}
 	world.storage.put("notes-api/main.go", goAppTestSource+"fault\n", device.id, &EvsPushProvenance{})
@@ -1444,26 +1468,89 @@ func TestGoAppSourceIsAFolder(t *testing.T) {
 	}
 }
 
-// Too many open calls are refused one by one, and a run that ended answers each call that comes later.
-func TestGoAppCallsHaveALimit(t *testing.T) {
+// WASM-18: a visitor who stops reading holds up his own stream alone. The Go app fills it and waits there, while another
+// visitor and a read of the storage go on; and one who comes past the limit waits at the door.
+func TestGoAppSlowVisitorHoldsUpHimselfAlone(t *testing.T) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
-	device.settings.CallMaxCount = 2
-	late := make(chan *goAppTestProgram, 1)
+	device.settings.StreamMaxCount = 2
+	filled := make(chan int, 1)
 	device.build(goAppTestSource, func(program *goAppTestProgram) int {
-		first, firstAnswered := program.begin("evs.read", map[string]any{"path": "notes/a"}, "")
-		_, secondAnswered := program.begin("evs.read", map[string]any{"path": "notes/a"}, "")
-		program.call("app.info", nil, "").want(t, "a third call", GoAppCodeOverLimit)
-		_ = first
-		(<-firstAnswered).want(t, "the first", GoAppCodeRefused)
-		(<-secondAnswered).want(t, "the second", GoAppCodeRefused)
-		late <- program
+		listened := program.call("tls.listen", map[string]any{"address": "tls/443/api"}, "")
+		listened.want(t, "publishing", 0)
+		answering := sync.WaitGroup{}
+		for {
+			visitor := listened.accept(t)
+			if visitor == nil {
+				answering.Wait()
+				return 0
+			}
+			answering.Go(func() {
+				defer visitor.Close()
+				asked := make([]byte, 100)
+				count, _ := visitor.Read(asked)
+				if string(asked[:count]) != "much" {
+					io.WriteString(visitor, program.call("evs.read", map[string]any{"path": "notes/a"}, "").content)
+					return
+				}
+				written, _ := visitor.Write(make([]byte, 4*1024*1024))
+				filled <- written
+			})
+		}
+	})
+	world.storage.put("notes-api/notes/a", "the note", device.id, &EvsPushProvenance{})
+	device.run()
+	device.answer("tls/443/api", &GoAppAnswer{Access: GoAppAccessAllow, Audience: TlsPublishAudienceMembers, DurationMillis: time.Hour.Milliseconds()})
+	device.decide("tls/443/api", ApprovalStatusApproved)
+	world.await("the name", func() bool { return device.network.served("tls/443/api") != nil })
+	visit := func(asks string) net.Conn {
+		theirs, ours := net.Pipe()
+		device.network.served("tls/443/api").visitors <- theirs
+		if _, err := io.WriteString(ours, asks); err != nil {
+			t.Fatal(err)
+		}
+		return ours
+	}
+	slow := visit("much")
+	defer slow.Close()
+	// he reads the start of it and then nothing
+	if _, err := io.ReadFull(slow, make([]byte, 1024)); err != nil {
+		t.Fatal(err)
+	}
+	quick := visit("read")
+	device.answer("notes", &GoAppAnswer{Access: GoAppAccessRead})
+	if answer, err := io.ReadAll(quick); err != nil || string(answer) != "the note" {
+		t.Errorf("beside a visitor who doesn't read, another gets %q, %v", answer, err)
+	}
+	select {
+	case count := <-filled:
+		t.Errorf("%d bytes went to a visitor who doesn't read", count)
+	default:
+	}
+	slow.Close()
+	if count := <-filled; 4*1024*1024 <= count {
+		t.Errorf("%d bytes went to a visitor who left", count)
+	}
+	if err := device.apps.Stop(t.Context(), world.key, nil); err != nil {
+		t.Error(err)
+	}
+	device.awaitState(GoAppStateStopped)
+}
+
+// A file that breaks the pipe's rules is ended, and the app says why.
+func TestGoAppThatBreaksThePipeIsEnded(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	device.build(goAppTestSource, func(program *goAppTestProgram) int {
+		// bytes for a stream that was never opened
+		program.toApp.add(func() { program.run.Pipe.Write([]byte{7, 0, 0, 0, 1, 0, 0, 0, 1}) })
+		<-program.ctx.Done()
 		return 0
 	})
 	device.run()
-	device.answer("notes", &GoAppAnswer{Access: GoAppAccessDeny})
-	device.awaitState(GoAppStateFinished)
-	(<-late).call("app.info", nil, "").want(t, "a call after the end", GoAppCodeClosed)
+	if view := device.awaitState(GoAppStateFailed); view.ErrorText == "" {
+		t.Error("it says nothing of why")
+	}
 }
 
 // A name on this device's publisher is held while a program serves it, runs what comes before it opens in between, and

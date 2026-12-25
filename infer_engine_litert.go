@@ -33,7 +33,6 @@ package sidecar
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"runtime"
 	"sync"

@@ -21,6 +21,12 @@ import (
 // DATA is open to this host at all. A unit's proof needs a unit's memory, so a host whose budget cannot
 // hold one fails here, records nothing and only queues (QD-483). The host records the result at p/
 // (§15.7), and later sends use it.
+//
+// Under the new proof (decision 1214, PROOF-V2.md 12.3c) a part costs by its witness bits, not by a shape: the unit
+// is a body part of DataRecordByteCount octets, the record the planner cuts DATA at, made with the hash commitments
+// the F2 circuits open, and proven through the backend. The header octets it prices a send by are those one unit's
+// time covers. Whatever the host measured, a DATA mail is
+// held to DataProofMaxByteCount, the most this kind of device may prove (decision 1215); 0 or less is no DATA.
 
 // One line of the filler a measuring part carries. Its content does not change the cost.
 const measureLine = "a line of DATA text as a later part carries it, whole and ending CRLF\r\n"
@@ -47,16 +53,24 @@ func (self *Prover) Measure(ctx context.Context) (measure *sidecar.SmtpProverMea
 			self.measured = nil
 		}
 	}()
+	hashCommitments := backendHashCommitments(self.backend)
 	var slowest time.Duration
 	var slowestFamily ShapeFamily
+	slowestBound := 0
 	capacity := 0
 	measured := false
 	for _, family := range families {
-		entry := proof.shape(ShapeKindBody, family, 0)
-		if entry == nil {
+		// what one body record carries under 1.3, which a part of the old proof costs the same however much of it
+		// is used
+		var contentBytes int
+		if hashCommitments {
+			contentBytes = partBodyRecordBytes(self.settings)
+		} else if entry := proof.shape(ShapeKindBody, family, 0); entry != nil {
+			contentBytes = entry.recordContentBytes(entry.BodyBlocks, tlsVersion13)
+		} else {
 			continue
 		}
-		statement, witness, err := newMeasurePart(proof, newPartShape(proof, entry))
+		statement, witness, err := newMeasureBodyPart(proof, family, contentBytes, hashCommitments)
 		if err != nil {
 			return nil, err
 		}
@@ -73,12 +87,10 @@ func (self *Prover) Measure(ctx context.Context) (measure *sidecar.SmtpProverMea
 		if err != nil {
 			return nil, err
 		}
-		// what one body record of this shape carries under 1.3, which a part costs the same however much it
-		// uses
-		contentBytes := entry.recordContentBytes(entry.BodyBlocks, tlsVersion13)
 		if !measured || slowest < elapsed {
 			slowest = elapsed
 			slowestFamily = family
+			slowestBound = partBitBound(statement)
 		}
 		if !measured || contentBytes < capacity {
 			capacity = contentBytes
@@ -97,13 +109,20 @@ func (self *Prover) Measure(ctx context.Context) (measure *sidecar.SmtpProverMea
 		MeasureTime:        self.now(),
 		UnitTime:           slowest,
 	}
-	if message := proof.shape(ShapeKindMessage, slowestFamily, 0); message != nil {
+	if hashCommitments {
+		// A unit is the measured body part, and a part costs what it opens: so the header octets a unit's time
+		// covers, by the planner's bounds, which prices a send and cuts nothing.
+		headerBytes := uint64(slowestBound / partHeaderOctetBound(measureSuite(slowestFamily)))
+		result.HeadByteCount = headerBytes
+		result.HeaderRecordByteCount = headerBytes
+		result.EnvelopeGroupCount = uint64(partEnvelopeGroupSize(proof, proof.RecipientMaxCount, self.settings.EnvelopeGroupMaxCount))
+	} else if message := proof.shape(ShapeKindMessage, slowestFamily, 0); message != nil {
 		result.HeadByteCount = uint64(message.recordContentBytes(message.HeadBlocks, tlsVersion13))
 	}
-	if header := proof.shape(ShapeKindHeader, slowestFamily, 0); header != nil {
+	if header := proof.shape(ShapeKindHeader, slowestFamily, 0); header != nil && !hashCommitments {
 		result.HeaderRecordByteCount = uint64(header.recordContentBytes(header.RestBlocks, tlsVersion13))
 	}
-	if envelope := proof.shape(ShapeKindEnvelope, slowestFamily, 0); envelope != nil {
+	if envelope := proof.shape(ShapeKindEnvelope, slowestFamily, 0); envelope != nil && !hashCommitments {
 		// a later group's commands, each a RCPT of the measuring session's form, under the first group's
 		// estimate
 		preamble := newMeasurePreamble(proof)
@@ -114,15 +133,37 @@ func (self *Prover) Measure(ctx context.Context) (measure *sidecar.SmtpProverMea
 		}
 		result.EnvelopeGroupCount = uint64(envelopeGroupSize(envelope, tlsVersion13, commandByteCounts, self.settings.ReplyEstimateByteCount, self.settings.EnvelopeGroupMaxCount))
 	}
-	if slowest <= self.settings.DataPartTime {
-		result.DataProofBytes = uint64(float64(bytesPerSecond) * self.settings.DataConnectionTime.Seconds())
+	if slowest <= self.settings.DataPartTime && 0 < self.settings.DataProofMaxByteCount {
+		measured := uint64(float64(bytesPerSecond) * self.settings.DataConnectionTime.Seconds())
+		result.DataProofBytes = min(measured, uint64(self.settings.DataProofMaxByteCount))
 	}
 	return result, nil
 }
 
+// TakeMeasure of sidecar.SmtpProver: a device started again goes on with the measure its p/ record holds. The host holds
+// the record to the key set and suites ready now; what this kind of device may prove in DATA is this release's own word.
+func (self *Prover) TakeMeasure(measure *sidecar.SmtpProverMeasure) {
+	proof, families := self.measureFamilies()
+	taken := *measure
+	taken.DataProofBytes = min(taken.DataProofBytes, uint64(max(self.settings.DataProofMaxByteCount, 0)))
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.measured = &proverMeasured{measure: taken, proof: proof, families: families}
+}
+
 // The catalog a Measure proves under and the families it measures: with keys, the newest pinned set's,
-// and its ready families; with a test's backend and no keys, the settings' catalog and every family in it.
+// and its ready families; with a test's backend and no keys, the settings' catalog and every family in it. The
+// new proof has no catalog: the families of the suites the client offers.
 func (self *Prover) measureFamilies() (*ProofSettings, []ShapeFamily) {
+	if backendHashCommitments(self.backend) {
+		var families []ShapeFamily
+		for _, suite := range self.settings.SuiteOrder {
+			if family := suiteFamily(suite); !slices.Contains(families, family) {
+				families = append(families, family)
+			}
+		}
+		return self.settings.Proof, families
+	}
 	if self.keys == nil {
 		var families []ShapeFamily
 		for _, entry := range self.settings.Proof.Shapes {
@@ -283,6 +324,8 @@ const (
 	measureDomain    = "measure.example"
 	measureSelector  = "m1"
 	measureMessageId = "measure@" + measureDomain
+	// the send a measuring part's statement names under the new proof: no send has it
+	measureSendId = "measure"
 )
 
 // A measuring session's preamble: one recipient, and each of the issued values' exact forms.
@@ -301,14 +344,20 @@ func newMeasurePreamble(proof *ProofSettings) *sessionPreamble {
 	}
 }
 
-// A body part filling a body shape, one record of whole lines after a one-record header block, over a
+// A body part filling a body shape (newMeasureBodyPart).
+func newMeasurePart(proof *ProofSettings, shape *partShape, hashCommitments bool) (*partStatement, *partWitness, error) {
+	return newMeasureBodyPart(proof, shape.family, shape.bodyBlocks*shape.blockBytes()-tlsInnerTypeBytes, hashCommitments)
+}
+
+// A body part of one record of whole lines, at most contentBytes, after a one-record header block, over a
 // session made up for it: the made-up connection's fourth part, after its key part, one env part (MAIL,
-// one RCPT and DATA, over the EHLO reply) and its msg part (header record 1, over the three replies).
-func newMeasurePart(proof *ProofSettings, shape *partShape) (*partStatement, *partWitness, error) {
-	content := strings.Repeat(measureLine, (shape.bodyBlocks*shape.blockBytes()-tlsInnerTypeBytes)/len(measureLine))
+// one RCPT and DATA, over the EHLO reply) and its msg part (header record 1, over the three replies). With
+// hashCommitments, its key commitment and carries are the F2 circuits' hash commitments, else Pedersen ones.
+func newMeasureBodyPart(proof *ProofSettings, family ShapeFamily, contentBytes int, hashCommitments bool) (*partStatement, *partWitness, error) {
+	content := strings.Repeat(measureLine, contentBytes/len(measureLine))
 	preamble := newMeasurePreamble(proof)
 	preamble.messageByteCount = uint64(len(content))
-	session, witness, err := newMeasureSession(tlsVersion13, measureSuite(shape.family), preamble)
+	session, witness, err := newMeasureSession(tlsVersion13, measureSuite(family), preamble)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -320,22 +369,36 @@ func newMeasurePart(proof *ProofSettings, shape *partShape) (*partStatement, *pa
 		return nil, nil, err
 	}
 	witness.clientPlaintexts = plaintexts
-	keyCommitment, err := newMeasureKeyCommitment(witness)
+	var keyCommitment []byte
+	if hashCommitments {
+		session.sendId = []byte(measureSendId)
+		if witness.keyHashBlind, err = newHashBlind("measure_key_blind"); err != nil {
+			return nil, nil, err
+		}
+		keyCommitment, err = commitKeysHash(witness.clientKey, witness.clientIv, witness.serverKey, witness.serverIv, witness.keyHashBlind)
+	} else {
+		keyCommitment, err = newMeasureKeyCommitment(witness)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	in := proverStartCarry()
+	// the carries a send's body part has: hash commitments in the body's domain under the new proof, else
+	// Pedersen ones, which take no domain; only hashCommitments is read
+	run := &proverRun{hashCommitments: hashCommitments}
+	in := run.startCarry(commitHashDomainBody)
 	state, err := scanBodyRecord([]byte(content), in.state, false)
 	if err != nil {
 		return nil, nil, err
 	}
-	out, err := newProverCarry(state)
+	out, err := run.newCarry(commitHashDomainBody, state)
 	if err != nil {
 		return nil, nil, err
 	}
 	witness.carryInState = in.state
 	witness.carryInBlind = in.blind
+	witness.carryInHashBlind = in.hashBlind
 	witness.carryOutBlind = out.blind
+	witness.carryOutHashBlind = out.hashBlind
 	statement := &partStatement{
 		session:           session,
 		keyCommitment:     keyCommitment,

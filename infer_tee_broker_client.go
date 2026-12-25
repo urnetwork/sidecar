@@ -36,7 +36,8 @@
 // Bounds: a frame past InferTeeSettings.RelayFrameMaxByteCount, an answer past RelayAnswerMaxByteCount, a broken frame, a
 // second e2e_buffered, a provider frame in a buffered call or an e2e_buffered in a streamed one, a ur_refused after any
 // of the answer or whose status does not read, or anything after ur_usage but the broker's keep-alive fails the body's read, which the path refuses tee_unverified (the answer stopped
-// opening). A ur_usage whose request id, catalog version, charge id or amount does not read as the call's is no charge:
+// opening). So does a broker that gives no sign of life for RelayIdleTimeout, its keep-alive included: the connection is
+// dead then, and the call may have run. A ur_usage whose request id, catalog version, charge id or amount does not read as the call's is no charge:
 // the path then logs the charge as unchecked.
 //
 // Safe for concurrent use: the client holds only what it was built over; each call's stream is its own.
@@ -56,6 +57,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -87,6 +89,9 @@ var inferTeeKeepAlive = []byte(":\n\n")
 // The broker's stream did not read as its wire: a frame too long or broken, an event out of place, or an answer past its
 // bound. The answer's read fails with it.
 var errInferTeeRelayStream = errors.New("the broker's TEE stream broke its framing")
+
+// The broker gave no sign of life for RelayIdleTimeout, its keep-alive included. The call may have run.
+var errInferTeeRelaySilent = errors.New("the broker's connection went silent")
 
 // The remote catalog's versions as a TEE call asks under them: inferRemoteCatalog's.
 type inferTeeCatalogVersions interface {
@@ -234,15 +239,24 @@ func (self *inferComputeTeeBroker) Invoke(ctx context.Context, request *inferTee
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrComputeServiceRequest, err)
 	}
-	response, err := client.postStream(ctx, inferTeeInvokePath,
+	watch := newProviderKeyWatch(ctx, self.clock)
+	response, err := client.postStream(watch.ctx, inferTeeInvokePath,
 		http.Header{inferTeeInvokeHeaderName: []string{base64.RawURLEncoding.EncodeToString(header)}},
-		&protocol.InferInvokeRequest{Envelope: request.Envelope})
+		&protocol.InferInvokeRequest{Envelope: request.Envelope}, func() { watch.within(self.teeSettings.RelayIdleTimeout) })
 	if err != nil {
+		if watch.tookTooLong(ctx) {
+			// not wrapped: the call's own context has not ended
+			err = fmt.Errorf("%w: %v", errInferTeeRelaySilent, err)
+		}
+		watch.stop()
 		return nil, err
 	}
+	// from here the time runs only while a read waits, so an app that is slow to take the answer doesn't end it
+	watch.within(0)
+	watched := &inferTeeWatchedBody{ctx: ctx, body: response.Body, watch: watch, timeout: self.teeSettings.RelayIdleTimeout}
 	body := &inferTeeRelayBody{
-		input:          bufio.NewReader(response.Body),
-		closer:         response.Body,
+		input:          bufio.NewReader(watched),
+		closer:         watched,
 		buffered:       !request.Stream,
 		requestId:      request.RequestId,
 		catalogVersion: request.CatalogVersion,
@@ -270,8 +284,9 @@ func (self *inferComputeTeeBroker) Invoke(ctx context.Context, request *inferTee
 // with no retry and no renewal of the token within the call, since what it carries may be spent at its first send; a
 // 401 drops the token for the next call. The stream's response, its body open for the caller to read and close, where
 // the broker answered 200 with an event stream; the broker's refusal as a *ComputeServiceError otherwise. No request
-// timeout applies: the caller's context bounds the stream (InferSettings.ComputeServiceRequestTimeout).
-func (self *ComputeServiceClient) postStream(ctx context.Context, path string, header http.Header, request proto.Message) (*http.Response, error) {
+// timeout applies: the caller's context bounds the stream (InferSettings.ComputeServiceRequestTimeout), and alive is
+// called as the request sets out and as each piece of it leaves, for a caller that ends one nothing moves.
+func (self *ComputeServiceClient) postStream(ctx context.Context, path string, header http.Header, request proto.Message, alive func()) (*http.Response, error) {
 	route := http.MethodPost + " " + path
 	if self.base == nil {
 		return nil, ErrComputeServiceUnconfigured
@@ -296,10 +311,16 @@ func (self *ComputeServiceClient) postStream(ctx context.Context, path string, h
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errComputeServiceCredentials, err)
 	}
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(body))
+	alive()
+	sending := func() io.ReadCloser {
+		return io.NopCloser(&inferTeeSendingBody{body: bytes.NewReader(body), alive: alive})
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), sending())
 	if err != nil {
 		return nil, err
 	}
+	httpRequest.ContentLength = int64(len(body))
+	httpRequest.GetBody = func() (io.ReadCloser, error) { return sending(), nil }
 	for name, values := range header {
 		for _, value := range values {
 			httpRequest.Header.Add(name, value)
@@ -337,6 +358,44 @@ func (self *ComputeServiceClient) postStream(ctx context.Context, path string, h
 		self.credentials.forget()
 	}
 	return nil, self.refusal(route, response.StatusCode, response.Header, answerBody)
+}
+
+// A request's body that calls alive at each read, which the transport makes as the bytes before it leave.
+type inferTeeSendingBody struct {
+	body  io.Reader
+	alive func()
+}
+
+// See io.Reader.
+func (self *inferTeeSendingBody) Read(out []byte) (int, error) {
+	self.alive()
+	return self.body.Read(out)
+}
+
+// The broker's stream under the call's watch: each read may wait timeout for a byte, the keep-alive's too. ctx is the
+// call's own.
+type inferTeeWatchedBody struct {
+	ctx     context.Context
+	body    io.ReadCloser
+	watch   *providerKeyWatch
+	timeout time.Duration
+}
+
+// See io.Reader.
+func (self *inferTeeWatchedBody) Read(out []byte) (int, error) {
+	self.watch.within(self.timeout)
+	count, err := self.body.Read(out)
+	self.watch.within(0)
+	if err != nil && !errors.Is(err, io.EOF) && self.watch.tookTooLong(self.ctx) {
+		err = errInferTeeRelaySilent
+	}
+	return count, err
+}
+
+// See io.Closer.
+func (self *inferTeeWatchedBody) Close() error {
+	defer self.watch.stop()
+	return self.body.Close()
 }
 
 // The relayed answer's body: the broker's stream read as the file header says, the answer's bytes alone. Close unblocks

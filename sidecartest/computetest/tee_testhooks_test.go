@@ -13,7 +13,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// Evidence passes on a device whose gate holds a policy the test release key's policy key signed, pinning the fake's
+// Evidence passes on a device whose gate holds a policy the fake's release keys signed, pinning the fake's
 // roots, and on no other: a device that holds no policy, one whose newest pins another fake's roots, and one whose
 // policy has passed its not_after each refuse it.
 func TestFakeEvidencePassesUnderASignedTestPolicyAlone(t *testing.T) {
@@ -39,9 +39,9 @@ func TestFakeEvidencePassesUnderASignedTestPolicyAlone(t *testing.T) {
 	}
 	requireTeeRefusal(t, verify(testFakeDevice(t, world.policies, nil)), sidecar.AttestTeeCheckPolicy, "")
 
-	// the test release key certified no policy key of the uncertified signer's, so the device holds no policy of its
-	uncertified := testFakeDevice(t, world.policies, &FakePolicyDeviceArgs{Release: testSignedPolicy(t, world.policies, world.policy, FakePolicySignerUncertified)})
-	requireTeeRefusal(t, verify(uncertified), sidecar.AttestTeeCheckPolicy, "")
+	// the device pins the test release's keys alone, so it holds no policy another pair signed
+	otherKeys := testFakeDevice(t, world.policies, &FakePolicyDeviceArgs{Release: testSignedPolicy(t, world.policies, world.policy, FakePolicySignerOther)})
+	requireTeeRefusal(t, verify(otherKeys), sidecar.AttestTeeCheckPolicy, "")
 
 	other, err := NewFakeTeeEvidence(&FakeTeeEvidenceArgs{Seed: "another tee test", Clock: world.clock})
 	if err != nil {

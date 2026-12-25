@@ -150,6 +150,7 @@ func ApprovalUntrustedProse(text string) string {
 	return approvalUntrustedJoin(lines)
 }
 
+// Escapes untrusted characters in one line of prose, keeping those that ordinary writing needs where they stand.
 func approvalProseLine(line string) string {
 	builder := strings.Builder{}
 	start := 0

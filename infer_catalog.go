@@ -666,6 +666,8 @@ func inferLocalNoneOf(err error) InferLocalNone {
 		return InferLocalNoneEngineMissing
 	case errors.Is(err, ErrInferEngineUnconfined):
 		return InferLocalNoneSystem
+	case errors.Is(err, errInferEngineNotRunnable):
+		return InferLocalNoneUnsupported
 	}
 	return InferLocalNoneUnread
 }
@@ -680,7 +682,10 @@ type InferCatalog struct {
 	localNone        InferLocalNone
 	// why it offers no remote entry, or empty
 	remoteUnavailable string
-	settings          *InferSettings
+	// whether that is because the remote catalog didn't read, and the rules its models were refused by (infer_no_model.go)
+	remoteUnread  bool
+	remoteRefused []string
+	settings      *InferSettings
 	// every canonical name, alias and search id, to the entry it names
 	nameEntries map[string]*InferCatalogEntry
 	// each model's entry, by <provider>-<model>
@@ -1134,6 +1139,8 @@ func (self *InferCatalog) derive(replace func(entry *InferCatalogEntry) *InferCa
 		localUnavailable:  self.localUnavailable,
 		localNone:         self.localNone,
 		remoteUnavailable: self.remoteUnavailable,
+		remoteUnread:      self.remoteUnread,
+		remoteRefused:     self.remoteRefused,
 		settings:          self.settings,
 		nameEntries:       map[string]*InferCatalogEntry{},
 		modelEntries:      map[string]*InferCatalogEntry{},

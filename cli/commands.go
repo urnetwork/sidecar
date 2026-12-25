@@ -482,7 +482,9 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		fmt.Fprintf(self.stderr, "Usage:\n%s\n", display)
 		return urExitUsage
 	}
-	return self.commandExit(command.name, command.run(ctx, self, options))
+	code := self.commandExit(command.name, command.run(ctx, self, options))
+	self.sayNewerVersion(ctx, command.name)
+	return code
 }
 
 // Reports a command's error after its view has returned and released its terminal.

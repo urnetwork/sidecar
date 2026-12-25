@@ -19,6 +19,7 @@ type deviceRevokeFiles struct {
 	config *memberFileCarry
 }
 
+// Reads what a removed device wrote of memory and settings in the member's config.
 func (self *Sidecar) revokeFiles(ctx context.Context, deviceId Id) (*deviceRevokeFiles, error) {
 	store, err := self.MemberHarnessConfig()
 	if err != nil {
@@ -73,6 +74,7 @@ func (self *Sidecar) shownRevokeFiles(preview *deviceRevokeDerivation) *deviceRe
 	return preview.shown
 }
 
+// Remembers which files the person was shown.
 func (self *Sidecar) showRevokeFiles(preview *deviceRevokeDerivation, files *deviceRevokeFiles) {
 	self.revokePlans.stateLock.Lock()
 	defer self.revokePlans.stateLock.Unlock()
@@ -127,6 +129,7 @@ func (self *Sidecar) keepRevokeFiles(ctx context.Context, files *deviceRevokeFil
 // A file that another device wrote over holds what is to be kept already.
 var errMemberFileCarried = errors.New("another device wrote over it")
 
+// Writes back the notes that are kept from a removed device.
 func (self *Sidecar) keepRevokedNotes(ctx context.Context, carry *memberFileCarry) error {
 	storage, err := self.memoryStore()
 	if err != nil {
@@ -155,6 +158,7 @@ func (self *harnessMemoryStore) carry(ctx context.Context, carry *memberFileCarr
 	return nil
 }
 
+// Writes back the settings kept from a removed device and says which have to be set again.
 func (self *Sidecar) keepRevokedSettings(ctx context.Context, carry *memberFileCarry) ([]string, error) {
 	store, err := self.MemberHarnessConfig()
 	if err != nil {

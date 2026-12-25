@@ -198,6 +198,7 @@ type mailSentPart struct {
 // The most bytes of a Content-ID a picture is found by.
 const mailSentPartNameMaxByteCount = 256
 
+// Starts a walk of a sent message's parts, under the settings' limits.
 func newMailSentWalk(settings *MailSentSettings) *mailSentWalk {
 	return &mailSentWalk{
 		maxByteCount: settings.HtmlMaxByteCount,
@@ -231,6 +232,7 @@ func (self *mailSentWalk) add(sections []mailSentSection) {
 	}
 }
 
+// Whether any section is HTML.
 func mailSentHasHtml(sections []mailSentSection) bool {
 	return slices.ContainsFunc(sections, func(section mailSentSection) bool { return section.html })
 }

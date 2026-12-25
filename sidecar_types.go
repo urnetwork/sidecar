@@ -72,13 +72,16 @@ type Sidecar struct {
 	cancel   context.CancelFunc
 	// Closed once the run loop has returned, with every generation joined and every component closed.
 	done chan struct{}
-	// D-TRUST-3's scan of this host's credential stores (identity_host_stores.go), which a test replaces.
-	hostStores func() []SidecarHostCredentialStore
+	// D-TRUST-3's scan of this host's credential stores (identity_host_stores.go), which a test replaces. mayAsk where
+	// a person began what needs it.
+	hostStores func(mayAsk bool) []SidecarHostCredentialStore
 	// One enrollment at a time, held across its requests, so never stateLock (identity_enroll.go).
 	enrollLock sync.Mutex
 	// One agent subkey change at a time, a mint, a renewal or a revocation, so a revocation is never undone by a
 	// mint that read the record before it (identity_agent.go). Never held with stateLock.
 	agentSubkeyLock sync.Mutex
+	// The HarnessTuneHandler that this device's tuning installed (harness_tune.go).
+	harnessTune atomic.Value
 	// §16's approval ledger and run store, under their own lock (record_ledger.go).
 	records sidecarRecords
 	// The network's verified config state, which admission, acts and alarms read (identity_authority.go).

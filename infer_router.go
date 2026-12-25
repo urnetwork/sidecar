@@ -329,6 +329,7 @@ func inferCatalogWithRemoteUnavailable(catalog *InferCatalog, reason string) *In
 		return entry
 	})
 	derived.remoteUnavailable = reason
+	derived.remoteUnread = true
 	return derived
 }
 

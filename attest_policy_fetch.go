@@ -2,16 +2,17 @@
 
 // Fetching the compute policy and its freshness tickets (DESIGN-COMPUTE §5.4's Distribution, IC-9): each `ur` release
 // carries the policy current at its build, and a device fetches newer ones, and the newest released ticket, from any
-// ComputePolicySource: ur.io's serving path and its mirrors, which this file builds, or another device of the network.
+// ComputePolicySource: the serving path at apt.ur.io and its mirrors, which this file builds, or another device of the
+// network.
 // The signature, never the host, is what a device trusts, so the path through Cloudflare changes nothing, and a server
 // that withholds a newer policy or ticket can only stop remote work, never widen the policy.
 //
 // The paths, by compute-plan-ticket-distribution's answer (QD-1379), under a base that is a setting, by default
-// https://ur.io/compute/policy/v1 (the answer's <version> read as the serving path's own version, v1, beside the
+// https://apt.ur.io/compute/policy/v1 (the answer's <version> read as the serving path's own version, v1, beside the
 // policy files, so one day's file names the newest batch's ticket whatever policy it requires):
 //
 //	<base>/<version>.json      the policy of that version
-//	<base>/<version>.json.sig  its detached SSHSIG
+//	<base>/<version>.json.sig  its detached signature
 //	<base>/tickets/<day>.bin   the ticket the ticket host released for that UTC day, a ComputePolicyTicketFile
 //
 // One Fetch takes the newest released ticket (today's, else the days before it a ticket's window still covers), then
@@ -52,7 +53,7 @@ const computePolicyTicketDayLayout = "2006-01-02"
 // A UTC day, the unit tickets are dated in: the format's, not a limit.
 const computePolicyDay = 24 * time.Hour
 
-// ur.io's serving path, or a mirror of it, over HTTPS.
+// The serving path at apt.ur.io, or a mirror of it, over HTTPS.
 type computePolicyHttpSource struct {
 	base     *url.URL
 	client   *http.Client

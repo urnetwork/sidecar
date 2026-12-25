@@ -36,6 +36,7 @@ import (
 	"time"
 )
 
+// The inference path for calls that use a person's own provider key.
 type providerKeyPath struct {
 	clock Clock
 	log   Logger
@@ -48,6 +49,7 @@ type providerKeyPath struct {
 	allowed func(provider string) error
 }
 
+// Registers the provider key path for key entries of the catalog.
 func init() {
 	registerInferRemotePath(InferCatalogKindKey, func(local *Sidecar, settings *InferSettings) (InferRemotePath, error) {
 		if local == nil {
@@ -284,6 +286,7 @@ type providerKeyWatch struct {
 	stopped   bool
 }
 
+// A watch under ctx, with no timer running yet.
 func newProviderKeyWatch(ctx context.Context, clock Clock) *providerKeyWatch {
 	bounded, cancel := context.WithCancel(ctx)
 	return &providerKeyWatch{ctx: bounded, cancel: cancel, clock: clock}
@@ -310,6 +313,7 @@ func (self *providerKeyWatch) within(timeout time.Duration) {
 	})
 }
 
+// Disarms the timer and ends the watch's context.
 func (self *providerKeyWatch) stop() {
 	func() {
 		self.stateLock.Lock()
@@ -325,12 +329,17 @@ func (self *providerKeyWatch) stop() {
 // err as the caller hears it: a wait that took too long is the provider's failure, not the caller's end. ctx is the
 // caller's.
 func (self *providerKeyWatch) judged(ctx context.Context, err error) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.late && ctx.Err() == nil && self.ctx.Err() != nil {
+	if self.tookTooLong(ctx) {
 		return fmt.Errorf("%w: it took too long", ErrProviderKeyUnreachable)
 	}
 	return err
+}
+
+// Whether a wait that took too long ended the request, and not its caller, whose context ctx is.
+func (self *providerKeyWatch) tookTooLong(ctx context.Context) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.late && ctx.Err() == nil && self.ctx.Err() != nil
 }
 
 // An answer whose every piece gives the next one timeout again. Not safe for concurrent use.
@@ -340,6 +349,7 @@ type providerKeyWatchedReader struct {
 	timeout time.Duration
 }
 
+// Reads, giving the request more time whenever bytes arrive.
 func (self *providerKeyWatchedReader) Read(buffer []byte) (int, error) {
 	n, err := self.reader.Read(buffer)
 	if 0 < n {

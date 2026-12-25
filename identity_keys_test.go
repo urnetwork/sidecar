@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -236,13 +240,36 @@ func TestEverySignedTypeHasAnIdentityPurposeOrIsRefused(t *testing.T) {
 // the binding is signable through Sign.
 func TestClientKeyNeverSignsStatements(t *testing.T) {
 	sidecar, _, keys := newIdentityTestSidecar(t)
+	tagId, proposalId := NewId(), sha256.Sum256([]byte("synthetic"))
+	statementBodies := map[bridge.SignedType][]byte{}
+	for signedType, statement := range map[bridge.SignedType]proto.Message{
+		bridge.SignedType_SIGNED_SIDECAR_ADMIT:      &protocol.SidecarAdmit{TagIds: [][]byte{tagId.Bytes()}},
+		bridge.SignedType_SIGNED_ADMIN_SET:          &protocol.AdminSet{},
+		bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL: &protocol.AuthorityProposal{},
+		bridge.SignedType_SIGNED_AUTHORITY_COSIGN:   &protocol.AuthorityCosign{ProposalId: proposalId[:]},
+	} {
+		body, err := proto.Marshal(statement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		statementBodies[signedType] = body
+	}
 	for number := range bridge.SignedType_name {
 		signedType := bridge.SignedType(number)
 		purpose, ok := sidecarIdentitySignedPurpose(signedType)
 		if !ok {
 			continue
 		}
-		signed, err := sidecar.Sign(purpose, signedType, []byte("synthetic"), nil)
+		body := []byte("synthetic")
+		switch signedType {
+		case bridge.SignedType_SIGNED_SIDECAR_ADMIT, bridge.SignedType_SIGNED_ADMIN_SET,
+			bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, bridge.SignedType_SIGNED_AUTHORITY_COSIGN:
+			// Sign reads these four and refuses one that does not parse (identity_first_device.go,
+			// identity_admin_set_sign.go): a tagged machine's admission, a set of nobody, and a proposal and a cosign of
+			// nothing pass
+			body = statementBodies[signedType]
+		}
+		signed, err := sidecar.Sign(purpose, signedType, body, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", signedType, err)
 		}
