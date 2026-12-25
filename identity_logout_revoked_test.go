@@ -150,3 +150,36 @@ func TestLogoutOnCommunityWipesOnlyAClientApiEnded(t *testing.T) {
 		}()
 	}
 }
+
+// api refuses the refresh of a client it holds no more in a 200 as well, as in a 401. Both say that the signed removal
+// landed. One that asks for a restore first ends no client, so it keeps everything.
+func TestLogoutOnCommunityReadsARefusedRefreshInItsAnswer(t *testing.T) {
+	for _, c := range []struct {
+		refusal map[string]string
+		ended   bool
+	}{
+		{refusal: map[string]string{"message": "Client does not exist."}, ended: true},
+		{refusal: map[string]string{"message": "Synthetic text.", "code": SidecarApiCodeRestoreRequired}},
+	} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		awaitTestRunningGeneration(world.sidecar, 1)
+		<-world.sidecar.runningGeneration().pendingDone
+		identity := world.sidecar.currentIdentity()
+		world.installAuthority(t, testAdmissionRow(identity.SidecarId, 0))
+		islandPairTestIslandMode(t, world.sidecar)
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.refreshError = c.refusal
+			world.api.removeRefusal = &testApiRefusal{status: http.StatusUnauthorized, code: "unauthorized"}
+		}()
+		err := world.sidecar.Logout(t.Context())
+		wiped := world.sidecar.currentIdentity() == nil && len(networkFiles(t, world.backend, identity.NetworkId)) == 0
+		if wiped != c.ended || (err == nil) != c.ended {
+			t.Errorf("%v: wiped %t, %v", c.refusal, wiped, err)
+		}
+	}
+}

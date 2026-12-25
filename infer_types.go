@@ -343,6 +343,8 @@ type InferUsage struct {
 	requestId Id
 	// See ChargeUnknown.
 	chargeUnknown bool
+	// The provider's own word that the answer stopped at its output limit, where its API gives one.
+	outputCut bool
 	// All the call's input, the provider's input fields summed (InferOpenAiUsage, InferResponsesUsage and
 	// InferMessagesUsage read each API's): reads, writes and fresh input together.
 	InputTokens  uint64 `json:"input_tokens"`

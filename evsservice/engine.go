@@ -1118,6 +1118,8 @@ type evsMetrics struct {
 	// step 6's slot_foreign: a new slot another statement holds, or no statement, refused 409 SLOT_STALE
 	// (DESIGN-DETAILS 14.2.3), which no alarm follows since an honest retry meets one after a rollout
 	slotForeign sidecar.MetricsCounter
+	// a drop job's list file a read met failing its trailer or layout, which pages (§19.8's drop_index_corrupt)
+	dropIndexCorrupt sidecar.MetricsCounter
 }
 
 // Declares the series.
@@ -1129,6 +1131,8 @@ func newEvsMetrics(metrics sidecar.Metrics) *evsMetrics {
 		seconds:     metrics.Histogram("urnetwork_evs_request_seconds", "evs request time by route", nil, "route"),
 		alarms:      metrics.Counter("urnetwork_evs_alarms_total", "evs faults that alarm, by kind", "kind"),
 		slotForeign: metrics.Counter("urnetwork_evs_slot_foreign_total", "new slots step 6 found another statement's or no statement's"),
+
+		dropIndexCorrupt: newDropIndexCorrupt(metrics),
 	}
 }
 

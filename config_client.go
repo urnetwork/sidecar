@@ -360,6 +360,8 @@ type ConfigClient struct {
 	saveDue bool
 
 	configLog atomic.Pointer[ConfigLog]
+	// the newest state publish kept, behind configLog's while a run of entries applies (KeptState)
+	keptState atomic.Pointer[ConfigState]
 	// Only the newest decrypted head this client actually verified, for offline policy tests.
 	localHead atomic.Pointer[configClientLocalHead]
 	// the log a full start builds while its pages apply, nil outside one: what VerifiedState answers before configLog
@@ -602,6 +604,16 @@ func (self *ConfigClient) State() *ConfigState {
 		return nil
 	}
 	return log.State()
+}
+
+// The newest state whose entries this client kept, before any entry callback hears of them (publish): State while no run
+// of entries applies, and below it while a later entry of one waits, as a base's head does for up to FollowTimeout where
+// the store hangs. A write that failed counts as kept, as it does for the callbacks. Never a state between an activation
+// this device refused and its reversal, on which nothing acts (§7.9's precedence row). Nil before the first. What keeps
+// a pin of its own, as a device role does, goes by it: a restart comes back with no newer one. Safe for concurrent use,
+// with no lock.
+func (self *ConfigClient) KeptState() *ConfigState {
+	return self.keptState.Load()
 }
 
 // The config head state's newest base names, as this device holds it; nil while it holds none. Reads no store and asks
@@ -2004,6 +2016,9 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	}()
 	saveErr := self.save(before, sourceSelection)
 	self.saveDue = saveErr != nil
+	if !log.beforeReversal() {
+		self.keptState.Store(state)
+	}
 	if errors.Is(saveErr, errConfigReversalAhead) {
 		// kept at the reversal, a few entries on
 		saveErr = nil

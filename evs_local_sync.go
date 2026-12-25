@@ -403,8 +403,11 @@ func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo
 	if ref, err = self.restartPastImport(ctx, ref, false); err != nil {
 		return nil, err
 	}
+	if ref, err = self.restartPastReseed(ctx, ref, head.Version); err != nil {
+		return nil, err
+	}
 	if head.Version < ref.Version {
-		return nil, fmt.Errorf("%w: evs's head of ref %s is below the version this mount applied (a re-seed's lowering is not built)", ErrEvsHeadForked, refId)
+		return nil, fmt.Errorf("%w: evs's head of ref %s is below the version this mount applied, and this device took no loss of it", ErrEvsHeadForked, refId)
 	}
 	through := head.Version
 	if upTo != 0 && upTo < through {
