@@ -342,11 +342,16 @@ type HookEventParams struct {
 // preconditions, and its error is its own: the hook is acked whatever it answers.
 type HookCapture func(ctx context.Context, captured *HookCaptured) error
 
+// What hears that a run's tool may have begun while captures of the run before it were still to come, the last of them
+// over when done closes: Ingest, which counts the gap.
+type HookOvertaken func(ctx context.Context, network McpNetwork, networkId sidecar.Id, runId sidecar.Id, done <-chan struct{})
+
 // The daemon's hook state: the holds and capture seams, and where status notes go, under its own lock.
 type mcpHooks struct {
 	stateLock sync.Mutex
 	holds     HookHolds
 	capture   HookCapture
+	overtaken HookOvertaken
 	// the captures that follow their hooks' answers (hook_follow.go)
 	followers hookFollowers
 	// the network's status writer, nil for hookStatusWriterOf
@@ -365,6 +370,25 @@ func (self *McpServer) SetHookCapture(capture HookCapture) {
 	self.hooks.stateLock.Lock()
 	defer self.hooks.stateLock.Unlock()
 	self.hooks.capture = capture
+}
+
+// Sets what hears of a tool that did not wait for the captures before it. Nil hears nothing.
+func (self *McpServer) SetHookOvertaken(overtaken HookOvertaken) {
+	self.hooks.stateLock.Lock()
+	defer self.hooks.stateLock.Unlock()
+	self.hooks.overtaken = overtaken
+}
+
+// Tells the seam of one.
+func (self *McpServer) hookOvertaken(ctx context.Context, network McpNetwork, networkId sidecar.Id, runId sidecar.Id, done <-chan struct{}) {
+	overtaken := func() HookOvertaken {
+		self.hooks.stateLock.Lock()
+		defer self.hooks.stateLock.Unlock()
+		return self.hooks.overtaken
+	}()
+	if overtaken != nil {
+		overtaken(ctx, network, networkId, runId, done)
+	}
 }
 
 // The capture seam as set.

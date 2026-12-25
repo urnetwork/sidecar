@@ -22643,7 +22643,13 @@ version   while a log may stand, sidecar.json carries version 2, which an older 
 
 **A limit of the format.** Damage to the last synced batch can't be told from a torn tail, so it is dropped as one.
 
-**The hook's answer** (Q-MANY-5). `ur hook` answers once the event's taint and the holds of its paths are durable, and the entry follows, in the run's order (`Ingest.HookAnswersFirst`). The answer waits for the entry where something needs it: at a session's first event and its start, at a prompt or a question to the person, in a mode that asks the person nothing, at a tool's end where the harness does not name its calls before they run, where the network's Team requires the record or its settings aren't known, and past 256 captures under way. Each PreToolUse waits for the run's entries before it, so no tool changes a file under the scan of the one before.
+**The hook's answer** (Q-MANY-5). `ur hook` answers once the event's taint and the holds of its paths are durable, and the entry follows, in the run's order (`Ingest.HookAnswersFirst`). The answer waits for the entry where something needs it: at a session's first event and its start, at a prompt or a question to the person, in a mode that asks the person nothing, at a tool's end where the harness does not name its calls before they run, where the network's Team requires the record or its settings aren't known, and past 256 captures under way or 64 MiB of their payloads. Each PreToolUse waits for the run's entries before it, so no tool changes a file under the scan of the one before. `ur hook` waits only so long: a tool it lets begin first costs the run a `hook_failure` gap, and the scans still to come read what they find as foreign. An entry that fails after its answer is spooled or costs the run a gap, never only a line in a log.
+
+**Limits of the early answer.**
+
+- A daemon killed between an answer and its entry shows as downtime only at the run's next event. A run that has no event after the kill gets no Coverage, and reads as not ended.
+- A path's hold is on the disk at the answer, but a restart drops it (§16.7), so the before of the edit it was for is unknown.
+- `ur hook` stops waiting by its own clock, 300 ms where the call names no path, and the daemon hears of it only when the connection closes. A scan of the last tool that ends in between may already see the next tool's first changes. The person then sees those changes attributed to the tool before.
 
 The storage servers already commit in groups (owner decision 140). This is the same idea on the device.
 
