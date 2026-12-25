@@ -33,7 +33,7 @@ func init() {
 	newStorageTeamMover = makeStorageTeamMover
 }
 
-// A Sidecar's mover. Whether a move can begin is our servers' word (Look): until they are open for it, it is refused.
+// A Sidecar's mover. Whether a move can begin is our servers' word (Look): until they are open for it, none is offered.
 func makeStorageTeamMover(sidecar *Sidecar) StorageTeamMover {
 	mover := &storageTeamMover{sidecar: sidecar}
 	mover.readsDesignation = mover.peersReadDesignation
@@ -175,7 +175,7 @@ func (self *storageTeamMover) lookAt(ctx context.Context, source *storageUpgrade
 	}
 	check, err := source.api.CheckConfigLogMove(ctx, nil, look.ByteCount, 0)
 	if isConfigLogMoveCode(err, configLogMoveNotOpenCode) {
-		return blocked(StorageMoveBlockedRefused, Id{})
+		return nil, errStorageMoveClosed
 	}
 	if err != nil {
 		return nil, err

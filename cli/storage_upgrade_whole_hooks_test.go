@@ -38,7 +38,7 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 	engines := enginenet.NewEngines(t, phone.net, settings)
 	engines.OpenNetwork(networkId)
 	limits := func(tier string, hosted bool) {
-		phone.net.Fakes().Quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{Tier: tier, Limits: map[string]int64{}, StorageHosted: &hosted})
+		phone.net.Fakes().Quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{Tier: tier, Limits: map[string]int64{}, StorageHosted: &hosted, StorageMoveOpen: tier != "free"})
 	}
 	limits("free", false)
 
