@@ -100,6 +100,20 @@ func TestRunStateBesideACardNotRead(t *testing.T) {
 	}
 }
 
+// A finished run of an agent that retired since goes on elsewhere and its session ends, whatever other card is not given:
+// the retired card says that the agent holds none any more.
+func TestRunStateOfARetiredAgentBesideACardNotRead(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	if _, err := env.laptop.Retire(world.ctx, "fix"); err != nil {
+		t.Fatal(err)
+	}
+	loseTestAgentCard(t, world, env.phone, "orchestrator")
+	if state, err := env.phone.runState(world.ctx, env.fix.AgentId, testConfigId("the run")); err != nil || state != "" {
+		t.Errorf("a retired agent's run beside a card not given: %q, %v", state, err)
+	}
+}
+
 // A new incarnation takes its enclave's cards over as it starts. One its store does not give then may be among them, so
 // the takeover ends in an error, which has its caller ask again.
 func TestEnclaveTakeoverWaitsForACardNotRead(t *testing.T) {
