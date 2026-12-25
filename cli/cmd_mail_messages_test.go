@@ -646,24 +646,29 @@ func TestUrMailSendSaysBeforeTheTextThatTheInternetIsClosed(t *testing.T) {
 		return &sidecar.DaemonMailSendCheckReply{Domains: []*sidecar.DaemonMailDomainCheck{{Domain: "outside.example"}}}, nil
 	}}
 	for _, test := range []struct {
-		name    string
-		allowed bool
-		to      []string
-		code    int
-		sends   int
-		says    string
+		name     string
+		allowed  bool
+		noProver bool
+		to       []string
+		code     int
+		sends    int
+		says     string
 	}{
 		{name: "outside alone", to: []string{"--to=ada@Outside.example"}, code: urExitFailed, says: "nothing was sent: mail to addresses outside the network can go out from " + from},
 		{name: "outside and inside", to: []string{"--to=ada@outside.example", "--cc=bo@acme.root.example"}, sends: 1, says: "ada@outside.example won't get it: "},
 		{name: "inside alone", to: []string{"--to=bo@acme.root.example"}, sends: 1},
 		{name: "an open network", allowed: true, to: []string{"--to=ada@outside.example"}, sends: 1},
+		{name: "a ur without a prover", allowed: true, noProver: true, to: []string{"--to=ada@outside.example"}, code: urExitFailed, says: "nothing was sent: " + urMailNoProver},
+		{name: "the same in a new network", noProver: true, to: []string{"--to=ada@outside.example"}, code: urExitFailed, says: "nothing was sent: " + urMailNoProver},
+		{name: "the same to both", allowed: true, noProver: true, to: []string{"--to=ada@outside.example", "--cc=bo@acme.root.example"}, sends: 1, says: "ada@outside.example won't get it: " + urMailNoProver},
+		{name: "the same inside alone", allowed: true, noProver: true, to: []string{"--to=bo@acme.root.example"}, sends: 1},
 	} {
 		standing := &sidecar.AbuseStatus{Standing: sidecar.AbuseStandingStandard, Verified: true, InternetMailTimeMs: start.UnixMilli()}
 		if test.allowed {
 			standing.InternetMailTimeMs = 0
 		}
 		client := newTestUrMailTerminalClient()
-		client.setStatus(&sidecar.MailClientStatus{Enabled: true, Standing: standing})
+		client.setStatus(&sidecar.MailClientStatus{Enabled: true, Standing: standing, Sender: sidecar.MailClientSenderStatus{NoProver: test.noProver}})
 		sends := &testUrMailSends{outcomes: []string{"delivered"}}
 		cli, terminal := startTestUrMailTerminal(t, client, append(sends.methods(), check), "y")
 		text := strings.NewReader("Hello")
