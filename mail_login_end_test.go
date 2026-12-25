@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -383,7 +384,8 @@ func TestLoginDoneMailsAListThatTakesNoPost(t *testing.T) {
 				case <-stop:
 					done <- recipients
 					return
-				case <-time.After(10 * time.Millisecond):
+				default:
+					runtime.Gosched()
 				}
 				mailbox := newMailSmtpMailbox(world.ingest.store, nil, nil, nil, nil)
 				keys, err := mailbox.ListOutbox(context.Background())

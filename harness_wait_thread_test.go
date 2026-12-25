@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -233,7 +234,7 @@ func testHarnessParkedThreadDropAfterRestart(t *testing.T, drop string) {
 		if ctx.Err() != nil {
 			t.Fatal("the second approval sent nothing")
 		}
-		time.Sleep(time.Millisecond)
+		runtime.Gosched()
 	}
 	agent.parkedWorkers.Wait()
 	if err := approval.inbox.Poll(ctx); err != nil {

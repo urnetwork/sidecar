@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -352,7 +353,7 @@ func TestProviderKeyGatewayShown(t *testing.T) {
 	shown := func(want ...string) {
 		t.Helper()
 		here.appsChanged(entry.RepoId)
-		for until := time.Now().Add(testInferWait); ; time.Sleep(time.Millisecond) {
+		for until := time.Now().Add(testInferWait); ; runtime.Gosched() {
 			// its write waits on the clock, for no time
 			world.clock.Advance(0)
 			there.stateLock.Lock()

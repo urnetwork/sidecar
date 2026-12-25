@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -544,7 +545,8 @@ func TestNewEnclaveWithdrawsWhatNobodyWaitsFor(t *testing.T) {
 		select {
 		case <-waiting.Done():
 			t.Fatal("the request stays with the person's devices")
-		case <-time.After(time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 	if counts := test.counts(); counts != [3]int{1, 1, 0} || test.withdrawn[0] != test.filed[0] {

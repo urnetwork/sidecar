@@ -987,8 +987,7 @@ func (self *goAppTestWorld) host() *GoAppsHost {
 // Waits until done answers true, looking again after each change and as the clock moves on.
 func (self *goAppTestWorld) await(what string, done func() bool) {
 	self.t.Helper()
-	guard := time.NewTimer(testScaled(20 * time.Second))
-	defer guard.Stop()
+	guard := time.After(testScaled(20 * time.Second))
 	for {
 		_, changed := self.changes.Get()
 		if done() {
@@ -1000,7 +999,7 @@ func (self *goAppTestWorld) await(what string, done func() bool) {
 		case <-again.C:
 			// a timer of the core's may be what it waits for
 			self.clock.Advance(500 * time.Millisecond)
-		case <-guard.C:
+		case <-guard:
 			self.t.Fatalf("waiting for %s took too long", what)
 		}
 		again.Stop()

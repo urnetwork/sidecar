@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -301,7 +301,8 @@ func TestAnEraseGoesOnPastItsCall(t *testing.T) {
 		select {
 		case <-world.ctx.Done():
 			t.Fatal("the erase ended with its call")
-		case <-time.After(10 * time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 }

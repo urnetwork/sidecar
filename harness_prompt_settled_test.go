@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -372,9 +373,7 @@ func TestHarnessCloseAfterSettledStartsNothing(t *testing.T) {
 		defer close(closed)
 		agent.Close()
 	}()
-	for !agent.isClosed() {
-		time.Sleep(time.Millisecond)
-	}
+	evsTestAwait(t, "the agent's close", agent.isClosed)
 	if err := agent.Prompt(t.Context(), "after the close", nil); !errors.Is(err, ErrHarnessAgentClosed) {
 		t.Fatalf("a prompt after the close: %v", err)
 	}
@@ -439,7 +438,7 @@ func TestHarnessScheduleFailedStartsNothing(t *testing.T) {
 				return
 			}
 			// endRun leaves the schedule after the agent is idle
-			for deadline := time.Now().Add(testScaled(30 * time.Second)); ; time.Sleep(time.Millisecond) {
+			for deadline := time.Now().Add(testScaled(30 * time.Second)); ; runtime.Gosched() {
 				schedule.life.stateLock.Lock()
 				pending, outcome := schedule.life.pending, schedule.life.outcome
 				schedule.life.stateLock.Unlock()

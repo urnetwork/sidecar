@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -537,7 +538,7 @@ func TestProviderKeyCallEndsWaiting(t *testing.T) {
 				t.Errorf("%s: %+v", name, failed)
 			}
 			// the stream ends with its caller, and the call settles right after
-			for deadline := time.Now().Add(testInferWait); ; time.Sleep(time.Millisecond) {
+			for deadline := time.Now().Add(testInferWait); ; runtime.Gosched() {
 				spent, held := world.month(world.entry)
 				if held == 0 && testProviderKeyTwoPrices().worst(1, 32_000) <= spent {
 					break

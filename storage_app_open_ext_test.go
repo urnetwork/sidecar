@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -145,7 +146,7 @@ func ignoreStorageAppTestGone(err error) error {
 // Waits until the folder holds none of the repo's content.
 func (self *storageAppTestRepo) awaitGone(t *testing.T, folder string) {
 	t.Helper()
-	for end := time.Now().Add(sidecartest.Scaled(30 * time.Second)); ; time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(sidecartest.Scaled(30 * time.Second)); ; runtime.Gosched() {
 		files := self.files(t, folder)
 		if len(files) == 0 {
 			return
@@ -238,7 +239,7 @@ func TestStorageAppFinishesADeletionItsClosingCutOff(t *testing.T) {
 		running.SetForeground(false)
 		close(closed)
 		tasks := service.Host().Tasks.(*sidecar.StorageTasks)
-		for end := time.Now().Add(sidecartest.Scaled(30 * time.Second)); 0 < len(tasks.Running()); time.Sleep(time.Millisecond) {
+		for end := time.Now().Add(sidecartest.Scaled(30 * time.Second)); 0 < len(tasks.Running()); runtime.Gosched() {
 			if end.Before(time.Now()) {
 				t.Fatalf("jobs still run after the app closed: %q", tasks.Running())
 			}

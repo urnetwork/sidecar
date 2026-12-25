@@ -9,6 +9,7 @@ package sidecar
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -287,7 +288,8 @@ func TestBackgroundLocalFollowsTheAppsForeground(t *testing.T) {
 			select {
 			case <-deadline:
 				t.Fatalf("phone %t: away past the grant: %t", phone, background.localAway())
-			case <-time.After(time.Millisecond):
+			default:
+				runtime.Gosched()
 			}
 		}
 		local.SetForeground(true)

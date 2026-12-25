@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -285,7 +286,8 @@ func TestStartNetworkTwiceAtOnceIsOneStart(t *testing.T) {
 			select {
 			case err := <-second:
 				return nil, fmt.Errorf("the second ask ended first: %w", err)
-			case <-time.After(time.Millisecond):
+			default:
+				runtime.Gosched()
 			}
 		}
 		return world.mint(ctx)

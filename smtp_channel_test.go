@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"runtime"
 	"testing"
 	"time"
 
@@ -426,7 +427,7 @@ func TestSmtpProofStreamTakesTheAnswerToAPartOfFullRecords(t *testing.T) {
 		}
 		isWhole = true
 		for deadline := time.Now().Add(testScaled(10 * time.Second)); len(stream.answers) == 0 && time.Now().Before(deadline); {
-			time.Sleep(time.Millisecond)
+			runtime.Gosched()
 		}
 	}
 	served := make(chan error, 1)
