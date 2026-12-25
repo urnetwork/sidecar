@@ -15,6 +15,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 func TestMigratePriorWitnessKeepsTheSignedPrefixAndVerifiesItsTail(t *testing.T) {
@@ -265,6 +266,29 @@ func TestMigratePriorWitnessRequiresTheExactFrozenGroupFloor(t *testing.T) {
 	}
 }
 
+// The state's next position: the device that signed the fixture's form is revoked. Its row and its key stay, as the log
+// keeps them, and its member is an Owner still, so only the revocation says that it signs no form now.
+func (self *mergeArrivalFixture) appendFormSignerRevoked() {
+	check := self.check
+	rows := sidecartest.FakeGkmAuthRows(&protocol.AclRepo{
+		RepoId: check.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+		Admins: []*protocol.AclRepoAdminRow{{SidecarId: check.signerId.Bytes(), At: 1}},
+	})
+	standing, member := sidecartest.FakeGkmAuthMemberDevices(testId("check member"), check.signerId)
+	gone, _ := sidecartest.FakeGkmAuthMemberDevices(testId("check member"), self.adminId)
+	gone[0].RevokedAt = 1
+	rows.Sidecars, rows.Members = append(standing, gone...), []*bridge.MemberRow{member}
+	check.auth = check.authLog.Append(&sidecartest.FakeGkmAuthFixture{
+		Rows: rows,
+		IdentityKeys: map[sidecar.Id][]byte{
+			check.signerId: checkTestPublicKey(check.signingKey),
+			self.adminId:   checkTestPublicKey(check.otherKey),
+		},
+		RepoReaders: map[sidecar.Id][]sidecar.Id{check.repoId: {check.signerId}},
+		RepoWriters: map[sidecar.Id][]sidecar.Id{check.repoId: {check.signerId}},
+	})
+}
+
 // The device that once merged the repo in is gone by the time its store moves whole, and a base has passed its form. The
 // source took the form while that device might sign one, so the move still activates over the form's exact ladder, and over
 // no other ladder and no form under another key.
@@ -290,10 +314,13 @@ func TestMigrateWholeWitnessActivatesOnceTheEarlierMergesDeviceIsGone(t *testing
 			check := world.check
 			c.change(world)
 			formed := check.auth.Pin()
-			world.appendState(check.signingKey, []sidecar.Id{check.signerId}, check.signerId)
+			world.appendFormSignerRevoked()
 			check.authLog.Retain(check.auth.Pin().GetVersion())
 			if _, err := check.auth.At(formed); !errors.Is(err, sidecar.ErrGkmAuthNotRetained) {
 				t.Fatalf("%s: the form's pin: %v", c.name, err)
+			}
+			if err := sidecar.GkmFormSignerAllowed(check.auth, check.repoId, world.adminId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+				t.Fatalf("%s: the device that merged the repo in may sign a form still: %v", c.name, err)
 			}
 			world.auth.grant(check.signerId, check.repoId, sidecar.AclEvsAdmin)
 			world.token = world.pushFixture.token(check.signerId, "admin")
