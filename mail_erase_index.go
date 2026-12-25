@@ -546,6 +546,16 @@ func (self *MailEraser) unlistJournaled(ctx context.Context, index *mailEraseInd
 	return self.journal.done(erasureId)
 }
 
+// Whether the journal still holds an erasure, after a pass that ran each it read: one that did not read, or whose CUT the
+// erasure set still lists.
+func (self *mailEraseJournal) waits() (bool, error) {
+	if self == nil || self.store == nil {
+		return false, nil
+	}
+	entries, err := self.store.List(mailEraseJournalPrefix)
+	return 0 < len(entries), err
+}
+
 // Whether erasure is an ERASE of erasureId that names a message of mail's, as the first one of each mail erasure does and
 // Resume takes an erasure up by. The index's rewrites of its own files under the same id name none.
 func mailErasureBegan(erasure *EvsErasure, erasureId Id) bool {

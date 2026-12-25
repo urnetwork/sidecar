@@ -205,3 +205,57 @@ func TestMailEraseReinventoriesWhenConsumeWinsItsFirstErase(t *testing.T) {
 		t.Fatalf("signed erasures: %+v, %v", rows, err)
 	}
 }
+
+// A pass whose journal did not read, its keychain locked, has not finished: neither of the repo's refs moves when the
+// journal reads again, so the next pass takes up the erasure a kill left after its CUT. Once nothing waits, the passes
+// end until a ref moves.
+func TestMailIngestReconcilesAnErasureWhoseJournalReadsLater(t *testing.T) {
+	world := newMailEraseIndexTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("One", "Two", "Kept")
+	world.holdIndexFile()
+	eraserId := NewId()
+	eraser, _ := world.format2Eraser(eraserId, world.journal, nil)
+	killed := errors.New("killed after the CUT")
+	world.eraseFailure = killed
+	if erasure, err := eraser.Erase(ctx, world.month, ids[:1]); !errors.Is(err, killed) || erasure != nil {
+		t.Fatalf("the kill: %+v, %v", erasure, err)
+	}
+	restarted, _ := world.format2Eraser(eraserId, world.journal, nil)
+	world.journal.setFailOpen(ErrSidecarStoreLocked)
+	if erasure, err := restarted.Erase(ctx, world.month, ids[1:2]); err != nil || erasure == nil || erasure.State != MailErasureDone {
+		t.Fatalf("another erasure while the journal does not read: %+v, %v", erasure, err)
+	}
+
+	// the head of a repo on evs, which no pass moves
+	evs := newEvsTestWorld(t)
+	head := evs.push(&evsTestChange{path: "a.txt", content: []byte("a")})
+	ingestor := newMailIngestor(world.repoId, &mailIngestEvsRepo{repo: evs.reader(t, evsTestId("ingester")).client.Repo(evs.repoId)}, world.eraseStore,
+		&MailIngestArgs{SidecarId: eraserId, Root: testMailIngestRoot, Authority: world.mailIngestTestWorld.authority})
+	ingestor.eraser = restarted
+	pass := func() {
+		t.Helper()
+		if _, err := ingestor.erased.refresh(ctx, world.eraseStore.Erasures); err != nil {
+			t.Fatal(err)
+		}
+		if err := ingestor.reconcileErased(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		pass()
+		if world.journal.count() != 1 || ingestor.reconciledMain != 0 {
+			t.Fatalf("with the journal locked: %d journaled, finished at version %d", world.journal.count(), ingestor.reconciledMain)
+		}
+	}
+	world.journal.setFailOpen(nil)
+	world.holdIndexFile()
+	pass()
+	if rows := world.rowIds(); world.journal.count() != 0 || !slices.Equal(rows, ids[2:]) {
+		t.Fatalf("once the journal reads: %d journaled, %d rows", world.journal.count(), len(rows))
+	}
+	pass()
+	if ingestor.reconciledMain != head {
+		t.Errorf("with nothing left the passes stand at version %d of %d", ingestor.reconciledMain, head)
+	}
+}
