@@ -390,6 +390,7 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			fmt.Fprintln(tty, urDeviceRevokeItemLine(planItem))
 		}
 		urPrintVoidedBindingNote(tty, revokePlan.Items)
+		urPrintInboxNote(tty, revokePlan.Items)
 		urPrintMovedRepoNote(tty, revokePlan.Items)
 		if 1 < revokePlan.Signatures {
 			fmt.Fprintf(tty, "  it takes %d admins: this signs the proposal and suspends the device at once\n", revokePlan.Signatures)
@@ -530,6 +531,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		fmt.Fprintln(tty, urDeviceRevokeItemLine(item))
 	}
 	urPrintVoidedBindingNote(tty, proposal.Items)
+	urPrintInboxNote(tty, proposal.Items)
 	urPrintMovedRepoNote(tty, proposal.Items)
 	fmt.Fprintf(tty, "  proposed at entry %d, signed so far by %s\n", proposal.ProposedAt, strings.Join(proposal.Signers, ", "))
 	if proposal.Suspended {
