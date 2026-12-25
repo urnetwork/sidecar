@@ -131,6 +131,49 @@ func TestEvsImportSendsAnErasureNoPinTellsOf(t *testing.T) {
 	}
 }
 
+// A store brought back takes the versions past its export anew. The ERASE it takes at a version is held beside the one
+// the store before took there, and what waits of one import stays beside what the next makes due; the ERASE a device
+// sent and then read is one.
+func TestEvsErasuresOfOneVersionAreEachKept(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	repoId := check.world.repoId
+	client := check.device(t, newEvsTestStore(t)).client
+	pins := client.pins
+	keys := []*EvsErasedKey{{SlotId: evsTestId("slot"), KeyIndex: 1}, {SlotId: evsTestId("slot"), KeyIndex: 2}}
+	before := &EvsErasure{Version: 2, ErasureId: evsTestId("before"), Keys: keys, Complete: true}
+	read := &EvsErasure{Version: 2, ErasureId: evsTestId("before"), Keys: []*EvsErasedKey{keys[1], keys[0]}, Complete: true, Note: []byte{}}
+	since := &EvsErasure{Version: 2, ErasureId: evsTestId("since"), Keys: keys, Complete: true}
+	hold := func(erasure *EvsErasure) {
+		t.Helper()
+		if err := pins.holdErasures(repoId, []*EvsErasure{erasure}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(directory string, want int) {
+		t.Helper()
+		if held, err := pins.erasures(directory, repoId); err != nil || len(held) != want {
+			t.Fatalf("%s holds %d erasures, not %d: %v", directory, len(held), want, err)
+		}
+	}
+	hold(before)
+	hold(read)
+	count(evsHeldErasureDirectory, 1)
+	hold(since)
+	count(evsHeldErasureDirectory, 2)
+
+	if err := pins.Forget(repoId); err != nil {
+		t.Fatal(err)
+	}
+	for _, erasure := range []*EvsErasure{before, since} {
+		hold(erasure)
+		if err := dueEvsErasures(client, repoId, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count(evsHeldErasureDirectory, 0)
+	count(evsDueErasureDirectory, 2)
+}
+
 // A store's import is settled repo by repo while reads of its other repos send theirs again.
 func TestEvsErasuresComeDueWhileAnotherReposAreSent(t *testing.T) {
 	check := newEvsImportedTestCase(t)

@@ -271,10 +271,10 @@ type evsPinAuthority struct {
 	repoIdImportUnanswered map[Id]*evsImportUnanswered
 	repoIdImportAhead      map[Id]time.Time
 	importTurn             chan struct{}
-	// The ERASEs held for an import (evs_erase_kept.go): the versions held per repo, under erasureLock with their files,
+	// The ERASEs held for an import (evs_erase_kept.go): their files' names per repo, under erasureLock with the files,
 	// and each repo's due ones, under stateLock.
 	erasureLock        sync.Mutex
-	repoIdHeldErasures map[Id]map[uint64]bool
+	repoIdHeldErasures map[Id]map[string]bool
 	repoIdDueErasures  map[Id]*evsDueErasures
 }
 
@@ -327,7 +327,7 @@ func newEvsPinAuthority() *evsPinAuthority {
 		repoIdImportAhead:      map[Id]time.Time{},
 		importTurn:             make(chan struct{}, 1),
 
-		repoIdHeldErasures: map[Id]map[uint64]bool{},
+		repoIdHeldErasures: map[Id]map[string]bool{},
 		repoIdDueErasures:  map[Id]*evsDueErasures{},
 	}
 }
