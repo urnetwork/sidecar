@@ -193,9 +193,9 @@ func (self *ApprovalInbox) copyDelivered(ctx context.Context, now time.Time) err
 	}()
 	errs := []error{}
 	for _, approvalId := range live {
-		answers, err := self.args.Deliveries.DeliveredAnswers(ctx, approvalId)
-		if err != nil || len(answers) == 0 {
-			// one that did not read is asked for at the next poll
+		// beside an error, what did read: the ledger holds what of it counts, and the rest is asked for at the next poll
+		answers, _ := self.args.Deliveries.DeliveredAnswers(ctx, approvalId)
+		if len(answers) == 0 {
 			continue
 		}
 		state, request, err := self.heldRequest(approvalId)

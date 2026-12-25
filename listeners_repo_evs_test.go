@@ -474,6 +474,7 @@ type listenersHeldKeyTestGkm struct {
 	heldRepoId Id
 }
 
+// Whether repoId is the one whose key is held.
 func (self *listenersHeldKeyTestGkm) RepoKeyHeld(repoId Id) (bool, <-chan struct{}) {
 	return repoId == self.heldRepoId, nil
 }

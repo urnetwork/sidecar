@@ -32,6 +32,7 @@ type testLaterDevice struct {
 	agent *harnessAgent
 }
 
+// An agent on its way to a deadline, whose scope leaves the work of names for later.
 func newTestLaterDevice(t *testing.T, names ...string) *testLaterDevice {
 	t.Helper()
 	world, value := newHarnessWorkEventWorld(t, nil)
@@ -175,6 +176,7 @@ type testFullDiskRuns struct {
 	err   error
 }
 
+// Marks in memory and fails to write it, or marks as the store does.
 func (self *testFullDiskRuns) Mark(ctx context.Context, runId Id, mark string) error {
 	if self.fails != "mark" {
 		return self.RunStore.Mark(ctx, runId, mark)
@@ -183,6 +185,7 @@ func (self *testFullDiskRuns) Mark(ctx context.Context, runId Id, mark string) e
 	return self.err
 }
 
+// Taints in memory and fails to write it, or taints as the store does.
 func (self *testFullDiskRuns) Taint(ctx context.Context, runId Id, reason RunTaintReason) error {
 	if self.fails != "taint" {
 		return self.RunStore.Taint(ctx, runId, reason)

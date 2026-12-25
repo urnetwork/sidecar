@@ -111,7 +111,9 @@ func (self *urDaemonNetwork) reviewLogout(ctx context.Context, networkId sidecar
 	}
 	review, err := running.ReviewLogout()
 	if errors.Is(err, sidecar.ErrSidecarActNoAuthority) {
-		awaitUrStanding(ctx, running, defaultUrLogoutSettings().StandTimeout)
+		if err := awaitUrStanding(ctx, running, defaultUrLogoutSettings().StandTimeout); err != nil {
+			return nil, nil, err
+		}
 		review, err = running.ReviewLogout()
 	}
 	if err != nil {

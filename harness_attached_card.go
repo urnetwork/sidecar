@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -89,9 +90,38 @@ func (self *attachedCard) answerable(prompt string, now time.Time) bool {
 		current.Personal && current.Local && current.Relayed && now.UnixMilli() < current.DeadlineMs
 }
 
+// Which of a run's messages its asker writes; every other is the session's
+// device's.
+func attachedAsks(run *AgentAttachedRun) bool {
+	return run != nil && (run.Op == "answer" || run.Op == "steer" || run.Op == "stop")
+}
+
+// A run's messages after its request, as its card takes them. The asker and the
+// session's device each number a message one past the highest they read, so two
+// that crossed carry one number (§20.7). The asker's stands first there: it was
+// written for the run as it stood without the other, and the other is good after
+// it. A stop stands behind what else its asker sent at once.
+func attachedInOrder(messages []*AgentMessageRead) []*AgentMessageRead {
+	rank := func(run *AgentAttachedRun) int {
+		switch {
+		case !attachedAsks(run):
+			return 2
+		case run.Op == "stop":
+			return 1
+		}
+		return 0
+	}
+	ordered := slices.Clone(messages)
+	slices.SortStableFunc(ordered, func(a, b *AgentMessageRead) int {
+		return cmp.Or(cmp.Compare(a.Message.Seq, b.Message.Seq), cmp.Compare(rank(a.Message.Run), rank(b.Message.Run)))
+	})
+	return ordered
+}
+
 // A duplicate request, message gap, conflicting actor or delivery after the end
 // makes the thread unsafe to resume. The UI cannot turn a forged inbox file
-// into an authorization.
+// into an authorization. Two messages that crossed are no conflict, and one its
+// asker sent before it could read what ended the run, or its prompt, does nothing.
 func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, offers []*attachedOffer) (*attachedCard, error) {
 	if thread.Withheld != 0 || len(thread.Messages) == 0 || !self.place.authority.MemberAgentRepo(self.place.memberId, thread.RepoId) {
 		return nil, errAttachedStale
@@ -134,40 +164,52 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 		}
 	}
 	now := self.agents.clock.Now()
-	for _, read := range thread.Messages[1:] {
+	// who wrote the newest number, and whether the asker's next message may come
+	// from before it read one of the session's device's
+	asked, told, crossed := false, false, false
+	for _, read := range attachedInOrder(thread.Messages[1:]) {
 		message := read.Message
-		if message.Seq != card.latest+1 || message.Seq <= 1 {
+		asks, beside := attachedAsks(message.Run), message.Seq == card.latest
+		switch {
+		case message.Seq <= 1:
 			return nil, errAttachedStale
+		case message.Seq == card.latest+1:
+			// the device's alone at its number was read by whoever wrote the next
+			asked, told, crossed = asks, !asks, crossed && asks
+		case !beside || !asked || told:
+			return nil, errAttachedStale
+		case !asks:
+			told, crossed = true, true
 		}
 		card.latest = message.Seq
-		if card.finished() || message.Kind != AgentMessageKindRun || message.Run == nil || message.Thread != msg.Thread ||
+		if card.finished() && !(asks && crossed) || message.Kind != AgentMessageKindRun || message.Run == nil || message.Thread != msg.Thread ||
 			message.To == nil || message.To.MemberId != self.place.memberId || !self.place.attachedSender(read, false) {
 			return nil, errAttachedStale
 		}
 		run := message.Run
 		switch run.Op {
 		case "answer", "stop", "steer":
-			if card.withdrawing || read.SignerSidecarId != opening.SignerSidecarId || *msg.To != *message.To {
+			if card.withdrawing && !beside && !card.finished() || read.SignerSidecarId != opening.SignerSidecarId || *msg.To != *message.To ||
+				run.Op == "answer" && !self.place.attachedSender(read, true) || run.Op != "answer" && message.From != msg.From {
 				return nil, errAttachedStale
 			}
+			if card.finished() || card.withdrawing || crossed && run.Op == "answer" && (card.Prompt == nil || card.Prompt.Id != run.Prompt) {
+				// the run ended, was stopped at once with this, or went on from the prompt before its asker read so
+				continue
+			}
 			if run.Op == "answer" {
-				if !self.place.attachedSender(read, true) || card.Prompt == nil || card.Prompt.Id != run.Prompt ||
+				if card.Prompt == nil || card.Prompt.Id != run.Prompt ||
 					!card.Prompt.Relayed || !message.Created.Before(time.UnixMilli(card.Prompt.DeadlineMs)) {
 					return nil, errAttachedStale
 				}
 				// the session goes on with the answer it waited for
 				card.Prompt, card.State = nil, "started"
-			} else {
-				if message.From != msg.From {
-					return nil, errAttachedStale
-				}
-				if run.Op == "stop" {
-					card.Stoppable = false
-					card.Steer = ""
-					card.Prompt = nil
-					card.withdrawing = true
-					card.stopId = message.Id
-				}
+			} else if run.Op == "stop" {
+				card.Stoppable = false
+				card.Steer = ""
+				card.Prompt = nil
+				card.withdrawing = true
+				card.stopId = message.Id
 			}
 			continue
 		}

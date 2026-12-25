@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,10 +42,12 @@ type testEraseTurnsWorld struct {
 	laptop, desktop *sidecar.SidecarRecord
 	laptopId        sidecar.Id
 	tap             *testEraseIndexTap
-	entry, note     *sidecar.RecordEntryRef
+	runId           sidecar.Id
+	entry           *sidecar.RecordEntryRef
 	turns           [][16]byte
 }
 
+// That vault, its entry of turnCount turns indexed, parts holding documentCount documents.
 func newTestEraseTurnsWorld(t *testing.T, turnCount int, documentCount int) *testEraseTurnsWorld {
 	t.Helper()
 	return newTestEraseTurnsWorldIndexedBy(t, turnCount, documentCount, nil)
@@ -74,7 +77,8 @@ func newTestEraseTurnsWorldIndexedBy(t *testing.T, turnCount int, documentCount 
 		record.SetEraserSettingsForTest(settings)
 	}
 	world.entry = testRecordAppend(t, world.laptop, testEraseTurnsDraft(&runId, turnCount))
-	world.note = testRecordAppend(t, world.laptop, testRecordNote(&runId, "kept beside it"))
+	world.runId = runId
+	testRecordAppend(t, world.laptop, testRecordNote(&runId, "kept beside it"))
 	if err := world.laptop.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +93,7 @@ func newTestEraseTurnsWorldIndexedBy(t *testing.T, turnCount int, documentCount 
 	return world
 }
 
+// An erasure of the run's entry, which its person confirmed.
 func (self *testEraseTurnsWorld) args() *sidecar.RecordEraseArgs {
 	return &sidecar.RecordEraseArgs{LogId: self.vaultId, EntryIds: []sidecar.Id{self.entry.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true}
 }
@@ -121,6 +126,8 @@ func TestRecordEraseTakesTheErasedEntrysTurns(t *testing.T) {
 	world.index.Sweep()
 }
 
+// An entry of more turns than one part's set may list is erased whole: the index holds none of it afterwards, and its
+// set still names no more than a part's worth.
 func TestRecordEraseOfMoreTurnsThanTheSetHolds(t *testing.T) {
 	ctx := t.Context()
 	world := newTestEraseTurnsWorld(t, 11, 3)
@@ -277,8 +284,18 @@ func TestRecordEraseOfARunOfMoreTurnsThanTheSetHolds(t *testing.T) {
 	settings := sidecar.DefaultRecordEraserSettings()
 	settings.CutDocumentCount, settings.CutPartCount, settings.EntryCount = 3, 6, 1
 	world.laptop.SetEraserSettingsForTest(settings)
+	// a source of the run's card beside the turns' entry, which a note is not: its erasure lists the card and every turn
+	draft := testRecordNote(&world.runId, "handed on")
+	draft.Kind = sidecar.RecordKindHandoff
+	handoff := testRecordAppend(t, world.laptop, draft)
+	if err := world.laptop.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.laptop.Reader().Sync(t.Context(), world.vaultId); err != nil {
+		t.Fatal(err)
+	}
 	args := world.args()
-	args.EntryIds = []sidecar.Id{world.note.EntryId, world.entry.EntryId}
+	args.EntryIds = []sidecar.Id{handoff.EntryId, world.entry.EntryId}
 	results, err := world.laptop.Eraser().EraseAll(t.Context(), args)
 	if err != nil || len(results) != 2 {
 		t.Fatalf("%d erasures: %v", len(results), err)
@@ -306,5 +323,76 @@ func TestRecordEraseRefusesMoreThanItsParts(t *testing.T) {
 	}
 	if count := len(world.tap.committed()); count != 0 || world.held() != 11 {
 		t.Fatalf("a refused erasure sent %d ERASEs and left %d turns", count, world.held())
+	}
+}
+
+// A refused erasure leaves its entry as it was, on the device that asked too: it reads live, with its words, and a later
+// erasure that the index has room for takes it.
+func TestRecordEraseRefusedLeavesTheEntryRead(t *testing.T) {
+	ctx := t.Context()
+	world := newTestEraseTurnsWorld(t, 11, 3)
+	settings := sidecar.DefaultRecordEraserSettings()
+	settings.CutDocumentCount, settings.CutPartCount = 3, 3
+	world.laptop.SetEraserSettingsForTest(settings)
+	if _, err := world.laptop.Eraser().Erase(ctx, world.args()); !errors.Is(err, sidecar.ErrRecordEraseTooLarge) {
+		t.Fatalf("an erasure past its parts: %v", err)
+	}
+	if entry, ok := world.laptop.Reader().Entry(world.vaultId, world.entry.EntryId); !ok || entry.State != sidecar.RecordEntryLive || entry.Body == nil {
+		t.Fatalf("the entry of a refused erasure reads %+v", entry)
+	}
+	world.laptop.SetEraserSettingsForTest(sidecar.DefaultRecordEraserSettings())
+	result, err := world.laptop.Eraser().Erase(ctx, world.args())
+	if err != nil || len(result.Erased) != 1 || world.held() != 0 {
+		t.Fatalf("the erasure with room for it took %+v, with %d turns left: %v", result, world.held(), err)
+	}
+}
+
+// An expiry of more search documents than one erasure takes goes in halves, however they fall. The entry that no erasure
+// takes stays as it was, reads so, holds up no other, and goes once there is room for it.
+func TestRecordRetentionHalvesWhatOneErasureHasNoRoomFor(t *testing.T) {
+	ctx := t.Context()
+	world := newTestRecordWorld(t)
+	device, _ := world.eraserDevice()
+	index := sidecar.NewRecordEraseTestIndex(t, protocol.RepoKind_REPO_KIND_VAULT, device.sidecarId)
+	testEraseIndexTapOn(device, index)
+	record := testEraseIndexOpen(device, index)
+	settings := sidecar.DefaultRecordEraserSettings()
+	settings.CutDocumentCount, settings.CutPartCount = 4, 1
+	record.SetEraserSettingsForTest(settings)
+	for _, class := range []sidecar.RecordClass{sidecar.RecordClassCapture, sidecar.RecordClassCoordination} {
+		testRetentionSet(t, record, &sidecar.RecordRetentionSetArgs{LogId: world.vaultId, Class: class, KeepDays: 1, Confirmed: true})
+	}
+	runId := sidecar.NewId()
+	world.runs.StartRun(runId)
+	notes := []sidecar.Id{}
+	note := func(count int) {
+		for range count {
+			notes = append(notes, testRecordAppend(t, record, testRecordNote(nil, "past its days")).EntryId)
+		}
+	}
+	note(3)
+	long := testRecordAppend(t, record, testEraseTurnsDraft(&runId, 6)).EntryId
+	note(3)
+	if err := record.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(2 * testRetentionDay)
+	args := &sidecar.RecordRetentionExpireArgs{LogId: world.vaultId}
+	pass, err := record.Retention().Expire(ctx, args)
+	if err != nil || len(pass.Expired) != len(notes) || !slices.Equal(pass.Refused, []sidecar.Id{long}) {
+		t.Fatalf("a pass past one erasure's room: %+v, %v", pass, err)
+	}
+	entries := testRetentionEntries(t, record, world.vaultId)
+	for _, entryId := range notes {
+		if entry := entries[entryId]; entry.State != sidecar.RecordEntryExpired || entry.Body != nil {
+			t.Errorf("a note past its days reads %s", entry.State)
+		}
+	}
+	if entry := entries[long]; entry.State != sidecar.RecordEntryLive || entry.Body == nil {
+		t.Errorf("the entry nothing took reads %s", entry.State)
+	}
+	record.SetEraserSettingsForTest(sidecar.DefaultRecordEraserSettings())
+	if pass, err = record.Retention().Expire(ctx, args); err != nil || !slices.Equal(pass.Expired, []sidecar.Id{long}) || len(pass.Refused) != 0 {
+		t.Fatalf("a pass with room for the entry: %+v, %v", pass, err)
 	}
 }

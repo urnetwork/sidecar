@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A sign-in at the edge while another visitor's reads the issuer's keys.
+
 import (
 	"net/http"
 	"net/url"

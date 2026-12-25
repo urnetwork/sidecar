@@ -38,6 +38,7 @@ type DaemonEndReply struct {
 	Ends bool `json:"ends"`
 }
 
+// What EndMethod is built over.
 type DaemonEndArgs struct {
 	// The method's name.
 	Name string
