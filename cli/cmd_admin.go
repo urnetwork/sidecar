@@ -113,6 +113,7 @@ var (
 			"  ur admin members [list] [--after=<after>] [--device]",
 			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]",
 			"  ur admin members remove <member_id> [--device]",
+			"  ur admin members role <member> <role> [--network=<name>] [--device]",
 		},
 		run: runUrAdminMembers,
 	})
@@ -272,6 +273,8 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 		return runUrAdminMemberInvite(ctx, cli, options)
 	case urOptionBool(options, "remove"):
 		return runUrAdminMemberRemove(ctx, cli, options)
+	case urOptionBool(options, "role"):
+		return runUrAdminMemberRole(ctx, cli, options)
 	}
 	after := sidecar.Id{}
 	if text := urOptionString(options, "--after"); text != "" {

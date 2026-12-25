@@ -34,6 +34,7 @@ type testUrAclTarget struct {
 	needMembers  []string
 	savedMembers map[string]sidecar.Id
 	leftOut      []*sidecar.ConfigLeftOutRecord
+	source       string
 }
 
 func (self *testUrAclTarget) testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte) (*sidecar.AclPolicyTestReport, error) {
@@ -61,6 +62,10 @@ func (self *testUrAclTarget) saveAclPolicy(ctx context.Context, hello *sidecar.D
 
 func (self *testUrAclTarget) aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error) {
 	return self.logEntry, nil
+}
+
+func (self *testUrAclTarget) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, error) {
+	return []byte(self.source), nil
 }
 
 // A policy file whose one test fails on its own world: dana dials no one.

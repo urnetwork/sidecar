@@ -20,6 +20,8 @@ const urAclNamesMaxCount = 6
 type urTeamNames struct {
 	emails  map[sidecar.Id]string
 	devices map[sidecar.Id]*sidecar.TeamAccessDevice
+	// the same devices, in team.access' order
+	deviceList []*sidecar.TeamAccessDevice
 }
 
 // The names that team.access gives, and those of the people a plan names for the first time.
@@ -35,6 +37,7 @@ func newUrTeamNames(access *sidecar.TeamAccess, people []*sidecar.AclPolicyEditP
 		}
 		for _, device := range access.Devices {
 			names.devices[device.SidecarId] = device
+			names.deviceList = append(names.deviceList, device)
 		}
 	}
 	for _, person := range people {
