@@ -8136,7 +8136,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1258. **How do the Windows and Linux apps run the Go compiler?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
-    - Answer: As a wasm file inside the app, and start no compiler program. The installed `ur` keeps a native one beside it.
+    - Answer: As a wasm file inside the app, and start no compiler program. The installed `ur` has a native one inside itself since 1351; until then it was to lie beside it.
     - If its measured speed is bad, the owner is asked before this changes.
     - Not joined yet (2026-12-24).
 
@@ -8492,7 +8492,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1325. **Whose is the sample network on the new products page?**
     - Statement: asked whose network `bitprecipice` is, the owner chose “It’s mine, keep it (Recommended)” (2026-12-25).
-    - Answer: The owner’s, so the name stays. Before the page goes online we check that the name is registered.
+    - Answer: The owner’s, so the name stays. Before the page goes online we check that the name is registered. Since 1351 it is: the network was made for the owner on 2026-12-24.
 
 1326. **May the Android and iPhone apps carry Google’s engine for models on the device?**
     - Statement: asked how the apps’ Licenses page should treat two notices with GPL text in the engine’s archive for all platforms, the owner answered “is litert-lm is apache 2 we can bundle it, what is the issue?” (2026-12-25).

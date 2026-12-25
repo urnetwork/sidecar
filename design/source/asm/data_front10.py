@@ -4068,7 +4068,7 @@ INDEX += [
     (1255, 'What does somebody see of storage that another person left on a device?', 'That it is there, its size and since when, and no name. Only its own person can delete it, after signing in. Taken by the lead; not joined yet.'),
     (1256, 'What happens after a scheduled run fails?', 'That time ends and the next one runs. One notice for the first failure in a row. A reason that won’t go away by itself pauses the schedule. Taken by the lead; not joined yet.'),
     (1257, 'Who turns mail on again after it was turned off for the whole network?', 'Only an Owner or an Admin, by the act that turned it off. Taken by the lead; its tests not run yet.'),
-    (1258, 'How do the Windows and Linux apps run the Go compiler?', 'As a wasm file inside the app. The installed `ur` keeps a native one beside it. Taken by the lead; not joined yet.'),
+    (1258, 'How do the Windows and Linux apps run the Go compiler?', 'As a wasm file inside the app. The installed `ur` has a native one inside itself (1351). Taken by the lead; not joined yet.'),
     (1259, 'Whose word moves the keys when one storage’s log is merged into another?', 'A device that the old log too allowed to form the repository’s group, or the device itself where it runs the move. Taken by the lead; not built yet.'),
     (1260, 'Does a desktop app ask before Quit while an agent works?', 'No. The session says at the next start that it stopped, with Go on. Only while a cloud enclave is being made do the apps ask first. Taken by the lead; not joined yet.'),
     (1261, 'How long is hosted storage charged after the credits ran out?', 'For the 30 days that its reserve pays, and no longer. No debt builds up. Taken by the lead; written, not joined yet.'),
