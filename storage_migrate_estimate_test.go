@@ -61,3 +61,51 @@ func TestStorageMigratePaceKeepsTheSetRateBesideSmallCopies(t *testing.T) {
 		t.Fatalf("a clock that went back measured %+v", back)
 	}
 }
+
+// A copy is measured from the first byte it reads, which a whole move reads before the cut, and only where it is the
+// repo's first: one that a restart interrupted goes on from what is there, and would show many times the store's rate.
+func TestStorageMigrateMeasuresAWholeCopyAlone(t *testing.T) {
+	test := newStorageClashTest(t)
+	at := time.Unix(1_800_000_000, 0)
+	for _, c := range []struct {
+		whole *StorageMigrationWholeAccess
+		first SidecarMigrationStep
+		steps []SidecarMigrationStep
+	}{
+		{first: SidecarMigrationStepPlaced, steps: []SidecarMigrationStep{SidecarMigrationStepInventoried, SidecarMigrationStepRenamed,
+			SidecarMigrationStepCopied, SidecarMigrationStepCut, SidecarMigrationStepFinal}},
+		{whole: &StorageMigrationWholeAccess{}, first: SidecarMigrationStepInventoried, steps: []SidecarMigrationStep{SidecarMigrationStepCut,
+			SidecarMigrationStepPlaced, SidecarMigrationStepFinal}},
+	} {
+		engine := test.engine()
+		engine.args.Clock = func() time.Time { return at }
+		if _, err := engine.List(); err != nil {
+			t.Fatal(err)
+		}
+		repo := &SidecarMigrationRepo{RepoId: NewId(), Admin: true, Step: c.first}
+		run := &storageMigrationRun{engine: engine, whole: c.whole, migration: &SidecarMigration{
+			MigrationId: NewId(), Whole: c.whole != nil, State: SidecarMigrationRunning, Repos: []*SidecarMigrationRepo{repo},
+		}}
+		if !run.copiesNext(repo) {
+			t.Errorf("whole %t: no copy begins at %s", c.whole != nil, c.first)
+		}
+		if began, err := run.beginCopy(repo); err != nil || !began.Equal(at) {
+			t.Errorf("whole %t: the first copy began at %s, %v", c.whole != nil, began, err)
+		}
+		// the run ends in the middle of it, and a restarted device's goes on from the record
+		restarted := test.engine()
+		held, err := restarted.Get(run.migration.MigrationId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resumed := &storageMigrationRun{engine: restarted, whole: c.whole, migration: held}
+		if began, err := resumed.beginCopy(held.Repos[0]); err != nil || !began.IsZero() {
+			t.Errorf("whole %t: a copy that goes on is measured from %s, %v", c.whole != nil, began, err)
+		}
+		for _, step := range c.steps {
+			if run.copiesNext(&SidecarMigrationRepo{Step: step}) {
+				t.Errorf("whole %t: a copy begins at %s", c.whole != nil, step)
+			}
+		}
+	}
+}

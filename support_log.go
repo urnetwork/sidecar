@@ -359,7 +359,7 @@ type SupportLog struct {
 	fileLock sync.Mutex
 	// guarded by fileLock: the ring's segments, oldest first, and the newest one's open file
 	segments    []*supportLogSegment
-	current     *os.File
+	current     supportLogFile
 	unreadables map[string]bool
 	// guarded by fileLock: whether the ring writes to disk, from Start until Close closes its file, so false for a
 	// deferred one until Start; and whether its key was drawn and is not on disk yet
@@ -392,6 +392,12 @@ type supportLogSegment struct {
 	// begun by this process: a segment an earlier one left may end in a torn record, after which nothing appended
 	// could be read, so this process appends only to its own
 	appendable bool
+}
+
+// The newest segment's open file: an *os.File outside a test of a disk that fails.
+type supportLogFile interface {
+	io.WriteCloser
+	Truncate(byteCount int64) error
 }
 
 // The ring's path for name.
@@ -747,8 +753,8 @@ func (self *SupportLog) run() {
 	}
 }
 
-// Writes the held events to the ring, with the counts of what was dropped, refused or not written since the last
-// flush, and prunes.
+// Writes the held events to the ring, with the counts of what was dropped or refused and of the writes that failed since
+// the last one that did not, and prunes. A native ring holds what it could not write for the next flush.
 func (self *SupportLog) flush() {
 	self.flushEvents(false)
 }
@@ -785,6 +791,7 @@ func (self *SupportLog) flushWithFileLock() {
 	if self.memberPage {
 		pending = keepFreshMemberPageEvents(pending, now-int64(self.settings.RingMaxAge/time.Second))
 	}
+	events := pending
 	// the counts ride with the flush they belong to, past the held events' bound
 	for _, code := range slices.Sorted(maps.Keys(vaultCounts)) {
 		record, _ := self.encodeEvent(now, code, []SupportLogField{vaultCounts[code]})
@@ -809,12 +816,31 @@ func (self *SupportLog) flushWithFileLock() {
 		return
 	}
 	if err := self.appendWithFileLock(now, pending); err != nil {
-		// the events are lost; the next flush records that it happened, never what they said
-		self.log.Warningf("[support_log] write failed: %v", supportLogErrorClass(err))
+		if writeFailedCount == 0 {
+			// once for a disk that stays full, which each flush meets again
+			self.log.Warningf("[support_log] write failed: %v", supportLogErrorClass(err))
+		}
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.writeFailedCount += 1
+			if self.memberPage {
+				// a sealed append that failed may have landed, and its page keeps no counts
+				return
+			}
+			// The ring holds nothing of a write that was cut off, so the next flush writes it whole, with how often it
+			// failed. Past the bound by one flush's events at most, for Event holds no more until these are written.
+			self.pending = append(events, self.pending...)
+			if self.vaultCounts == nil {
+				self.vaultCounts = map[SupportLogCode]SupportLogField{}
+			}
+			for code, field := range vaultCounts {
+				field.value += self.vaultCounts[code].value
+				self.vaultCounts[code] = field
+			}
+			self.droppedCount += droppedCount
+			self.refusedCount += refusedCount
+			self.writeFailedCount += writeFailedCount
 		}()
 	}
 	self.pruneWithFileLock(now)
@@ -883,13 +909,24 @@ func (self *SupportLog) appendWithFileLock(now int64, records []byte) error {
 	if self.current == nil {
 		file, err := os.OpenFile(self.path(newest.name), os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
+			newest.appendable = false
 			return err
 		}
 		self.current = file
 	}
 	count, err := self.current.Write(records)
+	if err != nil {
+		// a disk with no room takes part of a write, and nothing appended after a torn record could be read
+		if truncateErr := self.current.Truncate(newest.byteCount); truncateErr != nil {
+			newest.byteCount += int64(count)
+			newest.appendable = false
+		}
+		self.current.Close()
+		self.current = nil
+		return err
+	}
 	newest.byteCount += int64(count)
-	return err
+	return nil
 }
 
 // The ring's bytes on disk.
