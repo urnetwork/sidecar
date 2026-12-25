@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The last step of a store's removal against a naming of the same device in the log.
+
 import (
 	"errors"
 	"path/filepath"

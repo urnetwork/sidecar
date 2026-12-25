@@ -111,10 +111,10 @@ func TestEvsFetchThatWasSilentTooLongGetsMoreTimeAtItsNextTry(t *testing.T) {
 	clock := newTestEnvelopeClock()
 	clock.firesWaits = true
 	island.git = evsTestGitOnClock(t, clock, "[ ! -e '"+silent+"' ] || read line < '"+silent+"'")
-	timeouts, timeoutsLock := []time.Duration{}, sync.Mutex{}
+	timeouts, stateLock := []time.Duration{}, sync.Mutex{}
 	clock.onAfter = func(timeout time.Duration) {
-		timeoutsLock.Lock()
-		defer timeoutsLock.Unlock()
+		stateLock.Lock()
+		defer stateLock.Unlock()
 		timeouts = append(timeouts, timeout)
 	}
 	silentFor := func(timeout time.Duration) {
@@ -142,8 +142,8 @@ func TestEvsFetchThatWasSilentTooLongGetsMoreTimeAtItsNextTry(t *testing.T) {
 	}
 	silentFor(time.Hour)
 	want = append(want, time.Hour, 5*time.Minute)
-	timeoutsLock.Lock()
-	defer timeoutsLock.Unlock()
+	stateLock.Lock()
+	defer stateLock.Unlock()
 	if !slices.Equal(timeouts, want) {
 		t.Errorf("the fetches may be silent for %v, want %v", timeouts, want)
 	}

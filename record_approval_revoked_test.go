@@ -141,7 +141,7 @@ func TestApprovalGivenAgainCountsInEveryUse(t *testing.T) {
 }
 
 // A template used once, whose approver's only device is revoked then, spends no more, and an action it would have
-// covered asks a person afresh, where it was refused until the approval expired.
+// covered asks a person afresh at once, not only after the approval expired.
 func TestApprovalLapsedInUseAsksAfresh(t *testing.T) {
 	world := newTestApprovalWorld(t)
 	template := world.sendTemplate("a@example.com", "b@example.com")

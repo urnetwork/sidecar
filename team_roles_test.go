@@ -34,6 +34,7 @@ func testTeamRole(name string, hostBits uint32, length uint32) *TeamRole {
 func TestTeamRoleRangesAreDisjointAndLeaveTheServicesAlone(t *testing.T) {
 	settings := DefaultTeamRoleSettings()
 	for seed := range uint64(40) {
+		// seeded, so that a run of roles that fails comes again
 		random := rand.New(rand.NewPCG(seed, 911))
 		stands := map[uint32]bool{}
 		for range random.IntN(4000) {
