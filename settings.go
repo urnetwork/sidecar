@@ -221,6 +221,10 @@ type SidecarSettings struct {
 	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
 	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
 	PendingRemoveRetryInterval time.Duration
+	// How long one removal of a client a re-enrollment replaced waits for api's answer, and all of them together at a
+	// sign-out (§5.6; identity_remove_api.go): 10 s, a third of the 30 s a daemon's call has, so the sign-out has the
+	// rest. The removal is kept and goes again after it. Non-positive is the default.
+	ReplacedRemoveTimeout time.Duration
 	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
 	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
 	PendingStatementRetryInterval time.Duration
@@ -252,6 +256,9 @@ type SidecarAlarmSettings struct {
 	ProposalLapseMargin time.Duration
 	// How long one such read may take, and how long after one that failed the next runs: 10 min.
 	ProposalLapseRetryInterval time.Duration
+	// How many of the acts that waited for others and ended stay in the approvals until the person takes them away, the
+	// newest: 32.
+	EndedProposalMaxCount int
 	// How long a read of GET /sidecar/limits's config_admissions stands before an entry the log applies reads it
 	// again, off the follower's goroutine, so admissions_near_cap judges the count against a cap no older: 1 h, a
 	// reading (QD-250 names the route and no cadence; a tier changes the cap rarely, and every cleanup preview and
@@ -1022,9 +1029,9 @@ type GkmSettings struct {
 	PendingPassCount int
 	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3.
 	CommitSendCount int
-	// How many times a group's creation is sent while gkm sheds it: 6, over 25 s. A gkm process that wrote nothing in
-	// the last interval of the write budget (§11.13) is given no share while another process writes, and its next
-	// share comes up to three intervals of 5 s after a write asks for one. Non-positive sends it once.
+	// How many times a group's creation is sent while gkm sheds it: 6, over 25 s. While others' writes take all
+	// of the write budget (§11.13) an idle gkm process has no share, and its next comes up to three intervals of 5 s
+	// after a write asks for one. Non-positive sends it once.
 	CreateShedSendCount int
 	// KF1: how many group ids a creation draws while each is another repo's at the owner marker: 4. Ids are 16
 	// random bytes, so a second draw means a squatter.
@@ -1538,6 +1545,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			RecoveryUnseenTolerance:    10 * time.Minute,
 			ProposalLapseMargin:        1 * time.Minute,
 			ProposalLapseRetryInterval: 10 * time.Minute,
+			EndedProposalMaxCount:      32,
 			AdmissionCapTimeout:        1 * time.Hour,
 		},
 		AclWriter: &SidecarAclWriterSettings{
@@ -1581,6 +1589,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		StatementClockMargin:          time.Minute,
 		ActFollowTimeout:              10 * time.Second,
 		PendingRemoveRetryInterval:    30 * time.Second,
+		ReplacedRemoveTimeout:         10 * time.Second,
 		PendingStatementRetryInterval: 30 * time.Second,
 	}
 	switch sidecarSettingsLeg {

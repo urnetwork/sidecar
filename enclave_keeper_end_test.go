@@ -192,9 +192,10 @@ func TestEnclaveKeepingStaysWithWhatHolds(t *testing.T) {
 	test.designate(scope, false)
 	test.enclave(t, "build", &test.device.sidecarId)
 	// the act is at a scope this device was never designated at
-	test.sidecar.endRetiredEnclaveKeeping(t.Context(), protocol.IndexerScope_INDEXER_SCOPE_NETWORK)
+	pins := []*bridge.AuthPin{test.net.log.State().Pin()}
+	test.sidecar.endRetiredEnclaveKeeping(t.Context(), pins, protocol.IndexerScope_INDEXER_SCOPE_NETWORK)
 	test.checkEnded(t, "with the member's designation standing")
-	test.sidecar.endRetiredEnclaveKeeping(t.Context(), scope)
+	test.sidecar.endRetiredEnclaveKeeping(t.Context(), pins, scope)
 	test.checkEnded(t, "with nothing standing and no unit", "build")
 }
 
@@ -223,4 +224,112 @@ func TestEnclaveKeepingEndsBetweenTheEnclavesSteps(t *testing.T) {
 		t.Fatal("the last try landed", left, reason)
 	}
 	test.checkEnded(t, "after the last try landed", "build", "studio")
+}
+
+// The end of a retirement takes back nothing that a person did after it: they named this device an indexer again and
+// appointed it on another device, which the end's own read of the settings then finds.
+func TestEnclaveKeepingLeavesAnAppointmentMadeAfterTheRetirement(t *testing.T) {
+	const scope = protocol.IndexerScope_INDEXER_SCOPE_MEMBER
+	test := newTestEnclaveKeeping(t)
+	test.designate(scope, false)
+	test.enclave(t, "build", &test.device.sidecarId)
+	test.enclave(t, "studio", &test.device.sidecarId)
+	// the log takes the retirement at the world's next position, and the appointment is written one later
+	retiredAt := uint64(101)
+	test.vault.paths[EnclaveSettingsPath(test.files["studio"].EnclaveId)][0].authPosition = retiredAt + 1
+	if err := test.sidecar.RetireIndexerScope(t.Context(), scope, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	test.checkEnded(t, "with one appointed after the retirement", "build")
+	// one written by a device that knew of the retirement and of nothing later rests on nothing
+	test.vault.paths[EnclaveSettingsPath(test.files["studio"].EnclaveId)][0].authPosition = retiredAt
+	test.sidecar.endRetiredEnclaveKeeping(t.Context(), []*bridge.AuthPin{nil}, scope)
+	test.checkEnded(t, "with no position of a retirement", "build")
+	test.sidecar.endRetiredEnclaveKeeping(t.Context(), []*bridge.AuthPin{{Version: retiredAt}, nil}, scope)
+	test.checkEnded(t, "with one appointed at the retirement", "build", "studio")
+}
+
+// A keeper that was removed from the network keeps nothing (§11.7): each device reads that from the network's log, with
+// nothing written, and the next write of the settings, whatever it is for, takes the name out.
+func TestEnclaveSettingsLoseARemovedKeeper(t *testing.T) {
+	world := newTestEnclaveStoreWorld()
+	store, directory := testEnclaveDirectoryStore(t, world, world.phone)
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	file.Keeper = &world.laptop
+	named, err := MarshalEnclaveSettingsFile(file, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unnamed := *file
+	unnamed.Keeper = nil
+	cleared, err := MarshalEnclaveSettingsFile(&unnamed, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := EnclaveSettingsPath(file.EnclaveId)
+	directory.save(t, world.phone, file.EnclaveId, file.Name)
+	directory.put(path, world.phone, named)
+	card := func() *EnclaveSummary {
+		cards, err := store.summaries(t.Context(), "", "en", nil, nil, nil)
+		if err != nil || len(cards) != 1 {
+			t.Fatal(cards, err)
+		}
+		return cards[0]
+	}
+	read, err := store.Read(t.Context(), file.EnclaveId)
+	if err != nil || read.File.Keeper == nil || *read.File.Keeper != world.laptop {
+		t.Fatal("a standing keeper", read, err)
+	}
+	if card := card(); card.Keeper == nil || card.KeeperHint != "" {
+		t.Fatalf("a standing keeper's card says %q", card.KeeperHint)
+	}
+
+	world.authority.removedAt = map[Id]uint64{world.laptop: 7}
+	late, err := store.Read(t.Context(), file.EnclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := MarshalEnclaveSettingsFile(late.File, world.settings); err != nil || !bytes.Equal(data, cleared) {
+		t.Fatalf("a removed keeper's settings read as %s, %v", data, err)
+	}
+	if card := card(); card.Keeper != nil || !strings.Contains(card.KeeperHint, "To appoint one") {
+		t.Fatalf("a removed keeper's card names %v and says %q", card.Keeper, card.KeeperHint)
+	}
+	if len(directory.written) != 0 {
+		t.Fatalf("%d writes for a read", len(directory.written))
+	}
+	// a launch that began before the removal writes the file it has
+	written, err := store.Write(t.Context(), read, read.File)
+	if err != nil || written.File.Keeper != nil || read.File.Keeper == nil {
+		t.Fatal("the write of a file that names it", written, err)
+	}
+	if versions := directory.paths[path]; !bytes.Equal(versions[len(versions)-1].data, cleared) {
+		t.Fatalf("the settings after a write: %s", versions[len(versions)-1].data)
+	}
+}
+
+// A suspended keeper keeps nothing until somebody restores it, so its enclave's card names it still and says so.
+func TestEnclaveSummarySaysWhenItsKeeperIsSuspended(t *testing.T) {
+	test := newTestEnclaveKeeping(t)
+	test.enclave(t, "build", &test.device.sidecarId)
+	for _, suspended := range []bool{false, true} {
+		if suspended {
+			test.net.mustPost(test.net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+				Header: test.net.header(), Subject: test.device.sidecarId.Bytes(), SuspendId: aclTestSuspendId("the keeper"),
+			})
+		}
+		acl, err := test.net.log.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cards, err := test.store.summaries(t.Context(), "", "en", nil, nil, acl)
+		if err != nil || len(cards) != 1 {
+			t.Fatal(cards, err)
+		}
+		hint := cards[0].KeeperHint
+		if cards[0].Keeper == nil || strings.Contains(hint, "is suspended") != suspended ||
+			strings.Contains(hint, "`ur enclave keeper build <device>`") != suspended {
+			t.Fatalf("suspended %t: the card names %v and says %q", suspended, cards[0].Keeper, hint)
+		}
+	}
 }

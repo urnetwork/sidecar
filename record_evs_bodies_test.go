@@ -228,3 +228,82 @@ func TestRecordStreamFetchesASegmentOnce(t *testing.T) {
 		t.Errorf("a sync of %d entries in two segments took %d reads of a segment", n, asked)
 	}
 }
+
+// The entry files of one push share its slot and its segment, and a sync asks for both in one round. It asked for the
+// slot again for each file, so the record of an agent with 500 helpers took another device a minute to read (DUE-18).
+func TestRecordStreamReadsAPushTogether(t *testing.T) {
+	const count = 40
+	for _, together := range []int{DefaultRecordEvsStreamsSettings().StreamTogetherCount, count / 4, 0} {
+		world := testRecordWriterHistory(t)
+		paths, texts := []string{}, []string{}
+		for n := 1; n <= count; n += 1 {
+			paths, texts = append(paths, fmt.Sprintf("e/0/0/%d", n)), append(texts, fmt.Sprintf("entry %d", n))
+		}
+		world.push(world.segmentRecords(paths, texts...)...)
+		streams := testRecordHistoryReader(t, world, newEvsTestStore(t), 100)
+		streams.settings.StreamTogetherCount = together
+		asked := 0
+		world.beforeRead = func(read *protocol.EvsReadRequest) {
+			if 0 < len(read.GetRanges())+len(read.GetSlotIds()) {
+				asked += 1
+			}
+		}
+		versions, err := streams.ReadStream(t.Context(), world.repoId, world.signer.sidecarId, 0)
+		if err != nil || len(versions) != 1 || len(versions[0].Entries) != count {
+			t.Fatalf("%d at a time: %d versions, %v", together, len(versions), err)
+		}
+		for i, entry := range versions[0].Entries {
+			if text, err := RecordStreamBytes(entry.Entry); err != nil || string(text) != texts[i] {
+				t.Errorf("%d at a time: entry %d reads %q: %v", together, i+1, text, err)
+			}
+			entry.Entry.Close()
+		}
+		if want := (count + max(together, 1) - 1) / max(together, 1); asked != want {
+			t.Errorf("%d at a time: %d entries took %d rounds, want %d", together, count, asked, want)
+		}
+	}
+}
+
+// A push gives its files in their tokens' order, so a leaf's names are made once each, whatever order its files are
+// asked for in and where a push lies in two leaves.
+func TestRecordStreamCountersMakeANameOnce(t *testing.T) {
+	pathKey := &EvsPathKey{key: make([]byte, 32)}
+	counters, err := newRecordStreamCounters(pathKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const levelCount = 4
+	pathOf := func(prefix string, n uint64) EvsTokenPath {
+		text, err := recordStreamPrefixPath(prefix, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names, err := evsPathNames(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, err := EvsPathTokens(pathKey, names)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for i := uint64(0); i < 64; i += 1 {
+		// from the end of one leaf and the start of the next in turn, in no order of the counters
+		for _, n := range []uint64{recordStreamLeafEntryCount - 1 - i*7%64, recordStreamLeafEntryCount + i*5%64} {
+			for _, prefix := range []string{recordStreamPathPrefix, recordBodyPathPrefix} {
+				if found, foundPrefix, ok, err := counters.fileCounter(pathOf(prefix, n), levelCount); err != nil || !ok || found != n || foundPrefix != prefix {
+					t.Fatalf("%s%d was found as %s%d, %t, %v", prefix, n, foundPrefix, found, ok, err)
+				}
+			}
+		}
+	}
+	for _, tree := range counters.trees {
+		if len(tree.leafFiles) != 2 || tree.leafFiles[0].tried != recordStreamLeafEntryCount || 64 < tree.leafFiles[1].tried {
+			t.Errorf("%s: %d leaves held, %d and %d names tried", tree.prefix, len(tree.leafFiles), tree.leafFiles[0].tried, tree.leafFiles[1].tried)
+		}
+	}
+	if _, _, ok, err := counters.fileCounter(append(pathOf(recordStreamPathPrefix, 1)[:3:3], EvsToken{1}), levelCount); ok || err != nil {
+		t.Errorf("a name no counter has: %t, %v", ok, err)
+	}
+}

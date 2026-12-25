@@ -29,7 +29,7 @@
 // observe mode kept (TurnOnPass). Both need SettlePassed and delete with the header, as the sweep does; taskworker
 // runs them as evs.sweep jobs (sweep_task.go). Neither takes what a reader in flight may still read: a version replaced
 // under the readers' allowance ago, by the time the read route answers it `collected` from (read_collected.go), stays,
-// and the result says until when, for the job to pass once more.
+// and the result says from which on and until when, for the job to pass once more over those.
 //
 // The deletes series names the pass that judged each candidate (QD-855): pass="evacuation" for evacuation's sweep of
 // a record before its batch goes (SweepList), "hold_end" and "turn_on" for the two passes. What observe mode keeps
@@ -153,10 +153,13 @@ type SweepResult struct {
 	RecordCount int
 	// marked lists recomputed
 	RecomputedCount int
-	// When the last of the versions a pass left for readers leaves their allowance (read_collected.go's T). Zero for none.
+	// The versions a pass left for readers: the start of the first minute that replaced one, and when the last leaves
+	// their allowance (read_collected.go's T). Both zero for none.
+	ReadableFrom  time.Time
 	ReadableUntil time.Time
 }
 
+// Adds what sweeping one record's list did, which leaves nothing for readers: a pass decides that before it reads one.
 func (self *SweepResult) add(other *SweepResult) {
 	self.CandidateCount += other.CandidateCount
 	self.DeletedCount += other.DeletedCount
@@ -167,8 +170,15 @@ func (self *SweepResult) add(other *SweepResult) {
 	self.FreedByteCount += other.FreedByteCount
 	self.RecordCount += other.RecordCount
 	self.RecomputedCount += other.RecomputedCount
-	if self.ReadableUntil.Before(other.ReadableUntil) {
-		self.ReadableUntil = other.ReadableUntil
+}
+
+// Counts versions replaced from the minute that starts at from on, which readers may read until then.
+func (self *SweepResult) leave(from time.Time, until time.Time) {
+	if self.ReadableUntil.IsZero() || from.Before(self.ReadableFrom) {
+		self.ReadableFrom = from
+	}
+	if self.ReadableUntil.Before(until) {
+		self.ReadableUntil = until
 	}
 }
 
@@ -648,9 +658,7 @@ func (self *Sweep) pass(ctx context.Context, clusterId string, repoId sidecar.Id
 				continue
 			}
 			if until := collectedFrom(entry.Place, self.evsSettings.ReadCollectedAfter); self.clock.Now().Before(until) {
-				if result.ReadableUntil.Before(until) {
-					result.ReadableUntil = until
-				}
+				result.leave(time.Unix(int64(entry.Place.GetMinute())*60, 0).UTC(), until)
 				continue
 			}
 			// the version's push or seal record, which alone lists its candidates: a seal's over every part, a part's

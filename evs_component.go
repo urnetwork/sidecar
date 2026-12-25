@@ -26,9 +26,10 @@
 // this device's own service in process), each generation keeps that stream open into a holder lane of its push feed
 // (EvsClient.runHolderHints, evs_holder_hints.go), so the subscription above hears the holder's hints as it hears the resident's, and so do gkm's
 // hints and every other subscriber of the feed. A swap of the client's store (SetStoreEndpoint) closes the old
-// store's stream and opens the new one's; the hosted store carries none, its hints being api's. A holder keeps its
-// leases in memory, lost at its restart, so each time the stream's reset completes the subscriptions re-create
-// theirs at once (holderHintsOpened; §11.10's Local stores).
+// store's stream and opens the new one's. The hosted store carries none, its hints being api's, but for that of a store
+// that still moves up to it (storage_follow.go's hints row). A holder keeps its leases in memory, lost at its restart, so
+// each time the stream's reset completes the subscriptions re-create theirs at once (holderHintsOpened; §11.10's Local
+// stores).
 //
 // connect legs only: the sidecar_http leg runs no component (§18.10). Safe for concurrent use.
 

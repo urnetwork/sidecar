@@ -73,8 +73,8 @@ func endDaemonEnclavesKept(ctx context.Context, cli *urCli, kept []*sidecar.Encl
 		name := sidecar.HarnessSanitizeLine(enclave.Name)
 		cli.printf("The enclave %s still names this computer as its keeper: %s.\n", name, sidecar.HarnessSanitizeLine(end.Reason))
 		if purge {
-			// what could end it here goes with the state
-			cli.printf("  End that on another of your devices: ur enclave keeper %s off\n", name)
+			// a device that left the network keeps nothing, and --purge goes on only once this one has left
+			cli.printf("  That ends as this computer signs out of your network.\n")
 			continue
 		}
 		cli.printf("  That ends as soon as ur runs here again with a network, or on another of your devices: ur enclave keeper %s off\n", name)

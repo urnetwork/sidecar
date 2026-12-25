@@ -1,0 +1,293 @@
+//go:build !ios_extension
+
+// §16.6 where a device that answered is revoked before the requester used or read its answer: a new approval stands in
+// every use the old one would have, a denial or a cancel stands, an approval lapsed in use ends its own request alone,
+// and an approval that never checked answers for nobody.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+func (self *testSpendFixtureState) onceApprovalCapable(sidecarId Id, memberId Id) bool {
+	device := [2]Id{sidecarId, memberId}
+	return self.approvalCapable[device] || self.formerlyCapable[device]
+}
+
+// The member's phone is revoked: it approves no more, and its key still checks what it signed.
+func (self *testApprovalWorld) revokePhone() {
+	device := [2]Id{self.spend.phone, self.spend.member}
+	delete(self.states.approvalCapable, device)
+	self.states.formerlyCapable = map[[2]Id]bool{device: true}
+}
+
+// The member's tablet is admitted beside the phone.
+func (self *testApprovalWorld) admitTablet() Id {
+	self.t.Helper()
+	tablet := testConfigId("spend vector tablet")
+	self.spend.keys[tablet] = testConfigDeviceKey("spend vector " + tablet.String())
+	self.states.identityKeys[tablet] = testIdentityPublicKey(self.spend.keys[tablet])
+	self.states.approvalCapable[[2]Id{tablet, self.spend.member}] = true
+	return tablet
+}
+
+// The member's answer from signerId, one the inbox must keep.
+func (self *testApprovalWorld) answers(request *StoredApprovalRequest, signerId Id, uses uint32) []byte {
+	self.t.Helper()
+	decision := self.decision(request, signerId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, uses)
+	if _, err := self.inbox.Receive(self.t.Context(), decision); err != nil {
+		self.t.Fatal(err)
+	}
+	return decision
+}
+
+// signerId's cancel of request, its Signed as stored.
+func (self *testApprovalWorld) cancel(request *StoredApprovalRequest, signerId Id) []byte {
+	self.t.Helper()
+	body := testConfigMarshal(self.t, &protocol.ApprovalCancel{ApprovalId: request.Request.GetApprovalId()})
+	stored, err := proto.Marshal(&bridge.Signed{
+		Body: body, SignerId: signerId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
+		Signature: testRecordSigningKey(self.spend.keys[signerId]).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, body),
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return stored
+}
+
+// The tablet's approval of a template takes the revoked phone's place in all that is read of it: the uses it has left
+// are the tablet's, more or fewer than the phone's, each use spends on the tablet's word alone, and a use whose outcome
+// was lost is looked up under that word after a restart, with the tablet revoked by then too.
+func TestApprovalGivenAgainCountsInEveryUse(t *testing.T) {
+	for _, test := range []struct {
+		phoneUses  uint32
+		tabletUses uint32
+	}{
+		{phoneUses: 1, tabletUses: 3},
+		{phoneUses: 3, tabletUses: 2},
+	} {
+		world := newTestApprovalWorld(t)
+		template := world.sendTemplate("a@example.com", "b@example.com", "c@example.com", "d@example.com")
+		mails := []*StoredCanonicalAction{}
+		for _, recipient := range []string{"a", "b", "c", "d"} {
+			mails = append(mails, world.mailTo("to "+recipient, recipient+"@example.com"))
+		}
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.askingTemplate(mails[0], template.Bytes, 3), nil))
+		world.answers(request, world.spend.phone, test.phoneUses)
+		tablet := world.admitTablet()
+		world.revokePhone()
+		approval := world.answers(request, tablet, test.tabletUses)
+		if status, err := world.inbox.Status(request.ApprovalId()); err != nil || status.State != ApprovalStatusApproved || status.Uses != test.tabletUses || len(status.Channels) != 1 {
+			t.Fatalf("%+v: approved again: %+v, %v", test, status, err)
+		}
+
+		looked := [][]byte{}
+		world.lookups[SidecarActionMail] = func(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
+			if spend, ok := ApprovalSpendFromContext(ctx); ok {
+				looked = spend.Decisions
+			}
+			return world.effect.lookup(ctx, canonical, effectKey)
+		}
+		for i, mail := range mails[:test.tabletUses] {
+			lost := i == 0
+			want := ApprovalOutcomeDone
+			if lost {
+				world.effect.setAnswer(errors.New("the connection dropped"))
+				want = ApprovalOutcomeUncertain
+			}
+			action := world.action(mail)
+			testGateExpectOutcome(t, "a mail on the tablet's word", world.gate.Authorize(t.Context(), action, nil), action, want)
+			world.effect.setAnswer(nil)
+			if spend, ok := world.effect.spendSeen(); !ok || len(spend.Decisions) != 1 || !bytes.Equal(spend.Decisions[0], approval) {
+				t.Errorf("%+v: use %d does not spend on the tablet's word alone", test, i)
+			}
+		}
+		state := world.state(request.ApprovalId())
+		for i, reserve := range state.Reserves {
+			if len(reserve.SetAside) != 1 {
+				t.Errorf("%+v: use %d sets %d approvals aside", test, i, len(reserve.SetAside))
+			}
+		}
+		before := calendarLedgerBeforeOutcome(state, state.Outcomes[len(state.Outcomes)-1])
+		if kept, _ := approvalKeptDecisions(before); len(kept) != 1 || !bytes.Equal(kept[0].stored, approval) {
+			t.Errorf("%+v: the rows before an outcome hold %d approvals", test, len(kept))
+		}
+		past := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(mails[test.tabletUses]), nil))
+		if past.ApprovalId() == request.ApprovalId() {
+			t.Errorf("%+v: a mail past the tablet's uses waits for the approval that has none left", test)
+		}
+
+		delete(world.states.approvalCapable, [2]Id{tablet, world.spend.member})
+		world.open()
+		world.effect.lookupProvesNone = true
+		if recorded, err := world.gate.Reconcile(t.Context()); err != nil || recorded != 1 {
+			t.Fatalf("%+v: the restart recorded %d outcomes: %v", test, recorded, err)
+		}
+		if len(looked) != 1 || !bytes.Equal(looked[0], approval) {
+			t.Errorf("%+v: the restart looks the lost use up on %d approvals", test, len(looked))
+		}
+	}
+}
+
+// A template used once, whose approver's only device is revoked then, spends no more, and an action it would have
+// covered asks a person afresh, where it was refused until the approval expired.
+func TestApprovalLapsedInUseAsksAfresh(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	template := world.sendTemplate("a@example.com", "b@example.com")
+	first := world.mailTo("the first", "a@example.com")
+	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.askingTemplate(first, template.Bytes, 3), nil))
+	world.answers(request, world.spend.phone, 3)
+	action := world.action(first)
+	testGateExpectOutcome(t, "the first mail", world.gate.Authorize(t.Context(), action, nil), action, ApprovalOutcomeDone)
+
+	world.revokePhone()
+	second := world.mailTo("the second", "b@example.com")
+	own := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(second), nil))
+	templated := world.pendingRequest(world.gate.Authorize(t.Context(), world.askingTemplate(second, template.Bytes, 3), nil))
+	if own.ApprovalId() == request.ApprovalId() || templated.ApprovalId() == request.ApprovalId() {
+		t.Error("an action waits for the approval that lapsed in use")
+	}
+	if runCount, _ := world.effect.counts(); runCount != 1 {
+		t.Errorf("the effect ran %d times", runCount)
+	}
+}
+
+// What a person took away from a device revoked since stays away, though the requester read it only then: a denial, a
+// cancel after the phone's own approval, and a cancel of the tablet's. Their lists hold the request no more, so a
+// requester that did not take it would wait for nobody. A device that never was the approver's takes nothing away.
+func TestRevokedDevicesNoStands(t *testing.T) {
+	approve, deny := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY
+	for _, test := range []struct {
+		name         string
+		verdict      protocol.ApprovalVerdict
+		tabletSigned bool
+		cancelled    bool
+		stranger     bool
+		want         ApprovalStatusState
+		wantErr      error
+	}{
+		{name: "a denial", verdict: deny, want: ApprovalStatusDenied, wantErr: ErrApprovalDenied},
+		{name: "a stranger's denial", verdict: deny, stranger: true, want: ApprovalStatusPending},
+		{name: "its approval, cancelled", verdict: approve, cancelled: true, want: ApprovalStatusCancelled, wantErr: ErrApprovalCancelled},
+		{name: "the tablet's approval, cancelled", verdict: approve, tabletSigned: true, cancelled: true, want: ApprovalStatusCancelled, wantErr: ErrApprovalCancelled},
+		{name: "the tablet's approval, cancelled by a stranger", verdict: approve, tabletSigned: true, cancelled: true, stranger: true, want: ApprovalStatusApproved},
+	} {
+		world := newTestApprovalWorld(t)
+		world.args.Approvals = &testQuorumAnswers{testApprovalLog: world.log, approvalIdLater: map[Id][][]byte{}}
+		log := world.args.Approvals.(*testQuorumAnswers)
+		stored := world.mailAction("someone@example.com")
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+		approvalId := request.ApprovalId()
+		signerId := world.spend.phone
+		tablet := world.admitTablet()
+		if test.tabletSigned {
+			signerId = tablet
+		}
+		log.approvalIdLater[approvalId] = [][]byte{world.decision(request, signerId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, test.verdict, 1)}
+		if test.cancelled {
+			world.log.approvalIdCancels[approvalId] = world.cancel(request, world.spend.phone)
+		}
+		world.revokePhone()
+		if test.stranger {
+			world.states.formerlyCapable = nil
+		}
+		// a decided approval's cancel is asked for at the poll after the one that kept its decision
+		for range 2 {
+			if err := world.inbox.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := world.status(approvalId); got != test.want {
+			t.Errorf("%s: status %s", test.name, got)
+		}
+		if test.wantErr != nil {
+			if err := world.gate.Authorize(t.Context(), world.action(stored), nil); !errors.Is(err, test.wantErr) {
+				t.Errorf("%s: %v", test.name, err)
+			}
+			if runCount, _ := world.effect.counts(); runCount != 0 {
+				t.Errorf("%s: the effect ran %d times", test.name, runCount)
+			}
+		}
+	}
+}
+
+// An approval in a member's name that the member's device did not sign, or that names other bytes, answers for nobody:
+// the member's card stays, and the activation holds the member's own approval alone.
+func TestApprovalThatNeverCheckedLeavesItsMemberAsked(t *testing.T) {
+	for _, otherBytes := range []bool{false, true} {
+		world := newTestQuorumWorld(t)
+		world.states.rule.count = 1
+		phone := world.spend.phone
+		world.states.approvalCapable[[2]Id{phone, world.memberId}] = true
+		request := world.put(world.requesterId, testDeliverPublish(t, world.requesterId), "")
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(testQuorumDecision(t, world.spend, request, world.memberId, phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE), signed); err != nil {
+			t.Fatal(err)
+		}
+		signerKey := world.spend.keys[world.spend.otherDevice]
+		body := &protocol.ApprovalDecision{}
+		if err := proto.Unmarshal(signed.GetBody(), body); err != nil {
+			t.Fatal(err)
+		}
+		if otherBytes {
+			signerKey = world.spend.keys[phone]
+			body.RequestSha256 = make([]byte, len(body.GetRequestSha256()))
+		}
+		forged, err := proto.Marshal(testSpendSignedBy(t, phone, signerKey, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.log.decisions = append(world.log.decisions, forged)
+		if !world.lists(request.ApprovalId()) {
+			t.Fatalf("naming other bytes %t: an approval that does not check took the member's card away", otherBytes)
+		}
+		if err := world.approve(request); err != nil {
+			t.Fatal(err)
+		}
+		if counts := world.activations(); !slices.Equal(counts, []int{1}) || world.lists(request.ApprovalId()) {
+			t.Errorf("naming other bytes %t: once the member approved: activations %v, listed %t", otherBytes, counts, world.lists(request.ApprovalId()))
+		}
+	}
+}
+
+// Under a real log: a denial signed by the phone stands before the phone is revoked and after it, as one by a device of
+// another member never does, and an approval stands on no such word.
+func TestDenialOfARevokedDeviceStandsUnderTheLog(t *testing.T) {
+	net := newTestSpendNet(t)
+	action := testSpendDnsAction(t, "192.0.2.12")
+	signed := func(device testConfigDevice, verdict protocol.ApprovalVerdict) *StoredApprovalDecision {
+		body := testSpendDecisionBody(action, NewId(), net.member, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, net.laptop.sidecarId,
+			net.log.State().Pin(), net.timeMs+testConfigHourMs)
+		body.Decision = uint32(verdict)
+		if verdict == protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY {
+			body.Uses = 0
+		}
+		return testSpendParse(t, testSpendSignedBy(t, device.sidecarId, device.key, body))
+	}
+	denial := signed(net.phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+	approval := signed(net.phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
+	stranger := signed(net.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+	for _, revoked := range []bool{false, true} {
+		if revoked {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+		}
+		state := net.spendState(false)
+		if err := approvalVerifyDecision(denial, state, net.laptop.sidecarId); (err != nil) != revoked {
+			t.Fatalf("the phone revoked %t: its denial as a live device's: %v", revoked, err)
+		}
+		if !approvalFormerDenial(denial, state) || approvalFormerDenial(approval, state) || approvalFormerDenial(stranger, state) {
+			t.Errorf("the phone revoked %t: the phone's denial stands %t, its approval %t, another member's device's denial %t",
+				revoked, approvalFormerDenial(denial, state), approvalFormerDenial(approval, state), approvalFormerDenial(stranger, state))
+		}
+	}
+}

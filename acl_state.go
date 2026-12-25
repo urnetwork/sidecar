@@ -1267,6 +1267,12 @@ func (self *AclState) Suspended(subjectId Id) bool {
 	return self.suspended[subjectId]
 }
 
+// Whether the sidecar is suspended or parked: out of use until somebody restores it.
+func (self *AclState) held(sidecarId Id) bool {
+	sidecar := self.sidecarState(sidecarId)
+	return self.Suspended(sidecarId) || sidecar != nil && sidecar.parked
+}
+
 // The indexed sidecar, or nil.
 func (self *AclState) sidecarState(sidecarId Id) *aclSidecarState {
 	if index, found := self.sidecarIndexes[sidecarId]; found {

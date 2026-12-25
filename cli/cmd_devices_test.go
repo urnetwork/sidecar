@@ -277,7 +277,8 @@ func TestRevokeCompromiseTakesSince(t *testing.T) {
 	if params := previewParams(0); params.Reason != sidecar.DeviceRevokeCompromise || params.SinceN != 17 || params.LostAtMs != 0 {
 		t.Errorf("a position: %+v", params)
 	}
-	if shown := tty.written.String(); !strings.Contains(shown, "as compromise, from entry 17") || !strings.Contains(shown, "parks ") {
+	if shown := tty.written.String(); !strings.Contains(shown, "as compromise, from entry 17 (older than the entries this device keeps") ||
+		!strings.Contains(shown, "parks ") {
 		t.Errorf("the terminal showed %q", shown)
 	}
 	// a plan that voids no recovery binding says nothing of one
@@ -333,6 +334,36 @@ func TestRevokeSaysWhatAVoidedRecoveryCodeLeaves(t *testing.T) {
 	}
 	if strings.Contains(shown, "restore") {
 		t.Errorf("the terminal promised a restored code: %q", shown)
+	}
+}
+
+// §7.9. A lost device's revocation is never held for the keys of a shared inbox, and confirming its plan confirms their loss,
+// so the terminal says before the question what each row means.
+func TestRevokeSaysWhatASharedInboxLoses(t *testing.T) {
+	words := map[string]string{
+		sidecar.InboxKeysNobody:  "its mail becomes unreadable for everyone",
+		sidecar.InboxKeysWaiting: "or the key server did not answer: its mail may become unreadable for everyone",
+		sidecar.InboxKeysOthers:  "it can't tell whether those who do have its keys",
+	}
+	for keys := range words {
+		phoneId := sidecar.NewId()
+		plan := testDevicesPlan(phoneId)
+		plan.Items = []*sidecar.DaemonDeviceRevokeItem{
+			{Effect: sidecar.DeviceRevokeEffectLose, Kind: sidecar.DeviceRevokeKindInbox, Id: hex.EncodeToString(sidecar.NewId().Bytes()), Name: "admin " + keys},
+		}
+		daemon := startTestDevicesDaemon(t, &testUrDevices{preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan}})
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"n"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String()}); code != urExitOk {
+			t.Fatalf("exit %d: %q", code, stderr.String())
+		}
+		shown := tty.written.String()
+		for row, said := range words {
+			if strings.Contains(shown, said) != (row == keys) {
+				t.Errorf("a plan with an inbox named %s: %q", keys, shown)
+			}
+		}
 	}
 }
 

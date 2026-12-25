@@ -152,12 +152,16 @@ type HarnessCall struct {
 	// The call's model arguments before any interactive reply, token or
 	// credential substitution by the service.
 	dispatchHash []byte
-	toolCallId   string
-	toolName     string
-	emit         func(event *HarnessEvent) error
-	ask          func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
-	attached     func() bool
-	workspace    *harnessWorkspace
+	// Whether the call asks for its crossing before it starts, and the enclave of the yes it then got, for the one
+	// crossing its tool makes (crossAhead).
+	crossingAhead bool
+	crossed       *harnessCrossingView
+	toolCallId    string
+	toolName      string
+	emit          func(event *HarnessEvent) error
+	ask           func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
+	attached      func() bool
+	workspace     *harnessWorkspace
 	// Gates apply to calls from a turn, after tool admission.
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)

@@ -52,6 +52,10 @@ const (
 	unitGatewaySocketName = "gateway"
 )
 
+// What schtasks /Query /HRESULT exits with where Task Scheduler has no such task: no file, or no folder, of that name.
+// Every other failure tells nothing, as where an administrator installed the task and this user may not read it.
+var unitTaskAbsent = []uint32{0x80070002, 0x80070003}
+
 // Where and as whom a unit is installed.
 type unitEnv struct {
 	goos string
@@ -84,8 +88,8 @@ type unitPlan struct {
 	reset [][]string
 	// Run in order to remove it, failures ignored where the unit may not be there, then the file goes.
 	uninstall [][]string
-	// Succeeds where the unit is installed and exits with a failure where it isn't: for Windows, which has no file to look
-	// for.
+	// Succeeds where the unit is installed, and exits with one of unitTaskAbsent where it isn't: for Windows, which has no
+	// file to look for.
 	installed []string
 	// After the file goes.
 	afterUninstall [][]string
@@ -167,7 +171,7 @@ func unitPlanFor(env *unitEnv, instance string, executable string, gatewayPort i
 				{"schtasks", "/Run", "/TN", task},
 			},
 			uninstall: [][]string{{"schtasks", "/End", "/TN", task}, {"schtasks", "/Delete", "/F", "/TN", task}},
-			installed: []string{"schtasks", "/Query", "/TN", task},
+			installed: []string{"schtasks", "/Query", "/TN", task, "/HRESULT"},
 		}, nil
 	}
 	return nil, fmt.Errorf("no daemon unit on %s", env.goos)

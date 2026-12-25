@@ -208,7 +208,7 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		return nil, err
 	}
 	now := self.args.Clock.Now()
-	kept = approvalSpendDecisions(states, state, request, now)
+	kept, setAside := approvalSpendDecisions(states, state, request, now)
 	decisions := make([]*StoredApprovalDecision, 0, len(kept))
 	for _, decision := range kept {
 		decisions = append(decisions, decision.decision)
@@ -299,7 +299,7 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		return nil, ErrApprovalRefused
 	}
 	payloadSha256 := stored.PayloadSha256()
-	reserve, created, err := hold.ReserveUse(stored.Bytes, actionId[:], payloadSha256[:], effectKey[:], budget.Uses)
+	reserve, created, err := hold.reserveUse(stored.Bytes, actionId[:], payloadSha256[:], effectKey[:], budget.Uses, setAside)
 	if err != nil {
 		return nil, err
 	}

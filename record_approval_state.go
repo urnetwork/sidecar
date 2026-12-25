@@ -32,9 +32,9 @@
 //	status  pending, approved, denied, cancelled, expired, spent, uncertain (ApprovalStatus)
 //
 // summary is the agent's text and stays only that: nothing here logs it, a preview or a recipient, and
-// ApprovalPendingError carries the id alone. A deposit-only requester's non-grant decision stays pending, since the log
-// answers it undeliverable until the owner's ApprovalDelivery delta is built (plan-RECORD-deposit-only-decisions); its
-// grant decisions arrive as §8.8's GrantActivate deltas, which its approver's device files (acl_grant_deliver.go).
+// ApprovalPendingError carries the id alone. An answer in a log the requester does not read arrives sealed to it as
+// §8.8's ApprovalDelivery (record_approval_delivered.go), a grant's approvals as its GrantActivate, which its approvers'
+// devices file (acl_grant_deliver.go).
 //
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret; the ledger's barriers sit at its
 // own fsyncs. Safe for concurrent use. On every leg but the ios_extension legs, whose forwarding role files nothing.
@@ -44,6 +44,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -184,6 +185,9 @@ type ApprovalArgs struct {
 	Approvals ApprovalLog
 	// The approvals of requested grants in the network's log, for a requester the record delivers none to; nil for none.
 	Activations ApprovalActivations
+	// The answers sealed to this sidecar in the network's log, for one that does not read the log they are in; nil for
+	// none (record_approval_delivered.go).
+	Deliveries ApprovalDeliveries
 	// Each run's taint, failing closed: the Sidecar.
 	Runs RecordRunView
 	// P now. Nil, or one answering an error, files no request and keeps no decision.
@@ -334,8 +338,9 @@ type approvalKeptDecision struct {
 	stored   []byte
 }
 
-// The kept decisions of an approval's rows that parse: each approving one, its approver's first only, so a set never
-// holds an approver twice, and whether any denies. A kept row that no longer parses counts for nothing.
+// The kept decisions of an approval's rows that parse: each approving one that no use set aside, its approver's first
+// only, so a set never holds an approver twice, and whether any denies. A kept row that no longer parses counts for
+// nothing.
 func approvalKeptDecisions(state *ApprovalLedgerState) ([]*approvalKeptDecision, bool) {
 	approves := []*approvalKeptDecision{}
 	approverIds := []Id{}
@@ -347,6 +352,10 @@ func approvalKeptDecisions(state *ApprovalLedgerState) ([]*approvalKeptDecision,
 		}
 		if protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY {
 			denied = true
+			continue
+		}
+		storedSha256 := sha256.Sum256(storedSigned)
+		if slices.ContainsFunc(state.SetAside, func(setAside []byte) bool { return bytes.Equal(setAside, storedSha256[:]) }) {
 			continue
 		}
 		approver := recordIdOf(decision.Decision.GetApproverMemberId())
@@ -776,7 +785,7 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 	if err != nil {
 		return false, err
 	}
-	if err := approvalVerifyDecision(decision, states, self.args.SidecarId); err != nil {
+	if err := approvalVerifyDecision(decision, states, self.args.SidecarId); err != nil && !approvalFormerDenial(decision, states) {
 		return false, err
 	}
 	self.intakeLock.Lock()
@@ -824,7 +833,8 @@ func approvalVerifyDecision(decision *StoredApprovalDecision, states SpendState,
 
 // Takes an approver's ApprovalCancel, its Signed as stored, and answers its approval id: a Cancel row appended under
 // the approval's hold, and the update callbacks run, once CheckApprovalCancel passes against a decision this ledger
-// keeps. A use reserved before it still completes (§16.6's cancel row). ErrApprovalUnknown for a request this ledger
+// keeps, or a device signed it that was the approver's until it was revoked (approvalByFormerDevice). A use reserved
+// before it still completes (§16.6's cancel row). ErrApprovalUnknown for a request this ledger
 // never held or one with no decision kept, whose cancel has nothing to take away; a *SpendRefusal for one not kept;
 // nil, writing nothing, when a Cancel is kept already.
 func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byte) (Id, error) {
@@ -860,7 +870,9 @@ func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byt
 			if err != nil {
 				continue
 			}
-			if checkErr = CheckApprovalCancel(signed, decision, states); checkErr == nil {
+			approverId := recordIdOf(decision.Decision.GetApproverMemberId())
+			if checkErr = CheckApprovalCancel(signed, decision, states); checkErr == nil ||
+				approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, approverId, states) {
 				verified = true
 				break
 			}
@@ -871,20 +883,7 @@ func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byt
 			}
 			return false, checkErr
 		}
-		signerId := Id{}
-		if len(signed.GetKeyId()) == 0 {
-			signerId, _ = IdFromBytes(signed.GetSignerId())
-		}
-		hold := self.args.Ledger.Hold(approvalId)
-		defer hold.Release()
-		held, err := hold.State()
-		if err != nil {
-			return false, err
-		}
-		if held.Cancel != nil {
-			return false, nil
-		}
-		return true, hold.Cancel(signerId)
+		return self.keepCancel(approvalId, signed)
 	}()
 	if err != nil {
 		return approvalId, err
@@ -894,6 +893,24 @@ func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byt
 		self.notify(approvalId)
 	}
 	return approvalId, nil
+}
+
+// Appends the Cancel row of a cancel that checked, under the approval's hold; false where one is kept already.
+func (self *ApprovalInbox) keepCancel(approvalId Id, signed *bridge.Signed) (bool, error) {
+	signerId := Id{}
+	if len(signed.GetKeyId()) == 0 {
+		signerId, _ = IdFromBytes(signed.GetSignerId())
+	}
+	hold := self.args.Ledger.Hold(approvalId)
+	defer hold.Release()
+	held, err := hold.State()
+	if err != nil {
+		return false, err
+	}
+	if held.Cancel != nil {
+		return false, nil
+	}
+	return true, hold.Cancel(signerId)
 }
 
 // Asks the approval family's log for the decision of each request still waiting, keeping each that checks, and notes
@@ -947,6 +964,9 @@ func (self *ApprovalInbox) Poll(ctx context.Context) error {
 			}
 		}
 	}
+	if err := self.copyDelivered(ctx, now); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
@@ -964,6 +984,9 @@ func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now ti
 			indexed.lacking = false
 		}
 		return false, nil
+	}
+	if err := self.pollDelivered(ctx, approvalId); err != nil || self.cancelKept(approvalId) {
+		return true, err
 	}
 	storedSigned, err := self.args.Approvals.Cancel(ctx, approvalId)
 	switch {
@@ -984,27 +1007,27 @@ func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now ti
 
 // Asks the log for one approval's decision, as Poll does.
 func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
+	// first what an approver sealed to this device: a refusal among it stands before an approval the log also holds
+	if err := self.pollDelivered(ctx, approvalId); err != nil || self.settled(approvalId) || self.cancelKept(approvalId) {
+		return err
+	}
 	decisions, err := self.logDecisions(ctx, approvalId)
 	switch {
 	case err == nil:
 		if err := self.receiveDecisions(ctx, approvalId, decisions); err != nil || self.settled(approvalId) {
 			return err
 		}
+		if !self.decided(approvalId) {
+			// none of them counts: a cancel after them is a person's no, as it is with none before it
+			if _, err := self.args.Approvals.Cancel(ctx, approvalId); err == nil {
+				self.noteLogCancelled(approvalId)
+				return nil
+			}
+		}
 		// the approvers still asked may answer where this device does not read
 		return self.pollActivation(ctx, approvalId)
 	case errors.Is(err, ErrRecordApprovalCancelled):
-		changed := func() bool {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if self.logCancelledApprovalIds[approvalId] {
-				return false
-			}
-			self.logCancelledApprovalIds[approvalId] = true
-			return true
-		}()
-		if changed {
-			self.notify(approvalId)
-		}
+		self.noteLogCancelled(approvalId)
 		return nil
 	case errors.Is(err, ErrRecordApprovalUndeliverable), errors.Is(err, ErrRecordApprovalPending):
 		// a requested grant's approval arrives in the network's log (acl_grant_deliver.go), also where the vault holds
@@ -1014,6 +1037,22 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 		return nil
 	}
 	return err
+}
+
+// Notes that the log holds a cancel of a request with no decision that counts, and says so once.
+func (self *ApprovalInbox) noteLogCancelled(approvalId Id) {
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.logCancelledApprovalIds[approvalId] {
+			return false
+		}
+		self.logCancelledApprovalIds[approvalId] = true
+		return true
+	}()
+	if changed {
+		self.notify(approvalId)
+	}
 }
 
 // Keeps one decision a poll found, through Receive.

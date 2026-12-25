@@ -1017,7 +1017,8 @@ func evsTestStoreEndpoint(test *evsTestClient, handler http.Handler, held bool) 
 		}),
 	}
 	if held {
-		endpoint.Url = StorageServiceUrl
+		// StorageServiceUrl, which the page Worker's leg does not name
+		endpoint.Url = "http://evs-store.invalid"
 	} else {
 		endpoint.Token = test.client.http.serviceToken
 	}
@@ -1073,6 +1074,10 @@ type evsTestFollowingTransport struct {
 
 func (self *evsTestFollowingTransport) followsStore() bool { return self.follows }
 
+func (self *evsTestFollowingTransport) leftHints() (StorageHintSource, <-chan struct{}) {
+	return nil, nil
+}
+
 func (self *evsTestFollowingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if self.refuses == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED || request.URL.Path != "/evs/v1/subscriptions" {
 		return self.RoundTripper.RoundTrip(request)
@@ -1109,6 +1114,10 @@ func TestEvsSubscriptionOutwaitsItsReposMoveUp(t *testing.T) {
 		if err != nil {
 			t.Fatalf("a subscription in a repo to come, refused %v: %v", code, err)
 		}
+		// what was written before the lease that the store left took is read soon after
+		if request := subscriber.syncs[world.repoId]; request == nil || !request.fresh || request.dueAt.IsZero() {
+			t.Fatalf("a subscription in a repo to come, refused %v, has no read queued: %+v", code, request)
+		}
 		for range 12 {
 			test.clock.advance(test.client.settings.SubscribeRetryMaxWait)
 			subscriber.runDue(ctx)
@@ -1128,6 +1137,59 @@ func TestEvsSubscriptionOutwaitsItsReposMoveUp(t *testing.T) {
 	transport.follows, transport.refuses = false, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND
 	if _, err := repo.Subscribe(ctx, args); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
 		t.Fatalf("a subscription in a repo that is not there, no store followed: %v", err)
+	}
+}
+
+// The app ends before the hosted store it went over to gave its leases, as it can on any of the days a repo is still to come
+// there: what is kept says which store gave a lease, so the next start asks the hosted store for each and takes none of the
+// holder's for one of its own. A lease of the store in use is asked for by no start.
+func TestEvsSubscriberTakesNoHoldersLeaseForTheHostedStoresOverARestart(t *testing.T) {
+	world := newEvsTestWorld(t)
+	held, hosted, store := newEvsTestLeases(world), newEvsTestLeases(world), newEvsTestStore(t)
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	ctx := context.Background()
+	start := func(leases *evsTestLeases, isHeld bool) *evsTestClient {
+		t.Helper()
+		test := newEvsSubscribeTest(t, world, leases, store)
+		if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, leases, isHeld)); err != nil {
+			t.Fatal(err)
+		}
+		test.client.subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+		return test
+	}
+	first := start(held, true)
+	if _, err := first.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+		t.Fatal(err)
+	}
+	leased, posts := held.fields(), held.postCount()
+	if len(leased) == 0 {
+		t.Fatal("the holder gave no lease")
+	}
+	start(held, true).client.subscriber.runDue(ctx)
+	if got := held.postCount(); got != posts {
+		t.Fatalf("a start on the same store asked for %d leases", got-posts)
+	}
+
+	// the repo is still to come: no lease yet, over two starts
+	for range 2 {
+		test := start(hosted, false)
+		endpoint := evsTestStoreEndpoint(test, hosted, false)
+		endpoint.Transport = &evsTestFollowingTransport{
+			RoundTripper: endpoint.Transport, follows: true, refuses: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND,
+		}
+		if err := test.client.SetStoreEndpoint(endpoint); err != nil {
+			t.Fatal(err)
+		}
+		test.client.subscriber.runDue(ctx)
+	}
+	start(hosted, false).client.subscriber.runDue(ctx)
+	if got := hosted.fields(); !slices.Equal(got, leased) {
+		t.Fatalf("a start after the repo came leased %q at the hosted store, want %q", got, leased)
+	}
+	posts = hosted.postCount()
+	start(hosted, false).client.subscriber.runDue(ctx)
+	if got := hosted.postCount(); got != posts {
+		t.Fatalf("a start on the hosted store asked for %d leases it had", got-posts)
 	}
 }
 

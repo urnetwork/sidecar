@@ -439,7 +439,8 @@ func (self *ApprovalGate) harnessDecision(ctx context.Context, action *SidecarAc
 // and false for none, where step 4 files. An approval whose use of this action is reserved comes first, the retry
 // path, unless what that use did has ended since (SidecarEndedEffect); then the newest whose decisions approve it,
 // filed tainted first where this run is tainted, so the spend's stale refusal meets only an untainted request the run
-// has no tainted one beside. A newest decided approval that denies or was cancelled refuses.
+// has no tainted one beside, and none that lapsed in use, which refuses every other (ApprovalInbox.lapsedInUse). A
+// newest decided approval that denies or was cancelled refuses.
 func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonicalAction, sidecarAction *SidecarAction, tainted bool, now time.Time) (Id, bool, error) {
 	candidates := self.inbox.candidates(action, sidecarAction.Detail, sidecarAction.RunId, sidecarAction.AgentId)
 	approved := []Id{}
@@ -470,7 +471,7 @@ func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonical
 			continue
 		}
 		taintMatch := candidate.request.Request.GetTainted() == tainted
-		if approvalUsable(state, logCancelled, now) {
+		if approvalUsable(state, logCancelled, now) && !self.inbox.lapsedInUse(state, candidate.request, now) {
 			approved = append(approved, approvalId)
 			if taintMatch {
 				approvedTaintMatch = append(approvedTaintMatch, approvalId)
@@ -615,6 +616,7 @@ func (self *Sidecar) newApprovalGate(sources *ApprovalGateSources) (*ApprovalGat
 		return nil, err
 	}
 	args.Activations = sources.Activations
+	args.Deliveries = self.approvalDeliveries()
 	inbox, err := NewApprovalInbox(args)
 	if err != nil {
 		return nil, err
