@@ -1592,7 +1592,7 @@ func (self *islandPairingEngine) serve(ctx context.Context, peer *islandPairingP
 		return self.serveUnpair(peer, request)
 	}
 	if request.Form == IslandPairingFormUnfiled {
-		return self.serveUnfiled(peer)
+		return self.serveUnfiled(ctx, peer)
 	}
 	admission := self.admission(peer.sidecarId)
 	switch request.Form {

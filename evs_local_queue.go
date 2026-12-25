@@ -312,11 +312,17 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 		return self.publishPrefix(ctx, refId, nil)
 	}
 	if first.Kind != EvsQueueKindGit || first.Git == nil || first.RepoId != self.mount.RepoId || first.Git.RefId != refId {
+		if queue.waitsForRoom.Load() {
+			// a wake would seal and send the change before it whole again, which the delivery loop does by itself
+			self.queue(refId, self.settings.QueueRetryInterval)
+			return nil
+		}
 		self.queue(refId, self.settings.QueueInterval)
 		queue.wakeDelivery()
 		return nil
 	}
 	_, err = self.deliverGit(ctx, first)
+	queue.noteRoom(err)
 	return err
 }
 

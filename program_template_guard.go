@@ -51,17 +51,19 @@ func (self *templateGuard) controlled(file string) bool {
 		"cargo.toml", "pyproject.toml", "package.json", "package.swift", "package.resolved", "go.mod", "go.sum", "go.work", "go.work.sum",
 		"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", ".yarnrc.yml", "uv.toml", "libs.versions.toml",
 		"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradle.properties", "gradle-wrapper.properties",
-		"mise.toml", ".mise.toml", ".tool-versions", ".nvmrc", ".node-version", ".python-version", "rust-toolchain", "rust-toolchain.toml",
+		"mise.toml", ".mise.toml", "mise.local.toml", ".mise.local.toml", ".tool-versions", ".nvmrc", ".node-version", ".python-version", ".swift-version", "rust-toolchain", "rust-toolchain.toml",
 		// what the checks and the tests read
 		"pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "tox.ini", "setup.cfg", ".coveragerc", "clippy.toml", ".clippy.toml", "deny.toml", ".deny.toml",
 		"ruff.toml", ".ruff.toml", "mypy.ini", ".mypy.ini", "pyrightconfig.json", ".importlinter", ".flake8", "cosmic-ray.toml", "rustfmt.toml", ".rustfmt.toml",
-		"nextest.toml", "mutants.toml", "staticcheck.conf", ".editorconfig", ".swiftformat", ".swift-format", "sgconfig.yml", "sgconfig.yaml":
+		"nextest.toml", "mutants.toml", "staticcheck.conf", ".editorconfig", ".swiftformat", ".swift-format", "sgconfig.yml", "sgconfig.yaml",
+		// what a formatter and a linter pass over: Prettier, Black and Ruff read them beside their own lists
+		".gitignore", ".ignore":
 		return true
 	}
 	if strings.HasPrefix(name, ".cargo/config") || strings.Contains(name, "/.cargo/config") {
 		return true
 	}
-	for _, prefix := range []string{".golangci", ".gremlins", ".go-arch-lint", ".dependency-cruiser", "stryker.", "stryker-", ".eslintrc", ".eslintignore", "eslint.config.", "biome.json", ".prettierrc", ".prettierignore", "prettier.config.", "tsconfig.",
+	for _, prefix := range []string{".golangci", ".gremlins", ".go-arch-lint", ".dependency-cruiser", "stryker.", "stryker-", ".stryker.", ".eslintrc", ".eslintignore", "eslint.config.", "biome.json", ".biome.json", ".prettierrc", ".prettierignore", "prettier.config.", "tsconfig.",
 		"swiftlint.", ".swiftlint", ".detekt", "detekt.", "knip.", ".knip.", "vitest.", "vite.config.", "jest.config.", ".mocharc"} {
 		if strings.HasPrefix(leaf, prefix) {
 			return true
@@ -105,12 +107,81 @@ func templateDirective(text string) string {
 	}, text)
 }
 
-// Keep the exact original line and, for a standalone directive, the next
+// How an attribute, an annotation or a comment starts whose rules may stand on the lines under it, folded.
+var templateDirectiveOpeners = []string{"#[", "#![", "@suppress", "@file:", "/*eslint"}
+
+// The last line of the attribute, annotation or comment that starts at a line: that line itself for one that closes on it
+// or never does, and for any other line.
+func templateDirectiveEnd(lines []string, index int) int {
+	text := templateDirective(lines[index])
+	for {
+		start, comment := -1, false
+		for _, opener := range templateDirectiveOpeners {
+			if at := strings.Index(text, opener); at >= 0 && (start < 0 || at < start) {
+				start, comment = at, strings.HasPrefix(opener, "/*")
+			}
+		}
+		if start < 0 {
+			return index
+		}
+		end, after, closed := index, "", false
+		depth, quoted := 0, false
+		for rest := text[start+1:]; ; rest = templateDirective(lines[end]) {
+			if comment {
+				_, after, closed = strings.Cut(rest, "*/")
+			} else {
+				after, depth, quoted, closed = templateDirectiveClose(rest, depth, quoted)
+			}
+			if closed {
+				break
+			}
+			if end++; end == len(lines) {
+				return index
+			}
+		}
+		if end != index {
+			return end
+		}
+		text = after
+	}
+}
+
+// What stands after the bracket that closes an attribute or an annotation, read on from the depth and the quoted text the
+// line before it ended in. One that has no bracket on its own line is closed by the line's end.
+func templateDirectiveClose(text string, depth int, quoted bool) (after string, left int, within bool, closed bool) {
+	for i := 0; i < len(text); i++ {
+		switch letter := text[i]; {
+		case quoted && letter == '\\':
+			i++
+		case letter == '"':
+			quoted = !quoted
+		case quoted:
+		case letter == '(' || letter == '[' || letter == '{':
+			depth++
+		case letter == ')' || letter == ']' || letter == '}':
+			if depth--; depth <= 0 {
+				return text[i+1:], 0, false, true
+			}
+		}
+	}
+	return "", depth, quoted, depth <= 0
+}
+
+// What the guard reads for a directive at a line: the line, with the rest of what starts on it.
+func templateDirectiveSpan(lines []string, index int) string {
+	return strings.Join(lines[index:templateDirectiveEnd(lines, index)+1], "\n")
+}
+
+// Keep the exact original text of the directive and, for a standalone one, the next
 // nonempty line. A line moved by a refactor consumes one existing occurrence.
 func templateDirectiveKey(lines []string, index int) string {
+	end := templateDirectiveEnd(lines, index)
 	line := strings.TrimSpace(lines[index])
+	for _, more := range lines[index+1 : end+1] {
+		line += "\n" + strings.TrimSpace(more)
+	}
 	if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "@") || strings.HasPrefix(line, "/*") {
-		for _, next := range lines[index+1:] {
+		for _, next := range lines[end+1:] {
 			if text := strings.TrimSpace(next); text != "" {
 				return line + "\n" + text
 			}
@@ -183,10 +254,14 @@ func templateDirectiveText(line, marker string, suppression bool) string {
 		}
 		pattern := templateDirectiveRules()
 		switch marker {
-		case "//lint:ignore", "//lint:file-ignore", "eslint-disable", "swiftlint:disable", "//strykerdisable", "biome-ignore", "#pyright:", "#basedpyright:", "#mypy:":
+		case "//lint:ignore", "//lint:file-ignore", "eslint-disable", "swiftlint:disable", "//strykerdisable", "biome-ignore", "#pyright:", "#basedpyright:", "#mypy:", "//gosec:disable", templateEslintMarker:
 			pattern = templateDirectiveSpacedRules()
 		}
 		text += strings.TrimRight(pattern.FindString(rest), ":./- ")
+	}
+	if strings.Contains(text, "\n") {
+		// its rules stood on lines of their own
+		text = strings.NewReplacer("( ", "(", "[ ", "[").Replace(strings.Join(strings.Fields(text), " "))
 	}
 	if strings.Count(text, "(") > strings.Count(text, ")") {
 		text += ")"
@@ -195,6 +270,28 @@ func templateDirectiveText(line, marker string, suppression bool) string {
 		text += "]"
 	}
 	return text
+}
+
+// Two markers whose form the folded text can't show: a comment with ESLint's rules for its file, and the line by which
+// Go's tools know a generated one.
+const (
+	templateEslintMarker    = "/* eslint"
+	templateGeneratedMarker = "// Code generated"
+)
+
+// Whether text sets ESLint's rules for the rest of its file, as `/* eslint no-console: 0 */` does.
+func templateEslintComment(text string) bool {
+	for {
+		_, after, found := strings.Cut(text, "/*")
+		if !found {
+			return false
+		}
+		words, rest, _ := strings.Cut(after, "*/")
+		if rules, named := strings.CutPrefix(strings.TrimSpace(words), "eslint"); named && strings.TrimLeft(rules, " \t\r\n") != rules && strings.Contains(rules, ":") {
+			return true
+		}
+		text = rest
+	}
 }
 
 // Distinguish a suppression from a skip, focus or retry. An answer to a
@@ -211,7 +308,9 @@ func (self *templateGuard) directive(line string) (string, bool) {
 	for _, marker := range []string{"//nolint", "//lint:ignore", "//lint:file-ignore", "#noqa", "#type:ignore", "#pyright:ignore", "eslint-disable", "@ts-ignore", "@ts-expect-error", "#[allow(", "#![allow(", "#[expect(", "#![expect(", "swiftlint:disable", "@suppress", "//strykerdisable", "ast-grep-ignore", "biome-ignore", "istanbulignore", "pragma:nocover", "//nosec", "#nosec", "nosonar",
 		// a whole file's or a formatter's own, which one line of a finding never shows
 		"#ruff:noqa", "#flake8:noqa", "#basedpyright:ignore", "@ts-nocheck", "@file:suppress", "@file:[suppress", "swiftformat:disable", "swift-format-ignore", "prettier-ignore",
-		"#fmt:off", "#fmt:skip", "rustfmt::skip", "mutants::skip", "ktlint-disable"} {
+		"#fmt:off", "#fmt:skip", "rustfmt::skip", "mutants::skip", "ktlint-disable",
+		"#ruff:disable", "#ruff:ignore", "#ruff:file-ignore", "#ruff:isort:", "#isort:skip", "#isort:off", "#yapf:disable", "swiftformat:options", "//gosec:disable", "//revive:disable",
+		"pragma:nobranch", "pragma:nomutate", "/*v8ignore", "/*c8ignore", "//go:buildignore"} {
 		if templateDirectiveIndex(text, marker) >= 0 {
 			return marker, true
 		}
@@ -229,6 +328,18 @@ func (self *templateGuard) directive(line string) (string, bool) {
 				return "[cfg_attr(", true
 			}
 		}
+		for _, marker := range []string{",ignore)", ",ignore=", ",ignore,"} {
+			if strings.Contains(attribute, marker) {
+				return "[cfg_attr(", false
+			}
+		}
+	}
+	if templateEslintComment(line) {
+		return templateEslintMarker, true
+	}
+	if text, generated := strings.CutPrefix(line, templateGeneratedMarker+" "); generated && strings.HasSuffix(strings.TrimRight(text, "\r"), " DO NOT EDIT.") {
+		// Go's linters pass over a file that says so
+		return templateGeneratedMarker, true
 	}
 	for _, marker := range self.suppressions {
 		if needle := templateDirective(marker); needle != "" && strings.Contains(text, needle) {
@@ -255,13 +366,14 @@ func (self *templateGuard) inspect(file, before, after string) error {
 	original := strings.Split(before, "\n")
 	current := strings.Split(after, "\n")
 	existing := map[string]int{}
-	for i, line := range original {
-		if marker, _ := self.directive(line); marker != "" {
+	for i := range original {
+		if marker, _ := self.directive(templateDirectiveSpan(original, i)); marker != "" {
 			existing[templateDirectiveKey(original, i)]++
 		}
 	}
 	for i, line := range current {
-		marker, suppression := self.directive(line)
+		span := templateDirectiveSpan(current, i)
+		marker, suppression := self.directive(span)
 		if marker == "" {
 			continue
 		}
@@ -273,7 +385,7 @@ func (self *templateGuard) inspect(file, before, after string) error {
 		if suppression && i < len(original) && self.allowed(file, i+1, original[i], line) {
 			continue
 		}
-		return fmt.Errorf("Refused: your change adds `%s` at %s:%d. Fix the finding, or leave it and say why.", templateDirectiveText(line, marker, suppression), file, i+1)
+		return fmt.Errorf("Refused: your change adds `%s` at %s:%d. Fix the finding, or leave it and say why.", templateDirectiveText(span, marker, suppression), file, i+1)
 	}
 	return nil
 }
@@ -281,8 +393,8 @@ func (self *templateGuard) inspect(file, before, after string) error {
 // Every directive of a file, by its key.
 func (self *templateGuard) directives(text string) map[string]int {
 	lines, counts := strings.Split(text, "\n"), map[string]int{}
-	for i, line := range lines {
-		if marker, _ := self.directive(line); marker != "" {
+	for i := range lines {
+		if marker, _ := self.directive(templateDirectiveSpan(lines, i)); marker != "" {
 			counts[templateDirectiveKey(lines, i)]++
 		}
 	}

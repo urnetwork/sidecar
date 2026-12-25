@@ -114,17 +114,22 @@ func (self *bridgeDiscoveryState) clone() *bridgeDiscoveryState {
 	return &clone
 }
 
-// Owes the withdrawal of the route share filed, from now, and takes the route from share; nothing where it filed none
-// or the route is owed already.
+// Owes the withdrawal of the route share filed, from now, and takes the route from share; nothing where it filed none,
+// where another share, of the device's other name, still holds the route, or where the route is owed already.
 func (self *bridgeDiscoveryState) oweWithdrawal(share *bridgeDiscoveryShare, nowMs int64) {
 	ruleId := share.RuleId
 	share.RuleId = ""
-	if ruleId == "" || slices.ContainsFunc(self.Withdrawals, func(held *bridgeDiscoveryWithdrawal) bool { return held.RuleId == ruleId }) {
+	if ruleId == "" || self.holdsRoute(ruleId) || slices.ContainsFunc(self.Withdrawals, func(held *bridgeDiscoveryWithdrawal) bool { return held.RuleId == ruleId }) {
 		return
 	}
 	self.Withdrawals = append(self.Withdrawals, &bridgeDiscoveryWithdrawal{
 		RuleId: ruleId, HostLabel: share.HostLabel, Address: share.Address, SinceMs: nowMs,
 	})
+}
+
+// Whether a share holds the route of a rule id: two of one device's names share its address, and so its route.
+func (self *bridgeDiscoveryState) holdsRoute(ruleId string) bool {
+	return ruleId != "" && slices.ContainsFunc(self.Shares, func(held *bridgeDiscoveryShare) bool { return held.RuleId == ruleId })
 }
 
 // Strikes the withdrawal owed for a rule id, filed or no longer to be filed.

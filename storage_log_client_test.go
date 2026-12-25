@@ -285,6 +285,7 @@ func TestStorageLogClientPostsAReseedWithNoCredential(t *testing.T) {
 // A look-up out of reach, as a holder that is offline.
 type testSequencerKeysUnreachable struct{}
 
+// The store cannot be reached.
 func (self testSequencerKeysUnreachable) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
 	return nil, sidecar.ErrStorageStoreUnreachable
 }
@@ -396,6 +397,7 @@ type testSequencerKeysAway struct {
 	next sidecar.SigningKeyFetcher
 }
 
+// The next look-up's answer.
 func (self *testSequencerKeysAway) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
 	return self.next.GetSigningKey(ctx, keyHash)
 }

@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -79,6 +80,21 @@ func (self *unitEnv) places() []*unitEnv {
 		places = append(places, &home)
 	}
 	return places
+}
+
+// The place instance's unit stands in, this environment's where none holds one. What writes the unit writes it there: a
+// second one, in the folder a program moved for itself, systemd would never read.
+func (self *unitEnv) standing(instance string, executable string) *unitEnv {
+	for _, place := range self.places() {
+		plan, err := unitPlanFor(place, instance, executable, 0)
+		if err != nil || plan.path == "" {
+			return self
+		}
+		if _, err := os.Stat(plan.path); !errors.Is(err, fs.ErrNotExist) {
+			return place
+		}
+	}
+	return self
 }
 
 // Runs one command of a unit's install or removal, its output to the person's stderr.
@@ -311,11 +327,11 @@ func unitDaemonArguments(executable string, instance string) []string {
 	return []string{executable, "daemon", "--instance", instance, "--unit"}
 }
 
-// Installs the unit, holding the gateway's port where gatewayPort is one: writes its files when their content
-// differs, takes away a socket unit an earlier install wrote when none is held now, then runs its reset and install,
-// so a second install changes nothing.
+// Installs the unit where it stands, else in env's place, holding the gateway's port where gatewayPort is one: writes its
+// files when their content differs, takes away a socket unit an earlier install wrote when none is held now, then runs
+// its reset and install, so a second install changes nothing.
 func installDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, instance string, executable string, gatewayPort int) error {
-	plan, err := unitPlanFor(env, instance, executable, gatewayPort)
+	plan, err := unitPlanFor(env.standing(instance, executable), instance, executable, gatewayPort)
 	if err != nil {
 		return err
 	}

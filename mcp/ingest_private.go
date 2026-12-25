@@ -90,7 +90,8 @@ func (self *ingestAnswers) close() {
 	}
 }
 
-// Seals the coverage of each ended run of runIds again. A run at work counts the answer when it ends.
+// Seals the coverage of each ended run of runIds again. A run at work counts the answer when it ends, and one whose
+// entry does not seal now, as while its file is Locked, is tried again as idle runs are.
 func (self *Ingest) answered(ctx context.Context, networkId sidecar.Id, runIds []sidecar.Id) {
 	runs := func() []*ingestRun {
 		self.stateLock.Lock()
@@ -109,8 +110,16 @@ func (self *Ingest) answered(ctx context.Context, networkId sidecar.Id, runIds [
 			defer run.runLock.Unlock()
 			defer self.saveRunWithLock(run)
 			if run.state.Covered {
-				self.sealCoverageWithLock(ctx, run)
+				self.sealAnswerWithLock(ctx, run)
 			}
 		}()
+	}
+}
+
+// Seals the ended run's coverage again, or leaves it due. The run's lock is held.
+func (self *Ingest) sealAnswerWithLock(ctx context.Context, run *ingestRun) {
+	run.answerDue = !self.sealCoverageWithLock(ctx, run)
+	if run.answerDue {
+		self.armIdleWithLock(run)
 	}
 }

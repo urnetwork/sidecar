@@ -572,7 +572,9 @@ retry       the same action, through a fresh MCP session too, returns the record
             uncertain one under its effect_key; a different action never takes a reserved use; an uncertain
             use stays consumed
 cancel      an approver signs ApprovalCancel{approval_id}, delivered like a decision; the daemon appends
-            Cancel; for a server-gated decision, POST /approval/cancel {the cancel, the decision} inserts each
+            Cancel, and takes one of any member the request asks while its rule still asks for another
+            approver, as it takes a denial;
+            for a server-gated decision, POST /approval/cancel {the cancel, the decision} inserts each
             use_index in 0 .. uses-1 that no row holds, state cancelled, effect_key and result NULL and the
             decision's not_after, each ON CONFLICT DO NOTHING, so a racing gate's insert conflicts on the
             primary key, finds no use left and answers 409 SPENT by step 2, and many cancelled rows fit
@@ -585,7 +587,9 @@ cancel      an approver signs ApprovalCancel{approval_id}, delivered like a deci
             request's bytes (a harness's denial is the requesting sidecar's own, its member named or not, and a
             member may cancel what a sidecar of theirs asked, also once another approved it): the approvers go on
             listing the request, and the daemon alarms bad_decision and reads the answers after it, each cancel
-            until one counts; a device whose member's cancel would count for nothing files none
+            until one counts; while the approvals it keeps do not make the set, a cancel of any member the
+            request names counts, and one read together with the approval it takes away leaves no use between
+            them; a device whose member's cancel would count for nothing files none
 expiry      a local use is reserved until not_after and completes until not_after + 10 min; a server-gated
             use is reserved until not_after - 60 s, a first presentation past not_after (server time) is
             refused, and a replay gets its stored result while the row lasts; past these, a retry only reconciles

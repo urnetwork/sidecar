@@ -20,6 +20,7 @@ type EvsTogetherForTest struct {
 	*evsTogether
 }
 
+// A together reader of repo, for tests outside the package.
 func NewEvsTogetherForTest(repo *EvsRepo) *EvsTogetherForTest {
 	return &EvsTogetherForTest{evsTogether: repo.together(nil)}
 }
@@ -45,6 +46,7 @@ func (self *EvsTogetherForTest) Segments() map[string]*Blob {
 	return held
 }
 
+// Ends the reader.
 func (self *EvsTogetherForTest) Close() {
 	self.close()
 }

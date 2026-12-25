@@ -25,6 +25,7 @@ type ContainerThreadsForTest struct {
 	enclave   Id
 }
 
+// That enclave, for tests outside the package, its threads in memory.
 func NewContainerThreadsForTest(root string, git func(ctx context.Context, directory string, args []string) (*GitResult, error)) *ContainerThreadsForTest {
 	self := &ContainerThreadsForTest{container: &testThreadContainer{testHarnessBashContainer: newTestHarnessBashContainer(), root: root, git: git}, enclave: NewId()}
 	self.store, _ = newThreadTestStore(nil)
@@ -88,6 +89,7 @@ func (self *ContainerThreadsForTest) Open(t *testing.T) []*ThreadVersion {
 	return slices.DeleteFunc(versions, func(version *ThreadVersion) bool { return !version.Thread.State.Counted() })
 }
 
+// The container's files, asked for through its own daemon.
 func (self *ContainerThreadsForTest) files() *threadContainerFiles {
 	return &threadContainerFiles{settings: self.store.Settings(), name: "build1", ask: func(ctx context.Context, request []byte, limit int64) ([]byte, error) {
 		return self.daemon.answerThreadContainerWork(ctx, request)

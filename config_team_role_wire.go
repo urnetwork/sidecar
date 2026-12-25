@@ -164,7 +164,7 @@ type TeamRolePlanAnswer struct {
 	FailedTestCount int `json:"failed_test_count,omitempty"`
 	// Whether a device's address moves with its first role: "ready" where this change turns that on for the team, for
 	// good, a role taken away as much as one made or changed, which the person is told before they confirm. Nil where
-	// addresses do not move and the change takes the team's last role away.
+	// addresses do not move and the change takes the team's last role away, and from a daemon from before moves.
 	AddressMoves *TeamAddressMovesAnswer `json:"address_moves,omitempty"`
 }
 

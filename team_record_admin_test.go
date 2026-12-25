@@ -200,6 +200,8 @@ func TestTeamRecordAdminEndsWithItsRole(t *testing.T) {
 	}
 }
 
+// An admin of the team record whose role ends as end has it, by the act named by, keeps the record's admin's rights
+// exactly where stays says so.
 func testTeamRecordAdminEnds(t *testing.T, by string, stays bool, end func(net *testConfigNet, adminId Id, admin testConfigDevice)) {
 	net := newTestConfigNetOf(t, "whose role ends")
 	adminId, admin := net.consentedMember("an admin")
@@ -275,6 +277,7 @@ type testPrunedConfigView struct {
 	*ConfigState
 }
 
+// The state at auth is no longer kept.
 func (self *testPrunedConfigView) At(auth *bridge.AuthPin) (GkmAuthView, error) {
 	return nil, ErrGkmAuthNotRetained
 }

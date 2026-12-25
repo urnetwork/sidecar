@@ -156,11 +156,13 @@ func (self *testMemberConfigAuthority) ConfigWriter(sidecarId Id, memberId Id) b
 	return found && owner == memberId && self.consented[sidecarId] && !self.enclaves[sidecarId]
 }
 
+// Whether the device wrote the member's config until after authPosition.
 func (self *testMemberConfigAuthority) FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool {
 	owner, found := self.members[sidecarId]
 	return found && owner == memberId && !self.consented[sidecarId] && !self.enclaves[sidecarId] && authPosition < self.removedAt[sidecarId]
 }
 
+// Whether the device was removed.
 func (self *testMemberConfigAuthority) Removed(sidecarId Id) bool {
 	return self.removedAt[sidecarId] != 0
 }
@@ -169,6 +171,7 @@ func (self *testMemberConfigAuthority) ApprovalCapable(sidecarId Id) bool {
 	return self.approvalCapable[sidecarId] && !self.enclaves[sidecarId]
 }
 
+// Whether the device is this member's and has not consented yet.
 func (self *testMemberConfigAuthority) Unconsented(sidecarId Id, memberId Id) bool {
 	return self.unconsented[sidecarId] && self.members[sidecarId] == memberId
 }
@@ -753,6 +756,7 @@ type testMemberConfigSlowVault struct {
 	askCount atomic.Int32
 }
 
+// Counts the history, and waits for its answer where the test gives them.
 func (self *testMemberConfigSlowVault) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	self.askCount.Add(1)
 	if self.answers == nil {

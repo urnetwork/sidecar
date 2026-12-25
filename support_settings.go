@@ -36,6 +36,8 @@ type SupportSettings struct {
 	PendingMaxByteCount int
 	// How often the writer flushes held events to the ring: 1 s. A bundle and Close flush first.
 	FlushInterval time.Duration
+	// How long a daemon whose ring does not open on its disk, as on a full one, waits before it tries again: 1 min.
+	OpenRetryInterval time.Duration
 	// The most fields one event carries: 16, past every code the registry declares. A format limit: the ring's
 	// reader refuses a record with more.
 	EventMaxFieldCount int
@@ -92,6 +94,9 @@ type SupportSettings struct {
 	// Messages waiting in the outbox: 10 an agent and 50 the device (§28.14), past which a send is support_queue_full.
 	OutboxAgentMaxCount  int
 	OutboxDeviceMaxCount int
+	// The places of what its person hides that a queued message keeps for each of its parts, as what they were told of
+	// (support_scan.go): 1,024, past which it keeps their hash, and asks again once they are not the same.
+	HiddenSpanMaxCount int
 	// The updates that wait to be written into the inboxes of the agents they name (§28.9, agents_support.go): 256,
 	// SkillSettings.OutboxMaxCount, past which the inbox's own outbox would hold no more.
 	NoticeQueueMaxCount int
@@ -219,6 +224,7 @@ func DefaultSupportSettings() *SupportSettings {
 		SegmentMaxAge:         24 * time.Hour,
 		PendingMaxByteCount:   64 * 1024,
 		FlushInterval:         1 * time.Second,
+		OpenRetryInterval:     1 * time.Minute,
 		EventMaxFieldCount:    16,
 		VersionMaxByteCount:   32,
 		RecordMaxByteCount:    4 * 1024,
@@ -243,6 +249,7 @@ func DefaultSupportSettings() *SupportSettings {
 		PersonDayMaxCount:        50,
 		OutboxAgentMaxCount:      10,
 		OutboxDeviceMaxCount:     50,
+		HiddenSpanMaxCount:       1024,
 		NoticeQueueMaxCount:      256,
 		PersonKeyTimeout:         15 * time.Second,
 		PersonKeyWait:            2 * time.Second,

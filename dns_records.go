@@ -445,12 +445,16 @@ func dnsRecordValuesEqual(recordType string, first string, second string) bool {
 }
 
 // A value the zone would hold less of than it says.
-var ErrDnsRecordValueCut = errors.New("a value holds ; ( or ) outside quotes, where a zone reads them as its own syntax: put the text between quotes")
+var ErrDnsRecordValueCut = errors.New("a value holds a line break, or ; ( or ) outside quotes, where a zone reads them as its own syntax: put the text between quotes on one line")
 
 // ErrDnsRecordValueCut for a value whose presentation form (RFC 1035 §5.1) is not all data: outside quotes and with no
 // escape a ; begins a comment, which drops the rest of the value, and ( and ) go unread. A DKIM key or a DMARC policy
-// copied with no quotes is such a value: a zone would hold v=DKIM1 alone, and a person would have approved the whole.
+// copied with no quotes is such a value: a zone would hold v=DKIM1 alone, and a person would have approved the whole. A
+// line break ends a record wherever it stands, so no zone takes a value with one (dnsservice/wire.go).
 func CheckDnsRecordValue(value string) error {
+	if strings.ContainsAny(value, "\n\r\x00") {
+		return ErrDnsRecordValueCut
+	}
 	quoted := false
 	for index := 0; index < len(value); index += 1 {
 		switch character := value[index]; {

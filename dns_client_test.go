@@ -169,6 +169,7 @@ func (self *testDnsBlock) setZoneVersion(version uint64) {
 	self.zone.Version = version
 }
 
+// Whether the resolver says from here on that a name has no address.
 func (self *testDnsBlock) setTellsNone(tellsNone bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -528,6 +529,7 @@ func TestCheckDnsRecordValue(t *testing.T) {
 		"192.0.2.44": false, "10 mail.example.": false, "v=spf1 -all": false, `"v=DKIM1; k=rsa; p=AAAA"`: false, `"one (two)" "three;"`: false,
 		`semi\;colon`: false, `"a quote \"; inside"`: false, `ends\`: false,
 		"v=DKIM1; k=rsa; p=AAAA": true, `"v=DMARC1" ; p=reject`: true, "(192.0.2.44)": true, "one )": true, `"closed\\";`: true,
+		"\"v=DKIM1; k=rsa;\n p=AAAA\"": true, "192.0.2.44\r": true, "one\x00": true,
 	} {
 		if err := CheckDnsRecordValue(value); errors.Is(err, ErrDnsRecordValueCut) != cut || (err != nil) != cut {
 			t.Errorf("%s: %v", value, err)
