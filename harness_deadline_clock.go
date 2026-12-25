@@ -119,7 +119,7 @@ func (self *harnessAgent) deadlineGrace(reading HarnessDeadline) time.Time {
 		return time.Time{}
 	}
 	plan := self.remainingPass()
-	if len(plan.Steps) == 0 {
+	if len(plan.Steps) == 0 || len(self.failedSteps()) != 0 {
 		return time.Time{}
 	}
 	for _, step := range plan.Steps {

@@ -13839,7 +13839,9 @@ partial   within the first pass, in a strong harness or where the bench turns st
           step that lands is checked as it lands (§34.8), and a result that
           passes is checkpointed, the skeleton's first (35.11), so what works can always be delivered
 checks    when the last pass-1 step ends, the run's outcome checks (§31.7) run on the first pass, all at once
-          (§34.10); a failed check means the first pass isn't done, and fixing it stays pass-1 work
+          (§34.10); a failed check means the first pass isn't done, and fixing it stays pass-1 work: a step
+          whose own check failed keeps its estimate in the time left, holds back later work by its name, and
+          stays in the plan until the check passes
 green     the first green run of those checks is the first pass's checkpoint: a commit on the run's branch,
           or, for outputs outside a repository, an EVS snapshot of what the plan's makes name, which the record
           names (§24.4); the first pass isn't edited after it but by a later item, since runs that kept editing
@@ -13913,7 +13915,8 @@ The clock's effect varies by model (Inverse Scaling; Discrete Minds), so the ben
 ```
 
 - `12 of 30 min` takes the place of the time elapsed: the time used of the run's, counted from the person's request. Past the deadline it reads "Overdue 3 min"; with no deadline, the time used alone.
-- `first pass 3 of 5 · about 9 min for it` names the phase, with the first-pass items whose checks pass, of all of them, and the corrected estimate for the rest (35.10); behind its target it adds "6 min behind". Once the first pass is delivered it reads "later 2 of 5 · first pass ready at 14 min", then "finalize", and in the window "wrap-up".
+- `first pass 3 of 5 · about 9 min for it` names the phase, with the first-pass items whose checks pass, of all of them, and the corrected estimate for the rest (35.10), in which a step the agent calls done stays while a file it made doesn't parse; behind its target it adds "6 min behind". Once the first pass is delivered it reads "later 2 of 5 · first pass ready at 14 min", then "finalize", and in the window "wrap-up".
+- A report counts only once its own result is on the record, so the line under a `work_plan` result still carries the clock from before that plan. The person's screens show the new clock at once, and the agent's next line carries it.
 - The countdown is the default; the bench may set a model to see the phase alone, "first pass 3 of 5", where it takes shortcuts under a countdown.
 - `CPU 96% on 3 hosts` is 35.21's.
 
@@ -13974,7 +13977,8 @@ overdue   if the first pass isn't done at the deadline, the agent delivers what 
           outputs of the steps whose checks pass, made when the run stops); it goes on with pass-1 work alone, marked Overdue, for a
           grace of 25% of the run's time, only where the first pass's remaining steps are known work, each
           with what it makes and an estimate and none of them an investigation, whose corrected critical
-          path fits the grace; otherwise it stops at the deadline, as Shape Up's circuit breaker gives no
+          path fits the grace, and no step called done has a file that doesn't parse, since a failed check
+          says nothing of how long its repair takes; otherwise it stops at the deadline, as Shape Up's circuit breaker gives no
           extension by default (Q-DUE-3)
 grace     an attended run's card offers Extend and Stop, and nothing waits on the answer; at the grace's end
           the run stops and delivers what works, unless the person extended it

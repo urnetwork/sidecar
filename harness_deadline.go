@@ -169,6 +169,9 @@ type harnessDeadlineState struct {
 	driftWarned bool
 	// The check commands that passed since the last change to a file.
 	checksPassed map[string]bool
+	// The first pass's steps that the agent called done while one of their own files doesn't parse. The map is replaced
+	// whole at each check, never changed.
+	failed       map[string]bool
 	started      map[string]harnessDurationSample
 	cuts         []HarnessPlanCut
 	restored     []string
@@ -307,7 +310,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	}
 	// Older actions keep their timers when a new prompt starts.
 	state.actions = nil
-	state.driftWarned, state.checksPassed, state.withdrawn = false, nil, nil
+	state.driftWarned, state.checksPassed, state.failed, state.withdrawn = false, nil, nil, nil
 	state.started, state.overruns, state.cuts, state.restored = nil, nil, nil, nil
 	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
 	pinned := self.delivery.pinned()
