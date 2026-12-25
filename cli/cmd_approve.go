@@ -832,32 +832,19 @@ func urApprovalInviteLine(invite *sidecar.DaemonMemberInvite, decision string) s
 	return line
 }
 
-// Whose recovery an item is, when its device gets in and who can stop it; none for an item of no recovery.
+// Whose recovery an item is, and the sentences an app says of it; none for an item of no recovery.
 func urApprovalRecoveryLines(item *urApprovalItem) []string {
-	if item.ActivatesAfterMs == 0 {
-		return nil
-	}
 	lines := []string{}
-	switch {
-	case item.ClaimedMemberMine:
-		lines = append(lines, "Somebody used your recovery code. If it wasn't you, it has to be stopped before the device gets in.")
-	case item.ClaimedMemberEmail != "":
-		lines = append(lines, "Somebody used the recovery code of "+sidecar.ApprovalPrintable(item.ClaimedMemberEmail)+". Ask this person in another way whether it's them.")
-	default:
-		lines = append(lines, "Somebody used a recovery code. Ask the person in another way whether it's them.")
+	if item.ActivatesAfterMs != 0 && item.ClaimedMemberEmail != "" && !item.ClaimedMemberMine {
+		lines = append(lines, "It is said to be a device of "+sidecar.ApprovalPrintable(item.ClaimedMemberEmail)+".")
 	}
-	line := "The device can get in from " + time.UnixMilli(item.ActivatesAfterMs).UTC().Format(time.RFC3339)
-	switch {
-	case item.Kind == sidecar.SidecarApprovalAdmission:
-		line += ", once enough admins have signed."
-	case item.StopBy == sidecar.SidecarStopByOwner:
-		line += ", unless an Owner or another device of this person stops it."
-	default:
-		line += ", unless an Owner or an admin stops it."
+	recovery := &sidecar.ApprovalRecovery{
+		Kind: item.Kind, StopBy: item.StopBy, Alone: item.Alone,
+		DenyAsksSignature: item.DenyAsksSignature && slices.Contains(item.Decisions, sidecar.SidecarDecisionDeny),
+		ActivatesAfterMs:  item.ActivatesAfterMs, Mine: item.ClaimedMemberMine,
 	}
-	lines = append(lines, line)
-	if item.DenyAsksSignature {
-		lines = append(lines, "This device came in with the same code, so denying doesn't stop it: an admin then has to sign before the device gets in.")
+	for _, note := range recovery.Meanings() {
+		lines = append(lines, note.Text)
 	}
 	return lines
 }

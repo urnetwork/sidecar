@@ -166,6 +166,9 @@ type SidecarRecovery struct {
 	// With ActivatesAfter: nobody else has to sign, since it's an Owner's own code, and only an Owner's device or another
 	// of this person's can stop it (config_recovery_owner.go).
 	Alone bool
+	// With ActivatesAfter: the device doesn't get in then as things stand, since an admin or another Owner has to sign too
+	// and nobody has (SidecarRecoveryRule.NeedsSignature).
+	NeedsSignature bool
 	// What it waits on, for the person, empty for nothing.
 	Waiting string
 	// Each repo KEYS-M2-24's pass left, once anchored.
@@ -511,9 +514,10 @@ func (self *Sidecar) recoveryResult(record *sidecarRecoveryRecord, authority Sid
 	case bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY:
 		result.ActivatesAfter = sidecarAuthorityWindowEnd(authority, row.GetWindowTimeMs())
 		result.Waiting = "the admission waits out the recovery window, in which an admin may veto it, and for its cosigns where the network needs more than one admin"
-		switch rule := sidecarAuthorityRecoveryRule(authority, record.StatementId); {
-		case rule.Alone:
-			result.Alone = true
+		rule := sidecarAuthorityRecoveryRule(authority, record.StatementId)
+		result.Alone, result.NeedsSignature = rule.Alone, rule.NeedsSignature
+		switch {
+		case rule.StopBy == SidecarStopByOwner && !rule.NeedsSignature:
 			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it. Nobody else has to sign it"
 		case rule.StopBy == SidecarStopByOwner:
 			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it, and for an admin's cosign: a later recovery used the same code, or it was contested. Ask an admin to sign it: ur approve"

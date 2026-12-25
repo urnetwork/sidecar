@@ -6,7 +6,8 @@
 //	              as the presence row asks. An Owner's own recovery takes an Owner's device, the person's own among
 //	              them, that its person agreed to (owner decision 1343; config_recovery_owner.go): an Admin is told of
 //	              it and can't stop it. By a device that the same code let in it is valid and closes nothing: the
-//	              recovery then takes its signatures (owner decision 1376)
+//	              recovery then takes its signatures (owner decision 1376). It counts on the log alone, and no device
+//	              holds it
 //	precedence  a device that held a valid veto before it applied a refuses the activation: its log forks at a; one
 //	              that first verifies the veto after a only alarms
 //
@@ -114,17 +115,12 @@ func configApplyRecoveryVeto(next *configStateBuilder, statement *configStatemen
 	return nil
 }
 
-// A veto held off the log: its at.version, and whether it only contests the recovery, which then may still go in by its
-// signatures.
-type configHeldVeto struct {
-	version  uint64
-	contests bool
-}
-
 // Holds a veto this device signed or verified in HeadCheck, its Signed as received, so this log forks at an activation
 // of its proposal rather than apply it (§7.9's precedence row). The veto must be valid at the current state: a
 // RecoveryVeto of an open proposal a window holds, signed by whom its rule allows, with any countersignature the
-// presence row asks, and its at at or after the proposal's entry. ErrConfigVetoLate when the proposal already
+// presence row asks, and its at at or after the proposal's entry. One that only contests an Owner's recovery is refused:
+// whoever got a device in by a stolen code could otherwise pass it around, never log it, and stop the logs of all who
+// heard of it when the Owner comes back, until the Owner's new device is revoked. ErrConfigVetoLate when the proposal already
 // activated, which the caller alarms on; any other error leaves nothing held. For the goroutine that applies, as Apply
 // is.
 func (self *ConfigLog) HoldVeto(signedVeto []byte) error {
@@ -172,25 +168,20 @@ func (self *ConfigLog) HoldVeto(signedVeto []byte) error {
 	if at := veto.GetHeader().GetAt(); at == nil || at.GetVersion() < proposal.row.GetProposedAt() || !state.OnChain(at) {
 		return fmt.Errorf("%w: a held veto's at before its proposal or off this chain", ErrConfigReplay)
 	}
+	if state.recordedFeatureOn(AuthFeatureTeamRoles) && state.contests(proposal, statement.signers) {
+		return fmt.Errorf("%w: a veto that only contests a recovery counts on the log alone", ErrConfigRule)
+	}
 	if self.heldVetoes == nil {
-		self.heldVetoes = map[[sha256.Size]byte]configHeldVeto{}
+		self.heldVetoes = map[[sha256.Size]byte]uint64{}
 	}
-	held := configHeldVeto{
-		version:  veto.GetHeader().GetAt().GetVersion(),
-		contests: state.recordedFeatureOn(AuthFeatureTeamRoles) && state.contests(proposal, statement.signers),
-	}
-	if before, ok := self.heldVetoes[proposal.id]; ok && !before.contests && held.contests {
-		return nil
-	}
-	self.heldVetoes[proposal.id] = held
+	self.heldVetoes[proposal.id] = veto.GetHeader().GetAt().GetVersion()
 	return nil
 }
 
-// The fork an activation at n makes when this log holds a valid veto of its proposal, nil when it holds none, or one that
-// only contests a recovery which has its signatures.
+// The fork an activation at n makes when this log holds a valid veto of its proposal, nil when it holds none.
 func (self *ConfigLog) heldVetoFork(kept *configKeptEntry, activations []configActivation) error {
 	for _, activation := range activations {
-		if veto, held := self.heldVetoes[activation.proposalId]; held && veto.version < kept.n && (!veto.contests || activation.statement.alone) {
+		if at, held := self.heldVetoes[activation.proposalId]; held && at < kept.n {
 			return self.stopAtFork(&ConfigForkError{
 				N: kept.n, RemoteChain: kept.chain, Entry: kept.entryBytes,
 				Reason: "an activation of a proposal this reader holds a valid veto of",
