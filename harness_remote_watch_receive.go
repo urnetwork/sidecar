@@ -111,6 +111,10 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		}
 		if lost {
 			start.Lost = append(start.Lost, id.String())
+		} else if follows {
+			// the cursor as it was given, also where the tail skips dropped events that a status watch is never shown:
+			// the caller refuses one that moved where nothing is said to be lost
+			start.From[id.String()] = after
 		}
 	}
 	for _, row := range rows.Agents {
@@ -157,7 +161,9 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 	var data any
 	if cmd.Type == HarnessRpcManageSubscribe {
 		for id, seq := range next {
-			start.From[id.String()] = seq
+			if _, given := start.From[id.String()]; !given {
+				start.From[id.String()] = seq
+			}
 		}
 		data = start
 	}

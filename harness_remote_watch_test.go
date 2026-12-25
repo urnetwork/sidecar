@@ -631,6 +631,10 @@ func TestHarnessRemoteWatchTakenUpAgain(t *testing.T) {
 		emit(second, 1)
 	}, 1)
 	expect("with a start that a status watch shows gone", map[Id][]uint64{second: {36}})
+	redial("with nothing since that a status watch shows", func() { stream(6) }, 0)
+	redial("with nothing again since that a status watch shows", func() { stream(6) }, 0)
+	emit(second, 1)
+	expect("after nothing that a status watch shows", map[Id][]uint64{second: {49}})
 }
 
 // The surface reads what was kept for it before it is told that the host dropped what came next, at each place where the
