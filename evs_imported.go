@@ -743,16 +743,46 @@ func (self *EvsPinStore) importSettled(repoId Id, migrationId Id) (bool, error) 
 
 // Keeps taken, durably, in place of what was kept of the same import: the imports stand in the order they came.
 func (self *EvsPinStore) keepImport(repoId Id, taken *EvsImportTaken) error {
-	imports, err := self.Imports(repoId)
-	if err != nil {
+	return self.changeImports(repoId, func(imports []*EvsImportTaken) ([]*EvsImportTaken, bool) {
+		if at := slices.IndexFunc(imports, func(held *EvsImportTaken) bool { return held.MigrationId == taken.MigrationId }); 0 <= at {
+			imports[at] = taken.clone()
+			return imports, true
+		}
+		return append(imports, taken.clone()), true
+	})
+}
+
+// Counts the tip a mount kept of refId, a ref the import of migrationId took versions of, with what that import kept,
+// once.
+func (self *EvsPinStore) countKeptTip(repoId Id, migrationId Id, refId Id) error {
+	return self.changeImports(repoId, func(imports []*EvsImportTaken) ([]*EvsImportTaken, bool) {
+		for _, taken := range imports {
+			for _, loss := range taken.Losses {
+				if taken.MigrationId == migrationId && loss.RefId == refId && !loss.TipKept {
+					loss.TipKept = true
+					taken.KeptCount += 1
+					return imports, true
+				}
+			}
+		}
+		return imports, false
+	})
+}
+
+// Keeps what change makes of the repo's imports, durably, one change at a time; nothing where it answers false.
+func (self *EvsPinStore) changeImports(repoId Id, change func(imports []*EvsImportTaken) ([]*EvsImportTaken, bool)) error {
+	if err := self.load(); err != nil {
 		return err
 	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	if at := slices.IndexFunc(imports, func(held *EvsImportTaken) bool { return held.MigrationId == taken.MigrationId }); 0 <= at {
-		imports[at] = taken.clone()
-	} else {
-		imports = append(imports, taken.clone())
+	imports, err := self.Imports(repoId)
+	if err != nil {
+		return err
+	}
+	imports, changed := change(imports)
+	if !changed {
+		return nil
 	}
 	data, err := json.Marshal(imports)
 	if err != nil {
