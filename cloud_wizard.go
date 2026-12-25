@@ -117,10 +117,10 @@ type CloudWizard struct {
 	stateLock sync.Mutex
 	// Progress between the confirmed call and status reads, never a second inventory.
 	creates map[Id]cloudCreateProgress
-	// The stack of the create that holds the gate, nil for none, and the stacks a delete runs on: never the same one
-	// (claimDelete).
+	// The stack of the create that holds the gate, nil for none, and the stacks a delete, stop, start or resize runs on:
+	// never the same one (claimAct).
 	creating *Id
-	deletes  map[Id]bool
+	acts     map[Id]cloudStackAct
 	// the setup sign-ins open, by id
 	signIns map[Id]*CloudSignInStart
 	// the enclave creates' verified passes, admissions and sealed settings, by stack (cloud_enclave_create.go)
@@ -161,7 +161,7 @@ func newCloudWizard(args *CloudWizardArgs, network cloudWizardNetwork) (*CloudWi
 	}
 	return &CloudWizard{
 		args: &copied, settings: settings, network: network, createGate: make(chan struct{}, 1),
-		creates: map[Id]cloudCreateProgress{}, deletes: map[Id]bool{}, signIns: map[Id]*CloudSignInStart{}, enclaveRuns: map[Id]*cloudEnclaveRun{},
+		creates: map[Id]cloudCreateProgress{}, acts: map[Id]cloudStackAct{}, signIns: map[Id]*CloudSignInStart{}, enclaveRuns: map[Id]*cloudEnclaveRun{},
 		enclaveDisclosure: func(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) {
 			check, err := copied.Sidecar.ComputeDisclosureCheck()
 			if err != nil {
@@ -988,12 +988,26 @@ func (self *CloudWizard) start(ctx context.Context, stackId Id, launch func(run 
 		_, err = self.create(ctx, &CloudCreateParams{StackId: &stackId, restart: true}, launch)
 		return err
 	}
+	end, err := self.claimAct(stackId, cloudStackActStart)
+	if err != nil {
+		return err
+	}
+	defer end()
+	if read, adapter, err = self.resources(ctx, stackId); err != nil {
+		return err
+	}
 	return adapter.Start(ctx, read.Record.Resources)
 }
 
-// Stops the stack's VM. An enclave's incarnation ends with it, revoked first (§11.11), so its next start is another; one
-// that a restart is booting now is left to that restart, which would start the VM again.
+// Stops the stack's VM. An enclave's incarnation ends with it, revoked first (§11.11), so its next start is another.
+// Refused while a create, restart or image update of the stack runs here, which would start the VM again, and none
+// begins meanwhile (claimAct).
 func (self *CloudWizard) Stop(ctx context.Context, stackId Id) error {
+	end, err := self.claimAct(stackId, cloudStackActStop)
+	if err != nil {
+		return err
+	}
+	defer end()
 	read, adapter, err := self.resources(ctx, stackId)
 	if err != nil {
 		return err
@@ -1002,9 +1016,6 @@ func (self *CloudWizard) Stop(ctx context.Context, stackId Id) error {
 		return errCloudUpdating
 	}
 	if self.enclaveSteps(read.Record) {
-		if progress, _ := self.createProgress(stackId); progress.running && read.Record.Prior != nil {
-			return cloudRefusal(CloudCodeConflict, "the enclave is starting: stop it once it has started")
-		}
 		if err := self.endForStop(ctx, read.Record); err != nil {
 			return err
 		}
@@ -1012,8 +1023,15 @@ func (self *CloudWizard) Stop(ctx context.Context, stackId Id) error {
 	return adapter.Stop(ctx, read.Record.Resources)
 }
 
-// Moves the stack to shape and grows its disk to dataDiskGiB (0: unchanged), as the plan would offer them.
+// Moves the stack to shape and grows its disk to dataDiskGiB (0: unchanged), as the plan would offer them. Refused while
+// a create, restart or image update of the stack runs here, which boots the VM and writes its record too, and none begins
+// meanwhile (claimAct).
 func (self *CloudWizard) Resize(ctx context.Context, stackId Id, shape string, dataDiskGiB int64) (*CloudStackRecord, error) {
+	end, err := self.claimAct(stackId, cloudStackActResize)
+	if err != nil {
+		return nil, err
+	}
+	defer end()
 	read, adapter, err := self.resources(ctx, stackId)
 	if err != nil {
 		return nil, err
@@ -1046,9 +1064,9 @@ func (self *CloudWizard) Resize(ctx context.Context, stackId Id, shape string, d
 
 // Deletes the stack (the file's comment): the store's holder only on the person's confirmation, the VM's sidecar
 // revoked first, then the VM and its disk, then this device's key, CA and credential for it, then its record. Refused
-// while a create, restart or image update of the stack runs here, and none begins meanwhile (claimDelete).
+// while a create, restart or image update of the stack runs here, and none begins meanwhile (claimAct).
 func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore bool) error {
-	end, err := self.claimDelete(stackId)
+	end, err := self.claimAct(stackId, cloudStackActDelete)
 	if err != nil {
 		return err
 	}

@@ -30,7 +30,8 @@
 //	         still lists it unfinished, this device keeps a record of it too, so it ends though that device is gone
 //	unlisted a record goes only once the search index's erasure set lists nothing of an erasure that no ERASE of its own
 //	         ends, since a later erasure, a drop or a purge took its content: only an ERASE that says it complete lets a
-//	         later CUT drop it (IndexEraser.Unlist). On a device without the right it stays listed
+//	         later CUT drop it (IndexEraser.Unlist). While the repo is locked the record waits, held. On a device without
+//	         the right it stays listed
 //	stalled  so it does where a person lists the repo's erasures here, this device may erase there, and evs shows one
 //	         with no ERASE for ErasureStallAfter: nobody need erase the file at the path since, which its own words would
 //	         have them do, and nobody can where a later erasure of the path is complete (fileEraseTakeUp). It is
@@ -54,6 +55,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The store's directory of records.
@@ -459,13 +462,13 @@ func (self *EvsClient) resumeFileErasures(ctx context.Context) (time.Time, bool,
 // Judges a held record again: see the file header's held and erased rows. One whose content a later erasure took goes, and
 // one whose own ERASE committed, which only an older build held, is carried on.
 func (self *EvsRepo) resumeHeldFileErase(ctx context.Context, record *evsFileEraseRecord) error {
-	erases := false
+	erases, locked := false, false
 	if record.route == EvsFileEraseKeys {
 		_, refId, err := self.fileEraseRef(ctx, record.refName, record.path)
 		if err != nil && !evsFileEraseHeld(err) {
 			return err
 		}
-		erases = err == nil && refId == record.refId
+		erases, locked = err == nil && refId == record.refId, errors.Is(err, errEvsDropLocked)
 		if err == nil {
 			committed, err := self.fileEraseCommitted(ctx, record.erasureId())
 			if err != nil {
@@ -482,6 +485,10 @@ func (self *EvsRepo) resumeHeldFileErase(ctx context.Context, record *evsFileEra
 	if err != nil || !taken {
 		return err
 	}
+	if locked {
+		// a lock ends, as it may have by now, and nobody else takes the erasure off the search index's set
+		return nil
+	}
 	if erases {
 		if err := self.fileEraseUnlist(ctx, record.target(), record.erasureId()); err != nil {
 			return err
@@ -492,14 +499,25 @@ func (self *EvsRepo) resumeHeldFileErase(ctx context.Context, record *evsFileEra
 }
 
 // Whether err, which kept a held record from being judged, says that this device may not read the path: its newest
-// verified state no longer holds the repo, or evs or the token exchange refused it for good. A state not loaded yet, and
-// no answer, say nothing.
+// verified state no longer holds the repo, evs or the token exchange refused it for good, or the repo was deleted. A state
+// not loaded yet, and no answer, say nothing, nor does what stands only for now: a repo on its way to another store or not
+// placed in this one yet, or an answer that is none of evs's.
 func (self *EvsRepo) fileEraseReadRefused(err error) bool {
 	if state, stateErr := self.client.verifier.config(); stateErr == nil && state.Repo(self.repoId) == nil {
 		return true
 	}
-	refused, _ := evsLeaseRefusalOf(err)
-	return refused
+	if refused, _ := evsLeaseRefusalOf(err); !refused || errors.Is(err, ErrEvsReplyInvalid) {
+		return false
+	}
+	evsError, ok := EvsErrorOf(err)
+	if !ok || errors.Is(err, ErrEvsUnauthorized) {
+		return true
+	}
+	switch evsError.Code {
+	case protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING:
+		return true
+	}
+	return false
 }
 
 // Takes away the record of an erasure whose content is gone, and says so.
@@ -583,6 +601,12 @@ func (self *EvsRepo) resumeFileErase(ctx context.Context, record *evsFileEraseRe
 			return
 		case committed.erase != nil && refId == record.refId:
 			self.resumeFileEraseKeys(ctx, record, committed)
+			return
+		}
+		if refused {
+			// held by that answer, though a lock may have ended since: a record that went on from here would go with its
+			// erasure still in the search index's set
+			hold()
 			return
 		}
 	}

@@ -217,8 +217,8 @@ func (self *SmtpDkimKeys) Rotate(ctx context.Context, domain string) error {
 	return err
 }
 
-// Retires every selector domain has, as a burn does to its burner label (§15.9): one call, after
-// which no send pins one, and the server keeps them in DNS 7 days more. A pending selector is retired
+// Retires every selector domain has, as a burn does to its burner label (§15.9): one call, or one for each
+// DkimRetireMaxCount of them, after which no send pins one, and the server keeps them in DNS 7 days more. A pending selector is retired
 // too, since its answer may only have been lost, and so is one awaiting its domain's answer. Returns
 // once the server answered; a failed call leaves them retiring, never signing again, and the next call
 // of any kind sends the retire again. A domain with no selector is no error.

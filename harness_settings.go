@@ -169,6 +169,10 @@ type HarnessSettings struct {
 	// The first retry's wait, doubling each try after it: 2 seconds, Pi's base. Run on the Harness's clock, never a
 	// sleep. Non-positive retries at once.
 	RetryBase time.Duration
+	// The longest a run waits for the time a refusal names, a provider's at capacity or the broker's held: 15 minutes,
+	// past the longest the broker gives a model call, a direct call's window of 10. A later time ends the call with its
+	// error, which names it. Non-positive waits for no time named.
+	RetryMaxWait time.Duration
 	// Until 50 observations for this model, provider and prompt band, use the catalog's p95
 	// or 30 seconds. Keep the most recent 200 successful first-token measurements.
 	HedgeSampleCount int
@@ -510,6 +514,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		OpenCardCount:                5,
 		RetryCount:                   3,
 		RetryBase:                    2 * time.Second,
+		RetryMaxWait:                 15 * time.Minute,
 		HeldRetryCount:               3,
 		HedgeSampleCount:             50,
 		HedgeHistoryCount:            200,

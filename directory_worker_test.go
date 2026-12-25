@@ -522,6 +522,50 @@ func TestDirectoryWorkerMeetsTheJournalAfterAnotherItemsReturn(t *testing.T) {
 	worker.Close()
 }
 
+// A write that failed, as every one does while evs cannot be reached, is written at the next upkeep and not a day on:
+// the first announcement and a renewal at their own version, over a restart too, and a change made since at the next one.
+func TestDirectoryWorkerWritesAgainWhatFailed(t *testing.T) {
+	env := newTestWorkerEnv(t)
+	unreachable := errors.New("evs cannot be reached")
+	env.writer.appendErr = unreachable
+	if _, err := env.worker.Maintain(t.Context()); !errors.Is(err, unreachable) {
+		t.Fatalf("the first upkeep: %v", err)
+	}
+	env.worker.Close()
+	env.worker = env.open()
+	env.writer.appendErr = nil
+	env.mustMaintain(sidecar.DirectoryWorkerRenewed)
+	env.mustMaintain(sidecar.DirectoryWorkerUnchanged)
+	items := env.writer.items(t)
+	if len(items) != 1 || items[0].GetVersion() != 1 || items[0].GetState() != uint32(sidecar.DirectoryAnnouncementStateActive) {
+		t.Fatalf("after the first write failed: %v", items)
+	}
+
+	// the day's renewal fails, and the next upkeep writes it, so the item never lapses
+	env.writer.appendErr = unreachable
+	env.clock.Advance(sidecar.DefaultDirectoryWorkerSettings().RenewInterval)
+	env.writer.appendErr = nil
+	env.clock.Advance(time.Minute)
+	env.mustMaintain(sidecar.DirectoryWorkerRenewed)
+	items = env.writer.items(t)
+	if len(items) != 2 || items[1].GetVersion() != 1 || items[1].GetRenewedMillis() != env.clock.Now().UnixMilli() {
+		t.Fatalf("after the renewal failed: %v", items)
+	}
+
+	// requests closed while unreachable are closed for readers at the next upkeep
+	env.writer.appendErr = unreachable
+	if _, err := env.worker.Set(t.Context(), &sidecar.DirectoryWorkerSetting{Requests: sidecar.DirectoryRequestsClosed}); !errors.Is(err, unreachable) {
+		t.Fatalf("closing requests: %v", err)
+	}
+	env.writer.appendErr = nil
+	env.mustMaintain(sidecar.DirectoryWorkerRenewed)
+	env.mustMaintain(sidecar.DirectoryWorkerUnchanged)
+	items = env.writer.items(t)
+	if len(items) != 3 || items[2].GetVersion() != 2 || items[2].GetWhat().GetRequests() != uint32(sidecar.DirectoryRequestsClosed) {
+		t.Fatalf("after the change failed: %v", items)
+	}
+}
+
 // The saved off setting and its outstanding withdrawal are distinct across a restart.
 func TestDirectoryWorkerResumesFailedWithdrawal(t *testing.T) {
 	env := newTestWorkerEnv(t)

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +38,8 @@ type evsImportedTestSite struct {
 	unanswered func(writer http.ResponseWriter, request *http.Request)
 	// whether the heads are not listed
 	unlisted bool
+	// whether the store is one from before imports, which serves an ask as any read and says nothing of an import
+	untold bool
 	// each ERASE's keys and statement, in the order taken, whether the next is refused, and whether the store holds none
 	// of its keys
 	erased      [][]*EvsErasedKey
@@ -62,6 +65,9 @@ func (self *evsImportedTestSite) serveErasures(writer http.ResponseWriter, read 
 		RefId: refId.Bytes(), RefKind: protocol.EvsRefKind_EVS_REF_ERASURE, RefMode: protocol.EvsRefMode_EVS_REF_FILE,
 		Version: uint64(len(self.stated)), Chain: chain[:],
 	}}
+	if read.GetImported() && !self.untold {
+		statements = append(statements, evsTestImportedFrame(self.world.repoId, self.imported))
+	}
 	for _, frame := range append(append([]*protocol.EvsReadFrame{head}, statements...), &protocol.EvsReadFrame{End: true}) {
 		encoded, err := EncodeEvsReadFrame(frame)
 		if err != nil {
@@ -166,6 +172,13 @@ func (self *evsImportedTestSite) leaveUnlisted(unlisted bool) {
 	self.unlisted = unlisted
 }
 
+// Makes the store one from before imports, or one that knows them again.
+func (self *evsImportedTestSite) leaveUntold(untold bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.untold = untold
+}
+
 // How often the import was asked for.
 func (self *evsImportedTestSite) asks() int {
 	self.stateLock.Lock()
@@ -207,11 +220,9 @@ func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *
 	}
 	if read.GetImported() {
 		self.askCount += 1
-		object := &protocol.EvsReadObject{Kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED, Id: self.world.repoId.Bytes(), Missing: self.imported == nil}
-		if self.imported != nil {
-			object.Body, _ = proto.Marshal(self.imported)
+		if !self.untold {
+			extra = append(extra, evsTestImportedFrame(self.world.repoId, self.imported))
 		}
-		extra = append(extra, &protocol.EvsReadFrame{Object: object})
 	}
 	unanswered := self.unanswered
 	self.stateLock.Unlock()
@@ -236,6 +247,10 @@ func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *
 			self.world.t.Error(err)
 			return
 		}
+		if frame.GetObject().GetKind() == protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED {
+			// the site's own word of the import stands for the world's
+			continue
+		}
 		if frame.GetEnd() {
 			for _, one := range extra {
 				encoded, err := EncodeEvsReadFrame(one)
@@ -253,6 +268,15 @@ func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *
 		}
 		writer.Write(encoded)
 	}
+}
+
+// What evs gives a reader that asks for the repo's import: imported, or with nil the word that there is none.
+func evsTestImportedFrame(repoId Id, imported *protocol.EvsImported) *protocol.EvsReadFrame {
+	object := &protocol.EvsReadObject{Kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED, Id: repoId.Bytes(), Missing: imported == nil}
+	if imported != nil {
+		object.Body, _ = proto.Marshal(imported)
+	}
+	return &protocol.EvsReadFrame{Object: object}
 }
 
 // EvsImported.refs over the refs given.
@@ -509,6 +533,39 @@ func TestEvsImportAskWithNoAnswerLeavesTheAlarm(t *testing.T) {
 	}
 }
 
+// A store from before imports serves the ask for one as any read, with neither an import nor the word that there is none.
+// That is no word that the repo came by none: the head is the fork it is for now, nothing is settled, and once the store
+// knows imports the device takes this one as ever, whether or not the store shows a merge beside the head.
+func TestEvsImportIsAskedForAgainOfAStoreFromBeforeImports(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		check := newEvsImportedTestCase(t)
+		world := check.world
+		device := check.device(t, newEvsTestStore(t))
+		check.bringBack(t, check.admin)
+		moved := check.site.moved
+		if !merged {
+			check.site.serve(nil, check.site.imported)
+		}
+		check.site.leaveUntold(true)
+		if _, _, err := evsTestRead(t, device, world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) || !strings.Contains(err.Error(), "the ask for an import") {
+			t.Errorf("merged %t, of a store from before imports: %v", merged, err)
+		}
+		if check.site.asks() == 0 {
+			t.Fatalf("merged %t: the device asked for no import", merged)
+		}
+		if imports, err := device.client.pins.Imports(world.repoId); err != nil || len(imports) != 0 {
+			t.Errorf("merged %t: a store that said nothing of an import settled %+v %v", merged, imports, err)
+		}
+
+		check.site.serve(moved, check.site.imported)
+		check.site.leaveUntold(false)
+		device.clock.advance(device.client.settings.ImportAskAgainInterval)
+		if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a 2" {
+			t.Errorf("merged %t, once the store knows imports: %q %v", merged, got, err)
+		}
+	}
+}
+
 // A clock that ends each wait of one length as soon as it is armed, and no other.
 type evsImportedTestClock struct {
 	*evsTestClock
@@ -613,30 +670,122 @@ func TestEvsImportOfOneRepoWaitsForNoOther(t *testing.T) {
 	}
 }
 
-// What an ask learned of the store the client has left since says nothing of the store in use: the next read asks that
-// one at once and takes its import, whether the other had said that it keeps none or had answered nothing.
+// What an ask learned of the store the client has left since says nothing of the store in use. A head that store served
+// below the pin, with the word that it keeps no import, is the fork it is, and the next read asks the store in use at once.
+// Where the store left had answered nothing, or its word would be kept as the end of a merge, the read itself goes on at the
+// store in use and takes its import there, with no alarm over a head nobody judged.
 func TestEvsImportAnswerOfTheStoreLeftIsForgotten(t *testing.T) {
-	for _, answered := range []bool{true, false} {
+	for _, c := range []struct{ answered, merged, forked bool }{{answered: true, forked: true}, {answered: true, merged: true}, {}, {merged: true}} {
 		check := newEvsImportedTestCase(t)
 		device := check.device(t, newEvsTestStore(t))
 		check.bringBack(t, check.admin)
-		check.site.serve(nil, check.site.imported)
+		if !c.merged {
+			check.site.serve(nil, check.site.imported)
+		}
 		check.site.leaveUnanswered(func(writer http.ResponseWriter, request *http.Request) {
 			device.client.pins.forgetImportAsked()
-			if !answered {
-				writer.WriteHeader(http.StatusServiceUnavailable)
+			if !c.forked {
+				// from here on the store in use, which answers each ask
+				check.site.leaveUnanswered(nil)
+			}
+			if !c.answered {
+				writer.WriteHeader(http.StatusForbidden)
 				return
 			}
 			// as a store that keeps none
 			(&evsImportedTestSite{world: check.world}).ServeHTTP(writer, request)
 		})
-		if _, _, err := evsTestRead(t, device, check.world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) {
-			t.Fatalf("a head of the store left, its ask answered %t: %v", answered, err)
+		if c.forked {
+			if _, _, err := evsTestRead(t, device, check.world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) {
+				t.Fatalf("%+v: a head of the store left: %v", c, err)
+			}
+			check.site.leaveUnanswered(nil)
 		}
-		check.site.leaveUnanswered(nil)
 		if got, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil || string(got) != "a 2" {
-			t.Errorf("the store in use after an ask answered %t: %q %v", answered, got, err)
+			t.Errorf("%+v: the store in use: %q %v", c, got, err)
 		}
+		if alarms := evsImportedTestAlarms(device); !c.forked && alarms != 0 {
+			t.Errorf("%+v: %d alarms", c, alarms)
+		}
+		if pin, _, _ := device.client.pins.Pin(check.world.repoId, check.world.refId); pin.Loss == nil {
+			t.Errorf("%+v: the pin did not fall: %+v", c, pin)
+		}
+	}
+}
+
+// An ask that the store left never answered says nothing of the head it served either. That head is not refused as a fork
+// by the word of the store in use, which holds what this device read and came by no import: the read goes on there.
+func TestEvsImportNotLearnedOfTheStoreLeftRaisesNoAlarm(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	device := check.device(t, newEvsTestStore(t))
+	inUse := world.snapshot()
+	check.bringBack(t, nil)
+	check.site.serve(nil, nil)
+	check.site.leaveUnanswered(func(writer http.ResponseWriter, _ *http.Request) {
+		device.client.pins.forgetImportAsked()
+		check.site.leaveUnanswered(nil)
+		world.restore(inUse)
+		writer.WriteHeader(http.StatusForbidden)
+	})
+	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a after the export" || evsImportedTestAlarms(device) != 0 {
+		t.Errorf("a read whose store was left: %q %v, %d alarms", got, err, evsImportedTestAlarms(device))
+	}
+	if pin, _, _ := device.client.pins.Pin(world.repoId, world.refId); pin.Version != 4 || pin.Loss != nil {
+		t.Errorf("the pin fell: %+v", pin)
+	}
+}
+
+// The client leaves the store whose heads an import is judged on, before the pins fall by them. The store in use holds what
+// this device read, so no pin falls there, and nothing is told of a loss.
+func TestEvsImportJudgedOnTheHeadsOfTheStoreLeftLosesNothing(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	var device *evsTestClient
+	var inUse *evsTestWorldSnapshot
+	var leaves atomic.Bool
+	device = evsTestReaderThrough(t, world, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		check.site.ServeHTTP(writer, request)
+		if request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/refs") && leaves.CompareAndSwap(true, false) {
+			world.restore(inUse)
+			check.site.serve(nil, nil)
+			device.client.pins.forgetImportAsked()
+		}
+	}), newEvsTestStore(t), world.gkm, evsTestId("device"))
+	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a after the export" {
+		t.Fatalf("a.txt before: %q %v", got, err)
+	}
+	inUse = world.snapshot()
+	check.bringBack(t, check.admin)
+	check.site.serve(nil, check.site.imported)
+	leaves.Store(true)
+	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a after the export" || leaves.Load() {
+		t.Errorf("a.txt in the store in use: %q %v, its heads never listed %t", got, err, leaves.Load())
+	}
+	if pin, _, _ := device.client.pins.Pin(world.repoId, world.refId); pin.Version != 4 || pin.Loss != nil {
+		t.Errorf("the pin fell: %+v", pin)
+	}
+	if imports, err := device.client.pins.Imports(world.repoId); err != nil || len(imports) != 0 || evsImportedTestAlarms(device) != 0 {
+		t.Errorf("an import of the store left is kept: %+v %v, %d alarms", imports, err, evsImportedTestAlarms(device))
+	}
+}
+
+// A head read at a store that the client has left since, as a read finds that waited for another's ask, is no matter for
+// the store in use: that one is asked nothing of it, and the read is made again.
+func TestEvsImportOfAHeadReadAtTheStoreLeftIsNotAsked(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	device := check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	left := false
+	fell, err := device.client.takeImport(t.Context(), check.world.repoId, check.world.refId, nil, func() (bool, error) {
+		if !left {
+			left = true
+			device.client.pins.forgetImportAsked()
+		}
+		return true, nil
+	})
+	if fell || !errors.Is(err, ErrEvsReadStale) || check.site.asks() != 0 {
+		t.Errorf("a head of the store left: fell %t, %v, %d asks", fell, err, check.site.asks())
 	}
 }
 
@@ -854,8 +1003,9 @@ func TestEvsImportGoesOnAfterAStop(t *testing.T) {
 }
 
 // A whole move of the store takes a repo's import along as its driver signed it, so a device that was away since its export
-// reads the repo in the store it moved to; a repo with none files none; and a store that refuses the statement gets the repo
-// without it, where any other failure stops the move at that step.
+// reads the repo in the store it moved to; a repo with none files none, nor does one whose store is of an older build, which
+// says nothing of an import; and a store that refuses the statement gets the repo without it, where any other failure stops
+// the move at that step.
 func TestEvsImportGoesAlongAWholeMove(t *testing.T) {
 	check := newEvsImportedTestCase(t)
 	world := check.world
@@ -883,7 +1033,7 @@ func TestEvsImportGoesAlongAWholeMove(t *testing.T) {
 			reply, _ := proto.Marshal(&protocol.EvsPushReply{})
 			writer.Write(reply)
 		}), newEvsTestStore(t)).client
-		err := carryEvsImported(t.Context(), mover, destination.Repo(world.repoId), world.refId, moveId)
+		err := carryEvsImported(t.Context(), mover, destination.Repo(world.repoId), moveId)
 		stateLock.Lock()
 		defer stateLock.Unlock()
 		return filed, err
@@ -893,6 +1043,22 @@ func TestEvsImportGoesAlongAWholeMove(t *testing.T) {
 	if filed, err := carry(nil); err != nil || len(filed) != 0 {
 		t.Errorf("a repo that came by no import: %d filed, %v", len(filed), err)
 	}
+	check.site.leaveUnanswered(func(writer http.ResponseWriter, request *http.Request) {
+		// an older build knows no ask for an import, and serves the read alone
+		body, _ := io.ReadAll(request.Body)
+		read := &protocol.EvsReadRequest{}
+		if err := proto.Unmarshal(body, read); err != nil {
+			t.Error(err)
+		}
+		read.Imported = false
+		body, _ = proto.Marshal(read)
+		request.Body = io.NopCloser(bytes.NewReader(body))
+		world.ServeHTTP(writer, request)
+	})
+	if filed, err := carry(nil); err != nil || len(filed) != 0 {
+		t.Errorf("a repo whose store is of an older build: %d filed, %v", len(filed), err)
+	}
+	check.site.leaveUnanswered(nil)
 	check.bringBack(t, check.admin)
 	signed := check.site.imported
 	filed, err := carry(nil)
@@ -914,5 +1080,34 @@ func TestEvsImportGoesAlongAWholeMove(t *testing.T) {
 	check.site.serve(check.site.moved, filed[0])
 	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a 2" || evsImportedTestAlarms(device) != 0 {
 		t.Errorf("a device that was away since the export: %q %v, %d alarms", got, err, evsImportedTestAlarms(device))
+	}
+}
+
+// A read whose answer is judged only once another read settled the import is read again: its head lies below the pin it
+// asked at, which fell meanwhile, and is no fork. It alarmed.
+func TestEvsImportSettledWhileAReadWasUnderWayRaisesNoAlarm(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	device := check.device(t, newEvsTestStore(t))
+	ask, err := device.client.pins.ask(world.repoId, world.refId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check.bringBack(t, check.admin)
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	verifier := device.client.verifier
+	version, chain := world.head()
+	if err := verifier.checkAsked(t.Context(), world.repoId, world.refId, ask, version, chain); !errors.Is(err, ErrEvsReadStale) {
+		t.Errorf("a listed head judged at the pin before the import: %v", err)
+	}
+	if _, err := verifier.VerifyHead(t.Context(), &EvsHeadRead{
+		RepoId: world.repoId, RefId: world.refId, Head: world.headSummaryNow(), FromVersion: ask.pin.Version, FromChain: ask.pin.Chain, ask: ask,
+	}); !errors.Is(err, ErrEvsReadStale) {
+		t.Errorf("a head read at the pin before the import: %v", err)
+	}
+	if alarms := evsImportedTestAlarms(device); alarms != 0 {
+		t.Errorf("%d alarms", alarms)
 	}
 }

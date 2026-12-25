@@ -274,30 +274,40 @@ func (self *ConfigState) keptSignerKeys(kept []*configKeptEntry) [][]byte {
 // Whether store's authlog/ file is of the log genesisChain starts, by the Genesis it names before anything else of
 // size. Nothing kept, or a file that does not begin as one, is no.
 func configClientKeepsLogOf(store SidecarStore, genesisChain [sha256.Size]byte) bool {
+	kept, keeps := configClientKeptChain(store)
+	return keeps && kept == genesisChain
+}
+
+// The Genesis chain of the log whose copy store holds, and false for no copy or one that does not read.
+func configClientKeptChain(store SidecarStore) ([sha256.Size]byte, bool) {
+	none := [sha256.Size]byte{}
 	reader, err := store.Open(configClientFileName)
 	if err != nil {
-		return false
+		return none, false
 	}
 	defer reader.Close()
 	decoder := json.NewDecoder(io.LimitReader(reader, configClientDocumentMaxByteCount))
 	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
-		return false
+		return none, false
 	}
 	for decoder.More() {
 		key, err := decoder.Token()
 		if err != nil {
-			return false
+			return none, false
 		}
 		if key == "signed_genesis" {
 			signedGenesis := []byte{}
-			return decoder.Decode(&signedGenesis) == nil && bridge.GenesisChain(signedGenesis) == genesisChain
+			if err := decoder.Decode(&signedGenesis); err != nil {
+				return none, false
+			}
+			return bridge.GenesisChain(signedGenesis), true
 		}
 		value, err := decoder.Token()
 		if _, nested := value.(json.Delim); err != nil || nested {
-			return false
+			return none, false
 		}
 	}
-	return false
+	return none, false
 }
 
 // Reads authlog/'s file at construction: the pin no restart may land below, the heads verified before, and, where the

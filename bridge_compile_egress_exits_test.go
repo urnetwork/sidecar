@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -87,6 +88,38 @@ func TestEgressExitsWithNoDocumentNeedNoRoute(t *testing.T) {
 	for _, link := range rules.GetEgress().GetExits() {
 		if target := Id(link.GetTargetSidecarId()); link.GetDrainingSince() != 0 || !bytes.Equal(link.GetRuleId(), net.exitRuleIds[target]) {
 			t.Errorf("the link to %s: %v", target, link)
+		}
+	}
+}
+
+// Two exits served by one client are one link, and the standing one is it whichever is met first: a link that drains
+// takes no new connection, so keeping that one would leave the laptop with no exit.
+func TestEgressExitsOfOneClientKeepTheStandingOne(t *testing.T) {
+	net := newTestBridgeComputeExitsNet(t)
+	policy := testBridgeCompilePolicy(t, net.log.State(), net.networkId, `{
+		"tagOwners":{"tag:exit":["autogroup:admin"]},
+		"grants":[{"src":["autogroup:member"],"dst":["autogroup:internet"],"via":["tag:exit"],"allow":["route"]}]
+	}`, map[string]Id{"exit": net.exitTag})
+	draining := net.agents["draining"]
+	// exits compile in the order of their ids: the draining one second, then first
+	if draining.sidecarId.Cmp(net.agents["exit a"].sidecarId) < 0 || net.agents["exit b"].sidecarId.Cmp(draining.sidecarId) < 0 {
+		t.Fatal("the draining exit does not sort between exit a and exit b, so one order is not compiled")
+	}
+	for _, label := range []string{"exit a", "exit b"} {
+		standing := net.agents[label]
+		// the later binding of the standing exit names the client that serves the draining one
+		clientId := testBridgeCompileClientId(draining, 1)
+		net.bindings.Record(&BridgeBinding{
+			SidecarId: standing.sidecarId, ClientId: clientId, ClientPublicKey: clientId.Bytes(), IdentityPublicKey: standing.publicKey(),
+			Generation: 2, Signed: append(clientId.Bytes(), standing.sidecarId.Bytes()...),
+		}, time.UnixMilli(testConfigStartMs))
+		exitIds := [][]byte{draining.sidecarId.Bytes(), standing.sidecarId.Bytes()}
+		slices.SortFunc(exitIds, bytes.Compare)
+		net.egressBy(&bridge.BridgeEgressBody{ExitSidecarIds: exitIds})
+		_, rules := testBridgeCompile(t, net.policyView(policy), net.local())
+		links := rules.GetEgress().GetExits()
+		if len(links) != 1 || Id(links[0].GetTargetSidecarId()) != standing.sidecarId || links[0].GetDrainingSince() != 0 || !bytes.Equal(links[0].GetTargetClientId(), clientId.Bytes()) {
+			t.Errorf("%s and a draining exit of the same client: %v", label, links)
 		}
 	}
 }

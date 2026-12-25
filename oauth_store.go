@@ -313,11 +313,12 @@ func (self *ConnectionStore) list(ctx context.Context, memberId Id) ([]*Connecti
 }
 
 // Whether a read's error says that its repo can hold no connection: gkm holds no group for it, so nothing was ever sealed
-// to it, evs answers that it is deleted, or the device that filed it was removed before it was placed. A repo of the first
-// two kinds stands in the state from its RepoCreate until its group forms, and from its deletion until this device reads
-// the RepoDelete; one of the third stands there until somebody deletes it.
+// to it, evs answers that it is deleted, the device that filed it was removed before it was placed, or evs refused its id
+// as another creator's, whose placement never changes hands. A repo of the first two kinds stands in the state from its
+// RepoCreate until its group forms, and from its deletion until this device reads the RepoDelete; one of the others
+// stands there until somebody deletes it.
 func connectionRepoHoldsNone(err error) bool {
-	return errors.Is(err, errGkmGroupUnformed) || errors.Is(err, errDeviceSealRepoAbandoned) ||
+	return errors.Is(err, errGkmGroupUnformed) || errors.Is(err, errDeviceSealRepoAbandoned) || IsEvsRepoPlaced(err) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING)
 }
@@ -942,7 +943,9 @@ func (self *ConnectionStore) nextToken(ctx context.Context, args *ConnectionWrit
 				connection.State, connection.Reason = ConnectionStateActive, ""
 			}
 		case ServiceRotationRotating:
-			if now.Before(time.UnixMilli(standing.IssuedMs).Add(self.settings.RotatingWriteBackAge)) {
+			// a token issued later than now was written by a clock that ran ahead: kept until that date, it could end
+			// at its service first, and with it the connection of every device that reads it
+			if issued := time.UnixMilli(standing.IssuedMs); !now.Before(issued) && now.Before(issued.Add(self.settings.RotatingWriteBackAge)) {
 				return nil, ConnectionTokenKept, nil
 			}
 		}

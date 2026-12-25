@@ -50,9 +50,7 @@ func urCallerUnderHarness(ctx context.Context, hosted []sidecar.DaemonNetwork, t
 	return err != nil || urUpdateHarnessNamed(ancestors, urUpdateHarnessNames(settings, answered))
 }
 
-// Whether err, running's HarnessAncestorKnown's, says that the network's runs cannot be told either way: its keychain is
-// locked, lost or does not open, or it has none yet. A run file that does not open in an open keychain is none of these.
+// Whether err, running's HarnessAncestorKnown's, says that the network's runs cannot be told either way.
 func urRunsUnreadable(running *sidecar.Sidecar, err error) bool {
-	return errors.Is(err, sidecar.ErrSidecarStoreLocked) || errors.Is(err, sidecar.ErrSidecarKeystoreLost) ||
-		errors.Is(err, sidecar.ErrSidecarStoreFailed) && running.Status().State == sidecar.SidecarStateLocked
+	return running.RunsUnreadable(err)
 }

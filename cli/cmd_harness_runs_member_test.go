@@ -9,11 +9,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Every call on the network a person named goes there and nowhere else: a daemon that hosts another one refuses it,
@@ -50,6 +52,73 @@ func TestUrHarnessRunsKeepToTheNetworkNamed(t *testing.T) {
 	if err := member.cli.callDaemon(ctx, sidecar.HarnessDaemonMethodRuns, named, false, sizes); err != nil ||
 		!slices.ContainsFunc(sizes.Runs, func(run *sidecar.SessionRunSize) bool { return run.RunId == member.runId }) {
 		t.Fatalf("the hosted network's runs, by its id: %+v, %v", sizes.Runs, err)
+	}
+}
+
+// An agent whose harness runs under one hosted network names another: it expires nothing of that one's, and what it is
+// shown of a run there taints the run it is in (daemon_hosted_beside.go).
+func TestUrHarnessAsksEveryHostedNetworkForItsCallersHarness(t *testing.T) {
+	member := newTestUrHarnessMember(t)
+	ctx, cancel := context.WithTimeout(member.world.ctx, urTestTimeout)
+	defer cancel()
+	network := member.running.Identity().NetworkId.String()
+	net := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(net.Close)
+	other, err := net.AddSidecarIn("agent", sidecar.NewId(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := member.daemon.AddSidecar(other.NetworkId(), other.Sidecar()); err != nil {
+		t.Fatal(err)
+	}
+	autoExpire := &sidecar.HarnessRunsAutoExpireParams{Network: network}
+	if err := member.cli.callDaemon(ctx, sidecar.HarnessDaemonMethodRunsAutoExpire, autoExpire, true, &struct{}{}); err != nil {
+		t.Fatalf("the person's own switch: %v", err)
+	}
+	// the caller of each call is this process, which from here on is a harness of the other network
+	process, err := sidecar.SystemProcessTable().Process(os.Getpid())
+	if err != nil || !process.Identity.Known() {
+		t.Fatalf("this process cannot be read: %v", err)
+	}
+	runs, err := other.Sidecar().Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentRun := func() sidecar.Id {
+		t.Helper()
+		runId := sidecar.NewId()
+		if err := runs.Create(ctx, &sidecar.RunFile{
+			RunId: runId, Harness: "fixture", ProcessId: process.Identity.Pid, ProcessStartMillis: process.Identity.StartMillis,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return runId
+	}
+	runId := agentRun()
+	refused := sidecar.ErrSessionStorageUnconfirmed.Error()
+	if err := member.cli.callDaemon(ctx, sidecar.HarnessDaemonMethodRunsAutoExpire, autoExpire, true, &struct{}{}); err == nil || !strings.Contains(err.Error(), refused) {
+		t.Errorf("an agent of another hosted network turned the switch: %v", err)
+	}
+	if err := member.cli.callDaemon(ctx, sidecar.HarnessDaemonMethodRunsExpire, &sidecar.HarnessRunsExpireParams{Network: network}, true,
+		&sidecar.SessionExpired{}); err == nil || !strings.Contains(err.Error(), refused) {
+		t.Errorf("an agent of another hosted network expired blobs: %v", err)
+	}
+	if runs.TaintRecorded(runId) {
+		t.Fatal("the agent's run was tainted before anything was read")
+	}
+	show := &urHarnessShowParams{Network: network, Run: member.runId.String()}
+	if err := member.cli.callDaemon(ctx, urMethodHarnessShow, show, false, &urHarnessShowReply{}); err != nil {
+		t.Fatal(err)
+	}
+	if !runs.TaintRecorded(runId) {
+		t.Error("an agent was shown another network's run, and its own run reads untainted")
+	}
+	// an export taints before it reads, whatever it then answers
+	exporting := agentRun()
+	_ = member.cli.callDaemon(ctx, sidecar.HarnessDaemonMethodExport, &sidecar.HarnessExportParams{Network: network, Run: member.runId}, true,
+		&sidecar.HarnessExportReply{})
+	if !runs.TaintRecorded(exporting) {
+		t.Error("an agent asked for another network's run, and its own run reads untainted")
 	}
 }
 

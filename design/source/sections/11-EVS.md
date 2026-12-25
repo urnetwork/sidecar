@@ -1984,7 +1984,8 @@ names       <net>: a label or alias (§12's ResolveNetworkLabel); <repo>: a disp
             repo, or id:<repo_id>; the first use creates an implicit mount under <state>, with no listener
 fresh       a git session, over git-remote-ur or a mount's own http or ssh front, begins with the refs it follows and
             those the store lists as moved since replayed, so another device's new branch is there with no hint; a
-            front that cannot read the store serves what the device last read, and ssh says so
+            front that cannot read the store serves what the device last read, and ssh says so; on a device that knows it is
+            out of the network it serves nothing then, as git-remote-ur does, and says why
 first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
             the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
@@ -2380,7 +2381,10 @@ cut       a CUT push (flag 512, format 2; admin, and in a directory repo the aut
           own, or, where the set still lists its erasure, joins its documents to that entry, which keeps the
           epoch its first CUT named, so another erasure's CUT may still drop it while it reads complete, and
           a CUT of an erasure the set has dropped adds it again under the epoch that CUT names (reconcile,
-          below; owner decision 675); evs takes it only at the head's index_epoch, which its step 7 sets to
+          below; owner decision 675); an erasure that no ERASE of its own will end, since a purge, a drop or a later
+          erasure took its content and keys, is taken off by its own device once no index file holds its documents,
+          by a CUT that lists nothing and raises listed_since past it, without which it would keep its place in the
+          set for good; evs takes a CUT only at the head's index_epoch, which its step 7 sets to
           the CUT's version (11.8's 5d), else 409 INDEX_EPOCH, or 409 with the paths past those bounds; so no
           index push but a CLOSURE built before it commits after it, and a list of index files taken at or
           after it is complete (11.14's epoch and erase rows); at the storage limit and while spent it is
@@ -2444,7 +2448,9 @@ file      a person erases one file, standing or removed, of a general repo's sha
           for at least every 6 h, whether it may still erase there or not; and where the removal never committed
           nothing is done. Until then only that device can list it, and erasing the path again finishes it from any
           admin's. A file written again holds back only content that still stands: once the erasure's ERASE committed,
-          a try names the keys of each ERASE of it, those of its index files' old versions too, to evs again, which
+          a try names the keys of each ERASE of it, those of its index files' old versions and of its parts too, to evs
+          again, all together, at most EvsSettings.FileEraseKeyCount (512) an ERASE, since evs keeps a record of each
+          answer that nothing is left and has room for few, which
           finishes any slot a commit left unwritten, then rewrites the index files that hold the erased versions,
           leaves the new file as it is, and ends the erasure, as it does where a directory took the path or the new
           file was erased since, whose own ERASE leaves out the keys an earlier erasure's named, so that each keeps one
@@ -2455,7 +2461,8 @@ file      a person erases one file, standing or removed, of a general repo's sha
           unfinished, and so does one that may erase there and lists the repo's erasures for a person, once an erasure
           has had no ERASE for 25 h: each ends though the device that began it is gone, and no file made at the path
           since need be erased for it. An erasure whose content something else deleted with its keys, a versionless
-          file's purge or a drop's job, commits no ERASE, and is over once its index is rewritten; a slot missing under
+          file's purge or a drop's job, commits no ERASE, and is over once its index is rewritten and its erasure set
+          lists nothing of it (cut, above); a slot missing under
           a version that stands ends none, since a re-seed may bring it back. A removed file whose versions wait for
           their drop opens until then, so erasing it drops them at once. The ERASE's erasure_note, and the DROP's, the
           one DROP that carries one, name in sealed metadata the ref, that
@@ -2704,7 +2711,10 @@ vault      the member's one vault: every entry from both, in time order, each so
            deposits, ingests and closes, so it keeps that ref in its own sealed store and evs holds none. The stream
            is its owned ref ur/<sidecar_id>/merge/<migration_id>, whose first push seals that name into the head (11.8's
            sealed_ref_name), by which readers find it, and whose last push files the EvsMoved as its one body
-           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream
+           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream.
+           Another repo admin's vouch for it (11.13.1's vouch row, vaults) is that admin's own owned ref,
+           ur/<sidecar_id>/merge-vouch/<migration_id>/<the ingester's sidecar_id>, of one push with that one body
+           file, which `ur evs export` leaves out as it does the stream
 agents     the member's one agents repo: the union of both repos' paths, an agent whose name the destination holds
            for another agent_id taking DESIGN-COMPUTE.md §20.5's next free suffix, its card, status and summary
            moving to that name and its agent/<name> repo's label with them, its threads keeping their paths
@@ -3193,7 +3203,9 @@ observe   under §19.11's format2.drop: observe (D-TEST-18), executing ends afte
 preview   a dry run (11.20's preview route, admin) is P2, one at a time a repo and at most
           evs_drop_previews_per_day (20) a repo (§20.4): resolve and mark at a snapshot, reporting per path
           list_match against the client's count and listed_sha256, whether its lineage is linked and the map parts
-          that link it, and the versions, freed, shared, inline, packed and young bytes; a job reuses its marks
+          that link it, and the versions, freed, shared, inline, packed and young bytes; a job reuses its marks.
+          A person who waits for it changes nothing of its priority, so `ur history drop`'s first look can take
+          20 to 30 s
 ```
 
 **Uploads (D-EVS-34):**
@@ -3505,8 +3517,9 @@ backup    a phone's island rides its iCloud or Google backup, its sealed objects
           encrypted backup with Apple or Google if backup is on"
 designate an Owner designates the store indexer from one of their devices, the designating device, by an IndexerSet
           with store (§7.9's Indexers paragraph) in that device's island's config; that island seeds the network
-          store, moving whole to the indexer as the network store's first migration (moves, below), and every other
-          island then shows the bar; the subject is an always-on `ur daemon` the person runs, a desktop, NAS or VPS, a
+          store: it becomes it in place at once, under its own Genesis, the designating device holding it until the
+          indexer takes it over by the network store's first migration (the whole move to another device, below), and
+          every other island then shows the bar; the subject is an always-on `ur daemon` the person runs, a desktop, NAS or VPS, a
           cloud indexer among them (cloud, below), or the network's indexer enclave (enclave, below), never an app, a
           browser or an ephemeral or read_only sidecar; of several indexers only the one whose IndexerSet carries
           store holds it, the first designated unless an Owner chooses another; the designation retires the pairings
@@ -3591,7 +3604,10 @@ move      moving store to another indexer, or removing the store indexer, moves 
           and with each change that stays every later one of its path,
           of what is below it or of what holds it, a removal among them. What
           stays goes to the store left should that take the
-          device back, held there to what the changes before it that the island took were held to. Until then storage.status counts it (left, apart from queued, which on an island counts what is
+          device back, held there to what the changes before it that the island took were held to. That store never had
+          a removal that the island took, so it takes no file below a file, or over a directory, that the person made
+          room for: each such removal goes there first, a push of its own under what it was held to, and where what it
+          removes is newer by then the change ends as a conflict, its text kept. Until then storage.status counts it (left, apart from queued, which on an island counts what is
           still on its way there and on a network's store what waits for that store alone), on another network's store
           too, which takes none of it, `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
@@ -3730,7 +3746,10 @@ driver    the wizard runs on an Owner's consented, not read_only device (§8.5) 
           engine exposing the driver's signed steps, which the driver performs against the destination itself
           (QD-1557): a local source's holder pushes, and for the hosted source the destination's holder pulls; the
           mover moves only repos it holds admin on, in both stores, as re-seeding asks (11.8's Authorization), and
-          names the rest with a device that can (QD-1557), the driver being the mover at M2
+          names the rest with a device that can (QD-1557), the driver being the mover at M2. A migration has one
+          driver for its life: where that device is lost for good in the middle, no other finishes the move or opens
+          the old store for writing again, everything stays readable at the source and the destination, and nothing
+          is deleted. When another Owner's device may take a move over is the owner's to say
 inventory each repo, its size, its destination and the time it should take at the path's measured rate, a vault's
           history shown apart with DESIGN-COMPUTE.md §24.10's offer to expire old blobs before a move into a smaller
           store, against the destination's room: the hosted limit less the network's stored bytes, both read
@@ -3820,9 +3839,10 @@ older     an import merges a store as old as its export, so a device that went o
           ascending by ref id. The migrate route takes it with those rows from that driver alone and only while the
           repo arrives under the migration, and evs keeps both at reseed-import/<repo>/_, for a reader that asks.
           A device asks once a migration, at its first read of the repo that shows the EvsMoved, or a head below its
-          pin. An ask that is refused, cut, held open or answered with junk explains nothing: the head is judged as
-          with no import, a fork and alarmed, the refusal saying what became of the ask; one ask ends within 30 s, and
-          with half of what its caller has left, and the next is made 10 s later. A statement signed at a pin above
+          pin. An ask that is refused, cut, held open or answered with junk, or by an evs from before imports with
+          no word of one, explains nothing: the head is judged as with no import, a fork and alarmed, the refusal
+          saying what became of the ask; one ask ends within 30 s, and with half of what its caller has left, and
+          the next is made 10 s later. A statement signed at a pin above
           the device's log, and an ask that ends because its caller goes, withhold the read with no alarm for one
           follow's bound, 60 s, and past it explain nothing: the statement from when it was first seen, such asks once
           they stood open for as long in all, however far apart they were. The device judges the signer as an
@@ -3834,10 +3854,13 @@ older     an import merges a store as old as its export, so a device that went o
           chain is another history: nothing falls, and the head is refused as forked. The device keeps the migration
           as settled, also where it lowered nothing or held no pin, and never lowers a pin by it again, so a later
           head below a pin is a rollback as ever. Nobody files one for an active repo, and nothing but an import
-          does. A whole move of the store takes the statement along: its driver files it as it was signed once the
-          repo's copy is verified, and evs keeps it whoever signed it, judged at its own pin of the log that comes
-          along; one the destination refuses stays behind, and the move goes on. What the device had read past the
-          export it
+          does. A whole move of the store takes the statement along, since the EvsMoved it carries still name the
+          import to a device that was away since before it: its driver files it as it was signed once the repo's copy
+          is verified and before the repo is activated, and evs keeps it whoever signed it, judged at its own pin of
+          the log that comes along or now. One the destination refuses as invalid, as an evs from before imports
+          does, stays behind, and the move goes on; one signed past what the destination holds of the log yet is no
+          refusal and is sent again, and any other refusal stops the move there, to be tried again. What the device
+          had read past the export it
           keeps aside before any pin falls, from its cache: each file's newest version, and each change that waited
           for the old store, listed and exported as a left device's changes are (`ur storage left`), merged nowhere
           and never dropped unsaid. A git mount keeps the tip each ref had, as a push of that list, and applies the ref
@@ -3879,7 +3902,8 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
           role      a change of roles goes the same way, for the repos that the member's devices administer by the old
                     role alone, by the policy or as a Team record's admins, and not by the new one: signed for first,
                     named and held as a removal is. A device that a RepoAdmin row names stays an admin whatever the
-                    role, but in the admin inbox
+                    role, but in the admin inbox, and in the Team's record and directory by a row it filed for itself
+                    (8.8), as the device that moved them in did
           lost      the revocation of a lost or stolen device waits for nothing: its plan names those repos, it is
                     signed at once, and the device that signed it signs for them as soon as it has read it, before the
                     base its bridge block takes, where the log or its last look tells that who signed is gone, and for
@@ -3892,15 +3916,31 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     to 10 min, until it stands, which delays no turn in another repo and no device that ends meanwhile.
                     A signer who goes in turn is signed for the same way
           keys      the moved GroupForm's signer goes the same way: in the same turns a device that may form the group
-                    turns the repo's key once on the ladder the form carried (§10.5's merge row)
+                    turns the repo's key once on the ladder the form carried (§10.5's merge row). It asks who vouches
+                    for them apart from the history, again once whoever does may form the group no more, and turns the
+                    key whatever became of the history: also where it can prove none, or the store takes no signature
+                    for it. Keys that wait hold no base and shorten none's hold: a pass signs for every history first,
+                    and the signing that a lost device's bridge block waits for leaves the keys to the keeper's turns
+          vaults    a vault that others were merged into holds their entries in merge streams (11.12's vault row), and a
+                    reader takes such a stream while a repo admin stands, in its newest state, who signed for its
+                    boundary: the ingester whose EvsMoved closes it, or another whose own EvsMoved of the same ref,
+                    head, migration and source Genesis stands beside it, since the ingester alone may push the stream.
+                    The rows above hold for it, with three differences. The proof is that a repo admin stands for the
+                    stream still, or that the device's own reader took it to that head before. A device looks at a vault
+                    each time any device ends, whether or not it held a merged stream before. And no base waits, since a
+                    reader judges no pin there. A reader that took a stream to its closed head keeps it whoever goes
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile: the person's
                     change each 5 s, with the head it pushed kept as its own and none of it counted against its request's
                     bound (§5.8), the loop at each look, and what a removal needs saved each 10 s, since no entry says
                     that another device signed. A hold counts from the end
-                    it is for: once a base passed that, a later end is held anew. It asks again at each tip it plans at,
-                    so a removal that lands while it plans is seen. For a repo it does not read it holds its loop's
+                    it is for: once a base passed that, a later end is held anew, one with no position, as a role's, where
+                    this device had not seen it owed before. It asks again at each tip it plans at,
+                    so a removal that lands while it plans is seen. The end of a row that counts only with a role has no
+                    position in the rows, so for such a one it asks the store once a start, and holds the base where the
+                    store is away, unless the newest base passed that end: the state there did not count the row either.
+                    For a repo it does not read it holds its loop's
                     alone. Nothing is held where nobody may sign or the store is an older one, or where the store is
                     away and neither the log nor its last look tells that who signed is gone. A base that passed all the
                     same costs nothing while a device with the proof above remains
@@ -3935,7 +3975,9 @@ bar       the engine reports a migration pending, with its bytes, whenever the d
           network's current store: an island once a store indexer is designated, any local store after an upgrade,
           hosted content in a downgrade's grace (on Owners' devices), the old store after a store move or a store
           indexer's removal, and an export being restored; never for the write queue alone; every app shows the bar,
-          whose action opens the wizard, a device whose store another holds driving that holder's migration, and
+          whose action opens the wizard, a device whose store another holds driving that holder's migration, and a
+          device that went over to the new store in the middle of a move still asking the old holder how it goes, until
+          that one says that the move is done, and
           `ur storage status` prints the same state (§18 and DESIGN-UI.md own the bar and the screens)
 ```
 
@@ -4070,7 +4112,9 @@ between   a device takes the hosted store with the first repo that moved, and th
           its cut, and its moved answer sends the call back to the hosted store. A process of that store can keep for
           some seconds its answer that the repo is not there or is arriving, so for a repo the log names the call says
           then that it is still moving, as below for a device that joined, and so does one on a repo that the
-          store serves by then, where the process it comes to still calls the repo arriving. The hosted evs says
+          store serves by then, where the process it comes to still calls the repo arriving, right after the
+          move's end too, but for a restore,
+          which evs answers from its cluster and no process from what it kept. The hosted evs says
           where a repo or a key group's repo is, before each call until it serves the repo, and nothing goes to the holder on an
           earlier word: a holder that came back from an older copy of its store takes writes to a repo that left it,
           the hosted gkm refuses the group of a repo it does not hold with the 403 of any other refusal, and answers
@@ -4086,7 +4130,11 @@ joined    a device that joined the network in the middle of the move never used 
           not hold, 404 or arriving there, the device keeps that store in its storage.state and goes on as one that went
           over, unless it knows that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
           a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
-          still moving, never that it is not there. An island's log names no store indexer, and nobody but the
+          still moving, never that it is not there. A repo that this device made itself, having used no network store
+          before, can only be in the hosted store: that store's word on it stands, so a creation that was cut off goes on,
+          until the store says that the repo moved down since. Nor was a repo that the log shows made after this
+          device's admission ever in a store that refuses the device for that admission, so the hosted store's word on
+          it stands too. An island's log names no store indexer, and nobody but the
           mover can be asked. There a repo that the hosted store says is arriving (order, above) is still moving: a call
           on it, on its leases or on its keys ends in the same words, with no holder named, and goes again as they do.
           The hosted gkm answers for such a repo as for one the device has no right to, so after its refusal the device
@@ -4106,7 +4154,9 @@ over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its cli
           for a HolderRetryInterval reads the end from the hosted store: it is over once each repo of the log that this
           device reads stands there, and shown Done as last listed, or once the log no longer has the old holder. A repo
           that the holder's last list left behind, or says no device ever placed, is not waited for. Where one never
-          comes that no list named so, the device stops asking a holder it has not heard for MovedAnswerTime
+          comes that no list named so, the device stops asking a holder it has not heard for MovedAnswerTime. Only a
+          device that reads every repo of the log knows from the hosted store that the move is over: one that is let
+          read another repo later looks for the old holder again, as the joined row's
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):
@@ -4177,6 +4227,19 @@ named     an Owner's confirmed choice of another store indexer (`ur indexer add 
           then the old one's without, its services kept, or its retirement where it runs none. The new one is an
           Owner's own consented daemon: never a member's device, a paired one or an app's, and no enclave on either
           side. The choice moves nothing yet, and choosing the old holder again before the move starts takes it back
+first     the network's first store indexer signs one designation, and the store it takes over is the designating
+          device's island, which becomes the network store in place and is held there until it is taken, over
+          restarts and an upgrade too. The one named is an Owner's own daemon, which the designating device may have
+          paired with: then it joins by the pairing's standing, or, where its admission is still for reach alone, once
+          a device of the Owner's admits it, which the designating device asks about by itself, a phone included. A
+          phone or a browser that names one holds the store until then as it held its island, only while its app is
+          open, in the same backup, and never another device's store
+joiner    the device named finds the holder in the listeners list and joins there, for the store's log names it and an
+          Owner's consented device lists it. Any other device refuses that listing, as the log names another holder,
+          and sees the store indexer offline until the store has moved
+undone    the designating device takes a paired device's place by choosing itself, which a phone or a browser cannot.
+          Removing the device named before it joined makes the store an island again, in place, unless another member
+          device is on it. One suspended or parked keeps its naming
 who       the device chosen pulls the store by its own hand, with what the store already lets it read and administer,
           and joins the admins of the rest as a move up's repos row says.
           It proposes the move once the log it follows names it, and takes the proposal back if the log stops doing so
@@ -4252,7 +4315,7 @@ back      by the ordinary pairing alone. An admission by an Admin gives a left d
           (§7.9's consent row): the member consents again
 ```
 
-Not built, and refused as an incomplete migration: the first move of an island whole into another device's new store (§11.12).
+Not built, and refused as an incomplete migration: the first move of an island whole into the network's indexer enclave (§11.12), which pulls nothing and opens its volume only for a store that is the network's already.
 
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
@@ -4315,7 +4378,7 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in �
           freed when its destination verified it, so only unmoved content waits for the day
 ```
 
-**Export and import** (D-EVS-79). `ur storage export <dir>`, or the storage screen's export, writes a store to a folder or disk: its objects as they are, content and names sealed by their writers, at their keys under `<dir>/ur-store-<network_id>-<export_id>/`, then a manifest, an `EvsStoreManifest` {format 1, network_id, the Genesis's SHA-256, export id, time, the log's tip (n, A_n), the repo list, per repo its id, kind and each ref's (version, C_v), and the SHA-256 and count of a separately written object list, one line per object, its key, size and SHA-256, sorted by key, which the importer streams and hashes (QD-1553)}: the folder holds `objects`, that list, one text line an object, `<key> <size> <sha256>\n`, the size in decimal and the hash in lowercase hex, sorted by the key's bytes, each key once, an index entry that has a state (evs-11: carried, fresh or removed while its head lists path-epoch sources) with that state after its hash, so an export taken while a removal's path epoch still moves restores whole and no removed path reads again from a source epoch, and `manifest` at its top beside the objects at their keys, the manifest's repos and each repo's refs going by id ascending (QD-1714); the manifest the exporting device signs (§6 Signed, purpose `store-export`) and whose format 1 freezes with evs's format 1 at M2 (D-PHASE-7). It reads every ref's head at its start and copies the history up to them, so the export is one consistent snapshot, and it resumes after a kill from the objects already written, a device its own unfinished export alone, since another's in the same folder may be running still; a device whose store another holds exports by reading the store through its holder, by the store routes (11.20). It adds no seal of its own: whoever holds it sees what 11.5 says a hosted server sees, and opens nothing without a device holding the keys or the member's recovery code, whose RecoveryWraps travel in it, so with every device lost a new one recovers the keys by that code (§10.8) and then imports. URnetwork makes no automatic backups of its own, a phone's OS backup aside (the backup row); scheduled backups are [Later](DESIGN-DEFER.md#evs-scheduled-local-backups). `ur storage import <dir>`, dir the folder that holds the export, the newest where it holds several, or the export's own directory under whatever name, checks the manifest's signature and every object's SHA-256, refusing before any write an export with a missing object, a mismatched hash or another network's id, then brings its store back: whole, as a holder that continues its log (the paragraph on a new device below), or as a merge into a store with a log of its own, which is not built. An import never changes the export it reads. An export keeps the keys an erasure after it destroyed, so at its import every device re-applies each ERASE it holds that the export predates (11.12's residual row), and the storage screen says that an export is a copy outside erasure's reach.
+**Export and import** (D-EVS-79). `ur storage export <dir>`, or the storage screen's export, writes a store to a folder or disk: its objects as they are, content and names sealed by their writers, at their keys under `<dir>/ur-store-<network_id>-<export_id>/`, then a manifest, an `EvsStoreManifest` {format 1, network_id, the Genesis's SHA-256, export id, time, the log's tip (n, A_n), the repo list, per repo its id, kind and each ref's (version, C_v), and the SHA-256 and count of a separately written object list, one line per object, its key, size and SHA-256, sorted by key, which the importer streams and hashes (QD-1553)}: the folder holds `objects`, that list, one text line an object, `<key> <size> <sha256>\n`, the size in decimal and the hash in lowercase hex, sorted by the key's bytes, each key once, an index entry that has a state (evs-11: carried, fresh or removed while its head lists path-epoch sources) with that state after its hash, so an export taken while a removal's path epoch still moves restores whole and no removed path reads again from a source epoch, and `manifest` at its top beside the objects at their keys, the manifest's repos and each repo's refs going by id ascending (QD-1714); the manifest the exporting device signs (§6 Signed, purpose `store-export`) and whose format 1 freezes with evs's format 1 at M2 (D-PHASE-7). It reads every ref's head at its start and copies the history up to them, so the export is one consistent snapshot, and it resumes after a kill from the objects already written, a device its own unfinished export alone, since another's in the same folder may be running still; an export's own directory takes no other, whose files an import of the first would refuse as added to it; a device whose store another holds exports by reading the store through its holder, by the store routes (11.20). It adds no seal of its own: whoever holds it sees what 11.5 says a hosted server sees, and opens nothing without a device holding the keys or the member's recovery code, whose RecoveryWraps travel in it, so with every device lost a new one recovers the keys by that code (§10.8) and then imports. URnetwork makes no automatic backups of its own, a phone's OS backup aside (the backup row); scheduled backups are [Later](DESIGN-DEFER.md#evs-scheduled-local-backups). `ur storage import <dir>`, dir the folder that holds the export, the newest where it holds several, or the export's own directory under whatever name, checks the manifest's signature and every object's SHA-256, refusing before any write an export with a missing object, a mismatched hash or another network's id, then brings its store back: restored beside the store in use, as a new device's own (the paragraph on a new device below) or as what a merge into the network's store takes from (the paragraph after it). An export of the very log the device uses is checked and brought back nowhere, and the hosted store takes none. An import never changes the export it reads. An export keeps the keys an erasure after it destroyed, so at its import every device re-applies each ERASE it holds that the export predates (11.12's residual row), and the storage screen says that an export is a copy outside erasure's reach.
 
 **A lost holder** (D-EVS-81). A holder lost with its disk is a site loss for its store, recovered from the newest whole copy of it: an export, or, for a phone's island, the phone's OS backup, which restoring the phone brings back with it, readable once its keys return (the backup row). For a network store an Owner's device names a new holder in the wizard, another always-on indexer or one device, itself included, whose island the copy becomes as at a store indexer's removal (the move row), which takes that copy whole; an island's phone takes its own back. The holder then takes the log's later entries from devices' retained runs (§7.9's site-loss and restore rows) and each device's mirror and cache past the copy through 11.13's re-seed row, in §19.10's order, answering both as api and evs do there, and where the new holder is an indexer an Owner's device then files its IndexerSet with store. What no export, OS backup, mirror or cache holds is lost, as the storage screen says (R-EVS-33).
 

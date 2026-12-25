@@ -22,15 +22,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// When the broker took answer's raise, whose UTC day or month it lifts: a lost answer can reach the device in a later
-// one. An answer that does not say is taken when it completed.
-func computeBudgetRaiseTime(answer *protocol.ComputeBudgetRaiseAnswer, completed time.Time) time.Time {
-	if createMs := answer.GetCreateMs(); 0 < createMs {
-		return time.UnixMilli(createMs)
-	}
-	return completed
-}
-
 // The budgets answer lifts on sidecarId's device, completed at at; none for a raise the ledger does not hold.
 func computeBudgetRaisesOf(answer *protocol.ComputeBudgetRaiseAnswer, sidecarId Id, at time.Time) []*ComputeBudgetRaise {
 	period := ComputeBudgetPeriod(answer.GetPeriod())

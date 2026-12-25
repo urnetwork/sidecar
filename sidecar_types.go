@@ -80,6 +80,9 @@ type Sidecar struct {
 	agentSubkeyLock sync.Mutex
 	// §16's approval ledger and run store, under their own lock (record_ledger.go).
 	records sidecarRecords
+	// The Sidecars of the networks the daemon that hosts this one hosts beside it (daemon_hosted_beside.go), nil where no
+	// daemon does.
+	hostedBeside atomic.Pointer[func() []*Sidecar]
 	// Pushes the index files the general repos' journals hold (repo_index.go), nil while no host is bound.
 	flushRepoIndex atomic.Pointer[func(ctx context.Context) error]
 	// The network's verified config state, which admission, acts and alarms read (identity_authority.go).
@@ -97,6 +100,9 @@ type Sidecar struct {
 	// What keeps the open record's entries back, as its writer notes it (record_hold.go), so nothing a record of an
 	// earlier enrollment met is shown; nil before the first.
 	recordHolds atomic.Pointer[recordHolds]
+	// Applies a taint this device's spool took while Locked, for the drain of each record this Sidecar opens
+	// (SetSpoolTaintHandler in record_writer_start.go); nil where no hook's host installed one.
+	spoolTaintHandler atomic.Pointer[func(id SpoolRecordId, record *SpoolRecord) error]
 	// The storage component's device half: its status sources, coalesced events, cached limits and storage.state
 	// (storage_status.go, storage_limits.go, storage_state.go).
 	storage sidecarStorageDevice
@@ -117,6 +123,8 @@ type Sidecar struct {
 	apiRemovalRetry sidecarRetryLoop
 	// The statements a post left pending, retried one loop at a time (identity_pending.go).
 	pendingStatementRetry sidecarRetryLoop
+	// The binding that a start did not finish, tried again by one loop at a time (identity_binding_retry.go).
+	pendingBindingRetry sidecarRetryLoop
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
@@ -182,6 +190,9 @@ type Sidecar struct {
 	ephemeralClose string
 	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
 	removedClientId *Id
+	// A logout installed the client's token itself, no client running, and the run loop starts none until it ended: one
+	// that fails to start takes the token away again (identity_logout.go).
+	signingOut bool
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.
 	networkId *Id
 	// The client generation running, which only the run loop starts and ends. Nil when none runs.
@@ -856,8 +867,8 @@ type SidecarEvent struct {
 	HeadAlarm SidecarHeadAlarm
 	// head_alarm: this device's pin and the peer's or api's, as §6.5 encodes them (AuthPin, GroupHead,
 	// GenHead or RefHead), or for a push topic's rollback the TopicVersion held and the one offered, as protobuf bytes;
-	// recovery_rebind at a void: the AuthPins at which keychain.wrap was sealed to the voided binding and
-	// re-sealed (§5.9); ct_alarm: [0], the leaf's SHA-256.
+	// recovery_rebind at a void and at a compromise rebind: the AuthPins at which keychain.wrap was sealed to the binding
+	// that went and re-sealed (§5.9), none where it never was; ct_alarm: [0], the leaf's SHA-256.
 	Evidence [2][]byte
 	// erasure: its id, state and what is left (§11.12, §11.13's wait).
 	Erasure *SidecarErasure

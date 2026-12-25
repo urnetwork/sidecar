@@ -7,7 +7,8 @@
 //	reads      the directory's cards and streams over the network's evs client, judged at the follower's newest
 //	           verified state, and unavailable at a fork or once the host is gone
 //	runs       a daemon syncs on §16.11's cadence, with the erasure runner and the removal cleanup beside it; an app
-//	           runs no loop and syncs before a person's ask (DirectoryClient.syncForAsk)
+//	           runs no loop and syncs before a person's ask (DirectoryClient.syncForAsk), and to go on with a decision
+//	           its person made: once a grant posted again is answered (goOnAfterGrant), and at its start
 //	endorse    an agent's request, or a tagged sidecar's, passes §5.4's gate (endorseAccessRequest): the answer is
 //	           approval_pending until the member decides, and the agent asks again. A worker's action seals its ports
 //	           afresh each time, so the ask is matched to the action already filed for its run by what the two open to.
@@ -41,6 +42,8 @@ import (
 	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -77,6 +80,35 @@ type DirectoryHostArgs struct {
 	Settings *DirectoryRequestSettings
 	// The erasure runner's, where Sync runs one; nil takes the defaults.
 	Erasure *DirectoryErasureSettings
+}
+
+func init() {
+	directoryGrantAnswered = (*Sidecar).goOnAfterGrant
+}
+
+// Goes on with the directory decision that signed a grant, now that another post of it was answered. On its own: who
+// posted may be a write of this directory, which the decision has to wait for. Nothing before this Sidecar runs or has a
+// directory client, nor for a statement that grants no repo.
+func (self *Sidecar) goOnAfterGrant(signed []byte) {
+	envelope := &bridge.Signed{}
+	if proto.Unmarshal(signed, envelope) != nil ||
+		envelope.GetType() != uint32(bridge.SignedType_SIGNED_REPO_GRANT) && envelope.GetType() != uint32(bridge.SignedType_SIGNED_EVS_SHARE) {
+		return
+	}
+	client := func() *DirectoryClient {
+		self.records.stateLock.Lock()
+		defer self.records.stateLock.Unlock()
+		return self.records.directory
+	}()
+	ctx := self.ctx
+	if client == nil || ctx == nil {
+		return
+	}
+	go func() {
+		if err := client.Requests().takeUpGrant(ctx, signed); err != nil && ctx.Err() == nil {
+			self.log.Infof("[directory]a decision whose grant was answered waits for the next sync: %s", err)
+		}
+	}()
 }
 
 // The composition's seams, made once with the directory client, over whichever host stands now.
@@ -192,8 +224,23 @@ func (self *Sidecar) FollowDirectory(ctx context.Context, args *DirectoryHostArg
 		return err
 	}
 	defer remove()
+	if !args.Sync {
+		// a loop's first sync does this
+		if err := self.resumeDirectoryDecisions(ctx); err != nil && ctx.Err() == nil {
+			self.log.Infof("[directory]a decision made before this start waits for the next ask: %s", err)
+		}
+	}
 	<-ctx.Done()
 	return nil
+}
+
+// Goes on with each decision that this device's last run left unfinished.
+func (self *Sidecar) resumeDirectoryDecisions(ctx context.Context) error {
+	client, err := self.DirectoryClient()
+	if err != nil {
+		return err
+	}
+	return client.Requests().takeUp(ctx, func(state *directoryDecideState) bool { return true })
 }
 
 // The host standing now, or why none does.
@@ -365,7 +412,12 @@ func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (ui
 		return 0, fmt.Errorf("%w: %w", ErrSidecarActPending, offline)
 	}
 	if errors.Is(err, ErrSidecarActRefused) {
-		if position := self.landedAt(pending); position != 0 {
+		position, readErr := self.landedAt(ctx, pending)
+		switch {
+		case readErr != nil:
+			// the log may hold it all the same: the journal files it again, and is told then
+			return 0, fmt.Errorf("%w: %w", ErrSidecarActPending, readErr)
+		case position != 0:
 			return position, nil
 		}
 		return 0, err
@@ -377,23 +429,36 @@ func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (ui
 	return pin.GetVersion(), nil
 }
 
-// Where the log holds a statement that this device could post no more, 0 for nowhere it knows of: one that landed while
-// its answer was lost is refused past its not_after, and is a grant all the same.
-func (self *directoryHost) landedAt(pending *sidecarPendingStatement) uint64 {
-	statements, ok := self.sidecar.authority().(SidecarStatementAuthority)
+// Where the log holds a statement that this device could post no more, 0 for nowhere: one that landed while its answer was
+// lost is refused past its not_after, and is a grant all the same. A device that was away since knows the log only as far
+// as it has read it, so one it does not know of is looked for at the log's end, and a log that can't be read that far is an
+// error, never a no.
+func (self *directoryHost) landedAt(ctx context.Context, pending *sidecarPendingStatement) (uint64, error) {
+	authority := self.sidecar.authority()
+	statements, ok := authority.(SidecarStatementAuthority)
 	if !ok {
-		return 0
+		return 0, nil
 	}
 	id, err := pending.id()
 	if err != nil {
-		return 0
+		return 0, nil
 	}
 	statementId, err := hex.DecodeString(id)
 	if err != nil {
-		return 0
+		return 0, nil
+	}
+	if position, held := statements.StatementPosition(statementId); held {
+		return position, nil
+	}
+	if follower, ok := authority.(interface {
+		newestState(ctx context.Context) (*ConfigState, error)
+	}); ok {
+		if _, err := follower.newestState(ctx); err != nil {
+			return 0, err
+		}
 	}
 	position, _ := statements.StatementPosition(statementId)
-	return position
+	return position, nil
 }
 
 // See DirectoryStatements: this device's approval of the grant the request carries, on channel device, or presence for
@@ -543,9 +608,10 @@ func (self *directoryHost) WorkerServing(ctx context.Context) (*DirectoryWorkerS
 	return serving, nil
 }
 
-// Hosts an app replica's directory while the replica lives: no loop and no worker item, the person's own asks alone.
+// Hosts an app replica's directory while the replica lives: no loop and no worker item, the person's own asks alone. A
+// panic in it ends the app's hosting of this directory, not the app.
 func (self *MemberReplica) hostDirectory() {
-	go func() {
+	go connect.HandleError(func() {
 		config, err := self.follower.WaitStanding(self.ctx)
 		if err != nil {
 			return
@@ -554,5 +620,5 @@ func (self *MemberReplica) hostDirectory() {
 		if err := self.running.FollowDirectory(self.ctx, &DirectoryHostArgs{Config: config, Evs: self.evs, Grants: grants}); err != nil && self.ctx.Err() == nil {
 			self.running.log.Warningf("[directory]the app hosts no team directory: %s", err)
 		}
-	}()
+	})
 }

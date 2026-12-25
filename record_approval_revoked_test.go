@@ -389,6 +389,39 @@ func TestRevokedApproversOtherDevicesAreTold(t *testing.T) {
 	}
 }
 
+// An approval can count for nothing more than once: its phone may approve no more, may again, and then no more. The
+// approvers' devices are told each time, and none is told while it counts.
+func TestApprovalThatLapsesTwiceIsToldTwice(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	log := &testAgainLog{testQuorumAnswers: &testQuorumAnswers{testApprovalLog: world.log, approvalIdLater: map[Id][][]byte{}}}
+	world.args.Approvals = log
+	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("someone@example.com")), nil))
+	approvalId := request.ApprovalId()
+	log.approvalIdLater[approvalId] = [][]byte{
+		world.decision(request, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, 1),
+	}
+	for i, step := range []struct {
+		capable    bool
+		want       ApprovalStatusState
+		askedCount int
+	}{
+		{capable: true, want: ApprovalStatusApproved, askedCount: 0},
+		{capable: false, want: ApprovalStatusPending, askedCount: 1},
+		{capable: true, want: ApprovalStatusApproved, askedCount: 1},
+		{capable: false, want: ApprovalStatusPending, askedCount: 2},
+	} {
+		world.states.approvalCapable[[2]Id{world.spend.phone, world.spend.member}] = step.capable
+		for range 2 {
+			if err := world.inbox.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := world.status(approvalId); got != step.want || len(log.asked) != step.askedCount {
+			t.Errorf("step %d, the phone may approve %t: status %s, told %d times, want %s and %d", i, step.capable, got, len(log.asked), step.want, step.askedCount)
+		}
+	}
+}
+
 // An approver whose approval the requester read only once its device was revoked is told too where another's is kept, and
 // nobody is told of a request that the log already holds the answer to.
 func TestRevokedApproversAreToldOfWhatTheLogLacks(t *testing.T) {

@@ -115,7 +115,7 @@ type SidecarProtocolSettings struct {
 	// Of a round's picks, the most that are other members' devices or agents: 2 (§6.4's round row), the rest this
 	// member's own. A protocol value, read from here (QD-702).
 	HeadCheckRoundOtherMemberCount int
-	// How long a scheduled HeadCheck call waits: 10 s; silent own app hosts get a wake (M8).
+	// How long a scheduled HeadCheck call waits: 10 s; a silent own device may be summoned then (HeadCheckWakeAge).
 	HeadCheckTimeout time.Duration
 	// How long api gets to serve a peer's newer entries, before asking the peer for a HeadCheckProof:
 	// 10 min (2 tries).
@@ -125,8 +125,15 @@ type SidecarProtocolSettings struct {
 	HeadCheckMaxProofByteCount int
 	// How often a round runs while a revocation this device signed is unwitnessed: 10 min.
 	HeadCheckUnwitnessedInterval time.Duration
-	// The least time between wakes of one device: 1 h, as the api enforces; woken sidecars check
-	// first. Neither witness bound is a local setting: the stop at ServiceSettings.witness_bound_hours
+	// How old this device's last consistent witness is before a round summons an own device that stays silent: 12 h,
+	// half of the alarm's 24 h, so a phone asleep through an ordinary day is left alone and its hourly wake is a
+	// notice's (§6.4's Bound).
+	HeadCheckWakeAge time.Duration
+	// How long after such a summons the rounds leave that device alone: 4 h, so they ask at 12, 16 and 20 h, before
+	// the alarm, and take at most one of a device's hourly wakes in four.
+	HeadCheckWakeInterval time.Duration
+	// The least time between wakes of one device, whoever asks and for whatever: 1 h, as the api enforces; woken
+	// sidecars check first. A summons or a notice api refused may ask again this long after. Neither witness bound is a local setting: the stop at ServiceSettings.witness_bound_hours
 	// is per-network config (§7.9), and the 24 h alarm is a protocol constant fixed by owner decision 129
 	// (plan-PROTO-small-readings.md's reading 3).
 	WakeInterval time.Duration
@@ -199,6 +206,8 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 		HeadCheckFetchTimeout:            10 * time.Minute,
 		HeadCheckMaxProofByteCount:       1024 * 1024,
 		HeadCheckUnwitnessedInterval:     10 * time.Minute,
+		HeadCheckWakeAge:                 12 * time.Hour,
+		HeadCheckWakeInterval:            4 * time.Hour,
 		WakeInterval:                     1 * time.Hour,
 		SyncRefetchInterval:              1 * time.Hour,
 		StreamTargetMaxByteCount:         128,

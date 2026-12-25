@@ -219,3 +219,45 @@ func TestMailClientInATestReportsTheGuardAsItsReceiversProblem(t *testing.T) {
 		t.Fatalf("the receiver's status %+v, a receiver running %t", status, run.receiver != nil)
 	}
 }
+
+// A host that opens no port of its own, as a cloud VM's daemon (D-SOCK-20), builds its receiver with no direct MX, so the
+// address an Admin names it for is never bound there; any other host asks the network's designations before each bind.
+func TestMailComponentBindsNoDirectMxOnAnEgressOnlyHost(t *testing.T) {
+	for _, egressOnly := range []bool{false, true} {
+		world := newMailClientTestWorld(t)
+		receivers := newMailReceiverTestWorld(t, nil)
+		sidecar := newTestSidecar(t)
+		sidecar.settings.LocalSettings.EgressOnly = egressOnly
+		world.client.sidecar = sidecar
+		built := []*mailReceiverFactoryArgs{}
+		world.client.componentSeams = &mailComponentSeams{
+			mayReceive: func() bool { return true },
+			eligible:   func() bool { return true },
+			loadBlocks: func(ctx context.Context) {},
+			factory: func(args *mailReceiverFactoryArgs) (*MailReceiver, func(), error) {
+				built = append(built, args)
+				return receivers.newReceiver(nil), func() {}, nil
+			},
+		}
+		world.enable()
+		bound, _, err := world.client.bound()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the verified configuration, which the designations are read from; the world binds none
+		binding := *bound
+		binding.Config = func() (*ConfigState, error) { return &ConfigState{}, nil }
+		ctx, cancel := context.WithCancel(t.Context())
+		run := &mailComponentRun{ctx: ctx, cancel: cancel}
+		world.client.passReceive(run, &binding)
+		receivers.publisher.awaitCount(1)
+		if len(built) != 1 || !world.client.receiverStatus.Running {
+			t.Fatalf("egress only %t: %d receivers built, status %+v", egressOnly, len(built), world.client.receiverStatus)
+		}
+		if asks := built[0].DirectMxEligible != nil; asks == egressOnly {
+			t.Errorf("egress only %t: the receiver may bind a direct MX: %t", egressOnly, asks)
+		}
+		world.client.stopReceiver(run)
+		cancel()
+	}
+}

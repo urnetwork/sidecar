@@ -476,16 +476,57 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 // Why this device has not read the network's log, in words for the person who waits for it: empty once it stands or is
 // closed.
 func (self *SidecarConfigFollower) UnreadReason() string {
+	switch self.state.Value() {
+	case SidecarConfigFollowerStanding, SidecarConfigFollowerClosed:
+		return ""
+	}
+	if cause := self.unreadCause(); cause != "" {
+		return cause
+	}
+	return "it is reading it now, so ask again in a moment"
+}
+
+// What keeps this device from the network's log, in words for its person: empty while a read is under way that none
+// before it failed. What only a person can end comes before what the last read met, since every read meets that until
+// they do.
+func (self *SidecarConfigFollower) unreadCause() string {
 	status := self.Status()
 	switch {
 	case status.State == SidecarConfigFollowerStanding || status.State == SidecarConfigFollowerClosed:
 		return ""
 	case status.State == SidecarConfigFollowerRefused:
 		return "the network's log is refused here: " + status.Reason
+	case status.Reason == sidecarConfigDiskFullReason:
+		return status.Reason
+	}
+	if cause := sidecarUnattachedCause(self.sidecar.Status()); cause != "" {
+		return cause
+	}
+	switch {
+	case self.AwaitsAdmission():
+		return "it waits for approval by another of your devices, or by your Team's admin"
+	case self.awaitsConfigKey():
+		return "it is approved, and waits for a device of the network that is on to hand it the network's key"
 	case !status.FailingSince.IsZero():
 		return status.Reason
 	}
-	return "it is reading it now, so ask again in a moment"
+	return ""
+}
+
+// What a person does for a device that has no way to api, so that nothing reads its log: empty for one that is only
+// starting.
+func sidecarUnattachedCause(status SidecarStatus) string {
+	switch {
+	case status.State == SidecarStateLocked:
+		return "its keychain is locked: run ur unlock in your own terminal"
+	case status.State == SidecarStateRevoked:
+		return "it was revoked from the network: run ur login in your own terminal to enroll it anew"
+	case status.State == SidecarStateUnenrolled && status.Reason == SidecarReasonKeystoreLost:
+		return "this computer lost what opens its keychain: run ur unlock with your pass, or ur login to start over, in your own terminal"
+	case status.State == SidecarStateUnenrolled && status.Reason != "":
+		return "it is signed out of the network: run ur login in your own terminal"
+	}
+	return ""
 }
 
 // Whether this device waits for its admission: a joining device's rows-only pass (QD-817) read the network's log, and
@@ -493,22 +534,38 @@ func (self *SidecarConfigFollower) UnreadReason() string {
 // nothing is read yet, once the log admits the device and only the config repo's key is still to come, and once the
 // follower stands, refused or closed.
 func (self *SidecarConfigFollower) AwaitsAdmission() bool {
+	client, row := self.joiningClient()
+	return client != nil && row == nil
+}
+
+// Whether this device is admitted and lacks the config repo's key alone, which a device that holds it hands over.
+func (self *SidecarConfigFollower) awaitsConfigKey() bool {
+	client, row := self.joiningClient()
+	return client != nil && row != nil && row.GetRevokedAt() == 0 && client.lacksConfigKey()
+}
+
+// The client of a joining device whose rows-only pass (QD-817) read the network's log, with that log's row for this
+// device, nil where it has none. No client while nothing is read yet, and once the follower stands, refused or closed.
+func (self *SidecarConfigFollower) joiningClient() (*ConfigClient, *bridge.SidecarRow) {
 	identity := self.sidecar.Identity()
 	if identity == nil {
-		return false
+		return nil, nil
 	}
 	self.stateLock.Lock()
 	client, state := self.client, self.state.Value()
 	self.stateLock.Unlock()
 	if client == nil || state != SidecarConfigFollowerCatchingUp {
-		return false
+		return nil, nil
 	}
 	log := client.unconfirmed.Load()
 	if log == nil {
-		return false
+		return nil, nil
 	}
 	read := log.State()
-	return read != nil && read.SidecarRow(identity.SidecarId) == nil
+	if read == nil {
+		return nil, nil
+	}
+	return client, read.SidecarRow(identity.SidecarId)
 }
 
 // The client, once the follower stands; nil before, after a refusal and once closed.
@@ -1191,6 +1248,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 	}
 	projection := &sidecarConfigFollowerProjection{
 		follower: self, source: ref, genesisChain: genesisChain, kept: kept, scratch: store, directory: directory,
+		authlogs: map[string]SidecarStore{directory: store},
 	}
 	clientArgs := &ConfigClientArgs{
 		SupportLog:    self.sidecar.settings.SupportLog,
@@ -1240,10 +1298,11 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		clientArgs.Joiner = joiner
 	}
 	clientArgs.HeldRepoKey = self.sidecar.GkmReadKey
-	left, err := self.leftLogStore(directory, store, genesisChain)
+	left, leftStores, err := projection.leftLogStores(store)
 	if err != nil {
 		return nil, err
 	}
+	clientArgs.leftStores = leftStores
 	if left != nil {
 		clientArgs.Store = left
 	}
@@ -1585,6 +1644,27 @@ type sidecarConfigFollowerProjection struct {
 	source    StorageStoreRef
 	// the authlog/ directory the client keeps the log in
 	directory string
+	// each authlog/ directory's store as the client was given it, by name, so it knows one it left when the log comes back
+	// there
+	authlogs map[string]SidecarStore
+}
+
+// The authlog/ store of the name, the same one at every call.
+func (self *sidecarConfigFollowerProjection) authlogStore(directory string) (SidecarStore, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if store := self.authlogs[directory]; store != nil {
+		return store, nil
+	}
+	store, err := self.follower.sidecar.LocalStore().Directory(directory, sidecarAuthlogClass)
+	if err != nil {
+		return nil, err
+	}
+	if self.authlogs == nil {
+		self.authlogs = map[string]SidecarStore{}
+	}
+	self.authlogs[directory] = store
+	return store, nil
 }
 
 // The selected holder whose Genesis the projection reader has accepted.
@@ -1649,30 +1729,38 @@ func (self *sidecarConfigFollowerProjection) storeLogClient(ctx context.Context)
 	return client, handle, nil
 }
 
-// The authlog/ this network's log was kept in at the store it left, where store, that of the store in use at
-// directory, keeps nothing of it: the device stopped after its clients took the new store and before the log was kept
-// there (keepLogOf). The client starts from that copy, so it is never held to an older position than its own. Nil
-// where nothing was left.
-func (self *SidecarConfigFollower) leftLogStore(directory string, store SidecarStore, genesisChain [sha256.Size]byte) (SidecarStore, error) {
-	if configClientKeepsLogOf(store, genesisChain) {
-		return nil, nil
-	}
+// The authlog/ this network's log was kept in at the store it left, where store, that of the store in use, keeps nothing
+// of it: the device stopped after its clients took the new store and before the log was kept there (keepLogOf). The
+// client starts from that copy, so it is never held to an older position than its own. Nil where nothing was left. And
+// every other authlog/ that holds a copy of this log or a file of its vetoes still, one that does not open now among them:
+// the device stopped before the new store held the same (ConfigClient.dropLeftStores), and a peer's veto may be nowhere
+// else.
+func (self *sidecarConfigFollowerProjection) leftLogStores(store SidecarStore) (SidecarStore, []SidecarStore, error) {
+	var leftLog SidecarStore
+	others := []SidecarStore{}
+	kept := configClientKeepsLogOf(store, self.genesisChain)
 	for _, name := range []string{
-		sidecarAuthlogDirectoryFor(StorageModeHosted, genesisChain), sidecarAuthlogDirectoryFor(StorageModeNetwork, genesisChain),
-		sidecarAuthlogDirectoryFor(StorageModeIsland, genesisChain), sidecarJoinedAuthlogDirectoryFor(genesisChain),
+		sidecarAuthlogDirectoryFor(StorageModeHosted, self.genesisChain), sidecarAuthlogDirectoryFor(StorageModeNetwork, self.genesisChain),
+		sidecarAuthlogDirectoryFor(StorageModeIsland, self.genesisChain), sidecarJoinedAuthlogDirectoryFor(self.genesisChain),
 	} {
-		if name == directory {
+		if name == self.directory {
 			continue
 		}
-		left, err := self.sidecar.LocalStore().Directory(name, sidecarAuthlogClass)
+		left, err := self.authlogStore(name)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if configClientKeepsLogOf(left, genesisChain) {
-			return left, nil
+		holdsLog := configClientKeepsLogOf(left, self.genesisChain)
+		switch {
+		case configStoreOfOtherLog(left, self.genesisChain):
+			// an island's own log and the network store's are two
+		case holdsLog && !kept && leftLog == nil:
+			leftLog = left
+		case holdsLog || configStoreMayHoldVetoes(left):
+			others = append(others, left)
 		}
 	}
-	return nil, nil
+	return leftLog, others, nil
 }
 
 // Has the client keep the log where a restart on ref's store reads it, since the same log went on there: with the old
@@ -1697,7 +1785,7 @@ func (self *sidecarConfigFollowerProjection) keepLogOf(ref StorageStoreRef) {
 	if !moves {
 		return
 	}
-	store, err := self.follower.sidecar.LocalStore().Directory(directory, sidecarAuthlogClass)
+	store, err := self.authlogStore(directory)
 	if err != nil {
 		self.follower.log.Warningf("[config]the log is not kept beside the store it moved to: %v", err)
 		return

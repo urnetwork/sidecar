@@ -121,7 +121,8 @@ metered     a "search more" whose missing all exceeds 25 MiB on a metered link w
 caps        phones keep all only below 256 MiB per network and 10% of free space, else on_demand, and evict
             all shards unused for 30 days, sdk's host reading free bytes by statfs on StateDir at start and
             before each RunBackgroundSync and passing min(256 MiB, free / 10) in settings, as the core reads
-            no platform API; the page Worker keeps 128 MiB per network; a "search more" past a
+            no platform API, the bytes of all already kept counting as free and a read that fails leaving
+            the cap as it was; the page Worker keeps 128 MiB per network; a "search more" past a
             cap searches each all shard as it lands and keeps the youngest within the cap, and every
             "search more" also searches the shards already here that its snapshot leaves out; desktops and
             indexers keep §5.9's Search.CacheByteCount (4 GiB by default; 16 GiB on a daemon designated for
@@ -460,6 +461,7 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	Holder             string // the holder's config device name; "" when hosted
 	HolderThis         bool   // this device holds the store
 	HolderReachable    bool   // the holder answers now; hosted: evs does
+	HolderUnasked      bool   // nobody asked the holder since the app started: not shown as offline yet
 	HolderEnclave      bool   // the network's indexer enclave holds it, on its provider's persistent volume
 	                          // (DESIGN-COMPUTE.md §11.10)
 	HolderProvider     string // that enclave's provider, by its catalog label; "" otherwise
@@ -1571,7 +1573,12 @@ key origin  https://sidecar.ur.io/v1/, served direct from the lb, never through 
             'wasm-unsafe-eval'; connect-src 'self' <18.9's hosts>, from M13a also the broker's
             https://compute.bringyour.com and C4's WebSocket host, which the page Worker's Harness and its
             tools reach (owner decision 794); frame-ancestors https://ur.io, worker-src
-            falling back to script-src, and its framing rests on that frame-ancestors alone: the lb sends it
+            falling back to script-src; beside the build it serves ur.io's own files of the signed compute
+            policy and its released tickets, at ur.io's path for them, https://sidecar.ur.io/compute/policy/v1,
+            the one place that connect-src lets the page Worker fetch them from (DESIGN-COMPUTE.md §5.4;
+            settled for the build, 2026-12-25): data no browser runs, sent as application/octet-stream with
+            nosniff, trusted by its signature and never by the origin; and its framing rests on that
+            frame-ancestors alone: the lb sends it
             no X-Frame-Options, warp's services.yml listing it among the exact hosts the lb sends none for,
             checked as no_access_log's are, while every other host keeps SAMEORIGIN (owner decision 486); its
             Worker holds IndexedDB, the non-extractable WebCrypto root key and its token
@@ -1957,7 +1964,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-36 (proposed).** A browser's Community island is the store's place names in the origin private file system, in the bucket that holds the network's keys, written by the Web Lock's holder alone; its room is the smaller of its cap and the origin's quota; the storage screen says the browser may clear it and that an export or a store indexer keeps a copy; exports go to a picked folder or as tar parts staged one at a time; and a page Worker before M13a, HTTPS-only, reaches no Community store. *Why:* owner decision 816 puts a browser device's island in browser storage the browser may clear; the origin private file system reads and writes file-shaped objects in place; one bucket evicts the island with the keys that open it, never one without the other.
 
-**D-SDK-37 (proposed).** On Community, `SidecarEvs` reads the cache while the holder is unreachable, answering `EVS_HOLDER_OFFLINE` with the holder's name for content it lacks; `Write` queues, its result `queued`; and log statements, `CreateRepo` among them, need the holder, the log's sequencer. *Why:* owner decision 816's answer 3, work locally and sync later, with the words `on <indexer>, offline` and `N changes waiting for <indexer>` the app shows; a repo exists only once the holder has placed its `RepoCreate` in the log, so pushes queued into one it has not placed would have nothing to be checked against. A device that knows it is out, removed or refused by the platform, reads nothing of its cache and queues nothing; one that is only away, even past its sign-in's end, does both.
+**D-SDK-37 (proposed).** On Community, `SidecarEvs` reads the cache while the holder is unreachable, answering `EVS_HOLDER_OFFLINE` with the holder's name for content it lacks, or saying that a repo on its way to the hosted store is still moving (§11.13.1's joined row); `Write` queues, its result `queued`; and log statements, `CreateRepo` among them, need the holder, the log's sequencer. *Why:* owner decision 816's answer 3, work locally and sync later, with the words `on <indexer>, offline` and `N changes waiting for <indexer>` the app shows; a repo exists only once the holder has placed its `RepoCreate` in the log, so pushes queued into one it has not placed would have nothing to be checked against. A device that knows it is out, removed or refused by the platform, reads nothing of its cache and queues nothing; one that is only away, even past its sign-in's end, does both.
 
 **D-SDK-38 (proposed).** The apps' cloud setup wizard runs on `Sidecar.CloudSetup()` (18.5): `Clouds`, `SignIn`, `SignInTo`, `Projects`, `SignInProject`, `Plan`, `Create` and `Resume` with a listener, `Resource`, `Status`, `Start`, `Stop`, `Resize`, `Delete` and `SetCloudKeyHost`, bound types under gomobile and JSON in the C ABI, nil on js legs. `Create` is one act from the priced plan to the designation: a one-time invite in the VM's startup metadata or user data, single-use and expiring in minutes, the daemon's first-boot enrollment, a member device's admission after an enclave's verified evidence, and the IndexerSet. `Delete` refuses a store holder until its store moves or the person deletes the store too after an export offer. A remote-mode app drives its daemon's through §5.8's cloud methods, every act on the account confirmed, a start or a stop included. *Why:* owner decision 817's wizard (the clouds, sign-in, a priced plan, create with progress and status, lifecycle); gobind's limits; and a store must not vanish with a VM the person deletes in passing (owner decision 816).
 

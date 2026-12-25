@@ -17,6 +17,8 @@
 //	sweeps     the device that rewrites history says, for each value, which confirmations it had read when a whole scan
 //	           found the value nowhere, which erasures were not yet confirmed by all, and how many entries it was in.
 //	           Only one that could rewrite the vault when it was pushed counts
+//	rescans    a device that looked all of the history through with a release's new rules says with which, and up to when it
+//	           had read it (scrub_rescan.go). As a sweep, it counts from one that could rewrite the vault alone
 //	done       a sweep covers a confirmation of every holder, and every holder confirmed every erasure the value's
 //	           sweeps name. A device that comes to the person's later confirms like any other
 
@@ -65,6 +67,15 @@ type scrubConfirms struct {
 	redactions []Id
 	// the other erasures the sweeps name
 	unread []Id
+	// by holder: the newest rules it looked all of the history through with
+	rescans map[Id]scrubRescan
+}
+
+// One device's word that it looked the vault's history through with a release's rules.
+type scrubRescan struct {
+	rulesVersion int
+	// all that was pushed before it was read, by evs's time
+	readMillis int64
 }
 
 // One confirmation of a decision.
@@ -81,7 +92,7 @@ type scrubConfirm struct {
 // history when it was pushed: any other one's erasures and sweeps count for nothing.
 func scrubConfirmFold(entries []*RecordReadEntry, taken []Id, rewrites func(entry *RecordReadEntry) bool) *scrubConfirms {
 	confirms := &scrubConfirms{decisions: map[Id]map[Id]scrubConfirm{}, erasures: map[Id]map[Id]bool{}, full: map[Id]map[Id]bool{},
-		sweeps: map[Id][]*scrubSweep{}}
+		sweeps: map[Id][]*scrubSweep{}, rescans: map[Id]scrubRescan{}}
 	for _, entry := range entries {
 		if entry.Header == nil || entry.Header.Header == nil || entry.State != RecordEntryLive || entry.BodyInvalid {
 			continue
@@ -121,8 +132,12 @@ func scrubConfirmFold(entries []*RecordReadEntry, taken []Id, rewrites func(entr
 			for _, id := range body.GetFullIds() {
 				confirms.full[writerId][Id(id)] = true
 			}
-			if len(body.GetSweeps()) == 0 || !rewrites(entry) {
+			if len(body.GetSweeps()) == 0 && body.GetRulesVersion() == 0 || !rewrites(entry) {
 				continue
+			}
+			if version := int(body.GetRulesVersion()); version != 0 && confirms.rescans[writerId].rulesVersion <= version {
+				// no scan read past its own word
+				confirms.rescans[writerId] = scrubRescan{rulesVersion: version, readMillis: min(body.GetRulesReadMs(), entry.PushTimeMillis)}
 			}
 			for _, row := range body.GetSweeps() {
 				sweep := &scrubSweep{

@@ -220,6 +220,18 @@ func TestClaudeAdapterReadsEvents(t *testing.T) {
 	if bash := parse("claude-post-tool-use-bash.json"); !bash.WebTool || bash.ToolKind != HookToolShell {
 		t.Errorf("a Bash call reaching curl past an assignment: %+v", bash)
 	}
+	if bash := parse("claude-post-tool-use-bash.json"); bash.Failed {
+		t.Errorf("a call that ended reads as failed: %+v", bash)
+	}
+	// a call that failed raises this and no PostToolUse; its fields, and those a newer release gives every event, are no drift
+	failed, err := adapter.Parse([]byte(`{"session_id":"s1","prompt_id":"p1","transcript_path":"/work/t.jsonl","cwd":"`+hookTestCwd+`",`+
+		`"hook_event_name":"PostToolUseFailure","permission_mode":"default","effort":{"level":"high"},"tool_name":"Edit",`+
+		`"tool_input":{"file_path":"`+hookTestCwd+`/main.go"},"tool_use_id":"toolu_01failed","error":"String to replace not found in file.",`+
+		`"is_interrupt":false,"duration_ms":12}`), ingest)
+	if err != nil || failed.Kind != HookEventPostToolUse || !failed.Failed || failed.Unknown || failed.Drifted || failed.ToolKind != HookToolEdit ||
+		failed.ToolUseId != "toolu_01failed" {
+		t.Errorf("a call that failed: %+v, %v", failed, err)
+	}
 	if permission := parse("claude-permission-request.json"); permission.Kind != HookEventPermissionRequest || permission.ToolUseId != "" || permission.ToolName != "mail_send" {
 		t.Errorf("PermissionRequest: %+v", permission)
 	}

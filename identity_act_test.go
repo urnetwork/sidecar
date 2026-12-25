@@ -311,8 +311,10 @@ func TestStatementClockDatesKeyStatements(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if read := upkeep.clockRead(); read != (skew != 0) {
-			t.Errorf("sequencer %s ahead: the upkeep's clock is read %t, want it to follow api's first answer", skew, read)
+		for name, clockRead := range map[string]func() bool{"key client": group.clockRead, "upkeep": upkeep.clockRead} {
+			if read := clockRead(); read != (skew != 0) {
+				t.Errorf("sequencer %s ahead: the %s's clock is read %t, want it to follow api's first answer", skew, name, read)
+			}
 		}
 		engine, err := device.MlsEngineArgs(make([]byte, sha256.Size), nil)
 		if err != nil {

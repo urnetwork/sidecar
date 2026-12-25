@@ -46,6 +46,28 @@ type RedactionCaveat struct {
 	Rotate   bool            `json:"rotate,omitempty"`
 }
 
+// The known exposures of one value's entries, the newest epoch's first, each destination once. Two devices that listed a
+// value before they shared a key hold it under two, and each entry says only where its own device sent it.
+func redactionCaveats(entries []*RedactionEntry) []RedactionCaveat {
+	var caveats []RedactionCaveat
+	for _, entry := range entries {
+		for _, caveat := range entry.Caveats() {
+			i := slices.IndexFunc(caveats, func(held RedactionCaveat) bool { return held.Sent.goesWith(caveat.Sent) })
+			if i < 0 {
+				caveats = append(caveats, caveat)
+				continue
+			}
+			rotate := caveats[i].Rotate || caveat.Rotate
+			if caveats[i].Possible {
+				// what one device only takes for possible another may know
+				caveats[i] = caveat
+			}
+			caveats[i].Rotate = rotate
+		}
+	}
+	return caveats
+}
+
 // Reports known exposures only. A missing record makes no assurance.
 func (self *RedactionEntry) Caveats() []RedactionCaveat {
 	var result []RedactionCaveat

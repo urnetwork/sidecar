@@ -963,10 +963,15 @@ func (self *bridgeCompiler) egress() *bridge.BridgeRuleEgress {
 			continue
 		}
 		link.RuleId, link.DrainingSince, link.DrainUntil = ruleId, drainingSince, drainUntil
-		if !slices.ContainsFunc(egress.Exits, func(held *bridge.BridgeRuleLink) bool {
+		index := slices.IndexFunc(egress.Exits, func(held *bridge.BridgeRuleLink) bool {
 			return bytes.Equal(held.GetTargetClientId(), link.GetTargetClientId())
-		}) {
+		})
+		switch {
+		case index < 0:
 			egress.Exits = append(egress.Exits, link)
+		case egress.Exits[index].GetDrainingSince() != 0 && drainingSince == 0:
+			// one client serves both exits, and new connections leave a draining link, as an entry's do (routeEntry)
+			egress.Exits[index] = link
 		}
 	}
 	return egress

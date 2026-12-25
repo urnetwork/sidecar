@@ -112,6 +112,21 @@ func headCheckReadPast(auth HeadCheckAuthSource, pin *bridge.AuthPin) bool {
 	return ok && past.ReadPast(pin)
 }
 
+// An auth source that tells the vetoes this device signed itself from those its peers sent it. Of a source that does not,
+// every veto is taken for a peer's.
+type HeadCheckVetoOrigins interface {
+	// The vetoes of HeadCheckAuthSource's Vetoes, each half in a stable order.
+	VetoOrigins() (own [][]byte, peers [][]byte)
+}
+
+// auth's vetoes as HeadCheckVetoOrigins tells them.
+func headCheckVetoOrigins(auth HeadCheckAuthSource) (own [][]byte, peers [][]byte) {
+	if origins, ok := auth.(HeadCheckVetoOrigins); ok {
+		return origins.VetoOrigins()
+	}
+	return nil, auth.Vetoes()
+}
+
 // What a source's forward read came to (§6.4's gens and refs rows).
 type HeadCheckCatchUp int
 

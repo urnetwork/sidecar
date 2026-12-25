@@ -283,8 +283,9 @@ type harnessHolderOfflineError struct {
 
 // The code, the holder and what to do.
 func (self *harnessHolderOfflineError) Error() string {
-	if self.offline.Moving {
-		return self.offline.Error() + ": send the same call again once it is there"
+	if self.offline.Moving && self.offline.HolderId == (Id{}) {
+		// the hosted store alone says so, which knows no holder
+		return EvsHolderOfflineCode + ": the repo is still moving to the hosted store: send the same call again once it is there"
 	}
 	holder := "sidecar " + self.offline.HolderId.String()
 	if self.offline.Holder != "" {
@@ -1197,7 +1198,9 @@ func harnessEvsWriteFile(ctx context.Context, repo harnessEvsRepo, plan *harness
 		write.Content = bytes.NewReader(plan.content)
 		write.Options = &EvsWriteOptions{Versioning: plan.versioning}
 	}
-	written, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, AgentId: agentId, Tainted: tainted, LimitedUse: limitedUse})
+	written, err := repo.WritePaths(ctx, &EvsWritePathsArgs{
+		Writes: []*EvsPathWrite{write}, AgentId: agentId, Tainted: tainted, LimitedUse: limitedUse, saves: true,
+	})
 	if err != nil {
 		return nil, err
 	}

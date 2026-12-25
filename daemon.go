@@ -116,6 +116,8 @@ type Daemon struct {
 	// raised whenever a session opens or closes or a request arrives, so the idle loop re-reads
 	activity *MonitorValue[uint64]
 	closed   bool
+	// the idle exit closed it, and no word of another's
+	idledOut bool
 	// the local services' listeners open, for ur status (daemon_local.go)
 	localListeners map[*DaemonLocalListener]bool
 	// the Sidecar of each network hosted (daemon_networks.go)
@@ -297,6 +299,14 @@ func (self *Daemon) Err() error {
 	return self.err
 }
 
+// Whether the idle exit ended the daemon, and not another ur's word, its unit's daemon or its host's close, which end an
+// auto-spawned daemon too: for what its host's logs say of the end.
+func (self *Daemon) IdledOut() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.idledOut
+}
+
 // Stops serving. Safe to call again.
 func (self *Daemon) Close() {
 	self.cancel()
@@ -404,6 +414,8 @@ func (self *Daemon) idle() {
 						return false
 					}
 					self.closed = true
+					// a close that came first ended it, and this look only read the time after it
+					self.idledOut = self.ctx.Err() == nil
 					return true
 				}()
 				if !exiting {

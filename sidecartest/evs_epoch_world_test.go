@@ -56,11 +56,13 @@ type epochWorld struct {
 	memberId  sidecar.Id
 	kind      protocol.RepoKind
 	inbox     protocol.RepoInbox
-	log       *FakeGkmAuthLog
-	gkm       *FakeGkm
-	engine    *evsservice.EvsEngine
-	gate      *epochGateViews
-	signers   map[string]*FakeGkmSigner
+	// the repo's versioning lock from the next position advance appends
+	lock    protocol.RepoVersioningLock
+	log     *FakeGkmAuthLog
+	gkm     *FakeGkm
+	engine  *evsservice.EvsEngine
+	gate    *epochGateViews
+	signers map[string]*FakeGkmSigner
 	// the engine's purge sink, which queues nothing until a test starts a purge (evs_erase_versionless_test.go)
 	purge *epochPurgeSink
 
@@ -244,7 +246,7 @@ func newEpochWorldWithInbox(t *testing.T, kind protocol.RepoKind, inbox protocol
 func (self *epochWorld) advance(readers []string, shrunkAt uint64, expiries map[string]time.Time) *FakeGkmAuthView {
 	fixture := &FakeGkmAuthFixture{
 		Rows: FakeGkmAuthRows(&protocol.AclRepo{
-			RepoId: self.repoId.Bytes(), Kind: self.kind, Inbox: self.inbox, HoldersShrunkAt: shrunkAt,
+			RepoId: self.repoId.Bytes(), Kind: self.kind, Inbox: self.inbox, Lock: self.lock, HoldersShrunkAt: shrunkAt,
 			Admins: []*protocol.AclRepoAdminRow{{SidecarId: self.signers["w"].SidecarId.Bytes()}},
 		}),
 		IdentityKeys:       map[sidecar.Id][]byte{},

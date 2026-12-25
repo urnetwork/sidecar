@@ -132,6 +132,20 @@ func TestHarnessHolderOfflineSaysThatARepoStillMoves(t *testing.T) {
 	}
 }
 
+// Of a repo that the hosted store alone says is on its way nobody's name is known: the answer names no device, least of all
+// one of no id, and says what to do.
+func TestHarnessHolderOfflineNamesNobodyForARepoAnIslandBrings(t *testing.T) {
+	answer, ok := harnessHolderOfflineOf(fmt.Errorf("evs: %w", &EvsHolderOfflineError{Err: errStorageStillMoving, Moving: true}))
+	if !ok || !errors.Is(answer, ErrEvsHolderOffline) {
+		t.Fatalf("no answer: %v", answer)
+	}
+	words := answer.Error()
+	if !strings.HasPrefix(words, EvsHolderOfflineCode+": ") || !strings.Contains(words, "still moving") || !strings.Contains(words, "send the same call again") ||
+		strings.Contains(words, "is offline") || strings.Contains(words, Id{}.String()) {
+		t.Fatalf("reads as %q", words)
+	}
+}
+
 // record_query of a log whose store's holder is away answers the holder-offline error naming the holder, not the
 // record's constant unavailable text.
 func TestHarnessRecordQueryHolderOfflineNamesHolder(t *testing.T) {

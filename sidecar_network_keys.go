@@ -48,6 +48,7 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		Settings:               self.settings.Gkm,
 		Clock:                  self.statementClock(),
 		Log:                    self.log,
+		clockRead:              self.statementClockRead,
 		beforeWork:             self.awaitWorkItem,
 	}, nil
 }

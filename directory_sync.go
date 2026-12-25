@@ -15,7 +15,8 @@
 //	listing   GET .../refs?moved_after=<the sequence the last sync ended at>; at the first sync of each UTC day no
 //	          moved_after, since a commit whose raise a crash lost shows only at its ref's next commit; a sequence
 //	          restart, or a ref the head cache lost, answers every ref; a stream listed below what the copy holds
-//	          was wound back, and alarms chain_fork while the copy keeps what it verified (I-16)
+//	          was wound back, and alarms chain_fork while the copy keeps what it verified (I-16), unless a loss under a
+//	          signed statement explains it, after which the directory is read again (directory_loss.go)
 //	streams   the moved streams past what this daemon holds, 64 to a request, following more and paging the log for
 //	          behind, each version kept in the store before the stream's position moves, so ceil(n/64) requests read
 //	          n moved streams and a kill re-reads at most what was not kept
@@ -300,7 +301,7 @@ func (self *DirectoryClient) Sync(ctx context.Context) (err error) {
 	testHookBarrier("directory.sync.before", hookKey)
 	defer testHookBarrier("directory.sync.after", hookKey)
 	cards := self.boundCards()
-	err = self.syncFrom(ctx, cards, directoryId)
+	err = self.syncPastLosses(ctx, cards, directoryId)
 	if directoryReadRefused(err) {
 		return self.loseRead(directoryId, err)
 	}
@@ -340,6 +341,12 @@ func (self *DirectoryClient) syncFrom(ctx context.Context, cards DirectoryCards,
 			break
 		}
 	}
+	// the cards ref's read settles an import of the whole directory, the streams' refs among it
+	if taken, err := self.takeLosses(ctx, cards, directoryId, nil); err != nil {
+		return err
+	} else if taken {
+		return errDirectoryLossTaken
+	}
 	state := self.store.State()
 
 	// listing: moved since the last sync, or every ref at the day's first sync
@@ -360,6 +367,7 @@ func (self *DirectoryClient) syncFrom(ctx context.Context, cards DirectoryCards,
 	reads := []*DirectoryStreamRead{}
 	streamTargets := map[Id]uint64{}
 	erasureMoved := false
+	woundIds := []Id{}
 	for _, ref := range listing.Refs {
 		switch ref.Kind {
 		case DirectoryRefStream:
@@ -369,13 +377,22 @@ func (self *DirectoryClient) syncFrom(ctx context.Context, cards DirectoryCards,
 				reads = append(reads, &DirectoryStreamRead{WriterSidecarId: ref.WriterSidecarId, PinVersion: held})
 				streamTargets[ref.WriterSidecarId] = max(streamTargets[ref.WriterSidecarId], ref.Version)
 			case ref.Version < held:
-				// evs lists less of the stream than this copy holds: wound back (I-16), so the copy keeps what it
-				// verified and alarms, as the reader does for any log (record_reader.go)
-				writerId := ref.WriterSidecarId
-				self.raise(SidecarRecordAlarmChainFork, directoryId, &writerId)
+				woundIds = append(woundIds, ref.WriterSidecarId)
 			}
 		case DirectoryRefErasure:
 			erasureMoved = erasureMoved || state.ErasureVersion < ref.Version
+		}
+	}
+	if 0 < len(woundIds) {
+		if taken, err := self.takeLosses(ctx, cards, directoryId, woundIds); err != nil {
+			return err
+		} else if taken {
+			return errDirectoryLossTaken
+		}
+		for _, writerId := range woundIds {
+			// evs lists less of the stream than this copy holds, and no loss explains it: wound back (I-16), so the copy
+			// keeps what it verified and alarms, as the reader does for any log (record_reader.go)
+			self.raise(SidecarRecordAlarmChainFork, directoryId, &writerId)
 		}
 	}
 	slices.SortFunc(reads, func(a *DirectoryStreamRead, b *DirectoryStreamRead) int {

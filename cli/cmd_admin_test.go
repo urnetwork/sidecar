@@ -159,9 +159,12 @@ type testUrAdminMembersTarget struct {
 	// the invites it made the links of, and what making one answers
 	issues   []*sidecar.MemberInviteIssue
 	issueErr error
+	// the network each call named, by its method
+	networks []string
 }
 
-func (self *testUrAdminMembersTarget) issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error) {
+func (self *testUrAdminMembersTarget) issueMemberInvite(network string, issue *sidecar.MemberInviteIssue) (string, error) {
+	self.networks = append(self.networks, urMethodAdminMemberInviteLink+" "+network)
 	self.issues = append(self.issues, issue)
 	if self.issueErr != nil {
 		return "", self.issueErr
@@ -169,7 +172,8 @@ func (self *testUrAdminMembersTarget) issueMemberInvite(issue *sidecar.MemberInv
 	return issue.Bearer + "#synthetic-fragment", nil
 }
 
-func (self *testUrAdminMembersTarget) planMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
+func (self *testUrAdminMembersTarget) planMemberRevoke(ctx context.Context, network string, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
+	self.networks = append(self.networks, urMethodAdminMemberPlan+" "+network)
 	self.planned += 1
 	if self.planErr != nil && (self.planErred == 0 || self.planned <= self.planErred) {
 		return nil, self.planErr
@@ -179,7 +183,8 @@ func (self *testUrAdminMembersTarget) planMemberRevoke(ctx context.Context, memb
 	return &plan, nil
 }
 
-func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
+func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, network string, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
+	self.networks = append(self.networks, urMethodAdminMemberAct+" "+network)
 	self.signs = append(self.signs, memberId)
 	self.loses = append(self.loses, loseInboxes)
 	if self.signErr != nil {

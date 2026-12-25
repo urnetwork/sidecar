@@ -1,0 +1,124 @@
+// The directory's copy past a loss (§11.13's re-seed row, §11.13.1's older row; RECORD.md section 5.5's cut row): a
+// directory whose store came back shorter than this copy read it, after a site loss or the import of an older export.
+//
+//	taken   a loss of any of the directory's refs that its evs binding took under a statement a repo admin signed
+//	        (DirectoryLossCards), and that this copy has not gone on from, by its ref and incident: the copy is deleted,
+//	        the cards ref's files and the reader's pins included, and the directory is read again from its start, so what
+//	        is lost shows no more. A directory is small, and such a loss rare
+//	once    the copy keeps the losses it went on from in its state, written once it is empty, so a stop between the two
+//	        finds an empty copy, which any loss leaves as it is
+//	asked   before a sync reads, once the cards ref is read, which settles an import of the whole directory, after a sync
+//	        that failed, and before a stream listed below what the copy holds alarms: the binding then looks at that
+//	        stream's head first, which takes a re-seed of that ref alone. With no loss it alarms as ever
+//	reader  the directory's reader has the losses the copy went on from, and the binding's word on any other, for the
+//	        gaps they left in its writers' chains (record_reader_loss.go)
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+)
+
+// DirectoryCards that say what the directory's refs lost. Optional: over a binding without it a stream below what the
+// copy holds is one wound back, whatever evs says of it.
+type DirectoryLossCards interface {
+	RecordLosses
+	// Looks at the head of each writer's stream, which takes a loss evs has a statement of; no error for a head below
+	// this device's pin that none explains, which evs's reader alarms.
+	LookStreams(ctx context.Context, repoId Id, writerSidecarIds []Id) error
+}
+
+// The sync stopped part way, its copy emptied: the directory is to be read again from its start.
+var errDirectoryLossTaken = errors.New("directory: it came back shorter under a signed statement")
+
+// syncFrom, and once more from the start where the directory came back shorter than the copy holds.
+func (self *DirectoryClient) syncPastLosses(ctx context.Context, cards DirectoryCards, directoryId Id) error {
+	if _, err := self.takeLosses(ctx, cards, directoryId, nil); err != nil {
+		return err
+	}
+	err := self.syncFrom(ctx, cards, directoryId)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, errDirectoryLossTaken) {
+		if taken, lossErr := self.takeLosses(ctx, cards, directoryId, nil); lossErr != nil || !taken {
+			return err
+		}
+	}
+	return self.syncFrom(ctx, cards, directoryId)
+}
+
+// Takes what cards says the directory lost since this copy last asked, after a look at the streams of lookIds. True where
+// the copy held anything, which is then deleted. The caller holds syncLock.
+func (self *DirectoryClient) takeLosses(ctx context.Context, cards DirectoryCards, directoryId Id, lookIds []Id) (bool, error) {
+	binding, ok := cards.(DirectoryLossCards)
+	if !ok {
+		return false, nil
+	}
+	if 0 < len(lookIds) {
+		if err := binding.LookStreams(ctx, directoryId, lookIds); err != nil {
+			return false, err
+		}
+	}
+	losses, err := binding.StreamLosses(ctx, directoryId)
+	if err != nil {
+		return false, err
+	}
+	state := self.store.State()
+	held := state.Losses
+	for _, loss := range losses {
+		if !slices.ContainsFunc(held, func(one *DirectoryStoreLoss) bool {
+			return one.RefId == loss.RefId && bytes.Equal(one.IncidentId, loss.IncidentId)
+		}) {
+			held = append(held, &DirectoryStoreLoss{RefId: loss.RefId, IncidentId: bytes.Clone(loss.IncidentId), Version: loss.Version})
+		}
+	}
+	if len(held) == len(state.Losses) {
+		return false, nil
+	}
+	empty := state.CardsVersion == 0 && state.ErasureVersion == 0 && len(state.StreamVersions) == 0
+	if !empty {
+		if err := self.dropCopy(); err != nil {
+			return false, err
+		}
+		if err := self.store.Load(directoryId); err != nil {
+			return false, err
+		}
+	}
+	if err := self.store.NoteLosses(held); err != nil {
+		return false, err
+	}
+	if empty {
+		return false, nil
+	}
+	self.log.Warningf("[directory]%s came back shorter than this device had read it, under a statement its admin signed, and is read again", recordChainIdText(directoryId))
+	return true, nil
+}
+
+// The reader's losses: those this copy went on from.
+func (self directoryReaderStreams) StreamLosses(ctx context.Context, repoId Id) ([]*RecordStreamLoss, error) {
+	losses := []*RecordStreamLoss{}
+	for _, loss := range self.store.State().Losses {
+		losses = append(losses, &RecordStreamLoss{RefId: loss.RefId, IncidentId: loss.IncidentId, Version: loss.Version})
+	}
+	return losses, nil
+}
+
+// The binding's word, for a copy whose streams state no ref.
+func (self directoryReaderStreams) StreamRefId(ctx context.Context, repoId Id, streamId Id) (Id, bool, error) {
+	if binding, ok := self.client.boundCards().(DirectoryLossCards); ok {
+		return binding.StreamRefId(ctx, repoId, streamId)
+	}
+	return Id{}, false, nil
+}
+
+// The binding's word.
+func (self directoryReaderStreams) StreamCuts(ctx context.Context, repoId Id, refIds []Id) ([]*RecordStreamLoss, error) {
+	if binding, ok := self.client.boundCards().(DirectoryLossCards); ok {
+		return binding.StreamCuts(ctx, repoId, refIds)
+	}
+	return nil, nil
+}
