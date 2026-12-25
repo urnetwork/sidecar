@@ -279,3 +279,23 @@ func presenceRegistrationProof(body []byte) (int, []byte, []byte, error) {
 	}
 	return prefixSize, keySignature, keyWebAuthn, nil
 }
+
+// §16.6's profile names as the keys methods carry a key's algorithm.
+const (
+	DaemonPresenceAlgWebAuthnEs256   = "webauthn-es256"
+	DaemonPresenceAlgWebAuthnRs256   = "webauthn-rs256"
+	DaemonPresenceAlgEcdsaP256Sha256 = "ecdsa-p256-sha256"
+)
+
+// The key algorithm a keys call names.
+func daemonPresenceKeyAlg(name string) (bridge.KeyAlg, bool) {
+	switch name {
+	case DaemonPresenceAlgWebAuthnEs256:
+		return bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, true
+	case DaemonPresenceAlgWebAuthnRs256:
+		return bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256, true
+	case DaemonPresenceAlgEcdsaP256Sha256:
+		return bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, true
+	}
+	return 0, false
+}
