@@ -1,7 +1,7 @@
 // The circuits beside the gate and the independent checker, over the same breaks of one real
 // connection's header block: SMTP-M9-23's differential table. The gate's verifier is the relation, the
 // checker reads SPEC.md apart from both and imports nothing from this module, and the circuit is
-// gnark's solver over the edge's own statement, Z1 left out. Each break must be named Z5 by the first two,
+// the part's over F2, over the edge's own statement. Each break must be named Z5 by the first two,
 // and refused at the msg part by the third. A header record's CR and LF are Z5's alone in either mode:
 // DATA's framing of the body starts after the header block (DESIGN-DETAILS 3.2.3), and Z5's rule 1 is the
 // same rule over the header records.

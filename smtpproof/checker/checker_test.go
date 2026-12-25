@@ -509,7 +509,9 @@ func TestTheCheckerRefusesKeysOfOtherWidths(t *testing.T) {
 		"a long server IV":          func(witness *PartWitness) { witness.ServerIv = append(slices.Clone(witness.ServerIv), 0) },
 		"a client key of 24 octets": func(witness *PartWitness) { witness.ClientKey = make([]byte, 24) },
 		"no server key":             func(witness *PartWitness) { witness.ServerKey = nil },
-		"a client key twice over":   func(witness *PartWitness) { witness.ClientKey = append(slices.Clone(witness.ClientKey), witness.ClientKey...) },
+		"a client key twice over": func(witness *PartWitness) {
+			witness.ClientKey = append(slices.Clone(witness.ClientKey), witness.ClientKey...)
+		},
 	} {
 		for _, connection := range testConnections(t) {
 			mutate(connection.witness(t, 2))

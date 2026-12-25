@@ -20,10 +20,6 @@ func (testF2Verifier) verifyPart(ctx context.Context, statement *partStatement, 
 	return VerifyPartStatement(ctx, DefaultPartVerifySettings(), encoded, bytes.NewReader(proof))
 }
 
-func (testF2Verifier) hashCommitments() bool {
-	return true
-}
-
 // The first whole proof of a real message (PROOF-V2.md 12.3c): a send of one message over each TLS leg,
 // every part proven by the F2 prover through vole and verified at the edge, and the MX holds exactly the
 // one transaction. Time and memory are logged for PROOF-V2.md.

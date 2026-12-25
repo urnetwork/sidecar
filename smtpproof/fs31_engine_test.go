@@ -120,9 +120,7 @@ func fs31EngineLimits(recipientLimit int) *sidecar.QuotaLimits {
 // Starts the engine in its world, its verifier smtpproof's Verifier holding FS-31's key set over the row's backend,
 // then serves one stream to it and answers the preamble as the engine does.
 func (self *fs31EngineEdgeWorld) open(ctx context.Context, declared *smtpproof.ExportedFs31Declared) (*smtpproof.ExportedFs31Opened, error) {
-	// a session reads the clock start makes, which no session opens before
-	verifier := self.args.NewVerifier(func() time.Time { return self.clock.Now() })
-	if err := self.start(ctx, verifier); err != nil {
+	if err := self.start(ctx, self.args.NewVerifier()); err != nil {
 		return nil, err
 	}
 	sidecarEnd := self.stream()

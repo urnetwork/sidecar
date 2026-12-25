@@ -37,7 +37,7 @@ func TestPartCircuitsAcceptEveryHonestPart(t *testing.T) {
 	for _, leg := range testTlsLegs() {
 		for _, capture := range []*testCapturedParts{testBdatCapture(t, leg), testDataCapture(t, leg), testTwoRecordHeaderCapture(t, leg)} {
 			for i, statement := range capture.statements {
-				hashedStatement, hashedWitness := testClonePart(statement, capture.witnesses[i])
+				hashedStatement, hashedWitness := testCloneProven(statement, capture.witnesses[i])
 				accepted, evaluator, circuit := testRunPartCircuit(hashedStatement, hashedWitness)
 				if !accepted {
 					t.Errorf("%s: %s: %s refused: %v (refusal %v)", leg.name, testFormat(statement), circuit.name, evaluator.Err(), circuit.refusal)
@@ -63,7 +63,7 @@ func TestPartCircuitsRefuseLies(t *testing.T) {
 	for _, leg := range testTlsLegs() {
 		capture := testBdatCapture(t, leg)
 		for i, statement := range capture.statements {
-			hashedStatement, hashedWitness := testClonePart(statement, capture.witnesses[i])
+			hashedStatement, hashedWitness := testCloneProven(statement, capture.witnesses[i])
 			circuit := newF2PartCircuit(hashedStatement)
 			honest := f2.NewEvaluator()
 			circuit.define(honest, hashedWitness)
@@ -261,7 +261,7 @@ func TestPartStatementsRoundTrip(t *testing.T) {
 	for _, leg := range testTlsLegs() {
 		capture := testBdatCapture(t, leg)
 		for _, statement := range capture.statements {
-			hashed, _ := testClonePart(statement, capture.witnesses[0])
+			hashed, _ := testCloneProven(statement, capture.witnesses[0])
 			hashed.session.sendId = []byte("synthetic-id")
 			encoded, err := encodePartStatement(hashed)
 			if err != nil {
@@ -312,7 +312,7 @@ func TestPartCircuitCostsOfARealSend(t *testing.T) {
 		capture := testBdatCapture(t, leg)
 		total := 0
 		for i, statement := range capture.statements {
-			hashedStatement, hashedWitness := testClonePart(statement, capture.witnesses[i])
+			hashedStatement, hashedWitness := testCloneProven(statement, capture.witnesses[i])
 			accepted, evaluator, circuit := testRunPartCircuit(hashedStatement, hashedWitness)
 			if !accepted {
 				t.Fatalf("%s: %s: %v", leg.name, testFormat(statement), evaluator.Err())
@@ -335,7 +335,7 @@ func TestPartCircuitRefusesAForgedCarry(t *testing.T) {
 				if len(statement.carryIn) == 0 {
 					continue
 				}
-				hashedStatement, hashedWitness := testClonePart(statement, capture.witnesses[i])
+				hashedStatement, hashedWitness := testCloneProven(statement, capture.witnesses[i])
 				if accepted, evaluator, _ := testRunPartCircuit(hashedStatement, hashedWitness); !accepted {
 					t.Fatalf("%s: %s: the honest part: %v", leg.name, testFormat(statement), evaluator.Err())
 				}
@@ -393,8 +393,8 @@ func TestPartCircuitRefusesAnotherConnectionsKeys(t *testing.T) {
 		first := testBdatCapture(t, leg)
 		second := testBdatCapture(t, leg)
 		for i := 1; i < len(first.statements) && i < len(second.statements); i += 1 {
-			statement, witness := testClonePart(first.statements[i], first.witnesses[i])
-			otherStatement, other := testClonePart(second.statements[i], second.witnesses[i])
+			statement, witness := testCloneProven(first.statements[i], first.witnesses[i])
+			otherStatement, other := testCloneProven(second.statements[i], second.witnesses[i])
 			forged := testCloneWitness(witness)
 			forged.clientKey, forged.clientIv = other.clientKey, other.clientIv
 			forged.serverKey, forged.serverIv = other.serverKey, other.serverIv
