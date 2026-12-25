@@ -729,6 +729,13 @@ func (self *evsHttp) defaultEndpoint() *evsHttpEndpoint {
 	}
 }
 
+// Whether the client went over to another store since it took from, its endpoint then. Every store that a device holds has
+// the one url (StorageServiceUrl), so a held one is told from another by its endpoint alone.
+func (self *evsHttp) leftStore(from *evsHttpEndpoint) bool {
+	inUse := self.currentEndpoint()
+	return inUse.baseUrl != from.baseUrl || inUse.peerAuthenticated && inUse != from
+}
+
 // Whether err is the hosted store's refusal of a repo it does not hold yet, whose store is still moving up there: not there,
 // arriving, or moved at an earlier move down (storage_follow.go's reads row).
 func (self *evsHttp) repoToCome(err error) bool {

@@ -1099,7 +1099,7 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 			}
 			return
 		}
-		if self.client.http.currentEndpoint().baseUrl != endpoint.baseUrl && (err == nil || ctx.Err() == nil) {
+		if self.client.http.leftStore(endpoint) && (err == nil || ctx.Err() == nil) {
 			// the store left gave it, or refused it, as with the moved answer that brought the client over: the one in use now
 			// is asked for its own in the next round
 			obsolete = true
