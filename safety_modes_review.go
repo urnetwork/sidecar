@@ -152,6 +152,12 @@ func (self *Sidecar) SetSafetyApprovalSettingsIfCurrent(ctx context.Context, arg
 	if review == nil || review.owner != self {
 		return false, ErrSafetyApprovalSettingsChanged
 	}
+	// a choice made before this one lands first, and what it wrote is not what the person reviewed
+	endTurn, err := self.approvalsModeTurn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer endTurn()
 	withReview := review.withCurrentPolicy
 	if withOwner != nil {
 		withReview = func(use func() error) error {

@@ -170,6 +170,7 @@ type testWebSearchEnclaveBudget struct {
 	runBudgets []*ComputeBudget
 }
 
+// Admits the hold, noting its agent and its run's budgets.
 func (self *testWebSearchEnclaveBudget) Hold(ctx context.Context, holdId Id, agentId *Id, runBudgets []*ComputeBudget, priceNanoUsd int64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -248,6 +248,7 @@ func TestProgramImportGitArchive(t *testing.T) {
 // A host that shows a repository to signed-in readers alone.
 type testImportPrivateHost struct{ *importFixture }
 
+// Private, to a reader who is not signed in.
 func (self *testImportPrivateHost) ResolvePublicRef(ctx context.Context, repository, ref string) (string, error) {
 	return "", ErrProgramImportPrivate
 }
@@ -280,6 +281,7 @@ type testImportOutage struct {
 	down    int
 }
 
+// Counts the read, and fails it once the way out is down.
 func (self *testImportOutage) out() error {
 	self.reads++
 	if self.down <= self.reads {
@@ -288,6 +290,7 @@ func (self *testImportOutage) out() error {
 	return nil
 }
 
+// The fixture's answer while the way out is up.
 func (self *testImportOutage) ResolvePublicRef(ctx context.Context, repository, ref string) (string, error) {
 	if err := self.out(); err != nil {
 		return "", err
@@ -295,6 +298,7 @@ func (self *testImportOutage) ResolvePublicRef(ctx context.Context, repository, 
 	return self.importFixture.ResolvePublicRef(ctx, repository, ref)
 }
 
+// The fixture's answer while the way out is up.
 func (self *testImportOutage) PublicArchive(ctx context.Context, repository, commit string, limit int64) ([]byte, string, string, error) {
 	if err := self.out(); err != nil {
 		return nil, "", "", err
@@ -302,6 +306,7 @@ func (self *testImportOutage) PublicArchive(ctx context.Context, repository, com
 	return self.importFixture.PublicArchive(ctx, repository, commit, limit)
 }
 
+// A list of one skill while the way out is up.
 func (self *testImportOutage) PublicResource(ctx context.Context, address string, limit int64) ([]byte, error) {
 	if err := self.out(); err != nil {
 		return nil, err
@@ -349,6 +354,7 @@ type testImportNoProvider struct {
 	offers int
 }
 
+// Counts the ask; no provider can run it.
 func (self *testImportNoProvider) EnclaveOffer(ctx context.Context, size string) (*protocol.CanonicalAction, error) {
 	self.offers += 1
 	return nil, &EnclaveNoProviderError{Gates: []string{"fixture"}}
@@ -360,6 +366,7 @@ type testImportNoProviderList struct {
 	gate *ComputePolicyGate
 }
 
+// The gate over the verified policy.
 func (self *testImportNoProviderList) FeaturedPolicyGate() *ComputePolicyGate {
 	return self.gate
 }

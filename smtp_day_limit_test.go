@@ -55,6 +55,7 @@ type testSmtpStatusApi struct {
 	readCount int
 }
 
+// Counts the read and answers the status, or its error.
 func (self *testSmtpStatusApi) SmtpStatus(ctx context.Context) (*SmtpNetworkStatus, error) {
 	self.readCount++
 	return self.status, self.err

@@ -80,13 +80,14 @@ func (self *harnessReviewBase) keep(workspace *harnessWorkspace, held string) {
 	}
 }
 
-// The patch from the kept files to files, as git prints one, and the names of those it could not compare.
+// The patch from the kept files to files, as git prints one, and the names of those it could not compare. Each file keeps
+// its own part of it.
 func (self *harnessReviewBase) diff(files []harnessReviewFile) (string, []string) {
 	settings := DefaultGitSettings()
 	const mode = 0o100644
-	var pairs []*GitDiffFile
+	whole := &strings.Builder{}
 	var omitted []string
-	for _, file := range files {
+	for i, file := range files {
 		held, err := harnessWorkspacePath(file.Name)
 		if err != nil {
 			omitted = append(omitted, file.Name)
@@ -111,12 +112,10 @@ func (self *harnessReviewBase) diff(files []harnessReviewFile) (string, []string
 			pair.Status, pair.OldPath, pair.OldMode = GitDiffAdded, "", 0
 		}
 		pair.Hunks, pair.Binary = gitDiffFileHunks(pair, settings)
-		pairs = append(pairs, pair)
+		files[i].diff = strings.Join(GitDiffPatch(nil, []*GitDiffFile{pair}, settings), "\n") + "\n"
+		whole.WriteString(files[i].diff)
 	}
-	if len(pairs) == 0 {
-		return "", omitted
-	}
-	return strings.Join(GitDiffPatch(nil, pairs, settings), "\n") + "\n", omitted
+	return whole.String(), omitted
 }
 
 // What the run's own tools changed, for the mentor that checks the work before delivery (§31.10). A change it cannot be

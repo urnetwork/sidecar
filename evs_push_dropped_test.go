@@ -100,6 +100,7 @@ func (self *evsTestWorld) drop(path string, content string) (uint64, Id) {
 	return version, dropId
 }
 
+// Pushes a drop of history with its lists, beside changes, and answers its version.
 func (self *evsTestWorld) pushDrop(body *protocol.EvsDropHistory, lists []byte, changes ...*evsTestChange) uint64 {
 	self.t.Helper()
 	bodyBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)

@@ -165,13 +165,12 @@ func TestStoragePairEndsAnEarlierRunsWordBeforeItConfirms(t *testing.T) {
 			continue
 		}
 		// the worker looks again at each interval, and this device's window closes meanwhile
-		for heard := false; !heard; {
-			world.clock.advance(30 * time.Second)
-			awaitTestState(t, "the peer to hear of the new run", func() bool {
-				heard = b.engine.peerRefused(a.sidecarId)
-				return heard || 0 < world.clock.timersWithin(30*time.Second)
-			})
-		}
+		awaitTestState(t, "the peer to hear of the new run", func() bool {
+			if 0 < world.clock.timersWithin(30*time.Second) {
+				world.clock.advance(30 * time.Second)
+			}
+			return b.engine.peerRefused(a.sidecarId)
+		})
 		if listed := b.pairingOf(a); listed.State != IslandPairingEnded || !listed.NotFiledByPeer || a.admission(b).standing {
 			t.Fatalf("the peer lists %+v", listed)
 		}

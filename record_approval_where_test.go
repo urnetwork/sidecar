@@ -23,13 +23,16 @@ type testWhereStates struct {
 	asked    []Id
 }
 
+// Never forked.
 func (self *testWhereStates) Forked() bool { return false }
 
+// Notes the spender and answers the test's rule, or its error.
 func (self *testWhereStates) Govern(action *StoredCanonicalAction, spender Id, now time.Time) (SpendRule, error) {
 	self.asked = append(self.asked, spender)
 	return &testWhereRule{evidence: self.evidence}, self.err
 }
 
+// The test's devices, whichever member is asked for.
 func (self *testWhereStates) approvalDevices(memberId Id) []Id { return self.devices }
 
 // A rule whose approval counts through the channels in evidence.
@@ -38,11 +41,13 @@ type testWhereRule struct {
 	evidence []protocol.ApprovalChannel
 }
 
+// The channels the rule counts.
 func (self *testWhereRule) Evidence() []protocol.ApprovalChannel { return self.evidence }
 
 // The names a request shows for its devices, by id.
 type testWhereNames map[Id]string
 
+// The names themselves.
 func (self testWhereNames) ApprovalDeviceNames(ctx context.Context) (map[Id]string, error) {
 	return self, nil
 }

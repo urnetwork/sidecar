@@ -37,6 +37,7 @@ type testHandbackWorld struct {
 	lost      int
 }
 
+// A device whose log's store left it, with evs and api set for the hand-back.
 func newTestHandbackWorld(t *testing.T) *testHandbackWorld {
 	t.Helper()
 	instance, _, _ := enrolledInstance(t)
@@ -97,6 +98,7 @@ func newTestHandbackWorld(t *testing.T) *testHandbackWorld {
 	return world
 }
 
+// Whether the device recorded that the hosted log stopped.
 func (self *testHandbackWorld) stopped(t *testing.T) bool {
 	t.Helper()
 	record, err := self.sidecar.storageStateRecord()

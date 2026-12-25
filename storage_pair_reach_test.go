@@ -452,6 +452,7 @@ type testPairReachClock struct {
 	afterFunc func()
 }
 
+// The clock's timer, told of once it is set.
 func (self *testPairReachClock) AfterFunc(timeout time.Duration, function func()) func() bool {
 	stop := self.Clock.AfterFunc(timeout, function)
 	self.afterFunc()

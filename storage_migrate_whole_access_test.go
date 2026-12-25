@@ -30,10 +30,12 @@ type testConfigAdopter struct {
 
 var _ ConfigLogAdopter = (*testConfigAdopter)(nil)
 
+// Refused: nothing is posted here.
 func (self *testConfigAdopter) PostConfigAdopt(ctx context.Context, adoption *ConfigAdoption) (*bridge.AuthPin, error) {
 	return nil, errors.New("this test reads alone")
 }
 
+// The entries as one page, or the refusal.
 func (self *testConfigAdopter) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	if self.err != nil {
 		return nil, self.err
@@ -257,6 +259,7 @@ type testLogReleaser struct {
 	release func(tip *bridge.AuthPin) (*bridge.AuthPin, error)
 }
 
+// The test's answer.
 func (self *testLogReleaser) PostConfigRelease(ctx context.Context, tip *bridge.AuthPin) (*bridge.AuthPin, error) {
 	return self.release(tip)
 }

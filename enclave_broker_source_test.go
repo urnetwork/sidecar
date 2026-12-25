@@ -49,6 +49,7 @@ type testEnclaveBrokerSource struct {
 	minted  []time.Duration
 }
 
+// A source of an enclave that the net admitted, over the test's broker.
 func newTestEnclaveBrokerSource(t *testing.T) *testEnclaveBrokerSource {
 	t.Helper()
 	net := newTestEnclaveNet(t)

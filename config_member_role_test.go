@@ -395,6 +395,7 @@ type testMemberFollower struct {
 	away error
 }
 
+// Fails while the follower is away, and otherwise takes up the log's state.
 func (self *testMemberFollower) newestState(ctx context.Context) (*ConfigState, error) {
 	if self.away != nil {
 		return nil, self.away

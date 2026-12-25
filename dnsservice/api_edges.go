@@ -14,6 +14,10 @@
 //     warns of it after its 10 minutes (§12.6's "or silent");
 //   - forgotten at api.edge_report_keep_s, as a block retired for good is, and then counted nowhere.
 //
+// An entry from after a reader's now is read like one from before it: another API block took it, whose clock may run
+// ahead, or it landed between the reader's look at its clock and at the store. It is fresh within
+// api.edge_report_fresh_s of now and silent past that, never left out, since a block left out is one nobody waits for.
+//
 // So an NS's served serial is every block's behind its address (§12.6's running NS): the least of the fresh
 // blocks that name it, and none at all while any that names it is silent or none names it
 // (NewDnsReportedSoaReader). The restore's serial rises above every block's, silent ones included, since a
@@ -74,10 +78,9 @@ func (self *DnsEdgeReport) Key() string {
 	return self.Host + "/" + self.Block
 }
 
-// Whether the entry is fresh at now under fresh: younger than it, and from no later than now.
+// Whether the entry is fresh at now under fresh: less than it from now, on either side (see the file header).
 func (self *DnsEdgeReport) freshAt(now time.Time, fresh time.Duration) bool {
-	age := now.Sub(self.ReportTime)
-	return 0 <= age && age < fresh
+	return now.Sub(self.ReportTime).Abs() < fresh
 }
 
 // A copy that shares nothing with this one.
@@ -123,8 +126,8 @@ type DnsEdgeReportStore interface {
 	// Keeps report as root's entry for its host and block, replacing that block's last, for keep after its
 	// report time.
 	RecordEdgeReport(ctx context.Context, root string, report *DnsEdgeReport, keep time.Duration) error
-	// Every entry of root whose report time is within keep before now, and none from after now, in host then
-	// block order. An entry the store cannot read is left out.
+	// Every entry of root whose report time is no more than keep before now, those from after now among them (see
+	// the file header), in host then block order. An entry the store cannot read is left out.
 	EdgeReports(ctx context.Context, root string, now time.Time, keep time.Duration) ([]*DnsEdgeReport, error)
 }
 

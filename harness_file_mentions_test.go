@@ -32,6 +32,7 @@ type testMentionNetwork struct {
 	repos map[Id]*testMentionRepo
 }
 
+// The repo set for repoId, nil for none.
 func (self *testMentionNetwork) EvsRepo(repoId Id) harnessEvsRepo { return self.repos[repoId] }
 
 // Adds a repo of files, answering it, its ref and what ur calls it.

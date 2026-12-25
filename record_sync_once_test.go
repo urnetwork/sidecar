@@ -2,6 +2,8 @@
 
 package sidecar
 
+// One check reads each log from the store once (record_sync_once.go), and callers that ask together share one read.
+
 import (
 	"context"
 	"errors"
@@ -10,12 +12,14 @@ import (
 	"testing"
 )
 
+// Streams that count their listings, and fail them while fault is set.
 type testCountedStreams struct {
 	*testInlineStreams
 	listed int
 	fault  error
 }
 
+// Counts the listing, which fails while fault is set.
 func (self *testCountedStreams) Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error) {
 	self.listed++
 	if self.fault != nil {
@@ -96,8 +100,10 @@ func TestRecordSyncOnce(t *testing.T) {
 	step("the check over", check, 6, nil)
 }
 
+// A view of the network in which nobody reads a log.
 type testRecordNoReads struct{ RecordAuthView }
 
+// Nobody.
 func (self *testRecordNoReads) Reads(logId Id, sidecarId Id) bool { return false }
 
 // Each look a Talk session takes at its installation is one such check, over when it answered.
@@ -125,11 +131,13 @@ func TestImportTalkLooksOnce(t *testing.T) {
 	}
 }
 
+// A live import that counts its looks by the check each belongs to.
 type testImportLooks struct {
 	*importLiveFixture
 	looks map[*recordSyncOnce]int
 }
 
+// Counts the look under its check, nil for none.
 func (self *testImportLooks) importState(ctx context.Context, entry Id) (*programImportState, error) {
 	self.looks[recordSyncOnceOf(ctx)]++
 	return self.importLiveFixture.importState(ctx, entry)
@@ -142,6 +150,7 @@ type testHeldStreams struct {
 	letGo   chan struct{}
 }
 
+// Tells of the listing and waits until it is let go, where the test holds them.
 func (self *testHeldStreams) Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error) {
 	if self.listing != nil {
 		self.listing <- struct{}{}
@@ -157,6 +166,7 @@ type testSyncWaitContext struct {
 	once  sync.Once
 }
 
+// Tells of the first ask.
 func (self *testSyncWaitContext) Err() error {
 	self.once.Do(func() { self.waits <- struct{}{} })
 	return self.Context.Err()
@@ -216,6 +226,7 @@ type testHeldSyncContext struct {
 	once  sync.Once
 }
 
+// Waits at its first question until the test lets it go.
 func (self *testHeldSyncContext) Err() error {
 	self.once.Do(func() {
 		self.waits <- struct{}{}

@@ -46,6 +46,7 @@ type testAntigravityAnswer struct {
 	allow  bool
 }
 
+// Answers as the person who confirmed it.
 func (self *testAntigravityAsk) reply(allow bool) {
 	self.answer <- testAntigravityAnswer{origin: sidecar.SidecarActConfirmed, allow: allow}
 }
@@ -67,6 +68,7 @@ type testAntigravityComputer struct {
 	records   []sidecar.GooglePlanEvent
 }
 
+// That laptop with its models listed, on a Google that change may set otherwise.
 func newTestAntigravityComputer(t *testing.T, change func(*sidecar.GooglePlanSettings)) *testAntigravityComputer {
 	t.Helper()
 	google, err := computetest.NewFakeAntigravityGoogle(t.Name())
@@ -178,12 +180,14 @@ func (self *testAntigravityComputer) signIn() {
 	}
 }
 
+// The offer the phone shows now.
 func (self *testAntigravityComputer) shown() *sidecar.GooglePlanOffer {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.offer
 }
 
+// The events recorded of run.
 func (self *testAntigravityComputer) recorded(run sidecar.Id) []sidecar.GooglePlanEvent {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -196,6 +200,7 @@ func (self *testAntigravityComputer) recorded(run sidecar.Id) []sidecar.GooglePl
 	return events
 }
 
+// A task on the laptop, from its default model.
 func (self *testAntigravityComputer) task(text string) *sidecar.GooglePlanTask {
 	return &sidecar.GooglePlanTask{MachineId: self.laptop, RunId: sidecar.NewId(), Model: "gemini-4-carbon", Effort: sidecar.InferEffortHigh, Task: text}
 }
@@ -208,6 +213,7 @@ type testAntigravityRun struct {
 	done  chan struct{}
 }
 
+// Runs task from the phone, on a goroutine of its own.
 func (self *testAntigravityComputer) start(task *sidecar.GooglePlanTask) *testAntigravityRun {
 	run := &testAntigravityRun{task: task, done: make(chan struct{})}
 	go func() {
@@ -248,6 +254,7 @@ func (self *testAntigravityComputer) prompt(run *testAntigravityRun, text string
 	return nil
 }
 
+// Waits for reached, which must come before run ends.
 func (self *testAntigravityComputer) await(what string, reached <-chan struct{}, run *testAntigravityRun) {
 	self.t.Helper()
 	select {

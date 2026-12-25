@@ -7,7 +7,6 @@
 package sidecar
 
 import (
-	"math/rand"
 	"testing"
 )
 
@@ -18,17 +17,17 @@ func FuzzIndexExtractStreamEqualsWhole(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, content []byte, seed int64, shape uint8) {
-		random := rand.New(rand.NewSource(seed))
+		random := testIndexRandom(seed)
 		settings := DefaultIndexFormatSettings()
 		if shape%2 == 1 {
 			// small chunks, so documents and their overlaps meet every stage
-			settings.ChunkByteCount = 8 + random.Intn(200)
-			settings.OverlapByteCount = random.Intn(settings.ChunkByteCount)
+			settings.ChunkByteCount = 8 + random.IntN(200)
+			settings.OverlapByteCount = random.IntN(settings.ChunkByteCount)
 		}
-		settings.ExtractReadByteCount = 1 + random.Intn(64)
+		settings.ExtractReadByteCount = 1 + random.IntN(64)
 		limit := 1 + int(shape)
 		cut := func(remaining int) int {
-			return 1 + random.Intn(limit)
+			return 1 + random.IntN(limit)
 		}
 		path := []byte("m/202611/00/1")
 		whole, _ := testIndexWholeDocuments(t, true, path, content, settings)

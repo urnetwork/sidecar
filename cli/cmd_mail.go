@@ -353,6 +353,9 @@ func formatUrMailStatus(reply *urMailStatusReply) []string {
 		receiver += ": " + reply.Problem
 	}
 	lines = append(lines, "receiver:   "+receiver)
+	if 0 < reply.OlderTlsSessionCount {
+		lines = append(lines, fmt.Sprintf("older TLS:  %d deliveries came without post-quantum protection, as the sending server's software lacks it", reply.OlderTlsSessionCount))
+	}
 	if reply.Sender != nil {
 		sender := "not sending"
 		if reply.Sender.Running {
