@@ -463,11 +463,12 @@ func (self *Sidecar) retireStoreIndexer(ctx context.Context, state *ConfigState,
 	if err != nil {
 		return err
 	}
-	if _, err := act.Run(ctx, nil); err != nil {
+	pins, err := act.Run(ctx, nil)
+	if err != nil {
 		return err
 	}
 	if designation.Retire {
-		self.endRetiredEnclaveKeeping(ctx, designation.Scope)
+		self.endRetiredEnclaveKeeping(ctx, pins, designation.Scope)
 	}
 	return nil
 }

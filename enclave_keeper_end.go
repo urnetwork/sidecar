@@ -16,6 +16,7 @@ import (
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // One enclave whose settings name this device as its keeper.
@@ -106,8 +107,8 @@ func (self *EnclaveKeeperSettings) keptBy(ctx context.Context, retired ...protoc
 
 // Ends this device's appointment for each of kept that still names it. Answers those that go on naming it, with the
 // first reason, so that a write that didn't land is never told as an end. With seen, the config position this device
-// judged itself at, an appointment written past it stands: whoever wrote that may have read a designation this device
-// has yet to. Zero ends every one, as its person asked.
+// was judged at, an appointment written past it stands: whoever wrote that may have read a designation this device has
+// yet to. Zero ends every one, as its person asked.
 func (self *EnclaveKeeperSettings) endKept(ctx context.Context, kept []*EnclaveKept, seen uint64) (left []*EnclaveKept, reason error) {
 	for _, enclave := range kept {
 		if err := self.endOne(ctx, enclave.EnclaveId, seen); err != nil {
@@ -146,9 +147,18 @@ func (self *EnclaveKeeperSettings) endOne(ctx context.Context, enclaveId Id, see
 	}
 }
 
-// Ends what rested on this device's designations at the scopes of retired, which its person just retired. The
-// retirement stands whatever comes of this: an appointment that could not end is ended at the daemon's next look.
-func (self *Sidecar) endRetiredEnclaveKeeping(ctx context.Context, retired ...protocol.IndexerScope) {
+// Ends what rested on this device's designations at the scopes of retired, which its person just retired at pins, the
+// log's positions of that act. An appointment written past them stands: a person made it on another device a moment
+// later, knowing of the retirement, as after naming this device an indexer anew. The retirement stands whatever comes of
+// this: an appointment that could not end is ended at the daemon's next look.
+func (self *Sidecar) endRetiredEnclaveKeeping(ctx context.Context, pins []*bridge.AuthPin, retired ...protocol.IndexerScope) {
+	seen := uint64(0)
+	for _, pin := range pins {
+		seen = max(seen, pin.GetVersion())
+	}
+	if seen == 0 {
+		return
+	}
 	state, err := self.verifiedConfigState()
 	if err != nil || state == nil || !state.AuthFeatureOn(AuthFeatureEnclaves) {
 		return
@@ -161,7 +171,7 @@ func (self *Sidecar) endRetiredEnclaveKeeping(ctx context.Context, retired ...pr
 	defer cancel()
 	kept, err := settings.keptBy(ctx, retired...)
 	if err == nil {
-		_, err = settings.endKept(ctx, kept, 0)
+		_, err = settings.endKept(ctx, kept, seen)
 	}
 	if err != nil {
 		self.log.Infof("[enclave]an appointment as a keeper waits for this device's next look to end: %s", err)
