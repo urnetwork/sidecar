@@ -829,6 +829,12 @@ type harnessRecordRun struct {
 	cost        *RecordRunCost
 }
 
+// The model's name as a context entry holds it: a catalog's name (InferSettings.NameMaxByteCount) can be longer, and the
+// record would refuse the entry whole.
+func (self *harnessRecordRun) contextModel() string {
+	return harnessRecordCut(self.model, DefaultRecordBodySettings().ModelByteCount)
+}
+
 // Keeps the run's first byteCount of prompts, none empty: a context entry holds no more of them (RECORD.md section 6.4),
 // and the record would refuse one with more whole, its model change with it.
 func (self *harnessRecordRun) addPrompt(prompt string, byteCount int) {
@@ -966,7 +972,7 @@ func (self *harnessRecorder) writeContextWithLock(ctx context.Context, runId Id,
 		run.model = model
 	}
 	body := &protocol.ContextBody{Stage: stage, Harness: harnessRecordHarness, HarnessVersion: self.args.Version,
-		AgentLabel: label, Model: run.model}
+		AgentLabel: label, Model: run.contextModel()}
 	if stage == 1 && 0 < len(run.prompts) {
 		body.Title = harnessRecordCut(run.prompts[0], 120)
 	}

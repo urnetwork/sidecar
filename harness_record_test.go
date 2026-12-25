@@ -478,6 +478,30 @@ func TestHarnessModelChangeCutsLongPrompts(t *testing.T) {
 	}
 }
 
+// A context entry names a model whose name is longer than the format's 64 bytes by its start.
+func TestHarnessContextCutsALongModelName(t *testing.T) {
+	entry := testInferRemoteEntry("chutes", "dolphin-mistral-24b-venice-edition-with-a-longer-context-window", ComputeLabelNone, InferEffortHigh)
+	world := newHarnessRecordTestWorld(t, newHarnessScriptedRouter(t, entry), nil)
+	world.router.script(harnessTextCall("first"))
+	model := entry.Name(InferEffortHigh)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "namer", Model: model})
+	harnessPromptIdle(t, agent, "one")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	contexts, _ := world.record.ofKind(RecordKindContext)
+	if len(contexts) != 1 {
+		t.Fatalf("%d contexts", len(contexts))
+	}
+	body := harnessRecordBody(t, contexts[0], &protocol.ContextBody{})
+	if err := RecordBodyValidate(RecordKindContext, body); err != nil {
+		t.Fatalf("the record refuses the run's context: %v", err)
+	}
+	if held := body.GetModel(); held != model[:DefaultRecordBodySettings().ModelByteCount] {
+		t.Fatalf("the run's context names %q", held)
+	}
+}
+
 // A built-in's keep: false result, a web search's, is journaled as its stub: the session entry holds neither its text
 // nor its details, and its call is not exact.
 func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
