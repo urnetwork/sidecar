@@ -81,6 +81,15 @@ type testRealProofSystem interface {
 // The new method's binding, where real_proof_vole_test.go is built in.
 var testVoleRealProofs func() testRealProofSystem
 
+// Skips a test of real proofs where they are Groth16's and this leg compiles no circuit (testNeedCircuits). The new
+// proof compiles none, so its tests run in every leg.
+func ExportNeedRealProofs(t *testing.T) {
+	t.Helper()
+	if _, groth16 := testRealProofs(t).(*testProofSystem); groth16 {
+		testNeedCircuits(t)
+	}
+}
+
 func testRealProofs(t testing.TB) testRealProofSystem {
 	if os.Getenv("SMTPPROOF_PROOF_SYSTEM") != "groth16" && testVoleRealProofs != nil {
 		return testVoleRealProofs()
@@ -284,21 +293,55 @@ type ExportedHonestProofs struct {
 	Proving time.Duration
 }
 
-type testVerifierFunc func(ctx context.Context, statement *partStatement, proof []byte) error
+// A gate's verifier that is verify, for connections whose commitments are proofs' kind.
+type testVerifierOver struct {
+	proofs testRealProofSystem
+	verify func(ctx context.Context, statement *partStatement, proof []byte) error
+}
 
-func (self testVerifierFunc) verifyPart(ctx context.Context, statement *partStatement, proof []byte) error {
-	return self(ctx, statement, proof)
+func (self *testVerifierOver) verifyPart(ctx context.Context, statement *partStatement, proof []byte) error {
+	return self.verify(ctx, statement, proof)
+}
+
+func (self *testVerifierOver) hashCommitments() bool {
+	return backendHashCommitments(self.proofs)
+}
+
+// Whether a key part's real proof holds the keys to their secret (Z1): always under the new proof, and under Groth16
+// on the production shapes alone.
+func ExportRealProofsDeriveKeys(t *testing.T) bool {
+	t.Helper()
+	proofs := testRealProofs(t)
+	groth16, ok := proofs.(*testProofSystem)
+	return !ok || groth16.production()
+}
+
+// Captures an honest send for real proofs, with the commitments the proof system in use opens: kind is "split name"
+// for ExportSplitNameCapture's message, "groups" for ExportGroupsCapture's envelope, or empty for ExportCapture's.
+func ExportRealProofCapture(t *testing.T, kind string, legIndex int, data bool) *ExportedCapture {
+	t.Helper()
+	hash := backendHashCommitments(testRealProofs(t))
+	switch kind {
+	case "":
+		return exportLinesCapture(t, legIndex, data, 0, hash)
+	case "groups":
+		return exportLinesCapture(t, legIndex, data, 1, hash)
+	case "split name":
+		return exportCutHeaderCapture(t, legIndex, data, testSplitNameTail, testSplitNameOctets, hash)
+	}
+	t.Fatalf("no capture is %q", kind)
+	return nil
 }
 
 // Proves every part of an honest capture for real and passes it through the gate on those proofs. Then every
 // proof is held against every other part's statement, which none may fit.
 func ExportProveHonest(t *testing.T, name string, capture *ExportedCapture) *ExportedHonestProofs {
 	t.Helper()
-	testNeedCircuits(t)
+	ExportNeedRealProofs(t)
 	proofs := testRealProofs(t)
 	honest := &ExportedHonestProofs{capture: capture, parts: map[int]*testProvenPart{}}
 	at := 0
-	err := testReplayThrough(capture, testVerifierFunc(func(ctx context.Context, statement *partStatement, _ []byte) error {
+	err := testReplayThrough(capture, &testVerifierOver{proofs: proofs, verify: func(ctx context.Context, statement *partStatement, _ []byte) error {
 		if err := proofs.prepare(statement); err != nil {
 			return fmt.Errorf("part %d: %w", statement.index, err)
 		}
@@ -314,7 +357,7 @@ func ExportProveHonest(t *testing.T, name string, capture *ExportedCapture) *Exp
 		}
 		honest.parts[at] = &testProvenPart{index: statement.index, public: public, encoded: encoded, statement: testCloneStatement(statement)}
 		return proofs.verifyPart(ctx, statement, encoded)
-	}), &at)
+	}}, &at)
 	if err != nil {
 		t.Fatalf("%s: an honest connection was refused: %v", name, err)
 	}
@@ -362,7 +405,7 @@ func (self *ExportedHonestProofs) Forge(t *testing.T, name string, forged *Expor
 	proofs := testRealProofs(t)
 	forgery := &ExportedForgery{}
 	at := 0
-	err := testReplayThrough(forged, testVerifierFunc(func(ctx context.Context, statement *partStatement, _ []byte) error {
+	err := testReplayThrough(forged, &testVerifierOver{proofs: proofs, verify: func(ctx context.Context, statement *partStatement, _ []byte) error {
 		public, err := proofs.publicInputs(statement)
 		if err != nil {
 			forgery.Part, forgery.Unprovable = statement.index, true
@@ -391,7 +434,7 @@ func (self *ExportedHonestProofs) Forge(t *testing.T, name string, forged *Expor
 			}
 		}
 		return errors.New("no proof of the forged part")
-	}), &at)
+	}}, &at)
 	forgery.Accepted = err == nil
 	if forgery.Part == 0 {
 		forgery.Gate = err
@@ -589,6 +632,16 @@ func ExportRecarry(t *testing.T, capture *ExportedCapture) {
 		}
 		if err != nil {
 			state = scanStart
+		}
+		if witness.CarryOutHashBlind != nil {
+			domain := byte(commitHashDomainHeader)
+			if headerCount < seen {
+				domain = commitHashDomainBody
+			}
+			if part.Carry, err = commitCarryHash(domain, uint32(state), witness.CarryOutHashBlind); err != nil {
+				t.Fatal(err)
+			}
+			continue
 		}
 		commitment, err := commitCarry(uint32(state), importedBlind(witness.CarryOutBlind))
 		if err != nil {

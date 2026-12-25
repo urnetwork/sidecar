@@ -370,12 +370,25 @@ func (self *instrumenter) f2CircuitFunction(function *ast.FuncDecl) {
 	})
 }
 
-// Each field of each transcript hash in a function: a call whose first argument is a label of the proof's
-// own. A literal is left as it is, since its type comes from the call.
+// The methods that put one field into a transcript (zk/vole's transcript.go).
+var transcriptFieldMethods = []string{"field", "uint32Field"}
+
+// Each field of each transcript hash in a function: an argument after a label of the proof's own, or what a
+// transcript's method adds. A literal is left as it is, since its type comes from the call.
 func (self *instrumenter) transcripts(function *ast.FuncDecl) {
 	ast.Inspect(function.Body, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
-		if !ok || len(call.Args) < 2 || call.Ellipsis.IsValid() {
+		if !ok || call.Ellipsis.IsValid() {
+			return true
+		}
+		if _, method := call.Fun.(*ast.SelectorExpr); method && len(call.Args) == 1 && slices.Contains(transcriptFieldMethods, calledName(call)) {
+			// not where the methods themselves are written, which every field passes through
+			if !slices.Contains(transcriptFieldMethods, self.function) {
+				self.add(kindTranscript, call.Args[0], "mutantField(#, ", ")")
+			}
+			return true
+		}
+		if len(call.Args) < 2 {
 			return true
 		}
 		label, ok := call.Args[0].(*ast.BasicLit)

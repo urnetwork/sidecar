@@ -116,6 +116,12 @@ func testExpectHeaderRecords(t *testing.T, name string, parts []*sidecar.SmtpPro
 // As ExportCapture, sending message whole, its header block in headerRecords records.
 func ExportMessageCapture(t *testing.T, legIndex int, data bool, message string, headerRecords uint32) *ExportedCapture {
 	t.Helper()
+	return exportMessageCapture(t, legIndex, data, message, headerRecords, false)
+}
+
+// As ExportMessageCapture, publishing hash commitments if hash is set.
+func exportMessageCapture(t *testing.T, legIndex int, data bool, message string, headerRecords uint32, hash bool) *ExportedCapture {
+	t.Helper()
 	leg := testTlsLegs()[legIndex%len(testTlsLegs())]
 	settings := DefaultProverSettings()
 	if data {
@@ -123,7 +129,7 @@ func ExportMessageCapture(t *testing.T, legIndex int, data bool, message string,
 		settings.testDataRecordByteCount = 12
 	}
 	job := testMessageJob(message, data)
-	send := testRunSend(t, leg, testMxDefaults(), settings, job)
+	send := testRunSendCommitting(t, leg, testMxDefaults(), settings, job, hash)
 	testExpectOneTransaction(t, leg, send, job)
 	testExpectHeaderRecords(t, leg.name, send.edge.parts, headerRecords)
 	fixture := &testGateFixture{leg: leg, preamble: newSessionPreamble(job.Preamble, DefaultProofSettings()), trace: send.edge.trace, parts: send.edge.parts}
@@ -133,11 +139,16 @@ func ExportMessageCapture(t *testing.T, legIndex int, data bool, message string,
 // As ExportCapture, with a header block of two records whose first ends cut octets into tail.
 func ExportCutHeaderCapture(t *testing.T, legIndex int, data bool, tail string, cut int) *ExportedCapture {
 	t.Helper()
+	return exportCutHeaderCapture(t, legIndex, data, tail, cut, false)
+}
+
+func exportCutHeaderCapture(t *testing.T, legIndex int, data bool, tail string, cut int, hash bool) *ExportedCapture {
+	t.Helper()
 	block := ExportCutHeaderBlock(legIndex, tail, cut)
 	if block == "" {
 		t.Fatalf("no header block ends its first record %d octets into its tail", cut)
 	}
-	return ExportMessageCapture(t, legIndex, data, block+testExportBody, 2)
+	return exportMessageCapture(t, legIndex, data, block+testExportBody, 2, hash)
 }
 
 // As ExportCapture, with the header block in two records, the first ending inside a field's name.
