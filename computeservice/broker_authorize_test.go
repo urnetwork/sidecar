@@ -350,6 +350,9 @@ func (self *testDirectLedger) Release(ctx context.Context, networkId sidecar.Id,
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.released = append(self.released, opKey)
+	if _, ok := self.charged[opKey]; ok {
+		return controller.ComputeReleaseSettled, nil
+	}
 	if _, ok := self.open[opKey]; !ok {
 		return controller.ComputeReleaseGone, nil
 	}

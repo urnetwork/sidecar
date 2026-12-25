@@ -188,6 +188,9 @@ type ServiceToolEnv struct {
 	Authorize func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)
 	// Raises a ui_request on a run a person is attached to (a disclosure, Use on this device); nil where none is.
 	Ask func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
+	// Shows the run's views an event, the connection card of a connection that ended (oauth_event.go); nil where the
+	// caller has none, MCP's.
+	Emit func(event *HarnessEvent) error
 	// The call came from an enclave's agents' container, through its socket (§11.10): refused, since the container is the
 	// run's that made it (§7.8; oauth_enclave.go). A run the socket tainted is refused alike, by its taint reason.
 	Container bool
