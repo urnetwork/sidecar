@@ -1700,6 +1700,14 @@ func (self *evsQueue) leftCount() int {
 	return min(int(self.waitingCount.Load()), left)
 }
 
+// How many changes wait for the store in use's holder, and how many wait for none (leftCount), both of one count of what
+// waits: a change made or ended between two reads of it would have the first below zero.
+func (self *evsQueue) waitingAndLeft() (int, int) {
+	waiting := int(self.waitingCount.Load())
+	left := min(waiting, self.leftCount())
+	return waiting - left, left
+}
+
 // Ends a waiting change as outcome says: its outcome kept, its record no longer waiting, its paths' index moved, the
 // version each committed write landed at noted, and its content out of the cache.
 func (self *evsQueue) end(record *evsQueueRecord) error {
@@ -2146,7 +2154,7 @@ func (self *EvsClient) QueueStatus() (*EvsQueueStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	status.Count = int(queue.waitingCount.Load()) - queue.leftCount()
+	status.Count, _ = queue.waitingAndLeft()
 	if holderId, ok := self.cacheHolder(); ok {
 		status.Count += self.queuedGitUpdates()
 		if status.HolderId == nil || *status.HolderId != holderId {
@@ -2215,8 +2223,8 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 		}
 		return
 	}
-	left := min(waiting, queue.leftCount())
-	state.Queued += waiting - left
+	queued, left := queue.waitingAndLeft()
+	state.Queued += queued
 	state.Left += left
 }
 
