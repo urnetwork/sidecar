@@ -110,10 +110,8 @@ func (self *AttachedHarnessHost) release(session *attachedHostSession, id AgentT
 	}
 	if held.extra != nil {
 		held.extra.close()
-		if held.extra.session != nil {
-			// a session its person opens again later is theirs, as any is
-			delete(self.ownSessions, held.extra.session.Facts().Session)
-		}
+		// a session its person opens again later is theirs, as any is
+		delete(self.ownSessions, held.extra.name)
 	}
 	delete(session.tasks, id)
 	session.session.Queued = session.waiting()
@@ -153,7 +151,29 @@ func (self *AttachedHarnessHost) forget(name string) {
 // A host can answer only its own authenticated agent's direct thread.
 // A stale thread read cannot produce an acknowledgement for a new task.
 func (self *attachedVault) reply(ctx context.Context, card *attachedCard, response *AgentAttachedRun, id AgentMessageId) (*AgentSendResult, error) {
-	if card == nil || card.finished() || card.hostId != self.place.sidecarId || !response.valid(self.agents.settings) {
+	if !response.valid(self.agents.settings) {
+		return nil, errAttachedStale
+	}
+	prepared, err := self.prepareReply(ctx, card)
+	if err != nil {
+		return nil, err
+	}
+	if id == (AgentMessageId{}) {
+		id, err = NewAgentMessageId()
+		if err != nil {
+			return nil, err
+		}
+	}
+	prepared.message.Run = response
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return self.agents.landPrepared(ctx, prepared, id)
+}
+
+// The run's next message to its asker, before it says anything. It only reads.
+func (self *attachedVault) prepareReply(ctx context.Context, card *attachedCard) (*agentPreparedSend, error) {
+	if card == nil || card.finished() || card.hostId != self.place.sidecarId {
 		return nil, errAttachedStale
 	}
 	opening := card.opening
@@ -173,17 +193,7 @@ func (self *attachedVault) reply(ctx context.Context, card *attachedCard, respon
 		prepared.message.From.RepoId != opening.RepoId || prepared.message.Seq != card.latest+1 {
 		return nil, errAttachedStale
 	}
-	if id == (AgentMessageId{}) {
-		id, err = NewAgentMessageId()
-		if err != nil {
-			return nil, err
-		}
-	}
-	prepared.message.Run = response
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return self.agents.landPrepared(ctx, prepared, id)
+	return prepared, nil
 }
 
 // All dispatches, including a queued turn, recheck the device, model,
@@ -438,14 +448,19 @@ func (self *attachedReservation) latest(ctx context.Context, vault *attachedVaul
 // a store is given up.
 func (self *attachedReservation) reread(ctx context.Context, vault *attachedVault, now time.Time) (card *attachedCard, thread *AgentThreadRead, again bool, err error) {
 	card, thread, err = self.latest(ctx, vault)
+	return card, thread, self.readAgain(vault, now, err), err
+}
+
+// Whether a read of the run's thread that ended in err decides nothing yet.
+func (self *attachedReservation) readAgain(vault *attachedVault, now time.Time, err error) bool {
 	if !errors.Is(err, errAttachedStale) {
 		self.staleAt = time.Time{}
-		return card, thread, err != nil, err
+		return err != nil
 	}
 	if self.staleAt.IsZero() {
 		self.staleAt = now
 	}
-	return nil, nil, now.Before(self.staleAt.Add(vault.agents.settings.Attached.WatchTimeout)), err
+	return now.Before(self.staleAt.Add(vault.agents.settings.Attached.WatchTimeout))
 }
 
 // The local session lock covers both gate checks, queue transition and
