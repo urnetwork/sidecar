@@ -468,6 +468,75 @@ func TestDirectoryDecideAnewBeforeAnythingIsSigned(t *testing.T) {
 	}
 }
 
+// A requester whose state lags the approver's cannot judge the decided notice yet, and does not write its own pending
+// one over it: once its state is there, the approval reaches it.
+func TestDirectoryDecideOutlivesARequesterThatLags(t *testing.T) {
+	env := newTestDecideEnv(t)
+	stale := env.world.directoryAuth.Tip()
+	behind := false
+	env.requester = env.world.deviceWith(env.requester.writer, &testDirectoryClientOptions{auth: func() sidecar.DirectoryAuthView {
+		if behind {
+			return stale
+		}
+		return env.world.directoryAuth.Tip()
+	}})
+	env.bind(env.requester)
+	filed := env.mustFile(env.requester, env.ask())
+	env.world.publish()
+	if decided := env.mustDecide(env.approver, filed.RequestId, true); decided.Ended != sidecar.DirectoryDecideWritten {
+		t.Fatalf("decided %+v", decided)
+	}
+
+	behind = true
+	env.upkeep(env.requester)
+	env.approver.mustSync(t)
+	if notice := testNoticeAt(t, env.approver, filed.NoticePath); notice.GetState() != uint32(sidecar.DirectoryNoticeStateDecided) ||
+		notice.GetOutcome() != uint32(sidecar.DirectoryOutcomeApproved) {
+		t.Fatalf("after the lagging requester's upkeep the path holds %v", notice)
+	}
+	if count := testAlarmCount(env.requester, sidecar.SidecarRecordAlarmPathRule); count != 0 {
+		t.Fatalf("%d path_rule alarms for a version it could not judge", count)
+	}
+
+	behind = false
+	env.upkeep(env.requester)
+	if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestApproved {
+		t.Fatalf("the requester reads %s once its state is there", view.State)
+	}
+}
+
+// A version no rule takes, written over a pending notice its requester already read, holds no decision up: the
+// requester writes its pending notice again, and the approver decides.
+func TestDirectoryDecideAfterABreachOfANoticeAlreadyRead(t *testing.T) {
+	env := newTestDecideEnv(t)
+	intruderWriter := env.world.memberWriter(sidecar.NewId())
+	env.world.publish()
+	intruder := env.device(intruderWriter)
+	filed := env.mustFile(env.requester, env.ask())
+	env.upkeep(env.requester)
+	if mine := env.request(env.requester, filed.RequestId); mine.Notice == nil {
+		t.Fatal("the requester did not read its own notice")
+	}
+	testPutNotice(t, env.testRequestsEnv, intruder, filed.NoticePath, &protocol.DirectoryNotice{
+		RequestId:          filed.RequestId.Bytes(),
+		RequesterSidecarId: env.requester.writer.sidecarId.Bytes(),
+		EntrySeq:           filed.EntrySeq,
+		NotAfterMillis:     filed.NotAfterMillis,
+		State:              uint32(sidecar.DirectoryNoticeStateDecided),
+		Outcome:            uint32(sidecar.DirectoryOutcomeDenied),
+		Decisions: []*protocol.DecisionRef{{
+			DeciderSidecarId: intruderWriter.sidecarId.Bytes(), Seq: 1, HeaderSha256: make([]byte, sha256.Size),
+		}},
+	})
+	env.upkeep(env.requester)
+	if decided := env.mustDecide(env.approver, filed.RequestId, true); decided.Outcome != sidecar.DirectoryOutcomeApproved || decided.Ended != sidecar.DirectoryDecideWritten {
+		t.Fatalf("the approval after the breach: %+v", decided)
+	}
+	if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestApproved {
+		t.Fatalf("the requester reads %s", view.State)
+	}
+}
+
 // A kill after the RepoGrant is signed and journaled, before it is filed and before the entry: the resume files the
 // same bytes, signs nothing again, appends the entry and rewrites the notice. A kill after the entry, before the
 // rewrite: the resume rewrites alone.
