@@ -30,19 +30,18 @@ type standingApprovalFact struct {
 	// what its kind's own store names what it stands for by: a share's or a schedule's id, a repository's name, a grant's
 	// id in hex, and the approval's own id for a kind that has no such store
 	key string
-	// the first decision that names the request, nil while it waits
+	// the yes that counts, nil while there is none
 	decision  *StoredApprovalDecision
 	decidedOn Id
 	decidedMs int64
 	// the uses taken, by index, and when the last was, 0 for none
 	usedIndexes map[uint32]bool
 	usedMs      int64
-	// a cancel that ends it, or a refusal whose writer's right wasn't judged before any yes, which closes a request as a
-	// cancel does
+	// a cancel ended it
 	closed   bool
 	closedOn Id
 	closedMs int64
-	// it has a cancel that this device can't judge now
+	// it has a yes that this device can't judge now
 	unjudged bool
 }
 
@@ -56,7 +55,7 @@ func (self *standingApprovalFact) stands() bool {
 }
 
 func (self *standingApprovalFact) approved() bool {
-	return self.decision != nil && protocol.ApprovalVerdict(self.decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
+	return self.decision != nil
 }
 
 // The uses a template's yes has left.
@@ -86,18 +85,45 @@ func (self *standingApprovalFact) approval(id string) *StandingApproval {
 	return approval
 }
 
-// Reads the cancels of the request, in read order. The computer that asked keeps a template's yes, and takes the cancel of
-// one from a device of the person who said yes alone (CheckApprovalCancel): another's ends nothing there, so it doesn't
-// here. Every other kind has a store of its own that says whether it stands, and a standing Finish asks for any cancel.
-// states is nil while the network's policy can't be read.
+// Reads the answers to the request, in read order. Every device that writes to the log can file one, and a reader may meet
+// it before the person's own, so the yes that counts is the first that the computer that asked takes too
+// (approvalVerifyDecision). No refusal hides it: at worst the list shows something that was refused. Without such a yes a
+// template has none. Every other kind has a store of its own or asks the log for a cancel alone, so for them the first yes
+// says what is known of it. states is nil while the network's policy can't be read.
+func (self *standingApprovalFact) readDecisions(entries []*RecordReadEntry, states SpendState) {
+	requesterId := recordIdOf(self.request.Request.GetRequesterSidecarId())
+	for _, entry := range entries {
+		decision, err := ParseStoredApprovalDecision(entry.Body)
+		if err != nil || !decision.Binds(self.request) ||
+			protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+			continue
+		}
+		counts := states != nil && approvalVerifyDecision(decision, states, requesterId) == nil
+		if !counts && self.kind == StandingApprovalTemplate {
+			self.unjudged = states == nil
+			continue
+		}
+		if counts || self.decision == nil {
+			self.decision, self.decidedMs = decision, entry.Header.Header.GetTimeMillis()
+			self.decidedOn = recordIdOf(entry.Header.Header.GetWriterSidecarId())
+		}
+		if counts {
+			return
+		}
+	}
+}
+
+// Reads the cancels of the request, in read order, after its yes. The computer that asked keeps a template's yes, and takes
+// the cancel of one from a device of the person who said yes alone (CheckApprovalCancel): another's ends nothing there, so
+// it doesn't here. Every other kind has a store of its own that says whether it stands, and a standing Finish asks for any
+// cancel.
 func (self *standingApprovalFact) readCancels(entries []*RecordReadEntry, states SpendState) {
 	for _, entry := range entries {
 		if self.closed {
 			return
 		}
-		if self.kind == StandingApprovalTemplate && self.approved() {
-			if states == nil {
-				self.unjudged = true
+		if self.kind == StandingApprovalTemplate {
+			if self.decision == nil {
 				return
 			}
 			signed := &bridge.Signed{}
@@ -133,27 +159,31 @@ func standingFactKey(kind StandingApprovalKind, request *StoredApprovalRequest) 
 	return ""
 }
 
-// Reads the facts of every lasting approval in the logs this device reads, oldest first. states: readCancels.
+// Reads the facts of every lasting approval in the logs this device reads, oldest first. states: readDecisions.
 func (self *RecordApprovals) standingFacts(ctx context.Context, states SpendState) ([]*standingApprovalFact, error) {
 	logIds, err := self.approvalLogs()
 	if err != nil {
 		return nil, err
 	}
-	facts := []*standingApprovalFact{}
 	for _, logId := range logIds {
 		if err := self.reader.Sync(ctx, logId); err != nil {
 			return nil, err
 		}
-		facts = append(facts, self.standingFactsIn(logId, states)...)
 	}
-	return facts, ctx.Err()
+	return self.standingFactsIn(logIds, states), ctx.Err()
 }
 
-// See standingFacts, in one log as it was last read.
-func (self *RecordApprovals) standingFactsIn(logId Id, states SpendState) []*standingApprovalFact {
+// See standingFacts, in the logs as they were last read. An admin reads their own approvals twice, in the vault and as the
+// team record's copy, and each is one fact.
+func (self *RecordApprovals) standingFactsIn(logIds []Id, states SpendState) []*standingApprovalFact {
+	requests, answers, uses := []*RecordReadEntry{}, []*RecordReadEntry{}, []*RecordReadEntry{}
+	for _, logId := range logIds {
+		logRequests, _ := self.reader.EntriesOfKinds(logId, 0, RecordKindApproval)
+		logUses, _ := self.reader.EntriesOfKinds(logId, 0, RecordKindApprovalUse)
+		requests, answers, uses = append(requests, logRequests...), append(answers, self.answers(logId)...), append(uses, logUses...)
+	}
 	facts := []*standingApprovalFact{}
 	approvalIdFacts := map[Id]*standingApprovalFact{}
-	requests, _ := self.reader.EntriesOfKinds(logId, 0, RecordKindApproval)
 	for _, entry := range requests {
 		if entry.Body == nil {
 			continue
@@ -171,34 +201,22 @@ func (self *RecordApprovals) standingFactsIn(logId Id, states SpendState) []*sta
 		approvalIdFacts[request.ApprovalId()] = fact
 	}
 	// a reader may meet a cancel before the decision that it is of
-	approvalIdCancels := map[Id][]*RecordReadEntry{}
-	for _, entry := range self.answers(logId) {
+	approvalIdDecisions, approvalIdCancels := map[Id][]*RecordReadEntry{}, map[Id][]*RecordReadEntry{}
+	for _, entry := range answers {
 		approvalId, ok := recordAnswerApprovalId(entry)
-		fact := approvalIdFacts[approvalId]
-		if !ok || fact == nil {
+		if !ok {
 			continue
 		}
-		writerId, millis := recordIdOf(entry.Header.Header.GetWriterSidecarId()), entry.Header.Header.GetTimeMillis()
 		if entry.Kind() == RecordKindApprovalCancel {
 			approvalIdCancels[approvalId] = append(approvalIdCancels[approvalId], entry)
-			continue
-		}
-		if entry.Right != RecordEntryRightJudged {
-			// after a yes it stops nothing that the yes already reached
-			if fact.decision == nil && !fact.closed {
-				fact.closed, fact.closedOn, fact.closedMs = true, writerId, millis
-			}
-			continue
-		}
-		decision, err := ParseStoredApprovalDecision(entry.Body)
-		if err == nil && fact.decision == nil && decision.Binds(fact.request) {
-			fact.decision, fact.decidedOn, fact.decidedMs = decision, writerId, millis
+		} else {
+			approvalIdDecisions[approvalId] = append(approvalIdDecisions[approvalId], entry)
 		}
 	}
-	for approvalId, cancels := range approvalIdCancels {
-		approvalIdFacts[approvalId].readCancels(cancels, states)
+	for approvalId, fact := range approvalIdFacts {
+		fact.readDecisions(approvalIdDecisions[approvalId], states)
+		fact.readCancels(approvalIdCancels[approvalId], states)
 	}
-	uses, _ := self.reader.EntriesOfKinds(logId, 0, RecordKindApprovalUse)
 	for _, entry := range uses {
 		use := &protocol.ApprovalUseBody{}
 		if entry.Body == nil || proto.Unmarshal(entry.Body, use) != nil {

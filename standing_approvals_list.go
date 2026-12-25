@@ -474,7 +474,7 @@ func standingApprovalDescribeRule(approval *StandingApproval, rule *aclRule) {
 }
 
 // The templates that have uses and time left. The log is the last word on them, and the cancel of the person who said yes
-// their only end. Unread while a cancel can't be judged.
+// their only end. Unread while a yes can't be judged.
 func (self *StandingApprovals) templates(ctx context.Context, facts []*standingApprovalFact) ([]*StandingApproval, error) {
 	nowMs := self.clock.Now().UnixMilli()
 	memberId, standingErr := self.standing()
