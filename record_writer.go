@@ -293,6 +293,8 @@ type SidecarRecord struct {
 	// what files the activations this device's approvals left (acl_grant_deliver.go, which no ios_extension leg links),
 	// made as a loop's component attaches: held as any, as reach is
 	activating any
+	// what files the deliveries this device's answers left (record_approval_deliver.go), made and held as activating is
+	delivering any
 }
 
 // The verifiable log (RECORD-M6-05): its monitor runs at each of the reader's syncs.
