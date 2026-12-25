@@ -98,6 +98,21 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 	if slices.Sort(pushed); !slices.Equal(at, pushed) {
 		t.Errorf("by the index the bundle's refs %v hold %v, want %v", refs, at, pushed)
 	}
+	// a plain clone takes branches alone: each push comes to a git that asks for the ref the index names it by
+	fetched := t.TempDir()
+	evsTestGit(t, fetched, "init", "-q")
+	for name, want := range map[string]EvsGitOid{"main": left.tip, "topic": tips[0]} {
+		got := []string{}
+		for _, line := range index {
+			if line.Name == name && line.File != "" {
+				evsTestGit(t, fetched, "fetch", "-q", bundle, line.Ref)
+				got = append(got, strings.TrimSpace(evsTestGit(t, fetched, "rev-parse", "FETCH_HEAD")))
+			}
+		}
+		if !slices.Contains(got, want.String()) {
+			t.Errorf("the refs the index names for the pushes of %s have %v, not %s", name, got, want)
+		}
+	}
 }
 
 // Writes what stays into a new folder, and answers it with its index.
