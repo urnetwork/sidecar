@@ -1570,7 +1570,12 @@ key origin  https://sidecar.ur.io/v1/, served direct from the lb, never through 
             'wasm-unsafe-eval'; connect-src 'self' <18.9's hosts>, from M13a also the broker's
             https://compute.bringyour.com and C4's WebSocket host, which the page Worker's Harness and its
             tools reach (owner decision 794); frame-ancestors https://ur.io, worker-src
-            falling back to script-src, and its framing rests on that frame-ancestors alone: the lb sends it
+            falling back to script-src; beside the build it serves ur.io's own files of the signed compute
+            policy and its released tickets, at ur.io's path for them, https://sidecar.ur.io/compute/policy/v1,
+            the one place that connect-src lets the page Worker fetch them from (DESIGN-COMPUTE.md §5.4;
+            settled for the build, 2026-12-25): data no browser runs, sent as application/octet-stream with
+            nosniff, trusted by its signature and never by the origin; and its framing rests on that
+            frame-ancestors alone: the lb sends it
             no X-Frame-Options, warp's services.yml listing it among the exact hosts the lb sends none for,
             checked as no_access_log's are, while every other host keeps SAMEORIGIN (owner decision 486); its
             Worker holds IndexedDB, the non-extractable WebCrypto root key and its token
