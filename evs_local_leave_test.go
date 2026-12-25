@@ -2,6 +2,9 @@
 
 package sidecar
 
+// What a device holds waiting as its network's store leaves it: branches come onto its island, and what an island
+// cannot take stays, is listed and comes out in files any program reads.
+
 import (
 	"context"
 	"encoding/json"
@@ -22,6 +25,7 @@ type evsTestIslandMounts struct {
 	asked int
 }
 
+// Counts the ask, and carries the push into the other world where one is set.
 func (self *evsTestIslandMounts) carryGit(ctx context.Context, islandRepoId Id, records []*evsQueueRecord) error {
 	self.asked += 1
 	if self.to == nil {

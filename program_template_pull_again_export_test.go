@@ -33,6 +33,7 @@ type templateInstallPullClock struct {
 	asked func()
 }
 
+// The person is asked at once; the wait never ends by itself.
 func (self *templateInstallPullClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	self.asked()
 	return func() bool { return true }

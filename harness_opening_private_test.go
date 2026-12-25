@@ -2,6 +2,9 @@
 
 package sidecar
 
+// What the Harness itself does as a prompt opens counts as no use of the container by the agent, so a private run
+// keeps its private reads (ENC-3).
+
 import (
 	"context"
 	"encoding/json"

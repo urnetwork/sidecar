@@ -2,6 +2,9 @@
 
 package sidecar
 
+// The queue of a device its store left: what goes onto its island, once each, what stays and how the storage status
+// counts it, and what a store that takes the device back is still sent.
+
 import (
 	"context"
 	"errors"

@@ -542,6 +542,7 @@ func (self *gkmFakeApi) pinned(route string, read func() error) error {
 	return read()
 }
 
+// A page of the ladder where the repo moved, at the pin.
 func (self *gkmFakeApi) PinnedGenerations(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
 	var reply *protocol.GkmGenerationsReply
 	err := self.pinned("PinnedGenerations", func() (err error) {
@@ -551,6 +552,7 @@ func (self *gkmFakeApi) PinnedGenerations(ctx context.Context, repoId sidecar.Id
 	return reply, err
 }
 
+// The epochs at the pin.
 func (self *gkmFakeApi) PinnedEpochs(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, after uint64) (*protocol.GkmEpochsReply, error) {
 	var reply *protocol.GkmEpochsReply
 	err := self.pinned("PinnedEpochs", func() (err error) {
@@ -560,6 +562,7 @@ func (self *gkmFakeApi) PinnedEpochs(ctx context.Context, repoId sidecar.Id, gro
 	return reply, err
 }
 
+// The drop keys at the pin.
 func (self *gkmFakeApi) PinnedDropKeys(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
 	var reply *protocol.GkmGenerationsReply
 	err := self.pinned("PinnedDropKeys", func() (err error) {

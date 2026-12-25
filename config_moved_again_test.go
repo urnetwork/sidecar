@@ -2,6 +2,9 @@
 
 package sidecar
 
+// A repo whose mover is removed: who signs for it again, in whose turn, that no base passes the end meanwhile, and
+// what the person who removes them reads first.
+
 import (
 	"bytes"
 	"context"
@@ -25,6 +28,7 @@ func (self *testConfigNet) movedRepo(creator testConfigDevice, label string) Id 
 	return repoId
 }
 
+// Posts a change of repoId's admins, signed by signer.
 func (self *testConfigNet) repoAdmin(signer testConfigDevice, repoId Id, sidecarId Id, change protocol.RepoAdminChange) {
 	self.t.Helper()
 	self.mustPost(signer, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
@@ -32,6 +36,7 @@ func (self *testConfigNet) repoAdmin(signer testConfigDevice, repoId Id, sidecar
 	})
 }
 
+// Posts the revocation of a device its owner lost.
 func (self *testConfigNet) revokeLost(signer testConfigDevice, sidecarId Id) {
 	self.t.Helper()
 	self.mustPost(signer, bridge.SignedType_SIGNED_SIDECAR_REVOKE, self.revocation(testConfigDevice{sidecarId: sidecarId}, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
@@ -287,10 +292,12 @@ type testMovedKeys struct {
 	vouchCount int
 }
 
+// Whether repoId's form still waits for a vouch.
 func (self *testMovedKeys) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (bool, error) {
 	return self.owed && repoId == self.repoId, nil
 }
 
+// Counts the vouch, which ends the wait unless it fails.
 func (self *testMovedKeys) VouchMovedForm(ctx context.Context, repoId Id) error {
 	self.vouchCount += 1
 	self.owed = self.owed && self.vouchErr != nil

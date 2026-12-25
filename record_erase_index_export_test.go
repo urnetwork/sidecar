@@ -138,6 +138,7 @@ func (self *recordEraseTestIndexHandle) Cut(ctx context.Context, args *IndexCutA
 	return self.RecordEraseIndex.Cut(ctx, args)
 }
 
+// Books the call, which the test may refuse, and cuts.
 func (self *recordEraseTestIndexHandle) CutParts(ctx context.Context, args *IndexCutPartsArgs) (*IndexCutPartsResult, error) {
 	if err := self.bridge.call("cut"); err != nil {
 		return nil, err

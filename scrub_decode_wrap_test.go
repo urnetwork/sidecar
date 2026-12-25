@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Hidden values across the lines of a wrapped encoding, whole and streamed (DESIGN-COMPUTE §37.5 and §37.8).
+
 import (
 	"crypto/rand"
 	"encoding/base64"

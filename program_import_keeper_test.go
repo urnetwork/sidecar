@@ -255,6 +255,7 @@ type importWakeFixture struct {
 	wakes   int
 }
 
+// Counts the wake, which is refused or consumes the binding.
 func (self *importWakeFixture) wakeImport(ctx context.Context, b programImportBinding) (string, error) {
 	self.wakes++
 	if self.refusal != nil {

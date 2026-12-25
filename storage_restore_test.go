@@ -160,6 +160,7 @@ type storageRestoreTestPhone struct {
 	storeHolderId *Id
 }
 
+// That phone, with the loss that its restore is for.
 func newStorageRestoreTestPhone(t *testing.T, loss *storageRestoreTestLoss) *storageRestoreTestPhone {
 	t.Helper()
 	return newStorageRestoreTestPhoneAt(t, loss, nil)
@@ -252,6 +253,7 @@ func (self *storageRestoreTestPhone) importExport(ctx context.Context, folder St
 	return self.sidecar.StorageRestoreExport(ctx, offer, SidecarActConfirmed)
 }
 
+// Requires the status to say that want was restored, "" for nothing.
 func (self *storageRestoreTestPhone) expectRestored(step string, want string) {
 	self.t.Helper()
 	state := self.sidecar.StorageStatus()

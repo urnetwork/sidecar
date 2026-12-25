@@ -1,5 +1,7 @@
 package sidecar
 
+// A read of evs whose answer a browser loses is asked for again, as on a native device (SITE-3).
+
 import (
 	"context"
 	"errors"

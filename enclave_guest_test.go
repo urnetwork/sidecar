@@ -954,6 +954,7 @@ func TestEnclaveGuestUnattestedAnswersKeysAlone(t *testing.T) {
 // A TEE that answers with nothing.
 type testEnclaveGuestSilentQuoter struct{}
 
+// An empty quote: hardware that vouches for nothing.
 func (testEnclaveGuestSilentQuoter) Quote(ctx context.Context, reportData [attestReportDataByteCount]byte) (*EnclaveGuestQuote, error) {
 	return &EnclaveGuestQuote{}, nil
 }

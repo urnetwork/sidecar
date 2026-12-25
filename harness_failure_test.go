@@ -241,6 +241,7 @@ type harnessTestPlans struct {
 	line string
 }
 
+// The line the test set.
 func (self *harnessTestPlans) PlanLine(ctx context.Context) (string, error) {
 	return self.line, nil
 }
@@ -271,6 +272,7 @@ type harnessTestDefaultRaiser struct {
 	capNanoUsd uint64
 }
 
+// The one default cap, whoever asks.
 func (self *harnessTestDefaultRaiser) BudgetCap(ctx context.Context, raise *HarnessBudgetRaise) (uint64, error) {
 	return self.capNanoUsd, nil
 }

@@ -252,6 +252,7 @@ type testRenewClock struct {
 	fire  chan time.Time
 }
 
+// Tells of the wait, which the test ends.
 func (self *testRenewClock) After(timeout time.Duration) <-chan time.Time {
 	self.waits <- timeout
 	return self.fire

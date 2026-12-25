@@ -42,6 +42,7 @@ type testEraseTurnsWorld struct {
 	turns           [][16]byte
 }
 
+// That vault, its entry of turnCount turns indexed, parts holding documentCount documents.
 func newTestEraseTurnsWorld(t *testing.T, turnCount int, documentCount int) *testEraseTurnsWorld {
 	t.Helper()
 	ctx := t.Context()
@@ -76,6 +77,7 @@ func newTestEraseTurnsWorld(t *testing.T, turnCount int, documentCount int) *tes
 	return world
 }
 
+// An erasure of the run's entry, which its person confirmed.
 func (self *testEraseTurnsWorld) args() *sidecar.RecordEraseArgs {
 	return &sidecar.RecordEraseArgs{LogId: self.vaultId, EntryIds: []sidecar.Id{self.entry.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true}
 }
@@ -108,6 +110,8 @@ func TestRecordEraseTakesTheErasedEntrysTurns(t *testing.T) {
 	world.index.Sweep()
 }
 
+// An entry of more turns than one part's set may list is erased whole: the index holds none of it afterwards, and its
+// set still names no more than a part's worth.
 func TestRecordEraseOfMoreTurnsThanTheSetHolds(t *testing.T) {
 	ctx := t.Context()
 	world := newTestEraseTurnsWorld(t, 11, 3)

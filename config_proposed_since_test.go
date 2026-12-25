@@ -26,6 +26,8 @@ type testConfigOldLoss struct {
 	plantedAt uint64
 }
 
+// An owner's stolen phone that admitted a stranger's laptop so long ago that the log the device keeps begins after
+// it.
 func newTestConfigOldLoss(t *testing.T) *testConfigOldLoss {
 	t.Helper()
 	world := newTestConfigClientWorld(t)

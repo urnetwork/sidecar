@@ -28,6 +28,7 @@ type testDaemonForwardingCommunity struct {
 	sessionDone chan struct{}
 }
 
+// That Sidecar, its session open.
 func newTestDaemonForwardingCommunity(hand daemonForwardingCommunityHand) *testDaemonForwardingCommunity {
 	methods := daemonForwardingMethods(func(sidecar *Sidecar) bool { return true }, hand)
 	return &testDaemonForwardingCommunity{
@@ -35,6 +36,7 @@ func newTestDaemonForwardingCommunity(hand daemonForwardingCommunityHand) *testD
 	}
 }
 
+// Hands params to the method as the daemon does, and reads its reply.
 func (self *testDaemonForwardingCommunity) step(t *testing.T, params *DaemonForwardingCommunityParams) (*DaemonForwardingCommunityReply, error) {
 	t.Helper()
 	encoded, err := json.Marshal(params)

@@ -105,6 +105,7 @@ func (self *enclaveSocketTestHost) Runs() (*RunStore, error) {
 	return self.runs, nil
 }
 
+// Whether the enclave is an import's.
 func (self *enclaveSocketTestHost) Import() bool {
 	return self.imported
 }
@@ -636,6 +637,7 @@ type enclaveSocketTestStreamHost struct {
 	gates   map[string]chan struct{}
 }
 
+// Reads requests from the stream until it ends, and answers each as its method is let go.
 func (self *enclaveSocketTestStreamHost) ServeMcp(ctx context.Context, hello *DaemonHello, stream io.ReadWriter) error {
 	reader := bufio.NewReader(stream)
 	writeLock := sync.Mutex{}

@@ -2,6 +2,9 @@
 
 package sidecar
 
+// The last step of a store's removal against a naming of its indexer: one of the two stands, and the person whose
+// naming does not is told at once.
+
 import (
 	"errors"
 	"path/filepath"
@@ -20,6 +23,7 @@ type storeRemovalTestLog struct {
 	said func()
 }
 
+// Tells the test as the store takes the removal back.
 func (self *storeRemovalTestLog) Infof(format string, args ...any) {
 	if strings.Contains(format, "taken back here") && self.said != nil {
 		self.said()

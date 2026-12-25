@@ -517,6 +517,7 @@ type evsTestReadClock struct {
 	reads chan struct{}
 }
 
+// Tells of the reading where somebody listens.
 func (self *evsTestReadClock) Now() time.Time {
 	select {
 	case self.reads <- struct{}{}:

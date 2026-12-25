@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A branch's pushes past a tip that an import set aside: that tip is delivered nowhere, and what follows it is.
+
 import (
 	"testing"
 )

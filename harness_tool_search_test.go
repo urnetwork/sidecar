@@ -260,6 +260,7 @@ type harnessScreenedTestNetwork struct {
 	matcher *SecretMatcher
 }
 
+// The product's matcher over the test's secrets.
 func (self *harnessScreenedTestNetwork) SecretMatcher() (func(text []byte) bool, error) {
 	return self.matcher.Matches, nil
 }

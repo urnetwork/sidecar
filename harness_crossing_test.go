@@ -99,6 +99,7 @@ type testHarnessHeldCrossingRole struct {
 	open chan struct{}
 }
 
+// Waits until the crossings are let go.
 func (self *testHarnessHeldCrossingRole) crossingView(ctx context.Context) (*harnessCrossingView, error) {
 	<-self.open
 	return self.testHarnessCrossingRole.crossingView(ctx)

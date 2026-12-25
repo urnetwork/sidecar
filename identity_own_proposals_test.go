@@ -103,6 +103,7 @@ type ownProposalCatchUp struct {
 	err error
 }
 
+// The error set, nil while the log is in reach.
 func (self *ownProposalCatchUp) CatchUp(ctx context.Context) error {
 	return self.err
 }
@@ -297,10 +298,12 @@ type ownProposalProgress struct {
 	landedAt uint64
 }
 
+// Where the statement landed, false while nowhere.
 func (self *ownProposalProgress) StatementPosition(statementId []byte) (uint64, bool) {
 	return self.landedAt, self.landedAt != 0
 }
 
+// The progress set, whichever proposal is asked for.
 func (self *ownProposalProgress) ProposalProgress(proposalId []byte) (*SidecarProposalProgress, bool) {
 	return self.progress, true
 }

@@ -22,12 +22,14 @@ type templateTestHistory struct {
 	history  *programScheduleHistory
 }
 
+// That history before its first run.
 func newTemplateTestHistory() *templateTestHistory {
 	self := &templateTestHistory{settings: DefaultProgramSettings(), schedule: NewId(), program: NewId(), runner: NewId()}
 	self.history = &programScheduleHistory{heads: map[Id]*programScheduleVersion{}, entries: map[Id]*programScheduleVersion{}}
 	return self
 }
 
+// Writes run's claim, or its end with outcome and the result raw.
 func (self *templateTestHistory) add(run Id, outcome string, raw []byte) {
 	body := &protocol.ProgramScheduleBody{ScheduleId: self.schedule.Bytes(), ProgramId: self.program.Bytes(), RunnerSidecarId: self.runner.Bytes(),
 		LastRunId: run.Bytes(), LastOutcome: outcome, LastResultJson: raw}

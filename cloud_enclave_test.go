@@ -121,6 +121,7 @@ type testCloudEnclaveAuthority struct {
 	net *testEnclaveNet
 }
 
+// The net's state now.
 func (self *testCloudEnclaveAuthority) configVerifiedState() *ConfigState {
 	return self.net.log.State()
 }
@@ -456,6 +457,7 @@ type testEndedEgress struct {
 	end context.CancelFunc
 }
 
+// Ends the person's session and waits for ctx, so the first session never opens.
 func (self *testEndedEgress) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	self.end()
 	<-ctx.Done()

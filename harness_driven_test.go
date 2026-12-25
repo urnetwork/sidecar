@@ -27,6 +27,7 @@ type harnessDrivenTestContainer struct {
 	specs     []*EnclaveContainerExec
 }
 
+// Records the spec and runs the stand-in on its pipes.
 func (self *harnessDrivenTestContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
 	self.stateLock.Lock()
 	self.specs = append(self.specs, spec)
@@ -59,11 +60,13 @@ type harnessDrivenTestProcess struct {
 	code   int
 }
 
+// Waits for the end, and answers the exit code.
 func (self *harnessDrivenTestProcess) Wait() (int, error) {
 	<-self.done
 	return self.code, nil
 }
 
+// Ends the stand-in.
 func (self *harnessDrivenTestProcess) Kill() error {
 	self.cancel()
 	return nil
@@ -97,6 +100,7 @@ func newHarnessDrivenTestWorld(t *testing.T, name string, script func(message st
 	return world
 }
 
+// Starts the agent over the stand-in, to be ended with the test.
 func (self *harnessDrivenTestWorld) start(t *testing.T) {
 	t.Helper()
 	self.container = &harnessDrivenTestContainer{program: self.program}
@@ -127,6 +131,7 @@ func (self *harnessDrivenTestWorld) end(driven *HarnessDriven) {
 	}
 }
 
+// The start of the one agent, over the world's container.
 func (self *harnessDrivenTestWorld) startArgs() *HarnessDrivenStart {
 	return &HarnessDrivenStart{Name: "stackpack", Harness: self.program.Name(), Model: harnessTestModel, Container: self.container,
 		User: "agent", Home: "/home/agent", Workspace: "/work", Check: self.check,
@@ -134,6 +139,7 @@ func (self *harnessDrivenTestWorld) startArgs() *HarnessDrivenStart {
 			"CODEX_HOME": "/tmp/other", "HOME": "/root"}}
 }
 
+// Counts the check, and refuses as the test set.
 func (self *harnessDrivenTestWorld) check(ctx context.Context) error {
 	self.checkLock.Lock()
 	defer self.checkLock.Unlock()
@@ -141,18 +147,21 @@ func (self *harnessDrivenTestWorld) check(ctx context.Context) error {
 	return self.refusal
 }
 
+// Has each check refused with err, or allowed with nil.
 func (self *harnessDrivenTestWorld) refuse(err error) {
 	self.checkLock.Lock()
 	defer self.checkLock.Unlock()
 	self.refusal = err
 }
 
+// How often the agent was checked.
 func (self *harnessDrivenTestWorld) checked() int {
 	self.checkLock.Lock()
 	defer self.checkLock.Unlock()
 	return self.checks
 }
 
+// Prompts the agent, which must take it.
 func (self *harnessDrivenTestWorld) say(t *testing.T, text string) {
 	t.Helper()
 	if err := self.driven.agent.Prompt(context.Background(), text, nil); err != nil {
@@ -234,6 +243,7 @@ func (self *harnessDrivenTestWorld) pass(limit time.Duration) {
 	self.clock.Advance(limit)
 }
 
+// A tool's input as JSON.
 func harnessDrivenTestInput(t *testing.T, value any) json.RawMessage {
 	t.Helper()
 	data, err := json.Marshal(value)

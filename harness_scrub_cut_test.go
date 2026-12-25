@@ -2,6 +2,9 @@
 
 package sidecar
 
+// A text that is cut shows no part of a hidden value across its cut, wherever the Harness shows a part of a longer
+// one: tool results, listings, titles, mails and a running command's output.
+
 import (
 	"context"
 	"crypto/rand"

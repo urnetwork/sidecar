@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A device that follows its network to the hosted store hears what others write in a repo that has not moved yet.
+
 import (
 	"context"
 	"net/http"
@@ -21,6 +23,7 @@ type storageFollowTestArrival struct {
 	came atomic.Bool
 }
 
+// Not found until the repo came up; the store's own answer after that.
 func (self *storageFollowTestArrival) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if self.came.Load() {
 		self.Handler.ServeHTTP(writer, request)

@@ -20,6 +20,7 @@ type testAgentsCutRepo struct {
 	path string
 }
 
+// The one path's history, said to be short.
 func (self *testAgentsCutRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	history, err := self.AgentsRepoAccess.History(ctx, args)
 	if err == nil && args.Path == self.path {

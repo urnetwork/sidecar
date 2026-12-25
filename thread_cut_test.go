@@ -15,6 +15,7 @@ type threadTestHidingStore struct {
 	*ThreadStore
 }
 
+// The text cut after the hidden value was taken out of it.
 func (self *threadTestHidingStore) Words(runId *Id, text string, maxCharCount int) string {
 	return threadTextCut(strings.ReplaceAll(text, testScrubCutHidden, "[REDACTED]"), maxCharCount)
 }

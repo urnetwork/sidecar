@@ -2,6 +2,9 @@
 
 package sidecar
 
+// Work sent to a busy open session that starts in a session of its own beside it: when it may, what it may do, how it
+// ends, and what its asker is told whatever fails meanwhile.
+
 import (
 	"context"
 	"errors"
@@ -24,10 +27,12 @@ type testAttachedStarter struct {
 	before func()
 }
 
+// What the test says the harness can do.
 func (self *testAttachedStarter) Ability(context.Context) AttachedSessionAbility {
 	return self.ability
 }
 
+// Records the opening and answers a session of its own, or fails.
 func (self *testAttachedStarter) Open(ctx context.Context, opening AttachedSessionOpening) (AttachedNewSession, error) {
 	self.openings = append(self.openings, opening)
 	if self.before != nil {
@@ -64,18 +69,22 @@ type testAttachedNewSession struct {
 	polled func()
 }
 
+// The session's facts.
 func (self *testAttachedNewSession) Facts() AttachedNewSessionFacts { return self.facts }
 
+// Records whose task it is.
 func (self *testAttachedNewSession) RecordStart(ctx context.Context, origin AttachedTaskOrigin) error {
 	self.origins = append(self.origins, origin)
 	return nil
 }
 
+// Records the prompt, or fails to take it.
 func (self *testAttachedNewSession) Submit(ctx context.Context, text string) error {
 	self.submitted = append(self.submitted, text)
 	return self.fail
 }
 
+// Records the words where the session takes them mid-turn.
 func (self *testAttachedNewSession) Steer(ctx context.Context, text string) (bool, error) {
 	if self.takesMid {
 		self.steered = append(self.steered, text)
@@ -83,6 +92,7 @@ func (self *testAttachedNewSession) Steer(ctx context.Context, text string) (boo
 	return self.takesMid, nil
 }
 
+// Counts the stop, which ends the turn unless the session is deaf to it.
 func (self *testAttachedNewSession) Stop(context.Context) error {
 	self.stops += 1
 	if !self.deaf {
@@ -91,11 +101,13 @@ func (self *testAttachedNewSession) Stop(context.Context) error {
 	return nil
 }
 
+// Records the decision beside its prompt.
 func (self *testAttachedNewSession) Answer(ctx context.Context, prompt string, decision string) error {
 	self.answers = append(self.answers, prompt+" "+decision)
 	return nil
 }
 
+// The next event, then what the test does once it was read.
 func (self *testAttachedNewSession) Poll(context.Context) (*AttachedNewSessionEvent, error) {
 	if len(self.events) == 0 {
 		return nil, nil
@@ -108,6 +120,7 @@ func (self *testAttachedNewSession) Poll(context.Context) (*AttachedNewSessionEv
 	return event, nil
 }
 
+// Counts the close.
 func (self *testAttachedNewSession) Close() { self.closed += 1 }
 
 // A busy session in the folder notes that asks for permissions, the folder
@@ -120,6 +133,8 @@ type testAttachedBeside struct {
 	request AgentAttachedRun
 }
 
+// A dispatch with folders to work in and a starter that opens sessions there, the fixture's own queued run taken
+// back.
 func newTestAttachedBeside(t *testing.T) *testAttachedBeside {
 	t.Helper()
 	d := newTestAttachedDispatch(t)

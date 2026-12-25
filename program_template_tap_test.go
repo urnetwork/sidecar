@@ -17,6 +17,7 @@ type templateTapClock struct {
 	*templateTestClock
 }
 
+// Moves to the wait's end and runs function there.
 func (self *templateTapClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	self.Advance(timeout)
 	function()

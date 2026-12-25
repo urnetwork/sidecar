@@ -71,6 +71,7 @@ func (self *discoveryTestFiler) exposeCount() int {
 	return len(self.exposes)
 }
 
+// Records the close, or refuses it as the test set.
 func (self *discoveryTestFiler) Close(ctx context.Context, origin *BridgeFileOrigin, id []byte, reset bool) (*BridgeFiling, error) {
 	refusal := func() error {
 		self.stateLock.Lock()

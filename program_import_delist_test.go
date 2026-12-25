@@ -184,10 +184,12 @@ type importLinkFixture struct {
 	commit string
 }
 
+// The pulled commit, whatever the ref.
 func (self *importLinkFixture) ResolvePublicRef(ctx context.Context, repository, ref string) (string, error) {
 	return self.commit, nil
 }
 
+// The fixture's archive, under the pulled commit's name.
 func (self *importLinkFixture) PublicArchive(ctx context.Context, repository, commit string, limit int64) ([]byte, string, string, error) {
 	return self.importFixture.PublicArchive(ctx, repository, strings.Repeat("b", 40), limit)
 }

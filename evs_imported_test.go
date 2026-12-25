@@ -1,5 +1,8 @@
 package sidecar
 
+// A device past the export a repo was brought back from takes the import its driver signed, once, and no other word
+// for a head below its pins; whatever the import does not explain stays a fork with its alarm.
+
 import (
 	"bytes"
 	"context"
@@ -111,18 +114,21 @@ func (self *evsImportedTestSite) serveErase(writer http.ResponseWriter, request 
 	writer.Write(reply)
 }
 
+// The keys of each ERASE taken, in order.
 func (self *evsImportedTestSite) erases() [][]*EvsErasedKey {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.erased)
 }
 
+// Has the next ERASE refused, or taken again.
 func (self *evsImportedTestSite) refuse(refuses bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.refuses = refuses
 }
 
+// Serves the ref as moved with imported from now on.
 func (self *evsImportedTestSite) serve(moved []byte, imported *protocol.EvsImported) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -136,12 +142,14 @@ func (self *evsImportedTestSite) leaveUnanswered(unanswered func(writer http.Res
 	self.unanswered = unanswered
 }
 
+// How often the import was asked for.
 func (self *evsImportedTestSite) asks() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.askCount
 }
 
+// Serves erasures, the moved head and the import itself, and has the world answer the rest.
 func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if strings.HasSuffix(request.URL.Path, "/slots/delete") {
 		self.serveErase(writer, request)
@@ -241,6 +249,7 @@ type evsImportedTestCase struct {
 	at      time.Time
 }
 
+// A repo exported after its first pushes and pushed to again since, and the site that serves it.
 func newEvsImportedTestCase(t *testing.T) *evsImportedTestCase {
 	t.Helper()
 	world := newEvsTestWorld(t)
@@ -290,6 +299,7 @@ func (self *evsImportedTestCase) bringBack(t *testing.T, signer *evsTestSigner) 
 	self.site.serve(moved, imported)
 }
 
+// How many alarms device raised of the store or of a head.
 func evsImportedTestAlarms(device *evsTestClient) int {
 	return len(device.eventsOf(SidecarEventEvsAlarm)) + len(device.eventsOf(SidecarEventHeadAlarm))
 }
@@ -474,6 +484,7 @@ type evsImportedTestClock struct {
 	ends time.Duration
 }
 
+// Ends the one length of wait at once; any other is the clock's.
 func (self *evsImportedTestClock) AfterFunc(timeout time.Duration, function func()) func() bool {
 	if timeout != self.ends {
 		return self.evsTestClock.AfterFunc(timeout, function)

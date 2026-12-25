@@ -38,6 +38,7 @@ type testTeamRepoDevice struct {
 	looked     int
 }
 
+// The filer of one device's team repos over net, whose filings and creations the test makes fail.
 func newTestTeamRepoDevice(t *testing.T, net *testConfigNet, device testConfigDevice, store SidecarStore) *testTeamRepoDevice {
 	self := &testTeamRepoDevice{
 		clock:        newTestEnvelopeClock(),
@@ -96,6 +97,7 @@ func (self *testTeamRepoDevice) requirePass(t *testing.T, step string, tier stri
 	}
 }
 
+// Whether got holds the kinds of want in their order.
 func equalRepoKinds(got []protocol.RepoKind, want []protocol.RepoKind) bool {
 	if len(got) != len(want) {
 		return false

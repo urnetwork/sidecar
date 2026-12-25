@@ -251,10 +251,12 @@ type testSelfAdmitOffAuthority struct {
 	*testAdmitsAloneAuthority
 }
 
+// None is pending.
 func (self *testSelfAdmitOffAuthority) PendingProposal(proposalId []byte) *bridge.ProposalRow {
 	return nil
 }
 
+// Settings with self_admit off.
 func (self *testSelfAdmitOffAuthority) Settings() *bridge.ProjectionSettings {
 	return &bridge.ProjectionSettings{SelfAdmit: uint32(protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF)}
 }

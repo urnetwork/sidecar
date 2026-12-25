@@ -148,6 +148,7 @@ type evsTestLossyTransport struct {
 	count  int
 }
 
+// Serves the request, and loses the answer while losses are left.
 func (self *evsTestLossyTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	self.count += 1
 	response, err := self.served.RoundTrip(request)
@@ -1019,6 +1020,7 @@ type evsTestRepoView struct {
 	row *protocol.AclRepo
 }
 
+// The one row, whichever repo is asked for.
 func (self *evsTestRepoView) Repo(repoId Id) *protocol.AclRepo { return self.row }
 
 // A device that is no admin of its owner's repo makes itself one, then deletes it, waiting out a gate that does not
@@ -1207,6 +1209,7 @@ type evsTestDeliveryGkm struct {
 	evsTestAgentGkm
 }
 
+// Always, as in an agents' enclave.
 func (self *evsTestDeliveryGkm) KeyDeliveryOnly() bool { return true }
 
 // evsTestAgentView on a network whose agent_repos feature is on.
@@ -1214,6 +1217,7 @@ type evsTestAgentReposView struct {
 	evsTestAgentView
 }
 
+// On for every feature.
 func (self *evsTestAgentReposView) AuthFeatureOn(feature AuthFeature) bool { return true }
 
 // An agents' enclave creates its agent's repo with its write right alone (DESIGN-COMPUTE §16.6): no call of it asks

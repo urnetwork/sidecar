@@ -432,6 +432,7 @@ type aclTestHeadReader struct {
 	read chan struct{}
 }
 
+// The set error or the head, each read told on read.
 func (self *aclTestHeadReader) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
 	defer func() { self.read <- struct{}{} }()
 	if err := self.fail.Load(); err != nil {

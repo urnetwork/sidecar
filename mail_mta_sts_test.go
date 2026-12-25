@@ -159,6 +159,7 @@ type testMailMtaStsPublisher struct {
 	closeCount  int
 }
 
+// Has serverName uncertified from now on, "" for none.
 func (self *testMailMtaStsPublisher) setUncertified(serverName string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

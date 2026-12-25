@@ -78,6 +78,7 @@ func (self *storageFollowTestStore) took() []string {
 	return calls
 }
 
+// The path's answer, the call kept unless it is the device's own ask.
 func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	body, _ := io.ReadAll(request.Body)
 	self.stateLock.Lock()
@@ -159,6 +160,8 @@ type storageFollowTestWorld struct {
 	marks []string
 }
 
+// A device whose network's store went from a holder to the hosted one, both of them stores by path, and a key client
+// beside it.
 func newStorageFollowTestWorld(t *testing.T) *storageFollowTestWorld {
 	t.Helper()
 	left := &storageFollowTestStore{name: "left"}
@@ -280,6 +283,9 @@ func (self *storageFollowTestWorld) listen(marks ...string) {
 	self.holder.comeBack()
 }
 
+// A repo that moved up is read and written at the hosted store alone. One that has not, or is still arriving there,
+// is its old holder's for a read and a write, sent without the credentials meant for the hosted store, until it
+// moves.
 func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
 	world := newStorageFollowTestWorld(t)
@@ -800,6 +806,8 @@ func TestStorageFollowSendsAKeyGroupsCallsWhereItsRepoIs(t *testing.T) {
 	}
 }
 
+// While the old holder is away, a repo it still has is said to be behind it, and its keys unreachable, which is no
+// refusal. A repo the network's log does not name is not there, whoever is away.
 func TestStorageFollowSaysThatAnUnmovedReposHolderIsAway(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	network := newTestConfigNet(t)
@@ -828,6 +836,8 @@ func TestStorageFollowSaysThatAnUnmovedReposHolderIsAway(t *testing.T) {
 	}
 }
 
+// The move is listed as its holder last told of it while the holder is away, which does not end it, and until the
+// holder says that it is done.
 func TestStorageFollowKeepsTheHoldersMoveUntilItIsDone(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	device := world.device
@@ -1353,6 +1363,7 @@ func TestStorageFollowReadsTheEndThoughItsHolderHangs(t *testing.T) {
 	}
 }
 
+// A device that starts again still follows the store its network left.
 func TestStorageFollowIsKeptAcrossARestart(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	restarted := newTestStorageSidecar(t, world.device.instance, world.holder.peer.SidecarId)
@@ -1362,6 +1373,7 @@ func TestStorageFollowIsKeptAcrossARestart(t *testing.T) {
 	}
 }
 
+// A store that moved up tells its devices of that one move, and refuses to start, pause or move anything.
 func TestStorageMovedAnswersHowItsMoveEndedAlone(t *testing.T) {
 	engine := newStorageMigrateDriverTestEngine(t)
 	driverId, thisId := NewId(), NewId()
@@ -1419,6 +1431,7 @@ func TestStorageMovedAnswersHowItsMoveEndedAlone(t *testing.T) {
 	}
 }
 
+// Only a store that this device itself moved up to the hosted one is answered for, and only for the time it is given.
 func TestStorageMovedAnswersForItsTime(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	thisId := NewId()

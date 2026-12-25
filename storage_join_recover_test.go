@@ -31,6 +31,7 @@ type storageJoinRecoverTestStore struct {
 	lose      int
 }
 
+// Takes a statement at the tip, losing the answers the test says, and serves the log as the holder does.
 func (self *storageJoinRecoverTestStore) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if request.Method != http.MethodPost || request.URL.Path != "/network/config/delta" {
 		self.storageJoinTestStore.ServeHTTP(writer, request)
@@ -60,6 +61,7 @@ func (self *storageJoinRecoverTestStore) ServeHTTP(writer http.ResponseWriter, r
 	_ = json.NewEncoder(writer).Encode(&sidecarConfigPinReply{N: verdict.Pin.GetVersion(), Chain: verdict.Pin.GetChain()})
 }
 
+// The statements posted so far.
 func (self *storageJoinRecoverTestStore) postsSoFar() [][]byte {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

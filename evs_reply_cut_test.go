@@ -28,6 +28,7 @@ type evsTestCut struct {
 	err       error
 }
 
+// Gives the reply cut as the next cut says, then whole.
 func (self *evsTestCutStore) RoundTrip(request *http.Request) (*http.Response, error) {
 	self.count += 1
 	var body io.Reader = bytes.NewReader(self.reply)
@@ -149,6 +150,7 @@ type evsTestEndingClock struct {
 	end     func()
 }
 
+// Keeps the one length of wait for the test to end as well.
 func (self *evsTestEndingClock) AfterFunc(timeout time.Duration, function func()) func() bool {
 	if timeout == self.timeout {
 		self.end = function

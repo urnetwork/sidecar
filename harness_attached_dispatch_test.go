@@ -338,6 +338,7 @@ type testAttachedLostAnswerRepo struct {
 	away   func() bool
 }
 
+// Lands the write and loses its answer once the store is away; refuses one made after that.
 func (self *testAttachedLostAnswerRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
 	if self.away() {
 		return nil, errTestAttachedOffline
@@ -352,6 +353,7 @@ func (self *testAttachedLostAnswerRepo) WritePaths(ctx context.Context, args *Ev
 	return result, err
 }
 
+// No answer while the store is away.
 func (self *testAttachedLostAnswerRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if self.away() {
 		return nil, errTestAttachedOffline
@@ -414,6 +416,7 @@ type testAttachedNoCardsRepo struct {
 	withheld bool
 }
 
+// No answer for a card, or its history without all of it.
 func (self *testAttachedNoCardsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if !strings.HasPrefix(args.Path, agentCardDirectory) {
 		return self.AgentsRepoAccess.History(ctx, args)
@@ -430,6 +433,7 @@ func (self *testAttachedNoCardsRepo) History(ctx context.Context, args *EvsReadA
 	return &part, nil
 }
 
+// No answer for the cards unless only their versions are withheld.
 func (self *testAttachedNoCardsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	if !self.withheld && strings.HasPrefix(args.Path, agentCardDirectory) {
 		return nil, errTestAttachedOffline
@@ -444,6 +448,7 @@ type testAttachedFewCardsRepo struct {
 	limit int
 }
 
+// Counts a read of the cards, and says whether the store had gone by then.
 func (self *testAttachedFewCardsRepo) away(path string) bool {
 	if !strings.HasPrefix(path, agentCardDirectory) {
 		return false
@@ -452,6 +457,7 @@ func (self *testAttachedFewCardsRepo) away(path string) bool {
 	return self.limit < *self.reads
 }
 
+// No answer to a card's read past the limit.
 func (self *testAttachedFewCardsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if self.away(args.Path) {
 		return nil, errTestAttachedOffline
@@ -459,6 +465,7 @@ func (self *testAttachedFewCardsRepo) History(ctx context.Context, args *EvsRead
 	return self.AgentsRepoAccess.History(ctx, args)
 }
 
+// No answer to a listing of cards past the limit.
 func (self *testAttachedFewCardsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	if self.away(args.Path) {
 		return nil, errTestAttachedOffline
@@ -807,6 +814,7 @@ type testAttachedOfflineRepo struct {
 	offline func() bool
 }
 
+// Refused while the device is offline.
 func (self *testAttachedOfflineRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
 	if self.offline() {
 		return nil, errTestAttachedOffline

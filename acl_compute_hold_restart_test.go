@@ -20,6 +20,7 @@ type testClosedProjection struct {
 	opened chan struct{}
 }
 
+// Answers once opened, or ends with ctx.
 func (self *testClosedProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	select {
 	case <-self.opened:
@@ -29,6 +30,8 @@ func (self *testClosedProjection) ReadConfigProjection(ctx context.Context, afte
 	}
 }
 
+// A device stopped at a feature its release lacks comes back from a restart still stopped: it stands on the log below
+// the base that turned the feature on, and seals nothing before the log is read again.
 func TestAuthFeatureHoldOutlivesARestart(t *testing.T) {
 	WithAuthFeaturesImplementedForTest(t, 0, nil)
 	for _, start := range []bool{false, true} {

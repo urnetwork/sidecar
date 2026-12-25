@@ -32,6 +32,7 @@ type testTeamRoleNet struct {
 	claims  []*BridgeLogStatement
 }
 
+// That Team, its settings and first policy saved.
 func newTestTeamRoleNet(t *testing.T) *testTeamRoleNet {
 	t.Helper()
 	net := newTestConfigNet(t)
@@ -56,6 +57,7 @@ func (self *testTeamRoleNet) planSave(head *ConfigHead) func(source []byte) (*Ac
 	}
 }
 
+// The plan of a policy's save, which must succeed.
 func (self *testTeamRoleNet) saved(source []byte) *AclSavePlan {
 	self.t.Helper()
 	plan, err := self.planSave(self.head)(source)
@@ -82,6 +84,7 @@ func (self *testTeamRoleNet) view() *bridgeFileView {
 	return &bridgeFileView{state: state, head: self.head, ledger: ledger, block: testBridgeBlock(), self: self.net.owner.sidecarId, policy: policy}
 }
 
+// The plan of a change of role at the log's tip.
 func (self *testTeamRoleNet) plan(change *TeamRoleChange) (*TeamRolePlan, error) {
 	self.t.Helper()
 	return planTeamRole(change, self.net.log.State(), self.tip(), self.view(), &TeamAddressMoves{}, self.planSave(self.head))
@@ -122,6 +125,7 @@ func (self *testTeamRoleNet) publish() {
 	}
 }
 
+// Plans the change and lands it as a base.
 func (self *testTeamRoleNet) change(change *TeamRoleChange) *TeamRolePlan {
 	self.t.Helper()
 	plan, err := self.plan(change)

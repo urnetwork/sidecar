@@ -2,6 +2,8 @@
 
 package sidecar
 
+// How a redaction shows an erasure that a late copy opened again, and who goes on with the index's part of one.
+
 import (
 	"slices"
 	"testing"

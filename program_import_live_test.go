@@ -185,6 +185,7 @@ type importMovingFixture struct {
 	lists int
 }
 
+// Says that the imports moved while lists are left, then lists them.
 func (self *importMovingFixture) ListImports(ctx context.Context) ([]*ProgramImportProgress, error) {
 	if 0 < self.lists {
 		self.lists--
@@ -193,6 +194,7 @@ func (self *importMovingFixture) ListImports(ctx context.Context) ([]*ProgramImp
 	return self.importLiveFixture.ListImports(ctx)
 }
 
+// The state, which says something else at each second look while moves are left.
 func (self *importMovingFixture) importState(ctx context.Context, entry Id) (*programImportState, error) {
 	state, err := self.importLiveFixture.importState(ctx, entry)
 	state.report = []string{"its enclave is starting: false", "1 of its calls hold a charge"}
@@ -291,6 +293,7 @@ type importPauseClock struct {
 	pauses []time.Duration
 }
 
+// Writes the wait down and ends it.
 func (self *importPauseClock) After(wait time.Duration) <-chan time.Time {
 	self.pauses = append(self.pauses, wait)
 	over := make(chan time.Time, 1)

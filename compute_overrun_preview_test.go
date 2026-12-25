@@ -258,6 +258,7 @@ type testThrottledBasePublisher struct {
 	tries    int
 }
 
+// Refuses as many tries as there are refusals, in order.
 func (self *testThrottledBasePublisher) PublishConfigBase(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
 	self.tries += 1
 	if self.tries <= len(self.refusals) {

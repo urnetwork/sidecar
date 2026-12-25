@@ -100,6 +100,8 @@ func (self *testAgentThreadEnv) awaitWrite(t *testing.T, written <-chan struct{}
 	}
 }
 
+// A message whose send evs did not answer waits in the outbox, through a restart too, and is written once evs
+// answers.
 func TestOutboxLandsWhatASendLeft(t *testing.T) {
 	env := newTestAgentOutboxEnv(t)
 	world := env.world
@@ -183,6 +185,7 @@ type testAgentsKeepingStore struct {
 	keeps *atomic.Bool
 }
 
+// Refused while the store keeps what it holds.
 func (self *testAgentsKeepingStore) Remove(name string) error {
 	if self.keeps.Load() {
 		return errors.New("the store takes no change")
@@ -190,6 +193,7 @@ func (self *testAgentsKeepingStore) Remove(name string) error {
 	return self.SidecarStore.Remove(name)
 }
 
+// The directory below, which keeps what it holds as this one does.
 func (self *testAgentsKeepingStore) Directory(name string, class string) (SidecarStore, error) {
 	store, err := self.SidecarStore.Directory(name, class)
 	if err != nil {

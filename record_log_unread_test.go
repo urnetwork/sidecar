@@ -2,6 +2,9 @@
 
 package sidecar
 
+// A record command on a device that has not read its network's log yet says that, and never that the record is
+// missing.
+
 import (
 	"errors"
 	"testing"
