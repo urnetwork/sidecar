@@ -36,6 +36,8 @@ func TestConfigClientStoreWritesTheExistingDocumentFields(t *testing.T) {
 					VersioningRulesRecordSha256: bytes.Repeat([]byte{0x78}, 32),
 					RecordsKnown:                true,
 					BridgeBlockRecordSha256:     bytes.Repeat([]byte{0x9a}, 32),
+					PolicySha256:                bytes.Repeat([]byte{0xab}, 32),
+					BridgeAdminSha256:           bytes.Repeat([]byte{0xac}, 32),
 					Recovery: []*configClientRecoveryRecord{
 						{MemberId: NewId(), At: 2, Type: bridge.SignedType(7), Body: []byte("recovery binding")},
 						{MemberId: NewId(), Body: []byte{}},

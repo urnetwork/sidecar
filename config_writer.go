@@ -50,6 +50,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -123,8 +124,11 @@ type ConfigHeadTip struct {
 	Version           uint64
 	Chain             [sha256.Size]byte
 	SupportsExactHead bool
-	// the records of the ref's head that Head holds as they are in force instead (config_records_in_force.go)
-	leftOut []*ConfigLeftOutRecord
+	// the newest base's head, what Head holds as it is there instead of as it was pushed, and what others changed since
+	// (configHeadsInForce)
+	published *ConfigHead
+	leftOut   []*ConfigLeftOutRecord
+	pending   []*ConfigLeftOutRecord
 }
 
 // A host can supply an exact ref only for explicitly confirmed ACL edits. The ordinary
@@ -560,10 +564,10 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	if kept && previous.previousN == base.GetVersion() && state.n-previous.foldedThrough <= uint64(max(self.settings.FoldEntryCount, 1)) &&
 		state.n-previous.foldedThrough <= configTailMax {
 		// kept, the same plan, at this tip, which signBase signs it at, past entries the tail's verdicts carry; the
-		// plan is this publish's alone, under publishLock. Not where its head changes what this device's member may no
-		// longer change
+		// plan is this publish's alone, under publishLock. It ends where its head changes what this device's member
+		// might change when it was planned, and may not now
 		if err := configCheckHeadChanges(state, self.args.SidecarId, previous.head); err != nil {
-			return nil, self.leave(state, err)
+			return nil, configOwnChangeRefused(err)
 		}
 		previous.tipN, previous.tipChain = state.n, state.chain
 		return previous, nil
@@ -642,13 +646,16 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 
 	// the head: the current one, its records those in force, with the edit, the network's bridge block where it holds
 	// none or its signer no longer stands, the bridge ledger and the fold, saved when any changes it
-	refused, err := self.recordsRefused(state, head)
+	inForce, err := newConfigHeadsInForce(ctx, self.args.Client.args.Heads, self.args.Heads, state, self.args.SidecarId, head, version, self.recordsRefused)
 	if err != nil {
 		return nil, err
 	}
-	next, leftOut, err := configHeadInForce(ctx, self.args.Client.args.Heads, state, head, version, refused)
-	if err != nil {
-		return nil, err
+	next, leftOut := inForce.head, inForce.leftOut
+	if previous != nil && slices.ContainsFunc(leftOut, func(record *ConfigLeftOutRecord) bool {
+		return record.ConfigVersion == previous.configVersion && record.SignerId == self.args.SidecarId
+	}) {
+		// what this publish itself pushed, whose edit isn't made again
+		return nil, configOwnChangeRefused(ErrConfigBaseChange)
 	}
 	if edit != nil {
 		if next, err = edit(next); err != nil {
@@ -698,9 +705,12 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		if 0 < len(refused) {
 			return nil, refused[0].err
 		}
-		// and one with a change this device's member may not make, an edit's or one that another device pushed and no
+		// and one with a change this device's member may not make, the edit's, or one that another device pushed and no
 		// base names yet, whose base readers and api would refuse (config_base_changes.go)
 		if err := configCheckHeadChanges(state, self.args.SidecarId, next); err != nil {
+			if edit != nil && configCheckHeadChanges(state, self.args.SidecarId, inForce.head) == nil {
+				return nil, err
+			}
 			return nil, self.leave(state, err)
 		}
 		if !mayChangePolicy {

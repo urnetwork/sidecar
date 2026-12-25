@@ -1,12 +1,16 @@
 // The signed records a config writer's head may hold (§7.9's Writes and records rows): a ServiceSettings by an Owner or
 // an Admin, a VersioningRules by a Network admin too. Every config writer's device can push a head, an IT admin's
 // among them, and readers refuse a base whose head holds a record by another signer, as a fork that stops them all. So
-// nothing here waits for a reader's judgement:
+// nothing here waits for a reader's judgement. Nor may every one of those devices change what its head holds
+// (config_base_changes.go), and the next base publishes whatever head stands there, under its own signer's name:
 //
 //	sign      a device whose member's role may not sign a record signs none (configRecordSigner)
 //	edit      an edit starts from the records in force: a record a pushed head holds that readers would refuse for its
 //	          signer is left out, and the newest base's record, or its absence, stands in its place byte for byte. A
 //	          save that keeps the settings it does not change would else sign that device's as its own
+//	pushed    with the team_roles feature on, the heads pushed since the newest base are judged by their pushers: what
+//	          a pusher's member may not change is left out in the same way, the access policy, an older record put back
+//	          or the bridge's files among it. What they may change stands, and a preview names who did
 //	push      no head with such a record is pushed, whatever built the edit
 //	audit     each record left out is kept beside the log this device keeps, by the config version that held it, and
 //	          named to the person whose save left it out and in the change audit (AclLog)
@@ -16,30 +20,45 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // How many records left out a device keeps, the newest.
 const configLeftOutMaxCount = 64
 
-// A record a pushed config head held whose signer may not sign it, which this device's writer left out of the head it
-// saved next. Its JSON is what ur's control methods answer.
+// Something a pushed config head held that this device's writer left out of the head it saved next: a record whose signer
+// may not sign it, or a part of the head its pusher may not change. Its JSON is what ur's control methods answer.
 type ConfigLeftOutRecord struct {
-	// The record's head path: ConfigHeadServiceSettingsPath or ConfigHeadVersioningRulesPath.
+	// The record's head path, ConfigHeadServiceSettingsPath or ConfigHeadVersioningRulesPath, or the part's first
+	// (configHeadParts): one of those, ConfigHeadPolicyPath for the access policy with all its files, or
+	// ConfigHeadBridgeBlockPath for the bridge's files that an Owner or Admin changes.
 	Record string `json:"record"`
 	// The version of the head that held it, and of this device's head that left it out.
 	ConfigVersion  uint64 `json:"config_version"`
 	LeftOutVersion uint64 `json:"left_out_version"`
-	// The device its Signed names, the zero id where it names none, and that device's member, nil where the network's
-	// rows hold none.
+	// The device that signed the record or pushed the head, the zero id where none is named, and that device's member,
+	// nil where the network's rows hold none.
 	SignerId Id  `json:"signer_id"`
 	MemberId *Id `json:"member_id,omitempty"`
+}
+
+func newConfigLeftOutRecord(state *ConfigState, record string, version uint64, signed *bridge.Signed) *ConfigLeftOutRecord {
+	left := &ConfigLeftOutRecord{Record: record, ConfigVersion: version}
+	if signerId, err := configBaseSigner(signed); err == nil {
+		left.SignerId = signerId
+		if memberId, untagged := configRowMember(state.SidecarRow(signerId)); untagged {
+			left.MemberId = &memberId
+		}
+	}
+	return left
 }
 
 // This device may not sign a ServiceSettings: it is no Owner's or Admin's standing, untagged sidecar. Nothing was signed.
@@ -127,39 +146,136 @@ func configOwnRecordRefused(refused []*configRefusedRecord, sidecarId Id) error 
 	return nil
 }
 
-// The head an edit starts from: head, version's, with each record of refused, those readers would refuse at state, as
-// the newest base's head holds it, read through heads, and the records so left out.
-func configHeadInForce(ctx context.Context, heads ConfigHeadReader, state *ConfigState, head *ConfigHead, version uint64,
-	refused []*configRefusedRecord) (*ConfigHead, []*ConfigLeftOutRecord, error) {
-	if len(refused) == 0 {
-		return head, nil, nil
+// What a save tells the person whose device pushed a change while its member might still make it.
+func configOwnChangeRefused(err error) error {
+	if !errors.Is(err, ErrConfigBaseChange) {
+		return err
 	}
-	if heads == nil {
-		return nil, nil, fmt.Errorf("%w: no config head reader", ErrConfigHeadUnavailable)
-	}
-	base, err := heads.ReadConfigHead(ctx, state.Base().GetConfigVersion(), state.Base().GetConfigHeadSha256())
-	if err != nil {
-		return nil, nil, err
-	}
-	leftOut := []*ConfigLeftOutRecord{}
-	for _, record := range refused {
-		held, err := base.fileBytes(record.path)
-		if err != nil {
-			return nil, nil, err
+	return fmt.Errorf("%w, so nothing was saved: %w", ErrConfigWriterRoleChanged, err)
+}
+
+// The pushes of the config repo's main ref: every ConfigHeadRef.
+type configHeadPushReader interface {
+	ConfigHeadPushes(ctx context.Context, after uint64, through uint64) ([][]byte, error)
+}
+
+// The heads a save stands on.
+type configHeadsInForce struct {
+	// what an edit starts from: the ref's newest head without what readers would refuse for its signer or its pusher may
+	// not change, the newest base's in its place
+	head *ConfigHead
+	// the newest base's head, which every device goes by
+	published *ConfigHead
+	leftOut   []*ConfigLeftOutRecord
+	// what others changed since the newest base, and may, which the next base publishes
+	pending []*ConfigLeftOutRecord
+}
+
+// The heads a save by sidecarId stands on where the ref's newest head is head, version's. recordsRefused answers the
+// records readers would refuse at state (configHeadRecordsRefused).
+func newConfigHeadsInForce(ctx context.Context, heads ConfigHeadReader, pushes configHeadPushReader, state *ConfigState, sidecarId Id,
+	head *ConfigHead, version uint64, recordsRefused func(state *ConfigState, head *ConfigHead) ([]*configRefusedRecord, error)) (*configHeadsInForce, error) {
+	inForce := &configHeadsInForce{head: head, published: head}
+	if base := state.Base(); version != base.GetConfigVersion() {
+		if heads == nil {
+			return nil, fmt.Errorf("%w: no config head reader", ErrConfigHeadUnavailable)
 		}
-		if head, err = head.WithFile(record.path, bytes.Clone(held)); err != nil {
-			return nil, nil, err
+		var err error
+		if inForce.published, err = heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256()); err != nil {
+			return nil, err
 		}
-		left := &ConfigLeftOutRecord{Record: record.path, ConfigVersion: version}
-		if signerId, err := configBaseSigner(record.signed); err == nil {
-			left.SignerId = signerId
-			if memberId, untagged := configRowMember(state.SidecarRow(signerId)); untagged {
-				left.MemberId = &memberId
+		if state.AuthFeatureOn(AuthFeatureTeamRoles) {
+			if err := inForce.judgePushes(ctx, heads, pushes, state, sidecarId, version); err != nil {
+				return nil, err
 			}
 		}
-		leftOut = append(leftOut, left)
 	}
-	return head, leftOut, nil
+	refused, err := recordsRefused(state, inForce.head)
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range refused {
+		if inForce.head, err = inForce.head.withFileOf(record.path, inForce.published); err != nil {
+			return nil, err
+		}
+		inForce.leftOut = append(inForce.leftOut, newConfigLeftOutRecord(state, record.path, version, record.signed))
+	}
+	return inForce, nil
+}
+
+// Judges the heads pushed after the newest base by their pushers: each part of the ref's newest head stands as the last
+// pusher left it whose member may change that part, and as in the newest base's head where there is none. A writer
+// pushes only what it found standing and its own change, so its member's right covers the whole part.
+func (self *configHeadsInForce) judgePushes(ctx context.Context, heads ConfigHeadReader, pushes configHeadPushReader, state *ConfigState,
+	sidecarId Id, version uint64) error {
+	if pushes == nil {
+		return fmt.Errorf("%w: nothing says who pushed config head %d", ErrConfigHeadUnavailable, version)
+	}
+	after := state.Base().GetConfigVersion()
+	signedPushes, err := pushes.ConfigHeadPushes(ctx, after, version)
+	if err != nil {
+		return err
+	}
+	if version < after || uint64(len(signedPushes)) != version-after {
+		return fmt.Errorf("%w: %d pushes for config versions %d to %d", ErrConfigHeadConflict, len(signedPushes), after, version)
+	}
+	signed, statements := make([]*bridge.Signed, len(signedPushes)), make([]*protocol.EvsPush, len(signedPushes))
+	for i, signedPush := range signedPushes {
+		signed[i], statements[i] = &bridge.Signed{}, &protocol.EvsPush{}
+		if err := proto.Unmarshal(signedPush, signed[i]); err != nil {
+			return fmt.Errorf("%w: push %d: %w", ErrConfigHeadConflict, i, err)
+		}
+		if err := proto.Unmarshal(signed[i].GetBody(), statements[i]); err != nil {
+			return fmt.Errorf("%w: push %d: %w", ErrConfigHeadConflict, i, err)
+		}
+	}
+
+	// of each part, the head it stands as in, what was left out since, and who else changed it last
+	sources := slices.Repeat([]*ConfigHead{self.published}, len(configHeadParts))
+	leftOut := make([][]*ConfigLeftOutRecord, len(configHeadParts))
+	pending := make([]*ConfigLeftOutRecord, len(configHeadParts))
+	newest, before := self.head, self.published
+	for i := range signed {
+		at, atVersion := newest, after+uint64(i)+1
+		if atVersion != version {
+			// the push after it signs the chain that names it
+			if at, err = heads.ReadConfigHead(ctx, atVersion, statements[i+1].GetBaseChain()); err != nil {
+				return err
+			}
+		}
+		pusherId, err := configBaseSigner(signed[i])
+		if err != nil {
+			return fmt.Errorf("%w: push %d: %w", ErrConfigHeadConflict, i, err)
+		}
+		for k, part := range configHeadParts {
+			changed := !part.same(before, at)
+			switch {
+			case configBaseMayChange(state, pusherId, part.allow):
+				sources[k], leftOut[k] = at, nil
+				if changed {
+					pending[k] = nil
+					if pusherId != sidecarId {
+						pending[k] = newConfigLeftOutRecord(state, part.name(), atVersion, signed[i])
+					}
+				}
+			case changed:
+				leftOut[k] = append(leftOut[k], newConfigLeftOutRecord(state, part.name(), atVersion, signed[i]))
+			}
+		}
+		before = at
+	}
+	for k, part := range configHeadParts {
+		if !part.same(sources[k], newest) {
+			if self.head, err = part.replaced(self.head, sources[k]); err != nil {
+				return err
+			}
+			self.leftOut = append(self.leftOut, leftOut[k]...)
+		}
+		if pending[k] != nil && !part.same(sources[k], self.published) {
+			self.pending = append(self.pending, pending[k])
+		}
+	}
+	return nil
 }
 
 // Keeps the records this device's writer left out of a head it pushed, and those authlog/ held at a

@@ -69,7 +69,8 @@ var configPolicyPaths = []string{
 
 // A part of a head that a base changes only where its signer's member may.
 type configHeadPart struct {
-	// its files, and every file below prefix where that isn't empty
+	// its files, the first of which names it (ConfigLeftOutRecord.Record), and every file below prefix where that isn't
+	// empty
 	paths  []string
 	prefix string
 	// whose base may change it
@@ -102,6 +103,10 @@ var configHeadParts = []*configHeadPart{
 	},
 }
 
+func (self *configHeadPart) name() string {
+	return self.paths[0]
+}
+
 // The paths of the part's files that heads hold, and its fixed ones.
 func (self *configHeadPart) pathsOf(heads ...*ConfigHead) []string {
 	paths := slices.Clone(self.paths)
@@ -115,21 +120,13 @@ func (self *configHeadPart) pathsOf(heads ...*ConfigHead) []string {
 	return paths
 }
 
-// The first of the part's files that differs between two heads, "" for none.
-func (self *configHeadPart) changed(before *ConfigHead, after *ConfigHead) string {
-	if bytes.Equal(self.digest(before), self.digest(after)) {
-		return ""
-	}
-	for _, path := range self.pathsOf(before, after) {
-		if !bytes.Equal(before.recordSha256(path), after.recordSha256(path)) {
-			return path
-		}
-	}
-	return ""
+// Whether two heads hold the part alike.
+func (self *configHeadPart) same(a *ConfigHead, b *ConfigHead) bool {
+	return bytes.Equal(self.digest(a), self.digest(b))
 }
 
 // head with the part as other holds it.
-func (self *configHeadPart) taken(head *ConfigHead, other *ConfigHead) (*ConfigHead, error) {
+func (self *configHeadPart) replaced(head *ConfigHead, other *ConfigHead) (*ConfigHead, error) {
 	for _, path := range self.pathsOf(head, other) {
 		if bytes.Equal(head.recordSha256(path), other.recordSha256(path)) {
 			continue
@@ -204,7 +201,7 @@ func configCheckHeadChanges(state *ConfigState, signerId Id, head *ConfigHead) e
 		if len(state.headPolicySha256) == 0 {
 			return fmt.Errorf("%w: the files of the newest base's config head are not known here", ErrConfigHeadUnavailable)
 		}
-		return fmt.Errorf("%w: %s, by %s", ErrConfigBaseChange, part.paths[0], signerId)
+		return fmt.Errorf("%w: %s, by %s", ErrConfigBaseChange, part.name(), signerId)
 	}
 	return nil
 }
@@ -409,7 +406,8 @@ func configAuditAt(before *protocol.AclAudit, held *protocol.AclAudit, headTimeM
 //	a tag's sidecars       the standing ones that carry it at the fold
 //	a tag's owners         as before, less who left; one who joined or changed role since may have come or gone, since
 //	                       an owner may be named by role
-//	a group's members      as before, less who left; one who joined since may have come
+//	a group's members      as before, less who left; one who joined since may have come. An activated grant's subject
+//	                       keeps the person it was activated for, who may have left
 //	anything else          as before
 //
 // No atom is new. One may be missing where it had neither owner nor member and nothing in the rows names it, as a
@@ -510,11 +508,11 @@ func configListed(was [][]byte, now [][]byte) map[string]configListedIn {
 	return listed
 }
 
-// Whether a list of members lost those who left, roles holding those who are here, and kept fixed's as they were.
+// Whether a list of members gained nobody who isn't here, roles holding those who are, and kept fixed's as they were.
 func configMembersKept(was [][]byte, now [][]byte, roles map[string]bridge.MemberRole, fixed func(memberId string) bool) bool {
 	for memberId, in := range configListed(was, now) {
 		if _, here := roles[memberId]; !here {
-			if in.now {
+			if in.now && !in.was {
 				return false
 			}
 			continue

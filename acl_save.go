@@ -122,9 +122,12 @@ type AclSavePlan struct {
 	Local    *AclLocalPolicy
 	Tests    *AclPolicyTestReport
 	Preview  *AclSavePreview
-	// The records of the current head this save leaves out, their signers not ones who may sign them; the preview reads
-	// the head without them, as the save does (config_records_in_force.go).
+	// What this save leaves out of the current head, its signers or pushers not ones who may change it; the preview reads
+	// the head without it, as the save does (config_records_in_force.go).
 	LeftOut []*ConfigLeftOutRecord
+	// What others may change and pushed, and no base has published yet: this save publishes it too, and the preview
+	// shows its effects with the save's own.
+	Pending []*ConfigLeftOutRecord
 	// The host can verify the current ref but has no config writer on which to commit this preview.
 	PreviewOnly bool
 	// SHA-256 over the base's ACL files, the planned policy and resolve rows, and the effective changes shown.
@@ -888,16 +891,18 @@ func (self *Sidecar) aclSaveContext(ctx context.Context, allowPreviewOnly bool) 
 		(tip.Version == base.GetConfigVersion() && !bytes.Equal(tip.Chain[:], base.GetConfigHeadSha256())) {
 		return nil, nil, nil, ErrConfigHeadMismatch
 	}
-	// what the save starts from (ConfigWriter.plan), so a preview reads the settings in force
-	refused, err := configHeadRecordsRefused(state, tip.Head)
+	// what the save starts from (ConfigWriter.plan), so a preview reads what is in force, and what others may change
+	pushes, ok := heads.(configHeadPushReader)
+	if provider, provides := client.args.Heads.(ConfirmedAclConfigRefProvider); !ok && provides {
+		pushes = provider.ConfirmedAclConfigRef()
+	}
+	inForce, err := newConfigHeadsInForce(ctx, client.args.Heads, pushes, state, sidecarId, tip.Head, tip.Version, configHeadRecordsRefused)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	inForce := *tip
-	if inForce.Head, inForce.leftOut, err = configHeadInForce(ctx, client.args.Heads, state, tip.Head, tip.Version, refused); err != nil {
-		return nil, nil, nil, err
-	}
-	return writer, state, &inForce, nil
+	stands := *tip
+	stands.Head, stands.published, stands.leftOut, stands.pending = inForce.head, inForce.published, inForce.leftOut, inForce.pending
+	return writer, state, &stands, nil
 }
 
 // A save's plan on this device's config writer, for `ur acl push`'s preview. Reading only; any origin may ask.
@@ -936,7 +941,7 @@ func (self *AclSavePlan) standsAt(writer *ConfigWriter, tip *ConfigHeadTip) {
 		encoded = append(append(encoded, record.Record...), record.SignerId.Bytes()...)
 	}
 	self.Digest = sha256.Sum256(encoded)
-	self.PreviewOnly, self.ref, self.LeftOut = writer == nil, tip, tip.leftOut
+	self.PreviewOnly, self.ref, self.LeftOut, self.Pending = writer == nil, tip, tip.leftOut, tip.pending
 }
 
 // Saves a policy as the person confirmed its preview (D-CORE-13): never from MCP, a hook or an unconfirmed call, and

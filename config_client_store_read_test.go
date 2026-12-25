@@ -27,7 +27,7 @@ func TestConfigClientStoreLegacyJSONMatchesTypedDecoder(t *testing.T) {
         "recovery":[{"member_id":"%s","body":"CQgH","at":4,"type":37},null],
         "settings":"AQI=","versioning_rules":"AwQ=","records_known":true,
         "versioning_rules_record_sha256":"CQ==","settings_record_sha256":"Bw==",
-        "bridge_block_record_sha256":"BQ=="},null],
+        "bridge_block_record_sha256":"BQ==","policy_sha256":"Cg==","bridge_admin_sha256":"Cw=="},null],
       "verified_heads":[{"recovery":[{"body":[1,null]}]},null],
       "entries":[[null,8,null],[7,null]],"auth_features":4294967295,
       "left_out":[{"record":"service_settings","config_version":3,"left_out_version":4,"signer_id":"%s","member_id":"%s"},null],
@@ -211,6 +211,7 @@ func TestConfigClientStoreLegacyUnicodeFieldNamesKeepFloor(t *testing.T) {
 	headHash := sha256.Sum256([]byte("synthetic config head"))
 	recordHash := sha256.Sum256([]byte("synthetic versioning rules"))
 	baseChain := sha256.Sum256([]byte("synthetic base"))
+	policyHash := sha256.Sum256([]byte("synthetic head files"))
 	doc := &configClientDocument{
 		Version:       configClientDocumentVersion,
 		NetworkId:     net.networkId,
@@ -223,6 +224,8 @@ func TestConfigClientStoreLegacyUnicodeFieldNamesKeepFloor(t *testing.T) {
 			VersioningRulesRecordSha256: recordHash[:],
 			RecordsKnown:                true,
 			BaseChain:                   baseChain[:],
+			PolicySha256:                policyHash[:],
+			BridgeAdminSha256:           policyHash[:],
 		}},
 	}
 	data, err := json.Marshal(doc)

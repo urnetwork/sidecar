@@ -201,8 +201,9 @@ type urAclPlanReply struct {
 	RulesRemoved []string             `json:"rules_removed,omitempty"`
 	// what a changed programs.share does to the programs already shared
 	ProgramsShare string `json:"programs_share,omitempty"`
-	// The records of the current head the save would leave out; empty for none.
+	// What the save would leave out of the current head, and what others pushed that it would publish too; empty for none.
 	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
+	Pending []*sidecar.ConfigLeftOutRecord `json:"pending,omitempty"`
 }
 
 // Ids as text.
@@ -215,7 +216,8 @@ func urAclIds(ids []sidecar.Id) []string {
 }
 
 func urAclPlanReplyOf(plan *sidecar.AclSavePlan) *urAclPlanReply {
-	reply := &urAclPlanReply{Digest: hex.EncodeToString(plan.Digest[:]), Tests: urAclTestReplyOf(plan.Tests), PreviewOnly: plan.PreviewOnly, LeftOut: plan.LeftOut}
+	reply := &urAclPlanReply{Digest: hex.EncodeToString(plan.Digest[:]), Tests: urAclTestReplyOf(plan.Tests), PreviewOnly: plan.PreviewOnly,
+		LeftOut: plan.LeftOut, Pending: plan.Pending}
 	preview := plan.Preview
 	for _, change := range preview.Readers {
 		reply.Readers = append(reply.Readers, &urAclReaderChange{RepoId: change.RepoId.String(), Added: urAclIds(change.Added), Removed: urAclIds(change.Removed)})
@@ -454,6 +456,12 @@ func runUrAclTest(ctx context.Context, cli *urCli, path string) error {
 // Prints a save's preview for the person.
 func (self *urCli) printAclPlan(reply *urAclPlanReply) {
 	self.printConfigLeftOut(reply.LeftOut)
+	for _, record := range reply.Pending {
+		if record != nil {
+			fmt.Fprintf(self.stderr, "saved with it: %s in config version %d, pushed by %s and not published yet\n",
+				record.Record, record.ConfigVersion, urConfigRecordSigner(record))
+		}
+	}
 	for _, change := range reply.Readers {
 		self.printf("readers of %s: +%d -%d\n", change.RepoId, len(change.Added), len(change.Removed))
 		for _, added := range change.Added {

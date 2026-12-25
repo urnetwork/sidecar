@@ -57,12 +57,12 @@ func newTestBaseChangesNet(t *testing.T, features AuthFeature) *testBaseChangesN
 // The state as a reader holds it whose newest base's head is head.
 func testBaseChangesHolding(state *ConfigState, head *ConfigHead) *ConfigState {
 	holding := testCarryHolding(state, head.recordSha256(ConfigHeadServiceSettingsPath), head.recordSha256(ConfigHeadVersioningRulesPath))
-	holding.headPolicySha256, holding.headBridgeAdminSha256 = head.policySha256(), head.recordSha256(ConfigHeadBridgeBlockPath)
+	holding.headPolicySha256, holding.headBridgeAdminSha256 = head.policySha256(), head.bridgeAdminSha256()
 	return holding
 }
 
-// The files a head may change, by whose base: each file of the policy and the versioning rules for one with policy, the
-// settings and the address block for an Owner or an Admin. A record put back that an Owner signed once counts too.
+// The files a head may change, by whose base: each file of the policy, a taken share's signer and the versioning rules
+// for one with policy, the settings, the address block and a given share's pin for an Owner or an Admin. A record put back that an Owner signed once counts too.
 // Everybody's base may leave all as it is, and before team_roles is on everybody's may change it.
 func TestAHeadChangesOnlyWhatItsBasesSignerMay(t *testing.T) {
 	for _, features := range []AuthFeature{AuthFeatureTeamRoles, 0} {
@@ -94,6 +94,8 @@ func TestAHeadChangesOnlyWhatItsBasesSignerMay(t *testing.T) {
 			{name: "older settings put back", head: file(before, ConfigHeadServiceSettingsPath, older)},
 			{name: "no settings", head: file(before, ConfigHeadServiceSettingsPath, nil)},
 			{name: "another address block", head: file(before, ConfigHeadBridgeBlockPath, []byte("a block"))},
+			{name: "a pin of a share it gave", head: file(before, ConfigHeadBridgeShareGrantPath(NewId()), []byte("a pin"))},
+			{name: "a signer of a share it took", head: file(before, ConfigHeadBridgeSharePath(NewId()), []byte("a signer")), networkAdmin: true},
 			{name: "older versioning rules put back", head: file(before, ConfigHeadVersioningRulesPath, olderRules), networkAdmin: true},
 			{name: "no policy", head: file(before, ConfigHeadPolicyPath, nil), networkAdmin: true},
 		}
@@ -203,8 +205,8 @@ type testBaseChangesLog struct {
 	count     int
 }
 
-// §8.5's worked example with a mail indexer, a grant activated under its requests rule, one device suspended, one spent
-// grant and one device whose egress is set.
+// §8.5's worked example with a mail indexer, a grant activated under its requests rule for a device and one for a person
+// who is in a group too, one device suspended, one spent grant and one device whose egress is set.
 func newTestBaseChangesLog(t *testing.T) *testBaseChangesLog {
 	t.Helper()
 	example := newAclWorkedExample(t)
@@ -213,6 +215,7 @@ func newTestBaseChangesLog(t *testing.T) *testBaseChangesLog {
 	world.agent("indexer", example.owner, aclMailIndexerTag)
 	world.repo("mailcfg", protocol.RepoKind_REPO_KIND_MAILCFG, Id{})
 	self.grant(t, 60*60*1000)
+	self.grantTo(t, AclDerivedAtom(AclDerivedAtomMember, example.amir.Bytes()), &protocol.AclAtom{MemberIds: [][]byte{example.amir.Bytes()}}, 60*60*1000)
 	world.statements.Suspensions = []*protocol.AclSuspension{{Subject: example.danaPhone.Bytes(), SuspendId: world.id("a suspend").Bytes(), Signer: example.ownerDevice.Bytes(), At: 1}}
 	world.statements.SpentGrants = []*protocol.AclSpentGrant{{GrantId: world.key("spent"), RetainUntilMs: world.headTimeMs + 60*60*1000}}
 	egress, err := bridgeMarshalRows(&bridge.BridgeRows{Egress: []*bridge.BridgeEgressRow{
@@ -238,11 +241,18 @@ func (self *testBaseChangesLog) base(t *testing.T) {
 // Activates a grant of the sidecar agent under the example's requests rule, for untilMs from the head's time.
 func (self *testBaseChangesLog) grant(t *testing.T, untilMs int64) {
 	t.Helper()
+	agent := self.example.sidecarAgent.Bytes()
+	self.grantTo(t, AclDerivedAtom(AclDerivedAtomSidecar, agent), &protocol.AclAtom{SidecarIds: [][]byte{agent}}, untilMs)
+}
+
+// Activates a grant of subject, whom atom lists.
+func (self *testBaseChangesLog) grantTo(t *testing.T, subject Id, atom *protocol.AclAtom, untilMs int64) {
+	t.Helper()
 	world := self.example.world
 	self.count += 1
-	subject := AclDerivedAtom(AclDerivedAtomSidecar, self.example.sidecarAgent.Bytes())
-	if !slices.ContainsFunc(world.statements.Atoms, func(atom *protocol.AclAtom) bool { return bytes.Equal(atom.GetAtom(), subject.Bytes()) }) {
-		world.statements.Atoms = append(world.statements.Atoms, &protocol.AclAtom{Atom: subject.Bytes(), SidecarIds: [][]byte{self.example.sidecarAgent.Bytes()}})
+	if !slices.ContainsFunc(world.statements.Atoms, func(held *protocol.AclAtom) bool { return bytes.Equal(held.GetAtom(), subject.Bytes()) }) {
+		atom.Atom = subject.Bytes()
+		world.statements.Atoms = append(world.statements.Atoms, atom)
 	}
 	world.statements.Rules = append(world.statements.Rules, &protocol.AclRule{
 		RuleId:       world.key("grant " + hex.EncodeToString([]byte{byte(self.count)})),

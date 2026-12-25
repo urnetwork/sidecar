@@ -334,6 +334,7 @@ func TestARestartReadsAgainAHeadVerifiedWithoutItsRecordHashes(t *testing.T) {
 	settingsBytes := testConfigMarshal(t, testCarrySettings())
 	rulesBytes := testConfigMarshal(t, testCarryRules())
 	settingsSha256, rulesSha256 := testCarrySha256([]byte("a Signed ServiceSettings")), testCarrySha256([]byte("a Signed VersioningRules"))
+	policySha256, bridgeAdminSha256 := testCarrySha256([]byte("the policy's files")), testCarrySha256([]byte("the bridge's files"))
 	headSha256 := func(label string) []byte {
 		return testCarrySha256([]byte("config head " + label))
 	}
@@ -343,12 +344,14 @@ func TestARestartReadsAgainAHeadVerifiedWithoutItsRecordHashes(t *testing.T) {
 		NetworkId:     net.networkId,
 		SignedGenesis: net.signedGenesis,
 		VerifiedHeads: []*configClientHeadRecord{
-			{ConfigHeadSha256: headSha256("kept"), ConfigVersion: 2, Settings: settingsBytes, VersioningRules: rulesBytes, SettingsRecordSha256: settingsSha256, VersioningRulesRecordSha256: rulesSha256, RecordsKnown: true, BaseChain: baseChain[:]},
-			{ConfigHeadSha256: headSha256("empty"), ConfigVersion: 3, SettingsRecordSha256: settingsSha256, RecordsKnown: true, BaseChain: baseChain[:]},
-			{ConfigHeadSha256: headSha256("none"), ConfigVersion: 4, RecordsKnown: true, BaseChain: baseChain[:]},
-			{ConfigHeadSha256: headSha256("older"), ConfigVersion: 5, Settings: settingsBytes, BaseChain: baseChain[:]},
-			{ConfigHeadSha256: headSha256("short"), ConfigVersion: 6, Settings: settingsBytes, SettingsRecordSha256: settingsSha256[:16], RecordsKnown: true, BaseChain: baseChain[:]},
-			{ConfigHeadSha256: headSha256("no base"), ConfigVersion: 7, SettingsRecordSha256: settingsSha256, RecordsKnown: true},
+			{ConfigHeadSha256: headSha256("kept"), ConfigVersion: 2, Settings: settingsBytes, VersioningRules: rulesBytes, SettingsRecordSha256: settingsSha256, VersioningRulesRecordSha256: rulesSha256, RecordsKnown: true, BaseChain: baseChain[:], PolicySha256: policySha256, BridgeAdminSha256: bridgeAdminSha256},
+			{ConfigHeadSha256: headSha256("empty"), ConfigVersion: 3, SettingsRecordSha256: settingsSha256, RecordsKnown: true, BaseChain: baseChain[:], PolicySha256: policySha256, BridgeAdminSha256: bridgeAdminSha256},
+			{ConfigHeadSha256: headSha256("none"), ConfigVersion: 4, RecordsKnown: true, BaseChain: baseChain[:], PolicySha256: policySha256, BridgeAdminSha256: bridgeAdminSha256},
+			{ConfigHeadSha256: headSha256("older"), ConfigVersion: 5, Settings: settingsBytes, BaseChain: baseChain[:], PolicySha256: policySha256, BridgeAdminSha256: bridgeAdminSha256},
+			{ConfigHeadSha256: headSha256("short"), ConfigVersion: 6, Settings: settingsBytes, SettingsRecordSha256: settingsSha256[:16], RecordsKnown: true, BaseChain: baseChain[:], PolicySha256: policySha256, BridgeAdminSha256: bridgeAdminSha256},
+			{ConfigHeadSha256: headSha256("no base"), ConfigVersion: 7, SettingsRecordSha256: settingsSha256, RecordsKnown: true, PolicySha256: policySha256, BridgeAdminSha256: bridgeAdminSha256},
+			{ConfigHeadSha256: headSha256("no files"), ConfigVersion: 8, SettingsRecordSha256: settingsSha256, RecordsKnown: true, BaseChain: baseChain[:], BridgeAdminSha256: bridgeAdminSha256},
+			{ConfigHeadSha256: headSha256("no bridge files"), ConfigVersion: 9, SettingsRecordSha256: settingsSha256, RecordsKnown: true, BaseChain: baseChain[:], PolicySha256: policySha256},
 		},
 	}
 	data, err := json.Marshal(document)
@@ -366,7 +369,8 @@ func TestARestartReadsAgainAHeadVerifiedWithoutItsRecordHashes(t *testing.T) {
 
 	kept := client.verifiedHead(headSha256("kept"), 2, baseChain)
 	if kept == nil || !proto.Equal(kept.settings, testCarrySettings()) || !proto.Equal(kept.versioningRules, testCarryRules()) ||
-		!bytes.Equal(kept.settingsRecordSha256, settingsSha256) || !bytes.Equal(kept.versioningRulesRecordSha256, rulesSha256) {
+		!bytes.Equal(kept.settingsRecordSha256, settingsSha256) || !bytes.Equal(kept.versioningRulesRecordSha256, rulesSha256) ||
+		!bytes.Equal(kept.policySha256, policySha256) || !bytes.Equal(kept.bridgeAdminSha256, bridgeAdminSha256) {
 		t.Fatalf("the head kept with its hashes came back as %+v", kept)
 	}
 	empty := client.verifiedHead(headSha256("empty"), 3, baseChain)
@@ -386,6 +390,11 @@ func TestARestartReadsAgainAHeadVerifiedWithoutItsRecordHashes(t *testing.T) {
 	}
 	if noBase := client.verifiedHead(headSha256("no base"), 7, baseChain); noBase != nil {
 		t.Error("a head kept before its base was named stands for an anchor")
+	}
+	for label, version := range map[string]uint64{"no files": 8, "no bridge files": 9} {
+		if head := client.verifiedHead(headSha256(label), version, baseChain); head != nil {
+			t.Errorf("a head kept with %s' digest stands for an anchor", label)
+		}
 	}
 	if other := client.verifiedHead(headSha256("kept"), 2, sha256.Sum256([]byte("another base over the same head"))); other != nil {
 		t.Error("a head stands for the rows of a base it wasn't checked at")

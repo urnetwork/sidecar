@@ -101,6 +101,7 @@ config_authkey.go
 config_authority.go
 config_authority_seam.go
 config_base.go
+config_base_changes.go
 config_base_log_part.go
 config_cascade.go
 config_client.go
