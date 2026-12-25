@@ -121,14 +121,15 @@ func (self *inferEngineRunning) sending(conversation inferEngineConversation) bo
 // timeout has passed since the input's end, whatever runs.
 type inferEngineInput struct {
 	in      io.Reader
+	clock   Clock
 	timeout time.Duration
 	exit    func(code int)
 	once    sync.Once
 }
 
-// The input in, which calls exit once timeout after its end.
-func newInferEngineInput(in io.Reader, timeout time.Duration, exit func(code int)) *inferEngineInput {
-	return &inferEngineInput{in: in, timeout: timeout, exit: exit}
+// The input in, which calls exit once timeout after its end. A nil clock is real time.
+func newInferEngineInput(in io.Reader, clock Clock, timeout time.Duration, exit func(code int)) *inferEngineInput {
+	return &inferEngineInput{in: in, clock: clockOrReal(clock), timeout: timeout, exit: exit}
 }
 
 // See io.Reader.
@@ -136,7 +137,7 @@ func (self *inferEngineInput) Read(buffer []byte) (int, error) {
 	n, err := self.in.Read(buffer)
 	if err != nil {
 		self.once.Do(func() {
-			time.AfterFunc(self.timeout, func() { self.exit(1) })
+			self.clock.AfterFunc(self.timeout, func() { self.exit(1) })
 		})
 	}
 	return n, err
