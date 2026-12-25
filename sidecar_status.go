@@ -99,6 +99,19 @@ func (self *Sidecar) HeadCheckHolds() (stops []*HeadStopError, unwitnessedRevoca
 	return holds.SealStops(), holds.UnwitnessedRevocations()
 }
 
+// Hands the position of a revocation this device signed, once it landed, to the installed §6.4 state, which shows it
+// unwitnessed, asks the network's other devices for it at once and until one holds it, and alarms where none does within
+// the hour (its revoker row): a server that hides the revocation from every other device is seen. Nothing where no state
+// is installed. A position tracked twice is tracked once.
+func (self *Sidecar) trackRevocation(position uint64) {
+	self.headCheckStatuses.stateLock.Lock()
+	revoker, ok := self.headCheckStatuses.status.(interface{ TrackRevocation(position uint64) })
+	self.headCheckStatuses.stateLock.Unlock()
+	if ok && position != 0 {
+		revoker.TrackRevocation(position)
+	}
+}
+
 // The installed §6.4 state's stops, nil where none is installed.
 func (self *Sidecar) headCheckStops() sidecarHeadCheckStops {
 	self.headCheckStatuses.stateLock.Lock()

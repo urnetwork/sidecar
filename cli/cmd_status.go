@@ -180,7 +180,7 @@ func printUrNetworkHeadCheck(cli *urCli, network *urNetworkStatus) {
 		fmt.Fprintf(out, "  compared: other devices name %d places in the network's log that this one cannot verify; it asks again\n", network.UnverifiedCount)
 	}
 	for _, position := range network.UnwitnessedRevocations {
-		fmt.Fprintf(out, "  removal:  no other device is known to hold the one at position %d yet; open another device of the network\n", position)
+		fmt.Fprintf(out, "  removal:  the one at position %d stands; no other device has confirmed yet that it sees it, as the next one opened will\n", position)
 	}
 	for _, stop := range network.SealStops {
 		reason := "this device cannot check the network with its others"

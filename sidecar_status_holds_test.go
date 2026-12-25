@@ -60,8 +60,35 @@ func TestSidecarNamesWhyContentWaitsWhileItDoes(t *testing.T) {
 	}
 	check("a peer confirmed what this device holds", HeadStopFork)
 
-	fixture.stop.TrackRevocation(12)
-	if _, revocations := running.HeadCheckHolds(); !slices.Equal(revocations, []uint64{12}) {
-		t.Errorf("the removals no device holds are %v, want position 12", revocations)
+}
+
+// A device's and a member's removal, each once it lands, is shown until another device holds it, with a round asked for
+// at once, and by the Sidecar's own state: nothing need be installed beside it. A position told twice is one.
+func TestARemovalThisDeviceSignedIsTrackedUntilAnotherHoldsIt(t *testing.T) {
+	fixture := newTestHeadStop(t)
+	settings := DefaultSidecarSettings()
+	settings.Log = NewNoopLogger()
+	running := newSidecarBase(&testSidecarHost{}, settings)
+	witness := newPageWitness(t.Context(), running, &pageWitnessSources{}, DefaultPageWitnessSettings())
+	defer witness.close()
+	witness.stop = fixture.stop
+	defer running.InstallHeadCheckStatus(witness)()
+
+	running.runRevokeEffects(t.Context(), NewId(), &bridge.AuthPin{Version: 8})
+	running.runMemberRevokeEffects(t.Context(), NewId(), &bridge.AuthPin{Version: 9})
+	running.runRevokeEffects(t.Context(), NewId(), &bridge.AuthPin{Version: 9})
+	if _, revocations := running.HeadCheckHolds(); !slices.Equal(revocations, []uint64{8, 9}) {
+		t.Errorf("the removals no other device holds are %v, want 8 and 9", revocations)
+	}
+	if count := len(fixture.rounds); count != 2 {
+		t.Errorf("%d rounds asked for, want one for each removal", count)
+	}
+	fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(8)))
+	if _, revocations := running.HeadCheckHolds(); !slices.Equal(revocations, []uint64{9}) {
+		t.Errorf("a device holds position 8, and %v wait", revocations)
+	}
+	fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(10)))
+	if _, revocations := running.HeadCheckHolds(); len(revocations) != 0 {
+		t.Errorf("a device holds position 10, and %v wait", revocations)
 	}
 }
