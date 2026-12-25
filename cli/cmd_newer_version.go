@@ -3,7 +3,7 @@
 //
 //	ur status    under the network's line
 //	ur doctor    as a finding
-//	bare ur      above the pills of the full screen, as long as it holds
+//	full screen  above the pills, as long as it holds
 //	any other    once on stderr after the command, where a person reads its output at a terminal
 //
 // It closes nothing, and every command does what it did. An older daemon says nothing of it, and none is started to ask.
@@ -79,7 +79,7 @@ func (self *urCli) readNewerVersion(ctx context.Context) string {
 
 // Says it after the command name, to a person at a terminal.
 func (self *urCli) sayNewerVersion(ctx context.Context, name string) {
-	if ctx.Err() != nil || slices.Contains(urNewerVersionOwnWays, name) || self.stdoutIsTerminal == nil || !self.stdoutIsTerminal() {
+	if ctx.Err() != nil || self.harnessConsoleRan || slices.Contains(urNewerVersionOwnWays, name) || self.stdoutIsTerminal == nil || !self.stdoutIsTerminal() {
 		return
 	}
 	if line := self.readNewerVersion(ctx); line != "" {

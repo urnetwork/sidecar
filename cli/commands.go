@@ -254,6 +254,8 @@ type urCli struct {
 	markFileFromInternet func(path string) error
 	// The full-screen entry requires the terminal and session owners to register together.
 	harnessConsole *urHarnessConsole
+	// Its view ran, and said what stays above its pills.
+	harnessConsoleRan bool
 	// the instance's socket or pipe
 	socketPath func(instance string) (string, error)
 	// dials the daemon and sends the hello
