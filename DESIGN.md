@@ -4361,7 +4361,8 @@ sidecar/            github.com/urnetwork/sidecar, package sidecar
                     (both MIT; §10.4), with no mlswg interop client, no code of the mlswg's module and no grpc
                     dependency; go-git, the git codec oracle (§22.6)
   smtpproof/        nested module: the X7 BDAT and DATA provers and the verifier (§14; owner decision 125),
-                    which cli/ and server inject through root interfaces; the root never requires it
+                    which cli/, the sdk and server inject through root interfaces; the root never requires it;
+                    proofprocess/ runs the edge's check of a part in a process of its own (§14.7)
   third_party/      go-smtp/, the patched fork, and mox/, the subset its dkim, dmarc and spf packages need:
                     each a module under its upstream path with a URNETWORK.md naming the upstream tag and the
                     patch, reached only through 4.7's replaces (§15.5)

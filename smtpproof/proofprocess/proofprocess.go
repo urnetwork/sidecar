@@ -20,7 +20,7 @@
 // Limits and the parent's signal are Linux's, where the edge runs; elsewhere Check answers unchecked.
 //
 // Nothing here logs, and no error quotes a statement or a proof (D-SMTP-10). Safe for concurrent use; how many checks
-// run at once is the engine's to bound (proof_turns.go).
+// run at once is the engine's to bound (smtpedgeservice's proof_turns.go).
 
 package proofprocess
 
