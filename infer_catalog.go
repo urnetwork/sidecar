@@ -666,6 +666,8 @@ func inferLocalNoneOf(err error) InferLocalNone {
 		return InferLocalNoneEngineMissing
 	case errors.Is(err, ErrInferEngineUnconfined):
 		return InferLocalNoneSystem
+	case errors.Is(err, errInferEngineNotRunnable):
+		return InferLocalNoneUnsupported
 	}
 	return InferLocalNoneUnread
 }
