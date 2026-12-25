@@ -29,7 +29,7 @@ const (
 	configReplaySavedFileName = "replay"
 	// Raised with each change of its form or of a rule a replay judges by, so that no release goes on with what another
 	// one judged.
-	configReplaySavedVersion = 1
+	configReplaySavedVersion = 2
 	// The file's bounds: its first line, and the rows a base may hold.
 	configReplaySavedHeadMaxByteCount = 1024 * 1024
 	configReplaySavedRowsMaxByteCount = 16 * 1024 * 1024
@@ -62,8 +62,11 @@ type configReplaySaved struct {
 	Outcomes         []byte                        `json:"outcomes,omitempty"`
 	DoubtedProposals [][]byte                      `json:"doubted_proposals,omitempty"`
 	DoubtedEnclaves  []*configSavedEnclave         `json:"doubted_enclaves,omitempty"`
+	DoubtedRepos     []Id                          `json:"doubted_repos,omitempty"`
 	Decided          []*ConfigBaseDecided          `json:"decided,omitempty"`
 	Recovery         []*configClientRecoveryRecord `json:"recovery,omitempty"`
+	// The head's own signed records, and which of them a base so far took.
+	HeadRecords []*configSavedHeadRecord `json:"head_records,omitempty"`
 
 	RowsByteCount int `json:"rows_byte_count"`
 	KeyCount      int `json:"key_count,omitempty"`
@@ -83,6 +86,12 @@ type configSavedBasePin struct {
 type configSavedEnclave struct {
 	Scope     uint32 `json:"scope"`
 	EnclaveId Id     `json:"enclave_id"`
+}
+
+// The hash of a record that the head holds beside the log's, and whether a base took its signer.
+type configSavedHeadRecord struct {
+	Sha256 []byte `json:"sha256"`
+	Taken  bool   `json:"taken,omitempty"`
 }
 
 // What the records up to a kept replay's position give again.
@@ -123,8 +132,14 @@ func (self *configRecordsReplay) saved() (*configReplaySaved, error) {
 		}
 		saved.Outcomes = append(saved.Outcomes, outcome)
 	}
+	for _, record := range self.headRecords {
+		saved.HeadRecords = append(saved.HeadRecords, &configSavedHeadRecord{Sha256: bytes.Clone(record.sha256), Taken: record.taken})
+	}
 	for id := range self.doubtedProposals {
 		saved.DoubtedProposals = append(saved.DoubtedProposals, bytes.Clone(id[:]))
+	}
+	for repoId := range self.doubtedRepos {
+		saved.DoubtedRepos = append(saved.DoubtedRepos, repoId)
 	}
 	for key := range self.unrecorded.doubted {
 		saved.DoubtedEnclaves = append(saved.DoubtedEnclaves, &configSavedEnclave{Scope: uint32(key.scope), EnclaveId: key.enclaveId})
@@ -170,12 +185,20 @@ func (self *configRecordsReplay) saved() (*configReplaySaved, error) {
 }
 
 // Goes on from saved instead of the Genesis, where this start may: false for one of another release, one that rests on
-// another base, and one past what this head folds.
+// another base, one past what this head folds, and one beside other signed records than this head's.
 func (self *configRecordsReplay) goOn(saved *configReplaySaved) bool {
 	sameBase := bytes.Equal(saved.BaseChain, self.Base.chain[:])
 	if saved.Version != configReplaySavedVersion || saved.AuthFeatures != uint32(self.log.authFeatures) ||
 		saved.Rested && !sameBase || saved.N == 0 || self.Header.GetFoldedThrough() < saved.N || saved.N < uint64(len(saved.Outcomes)) {
 		return false
+	}
+	if !slices.EqualFunc(self.headRecords, saved.HeadRecords, func(record *configReplayHeadRecord, kept *configSavedHeadRecord) bool {
+		return kept != nil && bytes.Equal(record.sha256, kept.Sha256)
+	}) {
+		return false
+	}
+	for i, record := range self.headRecords {
+		record.taken = saved.HeadRecords[i].Taken
 	}
 	self.passed = &configReplayPassed{saved: saved, chain: self.state.genesisChain}
 	if saved.ChainsFrom == 0 {
@@ -276,6 +299,9 @@ func (self *configRecordsReplay) take(base *configBase) error {
 			return errors.New("a proposal's id")
 		}
 		self.doubtedProposals[[sha256.Size]byte(id)] = true
+	}
+	for _, repoId := range saved.DoubtedRepos {
+		self.doubtedRepos[repoId] = true
 	}
 	for _, enclave := range saved.DoubtedEnclaves {
 		if enclave == nil {
