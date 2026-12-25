@@ -164,9 +164,7 @@ func TestMigrateWholeTakesTheImportTheStoreBeforeKept(t *testing.T) {
 	}
 	mover := world.token
 	world.token = former
-	if response := world.take(&protocol.EvsMigrateRequest{Imported: kept}); response.Code == http.StatusOK {
-		t.Error("a driver that is no repo admin filed an import")
-	}
+	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Imported: kept}), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	world.token = mover
 	for range 2 {
 		if response := world.take(&protocol.EvsMigrateRequest{Imported: kept}); response.Code != http.StatusOK {
