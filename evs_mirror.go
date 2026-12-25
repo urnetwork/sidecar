@@ -27,7 +27,8 @@
 // (§19.10's 30-day window) by mirroring the erasure ref like any other.
 //
 // The mirror moves only forward: a head below the version it holds, or the same version on another chain, is evs's
-// lie, alarmed and kept out (I-16). A ref is raised to the last version whose every named object is held; an object
+// lie, alarmed and kept out (I-16). Where an import took the versions held (evs_imported.go) no head is, and all are
+// kept out: the mirror goes on holding what the store in use has not. A ref is raised to the last version whose every named object is held; an object
 // evs answers missing stays named in the mirror's state, which coverage reports (evs_mirror_coverage.go). A hash
 // check (Check) rereads everything held, so a mirror that rotted on disk is reported partial.
 //
@@ -146,7 +147,8 @@ type EvsMirrorRefState struct {
 	HeadVersion uint64 `json:"head_version"`
 	// The time of the first version past what the mirror holds, the oldest it lacks; 0 when it holds the head.
 	FirstMissingMs int64 `json:"first_missing_ms,omitempty"`
-	// A head evs answered below the mirror, or forking from it, which the mirror kept out (I-16).
+	// A head evs answered below the mirror, or forking from it, which the mirror kept out (I-16), or any head since an
+	// import took what the mirror holds.
 	Lower bool `json:"lower,omitempty"`
 }
 
@@ -221,7 +223,7 @@ type EvsMirrorSyncResult struct {
 	RemovedSlotCount int
 	// Objects a push names that evs did not serve.
 	MissingCount int
-	// Refs whose head evs answered below the mirror, kept out.
+	// Refs whose head evs answered below the mirror, or on the history an import brought in its place, kept out.
 	LowerRefIds []Id
 	// Format 2: replaced versionless versions' kind-5 segment copies the newest-version rule took out, and executed
 	// drops applied (evs_mirror_format2.go).
@@ -456,6 +458,14 @@ func (self *evsMirrorRun) syncRefAgain(
 	}
 }
 
+// Whether a settled import took versions the mirror held of the ref when it came.
+func (self *EvsPinStore) importTookMirrored(repoId Id, held *EvsMirrorRef) (bool, error) {
+	losses, err := self.importLosses(repoId, held.RefId, nil)
+	return slices.ContainsFunc(losses, func(lost *evsImportLost) bool {
+		return lost.loss.Version < held.Version && held.MirroredAt.Before(lost.taken.At)
+	}), err
+}
+
 // One ref to its head, held to this device's pin of it at ask: the statements past what the mirror holds, walked and
 // verified, then each version's objects, the ref raised to the last version held whole.
 func (self *evsMirrorRun) syncRef(
@@ -477,15 +487,25 @@ func (self *evsMirrorRun) syncRef(
 	if ok {
 		fromVersion, fromChain = held.Version, held.Chain
 	}
-	if summary.GetVersion() < fromVersion || (summary.GetVersion() == fromVersion && headChain != fromChain) {
-		// an import took the versions the mirror holds past its export: no fork, and the mirror keeps them (evs_imported.go)
-		taken, loss, err := client.pins.importLoss(mirror.repoId, refId)
-		if err != nil {
+	forked := summary.GetVersion() < fromVersion || (summary.GetVersion() == fromVersion && headChain != fromChain)
+	lost := false
+	if ok {
+		if lost, err = client.pins.importTookMirrored(mirror.repoId, held); err != nil {
 			return nil, err
 		}
-		if loss == nil || fromVersion <= loss.Version || !held.MirroredAt.Before(taken.At) {
-			client.verifier.alarmFork(mirror.repoId, refId, &EvsPin{RepoId: mirror.repoId, RefId: refId, Version: fromVersion, Chain: fromChain}, summary.GetVersion(), headChain)
+	}
+	if forked && !lost {
+		// this listing may be the first this device sees of an import
+		if fell, err := client.takeImportForked(ctx, mirror.repoId, refId); err != nil {
+			return nil, err
+		} else if fell {
+			return nil, ErrEvsReadStale
 		}
+		client.verifier.alarmFork(mirror.repoId, refId, &EvsPin{RepoId: mirror.repoId, RefId: refId, Version: fromVersion, Chain: fromChain}, summary.GetVersion(), headChain)
+	}
+	if forked || lost {
+		// an import took the versions the mirror holds past its export: no fork, and however far the store in use has
+		// gone on since, the mirror keeps them (evs_imported.go)
 		refState.Lower = true
 		self.result.LowerRefIds = append(self.result.LowerRefIds, refId)
 		return refState, nil

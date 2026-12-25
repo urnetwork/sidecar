@@ -822,16 +822,6 @@ func (self *EvsPinStore) loadImports() (map[Id][]*EvsImportTaken, error) {
 	return repoIdImports, nil
 }
 
-// The loss of a ref past its import, nil for none, with the import that took it: the newest where several did.
-func (self *EvsPinStore) importLoss(repoId Id, refId Id) (*EvsImportTaken, *EvsImportLoss, error) {
-	losses, err := self.importLosses(repoId, refId, nil)
-	if err != nil || len(losses) == 0 {
-		return nil, nil, err
-	}
-	newest := losses[len(losses)-1]
-	return newest.taken, newest.loss, nil
-}
-
 // One import's loss of one ref.
 type evsImportLost struct {
 	taken *EvsImportTaken
